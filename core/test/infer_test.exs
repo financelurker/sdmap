@@ -19,7 +19,7 @@ defmodule SdmapCore.InferTest do
     SdmapCore.build(path, plugins())
   end
 
-  defp classes(map), do: for(e <- map["elements"], e["type"] == "class", do: e["id"])
+  defp classes(map), do: for(e <- map["elements"], e["type"] == "unit", do: e["id"])
 
   test "without inferencers the map has no estimates", %{tmp_dir: dir} do
     {:ok, report} = build(dir, %{})
@@ -98,7 +98,7 @@ defmodule SdmapCore.InferTest do
   test "an inferencer gets the estimates of the ones before it" do
     config = config([%{"type" => "summary"}, %{"type" => "pairs"}])
     plugins = Plugins.new([SdmapCore.Test.Pairs, SdmapCore.Test.Summary])
-    [a, b, c] = Enum.map(~w(x.A x.B x.C), &Element.new("class", "s", &1))
+    [a, b, c] = Enum.map(~w(x.A x.B x.C), &Element.new("unit", "s", &1))
     result = Infer.run(config, plugins, [a, b, c], [])
 
     assert [%{type: "pairs", status: :ran}, %{type: "summary", status: :ran}] =
@@ -117,7 +117,7 @@ defmodule SdmapCore.InferTest do
         ])
 
       plugins = Plugins.new([SdmapCore.Test.Broken, SdmapCore.Test.Pairs])
-      elements = Enum.map(~w(x.A x.B x.C), &Element.new("class", "s", &1))
+      elements = Enum.map(~w(x.A x.B x.C), &Element.new("unit", "s", &1))
       result = Infer.run(config, plugins, elements, [])
 
       assert [%{type: "broken", status: :failed}, %{type: "pairs", status: :ran}] =
@@ -131,13 +131,13 @@ defmodule SdmapCore.InferTest do
   test "a match joins exactly two contracts" do
     config = config([%{"type" => "broken", "options" => %{"how" => "match_three"}}])
     plugins = Plugins.new([SdmapCore.Test.Broken])
-    elements = Enum.map(~w(x.A x.B x.C), &Element.new("class", "s", &1))
+    elements = Enum.map(~w(x.A x.B x.C), &Element.new("unit", "s", &1))
     assert [%{status: :failed}] = Infer.run(config, plugins, elements, []).inferencers
     assert [%{status: :ran}] = Infer.run(config, plugins, Enum.take(elements, 2), []).inferencers
   end
 
   property "estimates do not depend on the order of elements and links" do
-    elements = Enum.map(~w(x.A x.B x.C x.D), &Element.new("class", "s", &1))
+    elements = Enum.map(~w(x.A x.B x.C x.D), &Element.new("unit", "s", &1))
     [a, b | _] = elements
     links = [Link.new("references", a.id, b.id)]
     config = config([%{"type" => "summary"}, %{"type" => "pairs"}])

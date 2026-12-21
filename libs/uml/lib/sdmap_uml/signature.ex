@@ -19,7 +19,7 @@ defmodule SdmapUml.Signature do
   The label of an element: for a method its signature, for any other
   element its name.
 
-      iex> method = %SdmapSdk.Element{id: "m", type: "method", key: "a.B#find(J)Ljava/util/Optional;",
+      iex> method = %SdmapSdk.Element{id: "m", type: "function", key: "a.B#find(J)Ljava/util/Optional;",
       ...>   name: "find(long)", source: "s", attributes: %{
       ...>     "parameters" => ["long"], "parameter_names" => ["id"],
       ...>     "returns" => "java.util.Optional",
@@ -28,7 +28,7 @@ defmodule SdmapUml.Signature do
       "find(id: long): Optional<Owner>"
   """
   @spec label(SdmapSdk.Element.t()) :: String.t()
-  def label(%{type: "method", name: name, key: key, attributes: a}) when is_map(a) do
+  def label(%{type: "function", name: name, key: key, attributes: a}) when is_map(a) do
     case String.split(name, "(", parts: 2) do
       [simple, _] -> simple <> "(" <> parameters(a) <> ")" <> result(key, a)
       [_] -> name

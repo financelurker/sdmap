@@ -14,10 +14,11 @@ defmodule SdmapJsonTest do
         attributes: %{"sha256" => String.duplicate("a", 64), "size" => 10}
       )
 
-    package = Element.new("package", "app", "org.example", parent: artifact.id, layers: ["java"])
+    package =
+      Element.new("namespace", "app", "org.example", parent: artifact.id, layers: ["java"])
 
     class =
-      Element.new("class", "app", "org.example.Owner",
+      Element.new("unit", "app", "org.example.Owner",
         name: "Owner",
         parent: package.id,
         layers: ["java"],

@@ -455,7 +455,7 @@ defmodule SdmapSpring.Aop do
       class.parent
     end
     |> Enum.filter(fn package_id ->
-      match?(%{type: "package"}, java.by_id[package_id]) and
+      match?(%{type: "namespace"}, java.by_id[package_id]) and
         package?(java, index, package_id, scope, whole)
     end)
     |> MapSet.new()
@@ -474,7 +474,7 @@ defmodule SdmapSpring.Aop do
   end
 
   # A class that a Spring component represents: a stereotype bean.
-  defp component?(java, %Element{type: "class"} = class),
+  defp component?(java, %Element{type: "unit"} = class),
     do: class.attributes["kind"] == "class" and Beans.stereotypes(java, class) != []
 
   defp component?(_java, _element), do: false

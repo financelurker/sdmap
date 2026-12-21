@@ -22,15 +22,15 @@ defmodule SdmapCliViewTest do
 
   defp map do
     artifact = el("artifact", "app", nil, nil, [])
-    pkg = el("package", "x", nil, artifact)
-    api = el("class", "x.Api", ["public"], pkg)
-    hidden = el("class", "x.Hidden", [], pkg)
-    run = el("method", "x.Api#run()V", ["public"], api)
-    helper = el("method", "x.Api#helper()V", ["protected"], api)
-    secret = el("method", "x.Api#secret()V", ["private"], api)
-    lambda = el("method", "x.Api#lambda$run$0()V", ["private", "synthetic"], api)
-    bridge = el("method", "x.Api#bridge()V", ["public", "synthetic", "bridge"], api)
-    open = el("method", "x.Hidden#open()V", ["public"], hidden)
+    pkg = el("namespace", "x", nil, artifact)
+    api = el("unit", "x.Api", ["public"], pkg)
+    hidden = el("unit", "x.Hidden", [], pkg)
+    run = el("function", "x.Api#run()V", ["public"], api)
+    helper = el("function", "x.Api#helper()V", ["protected"], api)
+    secret = el("function", "x.Api#secret()V", ["private"], api)
+    lambda = el("function", "x.Api#lambda$run$0()V", ["private", "synthetic"], api)
+    bridge = el("function", "x.Api#bridge()V", ["public", "synthetic", "bridge"], api)
+    open = el("function", "x.Hidden#open()V", ["public"], hidden)
     bean = el("component", "x.Api", nil, artifact, ["spring"])
 
     elements = [artifact, pkg, api, hidden, run, helper, secret, lambda, bridge, open, bean]

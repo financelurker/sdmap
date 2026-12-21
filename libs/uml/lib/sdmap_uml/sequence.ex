@@ -311,7 +311,7 @@ defmodule SdmapUml.Sequence do
         from = by_id[l.from],
         to = by_id[l.to],
         from != nil and to != nil and bridge?(from),
-        to.type == "method" and to.parent == from.parent and not bridge?(to),
+        to.type == "function" and to.parent == from.parent and not bridge?(to),
         reduce: %{} do
       acc -> Map.update(acc, from.id, [to], &[to | &1])
     end
@@ -378,7 +378,7 @@ defmodule SdmapUml.Sequence do
 
     by_id =
       for e <- elements,
-          MapSet.member?(exposed, e.id) or e.type == "method",
+          MapSet.member?(exposed, e.id) or e.type == "function",
           into: %{},
           do: {e.id, e}
 
@@ -386,7 +386,7 @@ defmodule SdmapUml.Sequence do
         {element_id, method_id} <- entry_ends(l),
         element = by_id[element_id],
         method = by_id[method_id],
-        element != nil and method != nil and method.type == "method" do
+        element != nil and method != nil and method.type == "function" do
       %{element: element, method: method}
     end
     |> Enum.uniq_by(&{&1.element.id, &1.method.id})
@@ -417,7 +417,7 @@ defmodule SdmapUml.Sequence do
           l.type in @offers,
           contract = by_id[l.to],
           method = by_id[l.from],
-          contract != nil and method != nil and method.type == "method",
+          contract != nil and method != nil and method.type == "function",
           reduce: %{} do
         acc -> Map.update(acc, contract_id.(contract), [method], &[method | &1])
       end
@@ -816,7 +816,7 @@ defmodule SdmapUml.Sequence do
     {acc, count} =
       entries
       |> Enum.map(&by_id[&1.link.from])
-      |> Enum.filter(&match?(%Element{type: "method"}, &1))
+      |> Enum.filter(&match?(%Element{type: "function"}, &1))
       |> Enum.reduce({[], count}, &advise(&1, depth, path, by_id, graph, &2))
 
     {Enum.reverse(acc), count}
@@ -851,7 +851,7 @@ defmodule SdmapUml.Sequence do
   # The id of the class a method belongs to, or nil.
   defp class_id(method, by_id) do
     case by_id[method.parent] do
-      %{type: "class", id: id} -> id
+      %{type: "unit", id: id} -> id
       _ -> nil
     end
   end
@@ -1121,7 +1121,7 @@ defmodule SdmapUml.Sequence do
   # `Greeting.greet()`.
   defp called_name(called, by_id) do
     case by_id[called.parent] do
-      %{type: "class"} = class -> class.name <> "." <> called.name
+      %{type: "unit"} = class -> class.name <> "." <> called.name
       _ -> called.name
     end
   end
@@ -1162,7 +1162,7 @@ defmodule SdmapUml.Sequence do
   # not in the map.
   defp class_of(method, by_id) do
     case by_id[method.parent] do
-      %{type: "class", id: id} -> id
+      %{type: "unit", id: id} -> id
       _ -> method.id
     end
   end

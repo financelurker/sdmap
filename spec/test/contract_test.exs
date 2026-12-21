@@ -148,7 +148,7 @@ defmodule SdmapSpec.ContractTest do
 
   test "concepts, roles and returns" do
     assert Contract.concept("operation") == "call"
-    assert Contract.concept("class") == nil
+    assert Contract.concept("unit") == nil
     assert Contract.realization_links()["publishes"] == {"message", :out}
     assert Contract.concept("config_source") == "configuration"
     assert Contract.realization_links()["requires"] == {"configuration", :out}
@@ -332,7 +332,7 @@ defmodule SdmapSpec.ContractTest do
       assert {:error, errors} = SdmapSpec.validate(:map, carries)
 
       assert {"/links/#{j}",
-              "must lead from an operation to a data_type, or from an interaction to a class or a data_type"} in errors
+              "must lead from an operation to a data_type, or from an interaction to a unit or a data_type"} in errors
 
       intercepts = put_in(map, ["links", Access.at(j), "type"], "intercepts")
       assert {:error, errors} = SdmapSpec.validate(:map, intercepts)
@@ -368,7 +368,7 @@ defmodule SdmapSpec.ContractTest do
         |> resort()
 
       assert {:error, errors} = SdmapSpec.validate(:map, reversed)
-      assert Enum.any?(errors, fn {_, m} -> m == "must lead from a method or a component" end)
+      assert Enum.any?(errors, fn {_, m} -> m == "must lead from a function or a component" end)
 
       assert Enum.any?(errors, fn {_, m} ->
                m == "must have a side only when it leads to a contract"
@@ -437,9 +437,9 @@ defmodule SdmapSpec.ContractTest do
       assert {:error, errors} = SdmapSpec.validate(:map, scoped)
 
       assert {"/links/#{j}",
-              "must have scope.represented_by only when it leads to an artifact, a library or a package"} in errors
+              "must have scope.represented_by only when it leads to an artifact, a library or a namespace"} in errors
 
-      package = Enum.find(map["elements"], &(&1["type"] == "package"))
+      package = Enum.find(map["elements"], &(&1["type"] == "namespace"))
 
       to_package =
         scoped
@@ -459,7 +459,7 @@ defmodule SdmapSpec.ContractTest do
     test "scope.methods names the methods an intercepts link to a container stands for" do
       map = with_grpc_parts(example())
       j = Enum.find_index(map["links"], &(&1["type"] == "intercepts"))
-      class = Enum.find(map["elements"], &(&1["type"] == "class"))
+      class = Enum.find(map["elements"], &(&1["type"] == "unit"))
       methods = %{"access_none" => ["final", "private", "static"], "initializers" => false}
 
       to_class =
@@ -549,7 +549,7 @@ defmodule SdmapSpec.ContractTest do
 
       wrong = put_in(map, ["links", Access.at(j), "type"], "reads_resource")
       assert {:error, errors} = SdmapSpec.validate(:map, wrong)
-      assert {"/links/#{j}", "must lead from a method to a resource_file"} in errors
+      assert {"/links/#{j}", "must lead from a function to a resource_file"} in errors
     end
 
     # The example with two file datasets and a file trigger, and the
@@ -702,7 +702,7 @@ defmodule SdmapSpec.ContractTest do
       maps = put_in(map, ["links", Access.at(j), "type"], "maps")
 
       assert {:error, errors} = SdmapSpec.validate(:map, maps)
-      assert {"/links/#{j}", "must lead from a class to a dataset"} in errors
+      assert {"/links/#{j}", "must lead from a unit to a dataset"} in errors
     end
   end
 end

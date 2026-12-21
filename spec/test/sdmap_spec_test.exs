@@ -337,7 +337,7 @@ defmodule SdmapSpecTest do
       map = example(:map)
       [calls | rest] = map["links"]
       %{"from" => method, "to" => other} = calls
-      class = Enum.find(map["elements"], &(&1["type"] == "class"))["id"]
+      class = Enum.find(map["elements"], &(&1["type"] == "unit"))["id"]
 
       with_link = fn link ->
         %{map | "links" => Enum.sort_by([link | rest], &{&1["from"], &1["type"], &1["to"]})}
@@ -364,10 +364,10 @@ defmodule SdmapSpecTest do
                  with_link.(put_in(overrides, ["attributes", "via"], ["a.C", "a.B"]))
                )
 
-      assert {:error, [{_, "must not be the method that links to it"}]} =
+      assert {:error, [{_, "must not be the function that links to it"}]} =
                SdmapSpec.validate(:map, with_link.(%{overrides | "to" => method}))
 
-      assert {:error, [{_, "must lead from a method to a method"}]} =
+      assert {:error, [{_, "must lead from a function to a function"}]} =
                SdmapSpec.validate(:map, with_link.(%{overrides | "to" => class}))
 
       assert {:error, [{_, _}]} =
@@ -421,8 +421,8 @@ defmodule SdmapSpecTest do
   test "report a represents link to itself, a second representer and circles" do
     map = example(:map)
     component = Enum.find(map["elements"], &(&1["type"] == "component"))
-    class = Enum.find(map["elements"], &(&1["type"] == "class"))
-    package = Enum.find(map["elements"], &(&1["type"] == "package"))
+    class = Enum.find(map["elements"], &(&1["type"] == "unit"))
+    package = Enum.find(map["elements"], &(&1["type"] == "namespace"))
     link = &%{"type" => "represents", "from" => &1["id"], "to" => &2["id"], "attributes" => %{}}
     sorted = &Enum.sort_by(&1, fn l -> {l["from"], l["type"], l["to"]} end)
     index = &Enum.find_index(&1, fn l -> l["from"] == &2["id"] and l["to"] == &3["id"] end)
@@ -448,8 +448,8 @@ defmodule SdmapSpecTest do
   test "accept a chain of representers" do
     map = example(:map)
     component = Enum.find(map["elements"], &(&1["type"] == "component"))
-    class = Enum.find(map["elements"], &(&1["type"] == "class"))
-    package = Enum.find(map["elements"], &(&1["type"] == "package"))
+    class = Enum.find(map["elements"], &(&1["type"] == "unit"))
+    package = Enum.find(map["elements"], &(&1["type"] == "namespace"))
     link = &%{"type" => "represents", "from" => &1["id"], "to" => &2["id"], "attributes" => %{}}
 
     links =

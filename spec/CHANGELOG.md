@@ -229,6 +229,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking:** the code element types `package`, `class` and `method` are
+  now `namespace`, `unit` and `function`, so that the data model does not
+  depend on Java and can hold the code of other languages. What an
+  element is in its language is its attribute `kind` (`class`,
+  `interface`, … for a unit; `method`, `constructor` or
+  `static_initializer` for a Java function, which is new). Element ids
+  change with the type. The schema, the rules, the example map and the
+  link tables follow.
+
 - `matches` links are found once every analyzer that adds contracts has
   run, before the analyzers that read them; `ui` follows them to the code
   that serves a request instead of comparing address patterns itself.

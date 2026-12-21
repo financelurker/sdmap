@@ -200,7 +200,7 @@ defmodule SdmapCli.Help do
         @help
       ],
       examples: [
-        "sdmap query find Owner --type class",
+        "sdmap query find Owner --type unit",
         "sdmap query find welcome --view code",
         "sdmap query links 'GET /owners/{id}' --direction out --depth 2",
         "sdmap query entries --format json",
@@ -209,10 +209,10 @@ defmodule SdmapCli.Help do
         "sdmap query impact 'POST /orders'",
         "sdmap query impact 'POST /orders' --details",
         "sdmap query path 'POST /orders' 'kafka orders.placed'",
-        "sdmap query aspects class:org.example.OrderService",
+        "sdmap query aspects unit:org.example.OrderService",
         "sdmap query views",
-        "sdmap query similar class:org.example.Owner",
-        "sdmap query family class:org.example.Owner"
+        "sdmap query similar unit:org.example.Owner",
+        "sdmap query family unit:org.example.Owner"
       ]
     },
     "diagram" => %{

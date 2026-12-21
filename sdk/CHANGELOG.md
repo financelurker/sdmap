@@ -142,6 +142,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Kinds of facts in `provides/0` and `reads/0` name the new element
+  types, such as `function.spring` instead of `method.spring` (see the
+  changelog of the specification).
+
 - `SdmapSdk.Analyzer.map_nested/5` works on more than one item at the
   same time, each in a process of its own, and still reports and returns
   them in order. `applies?/1` should look only at what the analyzer

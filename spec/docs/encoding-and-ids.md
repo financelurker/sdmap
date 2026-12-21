@@ -32,7 +32,7 @@ They are derived from content only: never from counters, process ids, memory
 references or timestamps.
 
 - The **element id** is the digest of the canonical JSON array
-  `[type, source, key]`, for example `["class","app","com.example.Foo"]`.
+  `[type, source, key]`, for example `["unit","app","com.example.Foo"]`.
 - The **value id** of any value is the digest of its canonical JSON. The
   snapshot of a source is identified by the value id of its entry in the
   snapshot manifest.

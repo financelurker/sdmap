@@ -57,7 +57,7 @@ Common options: `--format json` (ids, all attributes), `--limit N`
 `--view augmented|code`, `--config FILE`.
 
 `ELEMENT` is an id, an id prefix of at least 8 digits (the 12-digit id in
-text output works), `TYPE:KEY` such as `class:com.example.OwnerService`,
+text output works), `TYPE:KEY` such as `unit:com.example.OwnerService`,
 a key, or a name. A Spring bean (`component`) and its class share their
 key, but each view has only one of them: the bean in `augmented`, the
 class in `code`. Use `TYPE:KEY` or the id when SDMap reports
@@ -74,7 +74,7 @@ id12  via id12`; entries add the realizing methods).
   instead and says so on standard error (`[java_api]`).
 - **What can other code call in this library?** `sdmap query entries
   --technology java --exported`
-- **Who calls this method?** `sdmap query find methodName --type method --view code`,
+- **Who calls this method?** `sdmap query find methodName --type function --view code`,
   then `sdmap query links <id12> --direction in --depth 2 --view code`
 - **Which endpoint ends up in this method?** links `--direction in
   --view code` up to the handler method, then `sdmap query links <handler id12> --type exposes`.
@@ -108,7 +108,7 @@ id12  via id12`; entries add the realizing methods).
   method) to them, and `overrides` links for methods with code.
 
 Calls are between **methods**; a class itself has no `calls`. Query its
-methods (`find Class# --type method`) for call graphs.
+methods (`find Class# --type function`) for call graphs.
 
 ## Rules
 

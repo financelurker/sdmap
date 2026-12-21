@@ -153,12 +153,12 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
   def reads,
     do: [
       "artifact",
-      "class",
+      "unit",
       "data_type",
       "exposes:http",
       "library",
-      "method",
-      "method.spring",
+      "function",
+      "function.spring",
       "operation:http",
       "resource_file",
       "template"
@@ -293,7 +293,7 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
   # A `presents` or `carries` link of a dialect leads to a class or data
   # type of the map; others are left out.
   defp known_information?(%Link{type: type, to: to}, by_id) when type in ["presents", "carries"],
-    do: match?(%Element{type: t} when t in ["class", "data_type"], by_id[to])
+    do: match?(%Element{type: t} when t in ["unit", "data_type"], by_id[to])
 
   defp known_information?(_link, _by_id), do: true
 

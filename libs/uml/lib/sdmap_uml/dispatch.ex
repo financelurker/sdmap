@@ -74,7 +74,7 @@ defmodule SdmapUml.Dispatch do
   @spec index([Element.t()], [SdmapSdk.Link.t()], %{String.t() => [Element.t()]}) :: t()
   def index(elements, links, implementations) do
     by_id = Map.new(elements, &{&1.id, &1})
-    classes = for %Element{type: "class"} = c <- elements, into: %{}, do: {c.key, c}
+    classes = for %Element{type: "unit"} = c <- elements, into: %{}, do: {c.key, c}
 
     children = children(classes, by_id, links)
 
@@ -82,7 +82,7 @@ defmodule SdmapUml.Dispatch do
       for l <- links,
           l.type == "represents",
           match?(%Element{type: "component"}, by_id[l.from]),
-          match?(%Element{type: "class"}, by_id[l.to]),
+          match?(%Element{type: "unit"}, by_id[l.to]),
           into: MapSet.new(),
           do: l.to
 
@@ -102,7 +102,7 @@ defmodule SdmapUml.Dispatch do
   # Where each lambda body is created: the method first by key, and the
   # position of the lambda node in its flow.
   defp created(elements) do
-    for %Element{type: "method"} = m <- Enum.sort_by(elements, & &1.key),
+    for %Element{type: "function"} = m <- Enum.sort_by(elements, & &1.key),
         {%{"kind" => "call", "lambda" => true, "method" => key}, i} <-
           Enum.with_index(flow_nodes(m.attributes)),
         is_binary(key) and String.contains?(key, "#lambda$"),
@@ -153,7 +153,7 @@ defmodule SdmapUml.Dispatch do
 
   defp this_class(index, %{"this" => true}, %Element{} = caller, nil) do
     case index.by_id[caller.parent] do
-      %Element{type: "class", key: key} -> key
+      %Element{type: "unit", key: key} -> key
       _ -> nil
     end
   end
@@ -169,9 +169,9 @@ defmodule SdmapUml.Dispatch do
   @spec variants(t()) :: %{String.t() => [Element.t()]}
   def variants(index) do
     methods =
-      for {_, %Element{type: "method"} = m} <- index.by_id, into: %{}, do: {m.key, m}
+      for {_, %Element{type: "function"} = m} <- index.by_id, into: %{}, do: {m.key, m}
 
-    for {_, %Element{type: "method"} = m} <- index.by_id,
+    for {_, %Element{type: "function"} = m} <- index.by_id,
         calls = this_calls(m, methods),
         calls != [],
         classes = variant_classes(index, m, calls),
@@ -232,7 +232,7 @@ defmodule SdmapUml.Dispatch do
 
   defp class_name(index, class, depth) do
     case index.by_id[class.parent] do
-      %Element{type: "class"} = outer when depth < 32 ->
+      %Element{type: "unit"} = outer when depth < 32 ->
         class_name(index, outer, depth + 1) <> "." <> class.name
 
       _ ->
@@ -263,9 +263,9 @@ defmodule SdmapUml.Dispatch do
     end
   end
 
-  defp class_of(by_id, %Element{type: "method", parent: parent}) do
+  defp class_of(by_id, %Element{type: "function", parent: parent}) do
     case by_id[parent] do
-      %Element{type: "class", key: key} -> key
+      %Element{type: "unit", key: key} -> key
       _ -> nil
     end
   end
@@ -501,7 +501,7 @@ defmodule SdmapUml.Dispatch do
 
   defp owner_key(index, %Element{parent: parent, key: key}) do
     case index.by_id[parent] do
-      %Element{type: "class", key: class} -> class
+      %Element{type: "unit", key: class} -> class
       _ -> key |> String.split("#", parts: 2) |> hd()
     end
   end

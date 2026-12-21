@@ -41,7 +41,7 @@ defmodule SdmapJsAnalyzer.TestHelper do
 
   def map(files \\ files()) do
     artifact = artifact()
-    method = SdmapSdk.Element.new("method", "app", "Owners#find()V", parent: artifact.id)
+    method = SdmapSdk.Element.new("function", "app", "Owners#find()V", parent: artifact.id)
 
     exposed =
       SdmapSdk.Element.new("operation", "app", Contract.key("http", "petclinic", "GET /owners"),

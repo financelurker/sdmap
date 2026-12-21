@@ -322,7 +322,7 @@ defmodule SdmapSpring.Grpc do
       services =
         for u <- uses,
             u.link == "exposes",
-            %{type: "class"} = class <- [java.by_id[u.method.parent]],
+            %{type: "unit"} = class <- [java.by_id[u.method.parent]],
             uniq: true,
             do: class
 

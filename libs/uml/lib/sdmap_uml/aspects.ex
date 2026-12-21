@@ -58,7 +58,7 @@ defmodule SdmapUml.Aspects do
 
     {label, class, method} =
       case code do
-        %{type: "method"} = m ->
+        %{type: "function"} = m ->
           method_label(m, by_id)
 
         %{attributes: %{"aspect" => %{"concerns" => [c | _]}}} when framework? ->

@@ -16,17 +16,17 @@ defmodule SdmapSpring.JaxRsTest do
         attributes: %{"layout" => "plain", "sha256" => String.duplicate("a", 64)}
       )
 
-    package = Element.new("package", "app", "org.example", parent: artifact.id)
+    package = Element.new("namespace", "app", "org.example", parent: artifact.id)
 
     class = fn name, attrs ->
-      Element.new("class", "app", "org.example." <> name,
+      Element.new("unit", "app", "org.example." <> name,
         parent: package.id,
         attributes: Map.merge(%{"kind" => "class", "super" => "java.lang.Object"}, attrs)
       )
     end
 
     method = fn owner, sig, annotations ->
-      Element.new("method", "app", owner.key <> "#" <> sig,
+      Element.new("function", "app", owner.key <> "#" <> sig,
         parent: owner.id,
         attributes: %{"access" => ["public"], "annotations" => annotations}
       )

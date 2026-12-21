@@ -19,7 +19,7 @@ defmodule SdmapSdk.Analyzer do
   of fact it reads, and after the analyzers it `c:requires/0`. A kind is
   an element type (`"operation"`), a link type (`"exposes"`), or an
   element type and the name of an attribute or layer that an enrichment
-  adds to such elements (`"method.spring"`). An element or link type of
+  adds to such elements (`"function.spring"`). An element or link type of
   contracts may name their technology after a colon (`"requests:grpc"`);
   without one, it stands for all of them. Two analyzers that both
   provide and read a kind, because each adds what the other has not
@@ -136,7 +136,7 @@ defmodule SdmapSdk.Analyzer do
   @doc """
   The kinds of facts, found by other analyzers, that the analyzer's
   result or `c:applies?/1` depends on, such as `"template"` or
-  `"method.spring"`. It runs after every analyzer that provides one of
+  `"function.spring"`. It runs after every analyzer that provides one of
   them, and after SDMap's own `matches` links if it reads `"matches"`.
   An analyzer that provides none of them does not hold it back.
   """

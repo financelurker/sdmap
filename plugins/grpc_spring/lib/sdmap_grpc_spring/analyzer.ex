@@ -108,13 +108,13 @@ defmodule SdmapGrpcSpring.Analyzer do
   def reads,
     do: [
       "artifact",
-      "class",
+      "unit",
       "component",
       "data_type",
       "exposes:grpc",
       "library",
-      "method",
-      "method.grpc",
+      "function",
+      "function.grpc",
       "operation:grpc",
       "represents",
       "requests:grpc"
@@ -131,7 +131,7 @@ defmodule SdmapGrpcSpring.Analyzer do
 
     Enum.any?(input.elements, fn
       %{type: "library", attributes: %{"group" => "net.devh"}} -> true
-      %{type: type, attributes: attrs} when type in ["class", "method"] -> devh?(attrs, types)
+      %{type: type, attributes: attrs} when type in ["unit", "function"] -> devh?(attrs, types)
       _ -> false
     end)
   end
@@ -258,14 +258,14 @@ defmodule SdmapGrpcSpring.Analyzer do
   defp interceptors(elements) do
     classes =
       elements
-      |> Enum.filter(&(&1.type == "class" and not Map.has_key?(&1.attributes, "origin")))
+      |> Enum.filter(&(&1.type == "unit" and not Map.has_key?(&1.attributes, "origin")))
       |> Enum.sort_by(& &1.key)
 
     ids = MapSet.new(classes, & &1.id)
 
     methods_of =
       elements
-      |> Enum.filter(&(&1.type == "method" and MapSet.member?(ids, &1.parent)))
+      |> Enum.filter(&(&1.type == "function" and MapSet.member?(ids, &1.parent)))
       |> Enum.sort_by(& &1.key)
       |> Enum.group_by(& &1.parent)
 
@@ -373,7 +373,7 @@ defmodule SdmapGrpcSpring.Analyzer do
   # builds it.
   defp interceptor_thing(i, by_id, existing) do
     represented =
-      if i.element.type == "class",
+      if i.element.type == "unit",
         do: SdmapSdk.Grpc.representative(i.element, by_id, existing),
         else: i.element
 

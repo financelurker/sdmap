@@ -191,6 +191,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Addresses of selected code elements name the new types, such as
+  `#element=unit:com.example.Owner`; the panel shows the new type.
+
 - The activities of the beans, the layouts of data structures and the
   files of the UML view are made on all schedulers, from data shared as a
   persistent term instead of copied into each task; the files are the

@@ -15,7 +15,7 @@ defmodule SdmapSimilarityTest do
   # A Java class with fields and, for each field, a plain getter.
   defp class(name, fields, opts \\ []) do
     class =
-      Element.new("class", "app", name,
+      Element.new("unit", "app", name,
         name: name |> String.split(".") |> List.last(),
         attributes: %{
           "kind" => Keyword.get(opts, :kind, "class"),
@@ -30,7 +30,7 @@ defmodule SdmapSimilarityTest do
       for {f, type} <- fields do
         getter = "get" <> String.capitalize(f)
 
-        Element.new("method", "app", "#{name}##{getter}()L#{type};",
+        Element.new("function", "app", "#{name}##{getter}()L#{type};",
           parent: class.id,
           attributes: %{"property" => %{"name" => f, "access" => "read"}}
         )
@@ -38,7 +38,7 @@ defmodule SdmapSimilarityTest do
 
     others =
       for m <- Keyword.get(opts, :methods, []),
-          do: Element.new("method", "app", "#{name}##{m}()V", parent: class.id)
+          do: Element.new("function", "app", "#{name}##{m}()V", parent: class.id)
 
     [class | getters ++ others]
   end
@@ -121,7 +121,7 @@ defmodule SdmapSimilarityTest do
 
   # Structures by a short label: the class or message name, or the table.
   defp labels(elements) do
-    for e <- elements, e.type != "method", into: %{} do
+    for e <- elements, e.type != "function", into: %{} do
       label =
         case e.type do
           "data_type" -> "proto " <> e.name

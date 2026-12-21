@@ -12,21 +12,23 @@ defmodule SdmapWebmap.Activity.AspectsTest do
   # transactions and a filter of the application.
   setup do
     artifact = Element.new("artifact", "app", "app", name: "app")
-    package = Element.new("package", "app", "com.shop", name: "com.shop", parent: artifact.id)
-    class = Element.new("class", "app", "com.shop.Service", name: "Service", parent: package.id)
-    run = Element.new("method", "app", "com.shop.Service#run()V", name: "run()", parent: class.id)
+    package = Element.new("namespace", "app", "com.shop", name: "com.shop", parent: artifact.id)
+    class = Element.new("unit", "app", "com.shop.Service", name: "Service", parent: package.id)
+
+    run =
+      Element.new("function", "app", "com.shop.Service#run()V", name: "run()", parent: class.id)
 
     helper =
-      Element.new("method", "app", "com.shop.Service#helper()V",
+      Element.new("function", "app", "com.shop.Service#helper()V",
         name: "helper()",
         parent: class.id
       )
 
     filter_class =
-      Element.new("class", "app", "com.shop.Filter", name: "Filter", parent: package.id)
+      Element.new("unit", "app", "com.shop.Filter", name: "Filter", parent: package.id)
 
     filter =
-      Element.new("method", "app", "com.shop.Filter#doFilter()V",
+      Element.new("function", "app", "com.shop.Filter#doFilter()V",
         name: "doFilter()",
         parent: filter_class.id
       )
@@ -190,13 +192,13 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     interceptor = c.by_id[c.filter.parent]
 
     pre =
-      Element.new("method", "app", "com.shop.Filter#preHandle()Z",
+      Element.new("function", "app", "com.shop.Filter#preHandle()Z",
         name: "preHandle()",
         parent: interceptor.id
       )
 
     done =
-      Element.new("method", "app", "com.shop.Filter#afterCompletion()V",
+      Element.new("function", "app", "com.shop.Filter#afterCompletion()V",
         name: "afterCompletion()",
         parent: interceptor.id
       )
@@ -236,12 +238,15 @@ defmodule SdmapWebmap.Activity.AspectsTest do
   # (persist), which Service.helper, a callback after persist, logs to the
   # table order_log; a bulk write has no callbacks.
   test "a call that accesses through the life of objects has a frame of its callbacks", c do
-    order = Element.new("class", "app", "com.shop.Order", name: "Order", parent: c.class.parent)
+    order = Element.new("unit", "app", "com.shop.Order", name: "Order", parent: c.class.parent)
     orders = Element.new("dataset", "app", "sql app orders", name: "orders")
     log = Element.new("dataset", "app", "sql app order_log", name: "order_log")
 
     bulk =
-      Element.new("method", "app", "com.shop.Service#bulk()V", name: "bulk()", parent: c.class.id)
+      Element.new("function", "app", "com.shop.Service#bulk()V",
+        name: "bulk()",
+        parent: c.class.id
+      )
 
     by_id = Map.merge(c.by_id, Map.new([order, orders, log, bulk], &{&1.id, &1}))
     lifecycle = [%{"entity" => "com.shop.Order", "events" => ["persist"]}]
@@ -278,8 +283,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
   # customers.
   test "a callback's access for some entities alone is an effect where it runs for them", c do
     parent = c.class.parent
-    order = Element.new("class", "app", "com.shop.Order", name: "Order", parent: parent)
-    customer = Element.new("class", "app", "com.shop.Customer", name: "Customer", parent: parent)
+    order = Element.new("unit", "app", "com.shop.Order", name: "Order", parent: parent)
+    customer = Element.new("unit", "app", "com.shop.Customer", name: "Customer", parent: parent)
 
     [orders, orders_aud, customer_aud, revinfo] =
       for t <- ~w(orders orders_aud customer_aud revinfo),

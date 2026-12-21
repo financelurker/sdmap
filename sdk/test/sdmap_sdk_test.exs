@@ -21,18 +21,18 @@ defmodule SdmapSdkTest do
 
   test "elements get the id of type, source and key, and sorted layers" do
     e =
-      Element.new("class", "app", "com.example.Foo",
+      Element.new("unit", "app", "com.example.Foo",
         name: "Foo",
         layers: ["spring", "java", "java"]
       )
 
-    assert e.id == SdmapSpec.Id.element_id("class", "app", "com.example.Foo")
+    assert e.id == SdmapSpec.Id.element_id("unit", "app", "com.example.Foo")
     assert e.layers == ["java", "spring"]
-    assert Element.new("package", "app", "com.example").name == "com.example"
+    assert Element.new("namespace", "app", "com.example").name == "com.example"
   end
 
   test "enrichments name an element and get sorted layers" do
-    id = SdmapSpec.Id.element_id("class", "app", "com.example.Foo")
+    id = SdmapSpec.Id.element_id("unit", "app", "com.example.Foo")
     e = Enrichment.new(id, layers: ["spring", "java", "spring"], attributes: %{"role" => "x"})
     assert e.element == id
     assert e.layers == ["java", "spring"]
@@ -42,8 +42,8 @@ defmodule SdmapSdkTest do
 
   test "elements and links in a map satisfy the specification" do
     artifact = Element.new("artifact", "app", "app.jar", layers: ["java"])
-    class = Element.new("class", "app", "com.example.Foo", parent: artifact.id, layers: ["java"])
-    other = Element.new("class", "app", "com.example.Bar", parent: artifact.id, layers: ["java"])
+    class = Element.new("unit", "app", "com.example.Foo", parent: artifact.id, layers: ["java"])
+    other = Element.new("unit", "app", "com.example.Bar", parent: artifact.id, layers: ["java"])
     link = Link.new("references", class.id, other.id)
 
     map = %{

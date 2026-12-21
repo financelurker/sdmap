@@ -17,14 +17,14 @@ defmodule SdmapUml.SequenceAspectsTest do
   # asynchronously.
   defp shop do
     artifact = element("artifact", "app.jar", name: "app")
-    pkg = element("package", "p", parent: artifact.id)
-    class = fn name -> element("class", "p." <> name, name: name, parent: pkg.id) end
+    pkg = element("namespace", "p", parent: artifact.id)
+    class = fn name -> element("unit", "p." <> name, name: name, parent: pkg.id) end
 
     [controller, service, mailer, filter, interceptor, audit, log] =
       Enum.map(~w(Controller Service Mailer Filter Interceptor Audit Log), class)
 
     m = fn class, name ->
-      element("method", "#{class.key}##{name}()", name: "#{name}()", parent: class.id)
+      element("function", "#{class.key}##{name}()", name: "#{name}()", parent: class.id)
     end
 
     handle = m.(controller, "handle")
@@ -206,12 +206,12 @@ defmodule SdmapUml.SequenceAspectsTest do
   # (side "out"), frame the request, the client's outside.
   defp client_call do
     artifact = element("artifact", "app.jar", name: "app")
-    pkg = element("package", "p", parent: artifact.id)
-    class = fn name -> element("class", "p." <> name, name: name, parent: pkg.id) end
+    pkg = element("namespace", "p", parent: artifact.id)
+    class = fn name -> element("unit", "p." <> name, name: name, parent: pkg.id) end
     [shop, tracing, metrics] = Enum.map(~w(Shop Tracing Metrics), class)
 
     m = fn class, name ->
-      element("method", "#{class.key}##{name}()", name: "#{name}()", parent: class.id)
+      element("function", "#{class.key}##{name}()", name: "#{name}()", parent: class.id)
     end
 
     order = m.(shop, "order")

@@ -29,7 +29,7 @@ defmodule SdmapUml.DataModelTest do
   defp class(key, kind, fields, annotations \\ []),
     do: %Element{
       id: "class " <> key,
-      type: "class",
+      type: "unit",
       key: key,
       name: key |> String.split(".") |> List.last(),
       source: "s",

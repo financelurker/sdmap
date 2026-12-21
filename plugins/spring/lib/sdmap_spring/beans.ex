@@ -216,14 +216,14 @@ defmodule SdmapSpring.Beans do
   its fields; on a method, the method and its parameters.
   """
   @spec value_keys(Java.t(), SdmapSdk.Element.t()) :: [String.t()]
-  def value_keys(java, %{type: "class"} = class) do
+  def value_keys(java, %{type: "unit"} = class) do
     for f <- Map.get(class.attributes, "fields", []),
         key <- value_keys_of(java, Map.get(f, "annotations", [])),
         uniq: true,
         do: key
   end
 
-  def value_keys(java, %{type: "method"} = method) do
+  def value_keys(java, %{type: "function"} = method) do
     lists = [Java.annotations(method) | Enum.map(parameters(method), &elem(&1, 1))]
 
     for list <- lists, key <- value_keys_of(java, list), uniq: true, do: key

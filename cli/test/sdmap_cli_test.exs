@@ -209,7 +209,7 @@ defmodule SdmapCliTest do
     assert library["attributes"]["map"]["sha256"] == library["attributes"]["sha256"]
 
     bundled = for e <- map["elements"], e["source"] == "greeting", do: e
-    assert Enum.any?(bundled, &(&1["type"] == "class"))
+    assert Enum.any?(bundled, &(&1["type"] == "unit"))
     assert Enum.any?(bundled, &(&1["parent"] == library["id"]))
 
     for e <- bundled do
@@ -369,7 +369,7 @@ defmodule SdmapCliTest do
 
     # Where the owner's data meets a human, and the chain from saving it.
     {0, impact, ""} =
-      run(["query", "impact", "class:io.sdmap.petclinic.owner.Owner", "--config", path])
+      run(["query", "impact", "unit:io.sdmap.petclinic.owner.Owner", "--config", path])
 
     assert impact =~
              "\n## shown to users\n\n- carried by «web» GET /owners, input lastName (heuristic)\n"
@@ -393,8 +393,8 @@ defmodule SdmapCliTest do
 
     {0, chain, ""} = run(["query", "chain", save, "--view", "code", "--config", path])
     assert chain =~ ~r/\Aoffers\tui_element\t.* > button Update Owner\t/
-    assert chain =~ ~r/\n    exposes\tmethod\t.*#processUpdateOwnerForm\(/
-    assert chain =~ ~r/\ncarries\tclass\tio.sdmap.petclinic.owner.Owner\tOwner\t/
+    assert chain =~ ~r/\n    exposes\tfunction\t.*#processUpdateOwnerForm\(/
+    assert chain =~ ~r/\ncarries\tunit\tio.sdmap.petclinic.owner.Owner\tOwner\t/
   end
 
   test "building twice gives byte-identical output", %{tmp_dir: dir} do
@@ -475,17 +475,17 @@ defmodule SdmapCliTest do
   @queries [
     ~w(entries),
     ~w(entries --view code),
-    ~w(find owner --type class --type component),
-    ~w(find owner --type class --type component --view code),
+    ~w(find owner --type unit --type component),
+    ~w(find owner --type unit --type component --view code),
     ~w(find api --limit 3),
     ["show", "GET /api/ping"],
     ["show", "component:io.sdmap.sample.owner.OwnerService"],
     ~w(show io.sdmap.sample.owner.OwnerApi --view code),
     ["links", "GET /api/ping", "--direction", "in", "--depth", "3"],
-    ~w(links class:io.sdmap.sample.owner.OwnerService --direction both --depth 2 --view code),
+    ~w(links unit:io.sdmap.sample.owner.OwnerService --direction both --depth 2 --view code),
     ~w[links io.sdmap.sample.owner.OwnerService#welcome(J)Ljava/lang/String; --direction in --depth 3 --view code],
-    ~w(find welcome --type method --format json --view code),
-    ~w(find welcome --type method --format json),
+    ~w(find welcome --type function --format json --view code),
+    ~w(find welcome --type function --format json),
     ["entries", "--type", "scheduled_job", "--format", "json"],
     ~w(entries --technology java --limit 5),
     ~w(entries --technology java --exported --format json --limit 2),
@@ -698,7 +698,7 @@ defmodule SdmapCliTest do
     assert first =~
              ~r/^~ 0\.60\tschema_matching\tdataset\t.*shop\.order_audit\t.*\tfields id=id, note=note$/
 
-    assert second =~ ~r/^~ 0\.52\tschema_matching\tclass\t.*OrderAudit\t/
+    assert second =~ ~r/^~ 0\.52\tschema_matching\tunit\t.*OrderAudit\t/
 
     assert {0, json, ""} = run(["query", "similar", "PurchaseOrder", "--format", "json" | args])
     doc = JSON.decode!(json)
@@ -739,8 +739,8 @@ defmodule SdmapCliTest do
     assert Enum.any?(warnings, &(&1 =~ "NoteRepository" and &1 =~ "[unresolved_entity]"))
 
     assert [
-             "| PurchaseOrder (class) | shop.orders (dataset, proven: maps) | " <>
-               "shop.order_audit (dataset) ~ 0.60 | OrderAudit (class) ~ 0.52 |",
+             "| PurchaseOrder (unit) | shop.orders (dataset, proven: maps) | " <>
+               "shop.order_audit (dataset) ~ 0.60 | OrderAudit (unit) ~ 0.52 |",
              "| --- | --- | --- | --- |",
              "| id: Long | id: BIGSERIAL | id: BIGINT ~ 1.00 | id: Long ~ 1.00 |" | rest
            ] = String.split(table, "\n", trim: true)
@@ -1094,7 +1094,7 @@ defmodule SdmapCliTest do
     assert {0, out, ""} = q.(["show", "io.sdmap.sample.owner.OwnerApi"])
     assert out =~ "type\tcomponent\n"
     assert {0, out, ""} = q.(["show", "io.sdmap.sample.owner.OwnerApi", "--view", "code"])
-    assert out =~ "type\tclass\n"
+    assert out =~ "type\tunit\n"
 
     assert {2, _, err} = q.(["entries", "--view", "nope"])
     assert err =~ "--view must be one of augmented, code"

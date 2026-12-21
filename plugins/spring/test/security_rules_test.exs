@@ -183,7 +183,7 @@ defmodule SdmapSpring.SecurityRulesTest do
   test "chains without distinct @Order make all their links heuristic" do
     elements =
       map_elements(security_app_elements(), fn
-        %Element{type: "method", key: @config <> "#" <> _} = e ->
+        %Element{type: "function", key: @config <> "#" <> _} = e ->
           annotations =
             Enum.reject(
               e.attributes["annotations"] || [],

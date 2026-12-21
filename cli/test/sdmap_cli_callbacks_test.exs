@@ -58,7 +58,7 @@ defmodule SdmapCliCallbacksTest do
   end
 
   @commands [
-    ["query", "aspects", "class:io.sdmap.cb.Order"],
+    ["query", "aspects", "unit:io.sdmap.cb.Order"],
     ["query", "aspects", "io.sdmap.cb.Stamped#touch()V"],
     ["query", "chain", "io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;"],
     ["query", "chain", "io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;", "--view", "code"],

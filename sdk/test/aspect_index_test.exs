@@ -13,12 +13,12 @@ defmodule SdmapSdk.Aspect.IndexTest do
   # in an aspect class elsewhere; an operation that OrderService exposes.
   defp fixture do
     artifact = Element.new("artifact", "s", "app")
-    pkg = Element.new("package", "s", "org.shop.service", parent: artifact.id)
-    sub = Element.new("package", "s", "org.shop.service.internal", parent: pkg.id)
-    aop = Element.new("package", "s", "org.shop.aop", parent: artifact.id)
+    pkg = Element.new("namespace", "s", "org.shop.service", parent: artifact.id)
+    sub = Element.new("namespace", "s", "org.shop.service.internal", parent: pkg.id)
+    aop = Element.new("namespace", "s", "org.shop.aop", parent: artifact.id)
 
-    class = fn package, name -> Element.new("class", "s", name, parent: package.id) end
-    method = fn c, name -> Element.new("method", "s", c.key <> "#" <> name, parent: c.id) end
+    class = fn package, name -> Element.new("unit", "s", name, parent: package.id) end
+    method = fn c, name -> Element.new("function", "s", c.key <> "#" <> name, parent: c.id) end
 
     order = class.(pkg, "org.shop.service.OrderService")
     payment = class.(pkg, "org.shop.service.PaymentService")
@@ -100,12 +100,12 @@ defmodule SdmapSdk.Aspect.IndexTest do
 
   # A bean class with methods of every kind, added to the fixture's package.
   defp stock(f) do
-    stock = Element.new("class", "s", "org.shop.service.StockService", parent: f.pkg.id)
+    stock = Element.new("unit", "s", "org.shop.service.StockService", parent: f.pkg.id)
 
     method = fn name, access ->
       attributes = if access, do: %{"access" => access}, else: %{}
 
-      Element.new("method", "s", stock.key <> "#" <> name,
+      Element.new("function", "s", stock.key <> "#" <> name,
         parent: stock.id,
         attributes: attributes
       )
@@ -244,7 +244,7 @@ defmodule SdmapSdk.Aspect.IndexTest do
   test "lifecycle/2 gives the callbacks of the entities an access names, by event and phase" do
     f = fixture()
     table = Element.new("dataset", "s", "sql orders")
-    other = Element.new("class", "s", "org.shop.service.Other", parent: f.pkg.id)
+    other = Element.new("unit", "s", "org.shop.service.Other", parent: f.pkg.id)
     by_id = f.by_id |> Map.put(table.id, table) |> Map.put(other.id, other)
 
     callback = fn method, phase, events, order ->

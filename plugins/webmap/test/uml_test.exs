@@ -9,11 +9,11 @@ defmodule SdmapWebmap.UmlTest do
 
   defp input do
     artifact = Element.new("artifact", "s", "artifact", name: "app 1.0")
-    pkg = Element.new("package", "s", "com.x", parent: artifact.id, layers: ["java"])
+    pkg = Element.new("namespace", "s", "com.x", parent: artifact.id, layers: ["java"])
 
     classes =
       for name <- ["A", "B", "C"] do
-        Element.new("class", "s", "com.x." <> name,
+        Element.new("unit", "s", "com.x." <> name,
           name: name,
           parent: pkg.id,
           layers: ["java"],
@@ -24,7 +24,7 @@ defmodule SdmapWebmap.UmlTest do
     [a, b, c] = classes
 
     run =
-      Element.new("method", "s", "com.x.A#run()V",
+      Element.new("function", "s", "com.x.A#run()V",
         name: "run()",
         parent: a.id,
         layers: ["java"]
@@ -142,7 +142,7 @@ defmodule SdmapWebmap.UmlTest do
 
     # The bean is shown in place of its class; the search finds the class
     # where the bean is.
-    {{class_path, 0}, _} = entry_and_box(files, "class", "com.x.A")
+    {{class_path, 0}, _} = entry_and_box(files, "unit", "com.x.A")
     {{bean_path, 0}, _} = entry_and_box(files, "component", "com.x.A")
     assert class_path == bean_path
 
@@ -151,7 +151,7 @@ defmodule SdmapWebmap.UmlTest do
 
   test "locates the class at the top of a chain of representers" do
     files = files(with_representers(true))
-    {{class_path, 0}, _} = entry_and_box(files, "class", "com.x.A")
+    {{class_path, 0}, _} = entry_and_box(files, "unit", "com.x.A")
     {{service_path, 0}, search} = entry_and_box(files, "component", "grpc:A")
     assert class_path == service_path
     # The bean in the middle lies there too.
@@ -210,7 +210,7 @@ defmodule SdmapWebmap.UmlTest do
     run = Enum.find(base.elements, &(&1.key == "com.x.A#run()V"))
 
     method = fn class, key, name, access ->
-      Element.new("method", "s", key,
+      Element.new("function", "s", key,
         name: name,
         parent: class.id,
         layers: ["java"],
@@ -269,7 +269,7 @@ defmodule SdmapWebmap.UmlTest do
     run = Enum.find(base.elements, &(&1.key == "com.x.A#run()V"))
 
     method = fn class, key, name ->
-      Element.new("method", "s", key, name: name, parent: class.id, layers: ["java"])
+      Element.new("function", "s", key, name: name, parent: class.id, layers: ["java"])
     end
 
     # B stands in for the generated message class: it has newBuilder().
@@ -323,15 +323,15 @@ defmodule SdmapWebmap.UmlTest do
     address = "shop.v1.Pricing/GetQuote"
 
     stub =
-      Element.new("method", "s", "com.g.PricingStub#getQuote(Lshop/Basket;)Lshop/Quote;",
+      Element.new("function", "s", "com.g.PricingStub#getQuote(Lshop/Basket;)Lshop/Quote;",
         name: "getQuote(Basket)",
         attributes: %{"grpc" => %{"role" => "stub", "address" => address}}
       )
 
-    y = Element.new("method", "s", "com.x.B#y()V", name: "y()", parent: b.id, layers: ["java"])
+    y = Element.new("function", "s", "com.x.B#y()V", name: "y()", parent: b.id, layers: ["java"])
 
     handler =
-      Element.new("method", "s", "com.x.C#getQuote(Lshop/Basket;)V",
+      Element.new("function", "s", "com.x.C#getQuote(Lshop/Basket;)V",
         name: "getQuote(Basket)",
         parent: c.id,
         layers: ["java"]
@@ -406,7 +406,7 @@ defmodule SdmapWebmap.UmlTest do
     run = Enum.find(base.elements, &(&1.key == "com.x.A#run()V"))
 
     method = fn class, name, access ->
-      Element.new("method", "s", class.key <> "#" <> name <> "()V",
+      Element.new("function", "s", class.key <> "#" <> name <> "()V",
         name: name <> "()",
         parent: class.id,
         layers: ["java"],
@@ -462,7 +462,7 @@ defmodule SdmapWebmap.UmlTest do
     others = Enum.reject(base.elements, &(&1.key in ["com.x.A#run()V", "com.x.C"]))
 
     method = fn class, name, nodes ->
-      Element.new("method", "s", class.key <> "#" <> name <> "()V",
+      Element.new("function", "s", class.key <> "#" <> name <> "()V",
         name: name <> "()",
         parent: class.id,
         layers: ["java"],
@@ -526,7 +526,7 @@ defmodule SdmapWebmap.UmlTest do
     [a, b] = for k <- ["com.x.A", "com.x.B"], do: Enum.find(base.elements, &(&1.key == k))
 
     method = fn class, key, name, attributes ->
-      Element.new("method", "s", key,
+      Element.new("function", "s", key,
         name: name,
         parent: class.id,
         layers: ["java"],
@@ -583,7 +583,7 @@ defmodule SdmapWebmap.UmlTest do
     [a, b] = for k <- ["com.x.A", "com.x.B"], do: Enum.find(base.elements, &(&1.key == k))
 
     stub =
-      Element.new("class", "s", "com.x.B$Stub",
+      Element.new("unit", "s", "com.x.B$Stub",
         name: "B.Stub",
         parent: b.id,
         layers: ["java"],
@@ -591,7 +591,7 @@ defmodule SdmapWebmap.UmlTest do
       )
 
     make =
-      Element.new("method", "s", "com.x.B#make()V",
+      Element.new("function", "s", "com.x.B#make()V",
         name: "make()",
         parent: b.id,
         layers: ["java"],
@@ -599,7 +599,7 @@ defmodule SdmapWebmap.UmlTest do
       )
 
     serve =
-      Element.new("method", "s", "com.x.A#serve()V",
+      Element.new("function", "s", "com.x.A#serve()V",
         name: "serve()",
         parent: a.id,
         layers: ["java"],
@@ -678,7 +678,7 @@ defmodule SdmapWebmap.UmlTest do
     }
 
     method = fn class, key, name, attributes ->
-      Element.new("method", "s", key,
+      Element.new("function", "s", key,
         name: name,
         parent: class.id,
         layers: ["java"],
@@ -989,7 +989,7 @@ defmodule SdmapWebmap.UmlTest do
     a = Enum.find(base.elements, &(&1.key == "com.x.A"))
 
     on =
-      Element.new("method", "s", "com.x.A#on()V",
+      Element.new("function", "s", "com.x.A#on()V",
         name: "on()",
         parent: a.id,
         layers: ["java"],

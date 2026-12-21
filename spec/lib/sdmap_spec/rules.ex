@@ -148,16 +148,16 @@ defmodule SdmapSpec.Rules do
       contract_errors(elements) ++
       realization_errors(elements, links) ++
       typed_errors(elements, links, "binds", "config_property", "config_source") ++
-      typed_errors(elements, links, "maps", "class", "dataset") ++
-      typed_errors(elements, links, "reads_resource", "method", "resource_file") ++
-      typed_errors(elements, links, "copies", "class", "class") ++
-      typed_errors(elements, links, "derives", "class", "class") ++
+      typed_errors(elements, links, "maps", "unit", "dataset") ++
+      typed_errors(elements, links, "reads_resource", "function", "resource_file") ++
+      typed_errors(elements, links, "copies", "unit", "unit") ++
+      typed_errors(elements, links, "derives", "unit", "unit") ++
       matches_errors(elements, links) ++
       intercepts_errors(elements, links) ++
       aspect_errors(elements) ++
       Ui.errors(elements, links) ++
-      typed_errors(elements, links, "overrides", "method", "method") ++
-      typed_errors(elements, links, "implements", "method", "method") ++
+      typed_errors(elements, links, "overrides", "function", "function") ++
+      typed_errors(elements, links, "implements", "function", "function") ++
       overrides_errors(links) ++
       lines_errors(links) ++
       field_pair_errors(links) ++
@@ -257,7 +257,7 @@ defmodule SdmapSpec.Rules do
   end
 
   defp overrides_error(%{"from" => id, "to" => id}, path),
-    do: [{path <> "/to", "must not be the method that links to it"}]
+    do: [{path <> "/to", "must not be the function that links to it"}]
 
   defp overrides_error(%{"type" => "overrides", "attributes" => %{"lambda" => _}}, path),
     do: [{path <> "/attributes/lambda", "is only for implements links"}]
@@ -465,11 +465,11 @@ defmodule SdmapSpec.Rules do
         do: {"/links/#{index}", "must lead from #{article(from_type)} to #{article(to_type)}"}
   end
 
-  @intercepts_from ~w(method component)
-  @intercepts_to ~w(method artifact library package class component operation channel dataset trigger)
+  @intercepts_from ~w(function component)
+  @intercepts_to ~w(function artifact library namespace unit component operation channel dataset trigger)
   @contract_types ~w(operation channel dataset trigger)
-  @scoped ~w(artifact library package)
-  @method_scoped ~w(artifact library package class)
+  @scoped ~w(artifact library namespace)
+  @method_scoped ~w(artifact library namespace unit)
 
   defp intercepts_errors(elements, links) do
     types = Map.new(elements, &{&1["id"], &1["type"]})
@@ -487,9 +487,9 @@ defmodule SdmapSpec.Rules do
     contract? = to in @contract_types
 
     [
-      from not in @intercepts_from && "must lead from a method or a component",
+      from not in @intercepts_from && "must lead from a function or a component",
       to not in @intercepts_to &&
-        "must lead to a method, an artifact, a library, a package, a class, a component or a contract other than a config_source",
+        "must lead to a function, an artifact, a library, a namespace, a unit, a component or a contract other than a config_source",
       (contract? and not side?) && "must have a side when it leads to a contract",
       (side? and not contract?) && "must have a side only when it leads to a contract",
       (Map.has_key?(attributes, "event") and attributes["mechanism"] != "callback") &&
@@ -518,10 +518,10 @@ defmodule SdmapSpec.Rules do
         "must name scope.represented_by or scope.methods"
 
       represented_by != nil and to not in @scoped ->
-        "must have scope.represented_by only when it leads to an artifact, a library or a package"
+        "must have scope.represented_by only when it leads to an artifact, a library or a namespace"
 
       methods != nil and to not in @method_scoped ->
-        "must have scope.methods only when it leads to an artifact, a library, a package or a class"
+        "must have scope.methods only when it leads to an artifact, a library, a namespace or a unit"
 
       true ->
         represented_by_error(represented_by) || methods_error(methods)
@@ -554,6 +554,7 @@ defmodule SdmapSpec.Rules do
         do: {"/elements/#{index}/attributes/aspect/concerns", "must be sorted"}
   end
 
+  defp article("unit"), do: "a unit"
   defp article(<<vowel, _::binary>> = type) when vowel in ~c"aeiou", do: "an " <> type
   defp article(type), do: "a " <> type
 

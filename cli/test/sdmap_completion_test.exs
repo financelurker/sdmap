@@ -195,7 +195,7 @@ defmodule SdmapCompletionTest do
       "new C"* | "new c"*) printf 'new CleanupJob()\n' ;;
       org*) printf 'org.x.A\norg.x.B\n# 300 results, showing 2; common prefix:\torg.x.\n' ;;
       O) printf 'Owner\n# 300 results, showing 1; common prefix:\to\n' ;;
-      class:*) printf 'class:org.x.Foo\n' ;;
+      unit:*) printf 'unit:org.x.Foo\n' ;;
       it*) printf "it's\n" ;;
     esac
     """)
@@ -293,8 +293,8 @@ defmodule SdmapCompletionTest do
 
     # Bash ends a word at a colon: only what follows it is replaced.
     assert complete_line(
-             "sdmap query show class:o",
-             ["sdmap", "query", "show", "class", ":", "o"],
+             "sdmap query show unit:o",
+             ["sdmap", "query", "show", "unit", ":", "o"],
              dir,
              bin
            ) ==

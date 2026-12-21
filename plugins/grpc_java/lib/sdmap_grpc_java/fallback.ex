@@ -50,7 +50,7 @@ defmodule SdmapGrpcJava.Fallback do
   def fills, do: ["carries:grpc", "operation:grpc", "requests:grpc"]
 
   @impl true
-  def reads, do: ["artifact", "data_type", "method", "method.grpc"]
+  def reads, do: ["artifact", "data_type", "function", "function.grpc"]
 
   @doc "Applies if a method calls gRPC methods on stubs."
   @impl true
@@ -113,7 +113,7 @@ defmodule SdmapGrpcJava.Fallback do
      }}
   end
 
-  defp requests?(%Element{type: "method", attributes: %{"grpc" => %{"requests" => [_ | _]}}}),
+  defp requests?(%Element{type: "function", attributes: %{"grpc" => %{"requests" => [_ | _]}}}),
     do: true
 
   defp requests?(_element), do: false

@@ -95,9 +95,9 @@ defmodule SdmapSpec.UiTest do
           }
         ]
       }),
-      el(:owner, "class", "org.example.Owner", :artifact, %{}),
-      el(:controller, "method", "OwnerController#processUpdateOwnerForm", :artifact, %{}),
-      el(:it, "method", "EditOwnerIT#saves", :artifact, %{}),
+      el(:owner, "unit", "org.example.Owner", :artifact, %{}),
+      el(:controller, "function", "OwnerController#processUpdateOwnerForm", :artifact, %{}),
+      el(:it, "function", "EditOwnerIT#saves", :artifact, %{}),
       contract(:operation, "operation", "call", "http", nil, "POST /owners/{}/edit", %{}),
       contract(:owners_table, "dataset", "data", "sql", "petclinic", "owners", %{}),
       contract(
@@ -284,12 +284,12 @@ defmodule SdmapSpec.UiTest do
       assert errors(add_link(:nav, "offers", :find_owners)) == []
 
       assert errors(add_link(:operation, "offers", :find_owners)) == [
-               "must lead from a screen, an area, a ui_element or a method",
+               "must lead from a screen, an area, a ui_element or a function",
                "must lead from an element that is not a contract"
              ]
 
       assert errors(add_link(:artifact, "offers", :find_owners)) ==
-               ["must lead from a screen, an area, a ui_element or a method"]
+               ["must lead from a screen, an area, a ui_element or a function"]
 
       assert errors(add_link(:save, "offers", :operation)) ==
                ["must lead to a contract of the concept interaction"]
@@ -380,11 +380,11 @@ defmodule SdmapSpec.UiTest do
 
       assert errors(add_link(:find_owners, "carries", :details, %{"input" => ["lastName"]})) ==
                [
-                 "must lead from an operation to a data_type, or from an interaction to a class or a data_type"
+                 "must lead from an operation to a data_type, or from an interaction to a unit or a data_type"
                ]
 
       assert errors(add_link(:operation, "carries", :owner, %{"input" => ["lastName"]})) == [
-               "must lead from an operation to a data_type, or from an interaction to a class or a data_type"
+               "must lead from an operation to a data_type, or from an interaction to a unit or a data_type"
              ]
     end
 
@@ -420,10 +420,10 @@ defmodule SdmapSpec.UiTest do
       assert errors(add_link(:form, "presents", :owner, %{"object_errors" => "some"})) != []
 
       assert errors(add_link(:controller, "presents", :owner, %{"shows" => ["lastName"]})) ==
-               ["must lead from a screen, an area or a ui_element to a class or a data_type"]
+               ["must lead from a screen, an area or a ui_element to a unit or a data_type"]
 
       assert errors(add_link(:form, "presents", :owners_table, %{"shows" => ["last_name"]})) ==
-               ["must lead from a screen, an area or a ui_element to a class or a data_type"]
+               ["must lead from a screen, an area or a ui_element to a unit or a data_type"]
 
       assert errors(add_link(:form, "presents", :owner, %{"shows" => ["b", "a"]})) ==
                ["must be sorted"]

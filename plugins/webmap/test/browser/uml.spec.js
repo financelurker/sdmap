@@ -454,7 +454,7 @@ test.describe("sample-app", () => {
     const bean = await page.evaluate(() => {
       const entries = SDMAP_UML.searchIndex().entries;
       const at = entries.findIndex((e) => e[1] === "component" && e[0] === "OwnerService");
-      const classes = entries.filter((e) => e[1] === "class" && e[0] === "OwnerService").length;
+      const classes = entries.filter((e) => e[1] === "unit" && e[0] === "OwnerService").length;
       return { at, classes };
     });
     expect(bean.at).toBeGreaterThanOrEqual(0);
@@ -470,7 +470,7 @@ test.describe("sample-app", () => {
     await expect(page.locator("#uml-panel svg")).toHaveCount(0);
     // A search hit on the class goes to its bean.
     await page.fill("#uml-search", "OwnerService");
-    await page.locator("#uml-results li").filter({ hasText: "class" }).first().click();
+    await page.locator("#uml-results li").filter({ hasText: "unit" }).first().click();
     await settle(page);
     await expect(page.locator("#uml-panel h2")).toHaveText("OwnerService");
     await expect(page.locator("#uml-panel .type").first()).toContainText("component");
@@ -1215,7 +1215,7 @@ test.describe("pipelines", () => {
   // The words of the pipeline in the method's activity, zoomed in until
   // its filters are readable.
   async function pipelineWords(page, method, nth) {
-    expect(await flyTo(page, await numberOf(page, method, "method"))).toBe(true);
+    expect(await flyTo(page, await numberOf(page, method, "function"))).toBe(true);
     const tube = page.locator("rect.act-node.kind-pipeline");
     for (let i = 0; i < 6 && (await tube.count()) <= nth; i++) await zoomIn(page, 2);
     await zoomToNode(page, "rect.act-node.kind-pipeline >> nth=" + nth);
@@ -1266,7 +1266,7 @@ test.describe("pipelines", () => {
 
   test("shows a lambda handed to a call as a chip on that call, whose body opens there", async ({ page }) => {
     const errors = await open(page, "pipelines");
-    expect(await flyTo(page, await numberOf(page, "confirm(Order)", "method"))).toBe(true);
+    expect(await flyTo(page, await numberOf(page, "confirm(Order)", "function"))).toBe(true);
     const step = "rect.act-node.kind-internal";
     for (let i = 0; i < 6 && (await page.locator(step).count()) === 0; i++) await zoomIn(page, 2);
     await zoomToNode(page, step);
@@ -2233,7 +2233,7 @@ test.describe("large", () => {
     // still too small to make out and stay hidden.
     const code = await page.evaluate(() => {
       const ix = SDMAP_UML.searchIndex();
-      const n = ix.entries.findIndex((e) => e[1] === "package");
+      const n = ix.entries.findIndex((e) => e[1] === "namespace");
       // The component, Code and com.example, which holds the packages.
       return ix.paths[ix.entries[n][3]].slice(0, 3);
     });

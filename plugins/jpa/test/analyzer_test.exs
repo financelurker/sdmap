@@ -115,7 +115,7 @@ defmodule SdmapJpa.AnalyzerTest do
   end
 
   test "audit tables take the configured prefix and suffix and join entities of one table" do
-    class = fn key -> SdmapSdk.Element.new("class", "app", key, name: key) end
+    class = fn key -> SdmapSdk.Element.new("unit", "app", key, name: key) end
     book = class.("p.Book")
     gadget = class.("p.Gadget")
     product = %{name: "product", schema: nil, columns: [], primary_key: ["id"]}
@@ -253,7 +253,7 @@ defmodule SdmapJpa.AnalyzerTest do
 
   test "applies to an artifact with an entity or a JPA library, whose XML may map entities" do
     assert Analyzer.applies?(input())
-    plain = Enum.reject(shop_elements(), &(&1.type == "class"))
+    plain = Enum.reject(shop_elements(), &(&1.type == "unit"))
     refute Analyzer.applies?(%{elements: plain})
 
     hibernate = %SdmapSdk.Element{

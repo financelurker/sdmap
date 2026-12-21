@@ -149,10 +149,10 @@ defmodule SdmapSdk.Aspect.Index do
       %Element{type: type} when type in @contracts ->
         id |> access.intercepts_to.() |> outside_in()
 
-      %Element{type: "class"} = class ->
+      %Element{type: "unit"} = class ->
         id |> access.intercepts_to.() |> Enum.filter(&objects?(&1, class)) |> outside_in()
 
-      %Element{type: "method"} = method ->
+      %Element{type: "function"} = method ->
         [id]
         |> above(access, %{})
         |> Enum.flat_map(access.intercepts_to)
@@ -264,7 +264,7 @@ defmodule SdmapSdk.Aspect.Index do
   # The callbacks of a class that the lifecycle names, at its events.
   defp callbacks(access, id, events) do
     case access.element.(id) do
-      %Element{type: "class", key: key} when is_map_key(events, key) ->
+      %Element{type: "unit", key: key} when is_map_key(events, key) ->
         access |> resolve(id) |> Enum.filter(&at?(&1, events[key]))
 
       _ ->
@@ -328,7 +328,7 @@ defmodule SdmapSdk.Aspect.Index do
     else
       seen = Map.put(seen, id, true)
       next = Map.get(index.children, id, []) ++ Map.get(index.represents, id, [])
-      acc = if match?(%{type: "method"}, index.by_id[id]), do: [id | acc], else: acc
+      acc = if match?(%{type: "function"}, index.by_id[id]), do: [id | acc], else: acc
       walk(next ++ rest, index, seen, acc)
     end
   end
@@ -366,7 +366,7 @@ defmodule SdmapSdk.Aspect.Index do
   with `initializers: false` it is no constructor or static initializer.
   """
   @spec counts?(Element.t(), map()) :: boolean()
-  def counts?(%Element{type: "method"} = method, rules) when is_map(rules) do
+  def counts?(%Element{type: "function"} = method, rules) when is_map(rules) do
     access = method.attributes["access"]
 
     rules != %{} and
@@ -399,7 +399,7 @@ defmodule SdmapSdk.Aspect.Index do
 
   defp matches?(_element, _wanted), do: false
 
-  defp objects?(%Link{attributes: %{"mechanism" => "callback"}}, %Element{type: "class"}),
+  defp objects?(%Link{attributes: %{"mechanism" => "callback"}}, %Element{type: "unit"}),
     do: true
 
   defp objects?(_link, _element), do: false

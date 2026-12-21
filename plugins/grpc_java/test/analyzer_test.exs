@@ -148,7 +148,7 @@ defmodule SdmapGrpcJava.AnalyzerTest do
     assert Analyzer.applies?(%{elements: without_library})
 
     refute Analyzer.applies?(%{
-             elements: Enum.reject(app_elements(), &(&1.type in ["library", "class"]))
+             elements: Enum.reject(app_elements(), &(&1.type in ["library", "unit"]))
            })
   end
 
@@ -322,7 +322,7 @@ defmodule SdmapGrpcJava.AnalyzerTest do
     intercepts =
       for l <- c.links, l.type == "intercepts" do
         method = by_id[l.from]
-        assert %{type: "method", name: "interceptCall" <> _} = method
+        assert %{type: "function", name: "interceptCall" <> _} = method
 
         assert %{"stage" => "transport", "mechanism" => "pipeline", "phase" => "around"} =
                  l.attributes

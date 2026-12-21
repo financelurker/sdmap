@@ -246,7 +246,7 @@ defmodule SdmapSpring.Analyzer do
       "binds",
       "carries",
       "channel",
-      "class.spring",
+      "unit.spring",
       "component",
       "config_property",
       "config_source",
@@ -258,7 +258,7 @@ defmodule SdmapSpring.Analyzer do
       "injects",
       "intercepts",
       "listens",
-      "method.spring",
+      "function.spring",
       "operation",
       "publishes",
       "reads",
@@ -285,19 +285,19 @@ defmodule SdmapSpring.Analyzer do
     do: [
       "artifact",
       "calls",
-      "class",
-      "class.grpc",
-      "class.jpa",
+      "unit",
+      "unit.grpc",
+      "unit.jpa",
       "component",
       "data_type",
       "dataset",
       "exposes:grpc",
       "library",
       "maps",
-      "method",
-      "method.grpc",
+      "function",
+      "function.grpc",
       "operation",
-      "package",
+      "namespace",
       "requests:grpc"
     ]
 
@@ -316,7 +316,7 @@ defmodule SdmapSpring.Analyzer do
       %{type: "library"} = library ->
         spring_library?(library)
 
-      %{type: "class", attributes: %{"annotations" => annotations}} ->
+      %{type: "unit", attributes: %{"annotations" => annotations}} ->
         spring_annotation?(annotations)
 
       _ ->
@@ -1616,7 +1616,7 @@ defmodule SdmapSpring.Analyzer do
   # that builds it.
   defp interceptor_thing(i, by_id, existing) do
     represented =
-      if i.element.type == "class",
+      if i.element.type == "unit",
         do: SdmapSdk.Grpc.representative(i.element, by_id, existing),
         else: i.element
 
@@ -1985,7 +1985,8 @@ defmodule SdmapSpring.Analyzer do
 
   defp represented(java, key),
     do:
-      java.types[key] || java.by_id[SdmapSpec.Id.element_id("method", java.artifact.source, key)]
+      java.types[key] ||
+        java.by_id[SdmapSpec.Id.element_id("function", java.artifact.source, key)]
 
   # The method whose code runs: a lambda's body, else the method `runs`
   # of the interceptor's class, if the map holds it; else the
@@ -2007,7 +2008,7 @@ defmodule SdmapSpring.Analyzer do
           end
 
         key ->
-          java.by_id[SdmapSpec.Id.element_id("method", java.artifact.source, key)]
+          java.by_id[SdmapSpec.Id.element_id("function", java.artifact.source, key)]
       end
 
     case method do

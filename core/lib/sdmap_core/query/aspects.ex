@@ -49,13 +49,13 @@ defmodule SdmapCore.Query.Aspects do
   reaches `target`, from the outside in.
   """
   @spec interceptors(Link.t(), Element.t(), Element.t(), Resolver.access()) :: [Link.t()]
-  def interceptors(link, %Element{type: "method"} = target, from, access) do
+  def interceptors(link, %Element{type: "function"} = target, from, access) do
     offered =
       if contract?(from),
         do: link.to |> then(&Resolver.resolve(access, &1)) |> side("in"),
         else: []
 
-    caller = if from.type == "method", do: from.parent
+    caller = if from.type == "function", do: from.parent
 
     own =
       access

@@ -10,9 +10,9 @@ defmodule SdmapSdk.SetupTest do
 
   defp example do
     artifact = Element.new("artifact", "s", "app")
-    class = Element.new("class", "s", "p.Client", parent: artifact.id)
-    init = Element.new("method", "s", "p.Client#<init>()V", parent: class.id)
-    other = Element.new("method", "s", "p.Client#other()V", parent: class.id)
+    class = Element.new("unit", "s", "p.Client", parent: artifact.id)
+    init = Element.new("function", "s", "p.Client#<init>()V", parent: class.id)
+    other = Element.new("function", "s", "p.Client#other()V", parent: class.id)
 
     thing = fn key, kind, methods ->
       %{

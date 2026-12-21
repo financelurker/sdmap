@@ -1,18 +1,18 @@
-$ sdmap query aspects class:io.sdmap.cb.Order
-intercepted	io.sdmap.cb.Order	method	io.sdmap.cb.AuditTrail#stamp(Ljava/lang/Object;)V	stamp(Object)	97e7ae80734e	(invocation, after_returning)	mechanism callback	event persist	binding registration	order 0
+$ sdmap query aspects unit:io.sdmap.cb.Order
+intercepted	io.sdmap.cb.Order	function	io.sdmap.cb.AuditTrail#stamp(Ljava/lang/Object;)V	stamp(Object)	3997dc0c48cc	(invocation, after_returning)	mechanism callback	event persist	binding registration	order 0
 intercepted	io.sdmap.cb.Order	component	aspect spring_data audit	Spring Data auditing	d8932c2eed8d	(invocation, before)	mechanism callback	event persist, update	binding registration	order 1
-intercepted	io.sdmap.cb.Order	method	io.sdmap.cb.OrderListener#check(Lio/sdmap/cb/Order;)V	check(Order)	3712d66fe962	(invocation, before)	mechanism callback	event persist, update	binding registration	order 2
-intercepted	io.sdmap.cb.Order	method	io.sdmap.cb.OrderListener#created(Lio/sdmap/cb/Order;)V	created(Order)	a44d2cae4096	(invocation, after_returning)	mechanism callback	event persist	binding registration	order 3
-intercepted	io.sdmap.cb.Order	method	io.sdmap.cb.OrderListener#mixed(Lio/sdmap/cb/Order;)V	mixed(Order)	443c6dba266e	(invocation, around)	mechanism callback	event persist, update	binding registration	order 4
-intercepted	io.sdmap.cb.Order	method	io.sdmap.cb.OrderListener#removing(Ljava/lang/Object;)V	removing(Object)	130482cadde7	(invocation, before)	mechanism callback	event remove	binding registration	order 5
-intercepted	io.sdmap.cb.Order	method	io.sdmap.cb.Stamped#touch()V	touch()	839973b21b31	(invocation, before)	mechanism callback	event update	binding annotation	order 6
-intercepted	io.sdmap.cb.Order	method	io.sdmap.cb.Order#loaded()V	loaded()	9e8ff916aaf2	(invocation, after_returning)	mechanism callback	event load	binding annotation	order 7
-intercepted	io.sdmap.cb.Order	method	io.sdmap.cb.Order#number()V	number()	30f1823808e9	(invocation, before)	mechanism callback	event persist	binding annotation	order 8
+intercepted	io.sdmap.cb.Order	function	io.sdmap.cb.OrderListener#check(Lio/sdmap/cb/Order;)V	check(Order)	12c5c5d57286	(invocation, before)	mechanism callback	event persist, update	binding registration	order 2
+intercepted	io.sdmap.cb.Order	function	io.sdmap.cb.OrderListener#created(Lio/sdmap/cb/Order;)V	created(Order)	1bb652d08583	(invocation, after_returning)	mechanism callback	event persist	binding registration	order 3
+intercepted	io.sdmap.cb.Order	function	io.sdmap.cb.OrderListener#mixed(Lio/sdmap/cb/Order;)V	mixed(Order)	b3f0ff619f45	(invocation, around)	mechanism callback	event persist, update	binding registration	order 4
+intercepted	io.sdmap.cb.Order	function	io.sdmap.cb.OrderListener#removing(Ljava/lang/Object;)V	removing(Object)	4727b9db0620	(invocation, before)	mechanism callback	event remove	binding registration	order 5
+intercepted	io.sdmap.cb.Order	function	io.sdmap.cb.Stamped#touch()V	touch()	1f9b4a7bac43	(invocation, before)	mechanism callback	event update	binding annotation	order 6
+intercepted	io.sdmap.cb.Order	function	io.sdmap.cb.Order#loaded()V	loaded()	888f972545b7	(invocation, after_returning)	mechanism callback	event load	binding annotation	order 7
+intercepted	io.sdmap.cb.Order	function	io.sdmap.cb.Order#number()V	number()	cebcbb625943	(invocation, before)	mechanism callback	event persist	binding annotation	order 8
 intercepted	io.sdmap.cb.Order	component	aspect hibernate_envers audit	Hibernate Envers	2b4f1df61eab	(invocation, after_returning)	mechanism callback	event persist, remove, update	binding annotation
 
 $ sdmap query aspects io.sdmap.cb.Stamped#touch()V
-intercepts	class	io.sdmap.cb.Customer	Customer	107b8ca106f3
-intercepts	class	io.sdmap.cb.Order	Order	ca32489d5c70
+intercepts	unit	io.sdmap.cb.Customer	Customer	b926abaf5000
+intercepts	unit	io.sdmap.cb.Order	Order	9a5bee3d0e43
 
 $ sdmap query chain io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;
 writes	dataset	sql io.sdmap:callbacks-app order_lines	order_lines	7aafc0f01bd9	always	(ends the chain)
@@ -22,20 +22,20 @@ writes	dataset	sql io.sdmap:callbacks-app revinfo	REVINFO	78dbe1010829	(conditio
 writes	dataset	sql io.sdmap:callbacks-app orders_aud	orders_AUD	301fc902a30c	always	(ends the chain)
 
 $ sdmap query chain io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order; --view code
-calls	method	io.sdmap.cb.Order#<init>()V	Order()	0c847b52982f
-  calls	method	io.sdmap.cb.Stamped#<init>()V	Stamped()	69715e4be846
-calls	method	io.sdmap.cb.OrderRepository#save(Ljava/lang/Object;)Ljava/lang/Object;	save(Object)	6aba1cfcc165
-  intercepts	method	io.sdmap.cb.OrderLine#priced()V	priced()	c33eeaa52499	(invocation, before)
+calls	function	io.sdmap.cb.Order#<init>()V	Order()	53110349e89f
+  calls	function	io.sdmap.cb.Stamped#<init>()V	Stamped()	b3c86156094a
+calls	function	io.sdmap.cb.OrderRepository#save(Ljava/lang/Object;)Ljava/lang/Object;	save(Object)	eccbbaae40b3
+  intercepts	function	io.sdmap.cb.OrderLine#priced()V	priced()	94f7452bcca5	(invocation, before)
   writes	dataset	sql io.sdmap:callbacks-app order_lines	order_lines	7aafc0f01bd9	(ends the chain)
   intercepts	component	aspect spring_data audit	Spring Data auditing	d8932c2eed8d	(invocation, before)
-  intercepts	method	io.sdmap.cb.OrderListener#check(Lio/sdmap/cb/Order;)V	check(Order)	3712d66fe962	(invocation, before)
-  intercepts	method	io.sdmap.cb.OrderListener#mixed(Lio/sdmap/cb/Order;)V	mixed(Order)	443c6dba266e	(invocation, around)
-  intercepts	method	io.sdmap.cb.Stamped#touch()V	touch()	839973b21b31	(invocation, before)
-  intercepts	method	io.sdmap.cb.Order#number()V	number()	30f1823808e9	(invocation, before)
+  intercepts	function	io.sdmap.cb.OrderListener#check(Lio/sdmap/cb/Order;)V	check(Order)	12c5c5d57286	(invocation, before)
+  intercepts	function	io.sdmap.cb.OrderListener#mixed(Lio/sdmap/cb/Order;)V	mixed(Order)	b3f0ff619f45	(invocation, around)
+  intercepts	function	io.sdmap.cb.Stamped#touch()V	touch()	1f9b4a7bac43	(invocation, before)
+  intercepts	function	io.sdmap.cb.Order#number()V	number()	cebcbb625943	(invocation, before)
   writes	dataset	sql io.sdmap:callbacks-app orders	orders	d63b6e62ca4f	(ends the chain)
-  intercepts	method	io.sdmap.cb.AuditTrail#stamp(Ljava/lang/Object;)V	stamp(Object)	97e7ae80734e	(invocation, after_returning)
-  intercepts	method	io.sdmap.cb.OrderListener#created(Lio/sdmap/cb/Order;)V	created(Order)	a44d2cae4096	(invocation, after_returning)
-    calls	method	io.sdmap.cb.Order#getStatus()Ljava/lang/String;	getStatus()	af8642998fc8
+  intercepts	function	io.sdmap.cb.AuditTrail#stamp(Ljava/lang/Object;)V	stamp(Object)	3997dc0c48cc	(invocation, after_returning)
+  intercepts	function	io.sdmap.cb.OrderListener#created(Lio/sdmap/cb/Order;)V	created(Order)	1bb652d08583	(invocation, after_returning)
+    calls	function	io.sdmap.cb.Order#getStatus()Ljava/lang/String;	getStatus()	63eb8c50e18a
     writes	dataset	sql io.sdmap:callbacks-app order_log	order_log	5205ab814f63	(ends the chain)
   intercepts	component	aspect hibernate_envers audit	Hibernate Envers	2b4f1df61eab	(invocation, after_returning)
     writes	dataset	sql io.sdmap:callbacks-app revinfo	REVINFO	78dbe1010829	(ends the chain)
@@ -47,7 +47,7 @@ writes	dataset	sql io.sdmap:callbacks-app orders	orders	d63b6e62ca4f	always	(end
 $ sdmap query impact io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;
 ## element
 
-- «method» OrderService.place
+- «function» OrderService.place
 - source: app
 
 ## triggered by
@@ -65,7 +65,7 @@ $ sdmap query impact io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;
 $ sdmap query impact io.sdmap.cb.OrderService#cancel(J)V
 ## element
 
-- «method» OrderService.cancel
+- «function» OrderService.cancel
 - source: app
 
 ## triggered by

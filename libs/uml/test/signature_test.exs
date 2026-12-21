@@ -12,7 +12,7 @@ defmodule SdmapUml.SignatureTest do
   defp method(key, name, attributes),
     do: %Element{
       id: key,
-      type: "method",
+      type: "function",
       key: key,
       name: name,
       source: "s",
@@ -68,7 +68,7 @@ defmodule SdmapUml.SignatureTest do
   end
 
   test "any other element keeps its name" do
-    e = %Element{id: "c", type: "class", key: "a.B", name: "B", source: "s"}
+    e = %Element{id: "c", type: "unit", key: "a.B", name: "B", source: "s"}
     assert Signature.label(e) == "B"
   end
 end

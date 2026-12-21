@@ -17,7 +17,7 @@ defmodule SdmapSpring.ProjectionsTest do
   defp class(key, kind, fields, attributes \\ %{}),
     do: %Element{
       id: "class " <> key,
-      type: "class",
+      type: "unit",
       key: key,
       name: key,
       source: "s",
@@ -32,7 +32,7 @@ defmodule SdmapSpring.ProjectionsTest do
   defp method(class, sig, attributes \\ %{}),
     do: %Element{
       id: "method " <> class <> "#" <> sig,
-      type: "method",
+      type: "function",
       key: class <> "#" <> sig,
       name: sig |> String.split("(") |> hd(),
       source: "s",

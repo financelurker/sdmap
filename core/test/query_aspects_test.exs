@@ -29,15 +29,15 @@ defmodule SdmapCore.QueryAspectsTest do
 
   defp method(class, name, access \\ ["public"]),
     do:
-      el("method", "#{class.key}##{name}()V",
+      el("function", "#{class.key}##{name}()V",
         name: "#{name}()",
         parent: class.id,
         attributes: %{"access" => access}
       )
 
   def map do
-    package = el("package", "o", name: "o")
-    class = &el("class", "o." <> &1, name: &1, parent: package.id)
+    package = el("namespace", "o", name: "o")
+    class = &el("unit", "o." <> &1, name: &1, parent: package.id)
 
     [controller, service, aspect, filter, order] =
       Enum.map(~w(Controller Service AuditAspect Filter Order), class)
@@ -139,7 +139,7 @@ defmodule SdmapCore.QueryAspectsTest do
 
   test "a call leaves code through the code that intercepts its client, then its contract" do
     m = map()
-    client_class = el("class", "o.Client", name: "Client")
+    client_class = el("unit", "o.Client", name: "Client")
     sign = method(client_class, "sign")
     trace = method(client_class, "trace")
     channel = el("component", "grpc_java channel payments", name: "payments")
@@ -203,8 +203,8 @@ defmodule SdmapCore.QueryAspectsTest do
   ## writes it with SQL. Order.stamp runs before an Order is stored,
   ## Listener.logged after, and logged writes order_log.
   defp callbacks_map do
-    package = el("package", "o", name: "o")
-    class = &el("class", "o." <> &1, name: &1, parent: package.id)
+    package = el("namespace", "o", name: "o")
+    class = &el("unit", "o." <> &1, name: &1, parent: package.id)
     [store, order, listener] = Enum.map(~w(Store Order Listener), class)
 
     save = method(store, "save")
@@ -279,7 +279,7 @@ defmodule SdmapCore.QueryAspectsTest do
   defp envers_map do
     m = callbacks_map()
     [package | _] = m.elements
-    customer = el("class", "o.Customer", name: "Customer", parent: package.id)
+    customer = el("unit", "o.Customer", name: "Customer", parent: package.id)
     envers = el("component", "aspect hibernate_envers audit", name: "Hibernate Envers")
     order = Enum.find(m.elements, &(&1.key == "o.Order"))
 
@@ -364,7 +364,7 @@ defmodule SdmapCore.QueryAspectsTest do
     assert Enum.map(r.places.items, & &1.name) == ["check()", "place()"]
 
     # A class: each of its methods; the private one has none.
-    {:ok, r} = both(m, &Query.aspects(&1, &2, "class:o.Service", limit: 2))
+    {:ok, r} = both(m, &Query.aspects(&1, &2, "unit:o.Service", limit: 2))
     assert r.interceptors.total == 3
     assert length(r.interceptors.items) == 2
 
@@ -372,7 +372,7 @@ defmodule SdmapCore.QueryAspectsTest do
     assert Enum.map(r.interceptors.items, & &1.code.name) == ["guard()"]
 
     # A callback stands for the objects of a class, not for its methods.
-    {:ok, r} = both(m, &Query.aspects(&1, &2, "class:o.Order", []))
+    {:ok, r} = both(m, &Query.aspects(&1, &2, "unit:o.Order", []))
 
     assert Enum.map(r.interceptors.items, &{&1.place.name, &1.code.name}) == [
              {"Order", "stamp()"}
@@ -390,8 +390,8 @@ defmodule SdmapCore.QueryAspectsTest do
       "POST /orders",
       "o.Service#place()V",
       "o.AuditAspect#audit()V",
-      "class:o.Service",
-      "class:o.Order"
+      "unit:o.Service",
+      "unit:o.Order"
     ]
 
     answers = fn elements, links ->

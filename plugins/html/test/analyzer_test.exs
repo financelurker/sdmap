@@ -707,7 +707,7 @@ defmodule SdmapHtmlAnalyzer.AnalyzerTest do
     test "each namespace of the application gets an offer" do
       elements = input().elements
 
-      [method | _] = for e <- elements, e.type == "method", do: e
+      [method | _] = for e <- elements, e.type == "function", do: e
       artifact = Enum.find(elements, &(&1.type == "artifact"))
 
       other =
@@ -1076,7 +1076,7 @@ defmodule SdmapHtmlAnalyzer.AnalyzerTest do
 
   describe "information" do
     setup do
-      owner = Element.new("class", "app", "org.example.Owner", name: "Owner")
+      owner = Element.new("unit", "app", "org.example.Owner", name: "Owner")
       input = input(dialects: [{Information, %{}}], elements: elements() ++ [owner])
       %{input: input, c: analyze(input), owner: owner}
     end

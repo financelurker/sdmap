@@ -13,7 +13,7 @@ defmodule SdmapWebmap.ActivityTest do
   # bean, and a table (7) that the helper reads.
   defp env do
     svc =
-      Element.new("class", "s", "com.x.Svc",
+      Element.new("unit", "s", "com.x.Svc",
         name: "Svc",
         attributes: %{
           "fields" => [
@@ -24,11 +24,11 @@ defmodule SdmapWebmap.ActivityTest do
         }
       )
 
-    repo = Element.new("class", "s", "com.x.Repo", name: "Repo")
-    item = Element.new("class", "s", "com.x.Item", name: "Item")
-    save = Element.new("method", "s", "com.x.Repo#save()V", name: "save()", parent: repo.id)
-    helper = Element.new("method", "s", "com.x.Svc#helper()V", name: "helper()", parent: svc.id)
-    run = Element.new("method", "s", "com.x.Svc#run()V", name: "run()", parent: svc.id)
+    repo = Element.new("unit", "s", "com.x.Repo", name: "Repo")
+    item = Element.new("unit", "s", "com.x.Item", name: "Item")
+    save = Element.new("function", "s", "com.x.Repo#save()V", name: "save()", parent: repo.id)
+    helper = Element.new("function", "s", "com.x.Svc#helper()V", name: "helper()", parent: svc.id)
+    run = Element.new("function", "s", "com.x.Svc#run()V", name: "run()", parent: svc.id)
     table = Element.new("dataset", "s", "owners", name: "owners")
     bean_svc = Element.new("component", "s", "svc", name: "SvcBean")
     bean_repo = Element.new("component", "s", "repo", name: "RepoBean")
@@ -48,7 +48,7 @@ defmodule SdmapWebmap.ActivityTest do
     elements = Enum.map(numbered, &elem(&1, 0))
 
     %{
-      by_key: for(e <- elements, e.type in ["class", "method"], into: %{}, do: {e.key, e}),
+      by_key: for(e <- elements, e.type in ["unit", "function"], into: %{}, do: {e.key, e}),
       by_id: Map.new(elements, &{&1.id, &1}),
       numbers: Map.new(numbered, fn {e, n} -> {e.id, n} end),
       ids: Map.new(numbered, fn {e, n} -> {n, e.id} end),
@@ -61,7 +61,7 @@ defmodule SdmapWebmap.ActivityTest do
   end
 
   defp method(flow, attributes \\ %{}) do
-    Element.new("method", "s", "com.x.Svc#m()V",
+    Element.new("function", "s", "com.x.Svc#m()V",
       name: "m()",
       attributes: Map.merge(%{"control_flow" => flow}, attributes)
     )
@@ -82,7 +82,7 @@ defmodule SdmapWebmap.ActivityTest do
   defp call(key, line), do: %{"kind" => "call", "method" => key, "line" => line}
 
   test "a method without control flow has no activity" do
-    assert Activity.build(Element.new("method", "s", "k", attributes: %{}), env(), 10) == nil
+    assert Activity.build(Element.new("function", "s", "k", attributes: %{}), env(), 10) == nil
   end
 
   test "calls of other beans and of behaviours are actions; helpers and the JDK fold into one step" do
@@ -196,7 +196,7 @@ defmodule SdmapWebmap.ActivityTest do
   # A lambda body of Svc on `line` that calls Repo.save().
   defp with_lambda(e, name, line) do
     body =
-      Element.new("method", "s", "com.x.Svc#" <> name <> "()V",
+      Element.new("function", "s", "com.x.Svc#" <> name <> "()V",
         name: name <> "()",
         parent: e.by_key["com.x.Svc"].id,
         attributes: %{
@@ -261,7 +261,7 @@ defmodule SdmapWebmap.ActivityTest do
     repo = e.by_key["com.x.Repo"]
 
     save =
-      Element.new("method", "s", "com.x.Repo#save(Lcom/x/Item;)Lcom/x/Item;",
+      Element.new("function", "s", "com.x.Repo#save(Lcom/x/Item;)Lcom/x/Item;",
         name: "save(Item)",
         parent: repo.id
       )
@@ -342,19 +342,19 @@ defmodule SdmapWebmap.ActivityTest do
     e = env()
 
     anon =
-      Element.new("class", "s", "com.x.Svc$1",
+      Element.new("unit", "s", "com.x.Svc$1",
         name: "1",
         attributes: %{"interfaces" => ["java.lang.Runnable"]}
       )
 
     run =
-      Element.new("method", "s", "com.x.Svc$1#run()V",
+      Element.new("function", "s", "com.x.Svc$1#run()V",
         name: "run()",
         parent: anon.id,
         attributes: %{"control_flow" => straight([call("com.x.Repo#save()V", 2)])}
       )
 
-    init = Element.new("method", "s", "com.x.Svc$1#<init>(Lcom/x/Svc;)V", parent: anon.id)
+    init = Element.new("function", "s", "com.x.Svc$1#<init>(Lcom/x/Svc;)V", parent: anon.id)
     new = [anon, run, init]
 
     e =
@@ -380,10 +380,10 @@ defmodule SdmapWebmap.ActivityTest do
     item = %{env.by_key["com.x.Item"] | attributes: implementing}
 
     api =
-      Element.new("class", "s", "com.x.Api", name: "Api", attributes: %{"kind" => "interface"})
+      Element.new("unit", "s", "com.x.Api", name: "Api", attributes: %{"kind" => "interface"})
 
     m = fn class, name, attributes ->
-      Element.new("method", "s", class.key <> "#" <> name <> "()V",
+      Element.new("function", "s", class.key <> "#" <> name <> "()V",
         name: name <> "()",
         parent: class.id,
         attributes: attributes
@@ -527,7 +527,7 @@ defmodule SdmapWebmap.ActivityTest do
     flow = straight([call("com.x.Repo#run()V", 31)])
 
     body =
-      Element.new("method", "s", "com.x.Svc#lambda$m$0()V",
+      Element.new("function", "s", "com.x.Svc#lambda$m$0()V",
         name: "lambda$m$0()",
         parent: svc.id,
         attributes: %{"access" => ["private", "static", "synthetic"], "control_flow" => flow}
@@ -584,7 +584,7 @@ defmodule SdmapWebmap.ActivityTest do
     env = dispatch_env()
     item = env.by_key["com.x.Item"]
     abstract = %{item | attributes: Map.put(item.attributes, "access", ["public", "abstract"])}
-    sub = Element.new("class", "s", "com.x.Sub", name: "Sub", attributes: %{"super" => item.key})
+    sub = Element.new("unit", "s", "com.x.Sub", name: "Sub", attributes: %{"super" => item.key})
     [item_run, _repo_run] = env.implementations |> Map.values() |> hd()
 
     env =
@@ -886,14 +886,14 @@ defmodule SdmapWebmap.ActivityTest do
     # run() calls helper() and a lambda; helper() calls deep(), which calls
     # helper() again; the lambda's body calls the other bean.
     deep =
-      Element.new("method", "s", "com.x.Svc#deep()V",
+      Element.new("function", "s", "com.x.Svc#deep()V",
         name: "deep()",
         parent: svc.id,
         attributes: flow.([call("com.x.Svc#helper()V", 20)])
       )
 
     lambda =
-      Element.new("method", "s", "com.x.Svc#lambda$run$0()V",
+      Element.new("function", "s", "com.x.Svc#lambda$run$0()V",
         name: "lambda$run$0()",
         parent: svc.id,
         attributes: flow.([call("com.x.Repo#save()V", 30)])
@@ -962,7 +962,7 @@ defmodule SdmapWebmap.ActivityTest do
     save = e.by_key["com.x.Repo#save()V"]
 
     body =
-      Element.new("method", "s", "com.x.Svc#lambda$run$0()V",
+      Element.new("function", "s", "com.x.Svc#lambda$run$0()V",
         name: "lambda$run$0()",
         parent: svc.id,
         attributes: %{
@@ -1035,7 +1035,7 @@ defmodule SdmapWebmap.ActivityTest do
       end
 
     remote =
-      Element.new("method", "s", "com.x.Svc#remote()V",
+      Element.new("function", "s", "com.x.Svc#remote()V",
         name: "remote()",
         parent: svc.id,
         attributes: %{"control_flow" => straight([])}
@@ -1068,7 +1068,7 @@ defmodule SdmapWebmap.ActivityTest do
       )
 
     remote =
-      Element.new("method", "s", "com.x.Svc#remote()V",
+      Element.new("function", "s", "com.x.Svc#remote()V",
         name: "remote()",
         parent: svc.id,
         attributes: %{"control_flow" => straight([])}
@@ -1155,7 +1155,7 @@ defmodule SdmapWebmap.ActivityTest do
       )
 
     remote =
-      Element.new("method", "s", "com.x.Svc#remote()V",
+      Element.new("function", "s", "com.x.Svc#remote()V",
         name: "remote()",
         parent: svc.id,
         attributes: %{"control_flow" => straight([call("com.x.Svc#helper()V", 11)])}
@@ -1197,10 +1197,10 @@ defmodule SdmapWebmap.ActivityTest do
     sql = %{"contract" => %{"technology" => "sql"}}
     table = fn name -> Element.new("dataset", "s", name, name: name, attributes: sql) end
     [product, tag, price, region] = Enum.map(~w(product tag price region), table)
-    entity = Element.new("class", "s", "com.x.Product", name: "Product")
+    entity = Element.new("unit", "s", "com.x.Product", name: "Product")
 
     method = fn name ->
-      Element.new("method", "s", "com.x.Svc##{name}()V",
+      Element.new("function", "s", "com.x.Svc##{name}()V",
         name: name <> "()",
         parent: svc.id,
         attributes: %{"control_flow" => straight([call("com.x.Svc#helper()V", 11)])}
@@ -1251,7 +1251,7 @@ defmodule SdmapWebmap.ActivityTest do
     repo = e.by_key["com.x.Repo"]
 
     prep =
-      Element.new("method", "s", "com.x.Repo#prep()V",
+      Element.new("function", "s", "com.x.Repo#prep()V",
         name: "prep()",
         parent: repo.id,
         attributes: %{"control_flow" => straight([])}
@@ -1369,18 +1369,18 @@ defmodule SdmapWebmap.ActivityTest do
     reserve_op = contract.("Warehouse/Reserve")
     basket = Element.new("data_type", "s", "grpc shop.v1.Basket", name: "Basket")
     reply = Element.new("data_type", "s", "grpc shop.v1.Quote", name: "Quote")
-    endpoint = Element.new("class", "s", "com.s.PricingEndpoint", name: "PricingEndpoint")
+    endpoint = Element.new("unit", "s", "com.s.PricingEndpoint", name: "PricingEndpoint")
     bean = Element.new("component", "s", "pricingEndpoint", name: "PricingEndpoint")
 
     handler =
-      Element.new("method", "s", "com.s.PricingEndpoint#getQuote(Lshop/Basket;)V",
+      Element.new("function", "s", "com.s.PricingEndpoint#getQuote(Lshop/Basket;)V",
         name: "getQuote(Basket)",
         parent: endpoint.id,
         attributes: %{"parameters" => ["shop.Basket"]}
       )
 
-    reserve_a = Element.new("method", "s", "com.a.Store#reserve()V", name: "reserve()")
-    reserve_b = Element.new("method", "s", "com.b.Store#reserve()V", name: "reserve()")
+    reserve_a = Element.new("function", "s", "com.a.Store#reserve()V", name: "reserve()")
+    reserve_b = Element.new("function", "s", "com.b.Store#reserve()V", name: "reserve()")
 
     links = [
       SdmapSdk.Link.new("requests", m.id, quote_op.id),
@@ -1399,7 +1399,7 @@ defmodule SdmapWebmap.ActivityTest do
 
     e
     |> Map.merge(%{
-      by_key: for(x <- elements, x.type in ["class", "method"], into: %{}, do: {x.key, x}),
+      by_key: for(x <- elements, x.type in ["unit", "function"], into: %{}, do: {x.key, x}),
       by_id: by_id,
       numbers: Map.merge(e.numbers, Map.new(numbered, fn {x, n} -> {x.id, n} end)),
       ids: Map.merge(e.ids, Map.new(numbered, fn {x, n} -> {n, x.id} end)),
@@ -1411,7 +1411,7 @@ defmodule SdmapWebmap.ActivityTest do
 
   test "a lambda whose body makes a request stays a node, after the call that gets it" do
     body =
-      Element.new("method", "s", "com.x.Svc#lambda$m$0()V",
+      Element.new("function", "s", "com.x.Svc#lambda$m$0()V",
         name: "lambda$m$0()",
         parent: env().by_key["com.x.Svc"].id,
         attributes: %{
@@ -1627,7 +1627,7 @@ defmodule SdmapWebmap.ActivityTest do
   # A class Util that is no bean, in file "c-util", with norm() calling
   # deep(), which sends to Kafka and calls the behaviour run() of bean Svc.
   defp with_util(e) do
-    util = Element.new("class", "s", "com.x.Util", name: "Util")
+    util = Element.new("unit", "s", "com.x.Util", name: "Util")
 
     channel =
       Element.new("channel", "s", "orders",
@@ -1636,14 +1636,14 @@ defmodule SdmapWebmap.ActivityTest do
       )
 
     norm =
-      Element.new("method", "s", "com.x.Util#norm()V",
+      Element.new("function", "s", "com.x.Util#norm()V",
         name: "norm()",
         parent: util.id,
         attributes: %{"control_flow" => straight([call("com.x.Util#deep()V", 21)])}
       )
 
     deep =
-      Element.new("method", "s", "com.x.Util#deep()V",
+      Element.new("function", "s", "com.x.Util#deep()V",
         name: "deep()",
         parent: util.id,
         attributes: %{
@@ -1652,7 +1652,7 @@ defmodule SdmapWebmap.ActivityTest do
         }
       )
 
-    send = Element.new("method", "s", "org.lib.Kafka#send()V", name: "send()")
+    send = Element.new("function", "s", "org.lib.Kafka#send()V", name: "send()")
     added = [util, channel, norm, deep]
     by_id = Map.merge(e.by_id, Map.new(added, &{&1.id, &1}))
 
@@ -1780,7 +1780,7 @@ defmodule SdmapWebmap.ActivityTest do
         attributes: %{"contract" => %{"technology" => "sql"}}
       )
 
-    impl = Element.new("method", "s", "Impl#x()V", name: "x()")
+    impl = Element.new("function", "s", "Impl#x()V", name: "x()")
     by_id = %{t.id => t, impl.id => impl}
 
     links = [

@@ -223,7 +223,7 @@ defmodule SdmapJavaIo.AnalyzerTest do
 
     refute Analyzer.applies?(%{
              input
-             | elements: Enum.reject(input.elements, &(&1.type == "method"))
+             | elements: Enum.reject(input.elements, &(&1.type == "function"))
            })
   end
 

@@ -20,7 +20,7 @@ defmodule SdmapSpec.Id do
   The identifier of an element: the digest of the canonical JSON array
   `[type, source, key]`.
 
-      iex> SdmapSpec.Id.element_id("class", "app", "com.example.Foo") |> byte_size()
+      iex> SdmapSpec.Id.element_id("unit", "app", "com.example.Foo") |> byte_size()
       64
   """
   @spec element_id(String.t(), String.t(), String.t()) :: t()

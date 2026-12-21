@@ -98,9 +98,9 @@
           "enum": [
             "artifact",
             "library",
-            "package",
-            "class",
-            "method",
+            "namespace",
+            "unit",
+            "function",
             "config_property",
             "template",
             "resource_file",

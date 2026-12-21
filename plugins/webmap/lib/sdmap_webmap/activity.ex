@@ -560,7 +560,7 @@ defmodule SdmapWebmap.Activity do
     links
     |> Enum.filter(
       &(&1.type == "exposes" and not Map.has_key?(carried, &1.to) and
-          match?(%SdmapSdk.Element{type: "method"}, by_id[&1.from]))
+          match?(%SdmapSdk.Element{type: "function"}, by_id[&1.from]))
     )
     |> Enum.sort_by(&{&1.to, &1.from})
     |> Enum.reduce(%{}, fn l, acc -> Map.put_new(acc, l.to, l.from) end)
@@ -1203,7 +1203,7 @@ defmodule SdmapWebmap.Activity do
   # lambda.
   defp anonymous_methods(class, env, own) do
     if class =~ ~r/\$\d+$/ and own_code?(class, env) do
-      for {key, %SdmapSdk.Element{type: "method"} = m} <- env.by_key,
+      for {key, %SdmapSdk.Element{type: "function"} = m} <- env.by_key,
           String.starts_with?(key, class <> "#"),
           not String.contains?(key, "#<init>("),
           not synthetic?(m),
@@ -1303,7 +1303,7 @@ defmodule SdmapWebmap.Activity do
   # `{:class, file, method}` (see `class_file/2`), a method of another
   # bean as `{:bean, file, method}` with the file of that bean. Any code of
   # the application opens this way, down to where it leaves by a contract.
-  defp helper(%SdmapSdk.Element{type: "method", attributes: attributes} = target, env, own) do
+  defp helper(%SdmapSdk.Element{type: "function", attributes: attributes} = target, env, own) do
     cond do
       not is_map(Map.get(attributes, "control_flow")) or boundary?(target, env) -> nil
       own != nil and bean_of(target, env) == own -> helper_of_bean(target, env)
@@ -1351,7 +1351,7 @@ defmodule SdmapWebmap.Activity do
   defp text(_other), do: ""
 
   # A plain getter or setter, as the field it reads or writes.
-  defp accessor(%{type: "method", parent: parent, attributes: %{"property" => p}}, env)
+  defp accessor(%{type: "function", parent: parent, attributes: %{"property" => p}}, env)
        when is_binary(parent) do
     with %{"name" => field, "access" => access} when is_binary(field) <- p,
          dir when dir != nil <- %{"read" => :in, "write" => :out}[access] do
@@ -1533,7 +1533,7 @@ defmodule SdmapWebmap.Activity do
   defp class_label(method, env) do
     class =
       case {Map.get(env, :dispatch), env.by_id[method.parent]} do
-        {%{} = index, %SdmapSdk.Element{type: "class"} = c} ->
+        {%{} = index, %SdmapSdk.Element{type: "unit"} = c} ->
           SdmapUml.Dispatch.class_name(index, c)
 
         _ ->
@@ -1579,7 +1579,7 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  defp bean_of(%{type: "method", parent: parent}, env) when is_binary(parent) do
+  defp bean_of(%{type: "function", parent: parent}, env) when is_binary(parent) do
     case env.numbers[parent] do
       nil -> nil
       class -> env.beans[class]

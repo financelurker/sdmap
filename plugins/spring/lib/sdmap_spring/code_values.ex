@@ -53,7 +53,7 @@ defmodule SdmapSpring.CodeValues do
 
       for caller_id <- context.callers |> Map.get(method.id, []) |> Enum.uniq() |> Enum.sort(),
           caller = context.java.by_id[caller_id],
-          caller != nil and caller.type == "method",
+          caller != nil and caller.type == "function",
           class = context.java.by_id[caller.parent],
           class != nil,
           {:ok, bytes} <- [context.read.(class)],

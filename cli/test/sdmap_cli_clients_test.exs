@@ -113,7 +113,7 @@ defmodule SdmapCliClientsTest do
     index = SdmapUml.Requests.index(elements, links)
 
     for m <- elements,
-        m.type == "method",
+        m.type == "function",
         l <- SdmapUml.Requests.place(m, index).unplaced,
         Map.has_key?(l.attributes, "lines") or stub?(m, l, index),
         do: {m.key, l.to}
@@ -167,7 +167,7 @@ defmodule SdmapCliClientsTest do
     index = SdmapUml.Requests.index(elements, links)
 
     for m <- elements,
-        m.type == "method",
+        m.type == "function",
         %{calls: calls} = SdmapUml.Requests.place(m, index),
         calls != %{},
         into: %{} do

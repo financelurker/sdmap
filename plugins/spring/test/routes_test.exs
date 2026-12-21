@@ -17,10 +17,10 @@ defmodule SdmapSpring.RoutesTest do
         attributes: %{"layout" => "plain", "sha256" => String.duplicate("a", 64)}
       )
 
-    package = Element.new("package", "app", "org.example", parent: artifact.id)
+    package = Element.new("namespace", "app", "org.example", parent: artifact.id)
 
     config =
-      Element.new("class", "app", "org.example.Routes",
+      Element.new("unit", "app", "org.example.Routes",
         parent: package.id,
         attributes: %{
           "kind" => "class",
@@ -32,13 +32,13 @@ defmodule SdmapSpring.RoutesTest do
       )
 
     handler =
-      Element.new("class", "app", "org.example.OwnerHandler",
+      Element.new("unit", "app", "org.example.OwnerHandler",
         parent: package.id,
         attributes: %{"kind" => "class", "super" => "java.lang.Object"}
       )
 
     method = fn owner, sig, attrs ->
-      Element.new("method", "app", owner.key <> "#" <> sig, parent: owner.id, attributes: attrs)
+      Element.new("function", "app", owner.key <> "#" <> sig, parent: owner.id, attributes: attrs)
     end
 
     [

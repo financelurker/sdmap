@@ -123,15 +123,15 @@ defmodule SdmapJar.Analyzer do
     do: [
       "artifact",
       "calls",
-      "class",
+      "unit",
       "copies",
       "exposes:java",
       "implements",
       "library",
-      "method",
+      "function",
       "operation:java",
       "overrides",
-      "package",
+      "namespace",
       "references"
     ]
 
@@ -215,7 +215,7 @@ defmodule SdmapJar.Analyzer do
 
     {external, own} =
       elements
-      |> Enum.filter(&(&1.type == "class"))
+      |> Enum.filter(&(&1.type == "unit"))
       |> Enum.split_with(&MapSet.member?(libraries, &1.parent))
 
     own =
@@ -224,7 +224,7 @@ defmodule SdmapJar.Analyzer do
       |> Enum.uniq_by(& &1.key)
       |> Map.new(&{&1.key, &1})
 
-    methods = for %Element{type: "method"} = e <- elements, do: e
+    methods = for %Element{type: "function"} = e <- elements, do: e
     by_id = Map.new(methods, &{&1.id, &1})
 
     moved =
@@ -234,7 +234,7 @@ defmodule SdmapJar.Analyzer do
           stubs = Enum.filter(methods, &(&1.parent == class.id)),
           targets =
             Enum.map(stubs, fn m ->
-              SdmapSpec.Id.element_id("method", target.source, m.key)
+              SdmapSpec.Id.element_id("function", target.source, m.key)
             end),
           Enum.all?(targets, &Map.has_key?(by_id, &1)),
           {from, to} <- [{class.id, target.id} | Enum.zip(Enum.map(stubs, & &1.id), targets)],
@@ -696,7 +696,7 @@ defmodule SdmapJar.Analyzer do
         info = package_infos[pkg]
 
         {pkg,
-         Element.new("package", source, package_key(pkg),
+         Element.new("namespace", source, package_key(pkg),
            parent: artifact.id,
            layers: ["java"],
            attributes: if(info, do: %{"annotations" => info.annotations}, else: %{})
@@ -888,7 +888,7 @@ defmodule SdmapJar.Analyzer do
   # constructor of a public class, which the method exposes.
   defp api(source, artifact, classes, java_elements, namespace, module) do
     by_name = Map.new(classes, &{&1.name, &1})
-    methods = for %Element{type: "method"} = e <- java_elements, into: %{}, do: {e.key, e}
+    methods = for %Element{type: "function"} = e <- java_elements, into: %{}, do: {e.key, e}
     exported = exported_packages(module)
 
     classes
@@ -1098,11 +1098,11 @@ defmodule SdmapJar.Analyzer do
           {packages[package_of(class.name)].id, class.name |> String.split(".") |> List.last()}
 
         outer ->
-          {SdmapSpec.Id.element_id("class", source, outer),
+          {SdmapSpec.Id.element_id("unit", source, outer),
            constants[class.name] || String.replace_prefix(class.name, outer <> "$", "")}
       end
 
-    Element.new("class", source, class.name,
+    Element.new("unit", source, class.name,
       name: name,
       parent: parent,
       layers: ["java"],
@@ -1202,7 +1202,7 @@ defmodule SdmapJar.Analyzer do
   # implement and that calls name (see SdmapJavaArchive.Hierarchy.new/2):
   # only its name and kind, in the library; its methods are inherited ones.
   defp external_element(source, class, kind, library) do
-    Element.new("class", source, class,
+    Element.new("unit", source, class,
       name: class |> String.split(".") |> List.last(),
       parent: library,
       layers: ["java"],
@@ -1213,12 +1213,13 @@ defmodule SdmapJar.Analyzer do
   defp method_element(source, class, method, class_elements) do
     {params, returns} = signature(method.descriptor)
 
-    Element.new("method", source, "#{class.name}##{method.name}#{method.descriptor}",
+    Element.new("function", source, "#{class.name}##{method.name}#{method.descriptor}",
       name: method_name(class.name, method.name, params),
       parent: class_elements[class.name].id,
       layers: ["java"],
       attributes:
         compact(%{
+          "kind" => function_kind(method.name),
           "descriptor" => method.descriptor,
           "parameters" => params,
           "returns" => returns,
@@ -1245,11 +1246,12 @@ defmodule SdmapJar.Analyzer do
   defp inherited_element(source, class, method, types, class_elements) do
     {params, returns} = signature(method.descriptor)
 
-    Element.new("method", source, "#{class.name}##{method.name}#{method.descriptor}",
+    Element.new("function", source, "#{class.name}##{method.name}#{method.descriptor}",
       name: method_name(class.name, method.name, params),
       parent: class_elements[class.name].id,
       layers: ["java"],
       attributes: %{
+        "kind" => function_kind(method.name),
         "descriptor" => method.descriptor,
         "parameters" => params,
         "returns" => returns,
@@ -1257,6 +1259,10 @@ defmodule SdmapJar.Analyzer do
       }
     )
   end
+
+  defp function_kind("<init>"), do: "constructor"
+  defp function_kind("<clinit>"), do: "static_initializer"
+  defp function_kind(_name), do: "method"
 
   # The generic forms, only where they say more than the erased ones. The
   # signature of a constructor of an inner class or enum leaves out the

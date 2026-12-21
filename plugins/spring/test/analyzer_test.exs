@@ -515,10 +515,10 @@ defmodule SdmapSpring.AnalyzerTest do
             do: {by_id[l.from].name, {by_id[l.to].type, by_id[l.to].key}}
 
       assert represented == %{
-               "AuditInterceptor" => {"class", "io.sdmap.sgrpc.AuditInterceptor"},
+               "AuditInterceptor" => {"unit", "io.sdmap.sgrpc.AuditInterceptor"},
                "AuthInterceptor" => {"component", "io.sdmap.sgrpc.AuthInterceptor"},
                "tracing" =>
-                 {"method", "io.sdmap.sgrpc.GrpcConfig#tracing()Lio/grpc/ClientInterceptor;"}
+                 {"function", "io.sdmap.sgrpc.GrpcConfig#tracing()Lio/grpc/ClientInterceptor;"}
              }
     end
 
@@ -575,7 +575,7 @@ defmodule SdmapSpring.AnalyzerTest do
 
       [endpoint] =
         for {_, e} <- ctx.by_id,
-            e.type == "method",
+            e.type == "function",
             String.starts_with?(e.key, "io.sdmap.sgrpc.GreeterEndpoint#sayHello"),
             do: e
 
@@ -972,7 +972,7 @@ defmodule SdmapSpring.AnalyzerTest do
     plain = Element.new("artifact", "app", "plain.jar")
 
     plain_class =
-      Element.new("class", "app", "a.B",
+      Element.new("unit", "app", "a.B",
         attributes: %{"annotations" => [%{"type" => "jakarta.Foo", "values" => %{}}]}
       )
 
@@ -1492,7 +1492,7 @@ defmodule SdmapSpring.AnalyzerTest do
 
       elements =
         for e <- input.elements do
-          if e.type == "class" and e.key in model, do: %{e | source: "model"}, else: e
+          if e.type == "unit" and e.key in model, do: %{e | source: "model"}, else: e
         end
 
       moved = %{input | elements: elements}
@@ -1786,7 +1786,7 @@ defmodule SdmapSpring.AnalyzerTest do
     package = Enum.find(elements, &(&1.key == "io.sdmap.sample"))
 
     meta =
-      Element.new("class", "app", "io.sdmap.sample.MyService",
+      Element.new("unit", "app", "io.sdmap.sample.MyService",
         parent: package.id,
         attributes: %{
           "kind" => "annotation",
@@ -1869,14 +1869,14 @@ defmodule SdmapSpring.AnalyzerTest do
     end
 
     class = fn name, attrs ->
-      Element.new("class", "app", "io.sdmap.sample." <> name,
+      Element.new("unit", "app", "io.sdmap.sample." <> name,
         parent: package.id,
         attributes: attrs
       )
     end
 
     method = fn owner, sig, attrs ->
-      Element.new("method", "app", owner.key <> "#" <> sig, parent: owner.id, attributes: attrs)
+      Element.new("function", "app", owner.key <> "#" <> sig, parent: owner.id, attributes: attrs)
     end
 
     # An interface as an OpenAPI generator writes it, and its implementation.
@@ -1949,13 +1949,13 @@ defmodule SdmapSpring.AnalyzerTest do
     # The interface lives in a module; the sdmap analyzer bundled it below
     # the library, with the id of its source "petapi".
     module_package =
-      Element.new("package", "petapi", "io.sdmap.api",
+      Element.new("namespace", "petapi", "io.sdmap.api",
         parent: library.id,
         attributes: %{"origin" => origin.("p")}
       )
 
     api =
-      Element.new("class", "petapi", "io.sdmap.api.PetApi",
+      Element.new("unit", "petapi", "io.sdmap.api.PetApi",
         parent: module_package.id,
         attributes: %{
           "kind" => "interface",
@@ -1967,7 +1967,7 @@ defmodule SdmapSpring.AnalyzerTest do
     get = "getPet(J)Ljava/lang/String;"
 
     api_get =
-      Element.new("method", "petapi", api.key <> "#" <> get,
+      Element.new("function", "petapi", api.key <> "#" <> get,
         parent: api.id,
         attributes: %{
           "access" => ["abstract", "public"],
@@ -1977,7 +1977,7 @@ defmodule SdmapSpring.AnalyzerTest do
       )
 
     impl =
-      Element.new("class", "app", "io.sdmap.sample.PetController",
+      Element.new("unit", "app", "io.sdmap.sample.PetController",
         parent: package.id,
         attributes: %{
           "interfaces" => ["io.sdmap.api.PetApi"],
@@ -1986,7 +1986,7 @@ defmodule SdmapSpring.AnalyzerTest do
       )
 
     impl_get =
-      Element.new("method", "app", impl.key <> "#" <> get,
+      Element.new("function", "app", impl.key <> "#" <> get,
         parent: impl.id,
         attributes: %{"access" => ["public"]}
       )
@@ -2065,7 +2065,7 @@ defmodule SdmapSpring.AnalyzerTest do
     # Only the application class is left of the artifact's own code.
     elements =
       for e <- jar_elements(),
-          e.type not in ["class", "method"] or
+          e.type not in ["unit", "function"] or
             String.starts_with?(e.key, "io.sdmap.sample.SampleApplication"),
           do: e
 

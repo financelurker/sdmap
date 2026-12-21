@@ -28,10 +28,10 @@ defmodule SdmapUml.BuildTest do
     {parent, opts} = Keyword.pop(opts, :parent, package)
 
     key =
-      if parent.type == "class", do: parent.key <> "$" <> name, else: package.key <> "." <> name
+      if parent.type == "unit", do: parent.key <> "$" <> name, else: package.key <> "." <> name
 
     element(
-      "class",
+      "unit",
       key,
       Keyword.merge(
         [parent: parent.id, name: name, attributes: Map.merge(%{"kind" => "class"}, attrs)],
@@ -41,7 +41,7 @@ defmodule SdmapUml.BuildTest do
   end
 
   defp method(class, name, opts \\ []) do
-    element("method", class.key <> "#" <> name <> "()",
+    element("function", class.key <> "#" <> name <> "()",
       parent: class.id,
       name: name <> "()",
       attributes:
@@ -173,7 +173,7 @@ defmodule SdmapUml.BuildTest do
 
   test "relates classes by generalization, realization and interface inheritance" do
     artifact = element("artifact", "a.jar")
-    package = element("package", "p", parent: artifact.id)
+    package = element("namespace", "p", parent: artifact.id)
     base = class(package, "Base")
     named = class(package, "Named", attributes: %{"kind" => "interface"})
 
@@ -211,8 +211,8 @@ defmodule SdmapUml.BuildTest do
   test "does not draw links inside one node or between roots" do
     a = element("artifact", "a.jar")
     b = element("artifact", "b.jar")
-    pa = element("package", "p", parent: a.id)
-    pb = element("package", "q", parent: b.id)
+    pa = element("namespace", "p", parent: a.id)
+    pb = element("namespace", "q", parent: b.id)
     ca = class(pa, "A")
     cb = class(pb, "B")
     m1 = method(ca, "one")
@@ -230,7 +230,7 @@ defmodule SdmapUml.BuildTest do
 
   test "merges links of one kind into one edge, heuristic only if all are" do
     a = element("artifact", "a.jar")
-    p = element("package", "p", parent: a.id)
+    p = element("namespace", "p", parent: a.id)
     x = class(p, "X")
     y = class(p, "Y")
     mx = method(x, "m")
@@ -373,7 +373,7 @@ defmodule SdmapUml.BuildTest do
           attributes: %{"group" => "io.sdmap", "artifact" => "shop"}
         )
 
-      pkg = element("package", "io.sdmap.shop", parent: a.id, name: "io.sdmap.shop")
+      pkg = element("namespace", "io.sdmap.shop", parent: a.id, name: "io.sdmap.shop")
       cls = class(pkg, "Orders")
       m = method(cls, "place")
       audit_cls = class(pkg, "Audit")
@@ -448,7 +448,7 @@ defmodule SdmapUml.BuildTest do
 
     test "inside an artifact without Maven coordinates are those of its source" do
       a = element("artifact", "a.jar")
-      pkg = element("package", "p", parent: a.id, name: "p")
+      pkg = element("namespace", "p", parent: a.id, name: "p")
       cls = class(pkg, "Orders")
       m = method(cls, "place")
 
@@ -542,7 +542,7 @@ defmodule SdmapUml.BuildTest do
   describe "files" do
     setup do
       a = element("artifact", "a.jar", name: "billing 1.0.0")
-      pkg = element("package", "io.sdmap.billing", parent: a.id, name: "io.sdmap.billing")
+      pkg = element("namespace", "io.sdmap.billing", parent: a.id, name: "io.sdmap.billing")
       cls = class(pkg, "Invoices")
       write = method(cls, "write")
       read = method(cls, "read")
@@ -679,11 +679,11 @@ defmodule SdmapUml.BuildTest do
     end
 
     test "nest by name and merge paths that hold nothing else", %{artifact: a} do
-      ab = element("package", "com.example.a", parent: a.id)
-      b = element("package", "com.example.b.impl", parent: a.id)
-      top = element("package", "org", parent: a.id)
-      deep = element("package", "org.x.y", parent: a.id)
-      default = element("package", "(default package)", parent: a.id)
+      ab = element("namespace", "com.example.a", parent: a.id)
+      b = element("namespace", "com.example.b.impl", parent: a.id)
+      top = element("namespace", "org", parent: a.id)
+      deep = element("namespace", "org.x.y", parent: a.id)
+      default = element("namespace", "(default package)", parent: a.id)
       classes = for p <- [ab, b, top, deep, default], do: class(p, "C")
 
       code = code_of([a, ab, b, top, deep, default] ++ classes)
@@ -706,8 +706,8 @@ defmodule SdmapUml.BuildTest do
     end
 
     test "do not merge a package of the map that has no classes", %{artifact: a} do
-      empty = element("package", "p", parent: a.id)
-      inner = element("package", "p.q", parent: a.id)
+      empty = element("namespace", "p", parent: a.id)
+      inner = element("namespace", "p.q", parent: a.id)
       code = code_of([a, empty, inner, class(inner, "C")])
       assert [%Node{name: "p", element: id} = p] = code.children
       assert id == empty.id
@@ -716,7 +716,7 @@ defmodule SdmapUml.BuildTest do
 
     property "nest the same whatever the order of the elements", %{artifact: a} do
       packages =
-        for key <- ~w(a.b.c a.b.d a.e f f.g.h), do: element("package", key, parent: a.id)
+        for key <- ~w(a.b.c a.b.d a.e f f.g.h), do: element("namespace", key, parent: a.id)
 
       elements = [a | packages] ++ Enum.map(packages, &class(&1, "K"))
       expected = code_of(elements)
@@ -764,7 +764,7 @@ defmodule SdmapUml.BuildTest do
     # A gRPC service represents the bean.
     setup do
       a = element("artifact", "a.jar")
-      p = element("package", "p", parent: a.id, layers: ["java"])
+      p = element("namespace", "p", parent: a.id, layers: ["java"])
       owners = class(p, "Owners", layers: ["java", "spring"])
       row = class(p, "Row", parent: owners, layers: ["java"])
       list = method(owners, "list")
@@ -818,7 +818,7 @@ defmodule SdmapUml.BuildTest do
 
     test "keep a method that only uses a table or a service as a public operation", ctx do
       %{owners: owners} = ctx.ids
-      find_m = Enum.find(ctx.elements, &(&1.type == "method" and &1.name == "find()"))
+      find_m = Enum.find(ctx.elements, &(&1.type == "function" and &1.name == "find()"))
       table = element("dataset", "sql - owners", parent: owners.parent, name: "owners")
       api = element("operation", "http - GET /pets", parent: owners.parent, name: "GET /pets")
       elements = (ctx.elements -- [ctx.ids.service]) ++ [table, api]
@@ -836,7 +836,7 @@ defmodule SdmapUml.BuildTest do
 
     test "list their behaviours with the contracts each uses, also deeper in", ctx do
       %{owners: owners, endpoint: endpoint} = ctx.ids
-      package = Enum.find(ctx.elements, &(&1.type == "package"))
+      package = Enum.find(ctx.elements, &(&1.type == "namespace"))
       mailer = class(package, "Mailer", layers: ["java"])
       send = method(mailer, "send")
 
@@ -917,7 +917,7 @@ defmodule SdmapUml.BuildTest do
     test "name the class of an event they publish as its structure", ctx do
       %{owners: owners} = ctx.ids
       list = Enum.find(ctx.elements, &(&1.name == "list()"))
-      package = Enum.find(ctx.elements, &(&1.type == "package"))
+      package = Enum.find(ctx.elements, &(&1.type == "namespace"))
 
       placed =
         class(package, "Placed",
@@ -1577,7 +1577,7 @@ defmodule SdmapUml.BuildTest do
 
   test "shows the generic types of fields, parameters and results" do
     artifact = element("artifact", "a.jar")
-    package = element("package", "p", parent: artifact.id)
+    package = element("namespace", "p", parent: artifact.id)
 
     shelf =
       class(package, "Shelf",

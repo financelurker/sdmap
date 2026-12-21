@@ -17,14 +17,14 @@ defmodule SdmapSpring.MessagingTest do
   end
 
   defp class(package, name, attrs) do
-    Element.new("class", "app", "org.example." <> name,
+    Element.new("unit", "app", "org.example." <> name,
       parent: package.id,
       attributes: Map.merge(%{"kind" => "class", "super" => "java.lang.Object"}, attrs)
     )
   end
 
   defp method(owner, sig, annotations) do
-    Element.new("method", "app", owner.key <> "#" <> sig,
+    Element.new("function", "app", owner.key <> "#" <> sig,
       parent: owner.id,
       attributes: %{"access" => ["public"], "annotations" => annotations}
     )
@@ -62,7 +62,7 @@ defmodule SdmapSpring.MessagingTest do
 
   test "finds the channels of Kafka, RabbitMQ and JMS listeners" do
     a = artifact()
-    p = Element.new("package", "app", "org.example", parent: a.id)
+    p = Element.new("namespace", "app", "org.example", parent: a.id)
     kafka = "org.springframework.kafka.annotation."
     jms = "org.springframework.jms.annotation."
     rabbit = "org.springframework.amqp.rabbit.annotation."
@@ -135,7 +135,7 @@ defmodule SdmapSpring.MessagingTest do
 
   test "finds the remote endpoints that Feign clients request" do
     a = artifact()
-    p = Element.new("package", "app", "org.example", parent: a.id)
+    p = Element.new("namespace", "app", "org.example", parent: a.id)
     web = "org.springframework.web.bind.annotation."
 
     api =

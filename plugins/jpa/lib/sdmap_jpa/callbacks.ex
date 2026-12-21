@@ -276,7 +276,7 @@ defmodule SdmapJpa.Callbacks do
     ids = for {_key, c} <- classes, into: %{}, do: {c.id, true}
 
     elements
-    |> Enum.filter(&(&1.type == "method" and Map.has_key?(ids, &1.parent)))
+    |> Enum.filter(&(&1.type == "function" and Map.has_key?(ids, &1.parent)))
     |> Enum.sort_by(& &1.key)
     |> Enum.group_by(& &1.parent)
   end

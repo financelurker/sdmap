@@ -16,12 +16,12 @@ defmodule SdmapUml.ViewTest do
   # (method b1), and a bean component that represents A.
   defp small do
     artifact = Element.new("artifact", "s", "app", layers: [])
-    p = Element.new("package", "s", "p", parent: artifact.id, layers: ["java"])
-    a = Element.new("class", "s", "p.A", parent: p.id, layers: ["java", "spring"])
-    a1 = Element.new("method", "s", "p.A#a1()V", parent: a.id, layers: ["java"])
-    a2 = Element.new("method", "s", "p.A#a2()V", parent: a.id, layers: ["java"])
-    b = Element.new("class", "s", "p.B", parent: p.id, layers: ["java"])
-    b1 = Element.new("method", "s", "p.B#b1()V", parent: b.id, layers: ["java"])
+    p = Element.new("namespace", "s", "p", parent: artifact.id, layers: ["java"])
+    a = Element.new("unit", "s", "p.A", parent: p.id, layers: ["java", "spring"])
+    a1 = Element.new("function", "s", "p.A#a1()V", parent: a.id, layers: ["java"])
+    a2 = Element.new("function", "s", "p.A#a2()V", parent: a.id, layers: ["java"])
+    b = Element.new("unit", "s", "p.B", parent: p.id, layers: ["java"])
+    b1 = Element.new("function", "s", "p.B#b1()V", parent: b.id, layers: ["java"])
     bean = Element.new("component", "s", "p.A", parent: artifact.id, layers: ["spring"])
 
     links = [
@@ -48,7 +48,7 @@ defmodule SdmapUml.ViewTest do
       View.project(m.elements, m.links, %{name: "code", layers: @all, abstractions: []})
 
     refute {"component", "p.A"} in keys(elements)
-    assert {"class", "p.A"} in keys(elements)
+    assert {"unit", "p.A"} in keys(elements)
     assert length(links) == 4
     refute Enum.any?(links, &(&1.type == "represents"))
   end
@@ -76,7 +76,7 @@ defmodule SdmapUml.ViewTest do
 
     assert {"component", "grpc channel x"} in keys(shown)
     # It does not shadow the method that builds it.
-    assert {"method", "p.A#a1()V"} in keys(shown)
+    assert {"function", "p.A#a1()V"} in keys(shown)
     assert Enum.any?(shown_links, &(&1.type == "intercepts" and &1.to == channel.id))
 
     # Outside the selected layers, it is left out.
@@ -93,10 +93,10 @@ defmodule SdmapUml.ViewTest do
 
     assert keys(elements) == [
              {"artifact", "app"},
-             {"class", "p.B"},
              {"component", "p.A"},
-             {"method", "p.B#b1()V"},
-             {"package", "p"}
+             {"function", "p.B#b1()V"},
+             {"namespace", "p"},
+             {"unit", "p.B"}
            ]
 
     # b1 → a1 and b1 → a2 merge into one call; a1 → a2 joins the bean to itself.
@@ -205,7 +205,7 @@ defmodule SdmapUml.ViewTest do
         abstractions: ["spring"]
       })
 
-    assert {"class", "p.A"} in keys(elements)
+    assert {"unit", "p.A"} in keys(elements)
     refute {"component", "p.A"} in keys(elements)
   end
 
@@ -233,7 +233,7 @@ defmodule SdmapUml.ViewTest do
 
       assert {"grpc_service", "A"} in keys
       refute {"component", "p.A"} in keys
-      refute {"class", "p.A"} in keys
+      refute {"unit", "p.A"} in keys
 
       assert links ==
                Enum.sort_by(
@@ -250,7 +250,7 @@ defmodule SdmapUml.ViewTest do
 
       assert {"grpc_service", "A"} in keys
       refute {"component", "p.A"} in keys
-      refute {"class", "p.A"} in keys
+      refute {"unit", "p.A"} in keys
       assert Link.new("references", ids.b.id, ids.service.id) in links
     end
 
@@ -259,7 +259,7 @@ defmodule SdmapUml.ViewTest do
 
       refute {"grpc_service", "A"} in keys
       assert {"component", "p.A"} in keys
-      refute {"class", "p.A"} in keys
+      refute {"unit", "p.A"} in keys
       assert Link.new("references", ids.b.id, ids.bean.id) in links
     end
 
@@ -268,7 +268,7 @@ defmodule SdmapUml.ViewTest do
 
       refute {"grpc_service", "A"} in keys
       refute {"component", "p.A"} in keys
-      assert {"class", "p.A"} in keys
+      assert {"unit", "p.A"} in keys
       assert length(links) == 4
     end
   end

@@ -118,10 +118,10 @@ defmodule SdmapMermaidTest do
   test "escapes untrusted names in Markdown" do
     nasty = "[x](javascript:alert(1)) <img src=x onerror=alert(1)> `code` *b* # h\n\n## new"
     artifact = Element.new("artifact", "app", "artifact", name: nasty)
-    package = Element.new("package", "app", "p", name: nasty, parent: artifact.id)
+    package = Element.new("namespace", "app", "p", name: nasty, parent: artifact.id)
 
     class =
-      Element.new("class", "app", "p.C",
+      Element.new("unit", "app", "p.C",
         name: nasty,
         parent: package.id,
         attributes: %{"kind" => "class", "fields" => [%{"name" => "f", "type" => "int"}]}
@@ -302,20 +302,20 @@ defmodule SdmapMermaidTest do
         %{"name" => "ok", "heuristic" => true}
       ])
 
-    owner = Element.new("class", "app", "org.app.Owner", name: "Owner", parent: app.id)
+    owner = Element.new("unit", "app", "org.app.Owner", name: "Owner", parent: app.id)
     i_list = interaction.("GET /owners", unspecified)
     i_help = interaction.("GET /help", [])
     op_save = operation.("POST /owners/1/edit")
     op_help = operation.("GET /help")
 
     class =
-      Element.new("class", "app", "org.app.OwnerController",
+      Element.new("unit", "app", "org.app.OwnerController",
         name: "org.app.OwnerController",
         parent: app.id
       )
 
     method =
-      Element.new("method", "app", "org.app.OwnerController#save()",
+      Element.new("function", "app", "org.app.OwnerController#save()",
         name: "save()",
         parent: class.id
       )
