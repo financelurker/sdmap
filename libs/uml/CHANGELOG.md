@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`otp: true`) are a group of their own, "Erlang/OTP and Elixir", and
   `depends_on` links are labelled "depends on". A `depends_on` link that a
   path of others implies is not drawn (transitive reduction).
+- `SdmapUml.Fill`: where a control flow fills an object step by step (a
+  builder, setters on a new object, a constructor that stores its
+  arguments, a copy by `toBuilder()` or a `with` method, a routine that
+  fills part of an object it is given), from the `on` and `from` of its
+  calls: a step per attribute with the calls that compute its value,
+  calls that feed several steps, and conditions that only fill; split
+  wherever other code comes between two steps.
 - `SdmapUml.Lambdas.receivers/1`: the call that gets each lambda and
   method reference of a control flow.
 - `SdmapUml.Dispatch`: in a lambda's body, a call on no field of its own

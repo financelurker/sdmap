@@ -1286,6 +1286,64 @@ defmodule SdmapWebmap.ActivityTest do
            ] = all["5"]["nodes"]
   end
 
+  test "a builder filled from calls is one fill block, its calls as anywhere else" do
+    e = env()
+    builder = "com.x.Item$Builder"
+
+    setter = fn name, type ->
+      Element.new(
+        "function",
+        "s",
+        "#{builder}##{name}(#{type})L#{String.replace(builder, ".", "/")};",
+        name: name,
+        attributes: %{"fluent" => %{"name" => name}}
+      )
+    end
+
+    id = setter.("id", "J")
+    label = setter.("label", "Ljava/lang/String;")
+    e = %{e | by_key: Map.merge(e.by_key, %{id.key => id, label.key => label})}
+    on = fn node, i -> Map.put(node, "on", %{"node" => i}) end
+
+    flow =
+      straight([
+        call("com.x.Item#builder()Lcom/x/Item$Builder;", 1),
+        call("com.x.Repo#save()V", 2) |> Map.put("on", %{"parameter" => 0}),
+        call(id.key, 2) |> on.(1) |> Map.put("from", [%{"node" => 2}]),
+        call(label.key, 3) |> on.(3) |> Map.put("from", [%{"parameter" => 0}]),
+        call("com.x.Item$Builder#build()Lcom/x/Item;", 4) |> on.(4)
+      ])
+
+    a = Activity.build(method(flow, %{"parameter_names" => ["name"]}), e, 10)
+
+    assert [
+             ["initial", nil, nil, nil, [], [], nil],
+             [
+               "fill",
+               1,
+               "Fill Item",
+               nil,
+               [],
+               ["Item"],
+               [
+                 [
+                   "step",
+                   "id",
+                   nil,
+                   [["action", 2, "RepoBean.save()", 3, [], [], _]],
+                   nil,
+                   [],
+                   "←"
+                 ],
+                 ["step", "label", "name", [], nil, [], "←"]
+               ]
+             ],
+             ["final", nil, nil, nil, [], [], nil]
+           ] = a["nodes"]
+
+    assert a["edges"] == [[0, 1, nil], [1, 2, nil]]
+  end
+
   test "calls that prepare a message are one step with the message as output" do
     builders = %{
       "com.g.Hello" => {"Hello", :message},

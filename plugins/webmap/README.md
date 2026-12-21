@@ -164,7 +164,23 @@ its tables with their columns, types and primary keys.
   of a gRPC message that the map knows as a data type) make such a step
   "Prepare <message>", in blue, with the message as its output (or its
   builder, if no call builds it); in a sequence they are one step
-  "Prepare <message>" on the caller's lifeline.
+  "Prepare <message>" on the caller's lifeline. Where the data flow of
+  the control flow proves which value goes into which attribute, filling
+  an object is a block "✎ Fill <type>" instead (see `SdmapUml.Fill`): a
+  builder (`builder()`, a setter per attribute, `build()`, Lombok's
+  among them), setters on a new object, a constructor that stores each
+  argument in a field (a record), or a copy (`toBuilder()`, a `with`
+  method that changes one attribute). The
+  flow enters and leaves it by a port; inside, each attribute is a step
+  "attribute ← value", or a box "attribute ←" holding the calls that
+  compute the value, in order, each drawn and opened as anywhere else
+  (getters too), with what is left of the expression below them. A call
+  whose result feeds several attributes stands before them, its result
+  flowing into each; a condition that only fills is a decision inside
+  the block. A routine that only fills part of the object it is given is
+  a step of its own, holding the call; a step that adds an element reads
+  "attribute += value". Anything else between two setters splits the block, and
+  the code is never reordered: two objects filled in turn stay calls.
 - **Zooming into calls:** once a node of an activity is large enough on
   screen, its text becomes a small tag at its top and the node shows,
   small, what it calls: an action the activity of the other bean's
