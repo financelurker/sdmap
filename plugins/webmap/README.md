@@ -115,13 +115,16 @@ its tables with their columns, types and primary keys.
   the panel of a class, table or protobuf message lists "Same data,
   proven" and "Similar, estimated", with links to them.
 - **Activities:** the activity of a behaviour is the control flow of its
-  method (of an entry: of the method that serves it), as the JAR analyzer
-  reads it from bytecode, drawn as a UML activity diagram inside a frame
+  method (of an entry: of the method that serves it), as an analyzer
+  provides it (the JAR analyzer reads it from bytecode), drawn as a UML activity diagram inside a frame
   with the method's parameters on its left border and its result on its
   right one. A call of another bean or of a behaviour of the bean is an
   action with the rake symbol; a click on it selects the method it calls,
   and a double click flies to that method's behaviour box (or to the
-  method), and the browser's Back button returns. A click on any other
+  method), and the browser's Back button returns. The method of a class
+  that no bean represents opens its activity from the panel (**Show
+  activity**), beside its class's box, whatever language or framework the
+  code comes from (see [Writing plugins](../../docs/plugins.md)). A click on any other
   node, or beside the nodes, selects the method of the activity; on a
   lambda or on a step that calls a helper, the lambda or the helper. In a
   sequence diagram, a click on a lifeline's head selects its bean, on a

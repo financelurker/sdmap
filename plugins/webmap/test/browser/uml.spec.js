@@ -13,6 +13,7 @@
 //   * pipelines: Java streams, Reactor Mono and Flux, and callbacks
 //   * aspects: frames of cross-cutting behaviour in activities and sequences
 //   * fills: an object filled by a builder, as a block in the activity
+//   * plain-java: the activity of a method of a class, without beans
 //
 // Screenshots of every step go to SDMAP_BROWSER_SCREENSHOTS.
 
@@ -1093,7 +1094,7 @@ test.describe("behaviours dispatch", () => {
     expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
     await zoomToNode(page, box);
     await zoomToNode(page, box + " > g.activity > rect.act-frame");
-    const mixed = box + " > g.activity > rect.act-node.kind-internal:not(.ends)";
+    const mixed = box + " > g.activity > .act-node:not(.ends)";
     const steps = "#uml-deep g.act-steps";
     await zoomUntil(page, mixed, steps + " > rect.kind-step.ends", 8);
     await shot(page, "behaviours", "mixed-step-open");
@@ -1268,7 +1269,7 @@ test.describe("pipelines", () => {
   test("shows a lambda handed to a call as a chip on that call, whose body opens there", async ({ page }) => {
     const errors = await open(page, "pipelines");
     expect(await flyTo(page, await numberOf(page, "confirm(Order)", "function"))).toBe(true);
-    const step = "rect.act-node.kind-internal";
+    const step = ".act-node";
     for (let i = 0; i < 6 && (await page.locator(step).count()) === 0; i++) await zoomIn(page, 2);
     await zoomToNode(page, step);
     await shot(page, "pipelines", "callbacks");
@@ -1634,7 +1635,7 @@ test.describe("behaviours zoom", () => {
   async function openCheck(page) {
     await openImport(page);
     const steps = "#uml-deep g.act-steps";
-    await zoomUntil(page, box + " > rect.act-node.kind-internal", steps + " > rect.kind-step.helper", 8);
+    await zoomUntil(page, box + " > .act-node", steps + " > rect.kind-step.helper", 8);
     expect(await texts(page, steps + " text.act-text")).toContain("check()");
     await zoomUntil(page, steps + " > rect.kind-step.helper", act("check()"), 8);
   }
@@ -1680,7 +1681,7 @@ test.describe("behaviours zoom", () => {
 
     // check() calls itself: its step shows "↻". This is far past the
     // map's own zoom limit: only the layer of inner activities shows.
-    await zoomUntil(page, check + " > rect.act-node.kind-internal", "#uml-deep g.act-steps >> nth=-1 >> rect.kind-step.helper", 8);
+    await zoomUntil(page, check + " > .act-node", "#uml-deep g.act-steps >> nth=-1 >> rect.kind-step.helper", 8);
     await zoomUntil(page, "#uml-deep g.act-steps >> nth=-1 >> rect.kind-step.helper", "#uml-deep text.act-recursive", 8);
     await expect(page.locator("#uml-deep text.act-recursive").first()).toHaveText("↻");
     // The camera is in rooms: only the layer of inner activities shows.
@@ -1732,7 +1733,7 @@ test.describe("behaviours zoom", () => {
     // The step opens Audit.log() from Audit's own file; there send() leaves
     // by the topic itself.
     const steps = "#uml-deep g.act-steps";
-    await zoomUntil(page, box + " > rect.act-node.kind-internal", steps + " > rect.kind-step.helper", 8);
+    await zoomUntil(page, box + " > .act-node", steps + " > rect.kind-step.helper", 8);
     // The only step fills the node, so it opens as soon as it is shown.
     expect(await texts(page, steps + " text.act-tag")).toEqual(["Audit.log()"]);
     await zoomUntil(page, steps + " > rect.kind-step.helper", act("Audit.log()"), 8);
@@ -1878,7 +1879,7 @@ test.describe("behaviours zoom", () => {
     await openImport(page);
     // The clicks change the selection, which the selector of the box needs:
     // they come after the zoom.
-    await zoomToNode(page, box + " > rect.act-node.kind-internal");
+    await zoomToNode(page, box + " > .act-node");
     const kinds = new Set(await expectSelectable(page, "internal step of importOwners()"));
     await zoomToNode(page, "#uml-deep g.act-steps > rect.kind-step.helper");
     (await expectSelectable(page, "helper check()")).forEach((k) => kinds.add(k));
@@ -1989,6 +1990,50 @@ test.describe("aspects", () => {
     expect(ref.y).toBeGreaterThan(ring.y);
     expect(ref.x + ref.width).toBeLessThan(ring.x + ring.width);
     expect(ref.y + ref.height).toBeLessThan(ring.y + ring.height);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("plain-java", () => {
+  test.skip(!maps.includes("plain-java"), "no plain-java map");
+
+  test("opens the activity of a method from its class, without beans", async ({ page }) => {
+    const errors = await open(page, "plain-java");
+    const act = "#uml g.opened-activity text.act-title";
+
+    await page.fill("#uml-search", "show");
+    await page.locator("#uml-results li").filter({ hasText: "show(long)" }).first().click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("show(long)");
+    await expect(page.locator("#uml-panel .activity-toggle")).toHaveText("Show activity");
+    expect(await page.locator(act).count()).toBe(0);
+
+    // The button opens it beside the class's box, with the box in view.
+    await page.locator("#uml-panel .activity-toggle").click();
+    await settle(page);
+    expect(await texts(page, act)).toEqual(["act show(long)"]);
+    await expect(page.locator("#uml-panel .activity-toggle")).toHaveText("Hide activity");
+    expect(page.url()).toContain("&activity=open");
+    await expectClean(page, "activity of show(long)");
+    await shot(page, "plain-java", "1-activity");
+
+    // The address opens it again.
+    await page.reload();
+    await page.waitForFunction(() => window.SDMAP_UML && SDMAP_UML.stats().frame > 0);
+    await settle(page);
+    await expect(page.locator(act)).toHaveText(["act show(long)"]);
+
+    // The button closes it.
+    await page.locator("#uml-panel .activity-toggle").click();
+    await settle(page);
+    expect(await page.locator(act).count()).toBe(0);
+    expect(page.url()).not.toContain("activity=open");
+
+    // A method without code in the map offers none.
+    await page.fill("#uml-search", "findById");
+    await page.locator("#uml-results li").first().click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("findById(long)");
     expect(errors).toEqual([]);
   });
 });

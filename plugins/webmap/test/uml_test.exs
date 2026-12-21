@@ -86,6 +86,44 @@ defmodule SdmapWebmap.UmlTest do
     assert Enum.sort(with_inner) == Enum.sort(Map.keys(diagrams))
   end
 
+  test "opens the activity of every method with a control flow from its class, without beans" do
+    base = input()
+
+    flow = %{
+      "nodes" => [%{"kind" => "initial"}, %{"kind" => "final"}],
+      "edges" => [%{"from" => 0, "to" => 1}],
+      "regions" => []
+    }
+
+    elements =
+      Enum.map(base.elements, fn
+        %{key: "com.x.A#run()V"} = run -> %{run | attributes: %{"control_flow" => flow}}
+        e -> e
+      end)
+
+    files = files(%{base | elements: elements})
+    a = Enum.find(elements, &(&1.key == "com.x.A"))
+    file = "c-" <> binary_part(SdmapSpec.Id.digest(a.id), 0, 20)
+    {_, search} = entry_and_box(files, "function", "com.x.A#run()V")
+    run = Enum.find_index(search["entries"], &match?([_, "function", "com.x.A#run()V" | _], &1))
+
+    # Nothing reaches run() from a bean, and still its class's file holds
+    # its activity, under its number.
+    {"flows", [^file, activities | _]} =
+      files |> List.keyfind("uml/c/" <> binary_part(file, 2, 20) <> ".js", 0) |> elem(1) |> call()
+
+    assert Map.keys(activities) == [Integer.to_string(run)]
+
+    # The class's box names the file; the other classes have none.
+    boxes =
+      for {"uml/d/" <> _, content} <- files,
+          {"diagram", [_, d]} = call(content),
+          b <- d["boxes"],
+          do: b
+
+    assert [^file] = for(b <- boxes, b["cf"] != nil, do: b["cf"])
+  end
+
   # The input with a bean A that represents the class com.x.A and, if
   # `service?`, a gRPC service that represents the bean.
   defp with_representers(service?) do

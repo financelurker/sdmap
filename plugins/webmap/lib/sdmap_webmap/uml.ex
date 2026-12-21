@@ -201,6 +201,7 @@ defmodule SdmapWebmap.Uml do
       entries: entries(full_elements, full_links, numbers, beans),
       similar: others.similar,
       flow_boxes: MapSet.new(),
+      class_flows: %{},
       builders: builders,
       structures: Map.new(structures, fn {key, {hash, _}} -> {key, hash} end),
       aspects: Activity.Aspects.index(full_links, by_id),
@@ -208,7 +209,20 @@ defmodule SdmapWebmap.Uml do
     }
 
     {flows, classes} = flows(boxes, ctx, beans, full_links)
-    ctx = %{ctx | flow_boxes: flows |> Enum.map(&elem(&1, 0)) |> MapSet.new()}
+    with_activities = for {file, _} <- classes, into: MapSet.new(), do: file
+
+    ctx = %{
+      ctx
+      | flow_boxes: flows |> Enum.map(&elem(&1, 0)) |> MapSet.new(),
+        class_flows:
+          for(
+            {class, file} <- class_files(ctx.by_id, full_links),
+            MapSet.member?(with_activities, file),
+            into: %{},
+            do: {class, file}
+          )
+    }
+
     step.(5)
 
     map = %{
@@ -699,11 +713,27 @@ defmodule SdmapWebmap.Uml do
     outside =
       found
       |> Enum.flat_map(&elem(&1, 2))
+      |> Enum.concat(own_flows(env))
       |> Enum.uniq_by(& &1.id)
       |> Enum.sort_by(& &1.id)
 
     {Enum.map(found, fn {id, activities, _} -> {id, activities} end),
      outside |> Activity.classes(env) |> Enum.sort()}
+  end
+
+  # The methods with a control flow of the classes that no bean
+  # represents, other than synthetic ones (a lambda's body opens from the
+  # method around it) and those whose activity a bean's file holds (the
+  # behaviours of a bean that a factory method makes): the page opens the
+  # activity of each from its class's box, whether or not a bean reaches
+  # it.
+  defp own_flows(env) do
+    for {_, %{type: "function", attributes: attributes} = m} <- env.by_key,
+        is_map(Map.get(attributes, "control_flow")),
+        "synthetic" not in Map.get(attributes, "access", []),
+        not Map.has_key?(env.files, m.id),
+        Activity.class_file(m, env) != nil,
+        do: m
   end
 
   # The file of each class that has methods with a control flow and that
@@ -1551,6 +1581,7 @@ defmodule SdmapWebmap.Uml do
     |> with_ports(b.ports, ctx)
     |> with_feeds(b.feeds, ctx)
     |> with_flows(MapSet.member?(ctx.flow_boxes, b.id))
+    |> with_class_flows(b.element && ctx.class_flows[b.element])
     |> with_behaviours(b, ctx)
     |> with_model(b, ctx)
   end
@@ -1599,6 +1630,12 @@ defmodule SdmapWebmap.Uml do
   # `f/<box>.js`, which the page loads when it draws them.
   defp with_flows(json, false), do: json
   defp with_flows(json, true), do: Map.put(json, "flows", 1)
+
+  # A class whose methods have activities names the file that holds them
+  # (`c/<digest>.js`, see `class_files/2`), from which the page opens the
+  # activity of a method selected in its box.
+  defp with_class_flows(json, nil), do: json
+  defp with_class_flows(json, file), do: Map.put(json, "cf", file)
 
   # The state compartment and the behaviours of a bean (see
   # `SdmapUml.Layout.Box`): "state" is [y, height]; "behaviours" has the

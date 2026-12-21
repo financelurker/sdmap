@@ -191,6 +191,7 @@ the release without a container, see [Installation](docs/installation.md).
 | Every command and option, exit codes | [CLI reference](cli/README.md) |
 | Data model, configuration format, map references | [Specification](spec/docs/README.md) |
 | What each plugin reads or writes | READMEs in [`plugins/`](plugins/) |
+| What a plugin provides so that others use its facts, such as activities | [Writing plugins](docs/plugins.md) |
 | Teaching coding agents to use SDMap | [`agents/`](agents/) |
 
 ## Repository layout
