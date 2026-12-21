@@ -13,6 +13,11 @@ code, code to test, ticket to release, source to artifact, dependencies, CVE
 findings, docs, and links to other maps), rendered into the outputs each
 project chooses.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/sdmap-overview-dark.dc8e1d55.png">
+  <img src="docs/images/sdmap-overview-light.f2e2fc65.png" alt="Overview: SDMap builds a map of a release from code, artifacts, requirements, tickets and runtime data. Agents use it to understand impact before they change code, people use it to see what agents build, and pipelines use it to check releases.">
+</picture>
+
 > **Early development.** Most of the above is the goal, not the current
 > state. SDMap has no release yet, and the configuration format, the map
 > schema and the CLI still change without notice. Try it, but do not build
