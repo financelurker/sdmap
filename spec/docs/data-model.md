@@ -185,6 +185,22 @@ the field and returns nothing, with matching types. A getter that computes
 its value, or a setter that does more, has no `property`. Viewers show
 accessors as the state of the class rather than as its behaviour.
 
+`fluent` marks a fluent setter, as the methods of a builder are:
+`{"name": <field>}` for an instance method that stores its only parameter
+in the field of its own class and returns the object itself (`this`),
+typed as its own class. It is no `property`, since it returns a value.
+The object itself may also be returned through a method without
+parameters called on it (`return self();`), if every method of the map
+that can run for that call returns `this`. `{"name": <field>, "adds":
+true}` marks a method that adds its only parameter to the collection in
+the field, creating it first if it is `null`, and returns `this`: it adds
+one element rather than setting the field.
+
+`stores` lists, for a constructor, the parameters it stores as they are in
+fields of its own class: `{"parameter": <index from 0>, "name": <field>}`,
+sorted. A parameter the constructor only uses, changes first or passes on
+is not listed.
+
 #### Control flow
 
 `control_flow` is the control flow of a method with code, as a graph in
@@ -198,13 +214,13 @@ activity diagram. It holds:
   |---|---|---|
   | `initial` | initial node; always the first node | |
   | `final` | activity final node; the last node, unless the graph is truncated | |
-  | `call` | call behavior action | `method`: the key of the method the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda or method reference; `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `arguments` (see below) |
-  | `create` | create object action | `class`; `method`: the constructor, if known |
+  | `call` | call behavior action | `method`: the key of the method the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda or method reference; `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)) |
+  | `create` | create object action | `class`; `method`: the constructor, if known; `from` (see [Data flow](#data-flow-of-calls)) |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field` |
   | `decision` | decision node | `condition`, or `computed: true`; `for_each` at the head of a loop over elements (see below) |
   | `merge` | merge node, where flows join, such as the head of a loop | |
   | `throw` | raise exception action | |
-  | `return` | the end of a path; its edge leads to `final` | |
+  | `return` | the end of a path; its edge leads to `final` | `value`: what the method returns there, if it returns a value (see [Data flow](#data-flow-of-calls)) |
 
   Every node but `initial`, `final` and `merge` has the source `line`
   where the class file records line numbers.
@@ -223,6 +239,33 @@ literal, what each parameter of the called method is given, in order: the
 constant (`100`, `TimeoutException.class`, a class by its simple name) or
 `null` for any other value. A call without such constants has no
 `arguments`. String constants never appear, since they may hold secrets.
+
+##### Data flow of calls
+
+`on` is the object a call of an instance method is made on, and `from`
+lists, for a call or for the constructor of a `create`, what each
+parameter is given, in order; `value` of a `return` is what the method
+returns. They hold what the code proves, following
+the values through local variables and joining them where paths meet,
+so that viewers can tell which value goes into which object, such as the
+fields of an object a builder fills. Each is a value:
+
+| Value | Means |
+|---|---|
+| `{"node": n}` | the result of node `n` (a `call` or `create`) |
+| `{"parameter": i}` | the method's parameter `i`, from `0` |
+| `{"this": true}` | the object that runs the method |
+| `{"constant": c}` | a constant: an `int` number or `null`; `…` for a string, which may hold a secret, and for any other constant |
+| `{"static": f}` | the static field `f` (class name, `#`, field name), such as an enum constant |
+| `{"field": f, "of": v}` | the field `f` read from the value `v` |
+| `{"computed": [v, …]}` | a value computed from these values, such as by arithmetic or string concatenation; a cast keeps the value as it is |
+| `{"one_of": [v, …]}` | one of these values, by the path the code took |
+| `null` | unknown: the code computes it in a way that is not followed |
+
+A value that is not known is `null`, never guessed. A call of a static
+method has no `on`; a call or constructor without parameters has no
+`from`. Values in `computed` and `one_of` are sorted, and both are cut
+to `null` past a few values or levels.
 
 A call of a plain getter or setter stays a `call`; viewers can show it as
 data flow through the called method's `property`. Arithmetic, local

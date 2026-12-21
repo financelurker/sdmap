@@ -14,6 +14,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.DataFlow`: where the values that a method's calls get
+  come from, by a forward simulation of the operand stack and the local
+  variables through the basic blocks, joined where paths meet. The
+  control flow's `call` and `create` nodes have `"on"` (the object a call
+  is made on) and `"from"` (what each parameter is given): the result of
+  a node, a parameter, `this`, a constant (strings as `"…"`), a field, a
+  computed value or one of several values by path, or `nil` where the code
+  is not followed.
+- `SdmapJavaArchive.ClassFile`: a fluent setter, which stores its only
+  parameter in a field of its own class and returns `this` (as the
+  methods of a Lombok or hand-written builder do), has the property
+  `{:fluent, field}`.
+- The control flow's `return` nodes have `"value"`, what the method
+  returns there, from the same data flow.
+- `SdmapJavaArchive.ClassFile`: a method's `chain` marks the other methods
+  that return the object itself: `return this;`, `return self();`, a
+  setter that returns `self()` (Lombok's `@SuperBuilder`) and a method
+  that adds one element to a collection field (Lombok's `@Singular`).
 - `SdmapJavaArchive.ControlFlow`: the decision at the head of a loop over
   the elements of an `Iterable`, an `Iterator`, an `Enumeration` or an
   array (for-each, or the same loop written by hand) has `"for_each"`,

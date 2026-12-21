@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Control flows name the object each call is made on and what each
+  parameter is given (`on` and `from`), so that outputs can tell which
+  value goes into which object.
+- Fluent setters, such as the methods of a builder, have the attribute
+  `fluent` with the field they set; also those that return `self()`
+  (Lombok's `@SuperBuilder`) where every `self()` of the archive returns
+  `this`, and those that add one element (`adds`, Lombok's `@Singular`).
+- Constructors have the attribute `stores`: the parameters they store as
+  they are in fields of their class.
+- Control flows give the value each `return` returns (`value`).
 - The analyzer reports its progress over the sources through `progress`
   in its input, and over the classes and libraries of each through `nested`, for the
   progress bars of `sdmap run`; its result does not depend on it.

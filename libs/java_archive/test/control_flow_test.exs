@@ -35,6 +35,8 @@ defmodule SdmapJavaArchive.ControlFlowTest do
           |> Map.delete("kind")
           |> Enum.sort()
           |> Enum.map_join(" ", fn
+            {"from", v} -> "from=#{Enum.map_join(v, ",", &value/1)}"
+            {k, v} when k in ["on", "value"] -> "#{k}=#{value(v)}"
             {k, v} when is_list(v) -> "#{k}=#{Enum.map_join(v, ",", &(&1 || "_"))}"
             {k, v} -> "#{k}=#{v}"
           end)
@@ -54,6 +56,17 @@ defmodule SdmapJavaArchive.ControlFlowTest do
     |> Enum.map_join("\n", &String.trim_trailing/1)
     |> Kernel.<>("\n")
   end
+
+  # A value of `on`, `from` and `value`, short.
+  defp value(nil), do: "_"
+  defp value(%{"node" => i}), do: "##{i}"
+  defp value(%{"parameter" => i}), do: "p#{i}"
+  defp value(%{"this" => true}), do: "this"
+  defp value(%{"constant" => c}), do: c
+  defp value(%{"static" => s}), do: s
+  defp value(%{"field" => f, "of" => of}), do: "#{value(of)}.#{f}"
+  defp value(%{"computed" => vs}), do: "computed(#{Enum.map_join(vs, " ", &value/1)})"
+  defp value(%{"one_of" => vs}), do: "one_of(#{Enum.map_join(vs, "|", &value/1)})"
 
   test "matches the golden file" do
     actual =

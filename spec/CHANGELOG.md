@@ -30,6 +30,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The link type `depends_on`: a `library` → a `library` that it needs to
   run, such as an OTP application → an application it names in
   `applications`.
+- `on` and `from` of `call` and `create` nodes in control flows: the object
+  a call is made on and what each parameter is given, as values the code
+  proves (the result of a node, a parameter, `this`, a constant, a static
+  or instance field, a computed value, or one of several by path), so that
+  outputs can tell which value goes into which object, such as the fields
+  of an object a builder fills.
+- `fluent` of functions: a fluent setter, such as a method of a builder,
+  that stores its only parameter in a field, or adds it to a collection
+  (`adds`), and returns the object itself, directly or through `self()`.
+- `stores` of constructors: the parameters a constructor stores as they
+  are in fields of its class, so that outputs can tell which value of a
+  `create` goes into which field.
+- `value` of `return` nodes in control flows: what the method returns
+  there, as `on` and `from` give values.
 - `for_each` of `decision` nodes in control flows: the head of a loop over
   the elements of a collection, an iterator or an array, with the loop
   variable, its element type and what the loop goes over, so that outputs

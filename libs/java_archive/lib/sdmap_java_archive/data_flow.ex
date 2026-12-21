@@ -1,0 +1,324 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapJavaArchive.DataFlow do
+  @moduledoc """
+  Where the values that a method's calls get come from: for each call, the
+  object it is made on and each argument, as far as the bytecode proves it.
+
+      OrderSummary.builder().orderId(order.getId()).total(total(order))
+
+  gives `orderId(…)` the result of `builder()` as its object and the result
+  of `getId()` as its argument, whose object is the parameter `order`.
+
+  `SdmapJavaArchive.ControlFlow` runs it on the basic blocks of a method,
+  with the instructions as `SdmapJavaArchive.Paths` reads them
+  (`t:SdmapJavaArchive.Paths.instruction/0`). It simulates the operand stack
+  and the local variables forward through the blocks and joins them where
+  flows meet, until nothing changes. A value is:
+
+    * `{:parameter, i}` (from 0) or `:this`;
+    * `{:result, pc}`: what the call, `new` or lambda at `pc` gives;
+    * `{:constant, text}`: an `int` number, `null`, or `"…"` for a string,
+      whose text may hold a secret, and for any other constant; `{:static, class, name}`: a static field,
+      such as an enum constant;
+    * `{:field, name, of}`: a field read from the value `of`;
+    * `{:computed, inputs}`: computed from the values `inputs` (sorted);
+    * `{:one_of, values}` (sorted): one of these, by the path taken;
+    * `:unknown`: anything the simulation does not follow.
+
+  An instruction it does not model makes values unknown; it never guesses.
+  Sets of values are bounded, and so is the number of rounds; past that the
+  method has no data flow. The bytecode is only read.
+  """
+
+  @max_set 6
+  @max_rounds 40
+  @max_depth 4
+
+  @typedoc "A value, as described in the module documentation."
+  @type value ::
+          {:parameter, non_neg_integer()}
+          | :this
+          | {:result, non_neg_integer()}
+          | {:constant, String.t()}
+          | {:static, String.t(), String.t()}
+          | {:field, String.t(), value()}
+          | {:computed, [value()]}
+          | {:one_of, [value()]}
+          | :unknown
+
+  @typedoc """
+  What a call is given: its object (nil for a static call) and its
+  arguments; or, for a return of a value, the value it returns.
+  """
+  @type use :: %{on: value() | nil, from: [value()]} | %{returns: value()}
+
+  @typedoc """
+  The blocks of a method: for each, the pcs of its instructions and the
+  indexes of the blocks it may go on to.
+  """
+  @type block :: %{pcs: [non_neg_integer()], next: [non_neg_integer()]}
+
+  @doc """
+  The uses of the calls in `blocks` by the pc of the call; a constructor's
+  is filed under the pc of its `new`, and what a return of a value
+  returns under the pc of the return. `code` maps each pc to its
+  instruction, `handlers` start blocks whose stack holds an exception, and
+  `descriptor` and `static?` give the parameters' slots.
+  """
+  @spec uses([block()], map(), MapSet.t(), String.t(), boolean()) :: %{non_neg_integer() => use()}
+  def uses([], _code, _handlers, _descriptor, _static?), do: %{}
+
+  def uses(blocks, code, handlers, descriptor, static?) do
+    blocks = List.to_tuple(blocks)
+    entry = %{locals: parameters(descriptor, static?), stack: []}
+    start = %{0 => entry}
+
+    start =
+      Enum.reduce(0..(tuple_size(blocks) - 1), start, fn i, acc ->
+        if MapSet.member?(handlers, i),
+          do: Map.put(acc, i, %{locals: %{}, stack: [:unknown]}),
+          else: acc
+      end)
+
+    case settle(blocks, code, start, 0) do
+      {:ok, states} ->
+        Enum.reduce(states, %{}, fn {i, state}, acc ->
+          {_out, uses} = run(elem(blocks, i).pcs, code, state, acc)
+          uses
+        end)
+
+      :error ->
+        %{}
+    end
+  end
+
+  # Rounds of the blocks in order until no state at a block's start changes.
+  defp settle(_blocks, _code, _states, round) when round > @max_rounds, do: :error
+
+  defp settle(blocks, code, states, round) do
+    new =
+      Enum.reduce(0..(tuple_size(blocks) - 1), states, fn i, acc ->
+        flow_out(acc, elem(blocks, i), Map.get(acc, i), code)
+      end)
+
+    if new == states, do: {:ok, new}, else: settle(blocks, code, new, round + 1)
+  end
+
+  defp flow_out(states, _block, nil, _code), do: states
+
+  defp flow_out(states, block, state, code) do
+    case run(block.pcs, code, state, %{}) do
+      {nil, _} -> states
+      {out, _} -> flow_into(states, block.next, out)
+    end
+  end
+
+  defp flow_into(states, next, out) do
+    Enum.reduce(next, states, fn t, acc -> Map.update(acc, t, out, &join_state(&1, out)) end)
+  end
+
+  defp join_state(a, b) do
+    locals =
+      Map.new(Map.keys(a.locals) ++ Map.keys(b.locals), fn k ->
+        {k, join(Map.get(a.locals, k, :unknown), Map.get(b.locals, k, :unknown))}
+      end)
+
+    stack =
+      if length(a.stack) == length(b.stack) and :forgotten not in a.stack and
+           :forgotten not in b.stack,
+         do: Enum.zip_with(a.stack, b.stack, &join/2),
+         else: [:forgotten]
+
+    %{locals: locals, stack: stack}
+  end
+
+  defp join(v, v), do: v
+  defp join(:unknown, _), do: :unknown
+  defp join(_, :unknown), do: :unknown
+  defp join(a, b), do: deep(bounded(:one_of, members(a, :one_of) ++ members(b, :one_of)), 0)
+
+  defp members({kind, values}, kind), do: values
+  defp members(value, _kind), do: [value]
+
+  defp bounded(kind, values) do
+    values = values |> Enum.uniq() |> Enum.sort()
+
+    cond do
+      :unknown in values -> :unknown
+      length(values) > @max_set -> :unknown
+      true -> {kind, values}
+    end
+  end
+
+  # Runs the instructions at `pcs` from `state`; the state at the end (nil
+  # after a jsr or ret), and the uses of calls added to `uses`.
+  defp run(pcs, code, state, uses) do
+    Enum.reduce_while(pcs, {state, uses}, fn pc, {s, u} ->
+      case Map.get(code, pc) do
+        {:stop, _} -> {:halt, {nil, u}}
+        {instr, _next} -> {:cont, step(instr, pc, s, u)}
+        nil -> {:cont, {forget(s), u}}
+      end
+    end)
+  end
+
+  defp step({:load, slot}, _pc, s, u), do: {push(s, Map.get(s.locals, slot, :unknown)), u}
+
+  defp step({:store, slot}, _pc, s, u) do
+    {v, s} = pop(s)
+    {%{s | locals: Map.put(s.locals, slot, v)}, u}
+  end
+
+  defp step({:iinc, slot}, _pc, s, u) do
+    v = computed([Map.get(s.locals, slot, :unknown)])
+    {%{s | locals: Map.put(s.locals, slot, v)}, u}
+  end
+
+  defp step({:string, _text}, _pc, s, u), do: {push(s, {:constant, "…"}), u}
+  defp step({:int, n}, _pc, s, u), do: {push(s, {:constant, Integer.to_string(n)}), u}
+  defp step(:null, _pc, s, u), do: {push(s, {:constant, "null"}), u}
+  # Another constant (long, float, double, a class literal), not read.
+  defp step(:push, _pc, s, u), do: {push(s, {:constant, "…"}), u}
+
+  defp step({:get, {class, name, _}, :static}, _pc, s, u),
+    do: {push(s, {:static, class, name}), u}
+
+  defp step({:get, {_, name, _}, :instance}, _pc, s, u) do
+    {of, s} = pop(s)
+    {push(s, {:field, name, of}), u}
+  end
+
+  defp step({:put, _, :static}, _pc, s, u), do: {elem(pop(s), 1), u}
+  defp step({:put, _, :instance}, _pc, s, u), do: {s |> pop() |> elem(1) |> pop() |> elem(1), u}
+
+  defp step({:invoke, {_, name, descriptor}, kind}, pc, s, u) do
+    {args, s} = pop_many(s, params(descriptor))
+    {on, s} = if kind == :static, do: {nil, s}, else: pop(s)
+
+    case {name, on} do
+      {"<init>", {:result, at}} -> {s, Map.put(u, at, %{on: nil, from: args})}
+      {"<init>", _} -> {s, u}
+      _ -> {push_result(s, descriptor, pc), Map.put(u, pc, %{on: on, from: args})}
+    end
+  end
+
+  defp step({:concat, _recipe, _constants, descriptor}, _pc, s, u) do
+    {args, s} = pop_many(s, params(descriptor))
+    {push(s, computed(args)), u}
+  end
+
+  defp step({:indy, descriptor}, pc, s, u) do
+    {_captured, s} = pop_many(s, params(descriptor))
+    {push_result(s, descriptor, pc), u}
+  end
+
+  defp step({:new, _class}, pc, s, u), do: {push(s, {:result, pc}), u}
+  defp step({:cast, _class}, _pc, s, u), do: {s, u}
+
+  defp step(:dup, _pc, s, u) do
+    {v, s} = pop(s)
+    {s |> push(v) |> push(v), u}
+  end
+
+  defp step(:dup_x1, _pc, s, u) do
+    {a, s} = pop(s)
+    {b, s} = pop(s)
+    {s |> push(a) |> push(b) |> push(a), u}
+  end
+
+  defp step(:swap, _pc, s, u) do
+    {a, s} = pop(s)
+    {b, s} = pop(s)
+    {s |> push(a) |> push(b), u}
+  end
+
+  defp step(:pop, _pc, s, u), do: {elem(pop(s), 1), u}
+
+  defp step({:stack, n, out}, _pc, s, u) do
+    {args, s} = pop_many(s, n)
+    {if(out == 1, do: push(s, computed(args)), else: s), u}
+  end
+
+  defp step({:if, n, _, _}, _pc, s, u), do: {elem(pop_many(s, n), 1), u}
+  defp step({:switch, _, _}, _pc, s, u), do: {elem(pop(s), 1), u}
+
+  defp step({:return, :value}, pc, s, u) do
+    {value, s} = pop(s)
+    {%{s | stack: []}, Map.put(u, pc, %{returns: value})}
+  end
+
+  defp step({:return, _}, _pc, s, u), do: {%{s | stack: []}, u}
+  defp step(:throw, _pc, s, u), do: {%{s | stack: []}, u}
+  defp step({:goto, _}, _pc, s, u), do: {s, u}
+  defp step(_other, _pc, s, u), do: {forget(s), u}
+
+  defp push_result(s, descriptor, pc),
+    do: if(String.ends_with?(descriptor, ")V"), do: s, else: push(s, {:result, pc}))
+
+  # A value computed from others keeps them as its inputs; constants alone
+  # give an unknown number, not a made-up one.
+  defp computed(inputs) do
+    inputs = Enum.flat_map(inputs, &members(&1, :computed))
+
+    if Enum.all?(inputs, &match?({:constant, _}, &1)),
+      do: :unknown,
+      else: bounded(:computed, inputs)
+  end
+
+  defp forget(s), do: %{s | stack: [:forgotten]}
+
+  defp push(s, v), do: %{s | stack: [deep(v, 0) | s.stack]}
+
+  # A value nested deeper than a few levels (a loop that walks a list, a
+  # sum built up in a loop) is unknown, so that the rounds come to an end.
+  defp deep(_v, depth) when depth > @max_depth, do: :unknown
+
+  defp deep({:field, name, of}, depth),
+    do: if(deep(of, depth + 1) == :unknown, do: :unknown, else: {:field, name, of})
+
+  defp deep({kind, values} = v, depth) when kind in [:computed, :one_of] and is_list(values),
+    do: if(Enum.any?(values, &(deep(&1, depth + 1) == :unknown)), do: :unknown, else: v)
+
+  defp deep(v, _depth), do: v
+
+  defp pop(%{stack: [:forgotten]} = s), do: {:unknown, s}
+  defp pop(%{stack: [v | rest]} = s), do: {v, %{s | stack: rest}}
+  defp pop(s), do: {:unknown, s}
+
+  # The top `n` values, the deepest first.
+  defp pop_many(s, n) do
+    Enum.reduce(1..n//1, {[], s}, fn _, {acc, s} ->
+      {v, s} = pop(s)
+      {[v | acc], s}
+    end)
+  end
+
+  defp params(descriptor) do
+    case SdmapJavaArchive.Descriptor.method(descriptor) do
+      {:ok, {params, _}} -> length(params)
+      :error -> 0
+    end
+  end
+
+  # The slots of the parameters at the start: `this` in slot 0 of an
+  # instance method; `long` and `double` take two slots.
+  defp parameters(descriptor, static?) do
+    first = if static?, do: %{}, else: %{0 => :this}
+
+    case SdmapJavaArchive.Descriptor.method(descriptor) do
+      {:ok, {params, _}} ->
+        params
+        |> Enum.with_index()
+        |> Enum.reduce({first, if(static?, do: 0, else: 1)}, fn {type, i}, {acc, slot} ->
+          {Map.put(acc, slot, {:parameter, i}),
+           slot + if(type in ["long", "double"], do: 2, else: 1)}
+        end)
+        |> elem(0)
+
+      :error ->
+        first
+    end
+  end
+end

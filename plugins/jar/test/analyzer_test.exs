@@ -439,6 +439,31 @@ defmodule SdmapJar.AnalyzerTest do
            ]
   end
 
+  test "marks fluent setters that return self() or add an element, and what constructors store" do
+    {:ok, c} = Analyzer.analyze(input(File.read!(@copies)))
+    by_key = Map.new(c.elements, &{&1.key, &1.attributes})
+    b = "io.sdmap.copies.Builders$"
+
+    assert by_key[b <> "PartBuilder#id(Ljava/lang/String;)Lio/sdmap/copies/Builders$PartBuilder;"][
+             "fluent"
+           ] == %{"name" => "id"}
+
+    refute Map.has_key?(
+             by_key[
+               b <> "OddBuilder#name(Ljava/lang/String;)Lio/sdmap/copies/Builders$OddBuilder;"
+             ],
+             "fluent"
+           )
+
+    assert by_key[
+             b <> "TagsBuilder#tag(Ljava/lang/String;)Lio/sdmap/copies/Builders$TagsBuilder;"
+           ]["fluent"] == %{"name" => "tags", "adds" => true}
+
+    assert by_key[b <> "Pair#<init>(Ljava/lang/String;Ljava/lang/String;)V"]["stores"] == [
+             %{"parameter" => 0, "name" => "left"}
+           ]
+  end
+
   # The calls links of a contribution as {from, to, attributes}, by keys.
   defp calls_by_key(contribution) do
     keys = Map.new(contribution.elements, &{&1.id, &1.key})
