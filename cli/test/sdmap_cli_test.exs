@@ -1245,7 +1245,15 @@ defmodule SdmapCliTest do
                config
              ])
 
-    assert err =~ "entry points:\n  CleanupJob.run\n  GET /api/owners\n"
+    # The first entries as `query entries` lists them, from the index and
+    # from the map alike.
+    assert err =~
+             "error: no entry point and no method \"nope\" in the map; entry points:\n" <>
+               "  GET /api/owners\n  GET /api/ping\n  GET /owners/{id}\n" <>
+               "  POST /api/owners/archive\n  CleanupJob.run\n"
+
+    assert {2, "", ^err} =
+             run(["diagram", "sequence", "nope", "--no-cache", "--config", config])
 
     # With --structures, Markdown: the sequence, then each data structure once.
     assert {0, markdown, ""} = run(args ++ ["--depth", "3", "--structures"])
