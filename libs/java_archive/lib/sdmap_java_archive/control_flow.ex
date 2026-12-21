@@ -28,7 +28,10 @@ defmodule SdmapJavaArchive.ControlFlow do
         `"field"` of `"class"`;
       * `"decision"`: a branch, with the `"condition"` that the edge with
         the guard `"true"` stands for, or `"computed": true` when the
-        bytecode computes it in a way that is not named here;
+        bytecode computes it in a way that is not named here, and
+        `"for_each"` at the head of a loop over the elements of an
+        `Iterable`, an `Iterator`, an `Enumeration` or an array (see
+        `loops/3`);
       * `"merge"`: where two or more flows join, such as the head of a loop;
       * `"throw"` and `"return"`.
 
@@ -89,6 +92,7 @@ defmodule SdmapJavaArchive.ControlFlow do
           | {:store, non_neg_integer()}
           | :compare
           | {:instanceof, String.t()}
+          | :array_length
           | :other
 
   @typedoc "An entry of the exception table: start, end, handler, caught class or nil."
@@ -120,7 +124,7 @@ defmodule SdmapJavaArchive.ControlFlow do
     blocks = blocks(instructions, handlers)
     block_at = Map.new(Enum.with_index(blocks), fn {b, i} -> {b.start, i} end)
     this? = this? and not Enum.any?(instructions, &match?({_, {:store, 0}}, &1))
-    blocks = Enum.map(blocks, &with_nodes(&1, locals, this?))
+    blocks = blocks |> Enum.map(&with_nodes(&1, locals, this?)) |> loops(instructions, locals)
     succs = Enum.map(Enum.with_index(blocks), fn {b, i} -> successors(b, i, blocks, block_at) end)
 
     {real, resolved} = resolve(blocks, succs)
@@ -278,6 +282,131 @@ defmodule SdmapJavaArchive.ControlFlow do
   end
 
   defp node(_instr, _pc, _before, nodes, pending, _locals), do: {nodes, pending}
+
+  ## Loops over elements
+
+  @iterators ~w(Ljava/util/Iterator; Ljava/util/ListIterator; Ljava/util/Enumeration;)
+  @has_next ~w(hasNext hasMoreElements)
+  @next ~w(next nextElement)
+
+  # Marks the decision at the head of a loop over elements with
+  # `"for_each"`: the loop variable's `"variable"` name and `"element"`
+  # type, and what it goes `"over"`, each where the bytecode names it.
+  # Two shapes, as javac writes for-each and the loops written by hand
+  # like it: `hasNext()` on an iterator that a call (`iterator()`,
+  # `listIterator()`, `elements()`) stored, with `next()` first in the
+  # loop's body; or a counter compared with the length of an array, with
+  # the array's element first in the body.
+  defp loops(blocks, instructions, locals) do
+    sources = iterator_sources(instructions, locals)
+    lengths = array_lengths(instructions, locals)
+    indexed = Enum.with_index(blocks)
+
+    Enum.map(indexed, fn {block, i} ->
+      body = Enum.at(blocks, i + 1)
+
+      case loop_over(block.instrs, sources, lengths) do
+        {:ok, over} when body != nil -> put_for_each(block, for_each(over, body, locals))
+        _ -> block
+      end
+    end)
+  end
+
+  defp loop_over(instrs, sources, lengths) do
+    case Enum.reverse(instrs) do
+      [{_, {:if, :zero, :eq, _}}, {_, {:call, {_, name, "()Z"}, :instance}}, {_, {:load, it}} | _]
+      when name in @has_next ->
+        Map.fetch(sources, it)
+
+      [{_, {:if, :compare, :ge, _}}, {_, {:load, len}}, {_, {:load, _counter}} | _] ->
+        Map.fetch(lengths, len)
+
+      _ ->
+        :error
+    end
+  end
+
+  # The variables that hold an iterator, each with what the iterator
+  # goes over (nil if not named).
+  defp iterator_sources(instructions, locals) do
+    code = List.to_tuple(instructions)
+
+    for i <- 0..(tuple_size(code) - 2)//1,
+        {_, {:call, {_, _, descriptor}, :instance}} <- [elem(code, i)],
+        {_, {:store, slot}} <- [elem(code, i + 1)],
+        Enum.any?(@iterators, &String.ends_with?(descriptor, ")" <> &1)),
+        into: %{},
+        do: {slot, receiver(before(code, i), locals)}
+  end
+
+  # The variables that hold the length of an array that a loop goes over,
+  # each with the array (nil if not named): javac copies the array into a
+  # variable, then stores its length.
+  defp array_lengths(instructions, locals) do
+    code = List.to_tuple(instructions)
+
+    for i <- 1..(tuple_size(code) - 4)//1,
+        {_, {:store, copy}} <- [elem(code, i)],
+        {_, {:load, ^copy}} <- [elem(code, i + 1)],
+        {_, :array_length} <- [elem(code, i + 2)],
+        {_, {:store, len}} <- [elem(code, i + 3)],
+        into: %{},
+        do: {len, receiver(before(code, i), locals)}
+  end
+
+  # The instructions before the one at `i`, the last first.
+  defp before(code, i), do: for(j <- (i - 1)..0//-1, do: elem(code, j))
+
+  # What a value on top of the stack is, from the instructions before it.
+  defp receiver(before, locals) do
+    case operand(before, locals, 0) do
+      {:ok, text, _type, _rest} -> text
+      :error -> nil
+    end
+  end
+
+  # The loop variable: stored first in the body, before any other call
+  # than `next()`.
+  defp for_each(over, body, locals) do
+    var =
+      body.instrs
+      |> Enum.chunk_every(2, 1, :discard)
+      |> Enum.take_while(fn [{_, i}, _] -> not other_call?(i) end)
+      |> Enum.find_value(fn
+        [{_, {:store, slot}}, {next_pc, _}] -> local(locals, slot, next_pc)
+        _ -> nil
+      end)
+
+    [{"over", over} | variable(var)]
+    |> Enum.reject(fn {_k, v} -> v == nil end)
+    |> Map.new()
+  end
+
+  defp variable({name, type}) do
+    element =
+      case SdmapJavaArchive.Descriptor.field(type) do
+        {:ok, t} -> t
+        :error -> nil
+      end
+
+    [{"variable", name}, {"element", element}]
+  end
+
+  defp variable(nil), do: []
+
+  defp other_call?({:call, {_, name, _}, _}), do: name not in @next
+  defp other_call?({:lambda, _, _}), do: true
+  defp other_call?(_), do: false
+
+  defp put_for_each(block, for_each) do
+    nodes =
+      Enum.map(block.nodes, fn
+        {pc, %{"kind" => "decision"} = node} -> {pc, Map.put(node, "for_each", for_each)}
+        other -> other
+      end)
+
+    %{block | nodes: nodes}
+  end
 
   # Marks the call just added if its object is `this`: slot 0, loaded
   # right before its arguments.

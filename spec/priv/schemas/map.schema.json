@@ -337,6 +337,15 @@
         },
         "condition": {"$ref": "#/$defs/text"},
         "computed": {"const": true},
+        "for_each": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "variable": {"$ref": "#/$defs/text"},
+            "element": {"$ref": "#/$defs/text"},
+            "over": {"$ref": "#/$defs/text"}
+          }
+        },
         "line": {"type": "integer", "minimum": 0, "maximum": 65535}
       }
     },

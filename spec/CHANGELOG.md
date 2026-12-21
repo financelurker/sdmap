@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `for_each` of `decision` nodes in control flows: the head of a loop over
+  the elements of a collection, an iterator or an array, with the loop
+  variable, its element type and what the loop goes over, so that outputs
+  can show the loop as one step instead of the calls that walk it.
 - `this` of `call` nodes in control flows: the call is made on the object
   that runs the method, so that outputs that follow a dispatched call into
   the method of one class show what runs for that class.

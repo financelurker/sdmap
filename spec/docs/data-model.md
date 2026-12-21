@@ -189,7 +189,7 @@ activity diagram. It holds:
   | `call` | call behavior action | `method`: the key of the method the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda or method reference; `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `arguments` (see below) |
   | `create` | create object action | `class`; `method`: the constructor, if known |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field` |
-  | `decision` | decision node | `condition`, or `computed: true` |
+  | `decision` | decision node | `condition`, or `computed: true`; `for_each` at the head of a loop over elements (see below) |
   | `merge` | merge node, where flows join, such as the head of a loop | |
   | `throw` | raise exception action | |
   | `return` | the end of a path; its edge leads to `final` | |
@@ -225,6 +225,16 @@ arguments), fields, named local variables or number constants. Where the
 code computes the condition in another way, the decision has
 `computed: true` instead, and its `line` shows where to look. String
 constants never appear in a condition.
+
+`for_each` marks a decision as the head of a loop over the elements of a
+collection, an iterator or an array (a for-each loop, or a loop written
+by hand in the same way, such as `while (it.hasNext())`): the edge with
+the guard `true` takes the next element, the one with `false` leaves the
+loop. It has the loop variable's name (`variable`) and declared type
+(`element`), and what the loop goes over (`over`: a variable, a field or
+a call, written as in `condition`), each only where the code names it.
+The calls that walk the elements (`iterator()`, `hasNext()`, `next()`)
+stay in the flow; viewers can hide them behind the loop.
 
 Static analysis gives every path through a method, not the path taken at
 run time. It cannot tell which implementation a call through an interface

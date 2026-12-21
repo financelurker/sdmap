@@ -95,6 +95,36 @@ defmodule SdmapJavaArchive.ControlFlowTest do
     refute Map.has_key?(log, "arguments")
   end
 
+  test "marks the heads of loops over elements with what they go over" do
+    {:ok, c} = ClassFile.parse(class("Loops"), control_flow: true)
+    flows = Map.new(c.methods, &{&1.name, &1.control_flow})
+
+    loops = fn name ->
+      for %{"kind" => "decision"} = d <- flows[name]["nodes"], do: d["for_each"]
+    end
+
+    owner = "io.sdmap.flow.Owner"
+    assert loops.("each") == [%{"element" => owner, "variable" => "owner", "over" => "list"}]
+
+    assert loops.("nested") == [
+             %{"element" => "java.util.Map$Entry", "variable" => "entry", "over" => "entrySet()"},
+             %{"element" => owner, "variable" => "other", "over" => "owners"}
+           ]
+
+    # By hand, with branches in the body: only the loop's head.
+    assert [%{"element" => ^owner, "variable" => "owner", "over" => "list"}, nil, nil] =
+             loops.("prune")
+
+    # Elements that are not stored in a variable: no variable, no type.
+    assert loops.("legacy") == [%{"over" => "vector"}, %{"over" => "list"}]
+
+    # An array; a counted loop over indices is no loop over elements.
+    assert loops.("arrays") == [
+             %{"element" => owner, "variable" => "owner", "over" => "all"},
+             nil
+           ]
+  end
+
   test "joins flows in merges, loops back, and guards the edges of a decision" do
     flow = flows()["count"]
     merge = Enum.find_index(flow["nodes"], &(&1["kind"] == "merge"))

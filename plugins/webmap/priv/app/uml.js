@@ -1751,7 +1751,7 @@
       case "create": case "object": case "step": return [nd[2] || ""];
       case "action": return [nd[2] || ""];
       case "lambda": return [nd[2] ? "λ: " + nd[2] : "λ"];
-      case "pipeline": return [nd[2] || ""];
+      case "pipeline": case "loop": return [nd[2] || ""];
       case "throw": return ["throw"];
       case "internal":
         var lines = ["internal: " + (nd[6][0].length ? nd[6][0].join(", ") : "…")];

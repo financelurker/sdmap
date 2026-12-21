@@ -136,7 +136,10 @@ its tables with their columns, types and primary keys.
   line where the condition is computed; protected regions have dashed
   outlines and a zigzag edge down to their handler, which stands below
   them, named by the exceptions it catches; loops return in lanes
-  right of the whole. The page lays each activity out once, in layers, and
+  right of the whole. A loop over the elements of a collection, an
+  iterator or an array is one node at its head, "↻ for each Item i in
+  items", with an edge "[done]" out of the loop; the calls that walk the
+  elements (`iterator()`, `hasNext()`, `next()`) are left out. The page lays each activity out once, in layers, and
   keeps the layout; the same activity has the same layout in every
   browser. A lambda is an action of its own, unless it is handed straight
   to a call folded into an internal step: then it is a chip on that call

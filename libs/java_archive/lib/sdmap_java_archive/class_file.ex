@@ -1816,6 +1816,18 @@ defmodule SdmapJavaArchive.ClassFile do
   defp instruction(<<0xC4, 0x3A, slot::16, _::binary>>, _pc, _pool, _bootstrap),
     do: {:store, slot}
 
+  # Stores of ints (istore), for the counter and length of a loop over an
+  # array.
+  defp instruction(<<0x36, slot, _::binary>>, _pc, _pool, _bootstrap), do: {:store, slot}
+
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x3B..0x3E,
+    do: {:store, op - 0x3B}
+
+  defp instruction(<<0xC4, 0x36, slot::16, _::binary>>, _pc, _pool, _bootstrap),
+    do: {:store, slot}
+
+  defp instruction(<<0xBE, _::binary>>, _pc, _pool, _bootstrap), do: :array_length
+
   defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x94..0x98, do: :compare
 
   defp instruction(<<0xC1, i::16, _::binary>>, _pc, pool, _bootstrap),

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A loop over the elements of a collection, an iterator or an array is
+  one node in the activity, "↻ for each Item i in items", instead of the
+  calls of `iterator()`, `hasNext()` and `next()` and two decisions.
 - The output reports its progress through `progress` in its input, for
   the progress bar of `sdmap run`: over the seven steps of preparing its
   files, then over the files as it makes each; its files do not depend
