@@ -1,0 +1,142 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapBeam.Module do
+  @moduledoc """
+  What a BEAM file says about its module, as the specification's
+  "Attributes of BEAM elements" uses it: its name and language, its kind,
+  its behaviours, its functions and macros, and its source file.
+
+  Module names are written as in Elixir source: `Elixir.SdmapCore.Build`
+  as `SdmapCore.Build`, an Erlang module by its name, and an Erlang
+  module whose name begins with an upper case letter with a leading `:`.
+  """
+
+  alias SdmapBeam.{Atoms, Chunks, Exports, Lines, Term}
+
+  @enforce_keys [:name, :language, :kind, :behaviours, :functions]
+  defstruct [:name, :language, :kind, :behaviours, :functions, :source_file]
+
+  @typedoc "A function or macro, by its name and arity as written in the source."
+  @type function_info :: %{name: String.t(), arity: non_neg_integer(), kind: :function | :macro}
+
+  @typedoc """
+  A module: `name` as written in Elixir source, `language` `:elixir` or
+  `:erlang`, `kind` as the specification defines it, `behaviours` sorted,
+  `functions` the exported functions and macros other than those the
+  compiler generates, sorted by name, then arity, and `source_file`
+  (`nil` unless the `Line` chunk records exactly one relative path).
+  """
+  @type t :: %__MODULE__{
+          name: String.t(),
+          language: :elixir | :erlang,
+          kind: String.t(),
+          behaviours: [String.t()],
+          functions: [function_info()],
+          source_file: String.t() | nil
+        }
+
+  @typedoc "Why a module cannot be read."
+  @type reason ::
+          Chunks.reason()
+          | :malformed
+          | {:missing_chunk, String.t()}
+          | {:attributes, Term.reason()}
+
+  @generated [{"module_info", 0}, {"module_info", 1}, {"__info__", 1}]
+
+  @doc "Reads the module of a BEAM file."
+  @spec read(binary()) :: {:ok, t()} | {:error, reason()}
+  def read(binary) do
+    with {:ok, chunks} <- Chunks.read(binary),
+         {:ok, [module | _] = atoms} <- atoms(chunks),
+         {:ok, exports} <- Exports.read(chunks, atoms),
+         {:ok, attributes} <- attributes(chunks),
+         {:ok, files} <- Lines.files(chunks) do
+      {:ok,
+       %__MODULE__{
+         name: name(module),
+         language: if(String.starts_with?(module, "Elixir."), do: :elixir, else: :erlang),
+         kind: kind(exports),
+         behaviours: behaviours(attributes),
+         functions: functions(exports),
+         source_file: source_file(files)
+       }}
+    end
+  end
+
+  @doc """
+  The name of a module as written in Elixir source, from the name of its
+  atom.
+
+      iex> SdmapBeam.Module.name("Elixir.SdmapCore.Build")
+      "SdmapCore.Build"
+      iex> SdmapBeam.Module.name("lists")
+      "lists"
+      iex> SdmapBeam.Module.name("Example")
+      ":Example"
+  """
+  @spec name(String.t()) :: String.t()
+  def name("Elixir." <> name), do: name
+  def name(<<first, _::binary>> = name) when first in ?A..?Z, do: ":" <> name
+  def name(name), do: name
+
+  defp atoms(chunks) do
+    case Atoms.read(chunks) do
+      {:ok, []} -> {:error, :malformed}
+      other -> other
+    end
+  end
+
+  defp attributes(%{"Attr" => data}) do
+    case Term.decode(data) do
+      {:ok, list} when is_list(list) -> {:ok, list}
+      {:ok, _other} -> {:error, {:attributes, :malformed}}
+      {:error, reason} -> {:error, {:attributes, reason}}
+    end
+  end
+
+  defp attributes(_chunks), do: {:ok, []}
+
+  defp kind(exports) do
+    has? = &(&1 in exports)
+
+    cond do
+      has?.({"__protocol__", 1}) -> "protocol"
+      has?.({"__impl__", 1}) -> "implementation"
+      has?.({"behaviour_info", 1}) -> "behaviour"
+      has?.({"__struct__", 0}) and has?.({"exception", 1}) -> "exception"
+      has?.({"__struct__", 0}) -> "struct"
+      true -> "module"
+    end
+  end
+
+  defp behaviours(attributes) do
+    for {:tuple, [{:atom, key}, modules]} <- attributes,
+        key in ["behaviour", "behavior"],
+        is_list(modules),
+        {:atom, module} <- modules,
+        uniq: true do
+      name(module)
+    end
+    |> Enum.sort()
+  end
+
+  defp functions(exports) do
+    for {name, arity} <- exports,
+        {name, arity} not in @generated,
+        not String.starts_with?(name, "-") do
+      case name do
+        "MACRO-" <> macro when arity >= 1 -> %{name: macro, arity: arity - 1, kind: :macro}
+        _ -> %{name: name, arity: arity, kind: :function}
+      end
+    end
+    |> Enum.sort_by(&{&1.name, &1.arity, &1.kind})
+  end
+
+  defp source_file([file]) when file != "" do
+    if Path.type(file) == :relative and ".." not in Path.split(file), do: file
+  end
+
+  defp source_file(_files), do: nil
+end

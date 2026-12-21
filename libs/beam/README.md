@@ -1,0 +1,32 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# BEAM file reader (`sdmap_beam`)
+
+A bounded reader of BEAM files and of Erlang terms written as text,
+shared by the Software Documentation Map plugins that analyze Elixir and
+Erlang code, as the specification's "Attributes of BEAM elements"
+describes it.
+
+| Function | Reads |
+|---|---|
+| `SdmapBeam.Module.read/1` | What a BEAM file says about its module: its name as written in Elixir source, its language, its kind (`module`, `behaviour`, `protocol`, `implementation`, `struct`, `exception`), its behaviours, its exported functions and macros, and its source file |
+| `SdmapBeam.Chunks.read/1` | The chunks of a BEAM file |
+| `SdmapBeam.Atoms.read/1` | The atom table (`AtU8`, `Atom`) |
+| `SdmapBeam.Exports.read/2` | The exported functions (`ExpT`) |
+| `SdmapBeam.Lines.files/1` | The source files that the `Line` chunk records |
+| `SdmapBeam.Term.decode/1` | Erlang's external term format, as in the `Attr` chunk |
+| `SdmapBeam.TermText.read/1` | Erlang terms written as text, as in `.app` and `.rel` files |
+
+The input is untrusted. It is only parsed: never loaded into the running
+system, never evaluated, and no atom is created from it (atoms are
+strings). Nothing raises on malformed input, and the readers limit the
+size of their input and the nesting of terms. `beam_lib`,
+`binary_to_term/1` and `file:consult/1` are not used, because they create
+atoms.
+
+## License
+
+[AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt)

@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapBeam do
+  @moduledoc """
+  A bounded reader of BEAM files and of Erlang terms written as text,
+  shared by the Software Documentation Map plugins.
+
+  | Module | Reads |
+  |---|---|
+  | `SdmapBeam.Module` | What a BEAM file says about its module: name, language, kind, behaviours, functions and macros, source file |
+  | `SdmapBeam.Chunks` | The chunks of a BEAM file |
+  | `SdmapBeam.Atoms` | The atom table (`AtU8`, `Atom`) |
+  | `SdmapBeam.Exports` | The exported functions (`ExpT`) |
+  | `SdmapBeam.Lines` | The source files that the `Line` chunk records |
+  | `SdmapBeam.Term` | Erlang's external term format, as in the `Attr` chunk |
+  | `SdmapBeam.TermText` | Erlang terms written as text, as in `.app` and `.rel` files |
+  | `SdmapBeam.Compact` | The compact term encoding of BEAM files |
+
+  The input is untrusted: it is only parsed, never loaded or evaluated;
+  no atom is created from it; nothing raises on malformed input; and the
+  readers limit sizes and nesting.
+  """
+end
