@@ -961,7 +961,7 @@ defmodule SdmapWebmap.Activity do
     nodes =
       classified
       |> pipelines(raw_nodes, flow, env, own)
-      |> callbacks(flow, env)
+      |> callbacks(raw_nodes, flow, env, own)
       |> loops(raw_nodes, flow)
 
     edges =
@@ -1157,15 +1157,23 @@ defmodule SdmapWebmap.Activity do
       else: {:object, dir, text}
   end
 
-  defp classify(%{"kind" => "create"} = n, env, _own) do
+  defp classify(%{"kind" => "create"} = n, env, own) do
     class = text(n["class"])
     shown = env.by_key[class]
     label = "new " <> simple(class)
 
     cond do
-      shown && Map.has_key?(env.numbers, shown.id) -> {:create, line(n), label}
-      hidden?(class, env) -> fold(line(n), @hidden)
-      true -> fold(line(n), label <> "()")
+      (methods = anonymous_methods(class, env, own)) != [] ->
+        anonymous(line(n), shown, methods)
+
+      shown && Map.has_key?(env.numbers, shown.id) ->
+        {:create, line(n), label}
+
+      hidden?(class, env) ->
+        fold(line(n), @hidden)
+
+      true ->
+        fold(line(n), label <> "()")
     end
   end
 
@@ -1189,6 +1197,31 @@ defmodule SdmapWebmap.Activity do
   end
 
   defp classify(n, _env, _own), do: {:fold, line(n), [], [], [], []}
+
+  # The methods that an anonymous class of the application declares, as
+  # chips (see `chip/3`): `new Runnable() { run() }` opens `run()` like a
+  # lambda.
+  defp anonymous_methods(class, env, own) do
+    if class =~ ~r/\$\d+$/ and own_code?(class, env) do
+      for {key, %SdmapSdk.Element{type: "method"} = m} <- env.by_key,
+          String.starts_with?(key, class <> "#"),
+          not String.contains?(key, "#<init>("),
+          not synthetic?(m),
+          helper = helper(m, env, own),
+          do: {Pipeline.name(key) <> "()", helper, leaving(m, env), nil}
+    else
+      []
+    end
+    |> Enum.sort()
+  end
+
+  defp anonymous(line, class, methods) do
+    attributes = (class && class.attributes) || %{}
+    base = List.first(Map.get(attributes, "interfaces", [])) || Map.get(attributes, "super")
+    names = Enum.map_join(methods, ", ", &elem(&1, 0))
+    label = "new " <> simple(base || "Object") <> " { " <> names <> " }"
+    {:fold, line, [label], [], callback_steps({label, nil, {0, 0}, nil}, methods), []}
+  end
 
   defp plain_call(n, key, target, env, own) do
     case target && accessor(target, env) do
@@ -1659,8 +1692,12 @@ defmodule SdmapWebmap.Activity do
   defp pipelines(nodes, raw_nodes, flow, env, own) do
     raw = List.to_tuple(raw_nodes)
 
-    keep? = fn i ->
-      elem(raw, i)["lambda"] == true or elem(nodes[i], 0) not in [:action, :dispatch, :request]
+    keep? = fn
+      {:receiver, i} ->
+        bound_receiver?(raw, i)
+
+      i ->
+        elem(raw, i)["lambda"] == true or elem(nodes[i], 0) not in [:action, :dispatch, :request]
     end
 
     for chain <- Pipeline.chains(raw, Map.get(flow, "edges", []), keep?), reduce: nodes do
@@ -1763,49 +1800,124 @@ defmodule SdmapWebmap.Activity do
   defp loop_guard({:loop, _, _}, "false"), do: "done"
   defp loop_guard(_node, guard), do: guard
 
+  # Whether node `i` reads the object of a method reference
+  # (`prices::reprice`): javac checks it for null, then makes the
+  # reference.
+  defp bound_receiver?(raw, i) do
+    i + 2 < tuple_size(raw) and
+      match?(
+        %{"kind" => "call", "method" => "java.util.Objects#requireNonNull" <> _},
+        elem(raw, i + 1)
+      ) and
+      elem(raw, i + 2)["lambda"] == true
+  end
+
   # ---- Callbacks ----
 
-  # A lambda that is handed straight to a call the map does not show
-  # (`tx.execute(λ)`, `executor.submit(λ)`) becomes a chip on that call:
-  # the call's internal step opens the lambda's body, and the lambda node
-  # becomes a return, which `detach/1` takes out of the flow. A lambda
-  # whose body makes a request stays a node, named after the request.
-  defp callbacks(nodes, flow, env) do
-    edges = Map.get(flow, "edges", [])
-    succ = Enum.group_by(edges, & &1["from"], & &1["to"])
-    pred = Enum.group_by(edges, & &1["to"], & &1["from"])
+  # A lambda or method reference passed to a call the map does not show
+  # (`tx.execute(λ)`, `retry(λ)`, `future.thenApply(repo::save)`, see
+  # `SdmapUml.Lambdas.receivers/1`) becomes a chip on that call, so that
+  # it stands where it runs, not before: the call's internal step opens
+  # the lambda's body or the method a reference names, as a step of its
+  # own after the call where the call opens something itself or gets
+  # several. The lambda node and javac's null check before a reference
+  # become returns, which `detach/1` takes out of the flow. A lambda whose
+  # body makes a request stays a node, named after the request, and so
+  # does a dispatched reference with several targets.
+  defp callbacks(nodes, raw_nodes, flow, env, own) do
+    raw = List.to_tuple(raw_nodes)
 
-    nodes
-    |> Enum.filter(fn {_i, n} ->
-      elem(n, 0) == :lambda and lambda_request(elem(n, 2), env) == nil
-    end)
+    {attach, stay} =
+      flow
+      |> SdmapUml.Lambdas.receivers()
+      |> Enum.split_with(fn {i, _j} -> attachable?(nodes[i], env) end)
+
+    attach
+    |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
     |> Enum.sort()
-    |> Enum.reduce(nodes, fn {i, lambda}, nodes ->
-      with [j] <- Enum.uniq(Map.get(succ, i, [])),
-           [^i] <- Enum.uniq(Map.get(pred, j, [])),
-           {:fold, line, _calls, reaches, [{label, nil, effects, nil}], []} <- nodes[j] do
-        {:lambda, at, helper, {d, a}, ends} = lambda
-        {fd, fa} = effects
-        label = callback_label(label, at)
-        step = {label, helper, {fd ||| d, fa ||| a}, ends}
+    |> Enum.reduce(nodes, fn {j, lambdas}, nodes -> attach(nodes, j, lambdas, raw, env, own) end)
+    |> after_receivers(stay)
+  end
 
+  defp attach(nodes, j, lambdas, raw, env, own) do
+    case nodes[j] do
+      {:fold, line, _calls, reaches, [{label, helper, effects, ends}], []} ->
+        chips = for i <- Enum.sort(lambdas), do: chip(elem(raw, i), env, own)
+        label = callback_label(label, Enum.map(chips, &elem(&1, 0)))
+        steps = callback_steps({label, helper, effects, ends}, chips)
+
+        lambdas
+        |> Enum.flat_map(&[&1 | null_check(raw, &1)])
+        |> Enum.reduce(nodes, &Map.put(&2, &1, {:return, nil}))
+        |> Map.put(j, {:fold, line, [label], reaches, steps, []})
+
+      _ ->
         nodes
-        |> Map.put(j, {:fold, line, [label], reaches, [step], []})
-        |> Map.put(i, {:return, nil})
-      else
-        _ -> nodes
-      end
+    end
+  end
+
+  # A lambda that stays a node (its body makes a request) moves behind
+  # the call that gets it, when it is the only one: the two swap places
+  # on their straight path.
+  defp after_receivers(nodes, stay) do
+    stay
+    |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
+    |> Enum.sort()
+    |> Enum.reduce(nodes, fn
+      {j, [i]}, nodes ->
+        if receiver?(nodes[j]), do: %{nodes | i => nodes[j], j => nodes[i]}, else: nodes
+
+      _, nodes ->
+        nodes
     end)
   end
 
+  defp receiver?(node), do: is_tuple(node) and elem(node, 0) in [:fold, :action]
+
+  defp attachable?({:lambda, _, helper, _, _}, env), do: lambda_request(helper, env) == nil
+  defp attachable?(node, _env), do: elem(node, 0) in [:action, :fold]
+
+  # javac's null check of the object of a method reference, right before it.
+  defp null_check(raw, i) do
+    case i > 0 && elem(raw, i - 1) do
+      %{"kind" => "call", "method" => "java.util.Objects#requireNonNull" <> _} -> [i - 1]
+      _ -> []
+    end
+  end
+
+  # A lambda as `{"λ:12", body, effects, ends}`, a method reference as
+  # `{"ItemRepository::save", method, effects, ends}`, each with what
+  # opens and why the map ends there, if it does.
+  defp chip(%{"method" => key} = n, env, own) do
+    target = env.by_key[key]
+
+    if lambda_body?(key, target) do
+      {:lambda, line, helper, effects, ends} = lambda(line(n), target, env, own)
+      {"λ" <> if(line, do: ":#{line}", else: ""), helper, effects, ends}
+    else
+      helper = helper(target, env, own)
+      [class, _] = String.split(key, "#", parts: 2)
+      text = simple(class) <> "::" <> Pipeline.name(key)
+      {text, helper, leaving(target, env), ending(target, key, helper, env)}
+    end
+  end
+
+  # One step where the call opens nothing itself and gets one lambda,
+  # else the call and then a step for each lambda.
+  defp callback_steps({label, nil, {fd, fa}, nil}, [{_text, helper, {d, a}, ends}]),
+    do: [{label, helper, {fd ||| d, fa ||| a}, ends}]
+
+  defp callback_steps(step, chips),
+    do: [step | for({text, helper, effects, ends} <- chips, do: {text, helper, effects, ends})]
+
   # "TransactionTemplate.execute()" with the lambda of line 59 is
   # "TransactionTemplate.execute(λ:59)".
-  defp callback_label(label, line) do
-    chip = "λ" <> if(line, do: ":#{line}", else: "")
+  defp callback_label(label, chips) do
+    chip = Enum.join(chips, ", ")
 
-    case String.split(label, "()", parts: 2) do
-      [name, rest] -> name <> "(" <> chip <> ")" <> rest
-      [name] -> name <> "(" <> chip <> ")"
+    case Regex.run(~r/^([^(]*)\([^)]*\)(.*)$/s, label) do
+      [_, name, rest] -> name <> "(" <> chip <> ")" <> rest
+      nil -> label <> "(" <> chip <> ")"
     end
   end
 
@@ -1906,10 +2018,13 @@ defmodule SdmapWebmap.Activity do
       }
     else
       {fin, fout} = if params == [], do: {Pipeline.owner(n), ret}, else: {List.last(params), ret}
+      helper = helper(body, env, own)
 
       %{
         chip: {"ref", Pipeline.name(key) <> "()"},
-        note: ref_note(body, env, own),
+        note: ref_note(body, env, own) || body_calls(body, env),
+        helper: helper,
+        ends: ending(body, key, helper, env),
         effects: leaving(body, env),
         in: fin,
         out: fout,
@@ -1931,9 +2046,12 @@ defmodule SdmapWebmap.Activity do
     case bean_of(target, env) do
       nil -> nil
       ^own -> nil
-      bean -> name_of(bean, env) <> "." <> target.name <> "()"
+      bean -> name_of(bean, env) <> "." <> call_name(target.name)
     end
   end
+
+  # A method's name as a call: `save(Item)` as it is, `save` as `save()`.
+  defp call_name(name), do: if(String.contains?(name, "("), do: name, else: name <> "()")
 
   # The calls of code of the application in a lambda's body, at most three.
   defp body_calls(%SdmapSdk.Element{attributes: %{"control_flow" => %{"nodes" => nodes}}}, env)
@@ -1988,7 +2106,8 @@ defmodule SdmapWebmap.Activity do
       steps
       |> Enum.reduce_while(nil, fn s, _ ->
         cond do
-          s.fun_in != nil and (Pipeline.keeps_type?(s.op) or Pipeline.maps?(s.op)) ->
+          s.fun_in != nil and
+              (Pipeline.keeps_type?(s.op) or Pipeline.maps?(s.op) or s.op == "collect") ->
             {:halt, object_type(s.fun_in)}
 
           Pipeline.keeps_type?(s.op) ->
@@ -2038,10 +2157,11 @@ defmodule SdmapWebmap.Activity do
   # What a step that ends the elements gives, or nil.
   defp result_of(%{op: op}, st) when op in ["toList", "collectList"], do: "List<" <> st <> ">"
 
-  defp result_of(%{op: "collect", collector: names}, st) do
+  defp result_of(%{op: "collect", collector: names} = s, st) do
     cond do
       "toList" in names -> "List<" <> st <> ">"
       "toSet" in names -> "Set<" <> st <> ">"
+      "groupingBy" in names -> "Map<" <> (simple_type(object_type(s.fun_out)) || "…") <> ", …>"
       true -> nil
     end
   end
@@ -2049,7 +2169,9 @@ defmodule SdmapWebmap.Activity do
   defp result_of(%{op: op}, st) when op in ["findFirst", "findAny", "min", "max"],
     do: "Optional<" <> st <> ">"
 
-  defp result_of(%{op: op}, _st) when op in ["anyMatch", "allMatch", "noneMatch"], do: "boolean"
+  defp result_of(%{op: op}, _st) when op in ["anyMatch", "allMatch", "noneMatch", "removeIf"],
+    do: "boolean"
+
   defp result_of(%{op: "count"}, _st), do: "long"
   defp result_of(%{op: op}, _st) when op in ["then", "forEach", "subscribe"], do: "no result"
   defp result_of(_s, _st), do: nil

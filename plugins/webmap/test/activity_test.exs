@@ -193,6 +193,186 @@ defmodule SdmapWebmap.ActivityTest do
            )["nodes"]
   end
 
+  # A lambda body of Svc on `line` that calls Repo.save().
+  defp with_lambda(e, name, line) do
+    body =
+      Element.new("method", "s", "com.x.Svc#" <> name <> "()V",
+        name: name <> "()",
+        parent: e.by_key["com.x.Svc"].id,
+        attributes: %{
+          "access" => ["private", "static", "synthetic"],
+          "control_flow" => straight([call("com.x.Repo#save()V", line)])
+        }
+      )
+
+    {%{e | by_key: Map.put(e.by_key, body.key, body), by_id: Map.put(e.by_id, body.id, body)},
+     body}
+  end
+
+  defp ref(key, line), do: %{"kind" => "call", "method" => key, "lambda" => true, "line" => line}
+
+  test "lambdas and method references are chips of the call that gets them, after it" do
+    {e, body} = with_lambda(env(), "lambda$m$0", 1)
+    e = Map.put(e, :files, %{e.by_key["com.x.Repo#save()V"].id => "repofile"})
+
+    flow =
+      straight([
+        # Optional.map(() -> repo.save())
+        ref(body.key, 1),
+        call("java.util.Optional#map(Ljava/util/function/Function;)Ljava/util/Optional;", 1),
+        # future.thenApply(repo::save): javac reads repo and checks it for null.
+        %{"kind" => "read", "class" => "com.x.Svc", "field" => "repo", "line" => 2},
+        call("java.util.Objects#requireNonNull(Ljava/lang/Object;)Ljava/lang/Object;", 2),
+        ref("com.x.Repo#save()V", 2),
+        call(
+          "java.util.concurrent.CompletableFuture#thenApply(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;",
+          2
+        )
+      ])
+
+    lambda_key = Activity.key(body, e)
+
+    assert [
+             _,
+             [
+               "internal",
+               1,
+               nil,
+               nil,
+               [],
+               [],
+               [
+                 ["Optional.map(λ:1)", "CompletableFuture.thenApply(Repo::save)"],
+                 [],
+                 [
+                   ["Optional.map(λ:1)", ^lambda_key, []],
+                   ["CompletableFuture.thenApply(Repo::save)", nil, [], "no code"]
+                 ],
+                 []
+               ]
+             ],
+             _
+           ] = Activity.build(method(flow), e, 10)["nodes"]
+  end
+
+  test "collections that run a lambda for each element, and bound method references, are blocks" do
+    {e, body} = with_lambda(env(), "lambda$m$0", 2)
+    stream = "java.util.stream.Stream#"
+    repo = e.by_key["com.x.Repo"]
+
+    save =
+      Element.new("method", "s", "com.x.Repo#save(Lcom/x/Item;)Lcom/x/Item;",
+        name: "save(Item)",
+        parent: repo.id
+      )
+
+    e = %{e | by_key: Map.put(e.by_key, save.key, save), by_id: Map.put(e.by_id, save.id, save)}
+
+    flow =
+      straight([
+        # new TreeMap(); items.removeIf(i -> …)
+        %{"kind" => "create", "class" => "java.util.TreeMap", "line" => 1},
+        ref(body.key, 2),
+        call("java.util.List#removeIf(Ljava/util/function/Predicate;)Z", 2),
+        # items.stream().map(repo::save).toList()
+        call("java.util.List#stream()Ljava/util/stream/Stream;", 3),
+        %{"kind" => "read", "class" => "com.x.Svc", "field" => "repo", "line" => 3},
+        call("java.util.Objects#requireNonNull(Ljava/lang/Object;)Ljava/lang/Object;", 3),
+        ref(save.key, 3),
+        call(stream <> "map(Ljava/util/function/Function;)Ljava/util/stream/Stream;", 3),
+        call(stream <> "toList()Ljava/util/List;", 3)
+      ])
+
+    lambda_key = Activity.key(body, e)
+
+    # The creation stays outside; removeIf ends its block; repo::save
+    # does not split the stream.
+    assert [
+             _,
+             ["internal", 1, nil, nil, [], [], [["new TreeMap()"], [], _, []]],
+             [
+               "pipeline",
+               2,
+               "↻ for each element",
+               nil,
+               [],
+               [],
+               ["…", [["remove if", [["lam", "λ:2"]], _, "boolean", nil, ^lambda_key | _]], [], _]
+             ],
+             [
+               "pipeline",
+               3,
+               "↻ for each Item",
+               nil,
+               [],
+               [],
+               [
+                 "Item [*]",
+                 [
+                   ["transform with", [["ref", "save()"]], "RepoBean.save(Item)", "Item [*]" | _],
+                   ["collect into a list", [], "", "List<Item>" | _]
+                 ],
+                 [],
+                 "stream"
+               ]
+             ],
+             _
+           ] = Activity.build(method(flow), e, 10)["nodes"]
+
+    flow =
+      straight([
+        # items.stream().collect(groupingBy(Item::getCategory))
+        call("java.util.List#stream()Ljava/util/stream/Stream;", 4),
+        ref("com.x.Item#getCategory()Ljava/lang/String;", 4),
+        call(
+          "java.util.stream.Collectors#groupingBy(Ljava/util/function/Function;)Ljava/util/stream/Collector;",
+          4
+        ),
+        call(stream <> "collect(Ljava/util/stream/Collector;)Ljava/lang/Object;", 4)
+      ])
+
+    # A pipeline that starts with collect takes its type from the key.
+    assert [_, ["pipeline", 4, "↻ for each Item", nil, [], [], ["Item [*]", [group], [], _]], _] =
+             Activity.build(method(flow), e, 10)["nodes"]
+
+    assert ["group by", [["ref", "getCategory()"]], "", "Map<String, …>" | _] = group
+  end
+
+  test "creating an anonymous class of the application opens the methods it declares" do
+    e = env()
+
+    anon =
+      Element.new("class", "s", "com.x.Svc$1",
+        name: "1",
+        attributes: %{"interfaces" => ["java.lang.Runnable"]}
+      )
+
+    run =
+      Element.new("method", "s", "com.x.Svc$1#run()V",
+        name: "run()",
+        parent: anon.id,
+        attributes: %{"control_flow" => straight([call("com.x.Repo#save()V", 2)])}
+      )
+
+    init = Element.new("method", "s", "com.x.Svc$1#<init>(Lcom/x/Svc;)V", parent: anon.id)
+    new = [anon, run, init]
+
+    e =
+      %{
+        e
+        | by_key: Map.merge(e.by_key, Map.new(new, &{&1.key, &1})),
+          by_id: Map.merge(e.by_id, Map.new(new, &{&1.id, &1}))
+      }
+      |> Map.put(:classes, %{anon.id => "c-anon"})
+
+    flow = straight([%{"kind" => "create", "class" => "com.x.Svc$1", "line" => 1}])
+    label = "new Runnable { run() }"
+    opens = ["c-anon", Activity.key(run, e)]
+
+    assert [_, ["internal", 1, nil, nil, [], [], [[^label], [], [[^label, ^opens, []]], []]], _] =
+             Activity.build(method(flow), e, 10)["nodes"]
+  end
+
   defp dispatch_env do
     env = env()
     implementing = %{"interfaces" => ["com.x.Api"]}
@@ -1227,6 +1407,37 @@ defmodule SdmapWebmap.ActivityTest do
       effects: Activity.effects(links, by_id, %{}),
       requests: SdmapUml.Requests.index(elements, links)
     })
+  end
+
+  test "a lambda whose body makes a request stays a node, after the call that gets it" do
+    body =
+      Element.new("method", "s", "com.x.Svc#lambda$m$0()V",
+        name: "lambda$m$0()",
+        parent: env().by_key["com.x.Svc"].id,
+        attributes: %{
+          "access" => ["private", "static", "synthetic"],
+          "control_flow" => straight([call("org.web.Client#reserve()Lorg/web/Client$Spec;", 4)])
+        }
+      )
+
+    e = with_requests(body)
+
+    flow =
+      straight([
+        ref(body.key, 4),
+        call("java.util.Optional#map(Ljava/util/function/Function;)Ljava/util/Optional;", 4)
+      ])
+
+    a = Activity.build(method(flow), e, 10)
+
+    assert [
+             ["initial" | _],
+             ["internal", 4, nil, nil, [], [], [["Optional.map()"], [], _, []]],
+             ["lambda", 4, "Warehouse/Reserve", nil, [], [], _],
+             ["final" | _]
+           ] = a["nodes"]
+
+    assert a["edges"] == [[0, 1, nil], [1, 2, nil], [2, 3, nil]]
   end
 
   test "a call that makes a request is an action to its handler that splits the steps around it" do
