@@ -523,6 +523,21 @@ defmodule SdmapCore.QueryImpactTest do
         Index.delete(index)
       end
     end
+
+    # From files, which the question reads through its cache of rows.
+    dir = Path.join(System.tmp_dir!(), "sdmap-impact-#{System.unique_integer([:positive])}")
+
+    try do
+      File.mkdir_p!(dir)
+      :ok = Index.write(dir, elements, links)
+      sizes = Map.new(File.ls!(dir), &{&1, File.stat!(Path.join(dir, &1)).size})
+      {:ok, files} = Index.open(dir, sizes)
+      assert Query.impact(files, [], service_key(), []) == {:ok, impact}
+      assert Query.impact(files, [], service_key(), []) == {:ok, impact}
+      Index.delete(files)
+    after
+      File.rm_rf!(dir)
+    end
   end
 
   test "every effect downstream has a path to it, every trigger a path from it" do

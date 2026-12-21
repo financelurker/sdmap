@@ -22,6 +22,19 @@ defmodule SdmapCore.Query.Aspects do
   @typedoc "A step of a chain: the link followed, the element reached, whether by dispatch."
   @type step :: {Link.t(), Element.t(), boolean()}
 
+  @typedoc """
+  How the index is read (`t:SdmapSdk.Aspect.Index.access/0`), with an
+  optional `resolve` that stands for `SdmapSdk.Aspect.Index.resolve/2`,
+  such as one that keeps what it resolved.
+  """
+  @type access :: %{
+          required(:element) => (String.t() -> Element.t() | nil),
+          required(:intercepts_to) => (String.t() -> [Link.t()]),
+          required(:represented_by) => (String.t() -> [String.t()]),
+          optional(:mapped_by) => (String.t() -> [String.t()]),
+          optional(:resolve) => (String.t() -> [Link.t()])
+        }
+
   @doc """
   The steps from `from`, each preceded by the code that intercepts the
   place it reaches: for a method, the links to it (and, where the step
@@ -32,7 +45,7 @@ defmodule SdmapCore.Query.Aspects do
   code that runs (a method, or an interceptor's component), not by
   dispatch.
   """
-  @spec around([step()], Element.t(), Resolver.access()) :: [step()]
+  @spec around([step()], Element.t(), access()) :: [step()]
   def around(steps, from, access) do
     Enum.flat_map(steps, fn {link, target, _} = step ->
       for(
@@ -48,18 +61,18 @@ defmodule SdmapCore.Query.Aspects do
   The `intercepts` links that run where a step along `link` from `from`
   reaches `target`, from the outside in.
   """
-  @spec interceptors(Link.t(), Element.t(), Element.t(), Resolver.access()) :: [Link.t()]
+  @spec interceptors(Link.t(), Element.t(), Element.t(), access()) :: [Link.t()]
   def interceptors(link, %Element{type: "function"} = target, from, access) do
     offered =
       if contract?(from),
-        do: link.to |> then(&Resolver.resolve(access, &1)) |> side("in"),
+        do: access |> resolve(link.to) |> side("in"),
         else: []
 
     caller = if from.type == "function", do: from.parent
 
     own =
       access
-      |> Resolver.resolve(target.id)
+      |> resolve(target.id)
       |> Enum.filter(&Resolver.passes?(&1, caller, target.parent))
 
     Resolver.outside_in(offered ++ own)
@@ -71,6 +84,11 @@ defmodule SdmapCore.Query.Aspects do
       else: []
   end
 
+  # `SdmapSdk.Aspect.Index.resolve/2`, or the access's own `resolve` if it
+  # brings one (one that keeps what it resolved).
+  defp resolve(%{resolve: resolve}, id), do: resolve.(id)
+  defp resolve(access, id), do: Resolver.resolve(access, id)
+
   @doc """
   The steps with the callbacks that run where a step reads or writes data
   with a `lifecycle` (rule 8): those before the access in front of its
@@ -80,7 +98,7 @@ defmodule SdmapCore.Query.Aspects do
   along `reads` and `writes` links with `entities`) where they include an
   entity of the access.
   """
-  @spec lifecycle([step()], Resolver.access(), (String.t() -> [step()])) :: [step()]
+  @spec lifecycle([step()], access(), (String.t() -> [step()])) :: [step()]
   def lifecycle(steps, access, scoped \\ fn _ -> [] end) do
     Enum.flat_map(steps, fn {link, _target, possible} = step ->
       {before, later} = Resolver.lifecycle(access, link)

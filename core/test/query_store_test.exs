@@ -131,7 +131,7 @@ defmodule SdmapCore.QueryStoreTest do
     damages = [
       fn -> File.write!(Path.join(store, "manifest.json"), "{}") end,
       fn -> File.write!(Path.join(store, "manifest.json"), "not json") end,
-      fn -> File.rm!(Path.join(store, "whole/keys.bin")) end,
+      fn -> File.rm!(Path.join(store, "whole/hash.bin")) end,
       fn -> File.write!(Path.join(store, "0/values.bin"), "short") end,
       fn -> File.write!(Path.join(store, "meta.bin"), "x") end
     ]
@@ -151,7 +151,7 @@ defmodule SdmapCore.QueryStoreTest do
     assert {:error, %{code: :invalid_cache}} =
              QueryStore.with_store(opened, &Query.show(&1.index, [], "x.Y"))
 
-    rows = Path.join(store, "whole/rows.bin")
+    rows = Path.join(store, "whole/hash.bin")
     restore.()
     File.write!(rows, :binary.copy(<<255>>, byte_size(File.read!(rows))))
     {:ok, opened} = open(config)

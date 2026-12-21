@@ -420,6 +420,7 @@ defmodule SdmapCore.QueryAspectsTest do
 
       for ref <- ["o.Service#place()V", "o.AuditAspect#audit()V", "POST /orders"] do
         assert Query.aspects(files, [], ref, []) == Query.aspects(memory, [], ref, [])
+        assert Query.impact(files, [], ref, []) == Query.impact(memory, [], ref, [])
       end
 
       Index.delete(memory)

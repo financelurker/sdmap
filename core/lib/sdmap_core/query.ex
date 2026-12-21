@@ -505,7 +505,11 @@ defmodule SdmapCore.Query do
   def impact(elements, links, ref, opts) when is_list(elements),
     do: indexed(elements, links, &impact(&1, [], ref, opts))
 
-  def impact(%Index{} = index, _links, ref, _opts) do
+  # The searches read the same rows again and again: from files, each is
+  # read once (see `SdmapCore.Query.Index.cached/2`).
+  def impact(%Index{} = index, _links, ref, _opts), do: Index.cached(index, &impact_in(&1, ref))
+
+  defp impact_in(index, ref) do
     with {:ok, element} <- resolve(index, ref),
          {:ok, starts} <- starts(index, element) do
       access = impact_access(index)
@@ -707,7 +711,7 @@ defmodule SdmapCore.Query do
   # How `SdmapCore.Query.Impact` reads the index.
   defp impact_access(index) do
     reach = reach(index)
-    aspects = Index.aspect_access(index)
+    aspects = memoized_aspects(index)
     exposed = exposed_entries(index)
 
     %{
@@ -764,6 +768,22 @@ defmodule SdmapCore.Query do
   # The methods that call a method, directly or by dispatch: through a
   # `calls` link with `dispatch: true` to a method it overrides or
   # implements, directly or further up.
+  # The aspect access of the index, which resolves what intercepts an
+  # element once per question; without `intercepts` links in the map,
+  # nothing does.
+  defp memoized_aspects(index) do
+    access = Index.aspect_access(index)
+
+    resolve =
+      if Index.intercepts?(index),
+        do:
+          &Index.memo(index, {:aspects, &1}, fn -> SdmapSdk.Aspect.Index.resolve(access, &1) end),
+        else: fn _id -> [] end
+
+    Map.put(access, :resolve, resolve)
+  end
+
+  # The ids of the methods that call a method, sorted.
   defp callers(method, index) do
     direct = for l <- Index.links(index, :in, method.id), l.type == "calls", do: l.from
 
@@ -779,7 +799,6 @@ defmodule SdmapCore.Query do
     (direct ++ dispatched ++ Index.places(index, method.id))
     |> Enum.uniq()
     |> Enum.sort()
-    |> Enum.flat_map(&List.wrap(Index.element(index, &1)))
   end
 
   defp overridden(id, index, seen) do
