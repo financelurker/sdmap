@@ -424,9 +424,10 @@ sdmap diagram structure owners --similar > owners.md
 `map-server` keeps the map of one configuration in memory, so that `query`
 and `diagram` answer in milliseconds instead of reading the map
 cache for each call (on a map of 253,539 elements: 7 to 60 ms for most
-questions, against about 13 s without the server). It opens the query
-index that `build` wrote, which takes milliseconds, and reads only the
-rows a question needs. Without a usable query index, it reads the map
+questions, against about 13 s without the server). It reads the query
+index that `build` wrote into memory, which takes about as long as
+reading its files once (and as much memory as they take on disk), and
+then reads only the rows a question needs. Without a usable query index, it reads the map
 cache instead and computes an index of the whole map and one per view in
 memory, once per load; `status` says where the map came from:
 

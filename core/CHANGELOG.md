@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The map server reads the query index into memory instead of reading
+  its files through a file server process for each question, which made
+  questions to the server slower than without it. `QueryStore.open/3`
+  and `Query.Index.open/3` take the option `memory` in place of `shared`.
 - `build` no longer aborts the VM (`literal_alloc: Cannot allocate`) on a
   large map: the map is shared with the outputs as a persistent term only
   if it fits into the VM's literal area; else the outputs read it one

@@ -150,8 +150,9 @@ defmodule SdmapCore.MapServerTest do
     assert %{state: :ready, elements: elements, from: :query_index} = MapServer.status(server)
     assert elements == length(built.elements)
 
-    # Any process reads the files the server opened.
+    # The server read the index into memory, and any process reads it.
     [%{view: %{name: "code"}, index: index}] = loaded.views
+    assert Enum.all?(Map.values(index.table.fds), &is_binary/1)
 
     answer =
       fn -> {Query.find(index, "", [], 50), Index.shadow(index, second)} end

@@ -221,8 +221,9 @@ defmodule SdmapCore.QueryStore do
   Opens the store of the configuration's map, as the map cache key of the
   current snapshot, configuration and code names it (`code` as for
   `SdmapCore.MapCache.key/4`). `:miss` if there is none, `{:error,
-  diagnostic}` (a warning) if it cannot be used. Option `shared`: any
-  process may read the store (see `SdmapCore.Query.Index.Files.open/3`).
+  diagnostic}` (a warning) if it cannot be used. Option `memory`: the
+  store is read into memory, and any process may read it (see
+  `SdmapCore.Query.Index.Files.open/3`).
   """
   @spec open(Config.t(), Plugins.t(), keyword()) :: {:ok, t()} | :miss | {:error, Diagnostic.t()}
   def open(config, plugins, opts \\ [])
@@ -233,7 +234,7 @@ defmodule SdmapCore.QueryStore do
          key = MapCache.key(config, snapshot, plugins, Keyword.take(opts, [:code])),
          dir = Path.join(config.cache_dir, dir_name(config, key)),
          {:ok, manifest} <- read_store_manifest(dir, key) do
-      case open_parts(dir, manifest, Keyword.take(opts, [:shared])) do
+      case open_parts(dir, manifest, Keyword.take(opts, [:memory])) do
         {:ok, store} ->
           store = Map.update!(store, :map, &Map.merge(SdmapCore.Build.head(config, snapshot), &1))
           {:ok, Map.put(store, :key, key)}
