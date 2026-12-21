@@ -12,7 +12,7 @@
 //   * behaviours: the behaviours of beans, their grid and their flows
 //   * pipelines: Java streams, Reactor Mono and Flux, and callbacks
 //   * aspects: frames of cross-cutting behaviour in activities and sequences
-//   * fills: an object filled by a builder, as a block in the activity
+//   * creations: an object created by a builder, as a block in the activity
 //   * plain-java: the activity of a method of a class, without beans
 //
 // Screenshots of every step go to SDMAP_BROWSER_SCREENSHOTS.
@@ -1289,28 +1289,28 @@ test.describe("pipelines", () => {
   });
 });
 
-test.describe("fills", () => {
-  test.skip(!maps.includes("fills"), "no fills map");
+test.describe("creations", () => {
+  test.skip(!maps.includes("creations"), "no creations map");
 
   const box = "#uml g.behaviour:has(> text.selected) > g.activity";
 
-  test("fills an object in a block, a step per attribute, each call opening as anywhere", async ({ page }) => {
-    const errors = await open(page, "fills");
+  test("creates an object in a block, a step per attribute, each call opening as anywhere", async ({ page }) => {
+    const errors = await open(page, "creations");
     expect(await flyTo(page, await numberOf(page, "summarize(Order)", "function"))).toBe(true);
     for (let i = 0; i < 4 && (await page.locator(box + " > text.act-text").count()) === 0; i++) await zoomIn(page, 2);
-    await zoomToNode(page, box + " > rect.act-node.kind-fill");
-    await shot(page, "fills", "block");
-    await expectClean(page, "fill block of summarize()");
+    await zoomToNode(page, box + " > rect.act-node.kind-creation");
+    await shot(page, "creations", "block");
+    await expectClean(page, "creation block of summarize()");
     // One block instead of the builder's calls, entered and left by a
-    // port; the object it fills is its output.
-    expect(await page.locator(box + " > rect.act-node.kind-fill").count()).toBe(1);
+    // port; the object it creates is its output.
+    expect(await page.locator(box + " > rect.act-node.kind-creation").count()).toBe(1);
     expect(await page.locator(box + " > rect.act-port").count()).toBe(2);
     const words = await texts(page, box + " > text");
-    expect(words).toContain("✎ Fill Summary");
-    for (const w of ["id ←", "name ←", "status ←"]) expect(words).toContain(w);
+    expect(words).toContain("✎ Create Summary");
+    for (const w of ["id ←", "name ←"]) expect(words).toContain(w);
     expect(words).toContain("amount ← total(Order)");
     expect(words).toContain("discount ← computed");
-    expect(words).toContain("isPaid() ? … : …");
+    expect(words).toContain("status ← isPaid() ? … : …");
     expect(words.some((w) => w.startsWith("internal:"))).toBe(false);
     // Getters, the other bean's call and the helper are steps of their
     // own, with the rake; the helper's result flows into both steps it
@@ -1319,12 +1319,12 @@ test.describe("fills", () => {
       expect(words).toContain(w);
     }
     expect(await page.locator(box + " > path.act-rake").count()).toBe(5);
-    expect(await page.locator(box + " > polyline.fill-flow").count()).toBe(2);
+    expect(await page.locator(box + " > polyline.creation-flow").count()).toBe(2);
 
     // Zoomed in on a getter, it opens its activity as any call does: its
     // label becomes the tag.
     await zoomUntil(page, box + " > rect.act-node.kind-action >> nth=0", "#uml-deep g.activity", 10);
-    await shot(page, "fills", "getter-open");
+    await shot(page, "creations", "getter-open");
     expect(await page.locator("text.act-tag", { hasText: "Order.getId()" }).count()).toBe(1);
     expect(await page.locator("#uml-deep g.activity > text.act-title").count()).toBeGreaterThan(0);
     expect(errors).toEqual([]);

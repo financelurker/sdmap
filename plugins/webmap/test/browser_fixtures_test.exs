@@ -31,7 +31,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     * `plain-java`: the sample app as the JAR analyzer alone sees it, with
       no beans: the activities of its methods open from their classes
 
-    * `fills`: a bean that fills an object with a builder from getters,
+    * `creations`: a bean that creates an object with a builder from getters,
       another bean's call, a helper whose result feeds two attributes and
       a ternary, as the data flow of the JAR analyzer names it
 
@@ -113,9 +113,9 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     write(Path.join(dir, "messages"), "Messages", elements, links)
   end
 
-  test "writes a map of a bean that fills an object with a builder", %{dir: dir} do
-    {elements, links} = fills_map()
-    write(Path.join(dir, "fills"), "Fills", elements, links)
+  test "writes a map of a bean that creates an object with a builder", %{dir: dir} do
+    {elements, links} = creations_map()
+    write(Path.join(dir, "creations"), "Creations", elements, links)
   end
 
   test "writes the shop app, with entities, tables and projections", %{dir: dir} do
@@ -543,13 +543,13 @@ defmodule SdmapWebmap.BrowserFixturesTest do
        structures ++ classes ++ beans, links}
   end
 
-  # SummaryService.summarize(Order) fills a Summary with its builder:
+  # SummaryService.summarize(Order) creates a Summary with its builder:
   # id from Order.getId(), name from CustomerClient.name() of the
   # customer id, amount and discount from the helper total(), status
   # "…" or "…" as Order.isPaid() says. Order's getters and total() have
   # code of their own, so that they open.
-  defp fills_map do
-    artifact = Element.new("artifact", "app", "artifact", name: "fills 1.0")
+  defp creations_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "creations 1.0")
     package = Element.new("namespace", "app", "com.clinic", parent: artifact.id, layers: ["java"])
 
     [service, client, order, summary, builder] =

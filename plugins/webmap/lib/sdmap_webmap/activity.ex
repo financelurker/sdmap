@@ -42,9 +42,9 @@ defmodule SdmapWebmap.Activity do
       a step with such calls is a `prepare` step instead, labelled
       "Prepare <message>", with what it results in (the message, or its
       builder if no call builds it) as outputs.
-    * Where the control flow fills an object (see `SdmapUml.Fill`: a
-      builder, setters on a new object, a copy), the nodes that do it are
-      one `fill` node "Fill <type>", with the type as its output and its
+    * Where the control flow creates an object (see `SdmapUml.Creation`:
+      a builder, setters on a new object, a copy), the nodes that do it
+      are one `creation` node "Create <type>", with the type as its output and its
       parts: a step per attribute with its value and the calls that
       compute it (each as the node it is anywhere else, a plain getter
       too), calls that feed several steps, and conditions. The setters
@@ -991,7 +991,7 @@ defmodule SdmapWebmap.Activity do
       |> pipelines(raw_nodes, flow, env, own)
       |> callbacks(raw_nodes, flow, env, own)
       |> loops(raw_nodes, flow)
-      |> fills(ins, raw_nodes, flow, attributes, env, own)
+      |> creations(ins, raw_nodes, flow, attributes, env, own)
 
     edges =
       for %{"from" => f, "to" => t} = e <- flow["edges"],
@@ -1154,7 +1154,7 @@ defmodule SdmapWebmap.Activity do
   defp called({:pipeline, _, _, _, steps}),
     do: for(%{helper: h} <- steps, h != nil, do: h)
 
-  defp called({:fill, _, _, _, parts}), do: Enum.flat_map(fill_children(parts), &called/1)
+  defp called({:creation, _, _, _, parts}), do: Enum.flat_map(creation_children(parts), &called/1)
 
   defp called(_node), do: []
 
@@ -1736,42 +1736,42 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  # ---- Filling objects ----
+  # ---- Creating objects ----
 
-  # Replaces each part of the flow that fills an object (see
-  # `SdmapUml.Fill`) by one `fill` node at its first node: a step per
+  # Replaces each part of the flow that creates an object (see
+  # `SdmapUml.Creation`) by one `creation` node at its first node: a step per
   # attribute, holding the calls that compute its value as the nodes they
   # are anywhere else, so that they open the same way. The other nodes
   # become returns, and their inputs those of the block.
-  defp fills(nodes, ins, raw_nodes, flow, attributes, env, own) do
+  defp creations(nodes, ins, raw_nodes, flow, attributes, env, own) do
     skip = for {i, {:return, nil}} <- nodes, into: MapSet.new(), do: i
     names = Map.get(attributes, "parameter_names", [])
-    role = &fill_role(&1, env)
+    role = &creation_role(&1, env)
 
     raw_nodes
-    |> SdmapUml.Fill.blocks(Map.get(flow, "edges", []), role, skip)
+    |> SdmapUml.Creation.blocks(Map.get(flow, "edges", []), role, skip)
     |> Enum.reduce({nodes, ins}, fn block, {nodes, ins} ->
-      case fill_node(block, nodes, raw_nodes, names, env, own) do
+      case creation_node(block, nodes, raw_nodes, names, env, own) do
         nil -> {nodes, ins}
-        node -> put_fill(node, block.nodes, nodes, ins)
+        node -> put_creation(node, block.nodes, nodes, ins)
       end
     end)
   end
 
   # The block at its first node, the others returns, their inputs its.
-  defp put_fill(node, [first | rest] = all, nodes, ins) do
+  defp put_creation(node, [first | rest] = all, nodes, ins) do
     moved = Enum.flat_map(all, &Map.get(ins, &1, []))
     nodes = Enum.reduce(rest, Map.put(nodes, first, node), &Map.put(&2, &1, {:return, nil}))
     ins = Map.drop(ins, all)
     {nodes, if(moved == [], do: ins, else: Map.put(ins, first, moved))}
   end
 
-  # What a node does to an object (see `SdmapUml.Fill`): a fluent or
+  # What a node does to an object (see `SdmapUml.Creation`): a fluent or
   # plain setter, one that adds an element, a setter of a message's
-  # builder, the call that builds, a `with` copy, a routine that fills an
-  # object it is given, or a creation whose constructor stores its
+  # builder, the call that builds, a `with` copy, a routine that sets
+  # attributes of an object it is given, or a creation whose constructor stores its
   # arguments.
-  defp fill_role(%{"kind" => "create", "method" => key, "from" => [_ | _] = from}, env)
+  defp creation_role(%{"kind" => "create", "method" => key, "from" => [_ | _] = from}, env)
        when is_binary(key) do
     case stored(key, length(from), env) do
       nil -> nil
@@ -1779,14 +1779,14 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  defp fill_role(%{"kind" => "call", "method" => key} = node, env) when is_binary(key) do
-    case fill_role_of(key, env) do
+  defp creation_role(%{"kind" => "call", "method" => key} = node, env) when is_binary(key) do
+    case creation_role_of(key, env) do
       nil -> routine_role(node, key, env)
       role -> role
     end
   end
 
-  defp fill_role(_node, _env), do: nil
+  defp creation_role(_node, _env), do: nil
 
   # The fields a constructor stores its `count` arguments in, by position,
   # if it stores each one in one field of its own.
@@ -1802,7 +1802,7 @@ defmodule SdmapWebmap.Activity do
   end
 
   # A call's role by the called method alone.
-  defp fill_role_of(key, env) do
+  defp creation_role_of(key, env) do
     attributes = (env.by_key[key] || %{attributes: %{}}).attributes
     method = Pipeline.name(key)
 
@@ -1828,11 +1828,12 @@ defmodule SdmapWebmap.Activity do
   end
 
   # A role that the called method's own control flow proves: a copy with
-  # one attribute changed, or a routine that fills an object it is given.
+  # one attribute changed, or a routine that sets attributes of an object
+  # it is given.
   defp routine_role(node, key, env) do
     case env.by_key[key] do
       %{attributes: %{"control_flow" => %{"nodes" => nodes, "truncated" => false}} = a} ->
-        with_role(key, a, nodes, env) || fills_role(node, nodes, env)
+        with_role(key, a, nodes, env) || part_role(node, nodes, env)
 
       _ ->
         nil
@@ -1877,15 +1878,15 @@ defmodule SdmapWebmap.Activity do
   end
 
   # A routine whose control flow uses a parameter only to call setters on
-  # it (or on what they return): the attributes it fills of the object the
+  # it (or on what they return): the attributes it sets of the object the
   # call gives it there.
-  defp fills_role(node, nodes, env) do
+  defp part_role(node, nodes, env) do
     raw = List.to_tuple(nodes)
     count = node |> Map.get("from") |> List.wrap() |> length()
 
     Enum.find_value(0..(count - 1)//1, fn p ->
-      case filled(raw, p, env) do
-        [_ | _] = roles -> {:fills, p, roles |> Enum.map(&elem(&1, 1)) |> Enum.uniq()}
+      case set_by(raw, p, env) do
+        [_ | _] = roles -> {:part, p, roles |> Enum.map(&elem(&1, 1)) |> Enum.uniq()}
         _ -> nil
       end
     end)
@@ -1893,12 +1894,12 @@ defmodule SdmapWebmap.Activity do
 
   # The roles of the calls a routine makes on its parameter `p`, if it
   # uses it for nothing else.
-  defp filled(raw, p, env) do
+  defp set_by(raw, p, env) do
     nodes = Tuple.to_list(raw)
 
     Enum.reduce_while(nodes, [], fn n, acc ->
       on? = of_parameter?(n["on"], p, raw, env, 0)
-      role = if n["kind"] == "call" and on?, do: fill_role_of(n["method"], env)
+      role = if n["kind"] == "call" and on?, do: creation_role_of(n["method"], env)
 
       cond do
         Enum.any?(n |> Map.get("from") |> List.wrap(), &of_parameter?(&1, p, raw, env, 0)) ->
@@ -1923,7 +1924,7 @@ defmodule SdmapWebmap.Activity do
     n = elem(raw, j)
 
     n["kind"] == "call" and is_binary(n["method"]) and
-      match?({kind, _} when kind in [:set, :add], fill_role_of(n["method"], env)) and
+      match?({kind, _} when kind in [:set, :add], creation_role_of(n["method"], env)) and
       of_parameter?(n["on"], p, raw, env, depth + 1)
   end
 
@@ -1936,17 +1937,17 @@ defmodule SdmapWebmap.Activity do
   defp of_parameter?(_value, _p, _raw, _env, _depth), do: false
 
   # How a step gives its attribute a value: "+=" if it only adds elements.
-  defp fill_op(n, env) do
-    case fill_role(n, env) do
+  defp creation_op(n, env) do
+    case creation_role(n, env) do
       {:add, _} -> "+="
-      {:fills, p, _} -> if adds_only?(n, p, env), do: "+=", else: "←"
+      {:part, p, _} -> if adds_only?(n, p, env), do: "+=", else: "←"
       _ -> "←"
     end
   end
 
   defp adds_only?(%{"method" => key}, p, env) do
     nodes = env.by_key[key].attributes["control_flow"]["nodes"]
-    nodes |> List.to_tuple() |> filled(p, env) |> Enum.all?(&match?({:add, _}, &1))
+    nodes |> List.to_tuple() |> set_by(p, env) |> Enum.all?(&match?({:add, _}, &1))
   end
 
   # The field a method of a message's builder sets: `setName` sets `name`.
@@ -1957,76 +1958,76 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  defp fill_node(block, nodes, raw_nodes, names, env, own) do
+  defp creation_node(block, nodes, raw_nodes, names, env, own) do
     raw = List.to_tuple(raw_nodes)
     ctx = %{nodes: nodes, raw: raw, names: names, env: env, own: own, shared: shared(block.parts)}
-    parts = fill_parts(block.parts, ctx)
+    parts = creation_parts(block.parts, ctx)
     heads = for {:loop, d, _, _, _} <- block.parts, do: d
 
     taken? =
       Enum.any?(block.nodes -- heads, &(elem(nodes[&1], 0) in [:pipeline, :request, :loop]))
 
-    if not taken? and Enum.all?(fill_children(parts), &(&1 != nil)) do
+    if not taken? and Enum.all?(creation_children(parts), &(&1 != nil)) do
       line = Enum.find_value(block.nodes, &line(elem(raw, &1)))
 
-      {:fill, line, {block.type && simple(block.type), block.result && simple(block.result)},
+      {:creation, line, {block.type && simple(block.type), block.result && simple(block.result)},
        block.copy, parts}
     end
   end
 
   defp shared(parts), do: for({:call, i} <- parts, do: i) |> Enum.with_index() |> Map.new()
 
-  defp fill_parts(parts, ctx) do
+  defp creation_parts(parts, ctx) do
     Enum.map(parts, fn
       {:step, i, nil, name, calls, tail} ->
-        {:step, {name, fill_op(elem(ctx.raw, i), ctx.env)}, nil,
-         Enum.map(calls, &fill_child(&1, ctx)), tail, fill_uses(calls, ctx)}
+        {:step, {name, creation_op(elem(ctx.raw, i), ctx.env)}, nil,
+         Enum.map(calls, &creation_child(&1, ctx)), tail, creation_uses(calls, ctx)}
 
       {:step, i, k, name, calls, tail} ->
         value = elem(ctx.raw, i) |> Map.get("from", []) |> List.wrap() |> Enum.at(k)
 
-        {:step, {name, fill_op(elem(ctx.raw, i), ctx.env)}, fill_value(value, calls, ctx),
-         Enum.map(calls, &fill_child(&1, ctx)), tail,
-         fill_uses(calls, ctx) ++ fill_computed(value, ctx)}
+        {:step, {name, creation_op(elem(ctx.raw, i), ctx.env)}, creation_value(value, calls, ctx),
+         Enum.map(calls, &creation_child(&1, ctx)), tail,
+         creation_uses(calls, ctx) ++ creation_computed(value, ctx)}
 
       {:call, i} ->
-        {:call, fill_child(i, ctx)}
+        {:call, creation_child(i, ctx)}
 
       {:loop, d, i, name, items} ->
-        {:loop, {name, fill_op(elem(ctx.raw, i), ctx.env)},
+        {:loop, {name, creation_op(elem(ctx.raw, i), ctx.env)},
          loop_header(elem(ctx.raw, d)["for_each"]),
          Enum.map(items, fn
-           {:call, c} -> {:call, fill_child(c, ctx)}
+           {:call, c} -> {:call, creation_child(c, ctx)}
            {:test, t, on, back} -> {:test, elem(ctx.raw, t)["condition"], on, back}
          end) ++ adder(i, ctx)}
 
       {:guard, d, branches} ->
         {:guard, elem(ctx.raw, d)["condition"],
-         for({g, ps} <- branches, do: {g, fill_parts(ps, ctx)})}
+         for({g, ps} <- branches, do: {g, creation_parts(ps, ctx)})}
     end)
   end
 
   # The call that adds the element, last in the body of a loop, where it
   # has an activity to open.
   defp adder(i, ctx) do
-    case fill_child(i, ctx) do
+    case creation_child(i, ctx) do
       nil -> []
       child -> [{:call, child}]
     end
   end
 
-  defp fill_children(parts) do
+  defp creation_children(parts) do
     Enum.flat_map(parts, fn
       {:step, _, _, calls, _, _} -> calls
       {:call, child} -> [child]
       {:loop, _, _, items} -> for {:call, child} <- items, do: child
-      {:guard, _, branches} -> Enum.flat_map(branches, &fill_children(elem(&1, 1)))
+      {:guard, _, branches} -> Enum.flat_map(branches, &creation_children(elem(&1, 1)))
     end)
   end
 
   # A call in a block, as it is anywhere else; a plain getter too, which
   # elsewhere is data flow. Nil for what a block cannot show.
-  defp fill_child(i, ctx) do
+  defp creation_child(i, ctx) do
     n = elem(ctx.raw, i)
 
     node =
@@ -2051,32 +2052,32 @@ defmodule SdmapWebmap.Activity do
   # Where a step's value comes from, where no call of the step computes
   # it all: a parameter, a constant, a field, an earlier call that feeds
   # several steps (by its number among them), computed or unknown.
-  defp fill_value(%{"node" => j}, calls, ctx),
-    do: if(j in calls, do: nil, else: fill_shared(j, ctx))
+  defp creation_value(%{"node" => j}, calls, ctx),
+    do: if(j in calls, do: nil, else: creation_shared(j, ctx))
 
-  defp fill_value(%{"one_of" => vs}, calls, ctx),
-    do: vs |> Enum.map(&fill_value(&1, calls, ctx)) |> Enum.uniq() |> fill_one_of()
+  defp creation_value(%{"one_of" => vs}, calls, ctx),
+    do: vs |> Enum.map(&creation_value(&1, calls, ctx)) |> Enum.uniq() |> creation_one_of()
 
-  defp fill_value(value, _calls, ctx), do: fill_text(value, ctx)
+  defp creation_value(value, _calls, ctx), do: creation_text(value, ctx)
 
-  defp fill_text(%{"parameter" => p}, ctx), do: Enum.at(ctx.names, p) || "parameter #{p + 1}"
-  defp fill_text(%{"constant" => "…"}, _ctx), do: ~s("…")
-  defp fill_text(%{"constant" => c}, _ctx), do: c
-  defp fill_text(%{"this" => true}, _ctx), do: "this"
-  defp fill_text(%{"field" => f, "of" => %{"this" => true}}, _ctx), do: f
-  defp fill_text(%{"field" => f}, _ctx), do: "…." <> f
-  defp fill_text(%{"computed" => _}, _ctx), do: "computed"
+  defp creation_text(%{"parameter" => p}, ctx), do: Enum.at(ctx.names, p) || "parameter #{p + 1}"
+  defp creation_text(%{"constant" => "…"}, _ctx), do: ~s("…")
+  defp creation_text(%{"constant" => c}, _ctx), do: c
+  defp creation_text(%{"this" => true}, _ctx), do: "this"
+  defp creation_text(%{"field" => f, "of" => %{"this" => true}}, _ctx), do: f
+  defp creation_text(%{"field" => f}, _ctx), do: "…." <> f
+  defp creation_text(%{"computed" => _}, _ctx), do: "computed"
 
-  defp fill_text(%{"static" => s}, _ctx) do
+  defp creation_text(%{"static" => s}, _ctx) do
     [class | rest] = String.split(s, "#")
     Enum.join([simple(class) | rest], ".")
   end
 
-  defp fill_text(_value, _ctx), do: "unknown"
+  defp creation_text(_value, _ctx), do: "unknown"
 
   # Which calls of a step take the result of a call that feeds several
   # steps: `[position, k]`, -1 for the step itself.
-  defp fill_uses(calls, ctx) do
+  defp creation_uses(calls, ctx) do
     for {c, pos} <- Enum.with_index(calls),
         n = elem(ctx.raw, c),
         %{"node" => j} <- [n["on"] | List.wrap(n["from"])],
@@ -2088,22 +2089,22 @@ defmodule SdmapWebmap.Activity do
 
   # The calls feeding several steps that a computed value of a step
   # takes: `[-1, k]`.
-  defp fill_computed(%{"node" => _}, _ctx), do: []
+  defp creation_computed(%{"node" => _}, _ctx), do: []
 
-  defp fill_computed(value, ctx) do
-    for j <- SdmapUml.Fill.refs(value), k = ctx.shared[j], k != nil, uniq: true, do: [-1, k]
+  defp creation_computed(value, ctx) do
+    for j <- SdmapUml.Creation.refs(value), k = ctx.shared[j], k != nil, uniq: true, do: [-1, k]
   end
 
-  defp fill_shared(j, ctx) do
+  defp creation_shared(j, ctx) do
     case Map.fetch(ctx.shared, j) do
       {:ok, k} -> [k]
       :error -> "unknown"
     end
   end
 
-  defp fill_one_of([v]), do: v
+  defp creation_one_of([v]), do: v
 
-  defp fill_one_of(vs),
+  defp creation_one_of(vs),
     do: if(Enum.all?(vs, &is_binary/1), do: Enum.join(vs, " | "), else: "unknown")
 
   # ---- Loops over elements ----
@@ -2946,10 +2947,10 @@ defmodule SdmapWebmap.Activity do
     ]
   end
 
-  defp calling_json({:fill, line, {type, result}, copy?, parts}, ins, outs, env) do
-    title = "Fill " <> (type || "object") <> if(copy?, do: " (copy)", else: "")
+  defp calling_json({:creation, line, {type, result}, copy?, parts}, ins, outs, env) do
+    title = "Create " <> (type || "object") <> if(copy?, do: " (copy)", else: "")
     outs = if result, do: Enum.uniq(outs ++ [result]), else: outs
-    ["fill", line, title, nil, ins, outs, fill_json(parts, env)]
+    ["creation", line, title, nil, ins, outs, creation_json(parts, env)]
   end
 
   defp calling_json({:request, line, label, n, effects}, ins, outs, env) do
@@ -2983,14 +2984,14 @@ defmodule SdmapWebmap.Activity do
 
   # The parts of a block: `["step", attribute, value, calls, tail, uses,
   # op]`, op `←` or `+=` where it adds elements
-  # (see `fill_uses/2` and `fill_computed/2`),
+  # (see `creation_uses/2` and `creation_computed/2`),
   # `["call", call]`, `["guard", condition, [[guard, parts], …]]` and
   # `["loop", attribute, op, head, items]` for a loop that adds to the
   # attribute, its body `["call", call]` and `["test", condition, on,
   # back]` (the guards on in the body and back to the head); a value is
   # text, `nil` where the step's calls give it, or `[k]` for the k-th call
   # that feeds several steps.
-  defp fill_json(parts, env) do
+  defp creation_json(parts, env) do
     Enum.map(parts, fn
       {:step, {name, op}, value, calls, tail, uses} ->
         ["step", name, value, Enum.map(calls, &shape_json(&1, [], [], env)), tail, uses, op]
@@ -3002,7 +3003,7 @@ defmodule SdmapWebmap.Activity do
         ["loop", name, op, head, Enum.map(items, &loop_item_json(&1, env))]
 
       {:guard, condition, branches} ->
-        ["guard", condition, for({g, ps} <- branches, do: [g, fill_json(ps, env)])]
+        ["guard", condition, for({g, ps} <- branches, do: [g, creation_json(ps, env)])]
     end)
   end
 

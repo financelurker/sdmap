@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapUml.FillTest do
+defmodule SdmapUml.CreationTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmapUml.Fill
+  alias SdmapUml.Creation
 
-  doctest SdmapUml.Fill
+  doctest SdmapUml.Creation
 
   # A call of `method` on `on` with arguments `from`, as the control flow
   # of the specification writes it.
@@ -34,11 +34,11 @@ defmodule SdmapUml.FillTest do
   defp role(%{"kind" => "call", "method" => "B#build" <> _}), do: :build
   defp role(%{"kind" => "call", "method" => "B#addTag" <> _}), do: {:add, "tags"}
   defp role(%{"kind" => "call", "method" => "X#withName" <> _}), do: {:with, "name"}
-  defp role(%{"kind" => "call", "method" => "H#tags" <> _}), do: {:fills, 0, ["tags"]}
+  defp role(%{"kind" => "call", "method" => "H#tags" <> _}), do: {:part, 0, ["tags"]}
   defp role(%{"kind" => "create", "class" => "p.Rec"}), do: {:fields, ["x", "y"]}
   defp role(_node), do: nil
 
-  defp blocks({nodes, edges}), do: Fill.blocks(nodes, edges, &role/1)
+  defp blocks({nodes, edges}), do: Creation.blocks(nodes, edges, &role/1)
 
   test "a builder: each value goes to the step of the setter that takes it" do
     flow =
@@ -137,7 +137,7 @@ defmodule SdmapUml.FillTest do
            ]
   end
 
-  test "a condition whose branch only fills is a guard in the block" do
+  test "a condition whose branch only sets attributes is a guard in the block" do
     nodes = [
       %{"kind" => "initial"},
       call("X#builder()LB;"),
@@ -167,7 +167,7 @@ defmodule SdmapUml.FillTest do
            ]
   end
 
-  test "two objects filled in turn make no block: the code is not reordered" do
+  test "two objects created in turn make no block: the code is not reordered" do
     flow =
       row([
         call("X#builder()LB;"),
@@ -181,7 +181,7 @@ defmodule SdmapUml.FillTest do
     assert blocks(flow) == []
   end
 
-  test "setters on a new object fill it" do
+  test "setters on a new object create it" do
     flow =
       row([
         %{"kind" => "create", "class" => "p.View"},
@@ -192,7 +192,7 @@ defmodule SdmapUml.FillTest do
     assert [%{type: "p.View", nodes: [1, 2, 3]}] = blocks(flow)
   end
 
-  test "a constructor that stores its arguments fills them, its calls following it" do
+  test "a constructor that stores its arguments sets them, its calls following it" do
     flow =
       row([
         %{"kind" => "create", "class" => "p.Rec", "from" => [ref(2), ref(3)]},
@@ -214,7 +214,7 @@ defmodule SdmapUml.FillTest do
         call("S#g(J)J", nil, [param(1)])
       ])
 
-    assert [%{nodes: [1, 2, 3, 4]}] = Fill.blocks(nodes, edges, &role/1, MapSet.new([2]))
+    assert [%{nodes: [1, 2, 3, 4]}] = Creation.blocks(nodes, edges, &role/1, MapSet.new([2]))
     assert block.parts == [{:step, 1, 0, "x", [2], nil}, {:step, 1, 1, "y", [3], nil}]
   end
 
@@ -229,7 +229,7 @@ defmodule SdmapUml.FillTest do
     assert blocks(flow) == []
   end
 
-  test "an element added, and a routine that fills part of the object, are steps" do
+  test "an element added, and a routine that sets part of the object, are steps" do
     flow =
       row([
         call("X#builder()LB;"),
@@ -244,7 +244,7 @@ defmodule SdmapUml.FillTest do
     assert block.parts == [{:step, 2, 0, "tags", [], nil}, {:step, 4, nil, "tags", [3, 4], nil}]
   end
 
-  test "a routine that fills an object it is given names it by its setters" do
+  test "a routine that sets attributes of an object it is given names it by its setters" do
     flow =
       row([
         call("B#addTag(Ljava/lang/String;)LB;", param(0), [param(1)]),
@@ -310,7 +310,7 @@ defmodule SdmapUml.FillTest do
   test "a loop that only adds an element to an attribute is its step, with its body" do
     {nodes, edges, skip} = tagging(call("java.lang.String#toLowerCase()LS;", ref(7)))
 
-    assert [block] = Fill.blocks(nodes, edges, &role/1, skip)
+    assert [block] = Creation.blocks(nodes, edges, &role/1, skip)
     assert block.nodes == Enum.to_list(1..12)
 
     assert block.parts == [
@@ -322,7 +322,7 @@ defmodule SdmapUml.FillTest do
   test "a loop that does anything else splits the block" do
     {nodes, edges, skip} = tagging(call("Log#info(Ljava/lang/String;)V", nil, [ref(7)]), ref(7))
 
-    assert [] = Fill.blocks(nodes, edges, &role/1, skip)
+    assert [] = Creation.blocks(nodes, edges, &role/1, skip)
   end
 
   # Straight flows of calls: builders, setters on them (or on what an

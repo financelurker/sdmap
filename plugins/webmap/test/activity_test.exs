@@ -1286,7 +1286,7 @@ defmodule SdmapWebmap.ActivityTest do
            ] = all["5"]["nodes"]
   end
 
-  test "a builder filled from calls is one fill block, its calls as anywhere else" do
+  test "a builder set from calls is one creation block, its calls as anywhere else" do
     e = env()
     builder = "com.x.Item$Builder"
 
@@ -1319,9 +1319,9 @@ defmodule SdmapWebmap.ActivityTest do
     assert [
              ["initial", nil, nil, nil, [], [], nil],
              [
-               "fill",
+               "creation",
                1,
-               "Fill Item",
+               "Create Item",
                nil,
                [],
                ["Item"],
@@ -1399,9 +1399,9 @@ defmodule SdmapWebmap.ActivityTest do
     assert [
              ["initial" | _],
              [
-               "fill",
+               "creation",
                1,
-               "Fill Item",
+               "Create Item",
                nil,
                [],
                ["Item"],

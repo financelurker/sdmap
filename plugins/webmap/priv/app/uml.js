@@ -1829,7 +1829,7 @@
       case "create": case "object": case "step": return [nd[2] || ""];
       case "action": return [nd[2] || ""];
       case "lambda": return [nd[2] ? "λ: " + nd[2] : "λ"];
-      case "pipeline": case "loop": case "fill": return [nd[2] || ""];
+      case "pipeline": case "loop": case "creation": return [nd[2] || ""];
       case "throw": return ["throw"];
       case "internal":
         var lines = ["internal: " + (nd[6][0].length ? nd[6][0].join(", ") : "…")];
@@ -2366,8 +2366,10 @@
     switch (nd[0]) {
       case "initial": case "final": case "merge": return [lh, lh];
       case "decision": return [1.6 * lh, 1.6 * lh];
+      case "port": return [0.7 * lh, 0.7 * lh];
       case "pipeline": return pipelineGeometry(nd).size;
-      case "fill": return fillGeometry(nd).size;
+      case "creation": return creationGeometry(nd).size;
+      case "group": return nd.__size;
       default:
         var cols = 4;
         nodeLines(nd).forEach(function (l) { cols = Math.max(cols, Math.min(ACTIVITY_COLS, l.length)); });
@@ -2481,15 +2483,299 @@
     return ringBoxes(nn.rings || [], [nn.x - nn.w / 2, nn.y - nn.h / 2, nn.w, nn.h]);
   }
 
+  // The layout of an activity, with each loop and each branch that only
+  // adds steps drawn as a whole (see activityGroups). A loop: its head,
+  // below it and to the right its body in a column of its own, the edges
+  // back to the head in a lane right of the body into the head's right
+  // side, and [done] from the head down on the left, below the body to
+  // the middle. A branch: its condition, the body below it, and the way
+  // past the body on its left, both joining below the body in the
+  // middle. Groups inside a body are laid out with it. Any other loop
+  // goes round the right of the whole (see activityLayoutCore).
+  function activityLayout(a) {
+    var groups = activityGroups(a);
+    if (!groups.length) return activityLayoutCore(a);
+    var n = a.nodes.length, owner = new Int32Array(n).fill(-1), reduced = [], index = [];
+    groups.forEach(function (g, q) { owner[g.head] = q; g.body.concat(has(g.join) ? [g.join] : []).forEach(function (v) { owner[v] = q; }); });
+    for (var v = 0; v < n; v++) {
+      if (owner[v] >= 0 && groups[owner[v]].head !== v) continue;
+      index[v] = reduced.length;
+      reduced.push(owner[v] >= 0 ? groupNode(a, groups[owner[v]]) : a.nodes[v]);
+    }
+    var at = function (v) { return owner[v] >= 0 ? index[groups[owner[v]].head] : index[v]; };
+    var orig = [];
+    for (v = 0; v < n; v++) if (has(index[v])) orig[index[v]] = v;
+    // The edges that leave a group leave it once, at its bottom; their
+    // guards stand inside it.
+    var edges = [], seen = {};
+    a.edges.forEach(function (e) {
+      var o = owner[e[0]];
+      if (o >= 0 && owner[e[1]] === o) return;
+      var t = [at(e[0]), at(e[1]), o >= 0 ? null : e[2]], key = t.join(",");
+      if (o >= 0 && seen[key]) return;
+      seen[key] = true;
+      edges.push(t);
+    });
+    var regions = a.regions.map(function (r) {
+      var seen = {}, list = [];
+      r[0].forEach(function (u) { var w = at(u); if (!seen[w]) { seen[w] = true; list.push(w); } });
+      return [list, at(r[1])].concat(r.slice(2));
+    });
+    var aspects = a.aspects ? {
+      own: a.aspects.own,
+      nodes: a.aspects.nodes.map(function (t) { return [at(t[0])].concat(t.slice(1)); }),
+      effects: (a.aspects.effects || []).map(function (t) { return t[0] < 0 ? t : [at(t[0])].concat(t.slice(1)); })
+    } : a.aspects;
+    var b = {};
+    Object.keys(a).forEach(function (k) { b[k] = a[k]; });
+    b.nodes = reduced; b.edges = edges; b.regions = regions; b.aspects = aspects;
+    var lay = activityLayoutCore(b), nodes = [], more = [], objects = [];
+    lay.nodes.forEach(function (nn, r) {
+      var nd = reduced[r];
+      if (nd[0] !== "group") { nodes[orig[r]] = nn; return; }
+      var ox = nn.x, oy = nn.y - nn.h / 2, geo = nd.__group, move = function (q) { return [ox + q[0], oy + q[1]]; };
+      Object.keys(geo.nodes).forEach(function (v2) {
+        var m = geo.nodes[v2], c = {};
+        Object.keys(m).forEach(function (k) { c[k] = m[k]; });
+        c.x = ox + m.x; c.y = oy + m.y;
+        nodes[v2] = c;
+      });
+      geo.edges.forEach(function (e) {
+        var c = {};
+        Object.keys(e).forEach(function (k) { c[k] = e[k]; });
+        c.pts = e.pts.map(move);
+        if (e.label) c.label = move(e.label);
+        more.push(c);
+      });
+      geo.objects.forEach(function (o) {
+        var c = {};
+        Object.keys(o).forEach(function (k) { c[k] = o[k]; });
+        c.x = ox + o.x; c.y = oy + o.y;
+        objects.push(c);
+      });
+    });
+    lay.nodes = nodes;
+    lay.edges = lay.edges.map(function (e) { e.to = orig[e.to]; return e; }).concat(more);
+    lay.objects = lay.objects.map(function (o) { o.node = orig[o.node]; return o; }).concat(objects);
+    return lay;
+  }
+
+  // The well-formed loops and branches of an activity that no other one
+  // holds: [{kind, head, entry, body, set}]. A loop's head ("loop") leaves
+  // to its body and [done] alone (`exit`); a branch's decision leaves to
+  // its body and straight on to where the body ends (`exit`). The body is
+  // entered only from the head and leaves only to the end (the head of a
+  // loop, the end of a branch), and no region or frame cuts through
+  // either.
+  function activityGroups(a) {
+    var n = a.nodes.length, out = [], into = [], found = [], framed = {};
+    for (var v = 0; v < n; v++) { out.push([]); into.push([]); }
+    a.edges.forEach(function (e) { out[e[0]].push(e); into[e[1]].push(e); });
+    if (a.aspects) {
+      a.aspects.nodes.forEach(function (t) { framed[t[0]] = true; });
+      (a.aspects.effects || []).forEach(function (t) { framed[t[0]] = true; });
+    }
+    var body = function (h, entry, end) {
+      var set = {}, list = [entry[1]];
+      set[entry[1]] = true;
+      for (var q = 0; q < list.length; q++) {
+        out[list[q]].forEach(function (e) {
+          if (e[1] === end || set[e[1]]) return;
+          set[e[1]] = true;
+          list.push(e[1]);
+        });
+      }
+      var ok = !set[h] && list.every(function (u) {
+        return !framed[u] && ["initial", "final", "port"].indexOf(a.nodes[u][0]) < 0 &&
+          into[u].every(function (e) { return set[e[0]] || e[0] === h && u === entry[1] && e === entry; });
+      });
+      ok = ok && a.regions.every(function (r) {
+        var k = list.filter(function (u) { return r[0].indexOf(u) >= 0 || r[1] === u; }).length;
+        var hd = r[0].indexOf(h) >= 0;
+        return r[1] !== h && !set[r[1]] && (!k && !hd || hd && k === list.length);
+      });
+      if (!ok) return null;
+      set[h] = true;
+      return { list: list.slice().sort(function (x, y) { return x - y; }), set: set };
+    };
+    for (var h = 0; h < n; h++) {
+      if (framed[h] || out[h].length !== 2 || out[h].some(function (e) { return e[1] === h; })) continue;
+      var kind = a.nodes[h][0], b = null, entry = null, exit = null;
+      if (kind === "loop") {
+        exit = out[h].filter(function (e) { return e[2] === "done"; })[0];
+        entry = out[h].filter(function (e) { return e[2] !== "done"; })[0];
+        b = exit && entry ? body(h, entry, h) : null;
+        if (b && b.set[exit[1]]) b = null;
+      } else if (kind === "decision") {
+        for (var q = 0; q < 2 && !b; q++) {
+          entry = out[h][q]; exit = out[h][1 - q];
+          b = a.nodes[exit[1]][0] !== "port" && entry[1] !== exit[1] ? body(h, entry, exit[1]) : null;
+        }
+      }
+      // A branch that ends in a merge of its own holds it.
+      var join = b && kind === "decision" && a.nodes[exit[1]][0] === "merge" && !framed[exit[1]] &&
+        into[exit[1]].every(function (e) { return e[0] === h || b.set[e[0]]; }) ? exit[1] : null;
+      if (has(join)) b.set[join] = true;
+      if (b) found.push({ kind: kind, head: h, entry: entry, exit: exit, body: b.list, set: b.set, join: join });
+    }
+    var kept = found.filter(function (g) { return !found.some(function (o) { return o !== g && o.set[g.head] && !g.set[o.head]; }); });
+    // Two that share nodes and hold neither: both as any other nodes.
+    return kept.filter(function (g) {
+      return !kept.some(function (o) { return o !== g && g.body.concat([g.head]).some(function (u) { return o.set[u]; }); });
+    });
+  }
+
+  // A group as one node of the layout ("group"), with the geometry of its
+  // head and body: nodes, edges and objects relative to the middle of the
+  // node's top, where the head is.
+  function groupNode(a, g) {
+    var lh = metrics.line_height, cw = metrics.char_width, clear = 2 * lh;
+    var hs = nodeSize(a.nodes[g.head]), hw = hs[0], hh = hs[1];
+    var loop = g.kind === "loop", b = groupBody(a, g, loop ? hw / 4 : 0, hh + (loop ? 1.6 : 2.4) * lh), geo = b.geo;
+    var far, bottom;
+    geo.nodes[g.head] = { x: 0, y: hh / 2, w: hw, h: hh };
+    if (loop) {
+      // Back to the head: from the right corner of a condition where
+      // nothing stands right of it, else from below the node.
+      var lane = Math.max(b.maxX, hw / 2) + clear, low = b.maxY;
+      var ways = b.ends.map(function (e) {
+        var from = e.from;
+        if (from && a.nodes[e.v][0] === "decision" && !b.beside(from)) {
+          // Its condition moves to its left.
+          from.left = true;
+          b.minX = Math.min(b.minX, from.x - from.w / 2 - conditionWidth(a.nodes[e.v]));
+          return { pts: [[from.x + from.w / 2, from.y], [lane, from.y]], guard: e.guard, label: [from.x + from.w / 2 + cw, from.y - cw] };
+        }
+        var src = e.pts[0], y = src[1] + 1.2 * lh;
+        low = Math.max(low, y);
+        return { pts: [src, [src[0], y], [lane, y]], guard: e.guard, label: e.guard ? [src[0] + cw, src[1] + lh] : null };
+      });
+      ways.forEach(function (w) {
+        geo.edges.push({ pts: w.pts.concat([[lane, hh / 2], [hw / 2, hh / 2]]), guard: w.guard, to: g.head, label: w.label });
+      });
+      // [done]: down on the left, below the body to the middle.
+      var doneX = Math.min(-hw / 4, b.minX - clear);
+      bottom = Math.max(b.maxY, low) + clear;
+      var start = doneX > -hw / 2 + cw ? [[doneX, hh]] : [[-hw / 2, hh / 2], [doneX, hh / 2]];
+      geo.edges.push({ pts: start.concat([[doneX, bottom], [0, bottom]]), guard: g.exit[2], plain: true, to: -1,
+        label: [Math.max(doneX, -hw / 2) + cw, hh + lh] });
+      far = { L: Math.max(-doneX, hw / 2), R: Math.max(lane, hw / 2) };
+    } else {
+      // The ends of the body run down to below it, past it the way on its
+      // left; both meet in the middle.
+      bottom = b.maxY + 1.5 * lh;
+      b.ends.forEach(function (e) { e.pts.slice(0, -1).forEach(function (q) { bottom = Math.max(bottom, q[1] + lh); }); });
+      // Where the branch has a merge of its own, both end in it: the body
+      // from above, the way past it into its left corner.
+      var join = has(g.join), js = join ? nodeSize(a.nodes[g.join]) : [0, 0], my = bottom + js[1] / 2;
+      if (join) geo.nodes[g.join] = { x: 0, y: my, w: js[0], h: js[1] };
+      b.ends.forEach(function (e) {
+        var pts = e.pts.slice(0, -1), last = e.pts[e.pts.length - 1];
+        pts.push([last[0], bottom]);
+        if (Math.abs(last[0]) > 1e-6) pts.push([0, bottom]);
+        geo.edges.push(join ? { pts: pts, guard: e.guard, to: g.join } : { pts: pts, guard: e.guard, plain: true, to: -1 });
+      });
+      var leftX = Math.min(-hw / 2, b.minX) - clear;
+      var past = join ? [[leftX, my], [-js[0] / 2, my]] : [[leftX, bottom], [0, bottom]];
+      geo.edges.push({ pts: [[-hw / 2, hh / 2], [leftX, hh / 2]].concat(past), guard: g.exit[2], plain: !join, to: join ? g.join : -1,
+        label: [-hw / 2 - cw, hh / 2 - cw], anchor: "end" });
+      bottom += js[1];
+      far = { L: Math.max(-leftX, hw / 2 + ((g.exit[2] || "").length + 3) * cw), R: Math.max(b.maxX, hw / 2 + conditionWidth(a.nodes[g.head])) };
+    }
+    groupSides(a, g.head, geo, hh, far);
+    // The node's own lists stay empty: the head and body show their
+    // objects themselves.
+    var nd = ["group", a.nodes[g.head][1], null, null, [], [], null];
+    nd.__group = geo;
+    nd.__size = [2 * (Math.max(far.L, far.R) + cw), bottom];
+    return nd;
+  }
+
+  // The room the condition of a decision takes beside it.
+  function conditionWidth(nd) {
+    return Math.min(ACTIVITY_COLS, (nd[6] ? "computed" : nd[2] || "computed").length + 2) * metrics.char_width + metrics.padding;
+  }
+
+  // The body of a group laid out as an activity of its own, between two
+  // ports, its entry at (bx, top), and the edge into it from the head;
+  // the edges to its end come apart (`ends`: their points, the node they
+  // leave and its box) for the group to route.
+  function groupBody(a, g, bx, top) {
+    var idx = {}, sub = [["port", null, "inner", null, [], [], null]], end = g.kind === "loop" ? g.head : g.exit[1];
+    g.body.forEach(function (v) { idx[v] = sub.length; sub.push(a.nodes[v]); });
+    var exit = sub.length;
+    sub.push(["port", null, "inner", null, [], [], null]);
+    var edges = [[0, idx[g.entry[1]], null]];
+    a.edges.forEach(function (e) {
+      if (has(idx[e[0]])) edges.push([idx[e[0]], e[1] === end ? exit : idx[e[1]], e[2]]);
+    });
+    var effects = a.aspects && a.aspects.effects ? a.aspects.effects.filter(function (t) { return has(idx[t[0]]); }).map(function (t) { return [idx[t[0]]].concat(t.slice(1)); }) : [];
+    var all = [];
+    for (var v = 0; v < exit; v++) all.push(v);
+    var sl = activityLayout({ nodes: sub, edges: edges, regions: [[all, exit]], params: [], result: null, aspects: { own: [], nodes: [], effects: effects } });
+    var entry = sl.nodes[1], dx = bx - entry.x, dy = top - (entry.y - entry.h / 2), s0 = sl.nodes[0];
+    var b = { geo: { nodes: {}, edges: [], objects: [] }, ends: [], minX: bx, maxX: bx, maxY: top };
+    var grow = function (x1, y2, x2) { b.minX = Math.min(b.minX, x1); b.maxX = Math.max(b.maxX, x2); b.maxY = Math.max(b.maxY, y2); };
+    var copy = function (m) { var c = {}; Object.keys(m).forEach(function (k) { c[k] = m[k]; }); c.x = m.x + dx; c.y = m.y + dy; return c; };
+    g.body.forEach(function (v2) {
+      var c = copy(sl.nodes[idx[v2]]);
+      b.geo.nodes[v2] = c;
+      grow(c.x - c.w / 2, c.y + c.h / 2, c.x + c.w / 2);
+    });
+    sl.objects.forEach(function (o) {
+      var c = copy(o);
+      c.node = g.body[o.node - 1];
+      b.geo.objects.push(c);
+      grow(c.x, c.y + c.h, c.x + c.w);
+    });
+    sl.edges.forEach(function (e) {
+      if (!has(e.to) || e.to === 0 || e.to === 1 && Math.abs(e.pts[0][1] - (s0.y + s0.h / 2)) < 1e-6) return;
+      var pts = e.pts.map(function (q) { return [q[0] + dx, q[1] + dy]; });
+      if (e.to === exit) {
+        var v3 = g.body.filter(function (u) { var m = b.geo.nodes[u]; return Math.abs(m.x - pts[0][0]) < 1e-6 && Math.abs(m.y + m.h / 2 - pts[0][1]) < 1e-6; })[0];
+        b.ends.push({ pts: pts, guard: e.guard, v: v3, from: has(v3) ? b.geo.nodes[v3] : null });
+        return;
+      }
+      pts.forEach(function (q) { grow(q[0], q[1], q[0]); });
+      b.geo.edges.push({ pts: pts, guard: e.guard, to: g.body[e.to - 1] });
+    });
+    // Into the body, straight down from the head.
+    b.geo.edges.push({ pts: [[bx, top - (g.kind === "loop" ? 1.6 : 2.4) * metrics.line_height], [bx, top]], guard: g.entry[2], to: g.entry[1] });
+    b.beside = function (m) {
+      return g.body.some(function (v2) { var o = b.geo.nodes[v2]; return o !== m && o.x - o.w / 2 > m.x && Math.abs(o.y - m.y) < (o.h + m.h) / 2; });
+    };
+    return b;
+  }
+
+  // What the head of a group takes in, left of it and of what passes it
+  // on the left (far.L), and what it gives out, right of what passes it
+  // on the right (far.R), which grow by them.
+  function groupSides(a, head, geo, hh, far) {
+    var cw = metrics.char_width, p = metrics.padding;
+    var sd = sides(a.nodes[head], effectRings(a, head));
+    [[sd.ins, true], [sd.outs, false]].forEach(function (t) {
+      var hh2 = 0, wide = 0;
+      t[0].forEach(function (x, q) { hh2 += sideSize(x)[1] + (q ? p : 0); });
+      var oy = hh / 2 - hh2 / 2, edge = t[1] ? far.L : far.R;
+      t[0].forEach(function (x) {
+        var o = sideSize(x), ox = t[1] ? -edge - 3 * cw - o[0] : edge + 3 * cw;
+        geo.objects.push({ x: ox, y: oy, w: o[0], h: o[1], text: x, node: head, input: t[1] });
+        oy += o[1] + p;
+        wide = Math.max(wide, 3 * cw + o[0]);
+      });
+      if (t[1]) far.L += wide; else far.R += wide;
+    });
+  }
+
   // The layout of an activity, in units of the layout's text: layers by
   // the longest path (back edges reversed by a depth-first search from the
   // initial node, each exception handler below the nodes it protects),
   // helper points for edges over several layers, the order
   // in each layer by barycenters, then each node as near the mean of its
   // predecessors as its neighbours let it. Depends on the activity alone.
-  function activityLayout(a) {
+  function activityLayoutCore(a) {
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
-    var GAP_X = 5 * cw, GAP_Y = 4 * lh, OBJ_GAP = 3 * cw, M = 3 * cw, LANE = 2 * cw;
+    var GAP_X = 5 * cw, GAP_Y = 2.5 * lh, OBJ_GAP = 3 * cw, M = 3 * cw, LANE = 2 * cw;
     var nodes = a.nodes, n = nodes.length, i, j, k;
     var ring = aspectRing(), ringsOf = {};
     if (a.aspects) a.aspects.nodes.forEach(function (t) { ringsOf[t[0]] = t[1]; });
@@ -2840,7 +3126,7 @@
       var chain = chains[q];
       if (!chain) return;
       var pts = back[q] ? laneRoute(e[0], e[1], cx0 + xs[e[0]], "e" + q) : chainRoute(chain, cx0 + xs[chain[0]], bottom(chain[0]), 0.5);
-      lay.edges.push({ pts: pts, guard: e[2] });
+      lay.edges.push({ pts: pts, guard: e[2], to: e[1] });
     });
 
     // A protected region: dashed outlines round its nodes, wider round the
@@ -3071,14 +3357,8 @@
       var x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
       e.pts.forEach(function (q) { x1 = Math.min(x1, q[0]); y1 = Math.min(y1, q[1]); x2 = Math.max(x2, q[0]); y2 = Math.max(y2, q[1]); });
       if (!visible(x1, y1, x2 - x1, y2 - y1)) return;
-      flowNodes++;
-      D.line(g, D.flat(e.pts), "act-edge", { end: "m-flow" });
-      if (e.guard && showText) {
-        // Beside the last piece, just above the node it leads to.
-        flowNodes++;
-        var end = e.pts[e.pts.length - 1];
-        D.text({ x: end[0] + p, y: end[1] - p, "class": "line act-guard" }, g, "[" + e.guard + "]", ACTIVITY_GUARD_COLS);
-      }
+      flowNodes += e.guard && showText ? 2 : 1;
+      drawFlowEdge(e, a.nodes[e.to], g, showText, 0, 0);
     });
     lay.nodes.forEach(function (outer, i) {
       if (flowNodes >= FLOW_MAX_NODES || !visible(outer.x - outer.w / 2, outer.y - outer.h / 2, outer.w, outer.h)) return;
@@ -3099,7 +3379,7 @@
       }
       if (open) open();
       if (a.nodes[i][0] === "pipeline" && showText) pipelineOpenings(a.nodes[i], nn, inner);
-      if (a.nodes[i][0] === "fill") fillCalls(a.nodes[i], nn, inner, g, showText, around);
+      if (a.nodes[i][0] === "creation") creationCalls(a.nodes[i], nn, inner, g, showText, around);
     });
     lay.objects.forEach(function (o) {
       if (flowNodes >= FLOW_MAX_NODES || !visible(o.x, o.y, o.w, o.h)) return;
@@ -3141,8 +3421,9 @@
   function drawActivityNode(nd, nn, g, showText, pick) {
     var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var x = nn.x, y = nn.y, w = nn.w, h = nn.h, kind = nd[0];
-    if (kind === "pipeline") { drawPipeline(nd, nn, g, showText, pick); return; }
-    if (kind === "fill") { drawFill(nd, nn, g, showText, pick); return; }
+    if (kind === "pipeline") { drawPipeline(nd, nn, g, showText, pick); drawBlockPorts(nn, g, pick); return; }
+    if (kind === "creation") { drawCreation(nd, nn, g, showText, pick); if (nd[3] !== "step") drawBlockPorts(nn, g, pick); return; }
+    if (kind === "port") { if (nd[2] !== "inner") D.rect(g, x - w / 2, y - h / 2, w, h, { "class": "act-port" }).__pick = pick; return; }
     if (kind === "initial") { D.circle(g, x, y, h / 2, { "class": "act-initial" }).__pick = pick; return; }
     if (kind === "final") {
       D.circle(g, x, y, h / 2, { "class": "act-final" + mark(pick) }).__pick = pick;
@@ -3153,7 +3434,10 @@
       D.poly("path", g, [x, y - h / 2, x + w / 2, y, x, y + h / 2, x - w / 2, y, x, y - h / 2], { "class": "act-decision" + mark(pick) }).__pick = pick;
       if (kind === "decision" && showText) {
         var cond = nd[6] ? "computed" + (has(nd[1]) ? " (line " + nd[1] + ")" : "") : nd[2];
-        D.text({ x: x + w / 2 + p, y: y - p, "class": "line act-guard" + (nd[6] ? " computed" : "") }, g, cond, ACTIVITY_COLS).__pick = pick;
+        // Left of it where its right corner leads back to a loop's head.
+        var at = nn.left ? { x: x - w / 2 - p, y: y - p, "text-anchor": "end" } : { x: x + w / 2 + p, y: y - p };
+        at["class"] = "line act-guard" + (nd[6] ? " computed" : "");
+        D.text(at, g, cond, ACTIVITY_COLS).__pick = pick;
       }
       return;
     }
@@ -3222,6 +3506,43 @@
     var x0 = nn.x - geo.fw / 2, y0 = nn.y - nn.h / 2 + f[0];
     var rh = f[2][6] ? PIPE_RECEIVE * lh : 0;
     return [x0 + p, y0 + 2.7 * lh, geo.fw - 2 * p, f[1] - 2.7 * lh - p - rh];
+  }
+
+  // An edge of a flow, moved by (ox, oy): its arrow ends on the port of a
+  // block it leads to, not under it; its guard stands at `label` where it
+  // has one, else beside its last piece, just above the node it leads to.
+  // A plain edge (a loop's [done], which goes on outside it) has no
+  // arrow, nor has one into the frame of a step, or out of it, where the
+  // flow goes on inside or outside.
+  function drawFlowEdge(e, target, g, showText, ox, oy) {
+    var p = metrics.padding, pts = e.pts.map(function (q) { return [ox + q[0], oy + q[1]]; });
+    var end = pts[pts.length - 1];
+    // The flow runs on through the frame of a step without a break.
+    var plain = e.plain || target && target[0] === "creation" && target[3] === "step";
+    if (!plain && target && blockPorts(target) && pts.length > 1 && pts[pts.length - 2][1] < end[1]) {
+      end = [end[0], end[1] - 0.35 * metrics.line_height];
+      pts[pts.length - 1] = end;
+    }
+    D.line(g, D.flat(pts), "act-edge", plain ? {} : { end: "m-flow" });
+    if (!e.guard || !showText) return;
+    var at = e.label ? { x: ox + e.label[0], y: oy + e.label[1] } : { x: end[0] + p, y: end[1] - p };
+    if (e.anchor) at["text-anchor"] = e.anchor;
+    at["class"] = "line act-guard";
+    D.text(at, g, "[" + e.guard + "]", ACTIVITY_GUARD_COLS);
+  }
+
+  // Whether a node is a block with ports: a pipeline or a block that
+  // creates an object (not its steps).
+  function blockPorts(nd) {
+    return nd[0] === "pipeline" || nd[0] === "creation" && nd[3] !== "step";
+  }
+
+  // The ports where the flow enters a block (a pipeline, a block that
+  // creates an object) and leaves it: in the middle of its top and bottom.
+  function drawBlockPorts(nn, g, pick) {
+    var q = 0.7 * metrics.line_height;
+    D.rect(g, nn.x - q / 2, nn.y - nn.h / 2 - q / 2, q, q, { "class": "act-port" }).__pick = pick;
+    D.rect(g, nn.x - q / 2, nn.y + nn.h / 2 - q / 2, q, q, { "class": "act-port" }).__pick = pick;
   }
 
   function drawPipeline(nd, nn, g, showText, pick) {
@@ -3301,283 +3622,191 @@
     });
   }
 
-  // ---- Filling objects ----
+  // ---- Creating objects ----
 
-  // A block that fills an object (a builder, setters on a new object) is
-  // a frame "✎ Fill <type>" that the flow enters and leaves by a port,
-  // with a step per attribute, "attribute ← value" ("+=" where it adds
+  // A block that creates an object (a builder, setters on a new object)
+  // is a frame "✎ Create <type>" that the flow enters and leaves by a
+  // port, with a step per attribute, "attribute ← value" ("+=" where it adds
   // elements), in the order of the code: [title, ins, outs, parts], each
-  // part ["step", attribute, value, calls, tail, uses, op], ["call", call], ["guard", condition, [[guard,
-  // parts], …]] or ["loop", attribute, op, head, items] for a loop that
-  // adds to the attribute, its body ["call", call] and ["test",
-  // condition, on, back]. A step whose value calls something holds those calls,
-  // drawn and opened as anywhere else; a call that feeds several steps
-  // stands before them, its result flowing into each. Its geometry, in
-  // the node's own units from its top centre, is the same at every zoom
-  // level.
-  var FILL_GAP = 1.6, FILL_CLEAR = 2;
+  // part ["step", attribute, value, calls, tail, uses, op], ["call",
+  // call], ["guard", condition, [[guard, parts], …]] or ["loop",
+  // attribute, op, head, items] for a loop that adds to the attribute,
+  // its body ["call", call] and ["test", condition, on, back]. Inside, the
+  // parts are a flow of their own, laid out and drawn as any activity: a
+  // step whose value calls something is a frame "attribute ←" holding
+  // those calls, drawn and opened as anywhere else; a call that feeds
+  // several steps stands before them, its result flowing into each. Its
+  // geometry, in the node's own units from its top left, is the same at
+  // every zoom level.
 
   // A call in a block: an internal step of one call stands for that call,
   // with the rake where it opens an activity.
-  function fillCall(nd) {
+  function creationCall(nd) {
     var x = nd[6];
-    if (nd[0] === "internal" && x[2].length === 1 && !x[1].length) return { label: x[2][0][0], ref: x[2][0][1], nd: nd };
+    if (nd[0] === "internal" && x[2].length === 1 && !x[1].length) {
+      return { label: x[2][0][0], ref: x[2][0][1], nd: [has(x[2][0][1]) ? "action" : "step", nd[1], x[2][0][0], null, [], [], x[2][0][1]] };
+    }
     return { nd: nd };
   }
 
-  function fillCallSize(c) {
-    if (!c.label) return nodeSize(c.nd);
-    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
-    return [(Math.min(ACTIVITY_COLS, c.label.length) + 4) * cw + 2 * p, 2.2 * lh];
+  // The flow of a block's parts: its nodes (a port first and last, the
+  // calls as `creationCall` gives them, steps, conditions, loops and the
+  // frames of steps that hold calls) and edges, as an activity has them,
+  // and where the result of each call that feeds several steps goes:
+  // [call, node, the call in the node's frame that uses it or -1].
+  function creationFlow(parts) {
+    var nodes = [["port", null, "inner", null, [], [], null]], edges = [], calls = {}, shared = [], data = [];
+    var add = function (nd) { nodes.push(nd); return nodes.length - 1; };
+    var link = function (ends, to) { ends.forEach(function (e) { edges.push([e[0], to, has(e[1]) ? e[1] : null]); }); };
+    var call = function (nd, ends) {
+      var c = creationCall(nd), i = add(c.label ? ["step", c.nd[1], c.label, null, [], [], null] : c.nd);
+      calls[i] = c;
+      link(ends, i);
+      return i;
+    };
+    var seq = function (list, ends) {
+      list.forEach(function (part) { ends = one(part, ends); });
+      return ends;
+    };
+    var one = function (part, ends) {
+      var i;
+      if (part[0] === "call") {
+        i = call(part[1], ends);
+        shared.push(i);
+        return [[i]];
+      }
+      if (part[0] === "guard") {
+        var d = add(["decision", null, part[1] || "…", null, [], [], false]), out = [];
+        link(ends, d);
+        part[2].forEach(function (b) {
+          var guard = b[0] === "false" ? "else" : b[0] === "true" ? part[1] || "…" : b[0];
+          out = out.concat(seq(b[1], [[d, guard]]));
+        });
+        var m = add(["merge", null, null, null, [], [], null]);
+        link(out, m);
+        return [[m]];
+      }
+      if (part[0] === "loop") {
+        i = add(["creation", null, part[1] + " " + part[2], "step", [], [], [["body", part[3], part[4]]]]);
+      } else if (part[0] === "body") {
+        var head = add(["loop", null, part[1], null, [], [], null]), last = [[head]];
+        link(ends, head);
+        part[2].forEach(function (it) {
+          if (it[0] === "call") { last = [[call(it[1], last)]]; return; }
+          var t = add(["decision", null, it[1] || "…", null, [], [], false]);
+          link(last, t);
+          edges.push([t, head, it[3] || null]);
+          last = [[t, it[2]]];
+        });
+        link(last, head);
+        return [[head, "done"]];
+      } else if (!part[3].length) {
+        var value = part[2], k = Array.isArray(value) ? value[0] : null;
+        var text = k !== null ? creationSharedLabel(nodes, shared, calls, k) : has(value) ? value : "";
+        i = add(["step", null, part[1] + " " + (part[6] || "←") + " " + text, null, [], [], null]);
+        if (k !== null) data.push([k, i]);
+      } else {
+        var rest = part[4] || (part[2] && part[2] !== "computed" ? null : part[2]);
+        var inside = part[3].map(function (nd) { return ["call", nd]; });
+        i = add(["creation", null, part[1] + " " + (part[6] || "←") + (rest ? " " + rest : ""), "step", [], [], inside]);
+      }
+      part[5] && part[5].forEach(function (u) { if (u[0] === -1 || part[0] === "step") data.push([u[1], i, u[0]]); });
+      link(ends, i);
+      return [[i]];
+    };
+    var ends = seq(parts, [[0]]), exit = add(["port", null, "inner", null, [], [], null]);
+    link(ends, exit);
+    // The port out lies below all, as a handler below what it protects.
+    var all = [];
+    for (var v = 0; v < exit; v++) all.push(v);
+    return { a: { nodes: nodes, edges: edges, regions: [[all, exit]], params: [], result: null }, calls: calls, shared: shared, data: data };
   }
 
-  function fillGeometry(nd) {
-    if (nd.__fill) return nd.__fill;
-    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
-    var g = { boxes: [], calls: [], lines: [], texts: [], diamonds: [], data: [], shared: [] };
-    var content = fillParts(nd[6], g, 0);
-    var head = 2.2 * lh, port = 0.7 * lh, side = FILL_CLEAR * lh + g.shared.length * 1.2 * lh;
-    // The title, at the left, ends clear of the flow down the middle.
-    var w = Math.max(content.w + 2 * side, 2 * (p + ((nd[2] || "").length + 2) * cw + lh));
-    // From the port at the top down to the first part, from the last to
-    // the port at the bottom.
-    var y0 = head + FILL_GAP * lh, h = y0 + content.h + FILL_GAP * lh + port;
-    g.offset = y0;
-    g.size = [w, h];
-    g.right = content.w / 2 + FILL_CLEAR * lh / 2;
-    g.first = content.inY + y0;
-    g.last = content.outY + y0;
-    g.port = port;
-    nd.__fill = g;
+  function creationSharedLabel(nodes, shared, calls, k) {
+    var i = shared[k];
+    return has(i) ? calls[i].label || nodeText(nodes[i])[0] || "…" : "…";
+  }
+
+  // The layout of a block: its flow laid out as an activity, cut to the
+  // ports, which lie on its top and bottom edges, in its middle.
+  function creationGeometry(nd) {
+    if (nd.__creation) return nd.__creation;
+    var lh = metrics.line_height, cw = metrics.char_width, p = metrics.padding;
+    var flow = creationFlow(nd[6]), lay = activityLayout(flow.a);
+    var nodes = lay.nodes, top = nodes[0], bottom = nodes[nodes.length - 1], exit = nodes.length - 1;
+    var cx = top.x, left = cx, right = cx;
+    // The port out in the middle too: the edges into it turn below their
+    // last node.
+    if (bottom.x !== cx) {
+      lay.edges.forEach(function (e) {
+        if (e.to !== exit) return;
+        var pts = e.pts.slice(0, -1), last = pts[pts.length - 1], mid = bottom.y - 1.5 * lh;
+        if (Math.abs(last[0] - cx) > 1e-6) pts.push([last[0], mid], [cx, mid]);
+        pts.push([cx, bottom.y]);
+        e.pts = pts;
+      });
+      bottom.x = cx;
+    }
+    // The edges meet the block's edge where its ports are, so that the
+    // flow runs on through the frame of a step without a gap.
+    lay.edges.forEach(function (e) {
+      var first = e.pts[0], last = e.pts[e.pts.length - 1];
+      if (Math.abs(first[0] - top.x) < 1e-6 && Math.abs(first[1] - (top.y + top.h / 2)) < 1e-6) first[1] = top.y;
+      if (e.to === exit) last[1] = bottom.y;
+    });
+    nodes.forEach(function (n) { left = Math.min(left, n.x - n.w / 2); right = Math.max(right, n.x + n.w / 2); });
+    lay.edges.forEach(function (e) { e.pts.forEach(function (q) { left = Math.min(left, q[0]); right = Math.max(right, q[0]); }); });
+    var lanes = flow.data.length ? lh + (flow.shared.length + 1) * 1.2 * lh : 0, clear = 2 * lh;
+    var title = ((nd[2] || "").length + 3) * cw + p;
+    var half = Math.max(cx - left + clear, right - cx + clear + lanes, title + lh);
+    var g = { lay: lay, flow: flow, dx: half - cx, dy: -top.y, size: [2 * half, bottom.y - top.y], right: right - cx };
+    nd.__creation = g;
     return g;
   }
 
-  // Lays out parts one below the other around x = 0 from y = 0: returns
-  // their width, height and where the flow enters and leaves them.
-  function fillParts(parts, g, depth) {
-    var lh = metrics.line_height, y = 0, w = 0, prevOut = null, inY = 0;
-    parts.forEach(function (part, j) {
-      if (j) y += FILL_GAP * lh;
-      var r = fillPart(part, g, y, depth);
-      w = Math.max(w, r.w);
-      if (prevOut !== null) g.lines.push([0, prevOut, 0, r.inY]);
-      else inY = r.inY;
-      prevOut = r.outY;
-      y = r.bottom;
+  function drawCreation(nd, nn, g, showText, pick) {
+    var lh = metrics.line_height, p = metrics.padding, cw = metrics.char_width;
+    var geo = creationGeometry(nd), left = nn.x - nn.w / 2, top = nn.y - nn.h / 2, ox = left + geo.dx, oy = top + geo.dy;
+    var step = nd[3] === "step";
+    D.rect(g, left, top, nn.w, nn.h, { rx: step ? p / 2 : p, "class": step ? "creation-attr" : "act-node kind-creation" + mark(pick) }).__pick = pick;
+    if (showText) D.text({ x: left + p, y: top + 1.25 * lh, "class": "line act-text " + (step ? "creation-head" : "pipe-head") }, g, (step ? "" : "✎ ") + (nd[2] || ""), Math.floor((nn.w - 2 * p) / cw)).__pick = pick;
+    var lay = geo.lay, a = geo.flow.a;
+    var exit = a.nodes.length - 1;
+    lay.edges.forEach(function (e) {
+      // Into the port out of the block, which the block draws.
+      drawFlowEdge(e, e.to === exit ? nd : a.nodes[e.to], g, showText, ox, oy);
     });
-    return { w: w, h: y, inY: inY, outY: prevOut === null ? 0 : prevOut };
-  }
-
-  function fillPart(part, g, y, depth) {
-    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
-    if (part[0] === "call") {
-      var c = fillCall(part[1]), s = fillCallSize(c);
-      c.box = [-s[0] / 2, y, s[0], s[1]];
-      g.calls.push(c);
-      g.shared.push(c);
-      return { w: s[0], inY: y, outY: y + s[1], bottom: y + s[1] };
-    }
-    if (part[0] === "guard") return fillGuard(part, g, y, depth);
-    if (part[0] === "loop") return fillLoop(part, g, y);
-    var name = part[1], value = part[2], calls = part[3], tail = part[4], op = part[6] || "←";
-    var shared = Array.isArray(value) ? value[0] : null;
-    var text = has(value) && shared === null ? value : null;
-    if (!calls.length) {
-      var label = name + " " + op + " " + (shared !== null ? fillSharedLabel(g, shared) : text || "");
-      var bw = (label.length + 4) * cw;
-      g.boxes.push({ box: [-bw / 2, y, bw, 2 * lh], text: label, step: true });
-      if (shared !== null) g.data.push({ from: shared, to: [bw / 2, y + lh] });
-      part[5].forEach(function (u) { if (u[0] === -1) g.data.push({ from: u[1], to: [bw / 2, y + lh] }); });
-      return { w: bw, inY: y, outY: y + 2 * lh, bottom: y + 2 * lh };
-    }
-    // A container: the attribute, then its calls, then what is left of the
-    // expression below them.
-    var top = y, cy = y + 2 * lh, cwMax = 0, first = null, last = null;
-    var rest = tail || (text && text !== "computed" ? null : text);
-    calls.forEach(function (nd, j) {
-      if (j) cy += 1.2 * lh;
-      var c = fillCall(nd), s = fillCallSize(c);
-      c.box = [-s[0] / 2, cy, s[0], s[1]];
-      g.calls.push(c);
-      if (last !== null) g.lines.push([0, last, 0, cy]);
-      if (first === null) first = cy;
-      last = cy + s[1];
-      cwMax = Math.max(cwMax, s[0]);
-      part[5].forEach(function (u) { if (u[0] === j) g.data.push({ from: u[1], to: [s[0] / 2, cy + s[1] / 2] }); });
-      cy += s[1];
-    });
-    if (rest) cy += 1.4 * lh;
-    var bw2 = Math.max(cwMax + 2 * FILL_CLEAR * lh, (name.length + 6) * cw, rest ? (rest.length + 4) * cw : 0);
-    var bottom = cy + lh;
-    g.boxes.push({ box: [-bw2 / 2, top, bw2, bottom - top], head: name + " " + op, rest: rest, restY: cy - 0.3 * lh });
-    part[5].forEach(function (u) { if (u[0] === -1) g.data.push({ from: u[1], to: [bw2 / 2, top + lh] }); });
-    return { w: bw2, inY: first, outY: last, bottom: bottom, through: [last, bottom] };
-  }
-
-  function fillSharedLabel(g, k) {
-    var c = g.shared[k];
-    return c ? c.label || nodeText(c.nd)[0] || "…" : "…";
-  }
-
-  // A condition: its diamond, a column for each branch that holds parts
-  // and a way around for one that holds none, joined again by a merge.
-  function fillGuard(part, g, y, depth) {
-    var lh = metrics.line_height, d = 1.6 * lh, cond = part[1] || "…";
-    var columns = part[2].map(function (b) {
-      var sub = { boxes: g.boxes, calls: g.calls, lines: [], texts: g.texts, diamonds: g.diamonds, data: g.data, shared: g.shared };
-      var mark = fillMark(g);
-      var r = b[1].length ? fillParts(b[1], sub, depth + 1) : null;
-      return { guard: b[0], r: r, sub: sub, mark: mark, end: fillMark(g) };
-    });
-    var full = columns.filter(function (c) { return c.r; });
-    var gap = 2 * FILL_CLEAR * lh, total = 0;
-    full.forEach(function (c, j) { total += c.r.w + (j ? gap : 0); });
-    var x = -total / 2, top = y + d + FILL_GAP * lh, height = 0;
-    full.forEach(function (c) {
-      c.x = x + c.r.w / 2;
-      x += c.r.w + gap;
-      height = Math.max(height, c.r.h);
-      fillShift(g, c.mark, c.end, c.x, top);
-      c.sub.lines.forEach(function (l) { g.lines.push(fillMoved(l, c.x, top)); });
-    });
-    var my = top + height + FILL_GAP * lh;
-    g.diamonds.push([0, y + d / 2, d], [0, my + d / 2, d]);
-    var left = -Math.max(total / 2, d / 2) - FILL_CLEAR * lh;
-    columns.forEach(function (c) {
-      var label = c.guard === "false" ? "[else]" : c.guard === "true" ? "[" + cond + "]" : c.guard ? "[" + c.guard + "]" : null;
-      if (c.r) {
-        g.lines.push({ pts: c.x ? [0, y + d, 0, y + d + lh / 2, c.x, y + d + lh / 2, c.x, top + c.r.inY] : [0, y + d, 0, top + c.r.inY], label: label });
-        g.lines.push({ pts: c.x ? [c.x, top + c.r.outY, c.x, my - lh / 2, 0, my - lh / 2, 0, my] : [0, top + c.r.outY, 0, my] });
-      } else {
-        g.lines.push({ pts: [-d / 2, y + d / 2, left, y + d / 2, left, my + d / 2, -d / 2, my + d / 2], label: label, left: true });
-      }
-    });
-    var w = 2 * Math.max(total / 2, d / 2) + 2 * FILL_CLEAR * lh + lh;
-    return { w: w, inY: y, outY: my + d, bottom: my + d };
-  }
-
-  // A loop that adds to an attribute, in the step of the attribute: its
-  // head on the flow, its body in a column to the right with the ways
-  // back to the head further right, and the way out ("[done]") down the
-  // left to below the body, where the flow leaves the step.
-  function fillLoop(part, g, y) {
-    var cw = metrics.char_width, lh = metrics.line_height, d = 1.6 * lh, clear = FILL_CLEAR * lh;
-    var name = part[1] + " " + part[2], head = part[3] || "", items = part[4];
-    var hw = (head.length + 4) * cw, hy = y + 2.4 * lh, mid = hy + lh;
-    var half = d / 2, cond = 0;
-    var calls = items.map(function (it) {
-      if (it[0] !== "call") { cond = Math.max(cond, ((it[1] || "…").length + 1) * cw); return null; }
-      var c = fillCall(it[1]), s = fillCallSize(c);
-      half = Math.max(half, s[0] / 2);
-      return { c: c, s: s };
-    });
-    half = Math.max(half, d / 2 + cond);
-    var bx = hw / 4, left = Math.min(-hw / 4, bx - half - clear), right = Math.max(bx + half, hw / 2) + clear;
-    // The step first, so that it lies under the head.
-    var step = { head: name };
-    g.boxes.push(step, { box: [-hw / 2, hy, hw, 2 * lh], text: head, loop: true });
-    var cy = hy + 2 * lh + FILL_GAP * lh, from = hy + 2 * lh, label = null;
-    items.forEach(function (it, j) {
-      if (calls[j]) {
-        var s = calls[j].s;
-        calls[j].c.box = [bx - s[0] / 2, cy, s[0], s[1]];
-        g.calls.push(calls[j].c);
-        g.lines.push({ pts: [bx, from, bx, cy], label: label });
-        from = cy + s[1];
-        cy += s[1] + 1.2 * lh;
-        label = null;
-        return;
-      }
-      g.lines.push({ pts: [bx, from, bx, cy], label: label });
-      g.diamonds.push([bx, cy + d / 2, d, it[1] || "…"]);
-      g.lines.push({ pts: [bx + d / 2, cy + d / 2, right, cy + d / 2, right, mid, hw / 2, mid], label: it[3] ? "[" + it[3] + "]" : null, above: true });
-      from = cy + d;
-      cy += d + FILL_GAP * lh;
-      label = it[2] ? "[" + it[2] + "]" : null;
-    });
-    // After the body, back to the head.
-    var back = Math.max(from, cy - 1.2 * lh) + 1.2 * lh;
-    g.lines.push({ pts: [bx, from, bx, back, right, back, right, mid, hw / 2, mid], label: label });
-    var out = back + FILL_GAP * lh;
-    g.lines.push({ pts: [left, hy + 2 * lh, left, out, 0, out], label: "[done]", plain: true });
-    var w = 2 * Math.max(-left, right) + 2 * clear;
-    w = Math.max(w, 2 * ((name.length + 4) * cw + metrics.padding));
-    step.box = [-w / 2, y, w, out + lh - y];
-    return { w: w, inY: hy, outY: out, bottom: out + lh };
-  }
-
-  function fillMark(g) { return [g.boxes.length, g.calls.length, g.data.length, g.diamonds.length]; }
-
-  // Moves what a branch placed between two marks by (dx, dy).
-  function fillShift(g, from, to, dx, dy) {
-    var i;
-    for (i = from[0]; i < to[0]; i++) { g.boxes[i].box[0] += dx; g.boxes[i].box[1] += dy; if (has(g.boxes[i].restY)) g.boxes[i].restY += dy; g.boxes[i].dx = (g.boxes[i].dx || 0) + dx; }
-    for (i = from[1]; i < to[1]; i++) { g.calls[i].box[0] += dx; g.calls[i].box[1] += dy; }
-    for (i = from[2]; i < to[2]; i++) { g.data[i].to = [g.data[i].to[0] + dx, g.data[i].to[1] + dy]; }
-    for (i = from[3]; i < to[3]; i++) { g.diamonds[i] = [g.diamonds[i][0] + dx, g.diamonds[i][1] + dy, g.diamonds[i][2], g.diamonds[i][3]]; }
-  }
-
-  function fillMoved(l, dx, dy) {
-    var pts = Array.isArray(l) ? l : l.pts, moved = [];
-    for (var i = 0; i < pts.length; i += 2) moved.push(pts[i] + dx, pts[i + 1] + dy);
-    return Array.isArray(l) ? moved : { pts: moved, label: l.label, left: l.left, above: l.above, plain: l.plain };
-  }
-
-  function drawFill(nd, nn, g, showText, pick) {
-    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
-    var geo = fillGeometry(nd), top = nn.y - nn.h / 2, left = nn.x - nn.w / 2, ox = nn.x, oy = top + geo.offset;
-    D.rect(g, left, top, nn.w, nn.h - geo.port / 2, { rx: p, "class": "act-node kind-fill" + mark(pick) }).__pick = pick;
-    if (showText) D.text({ x: left + p, y: top + 1.25 * lh, "class": "line act-text pipe-head" }, g, "✎ " + (nd[2] || ""), Math.floor((nn.w - 2 * p) / cw)).__pick = pick;
-    // The ports where the flow enters and leaves.
-    var q = geo.port;
-    D.rect(g, ox - q / 2, top - q / 2, q, q, { "class": "act-port" }).__pick = pick;
-    D.rect(g, ox - q / 2, top + nn.h - geo.port / 2 - q / 2, q, q, { "class": "act-port" }).__pick = pick;
-    geo.boxes.forEach(function (b) {
-      var bx = ox + b.box[0], by = oy + b.box[1];
-      D.rect(g, bx, by, b.box[2], b.box[3], { rx: p / 2, "class": b.loop ? "act-node kind-loop" : b.step ? "act-node kind-step" : "fill-attr" }).__pick = pick;
-      if (!showText) return;
-      if (b.loop) D.text({ x: ox + b.box[0] + b.box[2] / 2, y: by + lh * 1.25, "class": "line act-text pipe-head", "text-anchor": "middle" }, g, b.text, 2 * ACTIVITY_COLS).__pick = pick;
-      else if (b.step) D.text({ x: ox + b.box[0] + b.box[2] / 2, y: by + lh * 1.25, "class": "line act-text", "text-anchor": "middle" }, g, b.text, 2 * ACTIVITY_COLS).__pick = pick;
-      else {
-        D.text({ x: bx + p, y: by + 1.25 * lh, "class": "line act-text fill-head" }, g, b.head, 2 * ACTIVITY_COLS).__pick = pick;
-        if (b.rest) D.text({ x: ox + (b.dx || 0) + p, y: oy + b.restY, "class": "line act-reaches" }, g, b.rest, 2 * ACTIVITY_COLS).__pick = pick;
-      }
-    });
-    D.line(g, [ox, top + q / 2, ox, top + geo.first], "act-edge", { end: "m-flow" });
-    D.line(g, [ox, top + geo.last, ox, top + nn.h - geo.port / 2 - q / 2], "act-edge", { end: "m-flow" });
-    geo.diamonds.forEach(function (dm) {
-      var x = ox + dm[0], y = oy + dm[1], h = dm[2];
-      D.poly("path", g, [x, y - h / 2, x + h / 2, y, x, y + h / 2, x - h / 2, y, x, y - h / 2], { "class": "act-decision" }).__pick = pick;
-      if (dm[3] && showText) D.text({ x: x - h / 2 - p, y: y + f * 0.35, "class": "line act-guard", "text-anchor": "end" }, g, dm[3], ACTIVITY_COLS).__pick = pick;
-    });
-    geo.lines.forEach(function (l) {
-      var pts = Array.isArray(l) ? l : l.pts, abs = [];
-      for (var i = 0; i < pts.length; i += 2) abs.push(ox + pts[i], oy + pts[i + 1]);
-      D.line(g, abs, "act-edge", l.plain ? {} : { end: "m-flow" });
-      if (l.label && showText) {
-        var at = l.left ? { x: abs[2] + p, y: abs[3] - p } : l.above ? { x: abs[0] + p, y: abs[1] - p } : { x: abs[0] + p, y: abs[1] + lh };
-        at["class"] = "line act-guard";
-        D.text(at, g, l.label, ACTIVITY_GUARD_COLS);
-      }
+    lay.nodes.forEach(function (n, i) {
+      if (geo.flow.calls[i]) return;
+      var cn = { x: ox + n.x, y: oy + n.y, w: n.w, h: n.h, left: n.left };
+      drawActivityNode(a.nodes[i], cn, g, showText, pick);
     });
     // The result of a call that feeds several steps flows into each.
-    geo.data.forEach(function (d, j) {
-      var c = geo.shared[d.from];
-      if (!c) return;
-      var lane = ox + geo.right + (d.from + 1) * 1.2 * lh;
-      var sx = ox + c.box[0] + c.box[2], sy = oy + c.box[1] + c.box[3] / 2;
-      D.line(g, [sx, sy, lane, sy, lane, oy + d.to[1], ox + d.to[0], oy + d.to[1]], "act-data fill-flow", { end: "m-data" });
+    geo.flow.data.forEach(function (d) {
+      var s = lay.nodes[geo.flow.shared[d[0]]], t = lay.nodes[d[1]];
+      if (!s || !t) return;
+      var lane = ox + lay.nodes[0].x + geo.right + lh + (d[0] + 1) * 1.2 * lh;
+      var sx = ox + s.x + s.w / 2, sy = oy + s.y, tx = ox + t.x + t.w / 2, ty = oy + t.y - t.h / 2 + lh;
+      // Into the call of a step's frame that uses it.
+      var fr = a.nodes[d[1]], inner = d[2] >= 0 && fr[0] === "creation" ? creationGeometry(fr) : null, c = inner && inner.lay.nodes[d[2] + 1];
+      if (c) {
+        tx = ox + t.x - t.w / 2 + inner.dx + c.x + c.w / 2;
+        ty = oy + t.y - t.h / 2 + inner.dy + c.y;
+      }
+      D.line(g, [sx, sy, lane, sy, lane, ty, tx, ty], "act-data creation-flow", { end: "m-data" });
     });
   }
 
   // Draws the calls of a block, each as anywhere else: it opens its
   // activity once large enough.
-  function fillCalls(nd, nn, inner, g, showText, around) {
-    var geo = fillGeometry(nd), ox = nn.x, oy = nn.y - nn.h / 2 + geo.offset;
-    geo.calls.forEach(function (c, j) {
-      var b = c.box, cn = { x: ox + b[0] + b[2] / 2, y: oy + b[1] + b[3] / 2, w: b[2], h: b[3] };
-      var sub = { h: inner.h, chain: inner.chain, path: inner.path + "/f" + j, unit: inner.unit, at: inner.at, view: inner.view };
-      var call = c.label ? [has(c.ref) ? "action" : "step", c.nd[1], c.label, null, [], [], c.ref] : c.nd;
+  function creationCalls(nd, nn, inner, g, showText, around) {
+    var geo = creationGeometry(nd), ox = nn.x - nn.w / 2 + geo.dx, oy = nn.y - nn.h / 2 + geo.dy;
+    geo.lay.nodes.forEach(function (n, i) {
+      var cn = { x: ox + n.x, y: oy + n.y, w: n.w, h: n.h }, c = geo.flow.calls[i], nd2 = geo.flow.a.nodes[i];
+      var sub = { h: inner.h, chain: inner.chain, path: inner.path + "/f" + i, unit: inner.unit, at: inner.at, view: inner.view, pick: inner.pick };
+      if (nd2[0] === "creation") { creationCalls(nd2, cn, sub, g, showText, around); return; }
+      if (!c) return;
+      var call = c.nd;
       sub.pick = c.label ? pickOf(sub.path, has(c.ref) ? keyElement(refKey(c.ref)) : inner.pick && inner.pick.element, has(c.ref) ? "zoom" : null) : nodePick(c.nd, sub.path, inner.pick && inner.pick.element);
       var oa = openArea(cn);
       nodeRects[sub.path] = [inner.at.x + oa[0] * inner.unit, inner.at.y + oa[1] * inner.unit, oa[2] * inner.unit, oa[3] * inner.unit];
@@ -3941,7 +4170,7 @@
       return pickOf(node, has(body) ? body : owner, "zoom");
     }
     if (kind === "internal" || kind === "prepare") return pickOf(node, owner, extra && extra[2] && extra[2].length ? "zoom" : null);
-    if (kind === "fill") return pickOf(node, owner, "zoom");
+    if (kind === "creation") return pickOf(node, owner, "zoom");
     return pickOf(node, owner, null);
   }
 

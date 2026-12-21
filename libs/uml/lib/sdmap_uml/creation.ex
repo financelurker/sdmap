@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapUml.Fill do
+defmodule SdmapUml.Creation do
   @moduledoc """
-  Where a method fills an object, step by step: a builder (`builder()`,
+  Where a method creates an object, step by step: a builder (`builder()`,
   then a setter per attribute, then `build()`), setters on a new object,
   a constructor that stores its arguments (a record), or a copy
   (`toBuilder()`, a `with` method that changes one attribute). A routine
-  that fills attributes of an object it is given is one step. Diagrams
-  show such a part of a method's control flow as one block "Fill <type>"
+  that sets attributes of an object it is given is one step. Diagrams
+  show such a part of a method's control flow as one block "Create <type>"
   with a step per attribute.
 
   The block rests only on the data flow of the control flow (`on` and
@@ -17,9 +17,9 @@ defmodule SdmapUml.Fill do
   it returned; a value belongs to an attribute only if the data flow
   proves that it goes into that attribute's setter.
 
-  A block takes in only what serves the filling alone:
+  A block takes in only what serves the creation alone:
 
-    * the calls that start, fill and build the object;
+    * the calls that start, set and build the object;
     * the calls that compute a constructor's arguments, right after it;
     * a call whose result only goes into steps of the block: inside the
       step it feeds, or before the steps if it feeds several;
@@ -31,7 +31,7 @@ defmodule SdmapUml.Fill do
       element and conditions that skip it.
 
   Anything else between two steps (an effect, another object, a loop)
-  splits the filling into blocks before and after it. A block has at
+  splits the creation into blocks before and after it. A block has at
   least two steps, or one step and the call that builds the object.
 
   Everything is a pure function of the control flow and the roles of the
@@ -47,7 +47,7 @@ defmodule SdmapUml.Fill do
       the attribute changed;
     * `{:fields, attributes}`: a creation whose constructor stores each
       argument in the attribute at its position;
-    * `{:fills, slot, attributes}`: a call of a routine that fills these
+    * `{:part, slot, attributes}`: a call of a routine that sets these
       attributes of the object it is given as argument `slot`;
     * `:build`: the call that builds the object;
     * `nil`: none of these.
@@ -55,7 +55,7 @@ defmodule SdmapUml.Fill do
   @type role ::
           {:set | :add | :with, String.t()}
           | {:fields, [String.t()]}
-          | {:fills, non_neg_integer(), [String.t()]}
+          | {:part, non_neg_integer(), [String.t()]}
           | :build
           | nil
 
@@ -65,7 +65,7 @@ defmodule SdmapUml.Fill do
     * `{:step, node, slot, attribute, calls, tail}`: the attribute is
       given the value of argument `slot` of `node`; `calls` are the nodes
       of the calls that compute it, in order, and `tail` a condition that
-      chooses it (or `nil`). For a routine that fills attributes, `slot`
+      chooses it (or `nil`). For a routine that sets attributes, `slot`
       is `nil`, `attribute` names them all and `calls` holds the call of
       the routine last;
     * `{:loop, decision, node, attribute, items}`: a loop over elements
@@ -91,9 +91,9 @@ defmodule SdmapUml.Fill do
 
   @typedoc """
   A block: its `parts`, all `nodes` of the control flow it stands for
-  (sorted), the class of the object it fills (`type`, if known), the
+  (sorted), the class of the object it creates (`type`, if known), the
   class of what it results in (`result`: the object, or its builder if
-  no call in the block builds it) and whether it fills a copy of another
+  no call in the block builds it) and whether it creates a copy of another
   object.
   """
   @type block :: %{
@@ -164,7 +164,7 @@ defmodule SdmapUml.Fill do
   end
 
   # The value a node with a role works on.
-  defp target({:fills, slot, _}, n), do: n |> Map.get("from") |> List.wrap() |> Enum.at(slot)
+  defp target({:part, slot, _}, n), do: n |> Map.get("from") |> List.wrap() |> Enum.at(slot)
   defp target(_role, n), do: n["on"]
 
   # The object a value is: the node that made it, past fluent setters.
@@ -223,7 +223,7 @@ defmodule SdmapUml.Fill do
   The nodes whose results a value (as `on` and `from` write it) is made
   of.
 
-      iex> SdmapUml.Fill.refs(%{"computed" => [%{"node" => 3}, %{"field" => "f", "of" => %{"node" => 1}}]})
+      iex> SdmapUml.Creation.refs(%{"computed" => [%{"node" => 3}, %{"field" => "f", "of" => %{"node" => 1}}]})
       [3, 1]
   """
   @spec refs(map() | nil) :: [non_neg_integer()]
@@ -257,8 +257,8 @@ defmodule SdmapUml.Fill do
     case {ctx.roles[u], slot} do
       {{kind, _}, k} when kind in [:set, :add, :with] and is_integer(k) -> {:step, {u, :all}}
       {{:fields, _}, k} when is_integer(k) -> {:step, {u, k}}
-      {{:fills, k, _}, k} -> nil
-      {{:fills, _, _}, k} when is_integer(k) -> {:step, {u, :all}}
+      {{:part, k, _}, k} -> nil
+      {{:part, _, _}, k} when is_integer(k) -> {:step, {u, :all}}
       {role, :on} when role != nil -> nil
       _ -> Map.get(owners, u)
     end
@@ -267,7 +267,7 @@ defmodule SdmapUml.Fill do
   # ---- Blocks ----
 
   # Splits the range of an object's members at each node that does not
-  # belong to the filling, and makes a block of each part that is one.
+  # belong to the creation, and makes a block of each part that is one.
   defp segments(object, members, owners, ctx) do
     steps = MapSet.new(for m <- members, step?(ctx.roles[m]), do: m)
     info = %{object: object, members: MapSet.new(members), steps: steps, owners: owners}
@@ -306,7 +306,7 @@ defmodule SdmapUml.Fill do
 
   defp step?({kind, _}) when kind in [:set, :add, :with], do: true
   defp step?({:fields, [_ | _]}), do: true
-  defp step?({:fills, _, _}), do: true
+  defp step?({:part, _, _}), do: true
   defp step?(_role), do: false
 
   defp built?(role), do: role == :build or match?({:with, _}, role)
@@ -324,7 +324,7 @@ defmodule SdmapUml.Fill do
   defp owned_by?({:step, {s, _}}, steps), do: MapSet.member?(steps, s)
   defp owned_by?(_owner, _steps), do: false
 
-  # Nodes that belong to the filling go into the current part; any other
+  # Nodes that belong to the creation go into the current part; any other
   # ends it. A part also ends at a node with an edge from outside.
   defp chunk(i, acc, info, ctx) do
     cond do
@@ -341,7 +341,7 @@ defmodule SdmapUml.Fill do
       condition_call?(i, info, ctx)
   end
 
-  # The head of a loop that fills an attribute is also entered from its
+  # The head of a loop that adds to an attribute is also entered from its
   # body.
   defp entered_from_outside?(i, acc, info, ctx) do
     body =
@@ -452,7 +452,7 @@ defmodule SdmapUml.Fill do
     end
   end
 
-  # A loop that fills an attribute, from the merge before its head.
+  # A loop that adds to an attribute, from the merge before its head.
   defp loop_part(loop, range, set, info, ctx) do
     if Enum.all?(loop.nodes, &MapSet.member?(set, &1)) do
       {more, left} =
@@ -490,7 +490,7 @@ defmodule SdmapUml.Fill do
 
   # The steps of a node, with the calls that feed each: a setter's value
   # is its last argument (`put(key, value)`), each argument of a
-  # constructor goes into its own attribute, and a routine that fills
+  # constructor goes into its own attribute, and a routine that sets
   # attributes is called in its step.
   defp steps_of(i, info, ctx) do
     case ctx.roles[i] do
@@ -498,7 +498,7 @@ defmodule SdmapUml.Fill do
         for {name, k} <- Enum.with_index(names),
             do: {:step, i, k, name, feeders(i, k, info), nil}
 
-      {:fills, _, names} ->
+      {:part, _, names} ->
         [{:step, i, nil, Enum.join(names, ", "), feeders(i, :all, info) ++ [i], nil}]
 
       {_, name} ->
@@ -600,7 +600,7 @@ defmodule SdmapUml.Fill do
     end
   end
 
-  # ---- Loops that fill an attribute ----
+  # ---- Loops that add to an attribute ----
 
   # The loops over elements (a decision with `for_each`) whose body only
   # adds an element to an attribute of the object, by the merge before
@@ -609,13 +609,13 @@ defmodule SdmapUml.Fill do
   defp loops(info, ctx) do
     for d <- 0..(tuple_size(ctx.raw) - 1)//1,
         match?(%{"kind" => "decision", "for_each" => %{}}, elem(ctx.raw, d)),
-        loop = fill_loop(d, info, ctx),
+        loop = creation_loop(d, info, ctx),
         loop != nil,
         into: %{},
         do: {loop.merge, loop}
   end
 
-  defp fill_loop(d, info, ctx) do
+  defp creation_loop(d, info, ctx) do
     succs = Map.get(ctx.succs, d, [])
 
     with [{t, "true"}] <- Enum.filter(succs, &(elem(&1, 1) == "true")),
@@ -719,7 +719,7 @@ defmodule SdmapUml.Fill do
   end
 
   # The class of a setter of the object, for an object the method is
-  # given: what it fills.
+  # given: what it sets.
   defp setter_class(i, info, ctx) do
     with true <- MapSet.member?(info.steps, i),
          %{"kind" => "call", "method" => key} when is_binary(key) <- elem(ctx.raw, i),
