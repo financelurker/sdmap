@@ -28,6 +28,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       of a component's interfaces
     * `otp-release`: the sample release of the BEAM plugin, an Elixir and
       an Erlang application whose code is inside their libraries
+    * `plain-java`: the sample app as the JAR analyzer alone sees it, with
+      no beans: the activities of its methods open from their classes
 
     * `fills`: a bean that fills an object with a builder from getters,
       another bean's call, a helper whose result feeds two attributes and
@@ -79,6 +81,11 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   test "writes the OTP release", %{dir: dir} do
     {elements, links} = sample_app(@release_goldens)
     write(Path.join(dir, "otp-release"), "OTP release", elements, links)
+  end
+
+  test "writes the sample app without beans", %{dir: dir} do
+    {elements, links} = sample_app(Enum.take(@goldens, 1))
+    write(Path.join(dir, "plain-java"), "Plain Java", elements, links)
   end
 
   test "writes the pipeline app", %{dir: dir} do

@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   opens its activity like any call), and the ways back to the head and
   out.
 
+- The activity of any method or function with a control flow opens from
+  its class's or module's box: select it and choose **Show activity** in the
+  panel. It opens beside the box, also for code that no bean reaches and
+  for maps without Spring, and the address keeps it open
+  (`&activity=open`). See [Writing plugins](../../docs/plugins.md).
 - A method reference in a stream or Reactor pipeline (`map(prices::reprice)`)
   opens the method it names, like a lambda its body, and its step names
   the calls in it; reading the object of the reference no longer splits

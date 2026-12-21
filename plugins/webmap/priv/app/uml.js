@@ -666,6 +666,7 @@
     // while both show; the label's background covers the header below it.
     if (detail.label) tinyLabel(b, g, sc, detail.text === "text");
     if (b.ports) drawPorts(b, g, here, detail);
+    if (opened && opened.h === b.h && b.cf) linePorts.push(function () { drawOpened(b, wx, wy, s, view, here); });
 
     if (!inner) return;
     if (!id.load) {
@@ -1592,6 +1593,75 @@
     if (outline.length) D.rects(ig, outline, { "class": "behaviour-frame" });
   }
 
+  // ---- The activity of a method of a class ----
+
+  // A class that no bean represents names the file of the activities of
+  // its methods (cf, see SdmapWebmap.Uml). The panel of a method with one
+  // opens it (see activitySection): it is drawn right of the class's box,
+  // in the box's units, over what lies there, and like any activity it
+  // opens deeper as one zooms in. One is open at a time: { h: the box,
+  // member: the method's number }, or null.
+  var opened = null;
+  // Where the open activity was drawn last, in world units, and whether
+  // the camera is still to show it once it is drawn.
+  var openedRect = null;
+  var openedFit = false;
+
+  function drawOpened(b, wx, wy, s, view, path) {
+    var found = activityIn(b.cf, String(opened.member));
+    if (!found) return;
+    var lay = found.layout;
+    var X = wx + (b.rect[2] + 2 * metrics.padding) * s, Y = wy;
+    openedRect = { x: X, y: Y, w: lay.w * s, h: lay.h * s };
+    if (openedFit) { openedFit = false; setTimeout(function () { fitOpened(b); }, 0); }
+    if (!D.visible(X, Y, lay.w * s, lay.h * s, view)) return;
+    var g = el("g", { transform: "translate(" + X + "," + Y + ") scale(" + s + ")", "class": "opened-activity" }, viewport, "opened");
+    drawActivity(found, g, [0, 0, lay.w, lay.h], s, { x: X, y: Y }, view, nameFor(opened.member), [], b.h + ":" + opened.member);
+  }
+
+  // The panel's part for a method of a class whose activity the page has:
+  // a button that opens or closes it.
+  function activitySection() {
+    var b = selected && has(selected.member) ? boxOf(selected.h) : null;
+    if (!b || !b.cf) return "";
+    if (!activities[b.cf]) { loadActivities(b.cf); return ""; }
+    if (!activities[b.cf][String(selected.member)]) return "";
+    var shown = opened && opened.h === b.h && opened.member === selected.member;
+    return '<h3>Activity</h3><button type="button" class="activity-toggle">' + (shown ? "Hide activity" : "Show activity") + "</button>";
+  }
+
+  // Opens the activity of the selected method, as an address asks.
+  function openSelected() {
+    var b = selected && has(selected.member) ? boxOf(selected.h) : null;
+    if (b && b.cf) { opened = { h: b.h, member: selected.member }; openedFit = true; renderPanel(); }
+  }
+
+  // The box and the open activity beside it, both in view.
+  function fitOpened(b) {
+    var at = positions[b.h];
+    if (!at || !openedRect) return;
+    var x2 = openedRect.x + openedRect.w, y2 = Math.max(at.y + at.h, openedRect.y + openedRect.h);
+    animate(fitRect(at.x, at.y, x2 - at.x, y2 - at.y, 24));
+  }
+
+  function toggleActivity() {
+    var b = selected && boxOf(selected.h);
+    if (!b) return;
+    if (opened && opened.h === b.h && opened.member === selected.member) {
+      opened = null;
+      openedRect = null;
+      openedFit = false;
+      draw();
+      renderPanel();
+      return;
+    }
+    opened = { h: b.h, member: selected.member };
+    openedRect = null;
+    openedFit = true;
+    draw();
+    renderPanel();
+  }
+
   // ---- Activities ----
 
   // A behaviour box shows the activity of its method, from the bean's file f/<box>.js (see
@@ -1638,7 +1708,15 @@
     var script = document.createElement("script");
     // A class that is no bean has a file of its own ("c-…", in c/).
     script.src = base + (h.slice(0, 2) === "c-" ? "c/" + h.slice(2) : "f/" + h) + ".js";
-    var finish = function () { script.remove(); delete activityLoading[h]; dirty = true; refresh(); };
+    var finish = function () {
+      script.remove();
+      delete activityLoading[h];
+      dirty = true;
+      refresh();
+      // The panel of a method of that class offers its activity now.
+      var b = selected && has(selected.member) ? boxOf(selected.h) : null;
+      if (b && b.cf === h) renderPanel();
+    };
     script.onload = finish;
     script.onerror = function () { activityFailed[h] = true; finish(); };
     document.head.appendChild(script);
@@ -4724,6 +4802,7 @@
         html += "</dl>";
       }
       html += flowSection(selected.element, e);
+      html += activitySection();
       html += sameData(e);
       html += linkList("Links out", e.links, "out");
       html += linkList("Links in", e.links, "in");
@@ -4772,6 +4851,7 @@
     var switched = Object.keys(flowSwitched).sort();
     if (switched.length) parts.push("switched=" + switched.join(","));
     if (room) parts.push("in=" + encodeURIComponent(room.path));
+    if (opened && selected && opened.h === selected.h && opened.member === selected.member) parts.push("activity=open");
     var hash = parts.length ? "#" + parts.join("&") : "";
     if (hash !== location.hash) history.replaceState(null, "", location.pathname + location.search + hash);
   }
@@ -4850,7 +4930,7 @@
             } else if (deeper && has(home) && home !== i && searchIndex.entries[home]) {
               var h = place(home), n = i;
               flyTo(h[0], h[1], function () { finish(function () { selectElement(n, null); }); });
-            } else flyTo(p[0], p[1], finish);
+            } else flyTo(p[0], p[1], function () { finish(q.activity === "open" ? openSelected : null); });
             return;
           }
         }
@@ -4935,6 +5015,7 @@
       if (loc) flyTo(loc[0], loc[1]);
       return;
     }
+    if (e.target.closest(".activity-toggle")) { toggleActivity(); return; }
     var pre = panel.querySelector(".mermaid-text");
     if (e.target.closest(".mermaid-toggle") && pre) {
       pre.hidden = !pre.hidden;
