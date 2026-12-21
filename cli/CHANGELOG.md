@@ -155,6 +155,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sdmap diagram sequence` with an entry that is in the map neither as an
+  entry point nor as a method answers at once (on a map of 163,003
+  elements: under 1 s instead of 37 s, or 7 s through the map server). The
+  error lists the first ten entries as `sdmap query entries` chooses and
+  sorts them, instead of all entry points by name, and says how many more
+  there are.
 - `sdmap map-server` keeps the query index in memory, so that it answers
   questions several times faster again (on a map of
   163,082 elements: `query find` in about 65 instead of 600 ms, `query

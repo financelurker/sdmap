@@ -40,6 +40,9 @@ defmodule SdmapCli.Diagram do
   alias SdmapSdk.Element
   alias SdmapUml.{Mermaid, Sequence, Signature, Structure}
 
+  # How many entries an unknown entry lists.
+  @listed 10
+
   @typedoc """
   Where the diagram gets its map from: the
   diagnostics of the analysis, whether the map is stale, the starts of an
@@ -183,7 +186,7 @@ defmodule SdmapCli.Diagram do
              sequence_starts(
                entry,
                named(entries, entry),
-               fn -> entries end,
+               fn -> listed(Query.entries(elements, links, [], @listed)) end,
                &methods(elements, &1)
              )
            end,
@@ -282,12 +285,8 @@ defmodule SdmapCli.Diagram do
     fn ->
       index = loaded.index
 
-      # All entry points are read only when the entry is none of them.
-      all_entries = fn ->
-        entry_links = Index.entry_links(index)
-        ends = Index.elements(index, Enum.uniq(Enum.flat_map(entry_links, &[&1.from, &1.to])))
-        Sequence.entry_points(ends, entry_links)
-      end
+      # Entries are read only when the entry is none of them.
+      all_entries = fn -> listed(Query.entries(index, [], [], @listed)) end
 
       {:ok,
        %{
@@ -838,13 +837,20 @@ defmodule SdmapCli.Diagram do
   defp named(entries, query),
     do: Enum.filter(entries, &(query in [&1.element.name, &1.element.key, &1.element.id]))
 
-  defp not_found(query, entries) do
-    names = entries |> Enum.map(& &1.element.name) |> Enum.uniq()
-    shown = names |> Enum.take(10) |> Enum.map_join("\n", &("  " <> &1))
-    more = if length(names) > 10, do: "\n  … #{length(names) - 10} more", else: ""
+  # The entries an error lists: the first of `sdmap query entries`, as
+  # it chooses and sorts them, and how many there are.
+  defp listed(page), do: {Enum.map(page.items, & &1.element.name), page.total}
+
+  defp not_found(query, {names, total}) do
+    shown = Enum.map_join(names, "\n", &("  " <> &1))
+
+    more =
+      if total > length(names),
+        do: "\n  … #{total - length(names)} more; sdmap query entries lists them",
+        else: ""
 
     "no entry point and no method #{inspect(query)} in the map" <>
-      if(names == [],
+      if(total == 0,
         do: "; the map has no entry points",
         else: "; entry points:\n" <> shown <> more
       )
