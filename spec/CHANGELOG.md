@@ -19,8 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `function`s, with keys such as `SdmapCore.Build#run/2`, the layers
   `elixir` and `erlang`, and the kinds `module`, `behaviour`,
   `protocol`, `implementation`, `struct`, `exception`, `function` and
-  `macro`. A `namespace` may have a `library` as its parent. Example:
-  `examples/otp-release-map.json`.
+  `macro`. A `namespace` may have a `library` as its parent. The `calls`
+  links of a function lead to the functions of the map that it calls by
+  name; the calls in functions that the compiler generates, such as the
+  bodies of anonymous functions, count as calls of the functions that use
+  them. Example: `examples/otp-release-map.json`.
 - The link type `depends_on`: a `library` → a `library` that it needs to
   run, such as an OTP application → an application it names in
   `applications`.

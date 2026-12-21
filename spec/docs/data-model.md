@@ -294,6 +294,21 @@ source. Functions that the compiler generates, `module_info/0`,
 `module_info/1`, `__info__/1` and those whose name begins with `-` (such
 as `-fun-0-`), have no element.
 
+A function's `calls` links lead to the functions of the map that its
+code calls by name, locally or in another module (such as
+`SdmapCore.Build.plan(config)` or `:lists.reverse(list)`), each with
+`order` by the first call in the code. A function that the compiler
+generates has no element and no link: the calls in its code count as
+calls of each function that calls it or creates it as an anonymous
+function, directly or through other generated functions, at the place
+where it does. So the calls in the body of `fn x -> plan(x) end` inside
+`run/2` (compiled to `-run/2-fun-0-`) are calls of `run/2`. Calls whose
+module or function is known only at run time (`apply/3`, a call on a
+module in a variable), calls of modules outside the map, such as those
+of Erlang/OTP and Elixir, and calls of macros (expanded when the code is
+compiled) have no link; no `calls` link of a BEAM function carries
+`dispatch`.
+
 An `application` that a `library` needs is also a `depends_on` link from
 it to the `library` of that application, if the release holds it. Erlang/OTP
 and Elixir's own applications are `library` elements without
