@@ -743,6 +743,74 @@ defmodule SdmapUml.BuildTest do
     end
   end
 
+  describe "libraries" do
+    setup do
+      release = element("artifact", "rel", attributes: %{"layout" => "otp-release"})
+
+      app =
+        element("library", "path:lib/app-1.0.0", name: "app 1.0.0", parent: release.id)
+
+      stdlib =
+        element("library", "path:lib/stdlib-8.0",
+          name: "stdlib 8.0",
+          parent: release.id,
+          attributes: %{"otp" => true}
+        )
+
+      top = element("namespace", "app/App", name: "App", parent: app.id)
+      deep = element("namespace", "app/App.Web.Live", name: "App.Web.Live", parent: app.id)
+      units = [class(top, "Repo"), class(deep, "Page")]
+
+      elements = [release, app, stdlib, top, deep | units]
+      links = [Link.new("depends_on", app.id, stdlib.id)]
+      [elements: elements, links: links, ids: %{app: app.id, stdlib: stdlib.id, deep: deep.id}]
+    end
+
+    test "hold their code, nested by namespace name, and the platform's are a group",
+         %{elements: elements, links: links, ids: ids} do
+      [root] = Build.build(elements, links)
+      libraries = find(root, "Libraries")
+      assert names(libraries.children) == ["app 1.0.0", "Erlang/OTP and Elixir"]
+
+      app = find(libraries, "app 1.0.0")
+      assert %Node{kind: :library, element: id, stereotypes: ["library"]} = app
+      assert id == ids.app
+      assert [%Node{name: "App", children: [web, %Node{name: "Repo"}]}] = app.children
+      assert %Node{name: "Web.Live", element: deep} = web
+      assert deep == ids.deep
+      assert names(web.children) == ["Page"]
+
+      platform = find(libraries, "Erlang/OTP and Elixir")
+      assert [%Node{element: stdlib, children: []}] = platform.children
+      assert stdlib == ids.stdlib
+
+      assert [%Edge{kind: :dependency, labels: ["depends on"]}] = edges([root])
+    end
+
+    test "draw only the dependencies that no path of others implies", %{elements: elements} do
+      [release | _] = elements
+      lib = fn name -> element("library", "path:lib/#{name}", name: name, parent: release.id) end
+      [a, b, c] = Enum.map(~w(a b c), lib)
+
+      links =
+        for {from, to} <- [{a, b}, {b, c}, {a, c}], do: Link.new("depends_on", from.id, to.id)
+
+      [root] = Build.build(elements ++ [a, b, c], links)
+      pairs = for %Edge{from: from, to: to} <- edges([root]), do: {from, to}
+      assert Enum.sort(pairs) == Enum.sort([{a.id, b.id}, {b.id, c.id}])
+    end
+
+    property "are the same whatever the order of the elements",
+             %{elements: elements, links: links} do
+      expected = Build.build(elements, links)
+
+      check all(seed <- StreamData.integer(), max_runs: 20) do
+        :rand.seed(:exsss, seed)
+        assert Build.build(Enum.shuffle(elements), links) == expected
+      end
+    end
+  end
+
   test "puts elements of unknown types under Other, and other roots in a package" do
     a = element("artifact", "a.jar")
     weird = element("gizmo", "g", parent: a.id)

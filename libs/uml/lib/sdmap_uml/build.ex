@@ -47,7 +47,11 @@ defmodule SdmapUml.Build do
       the `data_type` elements as classes, with their kind (`message`,
       `enum`) as stereotype and their fields or values as attributes,
       by file and name and packed (see `SdmapUml.Node`)
-    * **Libraries**: a package of «library» nodes
+    * **Libraries**: a package of «library» nodes; a library with
+      namespaces of its own, such as an application of an OTP release,
+      holds its code, nested by the names of its namespaces; the libraries
+      that Erlang/OTP and Elixir ship (`otp: true`) are a group of their
+      own, "Erlang/OTP and Elixir"
     * **Events**: the `channel` elements inside the artifact (whose
       namespace is the artifact, such as Spring application events) that
       nothing publishes or listens to, as «artifact» nodes with their
@@ -114,7 +118,8 @@ defmodule SdmapUml.Build do
     "reads_config" => "read",
     "renders" => "render",
     "handles" => "handle",
-    "intercepts" => "intercept"
+    "intercepts" => "intercept",
+    "depends_on" => "depends on"
   }
 
   # The links by which code uses an entry of an interface: serves,
@@ -222,7 +227,7 @@ defmodule SdmapUml.Build do
           folders(base <> "/templates", "Templates", of.("template"), "templates/", :template),
           jobs(base, triggers),
           folders(base <> "/resources", "Resources", of.("resource_file"), "", :file),
-          libraries(base, of.("library")),
+          libraries(base, of.("library"), children),
           events(base, of.("channel"), artifact, directions),
           other(
             base,
@@ -917,26 +922,30 @@ defmodule SdmapUml.Build do
   ## Code
 
   defp code(base, packages, children) do
-    entries =
-      for p <- packages do
-        classes = descendants_of_type(p.id, children, "unit")
-
-        package = %Node{
-          id: p.id,
-          element: p.id,
-          kind: :package,
-          name: p.name,
-          layers: p.layers,
-          annotations: annotation_names(p)
-        }
-
-        class_nodes =
-          classes |> Enum.map(&class(&1, p, children)) |> Enum.sort_by(&{&1.name, &1.id})
-
-        {String.split(p.key, "."), package, class_nodes}
-      end
-
+    entries = code_entries(packages, children, & &1.key)
     group(base <> "/code", "Code", :package, nest(entries, base <> "/code/", "."), [])
+  end
+
+  # The packages with their classes, each under the segments of its path,
+  # for `nest/3`; `path` gives the dotted path of a package.
+  defp code_entries(packages, children, path) do
+    for p <- packages do
+      classes = descendants_of_type(p.id, children, "unit")
+
+      package = %Node{
+        id: p.id,
+        element: p.id,
+        kind: :package,
+        name: p.name,
+        layers: p.layers,
+        annotations: annotation_names(p)
+      }
+
+      class_nodes =
+        classes |> Enum.map(&class(&1, p, children)) |> Enum.sort_by(&{&1.name, &1.id})
+
+      {String.split(path.(p), "."), package, class_nodes}
+    end
   end
 
   ## Nesting by path
@@ -1697,20 +1706,44 @@ defmodule SdmapUml.Build do
 
   ## Libraries and other elements
 
-  defp libraries(base, libs) do
+  # A library with namespaces of its own, such as an application of an
+  # OTP release, holds its code, nested by the names of its namespaces
+  # (their keys start with the library's name). The libraries that the
+  # platform ships (`otp: true`) are a group of their own.
+  defp libraries(base, libs, children) do
+    {platform, own} = Enum.split_with(libs, &(&1.attributes["otp"] == true))
+
     nodes =
-      for l <- libs do
-        %Node{
-          id: l.id,
-          element: l.id,
-          kind: :library,
-          name: l.name,
-          stereotypes: ["library"],
-          layers: l.layers
-        }
-      end
+      Enum.map(own, &library(&1, children)) ++
+        List.wrap(
+          group(
+            base <> "/libraries/platform",
+            "Erlang/OTP and Elixir",
+            :package,
+            Enum.map(platform, &library(&1, children)),
+            []
+          )
+        )
 
     group(base <> "/libraries", "Libraries", :package, nodes, [])
+  end
+
+  defp library(l, children) do
+    namespaces =
+      children
+      |> Map.get(l.id, [])
+      |> Enum.filter(&(&1.type == "namespace"))
+      |> Enum.sort_by(&{&1.key, &1.id})
+
+    %Node{
+      id: l.id,
+      element: l.id,
+      kind: :library,
+      name: l.name,
+      stereotypes: ["library"],
+      layers: l.layers,
+      children: nest(code_entries(namespaces, children, & &1.name), l.id <> "/code/", ".")
+    }
   end
 
   defp other(base, elements) do
@@ -1801,9 +1834,14 @@ defmodule SdmapUml.Build do
     class_ids = for e <- elements, e.type == "unit", into: %{}, do: {e.key, e.id}
 
     # `overrides` and `implements` links between methods add nothing to a diagram: the
-    # generalizations and realizations of their classes already show them.
+    # generalizations and realizations of their classes already show them;
+    # nor does a `depends_on` link that a path of others implies.
+    implied = implied_dependencies(links)
+
     from_links =
-      for l <- links, l.type not in ["overrides", "implements"] do
+      for l <- links,
+          l.type not in ["overrides", "implements"],
+          not MapSet.member?(implied, {l.from, l.to}) do
         {kind, label} =
           case l.type do
             "exposes" -> {:realization, nil}
@@ -1817,6 +1855,35 @@ defmodule SdmapUml.Build do
       for e <- elements, e.type == "unit", rel <- class_relations(e, class_ids, by_id), do: rel
 
     from_links ++ from_classes
+  end
+
+  # The `depends_on` links from A to C where A also depends on another
+  # element B that depends on C, directly or through others: the
+  # transitive reduction leaves only the direct dependencies in the
+  # diagram. The map and the panel keep every link.
+  defp implied_dependencies(links) do
+    graph =
+      links
+      |> Enum.filter(&(&1.type == "depends_on" and &1.from != &1.to))
+      |> Enum.group_by(& &1.from, & &1.to)
+      |> Map.new(fn {from, tos} -> {from, Enum.uniq(tos)} end)
+
+    for {from, tos} <- graph,
+        to <- tos,
+        reachable?(graph, List.delete(tos, to), to, MapSet.new([from])),
+        into: MapSet.new(),
+        do: {from, to}
+  end
+
+  # Whether `target` is reachable from one of `queue`, visiting each
+  # element once.
+  defp reachable?(_graph, [], _target, _seen), do: false
+  defp reachable?(_graph, [target | _], target, _seen), do: true
+
+  defp reachable?(graph, [next | rest], target, seen) do
+    if MapSet.member?(seen, next),
+      do: reachable?(graph, rest, target, seen),
+      else: reachable?(graph, Map.get(graph, next, []) ++ rest, target, MapSet.put(seen, next))
   end
 
   # An edge for events names the class of each event it carries, if the

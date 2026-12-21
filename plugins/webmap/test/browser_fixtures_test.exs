@@ -26,6 +26,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       one method, with tables, topics it publishes to and configuration,
       for the contracts beside a bean, a bus of many triggers and the cards
       of a component's interfaces
+    * `otp-release`: the sample release of the BEAM plugin, an Elixir and
+      an Erlang application whose code is inside their libraries
 
     * `aspects`: the sample app with cross-cutting behaviour: a security
       check and an audit filter on the owner pages, transactions on the
@@ -51,6 +53,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     Path.expand("../../spring/test/golden/pipeline-app.jsonl", __DIR__)
   ]
 
+  @release_goldens [Path.expand("../../beam/test/golden/sample-release.jsonl", __DIR__)]
+
   @shop_goldens for(
                   p <- ~w(jar jpa flyway spring),
                   do: Path.expand("../../#{p}/test/golden/shop-app.jsonl", __DIR__)
@@ -66,6 +70,11 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   test "writes the sample app", %{dir: dir} do
     {elements, links} = sample_app()
     write(Path.join(dir, "sample-app"), "Sample app", elements, links)
+  end
+
+  test "writes the OTP release", %{dir: dir} do
+    {elements, links} = sample_app(@release_goldens)
+    write(Path.join(dir, "otp-release"), "OTP release", elements, links)
   end
 
   test "writes the pipeline app", %{dir: dir} do
