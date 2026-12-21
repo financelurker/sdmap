@@ -147,6 +147,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sdmap map-server` keeps the query index in memory, so that it answers
+  questions several times faster again (on a map of
+  163,082 elements: `query find` in about 65 instead of 600 ms, `query
+  show` and `query chain` in about 10 instead of 20 to 70 ms). It takes
+  about as much memory as the index takes on disk.
 - `bin/sdmap` starts the VM with a literal area as large as the memory
   of the system or its cgroup, but at most a quarter of `ulimit -v`,
   instead of 1 GiB, so that a build of a large map shares its data

@@ -7,14 +7,15 @@ defmodule SdmapCore.MapServer do
   answered in milliseconds instead of loading the map for each of them.
 
   The map comes only from the cache. With option `project`, the server
-  first opens the query index a build wrote next to the map cache
-  (`SdmapCore.QueryStore`), which takes milliseconds: questions then read
-  its files. Without it, or if it cannot be used, the server reads the map
+  first reads the query index a build wrote next to the map cache
+  (`SdmapCore.QueryStore`) into memory, which takes about as long as
+  reading its files once: questions then read its rows without touching
+  the disk. Without it, or if it cannot be used, the server reads the map
   cache (`SdmapCore.MapCache`), as for `SdmapCore.Build.map/3` with
   `cache: :only`, and keeps it as one `SdmapCore.Query.Index` in memory.
   Either way it keeps the head of the map document (name, sources,
-  analyzers) and the diagnostics of the analysis. A load from the map
-  cache happens in the background; questions asked meanwhile wait for it.
+  analyzers) and the diagnostics of the analysis. A load happens in the
+  background; questions asked meanwhile wait for it.
 
   Before each question, the server compares the content of the
   configuration file and the snapshot manifest with what it saw last. If they changed, it computes the cache key again (the code
@@ -26,8 +27,8 @@ defmodule SdmapCore.MapServer do
 
   The loaded map is kept in `:persistent_term`, so that the processes that
   answer questions read it without copying it; the rows of the index are
-  in files or in an ETS table, of which a question reads only the rows it
-  needs.
+  in the content of its files or in an ETS table, of which a question
+  reads only the rows it needs.
 
   The server holds no network connection; `SdmapCli.MapServer` puts one in
   front of it. Answers from it are the same as without it: it only keeps
@@ -338,33 +339,27 @@ defmodule SdmapCore.MapServer do
 
   defp cached?(%Config{cache_dir: dir}, key), do: MapCache.has?(dir, key)
 
-  # Opens the query index if it can; the server opens its files, so that
-  # they stay open while it runs. Otherwise loads the map cache in a task.
+  # Loads in a task: the query index if it can, otherwise the map cache.
   defp start_load(state) do
-    started = now()
+    %{config_path: path, plugins: plugins, code: code, project: project} = state
+    server = self()
 
-    case load_store(state) do
-      {:ok, _loaded, _stamps} = loaded ->
-        ref = make_ref()
-        send(self(), {ref, loaded})
-        %{state | loader: %{ref: ref}, load_started: started}
+    task =
+      Task.async(fn ->
+        with :none <- load_store(path, plugins, code, project),
+             do: load(path, plugins, code, project, server)
+      end)
 
-      :none ->
-        %{config_path: path, plugins: plugins, code: code, project: project} = state
-        server = self()
-        task = Task.async(fn -> load(path, plugins, code, project, server) end)
-        %{state | loader: task, load_started: started}
-    end
+    %{state | loader: task, load_started: now()}
   end
 
-  defp load_store(%{project: nil}), do: :none
+  defp load_store(_path, _plugins, _code, nil), do: :none
 
-  defp load_store(state) do
-    stamps = stamps(state.config_path)
+  defp load_store(path, plugins, code, _project) do
+    stamps = stamps(path)
 
-    with {:ok, config} <- Config.load(state.config_path),
-         {:ok, store} <-
-           QueryStore.open(config, state.plugins, code: state.code, shared: true) do
+    with {:ok, config} <- Config.load(path),
+         {:ok, store} <- QueryStore.open(config, plugins, code: code, memory: true) do
       {:ok,
        %{
          key: store.key,

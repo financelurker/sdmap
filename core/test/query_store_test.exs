@@ -50,6 +50,14 @@ defmodule SdmapCore.QueryStoreTest do
       assert Query.show(opened.index, [], e.id) == Query.show(map.elements, map.links, e.id)
     end
 
+    # Read into memory, it answers the same.
+    {:ok, in_memory} = QueryStore.open(config, Plugins.new(plugins()), memory: true)
+    assert Query.find(in_memory.index, "", [], 50) == Query.find(map.elements, "", [], 50)
+
+    for e <- map.elements do
+      assert Query.show(in_memory.index, [], e.id) == Query.show(map.elements, map.links, e.id)
+    end
+
     [a, b | _] = Enum.sort_by(map.elements, & &1.id)
     [%{index: view} | _] = opened.views
     assert Index.shadow(view, b.id) == a.id

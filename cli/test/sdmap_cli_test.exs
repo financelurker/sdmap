@@ -1516,13 +1516,24 @@ defmodule SdmapCliTest do
       refute out =~ ~s("source":"app")
       refute out =~ "stale"
 
-      # A damaged query index: the answer comes without the server, which
-      # says why, and is the same.
-      [values] = Path.wildcard(Path.join(dir, "sdmap/cache/index-*/0/values.bin"))
-      File.write!(values, :binary.copy(<<0>>, File.stat!(values).size))
-      assert {0, damaged, err} = run(entries ++ ["--config", config])
+      # The server answers from the index it read into memory; damage to
+      # its files does not reach the answers.
+      damage = fn ->
+        [values] = Path.wildcard(Path.join(dir, "sdmap/cache/index-*/0/values.bin"))
+        File.write!(values, :binary.copy(<<0>>, File.stat!(values).size))
+      end
+
+      damage.()
+      assert {0, ^out, ""} = run(entries ++ ["--config", config])
+
+      # A damaged query index that the server loads: the answer comes
+      # without the server, which says why.
+      File.write!(config, JSON.encode!(put_in(json, ["sources", Access.at(0), "id"], "app")))
+      {0, _, _} = run(["run", "--config", config])
+      damage.()
+      assert {0, damaged, err} = wait_for_fresh(entries ++ ["--config", config])
       assert err =~ "[invalid_cache]"
-      assert damaged == out
+      assert damaged =~ ~s("source":"app")
     after
       assert {0, "map server: stopping\n", ""} = run(["map-server", "stop", "--config", config])
       assert Task.await(server) == 0

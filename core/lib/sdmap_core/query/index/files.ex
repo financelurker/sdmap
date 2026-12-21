@@ -44,10 +44,13 @@ defmodule SdmapCore.Query.Index.Files do
   @enforce_keys [:dir, :fds, :sizes, :rows, :ids]
   defstruct @enforce_keys
 
-  @typedoc "An open index: its folder, the open files, their sizes and the numbers of rows and ids."
+  @typedoc """
+  An open index: its folder, the open files (or their content, see
+  `open/3`), their sizes and the numbers of rows and ids.
+  """
   @type t :: %__MODULE__{
           dir: Path.t(),
-          fds: %{atom() => :file.io_device()},
+          fds: %{atom() => :file.io_device() | binary()},
           sizes: %{atom() => non_neg_integer()},
           rows: non_neg_integer(),
           ids: non_neg_integer()
@@ -115,15 +118,15 @@ defmodule SdmapCore.Query.Index.Files do
 
   @doc """
   Opens the index in `dir`. `sizes` are the sizes the files must have, by
-  file name, as the store's manifest records them. Option `shared`: any
-  process may read the index, not only the one that opened it (which reads
-  through a file server process, and closes the files when it ends).
+  file name, as the store's manifest records them. Option `memory`: the
+  content of the files is read into memory, so that any process may read
+  the index, not only the one that opened it, without reading the files
+  again.
   """
   @spec open(Path.t(), %{String.t() => non_neg_integer()}, keyword()) ::
           {:ok, t()} | {:error, String.t()}
   def open(dir, sizes, opts \\ []) do
     names = [:infos_idx | @files]
-    modes = if opts[:shared], do: [:read, :binary], else: [:read, :raw, :binary]
 
     opened =
       Enum.reduce_while(names, {:ok, %{}, %{}}, fn name, {:ok, fds, got} ->
@@ -131,7 +134,7 @@ defmodule SdmapCore.Query.Index.Files do
 
         with {:ok, %File.Stat{size: size, type: :regular}} <- File.lstat(path),
              true <- Map.get(sizes, file_name(name)) == size,
-             {:ok, fd} <- :file.open(path, modes) do
+             {:ok, fd} <- open_file(path, size, opts[:memory]) do
           {:cont, {:ok, Map.put(fds, name, fd), Map.put(got, name, size)}}
         else
           _ ->
@@ -158,12 +161,21 @@ defmodule SdmapCore.Query.Index.Files do
     end
   end
 
+  defp open_file(path, size, true) do
+    case File.read(path) do
+      {:ok, data} when byte_size(data) == size -> {:ok, data}
+      _ -> :error
+    end
+  end
+
+  defp open_file(path, _size, _memory), do: :file.open(path, [:read, :raw, :binary])
+
   @doc "Closes the files of the index."
   @spec close(t()) :: :ok
   def close(%__MODULE__{fds: fds}), do: close_all(fds)
 
   defp close_all(fds) do
-    Enum.each(fds, fn {_name, fd} -> :file.close(fd) end)
+    for {_name, fd} <- fds, not is_binary(fd), do: :file.close(fd)
     :ok
   end
 
@@ -246,9 +258,15 @@ defmodule SdmapCore.Query.Index.Files do
   defp read(files, name, offset, size) do
     if offset + size > Map.fetch!(files.sizes, name), do: invalid("an offset past the end")
 
-    case :file.pread(Map.fetch!(files.fds, name), offset, size) do
-      {:ok, data} when byte_size(data) == size -> data
-      _ -> invalid("cannot read #{file_name(name)}")
+    case Map.fetch!(files.fds, name) do
+      data when is_binary(data) ->
+        binary_part(data, offset, size)
+
+      fd ->
+        case :file.pread(fd, offset, size) do
+          {:ok, data} when byte_size(data) == size -> data
+          _ -> invalid("cannot read #{file_name(name)}")
+        end
     end
   end
 

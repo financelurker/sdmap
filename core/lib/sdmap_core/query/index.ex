@@ -94,7 +94,7 @@ defmodule SdmapCore.Query.Index do
   @doc """
   Opens the index that `write/4` wrote into `dir`; `sizes` are the sizes
   its files must have, by file name. Read the index like one in memory and
-  `delete/1` it when done, which closes its files. Option `shared`: see
+  `delete/1` it when done, which closes its files. Option `memory`: see
   `SdmapCore.Query.Index.Files.open/3`.
   """
   @spec open(Path.t(), %{String.t() => non_neg_integer()}, keyword()) ::
