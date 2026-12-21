@@ -1,0 +1,9 @@
+## SPDX-FileCopyrightText: 2026 financelurker
+## SPDX-License-Identifier: AGPL-3.0-only
+##
+## Flags of the VM that runs sdmap.
+
+## The literal area holds persistent terms, through which a build shares
+## large data between processes without copying it. Its size is reserved
+## address space, not memory; 1 GiB by default, too little for large maps.
++MIscs 16384

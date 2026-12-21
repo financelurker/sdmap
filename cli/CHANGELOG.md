@@ -147,6 +147,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The release starts the VM with a literal area of 16 GiB (reserved
+  address space, not memory) instead of 1 GiB, so that a build of a
+  large map shares its data between processes instead of aborting or
+  falling back to working in turn.
+
 - The progress display of `acquire`, `build` and `run` no longer flickers:
   it is drawn over itself in one write, only when it changed and at most
   ten times a second, and a line that replaces it erases it in the same
