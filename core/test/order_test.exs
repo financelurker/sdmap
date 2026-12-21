@@ -111,6 +111,58 @@ defmodule SdmapCore.OrderTest do
     assert Order.plan(analyzers) == {["a", :matches], [{["a"], "a"}]}
   end
 
+  test "consecutive analyzers that do not read what earlier ones provide form a batch" do
+    analyzers = [
+      a("a", provides: ["class"]),
+      a("b", provides: ["x"], reads: ["class"]),
+      a("c", provides: ["y"], reads: ["class"]),
+      a("d", provides: ["z"], reads: ["x"]),
+      a("e", reads: ["z"], requires: []),
+      a("f", provides: ["w"], reads: ["class"], requires: ["e"])
+    ]
+
+    {steps, []} = Order.plan(analyzers)
+    assert steps == ["a", "b", "c", "d", "e", "f", :matches]
+    assert Order.batches(steps, analyzers) == [["a"], ["b", "c"], ["d"], ["e"], ["f"], [:matches]]
+  end
+
+  test "peers never share a batch" do
+    analyzers = [a("a", provides: ["x"], reads: ["x"]), a("b", provides: ["x"], reads: ["x"])]
+    {steps, []} = Order.plan(analyzers)
+    assert Order.batches(steps, analyzers) == [["a"], ["b"], [:matches]]
+  end
+
+  property "batches keep the plan's order, and no analyzer reads what an earlier one of its batch provides" do
+    kinds = ["x", "y", "z", "x:1", "y.a"]
+
+    analyzer =
+      gen all(
+            type <- member_of(~w(a b c d e f g h i j k l)),
+            provides <- list_of(member_of(kinds), max_length: 3),
+            reads <- list_of(member_of(kinds), max_length: 3)
+          ) do
+        a(type, provides: provides, reads: reads)
+      end
+
+    check all(analyzers <- uniq_list_of(analyzer, uniq_fun: & &1.type, max_length: 6)) do
+      {steps, _} = Order.plan(analyzers)
+      batches = Order.batches(steps, analyzers)
+      assert Enum.concat(batches) == steps
+      by_type = Map.new(analyzers, &{&1.type, &1})
+
+      # A later analyzer of a batch reads nothing that an earlier one
+      # provides, so it finds the same as if it ran after it.
+      for batch <- batches,
+          {x, i} <- Enum.with_index(batch),
+          {y, j} <- Enum.with_index(batch),
+          i < j do
+        refute Enum.any?(by_type[x].provides, fn k ->
+                 Enum.any?(by_type[y].reads, &Order.fits?(k, &1))
+               end)
+      end
+    end
+  end
+
   property "the plan does not depend on the order of the analyzers" do
     kinds = ["x", "y", "z", "x:1", "y.a"]
 

@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaArchive.Descriptor.classes/1` scans the descriptor without a
+  regular expression, which is several times faster; its result does not
+  change.
 - Renamed the Mix application `sdm_java_archive` to `sdmap_java_archive` and its modules from
   `SdmJavaArchive` to `SdmapJavaArchive`.
 

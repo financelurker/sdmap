@@ -386,10 +386,14 @@ defmodule SdmapSpring.Analyzer do
 
     with {:ok, bytes} <- read.(source, "artifact"),
          {:ok, entries, _problems} <- zip_entries(bytes, limits, loc) do
+      prefix = classpath_root(java.artifact)
+
       archive = %{
         bytes: bytes,
         entries: entries,
-        prefix: classpath_root(java.artifact),
+        by_name: entries |> Enum.reverse() |> Map.new(&{&1.name, &1}),
+        classes: class_entries(bytes, entries, prefix),
+        prefix: prefix,
         loc: loc,
         links: links,
         elements: elements,
@@ -437,6 +441,27 @@ defmodule SdmapSpring.Analyzer do
     archive.step.(2)
 
     classes = Java.classes(java)
+
+    # The longest steps depend only on what is known by now, so they run
+    # beside the others; each result is taken where the step used to run.
+    data_task =
+      beside(fn ->
+        Data.analyze(
+          java,
+          classes,
+          tables,
+          archive.links,
+          &class_bytes(archive, &1),
+          archive.elements,
+          named_queries_file(archive)
+        )
+      end)
+
+    clients_task =
+      beside(fn ->
+        HttpClients.requests(java, classes, &class_bytes(archive, &1), values, archive.links)
+      end)
+
     {routes, route_warnings} = routes(java, archive, classes)
     served = endpoints(java, classes, routes, deployments(values))
     endpoints = Enum.map(served, fn {element, links, _info} -> {element, links} end)
@@ -447,6 +472,12 @@ defmodule SdmapSpring.Analyzer do
     {renders, render_warnings} = renders(java, archive, classes, templates)
     archive.step.(5)
     {components, represents} = components(java, classes)
+
+    grpc_task =
+      beside(fn ->
+        grpc(java, classes, values, archive, Map.new(components, &{&1.id, &1}), represents)
+      end)
+
     archive.step.(6)
 
     receivers = MessagingSetup.send_receivers(java, classes, &class_bytes(archive, &1))
@@ -490,8 +521,7 @@ defmodule SdmapSpring.Analyzer do
     {events, event_links, event_warnings} = events(java, classes, &class_bytes(archive, &1))
     archive.step.(13)
 
-    {clients, client_problems, unresolved_urls} =
-      HttpClients.requests(java, classes, &class_bytes(archive, &1), values, archive.links)
+    {clients, client_problems, unresolved_urls} = taken(clients_task)
 
     archive.step.(14)
 
@@ -534,16 +564,7 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(19)
 
-    data =
-      Data.analyze(
-        java,
-        classes,
-        tables,
-        archive.links,
-        &class_bytes(archive, &1),
-        archive.elements,
-        named_queries_file(archive)
-      )
+    data = taken(data_task)
 
     archive.step.(20)
 
@@ -573,8 +594,7 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(24)
 
-    {grpc_elements, grpc_links} =
-      grpc(java, classes, values, archive, Map.new(components, &{&1.id, &1}), represents)
+    {grpc_elements, grpc_links} = taken(grpc_task)
 
     archive.step.(25)
 
@@ -1796,6 +1816,25 @@ defmodule SdmapSpring.Analyzer do
   end
 
   # An EAR holds its classes in its modules.
+  # Runs a step in a task of its own; `taken/1` gives its result, or raises
+  # or throws what the step raised or threw, as if it ran in this process.
+  defp beside(fun) do
+    Task.async(fn ->
+      try do
+        {:ok, fun.()}
+      catch
+        kind, reason -> {:failed, kind, reason, __STACKTRACE__}
+      end
+    end)
+  end
+
+  defp taken(task) do
+    case Task.await(task, :infinity) do
+      {:ok, result} -> result
+      {:failed, kind, reason, stacktrace} -> :erlang.raise(kind, reason, stacktrace)
+    end
+  end
+
   defp class_bytes(archive, class) do
     case archive.prefix do
       nil -> {:error, :no_classes}
@@ -1804,8 +1843,25 @@ defmodule SdmapSpring.Analyzer do
   end
 
   defp read_entry(archive, entry) do
-    with %{} = e <- Enum.find(archive.entries, {:error, :missing}, &(&1.name == entry)),
-         do: Zip.read(archive.bytes, e)
+    case archive.classes do
+      %{^entry => read} ->
+        read
+
+      _ ->
+        with %{} = e <- Map.get(archive.by_name, entry, {:error, :missing}),
+             do: Zip.read(archive.bytes, e)
+    end
+  end
+
+  # The class files below the classpath root, each read once, since most
+  # steps read them all; by entry name, the first entry of a name.
+  defp class_entries(_bytes, _entries, nil), do: %{}
+
+  defp class_entries(bytes, entries, prefix) do
+    for e <- Enum.reverse(entries),
+        String.starts_with?(e.name, prefix) and String.ends_with?(e.name, ".class"),
+        into: %{},
+        do: {e.name, Zip.read(bytes, e)}
   end
 
   defp placeholder_warnings(java, problems) do
@@ -2366,10 +2422,7 @@ defmodule SdmapSpring.Analyzer do
   end
 
   defp parse_class(archive, name) do
-    with %{} = entry <- Enum.find(archive.entries, {:error, :missing}, &(&1.name == name)),
-         {:ok, bytes} <- Zip.read(archive.bytes, entry) do
-      ClassFile.parse(bytes)
-    end
+    with {:ok, bytes} <- read_entry(archive, name), do: ClassFile.parse(bytes)
   end
 
   defp class_renders(java, class, parsed, by_view) do

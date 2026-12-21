@@ -142,6 +142,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapSdk.Analyzer.map_nested/5` works on more than one item at the
+  same time, each in a process of its own, and still reports and returns
+  them in order. `applies?/1` should look only at what the analyzer
+  reads, since analyzers that read nothing the others provide are asked
+  and run at the same time.
 - Breaking: analyzers declare what they `provides/0` and `reads/0`
   (element types, link types, optionally with the technology of their
   contracts such as `requests:grpc`, and `type.name` for what enrichments

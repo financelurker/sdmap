@@ -54,12 +54,15 @@ defmodule SdmapSdk.Analyzer do
   def no_nested(_name), do: &no_progress/3
 
   @doc """
-  Maps `fun` over `items`, such as the sources an analyzer works on one
-  after another, and reports them to the input's `progress` in `unit` as
-  they are done. `fun` gets each item and the input with `progress` set to
-  `nested` of the item's name (`name`), so that what it reports shows
-  under the analyzer's own bar. Returns what `fun` returns, in order; the
-  result does not depend on the progress.
+  Maps `fun` over `items`, such as the sources (artifacts) an analyzer
+  works on, and reports them to the input's `progress` in `unit` as they
+  are done, in order. `fun` gets each item and the input with `progress`
+  set to `nested` of the item's name (`name`), so that what it reports
+  shows under the analyzer's own bar. With more than one item, the items
+  are worked on at the same time, each in a process of its own, so `fun`
+  must not depend on the process it runs in; what it raises or throws is
+  raised or thrown here. Returns what `fun` returns, in order; the result
+  does not depend on the progress or on the number of schedulers.
   """
   @spec map_nested(
           SdmapSdk.Analyzer.Input.t(),
@@ -72,13 +75,28 @@ defmodule SdmapSdk.Analyzer do
   def map_nested(input, items, unit, name, fun) do
     total = length(items)
     if total > 0, do: input.progress.(0, total, unit)
+    work = fn item -> fun.(item, %{input | progress: input.nested.(name.(item))}) end
 
-    for {item, done} <- Enum.with_index(items, 1) do
-      result = fun.(item, %{input | progress: input.nested.(name.(item))})
+    results =
+      case items do
+        [item] -> [{:ok, {:done, work.(item)}}]
+        _ -> Task.async_stream(items, &caught(work, &1), ordered: true, timeout: :infinity)
+      end
+
+    for {{:ok, result}, done} <- Enum.with_index(results, 1) do
       input.progress.(done, total, unit)
-      result
+      unwrap(result)
     end
   end
+
+  defp caught(work, item) do
+    {:done, work.(item)}
+  catch
+    kind, reason -> {:failed, kind, reason, __STACKTRACE__}
+  end
+
+  defp unwrap({:done, result}), do: result
+  defp unwrap({:failed, kind, reason, stacktrace}), do: :erlang.raise(kind, reason, stacktrace)
 
   @doc "The analyzer type, as used in the configuration."
   @callback type() :: String.t()
@@ -97,8 +115,11 @@ defmodule SdmapSdk.Analyzer do
   analyzer always runs.
 
   Like `analyze/1`, it MUST be a pure function of its input. It should be
-  cheap: look at source types or at elements, not at items' bytes. An
-  analyzer that does not implement it runs only if it is listed.
+  cheap: look at source types or at elements, not at items' bytes. It
+  should look only at kinds the analyzer `reads/0`: analyzers that read
+  nothing the others provide are asked, and run, at the same time, on the
+  map as it was before them. An analyzer that does not implement it runs
+  only if it is listed.
   """
   @callback applies?(SdmapSdk.Analyzer.Input.t()) :: boolean()
 

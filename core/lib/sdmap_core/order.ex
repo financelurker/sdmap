@@ -67,6 +67,39 @@ defmodule SdmapCore.Order do
   end
 
   # Whether `b` runs after `a`.
+  @doc """
+  The steps of a plan in batches of consecutive analyzers that may run at
+  the same time: none of them requires an earlier one of the batch or
+  reads a kind that an earlier one provides, so each finds the same on
+  the map as it was before the batch as it would after them. `matches` is
+  a batch of its own.
+  """
+  @spec batches([step()], [analyzer()]) :: [[step()]]
+  def batches(steps, analyzers) do
+    by_type = Map.new(analyzers, &{&1.type, &1})
+
+    steps
+    |> Enum.reduce([], fn
+      :matches, batches ->
+        [[:matches] | batches]
+
+      type, [batch | rest] = batches when is_binary(hd(batch)) ->
+        b = by_type[type]
+
+        if Enum.any?(batch, &depends?(b, by_type[&1])),
+          do: [[type] | batches],
+          else: [[type | batch] | rest]
+
+      type, batches ->
+        [[type] | batches]
+    end)
+    |> Enum.map(&Enum.reverse/1)
+    |> Enum.reverse()
+  end
+
+  # Whether `b` depends on `a`: requires it or reads a kind it provides.
+  defp depends?(b, a), do: a.type in b.requires or shares?(a.provides, b.reads)
+
   defp waits?(b, a, types) do
     cond do
       a.type in b.requires and MapSet.member?(types, a.type) -> true
