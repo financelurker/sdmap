@@ -7,4 +7,6 @@
 start_link() -> gen_server:start_link(?MODULE, 0, []).
 init(Count) -> {ok, Count}.
 handle_call(get, _From, Count) -> {reply, Count, Count}.
-handle_cast(increment, Count) -> {noreply, Count + 1}.
+handle_cast(increment, Count) -> {noreply, bump(Count)}.
+
+bump(Count) -> Count + 1.

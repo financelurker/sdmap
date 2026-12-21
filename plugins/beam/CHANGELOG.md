@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The analyzer `beam` maps the private functions of a module and the
+  bodies of its anonymous functions too (`kind: "anonymous"`, named such
+  as `fn 0 in run/2`), gives each function its first line, and links each
+  function with `calls` to the functions of the map that its code calls
+  and the anonymous functions it creates, in the order of the code.
 - The connector `otp_release` delivers the `.app`, `.rel` and `.beam`
   files of an OTP release folder.
 - The analyzer `beam` maps the release as an `artifact` with its

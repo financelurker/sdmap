@@ -6,8 +6,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 # BEAM plugin (`sdmap_beam_analyzer`)
 
 Maps an OTP release, as `mix release` or `rebar3 release` builds it: its
-applications, their modules and the functions they export, read from the
-`.app`, `.rel` and `.beam` files through
+applications, their modules, their functions and the calls between them,
+read from the `.app`, `.rel` and `.beam` files through
 [`sdmap_beam`](../../libs/beam/). Nothing in the release is executed or
 loaded.
 
@@ -27,16 +27,20 @@ The elements follow the spec's
 | `library` | Each application with an `.app` file, with its version, description and the applications it needs. Applications that Erlang/OTP or Elixir ship get `otp: true` and no further elements |
 | `namespace` | The module name prefixes of an application's modules |
 | `unit` | Each module, with its `kind` (module, struct, exception, protocol, implementation, behaviour), behaviours and source file |
-| `function` | Each exported function and macro |
+| `function` | Each function and macro, exported (`access: ["public"]`) or not (`["private"]`), and the body of each anonymous function (`kind: "anonymous"`, `access: ["private", "synthetic"]` as a Java lambda body, named such as `fn 0 in run/2`), with its first line |
 
 Each application gets a `depends_on` link to every application it needs
-that the release holds.
+that the release holds. Each function `calls` the functions of the map
+that its code calls by name and the anonymous functions it creates, in
+the order of the code; the calls in other functions that the compiler
+generates count for the function that calls them.
 
 A file that cannot be read, a module that two applications hold and a
 module that its application does not list are reported as warnings; the
-rest of the release is still mapped. Functions that a module does not
-export, line numbers and calls need the `Code` chunk and are not mapped
-yet.
+rest of the release is still mapped. A module whose code cannot be read
+keeps its exported functions, without lines and calls. Calls whose target
+is known only at run time and calls of Erlang/OTP and Elixir have no
+link.
 
 ## Configuration
 

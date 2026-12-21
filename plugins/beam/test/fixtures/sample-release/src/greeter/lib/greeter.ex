@@ -23,6 +23,12 @@ defmodule Greeter.Hello do
 
   @doc "Uses a private function."
   def uses_secret, do: secret()
+
+  @doc "Greets each name, in an anonymous function."
+  def greet_all(names), do: Enum.map(names, fn name -> greet(name) end)
+
+  @doc "Starts a counter, an Erlang module."
+  def start_counter, do: :counter_server.start_link()
 end
 
 defmodule Greeter.Point do
