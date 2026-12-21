@@ -153,6 +153,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .act-node.kind-action, #uml-deep .act-node.kind-action { cursor: pointer; }
 #uml .act-node.kind-internal, #uml-deep .act-node.kind-internal { fill: #f6f8fa; stroke: #8c959f; stroke-dasharray: 4 3; }
 #uml .act-node.kind-throw, #uml-deep .act-node.kind-throw { fill: #fff1f0; stroke: #cf222e; }
+#uml .act-node.kind-update, #uml-deep .act-node.kind-update { fill: #f6f8fa; stroke: #8c959f; }
 #uml .act-node.kind-lambda, #uml-deep .act-node.kind-lambda { fill: #f5f0ff; stroke: #8250df; }
 /* A pipeline: a tube with its steps (filters) one below the other and the data between them. */
 #uml .act-node.kind-pipeline, #uml-deep .act-node.kind-pipeline { fill: #fafbfc; stroke: #57606a; stroke-width: 1.4; }
@@ -189,6 +190,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .act-rake, #uml-deep .act-rake { fill: none; stroke: #d9822b; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 #uml text.act-guard, #uml-deep text.act-guard { fill: #59636e; }
 #uml text.act-guard.computed, #uml-deep text.act-guard.computed { fill: #9a3412; font-style: italic; }
+#uml text.act-return, #uml-deep text.act-return { fill: #1f2328; }
 #uml text.act-reaches, #uml-deep text.act-reaches { fill: #59636e; }
 #uml text.act-leaves, #uml-deep text.act-leaves { fill: #0e7490; }
 /* Effects outside the application (petrol): direct ones filled, deeper ones light and dashed. */

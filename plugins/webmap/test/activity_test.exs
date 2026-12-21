@@ -178,7 +178,7 @@ defmodule SdmapWebmap.ActivityTest do
              ["initial", nil, nil, nil, [], [], nil],
              ["loop", 3, "↻ for each Map.Entry e in entrySet()", nil, [], [], nil],
              ["action", 4, "RepoBean.save()", 3, [], [], [nil, []]],
-             ["final", nil, nil, nil, [], [], nil]
+             ["return", 5, nil, nil, [], [], nil]
            ]
 
     assert a["edges"] == [[0, 1, nil], [1, 2, nil], [1, 3, "done"], [2, 1, nil]]
@@ -778,7 +778,7 @@ defmodule SdmapWebmap.ActivityTest do
              ],
              ["decision", 3, "ok()", nil, [], [], false],
              ["object", nil, "count : int", nil, [], [], "out"],
-             ["final", nil, nil, nil, [], [], nil]
+             ["return", 5, nil, nil, [], [], nil]
            ]
 
     assert a["edges"] == [[0, 1, nil], [1, 2, nil], [2, 3, nil], [2, 4, nil], [3, 4, nil]]

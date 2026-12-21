@@ -1822,6 +1822,10 @@
     return rows;
   }
 
+  // What a return node says beside its end: the value it returns, if the
+  // map knows it, else nothing.
+  function returnLabel(nd) { return has(nd[2]) ? "return " + nd[2] : ""; }
+
   function nodeLines(nd) { return nodeRows(nd).map(function (r) { return r.text; }); }
 
   function nodeText(nd) {
@@ -1831,6 +1835,7 @@
       case "lambda": return [nd[2] ? "λ: " + nd[2] : "λ"];
       case "pipeline": case "loop": case "creation": return [nd[2] || ""];
       case "throw": return ["throw"];
+      case "update": return ["update " + (nd[2] || "")];
       case "internal":
         var lines = ["internal: " + (nd[6][0].length ? nd[6][0].join(", ") : "…")];
         if (nd[6][1].length) lines.push("reaches " + nd[6][1].join(", "));
@@ -2365,6 +2370,9 @@
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
     switch (nd[0]) {
       case "initial": case "final": case "merge": return [lh, lh];
+      // A return is an end with what it returns beside it: room on both
+      // sides keeps the end in the middle of its column.
+      case "return": return [lh + 2 * (returnLabel(nd).length * cw + p), lh];
       case "decision": return [1.6 * lh, 1.6 * lh];
       case "port": return [0.7 * lh, 0.7 * lh];
       case "pipeline": return pipelineGeometry(nd).size;
@@ -2671,9 +2679,21 @@
       if (join) geo.nodes[g.join] = { x: 0, y: my, w: js[0], h: js[1] };
       b.ends.forEach(function (e) {
         var pts = e.pts.slice(0, -1), last = e.pts[e.pts.length - 1];
+        // An end that runs round the side of the body goes from its
+        // outermost piece straight down into the merge's corner on that
+        // side, without turning back towards the middle first.
+        var far = -1;
+        pts.forEach(function (q, i) { if (far < 0 || Math.abs(q[0]) >= Math.abs(pts[far][0]) - 1e-6) far = i; });
+        if (join && far > 0 && Math.abs(pts[far][0]) > js[0] / 2) {
+          var sx = pts[far][0] > 0 ? 1 : -1;
+          pts = pts.slice(0, far + 1).concat([[pts[far][0], my], [sx * js[0] / 2, my]]);
+          geo.edges.push({ pts: pts, guard: e.guard, to: g.join, label: e.label, anchor: e.anchor });
+          return;
+        }
         pts.push([last[0], bottom]);
         if (Math.abs(last[0]) > 1e-6) pts.push([0, bottom]);
-        geo.edges.push(join ? { pts: pts, guard: e.guard, to: g.join } : { pts: pts, guard: e.guard, plain: true, to: -1 });
+        geo.edges.push(join ? { pts: pts, guard: e.guard, to: g.join, label: e.label, anchor: e.anchor }
+          : { pts: pts, guard: e.guard, plain: true, to: -1, label: e.label, anchor: e.anchor });
       });
       var leftX = Math.min(-hw / 2, b.minX) - clear;
       var past = join ? [[leftX, my], [-js[0] / 2, my]] : [[leftX, bottom], [0, bottom]];
@@ -2717,6 +2737,7 @@
     var b = { geo: { nodes: {}, edges: [], objects: [] }, ends: [], minX: bx, maxX: bx, maxY: top };
     var grow = function (x1, y2, x2) { b.minX = Math.min(b.minX, x1); b.maxX = Math.max(b.maxX, x2); b.maxY = Math.max(b.maxY, y2); };
     var copy = function (m) { var c = {}; Object.keys(m).forEach(function (k) { c[k] = m[k]; }); c.x = m.x + dx; c.y = m.y + dy; return c; };
+    var shift = function (q) { return q ? [q[0] + dx, q[1] + dy] : null; };
     g.body.forEach(function (v2) {
       var c = copy(sl.nodes[idx[v2]]);
       b.geo.nodes[v2] = c;
@@ -2733,11 +2754,11 @@
       var pts = e.pts.map(function (q) { return [q[0] + dx, q[1] + dy]; });
       if (e.to === exit) {
         var v3 = g.body.filter(function (u) { var m = b.geo.nodes[u]; return Math.abs(m.x - pts[0][0]) < 1e-6 && Math.abs(m.y + m.h / 2 - pts[0][1]) < 1e-6; })[0];
-        b.ends.push({ pts: pts, guard: e.guard, v: v3, from: has(v3) ? b.geo.nodes[v3] : null });
+        b.ends.push({ pts: pts, guard: e.guard, v: v3, from: has(v3) ? b.geo.nodes[v3] : null, label: shift(e.label), anchor: e.anchor });
         return;
       }
       pts.forEach(function (q) { grow(q[0], q[1], q[0]); });
-      b.geo.edges.push({ pts: pts, guard: e.guard, to: g.body[e.to - 1] });
+      b.geo.edges.push({ pts: pts, guard: e.guard, to: g.body[e.to - 1], label: shift(e.label), anchor: e.anchor });
     });
     // Into the body, straight down from the head.
     b.geo.edges.push({ pts: [[bx, top - (g.kind === "loop" ? 1.6 : 2.4) * metrics.line_height], [bx, top]], guard: g.entry[2], to: g.entry[1] });
@@ -3090,6 +3111,14 @@
       var k = laneOf[key], f2 = 0.25 + 0.5 * Math.abs(k) / (backs + 1);
       var X = k > 0 ? cx0 + maxX + k * LANE : cx0 + minX + k * LANE, gs = cy0 + rowBottom[layer[u]] + GAP_Y * f2, gt = cy0 + rowTop[layer[v]] - GAP_Y * f2;
       var tx = cx0 + xs[v];
+      // Back into the head of a loop (a merge), into its corner on the
+      // lane's side, apart from the flow that comes in from above.
+      if (v < n && nodes[v][0] === "merge") {
+        var cy = cy0 + ys[v], corner = tx + (k > 0 ? 1 : -1) * info[v].w / 2;
+        var side = [[sx, bottom(u)], [sx, gs], [X, gs], [X, cy], [corner, cy]];
+        flat(side, 1, layer[u], true, false, 0);
+        return side;
+      }
       var pts = [[sx, bottom(u)], [sx, gs], [X, gs], [X, gt], [tx, gt], [tx, top(v)]];
       flat(pts, 1, layer[u], true, false, 0);
       flat(pts, 3, layer[v] - 1, false, true, 0);
@@ -3126,8 +3155,9 @@
       var chain = chains[q];
       if (!chain) return;
       var pts = back[q] ? laneRoute(e[0], e[1], cx0 + xs[e[0]], "e" + q) : chainRoute(chain, cx0 + xs[chain[0]], bottom(chain[0]), 0.5);
-      lay.edges.push({ pts: pts, guard: e[2], to: e[1] });
+      lay.edges.push({ pts: pts, guard: e[2], to: e[1], from: e[0] });
     });
+    guardsAtStart(lay.edges);
 
     // A protected region: dashed outlines round its nodes, wider round the
     // regions it holds; one outline for as many of them as no other node
@@ -3425,9 +3455,12 @@
     if (kind === "creation") { drawCreation(nd, nn, g, showText, pick); if (nd[3] !== "step") drawBlockPorts(nn, g, pick); return; }
     if (kind === "port") { if (nd[2] !== "inner") D.rect(g, x - w / 2, y - h / 2, w, h, { "class": "act-port" }).__pick = pick; return; }
     if (kind === "initial") { D.circle(g, x, y, h / 2, { "class": "act-initial" }).__pick = pick; return; }
-    if (kind === "final") {
+    if (kind === "final" || kind === "return") {
       D.circle(g, x, y, h / 2, { "class": "act-final" + mark(pick) }).__pick = pick;
       D.circle(g, x, y, h / 4, { "class": "act-initial" }).__pick = pick;
+      if (kind === "return" && showText && returnLabel(nd)) {
+        D.text({ x: x + h / 2 + p, y: y + f / 2 - 2, "class": "line act-return" }, g, returnLabel(nd), ACTIVITY_COLS).__pick = pick;
+      }
       return;
     }
     if (kind === "merge" || kind === "decision") {
@@ -3506,6 +3539,31 @@
     var x0 = nn.x - geo.fw / 2, y0 = nn.y - nn.h / 2 + f[0];
     var rh = f[2][6] ? PIPE_RECEIVE * lh : 0;
     return [x0 + p, y0 + 2.7 * lh, geo.fw - 2 * p, f[1] - 2.7 * lh - p - rh];
+  }
+
+  // The guards of the edges out of each decision stand where the edges
+  // leave it, not where they arrive: beside the piece that turns left or
+  // right, and the one that goes straight on on the side no other takes.
+  function guardsAtStart(edges) {
+    var p = metrics.padding, lh = metrics.line_height, by = {};
+    edges.forEach(function (e) {
+      if (e.guard && !e.label && has(e.from)) (by[e.from] = by[e.from] || []).push(e);
+    });
+    Object.keys(by).forEach(function (u) {
+      var out = by[u], used = {};
+      var side = function (e) {
+        var x0 = e.pts[0][0];
+        for (var i = 1; i < e.pts.length; i++) if (Math.abs(e.pts[i][0] - x0) > 1e-6) return e.pts[i][0] < x0 ? -1 : 1;
+        return 0;
+      };
+      out.forEach(function (e) { e.side = side(e); used[e.side] = true; });
+      out.forEach(function (e) {
+        var s = e.side || (used[1] ? -1 : 1), q = e.pts[0];
+        e.label = [q[0] + s * p, q[1] + 0.9 * lh];
+        if (s < 0) e.anchor = "end";
+      });
+    });
+    edges.forEach(function (e) { delete e.from; delete e.side; });
   }
 
   // An edge of a flow, moved by (ox, oy): its arrow ends on the port of a

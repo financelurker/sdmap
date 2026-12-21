@@ -22,7 +22,12 @@ technology gets activities for its code by providing three things:
    `throw`, `final`, ...), edges with guards and protected regions, in
    the format of the specification's
    [Control flow](../spec/docs/data-model.md#control-flow) section. Give
-   each node the source `line` where the code has one. A function
+   each node the source `line` where the code has one. Keep each
+   `return` as a node, with its `value` where the analyzer knows it:
+   the web map draws every return as an end of its own. Where a branch
+   of a decision has no other step (a loop body that only adds up), give
+   it an `update` node naming the local `variables` it changes, so that
+   the branch does not vanish into the decision. A function
    without code (abstract, native, generated at run time) has no
    `control_flow`.
 2. **`calls` links** from the function to each function it calls, in
