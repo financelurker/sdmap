@@ -141,6 +141,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Creating an anonymous class no longer searches all elements of the map
+  for the methods it declares: they are gathered once per output. On a
+  map with many anonymous classes this took about half of the time of
+  writing the web map.
 - The note under a step with a method reference reads
   `PriceClient.reprice(Item)`, no longer `PriceClient.reprice(Item)()`.
 - The output no longer aborts the VM (`literal_alloc: Cannot allocate`)

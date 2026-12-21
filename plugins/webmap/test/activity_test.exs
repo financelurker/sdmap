@@ -365,6 +365,8 @@ defmodule SdmapWebmap.ActivityTest do
       }
       |> Map.put(:classes, %{anon.id => "c-anon"})
 
+    e = Map.put(e, :anonymous, Activity.anonymous_classes(e.by_key))
+
     flow = straight([%{"kind" => "create", "class" => "com.x.Svc$1", "line" => 1}])
     label = "new Runnable { run() }"
     opens = ["c-anon", Activity.key(run, e)]

@@ -678,7 +678,8 @@ defmodule SdmapWebmap.Uml do
       effects: Activity.effects(full_links, ctx.by_id, implementations),
       offered: Activity.offered(full_links, ctx.by_id),
       aspects: ctx.aspects,
-      requests: ctx.requests
+      requests: ctx.requests,
+      anonymous: Activity.anonymous_classes(by_key)
     }
 
     found =
