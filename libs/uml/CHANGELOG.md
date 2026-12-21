@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapUml.Lambdas.receivers/1`: the call that gets each lambda and
   method reference of a control flow.
+- `SdmapUml.Dispatch`: in a lambda's body, a call on no field of its own
+  is narrowed by the field read where the lambda is created
+  (`Optional.ofNullable(strategies.get(key)).map(s -> s.run(in))` runs
+  only the beans of `strategies`).
 - `SdmapUml.Dispatch`: a call on `this` runs the methods of the caller's
   class and below, or of the class given to `targets/6`, never a lambda.
   `variants/1` names, for each method that makes such a call, the classes

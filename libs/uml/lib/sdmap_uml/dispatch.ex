@@ -28,6 +28,11 @@ defmodule SdmapUml.Dispatch do
       implements or extends the receiver with other ones is left out.
       Type variables and wildcards narrow nothing.
 
+  In the body of a lambda, a call on no field of its own is narrowed by
+  the field read on the line that creates the lambda, before it
+  (`strategies.get(key)` in `Optional.ofNullable(strategies.get(key)).map(s -> s.run(in))`):
+  the lambda's parameter usually comes from there.
+
   A call on no field and no known receiver, in a method that creates
   lambdas that implement the called method itself, is made on one of
   them: its targets are those lambdas alone.
@@ -50,7 +55,8 @@ defmodule SdmapUml.Dispatch do
           children: %{String.t() => [String.t()]},
           beans: MapSet.t(String.t()),
           injects: MapSet.t({String.t(), String.t()}),
-          implementations: %{String.t() => [Element.t()]}
+          implementations: %{String.t() => [Element.t()]},
+          created: %{String.t() => {Element.t(), non_neg_integer()}}
         }
 
   @typedoc "A target: the class of the object (nil for a lambda) and the method that runs."
@@ -88,8 +94,21 @@ defmodule SdmapUml.Dispatch do
       children: children,
       beans: beans,
       injects: injects,
-      implementations: implementations
+      implementations: implementations,
+      created: created(elements)
     }
+  end
+
+  # Where each lambda body is created: the method first by key, and the
+  # position of the lambda node in its flow.
+  defp created(elements) do
+    for %Element{type: "method"} = m <- Enum.sort_by(elements, & &1.key),
+        {%{"kind" => "call", "lambda" => true, "method" => key}, i} <-
+          Enum.with_index(flow_nodes(m.attributes)),
+        is_binary(key) and String.contains?(key, "#lambda$"),
+        reduce: %{} do
+      acc -> Map.put_new(acc, key, {m, i})
+    end
   end
 
   @doc """
@@ -339,7 +358,7 @@ defmodule SdmapUml.Dispatch do
   # Whether the call's field holds beans, and the type arguments it gives
   # the receiver (nil if none or no field).
   defp narrowing(index, at, caller, receiver) do
-    case feeding_field(index, at, caller, receiver) do
+    case feeding_field(index, at, caller, receiver) || creation_field(index, caller, receiver) do
       nil -> :none
       field -> {injected?(index, caller, field, receiver), type_arguments(field, receiver)}
     end
@@ -362,6 +381,20 @@ defmodule SdmapUml.Dispatch do
       |> Enum.find_value(&field_of(index, &1, receiver))
     else
       _ -> nil
+    end
+  end
+
+  # In a lambda's body, the field read where the lambda is created.
+  defp creation_field(_index, nil, _receiver), do: nil
+
+  defp creation_field(index, %Element{key: key}, receiver) do
+    case index.created[key] do
+      {creator, i} ->
+        node = Enum.at(flow_nodes(creator.attributes), i)
+        feeding_field(index, {node, i}, creator, receiver)
+
+      nil ->
+        nil
     end
   end
 
