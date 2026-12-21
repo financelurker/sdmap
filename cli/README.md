@@ -554,6 +554,8 @@ error: the JAR does not match the pinned revision (it is sha256:…) [revision_m
 | Analyzer | `grpc_java` | [`sdmap_grpc_java`](../plugins/grpc_java/) |
 | Analyzer | `grpc_spring` | [`sdmap_grpc_spring`](../plugins/grpc_spring/) |
 | Analyzer | `lognet_grpc` | [`sdmap_lognet_grpc`](../plugins/lognet_grpc/) |
+| Connector | `otp_release` | [`sdmap_beam_analyzer`](../plugins/beam/) |
+| Analyzer | `beam` | [`sdmap_beam_analyzer`](../plugins/beam/) |
 | Connector | `sdmap` | [`sdmap`](../plugins/map_references/) |
 | Analyzer | `sdmap` | [`sdmap`](../plugins/map_references/) |
 | Inferencer | `similarity` | [`sdmap_similarity`](../plugins/similarity/) |

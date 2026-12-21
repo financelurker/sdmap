@@ -81,7 +81,11 @@ Analyzers start on their own when they apply: `jar` for a JAR source, then
 (`net.devh`), `lognet_grpc` if it uses LogNet's starter, `grpc_fallback`
 after them if code calls gRPC stubs whose channel none of them resolves
 (it links those calls to the gRPC method in an unknown namespace, which may
-reach any service of the map that serves it), and so on. The map lists every analyzer
+reach any service of the map that serves it), and so on. `beam` applies to
+an OTP release, read by the connector `otp_release` from the folder that
+`mix release` or `rebar3 release` builds (`"options": {"path":
+"_build/prod/rel/my_app"}`): its applications, their dependencies, modules
+and exported functions. The map lists every analyzer
 with its version and whether it ran. To keep one from running, or to give it
 options, add it to `analyzers`:
 

@@ -44,6 +44,7 @@ defmodule SdmapCli.MixProject do
       {:sdmap_grpc_java, sdmap_dep("plugins/grpc_java", "~> 0.0.0-dev")},
       {:sdmap_grpc_spring, sdmap_dep("plugins/grpc_spring", "~> 0.0.0-dev")},
       {:sdmap_lognet_grpc, sdmap_dep("plugins/lognet_grpc", "~> 0.0.0-dev")},
+      {:sdmap_beam_analyzer, sdmap_dep("plugins/beam", "~> 0.0.0-dev")},
       {:sdmap_webmap, sdmap_dep("plugins/webmap", "~> 0.0.0-dev")},
       {:sdmap_mermaid, sdmap_dep("plugins/mermaid", "~> 0.0.0-dev")},
       {:sdmap_json, sdmap_dep("plugins/json", "~> 0.0.0-dev")},

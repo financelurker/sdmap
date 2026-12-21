@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The CLI bundles the connector `otp_release` and the analyzer `beam`,
+  which map an OTP release.
 - The CLI bundles the analyzer `grpc_fallback`.
 
 - `query chain` and `diagram sequence` pass the producer interceptors of

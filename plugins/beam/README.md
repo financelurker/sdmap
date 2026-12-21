@@ -1,0 +1,71 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# BEAM plugin (`sdmap_beam_analyzer`)
+
+Maps an OTP release, as `mix release` or `rebar3 release` builds it: its
+applications, their modules and the functions they export, read from the
+`.app`, `.rel` and `.beam` files through
+[`sdmap_beam`](../../libs/beam/). Nothing in the release is executed or
+loaded.
+
+| Plugin | Type | Does |
+|---|---|---|
+| `SdmapBeamAnalyzer.Connector` | connector `otp_release` | Delivers the files of a release folder that describe its applications and modules |
+| `SdmapBeamAnalyzer.Analyzer` | analyzer `beam` | Builds the release's elements and the links between its applications |
+
+## What it finds
+
+The elements follow the spec's
+[attributes of BEAM elements](../../spec/docs/data-model.md#attributes-of-beam-elements):
+
+| Element | From |
+|---|---|
+| `artifact` (layout `otp-release`) | The release: name and version from `releases/<version>/<name>.rel` for the version in `releases/start_erl.data`, and its ERTS version |
+| `library` | Each application with an `.app` file, with its version, description and the applications it needs. Applications that Erlang/OTP or Elixir ship get `otp: true` and no further elements |
+| `namespace` | The module name prefixes of an application's modules |
+| `unit` | Each module, with its `kind` (module, struct, exception, protocol, implementation, behaviour), behaviours and source file |
+| `function` | Each exported function and macro |
+
+Each application gets a `depends_on` link to every application it needs
+that the release holds.
+
+A file that cannot be read, a module that two applications hold and a
+module that its application does not list are reported as warnings; the
+rest of the release is still mapped. Functions that a module does not
+export, line numbers and calls need the `Code` chunk and are not mapped
+yet.
+
+## Configuration
+
+The connector reads the folder that `path` names, relative to the
+configuration file:
+
+```json
+{"sources": [{"type": "otp_release", "path": "_build/prod/rel/my_app"}]}
+```
+
+It reads only `releases/start_erl.data`, `releases/*/*.rel` and
+`lib/*/ebin/*.app|*.beam`, never the runtime or `priv/`. A symbolic link
+among them is an error. The analyzer starts on its own for every
+`otp_release` source and has no options.
+
+## Test fixture
+
+`test/fixtures/sample-release/` holds a small release of an Elixir and an
+Erlang application, built from `src/`. Rebuild or verify it with Erlang/OTP
+and Elixir of `.tool-versions`:
+
+```sh
+test/fixtures/sample-release/build.sh          # rebuild
+test/fixtures/sample-release/build.sh --check  # compare with a fresh build
+```
+
+After a change to the analyzer, update the golden file with
+`SDMAP_UPDATE_GOLDEN=1 mix test` and review its diff.
+
+## License
+
+[AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt)

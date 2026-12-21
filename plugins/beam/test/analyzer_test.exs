@@ -1,0 +1,166 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapBeamAnalyzer.AnalyzerTest do
+  use ExUnit.Case, async: true
+
+  import SdmapBeamAnalyzer.TestHelper
+
+  alias SdmapBeamAnalyzer.Analyzer
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.CanonicalJson
+
+  @golden Path.expand("golden/sample-release.jsonl", __DIR__)
+
+  defp canonical(contribution) do
+    elements = contribution.elements |> Enum.sort_by(& &1.id) |> Enum.map(&Element.to_json/1)
+    links = contribution.links |> Enum.sort_by(&Link.sort_key/1) |> Enum.map(&Link.to_json/1)
+
+    diagnostics =
+      for d <- Enum.sort_by(contribution.diagnostics, &{&1.location, &1.code}) do
+        %{
+          "severity" => Atom.to_string(d.severity),
+          "code" => Atom.to_string(d.code),
+          "message" => d.message,
+          "location" => d.location
+        }
+      end
+
+    Enum.map_join(elements ++ links ++ diagnostics, &(CanonicalJson.encode!(&1) <> "\n"))
+  end
+
+  defp by_key(contribution, type, key),
+    do: Enum.find(contribution.elements, &(&1.type == type and &1.key == key))
+
+  test "matches the golden file for the sample release" do
+    {:ok, contribution} = Analyzer.analyze(input())
+    actual = canonical(contribution)
+
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "reads the release, its applications and their dependencies" do
+    {:ok, c} = Analyzer.analyze(input())
+
+    artifact = by_key(c, "artifact", "artifact")
+    assert artifact.name == "sample 0.1.0"
+    assert artifact.layers == ["elixir", "erlang"]
+
+    assert artifact.attributes == %{
+             "layout" => "otp-release",
+             "release" => "sample",
+             "version" => "0.1.0",
+             "erts_version" => "17.1.3"
+           }
+
+    greeter = by_key(c, "library", "path:lib/greeter-0.1.0")
+    assert greeter.parent == artifact.id
+    assert greeter.attributes["applications"] == ["counter", "elixir", "kernel", "stdlib"]
+    assert by_key(c, "library", "path:lib/kernel-11.0.5").attributes["otp"] == true
+
+    depends =
+      for l <- c.links,
+          l.from == greeter.id,
+          do: Enum.find(c.elements, &(&1.id == l.to)).attributes["application"]
+
+    assert Enum.sort(depends) == ["counter", "elixir", "kernel", "stdlib"]
+  end
+
+  test "reads modules into namespaces of their library, with their exported functions" do
+    {:ok, c} = Analyzer.analyze(input())
+
+    hello = by_key(c, "unit", "Greeter.Hello")
+    namespace = Enum.find(c.elements, &(&1.id == hello.parent))
+    assert namespace.key == "greeter/Greeter"
+    assert namespace.parent == by_key(c, "library", "path:lib/greeter-0.1.0").id
+
+    assert hello.attributes == %{
+             "kind" => "module",
+             "behaviours" => ["Greeter"],
+             "source_file" => "lib/greeter.ex"
+           }
+
+    functions = for e <- c.elements, e.parent == hello.id, do: {e.key, e.attributes["kind"]}
+
+    assert Enum.sort(functions) == [
+             {"Greeter.Hello#greet/1", "function"},
+             {"Greeter.Hello#shout/1", "macro"},
+             {"Greeter.Hello#uses_secret/0", "function"}
+           ]
+
+    kinds = for e <- c.elements, e.type == "unit", into: %{}, do: {e.key, e.attributes["kind"]}
+
+    assert kinds == %{
+             "Greeter" => "behaviour",
+             "Greeter.Hello" => "module",
+             "Greeter.Point" => "struct",
+             "Greeter.Failure" => "exception",
+             "Greeter.Size" => "protocol",
+             "Greeter.Size.List" => "implementation",
+             "counter_server" => "module"
+           }
+
+    server = by_key(c, "unit", "counter_server")
+    assert server.layers == ["erlang"]
+    assert Enum.find(c.elements, &(&1.id == server.parent)).key == "counter/(default namespace)"
+    assert c.diagnostics == []
+  end
+
+  test "gives the same result whatever the order of the items" do
+    base = input()
+    {:ok, expected} = Analyzer.analyze(base)
+    [source] = base.sources
+
+    for order <- [&Enum.reverse/1, &rotate(&1, 3), &rotate(&1, 7)] do
+      {:ok, other} =
+        Analyzer.analyze(%{base | sources: [%{source | items: order.(source.items)}]})
+
+      assert canonical(other) == canonical(expected)
+    end
+  end
+
+  defp rotate(list, n), do: Enum.drop(list, n) ++ Enum.take(list, n)
+
+  test "reports broken files as warnings and analyzes the rest" do
+    files =
+      files(release())
+      |> Map.put("lib/greeter-0.1.0/ebin/Elixir.Greeter.Point.beam", "not a BEAM file")
+      |> Map.put("lib/counter-0.2.0/ebin/counter.app", "{application, counter")
+      |> Map.put(
+        "lib/greeter-0.1.0/ebin/Elixir.Extra.beam",
+        File.read!(Path.join(release(), "lib/greeter-0.1.0/ebin/Elixir.Greeter.Hello.beam"))
+      )
+
+    {:ok, c} = Analyzer.analyze(input(files))
+
+    assert Enum.map(
+             Enum.sort_by(c.diagnostics, & &1.location["item"]),
+             &{&1.code, &1.location["item"]}
+           ) == [
+             {:unreadable_application, "lib/counter-0.2.0/ebin/counter.app"},
+             {:duplicate_module, "lib/greeter-0.1.0/ebin/Elixir.Greeter.Hello.beam"},
+             {:unreadable_module, "lib/greeter-0.1.0/ebin/Elixir.Greeter.Point.beam"}
+           ]
+
+    assert by_key(c, "unit", "Greeter.Hello")
+    refute by_key(c, "library", "path:lib/counter-0.2.0")
+  end
+
+  test "reports a release without applications" do
+    assert {:ok, c} = Analyzer.analyze(input(%{"releases/start_erl.data" => "17.1.3 0.1.0\n"}))
+    assert [%{code: :no_applications}] = c.diagnostics
+    assert [%{type: "artifact", name: "release 0.1.0"}] = c.elements
+  end
+
+  test "has no options and applies to otp_release sources" do
+    assert Analyzer.validate_options(%{}) == :ok
+
+    assert Analyzer.validate_options(%{"x" => 1}) ==
+             {:error, [{"/x", "is not an option of the beam analyzer"}]}
+
+    assert Analyzer.applies?(input())
+  end
+end

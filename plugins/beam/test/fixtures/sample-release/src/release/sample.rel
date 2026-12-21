@@ -1,0 +1,6 @@
+%% SPDX-FileCopyrightText: 2026 financelurker
+%% SPDX-License-Identifier: AGPL-3.0-only
+{release,{"sample","0.1.0"},
+         {erts,"17.1.3"},
+         [{kernel,"11.0.5"},{stdlib,"8.1.3"},{elixir,"1.20.5"},
+          {counter,"0.2.0"},{greeter,"0.1.0"}]}.
