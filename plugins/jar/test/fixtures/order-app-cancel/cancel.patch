@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# Lets customers cancel an order: POST /orders/{id}/cancel deletes the order
+# and publishes orders.cancelled. Applied to ../order-app by build.sh.
+
+diff -ruN a/app/src/io/sdmap/orders/order/OrderController.java b/app/src/io/sdmap/orders/order/OrderController.java
+--- a/app/src/io/sdmap/orders/order/OrderController.java
++++ b/app/src/io/sdmap/orders/order/OrderController.java
+@@ -27,4 +27,11 @@
+         }
+         return service.place(request) ? "placed" : "failed";
+     }
++
++    @PostMapping("/{id}/cancel")
++    public String cancel(String id) {
++        audit.record(id);
++        service.cancel(id);
++        return "cancelled";
++    }
+ }
+diff -ruN a/app/src/io/sdmap/orders/order/OrderEvents.java b/app/src/io/sdmap/orders/order/OrderEvents.java
+--- a/app/src/io/sdmap/orders/order/OrderEvents.java
++++ b/app/src/io/sdmap/orders/order/OrderEvents.java
+@@ -19,6 +19,10 @@
+         kafka.send("orders.placed", order);
+     }
+ 
++    public void cancelled(String order) {
++        kafka.send("orders.cancelled", order);
++    }
++
+     public void rejected(String order) {
+         kafka.send("orders.rejected", order);
+     }
+diff -ruN a/app/src/io/sdmap/orders/order/OrderService.java b/app/src/io/sdmap/orders/order/OrderService.java
+--- a/app/src/io/sdmap/orders/order/OrderService.java
++++ b/app/src/io/sdmap/orders/order/OrderService.java
+@@ -48,4 +48,9 @@
+         }
+         return true;
+     }
++
++    public void cancel(String order) {
++        orders.cancel(order);
++        events.cancelled(order);
++    }
+ }
+diff -ruN a/app/src/io/sdmap/orders/order/Orders.java b/app/src/io/sdmap/orders/order/Orders.java
+--- a/app/src/io/sdmap/orders/order/Orders.java
++++ b/app/src/io/sdmap/orders/order/Orders.java
+@@ -18,4 +18,8 @@
+     public void save(String order) {
+         jdbc.update("INSERT INTO orders (body) VALUES (?)", order);
+     }
++
++    public void cancel(String order) {
++        jdbc.update("DELETE FROM orders WHERE body = ?", order);
++    }
+ }
