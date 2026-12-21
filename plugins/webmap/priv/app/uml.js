@@ -1751,7 +1751,7 @@
       case "create": case "object": case "step": return [nd[2] || ""];
       case "action": return [nd[2] || ""];
       case "lambda": return [nd[2] ? "λ: " + nd[2] : "λ"];
-      case "pipeline": case "loop": return [nd[2] || ""];
+      case "pipeline": case "loop": case "fill": return [nd[2] || ""];
       case "throw": return ["throw"];
       case "internal":
         var lines = ["internal: " + (nd[6][0].length ? nd[6][0].join(", ") : "…")];
@@ -2289,6 +2289,7 @@
       case "initial": case "final": case "merge": return [lh, lh];
       case "decision": return [1.6 * lh, 1.6 * lh];
       case "pipeline": return pipelineGeometry(nd).size;
+      case "fill": return fillGeometry(nd).size;
       default:
         var cols = 4;
         nodeLines(nd).forEach(function (l) { cols = Math.max(cols, Math.min(ACTIVITY_COLS, l.length)); });
@@ -3020,6 +3021,7 @@
       }
       if (open) open();
       if (a.nodes[i][0] === "pipeline" && showText) pipelineOpenings(a.nodes[i], nn, inner);
+      if (a.nodes[i][0] === "fill") fillCalls(a.nodes[i], nn, inner, g, showText, around);
     });
     lay.objects.forEach(function (o) {
       if (flowNodes >= FLOW_MAX_NODES || !visible(o.x, o.y, o.w, o.h)) return;
@@ -3062,6 +3064,7 @@
     var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var x = nn.x, y = nn.y, w = nn.w, h = nn.h, kind = nd[0];
     if (kind === "pipeline") { drawPipeline(nd, nn, g, showText, pick); return; }
+    if (kind === "fill") { drawFill(nd, nn, g, showText, pick); return; }
     if (kind === "initial") { D.circle(g, x, y, h / 2, { "class": "act-initial" }).__pick = pick; return; }
     if (kind === "final") {
       D.circle(g, x, y, h / 2, { "class": "act-final" + mark(pick) }).__pick = pick;
@@ -3218,6 +3221,247 @@
       var open = activityOpening(refFile(inner.h, st[5]), refKey(st[5]), "λ", area, sub);
       if (open) open();
     });
+  }
+
+  // ---- Filling objects ----
+
+  // A block that fills an object (a builder, setters on a new object) is
+  // a frame "✎ Fill <type>" that the flow enters and leaves by a port,
+  // with a step per attribute, "attribute ← value" ("+=" where it adds
+  // elements), in the order of the code: [title, ins, outs, parts], each
+  // part ["step", attribute, value, calls, tail, uses, op], ["call", call] or ["guard", condition, [[guard,
+  // parts], …]]. A step whose value calls something holds those calls,
+  // drawn and opened as anywhere else; a call that feeds several steps
+  // stands before them, its result flowing into each. Its geometry, in
+  // the node's own units from its top centre, is the same at every zoom
+  // level.
+  var FILL_GAP = 1.6, FILL_CLEAR = 2;
+
+  // A call in a block: an internal step of one call stands for that call,
+  // with the rake where it opens an activity.
+  function fillCall(nd) {
+    var x = nd[6];
+    if (nd[0] === "internal" && x[2].length === 1 && !x[1].length) return { label: x[2][0][0], ref: x[2][0][1], nd: nd };
+    return { nd: nd };
+  }
+
+  function fillCallSize(c) {
+    if (!c.label) return nodeSize(c.nd);
+    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
+    return [(Math.min(ACTIVITY_COLS, c.label.length) + 4) * cw + 2 * p, 2.2 * lh];
+  }
+
+  function fillGeometry(nd) {
+    if (nd.__fill) return nd.__fill;
+    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
+    var g = { boxes: [], calls: [], lines: [], texts: [], diamonds: [], data: [], shared: [] };
+    var content = fillParts(nd[6], g, 0);
+    var head = 2.2 * lh, port = 0.7 * lh, side = FILL_CLEAR * lh + g.shared.length * 1.2 * lh;
+    // The title, at the left, ends clear of the flow down the middle.
+    var w = Math.max(content.w + 2 * side, 2 * (p + ((nd[2] || "").length + 2) * cw + lh));
+    // From the port at the top down to the first part, from the last to
+    // the port at the bottom.
+    var y0 = head + FILL_GAP * lh, h = y0 + content.h + FILL_GAP * lh + port;
+    g.offset = y0;
+    g.size = [w, h];
+    g.right = content.w / 2 + FILL_CLEAR * lh / 2;
+    g.first = content.inY + y0;
+    g.last = content.outY + y0;
+    g.port = port;
+    nd.__fill = g;
+    return g;
+  }
+
+  // Lays out parts one below the other around x = 0 from y = 0: returns
+  // their width, height and where the flow enters and leaves them.
+  function fillParts(parts, g, depth) {
+    var lh = metrics.line_height, y = 0, w = 0, prevOut = null, inY = 0;
+    parts.forEach(function (part, j) {
+      if (j) y += FILL_GAP * lh;
+      var r = fillPart(part, g, y, depth);
+      w = Math.max(w, r.w);
+      if (prevOut !== null) g.lines.push([0, prevOut, 0, r.inY]);
+      else inY = r.inY;
+      prevOut = r.outY;
+      y = r.bottom;
+    });
+    return { w: w, h: y, inY: inY, outY: prevOut === null ? 0 : prevOut };
+  }
+
+  function fillPart(part, g, y, depth) {
+    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
+    if (part[0] === "call") {
+      var c = fillCall(part[1]), s = fillCallSize(c);
+      c.box = [-s[0] / 2, y, s[0], s[1]];
+      g.calls.push(c);
+      g.shared.push(c);
+      return { w: s[0], inY: y, outY: y + s[1], bottom: y + s[1] };
+    }
+    if (part[0] === "guard") return fillGuard(part, g, y, depth);
+    var name = part[1], value = part[2], calls = part[3], tail = part[4], op = part[6] || "←";
+    var shared = Array.isArray(value) ? value[0] : null;
+    var text = has(value) && shared === null ? value : null;
+    if (!calls.length) {
+      var label = name + " " + op + " " + (shared !== null ? fillSharedLabel(g, shared) : text || "");
+      var bw = (label.length + 4) * cw;
+      g.boxes.push({ box: [-bw / 2, y, bw, 2 * lh], text: label, step: true });
+      if (shared !== null) g.data.push({ from: shared, to: [bw / 2, y + lh] });
+      part[5].forEach(function (u) { if (u[0] === -1) g.data.push({ from: u[1], to: [bw / 2, y + lh] }); });
+      return { w: bw, inY: y, outY: y + 2 * lh, bottom: y + 2 * lh };
+    }
+    // A container: the attribute, then its calls, then what is left of the
+    // expression below them.
+    var top = y, cy = y + 2 * lh, cwMax = 0, first = null, last = null;
+    var rest = tail || (text && text !== "computed" ? null : text);
+    calls.forEach(function (nd, j) {
+      if (j) cy += 1.2 * lh;
+      var c = fillCall(nd), s = fillCallSize(c);
+      c.box = [-s[0] / 2, cy, s[0], s[1]];
+      g.calls.push(c);
+      if (last !== null) g.lines.push([0, last, 0, cy]);
+      if (first === null) first = cy;
+      last = cy + s[1];
+      cwMax = Math.max(cwMax, s[0]);
+      part[5].forEach(function (u) { if (u[0] === j) g.data.push({ from: u[1], to: [s[0] / 2, cy + s[1] / 2] }); });
+      cy += s[1];
+    });
+    if (rest) cy += 1.4 * lh;
+    var bw2 = Math.max(cwMax + 2 * FILL_CLEAR * lh, (name.length + 6) * cw, rest ? (rest.length + 4) * cw : 0);
+    var bottom = cy + lh;
+    g.boxes.push({ box: [-bw2 / 2, top, bw2, bottom - top], head: name + " " + op, rest: rest, restY: cy - 0.3 * lh });
+    part[5].forEach(function (u) { if (u[0] === -1) g.data.push({ from: u[1], to: [bw2 / 2, top + lh] }); });
+    return { w: bw2, inY: first, outY: last, bottom: bottom, through: [last, bottom] };
+  }
+
+  function fillSharedLabel(g, k) {
+    var c = g.shared[k];
+    return c ? c.label || nodeText(c.nd)[0] || "…" : "…";
+  }
+
+  // A condition: its diamond, a column for each branch that holds parts
+  // and a way around for one that holds none, joined again by a merge.
+  function fillGuard(part, g, y, depth) {
+    var lh = metrics.line_height, d = 1.6 * lh, cond = part[1] || "…";
+    var columns = part[2].map(function (b) {
+      var sub = { boxes: g.boxes, calls: g.calls, lines: [], texts: g.texts, diamonds: g.diamonds, data: g.data, shared: g.shared };
+      var mark = fillMark(g);
+      var r = b[1].length ? fillParts(b[1], sub, depth + 1) : null;
+      return { guard: b[0], r: r, sub: sub, mark: mark, end: fillMark(g) };
+    });
+    var full = columns.filter(function (c) { return c.r; });
+    var gap = 2 * FILL_CLEAR * lh, total = 0;
+    full.forEach(function (c, j) { total += c.r.w + (j ? gap : 0); });
+    var x = -total / 2, top = y + d + FILL_GAP * lh, height = 0;
+    full.forEach(function (c) {
+      c.x = x + c.r.w / 2;
+      x += c.r.w + gap;
+      height = Math.max(height, c.r.h);
+      fillShift(g, c.mark, c.end, c.x, top);
+      c.sub.lines.forEach(function (l) { g.lines.push(fillMoved(l, c.x, top)); });
+    });
+    var my = top + height + FILL_GAP * lh;
+    g.diamonds.push([0, y + d / 2, d], [0, my + d / 2, d]);
+    var left = -Math.max(total / 2, d / 2) - FILL_CLEAR * lh;
+    columns.forEach(function (c) {
+      var label = c.guard === "false" ? "[else]" : c.guard === "true" ? "[" + cond + "]" : c.guard ? "[" + c.guard + "]" : null;
+      if (c.r) {
+        g.lines.push({ pts: c.x ? [0, y + d, 0, y + d + lh / 2, c.x, y + d + lh / 2, c.x, top + c.r.inY] : [0, y + d, 0, top + c.r.inY], label: label });
+        g.lines.push({ pts: c.x ? [c.x, top + c.r.outY, c.x, my - lh / 2, 0, my - lh / 2, 0, my] : [0, top + c.r.outY, 0, my] });
+      } else {
+        g.lines.push({ pts: [-d / 2, y + d / 2, left, y + d / 2, left, my + d / 2, -d / 2, my + d / 2], label: label, left: true });
+      }
+    });
+    var w = 2 * Math.max(total / 2, d / 2) + 2 * FILL_CLEAR * lh + lh;
+    return { w: w, inY: y, outY: my + d, bottom: my + d };
+  }
+
+  function fillMark(g) { return [g.boxes.length, g.calls.length, g.data.length, g.diamonds.length]; }
+
+  // Moves what a branch placed between two marks by (dx, dy).
+  function fillShift(g, from, to, dx, dy) {
+    var i;
+    for (i = from[0]; i < to[0]; i++) { g.boxes[i].box[0] += dx; g.boxes[i].box[1] += dy; if (has(g.boxes[i].restY)) g.boxes[i].restY += dy; g.boxes[i].dx = (g.boxes[i].dx || 0) + dx; }
+    for (i = from[1]; i < to[1]; i++) { g.calls[i].box[0] += dx; g.calls[i].box[1] += dy; }
+    for (i = from[2]; i < to[2]; i++) { g.data[i].to = [g.data[i].to[0] + dx, g.data[i].to[1] + dy]; }
+    for (i = from[3]; i < to[3]; i++) { g.diamonds[i] = [g.diamonds[i][0] + dx, g.diamonds[i][1] + dy, g.diamonds[i][2]]; }
+  }
+
+  function fillMoved(l, dx, dy) {
+    var pts = Array.isArray(l) ? l : l.pts, moved = [];
+    for (var i = 0; i < pts.length; i += 2) moved.push(pts[i] + dx, pts[i + 1] + dy);
+    return Array.isArray(l) ? moved : { pts: moved, label: l.label, left: l.left };
+  }
+
+  function drawFill(nd, nn, g, showText, pick) {
+    var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
+    var geo = fillGeometry(nd), top = nn.y - nn.h / 2, left = nn.x - nn.w / 2, ox = nn.x, oy = top + geo.offset;
+    D.rect(g, left, top, nn.w, nn.h - geo.port / 2, { rx: p, "class": "act-node kind-fill" + mark(pick) }).__pick = pick;
+    if (showText) D.text({ x: left + p, y: top + 1.25 * lh, "class": "line act-text pipe-head" }, g, "✎ " + (nd[2] || ""), Math.floor((nn.w - 2 * p) / cw)).__pick = pick;
+    // The ports where the flow enters and leaves.
+    var q = geo.port;
+    D.rect(g, ox - q / 2, top - q / 2, q, q, { "class": "act-port" }).__pick = pick;
+    D.rect(g, ox - q / 2, top + nn.h - geo.port / 2 - q / 2, q, q, { "class": "act-port" }).__pick = pick;
+    geo.boxes.forEach(function (b) {
+      var bx = ox + b.box[0], by = oy + b.box[1];
+      D.rect(g, bx, by, b.box[2], b.box[3], { rx: p / 2, "class": b.step ? "act-node kind-step" : "fill-attr" }).__pick = pick;
+      if (!showText) return;
+      if (b.step) D.text({ x: ox + b.box[0] + b.box[2] / 2, y: by + lh * 1.25, "class": "line act-text", "text-anchor": "middle" }, g, b.text, 2 * ACTIVITY_COLS).__pick = pick;
+      else {
+        D.text({ x: bx + p, y: by + 1.25 * lh, "class": "line act-text fill-head" }, g, b.head, 2 * ACTIVITY_COLS).__pick = pick;
+        if (b.rest) D.text({ x: ox + (b.dx || 0) + p, y: oy + b.restY, "class": "line act-reaches" }, g, b.rest, 2 * ACTIVITY_COLS).__pick = pick;
+      }
+    });
+    D.line(g, [ox, top + q / 2, ox, top + geo.first], "act-edge", { end: "m-flow" });
+    D.line(g, [ox, top + geo.last, ox, top + nn.h - geo.port / 2 - q / 2], "act-edge", { end: "m-flow" });
+    geo.diamonds.forEach(function (dm) {
+      var x = ox + dm[0], y = oy + dm[1], h = dm[2];
+      D.poly("path", g, [x, y - h / 2, x + h / 2, y, x, y + h / 2, x - h / 2, y, x, y - h / 2], { "class": "act-decision" }).__pick = pick;
+    });
+    geo.lines.forEach(function (l) {
+      var pts = Array.isArray(l) ? l : l.pts, abs = [];
+      for (var i = 0; i < pts.length; i += 2) abs.push(ox + pts[i], oy + pts[i + 1]);
+      D.line(g, abs, "act-edge", { end: "m-flow" });
+      if (l.label && showText) {
+        var at = l.left ? { x: abs[2] + p, y: abs[3] - p } : { x: abs[0] + p, y: abs[1] + lh };
+        at["class"] = "line act-guard";
+        D.text(at, g, l.label, ACTIVITY_GUARD_COLS);
+      }
+    });
+    // The result of a call that feeds several steps flows into each.
+    geo.data.forEach(function (d, j) {
+      var c = geo.shared[d.from];
+      if (!c) return;
+      var lane = ox + geo.right + (d.from + 1) * 1.2 * lh;
+      var sx = ox + c.box[0] + c.box[2], sy = oy + c.box[1] + c.box[3] / 2;
+      D.line(g, [sx, sy, lane, sy, lane, oy + d.to[1], ox + d.to[0], oy + d.to[1]], "act-data fill-flow", { end: "m-data" });
+    });
+  }
+
+  // Draws the calls of a block, each as anywhere else: it opens its
+  // activity once large enough.
+  function fillCalls(nd, nn, inner, g, showText, around) {
+    var geo = fillGeometry(nd), ox = nn.x, oy = nn.y - nn.h / 2 + geo.offset;
+    geo.calls.forEach(function (c, j) {
+      var b = c.box, cn = { x: ox + b[0] + b[2] / 2, y: oy + b[1] + b[3] / 2, w: b[2], h: b[3] };
+      var sub = { h: inner.h, chain: inner.chain, path: inner.path + "/f" + j, unit: inner.unit, at: inner.at, view: inner.view };
+      var call = c.label ? [has(c.ref) ? "action" : "step", c.nd[1], c.label, null, [], [], c.ref] : c.nd;
+      sub.pick = c.label ? pickOf(sub.path, has(c.ref) ? keyElement(refKey(c.ref)) : inner.pick && inner.pick.element, has(c.ref) ? "zoom" : null) : nodePick(c.nd, sub.path, inner.pick && inner.pick.element);
+      var oa = openArea(cn);
+      nodeRects[sub.path] = [inner.at.x + oa[0] * inner.unit, inner.at.y + oa[1] * inner.unit, oa[2] * inner.unit, oa[3] * inner.unit];
+      var open = showText ? (c.label ? callOpening(call, cn, sub) : opening(c.nd, cn, sub)) : null;
+      if (!open || !around(cn.x - cn.w / 2, cn.y - cn.h / 2, cn.w, cn.h)) {
+        drawActivityNode(call, cn, g, showText && !open, sub.pick);
+        if (open) drawTag(call, cn, g).__pick = sub.pick;
+      }
+      if (open) open();
+    });
+  }
+
+  // A call of a block that opens the activity it calls, if it has one.
+  function callOpening(call, cn, sub) {
+    var area = openArea(cn);
+    if (!has(call[6]) || !bigEnough(area, sub.unit)) return null;
+    return activityOpening(refFile(sub.h, call[6]), refKey(call[6]), call[2], area, sub);
   }
 
   // ---- Zooming into calls ----
@@ -3564,6 +3808,7 @@
       return pickOf(node, has(body) ? body : owner, "zoom");
     }
     if (kind === "internal" || kind === "prepare") return pickOf(node, owner, extra && extra[2] && extra[2].length ? "zoom" : null);
+    if (kind === "fill") return pickOf(node, owner, "zoom");
     return pickOf(node, owner, null);
   }
 

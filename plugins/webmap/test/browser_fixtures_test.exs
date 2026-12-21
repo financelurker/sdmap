@@ -29,6 +29,10 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     * `otp-release`: the sample release of the BEAM plugin, an Elixir and
       an Erlang application whose code is inside their libraries
 
+    * `fills`: a bean that fills an object with a builder from getters,
+      another bean's call, a helper whose result feeds two attributes and
+      a ternary, as the data flow of the JAR analyzer names it
+
     * `aspects`: the sample app with cross-cutting behaviour: a security
       check and an audit filter on the owner pages, transactions on the
       owner service, a cache on the repository's lookup and a gRPC call
@@ -100,6 +104,11 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   test "writes a map of a bean that prepares and sends a gRPC message", %{dir: dir} do
     {elements, links} = messages_map()
     write(Path.join(dir, "messages"), "Messages", elements, links)
+  end
+
+  test "writes a map of a bean that fills an object with a builder", %{dir: dir} do
+    {elements, links} = fills_map()
+    write(Path.join(dir, "fills"), "Fills", elements, links)
   end
 
   test "writes the shop app, with entities, tables and projections", %{dir: dir} do
@@ -525,6 +534,130 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
     {[artifact, package, charge, send, handle, op, invoice, receipt] ++
        structures ++ classes ++ beans, links}
+  end
+
+  # SummaryService.summarize(Order) fills a Summary with its builder:
+  # id from Order.getId(), name from CustomerClient.name() of the
+  # customer id, amount and discount from the helper total(), status
+  # "…" or "…" as Order.isPaid() says. Order's getters and total() have
+  # code of their own, so that they open.
+  defp fills_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "fills 1.0")
+    package = Element.new("namespace", "app", "com.clinic", parent: artifact.id, layers: ["java"])
+
+    [service, client, order, summary, builder] =
+      for n <- ~w(SummaryService CustomerClient Order Summary Summary$Builder),
+          do: fixture_class(package, n, [])
+
+    beans = [
+      fixture_bean(artifact, service, "service"),
+      fixture_bean(artifact, client, "component")
+    ]
+
+    code = fn nodes -> %{"control_flow" => flow(nodes)} end
+    returns = code.([%{"kind" => "return", "line" => 90}])
+
+    fun = fn class, sig, name, attributes ->
+      Element.new("function", "app", class.key <> "#" <> sig,
+        name: name,
+        parent: class.id,
+        layers: ["java"],
+        attributes: Map.merge(%{"access" => ["public"], "annotations" => []}, attributes)
+      )
+    end
+
+    get_id = fun.(order, "getId()J", "getId()", returns)
+    get_customer = fun.(order, "getCustomerId()Ljava/lang/String;", "getCustomerId()", returns)
+    paid = fun.(order, "isPaid()Z", "isPaid()", returns)
+    name = fun.(client, "name(Ljava/lang/String;)Ljava/lang/String;", "name(String)", returns)
+    total = fun.(service, "total(Lcom/clinic/Order;)J", "total(Order)", returns)
+
+    setters =
+      for {f, t} <-
+            [{"id", "J"}, {"name", "Ljava/lang/String;"}, {"amount", "J"}] ++
+              [{"discount", "J"}, {"status", "Ljava/lang/String;"}],
+          into: %{},
+          do:
+            {f,
+             fun.(builder, "#{f}(#{t})Lcom/clinic/Summary$Builder;", "#{f}()", %{
+               "fluent" => %{"name" => f}
+             })}
+
+    start = fun.(summary, "builder()Lcom/clinic/Summary$Builder;", "builder()", %{})
+    build = fun.(builder, "build()Lcom/clinic/Summary;", "build()", %{})
+    order_value = %{"parameter" => 0}
+    at = fn i -> %{"node" => i} end
+
+    c = fn target, line, more ->
+      Map.merge(%{"kind" => "call", "method" => target.key, "line" => line}, more)
+    end
+
+    nodes = [
+      %{"kind" => "initial"},
+      c.(start, 20, %{}),
+      c.(get_id, 21, %{"on" => order_value}),
+      c.(setters["id"], 21, %{"on" => at.(1), "from" => [at.(2)]}),
+      c.(get_customer, 22, %{"on" => order_value}),
+      c.(name, 22, %{
+        "on" => %{"field" => "customers", "of" => %{"this" => true}},
+        "from" => [at.(4)]
+      }),
+      c.(setters["name"], 22, %{"on" => at.(3), "from" => [at.(5)]}),
+      c.(total, 23, %{"on" => %{"this" => true}, "from" => [order_value]}),
+      c.(setters["amount"], 24, %{"on" => at.(6), "from" => [at.(7)]}),
+      c.(setters["discount"], 25, %{"on" => at.(8), "from" => [%{"computed" => [at.(7)]}]}),
+      c.(paid, 26, %{"on" => order_value}),
+      %{"kind" => "decision", "condition" => "isPaid()", "line" => 26},
+      %{"kind" => "merge"},
+      c.(setters["status"], 26, %{"on" => at.(9), "from" => [%{"constant" => "…"}]}),
+      c.(build, 27, %{"on" => at.(13)}),
+      %{"kind" => "return", "line" => 27},
+      %{"kind" => "final"}
+    ]
+
+    edges =
+      for i <- 0..15, i != 11, do: %{"from" => i, "to" => i + 1}
+
+    edges =
+      edges ++
+        [
+          %{"from" => 11, "to" => 12, "guard" => "true"},
+          %{"from" => 11, "to" => 12, "guard" => "false"}
+        ]
+
+    flow = %{
+      "nodes" => nodes,
+      "edges" => Enum.sort_by(edges, &{&1["from"], &1["to"]}),
+      "regions" => [],
+      "truncated" => false
+    }
+
+    summarize =
+      fun.(service, "summarize(Lcom/clinic/Order;)Lcom/clinic/Summary;", "summarize(Order)", %{
+        "control_flow" => flow,
+        "parameters" => ["com.clinic.Order"],
+        "parameter_names" => ["order"],
+        "returns" => "com.clinic.Summary"
+      })
+
+    functions = [
+      summarize,
+      get_id,
+      get_customer,
+      paid,
+      name,
+      total,
+      start,
+      build | Map.values(setters)
+    ]
+
+    callees = Enum.reject(functions, &(&1 == summarize))
+
+    links =
+      fixture_calls(summarize, callees) ++
+        for {b, cl} <- Enum.zip(beans, [service, client]), do: Link.new("represents", b.id, cl.id)
+
+    {[artifact, package, service, client, order, summary, builder] ++ beans ++ functions, links}
   end
 
   # The messages of billing.v1 with their fields, three levels deep: the

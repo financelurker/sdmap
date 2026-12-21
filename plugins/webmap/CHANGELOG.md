@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Activities show filling an object (a builder, Lombok's too, setters on
+  a new object, a record or other constructor that stores its arguments,
+  or a copy with `toBuilder()` or a `with` method) as a block "✎ Fill <type>"
+  with ports and a step per attribute, where the data flow of the
+  control flow proves which value goes into which attribute. The calls
+  that compute a value stand in its step, each opening its activity as
+  anywhere else, getters included; a call that feeds several attributes
+  stands before them, with its result flowing into each. A routine that
+  only fills part of the object it is given is one step, opening like any
+  call, and a step that adds an element reads "attribute += value".
+
 - A method reference in a stream or Reactor pipeline (`map(prices::reprice)`)
   opens the method it names, like a lambda its body, and its step names
   the calls in it; reading the object of the reference no longer splits
