@@ -711,7 +711,7 @@ test.describe("sample-app activities", () => {
     // A double click flies to the service's behaviour, Back returns.
     await action.dblclick({ position: { x: 30, y: 6 } });
     await settle(page);
-    expect(page.url()).toContain("element=method:");
+    expect(page.url()).toContain("element=function:");
     expect(decodeURIComponent(page.url())).toContain("OwnerService#welcome");
     const welcome = "#uml g.behaviour:has(> text.behaviour.selected)";
     expect((await texts(page, welcome + " > text.behaviour"))[0]).toMatch(/^welcome\(long\)/);
@@ -763,7 +763,7 @@ test.describe("sample-app activities", () => {
     expect(await texts(page, "#uml-panel h3")).toEqual(["Belongs to", "Type", "Used in (4)"]);
     // Only signatures that pass an Owner on, not every use of the class.
     expect(await texts(page, "#uml-panel h3.flow-used + ul li")).toEqual([
-      "list(): List<Owner>", "all(): List<Owner>", "findById(id: long): Optional<Owner>", "findAll(): List<Owner>"
+      "findAll(): List<Owner>", "list(): List<Owner>", "all(): List<Owner>", "findById(id: long): Optional<Owner>"
     ]);
     expect(await texts(page, "#uml-panel h3 + p a")).toContain("Owner");
     await expect(page.locator("#uml-panel .pin-type")).toHaveCount(0);
