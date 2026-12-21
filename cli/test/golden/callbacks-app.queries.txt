@@ -47,7 +47,7 @@ writes	dataset	sql io.sdmap:callbacks-app orders	orders	d63b6e62ca4f	always	(end
 $ sdmap query impact io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;
 ## element
 
-- «function» OrderService.place
+- «method» OrderService.place
 - source: app
 
 ## triggered by
@@ -65,7 +65,7 @@ $ sdmap query impact io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;
 $ sdmap query impact io.sdmap.cb.OrderService#cancel(J)V
 ## element
 
-- «function» OrderService.cancel
+- «method» OrderService.cancel
 - source: app
 
 ## triggered by

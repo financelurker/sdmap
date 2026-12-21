@@ -263,15 +263,22 @@ defmodule SdmapCli.Query.Impact do
   end
 
   # The technology of a contract, the kind of a part of the user
-  # interface, `bean` for a component, or else the type.
+  # interface, `bean` for a component, the kind of a unit or function in
+  # its language (such as `method`), or else the type.
   defp stereotype(element) do
     case {element.attributes["contract"], get_in(element.attributes, ["ui", "kind"])} do
       {%{"technology" => t}, _} when is_binary(t) -> Query.text(t)
       {_, kind} when is_binary(kind) -> Query.text(kind)
       _ when element.type == "component" -> "bean"
-      _ -> element.type
+      _ -> code_kind(element) || element.type
     end
   end
+
+  defp code_kind(%{type: type, attributes: %{"kind" => kind}})
+       when type in ["unit", "function"] and is_binary(kind),
+       do: Query.text(kind)
+
+  defp code_kind(_element), do: nil
 
   # The name without the technology and the namespace that the stereotype
   # and the key give, and a gRPC method without the package of its

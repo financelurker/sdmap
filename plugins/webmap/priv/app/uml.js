@@ -4388,7 +4388,9 @@
     var html = "";
     var e = kept.element;
     if (e) {
-      html += "<h2>" + escapeHtml(e.name) + '</h2><div class="type">' + escapeHtml(e.type) +
+      // A unit or function by its kind in its language, such as "method".
+      var shown = (e.type === "unit" || e.type === "function") && typeof e.attributes.kind === "string" ? e.attributes.kind : e.type;
+      html += "<h2>" + escapeHtml(e.name) + '</h2><div class="type">' + escapeHtml(shown) +
         (e.layers.length ? " · " + e.layers.map(escapeHtml).join(", ") : "") + "</div>";
       html += '<div class="key">' + escapeHtml(e.key) + "</div>";
     } else {

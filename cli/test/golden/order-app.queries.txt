@@ -1,7 +1,7 @@
 $ sdmap query impact function:io.sdmap.orders.order.OrderService#place(Ljava/lang/String;)Z
 ## element
 
-- «function» OrderService.place
+- «method» OrderService.place
 - source: app
 
 ## triggered by
@@ -59,7 +59,7 @@ $ sdmap query impact shipments --format json
 $ sdmap query impact function:io.sdmap.orders.order.OrderService#place(Ljava/lang/String;)Z --limit 2
 ## element
 
-- «function» OrderService.place
+- «method» OrderService.place
 - source: app
 
 ## triggered by
@@ -94,7 +94,7 @@ $ sdmap query impact POST /orders --color always
 $ sdmap query impact function:io.sdmap.orders.order.OrderService#place(Ljava/lang/String;)Z --details
 ## element
 
-- «function» OrderService.place
+- «method» OrderService.place
 - source: app
 - key "io.sdmap.orders.order.OrderService#place(Ljava/lang/String;)Z"
 - id "9382208a"
