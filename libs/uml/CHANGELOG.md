@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A library with namespaces of its own, such as an application of an OTP
+  release, holds its code in the component diagram, nested by the names
+  of its namespaces. The libraries that Erlang/OTP and Elixir ship
+  (`otp: true`) are a group of their own, "Erlang/OTP and Elixir", and
+  `depends_on` links are labelled "depends on". A `depends_on` link that a
+  path of others implies is not drawn (transitive reduction).
 - `SdmapUml.Lambdas.receivers/1`: the call that gets each lambda and
   method reference of a control flow.
 - `SdmapUml.Dispatch`: in a lambda's body, a call on no field of its own
