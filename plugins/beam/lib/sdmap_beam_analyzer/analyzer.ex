@@ -15,18 +15,22 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       holds. Applications that Erlang/OTP or Elixir ships get `otp: true`
       and no further elements.
     * The modules of the other applications are `unit`s in `namespace`s of
-      their library, and their exported functions and macros are
-      `function`s.
+      their library, and their functions and macros, exported or not, and
+      the bodies of their anonymous functions are `function`s with their
+      first lines.
+    * A function `calls` the functions of the map that its code calls by
+      name, and the anonymous functions it creates, in the order of the
+      code. Calls in other functions that the compiler generates count as
+      calls of the functions that call them.
 
   A file that cannot be read is reported as a warning and left out; the
-  rest of the release is still analyzed. Functions that a module does not
-  export are not in the map yet: they, their lines and their calls need
-  the `Code` chunk.
+  rest of the release is still analyzed. A module whose code cannot be
+  read keeps its exported functions, without lines and calls.
   """
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapBeam.{Module, Term, TermText}
+  alias SdmapBeam.{Atoms, Chunks, Code, Module, Term, TermText}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
 
   # The applications that Erlang/OTP 29 and Elixir 1.20 ship.
@@ -46,7 +50,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   def requires, do: []
 
   @impl true
-  def provides, do: ["artifact", "library", "namespace", "unit", "function", "depends_on"]
+  def provides,
+    do: ["artifact", "library", "namespace", "unit", "function", "depends_on", "calls"]
 
   @impl true
   def reads, do: []
@@ -98,7 +103,9 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     {apps, app_diags} = applications(keys, ctx)
     {modules, module_diags} = modules(keys, apps, ctx)
 
-    units = Enum.map(modules, fn {app, module} -> module_elements(app, module, ctx) end)
+    units =
+      Enum.map(modules, fn {app, module, code} -> module_elements(app, module, code, ctx) end)
+
     code = Enum.flat_map(units, & &1.elements)
     namespaces = namespaces(units, ctx)
     languages = for(e <- code, e.type == "unit", layer <- e.layers, uniq: true, do: layer)
@@ -112,7 +119,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
     %{
       elements: [artifact] ++ Enum.map(apps, & &1.element) ++ namespaces ++ code,
-      links: depends_on(apps),
+      links: depends_on(apps) ++ calls(units, code),
       diagnostics: release_diags ++ app_diags ++ module_diags ++ no_applications(apps, ctx)
     }
   end
@@ -302,7 +309,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
           Path.extname(key) == ".beam" do
         with {:ok, binary} <- ctx.read.(key),
              {:ok, module} <- Module.read(binary) do
-          {:ok, app, key, module}
+          {:ok, app, key, module, code(binary, key, ctx)}
         else
           {:error, %Diagnostic{} = d} ->
             {:error, d}
@@ -319,8 +326,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       end
 
     {modules, duplicates} =
-      for({:ok, app, key, module} <- results, do: {app, key, module})
-      |> Enum.reduce({[], MapSet.new(), []}, fn {app, key, module}, {kept, seen, dups} ->
+      for({:ok, app, key, module, code} <- results, do: {app, key, module, code})
+      |> Enum.reduce({[], MapSet.new(), []}, fn {_app, key, module, _} = m, {kept, seen, dups} ->
         if MapSet.member?(seen, module.name),
           do:
             {kept, seen,
@@ -333,12 +340,12 @@ defmodule SdmapBeamAnalyzer.Analyzer do
                )
                | dups
              ]},
-          else: {[{app, key, module} | kept], MapSet.put(seen, module.name), dups}
+          else: {[m | kept], MapSet.put(seen, module.name), dups}
       end)
       |> then(fn {kept, _seen, dups} -> {Enum.reverse(kept), Enum.reverse(dups)} end)
 
     unlisted =
-      for {app, key, module} <- modules,
+      for {app, key, module, _code} <- modules,
           atom_name(module) not in app.modules,
           do:
             warning(
@@ -349,7 +356,29 @@ defmodule SdmapBeamAnalyzer.Analyzer do
             )
 
     errors = for {:error, d} <- results, do: d
-    {for({app, _key, module} <- modules, do: {app, module}), errors ++ duplicates ++ unlisted}
+    code_errors = for {_app, _key, _module, {:error, d}} <- modules, do: d
+
+    {for({app, _key, module, code} <- modules, do: {app, module, code}),
+     errors ++ code_errors ++ duplicates ++ unlisted}
+  end
+
+  # The functions of a module's code, or a warning if it cannot be read.
+  defp code(binary, key, ctx) do
+    with {:ok, chunks} <- Chunks.read(binary),
+         {:ok, atoms} <- Atoms.read(chunks),
+         {:ok, functions} <- Code.read(chunks, atoms) do
+      {:ok, functions}
+    else
+      {:error, reason} ->
+        {:error,
+         warning(
+           ctx,
+           :unreadable_code,
+           "the code of the BEAM file cannot be read: #{reason(reason)}; " <>
+             "only its exported functions are in the map",
+           key
+         )}
+    end
   end
 
   defp atom_name(%Module{language: :elixir, name: name}), do: "Elixir." <> name
@@ -359,9 +388,13 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   defp reason({:missing_chunk, id}), do: "it has no #{id} chunk"
   defp reason({:attributes, _}), do: "its attributes are malformed"
   defp reason(:compressed), do: "it is compressed"
+
+  defp reason({:unknown_opcode, n}),
+    do: "it uses the opcode #{n}, which is newer than this analyzer"
+
   defp reason(reason), do: to_string(reason) |> String.replace("_", " ")
 
-  defp module_elements(app, module, ctx) do
+  defp module_elements(app, module, code, ctx) do
     language = Atom.to_string(module.language)
     namespace = namespace_key(app, module.name)
 
@@ -381,20 +414,34 @@ defmodule SdmapBeamAnalyzer.Analyzer do
           )
       )
 
+    exported = MapSet.new(module.functions, &{&1.name, &1.arity, &1.kind})
+
     functions =
-      for f <- module.functions do
+      for f <- functions(module, code) do
         signature = "#{f.name}/#{f.arity}"
 
+        access =
+          cond do
+            f.kind == :anonymous -> ["private", "synthetic"]
+            {f.name, f.arity, f.kind} in exported -> ["public"]
+            true -> ["private"]
+          end
+
         Element.new("function", ctx.source, module.name <> "#" <> signature,
-          name: signature,
+          name: display_name(f),
           parent: unit.id,
           layers: [language],
-          attributes: %{
-            "kind" => Atom.to_string(f.kind),
-            "name" => f.name,
-            "arity" => f.arity,
-            "access" => ["public"]
-          }
+          attributes:
+            Map.reject(
+              %{
+                "kind" => Atom.to_string(f.kind),
+                "name" => f.name,
+                "arity" => f.arity,
+                "access" => access,
+                "line" => f.line
+              },
+              fn {_k, v} -> v == nil end
+            )
         )
       end
 
@@ -402,8 +449,115 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       namespace: namespace,
       library: app.element.id,
       language: language,
+      module: module.name,
+      code: code,
       elements: [unit | functions]
     }
+  end
+
+  # The functions and macros of a module as written in the source, each
+  # with its first line: from its code, or its exported ones without
+  # lines if the code cannot be read.
+  defp functions(module, {:ok, code}) do
+    for %{name: name, arity: arity, line: line} <- code,
+        element?(name, arity),
+        {name, arity, kind} <- [written(name, arity)] do
+      %{name: name, arity: arity, kind: kind, line: line}
+    end
+    |> Enum.uniq_by(&{&1.name, &1.arity, &1.kind})
+    |> Enum.sort_by(&{&1.name, &1.arity, &1.kind})
+    |> then(fn functions -> if functions == [], do: exported(module), else: functions end)
+  end
+
+  defp functions(module, {:error, _}), do: exported(module)
+
+  defp exported(module), do: Enum.map(module.functions, &Map.put(&1, :line, nil))
+
+  # A function's name and arity as written in the source: a macro is
+  # compiled to `MACRO-<name>` with one more argument.
+  # The body of an anonymous function keeps the name the compiler gives
+  # it, such as `-run/2-fun-0-`.
+  defp written("MACRO-" <> name, arity) when arity >= 1, do: {name, arity - 1, :macro}
+
+  defp written(name, arity) do
+    if anonymous(name), do: {name, arity, :anonymous}, else: {name, arity, :function}
+  end
+
+  # The name of an element: `run/2`, or `fn 0 in run/2` for the body of an
+  # anonymous function, after the function it is written in.
+  defp display_name(%{kind: :anonymous, name: name}) do
+    {outer, outer_arity, n} = anonymous(name)
+    {outer, outer_arity, _kind} = written(outer, outer_arity)
+    "fn #{n} in #{outer}/#{outer_arity}"
+  end
+
+  defp display_name(f), do: "#{f.name}/#{f.arity}"
+
+  # The function an anonymous function is written in and its number, from
+  # its name, such as `-run/2-fun-0-`.
+  defp anonymous(name) do
+    case Regex.run(~r{\A-(.+)/(\d+)-fun-(\d+)-\z}s, name, capture: :all_but_first) do
+      [outer, arity, n] -> {outer, String.to_integer(arity), String.to_integer(n)}
+      nil -> nil
+    end
+  end
+
+  # Whether a function of the code has an element: the functions and
+  # macros of the source and the bodies of anonymous functions, not the
+  # other functions that the compiler generates (see the specification).
+  defp element?(name, arity),
+    do:
+      anonymous(name) != nil or
+        (not String.starts_with?(name, "-") and
+           {name, arity} not in [{"module_info", 0}, {"module_info", 1}, {"__info__", 1}])
+
+  ## Calls
+
+  # The calls links of the functions of all modules, to the functions of
+  # the map that they call by name, ranked by the first call in the code.
+  defp calls(units, elements) do
+    ids = for e <- elements, e.type == "function", into: %{}, do: {e.key, e.id}
+
+    for %{module: module, code: {:ok, code}} <- units,
+        by_name = Map.new(code, &{{&1.name, &1.arity}, &1}),
+        %{name: name, arity: arity} = function <- code,
+        element?(name, arity),
+        from = ids[key(module, name, arity)],
+        from != nil,
+        {to, order} <-
+          function.calls
+          |> expand(module, by_name, MapSet.new([{name, arity}]))
+          |> Enum.map(&ids[&1])
+          |> Enum.reject(&is_nil/1)
+          |> Enum.uniq()
+          |> Enum.with_index() do
+      Link.new("calls", from, to, %{"order" => order})
+    end
+  end
+
+  # The keys of the functions that calls name, in order; creating an
+  # anonymous function calls it, and the calls of another generated
+  # function count at the place where it is called.
+  defp expand(calls, module, by_name, seen) do
+    Enum.flat_map(calls, fn
+      {kind, name, arity} when kind in [:local, :fun] ->
+        cond do
+          element?(name, arity) -> [key(module, name, arity)]
+          MapSet.member?(seen, {name, arity}) -> []
+          true -> inline(by_name[{name, arity}], module, by_name, MapSet.put(seen, {name, arity}))
+        end
+
+      {:remote, target, name, arity} ->
+        [key(Module.name(target), name, arity)]
+    end)
+  end
+
+  defp inline(nil, _module, _by_name, _seen), do: []
+  defp inline(function, module, by_name, seen), do: expand(function.calls, module, by_name, seen)
+
+  defp key(module, name, arity) do
+    {name, arity, _kind} = written(name, arity)
+    module <> "#" <> name <> "/" <> Integer.to_string(arity)
   end
 
   # The application, `/`, and the module name up to its last `.`.

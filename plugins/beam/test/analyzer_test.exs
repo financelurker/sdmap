@@ -69,7 +69,38 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
     assert Enum.sort(depends) == ["counter", "elixir", "kernel", "stdlib"]
   end
 
-  test "reads modules into namespaces of their library, with their exported functions" do
+  test "provides every type of element and link it contributes" do
+    {:ok, c} = Analyzer.analyze(input())
+    types = MapSet.new(c.elements ++ c.links, & &1.type)
+    assert MapSet.subset?(types, MapSet.new(Analyzer.provides()))
+  end
+
+  test "links the calls between functions of the map and to anonymous functions" do
+    {:ok, c} = Analyzer.analyze(input())
+    keys = Map.new(c.elements, &{&1.id, &1.key})
+
+    calls =
+      for l <- c.links,
+          l.type == "calls",
+          do: {keys[l.from], keys[l.to], l.attributes["order"]}
+
+    # Also the calls in code that Elixir writes for structs, exceptions and
+    # protocols.
+    assert Enum.sort(calls) == [
+             {"Greeter.Failure#__struct__/1", "Greeter.Failure#-__struct__/1-fun-0-/2", 0},
+             {"Greeter.Failure#exception/1", "Greeter.Failure#exception/1", 0},
+             {"Greeter.Hello#-greet_all/1-fun-0-/1", "Greeter.Hello#greet/1", 0},
+             {"Greeter.Hello#greet_all/1", "Greeter.Hello#-greet_all/1-fun-0-/1", 0},
+             {"Greeter.Hello#start_counter/0", "counter_server#start_link/0", 0},
+             {"Greeter.Hello#uses_secret/0", "Greeter.Hello#secret/0", 0},
+             {"Greeter.Point#__struct__/1", "Greeter.Point#-__struct__/1-fun-0-/2", 0},
+             {"Greeter.Size#impl_for!/1", "Greeter.Size#impl_for/1", 0},
+             {"Greeter.Size#size/1", "Greeter.Size#impl_for!/1", 0},
+             {"counter_server#handle_cast/2", "counter_server#bump/1", 0}
+           ]
+  end
+
+  test "reads modules into namespaces of their library, with their functions" do
     {:ok, c} = Analyzer.analyze(input())
 
     hello = by_key(c, "unit", "Greeter.Hello")
@@ -83,13 +114,25 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
              "source_file" => "lib/greeter.ex"
            }
 
-    functions = for e <- c.elements, e.parent == hello.id, do: {e.key, e.attributes["kind"]}
+    functions =
+      for e <- c.elements,
+          e.parent == hello.id,
+          do: {e.key, e.attributes["kind"], e.attributes["access"]}
 
     assert Enum.sort(functions) == [
-             {"Greeter.Hello#greet/1", "function"},
-             {"Greeter.Hello#shout/1", "macro"},
-             {"Greeter.Hello#uses_secret/0", "function"}
+             {"Greeter.Hello#-greet_all/1-fun-0-/1", "anonymous", ["private", "synthetic"]},
+             {"Greeter.Hello#greet/1", "function", ["public"]},
+             {"Greeter.Hello#greet_all/1", "function", ["public"]},
+             {"Greeter.Hello#secret/0", "function", ["private"]},
+             {"Greeter.Hello#shout/1", "macro", ["public"]},
+             {"Greeter.Hello#start_counter/0", "function", ["public"]},
+             {"Greeter.Hello#uses_secret/0", "function", ["public"]}
            ]
+
+    assert by_key(c, "function", "Greeter.Hello#greet/1").attributes["line"] == 17
+
+    assert by_key(c, "function", "Greeter.Hello#-greet_all/1-fun-0-/1").name ==
+             "fn 0 in greet_all/1"
 
     kinds = for e <- c.elements, e.type == "unit", into: %{}, do: {e.key, e.attributes["kind"]}
 
