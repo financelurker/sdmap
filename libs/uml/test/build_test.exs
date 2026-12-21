@@ -1644,6 +1644,40 @@ defmodule SdmapUml.BuildTest do
     |> StreamData.map(&sort_by_keys(list, &1))
   end
 
+  property "the methods with uses a method reaches are those a search by calls finds" do
+    methods = ~w(a b c d e f g h)
+
+    check all(
+            edges <- list_of({member_of(methods), member_of(methods)}, max_length: 20),
+            with_uses <- list_of(member_of(methods), max_length: 5)
+          ) do
+      callees =
+        for({f, t} <- edges, f != t, do: {f, t})
+        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+        |> Map.new(fn {f, ts} -> {f, ts |> Enum.uniq() |> Enum.sort()} end)
+
+      uses = Map.new(with_uses, &{&1, [:use]})
+      reach = Build.use_reach(callees, uses)
+
+      for m <- methods do
+        found = search([m], callees, MapSet.new([m]))
+        expected = for(r <- found, Map.has_key?(uses, r), into: MapSet.new(), do: r)
+        assert MapSet.delete(Map.get(reach, m, MapSet.new()), m) == MapSet.delete(expected, m)
+      end
+    end
+  end
+
+  # The start and every method it reaches by calls, level by level (the
+  # search the analysis did before).
+  defp search([], _callees, seen), do: seen
+
+  defp search(ids, callees, seen) do
+    next =
+      for id <- ids, c <- Map.get(callees, id, []), not MapSet.member?(seen, c), uniq: true, do: c
+
+    search(next, callees, Enum.into(next, seen))
+  end
+
   defp sort_by_keys(list, keys),
     do: list |> Enum.zip(keys) |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
 end

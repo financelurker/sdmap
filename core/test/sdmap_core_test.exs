@@ -179,12 +179,11 @@ defmodule SdmapCoreTest do
     assert [
              {:map, :started},
              {:map, {:built, 8, links, diagnostics}},
-             {:outputs, 2},
-             {:output, ^one, :started},
-             {:output, ^one, :written},
-             {:output, ^two, :started},
-             {:output, ^two, :written}
+             {:outputs, 2}
+             | outputs_events
            ] = rest
+
+    assert in_turn(outputs_events, [one, two]) == [written: one, written: two]
 
     assert links == length(first.map["links"])
     # The map check counts its elements and links, one at a time here.
@@ -193,22 +192,34 @@ defmodule SdmapCoreTest do
 
     {:ok, second} = SdmapCore.build(config, plugins(), progress: progress)
 
-    assert events() == [
+    assert [
              {:cache, :keyed},
              {:cache, :hit},
              {:map, :started},
-             {:map, {:built, 8, links, diagnostics}},
-             {:outputs, 2},
-             {:output, one, :started},
-             {:output, one, :kept},
-             {:output, two, :started},
-             {:output, two, :kept}
-           ]
+             {:map, {:built, 8, ^links, ^diagnostics}},
+             {:outputs, 2}
+             | kept
+           ] = events()
+
+    assert in_turn(kept, [one, two]) == [kept: one, kept: two]
 
     {:ok, quiet} = SdmapCore.build(config, plugins(), cache: false)
     assert first.map == second.map
     assert quiet.map == first.map
     assert tree(Path.join(dir, "out")) == outputs
+  end
+
+  # Outputs render at the same time: each starts before it ends, and they
+  # end in the configured order.
+  defp in_turn(events, dirs) do
+    assert Enum.sort(for {:output, dir, :started} <- events, do: dir) == Enum.sort(dirs)
+
+    for dir <- dirs do
+      assert Enum.find_index(events, &(&1 == {:output, dir, :started})) <
+               Enum.find_index(events, &match?({:output, ^dir, s} when s != :started, &1))
+    end
+
+    for {:output, dir, status} <- events, status != :started, do: {status, dir}
   end
 
   defp events do

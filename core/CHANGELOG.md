@@ -190,6 +190,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The outputs and the query index are made at the same time from the map,
+  which they share as a persistent term instead of each copying it; the
+  outputs are written one after another in the configured order, so the
+  files are the same. Their start and progress events interleave.
 - Analyzers that read nothing an analyzer before them in the order
   provides run at the same time (`SdmapCore.Order.batches/2`), on the map
   as it was before them; their contributions are merged in the order, so
