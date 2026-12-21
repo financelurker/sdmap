@@ -41,7 +41,10 @@ defmodule SdmapSpecTest do
   test "a depends_on link leads from a library to a library" do
     map = @examples |> Path.join("otp-release-map.json") |> File.read!() |> JSON.decode!()
     types = Map.new(map["elements"], &{&1["id"], &1["type"]})
-    j = Enum.find_index(map["links"], &(&1["type"] == "calls"))
+    # A calls link that is the only link from its element, so that the
+    # links stay sorted when its type changes.
+    froms = Enum.frequencies_by(map["links"], & &1["from"])
+    j = Enum.find_index(map["links"], &(&1["type"] == "calls" and froms[&1["from"]] == 1))
     depends_on = put_in(map, ["links", Access.at(j), "type"], "depends_on")
 
     assert Enum.any?(map["links"], &(&1["type"] == "depends_on" and types[&1["to"]] == "library"))

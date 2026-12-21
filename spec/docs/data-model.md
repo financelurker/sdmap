@@ -279,7 +279,7 @@ with an upper case letter is written with a leading `:`, such as
 | `library` | `path:` and the path of the application's folder in the release, such as `path:lib/sdmap_core-0.1.0` | `path`, `application`, `version`, `description` (from the `.app` file), `applications` (the applications it needs, from `applications` and `included_applications`, sorted), `otp: true` for an application that Erlang/OTP or Elixir ships, such as `kernel` or `logger`; layer `libraries` |
 | `namespace` | the application, `/`, and the module name up to its last `.`, such as `sdmap_core/SdmapCore.Query`; `(default namespace)` after the `/` for a module name without `.` | none |
 | `unit` | the module name, such as `SdmapCore.Build` | `kind` (see below), `behaviours` (the modules named by its `behaviour` attributes, sorted), `source_file` (the path of the source file that the `Line` chunk records, left out if it is absolute) |
-| `function` | module name, `#`, function name, `/` and arity, such as `SdmapCore.Build#run/2` | `kind` (`function` or `macro`), `name`, `arity`, `access` (`["public"]` if the module exports it, else `["private"]`), `line` (its first line, from the `Line` and `Code` chunks) |
+| `function` | module name, `#`, function name, `/` and arity, such as `SdmapCore.Build#run/2` | `kind` (`function`, `macro` or `anonymous`), `name`, `arity`, `access` (`["public"]` if the module exports it, else `["private"]`; `["private", "synthetic"]` for the body of an anonymous function, as for the body of a Java lambda), `line` (its first line, from the `Line` and `Code` chunks) |
 
 The `kind` of a unit follows from the functions that the module exports,
 in this order: `protocol` if it exports `__protocol__/1`;
@@ -290,19 +290,27 @@ in this order: `protocol` if it exports `__protocol__/1`;
 
 A macro is exported as a function named `MACRO-` and its name, with one
 more argument; its element has the name and arity as written in the
-source. Functions that the compiler generates, `module_info/0`,
-`module_info/1`, `__info__/1` and those whose name begins with `-` (such
-as `-fun-0-`), have no element.
+source. The body of an anonymous function (`fn … end` in Elixir, `fun
+… end` in Erlang) is a function that the compiler names after the
+function it is written in, such as `-run/2-fun-0-` for the first one in
+`run/2`; its element has the `kind` `anonymous`, the key with that name,
+such as `SdmapCore.Build#-run/2-fun-0-/2` (its arity counts the values
+it captures too), and the name `fn 0 in run/2` (with the macro's name
+and arity for one in a macro). Other functions that the compiler
+generates, `module_info/0`, `module_info/1`, `__info__/1` and the other
+ones whose name begins with `-`, have no element.
 
 A function's `calls` links lead to the functions of the map that its
 code calls by name, locally or in another module (such as
 `SdmapCore.Build.plan(config)` or `:lists.reverse(list)`), each with
-`order` by the first call in the code. A function that the compiler
-generates has no element and no link: the calls in its code count as
-calls of each function that calls it or creates it as an anonymous
-function, directly or through other generated functions, at the place
-where it does. So the calls in the body of `fn x -> plan(x) end` inside
-`run/2` (compiled to `-run/2-fun-0-`) are calls of `run/2`. Calls whose
+`order` by the first call in the code. Creating an anonymous function
+counts as a call of it, as a Java method calls the body of a lambda that
+it creates: `run/2` with `fn x -> plan(x) end` calls `fn 0 in run/2`,
+which calls `plan/1`. An anonymous function implements no other
+function, so it has no `implements` link. A generated function without
+an element has no link either: the calls in its code count as calls of
+each function that calls it, directly or through other such functions,
+at the place where it does. Calls whose
 module or function is known only at run time (`apply/3`, a call on a
 module in a variable), calls of modules outside the map, such as those
 of Erlang/OTP and Elixir, and calls of macros (expanded when the code is
