@@ -1344,7 +1344,7 @@ defmodule SdmapWebmap.ActivityTest do
     assert a["edges"] == [[0, 1, nil], [1, 2, nil]]
   end
 
-  test "a loop that only adds an element to an attribute is the step of that attribute" do
+  test "a loop that only adds an element to an attribute is the step of that attribute, its adder last" do
     e = env()
     builder = "com.x.Item$Builder"
     tag = "#{builder}#tag(Ljava/lang/String;)Lcom/x/Item$Builder;"
@@ -1412,8 +1412,9 @@ defmodule SdmapWebmap.ActivityTest do
                    "+=",
                    "↻ for each String t in raw",
                    [
-                     ["call", ["internal", 3, _, _, _, _, _]],
-                     ["test", "!isBlank()", "true", "false"]
+                     ["call", ["internal", 3, _, _, _, _, [["String.isBlank()"] | _]]],
+                     ["test", "!isBlank()", "true", "false"],
+                     ["call", ["internal", 3, _, _, _, _, [["Item.Builder.tag()"] | _]]]
                    ]
                  ]
                ]

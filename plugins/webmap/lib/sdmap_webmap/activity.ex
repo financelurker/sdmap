@@ -1998,12 +1998,21 @@ defmodule SdmapWebmap.Activity do
          Enum.map(items, fn
            {:call, c} -> {:call, fill_child(c, ctx)}
            {:test, t, on, back} -> {:test, elem(ctx.raw, t)["condition"], on, back}
-         end)}
+         end) ++ adder(i, ctx)}
 
       {:guard, d, branches} ->
         {:guard, elem(ctx.raw, d)["condition"],
          for({g, ps} <- branches, do: {g, fill_parts(ps, ctx)})}
     end)
+  end
+
+  # The call that adds the element, last in the body of a loop, where it
+  # has an activity to open.
+  defp adder(i, ctx) do
+    case fill_child(i, ctx) do
+      nil -> []
+      child -> [{:call, child}]
+    end
   end
 
   defp fill_children(parts) do
