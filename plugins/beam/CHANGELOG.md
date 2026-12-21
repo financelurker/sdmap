@@ -1,0 +1,22 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Changelog
+
+All notable changes to `sdmap_beam_analyzer` are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- The connector `otp_release` delivers the `.app`, `.rel` and `.beam`
+  files of an OTP release folder.
+- The analyzer `beam` maps the release as an `artifact` with its
+  applications as `library` elements linked by `depends_on`, and the
+  modules and exported functions of the applications that Erlang/OTP and
+  Elixir do not ship as `namespace`, `unit` and `function` elements.

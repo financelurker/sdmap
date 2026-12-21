@@ -115,6 +115,7 @@ defmodule SdmapCliTest do
     assert map["name"] == "Sample app"
 
     assert for(a <- map["analyzers"], do: {a["type"], a["status"]}) == [
+             {"beam", "not_applicable"},
              {"flyway", "not_applicable"},
              {"grpc_fallback", "not_applicable"},
              {"grpc_java", "not_applicable"},
