@@ -16,7 +16,9 @@ describes it.
 | `SdmapBeam.Chunks.read/1` | The chunks of a BEAM file |
 | `SdmapBeam.Atoms.read/1` | The atom table (`AtU8`, `Atom`) |
 | `SdmapBeam.Exports.read/2` | The exported functions (`ExpT`) |
+| `SdmapBeam.Code.read/2` | The functions of a module, their first lines and the calls in their code, from the `Code`, `ImpT`, `FunT` and `Line` chunks |
 | `SdmapBeam.Lines.files/1` | The source files that the `Line` chunk records |
+| `SdmapBeam.Lines.items/1` | The line numbers that the `Line` chunk records |
 | `SdmapBeam.Term.decode/1` | Erlang's external term format, as in the `Attr` chunk |
 | `SdmapBeam.TermText.read/1` | Erlang terms written as text, as in `.app` and `.rel` files |
 
@@ -24,8 +26,8 @@ The input is untrusted. It is only parsed: never loaded into the running
 system, never evaluated, and no atom is created from it (atoms are
 strings). Nothing raises on malformed input, and the readers limit the
 size of their input and the nesting of terms. `beam_lib`,
-`binary_to_term/1` and `file:consult/1` are not used, because they create
-atoms.
+`beam_disasm`, `binary_to_term/1` and `file:consult/1` are not used,
+because they create atoms.
 
 ## License
 
