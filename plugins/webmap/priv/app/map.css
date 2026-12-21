@@ -156,6 +156,8 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .act-node.kind-lambda, #uml-deep .act-node.kind-lambda { fill: #f5f0ff; stroke: #8250df; }
 /* A pipeline: a tube with its steps (filters) one below the other and the data between them. */
 #uml .act-node.kind-pipeline, #uml-deep .act-node.kind-pipeline { fill: #fafbfc; stroke: #57606a; stroke-width: 1.4; }
+#uml .act-node.kind-loop, #uml-deep .act-node.kind-loop { fill: #fafbfc; stroke: #57606a; stroke-width: 1.4; }
+#uml .kind-loop + .act-text, #uml-deep .kind-loop + .act-text { font-weight: 700; }
 #uml text.pipe-head, #uml-deep text.pipe-head { font-weight: 700; }
 #uml .pipe-filter, #uml-deep .pipe-filter { fill: #fff; stroke: #57606a; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 #uml .pipe-filter.err, #uml-deep .pipe-filter.err { fill: #fff1f0; stroke: #cf222e; }

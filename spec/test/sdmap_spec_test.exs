@@ -102,6 +102,15 @@ defmodule SdmapSpecTest do
       assert {:error, [{"/elements/0/attributes/control_flow/nodes/2/this", _}]} =
                SdmapSpec.validate(:map, with_flow.(on_this.(false)))
 
+      # The head of a loop over elements: only the three named fields.
+      loop = fn value -> put_in(flow, ["nodes", Access.at(1), "for_each"], value) end
+      each = %{"variable" => "pet", "element" => "com.example.Pet", "over" => "pets"}
+      assert SdmapSpec.validate(:map, with_flow.(loop.(each))) == :ok
+      assert SdmapSpec.validate(:map, with_flow.(loop.(%{}))) == :ok
+
+      assert {:error, [{"/elements/0/attributes/control_flow/nodes/1/for_each/index", _}]} =
+               SdmapSpec.validate(:map, with_flow.(loop.(Map.put(each, "index", "i"))))
+
       # The rules: numbers of nodes and order.
       broken = %{
         flow

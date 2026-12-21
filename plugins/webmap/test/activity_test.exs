@@ -140,6 +140,59 @@ defmodule SdmapWebmap.ActivityTest do
 
   # env() with an interface Api (20) whose run() (21) Repo (22, a bean's)
   # and Item (23, no bean) implement.
+  test "a loop over elements is one loop node, without the calls that walk the elements" do
+    each = %{"element" => "java.util.Map$Entry", "variable" => "e", "over" => "entrySet()"}
+
+    flow = %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        call("java.util.Set#iterator()Ljava/util/Iterator;", 3),
+        %{"kind" => "merge"},
+        call("java.util.Iterator#hasNext()Z", 3),
+        %{"kind" => "decision", "condition" => "hasNext()", "for_each" => each, "line" => 3},
+        %{"kind" => "read", "class" => "com.x.Svc", "field" => "repo", "line" => 3},
+        call("java.util.Iterator#next()Ljava/lang/Object;", 3),
+        call("com.x.Repo#save()V", 4),
+        %{"kind" => "return", "line" => 5},
+        %{"kind" => "final"}
+      ],
+      "edges" => [
+        %{"from" => 0, "to" => 1},
+        %{"from" => 1, "to" => 2},
+        %{"from" => 2, "to" => 3},
+        %{"from" => 3, "to" => 4},
+        %{"from" => 4, "to" => 5, "guard" => "true"},
+        %{"from" => 4, "to" => 8, "guard" => "false"},
+        %{"from" => 5, "to" => 6},
+        %{"from" => 6, "to" => 7},
+        %{"from" => 7, "to" => 2},
+        %{"from" => 8, "to" => 9}
+      ],
+      "regions" => [],
+      "truncated" => false
+    }
+
+    a = Activity.build(method(flow), env(), 10)
+
+    assert a["nodes"] == [
+             ["initial", nil, nil, nil, [], [], nil],
+             ["loop", 3, "↻ for each Map.Entry e in entrySet()", nil, [], [], nil],
+             ["action", 4, "RepoBean.save()", 3, [], [], [nil, []]],
+             ["final", nil, nil, nil, [], [], nil]
+           ]
+
+    assert a["edges"] == [[0, 1, nil], [1, 2, nil], [1, 3, "done"], [2, 1, nil]]
+
+    # Without names from the code: no type, variable or source.
+    bare = put_in(flow, ["nodes", Access.at(4), "for_each"], %{})
+
+    assert ["loop", 3, "↻ for each element", nil, [], [], nil] in Activity.build(
+             method(bare),
+             env(),
+             10
+           )["nodes"]
+  end
+
   defp dispatch_env do
     env = env()
     implementing = %{"interfaces" => ["com.x.Api"]}

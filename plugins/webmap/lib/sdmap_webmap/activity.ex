@@ -962,12 +962,13 @@ defmodule SdmapWebmap.Activity do
       classified
       |> pipelines(raw_nodes, flow, env, own)
       |> callbacks(flow, env)
+      |> loops(raw_nodes, flow)
 
     edges =
       for %{"from" => f, "to" => t} = e <- flow["edges"],
           Map.has_key?(nodes, f) and Map.has_key?(nodes, t),
           uniq: true,
-          do: {f, t, guard(e)}
+          do: {f, t, loop_guard(nodes[f], guard(e))}
 
     {nodes, edges, flow} = branch(nodes, edges, flow)
     graph = %{nodes: nodes, edges: edges, ins: ins, outs: %{}, attached: %{}}
@@ -1670,6 +1671,98 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
+  # ---- Loops over elements ----
+
+  @walk_calls ~w(hasNext hasMoreElements next nextElement)
+
+  # The head of a loop over elements (a decision with `for_each`, see the
+  # specification) is one `loop` node, "↻ for each Item i in items": the
+  # calls that walk the elements (`iterator()` before the loop,
+  # `hasNext()` and `next()` in it) and the merge before it leave the flow.
+  # Its edges say "done" where the loop ends and nothing into the body.
+  defp loops(nodes, raw_nodes, flow) do
+    raw = List.to_tuple(raw_nodes)
+    edges = Map.get(flow, "edges", [])
+    succ = Enum.group_by(edges, & &1["from"], & &1["to"])
+    pred = Enum.group_by(edges, & &1["to"], & &1["from"])
+
+    for i <- 0..(tuple_size(raw) - 1)//1,
+        %{"kind" => "decision", "for_each" => each} = d <- [elem(raw, i)],
+        is_map(each),
+        reduce: nodes do
+      nodes ->
+        walk = walking(i, raw, succ, pred)
+
+        nodes
+        |> Map.put(i, {:loop, line(d), loop_header(each)})
+        |> then(&Enum.reduce(walk, &1, fn j, acc -> Map.put(acc, j, {:return, nil}) end))
+    end
+  end
+
+  # The nodes around a loop's head `i` that only walk the elements: the
+  # `hasNext()` before it, the merge before that and the `iterator()`
+  # before the merge, and the `next()` first in the body.
+  defp walking(i, raw, succ, pred) do
+    before = only(pred, i)
+    has_next = if walk_call?(raw, before), do: before
+    merge = merge_at(raw, if(has_next, do: only(pred, has_next), else: before))
+    iterators = for j <- Map.get(pred, merge, []), iterator_call?(elem(raw, j)), do: j
+    next = Enum.find_value(Map.get(succ, i, []), &first_call(&1, raw, succ))
+    next = if walk_call?(raw, next), do: next
+    Enum.reject([has_next, merge, next | iterators], &is_nil/1)
+  end
+
+  defp only(map, k) do
+    case Enum.uniq(Map.get(map, k, [])) do
+      [j] -> j
+      _ -> nil
+    end
+  end
+
+  defp merge_at(_raw, nil), do: nil
+  defp merge_at(raw, j), do: if(elem(raw, j)["kind"] == "merge", do: j)
+
+  # The first call from node `j` on, past reads of fields.
+  defp first_call(nil, _raw, _succ), do: nil
+
+  defp first_call(j, raw, succ) do
+    case elem(raw, j) do
+      %{"kind" => "read"} -> first_call(only(succ, j), raw, succ)
+      %{"kind" => "call"} -> j
+      _ -> nil
+    end
+  end
+
+  defp walk_call?(_raw, nil), do: false
+
+  defp walk_call?(raw, j) do
+    case elem(raw, j) do
+      %{"kind" => "call", "method" => m} when is_binary(m) -> Pipeline.name(m) in @walk_calls
+      _ -> false
+    end
+  end
+
+  defp iterator_call?(%{"kind" => "call", "method" => m}) when is_binary(m) do
+    String.ends_with?(m, ")Ljava/util/Iterator;") or
+      String.ends_with?(m, ")Ljava/util/ListIterator;") or
+      String.ends_with?(m, ")Ljava/util/Enumeration;")
+  end
+
+  defp iterator_call?(_node), do: false
+
+  # "↻ for each Item i in items", leaving out what the code does not name.
+  defp loop_header(each) do
+    element = if each["element"], do: each["element"] |> simple_type() |> String.replace("$", ".")
+
+    ["↻ for each", element || "element", each["variable"], each["over"] && "in " <> each["over"]]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" ")
+  end
+
+  defp loop_guard({:loop, _, _}, "true"), do: nil
+  defp loop_guard({:loop, _, _}, "false"), do: "done"
+  defp loop_guard(_node, guard), do: guard
+
   # ---- Callbacks ----
 
   # A lambda that is handed straight to a call the map does not show
@@ -2260,6 +2353,9 @@ defmodule SdmapWebmap.Activity do
 
       {:decision, line, c} ->
         ["decision", line, c, nil, ins, outs, c == nil]
+
+      {:loop, line, text} ->
+        ["loop", line, text, nil, ins, outs, nil]
 
       {:throw, line} ->
         ["throw", line, nil, nil, ins, outs, nil]

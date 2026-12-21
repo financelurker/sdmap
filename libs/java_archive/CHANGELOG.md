@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.ControlFlow`: the decision at the head of a loop over
+  the elements of an `Iterable`, an `Iterator`, an `Enumeration` or an
+  array (for-each, or the same loop written by hand) has `"for_each"`,
+  with the loop variable, its type and what the loop goes over, where the
+  class file names them. `SdmapJavaArchive.ClassFile` decodes `istore`
+  and `arraylength` for it.
 - `SdmapJavaArchive.ControlFlow`: a call on `this` (slot 0, loaded right
   before the call's arguments, in an instance method that never stores
   to it) has `"this": true`. `build/6` takes whether the method is an
