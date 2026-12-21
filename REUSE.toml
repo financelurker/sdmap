@@ -35,3 +35,9 @@ SPDX-License-Identifier = "AGPL-3.0-only"
 path = ["libs/html/vendor/entities/*.json"]
 SPDX-FileCopyrightText = "Felix Böhm"
 SPDX-License-Identifier = "BSD-2-Clause"
+
+# Images in the documentation.
+[[annotations]]
+path = ["docs/images/*.png"]
+SPDX-FileCopyrightText = "2026 financelurker"
+SPDX-License-Identifier = "CC-BY-4.0"
