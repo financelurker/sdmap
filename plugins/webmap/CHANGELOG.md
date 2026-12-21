@@ -192,7 +192,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Addresses of selected code elements name the new types, such as
-  `#element=unit:com.example.Owner`; the panel shows the new type.
+  `#element=unit:com.example.Owner`. The panel names a unit or a function
+  by its kind in its language, such as `method` or `class`.
 
 - The activities of the beans, the layouts of data structures and the
   files of the UML view are made on all schedulers, from data shared as a

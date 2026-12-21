@@ -225,7 +225,7 @@ copy into other queries:
 ```text
 ## element
 
-- «function» OrderService.place
+- «method» OrderService.place
 - source: app
 
 ## triggered by

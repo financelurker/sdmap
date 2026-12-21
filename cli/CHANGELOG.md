@@ -98,8 +98,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Queries and diagrams name code elements by the new types of the
   specification: `unit:KEY`, `function:KEY` and `namespace:KEY` instead of
-  `class:`, `method:` and `package:`, also in `--type` and in the output
-  (`«function»` in `query impact`).
+  `class:`, `method:` and `package:`, also in `--type` and in the output.
+  `query impact` names a unit or a function by its kind in its language,
+  such as `«method»` or `«class»`.
 
 - Renamed the Mix application `sdm_cli` to `sdmap_cli` and its modules from
   `SdmCli` to `SdmapCli`.
