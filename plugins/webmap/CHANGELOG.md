@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A method reference in a stream or Reactor pipeline (`map(prices::reprice)`)
+  opens the method it names, like a lambda its body, and its step names
+  the calls in it; reading the object of the reference no longer splits
+  the pipeline in two.
+- A lambda or method reference handed to any call folded into an internal
+  step is a chip on that call (`retry(λ:14)`, `thenApply(ItemRepository::save)`)
+  instead of a node before it; one whose body makes a request stays a
+  node, after the call.
+- A collection's `forEach` and `removeIf` are a block like a stream. A
+  stream that starts with `collect` names its element type, and
+  `groupingBy` gives `Map<key type, …>`.
+- Creating an anonymous class of the application is a step that opens the
+  methods it declares (`new Runnable { run() }`).
 - A loop over the elements of a collection, an iterator or an array is
   one node in the activity, "↻ for each Item i in items", instead of the
   calls of `iterator()`, `hasNext()` and `next()` and two decisions.
@@ -128,6 +141,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The note under a step with a method reference reads
+  `PriceClient.reprice(Item)`, no longer `PriceClient.reprice(Item)()`.
 - The output no longer aborts the VM (`literal_alloc: Cannot allocate`)
   on a large map: what its parallel steps read is shared as a persistent
   term only if it fits into the VM's literal area; else the steps run one

@@ -34,6 +34,11 @@ defmodule SdmapWebmap.Activity.Pipeline do
 
   @error_ops ~w(onErrorResume onErrorReturn onErrorMap)
 
+  # Methods of collections that run a lambda for each element: a pipeline
+  # of one step (`list.forEach(…)`, `list.removeIf(…)`, `map.forEach(…)`).
+  @collections ~w(java.lang.Iterable java.util.Collection java.util.List java.util.ArrayList java.util.LinkedList java.util.Set java.util.HashSet java.util.TreeSet java.util.LinkedHashSet java.util.Map java.util.HashMap java.util.TreeMap java.util.LinkedHashMap)
+  @each_ops ~w(forEach removeIf)
+
   # The collectors of `collect`, in the order they are checked.
   @collectors [
     {~w(toList toUnmodifiableList), "collect into a list"},
@@ -95,13 +100,18 @@ defmodule SdmapWebmap.Activity.Pipeline do
   # Whether node `i` continues a run that starts before it.
   defp continues?(i, succ, pred, raw, keep?) do
     case Enum.uniq(Map.get(pred, i, [])) do
-      [p] -> member?(elem(raw, p), p, keep?) and Enum.uniq(Map.get(succ, p, [])) == [i]
-      _ -> false
+      [p] ->
+        member?(elem(raw, p), p, keep?) and not each?(elem(raw, p)) and
+          Enum.uniq(Map.get(succ, p, [])) == [i]
+
+      _ ->
+        false
     end
   end
 
+  # A collection's `forEach` gives no pipeline to go on with.
   defp walk(i, raw, succ, pred, keep?, acc) do
-    case Enum.uniq(Map.get(succ, i, [])) do
+    case if(each?(elem(raw, i)), do: [], else: Enum.uniq(Map.get(succ, i, []))) do
       [j] ->
         if Enum.uniq(Map.get(pred, j, [])) == [i] and member?(elem(raw, j), j, keep?) and
              j not in acc,
@@ -116,6 +126,10 @@ defmodule SdmapWebmap.Activity.Pipeline do
   defp member?(%{"kind" => kind} = node, i, keep?) when kind in ["call", "create"],
     do: op?(node) or source?(node) or keep?.(i)
 
+  # The object of a method reference (`prices::reprice`): javac reads it
+  # and checks it for null right before.
+  defp member?(%{"kind" => "read"}, i, keep?), do: keep?.({:receiver, i})
+
   defp member?(_node, _i, _keep?), do: false
 
   # A run becomes a pipeline from its source (or start) to its last
@@ -128,8 +142,14 @@ defmodule SdmapWebmap.Activity.Pipeline do
     last = List.last(ops)
     start = Enum.find(run, &(op?(elem(raw, &1)) or source?(elem(raw, &1))))
     # Arguments before the first operator belong to it, unless a source
-    # starts the pipeline.
-    first = if source?(elem(raw, start)), do: start, else: hd(run)
+    # starts the pipeline. A collection's `forEach` takes only its lambda.
+    first =
+      cond do
+        source?(elem(raw, start)) -> start
+        each?(elem(raw, start)) -> lambda_start(run, start, raw)
+        true -> hd(run)
+      end
+
     members = run |> Enum.drop_while(&(&1 != first)) |> Enum.take_while(&(&1 != last))
     members = members ++ [last]
     source = if source?(elem(raw, first)), do: first
@@ -142,6 +162,20 @@ defmodule SdmapWebmap.Activity.Pipeline do
       family: family(owner(elem(raw, hd(ops))))
     }
   end
+
+  # The first of the lambda and its bound object right before `op`.
+  defp lambda_start(run, op, raw) do
+    run
+    |> Enum.take_while(&(&1 != op))
+    |> Enum.reverse()
+    |> Enum.take_while(&lambda_part?(elem(raw, &1)))
+    |> List.last(op)
+  end
+
+  defp lambda_part?(%{"kind" => "read"}), do: true
+  defp lambda_part?(%{"lambda" => true}), do: true
+  defp lambda_part?(%{"method" => "java.util.Objects#requireNonNull(" <> _}), do: true
+  defp lambda_part?(_node), do: false
 
   # Each operator with the arguments pushed before it.
   defp steps(body, raw) do
@@ -158,7 +192,8 @@ defmodule SdmapWebmap.Activity.Pipeline do
   @doc "Whether a node is a call of an operator of a pipeline type."
   @spec op?(map()) :: boolean()
   def op?(%{"kind" => "call", "method" => key} = node) when is_binary(key) do
-    node["lambda"] != true and pipeline_type?(owner(node)) and name(key) not in @factories
+    node["lambda"] != true and
+      ((pipeline_type?(owner(node)) and name(key) not in @factories) or each?(node))
   end
 
   def op?(_node), do: false
@@ -175,6 +210,13 @@ defmodule SdmapWebmap.Activity.Pipeline do
   defp source?(_node), do: false
 
   defp pipeline_type?(class), do: class in @streams or Map.has_key?(@reactive, class)
+
+  defp each?(%{"kind" => "call", "method" => key} = node) when is_binary(key),
+    do:
+      owner(node) in @collections and name(key) in @each_ops and
+        String.contains?(key, "function/")
+
+  defp each?(_node), do: false
 
   @doc "The family of a pipeline type."
   @spec family(String.t()) :: family()
@@ -324,6 +366,7 @@ defmodule SdmapWebmap.Activity.Pipeline do
       "skip" => "skip the first",
       "peek" => "also, for each",
       "forEach" => "for each, do",
+      "removeIf" => "remove if",
       "toList" => "collect into a list",
       "count" => "count",
       "findFirst" => "take the first",

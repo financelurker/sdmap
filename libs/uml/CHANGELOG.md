@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapUml.Lambdas.receivers/1`: the call that gets each lambda and
+  method reference of a control flow.
 - `SdmapUml.Dispatch`: a call on `this` runs the methods of the caller's
   class and below, or of the class given to `targets/6`, never a lambda.
   `variants/1` names, for each method that makes such a call, the classes

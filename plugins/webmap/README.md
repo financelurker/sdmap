@@ -141,12 +141,16 @@ its tables with their columns, types and primary keys.
   items", with an edge "[done]" out of the loop; the calls that walk the
   elements (`iterator()`, `hasNext()`, `next()`) are left out. The page lays each activity out once, in layers, and
   keeps the layout; the same activity has the same layout in every
-  browser. A lambda is an action of its own, unless it is handed straight
-  to a call folded into an internal step: then it is a chip on that call
-  (`TransactionTemplate.execute(λ:59)`), and the step opens its body. A
-  lambda whose body makes a request stays a node of its own, named after
-  it (`λ: Pricing/GetQuote → PricingEndpoint.getQuote(…)`); it stands
-  before the call it is handed to, where the code creates it. A
+  browser. A lambda or method reference handed to a call folded into an
+  internal step is a chip on that call (`TransactionTemplate.execute(λ:59)`,
+  `CompletableFuture.thenApply(ItemRepository::save)`), and the step opens
+  the lambda's body or the method the reference names; a call that opens
+  something itself is followed by a step for each. A lambda whose body
+  makes a request stays a node of its own, named after it
+  (`λ: Pricing/GetQuote → PricingEndpoint.getQuote(…)`), right after the
+  call it is handed to. Creating an anonymous class of the application is
+  a step that opens the methods it declares (`new Runnable { run() }`). A
+  collection's `forEach` and `removeIf` are a block like a stream. A
   chain of operators of a Java stream or a Reactor Mono or Flux is one
   node, a tube of steps one below the other joined by object flow: each
   object node names the element type and how many there are (`Order [*]`,
