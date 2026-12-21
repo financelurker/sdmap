@@ -25,8 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   arguments, a copy by `toBuilder()` or a `with` method, a routine that
   fills part of an object it is given), from the `on` and `from` of its
   calls: a step per attribute with the calls that compute its value,
-  calls that feed several steps, and conditions that only fill; split
-  wherever other code comes between two steps.
+  calls that feed several steps, conditions that only fill, and loops
+  over elements that only add one element to an attribute each time;
+  split wherever other code comes between two steps.
 - `SdmapUml.Lambdas.receivers/1`: the call that gets each lambda and
   method reference of a control flow.
 - `SdmapUml.Dispatch`: in a lambda's body, a call on no field of its own

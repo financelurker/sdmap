@@ -263,6 +263,68 @@ defmodule SdmapUml.FillTest do
     assert block.parts == [{:step, 2, 0, "name", [1], nil}]
   end
 
+  # `b = X.builder().setId(id); for (String t : raw) { if (!t.isBlank())
+  # { <body>; b.addTag(element); } } return b.build();`, the nodes that walk the
+  # elements sorted out (skipped) as the diagram does.
+  defp tagging(body, element \\ ref(10)) do
+    nodes = [
+      %{"kind" => "initial"},
+      call("X#builder()LB;"),
+      call("B#setId(J)LB;", ref(1), [param(0)]),
+      call("java.util.List#iterator()Ljava/util/Iterator;", param(1)),
+      %{"kind" => "merge"},
+      call("java.util.Iterator#hasNext()Z", ref(3)),
+      %{"kind" => "decision", "condition" => "hasNext()", "for_each" => %{"variable" => "t"}},
+      call("java.util.Iterator#next()Ljava/lang/Object;", ref(3)),
+      call("java.lang.String#isBlank()Z", ref(7)),
+      %{"kind" => "decision", "condition" => "!isBlank()"},
+      body,
+      call("B#addTag(Ljava/lang/String;)LB;", ref(2), [element]),
+      call("B#build()LX;", ref(2)),
+      %{"kind" => "final"}
+    ]
+
+    edges =
+      for {f, t, g} <- [
+            {0, 1, nil},
+            {1, 2, nil},
+            {2, 3, nil},
+            {3, 4, nil},
+            {4, 5, nil},
+            {5, 6, nil},
+            {6, 7, "true"},
+            {6, 12, "false"},
+            {7, 8, nil},
+            {8, 9, nil},
+            {9, 4, "false"},
+            {9, 10, "true"},
+            {10, 11, nil},
+            {11, 4, nil},
+            {12, 13, nil}
+          ],
+          do: if(g, do: %{"from" => f, "to" => t, "guard" => g}, else: %{"from" => f, "to" => t})
+
+    {nodes, edges, MapSet.new([3, 4, 5, 7])}
+  end
+
+  test "a loop that only adds an element to an attribute is its step, with its body" do
+    {nodes, edges, skip} = tagging(call("java.lang.String#toLowerCase()LS;", ref(7)))
+
+    assert [block] = Fill.blocks(nodes, edges, &role/1, skip)
+    assert block.nodes == Enum.to_list(1..12)
+
+    assert block.parts == [
+             {:step, 2, 0, "id", [], nil},
+             {:loop, 6, 11, "tags", [{:call, 8}, {:test, 9, "true", "false"}, {:call, 10}]}
+           ]
+  end
+
+  test "a loop that does anything else splits the block" do
+    {nodes, edges, skip} = tagging(call("Log#info(Ljava/lang/String;)V", nil, [ref(7)]), ref(7))
+
+    assert [] = Fill.blocks(nodes, edges, &role/1, skip)
+  end
+
   # Straight flows of calls: builders, setters on them (or on what an
   # earlier setter returned), plain calls, each taking earlier results.
   defp flows do

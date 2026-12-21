@@ -25,7 +25,10 @@ defmodule SdmapUml.Fill do
       step it feeds, or before the steps if it feeds several;
     * the calls a condition right before a step tests, if the condition
       only chooses that step's value (a ternary: `paid ? "…" : "…"`);
-    * a condition whose branches only hold steps and their calls.
+    * a condition whose branches only hold steps and their calls;
+    * a loop over elements that only adds one element to an attribute
+      each time: its body holds only that, the calls that compute the
+      element and conditions that skip it.
 
   Anything else between two steps (an effect, another object, a loop)
   splits the filling into blocks before and after it. A block has at
@@ -65,6 +68,11 @@ defmodule SdmapUml.Fill do
       chooses it (or `nil`). For a routine that fills attributes, `slot`
       is `nil`, `attribute` names them all and `calls` holds the call of
       the routine last;
+    * `{:loop, decision, node, attribute, items}`: a loop over elements
+      (its head `decision`) that adds an element to the attribute with
+      `node` each time; `items` are its body in order: `{:call, node}`
+      for a call, `{:test, decision, on, back}` for a condition that goes
+      on in the body with guard `on` and back to the head with `back`;
     * `{:call, node}`: a call whose result goes into several steps;
     * `{:guard, decision, branches}`: a condition with a list of parts
       for each branch, as `{guard, parts}`.
@@ -73,7 +81,13 @@ defmodule SdmapUml.Fill do
           {:step, non_neg_integer(), non_neg_integer() | nil, String.t(), [non_neg_integer()],
            String.t() | nil}
           | {:call, non_neg_integer()}
+          | {:loop, non_neg_integer(), non_neg_integer(), String.t(), [item()]}
           | {:guard, non_neg_integer(), [{String.t() | nil, [part()]}]}
+
+  @typedoc "An item of the body of a loop (see `t:part/0`)."
+  @type item ::
+          {:call, non_neg_integer()}
+          | {:test, non_neg_integer(), String.t() | nil, String.t() | nil}
 
   @typedoc """
   A block: its `parts`, all `nodes` of the control flow it stands for
@@ -257,6 +271,7 @@ defmodule SdmapUml.Fill do
   defp segments(object, members, owners, ctx) do
     steps = MapSet.new(for m <- members, step?(ctx.roles[m]), do: m)
     info = %{object: object, members: MapSet.new(members), steps: steps, owners: owners}
+    info = Map.put(info, :loops, loops(info, ctx))
     first = earliest(hd(members), info, ctx)
 
     first..closing(List.last(members), info, ctx)//1
@@ -314,7 +329,7 @@ defmodule SdmapUml.Fill do
   defp chunk(i, acc, info, ctx) do
     cond do
       not belongs?(i, info, ctx) -> {:cont, Enum.reverse(acc), []}
-      acc != [] and entered_from_outside?(i, acc, ctx) -> {:cont, Enum.reverse(acc), [i]}
+      acc != [] and entered_from_outside?(i, acc, info, ctx) -> {:cont, Enum.reverse(acc), [i]}
       true -> {:cont, [i | acc]}
     end
   end
@@ -326,8 +341,19 @@ defmodule SdmapUml.Fill do
       condition_call?(i, info, ctx)
   end
 
-  defp entered_from_outside?(i, acc, ctx) do
-    Enum.any?(Map.get(ctx.preds, i, []), &(&1 not in acc and &1 != i))
+  # The head of a loop that fills an attribute is also entered from its
+  # body.
+  defp entered_from_outside?(i, acc, info, ctx) do
+    body =
+      case Map.get(info.loops, i) do
+        %{nodes: nodes} -> nodes
+        nil -> MapSet.new()
+      end
+
+    Enum.any?(
+      Map.get(ctx.preds, i, []),
+      &(&1 not in acc and &1 != i and not MapSet.member?(body, &1))
+    )
   end
 
   # A call whose result nothing uses, right before a condition (or before
@@ -392,6 +418,7 @@ defmodule SdmapUml.Fill do
   defp called(parts) do
     Enum.flat_map(parts, fn
       {:step, _, _, _, calls, _} -> calls
+      {:loop, _, _, _, items} -> for {:call, c} <- items, do: c
       {:guard, _, branches} -> Enum.flat_map(branches, &called(elem(&1, 1)))
       _ -> []
     end)
@@ -406,6 +433,7 @@ defmodule SdmapUml.Fill do
   defp count_steps(parts) do
     Enum.reduce(parts, 0, fn
       {:step, _, _, _, _, _}, n -> n + 1
+      {:loop, _, _, _, _}, n -> n + 1
       {:guard, _, branches}, n -> n + Enum.sum(for {_, ps} <- branches, do: count_steps(ps))
       _, n -> n
     end)
@@ -416,10 +444,23 @@ defmodule SdmapUml.Fill do
   defp parts([], _set, _info, _ctx), do: {[], []}
 
   defp parts([i | rest] = range, set, info, ctx) do
-    case elem(ctx.raw, i)["kind"] do
-      "decision" -> guard(i, rest, set, info, ctx)
-      "merge" -> {[], range}
+    case {Map.get(info.loops, i), elem(ctx.raw, i)["kind"]} do
+      {%{} = loop, _} -> loop_part(loop, range, set, info, ctx)
+      {nil, "decision"} -> guard(i, rest, set, info, ctx)
+      {nil, "merge"} -> {[], range}
       _ -> plain(i, rest, set, info, ctx)
+    end
+  end
+
+  # A loop that fills an attribute, from the merge before its head.
+  defp loop_part(loop, range, set, info, ctx) do
+    if Enum.all?(loop.nodes, &MapSet.member?(set, &1)) do
+      {more, left} =
+        range |> Enum.drop_while(&MapSet.member?(loop.nodes, &1)) |> parts(set, info, ctx)
+
+      {[{:loop, loop.decision, loop.step, loop.attribute, loop.items} | more], left}
+    else
+      {[], range}
     end
   end
 
@@ -558,6 +599,108 @@ defmodule SdmapUml.Fill do
       _ -> :error
     end
   end
+
+  # ---- Loops that fill an attribute ----
+
+  # The loops over elements (a decision with `for_each`) whose body only
+  # adds an element to an attribute of the object, by the merge before
+  # their head: `%{merge, decision, step, attribute, items, nodes}`, the
+  # nodes from the merge to the step, which follow one another.
+  defp loops(info, ctx) do
+    for d <- 0..(tuple_size(ctx.raw) - 1)//1,
+        match?(%{"kind" => "decision", "for_each" => %{}}, elem(ctx.raw, d)),
+        loop = fill_loop(d, info, ctx),
+        loop != nil,
+        into: %{},
+        do: {loop.merge, loop}
+  end
+
+  defp fill_loop(d, info, ctx) do
+    succs = Map.get(ctx.succs, d, [])
+
+    with [{t, "true"}] <- Enum.filter(succs, &(elem(&1, 1) == "true")),
+         [{e, "false"}] <- Enum.filter(succs, &(elem(&1, 1) == "false")),
+         {:ok, items, s, m} <- body(t, d, info, ctx, []),
+         {:add, attribute} <- ctx.roles[s],
+         true <- e > s and head?(m, d, ctx),
+         loop = %{merge: m, decision: d, step: s, attribute: attribute, items: items},
+         true <- Enum.all?(m..s//1, &loop_node?(&1, loop, info, ctx)) do
+      Map.put(loop, :nodes, MapSet.new(m..s//1))
+    else
+      _ -> nil
+    end
+  end
+
+  # The body of a loop from node `i` on, up to the step that adds to the
+  # object and goes back to the merge before the head `d`.
+  defp body(_i, _d, _info, _ctx, acc) when length(acc) > @max_depth, do: :error
+
+  defp body(i, d, info, ctx, acc) do
+    n = elem(ctx.raw, i)
+    succs = Map.get(ctx.succs, i, [])
+
+    cond do
+      MapSet.member?(info.members, i) ->
+        last(i, succs, d, acc)
+
+      n["kind"] == "decision" and not is_map(n["for_each"]) ->
+        test(i, succs, d, info, ctx, acc)
+
+      match?([_], succs) and MapSet.member?(ctx.skip, i) ->
+        body(next(succs), d, info, ctx, acc)
+
+      match?([_], succs) and n["kind"] == "call" ->
+        body(next(succs), d, info, ctx, [{:call, i} | acc])
+
+      true ->
+        :error
+    end
+  end
+
+  defp next([{j, _}]), do: j
+
+  defp last(i, [{m, _}], d, acc) when m < d, do: {:ok, Enum.reverse(acc), i, m}
+  defp last(_i, _succs, _d, _acc), do: :error
+
+  # A condition that goes back to the head with one guard, on in the body
+  # with the other.
+  defp test(i, succs, d, info, ctx, acc) do
+    case Enum.split_with(succs, &(elem(&1, 0) < d)) do
+      {[{_, back}], [{j, on}]} -> body(j, d, info, ctx, [{:test, i, on, back} | acc])
+      _ -> :error
+    end
+  end
+
+  # Whether the merge `m` leads to the head `d` past nodes sorted out.
+  defp head?(m, d, ctx),
+    do: elem(ctx.raw, m)["kind"] == "merge" and walks_to?(m, d, ctx, 0)
+
+  defp walks_to?(j, d, ctx, depth) do
+    depth < @max_depth and
+      case Map.get(ctx.succs, j, []) do
+        [{^d, _}] -> true
+        [{k, _}] -> MapSet.member?(ctx.skip, k) and walks_to?(k, d, ctx, depth + 1)
+        _ -> false
+      end
+  end
+
+  # Whether node `k` between the merge and the step belongs to the loop:
+  # its head, a node sorted out, a call that computes the element or that
+  # a condition tests, or a condition that goes back to the merge.
+  defp loop_node?(k, loop, info, ctx) do
+    cond do
+      k in [loop.merge, loop.decision, loop.step] -> true
+      MapSet.member?(ctx.skip, k) -> true
+      {:call, k} in loop.items -> body_call?(k, loop.step, info, ctx)
+      true -> Enum.any?(loop.items, &match?({:test, ^k, _, _}, &1)) and back?(k, loop, ctx)
+    end
+  end
+
+  defp body_call?(k, s, info, ctx),
+    do: Map.get(info.owners, k) == {:step, {s, :all}} or condition_call?(k, info, ctx)
+
+  defp back?(k, loop, ctx),
+    do: Enum.any?(Map.get(ctx.succs, k, []), &(elem(&1, 0) == loop.merge))
 
   # The class of the object: what the build call returns, else the class
   # created, else what the start returns (for a nested builder, the class

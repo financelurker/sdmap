@@ -1344,6 +1344,87 @@ defmodule SdmapWebmap.ActivityTest do
     assert a["edges"] == [[0, 1, nil], [1, 2, nil]]
   end
 
+  test "a loop that only adds an element to an attribute is the step of that attribute, its adder last" do
+    e = env()
+    builder = "com.x.Item$Builder"
+    tag = "#{builder}#tag(Ljava/lang/String;)Lcom/x/Item$Builder;"
+
+    adder =
+      Element.new("function", "s", tag,
+        name: "tag",
+        attributes: %{"fluent" => %{"name" => "tags", "adds" => true}}
+      )
+
+    e = %{e | by_key: Map.put(e.by_key, tag, adder)}
+    each = %{"element" => "java.lang.String", "variable" => "t", "over" => "raw"}
+    on = fn node, i -> Map.put(node, "on", %{"node" => i}) end
+
+    nodes = [
+      %{"kind" => "initial"},
+      call("com.x.Item#builder()Lcom/x/Item$Builder;", 1),
+      call("java.util.List#iterator()Ljava/util/Iterator;", 2)
+      |> Map.put("on", %{"parameter" => 0}),
+      %{"kind" => "merge"},
+      call("java.util.Iterator#hasNext()Z", 2) |> on.(2),
+      %{"kind" => "decision", "condition" => "hasNext()", "for_each" => each, "line" => 2},
+      call("java.util.Iterator#next()Ljava/lang/Object;", 2) |> on.(2),
+      call("java.lang.String#isBlank()Z", 3) |> on.(6),
+      %{"kind" => "decision", "condition" => "!isBlank()", "line" => 3},
+      call(tag, 3) |> on.(1) |> Map.put("from", [%{"node" => 6}]),
+      call("com.x.Item$Builder#build()Lcom/x/Item;", 4) |> on.(1),
+      %{"kind" => "final"}
+    ]
+
+    edges =
+      for {f, t, g} <- [
+            {0, 1, nil},
+            {1, 2, nil},
+            {2, 3, nil},
+            {3, 4, nil},
+            {4, 5, nil},
+            {5, 6, "true"},
+            {5, 10, "false"},
+            {6, 7, nil},
+            {7, 8, nil},
+            {8, 3, "false"},
+            {8, 9, "true"},
+            {9, 3, nil},
+            {10, 11, nil}
+          ],
+          do: if(g, do: %{"from" => f, "to" => t, "guard" => g}, else: %{"from" => f, "to" => t})
+
+    flow = %{"nodes" => nodes, "edges" => edges, "regions" => [], "truncated" => false}
+    a = Activity.build(method(flow), e, 10)
+
+    assert [
+             ["initial" | _],
+             [
+               "fill",
+               1,
+               "Fill Item",
+               nil,
+               [],
+               ["Item"],
+               [
+                 [
+                   "loop",
+                   "tags",
+                   "+=",
+                   "↻ for each String t in raw",
+                   [
+                     ["call", ["internal", 3, _, _, _, _, [["String.isBlank()"] | _]]],
+                     ["test", "!isBlank()", "true", "false"],
+                     ["call", ["internal", 3, _, _, _, _, [["Item.Builder.tag()"] | _]]]
+                   ]
+                 ]
+               ]
+             ],
+             ["final" | _]
+           ] = a["nodes"]
+
+    assert a["edges"] == [[0, 1, nil], [1, 2, nil]]
+  end
+
   test "calls that prepare a message are one step with the message as output" do
     builders = %{
       "com.g.Hello" => {"Hello", :message},

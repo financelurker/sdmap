@@ -23,7 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   anywhere else, getters included; a call that feeds several attributes
   stands before them, with its result flowing into each. A routine that
   only fills part of the object it is given is one step, opening like any
-  call, and a step that adds an element reads "attribute += value".
+  call, and a step that adds an element reads "attribute += value". A
+  loop that only adds an element to one attribute each time stands whole
+  in that attribute's step "attribute +=": its head, its body with the
+  calls and conditions in it, the call that adds the element last (it
+  opens its activity like any call), and the ways back to the head and
+  out.
 
 - A method reference in a stream or Reactor pipeline (`map(prices::reprice)`)
   opens the method it names, like a lambda its body, and its step names

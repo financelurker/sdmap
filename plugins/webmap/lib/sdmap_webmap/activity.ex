@@ -990,9 +990,8 @@ defmodule SdmapWebmap.Activity do
       classified
       |> pipelines(raw_nodes, flow, env, own)
       |> callbacks(raw_nodes, flow, env, own)
+      |> loops(raw_nodes, flow)
       |> fills(ins, raw_nodes, flow, attributes, env, own)
-
-    nodes = loops(nodes, raw_nodes, flow)
 
     edges =
       for %{"from" => f, "to" => t} = e <- flow["edges"],
@@ -1962,7 +1961,10 @@ defmodule SdmapWebmap.Activity do
     raw = List.to_tuple(raw_nodes)
     ctx = %{nodes: nodes, raw: raw, names: names, env: env, own: own, shared: shared(block.parts)}
     parts = fill_parts(block.parts, ctx)
-    taken? = Enum.any?(block.nodes, &(elem(nodes[&1], 0) in [:pipeline, :request, :loop]))
+    heads = for {:loop, d, _, _, _} <- block.parts, do: d
+
+    taken? =
+      Enum.any?(block.nodes -- heads, &(elem(nodes[&1], 0) in [:pipeline, :request, :loop]))
 
     if not taken? and Enum.all?(fill_children(parts), &(&1 != nil)) do
       line = Enum.find_value(block.nodes, &line(elem(raw, &1)))
@@ -1990,16 +1992,34 @@ defmodule SdmapWebmap.Activity do
       {:call, i} ->
         {:call, fill_child(i, ctx)}
 
+      {:loop, d, i, name, items} ->
+        {:loop, {name, fill_op(elem(ctx.raw, i), ctx.env)},
+         loop_header(elem(ctx.raw, d)["for_each"]),
+         Enum.map(items, fn
+           {:call, c} -> {:call, fill_child(c, ctx)}
+           {:test, t, on, back} -> {:test, elem(ctx.raw, t)["condition"], on, back}
+         end) ++ adder(i, ctx)}
+
       {:guard, d, branches} ->
         {:guard, elem(ctx.raw, d)["condition"],
          for({g, ps} <- branches, do: {g, fill_parts(ps, ctx)})}
     end)
   end
 
+  # The call that adds the element, last in the body of a loop, where it
+  # has an activity to open.
+  defp adder(i, ctx) do
+    case fill_child(i, ctx) do
+      nil -> []
+      child -> [{:call, child}]
+    end
+  end
+
   defp fill_children(parts) do
     Enum.flat_map(parts, fn
       {:step, _, _, calls, _, _} -> calls
       {:call, child} -> [child]
+      {:loop, _, _, items} -> for {:call, child} <- items, do: child
       {:guard, _, branches} -> Enum.flat_map(branches, &fill_children(elem(&1, 1)))
     end)
   end
@@ -2964,9 +2984,12 @@ defmodule SdmapWebmap.Activity do
   # The parts of a block: `["step", attribute, value, calls, tail, uses,
   # op]`, op `←` or `+=` where it adds elements
   # (see `fill_uses/2` and `fill_computed/2`),
-  # `["call", call]` and `["guard", condition, [[guard, parts], …]]`; a
-  # value is text, `nil` where the step's calls give it, or `[k]` for the
-  # k-th call that feeds several steps.
+  # `["call", call]`, `["guard", condition, [[guard, parts], …]]` and
+  # `["loop", attribute, op, head, items]` for a loop that adds to the
+  # attribute, its body `["call", call]` and `["test", condition, on,
+  # back]` (the guards on in the body and back to the head); a value is
+  # text, `nil` where the step's calls give it, or `[k]` for the k-th call
+  # that feeds several steps.
   defp fill_json(parts, env) do
     Enum.map(parts, fn
       {:step, {name, op}, value, calls, tail, uses} ->
@@ -2975,10 +2998,16 @@ defmodule SdmapWebmap.Activity do
       {:call, child} ->
         ["call", shape_json(child, [], [], env)]
 
+      {:loop, {name, op}, head, items} ->
+        ["loop", name, op, head, Enum.map(items, &loop_item_json(&1, env))]
+
       {:guard, condition, branches} ->
         ["guard", condition, for({g, ps} <- branches, do: [g, fill_json(ps, env)])]
     end)
   end
+
+  defp loop_item_json({:call, child}, env), do: ["call", shape_json(child, [], [], env)]
+  defp loop_item_json({:test, condition, on, back}, _env), do: ["test", condition, on, back]
 
   defp action_json(line, label, n, effects, ins, outs, env) do
     file = if not boundary?(env.by_id[env.ids[n]], env), do: file(n, env)

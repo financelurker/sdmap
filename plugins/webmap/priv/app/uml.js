@@ -3229,8 +3229,10 @@
   // a frame "✎ Fill <type>" that the flow enters and leaves by a port,
   // with a step per attribute, "attribute ← value" ("+=" where it adds
   // elements), in the order of the code: [title, ins, outs, parts], each
-  // part ["step", attribute, value, calls, tail, uses, op], ["call", call] or ["guard", condition, [[guard,
-  // parts], …]]. A step whose value calls something holds those calls,
+  // part ["step", attribute, value, calls, tail, uses, op], ["call", call], ["guard", condition, [[guard,
+  // parts], …]] or ["loop", attribute, op, head, items] for a loop that
+  // adds to the attribute, its body ["call", call] and ["test",
+  // condition, on, back]. A step whose value calls something holds those calls,
   // drawn and opened as anywhere else; a call that feeds several steps
   // stands before them, its result flowing into each. Its geometry, in
   // the node's own units from its top centre, is the same at every zoom
@@ -3298,6 +3300,7 @@
       return { w: s[0], inY: y, outY: y + s[1], bottom: y + s[1] };
     }
     if (part[0] === "guard") return fillGuard(part, g, y, depth);
+    if (part[0] === "loop") return fillLoop(part, g, y);
     var name = part[1], value = part[2], calls = part[3], tail = part[4], op = part[6] || "←";
     var shared = Array.isArray(value) ? value[0] : null;
     var text = has(value) && shared === null ? value : null;
@@ -3375,6 +3378,56 @@
     return { w: w, inY: y, outY: my + d, bottom: my + d };
   }
 
+  // A loop that adds to an attribute, in the step of the attribute: its
+  // head on the flow, its body in a column to the right with the ways
+  // back to the head further right, and the way out ("[done]") down the
+  // left to below the body, where the flow leaves the step.
+  function fillLoop(part, g, y) {
+    var cw = metrics.char_width, lh = metrics.line_height, d = 1.6 * lh, clear = FILL_CLEAR * lh;
+    var name = part[1] + " " + part[2], head = part[3] || "", items = part[4];
+    var hw = (head.length + 4) * cw, hy = y + 2.4 * lh, mid = hy + lh;
+    var half = d / 2, cond = 0;
+    var calls = items.map(function (it) {
+      if (it[0] !== "call") { cond = Math.max(cond, ((it[1] || "…").length + 1) * cw); return null; }
+      var c = fillCall(it[1]), s = fillCallSize(c);
+      half = Math.max(half, s[0] / 2);
+      return { c: c, s: s };
+    });
+    half = Math.max(half, d / 2 + cond);
+    var bx = hw / 4, left = Math.min(-hw / 4, bx - half - clear), right = Math.max(bx + half, hw / 2) + clear;
+    // The step first, so that it lies under the head.
+    var step = { head: name };
+    g.boxes.push(step, { box: [-hw / 2, hy, hw, 2 * lh], text: head, loop: true });
+    var cy = hy + 2 * lh + FILL_GAP * lh, from = hy + 2 * lh, label = null;
+    items.forEach(function (it, j) {
+      if (calls[j]) {
+        var s = calls[j].s;
+        calls[j].c.box = [bx - s[0] / 2, cy, s[0], s[1]];
+        g.calls.push(calls[j].c);
+        g.lines.push({ pts: [bx, from, bx, cy], label: label });
+        from = cy + s[1];
+        cy += s[1] + 1.2 * lh;
+        label = null;
+        return;
+      }
+      g.lines.push({ pts: [bx, from, bx, cy], label: label });
+      g.diamonds.push([bx, cy + d / 2, d, it[1] || "…"]);
+      g.lines.push({ pts: [bx + d / 2, cy + d / 2, right, cy + d / 2, right, mid, hw / 2, mid], label: it[3] ? "[" + it[3] + "]" : null, above: true });
+      from = cy + d;
+      cy += d + FILL_GAP * lh;
+      label = it[2] ? "[" + it[2] + "]" : null;
+    });
+    // After the body, back to the head.
+    var back = Math.max(from, cy - 1.2 * lh) + 1.2 * lh;
+    g.lines.push({ pts: [bx, from, bx, back, right, back, right, mid, hw / 2, mid], label: label });
+    var out = back + FILL_GAP * lh;
+    g.lines.push({ pts: [left, hy + 2 * lh, left, out, 0, out], label: "[done]", plain: true });
+    var w = 2 * Math.max(-left, right) + 2 * clear;
+    w = Math.max(w, 2 * ((name.length + 4) * cw + metrics.padding));
+    step.box = [-w / 2, y, w, out + lh - y];
+    return { w: w, inY: hy, outY: out, bottom: out + lh };
+  }
+
   function fillMark(g) { return [g.boxes.length, g.calls.length, g.data.length, g.diamonds.length]; }
 
   // Moves what a branch placed between two marks by (dx, dy).
@@ -3383,13 +3436,13 @@
     for (i = from[0]; i < to[0]; i++) { g.boxes[i].box[0] += dx; g.boxes[i].box[1] += dy; if (has(g.boxes[i].restY)) g.boxes[i].restY += dy; g.boxes[i].dx = (g.boxes[i].dx || 0) + dx; }
     for (i = from[1]; i < to[1]; i++) { g.calls[i].box[0] += dx; g.calls[i].box[1] += dy; }
     for (i = from[2]; i < to[2]; i++) { g.data[i].to = [g.data[i].to[0] + dx, g.data[i].to[1] + dy]; }
-    for (i = from[3]; i < to[3]; i++) { g.diamonds[i] = [g.diamonds[i][0] + dx, g.diamonds[i][1] + dy, g.diamonds[i][2]]; }
+    for (i = from[3]; i < to[3]; i++) { g.diamonds[i] = [g.diamonds[i][0] + dx, g.diamonds[i][1] + dy, g.diamonds[i][2], g.diamonds[i][3]]; }
   }
 
   function fillMoved(l, dx, dy) {
     var pts = Array.isArray(l) ? l : l.pts, moved = [];
     for (var i = 0; i < pts.length; i += 2) moved.push(pts[i] + dx, pts[i + 1] + dy);
-    return Array.isArray(l) ? moved : { pts: moved, label: l.label, left: l.left };
+    return Array.isArray(l) ? moved : { pts: moved, label: l.label, left: l.left, above: l.above, plain: l.plain };
   }
 
   function drawFill(nd, nn, g, showText, pick) {
@@ -3403,9 +3456,10 @@
     D.rect(g, ox - q / 2, top + nn.h - geo.port / 2 - q / 2, q, q, { "class": "act-port" }).__pick = pick;
     geo.boxes.forEach(function (b) {
       var bx = ox + b.box[0], by = oy + b.box[1];
-      D.rect(g, bx, by, b.box[2], b.box[3], { rx: p / 2, "class": b.step ? "act-node kind-step" : "fill-attr" }).__pick = pick;
+      D.rect(g, bx, by, b.box[2], b.box[3], { rx: p / 2, "class": b.loop ? "act-node kind-loop" : b.step ? "act-node kind-step" : "fill-attr" }).__pick = pick;
       if (!showText) return;
-      if (b.step) D.text({ x: ox + b.box[0] + b.box[2] / 2, y: by + lh * 1.25, "class": "line act-text", "text-anchor": "middle" }, g, b.text, 2 * ACTIVITY_COLS).__pick = pick;
+      if (b.loop) D.text({ x: ox + b.box[0] + b.box[2] / 2, y: by + lh * 1.25, "class": "line act-text pipe-head", "text-anchor": "middle" }, g, b.text, 2 * ACTIVITY_COLS).__pick = pick;
+      else if (b.step) D.text({ x: ox + b.box[0] + b.box[2] / 2, y: by + lh * 1.25, "class": "line act-text", "text-anchor": "middle" }, g, b.text, 2 * ACTIVITY_COLS).__pick = pick;
       else {
         D.text({ x: bx + p, y: by + 1.25 * lh, "class": "line act-text fill-head" }, g, b.head, 2 * ACTIVITY_COLS).__pick = pick;
         if (b.rest) D.text({ x: ox + (b.dx || 0) + p, y: oy + b.restY, "class": "line act-reaches" }, g, b.rest, 2 * ACTIVITY_COLS).__pick = pick;
@@ -3416,13 +3470,14 @@
     geo.diamonds.forEach(function (dm) {
       var x = ox + dm[0], y = oy + dm[1], h = dm[2];
       D.poly("path", g, [x, y - h / 2, x + h / 2, y, x, y + h / 2, x - h / 2, y, x, y - h / 2], { "class": "act-decision" }).__pick = pick;
+      if (dm[3] && showText) D.text({ x: x - h / 2 - p, y: y + f * 0.35, "class": "line act-guard", "text-anchor": "end" }, g, dm[3], ACTIVITY_COLS).__pick = pick;
     });
     geo.lines.forEach(function (l) {
       var pts = Array.isArray(l) ? l : l.pts, abs = [];
       for (var i = 0; i < pts.length; i += 2) abs.push(ox + pts[i], oy + pts[i + 1]);
-      D.line(g, abs, "act-edge", { end: "m-flow" });
+      D.line(g, abs, "act-edge", l.plain ? {} : { end: "m-flow" });
       if (l.label && showText) {
-        var at = l.left ? { x: abs[2] + p, y: abs[3] - p } : { x: abs[0] + p, y: abs[1] + lh };
+        var at = l.left ? { x: abs[2] + p, y: abs[3] - p } : l.above ? { x: abs[0] + p, y: abs[1] - p } : { x: abs[0] + p, y: abs[1] + lh };
         at["class"] = "line act-guard";
         D.text(at, g, l.label, ACTIVITY_GUARD_COLS);
       }
