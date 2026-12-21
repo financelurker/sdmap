@@ -166,6 +166,57 @@ defmodule SdmapUml.DispatchTest do
     assert length(Dispatch.targets(index, m.send, call, fed)) == 2
   end
 
+  test "in a lambda's body, the field read where the lambda is created narrows the call" do
+    m = map()
+
+    svc = %{
+      m.svc
+      | attributes: %{
+          "fields" => [
+            %{
+              "name" => "all",
+              "type" => "java.util.Map",
+              "generic_type" => "java.util.Map<java.lang.String, x.Notifier>"
+            }
+          ]
+        }
+    }
+
+    # Optional.ofNullable(all.get(key)).map(n -> n.send()) in run(), line 4.
+    creator =
+      method(svc, "pick", %{
+        "control_flow" => %{
+          "nodes" => [
+            %{"kind" => "read", "class" => "x.Svc", "field" => "all", "line" => 4},
+            %{"kind" => "call", "method" => "java.util.Map#get()V", "line" => 4},
+            %{
+              "kind" => "call",
+              "lambda" => true,
+              "method" => "x.Svc#lambda$pick$0()V",
+              "line" => 4
+            }
+          ]
+        }
+      })
+
+    body =
+      method(svc, "lambda$pick$0", %{
+        "access" => ["private", "synthetic"],
+        "control_flow" => %{"nodes" => [call_node()]}
+      })
+
+    elements = [svc, creator, body | Enum.reject(m.elements, &(&1.id == svc.id))]
+    injects = Link.new("injects", svc.id, m.notifier.id)
+    index = Dispatch.index(elements, [injects | m.links], m.implementations)
+
+    assert for({c, _} <- Dispatch.targets(index, m.send, call_node(), body), do: c.key) ==
+             ["x.Mail", "x.Sms"]
+
+    # Without the injection, the field holds any Notifier, the lambda too.
+    index = Dispatch.index(elements, m.links, m.implementations)
+    assert length(Dispatch.targets(index, m.send, call_node(), body)) == 5
+  end
+
   test "a field read before an earlier decision on the line does not feed the call" do
     m = map()
     read = %{"kind" => "read", "class" => "x.Svc", "field" => "notifier", "line" => 5}
