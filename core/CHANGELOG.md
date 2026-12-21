@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `build` no longer aborts the VM (`literal_alloc: Cannot allocate`) on a
+  large map: the map is shared with the outputs as a persistent term only
+  if it fits into the VM's literal area; else the outputs read it one
+  after another.
+
 - `impact` says for every trigger whether code of the map sends to it
   (`called`); it said so only for the element itself and `false` for the
   others.

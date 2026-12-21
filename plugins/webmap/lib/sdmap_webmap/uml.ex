@@ -237,16 +237,15 @@ defmodule SdmapWebmap.Uml do
 
     # The files are made on all schedulers. What they read is shared as a
     # persistent term, so that each task does not copy it; each function
-    # of `file_list/2` takes it from there.
-    key = {__MODULE__, make_ref()}
-
-    :persistent_term.put(key, %{
+    # of `file_list/2` takes it from there. Too large to share, it is read
+    # by one file after another in this process.
+    data = %{
       ctx: ctx,
       shown: shown,
       lineage: lineage,
       used_in: used_in,
       search: fn -> search(by_id, numbers, locations, unlisted) end
-    })
+    }
 
     parts = %{
       boxes: boxes,
@@ -257,29 +256,30 @@ defmodule SdmapWebmap.Uml do
       elements: for(n <- element_numbers(lineage, used_in, numbers), do: {n, ctx.ids[n]})
     }
 
-    try do
+    with_shared(data, fn source ->
       make_files(
         [
           {"uml/map.js", fn -> script("map", [map]) end},
-          {"uml/search.js", fn -> script("search", [shared(key).search.()]) end}
-          | file_list(key, parts)
+          {"uml/search.js", fn -> script("search", [shared(source).search.()]) end}
+          | file_list(source, parts)
         ],
+        source,
         input.progress
       )
-    after
-      :persistent_term.erase(key)
-    end
+    end)
   end
 
   # The files of the diagrams, activities, structures and elements, sorted
   # by path, each with the function that makes it.
-  defp file_list(key, parts) do
+  defp file_list(source, parts) do
     %{boxes: boxes, hashes: hashes, flows: flows, classes: classes} = parts
 
     diagrams =
       for {%Box{inner: inner} = box, _chain} <- boxes, inner != nil do
         hash = hashes[box.id]
-        {"uml/d/#{hash}.js", fn -> script("diagram", [hash, diagram(box, shared(key).ctx)]) end}
+
+        {"uml/d/#{hash}.js",
+         fn -> script("diagram", [hash, diagram(box, shared(source).ctx)]) end}
       end
 
     flow_files =
@@ -287,25 +287,25 @@ defmodule SdmapWebmap.Uml do
         hash = hashes[id]
 
         {"uml/f/#{hash}.js",
-         fn -> script("flows", flows_args(hash, activities, shared(key).shown)) end}
+         fn -> script("flows", flows_args(hash, activities, shared(source).shown)) end}
       end
 
     class_files =
       for {"c-" <> hash = file, activities} <- classes do
         {"uml/c/#{hash}.js",
-         fn -> script("flows", flows_args(file, activities, shared(key).shown)) end}
+         fn -> script("flows", flows_args(file, activities, shared(source).shown)) end}
       end
 
     structure_files =
       for {s_key, {hash, _found}} <- parts.structures do
-        {"uml/s/#{hash}.js", fn -> script("structure", [hash, shared(key).shown[s_key]]) end}
+        {"uml/s/#{hash}.js", fn -> script("structure", [hash, shared(source).shown[s_key]]) end}
       end
 
     element_files =
       for {n, id} <- parts.elements do
         {"uml/e/#{n}.js",
          fn ->
-           %{lineage: lineage, used_in: used_in, ctx: ctx} = shared(key)
+           %{lineage: lineage, used_in: used_in, ctx: ctx} = shared(source)
            json = element_flow(id, Map.get(lineage, id), Map.get(used_in, id, []), ctx)
            script("element", [n, json])
          end}
@@ -317,22 +317,17 @@ defmodule SdmapWebmap.Uml do
     )
   end
 
-  defp shared(key), do: :persistent_term.get(key)
-
-  # Makes the files, each from its function, on all schedulers, reporting
-  # the files done after each chunk, in order.
-  defp make_files(files, progress) do
+  # Makes the files, each from its function, on all schedulers if what
+  # they read is shared, else in turn, reporting the files done after each
+  # chunk, in order.
+  defp make_files(files, source, progress) do
     total = length(files)
     progress.(0, total, "files")
 
     files
     |> chunks()
-    |> Task.async_stream(fn chunk -> Enum.map(chunk, fn {path, make} -> {path, make.()} end) end,
-      max_concurrency: System.schedulers_online(),
-      ordered: true,
-      timeout: :infinity
-    )
-    |> Enum.map_reduce(0, fn {:ok, made}, done ->
+    |> map_chunks(source, fn chunk -> Enum.map(chunk, fn {path, make} -> {path, make.()} end) end)
+    |> Enum.map_reduce(0, fn made, done ->
       done = done + length(made)
       progress.(done, total, "files")
       {made, done}
@@ -457,17 +452,65 @@ defmodule SdmapWebmap.Uml do
   end
 
   # `parallel_map/2` with `shared` as a second argument, which the tasks
-  # read as a persistent term instead of copying it.
+  # read as a persistent term instead of copying it; too large to share,
+  # it is read by one item after another in this process.
   defp shared_map(list, shared, fun) do
-    key = {__MODULE__, make_ref()}
-    :persistent_term.put(key, shared)
+    with_shared(shared, fn
+      {:persistent, _} = source -> parallel_map(list, &fun.(&1, shared(source)))
+      {:own, shared} -> Enum.map(list, &fun.(&1, shared))
+    end)
+  end
 
-    try do
-      parallel_map(list, &fun.(&1, :persistent_term.get(key)))
-    after
-      :persistent_term.erase(key)
+  # Calls `fun` with the source of `data`: `{:persistent, key}` if it is
+  # shared as a persistent term for the call, else `{:own, data}`. It is
+  # shared if it fits into the VM's literal area (whose size the release
+  # sets), leaving room for what is shared while it is; a term that does
+  # not fit would abort the VM.
+  defp with_shared(data, fun) do
+    sizes = literal_area()
+
+    if :erts_debug.flat_size(data) * :erlang.system_info(:wordsize) <=
+         div(sizes[:total] - sizes[:used], 2) do
+      key = {__MODULE__, make_ref()}
+      :persistent_term.put(key, data)
+
+      try do
+        fun.({:persistent, key})
+      after
+        :persistent_term.erase(key)
+      end
+    else
+      fun.({:own, data})
     end
   end
+
+  defp literal_area do
+    with {:literal_mmap, literal} <-
+           List.keyfind(:erlang.system_info({:allocator, :erts_mmap}), :literal_mmap, 0),
+         {:supercarrier, carrier} <- List.keyfind(literal, :supercarrier, 0),
+         {:sizes, sizes} <- List.keyfind(carrier, :sizes, 0) do
+      sizes
+    else
+      _ -> [total: 0, used: 0]
+    end
+  end
+
+  defp shared({:persistent, key}), do: :persistent_term.get(key)
+  defp shared({:own, data}), do: data
+
+  # The chunks mapped on all schedulers if their data is shared, else in
+  # turn; in order either way.
+  defp map_chunks(chunks, {:persistent, _}, fun) do
+    chunks
+    |> Task.async_stream(fun,
+      max_concurrency: System.schedulers_online(),
+      ordered: true,
+      timeout: :infinity
+    )
+    |> Stream.map(fn {:ok, made} -> made end)
+  end
+
+  defp map_chunks(chunks, {:own, _}, fun), do: Stream.map(chunks, fun)
 
   # About four chunks for each scheduler.
   defp chunks(list) do

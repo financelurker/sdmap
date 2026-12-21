@@ -175,20 +175,8 @@ defmodule SdmapCore.Build do
          {:ok, built} <- map(config, plugins, opts) do
       use_cache = Keyword.get(opts, :cache, true) != false
 
-      # The outputs and the query index read the map at the same time; it
-      # is shared as a persistent term, so that no task copies it.
-      shared = {__MODULE__, make_ref()}
-      :persistent_term.put(shared, built)
-
       {{written, kept, output_diagnostics}, store_diagnostics} =
-        try do
-          store = Task.async(fn -> put_store(config, :persistent_term.get(shared), opts) end)
-          outputs = render_outputs(config, plugins, shared, use_cache, progress(opts))
-          put_view_names(config, built)
-          {outputs, Task.await(store, :infinity)}
-        after
-          :persistent_term.erase(shared)
-        end
+        outputs_and_store(config, plugins, built, use_cache, opts)
 
       Logger.info(
         "build finished: #{length(built.elements)} elements, #{length(built.links)} links, " <>
@@ -1142,21 +1130,70 @@ defmodule SdmapCore.Build do
 
   ## Outputs
 
+  # The outputs and the query index read the map at the same time, if it
+  # can be shared as a persistent term, so that no task copies it; a larger
+  # map is read by one after another in this process.
+  defp outputs_and_store(config, plugins, built, use_cache, opts) do
+    if shareable?(built) do
+      shared = {__MODULE__, make_ref()}
+      :persistent_term.put(shared, built)
+
+      try do
+        store = Task.async(fn -> put_store(config, :persistent_term.get(shared), opts) end)
+        outputs = render_outputs(config, plugins, {:shared, shared}, use_cache, progress(opts))
+        put_view_names(config, built)
+        {outputs, Task.await(store, :infinity)}
+      after
+        :persistent_term.erase(shared)
+      end
+    else
+      outputs = render_outputs(config, plugins, {:own, built}, use_cache, progress(opts))
+      put_view_names(config, built)
+      {outputs, put_store(config, built, opts)}
+    end
+  end
+
+  # Whether `term` fits as a persistent term into the VM's literal area
+  # (whose size the release sets), leaving room for what is shared while
+  # it is; a term that does not fit would abort the VM.
+  defp shareable?(term) do
+    sizes = literal_area()
+    bytes = :erts_debug.flat_size(term) * :erlang.system_info(:wordsize)
+    bytes <= div(sizes[:total] - sizes[:used], 2)
+  end
+
+  defp literal_area do
+    with {:literal_mmap, literal} <-
+           List.keyfind(:erlang.system_info({:allocator, :erts_mmap}), :literal_mmap, 0),
+         {:supercarrier, carrier} <- List.keyfind(literal, :supercarrier, 0),
+         {:sizes, sizes} <- List.keyfind(carrier, :sizes, 0) do
+      sizes
+    else
+      _ -> [total: 0, used: 0]
+    end
+  end
+
   # Each output is rendered and written, unless the output cache finds it
-  # unchanged; then its directory stays as it is. The outputs render at the
-  # same time, from the shared map, and are written one after another in
-  # the configured order, so directories are replaced as if they rendered
-  # in turn.
+  # unchanged; then its directory stays as it is. With a shared map the
+  # outputs render at the same time, else in turn; they are written one
+  # after another in the configured order, so directories are replaced as
+  # if they rendered in turn.
   defp render_outputs(config, plugins, shared, use_cache, progress) do
     progress.({:outputs, length(config.outputs)})
 
+    prepare = &prepare_output(&1, config, plugins, shared, use_cache, progress)
+
     results =
-      config.outputs
-      |> Task.async_stream(&prepare_output(&1, config, plugins, shared, use_cache, progress),
-        ordered: true,
-        timeout: :infinity
-      )
-      |> Enum.map(fn {:ok, {output, prepared}} ->
+      case shared do
+        {:shared, _} ->
+          config.outputs
+          |> Task.async_stream(prepare, ordered: true, timeout: :infinity)
+          |> Enum.map(fn {:ok, prepared} -> prepared end)
+
+        {:own, _} ->
+          Enum.map(config.outputs, prepare)
+      end
+      |> Enum.map(fn {output, prepared} ->
         result = finish_output(prepared, config, output, progress)
         progress.({:output, output.dir, output_status(result)})
         result
@@ -1167,7 +1204,12 @@ defmodule SdmapCore.Build do
   end
 
   defp prepare_output(output, config, plugins, shared, use_cache, progress) do
-    built = :persistent_term.get(shared)
+    built =
+      case shared do
+        {:shared, key} -> :persistent_term.get(key)
+        {:own, built} -> built
+      end
+
     module = Map.fetch!(plugins.outputs, output.type)
     loc = %{"output" => output.type, "pointer" => output.pointer}
     key = output_key(config, output, built, module)

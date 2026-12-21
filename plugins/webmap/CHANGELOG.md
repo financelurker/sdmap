@@ -125,6 +125,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The output no longer aborts the VM (`literal_alloc: Cannot allocate`)
+  on a large map: what its parallel steps read is shared as a persistent
+  term only if it fits into the VM's literal area; else the steps run one
+  after another.
+
 - Firefox no longer runs out of memory and closes the page when zooming
   deep into nested diagrams. Text whose letters are taller than the
   screen is hidden, and every shape of the diagrams (lines, ports,
