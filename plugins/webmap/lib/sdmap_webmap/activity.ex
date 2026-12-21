@@ -167,6 +167,7 @@ defmodule SdmapWebmap.Activity do
           optional(:offered) => %{String.t() => [effect()]},
           optional(:aspects) => Aspects.t(),
           optional(:requests) => SdmapUml.Requests.t(),
+          optional(:anonymous) => %{String.t() => [SdmapSdk.Element.t()]},
           by_key: %{String.t() => SdmapSdk.Element.t()},
           by_id: %{String.t() => SdmapSdk.Element.t()},
           numbers: %{String.t() => non_neg_integer()},
@@ -335,6 +336,24 @@ defmodule SdmapWebmap.Activity do
   defp target({:class, _file, element}), do: element
   defp target({:bean, _file, element}), do: element
   defp target(%SdmapSdk.Element{} = element), do: element
+
+  @doc """
+  The methods that each anonymous class (`Outer$1`) declares, by the key
+  of the class, from `by_key`: those an activity opens where the code
+  creates the class. Constructors and synthetic methods are left out.
+  """
+  @spec anonymous_classes(%{String.t() => SdmapSdk.Element.t()}) ::
+          %{String.t() => [SdmapSdk.Element.t()]}
+  def anonymous_classes(by_key) do
+    for {key, %SdmapSdk.Element{type: "function"} = m} <- by_key,
+        [class, _] = String.split(key, "#", parts: 2),
+        class =~ ~r/\$\d+$/,
+        not String.contains?(key, "#<init>("),
+        not synthetic?(m),
+        reduce: %{} do
+      acc -> Map.update(acc, class, [m], &[m | &1])
+    end
+  end
 
   @doc """
   The file (`c-` and a digest) that holds the activities of the methods
@@ -1200,15 +1219,12 @@ defmodule SdmapWebmap.Activity do
 
   # The methods that an anonymous class of the application declares, as
   # chips (see `chip/3`): `new Runnable() { run() }` opens `run()` like a
-  # lambda.
+  # lambda. They come from `anonymous_classes/1`, made once per output.
   defp anonymous_methods(class, env, own) do
-    if class =~ ~r/\$\d+$/ and own_code?(class, env) do
-      for {key, %SdmapSdk.Element{type: "function"} = m} <- env.by_key,
-          String.starts_with?(key, class <> "#"),
-          not String.contains?(key, "#<init>("),
-          not synthetic?(m),
+    if own_code?(class, env) do
+      for m <- env |> Map.get(:anonymous, %{}) |> Map.get(class, []),
           helper = helper(m, env, own),
-          do: {Pipeline.name(key) <> "()", helper, leaving(m, env), nil}
+          do: {Pipeline.name(m.key) <> "()", helper, leaving(m, env), nil}
     else
       []
     end
