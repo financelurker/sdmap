@@ -384,7 +384,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {
-          "enum": ["calls", "references", "injects", "reads_config", "reads_resource", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds", "maps", "copies", "derives", "overrides", "implements", "carries", "intercepts", "matches", "offers", "uses", "includes", "leads_to", "presents"]
+          "enum": ["calls", "references", "injects", "reads_config", "reads_resource", "renders", "represents", "exposes", "requests", "listens", "publishes", "reads", "writes", "handles", "requires", "provides", "binds", "depends_on", "maps", "copies", "derives", "overrides", "implements", "carries", "intercepts", "matches", "offers", "uses", "includes", "leads_to", "presents"]
         },
         "from": {"$ref": "#/$defs/id"},
         "to": {"$ref": "#/$defs/id"},

@@ -30,6 +30,26 @@ defmodule SdmapSpecTest do
     end
   end
 
+  test "the example of an OTP release is valid and canonically encoded" do
+    source = File.read!(Path.join(@examples, "otp-release-map.json"))
+    doc = JSON.decode!(source)
+
+    assert SdmapSpec.validate(:map, doc) == :ok
+    assert SdmapSpec.CanonicalJson.encode!(doc) <> "\n" == source
+  end
+
+  test "a depends_on link leads from a library to a library" do
+    map = @examples |> Path.join("otp-release-map.json") |> File.read!() |> JSON.decode!()
+    types = Map.new(map["elements"], &{&1["id"], &1["type"]})
+    j = Enum.find_index(map["links"], &(&1["type"] == "calls"))
+    depends_on = put_in(map, ["links", Access.at(j), "type"], "depends_on")
+
+    assert Enum.any?(map["links"], &(&1["type"] == "depends_on" and types[&1["to"]] == "library"))
+
+    assert {:error, [{"/links/#{j}", "must lead from a library to a library"}]} ==
+             SdmapSpec.validate(:map, depends_on)
+  end
+
   test "the map example's source names the snapshot entry by its value id" do
     [entry] = example(:snapshot)["sources"]
     [source] = example(:map)["sources"]

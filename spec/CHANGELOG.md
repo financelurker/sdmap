@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- "Attributes of BEAM elements": how an OTP release is in the map. Its
+  applications are `library` elements, their modules `unit`s in
+  `namespace`s of the library, and their functions and macros
+  `function`s, with keys such as `SdmapCore.Build#run/2`, the layers
+  `elixir` and `erlang`, and the kinds `module`, `behaviour`,
+  `protocol`, `implementation`, `struct`, `exception`, `function` and
+  `macro`. A `namespace` may have a `library` as its parent. Example:
+  `examples/otp-release-map.json`.
+- The link type `depends_on`: a `library` → a `library` that it needs to
+  run, such as an OTP application → an application it names in
+  `applications`.
 - `for_each` of `decision` nodes in control flows: the head of a loop over
   the elements of a collection, an iterator or an array, with the loop
   variable, its element type and what the loop goes over, so that outputs

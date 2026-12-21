@@ -73,8 +73,8 @@ leads in a circle.
 | Type | What it is | Typical parent |
 |---|---|---|
 | `artifact` | A shippable artifact, such as a JAR | none |
-| `library` | An artifact contained in another one, such as a JAR in `BOOT-INF/lib/` or a module of an EAR | `artifact` |
-| `namespace` | A namespace of code units, such as a Java package (see [Code elements](#code-elements)) | `artifact` |
+| `library` | An artifact contained in another one, such as a JAR in `BOOT-INF/lib/`, a module of an EAR or an application of an OTP release | `artifact` |
+| `namespace` | A namespace of code units, such as a Java package (see [Code elements](#code-elements)) | `artifact`, or the `library` that holds it |
 | `unit` | A unit of code, such as a Java class, interface, enum, record or annotation type; its `kind` says which | `namespace` |
 | `function` | Something code can call, such as a Java method or constructor; its `kind` says which | `unit` |
 | `config_property` | A configuration key the artifact defines or reads | `artifact` |
@@ -113,7 +113,9 @@ language: a `namespace` holds `unit`s, and a `unit` holds `function`s
 what it is in its language, such as `class` or `interface` for a Java
 unit and `method` or `constructor` for a Java function. The language is
 a [layer](#layers) of the element, such as `java`. Keys and further
-attributes are specified per language.
+attributes are specified per language: see [Attributes of Java
+elements](#attributes-of-java-elements) and [Attributes of BEAM
+elements](#attributes-of-beam-elements).
 
 ### Attributes of Java elements
 
@@ -251,6 +253,54 @@ run time. It cannot tell which implementation a call through an interface
 reaches, and it shows an exception only where the method throws it or a
 region catches it. The `jar` analyzer reads `control_flow` from bytecode;
 code that javac copies, such as a `finally` block, appears once per copy.
+
+### Attributes of BEAM elements
+
+An OTP release, as `mix release` or `rebar3 release` builds it, is an
+`artifact` with the layout `otp-release`. Each application in its `lib/`
+folder is a `library`; its modules are `unit`s in `namespace`s of that
+library, and their functions are `function`s. An analyzer reads them
+from the `.app` file of each application and from the chunks of the
+`.beam` files. It parses them and never loads them into a running
+system, and it creates no atoms from them.
+
+A module is an Elixir module if its name begins with `Elixir.`, and
+otherwise an Erlang module; its unit and functions have the layer
+`elixir` or `erlang`, and a namespace and the artifact have the layers
+of the modules they hold. Module names are written as in Elixir source: `SdmapCore.Build`
+for the module `Elixir.SdmapCore.Build`, and an Erlang module by its
+name, such as `sdmap_protobuf_wire`. An Erlang module whose name begins
+with an upper case letter is written with a leading `:`, such as
+`:Example`, so that it is told apart from an Elixir module.
+
+| Type | Key | Attributes |
+|---|---|---|
+| `artifact` | `artifact` | `layout: "otp-release"`, `release` (its name) and `version` (from `releases/<version>/<name>.rel`), `erts_version` (from `releases/start_erl.data`); `sha256` and `size` if it is read from an archive |
+| `library` | `path:` and the path of the application's folder in the release, such as `path:lib/sdmap_core-0.1.0` | `path`, `application`, `version`, `description` (from the `.app` file), `applications` (the applications it needs, from `applications` and `included_applications`, sorted), `otp: true` for an application that Erlang/OTP or Elixir ships, such as `kernel` or `logger`; layer `libraries` |
+| `namespace` | the application, `/`, and the module name up to its last `.`, such as `sdmap_core/SdmapCore.Query`; `(default namespace)` after the `/` for a module name without `.` | none |
+| `unit` | the module name, such as `SdmapCore.Build` | `kind` (see below), `behaviours` (the modules named by its `behaviour` attributes, sorted), `source_file` (the path of the source file that the `Line` chunk records, left out if it is absolute) |
+| `function` | module name, `#`, function name, `/` and arity, such as `SdmapCore.Build#run/2` | `kind` (`function` or `macro`), `name`, `arity`, `access` (`["public"]` if the module exports it, else `["private"]`), `line` (its first line, from the `Line` and `Code` chunks) |
+
+The `kind` of a unit follows from the functions that the module exports,
+in this order: `protocol` if it exports `__protocol__/1`;
+`implementation` if it exports `__impl__/1`; `behaviour` if it exports
+`behaviour_info/1`; `exception` if it exports `__struct__/0` and
+`exception/1`; `struct` if it exports `__struct__/0`; otherwise
+`module`.
+
+A macro is exported as a function named `MACRO-` and its name, with one
+more argument; its element has the name and arity as written in the
+source. Functions that the compiler generates, `module_info/0`,
+`module_info/1`, `__info__/1` and those whose name begins with `-` (such
+as `-fun-0-`), have no element.
+
+An `application` that a `library` needs is also a `depends_on` link from
+it to the `library` of that application, if the release holds it. Erlang/OTP
+and Elixir's own applications are `library` elements without
+namespaces, units and functions.
+
+[`examples/otp-release-map.json`](../examples/otp-release-map.json) is a
+small map of an OTP release.
 
 ### Attributes of Spring elements
 
@@ -591,7 +641,7 @@ same ids. The interceptors of gRPC are part of its [setup](#setup).
 Layers group elements and links by technical concern, so that a viewer can
 show or hide them. Layer names match `^[a-z][a-z0-9_-]{0,63}$`. Version 0.1.0
 uses: `java`, `spring`, `config`, `database`, `templates`, `jobs`,
-`resources`, `libraries`, `messaging`, `clients`, `jpa`, `grpc`, `setup`, `aspects` and `ui`. Other names MAY be used by plugins.
+`resources`, `libraries`, `messaging`, `clients`, `jpa`, `grpc`, `setup`, `aspects`, `ui`, `elixir` and `erlang`. Other names MAY be used by plugins.
 
 ### Bundled elements
 
@@ -665,6 +715,7 @@ follow the code otherwise leave it out.
 | `includes` | `screen` or `area` → shared `area` that it shows, such as the navigation bar of a layout (structural); attribute `conditional: true` if it is shown only under a condition; never in a circle |
 | `leads_to` | `interaction` → `screen` or `area` that a human is on after it ends with one of the `outcomes` (structural); see [Flow](#flow) |
 | `binds` | `config_property` → `config_source` that the framework can bind the key from |
+| `depends_on` | `library` → `library` that it needs to run, such as an OTP application → an application named in its `applications` (structural, not a realization) |
 | `overrides` | function → function with code that it overrides (see [Overriding and implementing](#overriding-and-implementing)) |
 | `implements` | function → function without code that it implements, such as an abstract or interface method, also as the body of a lambda (`lambda: true`; see [Overriding and implementing](#overriding-and-implementing)) |
 | `maps` | `unit` → `dataset` it is mapped to by an object-relational mapper, such as a JPA entity to its table (structural, not a realization); attribute `fields` (see [Attributes of JPA elements](#attributes-of-jpa-elements)) |
