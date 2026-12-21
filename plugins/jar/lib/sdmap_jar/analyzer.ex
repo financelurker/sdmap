@@ -713,11 +713,14 @@ defmodule SdmapJar.Analyzer do
     class_elements =
       Map.merge(class_elements, external_elements(source, resolved, hierarchy, bundled))
 
+    chains = chains(classes, hierarchy)
+
     own_methods =
       for class <- classes, method <- class.methods, into: %{} do
         own = {class.name, method.name, method.descriptor}
         flow = resolve_flow(method.control_flow, resolved, method_calls[own])
-        {own, method_element(source, class, %{method | control_flow: flow}, class_elements)}
+        method = %{method | control_flow: flow}
+        {own, method_element(source, class, method, class_elements, chains)}
       end
 
     inherited_methods =
@@ -1210,7 +1213,7 @@ defmodule SdmapJar.Analyzer do
     )
   end
 
-  defp method_element(source, class, method, class_elements) do
+  defp method_element(source, class, method, class_elements, chains) do
     {params, returns} = signature(method.descriptor)
 
     Element.new("function", source, "#{class.name}##{method.name}#{method.descriptor}",
@@ -1234,6 +1237,8 @@ defmodule SdmapJar.Analyzer do
               else: method.parameter_annotations
             ),
           "property" => property(method.property),
+          "fluent" => fluent(method, chains),
+          "stores" => stores(method),
           "control_flow" => method.control_flow
         })
     )
@@ -1287,7 +1292,68 @@ defmodule SdmapJar.Analyzer do
   # SdmapJavaArchive.ClassFile).
   defp property({:read, field}), do: %{"name" => field, "access" => "read"}
   defp property({:write, field}), do: %{"name" => field, "access" => "write"}
-  defp property(nil), do: nil
+  defp property(_other), do: nil
+
+  # A fluent setter: a plain one (see SdmapJavaArchive.ClassFile), one
+  # that returns `self()` where every method that can run for it returns
+  # `this`, or one that adds an element.
+  defp fluent(%{property: {:fluent, field}}, _chains), do: %{"name" => field}
+
+  defp fluent(%{chain: {:set, field, self}}, chains),
+    do: if(returns_this(self, chains, 0) == :yes, do: %{"name" => field})
+
+  defp fluent(%{chain: {:add, field}}, _chains), do: %{"name" => field, "adds" => true}
+  defp fluent(_method, _chains), do: nil
+
+  # What the analyzer needs to tell whether a method returns `this`: the
+  # methods of the own classes and, for each, the methods that override
+  # or implement it.
+  defp chains(classes, hierarchy) do
+    methods =
+      for class <- classes, method <- class.methods, into: %{} do
+        {{class.name, method.name, method.descriptor}, method}
+      end
+
+    by =
+      Enum.group_by(Hierarchy.overrides(hierarchy), &elem(&1, 1), &elem(&1, 0))
+
+    %{methods: methods, overriders: by}
+  end
+
+  # Whether a method returns `this` (`:yes`), may return anything else
+  # (`:no`), or has no code that could run (`:none`): its own code and
+  # that of every method overriding it count.
+  defp returns_this(_ref, _chains, depth) when depth > 16, do: :no
+
+  defp returns_this(ref, chains, depth) do
+    found = [
+      own_return(chains.methods[ref], chains, depth)
+      | Enum.map(Map.get(chains.overriders, ref, []), &returns_this(&1, chains, depth + 1))
+    ]
+
+    cond do
+      :no in found -> :no
+      :yes in found -> :yes
+      true -> :none
+    end
+  end
+
+  # What a method's own code returns, by the same answers.
+  defp own_return(nil, _chains, _depth), do: :no
+  defp own_return(%{chain: :self}, _chains, _depth), do: :yes
+
+  defp own_return(%{chain: {:self, next}}, chains, depth),
+    do: if(returns_this(next, chains, depth + 1) == :yes, do: :yes, else: :no)
+
+  defp own_return(%{access: access}, _chains, _depth),
+    do: if("abstract" in access, do: :none, else: :no)
+
+  # The parameters a constructor stores, as they are, in fields of its
+  # class.
+  defp stores(%{name: "<init>", parameter_fields: [_ | _] = fields}),
+    do: for({index, name} <- fields, do: %{"parameter" => index, "name" => name})
+
+  defp stores(_method), do: nil
 
   defp method_name(_class, "<clinit>", _params), do: "static initializer"
 

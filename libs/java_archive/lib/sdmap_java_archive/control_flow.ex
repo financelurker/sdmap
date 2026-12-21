@@ -33,7 +33,9 @@ defmodule SdmapJavaArchive.ControlFlow do
         `Iterable`, an `Iterator`, an `Enumeration` or an array (see
         `loops/3`);
       * `"merge"`: where two or more flows join, such as the head of a loop;
-      * `"throw"` and `"return"`.
+      * `"throw"` and `"return"`; a return of a value has the `"value"`
+        it returns, where the data flow proves it (as `"on"` and `"from"`
+        of calls).
 
       Each node but `initial`, `final` and `merge` has the source `"line"`
       if the class file has line numbers.
@@ -95,6 +97,13 @@ defmodule SdmapJavaArchive.ControlFlow do
           | :array_length
           | :other
 
+  @typedoc """
+  What `SdmapJavaArchive.DataFlow` needs to tell where the values of calls
+  come from: the instructions by pc as `SdmapJavaArchive.Paths` reads them,
+  the method's descriptor and whether it is static.
+  """
+  @type flow :: %{code: map(), descriptor: String.t(), static: boolean()}
+
   @typedoc "An entry of the exception table: start, end, handler, caught class or nil."
   @type handler ::
           {non_neg_integer(), non_neg_integer(), non_neg_integer(), String.t() | nil}
@@ -115,9 +124,10 @@ defmodule SdmapJavaArchive.ControlFlow do
           [handler()],
           [{non_neg_integer(), non_neg_integer()}],
           [local()],
-          boolean()
+          boolean(),
+          flow() | nil
         ) :: map()
-  def build(instructions, code_size, handlers, lines, locals, this? \\ false) do
+  def build(instructions, code_size, handlers, lines, locals, this? \\ false, flow \\ nil) do
     pcs = MapSet.new(instructions, &elem(&1, 0))
     validate(instructions, code_size, handlers, pcs)
 
@@ -129,6 +139,7 @@ defmodule SdmapJavaArchive.ControlFlow do
 
     {real, resolved} = resolve(blocks, succs)
     entry = Map.get(resolved, 0)
+    uses = data_flow(flow, blocks, succs, handlers, block_at)
 
     %{
       blocks: List.to_tuple(blocks),
@@ -138,7 +149,8 @@ defmodule SdmapJavaArchive.ControlFlow do
       entry: entry,
       incoming: incoming(succs, real, resolved, entry),
       block_at: block_at,
-      lines: lines
+      lines: lines,
+      uses: uses
     }
     |> graph(handlers)
     |> truncate()
@@ -579,6 +591,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       end)
 
     nodes = Enum.reverse([{nil, %{"kind" => "final"}} | nodes])
+    nodes = with_uses(nodes, ctx.uses)
     ctx = Map.merge(ctx, %{ids: ids, per_block: per_block, final: length(nodes) - 1})
 
     edges =
@@ -594,6 +607,76 @@ defmodule SdmapJavaArchive.ControlFlow do
       "truncated" => false
     }
   end
+
+  ## Data flow
+
+  defp data_flow(nil, _blocks, _succs, _handlers, _block_at), do: %{}
+
+  defp data_flow(flow, blocks, succs, handlers, block_at) do
+    handler_blocks = MapSet.new(handlers, fn {_, _, h, _} -> block_at[h] end)
+
+    blocks
+    |> Enum.zip(succs)
+    |> Enum.map(fn {b, ways} ->
+      pcs = Enum.map(b.instrs, &elem(&1, 0))
+
+      caught =
+        for {start, stop, h, _} <- handlers,
+            Enum.any?(pcs, &(&1 >= start and &1 < stop)),
+            do: block_at[h]
+
+      %{pcs: pcs, next: Enum.uniq(Enum.map(ways, &elem(&1, 0)) ++ caught)}
+    end)
+    |> SdmapJavaArchive.DataFlow.uses(flow.code, handler_blocks, flow.descriptor, flow.static)
+  end
+
+  # The object (`on`) and arguments (`from`) of calls and constructors,
+  # and the `value` of returns, as values whose results name nodes by
+  # their number.
+  defp with_uses(nodes, uses) when uses == %{}, do: nodes
+
+  defp with_uses(nodes, uses) do
+    index =
+      nodes
+      |> Enum.with_index()
+      |> Enum.reduce(%{}, fn {{pc, n}, i}, acc ->
+        if n["kind"] in ["call", "create"], do: Map.put_new(acc, pc, i), else: acc
+      end)
+
+    Enum.map(nodes, fn {pc, n} -> {pc, with_use(n, Map.get(uses, pc), index)} end)
+  end
+
+  defp with_use(%{"kind" => kind} = n, %{on: on, from: from}, index)
+       when kind in ["call", "create"] and not is_map_key(n, "lambda") do
+    n = if on == nil, do: n, else: Map.put(n, "on", value(on, index))
+    if from == [], do: n, else: Map.put(n, "from", Enum.map(from, &value(&1, index)))
+  end
+
+  defp with_use(%{"kind" => "return"} = n, %{returns: value}, index) do
+    case value(value, index) do
+      nil -> n
+      v -> Map.put(n, "value", v)
+    end
+  end
+
+  defp with_use(n, _use, _index), do: n
+
+  defp value({:parameter, i}, _index), do: %{"parameter" => i}
+  defp value(:this, _index), do: %{"this" => true}
+  defp value({:constant, text}, _index), do: %{"constant" => text}
+  defp value({:static, class, name}, _index), do: %{"static" => class <> "#" <> name}
+  defp value({:field, name, of}, index), do: %{"field" => name, "of" => value(of, index)}
+  defp value({:computed, vs}, index), do: %{"computed" => Enum.map(vs, &value(&1, index))}
+  defp value({:one_of, vs}, index), do: %{"one_of" => Enum.map(vs, &value(&1, index))}
+
+  defp value({:result, pc}, index) do
+    case Map.fetch(index, pc) do
+      {:ok, i} -> %{"node" => i}
+      :error -> nil
+    end
+  end
+
+  defp value(_unknown, _index), do: nil
 
   defp entry_of(_ctx, nil), do: nil
   defp entry_of(ctx, block), do: elem(ctx.ids[block], 0)
@@ -671,7 +754,7 @@ defmodule SdmapJavaArchive.ControlFlow do
     kept? = &(&1 < keep)
 
     %{
-      "nodes" => Enum.take(nodes, keep),
+      "nodes" => nodes |> Enum.take(keep) |> Enum.map(&cut_refs(&1, keep)),
       "edges" => Enum.filter(edges, &(kept?.(&1["from"]) and kept?.(&1["to"]))),
       "regions" =>
         for r <- regions, kept?.(r["handler"]) do
@@ -680,6 +763,24 @@ defmodule SdmapJavaArchive.ControlFlow do
       "truncated" => true
     }
   end
+
+  defp cut_refs(node, keep) do
+    node
+    |> Map.new(fn
+      {k, v} when k in ["on", "value"] -> {k, cut_value(v, keep)}
+      {"from", vs} -> {"from", Enum.map(vs, &cut_value(&1, keep))}
+      kv -> kv
+    end)
+  end
+
+  defp cut_value(%{"node" => i}, keep) when i >= keep, do: nil
+  defp cut_value(%{"of" => of} = v, keep), do: %{v | "of" => cut_value(of, keep)}
+
+  defp cut_value(%{"computed" => vs}, keep),
+    do: %{"computed" => Enum.map(vs, &cut_value(&1, keep))}
+
+  defp cut_value(%{"one_of" => vs}, keep), do: %{"one_of" => Enum.map(vs, &cut_value(&1, keep))}
+  defp cut_value(v, _keep), do: v
 
   ## Conditions
 

@@ -1,0 +1,220 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapJavaArchive.DataFlowTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  alias SdmapJavaArchive.{ClassFile, DataFlow, Zip}
+
+  # Classes built by javac from test/fixtures/control-flow/src (build.sh).
+  @jar Path.expand("fixtures/control-flow/control-flow.jar", __DIR__)
+
+  defp parsed(name) do
+    jar = File.read!(@jar)
+    {:ok, entries, _} = Zip.entries(jar)
+    entry = Enum.find(entries, &(&1.name == "io/sdmap/flow/" <> name <> ".class"))
+    {:ok, bytes} = Zip.read(jar, entry)
+    {:ok, c} = ClassFile.parse(bytes, control_flow: true)
+    c
+  end
+
+  defp nodes(method) do
+    m = Enum.find(parsed("Fills").methods, &(&1.name == method))
+    m.control_flow["nodes"]
+  end
+
+  defp call(nodes, name, nth \\ 0) do
+    nodes
+    |> Enum.with_index()
+    |> Enum.filter(fn {n, _} -> n["kind"] == "call" and n["method"] =~ "#" <> name <> "(" end)
+    |> Enum.at(nth)
+  end
+
+  test "a builder chain: each setter is made on the result of the one before" do
+    nodes = nodes("chain")
+    {_, builder} = call(nodes, "builder")
+    {_, get_name} = call(nodes, "getName")
+    {id, id_at} = call(nodes, "id")
+    {_, helper} = call(nodes, "total")
+    {total, total_at} = call(nodes, "total", 1)
+    {status, _} = call(nodes, "status")
+
+    assert id["on"] == %{"node" => builder}
+    assert id["from"] == [%{"node" => get_name}]
+    assert total["on"] == %{"node" => id_at}
+    assert total["from"] == [%{"node" => helper}]
+    assert status["on"] == %{"node" => total_at}
+    assert status["from"] == [%{"constant" => "…"}]
+  end
+
+  test "two objects filled in turn get their own values" do
+    nodes = nodes("split")
+    {_, a} = call(nodes, "builder")
+    {_, c} = call(nodes, "builder", 1)
+    {_, name_a} = call(nodes, "getName")
+    {_, name_c} = call(nodes, "getName", 1)
+
+    assert {%{"on" => %{"node" => ^a}, "from" => [%{"computed" => [%{"node" => ^name_a}]}]}, _} =
+             call(nodes, "id")
+
+    assert {%{"on" => %{"node" => ^c}, "from" => [%{"computed" => [%{"node" => ^name_c}]}]}, _} =
+             call(nodes, "id", 1)
+
+    {_, total_a} = call(nodes, "total")
+    {amount_a, _} = call(nodes, "total", 1)
+    assert amount_a["on"] == %{"node" => a}
+    assert amount_a["from"] == [%{"computed" => [%{"constant" => "…"}, %{"node" => total_a}]}]
+  end
+
+  test "a value set under a condition, and a constructor's object" do
+    nodes = nodes("guarded")
+    {_, id_at} = call(nodes, "id")
+    {status, _} = call(nodes, "status")
+    assert status["on"] == %{"node" => id_at}
+
+    copy = nodes("copy")
+    create_at = Enum.find_index(copy, &(&1["kind"] == "create"))
+    {_, get_name} = call(copy, "getName")
+    {set_name, _} = call(copy, "setName")
+    assert set_name["on"] == %{"node" => create_at}
+    assert set_name["from"] == [%{"node" => get_name}]
+  end
+
+  test "fluent setters of a builder" do
+    methods = parsed("Fills$Summary$Builder").methods
+    assert Enum.find(methods, &(&1.name == "id")).property == {:fluent, "id"}
+    assert Enum.find(methods, &(&1.name == "build")).property == nil
+  end
+
+  test "methods that return the object itself" do
+    chain = fn class, name, desc ->
+      Enum.find(parsed(class).methods, &(&1.name == name and &1.descriptor =~ desc)).chain
+    end
+
+    self = {"io.sdmap.flow.Fills$PartBuilder", "self", "()Lio/sdmap/flow/Fills$PartBuilder;"}
+
+    impl =
+      {"io.sdmap.flow.Fills$PartBuilderImpl", "self", "()Lio/sdmap/flow/Fills$PartBuilderImpl;"}
+
+    assert chain.("Fills$PartBuilder", "id", "") == {:set, "id", self}
+    assert chain.("Fills$PartBuilderImpl", "self", "Impl;") == :self
+    assert chain.("Fills$PartBuilderImpl", "self", "Builder;") == {:self, impl}
+    assert chain.("Fills$Tagged$Builder", "tag", "") == {:add, "tags"}
+    assert chain.("Fills$Summary$Builder", "id", "") == nil
+    assert chain.("Fills$Summary$Builder", "build", "") == nil
+  end
+
+  test "the value a method returns, on each path" do
+    nodes =
+      Enum.find(parsed("Fills$Tagged").methods, &(&1.name == "withName")).control_flow["nodes"]
+
+    create = Enum.find_index(nodes, &(&1["kind"] == "create"))
+    values = for %{"kind" => "return", "value" => v} <- nodes, do: v
+    assert values == [%{"one_of" => [%{"this" => true}, %{"node" => create}]}]
+
+    assert Enum.at(nodes, create)["from"] == [
+             %{"parameter" => 0},
+             %{"field" => "tags", "of" => %{"this" => true}}
+           ]
+  end
+
+  ## The value each setter gets, for generated code
+
+  @object "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V"
+
+  # A value as code and as what DataFlow should find for it.
+  defp source do
+    one_of([
+      map(integer(0..2), &{:parameter, &1}),
+      map(integer(-5..5), &{:constant, &1}),
+      map(integer(0..2), &{:getter, &1})
+    ])
+  end
+
+  defp step do
+    gen all(object <- integer(0..1), value <- source(), via_local <- boolean()) do
+      {object, value, via_local}
+    end
+  end
+
+  # Code for the steps, numbered by pc, and the use expected at each setter.
+  defp program(steps) do
+    start = [
+      {:invoke, {"B", "builder", "()LB;"}, :static},
+      {:store, 3},
+      {:invoke, {"B", "builder", "()LB;"}, :static},
+      {:store, 4}
+    ]
+
+    {code, expected} =
+      Enum.reduce(steps, {Enum.reverse(start), []}, fn {object, value, via_local}, {code, exp} ->
+        {code, v} = emit_value(value, code)
+        code = if via_local, do: [{:store, 9} | code], else: code
+        code = [{:load, 3 + object} | code]
+        code = if via_local, do: [{:load, 9} | code], else: [{:swap, nil} | code]
+        code = [{:invoke, {"B", "set", "(Ljava/lang/Object;)LB;"}, :virtual} | code]
+        at = length(code) - 1
+        {[:pop | code], [{at, %{on: {:result, 2 * object}, from: [v]}} | exp]}
+      end)
+
+    instrs = code |> Enum.reverse() |> Enum.map(&swap_fix/1)
+    map = instrs |> Enum.with_index() |> Map.new(fn {i, pc} -> {pc, {i, pc + 1}} end)
+    {map, length(instrs), expected}
+  end
+
+  # The value sits below the object when it is not kept in a local: swap.
+  defp swap_fix({:swap, nil}), do: :swap
+  defp swap_fix(i), do: i
+
+  defp emit_value({:parameter, i}, code), do: {[{:load, i} | code], {:parameter, i}}
+
+  defp emit_value({:constant, n}, code),
+    do: {[{:int, n} | code], {:constant, Integer.to_string(n)}}
+
+  defp emit_value({:getter, i}, code) do
+    code = [{:invoke, {"P", "get", "()Ljava/lang/Object;"}, :virtual}, {:load, i} | code]
+    {code, {:result, length(code) - 1}}
+  end
+
+  property "each setter gets exactly the value given to it, on the right object" do
+    check all(steps <- list_of(step(), min_length: 1, max_length: 12)) do
+      {code, size, expected} = program(steps)
+      blocks = [%{pcs: Enum.to_list(0..(size - 1)), next: []}]
+      uses = DataFlow.uses(blocks, code, MapSet.new(), @object, true)
+      for {pc, use} <- expected, do: assert(uses[pc] == use)
+    end
+  end
+
+  property "a local set on two paths holds one of both values after they join" do
+    check all(a <- source(), b <- source(), a != b) do
+      {code0, va} = emit_value(a, [])
+      pre = Enum.reverse([{:store, 9} | code0])
+      {code1, vb} = emit_value(b, [])
+      then_code = Enum.reverse([{:store, 9} | code1])
+      tail = [{:load, 9}, {:invoke, {"S", "take", "(Ljava/lang/Object;)V"}, :static}]
+
+      # pcs: pre, if, then, tail; the getter results are numbered by pc.
+      {va, pre} = renumber(va, pre, 0)
+      cond_pc = length(pre)
+      {vb, then_code} = renumber(vb, then_code, cond_pc + 1)
+      then_end = cond_pc + 1 + length(then_code)
+      tail_pc = then_end
+      instrs = pre ++ [{:if, 0, :eq, tail_pc}] ++ then_code ++ tail
+
+      code = instrs |> Enum.with_index() |> Map.new(fn {i, pc} -> {pc, {i, pc + 1}} end)
+
+      blocks = [
+        %{pcs: Enum.to_list(0..cond_pc), next: [1, 2]},
+        %{pcs: Enum.to_list((cond_pc + 1)..(then_end - 1)), next: [2]},
+        %{pcs: [tail_pc, tail_pc + 1], next: []}
+      ]
+
+      uses = DataFlow.uses(blocks, code, MapSet.new(), @object, true)
+      assert uses[tail_pc + 1].from == [{:one_of, Enum.sort([va, vb])}]
+    end
+  end
+
+  defp renumber({:result, at}, code, offset), do: {{:result, at + offset}, code}
+  defp renumber(v, code, _offset), do: {v, code}
+end

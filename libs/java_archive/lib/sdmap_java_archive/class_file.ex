@@ -46,7 +46,19 @@ defmodule SdmapJavaArchive.ClassFile do
   component's accessor) or stores its only parameter in the field and
   returns nothing (`{:write, field}`, a setter). The types must match. A
   getter that computes its value, or a setter that does more than store,
-  is no accessor.
+  is no accessor. A fluent setter stores its only parameter in the field
+  and returns `this`, typed as its own class (`{:fluent, field}`), as the
+  methods of a builder do.
+
+  A method's `chain` marks the other shapes of methods that return the
+  object itself, by their bytecode: `:self` returns `this` and takes
+  nothing; `{:self, method}` returns what `method`, called on `this`
+  without arguments, returns; `{:set, field, method}` stores its only
+  parameter in the field and then returns as `{:self, method}` does (a
+  builder whose setters return `self()`); `{:add, field}` adds its only
+  parameter to the collection in the field, made first if it is `null`,
+  and returns `this` (a builder's method that adds one element). Whether
+  `method` returns `this` depends on the classes that override it.
 
   Class files are untrusted input: they are only parsed, never loaded. A
   malformed class file yields `{:error, reason}`, never an exception.
@@ -72,6 +84,13 @@ defmodule SdmapJavaArchive.ClassFile do
   @typedoc ~S(An annotation as JSON-compatible data: `%{"type" => ..., "values" => %{...}}`.)
   @type annotation :: map()
 
+  @typedoc "A method that returns the object itself (see the module documentation)."
+  @type chain ::
+          :self
+          | {:self, {String.t(), String.t(), String.t()}}
+          | {:set, String.t(), {String.t(), String.t(), String.t()}}
+          | {:add, String.t()}
+
   @typedoc "A method or constructor."
   @type method :: %{
           name: String.t(),
@@ -87,7 +106,8 @@ defmodule SdmapJavaArchive.ClassFile do
           lambdas: [lambda()],
           classes: [String.t()],
           control_flow: map() | nil,
-          property: {:read | :write, String.t()} | nil,
+          property: {:read | :write | :fluent, String.t()} | nil,
+          chain: chain() | nil,
           arguments: [argument()],
           copies: [Copies.copy()],
           parameter_fields: [Copies.parameter_field()],
@@ -637,23 +657,23 @@ defmodule SdmapJavaArchive.ClassFile do
     control_flow =
       case Map.fetch(m.attrs, "Code") do
         {:ok, code} when control_flow? ->
-          control_flow(code, pool, bootstrap, "static" not in access)
+          control_flow(code, pool, bootstrap, m.descriptor, "static" in access)
 
         _ ->
           nil
       end
 
-    {calls, call_order, invocations, strings, sequence, lambdas, property} =
+    {calls, call_order, invocations, strings, sequence, lambdas, property, chain} =
       case Map.fetch(m.attrs, "Code") do
         {:ok, code} ->
           {calls, call_order, invocations, strings, sequence, lambdas} =
             code(code, pool, bootstrap)
 
           {calls, call_order, invocations, strings, sequence, lambdas,
-           accessor(code, pool, class, m, access)}
+           accessor(code, pool, class, m, access), chain(code, pool, class, m, access)}
 
         :error ->
-          {[], [], [], [], [], [], nil}
+          {[], [], [], [], [], [], nil, nil}
       end
 
     %{
@@ -671,6 +691,7 @@ defmodule SdmapJavaArchive.ClassFile do
       classes: class_constants(sequence),
       control_flow: control_flow,
       property: property,
+      chain: chain,
       arguments: arguments,
       copies: copies,
       parameter_fields: parameter_fields,
@@ -819,7 +840,131 @@ defmodule SdmapJavaArchive.ClassFile do
     end
   end
 
+  defp plain_accessor(
+         <<_stack::16, _locals::16, 7::32, 0x2A, load, 0xB5, i::16, 0x2A, 0xB0, _::binary>>,
+         pool,
+         class,
+         descriptor
+       )
+       when is_map_key(@loads, load) do
+    own = "L" <> String.replace(class, ".", "/") <> ";"
+
+    with {^class, field, type} <- member_ref(pool, i),
+         true <- descriptor == "(" <> type <> ")" <> own and type_fits?(type, @loads[load]) do
+      {:fluent, field}
+    else
+      _ -> nil
+    end
+  end
+
   defp plain_accessor(_code, _pool, _class, _descriptor), do: nil
+
+  # Methods that return the object itself, by their whole bytecode (see
+  # the module documentation). Constructors and static methods are none.
+  defp chain(_code, _pool, _class, %{name: "<" <> _}, _access), do: nil
+
+  defp chain(code, pool, class, m, access) do
+    if "static" in access, do: nil, else: chain_shape(code, pool, class, m.descriptor)
+  end
+
+  # return this;
+  defp chain_shape(<<_::32, 2::32, 0x2A, 0xB0, _::binary>>, _pool, _class, "()L" <> _),
+    do: :self
+
+  # return this.self();
+  defp chain_shape(<<_::32, 5::32, 0x2A, 0xB6, j::16, 0xB0, _::binary>>, pool, class, "()L" <> _) do
+    case own_self(pool, j, class) do
+      {:ok, self} -> {:self, self}
+      :error -> nil
+    end
+  end
+
+  # this.field = value; return this.self();
+  defp chain_shape(
+         <<_::32, 10::32, 0x2A, load, 0xB5, i::16, 0x2A, 0xB6, j::16, 0xB0, _::binary>>,
+         pool,
+         class,
+         descriptor
+       )
+       when is_map_key(@loads, load) do
+    with {^class, field, type} <- member_ref(pool, i),
+         true <- returns_own?(descriptor, "(" <> type <> ")", class),
+         true <- type_fits?(type, @loads[load]),
+         {:ok, self} <- own_self(pool, j, class) do
+      {:set, field, self}
+    else
+      _ -> nil
+    end
+  end
+
+  # if (this.field == null) this.field = new C(); this.field.add(value); return this;
+  defp chain_shape(
+         <<_::32, 29::32, 0x2A, 0xB4, i::16, 0xC7, 14::16, 0x2A, 0xBB, c::16, 0x59, 0xB7,
+           init::16, 0xB5, i2::16, 0x2A, 0xB4, i3::16, 0x2B, 0xB6, add::16, 0x57, 0x2A, 0xB0,
+           _::binary>>,
+         pool,
+         class,
+         descriptor
+       ) do
+    made = Descriptor.class_name(class_ref(pool, c))
+
+    with {^made, "<init>", "()V"} <- member_ref(pool, init),
+         true <-
+           member_ref(pool, i2) == member_ref(pool, i) and
+             member_ref(pool, i3) == member_ref(pool, i),
+         do: adder(pool, i, add, class, descriptor),
+         else: (_ -> nil)
+  end
+
+  # this.field.add(value); return this;
+  defp chain_shape(
+         <<_::32, 10::32, 0x2A, 0xB4, i::16, 0x2B, 0xB6, add::16, 0x57, 0x2A, 0xB0, _::binary>>,
+         pool,
+         class,
+         descriptor
+       ),
+       do: adder(pool, i, add, class, descriptor)
+
+  defp chain_shape(
+         <<_::32, 12::32, 0x2A, 0xB4, i::16, 0x2B, 0xB9, add::16, 2, 0, 0x57, 0x2A, 0xB0,
+           _::binary>>,
+         pool,
+         class,
+         descriptor
+       ),
+       do: adder(pool, i, add, class, descriptor)
+
+  defp chain_shape(_code, _pool, _class, _descriptor), do: nil
+
+  # A method that adds its one object parameter to a collection of the
+  # JDK in a field of its own class, and returns its own class.
+  defp adder(pool, i, add, class, descriptor) do
+    with {^class, field, "L" <> _} <- member_ref(pool, i),
+         {"java.util." <> _, "add", "(Ljava/lang/Object;)Z"} <- member_ref(pool, add),
+         true <- Regex.match?(~r/^\(L[^;]+;\)/, descriptor),
+         true <- returns_own?(descriptor, nil, class) do
+      {:add, field}
+    else
+      _ -> nil
+    end
+  end
+
+  # A method of the own class without parameters that returns an object.
+  defp own_self(pool, j, class) do
+    case member_ref(pool, j) do
+      {^class, _, "()L" <> _} = self -> {:ok, self}
+      _ -> :error
+    end
+  end
+
+  # Whether a descriptor returns the own class, with the given parameters
+  # (any, if nil).
+  defp returns_own?(descriptor, params, class) do
+    own = "L" <> String.replace(class, ".", "/") <> ";"
+
+    String.ends_with?(descriptor, ")" <> own) and
+      (params == nil or descriptor == params <> own)
+  end
 
   defp type_fits?(type, kinds), do: String.first(type) in kinds
 
@@ -1664,7 +1809,8 @@ defmodule SdmapJavaArchive.ClassFile do
            table::binary-size(n * 8), acount::16, rest::binary>>,
          pool,
          bootstrap,
-         this?
+         descriptor,
+         static?
        ) do
     {attrs, _} = attributes(rest, acount, pool, [])
 
@@ -1675,10 +1821,17 @@ defmodule SdmapJavaArchive.ClassFile do
     lines = line_numbers(Map.get(attrs, "LineNumberTable"))
     locals = local_variables(Map.get(attrs, "LocalVariableTable"), pool)
     instructions = decode(code, 0, pool, bootstrap, [])
-    ControlFlow.build(instructions, len, handlers, lines, locals, this?)
+
+    flow = %{
+      code: path_decode(code, 0, pool, bootstrap, %{}),
+      descriptor: descriptor,
+      static: static?
+    }
+
+    ControlFlow.build(instructions, len, handlers, lines, locals, not static?, flow)
   end
 
-  defp control_flow(_code, _pool, _bootstrap, _this?), do: fail(:invalid_bytecode)
+  defp control_flow(_code, _pool, _bootstrap, _descriptor, _static?), do: fail(:invalid_bytecode)
 
   defp catch_type(_pool, 0), do: nil
   defp catch_type(pool, i), do: Descriptor.class_name(class_ref(pool, i))
