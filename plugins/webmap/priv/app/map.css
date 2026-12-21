@@ -170,10 +170,10 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml tspan.act-lam, #uml-deep tspan.act-lam { fill: #8250df; font-weight: 600; }
 #uml .pipe-body, #uml-deep .pipe-body { fill: #fbf9ff; stroke: #8250df; stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 /* A block that fills an object: a frame with ports, a box per attribute. */
-#uml .act-node.kind-fill, #uml-deep .act-node.kind-fill { fill: #f8fafc; stroke: #57606a; stroke-width: 1.4; }
-#uml .fill-attr, #uml-deep .fill-attr { fill: #fff; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
-#uml text.fill-head, #uml-deep text.fill-head { font-weight: 700; }
-#uml .fill-flow, #uml-deep .fill-flow { fill: none; }
+#uml .act-node.kind-creation, #uml-deep .act-node.kind-creation { fill: #f8fafc; stroke: #57606a; stroke-width: 1.4; }
+#uml .creation-attr, #uml-deep .creation-attr { fill: #fff; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml text.creation-head, #uml-deep text.creation-head { font-weight: 700; }
+#uml .creation-flow, #uml-deep .creation-flow { fill: none; }
 #uml .act-port, #uml-deep .act-port { fill: #fff; stroke: #334155; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 #uml .act-node.kind-prepare, #uml-deep .act-node.kind-prepare { fill: #eef6ff; stroke: #0969da; stroke-dasharray: 4 3; }
 #uml .act-initial, #uml-deep .act-initial { fill: #1f2328; }

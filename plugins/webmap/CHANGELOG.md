@@ -14,21 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Activities show filling an object (a builder, Lombok's too, setters on
-  a new object, a record or other constructor that stores its arguments,
-  or a copy with `toBuilder()` or a `with` method) as a block "✎ Fill <type>"
-  with ports and a step per attribute, where the data flow of the
+- Activities show creating an object (a builder, Lombok's too, setters
+  on a new object, a record or other constructor that stores its
+  arguments, or a copy with `toBuilder()` or a `with` method) as a block
+  "✎ Create <type>" with ports and a step per attribute, where the data flow of the
   control flow proves which value goes into which attribute. The calls
   that compute a value stand in its step, each opening its activity as
   anywhere else, getters included; a call that feeds several attributes
   stands before them, with its result flowing into each. A routine that
-  only fills part of the object it is given is one step, opening like any
+  only sets part of the object it is given is one step, opening like any
   call, and a step that adds an element reads "attribute += value". A
   loop that only adds an element to one attribute each time stands whole
   in that attribute's step "attribute +=": its head, its body with the
   calls and conditions in it, the call that adds the element last (it
   opens its activity like any call), and the ways back to the head and
-  out.
+  out. The steps of the block are laid out and drawn as any activity.
 
 - The activity of any method or function with a control flow opens from
   its class's or module's box: select it and choose **Show activity** in the
@@ -216,6 +216,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Activities lay out a loop over elements as a whole wherever it stands:
+  its head, below it to the right its body in a column, the ways back to
+  the head in a lane right of the body into the head's side, and
+  "[done]" down on the left and below the body to the middle, instead of
+  lanes round the whole activity. A condition whose branch only adds
+  steps (an `if` without `else`) stands above its branch, with the way
+  past it on the left; both meet below the branch. Layers of activities
+  are closer together. Pipelines have the ports of a block like the
+  blocks that create objects, and an arrow ends on a port, not under it;
+  internal steps have no ports.
 - Addresses of selected code elements name the new types, such as
   `#element=unit:com.example.Owner`. The panel names a unit or a function
   by its kind in its language, such as `method` or `class`.

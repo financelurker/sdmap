@@ -141,7 +141,13 @@ its tables with their columns, types and primary keys.
   them, named by the exceptions it catches; loops return in lanes
   right of the whole. A loop over the elements of a collection, an
   iterator or an array is one node at its head, "↻ for each Item i in
-  items", with an edge "[done]" out of the loop; the calls that walk the
+  items", with an edge "[done]" out of the loop. Where nothing else
+  enters or leaves it, such a loop is laid out as a whole: its body in a
+  column below and right of its head, the ways back in a lane right of
+  the body into the head's side, "[done]" down on the left and below the
+  body to the middle. So is a condition whose branch only adds steps:
+  the branch below it, the way past it on the left, both meeting below
+  the branch; the calls that walk the
   elements (`iterator()`, `hasNext()`, `next()`) are left out. The page lays each activity out once, in layers, and
   keeps the layout; the same activity has the same layout in every
   browser. A lambda or method reference handed to a call folded into an
@@ -168,8 +174,9 @@ its tables with their columns, types and primary keys.
   "Prepare <message>", in blue, with the message as its output (or its
   builder, if no call builds it); in a sequence they are one step
   "Prepare <message>" on the caller's lifeline. Where the data flow of
-  the control flow proves which value goes into which attribute, filling
-  an object is a block "✎ Fill <type>" instead (see `SdmapUml.Fill`): a
+  the control flow proves which value goes into which attribute,
+  creating an object is a block "✎ Create <type>" instead (see
+  `SdmapUml.Creation`): a
   builder (`builder()`, a setter per attribute, `build()`, Lombok's
   among them), setters on a new object, a constructor that stores each
   argument in a field (a record), or a copy (`toBuilder()`, a `with`
@@ -179,8 +186,8 @@ its tables with their columns, types and primary keys.
   compute the value, in order, each drawn and opened as anywhere else
   (getters too), with what is left of the expression below them. A call
   whose result feeds several attributes stands before them, its result
-  flowing into each; a condition that only fills is a decision inside
-  the block. A routine that only fills part of the object it is given is
+  flowing into each; a condition that only sets attributes is a decision
+  inside the block. A routine that only sets part of the object it is given is
   a step of its own, holding the call; a step that adds an element reads
   "attribute += value". A loop over elements that only adds an element to
   one attribute each time stands whole in a box "attribute +=": its head
@@ -188,7 +195,10 @@ its tables with their columns, types and primary keys.
   that adds the element last, opening like any call) with the ways back
   to the head, and "[done]" leading out below it. Anything else
   between two setters splits the block, and
-  the code is never reordered: two objects filled in turn stay calls.
+  the code is never reordered: two objects created in turn stay calls.
+  The steps of the block are laid out as any activity. Blocks that
+  create objects and pipelines have a port at the middle of their top
+  and bottom, where the arrows end.
 - **Zooming into calls:** once a node of an activity is large enough on
   screen, its text becomes a small tag at its top and the node shows,
   small, what it calls: an action the activity of the other bean's
