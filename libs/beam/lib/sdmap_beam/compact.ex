@@ -7,8 +7,10 @@ defmodule SdmapBeam.Compact do
   library reads use it: a tag in the low three bits and a non-negative
   value of up to #{8 * 8} bits.
 
-  The extended tag (`7`), which encodes lists, floats and literals in the
-  `Code` chunk, is not supported.
+  `operand/1` reads an operand of an instruction in the `Code` chunk,
+  which may also be an integer of more bytes or use the extended tag
+  (`7`): a list, a floating point register, an allocation list, a
+  literal or a register with a type.
   """
 
   @max_bytes 8
@@ -38,6 +40,95 @@ defmodule SdmapBeam.Compact do
     case read(binary) do
       {:ok, 0, value, rest} -> {:ok, value, rest}
       _ -> {:error, :malformed}
+    end
+  end
+
+  @typedoc """
+  An operand of an instruction: a tagged value (`:big` for an integer of
+  more than #{8 * 8} bits, whose value is not needed), or an operand with
+  the extended tag.
+  """
+  @type operand ::
+          {tag(), non_neg_integer() | :big}
+          | {:list, [operand()]}
+          | {:fpreg, non_neg_integer()}
+          | {:alloc, [{non_neg_integer(), non_neg_integer()}]}
+          | {:literal, non_neg_integer()}
+          | {:typed, {3 | 4, non_neg_integer()}, non_neg_integer()}
+
+  @doc "Reads one operand of an instruction; returns it and the rest."
+  @spec operand(binary()) :: {:ok, operand(), binary()} | {:error, :malformed}
+  def operand(<<byte, rest::binary>>) when Bitwise.band(byte, 0x0F) == 0x07,
+    do: extended(Bitwise.bsr(byte, 4), rest)
+
+  def operand(<<byte, rest::binary>>) when Bitwise.band(byte, 0xF8) == 0xF8 do
+    # More than 8 bytes: their number minus 9 follows as a value with tag u.
+    with {:ok, n, rest} <- read_unsigned(rest),
+         count = n + 9,
+         <<_::binary-size(^count), rest::binary>> <- rest do
+      {:ok, {Bitwise.band(byte, 7), :big}, rest}
+    else
+      _ -> {:error, :malformed}
+    end
+  end
+
+  def operand(binary) do
+    case read(binary) do
+      {:ok, tag, value, rest} -> {:ok, {tag, value}, rest}
+      error -> error
+    end
+  end
+
+  defp extended(1, rest) do
+    with {:ok, count, rest} <- read_unsigned(rest),
+         true <- count <= byte_size(rest) || {:error, :malformed} do
+      operands(count, rest, [])
+    end
+  end
+
+  defp extended(2, rest) do
+    with {:ok, _tag, value, rest} <- read(rest), do: {:ok, {:fpreg, value}, rest}
+  end
+
+  defp extended(3, rest) do
+    with {:ok, count, rest} <- read_unsigned(rest),
+         true <- 2 * count <= byte_size(rest) || {:error, :malformed} do
+      pairs(count, rest, [])
+    end
+  end
+
+  defp extended(4, rest) do
+    with {:ok, index, rest} <- read_unsigned(rest), do: {:ok, {:literal, index}, rest}
+  end
+
+  defp extended(5, rest) do
+    with {:ok, tag, register, rest} when tag in [3, 4] <- read(rest),
+         {:ok, type, rest} <- read_unsigned(rest) do
+      {:ok, {:typed, {tag, register}, type}, rest}
+    else
+      _ -> {:error, :malformed}
+    end
+  end
+
+  defp extended(_kind, _rest), do: {:error, :malformed}
+
+  defp operands(0, rest, acc), do: {:ok, {:list, Enum.reverse(acc)}, rest}
+
+  # A list holds no lists, so that nesting cannot grow the stack.
+  defp operands(n, rest, acc) do
+    case operand(rest) do
+      {:ok, {:list, _}, _rest} -> {:error, :malformed}
+      {:ok, operand, rest} -> operands(n - 1, rest, [operand | acc])
+      error -> error
+    end
+  end
+
+  defp pairs(0, rest, acc), do: {:ok, {:alloc, Enum.reverse(acc)}, rest}
+
+  defp pairs(n, rest, acc) do
+    with {:ok, kind, rest} <- read_unsigned(rest),
+         {:ok, value, rest} <- read_unsigned(rest) do
+      pairs(n - 1, rest, [{kind, value} | acc])
     end
   end
 

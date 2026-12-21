@@ -12,7 +12,8 @@ defmodule SdmapBeam do
   | `SdmapBeam.Chunks` | The chunks of a BEAM file |
   | `SdmapBeam.Atoms` | The atom table (`AtU8`, `Atom`) |
   | `SdmapBeam.Exports` | The exported functions (`ExpT`) |
-  | `SdmapBeam.Lines` | The source files that the `Line` chunk records |
+  | `SdmapBeam.Code` | The functions of a module and the calls in their code (`Code`, `ImpT`, `FunT`) |
+  | `SdmapBeam.Lines` | The source files and line numbers that the `Line` chunk records |
   | `SdmapBeam.Term` | Erlang's external term format, as in the `Attr` chunk |
   | `SdmapBeam.TermText` | Erlang terms written as text, as in `.app` and `.rel` files |
   | `SdmapBeam.Compact` | The compact term encoding of BEAM files |

@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapBeam.Code.read/2`: the functions of a module in the order of its
+  code, with their first lines and their calls: local, of other modules
+  (`ImpT`) and the creation of anonymous functions (`FunT`). Decodes the
+  instructions of the `Code` chunk with the operand counts of Erlang/OTP
+  29; a later opcode is reported, not guessed. `SdmapBeam.Compact.operand/1`
+  reads the operands, `SdmapBeam.Lines.items/1` the line numbers.
 - `SdmapBeam.Module.read/1`: the name, language, kind, behaviours,
   exported functions and macros, and source file of the module of a BEAM
   file, as the specification's "Attributes of BEAM elements" describes

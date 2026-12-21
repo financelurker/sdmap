@@ -3,8 +3,8 @@
 
 defmodule SdmapBeam.Lines do
   @moduledoc """
-  The names of the source files that the `Line` chunk of a BEAM file
-  records.
+  The names of the source files and the line numbers that the `Line`
+  chunk of a BEAM file records.
 
   The chunk has a header (version, flags, the number of instructions, of
   line items and of file names), the line items in the compact term
@@ -34,6 +34,35 @@ defmodule SdmapBeam.Lines do
   end
 
   def files(_chunks), do: {:ok, []}
+
+  @doc """
+  The line numbers of the line items, in the order of the chunk: item `n`
+  of a `line` instruction is the `n`-th of them (`0` means none). A file
+  without a `Line` chunk has none.
+  """
+  @spec items(%{String.t() => binary()}) :: {:ok, [non_neg_integer()]} | {:error, :malformed}
+  def items(%{"Line" => data}) do
+    case data do
+      <<0::32, _flags::32, _instructions::32, items::32, _names::32, rest::binary>>
+      when items <= byte_size(rest) ->
+        read_items(items, rest, [])
+
+      _ ->
+        {:error, :malformed}
+    end
+  end
+
+  def items(_chunks), do: {:ok, []}
+
+  defp read_items(0, _rest, acc), do: {:ok, Enum.reverse(acc)}
+
+  defp read_items(n, rest, acc) do
+    case Compact.read(rest) do
+      {:ok, 1, line, rest} -> read_items(n - 1, rest, [line | acc])
+      {:ok, 2, _file, rest} -> read_items(n, rest, acc)
+      _ -> {:error, :malformed}
+    end
+  end
 
   defp skip_items(0, rest), do: {:ok, rest}
 
