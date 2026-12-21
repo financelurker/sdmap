@@ -179,7 +179,11 @@ its tables with their columns, types and primary keys.
   flowing into each; a condition that only fills is a decision inside
   the block. A routine that only fills part of the object it is given is
   a step of its own, holding the call; a step that adds an element reads
-  "attribute += value". Anything else between two setters splits the block, and
+  "attribute += value". A loop over elements that only adds an element to
+  one attribute each time stands whole in a box "attribute +=": its head
+  "↻ for each …" on the flow, its body in a column beside it with the
+  ways back to the head, and "[done]" leading out below it. Anything else
+  between two setters splits the block, and
   the code is never reordered: two objects filled in turn stay calls.
 - **Zooming into calls:** once a node of an activity is large enough on
   screen, its text becomes a small tag at its top and the node shows,
