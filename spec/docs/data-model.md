@@ -217,6 +217,7 @@ activity diagram. It holds:
   | `call` | call behavior action | `method`: the key of the method the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda or method reference; `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)) |
   | `create` | create object action | `class`; `method`: the constructor, if known; `from` (see [Data flow](#data-flow-of-calls)) |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field` |
+  | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
   | `decision` | decision node | `condition`, or `computed: true`; `for_each` at the head of a loop over elements (see below) |
   | `merge` | merge node, where flows join, such as the head of a loop | |
   | `throw` | raise exception action | |
@@ -269,14 +270,21 @@ to `null` past a few values or levels.
 
 A call of a plain getter or setter stays a `call`; viewers can show it as
 data flow through the called method's `property`. Arithmetic, local
-variables, constants and static fields are no nodes.
+variables, constants and static fields are no nodes, with one exception:
+where a path between two nodes holds only such code, such as the body of
+a loop that adds up numbers (`total += counts[i]`) or a branch that only
+sets a variable, an `update` node stands for it, so that viewers draw
+that path as a step rather than as an empty edge. Its `variables` list
+the local variables the code changes, sorted, such as `["i", "total"]`.
 
 `condition` is the condition under which the flow takes the edge with the
 guard `true`, written as the source most likely states it, such as
-`owner == null`, `isNew()`, `i < limit` or `value instanceof Owner`, and
+`owner == null`, `isNew()`, `i < limit`, `i < counts.length` or
+`value instanceof Owner`, and
 after a switch the value switched on. It is named only where the values
 compared come straight from calls (written `name()`, or `name(…)` with
-arguments), fields, named local variables or number constants. Where the
+arguments), fields, named local variables, the length of an array
+(written `counts.length`) or number constants. Where the
 code computes the condition in another way, the decision has
 `computed: true` instead, and its `line` shows where to look. String
 constants never appear in a condition.

@@ -134,6 +134,23 @@ defmodule SdmapSpecTest do
       assert {:error, [{"/elements/0/attributes/control_flow/nodes/1/for_each/index", _}]} =
                SdmapSpec.validate(:map, with_flow.(loop.(Map.put(each, "index", "i"))))
 
+      # A step that only changes local variables: their names, if any.
+      update = fn value -> put_in(flow, ["nodes", Access.at(2)], value) end
+
+      assert SdmapSpec.validate(:map, with_flow.(update.(%{"kind" => "update", "line" => 7}))) ==
+               :ok
+
+      assert SdmapSpec.validate(
+               :map,
+               with_flow.(update.(%{"kind" => "update", "variables" => ["total", "i"]}))
+             ) == :ok
+
+      assert {:error, [{"/elements/0/attributes/control_flow/nodes/2/variables", _}]} =
+               SdmapSpec.validate(
+                 :map,
+                 with_flow.(update.(%{"kind" => "update", "variables" => []}))
+               )
+
       # The rules: numbers of nodes and order.
       broken = %{
         flow

@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The control flow node `update`: code that only computes and changes
+  local variables, where a path would otherwise have no node, such as the
+  body of a loop that adds up numbers, with the names of the variables
+  it changes (`variables`). Viewers draw such a path as a step.
+- A `condition` names the length of an array, such as `i < counts.length`,
+  instead of `computed: true`.
 - "Attributes of BEAM elements": how an OTP release is in the map. Its
   applications are `library` elements, their modules `unit`s in
   `namespace`s of the library, and their functions and macros
