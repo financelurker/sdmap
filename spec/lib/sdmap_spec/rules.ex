@@ -31,11 +31,12 @@ defmodule SdmapSpec.Rules do
       `reads`, `writes`, `handles`, `requires`, `provides`) leads from an
       element that is not a contract to a contract of the link's concept.
     * A `binds` link leads from a `config_property` to a `config_source`.
-    * A `maps` link leads from a `class` to a `dataset`; its `fields`, if
+    * A `depends_on` link leads from a `library` to a `library`.
+    * A `maps` link leads from a `unit` to a `dataset`; its `fields`, if
       given, are sorted by `field`, then `column`.
-    * A `copies` link leads from a `class` to a `class`; its `fields` are
+    * A `copies` link leads from a `unit` to a `unit`; its `fields` are
       sorted by `from`, `to`, then `via`, and its `methods` are sorted.
-    * A `derives` link leads from a `class` to a `class`; its `fields` are
+    * A `derives` link leads from a `unit` to a `unit`; its `fields` are
       sorted by `field`, `path`, then `expression`.
     * The `via` of a `reads` link, if given, is sorted by `entity`, then
       `path`.
@@ -46,7 +47,7 @@ defmodule SdmapSpec.Rules do
     * The `clients` of a `requests` or `publishes` link, if given, are
       sorted, each once.
     * A `carries` link leads from an `operation` to a `data_type`, with a
-      `role`, or from an `interaction` to a `class` or `data_type`, with
+      `role`, or from an `interaction` to a `unit` or `data_type`, with
       `input` or `output` (sorted field paths) and no `role`.
     * A `matches` link leads from a contract to a contract with a greater
       id, of the same technology and namespace, and of the same concept or
@@ -54,23 +55,23 @@ defmodule SdmapSpec.Rules do
       id. With `basis: namespace`, one has an unknown namespace and the
       other a known one, both have the same address, and their technology
       allows it (`SdmapSpec.Contract.open_namespace?/1`).
-    * An `intercepts` link leads from a `method` or `component` to a
-      `method`, `artifact`, `library`, `package`, `class` or `component`,
+    * An `intercepts` link leads from a `function` or `component` to a
+      `function`, `artifact`, `library`, `namespace`, `unit` or `component`,
       or to a contract other than a `config_source`; it has a `side` if
       and only if it leads to a contract, an `event` only with
       `mechanism: callback` (one name, or a sorted list of names without
       duplicates), and a `scope` that names `represented_by` (at
       least one attribute; only when it leads to an `artifact`, `library`
-      or `package`) or `methods` (at least one rule, with sorted access
-      lists; also when it leads to a `class`).
+      or `namespace`) or `methods` (at least one rule, with sorted access
+      lists; also when it leads to a `unit`).
     * The `concerns` of an element's `aspect` attribute are sorted.
     * An `offers` link leads from a `screen`, `area`, `ui_element` or
-      `method`; an `includes` link from a `screen` or `area` to an `area`,
+      `function`; an `includes` link from a `screen` or `area` to an `area`,
       and following `includes` links never leads in a circle; a
       `leads_to` link from an `interaction` to a `screen` or `area`, with
       `outcomes` that are sorted and named in the interaction's
       `outcomes`; a `presents` link from a `screen`, `area` or
-      `ui_element` to a `class` or `data_type`, with sorted `shows` and
+      `ui_element` to a `unit` or `data_type`, with sorted `shows` and
       `edits`.
     * The `outcomes` of an interaction are sorted by `name`, and the
       `feedback` of each by `kind`, `side`, `key`, then `text`.
@@ -80,8 +81,8 @@ defmodule SdmapSpec.Rules do
       `diagnostics` by `path`, `line`, `column`, `code`, `analyzer`, then
       `detail`. The `source_order` of the `ui` attributes of the children
       of one element are `0`, `1`, `2`, … without gaps or repeats.
-    * An `overrides` or `implements` link leads from a `method` to another
-      `method`; its `via`, if given, is sorted. Only an `implements` link
+    * An `overrides` or `implements` link leads from a `function` to another
+      `function`; its `via`, if given, is sorted. Only an `implements` link
       may be a lambda's (`lambda: true`), and then has no `via`.
     * `inferencers` are sorted by `type`, without duplicates.
     * `inferences` are sorted by `id`, without duplicates; each `id` is the
@@ -148,6 +149,7 @@ defmodule SdmapSpec.Rules do
       contract_errors(elements) ++
       realization_errors(elements, links) ++
       typed_errors(elements, links, "binds", "config_property", "config_source") ++
+      typed_errors(elements, links, "depends_on", "library", "library") ++
       typed_errors(elements, links, "maps", "unit", "dataset") ++
       typed_errors(elements, links, "reads_resource", "function", "resource_file") ++
       typed_errors(elements, links, "copies", "unit", "unit") ++
