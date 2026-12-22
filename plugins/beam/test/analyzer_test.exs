@@ -87,6 +87,7 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
     # Also the calls in code that Elixir writes for structs, exceptions and
     # protocols.
     assert Enum.sort(calls) == [
+             {"Greeter#greet_with/2", "Greeter#greet/1", 0},
              {"Greeter.Failure#__struct__/1", "Greeter.Failure#-__struct__/1-fun-0-/2", 0},
              {"Greeter.Failure#exception/1", "Greeter.Failure#exception/1", 0},
              {"Greeter.Hello#-greet_all/1-fun-0-/1", "Greeter.Hello#greet/1", 0},
@@ -96,9 +97,67 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
              {"Greeter.Point#__struct__/1", "Greeter.Point#-__struct__/1-fun-0-/2", 0},
              {"Greeter.Size#impl_for!/1", "Greeter.Size#impl_for/1", 0},
              {"Greeter.Size#size/1", "Greeter.Size#impl_for!/1", 0},
+             # The protocol calls `size/1` of the implementation.
+             {"Greeter.Size#size/1", "Greeter.Size#size/1", 1},
              {"counter_server#handle_cast/2", "counter_server#bump/1", 0}
            ]
   end
+
+  # Behaviours with callbacks of the same name, and modules that call
+  # them on a module in a variable.
+  @dynamic [
+    ~c"-module(dyn_one). -callback only(term()) -> ok. -callback kind() -> atom().",
+    ~c"-module(dyn_two). -export([run/1]). -callback kind() -> atom(). run(M) -> M:kind().",
+    ~c"-module(dyn_user). -export([go/1]). go(M) -> M:only(1), M:kind()."
+  ]
+
+  test "links a call on a module known only at run time to the callback it reaches" do
+    files =
+      for source <- @dynamic, into: files(release()) do
+        {:ok, tokens, _} = :erl_scan.string(source)
+
+        forms =
+          for form <- Enum.chunk_while(tokens, [], &chunk_form/2, &{:cont, &1}) do
+            {:ok, f} = :erl_parse.parse_form(form)
+            f
+          end
+
+        {:ok, module, binary} = :compile.forms(forms, [:binary])
+        {"lib/counter-0.2.0/ebin/#{module}.beam", binary}
+      end
+
+    {:ok, c} = Analyzer.analyze(input(files))
+    keys = Map.new(c.elements, &{&1.id, &1.key})
+
+    calls =
+      for l <- c.links,
+          l.type == "calls",
+          keys[l.from] =~ ~r/^(dyn_|Greeter#)/,
+          do: {keys[l.from], keys[l.to], l.attributes}
+
+    # The only callback of the name, or the one of the calling behaviour;
+    # `dyn_user` calls `kind/0` of either.
+    heuristic = %{"order" => 0, "dispatch" => true, "heuristic" => true}
+
+    assert Enum.sort(calls) == [
+             {"Greeter#greet_with/2", "Greeter#greet/1", heuristic},
+             {"dyn_two#run/1", "dyn_two#kind/0", heuristic},
+             {"dyn_user#go/1", "dyn_one#only/1", heuristic}
+           ]
+
+    flow = by_key(c, "function", "dyn_user#go/1").attributes["control_flow"]
+
+    assert [
+             %{"method" => "dyn_one#only/1", "dispatch" => true, "heuristic" => true},
+             %{"dynamic" => "kind/0"} = unresolved
+           ] = for(%{"kind" => "call"} = n <- flow["nodes"], do: n)
+
+    assert %{"dynamic" => "only/1"} = hd(for %{"kind" => "call"} = n <- flow["nodes"], do: n)
+    assert Map.keys(unresolved) == ["dynamic", "kind", "line"]
+  end
+
+  defp chunk_form({:dot, _} = dot, acc), do: {:cont, Enum.reverse([dot | acc]), []}
+  defp chunk_form(token, acc), do: {:cont, [token | acc]}
 
   test "maps the callbacks of behaviours and links the functions that implement them" do
     {:ok, c} = Analyzer.analyze(input())

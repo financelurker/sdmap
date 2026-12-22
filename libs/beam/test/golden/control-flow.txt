@@ -109,6 +109,17 @@ clauses/2 truncated=false
   10 -> 11
   11 -> 13
 
+dispatch/2 truncated=false
+  0 initial
+  1 call call=dynamic:check:1 line=70
+  2 call call=dynamic:run:1 line=71
+  3 return
+  4 final
+  0 -> 1
+  1 -> 2
+  2 -> 3
+  3 -> 4
+
 double/1 truncated=false
   0 initial
   1 call call=fun:-double/1-fun-0-:1 lambda=true line=51

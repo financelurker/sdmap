@@ -81,6 +81,11 @@ defmodule SdmapBeam.ControlFlowTest do
       c(v)
     end
 
+    def dispatch(module, x) do
+      module.check(x)
+      module.run(x)
+    end
+
     defp a(_ \\\\ 1), do: 1
     defp b(_ \\\\ 1), do: 2
     defp c(_), do: 3
@@ -90,10 +95,11 @@ defmodule SdmapBeam.ControlFlowTest do
 
   @erlang """
   -module(sdmap_beam_flow_test).
-  -export([kind/1]).
+  -export([kind/1, dispatch/1]).
   kind(ok) -> one();
   kind(X) when X > 3 -> two();
   kind(_) -> nil.
+  dispatch(M) -> M:start(), M:stop(1).
   one() -> 1.
   two() -> 2.
   """
@@ -310,6 +316,25 @@ defmodule SdmapBeam.ControlFlowTest do
   test "writes conditions in Erlang's notation for Erlang modules", %{erlang: binary} do
     flow = flows(binary, :erlang)["kind/1"]
     assert Enum.map(decisions(flow), & &1["condition"]) == ["Arg1 =:= ok", "Arg1 > 3"]
+  end
+
+  test "a call on a module known only at run time is a call of the function it names",
+       %{elixir: elixir, erlang: erlang} do
+    for {binary, language, first, last} <- [
+          {elixir, :elixir, {:dynamic, "check", 1}, {:dynamic, "run", 1}},
+          {erlang, :erlang, {:dynamic, "start", 0}, {:dynamic, "stop", 1}}
+        ] do
+      flow = flows(binary, language)["dispatch/#{if language == :elixir, do: 2, else: 1}"]
+
+      # The second is a tail call: a call and a return.
+      assert [
+               %{"kind" => "initial"},
+               %{"kind" => "call", "call" => ^first},
+               %{"kind" => "call", "call" => ^last},
+               %{"kind" => "return"},
+               %{"kind" => "final"}
+             ] = flow["nodes"]
+    end
   end
 
   test "writes atoms as the language does" do

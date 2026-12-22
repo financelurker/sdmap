@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Activities show a call in Erlang or Elixir on a module known only at
+  run time (`module.analyze(input)`) as the call of the callback that it
+  is paired with by name, marked "(heuristic)", or as `?.type/0()` where
+  no callback matches.
 - Activities draw a `receive` of Erlang and Elixir as UML's accept event
   action and a `send` as a send signal action, and name the error on a
   `throw` that the compiler adds (`FunctionClauseError`, `MatchError`, …).

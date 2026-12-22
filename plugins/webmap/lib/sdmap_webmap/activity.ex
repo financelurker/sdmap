@@ -36,6 +36,9 @@ defmodule SdmapWebmap.Activity do
       query method of a Spring Data repository, whose code the framework
       makes at run time) is a call like any other: an action with its
       effects, or a step where the map ends with `no code`.
+    * A call in Erlang or Elixir on a module known only at run time
+      (`dynamic`) is the call of the callback that the analyzer pairs it
+      with by name, which adds "(heuristic)", or `?.run/1()` if none.
     * A call that only prepares a message (a call of its builder, see
       `SdmapUml.Prepare`, with the classes in `builders`) is an internal
       step that joins the chain of internal steps around it as any other;
@@ -1283,6 +1286,12 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
+  defp classify(%{"kind" => "call", "dynamic" => call} = n, env, own) when is_binary(call) do
+    if is_binary(n["method"]),
+      do: n |> Map.delete("dynamic") |> classify(env, own) |> heuristic(),
+      else: fold(line(n), "?." <> call <> "()")
+  end
+
   defp classify(%{"kind" => "call", "lambda" => true} = n, env, own) do
     key = text(n["method"])
     body = env.by_key[key]
@@ -1394,6 +1403,14 @@ defmodule SdmapWebmap.Activity do
   # (see `ending/4`).
   defp fold(line, label, reaches \\ [], helper \\ nil, effects \\ {0, 0}, ends \\ nil),
     do: {:fold, line, [label], reaches, [{label, helper, effects, ends}], []}
+
+  defp heuristic({:fold, line, names, reaches, steps, prepared}) do
+    names = Enum.map(names, &(&1 <> " (heuristic)"))
+    steps = Enum.map(steps, fn {label, h, e, x} -> {label <> " (heuristic)", h, e, x} end)
+    {:fold, line, names, reaches, steps, prepared}
+  end
+
+  defp heuristic(classified), do: classified
 
   # An internal step of one call that prepares a message: its label is
   # among the step's calls, not among its names.

@@ -692,6 +692,23 @@ defmodule SdmapWebmap.ActivityTest do
     assert ["Api.run()", nil, [["owners", "sql", "table", "in", 0]]] = step
   end
 
+  test "a call on a module known only at run time calls the callback it is paired with by name" do
+    paired = %{"dispatch" => true, "heuristic" => true, "dynamic" => "analyze/1"}
+
+    flow =
+      straight([
+        Map.merge(call("SdmapSdk.Analyzer#analyze/1", 4), paired),
+        %{"kind" => "call", "dynamic" => "type/0", "line" => 5}
+      ])
+
+    a = Activity.build(method(flow), env(), 10)
+
+    # Without a callback, the call names only the function.
+    assert ["internal", 4, nil, nil, [], [], [names, [], steps, []]] = Enum.at(a["nodes"], 1)
+    assert names == ["Analyzer.analyze/1() (heuristic)", "?.type/0()"]
+    assert [["Analyzer.analyze/1() (heuristic)" | _], ["?.type/0()" | _]] = steps
+  end
+
   test "a branch keeps internal steps apart" do
     flow = %{
       "nodes" => [

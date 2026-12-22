@@ -17,6 +17,13 @@ defmodule SdmapBeam.CodeTest do
     defp plan(config), do: :lists.reverse(config)
 
     def names(items), do: for(i <- items, do: SdmapBeamCodeTest.Store.name(i))
+
+    def via(store, item) do
+      store.put(:plan, item)
+      apply(store, :name, [item])
+    end
+
+    def by_name(store, fun, item), do: apply(store, fun, [item])
   end
 
   defmodule SdmapBeamCodeTest.Store do
@@ -63,6 +70,18 @@ defmodule SdmapBeam.CodeTest do
 
     assert function(functions, "plan", 1).calls == [{:remote, "lists", "reverse", 1}]
     assert function(functions, "plan", 1).line == 7
+  end
+
+  test "lists a call on a module known only at run time by the name of its function",
+       %{modules: modules} do
+    {:ok, functions} = read(modules[SdmapBeamCodeTest.Build])
+
+    # `apply/3` with a literal list is the same call; the second is a
+    # tail call.
+    assert function(functions, "via", 2).calls == [{:dynamic, "put", 2}, {:dynamic, "name", 1}]
+
+    # The name of the function is known only at run time too.
+    assert function(functions, "by_name", 3).calls == []
   end
 
   test "agrees with OTP's disassembler", %{modules: modules} do

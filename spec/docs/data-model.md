@@ -214,7 +214,7 @@ activity diagram. It holds:
   |---|---|---|
   | `initial` | initial node; always the first node | |
   | `final` | activity final node; the last node, unless the graph is truncated | |
-  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function; `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)) |
+  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function; `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)) |
   | `create` | create object action | `class`; `method`: the constructor, if known; `from` (see [Data flow](#data-flow-of-calls)) |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field` |
   | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
@@ -409,12 +409,21 @@ which calls `plan/1`. An anonymous function implements no other
 function, so it has no `implements` link. A generated function without
 an element has no link either: the calls in its code count as calls of
 each function that calls it, directly or through other such functions,
-at the place where it does. Calls whose
-module or function is known only at run time (`apply/3`, a call on a
-module in a variable), calls of modules outside the map, such as those
-of Erlang/OTP and Elixir, and calls of macros (expanded when the code is
-compiled) have no link; no `calls` link of a BEAM function carries
-`dispatch`.
+at the place where it does.
+
+A call on a module known only at run time whose function the code names
+(`module.run(x)`, `Module:run(X)`, `apply(module, :run, [x])`) is a call
+of the callback of that name and arity: the only one of the behaviours in
+the map, or else the one of the calling unit's own behaviour, as when a
+behaviour's code calls its callbacks on the modules that implement it.
+Its link has `dispatch: true`, as a call of an interface method in Java,
+so that it leads on through the `implements` and `overrides` links, and
+`heuristic: true`, since the analyzer pairs the call with the callback by
+name. A call that matches several callbacks or none, a call whose
+function is known only at run time too (`apply(module, fun, args)`),
+calls of function values (`fun.(x)`), calls of modules outside the map,
+such as those of Erlang/OTP and Elixir, and calls of macros (expanded
+when the code is compiled) have no link.
 
 An `application` that a `library` needs is also a `depends_on` link from
 it to the `library` of that application, if the release holds it. Erlang/OTP
@@ -951,7 +960,9 @@ may reach a method that overrides or implements it instead (see
 [Overriding and implementing](#overriding-and-implementing); for Java: an
 `invokevirtual` or `invokeinterface` call, or a method reference of that
 kind, of a method that is neither a constructor, `private`, `static` nor
-`final`, in a class that is not `final`). Without the attribute, the call
+`final`, in a class that is not `final`; for Erlang and Elixir: a call
+on a module known only at run time, see [Attributes of BEAM
+elements](#attributes-of-beam-elements)). Without the attribute, the call
 reaches exactly the linked method. Where a call is made several times in a
 method, `dispatch` is set if any of them is virtual.
 

@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A call on a module known only at run time (`module.run(x)`) `calls`
+  the callback of that name and arity, with `dispatch` and `heuristic`:
+  the only one of the behaviours in the map, or else the one of the
+  calling module's own behaviour. Its node in the control flow names the
+  call in `dynamic` (`run/1`), also where no callback matches, and then
+  has no `method`.
+
 - Each callback of a behaviour in the map is a `function` with the
   `kind` `callback` (and `optional` or `macro` where it applies), and
   each exported function of a module `implements` the callback of the

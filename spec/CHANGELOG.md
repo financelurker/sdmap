@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- BEAM calls on a module known only at run time (`module.run(x)`) lead
+  to the callback of that name and arity: the only one of the behaviours
+  in the map, or else the one of the calling unit's own behaviour. The
+  `calls` link has `dispatch: true` and `heuristic: true` (now allowed on
+  `calls` links), and the `call` node of the control flow has the new
+  fields `dynamic` (the name and arity, also where no callback matches)
+  and `heuristic`. The example of an OTP release shows such a call.
 - BEAM callbacks: each callback of a behaviour is a `function` with the
   `kind` `callback` (with `optional` and `macro` where they apply), and
   an exported function `implements` the callback of the same name and
