@@ -481,6 +481,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Projections of a repository method derive from the entity also with the
+  queries `from Order o` (without `select`) and `select o as o …`, and with
+  native SQL without aliases, by the names of the columns (`select *`,
+  `select o.number, o.customer_id`); a JPQL query that selects several
+  entities without aliases gives no projection.
 - The pointcut `bean(…)` knows the name that `@Service`, `@Repository`,
   `@Controller`, `@RestController` or `@Configuration` gives a bean.
 - Loading objects through JPA also reads the tables of the associations

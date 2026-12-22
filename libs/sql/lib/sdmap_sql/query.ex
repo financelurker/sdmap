@@ -44,7 +44,8 @@ defmodule SdmapSql.Query do
                 ENTRY INTERVAL)
 
   @doc ~S"""
-  What the outermost `SELECT` of a query selects, or `nil` without one.
+  What the outermost `SELECT` of a query selects, or `nil` without one. A
+  JPQL query that begins with `FROM` selects its entities: it has no `items`.
 
       iex> SdmapSql.Query.select("select new x.Dto(o.number, c.name) from Order o join o.customer c")
       %{
@@ -62,10 +63,15 @@ defmodule SdmapSql.Query do
         %{paths: [["first_name"]], alias: "firstName", expression: nil},
         %{paths: [["last_name"]], alias: "last", expression: "upper(last_name)"}
       ]
+
+      iex> SdmapSql.Query.select("from Order o where o.number = ?1")
+      %{constructor: nil, items: [], from: [%{name: ["Order"], alias: "o"}], joins: []}
   """
   @spec select(binary()) :: select() | nil
   def select(text) when is_binary(text) do
-    case after_select(SdmapSql.tokens(text), 0) do
+    tokens = SdmapSql.tokens(text)
+
+    case if(from?(tokens), do: tokens, else: after_select(tokens, 0)) do
       [_ | _] = rest ->
         {list, rest} = top_level_until(rest, ["FROM"], [])
         {constructor, items} = select_list(list)
@@ -122,6 +128,9 @@ defmodule SdmapSql.Query do
   defp scope([{:punct, ?(} = t | rest], d, acc), do: scope(rest, d + 1, [t | acc])
   defp scope([t | rest], d, acc), do: scope(rest, d, [t | acc])
 
+  defp from?([{:word, w} | _]), do: String.upcase(w) == "FROM"
+  defp from?(_tokens), do: false
+
   # The tokens after the first SELECT outside parentheses.
   defp after_select([], _depth), do: nil
   defp after_select([{:punct, ?(} | rest], d), do: after_select(rest, d + 1)
@@ -160,6 +169,8 @@ defmodule SdmapSql.Query do
   defp ends?(word, _rest, keywords), do: word in keywords
 
   ## The select list
+
+  defp select_list([]), do: {nil, []}
 
   defp select_list(tokens) do
     tokens = skip_distinct(tokens)
