@@ -7,6 +7,7 @@ defmodule SdmapNeo4j.Driver do
   argument: those of sessions and transactions, `Driver.executableQuery`
   and the constructor of a query object. Bytecode names the type that the
   code calls them on, so every type that has or inherits one is listed.
+  `run` also takes a query object, whose constructor counts instead.
   """
 
   @runners ~w(QueryRunner SimpleQueryRunner Session Transaction TransactionContext
@@ -31,11 +32,4 @@ defmodule SdmapNeo4j.Driver do
   @doc "The methods, each as class and name, for `SdmapJavaArchive.ClassFile.parse/2`."
   @spec targets() :: [{String.t(), String.t()}]
   def targets, do: @targets
-
-  @doc """
-  Whether a call of one of them passes Cypher, by its descriptor: `run`
-  also takes a query object, whose constructor counts instead.
-  """
-  @spec cypher?(String.t()) :: boolean()
-  def cypher?(descriptor), do: String.starts_with?(descriptor, "(Ljava/lang/String;")
 end

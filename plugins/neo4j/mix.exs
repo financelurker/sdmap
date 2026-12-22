@@ -15,7 +15,7 @@ defmodule SdmapNeo4j.MixProject do
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description:
-        "Neo4j analyzer for Software Documentation Map: the nodes, relationships and procedures that code uses through the Neo4j Java driver.",
+        "Neo4j analyzer for Software Documentation Map: the nodes, relationships and procedures that code uses through the Neo4j Java driver and Neo4j-OGM.",
       package: package(),
       docs: docs(),
       source_url: @source_url,
