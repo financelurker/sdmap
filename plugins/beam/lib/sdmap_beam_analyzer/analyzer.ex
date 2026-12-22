@@ -24,7 +24,11 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     * A function `calls` the functions of the map that its code calls by
       name, and the anonymous functions it creates, in the order of the
       code. Calls in other functions that the compiler generates count as
-      calls of the functions that call them.
+      calls of the functions that call them. A call of a function on a
+      module known only at run time (`module.fun(args)`) calls the
+      callback of that name and arity, with `dispatch` and `heuristic`:
+      the only one of the behaviours in the map, or else the one of the
+      calling module itself.
     * An exported function `implements` the callback of the same name and
       arity of each behaviour of its module that the map holds, or
       `overrides` the behaviour's function of that name.
@@ -134,6 +138,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     {apps, app_diags} = applications(keys, ctx)
     {modules, module_diags} = modules(keys, apps, ctx)
 
+    ctx = Map.put(ctx, :callbacks, callbacks(modules))
+
     units =
       Enum.map(modules, fn {app, module, code} -> module_elements(app, module, code, ctx) end)
 
@@ -150,7 +156,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
     %{
       elements: [artifact] ++ Enum.map(apps, & &1.element) ++ namespaces ++ code,
-      links: depends_on(apps) ++ calls(units, code) ++ implements(units, code),
+      links: depends_on(apps) ++ calls(units, code, ctx) ++ implements(units, code),
       diagnostics: release_diags ++ app_diags ++ module_diags ++ no_applications(apps, ctx)
     }
   end
@@ -478,7 +484,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
                 "arity" => f.arity,
                 "access" => access,
                 "line" => f.line,
-                "control_flow" => control_flow(f[:control_flow], module.name)
+                "control_flow" => control_flow(f[:control_flow], module.name, ctx)
               },
               fn {_k, v} -> v == nil end
             )
@@ -585,13 +591,22 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
   # The control flow of a function, each call naming the key of the
   # function it calls.
-  defp control_flow(nil, _module), do: nil
+  defp control_flow(nil, _module, _ctx), do: nil
 
-  defp control_flow(flow, module) do
-    %{flow | "nodes" => Enum.map(flow["nodes"], &flow_node(&1, module))}
+  defp control_flow(flow, module, ctx) do
+    %{flow | "nodes" => Enum.map(flow["nodes"], &flow_node(&1, module, ctx))}
   end
 
-  defp flow_node(%{"call" => call} = node, module) do
+  defp flow_node(%{"call" => {:dynamic, name, arity}} = node, module, ctx) do
+    node = node |> Map.delete("call") |> Map.put("dynamic", "#{name}/#{arity}")
+
+    case dynamic(ctx.callbacks, module, name, arity) do
+      nil -> node
+      key -> Map.merge(node, %{"method" => key, "dispatch" => true, "heuristic" => true})
+    end
+  end
+
+  defp flow_node(%{"call" => call} = node, module, _ctx) do
     key =
       case call do
         {:remote, target, name, arity} -> key(Module.name(target), name, arity)
@@ -601,13 +616,16 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     node |> Map.delete("call") |> Map.put("method", key)
   end
 
-  defp flow_node(node, _module), do: node
+  defp flow_node(node, _module, _ctx), do: node
 
   ## Calls
 
   # The calls links of the functions of all modules, to the functions of
-  # the map that they call by name, ranked by the first call in the code.
-  defp calls(units, elements) do
+  # the map that they call, ranked by the first call in the code. A link
+  # to a callback that is only called on a module known at run time has
+  # `dispatch` and `heuristic`; `dispatch` stays if it is also called
+  # directly.
+  defp calls(units, elements, ctx) do
     ids = for e <- elements, e.type == "function", into: %{}, do: {e.key, e.id}
 
     for %{module: module, code: {:ok, code}} <- units,
@@ -616,32 +634,79 @@ defmodule SdmapBeamAnalyzer.Analyzer do
         element?(name, arity),
         from = ids[key(module, name, arity)],
         from != nil,
-        {to, order} <-
-          function.calls
-          |> expand(module, by_name, MapSet.new([{name, arity}]))
-          |> Enum.map(&ids[&1])
-          |> Enum.reject(&is_nil/1)
+        called = expand(function.calls, module, by_name, MapSet.new([{name, arity}]), ctx),
+        dynamic = for({:dynamic, key} <- called, into: MapSet.new(), do: key),
+        direct = for(key when is_binary(key) <- called, into: MapSet.new(), do: key),
+        {key, order} <-
+          called
+          |> Enum.map(fn
+            {:dynamic, key} -> key
+            key -> key
+          end)
+          |> Enum.filter(&Map.has_key?(ids, &1))
           |> Enum.uniq()
           |> Enum.with_index() do
-      Link.new("calls", from, to, %{"order" => order})
+      attributes =
+        cond do
+          key not in dynamic -> %{"order" => order}
+          key in direct -> %{"order" => order, "dispatch" => true}
+          true -> %{"order" => order, "dispatch" => true, "heuristic" => true}
+        end
+
+      Link.new("calls", from, ids[key], attributes)
     end
   end
 
-  # The keys of the functions that calls name, in order; creating an
-  # anonymous function calls it, and the calls of another generated
-  # function count at the place where it is called.
-  defp expand(calls, module, by_name, seen) do
+  # The keys of the functions that calls name, in order, and
+  # `{:dynamic, key}` for the callback that a call on a module known
+  # only at run time reaches; creating an anonymous function calls it,
+  # and the calls of another generated function count at the place where
+  # it is called.
+  defp expand(calls, module, by_name, seen, ctx) do
     Enum.flat_map(calls, fn
       {kind, name, arity} when kind in [:local, :fun] ->
         cond do
-          element?(name, arity) -> [key(module, name, arity)]
-          MapSet.member?(seen, {name, arity}) -> []
-          true -> inline(by_name[{name, arity}], module, by_name, MapSet.put(seen, {name, arity}))
+          element?(name, arity) ->
+            [key(module, name, arity)]
+
+          MapSet.member?(seen, {name, arity}) ->
+            []
+
+          true ->
+            seen = MapSet.put(seen, {name, arity})
+            inline(by_name[{name, arity}], module, by_name, seen, ctx)
         end
 
       {:remote, target, name, arity} ->
         [key(Module.name(target), name, arity)]
+
+      {:dynamic, name, arity} ->
+        case dynamic(ctx.callbacks, module, name, arity) do
+          nil -> []
+          key -> [{:dynamic, key}]
+        end
     end)
+  end
+
+  # The behaviours of the map that have a callback (not a macro), for
+  # each name and arity.
+  defp callbacks(modules) do
+    for {_app, module, _code} <- modules,
+        %{kind: :function, name: name, arity: arity} <- module.callbacks,
+        uniq: true do
+      {{name, arity}, module.name}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  # The key of the callback that a call of `name/arity` on a module known
+  # only at run time reaches: the only one of that name and arity of the
+  # behaviours in the map, or else the one of the calling module, or nil.
+  defp dynamic(callbacks, module, name, arity) do
+    case Map.get(callbacks, {name, arity}, []) do
+      [behaviour] -> key(behaviour, name, arity)
+      behaviours -> if module in behaviours, do: key(module, name, arity)
+    end
   end
 
   ## Implements
@@ -672,8 +737,10 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     end
   end
 
-  defp inline(nil, _module, _by_name, _seen), do: []
-  defp inline(function, module, by_name, seen), do: expand(function.calls, module, by_name, seen)
+  defp inline(nil, _module, _by_name, _seen, _ctx), do: []
+
+  defp inline(function, module, by_name, seen, ctx),
+    do: expand(function.calls, module, by_name, seen, ctx)
 
   defp key(module, name, arity) do
     {name, arity, _kind} = written(name, arity)

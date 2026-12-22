@@ -51,9 +51,12 @@ can be named, merges, raises, `try` regions; see the
 A file that cannot be read, a module that two applications hold and a
 module that its application does not list are reported as warnings; the
 rest of the release is still mapped. A module whose code cannot be read
-keeps its exported functions, without lines and calls. Calls whose target
-is known only at run time and calls of Erlang/OTP and Elixir have no
-link.
+keeps its exported functions, without lines and calls. A call on a
+module known only at run time (`module.run(x)`) leads to the callback of
+that name and arity, with `dispatch` and `heuristic`, where one callback
+of the map's behaviours matches, or the calling module's own one. Other
+calls whose target is known only at run time and calls of Erlang/OTP and
+Elixir have no link.
 
 ## Configuration
 

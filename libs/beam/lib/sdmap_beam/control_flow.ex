@@ -15,7 +15,9 @@ defmodule SdmapBeam.ControlFlow do
       * `"initial"` and `"final"`: the start and the end, first and last;
       * `"call"`: a call of the function `"call"` (`t:SdmapBeam.Code.call/0`,
         which the analyzer turns into the key of the function), with
-        `"lambda": true` for the creation of an anonymous function;
+        `"lambda": true` for the creation of an anonymous function; a
+        call whose module is known only at run time is
+        `{:dynamic, name, arity}`;
       * `"send"`: a `send`, or a call of `erlang:send/2,3`;
       * `"receive"`: a `receive` waiting for a message;
       * `"decision"`: a test of a value, with the `"condition"` that the
@@ -44,7 +46,9 @@ defmodule SdmapBeam.ControlFlow do
     * `"truncated"`: whether the graph was cut after #{500} nodes.
 
   Built-in functions, moves of values and the building of terms are no
-  nodes, nor are calls of a function value (`apply`, `fun.(x)`). Tests in
+  nodes, nor are calls of a function value (`fun.(x)`) and calls of a
+  module known only at run time whose function the code does not name in
+  the same block (`SdmapBeam.Code`). Tests in
   a row on named values that fail to the same place are one decision.
   The test that Elixir adds to a string interpolation (`is_binary`, else
   `String.Chars.to_string/1`) is a plain call, and the way Elixir adds
@@ -108,6 +112,7 @@ defmodule SdmapBeam.ControlFlow do
   @calls [4, 5, 6]
   @calls_ext [7, 8, 78]
   @tail [5, 6, 8, 78]
+  @apply 112
   @apply_last 113
   @x_clobbering [4, 5, 6, 7, 8, 78, 75, 178, 112, 113, 20]
 
@@ -547,7 +552,19 @@ defmodule SdmapBeam.ControlFlow do
     do: [{pos, line, %{"kind" => "throw", "error" => error_name(@implicit_reasons[op], ctx)}}]
 
   defp node({pos, line, {@return, []}}, _ctx), do: [{pos, line, %{"kind" => "return"}}]
-  defp node({pos, line, {@apply_last, _}}, _ctx), do: [{pos, line, %{"kind" => "return"}}]
+
+  defp node({pos, line, {op, [{0, arity} | operands]}}, ctx) when op in [@apply, @apply_last] do
+    call =
+      case List.last(operands) do
+        {:function, i} when is_integer(i) ->
+          [{pos, line, %{"kind" => "call", "call" => {:dynamic, atom(ctx, i), arity}}}]
+
+        _ ->
+          []
+      end
+
+    if op == @apply_last, do: call ++ [{pos, line, %{"kind" => "return"}}], else: call
+  end
 
   defp node({pos, line, {op, _}}, _ctx) when op in [@raise, @raw_raise],
     do: [{pos, line, %{"kind" => "throw"}}]

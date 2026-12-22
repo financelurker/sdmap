@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapBeam.Code.read/3` lists a call on a module known only at run time
+  (`module.run(x)`, the instructions `apply` and `apply_last`) as
+  `{:dynamic, name, arity}` where the code moves the function's name into
+  its register in the same block, and `SdmapBeam.ControlFlow` makes it a
+  `call` node (with a `return` after a tail call) instead of leaving it
+  out.
+
 - `SdmapBeam.Module.read/1` reads the `callbacks` of a behaviour, with
   optional ones and macros, from the code of its `behaviour_info/1`
   (`SdmapBeam.Callbacks`), and no longer lists `behaviour_info/1` among

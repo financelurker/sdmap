@@ -14,9 +14,11 @@ defmodule SdmapBeam.Code do
   label (a local call), by an entry of `ImpT` (a call of another module,
   or a remote call of the same module) or by an entry of `FunT` (the
   creation of an anonymous function, whose code is a function of the
-  module too). Calls whose target is known only at run time (`apply`,
-  calls of a function value) and calls of built-in functions are not
-  listed.
+  module too). A call whose module is known only at run time
+  (`module.fun(args)`, the instructions `apply` and `apply_last`) is
+  listed by the name of the function, where an atom is moved into its
+  register before it in the same block. Calls of a function value and of
+  built-in functions are not listed.
 
   The number of operands of each opcode is that of Erlang/OTP 29 (opcodes
   1 to #{191}), taken from `lib/compiler/src/genop.tab` of Erlang/OTP
@@ -230,18 +232,23 @@ defmodule SdmapBeam.Code do
   @make_fun2 103
   @make_fun3 171
   @line 153
+  @move 64
+  @apply 112
+  @apply_last 113
 
   @typedoc """
   A call: of a function of the same module by its name and arity
   (`:local`), of a function of a module by the module's atom, the name
   and the arity (`:remote`), or the creation of an anonymous function
   whose code is the function of the same module with that name and arity
-  (`:fun`).
+  (`:fun`), or of the function with that name and arity of a module known
+  only at run time (`:dynamic`).
   """
   @type call ::
           {:local, String.t(), non_neg_integer()}
           | {:remote, String.t(), String.t(), non_neg_integer()}
           | {:fun, String.t(), non_neg_integer()}
+          | {:dynamic, String.t(), non_neg_integer()}
 
   @typedoc """
   A function: its name and arity as in the file, its first line (`nil`
@@ -281,7 +288,7 @@ defmodule SdmapBeam.Code do
          {:ok, lines} <- Lines.items(chunks),
          lines = List.to_tuple(lines),
          {:ok, functions, labels} <- functions(instructions, atoms, lines),
-         {:ok, functions} <- resolve(functions, labels, imports, funs) do
+         {:ok, functions} <- resolve(functions, labels, imports, funs, atoms) do
       tables = %{atoms: atoms, imports: imports, funs: funs, labels: labels, lines: lines}
       flows(functions, tables, language)
     end
@@ -348,7 +355,7 @@ defmodule SdmapBeam.Code do
         {:error, {:unknown_opcode, max_opcode}}
 
       <<0::32, _max_opcode::32, _labels::32, _funs::32, _::binary>> ->
-        decode(stream, all?, [])
+        decode(stream, all?, [], %{})
 
       _ ->
         {:error, :malformed}
@@ -357,18 +364,45 @@ defmodule SdmapBeam.Code do
 
   defp instructions(_code, _all?), do: {:error, :malformed}
 
-  defp decode(<<>>, _all?, acc), do: {:ok, Enum.reverse(acc)}
-  defp decode(<<@int_code_end, _::binary>>, _all?, acc), do: {:ok, Enum.reverse(acc)}
+  defp decode(<<>>, _all?, acc, _atoms), do: {:ok, Enum.reverse(acc)}
+  defp decode(<<@int_code_end, _::binary>>, _all?, acc, _atoms), do: {:ok, Enum.reverse(acc)}
 
-  defp decode(<<opcode, rest::binary>>, all?, acc)
+  defp decode(<<opcode, rest::binary>>, all?, acc, atoms)
        when opcode >= 1 and opcode <= tuple_size(@arities) do
     with {:ok, operands, rest} <- operands(elem(@arities, opcode - 1), rest, []) do
+      operands = if opcode in [@apply, @apply_last], do: named(operands, atoms), else: operands
       acc = if all?, do: [{opcode, operands} | acc], else: keep(opcode, operands, acc)
-      decode(rest, all?, acc)
+      decode(rest, all?, acc, moved(opcode, operands, atoms))
     end
   end
 
-  defp decode(<<opcode, _::binary>>, _all?, _acc), do: {:error, {:unknown_opcode, opcode}}
+  defp decode(<<opcode, _::binary>>, _all?, _acc, _atoms),
+    do: {:error, {:unknown_opcode, opcode}}
+
+  # The atoms moved into x registers since the last label or call, which
+  # an `apply` takes the name of its function from. An instruction that
+  # names a register in any other way forgets what it held.
+  defp moved(@move, [{2, atom}, {3, x}], atoms) when atom > 0, do: Map.put(atoms, x, atom)
+
+  defp moved(opcode, _operands, _atoms)
+       when opcode in [@label, @apply, @apply_last] or opcode in @calls or opcode in @calls_ext,
+       do: %{}
+
+  defp moved(_opcode, operands, atoms) do
+    Enum.reduce(operands, atoms, fn
+      {3, x}, acc -> Map.delete(acc, x)
+      {:typed, {3, x}, _type}, acc -> Map.delete(acc, x)
+      {:list, list}, acc -> moved(0, list, acc)
+      _operand, acc -> acc
+    end)
+  end
+
+  # The operands of an `apply` with `{:function, atom}` added: the index
+  # of the atom that names its function, or nil.
+  defp named([{0, arity} | _] = operands, atoms),
+    do: operands ++ [{:function, Map.get(atoms, arity + 1)}]
+
+  defp named(operands, _atoms), do: operands
 
   defp operands(0, rest, acc), do: {:ok, Enum.reverse(acc), rest}
 
@@ -379,7 +413,7 @@ defmodule SdmapBeam.Code do
   # Without the control flow, only the instructions that name functions,
   # labels and lines are kept.
   defp keep(opcode, operands, acc)
-       when opcode in [@label, @func_info, @make_fun2, @make_fun3, @line] or
+       when opcode in [@label, @func_info, @make_fun2, @make_fun3, @line, @apply, @apply_last] or
               opcode in @calls or opcode in @calls_ext,
        do: [{opcode, operands} | acc]
 
@@ -442,12 +476,20 @@ defmodule SdmapBeam.Code do
 
   defp step({@make_fun2, [{0, fun}]}, state, _atoms, _lines), do: {:ok, add(state, {:fun, fun})}
 
+  defp step({op, [{0, arity} | operands]}, state, _atoms, _lines)
+       when op in [@apply, @apply_last] do
+    case List.last(operands) do
+      {:function, atom} when is_integer(atom) -> {:ok, add(state, {:dynamic, atom, arity})}
+      _ -> {:ok, state}
+    end
+  end
+
   defp step({@make_fun3, [{0, fun} | _]}, state, _atoms, _lines),
     do: {:ok, add(state, {:fun, fun})}
 
   # The other instructions are only kept for the control flow.
   defp step({opcode, _operands}, state, _atoms, _lines)
-       when opcode not in [@label, @func_info, @make_fun2, @make_fun3, @line] and
+       when opcode not in [@label, @func_info, @make_fun2, @make_fun3, @line, @apply, @apply_last] and
               opcode not in @calls and opcode not in @calls_ext,
        do: {:ok, state}
 
@@ -476,10 +518,10 @@ defmodule SdmapBeam.Code do
     %{state | current: nil, functions: [function | state.functions]}
   end
 
-  defp resolve(functions, labels, imports, funs) do
+  defp resolve(functions, labels, imports, funs, atoms) do
     result =
       Enum.reduce_while(functions, [], fn function, acc ->
-        case resolve_calls(function.calls, labels, imports, funs) do
+        case resolve_calls(function.calls, labels, imports, funs, atoms) do
           {:ok, calls} -> {:cont, [%{function | calls: calls} | acc]}
           :error -> {:halt, :error}
         end
@@ -488,10 +530,11 @@ defmodule SdmapBeam.Code do
     if result == :error, do: {:error, :malformed}, else: {:ok, Enum.reverse(result)}
   end
 
-  defp resolve_calls(calls, labels, imports, funs) do
+  defp resolve_calls(calls, labels, imports, funs, atoms) do
     resolved =
       for call <- calls do
         case call do
+          {:dynamic, atom, arity} -> dynamic(atoms, atom, arity)
           {:label, label} -> local(labels, label, :local)
           {:import, i} when i < tuple_size(imports) -> {:remote, elem(imports, i)}
           {:fun, i} when i < tuple_size(funs) -> local(labels, elem(funs, i), :fun)
@@ -507,6 +550,13 @@ defmodule SdmapBeam.Code do
   defp local(labels, label, kind) do
     case Map.get(labels, label) do
       {name, arity} -> {kind, {name, arity}}
+      _ -> :error
+    end
+  end
+
+  defp dynamic(atoms, atom, arity) do
+    case atom(atoms, atom) do
+      {:ok, name} -> {:dynamic, {name, arity}}
       _ -> :error
     end
   end
