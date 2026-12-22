@@ -152,11 +152,7 @@
      ]
     ],
     "guard": "LogNotifier",
-    "to": 7,
-    "label": [
-     596,
-     566.8
-    ]
+    "to": 7
    },
    {
     "pts": [
@@ -178,11 +174,7 @@
      ]
     ],
     "guard": "MailNotifier",
-    "to": 8,
-    "label": [
-     596,
-     566.8
-    ]
+    "to": 8
    },
    {
     "pts": [

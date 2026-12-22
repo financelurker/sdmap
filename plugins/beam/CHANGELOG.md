@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Each function with code gets the attribute `control_flow`, its control
+  flow as a UML activity graph, so that the web map can draw Erlang and
+  Elixir functions as activities. The option `"control_flow": false`
+  leaves it out.
 - The analyzer `beam` maps the private functions of a module and the
   bodies of its anonymous functions too (`kind: "anonymous"`, named such
   as `fn 0 in run/2`), gives each function its first line, and links each

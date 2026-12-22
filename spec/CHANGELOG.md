@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `control_flow` describes the functions of Erlang and Elixir too: calls
+  of functions and anonymous functions, `throw` for `raise` and calls of
+  `erlang:error`, `exit` and `throw`, guards in the notation of the
+  language (`case :ok, :error`), and conditions on the function's
+  arguments as `arg1` (`Arg1` in Erlang). No change to the schema.
 - The control flow node `update`: code that only computes and changes
   local variables, where a path would otherwise have no node, such as the
   body of a loop that adds up numbers, with the names of the variables

@@ -100,6 +100,27 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
            ]
   end
 
+  test "gives each function with code its control flow, its calls naming function keys" do
+    {:ok, c} = Analyzer.analyze(input())
+    flow = fn key -> by_key(c, "function", key).attributes["control_flow"] end
+    calls = fn key -> for %{"kind" => "call"} = n <- flow.(key)["nodes"], do: n end
+
+    assert [
+             %{"method" => "Greeter.Hello#-greet_all/1-fun-0-/1", "lambda" => true},
+             %{"method" => "Enum#map/2"}
+           ] = calls.("Greeter.Hello#greet_all/1")
+
+    assert [%{"method" => "counter_server#start_link/0"}] =
+             calls.("Greeter.Hello#start_counter/0")
+
+    assert %{"truncated" => false, "regions" => []} = flow.("Greeter.Hello#greet/1")
+    # A macro has its control flow too.
+    assert is_map(flow.("Greeter.Hello#shout/1"))
+
+    {:ok, without} = Analyzer.analyze(%{input() | options: %{"control_flow" => false}})
+    refute Enum.any?(without.elements, &Map.has_key?(&1.attributes, "control_flow"))
+  end
+
   test "reads modules into namespaces of their library, with their functions" do
     {:ok, c} = Analyzer.analyze(input())
 
@@ -198,11 +219,16 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
     assert [%{type: "artifact", name: "release 0.1.0"}] = c.elements
   end
 
-  test "has no options and applies to otp_release sources" do
+  test "has the option control_flow and applies to otp_release sources" do
     assert Analyzer.validate_options(%{}) == :ok
+    assert Analyzer.validate_options(%{"control_flow" => false}) == :ok
 
-    assert Analyzer.validate_options(%{"x" => 1}) ==
-             {:error, [{"/x", "is not an option of the beam analyzer"}]}
+    assert Analyzer.validate_options(%{"x" => 1, "control_flow" => "no"}) ==
+             {:error,
+              [
+                {"/control_flow", "must be true or false"},
+                {"/x", "is not an option of the beam analyzer"}
+              ]}
 
     assert Analyzer.applies?(input())
   end

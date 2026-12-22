@@ -3557,8 +3557,14 @@
         return 0;
       };
       out.forEach(function (e) { e.side = side(e); used[e.side] = true; });
+      out.forEach(function (e) { e.side = e.side || (used[1] ? -1 : 1); });
+      // Two guards on one side would cover each other: those stand where
+      // their edges end, as guards without a place of their own do.
+      var count = {};
+      out.forEach(function (e) { count[e.side] = (count[e.side] || 0) + 1; });
       out.forEach(function (e) {
-        var s = e.side || (used[1] ? -1 : 1), q = e.pts[0];
+        if (count[e.side] > 1) return;
+        var s = e.side, q = e.pts[0];
         e.label = [q[0] + s * p, q[1] + 0.9 * lh];
         if (s < 0) e.anchor = "end";
       });

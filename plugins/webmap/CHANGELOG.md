@@ -162,6 +162,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Guards of a decision whose edges leave on the same side (three or more
+  ways, such as a `case` over atoms) no longer stand on top of each
+  other at the decision: those stand where their edges end.
 - Creating an anonymous class no longer searches all elements of the map
   for the methods it declares: they are gathered once per output. On a
   map with many anonymous classes this took about half of the time of

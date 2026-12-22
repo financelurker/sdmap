@@ -22,6 +22,9 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       name, and the anonymous functions it creates, in the order of the
       code. Calls in other functions that the compiler generates count as
       calls of the functions that call them.
+    * Each function with code has its `control_flow`
+      (`SdmapBeam.ControlFlow`), its calls naming the keys of the
+      functions they call, unless the option `control_flow` is `false`.
 
   A file that cannot be read is reported as a warning and left out; the
   rest of the release is still analyzed. A module whose code cannot be
@@ -60,24 +63,35 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   @impl true
   def applies?(input), do: Enum.any?(input.sources, &(&1.type == "otp_release"))
 
+  @doc """
+  Options: `control_flow` (boolean, default `true`): whether each function
+  with code gets the attribute `control_flow`, its control flow as a
+  graph.
+  """
   @impl true
   def validate_options(options) do
-    case Enum.sort(Map.keys(options)) do
-      [] ->
-        :ok
+    errors =
+      for {key, value} <- Enum.sort(options),
+          error <- option_error(key, value),
+          do: error
 
-      keys ->
-        {:error, for(key <- keys, do: {"/" <> key, "is not an option of the beam analyzer"})}
-    end
+    if errors == [], do: :ok, else: {:error, errors}
   end
+
+  defp option_error("control_flow", value) do
+    if is_boolean(value), do: [], else: [{"/control_flow", "must be true or false"}]
+  end
+
+  defp option_error(key, _value), do: [{"/" <> key, "is not an option of the beam analyzer"}]
 
   @impl true
   def analyze(input) do
     sources = for source <- input.sources, source.type == "otp_release", do: source
+    control_flow? = Map.get(input.options, "control_flow", true)
 
     results =
       SdmapSdk.Analyzer.map_nested(input, sources, "releases", & &1.id, fn source, _input ->
-        release(source, fn key -> input.read.(source.id, key) end)
+        release(source, fn key -> input.read.(source.id, key) end, control_flow?)
       end)
 
     {:ok,
@@ -90,12 +104,13 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
   ## One release
 
-  defp release(source, read) do
+  defp release(source, read, control_flow?) do
     keys = source.items |> Enum.map(& &1.key) |> Enum.sort()
 
     ctx = %{
       source: source.id,
       read: read,
+      control_flow: control_flow?,
       artifact: Element.new("artifact", source.id, "artifact").id
     }
 
@@ -309,7 +324,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
           Path.extname(key) == ".beam" do
         with {:ok, binary} <- ctx.read.(key),
              {:ok, module} <- Module.read(binary) do
-          {:ok, app, key, module, code(binary, key, ctx)}
+          {:ok, app, key, module, code(binary, module.language, key, ctx)}
         else
           {:error, %Diagnostic{} = d} ->
             {:error, d}
@@ -363,10 +378,11 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   end
 
   # The functions of a module's code, or a warning if it cannot be read.
-  defp code(binary, key, ctx) do
+  defp code(binary, language, key, ctx) do
     with {:ok, chunks} <- Chunks.read(binary),
          {:ok, atoms} <- Atoms.read(chunks),
-         {:ok, functions} <- Code.read(chunks, atoms) do
+         {:ok, functions} <-
+           Code.read(chunks, atoms, control_flow: if(ctx.control_flow, do: language)) do
       {:ok, functions}
     else
       {:error, reason} ->
@@ -438,7 +454,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
                 "name" => f.name,
                 "arity" => f.arity,
                 "access" => access,
-                "line" => f.line
+                "line" => f.line,
+                "control_flow" => control_flow(f[:control_flow], module.name)
               },
               fn {_k, v} -> v == nil end
             )
@@ -459,10 +476,10 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   # with its first line: from its code, or its exported ones without
   # lines if the code cannot be read.
   defp functions(module, {:ok, code}) do
-    for %{name: name, arity: arity, line: line} <- code,
+    for %{name: name, arity: arity, line: line} = f <- code,
         element?(name, arity),
         {name, arity, kind} <- [written(name, arity)] do
-      %{name: name, arity: arity, kind: kind, line: line}
+      %{name: name, arity: arity, kind: kind, line: line, control_flow: f[:control_flow]}
     end
     |> Enum.uniq_by(&{&1.name, &1.arity, &1.kind})
     |> Enum.sort_by(&{&1.name, &1.arity, &1.kind})
@@ -510,6 +527,28 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       anonymous(name) != nil or
         (not String.starts_with?(name, "-") and
            {name, arity} not in [{"module_info", 0}, {"module_info", 1}, {"__info__", 1}])
+
+  ## Control flow
+
+  # The control flow of a function, each call naming the key of the
+  # function it calls.
+  defp control_flow(nil, _module), do: nil
+
+  defp control_flow(flow, module) do
+    %{flow | "nodes" => Enum.map(flow["nodes"], &flow_node(&1, module))}
+  end
+
+  defp flow_node(%{"call" => call} = node, module) do
+    key =
+      case call do
+        {:remote, target, name, arity} -> key(Module.name(target), name, arity)
+        {_kind, name, arity} -> key(module, name, arity)
+      end
+
+    node |> Map.delete("call") |> Map.put("method", key)
+  end
+
+  defp flow_node(node, _module), do: node
 
   ## Calls
 
