@@ -186,6 +186,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The effects shown at a call (and behind a lambda or a pipeline stage)
+  follow a dispatched call to the methods that its activity shows as
+  branches, not to every implementation in the map: a call on a field
+  that holds one bean no longer lists what the other beans of the type
+  write.
+
 - An edge that a branch of an activity routes round its body no longer
   runs out of the activity's frame.
 - A routed edge of an activity no longer climbs out in steps: it goes

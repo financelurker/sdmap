@@ -34,12 +34,12 @@ defmodule SdmapCore.QueryStore do
   """
 
   alias SdmapCore.{Config, MapCache, Plugins, Snapshot}
-  alias SdmapCore.Query.Index
+  alias SdmapCore.Query.{Dispatched, Index}
   alias SdmapCore.Query.Index.Files
   alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpec.{CanonicalJson, Id}
 
-  @format 4
+  @format 5
   @dir ~r/\A\.?index-[0-9a-f]{64}(\.\d+\.tmp)?\z/
 
   @typedoc """
@@ -120,11 +120,14 @@ defmodule SdmapCore.QueryStore do
   defp write(tmp, config, built, project) do
     %{elements: elements, links: links} = built
     views = SdmapCore.Build.views(config.views, elements, links)
+    # What the dispatched calls reach is found in the whole map and goes
+    # with the links into every view.
+    marked = Dispatched.mark(elements, links)
 
     with true <- Enum.all?(elements, &(byte_size(&1.id) == 64)) || {:error, :invalid_ids},
          :ok <- File.mkdir_p(Path.join(tmp, "whole")),
-         :ok <- Index.write(Path.join(tmp, "whole"), elements, links),
-         :ok <- write_views(tmp, views, elements, links, project),
+         :ok <- Index.write(Path.join(tmp, "whole"), elements, marked),
+         :ok <- write_views(tmp, views, elements, marked, project),
          :ok <- File.write(Path.join(tmp, "meta.bin"), meta(built)) do
       File.write(Path.join(tmp, "manifest.json"), manifest(tmp, built.key, views))
     end

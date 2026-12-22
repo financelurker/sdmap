@@ -40,7 +40,7 @@ defmodule SdmapCore.MapServer do
   require Logger
 
   alias SdmapCore.{Build, Config, MapCache, Plugins, QueryStore, Snapshot}
-  alias SdmapCore.Query.Index
+  alias SdmapCore.Query.{Dispatched, Index}
 
   @typedoc """
   The loaded map: its cache key, the configuration it was loaded with, the
@@ -404,9 +404,10 @@ defmodule SdmapCore.MapServer do
     with {:ok, config} <- Config.load(path),
          {:ok, built} <- Build.map(config, plugins, cache: :only, code: code) do
       %{elements: elements, links: links} = built
-      index = Index.new(elements, links)
+      marked = Dispatched.mark(elements, links)
+      index = Index.new(elements, marked)
       :ets.give_away(index.table, server, :index)
-      views = view_indexes(project, config, elements, links, server)
+      views = view_indexes(project, config, elements, marked, server)
 
       loaded = %{
         key:

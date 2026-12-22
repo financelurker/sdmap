@@ -25,7 +25,7 @@ defmodule SdmapWebmap.Activity do
       specification) to an extension point, an abstract method or one that
       other methods override, is a `decision` on the call, with one branch
       per method with code that it may reach (see
-      `SdmapUml.Sequence.implementations/2`), guarded by the simple name of
+      `SdmapReach.Dispatch.implementations/2`), guarded by the simple name of
       its class, each a call of that method as above, joined by a `merge`.
       Where it may reach only one method, the call is a call of that
       method, with no decision. The branch of a lambda that implements
@@ -177,7 +177,7 @@ defmodule SdmapWebmap.Activity do
           optional(:classes) => %{String.t() => String.t()},
           optional(:in_classes) => boolean(),
           optional(:implementations) => %{String.t() => [SdmapSdk.Element.t()]},
-          optional(:dispatch) => SdmapUml.Dispatch.t(),
+          optional(:dispatch) => SdmapReach.Dispatch.t(),
           optional(:caller) => SdmapSdk.Element.t(),
           optional(:variants) => %{String.t() => [SdmapSdk.Element.t()]},
           optional(:this) => SdmapSdk.Element.t(),
@@ -356,7 +356,7 @@ defmodule SdmapWebmap.Activity do
   end
 
   # The activities of `m` for objects of the classes below its own that
-  # run it with other targets (see `SdmapUml.Dispatch.variants/1`), under
+  # run it with other targets (see `SdmapReach.Dispatch.variants/1`), under
   # its key and that of the class (see `variant/3`), in order.
   defp variants(m, env, own, refs) do
     {placed, refs} =
@@ -434,8 +434,11 @@ defmodule SdmapWebmap.Activity do
   specification): a request goes out with the call, a response comes in
   (shape `message`), except those of gRPC contracts, which only the call
   itself shows (`by_contract`); and those of all the methods it calls,
-  directly or through others, also through dispatch to the methods in
-  `implementations` (see `SdmapUml.Sequence.implementations/2`) and through
+  directly or through others, also through dispatch, to the methods that
+  the places of the call reach (`reached`, see
+  `SdmapReach.Dispatch.reached/2`, so that a call has the effects its
+  activity shows) or, where that is not known, to the methods in
+  `implementations` (see `SdmapReach.Dispatch.implementations/2`), and through
   the callbacks of its accesses (see `SdmapUml.Aspects.callbacks/2`), with its
   direct ones (`all`); each sorted. Contracts that the output does not
   show are named "…"; the same gRPC method in several namespaces is one
@@ -452,10 +455,13 @@ defmodule SdmapWebmap.Activity do
   in which Tarjan's algorithm finds them, so that a component comes after
   the components it calls. That is linear in the calls.
   """
-  @spec effects([SdmapSdk.Link.t()], %{String.t() => SdmapSdk.Element.t()}, %{
-          String.t() => [SdmapSdk.Element.t()]
-        }) :: effects()
-  def effects(links, by_id, implementations) do
+  @spec effects(
+          [SdmapSdk.Link.t()],
+          %{String.t() => SdmapSdk.Element.t()},
+          %{String.t() => [SdmapSdk.Element.t()]},
+          %{{String.t(), String.t()} => [String.t()]}
+        ) :: effects()
+  def effects(links, by_id, implementations, reached \\ %{}) do
     carried = carried(links, by_id)
     served = served(links, by_id, carried)
 
@@ -496,8 +502,8 @@ defmodule SdmapWebmap.Activity do
       else
         edges =
           for(
-            %{type: "calls", from: f, to: t} <- links,
-            to <- [t | Enum.map(Map.get(implementations, t, []), & &1.id)],
+            %{type: "calls", from: f} = l <- links,
+            to <- called(l, by_id, implementations, reached),
             do: {f, to}
           ) ++ callback_edges(callbacks)
 
@@ -909,6 +915,19 @@ defmodule SdmapWebmap.Activity do
 
   defp effect_json({name, tech, shape, dir, data, id}, deep, numbers, joins),
     do: [name, tech, shape, dir, deep, data, id && numbers[id], joins]
+
+  # The methods a call leads to: those its places reach, where that is
+  # known, else the called one and all that override or implement it.
+  defp called(%{from: f, to: t} = link, by_id, implementations, reached) do
+    case reached[{f, t}] do
+      nil ->
+        [t | Enum.map(Map.get(implementations, t, []), & &1.id)]
+
+      ids ->
+        code? = &match?(%{attributes: %{"control_flow" => %{}}}, by_id[&1])
+        SdmapReach.Dispatch.followed(link, ids, [], code?)
+    end
+  end
 
   @doc """
   The key of a method's activity in the file of its bean: its element
@@ -1569,7 +1588,7 @@ defmodule SdmapWebmap.Activity do
   end
 
   # A call of `target` on an object of `class` (a target of dispatch, see
-  # `SdmapUml.Dispatch`): as any call, named after the object's bean or
+  # `SdmapReach.Dispatch`): as any call, named after the object's bean or
   # class, so that a branch says on what it runs. On another bean it is
   # an action of that bean, also where the bean inherits the method from
   # a class that is no bean: that action opens the method's activity in
@@ -1607,7 +1626,7 @@ defmodule SdmapWebmap.Activity do
   defp named_call(target, key, line, env, own, class) do
     name =
       case class_bean(class, env) do
-        nil -> SdmapUml.Dispatch.class_name(env.dispatch, class)
+        nil -> SdmapReach.Dispatch.class_name(env.dispatch, class)
         bean -> name_of(bean, env)
       end
 
@@ -1633,7 +1652,7 @@ defmodule SdmapWebmap.Activity do
 
   # A dispatched call: a decision on the call with a branch for each
   # class of object it may be made on, calling the method that runs for
-  # that class, and one for each lambda (see `SdmapUml.Dispatch.targets/5`).
+  # that class, and one for each lambda (see `SdmapReach.Dispatch.targets/5`).
   # A single target is called directly, named after its class, unless it
   # is the body of a lambda, which keeps its branch to say where it is. A
   # call that the map knows no target of is called like any other method,
@@ -1668,7 +1687,7 @@ defmodule SdmapWebmap.Activity do
         []
 
       index ->
-        SdmapUml.Dispatch.targets(
+        SdmapReach.Dispatch.targets(
           index,
           target,
           n,
@@ -1689,15 +1708,15 @@ defmodule SdmapWebmap.Activity do
   defp branch_label(nil, method, env), do: class_label(method, env)
 
   defp branch_label(class, _method, env),
-    do: SdmapUml.Dispatch.class_name(env.dispatch, class)
+    do: SdmapReach.Dispatch.class_name(env.dispatch, class)
 
-  # The name of a method's class, as `SdmapUml.Dispatch.class_name/2` gives
+  # The name of a method's class, as `SdmapReach.Dispatch.class_name/2` gives
   # it, for a lambda body with where it is.
   defp class_label(method, env) do
     class =
       case {Map.get(env, :dispatch), env.by_id[method.parent]} do
         {%{} = index, %SdmapSdk.Element{type: "unit"} = c} ->
-          SdmapUml.Dispatch.class_name(index, c)
+          SdmapReach.Dispatch.class_name(index, c)
 
         _ ->
           simple(owner_key(method, env) || method.key)

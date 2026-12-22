@@ -405,7 +405,7 @@ defmodule SdmapCore.Query do
   defp next(element, index) do
     if SdmapSpec.Contract.concept(element.type) == nil do
       for l <- Index.links(index, :calls, element.id) ++ Index.links(index, :uses, element.id),
-          step <- [{l, Index.element(index, l.to), false} | dispatched(l, index)],
+          step <- followed(l, index),
           do: step
     else
       {_ends, contracts} = Reach.from(element, reach(index))
@@ -453,18 +453,29 @@ defmodule SdmapCore.Query do
     }
   end
 
-  # The methods a call marked `dispatch: true` may reach instead of the one
-  # it leads to: those overriding it, directly or further down.
-  defp dispatched(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, index) do
-    link.to
-    |> overriders(index, MapSet.new([link.to]))
-    |> MapSet.delete(link.to)
+  # Where a link leads: to its element, and for a call marked
+  # `dispatch: true` to the methods it may reach instead (see
+  # `SdmapReach.Dispatch.followed/4`): those overriding the called method,
+  # directly or further down, and of those with code only the ones that
+  # the places of the call reach, where the index knows them.
+  defp followed(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, index) do
+    reached = Index.reaches(index, link.from, link.to)
+    code? = &code?(Index.element(index, &1))
+
+    link
+    |> SdmapReach.Dispatch.followed(reached, below(link.to, index), code?)
     |> Enum.flat_map(&List.wrap(Index.element(index, &1)))
-    |> Enum.sort_by(&{&1.key, &1.id})
-    |> Enum.map(&{link, &1, true})
+    |> Enum.sort_by(&{&1.id != link.to, &1.key, &1.id})
+    |> Enum.map(&{link, &1, &1.id != link.to})
   end
 
-  defp dispatched(_link, _index), do: []
+  defp followed(link, index), do: [{link, Index.element(index, link.to), false}]
+
+  defp code?(%Element{attributes: attributes}), do: is_map(attributes["control_flow"])
+  defp code?(nil), do: false
+
+  defp below(id, index),
+    do: id |> overriders(index, MapSet.new([id])) |> MapSet.delete(id) |> MapSet.to_list()
 
   defp overriders(id, index, seen) do
     index
@@ -783,23 +794,34 @@ defmodule SdmapCore.Query do
     Map.put(access, :resolve, resolve)
   end
 
-  # The ids of the methods that call a method, sorted.
+  # The ids of the methods that call a method, sorted: those `followed/2`
+  # leads from to the method.
   defp callers(method, index) do
-    direct = for l <- Index.links(index, :in, method.id), l.type == "calls", do: l.from
+    direct =
+      for l <- Index.links(index, :in, method.id),
+          l.type == "calls",
+          l.attributes["dispatch"] != true or not code?(method) or all?(index, l),
+          do: l.from
 
     dispatched =
       for up <- overridden(method.id, index, MapSet.new([method.id])),
           up != method.id,
           l <- Index.links(index, :in, up),
           l.type == "calls" and l.attributes["dispatch"] == true,
+          not code?(method) or all?(index, l),
           do: l.from
 
     # Code that intercepts runs where it intercepts (rule 7), so those
     # places lead to it as a call would.
-    (direct ++ dispatched ++ Index.places(index, method.id))
+    (direct ++ dispatched ++ Index.reaching(index, method.id) ++ Index.places(index, method.id))
     |> Enum.uniq()
     |> Enum.sort()
   end
+
+  # Whether the dispatched call of the link may reach every method that
+  # overrides or implements the called one: the index does not name those
+  # it reaches.
+  defp all?(index, link), do: Index.reaches(index, link.from, link.to) == nil
 
   defp overridden(id, index, seen) do
     index

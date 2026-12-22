@@ -17,6 +17,7 @@ defmodule SdmapCore.Query.Index do
   give the same answers, in whatever order they come.
   """
 
+  alias SdmapCore.Query.Dispatched
   alias SdmapCore.Query.Index.Files
   alias SdmapSdk.Aspect.Index, as: Resolver
   alias SdmapSdk.{Element, Link}
@@ -39,6 +40,10 @@ defmodule SdmapCore.Query.Index do
         contract, sorted as `out`,
       * `{{:overriders, id}, ids}`: the methods with an `overrides` or
         `implements` link to the method,
+      * `{{:reaches, from, to}, ids}`: the methods that the dispatched
+        call of `to` in the method `from` may reach, where that is known
+        (see `SdmapCore.Query.Dispatched`), and `{{:reaching, id}, ids}`:
+        the methods with such a call that may reach the method,
       * `{{:contract, contract_id}, ids}`: contracts of the contract id,
         sorted by id,
       * `{{:places, id}, ids}`: where the code `id` intercepts (see
@@ -81,7 +86,7 @@ defmodule SdmapCore.Query.Index do
   """
   @spec new([Element.t()], [Link.t()], [{term(), term()}]) :: t()
   def new(elements, links, extra \\ []) do
-    {rows, ids, search} = rows(elements, links)
+    {rows, ids, search} = rows(elements, links, extra)
     table = :ets.new(__MODULE__, [:set, :protected, read_concurrency: true])
     :ets.insert(table, extra ++ rows)
     %__MODULE__{table: table, ids: ids, search: search}
@@ -95,7 +100,7 @@ defmodule SdmapCore.Query.Index do
   @spec write(Path.t(), [Element.t()], [Link.t()], [{term(), term()}]) ::
           :ok | {:error, File.posix()}
   def write(dir, elements, links, extra \\ []) do
-    {rows, ids, search} = rows(elements, links)
+    {rows, ids, search} = rows(elements, links, extra)
     Files.write(dir, extra ++ rows, ids, search)
   end
 
@@ -117,8 +122,9 @@ defmodule SdmapCore.Query.Index do
   def shadow(index, id), do: lookup(index, {:shadow, id}, id)
 
   # The rows, the sorted ids and the search of an index.
-  defp rows(elements, links) do
+  defp rows(elements, links, extra) do
     elements = sorted(elements, & &1.id)
+    {links, reaches} = Dispatched.split(links)
     links = sorted(links, &{&1.from, &1.type, &1.to})
     by_id = Map.new(elements, &{&1.id, &1})
     known = Enum.filter(links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
@@ -129,6 +135,7 @@ defmodule SdmapCore.Query.Index do
       groups(:in, Enum.group_by(known, & &1.to)),
       refs(elements),
       chain(elements, known, by_id),
+      reach_rows(reaches, for({{:shadow, id}, shown} <- extra, into: %{}, do: {id, shown})),
       {:entries, entries(elements, known, by_id)},
       place_rows(known, by_id),
       aspect_rows(known),
@@ -137,6 +144,24 @@ defmodule SdmapCore.Query.Index do
 
     {List.flatten(rows), elements |> Enum.map(& &1.id) |> List.to_tuple(),
      elements |> Enum.sort_by(&{&1.key, &1.id}) |> search()}
+  end
+
+  # What the dispatched calls reach, as the index shows the methods (the
+  # element that shadows each), and the other way round.
+  defp reach_rows(reaches, shadows) do
+    forward =
+      for {{from, to}, ids} <- reaches,
+          do:
+            {{from, to}, ids |> Enum.map(&Map.get(shadows, &1, &1)) |> Enum.uniq() |> Enum.sort()}
+
+    backward =
+      for({{from, _to}, ids} <- forward, id <- ids, do: {id, from})
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    [
+      for({{from, to}, ids} <- forward, do: {{:reaches, from, to}, ids}),
+      for({id, froms} <- backward, do: {{:reaching, id}, froms |> Enum.uniq() |> Enum.sort()})
+    ]
   end
 
   # The list itself if it is already sorted by `key`, as a map's elements
@@ -396,6 +421,22 @@ defmodule SdmapCore.Query.Index do
   """
   @spec overriders(t(), String.t()) :: [String.t()]
   def overriders(index, id), do: lookup(index, {:overriders, id}, [])
+
+  @doc """
+  The ids of the methods that the dispatched call of the method `to` in
+  the method `from` may reach, as the index shows them (see `shadow/2`),
+  sorted; nil where that is not known and every method that overrides or
+  implements `to` may be reached.
+  """
+  @spec reaches(t(), String.t(), String.t()) :: [String.t()] | nil
+  def reaches(index, from, to), do: lookup(index, {:reaches, from, to}, nil)
+
+  @doc """
+  The ids of the methods with a dispatched call that `reaches/3` says may
+  reach the method `id`, sorted.
+  """
+  @spec reaching(t(), String.t()) :: [String.t()]
+  def reaching(index, id), do: lookup(index, {:reaching, id}, [])
 
   @doc """
   The elements a reference of a kind (`:type_key`, `:key`,

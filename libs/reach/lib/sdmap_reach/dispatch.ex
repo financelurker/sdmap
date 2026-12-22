@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapUml.Dispatch do
+defmodule SdmapReach.Dispatch do
   @moduledoc """
   What a dispatched call (a `call` node with `dispatch: true`) may run:
   for each class of the map that the object may be of, the method that
@@ -13,7 +13,7 @@ defmodule SdmapUml.Dispatch do
   such class that may have objects (no interface, not abstract) runs the
   nearest method with code that it declares or inherits among the method
   and those that override or implement it (see
-  `SdmapUml.Sequence.implementations/2`). A lambda or method reference that
+  `implementations/2`). A lambda or method reference that
   implements the method is a target of its own, with no class.
 
   Where the map shows which object of the caller the call is made on, two
@@ -88,7 +88,7 @@ defmodule SdmapUml.Dispatch do
 
   @doc """
   The index of the elements and links, with the implementations of
-  `SdmapUml.Sequence.implementations/2`.
+  `implementations/2`.
   """
   @spec index([Element.t()], [SdmapSdk.Link.t()], %{String.t() => [Element.t()]}) :: t()
   def index(elements, links, implementations) do
@@ -298,6 +298,178 @@ defmodule SdmapUml.Dispatch do
       {if(c, do: c.key, else: owner_key(index, m)), m.key}
     end)
   end
+
+  # ---- Calls of a method ----
+
+  @doc """
+  The methods that each dispatched call of a method may reach, by the ids
+  of the calling and the called method (the `from` and `to` of the
+  `calls` link, which stands for every place where the one calls the
+  other): the ids of the methods that `targets/5` gives for these places
+  together, sorted. What follows calls without drawing the code (queries,
+  the effects behind a call) takes the methods from here, so that it
+  reaches what the drawn code shows.
+
+  A call is left out where that cannot be told: the caller has no control
+  flow in the map or a truncated one, none of its nodes makes the call,
+  or a place has no target.
+  """
+  @spec reached(t(), [Element.t()]) :: %{{String.t(), String.t()} => [String.t()]}
+  def reached(index, elements) do
+    for %Element{type: "function", attributes: %{"control_flow" => %{"nodes" => nodes} = flow}} =
+          caller <- elements,
+        flow["truncated"] != true,
+        {to, targets} <- places(index, caller, nodes),
+        Enum.all?(targets, &(&1 != [])),
+        into: %{} do
+      ids = for {_class, method} <- Enum.concat(targets), uniq: true, do: method.id
+      {{caller.id, to}, Enum.sort(ids)}
+    end
+  end
+
+  # The targets of each place where the caller makes a dispatched call, by
+  # the id of the called method.
+  defp places(index, caller, nodes) do
+    for %{"kind" => "call", "dispatch" => true, "method" => key} = node <- nodes,
+        %Element{} = target <- [index.functions[key]] do
+      {target.id, targets(index, target, node, caller)}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  @doc """
+  The ids of the methods to follow for a `calls` link: a call that is not
+  dispatched reaches the called method alone. A dispatched one reaches
+  the called method and those that override or implement it, directly or
+  further down (`below`). Where `reached/2` has the methods that its
+  places reach (`ids`, nil for none), these take the place of the methods
+  with code (`code?` says whether the method of an id has code in the
+  map). A method without code stays: it stands for classes that the map
+  does not hold (the proxy of a repository interface), which `reached/2`
+  cannot rule out, and what the map says about it holds whichever class
+  runs.
+  """
+  @spec followed(SdmapSdk.Link.t(), [String.t()] | nil, [String.t()], (String.t() -> boolean())) ::
+          [String.t()]
+  def followed(%SdmapSdk.Link{attributes: %{"dispatch" => true}, to: to}, nil, below, _code?),
+    do: [to | below]
+
+  def followed(%SdmapSdk.Link{attributes: %{"dispatch" => true}, to: to}, ids, below, code?),
+    do: Enum.uniq(ids ++ Enum.reject([to | below], code?))
+
+  def followed(%SdmapSdk.Link{to: to}, _ids, _below, _code?), do: [to]
+
+  # ---- Implementations ----
+
+  @doc """
+  For each method that other methods override: the methods with code that
+  a call of it marked `dispatch: true` may reach, by the method's id: the
+  method itself if it has code, then every method with code that
+  overrides or implements it, directly or further down, by key and id.
+
+  A bridge method (`access` has `bridge`, such as the `handle(Object)`
+  that javac adds to a class implementing `Handler<String>`) stands for
+  the method of its class that it calls: it is replaced by that method,
+  if it has code, and every method with code that overrides or implements
+  it, directly or further down. A bridge that calls no method of its class, or several,
+  which javac never produces, stays.
+  """
+  @spec implementations([Element.t()], [SdmapSdk.Link.t()]) ::
+          %{String.t() => [Element.t()]}
+  def implementations(elements, links) do
+    by_id = Map.new(elements, &{&1.id, &1})
+
+    overriders =
+      for l <- links,
+          l.type in ["overrides", "implements"],
+          Map.has_key?(by_id, l.from) and Map.has_key?(by_id, l.to),
+          reduce: %{} do
+        acc -> Map.update(acc, l.to, [l.from], &[l.from | &1])
+      end
+
+    delegates = delegates(links, by_id)
+
+    for {id, _} <- overriders, into: %{} do
+      called = by_id[id]
+
+      others =
+        id
+        |> overriding(overriders, %{id => true})
+        |> Map.delete(id)
+        |> Map.keys()
+        |> Enum.map(&by_id[&1])
+        |> Enum.reject(&abstract?/1)
+        |> Enum.sort_by(&{&1.key, &1.id})
+
+      first = if abstract?(called), do: [], else: [called]
+
+      methods =
+        (first ++ others)
+        |> Enum.flat_map(&unbridge(&1, delegates, overriders, by_id))
+        |> Enum.uniq_by(& &1.id)
+
+      {id, methods}
+    end
+  end
+
+  # The method of its own class that each bridge method calls, by the
+  # bridge's id, where there is exactly one.
+  defp delegates(links, by_id) do
+    for l <- links,
+        l.type == "calls",
+        from = by_id[l.from],
+        to = by_id[l.to],
+        from != nil and to != nil and bridge?(from),
+        to.type == "function" and to.parent == from.parent and not bridge?(to),
+        reduce: %{} do
+      acc -> Map.update(acc, from.id, [to], &[to | &1])
+    end
+    |> Enum.flat_map(fn
+      {id, [to]} -> [{id, to}]
+      _several -> []
+    end)
+    |> Map.new()
+  end
+
+  # A bridge as the method it calls, if it has code, and the methods with
+  # code that override that one, sorted; any other method as itself.
+  defp unbridge(method, delegates, overriders, by_id) do
+    case delegates[method.id] do
+      nil ->
+        [method]
+
+      to ->
+        others =
+          to.id
+          |> overriding(overriders, %{to.id => true})
+          |> Map.delete(to.id)
+          |> Map.keys()
+          |> Enum.map(&by_id[&1])
+          |> Enum.reject(&abstract?/1)
+          |> Enum.sort_by(&{&1.key, &1.id})
+
+        if abstract?(to), do: others, else: [to | others]
+    end
+  end
+
+  defp bridge?(element), do: "bridge" in Map.get(element.attributes, "access", [])
+
+  defp overriding(id, overriders, seen) do
+    overriders
+    |> Map.get(id, [])
+    |> Enum.reduce(seen, fn from, seen ->
+      if Map.has_key?(seen, from),
+        do: seen,
+        else: overriding(from, overriders, Map.put(seen, from, true))
+    end)
+  end
+
+  # A method without code in the map: abstract, or inherited from a
+  # library type (attribute `inherited`), whose code is not in the map.
+  defp abstract?(element),
+    do:
+      "abstract" in Map.get(element.attributes, "access", []) or
+        Map.has_key?(element.attributes, "inherited")
 
   @doc """
   The name of a class as code outside it writes it: its own name after

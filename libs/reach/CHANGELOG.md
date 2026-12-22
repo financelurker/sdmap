@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Dispatch`, moved from `sdmap_uml` (`SdmapUml.Dispatch`, and
+  `implementations/2` from `SdmapUml.Sequence`) so that the query follows
+  a dispatched call to the same methods as the outputs that draw the
+  code: `index/3`, `targets/5`, `variants/1`, `class_name/2` and
+  `implementations/2` as before.
+- `SdmapReach.Dispatch.reached/2`: for each dispatched call of a method,
+  the methods that the places making it reach together; and
+  `followed/4`: the methods to follow for a `calls` link, given that.
+
 - `stub_address/3`: the gRPC method that a call of a stub method makes,
   used by `SdmapUml.Requests` and the core's abstract chain alike.
 - `SdmapReach`, moved from the core (`SdmapCore.Query.Reach`) so that outputs

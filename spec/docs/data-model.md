@@ -1354,7 +1354,9 @@ A chain of interactions is followed like this:
 1. Within code, follow `calls` links. At a `calls` link with
    `dispatch: true`, also go to every method that overrides or
    implements the called method, following `overrides` and `implements`
-   links backwards, transitively: any of them may run instead.
+   links backwards, transitively: any of them may run instead. A reader
+   may leave out the methods with code that the map shows the call cannot
+   reach (see [Narrowing a dispatched call](#narrowing-a-dispatched-call)).
 2. At a realization link with role `out`, go to its contract.
 3. From the contract, go to the code of every realization link with role
    `in` that leads to a contract with the same contract id, or to one
@@ -1396,6 +1398,38 @@ A chain of interactions is followed like this:
    followed like any other, except that a `reads` or `writes` link of it
    with `entities` is followed only if they include an entity that the
    access names, and never where the code is reached otherwise.
+
+### Narrowing a dispatched call
+
+A `calls` link with `dispatch: true` stands for every call of the method
+in the caller's code. Where the caller's [`control_flow`](#control-flow)
+is not `truncated` and holds a `call` node for each of them, a node may
+show which classes the object of the call can be of:
+
+- with a `receiver`: that class and the classes below it;
+- with `this: true`: the caller's class and the classes below it;
+- with an object that comes from an injection point of the caller's
+  class (the node's `on` leads to a field or method that an `injects`
+  link names in `points`, directly or through calls of methods outside
+  the map, see [Data flow](#data-flow-of-calls)): the `beans` of that
+  point;
+- with an object that comes from a field whose type gives the receiver
+  type arguments: not the classes that implement or extend the receiver
+  with other ones.
+
+A class that can have objects (neither an interface nor abstract) runs
+the nearest method with code that it declares or inherits; a bridge
+method stands for the method of its class that it calls. The link
+reaches the methods that its nodes reach together. Where a node would be
+left without a method, nothing is known about the link, and rule 1 of
+[Following a chain](#following-a-chain) holds as it is.
+
+Only methods with code are left out this way. A method without code
+that overrides or implements the called one, and the called one itself
+if it has none, are followed in any case: such a method stands for
+classes that the map does not hold, such as the proxy a framework makes
+of a repository interface, and what the map says about it holds
+whichever class runs.
 
 ## Cross-cutting behaviour
 

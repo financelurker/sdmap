@@ -232,7 +232,8 @@ its tables with their columns, types and primary keys.
   loop, a map or a provider gives of it) has a branch only for the beans
   that the map names for that field (`points` of the `injects` link), so
   a class that is no bean, or a bean that another one is preferred to,
-  is no branch.
+  is no branch. The effects shown at a call further up count the same
+  branches, and so does `sdmap query`.
   The sequence shows the same targets, one `alt` for each place that
   makes the call. Zooming into a branch whose class inherits the method
   shows what runs for that class: a call the method makes on `this`

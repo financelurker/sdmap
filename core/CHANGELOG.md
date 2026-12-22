@@ -216,6 +216,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Queries follow a dispatched call to the methods that the places making
+  it can reach, as the outputs that draw the code show them
+  (`SdmapReach.Dispatch`): `chain`, `impact` (both ways), `path` and
+  `aspects` no longer go to every method that overrides or implements
+  the called one, where the caller's control flow says which classes the
+  object can be of (the beans of an injection point, a receiver, `this`,
+  type arguments). Methods without code are followed as before, and so
+  is every method where the control flow does not say. The query index
+  holds what each dispatched call reaches and which calls reach a method
+  (`SdmapCore.Query.Index.reaches/3`, `reaching/2`); its format is 5, so
+  an older index is rebuilt. A function that projects a view for
+  `SdmapCore.build/3` or the map server gets the links marked with what
+  they reach and joins the marks where it makes one link of several
+  (`SdmapCore.Query.Dispatched.merged/3`).
+
 - Queries name code elements by the new types of the specification:
   `unit:KEY`, `function:KEY` and `namespace:KEY` instead of `class:`,
   `method:` and `package:`, also in `--type`.

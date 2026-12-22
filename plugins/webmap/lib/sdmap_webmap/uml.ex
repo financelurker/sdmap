@@ -169,7 +169,7 @@ defmodule SdmapWebmap.Uml do
     data_models = SdmapUml.DataModel.index(full_elements, full_links)
     structure_env = {resolve, data_models, by_id}
     structures = structures(numbers, boxes, structure_env)
-    implementations = SdmapUml.Sequence.implementations(full_elements, full_links)
+    implementations = SdmapReach.Dispatch.implementations(full_elements, full_links)
     lineage = SdmapWebmap.Lineage.flows(full_elements, full_links, implementations)
     used_in = used_in(numbers, by_id, resolve, structures)
     requests = SdmapUml.Requests.index(Map.values(by_id), full_links)
@@ -177,13 +177,13 @@ defmodule SdmapWebmap.Uml do
     step.(3)
 
     dispatch =
-      SdmapUml.Dispatch.index(
+      SdmapReach.Dispatch.index(
         elements,
         full_links,
-        SdmapUml.Sequence.implementations(elements, full_links)
+        SdmapReach.Dispatch.implementations(elements, full_links)
       )
 
-    variants = SdmapUml.Dispatch.variants(dispatch)
+    variants = SdmapReach.Dispatch.variants(dispatch)
 
     {calls, calls_on} =
       calls(
@@ -709,7 +709,13 @@ defmodule SdmapWebmap.Uml do
       implementations: implementations,
       dispatch: ctx.dispatch,
       variants: ctx.variants,
-      effects: Activity.effects(full_links, ctx.by_id, implementations),
+      effects:
+        Activity.effects(
+          full_links,
+          ctx.by_id,
+          implementations,
+          SdmapReach.Dispatch.reached(ctx.dispatch, Map.values(ctx.by_id))
+        ),
       offered: Activity.offered(full_links, ctx.by_id),
       aspects: ctx.aspects,
       requests: ctx.requests,
@@ -976,7 +982,7 @@ defmodule SdmapWebmap.Uml do
   # show) count as calls of the method around it. Only shown methods.
   #
   # A dispatched call (a call node with `dispatch: true`) runs what
-  # `SdmapUml.Dispatch.targets/5` gives for it, as in activities, at each
+  # `SdmapReach.Dispatch.targets/5` gives for it, as in activities, at each
   # place in the control flow that makes it. With several targets, it is
   # ["alt", the called method's name with its class, [each target as a
   # call on the lifeline of its class, nil for a lambda], [the label of
@@ -1047,7 +1053,7 @@ defmodule SdmapWebmap.Uml do
   end
 
   # The calls of a method that runs for an object of a class below its
-  # own (see `SdmapUml.Dispatch.variants/1`), by the class's number, where
+  # own (see `SdmapReach.Dispatch.variants/1`), by the class's number, where
   # they differ.
   defp calls_on(from, classes, plain, env, beans) do
     for class <- classes,
@@ -1251,7 +1257,7 @@ defmodule SdmapWebmap.Uml do
   defp target_label(nil, method, _owner, env) do
     class =
       case env.by_id[method.parent] do
-        %SdmapSdk.Element{type: "unit"} = c -> SdmapUml.Dispatch.class_name(env.dispatch, c)
+        %SdmapSdk.Element{type: "unit"} = c -> SdmapReach.Dispatch.class_name(env.dispatch, c)
         _ -> method.parent || method.key
       end
 
@@ -1259,7 +1265,7 @@ defmodule SdmapWebmap.Uml do
   end
 
   defp target_label(class, _method, _owner, env),
-    do: SdmapUml.Dispatch.class_name(env.dispatch, class)
+    do: SdmapReach.Dispatch.class_name(env.dispatch, class)
 
   defp visible_calls(id, env, seen) do
     Enum.flat_map(Map.get(env.ordered, id, []), fn to ->
@@ -1335,7 +1341,7 @@ defmodule SdmapWebmap.Uml do
           key == target.key and at in [nil, i],
           do:
             site_call(
-              SdmapUml.Dispatch.targets(env.dispatch, target, n, caller, env.this),
+              SdmapReach.Dispatch.targets(env.dispatch, target, n, caller, env.this),
               target,
               {caller.parent, i},
               mode(extension?, n, env)

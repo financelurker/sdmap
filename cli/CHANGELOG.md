@@ -107,6 +107,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap query impact`, `chain`, `path` and `aspects` follow a call of an
+  interface method, or of one that other methods override, to the
+  implementations that the web map's activity shows for it: on a field
+  that holds one injected bean, the effects of the other beans of the
+  type are no longer listed as `(possible)`.
+
 - `sdmap query` follows calls through every hidden function, such as a
   private method or an Elixir `defp`, not only through lambdas: `chain`
   and `links` reach the shown functions behind it, in the order of the

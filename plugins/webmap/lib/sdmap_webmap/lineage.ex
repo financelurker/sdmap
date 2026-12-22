@@ -27,7 +27,7 @@ defmodule SdmapWebmap.Lineage do
 
   The chains follow `calls` links backwards, also from a method to the
   methods that implement it (dispatch, see
-  `SdmapUml.Sequence.implementations/2`): a breadth first search, callers
+  `SdmapReach.Dispatch.implementations/2`): a breadth first search, callers
   in the order of their ids, so that each entry is reached by a shortest
   chain, the same in every build. It goes at most 12 calls up and stops
   after 50 entries for a method; a method that no entry reaches is

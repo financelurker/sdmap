@@ -28,22 +28,9 @@ defmodule SdmapUml.TestHelper do
   end
 
   @doc "The elements and links of the sample app as the analyzers found them."
-  def sample_app(:raw), do: read(@goldens)
-
-  @doc """
-  The elements and links of the injection app (beans that get each other
-  injected in the ways Spring knows) as the analyzers found them.
-  """
-  def injection_app do
-    read(
-      for plugin <- ["jar", "spring"],
-          do: Path.expand("../../../plugins/#{plugin}/test/golden/injection-app.jsonl", __DIR__)
-    )
-  end
-
-  defp read(goldens) do
+  def sample_app(:raw) do
     lines =
-      Enum.flat_map(goldens, &(&1 |> File.read!() |> String.split("\n", trim: true)))
+      Enum.flat_map(@goldens, &(&1 |> File.read!() |> String.split("\n", trim: true)))
       |> Enum.map(&JSON.decode!/1)
 
     enrichments = for l <- lines, Map.has_key?(l, "enrich"), do: l

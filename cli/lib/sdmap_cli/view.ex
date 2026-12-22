@@ -32,7 +32,10 @@ defmodule SdmapCli.View do
   shown function, so the calls of `chain` and `links` do not break off
   there. The calls of a hidden function count at the place where it is
   called (`order`), and such a call takes its other attributes, such as
-  `dispatch` and `heuristic`, from the call of the shown function. What a
+  `dispatch` and `heuristic`, from the call of the shown function. Where
+  several calls become one link this way, or because a bean shadows the
+  methods that make them, the link reaches what they reach together (see
+  `SdmapCore.Query.Dispatched`). What a
   hidden function does besides calling (`reads`, `writes`, `requests`,
   `publishes`, `requires`, `uses`, `renders`, `reads_resource`,
   `reads_config`) the shown function does through it: it gets those
@@ -42,6 +45,7 @@ defmodule SdmapCli.View do
   order of the input.
   """
 
+  alias SdmapCore.Query.Dispatched
   alias SdmapSdk.{Element, Link}
 
   @typedoc "A resolved view, as `SdmapCore.Build.views/3` gives it."
@@ -81,7 +85,8 @@ defmodule SdmapCli.View do
   @spec project_with_shadows([Element.t()], [Link.t()], t()) ::
           {[Element.t()], [Link.t()], %{String.t() => String.t()}}
   def project_with_shadows(elements, links, view) do
-    {elements, links, shadows} = SdmapUml.View.project_with_shadows(elements, links, view)
+    {elements, projected, shadows} = SdmapUml.View.project_with_shadows(elements, links, view)
+    links = joined(projected, links, shadows)
     by_id = Map.new(elements, &{&1.id, &1})
     runs = for %Link{type: "intercepts", from: from} <- links, into: MapSet.new(), do: from
     usable? = &usable?(&1, runs)
@@ -128,6 +133,27 @@ defmodule SdmapCli.View do
     {Enum.filter(elements, &kept?.(&1.id)), links, shadows}
   end
 
+  # Where an element shadows others, the projection makes one link of
+  # their calls to the same element: it reaches what all of them reach
+  # (see `SdmapCore.Query.Dispatched.merged/3`).
+  defp joined(projected, _links, shadows) when shadows == %{}, do: projected
+
+  defp joined(projected, links, shadows) do
+    calls =
+      links
+      |> Enum.filter(&(&1.type == "calls"))
+      |> Enum.group_by(&{Map.get(shadows, &1.from, &1.from), Map.get(shadows, &1.to, &1.to)})
+
+    Enum.map(projected, fn
+      %Link{type: "calls"} = l ->
+        merged = Dispatched.merged(l.attributes, calls[{l.from, l.to}], l.to)
+        %{l | attributes: merged}
+
+      l ->
+        l
+    end)
+  end
+
   # The calls of a shown function to shown functions, in the order of the
   # code, through hidden functions, and what the hidden functions do: each
   # link once, at its first place, with the attributes found there and
@@ -142,7 +168,10 @@ defmodule SdmapCli.View do
     found
     |> Enum.uniq_by(&{&1.type, &1.to})
     |> Enum.map_reduce(0, fn first, i ->
-      attributes = flags(first.attributes, all[{first.type, first.to}])
+      attributes =
+        first.attributes
+        |> flags(all[{first.type, first.to}])
+        |> Dispatched.merged(all[{first.type, first.to}], first.to)
 
       if first.type == "calls",
         do: {%{first | from: from, attributes: Map.put(attributes, "order", i)}, i + 1},
