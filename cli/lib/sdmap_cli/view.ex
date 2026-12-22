@@ -26,11 +26,20 @@ defmodule SdmapCli.View do
        contracts, tables) are shown if their parent is.
 
   Links are kept where both ends are shown. A call into a hidden
-  synthetic method (a lambda, a bridge) is followed through it, as the
-  sequence diagrams inline them: the caller calls what the synthetic
-  method calls, so the calls of `chain` and `links` do not break off
-  there. The result is sorted like the projection, so it does not depend
-  on the order of the input.
+  function (a private method, a lambda, a bridge, a method of a hidden
+  type) is followed through it, as the sequence diagrams inline lambdas:
+  the caller calls what the hidden function calls, down to the next
+  shown function, so the calls of `chain` and `links` do not break off
+  there. The calls of a hidden function count at the place where it is
+  called (`order`), and such a call takes its other attributes, such as
+  `dispatch` and `heuristic`, from the call of the shown function. What a
+  hidden function does besides calling (`reads`, `writes`, `requests`,
+  `publishes`, `requires`, `uses`, `renders`, `reads_resource`,
+  `reads_config`) the shown function does through it: it gets those
+  links, with their attributes but without `lines` (which place them in
+  the hidden function's code), unless it has the same link itself. The
+  result is sorted like the projection, so it does not depend on the
+  order of the input.
   """
 
   alias SdmapSdk.{Element, Link}
@@ -40,6 +49,8 @@ defmodule SdmapCli.View do
 
   @shown ["public", "protected"]
   @hidden ["synthetic", "bridge"]
+  # What a function does when it runs, besides its calls.
+  @effects ~w(reads writes requests publishes requires uses renders reads_resource reads_config)
 
   @doc """
   The view named `name` among `views`, or the first one without a name.
@@ -77,48 +88,103 @@ defmodule SdmapCli.View do
     {shown, _memo} = Enum.reduce(elements, {MapSet.new(), %{}}, &mark(&1, by_id, usable?, &2))
 
     kept? = &MapSet.member?(shown, &1)
-    synthetic = for e <- elements, not kept?.(e.id), synthetic?(e), into: MapSet.new(), do: e.id
-    calls = for %Link{type: "calls"} = l <- links, into: %{}, do: {l.from, []}
+
+    hidden =
+      for %Element{type: "function"} = e <- elements,
+          not kept?.(e.id),
+          into: MapSet.new(),
+          do: e.id
 
     calls =
-      Enum.reduce(links, calls, fn
-        %Link{type: "calls"} = l, acc -> Map.update!(acc, l.from, &[l.to | &1])
-        _l, acc -> acc
-      end)
+      links
+      |> Enum.filter(&(&1.type == "calls"))
+      |> Enum.group_by(& &1.from)
+      |> Map.new(fn {from, ls} -> {from, Enum.sort_by(ls, &{order(&1), &1.to})} end)
 
-    through =
-      for %Link{type: "calls", from: from, to: to} = l <- links,
+    effects =
+      links
+      |> Enum.filter(&(&1.type in @effects and MapSet.member?(hidden, &1.from) and kept?.(&1.to)))
+      |> Enum.group_by(& &1.from)
+      |> Map.new(fn {from, ls} -> {from, Enum.sort_by(ls, &{&1.type, &1.to})} end)
+
+    # The shown functions that call a hidden one get their calls as the
+    # code makes them, those of hidden functions inlined, and what the
+    # hidden functions do.
+    inlined =
+      for {from, ls} <- calls,
           kept?.(from),
-          MapSet.member?(synthetic, to),
-          target <- reached([to], calls, synthetic, kept?, MapSet.new([to]), []),
-          target != from,
-          do: %{l | to: target}
+          Enum.any?(ls, &MapSet.member?(hidden, &1.to)),
+          into: %{},
+          do: {from, inline(from, calls, effects, hidden, kept?)}
 
     links =
-      (Enum.filter(links, &(kept?.(&1.from) and kept?.(&1.to))) ++ through)
+      links
+      |> Enum.filter(&(kept?.(&1.from) and kept?.(&1.to)))
+      |> Enum.reject(&(&1.type == "calls" and Map.has_key?(inlined, &1.from)))
+      |> Kernel.++(Enum.flat_map(inlined, fn {_from, ls} -> ls end))
       |> Enum.sort_by(&Link.sort_key/1)
       |> Enum.dedup_by(&Link.sort_key/1)
 
     {Enum.filter(elements, &kept?.(&1.id)), links, shadows}
   end
 
-  # The shown methods that hidden synthetic methods lead to by calls.
-  defp reached([], _calls, _synthetic, _kept?, _seen, found), do: found
+  # The calls of a shown function to shown functions, in the order of the
+  # code, through hidden functions, and what the hidden functions do: each
+  # link once, at its first place, with the attributes found there and
+  # `dispatch` if any of its places has it, `heuristic` only if all have it.
+  # The `lines` of what a hidden function does are lines of its own code,
+  # not of the shown function's, so they are left out.
+  defp inline(from, calls, effects, hidden, kept?) do
+    {found, _seen} = walk(calls[from], from, calls, effects, hidden, kept?, {[], %{}})
+    found = Enum.reverse(found)
+    all = Enum.group_by(found, &{&1.type, &1.to})
 
-  defp reached([id | rest], calls, synthetic, kept?, seen, found) do
-    next = Map.get(calls, id, [])
-    found = Enum.filter(next, kept?) ++ found
+    found
+    |> Enum.uniq_by(&{&1.type, &1.to})
+    |> Enum.map_reduce(0, fn first, i ->
+      attributes = flags(first.attributes, all[{first.type, first.to}])
 
-    more =
-      Enum.filter(next, &(MapSet.member?(synthetic, &1) and not MapSet.member?(seen, &1)))
-
-    reached(more ++ rest, calls, synthetic, kept?, Enum.into(more, seen), found)
+      if first.type == "calls",
+        do: {%{first | from: from, attributes: Map.put(attributes, "order", i)}, i + 1},
+        else: {%{first | from: from, attributes: Map.delete(attributes, "lines")}, i}
+    end)
+    |> elem(0)
   end
 
-  defp synthetic?(%Element{attributes: %{"access" => access}}) when is_list(access),
-    do: Enum.any?(access, &(&1 in @hidden))
+  defp walk(ls, from, calls, effects, hidden, kept?, acc) do
+    Enum.reduce(ls, acc, fn l, {found, seen} ->
+      cond do
+        kept?.(l.to) and (l.from == from or l.to != from) ->
+          {[l | found], seen}
 
-  defp synthetic?(_element), do: false
+        MapSet.member?(hidden, l.to) and not Map.has_key?(seen, l.to) ->
+          walk(
+            Map.get(calls, l.to, []),
+            from,
+            calls,
+            effects,
+            hidden,
+            kept?,
+            {Enum.reverse(Map.get(effects, l.to, []), found), Map.put(seen, l.to, true)}
+          )
+
+        true ->
+          {found, seen}
+      end
+    end)
+  end
+
+  defp flags(attributes, all) do
+    attributes
+    |> put_flag("dispatch", Enum.any?(all, &(&1.attributes["dispatch"] == true)))
+    |> put_flag("heuristic", Enum.all?(all, &(&1.attributes["heuristic"] == true)))
+  end
+
+  defp put_flag(attributes, key, true), do: Map.put(attributes, key, true)
+  defp put_flag(attributes, key, false), do: Map.delete(attributes, key)
+
+  defp order(%Link{attributes: %{"order" => order}}) when is_integer(order), do: order
+  defp order(_link), do: 0
 
   defp mark(e, by_id, usable?, {shown, memo}) do
     {yes, memo} = shown?(e, by_id, usable?, memo)
