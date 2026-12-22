@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The CLI bundles the analyzer `neo4j`, which finds what code does with a
-  graph database through the Neo4j Java driver.
+  graph database through the Neo4j Java driver and Neo4j-OGM.
 
 - The CLI bundles the connector `otp_release` and the analyzer `beam`,
   which map an OTP release.

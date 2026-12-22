@@ -10,7 +10,8 @@ the query language of Neo4j, for the Software Documentation Map analyzers
 of graph databases, with the elements that these make of what it finds
 (`SdmapCypher.Contracts`: a `dataset` for each label and relationship type,
 an `operation` for each procedure, technology
-[`neo4j`](../../spec/docs/technologies/neo4j.md)).
+[`neo4j`](../../spec/docs/technologies/neo4j.md)) and the graph that the
+classes of an object-graph mapper describe (`SdmapCypher.Model`).
 
 It **only reads**. A query is never sent anywhere or executed.
 

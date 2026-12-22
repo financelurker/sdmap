@@ -77,7 +77,7 @@ Analyzers start on their own when they apply: `jar` for a JAR source, then
 `spring` if the JAR contains Spring, `flyway` if it bundles Flyway, `jpa` if it has JPA entities,
 `html` if it has HTML documents or templates, `ui` after it if there are interactions (where they lead),
 `java_io` if its code reads or writes files through `java.io` or `java.nio.file` or reads resources in the classpath,
-`neo4j` if it passes Cypher to the Neo4j Java driver,
+`neo4j` if it uses the Neo4j Java driver or Neo4j-OGM,
 `grpc_java` if it uses grpc-java, `grpc_spring` if it uses grpc-spring
 (`net.devh`), `lognet_grpc` if it uses LogNet's starter, `grpc_fallback`
 after them if code calls gRPC stubs whose channel none of them resolves

@@ -18,19 +18,22 @@ defmodule SdmapNeo4j.AnalyzerTest do
   defp names(contribution),
     do: Map.new(elem(jar_result(), 0) ++ contribution.elements, &{&1.id, &1})
 
-  defp uses(%{contribution: c, names: names}, method) do
+  defp uses(%{contribution: c, names: names}, method, class \\ "Recommendations") do
     for l <- c.links,
-        String.contains?(names[l.from].key, "Recommendations#" <> method),
+        String.contains?(names[l.from].key, "#{class}##{method}("),
         do: {l.type, names[l.to].name, l.attributes}
   end
 
-  test "applies to code that calls the driver" do
-    assert Analyzer.applies?(input())
-    refute Analyzer.applies?(input(Enum.reject(elem(jar_result(), 0), &(&1.type == "function"))))
+  test "applies to code that calls the driver or Neo4j-OGM, and to its classes" do
+    {elements, _links} = jar_result()
+    assert Analyzer.applies?(input(Enum.filter(elements, &(&1.type == "function"))))
+    units = Enum.filter(elements, &(&1.type == "unit"))
+    assert Analyzer.applies?(input(units))
+    refute Analyzer.applies?(input(Enum.reject(units, &(&1.key =~ ".cinemas."))))
   end
 
   test "Cypher in a transaction's lambda, a query of the driver and a query object", context do
-    assert Enum.sort(uses(context, "lambda$similar")) ==
+    assert Enum.sort(uses(context, "lambda$similar$0")) ==
              for(n <- ~w/(:Movie) (:Person) [:ACTED_IN]/, do: {"reads", n, %{}})
 
     assert Enum.sort(uses(context, "rate")) == [
@@ -78,8 +81,97 @@ defmodule SdmapNeo4j.AnalyzerTest do
   end
 
   test "Cypher the code does not hold gives a warning without its text", context do
-    assert [%{code: :unresolved_cypher, message: message}] = context.contribution.diagnostics
+    assert [%{code: :unresolved_cypher, message: message}, _] = context.contribution.diagnostics
     assert message =~ ~r/Recommendations#run.* a Cypher query cannot be read \(line \d+\)\z/
+  end
+
+  defp cinemas(context, method) do
+    for {type, to, attrs} <- uses(context, method, "Cinemas") do
+      {type, to, for(v <- attrs["via"] || [], do: v["path"])}
+    end
+    |> Enum.sort()
+  end
+
+  defp graph(context, name),
+    do: Enum.find(context.contribution.elements, &(&1.name == name)).attributes["graph"]
+
+  test "Neo4j-OGM: loading reaches one relationship, or as far as the code says", context do
+    near = [
+      {"reads", "(:Chain)", ["ownedBy"]},
+      {"reads", "(:Cinema)", []},
+      {"reads", "(:Film)", ["screenings.film"]},
+      {"reads", "[:OWNED_BY]", ["ownedBy"]},
+      {"reads", "[:SCREENED_IN]", ["screenings"]}
+    ]
+
+    far = [{"reads", "(:Place)", ["ownedBy.place"]}, {"reads", "[:BASED_IN]", ["ownedBy.place"]}]
+    assert cinemas(context, "find") == near
+    assert cinemas(context, "findWithPlaces") == Enum.sort(near ++ far)
+
+    assert cinemas(context, "count") == [
+             {"reads", "(:Cinema)", []},
+             {"reads", "(:OpenAirCinema)", []}
+           ]
+  end
+
+  test "Neo4j-OGM: saving reaches all, deleting the own relationships", context do
+    written = for {"writes", name, _} <- cinemas(context, "add"), do: name
+
+    assert written ==
+             ~w/(:Chain) (:Cinema) (:Film) (:Place) [:BASED_IN] [:OWNED_BY] [:SCREENED_IN]/
+
+    assert cinemas(context, "rename") == [{"writes", "(:Cinema)", []}]
+
+    assert cinemas(context, "close") == [
+             {"writes", "(:Chain)", []},
+             {"writes", "[:BASED_IN]", ["place"]}
+           ]
+
+    assert {"writes", "[:SCREENED_IN]", []} in cinemas(context, "screen")
+    assert {"writes", "(:Film)", ["cinema.screenings.film", "film"]} in cinemas(context, "screen")
+    assert {"writes", "(:Cinema)", ["cinema"]} in cinemas(context, "screen")
+  end
+
+  test "Neo4j-OGM: the Cypher after the class of the results", context do
+    assert cinemas(context, "chains") ==
+             for(n <- ~w/(:Chain) (:Cinema) [:OWNED_BY]/, do: {"reads", n, []})
+  end
+
+  test "Neo4j-OGM: an object of a class that is not known gives a warning", context do
+    assert [_, %{code: :unresolved_entity, message: message}] = context.contribution.diagnostics
+    assert message =~ ~r/Cinemas#remove.* no entity of the map \(line \d+\)\z/
+  end
+
+  test "Neo4j-OGM: what its classes are stored as", %{names: names} = context do
+    assert graph(context, "(:Cinema)")["properties"] == [
+             %{"name" => "cinema_name", "type" => "java.lang.String"},
+             %{"name" => "seats", "type" => "int"}
+           ]
+
+    assert graph(context, "(:Film)")["identifier"] == ["title"]
+    assert graph(context, "(:Chain)")["identifier"] == ["key"]
+    refute Map.has_key?(graph(context, "(:Place)"), "identifier")
+
+    assert graph(context, "[:SCREENED_IN]") == %{
+             "kind" => "relationship",
+             "properties" => [%{"name" => "time", "type" => "java.lang.String"}],
+             "ends" => [
+               %{"from" => "Film", "to" => "Cinema"},
+               %{"from" => "Film", "to" => "OpenAirCinema"}
+             ]
+           }
+
+    maps =
+      for %{type: "maps"} = l <- context.contribution.links,
+          names[l.from].name == "OpenAirCinema",
+          do: {names[l.to].name, l.attributes["collection"]}
+
+    assert Enum.sort(maps) == [
+             {"(:Cinema)", nil},
+             {"(:OpenAirCinema)", nil},
+             {"[:OWNED_BY]", true},
+             {"[:SCREENED_IN]", true}
+           ]
   end
 
   test "a broken JAR is reported" do

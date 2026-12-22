@@ -27,7 +27,7 @@ defmodule SdmapSpring.Neo4j do
   warning `unresolved_cypher`, without its text.
   """
 
-  alias SdmapCypher.Contracts
+  alias SdmapCypher.{Contracts, Model}
   alias SdmapJavaArchive.{Addresses, ClassFile}
   alias SdmapSdk.{Diagnostic, Element}
   alias SdmapSpring.{CodeValues, Data, DerivedQueries, EntityManager, Java, Lifecycle, Neo4jModel}
@@ -59,9 +59,10 @@ defmodule SdmapSpring.Neo4j do
           CodeValues.context()
         ) :: Data.result()
   def analyze(java, types, classes, homes, values) do
-    ctx = %{java: java, types: types, values: values}
+    model = Neo4jModel.read(types)
+    ctx = %{java: java, types: types, model: model, values: values}
     repos = Data.store_repositories(java, classes, "Neo4j")
-    own = for c <- classes, Neo4jModel.node?(types, c.key), do: c.key
+    own = for c <- classes, Model.node?(model, c.key), do: c.key
 
     found =
       Enum.flat_map(repos, &repository_access(ctx, &1)) ++
@@ -75,15 +76,15 @@ defmodule SdmapSpring.Neo4j do
   # What the queries say, and the classes that the artifact has or uses.
   defp facts(ctx, own, repos, found) do
     used = for {:entity, entity} <- found, do: entity
-    entities = Neo4jModel.closure(ctx.types, own ++ used ++ Enum.map(repos, & &1.entity))
+    entities = Model.closure(ctx.model, own ++ used ++ Enum.map(repos, & &1.entity))
 
     for({:fact, fact} <- found, do: fact) ++
-      Enum.flat_map(entities, &Neo4jModel.facts(ctx.types, &1))
+      Enum.flat_map(entities, &Model.facts(ctx.model, &1))
   end
 
   defp mappings(ctx, own) do
     for entity <- own,
-        {name, ref, fields, collection?} <- Neo4jModel.mappings(ctx.types, entity),
+        {name, ref, fields, collection?} <- Model.mappings(ctx.model, entity),
         class = ctx.java.classes[name],
         class != nil,
         do: Contracts.mapping(class, ref, fields, collection?)
@@ -105,7 +106,7 @@ defmodule SdmapSpring.Neo4j do
   end
 
   defp static_labels(ctx, repo, text) do
-    labels = ctx.types |> Neo4jModel.labels(repo.entity) |> Enum.map_join(&":`#{&1}`")
+    labels = ctx.model |> Model.labels(repo.entity) |> Enum.map_join(&":`#{&1}`")
 
     ~r/:*\#\{\s*\#staticLabels\s*\}/
     |> Regex.replace(text, fn _ -> labels end)
@@ -114,9 +115,7 @@ defmodule SdmapSpring.Neo4j do
 
   defp named_access(ctx, repo, method) do
     name = Java.method_name(method)
-    entity? = &Neo4jModel.node?(ctx.types, &1)
-    entities = for {key, _} <- ctx.types.types, entity?.(key), into: %{}, do: {key, true}
-    loads? = Lifecycle.method_events(method, entities, ctx.java.classes) == ["load"]
+    loads? = Lifecycle.method_events(method, ctx.model, ctx.java.classes) == ["load"]
 
     case Data.kind(name) do
       nil ->
@@ -133,37 +132,17 @@ defmodule SdmapSpring.Neo4j do
           for property <- DerivedQueries.properties(name),
               fields = DerivedQueries.path(ctx.types, repo.entity, property),
               fields != nil,
-              {ref, path} <- Neo4jModel.along(ctx.types, repo.entity, fields),
-              do: {:access, {"reads", method, ref, via(%{}, repo.entity, path)}}
+              {ref, path} <- Model.along(ctx.model, repo.entity, fields),
+              do: {:access, {"reads", method, ref, Model.via(repo.entity, path)}}
     end
   end
 
-  # An access to the nodes of an entity and what its relationships reach.
+  # An access to an entity and what its relationships reach.
   defp entity(ctx, method, entity, how, attrs) do
-    type = if how in [:save, :delete], do: "writes", else: "reads"
-    labels = for l <- Neo4jModel.labels(ctx.types, entity), do: {:node, l}
-
-    reached =
-      case how do
-        :count ->
-          []
-
-        :delete ->
-          for {{:relationship, _}, _} = r <- Neo4jModel.reach(ctx.types, entity, 1), do: r
-
-        _ ->
-          Neo4jModel.reach(ctx.types, entity)
-      end
-
     [{:entity, entity}] ++
-      for(ref <- labels, do: {:access, {type, method, ref, attrs}}) ++
-      for {ref, path} <- reached,
-          ref not in labels,
-          do: {:access, {type, method, ref, via(attrs, entity, path)}}
+      for {type, ref, own} <- Model.access(ctx.model, entity, how),
+          do: {:access, {type, method, ref, Map.merge(attrs, own)}}
   end
-
-  defp via(attrs, entity, path),
-    do: Map.put(attrs, "via", [%{"entity" => entity, "path" => Enum.join(path, ".")}])
 
   defp cypher(method, line, text, attrs) do
     case Contracts.query(text) do
@@ -206,7 +185,7 @@ defmodule SdmapSpring.Neo4j do
 
     Enum.flat_map(ClassFile.call_sites(m, queries() ++ by_class), &site(ctx, m, element, &1)) ++
       for %{call: {_, _, "(Ljava/lang/Object;" <> _}, type: {kind, class}} <- m.arguments,
-          Neo4jModel.node?(ctx.types, class),
+          Model.node?(ctx.model, class),
           found <- entity(ctx, element, class, :save, heuristic(kind != :exact)),
           do: found
   end
@@ -216,7 +195,7 @@ defmodule SdmapSpring.Neo4j do
       texts(ctx, m, element, site)
     else
       for class <- Enum.take(Enum.reverse(site.classes), 1),
-          Neo4jModel.node?(ctx.types, class),
+          Model.node?(ctx.model, class),
           found <- entity(ctx, element, class, how(name), %{}),
           do: found
     end
@@ -259,7 +238,7 @@ defmodule SdmapSpring.Neo4j do
 
   defp warnings(ctx, repos, found) do
     unmapped =
-      for r <- repos, not Neo4jModel.node?(ctx.types, r.entity) do
+      for r <- repos, not Model.node?(ctx.model, r.entity) do
         warning(ctx, r.class, :unresolved_entity, "its entity #{r.entity} is no @Node of the map")
       end
 

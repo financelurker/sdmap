@@ -21,3 +21,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the `operation` of a procedure (technology `neo4j`), from the facts
   of queries and classes, with the links of what uses them, and `split/2` for what
   an earlier analyzer already found.
+- `SdmapCypher.Model`: what the entities of an object-graph mapper are
+  stored as, and what their relationships reach.

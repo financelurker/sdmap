@@ -16,3 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Analyzer `neo4j`: the nodes, relationships and procedures of a Neo4j
   database that code reads, writes and calls through the Neo4j Java driver.
+- Neo4j-OGM: `maps` links from its classes to what they are stored as, and
+  what the methods of its `Session` read and write, relationships
+  included.

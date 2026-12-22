@@ -6,7 +6,7 @@ defmodule SdmapNeo4j.Analyzer do
   Analyzer `neo4j`: the nodes, relationships and procedures of a Neo4j
   database (technology `neo4j`, `SdmapCypher.Contracts`) that the code of
   each artifact the `jar` analyzer found uses through the Neo4j Java
-  driver (`SdmapNeo4j.Driver`).
+  driver (`SdmapNeo4j.Driver`) and Neo4j-OGM (`SdmapNeo4j.Ogm`).
 
   The Cypher of a call is what the code assembles
   (`SdmapJavaArchive.Addresses`), with parameters followed into the callers
@@ -16,6 +16,12 @@ defmodule SdmapNeo4j.Analyzer do
   not hold, or that cannot be read, gives the warning `unresolved_cypher`,
   without its text. Nothing is executed.
 
+  The classes of Neo4j-OGM have `maps` links to what they are stored as. A
+  method that loads, saves or deletes their objects reads or writes that
+  and what the relationships reach, with the path in `via`. A saved or
+  deleted object whose class the code does not show gives the warning
+  `unresolved_entity`.
+
   The contracts belong to the applications that bundle the artifact
   (`SdmapSql.homes/2`). What another analyzer, such as `spring`, found too
   is linked to, and its attribute `graph` gets what is new.
@@ -23,12 +29,18 @@ defmodule SdmapNeo4j.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapCypher.Contracts
+  alias SdmapCypher.{Contracts, Model}
   alias SdmapJavaArchive.{Addresses, ClassFile, Zip}
-  alias SdmapNeo4j.Driver
+  alias SdmapNeo4j.{Driver, Ogm}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
 
-  @prefixes for {class, name} <- Driver.targets(), do: "#{class}##{name}("
+  @targets Driver.targets() ++ Ogm.targets()
+  @prefixes for {class, name} <- @targets, do: "#{class}##{name}("
+
+  @warnings %{
+    unresolved_cypher: "a Cypher query cannot be read",
+    unresolved_entity: "Neo4j-OGM gets an object or class that is no entity of the map"
+  }
 
   @impl true
   def type, do: "neo4j"
@@ -44,6 +56,7 @@ defmodule SdmapNeo4j.Analyzer do
     do: [
       "dataset:neo4j",
       "dataset.graph",
+      "maps:neo4j",
       "operation:neo4j",
       "reads:neo4j",
       "requests:neo4j",
@@ -54,9 +67,14 @@ defmodule SdmapNeo4j.Analyzer do
   def reads,
     do: ["artifact", "calls", "dataset:neo4j", "function", "library", "operation:neo4j", "unit"]
 
-  @doc "Applies if a method of the artifact passes Cypher to the driver."
+  @doc "Applies if code calls the driver or Neo4j-OGM, or has classes of the latter."
   @impl true
-  def applies?(input), do: Enum.any?(input.elements, &(call_nodes(&1) != []))
+  def applies?(input),
+    do:
+      Enum.any?(
+        input.elements,
+        &(call_nodes(&1) != [] or (&1.type == "unit" and Ogm.entity?(&1)))
+      )
 
   @impl true
   def validate_options(options) do
@@ -71,7 +89,13 @@ defmodule SdmapNeo4j.Analyzer do
   def analyze(input) do
     by_id = Map.new(input.elements, &{&1.id, &1})
     calls = Enum.filter(input.links, &(&1.type == "calls"))
-    index = %{by_id: by_id, callers: Enum.group_by(calls, & &1.to, & &1.from)}
+    units = input.elements |> Enum.filter(&(&1.type == "unit")) |> Enum.sort_by(& &1.id)
+
+    index = %{
+      by_id: by_id,
+      units: units,
+      callers: Enum.group_by(calls, & &1.to, & &1.from)
+    }
 
     results =
       for %{type: "artifact"} = artifact <- Enum.sort_by(input.elements, & &1.id),
@@ -97,7 +121,11 @@ defmodule SdmapNeo4j.Analyzer do
           call_nodes(m) != [],
           do: m
 
-    with [_ | _] <- methods,
+    own = for u <- index.units, u.source == artifact.source, into: %{}, do: {u.key, u}
+    model = index.units |> Map.new(&{&1.key, &1}) |> Map.merge(own) |> Ogm.read()
+    entities = for {name, _} <- Enum.sort(model), is_map_key(own, name), do: name
+
+    with true <- methods != [] or entities != [],
          prefix when is_binary(prefix) <- classpath_root(artifact),
          {:ok, bytes} <- input.read.(artifact.source, "artifact"),
          {:ok, entries, _problems} <- Zip.entries(bytes) do
@@ -105,14 +133,20 @@ defmodule SdmapNeo4j.Analyzer do
         Map.merge(index, %{
           bytes: bytes,
           prefix: prefix,
+          model: model,
           entries: Map.new(entries, &{&1.name, &1})
         })
 
       found =
         methods |> Enum.group_by(& &1.parent) |> Enum.sort() |> Enum.flat_map(&uses(code, &1))
 
-      facts = for {:fact, fact} <- found, do: fact
-      links = for {:link, link} <- found, do: link
+      used = for {:entity, entity} <- found, do: entity
+
+      facts =
+        for({:fact, fact} <- found, do: fact) ++
+          (model |> Model.closure(entities ++ used) |> Enum.flat_map(&Model.facts(model, &1)))
+
+      links = for({:link, link} <- found, do: link) ++ mappings(model, entities, own)
 
       {elements, links} =
         artifact |> SdmapSql.homes(input.elements) |> Contracts.contribution(facts, links)
@@ -122,6 +156,14 @@ defmodule SdmapNeo4j.Analyzer do
       {:error, reason} -> %{elements: [], links: [], diagnostics: [broken(artifact, reason)]}
       _nothing -> %{elements: [], links: [], diagnostics: []}
     end
+  end
+
+  defp mappings(model, entities, own) do
+    for entity <- entities,
+        {name, ref, fields, collection?} <- Model.mappings(model, entity),
+        class = own[name],
+        class != nil,
+        do: Contracts.mapping(class, ref, fields, collection?)
   end
 
   defp classpath_root(artifact) do
@@ -145,30 +187,64 @@ defmodule SdmapNeo4j.Analyzer do
 
   defp call_nodes(_element), do: []
 
-  ## Cypher in the code
+  ## Calls in the code
 
   defp uses(code, {class_id, methods}) do
     by_key = Map.new(methods, &{&1.key, &1})
     class = code.by_id[class_id]
 
-    for m <- parsed_methods(code, class, Driver.targets()),
+    for m <- parsed_methods(code, class, addresses: @targets, arguments: Ogm.targets()),
         method = by_key["#{class.key}##{m.name}#{m.descriptor}"],
         method != nil,
-        %{call: {_, _, descriptor}} = site <- m.addresses,
-        Driver.cypher?(descriptor),
-        argument = hd(site.arguments),
-        attrs = if(match?([{:text, _}], argument), do: %{}, else: %{"heuristic" => true}),
-        value <- Addresses.trace(method, argument, &callers(code, &1, &2)),
-        found <- cypher(method, line(method, site), value, attrs),
+        types = Map.new(m.arguments, &{{&1.call, &1.occurrence}, &1.type}),
+        site <- m.addresses,
+        found <- queried(code, method, site) ++ accessed(code, method, site, types),
         do: found
   end
 
-  defp parsed_methods(code, class, targets) do
+  defp queried(code, method, %{call: {_, _, descriptor}} = site) do
+    case cypher_argument(descriptor) do
+      nil -> []
+      index -> queried(code, method, line(method, site), Enum.at(site.arguments, index))
+    end
+  end
+
+  defp queried(code, method, line, argument) do
+    attrs = if(match?([{:text, _}], argument), do: %{}, else: %{"heuristic" => true})
+
+    for value <- Addresses.trace(method, argument, &callers(code, &1, &2)),
+        found <- cypher(method, line, value, attrs),
+        do: found
+  end
+
+  # Neo4j-OGM also takes the class of the results before the query.
+  defp cypher_argument("(Ljava/lang/String;" <> _), do: 0
+  defp cypher_argument("(Ljava/lang/Class;Ljava/lang/String;" <> _), do: 1
+  defp cypher_argument(_descriptor), do: nil
+
+  defp accessed(code, method, site, types) do
+    case Ogm.access(site, types[{site.call, site.occurrence}]) do
+      nil ->
+        []
+
+      {class, how, depth, exact?} when is_map_key(code.model, class) ->
+        heuristic = if exact?, do: %{}, else: %{"heuristic" => true}
+
+        [{:entity, class}] ++
+          for {type, ref, attrs} <- Model.access(code.model, class, how, depth),
+              do: {:link, {type, method, ref, Map.merge(heuristic, attrs)}}
+
+      _unknown ->
+        [{:unresolved_entity, method, line(method, site)}]
+    end
+  end
+
+  defp parsed_methods(code, class, options) do
     entry = code.entries[code.prefix <> String.replace(class.key, ".", "/") <> ".class"]
 
     with %{} <- entry,
          {:ok, bytes} <- Zip.read(code.bytes, entry),
-         {:ok, parsed} <- ClassFile.parse(bytes, addresses: targets) do
+         {:ok, parsed} <- ClassFile.parse(bytes, options) do
       parsed.methods
     else
       _ -> []
@@ -184,7 +260,7 @@ defmodule SdmapNeo4j.Analyzer do
           found <- [{:fact, fact} | for(t <- types, do: {:link, {t, method, ref, attrs}})],
           do: found
     else
-      _ -> [{:unresolved, method, line}]
+      _ -> [{:unresolved_cypher, method, line}]
     end
   end
 
@@ -198,7 +274,7 @@ defmodule SdmapNeo4j.Analyzer do
     for caller_id <- code.callers |> Map.get(method.id, []) |> Enum.uniq() |> Enum.sort(),
         %{type: "function"} = caller <- [code.by_id[caller_id]],
         %{} = class <- [code.by_id[caller.parent]],
-        m <- parsed_methods(code, class, [{class_key, name}]),
+        m <- parsed_methods(code, class, addresses: [{class_key, name}]),
         "#{class.key}##{m.name}#{m.descriptor}" == caller.key,
         %{call: {_, ^name, ^descriptor}, arguments: args} <- m.addresses,
         value = Enum.at(args, index),
@@ -218,12 +294,12 @@ defmodule SdmapNeo4j.Analyzer do
   ## Warnings
 
   defp warnings(artifact, found) do
-    for {:unresolved, method, line} <- found, uniq: true do
+    for {code, method, line} <- found, text = @warnings[code], uniq: true do
       at = if line, do: " (line #{line})", else: ""
 
       Diagnostic.warning(
-        :unresolved_cypher,
-        "#{method.key}: a Cypher query cannot be read#{at}",
+        code,
+        "#{method.key}: #{text}#{at}",
         artifact |> location() |> Map.put("element", method.id)
       )
     end

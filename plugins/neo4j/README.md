@@ -24,12 +24,34 @@ reactive, `Driver.executableQuery`, and `new Query(…)`.
 |---|---|
 | `dataset` (technology `neo4j`) | Each label and relationship type that the Cypher names, with the attribute `graph`: the properties and, for relationships, the ends that it names. If another analyzer found it too, SDMap joins what both know |
 | `operation` (technology `neo4j`) | Each procedure that the Cypher calls |
+| `maps` | A class of Neo4j-OGM → the nodes and relationships that its objects are stored as, with its fields |
 | `reads`, `writes`, `requests` | The method that holds the call → what the Cypher uses ([`sdmap_cypher`](../../libs/cypher/)); `heuristic: true` where the code assembles the Cypher |
 | Warning `unresolved_cypher` | A call whose Cypher the code does not hold, or that cannot be read; without its text |
 
 The Cypher is what the code assembles (`SdmapJavaArchive.Addresses`):
 constants stay, and a parameter of the method is looked up in its callers,
 up to three levels.
+
+## Neo4j-OGM
+
+It also applies to code that uses [Neo4j-OGM](https://neo4j.com/docs/ogm-manual/current/):
+
+- `@NodeEntity` and `@RelationshipEntity` classes, and classes below a
+  `@NodeEntity`, with the labels, relationship types and properties that
+  Neo4j-OGM gives them (`SdmapNeo4j.Ogm`).
+- `load`, `loadAll`, `save`, `delete`, `deleteAll`, `count` and
+  `countEntitiesOfType` of a `Session`. Loading reads the entity and what is
+  one relationship away, saving writes all that its relationships reach,
+  unless the code passes another depth; what is reached has the path in
+  `via`. Deleting also deletes the entity's own relationships. The class of
+  a saved or deleted object is its declared one (`heuristic: true`), except
+  for one just created.
+- `query`, `queryForObject` and `queryDto`, by their Cypher.
+
+If the code does not show the class, as for a collection of objects, a
+warning `unresolved_entity` says so. `purgeDatabase` names no contract.
+A saved relationship has the type that Neo4j-OGM takes from the field that
+holds it, even if the `@RelationshipEntity` names another one.
 
 ## License
 
