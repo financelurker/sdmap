@@ -71,6 +71,19 @@ defmodule SdmapSpring.TestHelper do
       | links: golden_links(@messaging_golden)
     }
 
+  @neo4j Path.expand("../../jar/test/fixtures/neo4j-app/neo4j-app.jar", __DIR__)
+  @neo4j_golden Path.expand("../../jar/test/golden/neo4j-app.jsonl", __DIR__)
+
+  @doc """
+  The Neo4j app: entities, a repository, `Neo4jTemplate` and `Neo4jClient`
+  of Spring Data Neo4j, with the jar analyzer's elements and `calls` links.
+  """
+  def neo4j_app(elements \\ golden_elements(@neo4j_golden)),
+    do: %{input(File.read!(@neo4j), elements) | links: golden_links(@neo4j_golden)}
+
+  @doc "What the jar analyzer finds in the Neo4j app."
+  def neo4j_app_elements, do: golden_elements(@neo4j_golden)
+
   @http_clients Path.expand(
                   "../../jar/test/fixtures/http-clients-app/http-clients-app.jar",
                   __DIR__

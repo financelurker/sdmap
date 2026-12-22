@@ -74,6 +74,9 @@ defmodule SdmapSpring.Data do
       entities that JPA cascades it to (`SdmapSpring.Cascades`), with the
       events cascaded to them.
 
+  Repositories, classes and code of Spring Data Neo4j are read by
+  `SdmapSpring.Neo4j`.
+
   Projections that repositories return, that JPQL constructor expressions
   build and that the code passes to dynamic projections get `derives`
   links to their entities (`SdmapSpring.Projections`).
@@ -178,8 +181,11 @@ defmodule SdmapSpring.Data do
     bases = RepositoryBase.bases(java, read)
     lifecycles = Lifecycle.entities(entity_keys(class_by_id, links), class_by_id)
 
+    homes = SdmapSql.homes(java.artifact, elements)
+    graph = SdmapSpring.Neo4j.analyze(java, entity_java, classes, homes, values)
+
     results =
-      for {home, ns} <- SdmapSql.homes(java.artifact, elements) do
+      for {home, ns} <- homes do
         datasets = datasets(known, ns)
         table_ids = MapSet.new(Map.values(datasets))
         entity_tables = entity_tables(class_by_id, links, table_ids)
@@ -218,14 +224,17 @@ defmodule SdmapSpring.Data do
     diagnostics =
       results
       |> Enum.flat_map(& &1.diagnostics)
+      |> Enum.concat(graph.diagnostics)
       |> Enum.uniq()
       |> Enum.sort_by(&{&1.location["element"], &1.code})
 
     %{
       elements:
-        results |> Enum.flat_map(& &1.elements) |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.id),
+        (Enum.flat_map(results, & &1.elements) ++ graph.elements)
+        |> Enum.uniq_by(& &1.id)
+        |> Enum.sort_by(& &1.id),
       links:
-        (Enum.flat_map(results, & &1.links) ++ projections)
+        (Enum.flat_map(results, & &1.links) ++ graph.links ++ projections)
         |> Enum.uniq_by(&Link.sort_key/1)
         |> Enum.sort_by(&Link.sort_key/1),
       diagnostics: diagnostics
@@ -278,6 +287,9 @@ defmodule SdmapSpring.Data do
         warning != nil,
         do: warning
   end
+
+  # `SdmapSpring.Neo4j` analyzes them.
+  defp repository_warning(_ctx, %{store: "Neo4j"}), do: nil
 
   defp repository_warning(ctx, %{store: store} = repo) when store != nil do
     Diagnostic.warning(
@@ -436,6 +448,21 @@ defmodule SdmapSpring.Data do
 
   defp data_interface?(name),
     do: Regex.match?(~r/\Aorg\.springframework\.data\.[\w.$]*Repository\z/, name)
+
+  @doc """
+  The Spring Data repositories of a store other than JPA, such as
+  `"Neo4j"`, each with its class, entity (class name) and methods.
+  """
+  @spec store_repositories(Java.t(), [Element.t()], String.t()) :: [
+          %{
+            required(:class) => Element.t(),
+            required(:entity) => String.t(),
+            required(:methods) => [Element.t()],
+            optional(atom()) => term()
+          }
+        ]
+  def store_repositories(java, classes, store),
+    do: java |> repositories(classes, %{}) |> Enum.filter(&(&1.store == store))
 
   # Repositories with their entity, its tables, and their store if it is
   # not JPA.
@@ -722,7 +749,9 @@ defmodule SdmapSpring.Data do
         do: {"reads", method, table, via(%{}, [via])}
   end
 
-  defp kind(name) do
+  @doc "Whether a repository method `reads` or `writes` its entity, by its name, or nil."
+  @spec kind(String.t()) :: String.t() | nil
+  def kind(name) do
     cond do
       Enum.any?(@writes, &String.starts_with?(name, &1)) -> "writes"
       Enum.any?(@reads, &String.starts_with?(name, &1)) -> "reads"

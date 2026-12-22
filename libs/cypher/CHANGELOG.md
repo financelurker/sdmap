@@ -17,3 +17,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapCypher.uses/1`: the labels, relationship types and procedures
   that a Cypher query reads, writes and calls, with their properties and
   the ends of relationships.
+- `SdmapCypher.Contracts`: the `dataset` of a label or relationship type
+  and the `operation` of a procedure (technology `neo4j`), from the facts
+  of queries and classes, with the links of what uses them.

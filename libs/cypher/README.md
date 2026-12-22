@@ -7,7 +7,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 A tolerant reader of [Cypher](https://neo4j.com/docs/cypher-manual/current/),
 the query language of Neo4j, for the Software Documentation Map analyzers
-of graph databases. It has no runtime dependencies.
+of graph databases, with the elements that these make of what it finds
+(`SdmapCypher.Contracts`: a `dataset` for each label and relationship type,
+an `operation` for each procedure, technology
+[`neo4j`](../../spec/docs/technologies/neo4j.md)).
 
 It **only reads**. A query is never sent anywhere or executed.
 
