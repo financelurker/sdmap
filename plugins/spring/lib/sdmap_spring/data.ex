@@ -76,7 +76,7 @@ defmodule SdmapSpring.Data do
       tables of what JPA loads with them (`SdmapSpring.Fetches`).
 
   Repositories, classes and code of Spring Data Neo4j are read by
-  `SdmapSpring.Neo4j`.
+  `SdmapSpring.Neo4j`, those of Spring Data JDBC by `SdmapSpring.Jdbc`.
 
   Projections that repositories return, that JPQL constructor expressions
   build and that the code passes to dynamic projections get `derives`
@@ -137,7 +137,7 @@ defmodule SdmapSpring.Data do
     "org.springframework.data.cassandra.core.mapping.Table" => "Cassandra",
     "org.springframework.data.neo4j.core.schema.Node" => "Neo4j",
     "org.springframework.data.redis.core.RedisHash" => "Redis",
-    "org.springframework.data.relational.core.mapping.Table" => "Spring Data JDBC or R2DBC"
+    "org.springframework.data.relational.core.mapping.Table" => "Spring Data JDBC"
   }
 
   @typedoc "What the analysis adds: new operations, links and warnings."
@@ -184,6 +184,16 @@ defmodule SdmapSpring.Data do
 
     homes = SdmapSql.homes(java.artifact, elements)
     graph = SdmapSpring.Neo4j.analyze(java, entity_java, classes, homes, values)
+
+    aggregates =
+      SdmapSpring.Jdbc.analyze(
+        java,
+        entity_java,
+        classes,
+        homes,
+        &datasets(known, &1),
+        values
+      )
 
     results =
       for {home, ns} <- homes do
@@ -233,11 +243,11 @@ defmodule SdmapSpring.Data do
 
     %{
       elements:
-        (Enum.flat_map(results, & &1.elements) ++ graph.elements)
+        (Enum.flat_map(results, & &1.elements) ++ graph.elements ++ aggregates.elements)
         |> Enum.uniq_by(& &1.id)
         |> Enum.sort_by(& &1.id),
       links:
-        (Enum.flat_map(results, & &1.links) ++ graph.links ++ projections)
+        (Enum.flat_map(results, & &1.links) ++ graph.links ++ aggregates.links ++ projections)
         |> Enum.uniq_by(&Link.sort_key/1)
         |> Enum.sort_by(&Link.sort_key/1),
       diagnostics: diagnostics
@@ -291,8 +301,9 @@ defmodule SdmapSpring.Data do
         do: warning
   end
 
-  # `SdmapSpring.Neo4j` analyzes them.
-  defp repository_warning(_ctx, %{store: "Neo4j"}), do: nil
+  # `SdmapSpring.Neo4j` and `SdmapSpring.Jdbc` analyze them.
+  defp repository_warning(_ctx, %{store: store}) when store in ["Neo4j", "Spring Data JDBC"],
+    do: nil
 
   defp repository_warning(ctx, %{store: store} = repo) when store != nil do
     Diagnostic.warning(
@@ -555,14 +566,37 @@ defmodule SdmapSpring.Data do
     do: class.attributes["generic_interfaces"] || class.attributes["interfaces"] || []
 
   # The store of a repository other than JPA: by the package of its Spring
-  # Data interface, or else by the annotations of its entity.
+  # Data interface, or else by the annotations of its entity. An entity
+  # without any is one of Spring Data JDBC if the artifact brings that.
   defp store(java, data, entity) do
     module = data |> String.split(".") |> Enum.at(3)
+    reactive? = data =~ ~r/\.(?:Reactive|RxJava|Coroutine)\w*\z/
 
-    case @stores[module] do
-      nil -> entity_store(java.types[entity])
-      store -> store
+    case @stores[module] || entity_store(java.types[entity]) do
+      "Spring Data JDBC" when reactive? ->
+        "R2DBC"
+
+      nil when module == "repository" and not reactive? ->
+        if plain?(java.types[entity]) and spring_data_jdbc?(java), do: "Spring Data JDBC"
+
+      store ->
+        store
     end
+  end
+
+  defp spring_data_jdbc?(java) do
+    Enum.any?(java.by_id, fn {_id, e} ->
+      e.type == "library" and e.source == java.artifact.source and
+        e.attributes["artifact"] == "spring-data-jdbc"
+    end)
+  end
+
+  # A class that no persistence framework's annotation claims.
+  defp plain?(nil), do: false
+
+  defp plain?(entity) do
+    not Map.has_key?(entity.attributes, "jpa") and
+      not Enum.any?(Java.annotations(entity), &String.contains?(&1["type"], "persistence"))
   end
 
   defp entity_store(nil), do: nil
@@ -640,7 +674,7 @@ defmodule SdmapSpring.Data do
 
   # Tables of names in native SQL, or of entity names in JPQL.
   defp resolve(ctx, paths, true = _native?),
-    do: paths |> Enum.map(&table(ctx, &1)) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+    do: paths |> Enum.map(&table(ctx.datasets, &1)) |> Enum.reject(&is_nil/1) |> Enum.uniq()
 
   defp resolve(ctx, paths, false),
     do:
@@ -893,7 +927,7 @@ defmodule SdmapSpring.Data do
         uses = SdmapSql.uses(sql),
         {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
         path <- paths,
-        table = table(ctx, path),
+        table = table(ctx.datasets, path),
         table != nil,
         uniq: true,
         do: {type, element, table, %{"heuristic" => true}}
@@ -1114,12 +1148,15 @@ defmodule SdmapSpring.Data do
 
   ## Names
 
-  # The table of a name as written: its address, or the only table of
-  # that name in any schema.
-  defp table(ctx, path) do
+  @doc """
+  The table of a name as written (its parts), of those by address: the one
+  at that address, or the only one of that name in any schema, or nil.
+  """
+  @spec table(%{String.t() => String.t()}, [String.t()]) :: String.t() | nil
+  def table(datasets, path) do
     address = SdmapSql.Schema.key(path)
 
-    case ctx.datasets do
+    case datasets do
       %{^address => id} -> id
       datasets -> only_suffix(datasets, "." <> address)
     end

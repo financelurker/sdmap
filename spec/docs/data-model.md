@@ -685,6 +685,9 @@ columns; to the target's table where the foreign key is (`@OneToMany`
 with `@JoinColumn`); or to a collection table (`@ElementCollection`), with
 the owner's id and the values (by path for an embeddable). Such a link
 has the attribute `collection: true`; the class's own tables have none.
+With Spring Data JDBC, every part of an aggregate that has a table of its
+own, a single one included, has such a link from its owner, with the
+columns that refer to the owner.
 
 In a hierarchy with a discriminator column (`SINGLE_TABLE`, or `JOINED`
 with `@DiscriminatorColumn`), the link has the attribute `discriminator`:

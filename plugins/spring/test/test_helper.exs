@@ -84,6 +84,20 @@ defmodule SdmapSpring.TestHelper do
   @doc "What the jar analyzer finds in the Neo4j app."
   def neo4j_app_elements, do: golden_elements(@neo4j_golden)
 
+  @jdbc Path.expand("../../jar/test/fixtures/jdbc-app/jdbc-app.jar", __DIR__)
+  @jdbc_golden Path.expand("../../jar/test/golden/jdbc-app.jsonl", __DIR__)
+
+  @doc """
+  The Spring Data JDBC app: aggregates, repositories and
+  `JdbcAggregateTemplate`, with the jar analyzer's elements and `calls`
+  links.
+  """
+  def jdbc_app(elements \\ jdbc_app_elements()),
+    do: %{input(File.read!(@jdbc), elements) | links: golden_links(@jdbc_golden)}
+
+  @doc "What the jar analyzer finds in the Spring Data JDBC app."
+  def jdbc_app_elements, do: golden_elements(@jdbc_golden)
+
   @http_clients Path.expand(
                   "../../jar/test/fixtures/http-clients-app/http-clients-app.jar",
                   __DIR__
