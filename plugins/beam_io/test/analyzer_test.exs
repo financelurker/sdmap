@@ -1,0 +1,264 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapBeamIo.AnalyzerTest do
+  use ExUnit.Case, async: true
+
+  import SdmapBeamIo.TestHelper
+
+  alias SdmapBeamIo.Analyzer
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.CanonicalJson
+
+  @golden Path.expand("golden/sample-release.jsonl", __DIR__)
+
+  defp canonical(c) do
+    elements = c.elements |> Enum.sort_by(& &1.id) |> Enum.map(&Element.to_json/1)
+    links = c.links |> Enum.sort_by(&Link.sort_key/1) |> Enum.map(&Link.to_json/1)
+
+    diagnostics =
+      for d <- c.diagnostics,
+          do: %{
+            "code" => Atom.to_string(d.code),
+            "message" => d.message,
+            "location" => d.location
+          }
+
+    Enum.map_join(elements ++ links ++ diagnostics, &(CanonicalJson.encode!(&1) <> "\n"))
+  end
+
+  defp analyze(input) do
+    {:ok, c} = Analyzer.analyze(input)
+    c
+  end
+
+  # Each link as {function, type, contract}, by keys.
+  defp uses(input, c) do
+    names = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
+    for l <- c.links, into: MapSet.new(), do: {names[l.from], l.type, names[l.to]}
+  end
+
+  setup_all do
+    input = input()
+    c = analyze(input)
+    %{input: input, c: c, uses: uses(input, c)}
+  end
+
+  test "matches the golden file for the sample release", %{c: c} do
+    actual = canonical(c)
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
+
+    assert actual == File.read!(@golden),
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "Elixir and Erlang read and write files with constant paths", %{c: c, uses: u} do
+    assert {"Greeter.Store#names/0", "reads", "file - /var/greeter/out/"} in u
+    assert {"counter_server#load/0", "reads", "file - /var/counter/count.txt"} in u
+
+    count = Enum.find(c.elements, &(&1.key == "file - /var/counter/count.txt"))
+    assert count.type == "dataset"
+    assert count.parent == Element.new("artifact", "app", "artifact").id
+    assert count.layers == ["files"]
+
+    assert count.attributes["contract"] ==
+             SdmapSpec.Contract.attribute("data", "file", nil, "/var/counter/count.txt")
+  end
+
+  test "an interpolated file name stands for its folder with the name as a pattern", %{
+    c: c,
+    uses: u
+  } do
+    assert {"Greeter.Store#save/2", "writes", "file - /var/greeter/out/"} in u
+    out = Enum.find(c.elements, &(&1.key == "file - /var/greeter/out/"))
+    assert out.attributes["file"] == %{"path" => "/var/greeter/out/", "patterns" => ["{}.txt"]}
+  end
+
+  test "a path passed as a parameter is looked up in the callers; a computed part is {}", %{
+    uses: u
+  } do
+    # load(dir) joins dir and greetings.txt; load_default/0 passes
+    # /var/greeter, load_configured/0 what the environment gives.
+    assert {"Greeter.Store#load/1", "reads", "file - /var/greeter/greetings.txt"} in u
+    assert {"Greeter.Store#load/1", "reads", "file - {}/greetings.txt"} in u
+    assert {"counter_server#save/1", "writes", "file - {}/count.txt"} in u
+  end
+
+  test "a path without a constant part is a warning, not a contract", %{c: c} do
+    assert [warning] = c.diagnostics
+    assert warning.code == :unresolved_file_path
+    assert warning.severity == :warning
+    assert warning.message =~ "Greeter.Store#read/1"
+    assert warning.location["item"] == "lib/greeter-0.1.0/ebin/Elixir.Greeter.Store.beam"
+    assert warning.location["element"] != nil
+  end
+
+  test "environment variables with a constant name are required, optional with a default", %{
+    c: c,
+    uses: u
+  } do
+    assert {"Greeter.Store#token/0", "requires", "env sample GREETER_API_TOKEN"} in u
+    assert {"Greeter.Store#load_configured/0", "requires", "env sample GREETER_HOME"} in u
+    assert {"counter_server#data_dir/0", "requires", "env sample COUNTER_DIR"} in u
+
+    links = Map.new(c.links, &{&1.to, &1.attributes})
+    by_key = Map.new(c.elements, &{&1.key, &1})
+
+    assert links[by_key["env sample GREETER_HOME"].id] == %{
+             "heuristic" => true,
+             "optional" => true
+           }
+
+    assert links[by_key["env sample COUNTER_DIR"].id] == %{"heuristic" => true}
+
+    home = by_key["env sample GREETER_HOME"]
+    assert home.type == "config_source"
+    assert home.name == "env GREETER_HOME"
+    assert home.layers == ["config"]
+    assert home.attributes["env"] == %{"name" => "GREETER_HOME"}
+
+    assert home.attributes["contract"] ==
+             SdmapSpec.Contract.attribute("configuration", "env", "sample", "GREETER_HOME")
+
+    # Only names: a token is marked secret, no value is read.
+    assert by_key["env sample GREETER_API_TOKEN"].attributes["secret"] == true
+    refute Map.has_key?(home.attributes, "secret")
+  end
+
+  test "links are heuristic", %{c: c} do
+    assert Enum.all?(c.links, &(&1.attributes["heuristic"] == true))
+  end
+
+  test "more than 64 paths, or a path of more than 1000 bytes, are cut with a warning", %{
+    input: input
+  } do
+    reads = Enum.map_join(1..70, "\n", &~s{File.read("/many/#{&1}/a.txt")})
+    long = String.duplicate("a", 600)
+
+    input =
+      with_module(input, "Limits", """
+      defmodule Limits do
+        def many do
+          #{reads}
+        end
+
+        def long(x, y), do: File.read("/\#{x}/#{long}/\#{y}/#{long}")
+      end
+      """)
+
+    c = analyze(input)
+    names = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
+
+    many = for l <- c.links, names[l.from] == "Limits#many/0", do: names[l.to]
+    assert length(many) == 64
+    refute Enum.any?(c.links, &(names[&1.from] == "Limits#long/2"))
+
+    assert ["Limits#long/2", "Limits#many/0"] ==
+             for(
+               d <- c.diagnostics,
+               d.code == :file_path_limit,
+               do: names[d.location["element"]]
+             )
+             |> Enum.sort()
+  end
+
+  test "a path that is an option with a default is the default", %{input: input} do
+    input =
+      with_module(input, "Defaults", """
+      defmodule Defaults do
+        def load(opts), do: File.read(Keyword.get(opts, :config, "app.json"))
+        def save(opts, text), do: File.write(Map.get(opts, :out, "/var/app/out.txt"), text)
+        def find(opts), do: File.read(Keyword.get(opts, :config))
+      end
+      """)
+
+    c = analyze(input)
+    u = uses(input, c)
+
+    assert {"Defaults#load/1", "reads", "file - app.json"} in u
+    assert {"Defaults#save/2", "writes", "file - /var/app/out.txt"} in u
+
+    # Without a default the option stays unknown.
+    assert Enum.any?(c.diagnostics, &(&1.message =~ "Defaults#find/1"))
+  end
+
+  test "a BEAM file that cannot be read is left out", %{input: input} do
+    broken = with_module(input, "Broken", nil)
+    assert canonical(analyze(broken)) == canonical(analyze(input))
+  end
+
+  test "the result does not depend on the order of the input", %{input: input, c: c} do
+    shuffled = %{
+      input
+      | elements: Enum.shuffle(input.elements),
+        links: Enum.shuffle(input.links)
+    }
+
+    assert canonical(analyze(shuffled)) == canonical(c)
+  end
+
+  test "applies only where a function uses a file or the environment", %{input: input} do
+    assert Analyzer.applies?(input)
+
+    refute Analyzer.applies?(%{
+             input
+             | elements: Enum.reject(input.elements, &(&1.type == "function"))
+           })
+  end
+
+  test "has no options" do
+    assert Analyzer.validate_options(%{}) == :ok
+    assert {:error, [{"/depth", _}]} = Analyzer.validate_options(%{"depth" => 3})
+  end
+
+  # Adds a module of an application of its own to the input, as the beam
+  # analyzer would find it: compiled from `source`, or a broken BEAM file
+  # if nil. Each of its functions calls `File.read/1` in the map's control
+  # flow, so that it is read.
+  defp with_module(input, name, source) do
+    {binary, functions} =
+      case source do
+        nil ->
+          {"not a BEAM file", [{"run", 0}]}
+
+        source ->
+          [{_, binary}] = Code.compile_string(source, "lib/limits.ex")
+          {:ok, {_, [exports: exports]}} = :beam_lib.chunks(binary, [:exports])
+
+          {binary,
+           for({f, a} <- exports, f not in [:module_info, :__info__], do: {to_string(f), a})}
+      end
+
+    key = "lib/limits-1.0.0/ebin/Elixir.#{name}.beam"
+
+    library =
+      Element.new("library", "app", "path:lib/limits-1.0.0",
+        attributes: %{"path" => "lib/limits-1.0.0"}
+      )
+
+    namespace = Element.new("namespace", "app", "limits/(default namespace)", parent: library.id)
+    unit = Element.new("unit", "app", name, parent: namespace.id, layers: ["elixir"])
+
+    flow = %{"nodes" => [%{"kind" => "call", "method" => "File#read/1"}]}
+
+    elements =
+      for {f, a} <- functions do
+        Element.new("function", "app", "#{name}##{f}/#{a}",
+          parent: unit.id,
+          layers: ["elixir"],
+          attributes: %{"kind" => "function", "name" => f, "arity" => a, "control_flow" => flow}
+        )
+      end
+
+    read = input.read
+
+    %{
+      input
+      | elements: input.elements ++ [library, namespace, unit | elements],
+        read: fn
+          "app", ^key -> {:ok, binary}
+          source, item -> read.(source, item)
+        end
+    }
+  end
+end

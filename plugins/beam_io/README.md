@@ -1,0 +1,52 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# BEAM I/O plugin (`sdmap_beam_io`)
+
+Finds the files and folders that Elixir and Erlang code reads and writes,
+as `dataset` contracts of the technology
+[`file`](../../spec/docs/technologies/file.md), and the environment
+variables it reads, as `config_source` contracts of the technology
+[`env`](../../spec/docs/technologies/env.md). It builds on the `beam`
+analyzer and reads the BEAM files of the release's own applications
+through [`sdmap_beam`](../../libs/beam/). Nothing is loaded or executed.
+
+| Plugin | Type | Does |
+|---|---|---|
+| `SdmapBeamIo.Analyzer` | analyzer `beam_io` (requires `beam`) | Links functions to the files and folders they read and write and to the environment variables they read |
+
+It applies to a release with a function that calls one of these:
+
+| API | Reads | Writes |
+|---|---|---|
+| Elixir `File` | `read`, `read!`, `stream!`; `ls`, `ls!` (the folder); the source of `cp`, `cp!`, `cp_r`, `cp_r!`; `open`, `open!` without `:write` or `:append` | `write`, `write!`, `touch`, `touch!`, `rm`, `rm!`, `rm_rf`, `rm_rf!` (the folder); the target of `cp`, `cp!`, `cp_r`, `cp_r!`; both paths of `rename`, `rename!`; `open`, `open!` with `:write` or `:append` |
+| Erlang `file` | `read_file`, `consult`; `list_dir`, `list_dir_all` (the folder); the source of `copy`; `open` without `write` or `append` | `write_file`, `delete`; `del_dir`, `del_dir_r` (the folder); the target of `copy`; both paths of `rename`; `open` with `write` or `append` |
+| Globs: Elixir `Path.wildcard`, Erlang `filelib:wildcard`; `filelib:fold_files` (the folder) | Always | |
+| Environment: `System.get_env/1`, `System.fetch_env/1`, `System.fetch_env!/1`, `os:getenv/1`; with a default `System.get_env/2`, `os:getenv/2` | The variable, by a constant name | |
+
+| Element or link | From |
+|---|---|
+| `dataset` (technology `file`, namespace `null`) | The canonical path, as for Java (`java_io`): a file with a fixed name, such as `/var/counter/count.txt`; for a varying file name, its folder, such as `/var/greeter/out/`, with the file names in `file.patterns` (`{}.txt`); for a listed or removed folder, the folder |
+| `reads`, `writes` | The calling function → the dataset, `heuristic: true`, with the source `lines` of the calls where the BEAM file records them |
+| `config_source` (technology `env`) | An environment variable by its name; the namespace is the release's name, and `secret: true` marks the name of a secret, such as `API_TOKEN`. Its value is never read |
+| `requires` | The calling function → the variable, `heuristic: true`, and `optional: true` if every read has a default |
+| Warning `unresolved_file_path` | A path without any segment free of wildcards, such as one only passed in from outside |
+| Warning `file_path_limit` | A function with more than 64 paths, or a path of more than 1000 bytes: the first 64 are kept, long ones left out |
+
+The path is what the code builds, read from the data flow of the
+function's control flow with its strings (`SdmapBeam.Texts`): strings
+stay, `<>`, interpolation, `Path.join`, `Path.expand`, `Path.absname`,
+`filename:join`, `filename:absname`, `++` and the conversions between
+binaries and charlists are followed, an option with a default
+(`Keyword.get/3`, `Map.get/3`, `maps:get/3`, `proplists:get_value/3`)
+stands for its default, as a placeholder `${key:default}` does for Spring,
+and a value computed at run time becomes `{}`. A path that a function gets as a parameter is looked up in
+its callers, up to three levels. Turning a path into a contract is shared
+with the Java analyzers through [`sdmap_files`](../../libs/files/), so
+that the same path gives the same contract.
+
+## License
+
+[AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt)

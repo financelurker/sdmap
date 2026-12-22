@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- For analyzers that need the texts the code works with, such as the
+  path of a file: `SdmapBeam.Code.read/3` with `texts: true` gives a data
+  flow with strings (`text`) and the parts of binaries and lists the code
+  builds, in order (`concat`, `list`), and with `only` builds the control
+  flows of the functions named only. `SdmapBeam.Texts` follows such a
+  value into the calls that build it and the parameters into the callers,
+  and writes it with `{}` for what is not known. The map's data flow is
+  unchanged: its strings stay `…`.
+
 - `SdmapBeam.ControlFlow` gives the data flow of calls and returns, as
   the specification's `from`, `on` and `value`: what each argument of a
   call is, the module of a call on a module known only at run time, and

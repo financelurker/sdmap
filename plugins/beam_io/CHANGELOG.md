@@ -1,0 +1,27 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Changelog
+
+All notable changes to `sdmap_beam_io` are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- Analyzer `beam_io`: the files and folders that the Elixir and Erlang
+  functions of an OTP release read and write through `File`,
+  `Path.wildcard`, `file` and `filelib` are `dataset` contracts of the
+  technology `file`, linked with heuristic `reads` and `writes` and the
+  source `lines`; their paths follow `<>`, interpolation, `Path.join`,
+  `Path.expand`, `filename:join` and `++`, the default of an option
+  (`Keyword.get/3`, `Map.get/3`, `maps:get/3`, `proplists:get_value/3`),
+  and parameters into the callers, up to three levels. Environment variables read by a constant
+  name (`System.get_env`, `System.fetch_env`, `System.fetch_env!`,
+  `os:getenv`) are `config_source` contracts of the technology `env`,
+  namespaced by the release's name, that the functions require.

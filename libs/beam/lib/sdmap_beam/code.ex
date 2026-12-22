@@ -274,7 +274,11 @@ defmodule SdmapBeam.Code do
 
   With the option `control_flow: :elixir` or `:erlang` (the language of
   the module), each function also has its `control_flow`
-  (`SdmapBeam.ControlFlow.build/2`).
+  (`SdmapBeam.ControlFlow.build/2`); with `only`, a list of names and
+  arities, only those functions. With `texts: true` as well, its data
+  flow holds the texts the code works with, for an analyzer that needs
+  them, such as the path of a file; such a control flow must not go into
+  the map (see `SdmapBeam.ControlFlow`).
   """
   @spec read(%{String.t() => binary()}, SdmapBeam.Atoms.t(), keyword()) ::
           {:ok, [function_code()]} | {:error, reason()}
@@ -292,7 +296,9 @@ defmodule SdmapBeam.Code do
          {:ok, functions, labels} <- functions(instructions, atoms, lines),
          {:ok, functions} <- resolve(functions, labels, imports, funs, atoms) do
       tables = %{atoms: atoms, imports: imports, funs: funs, labels: labels, lines: lines}
-      flows(functions, Map.put(tables, :chunks, chunks), language)
+      tables = if Keyword.get(opts, :texts), do: texts(tables, chunks), else: tables
+      only = if list = Keyword.get(opts, :only), do: Map.new(list, &{&1, true})
+      flows(functions, Map.merge(tables, %{chunks: chunks, only: only}), language)
     end
   end
 
@@ -328,26 +334,35 @@ defmodule SdmapBeam.Code do
 
   defp flows(functions, tables, language) do
     {chunks, tables} = Map.pop(tables, :chunks)
+    {only, tables} = Map.pop(tables, :only)
     tables = Map.put(tables, :literals, literals(chunks))
 
-    Enum.reduce_while(functions, {:ok, []}, fn f, {:ok, acc} ->
-      ctx =
-        Map.merge(tables, %{clause: f.clause, line: f.line, arity: f.arity, language: language})
+    Enum.reduce_while(functions, {:ok, []}, fn
+      f, {:ok, acc} when is_map(only) and not is_map_key(only, {f.name, f.arity}) ->
+        {:cont, {:ok, [Map.drop(f, [:code, :clause]) | acc]}}
 
-      case SdmapBeam.ControlFlow.build(f.code, ctx) do
-        {:ok, flow} ->
-          f = f |> Map.drop([:code, :clause]) |> Map.put(:control_flow, flow)
-          {:cont, {:ok, [f | acc]}}
+      f, {:ok, acc} ->
+        ctx =
+          Map.merge(tables, %{clause: f.clause, line: f.line, arity: f.arity, language: language})
 
-        error ->
-          {:halt, error}
-      end
+        case SdmapBeam.ControlFlow.build(f.code, ctx) do
+          {:ok, flow} ->
+            f = f |> Map.drop([:code, :clause]) |> Map.put(:control_flow, flow)
+            {:cont, {:ok, [f | acc]}}
+
+          error ->
+            {:halt, error}
+        end
     end)
     |> case do
       {:ok, functions} -> {:ok, Enum.reverse(functions)}
       error -> error
     end
   end
+
+  # The string table, which the parts of binaries the code builds point
+  # into.
+  defp texts(tables, chunks), do: Map.put(tables, :texts, Map.get(chunks, "StrT", ""))
 
   # The literals of the file; none where they cannot be read, so that
   # constants in the data flow stay `…`.

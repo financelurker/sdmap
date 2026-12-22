@@ -49,7 +49,8 @@ defmodule SdmapCli do
   `thymeleaf_spring` (`SdmapThymeleafSpring`) and `htmx` (`SdmapHtmx`),
   `js` (`SdmapJsAnalyzer`), `ui` (`SdmapUi`) and `jpa` (`SdmapJpa`), `java_io` (`SdmapJavaIo`), `neo4j` (`SdmapNeo4j`), `grpc_java` and `grpc_fallback` (`SdmapGrpcJava`), `grpc_spring`
   (`SdmapGrpcSpring`), `lognet_grpc` (`SdmapLognetGrpc`), connector
-  `otp_release` and analyzer `beam` (`SdmapBeamAnalyzer`),
+  `otp_release` and analyzers `beam` (`SdmapBeamAnalyzer`) and `beam_io`
+  (`SdmapBeamIo`),
   connector and analyzer `maven` (`SdmapMavenAnalyzer`),
   connector and analyzer
   `sdmap` (`SdmapMapReferences`), inferencers `similarity` (`SdmapSimilarity`) and
@@ -93,6 +94,7 @@ defmodule SdmapCli do
         SdmapGrpcSpring.plugins() ++
         SdmapLognetGrpc.plugins() ++
         SdmapBeamAnalyzer.plugins() ++
+        SdmapBeamIo.plugins() ++
         SdmapMavenAnalyzer.plugins() ++
         SdmapMapReferences.plugins() ++
         [SdmapSimilarity, SdmapSimilarity.Match, SdmapWebmap, SdmapMermaid, SdmapJson]

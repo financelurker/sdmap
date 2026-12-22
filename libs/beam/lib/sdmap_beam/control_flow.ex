@@ -78,6 +78,14 @@ defmodule SdmapBeam.ControlFlow do
   of several by the way taken (`%{"one_of" => […]}`), or `nil`. At most
   #{6} values and #{4} levels; beyond them, `nil`.
 
+  For an analyzer that needs the texts the code works with, such as the
+  path of a file, the context may hold `texts`, the module's string
+  table: then a string literal is `%{"text" => …}` (a binary, or an
+  Erlang string of printable characters), a binary the code builds from
+  parts is `%{"concat" => […]}` and a list it builds `%{"list" => […]}`,
+  both with their parts in order and `nil` for a part not known. Such
+  control flows hold texts and must not go into the map.
+
   The code is only read. A jump to a label that the function does not
   have gives `{:error, :malformed}`.
   """
@@ -90,6 +98,10 @@ defmodule SdmapBeam.ControlFlow do
   @max_depth 6
   @max_set 6
   @max_flow_depth 4
+  # Texts (see `texts` in the context): the parts of a binary or list, and
+  # the bytes of a text.
+  @max_parts 16
+  @max_text_bytes 1000
 
   @label 1
   @line 153
@@ -195,10 +207,12 @@ defmodule SdmapBeam.ControlFlow do
   function's clauses fail to (before its `func_info`), the line of its
   `func_info`, its arity and the language of the module; with them, the
   literals (`SdmapBeam.Literals`), which constants in the data flow are
-  written from.
+  written from, and the string table, for an analyzer that needs texts
+  (see the module's documentation).
   """
   @type context :: %{
           optional(:literals) => tuple(),
+          optional(:texts) => binary(),
           atoms: tuple(),
           imports: tuple(),
           funs: tuple(),
@@ -1015,8 +1029,27 @@ defmodule SdmapBeam.ControlFlow do
   defp flow(_value, _index, _ctx, depth) when depth > @max_flow_depth, do: nil
   defp flow({:arg, n}, _index, _ctx, _depth), do: %{"parameter" => n - 1}
 
+  defp flow({:const, {:literal, i}}, _index, %{texts: _} = ctx, _depth) do
+    case literal_term(i, ctx) do
+      {:ok, term} -> term_value(term, ctx)
+      :error -> %{"constant" => "…"}
+    end
+  end
+
   defp flow({:const, {:literal, i}}, _index, ctx, _depth),
     do: %{"constant" => literal_text(i, ctx) || "…"}
+
+  defp flow({:const, {:string, offset, size}}, _index, %{texts: strings}, _depth)
+       when offset + size <= byte_size(strings) and size <= @max_text_bytes,
+       do: %{"text" => binary_part(strings, offset, size)}
+
+  defp flow({:const, {:string, _, _}}, _index, _ctx, _depth), do: nil
+
+  defp flow({:concat, values}, index, ctx, depth),
+    do: %{"concat" => Enum.map(values, &flow(&1, index, ctx, depth + 1))}
+
+  defp flow({:list, values}, index, ctx, depth),
+    do: %{"list" => Enum.flat_map(values, &items(&1, index, ctx, depth + 1))}
 
   defp flow({:const, c}, _index, ctx, _depth), do: %{"constant" => constant(c, ctx) || "…"}
 
@@ -1091,6 +1124,72 @@ defmodule SdmapBeam.ControlFlow do
     end
   end
 
+  # The items of a list the code builds, with texts: those of a literal
+  # list it builds onto.
+  defp items({:rest, i}, _index, ctx, _depth) do
+    case literal_term(i, ctx) do
+      {:ok, [_ | _] = list} when length(list) <= @max_parts ->
+        Enum.map(list, &term_value(&1, ctx))
+
+      _ ->
+        [nil]
+    end
+  end
+
+  defp items(value, index, ctx, depth), do: [flow(value, index, ctx, depth)]
+
+  # A literal, for an analyzer that asks for texts.
+  defp literal_term(i, ctx) do
+    literals = Map.get(ctx, :literals, {})
+
+    with true <- i < tuple_size(literals),
+         encoded = elem(literals, i),
+         true <- byte_size(encoded) <= @max_text_bytes * 4,
+         {:ok, term} <- SdmapBeam.Term.decode(encoded) do
+      {:ok, term}
+    else
+      _ -> :error
+    end
+  end
+
+  # A literal with texts: a text (a binary of valid UTF-8, or an Erlang
+  # string of printable characters), a list with a text in it, or a
+  # constant.
+  defp term_value(term, ctx) do
+    case string(term) do
+      {:ok, text} when byte_size(text) <= @max_text_bytes ->
+        %{"text" => text}
+
+      {:ok, _text} ->
+        nil
+
+      :error when is_list(term) and length(term) <= @max_parts ->
+        if Enum.any?(term, &match?({:ok, _}, string(&1))),
+          do: %{"list" => Enum.map(term, &term_value(&1, ctx))},
+          else: constant_value(term, ctx)
+
+      :error ->
+        constant_value(term, ctx)
+    end
+  end
+
+  defp constant_value(term, ctx) do
+    case term_text(term, ctx) do
+      text when is_binary(text) and byte_size(text) <= @max_text * 4 -> %{"constant" => text}
+      _ -> %{"constant" => "…"}
+    end
+  end
+
+  defp string(text) when is_binary(text), do: SdmapBeam.Term.text(text)
+
+  defp string([_ | _] = chars) do
+    if Enum.all?(chars, &(is_integer(&1) and (&1 in 32..126 or &1 >= 160))),
+      do: SdmapBeam.Term.text(chars),
+      else: :error
+  end
+
+  defp string(_term), do: :error
+
   defp term_text({:atom, name}, ctx), do: atom_text(name, ctx)
   defp term_text(n, _ctx) when is_integer(n), do: Integer.to_string(n)
   defp term_text({:tuple, items}, ctx), do: terms_text("{", items, "}", ctx)
@@ -1123,6 +1222,8 @@ defmodule SdmapBeam.ControlFlow do
   defp beyond?(%{"computed" => vs}), do: Enum.any?(vs, &beyond?/1)
   defp beyond?(%{"one_of" => vs}), do: Enum.any?(vs, &beyond?/1)
   defp beyond?(%{"tuple" => vs}), do: Enum.any?(vs, &beyond?/1)
+  defp beyond?(%{"concat" => vs}), do: Enum.any?(vs, &beyond?/1)
+  defp beyond?(%{"list" => vs}), do: Enum.any?(vs, &beyond?/1)
   defp beyond?(_value), do: false
 
   # The code between a `try` or `catch` and the last `try_end` of the
@@ -1384,7 +1485,20 @@ defmodule SdmapBeam.ControlFlow do
     regs |> forget([a, b]) |> put(register(a), y) |> put(register(b), x)
   end
 
-  # Terms the code builds: what they are built from.
+  # Terms the code builds: what they are built from; with texts, a list
+  # of known length with its items in order.
+  defp transfer({@put_list, [head, tail, dst]}, regs, %{texts: _}) do
+    value =
+      case {held(head, regs), held(tail, regs)} do
+        {h, {:const, {2, 0}}} -> {:list, [h]}
+        {h, {:const, {:literal, i}}} -> {:list, [h, {:rest, i}]}
+        {h, {:list, items}} when length(items) < @max_parts -> {:list, [h | items]}
+        _ -> built([head, tail], regs)
+      end
+
+    put(regs, register(dst), value)
+  end
+
   defp transfer({@put_list, [head, tail, dst]}, regs, _ctx),
     do: put(regs, register(dst), built([head, tail], regs))
 
@@ -1398,6 +1512,19 @@ defmodule SdmapBeam.ControlFlow do
     values = pairs |> Enum.drop(1) |> Enum.take_every(2)
     base = if register(src), do: [src], else: []
     regs |> forget([dst]) |> put(register(dst), built(base ++ values, regs))
+  end
+
+  defp transfer(
+         {@bs_create_bin, [_fail, _alloc, _live, _unit, dst, {:list, segments}]},
+         regs,
+         %{texts: _} = ctx
+       ) do
+    parts =
+      for [{2, type}, _seg, _unit, _flags, src, size] <- Enum.chunk_every(segments, 6),
+          do: segment(atom(ctx, type), src, size, regs)
+
+    value = if length(parts) <= @max_parts, do: {:concat, parts}
+    regs |> forget([dst]) |> put(register(dst), value)
   end
 
   defp transfer(
@@ -1468,6 +1595,17 @@ defmodule SdmapBeam.ControlFlow do
 
   defp transfer({_op, operands}, regs, _ctx), do: forget(regs, operands)
 
+  # A part of a binary the code builds, with texts: a part of the string
+  # table, or the value of a register (nil if not known).
+  defp segment("string", {_, offset}, {_, size}, _regs)
+       when is_integer(offset) and is_integer(size),
+       do: {:const, {:string, offset, size}}
+
+  defp segment(type, src, _size, regs) when type in ["binary", "append", "private_append"],
+    do: held(src, regs)
+
+  defp segment(_type, _src, _size, _regs), do: nil
+
   defp y_only(regs), do: Map.filter(regs, fn {{kind, _}, _} -> kind == :y end)
 
   # A term built from the values of operands, or nil if one is unknown.
@@ -1504,7 +1642,7 @@ defmodule SdmapBeam.ControlFlow do
   defp depth({:field, v, _}, d), do: depth(v, d + 1)
   defp depth({:bif, _, vs}, d), do: vs |> Enum.map(&depth(&1, d + 1)) |> Enum.max(fn -> d end)
 
-  defp depth({kind, vs}, d) when kind in [:computed, :tuple],
+  defp depth({kind, vs}, d) when kind in [:computed, :tuple, :concat, :list],
     do: vs |> Enum.map(&depth(&1, d + 1)) |> Enum.max(fn -> d end)
 
   defp depth({:one_of, vs}, d), do: vs |> Enum.map(&depth(&1, d)) |> Enum.max(fn -> d end)
