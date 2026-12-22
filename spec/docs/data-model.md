@@ -83,7 +83,7 @@ leads in a circle.
 | `component` | A unit of the application that a framework manages, such as a Spring bean; it [represents](#representation-and-views) the code it is made of | `artifact` |
 | `operation` | A [contract](#interaction-concepts-and-contracts) of the concept `call`: something code calls and gets an answer from, such as an HTTP method and path, served or requested by the artifact | `artifact` |
 | `channel` | A contract of the concept `message`: a channel of a messaging system, such as a Kafka topic or a JMS queue | `artifact` |
-| `dataset` | A contract of the concept `data`: stored data, such as a database table, a file or a folder of files | `artifact` |
+| `dataset` | A contract of the concept `data`: stored data, such as a database table, the nodes or relationships of a kind in a graph database, a file or a folder of files | `artifact` |
 | `trigger` | A contract of the concept `trigger`: something outside the code that starts it, such as a schedule or a file arriving in a folder | `artifact` |
 | `db_routine` | A function or procedure stored in a database, as code: it `exposes` the `operation` through which it is called and `reads` and `writes` the tables its body uses | `artifact` |
 | `config_source` | A contract of the concept `configuration`: a way in which the environment gives the artifact a configuration value, such as an environment variable or a file | `artifact` |
@@ -668,6 +668,32 @@ In a hierarchy with a discriminator column (`SINGLE_TABLE`, or `JOINED`
 with `@DiscriminatorColumn`), the link has the attribute `discriminator`:
 the `column` and the `value` that marks the class's rows.
 
+### Attributes of graph data
+
+A graph database stores nodes, which have labels, and relationships of a
+type between them. The nodes with one label and the relationships of one
+type are each a `dataset`, so that readers can tell who creates a
+relationship as well as who writes the nodes at its ends. A node with
+several labels belongs to the `dataset` of each.
+
+Whatever the technology (such as [`neo4j`](technologies/neo4j.md)), such a
+`dataset` has the attribute `graph`:
+
+| Member | Meaning |
+|---|---|
+| `kind` | `node` or `relationship` |
+| `properties` | The properties that the code names, sorted by `name`, each once: `name`, and `type` (as the code declares it) if known |
+| `identifier` | The names of the properties that identify a node or relationship, sorted |
+| `ends` | Only for a relationship: the labels it leads `from` and `to`, sorted by `from`, then `to`; an unknown one is left out |
+
+Graph databases need no schema: the attribute says what the classes and
+queries of the artifact name, not all that the database may hold.
+
+A class that an object-graph mapper stores in the graph `maps` to its
+nodes or relationships. In `fields`, `column` is the name of the property.
+A field that holds relationships `maps` the class to them with
+`collection: true`, and its `column` is their type.
+
 ### Attributes of components
 
 | Type | Key | Attributes |
@@ -763,7 +789,7 @@ these.
 | `listens` | function → `channel` it receives messages from (realization, role `in`) |
 | `publishes` | function → `channel` it sends messages to (realization, role `out`) |
 | `reads` | function or `db_routine` → `dataset` it reads (realization, role `in`); attribute `via` for a table that a query reaches through joins of associations: each root entity of the query (`entity`, its class name) with the path of fields from it (`path`, such as `availabilities.prices`), sorted by `entity`, then `path`; a table without `via` is one the query names itself; attribute `named` (`true`, only together with `via`) for a table that the query both names itself and reaches through joins |
-| `writes` | function or `db_routine` → `dataset` it writes (realization, role `out`) |
+| `writes` | function or `db_routine` → `dataset` it writes (realization, role `out`); attribute `via`, as for `reads`, for data that saving or deleting an entity also writes through its associations, such as the related nodes and relationships of a graph |
 
 A `reads` or `writes` link may have the attribute `lifecycle` where the
 access surely goes through the life of objects of an entity, so that the

@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `erlang:error`, `exit` and `throw`, guards in the notation of the
   language (`case :ok, :error`), and conditions on the function's
   arguments as `arg1` (`Arg1` in Erlang). No change to the schema.
+- Graph databases: technology `neo4j`, whose `dataset`s are the nodes with
+  a label (`(:Movie)`) and the relationships of a type (`[:ACTED_IN]`), and
+  whose `operation`s are procedures, and the attribute `graph` with their
+  properties, identifier and ends, for any graph database.
+  `SdmapSpec.Contract.node_address/1` and `relationship_address/1` write
+  the addresses.
+- `writes` links may have the attribute `via`, as `reads` links do, for
+  data that saving or deleting an entity also writes through its
+  associations.
 - The control flow node `update`: code that only computes and changes
   local variables, where a path would otherwise have no node, such as the
   body of a loop that adds up numbers, with the names of the variables

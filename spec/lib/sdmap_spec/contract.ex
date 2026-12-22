@@ -227,6 +227,26 @@ defmodule SdmapSpec.Contract do
     do: service <> "/" <> method
 
   @doc """
+  The canonical address of the nodes with a label in a graph database
+  (technology `neo4j`): the label as a node pattern.
+
+      iex> SdmapSpec.Contract.node_address("Movie")
+      "(:Movie)"
+  """
+  @spec node_address(String.t()) :: String.t()
+  def node_address(label) when is_binary(label), do: "(:" <> label <> ")"
+
+  @doc """
+  The canonical address of the relationships of a type in a graph
+  database (technology `neo4j`): the type as a relationship pattern.
+
+      iex> SdmapSpec.Contract.relationship_address("ACTED_IN")
+      "[:ACTED_IN]"
+  """
+  @spec relationship_address(String.t()) :: String.t()
+  def relationship_address(type) when is_binary(type), do: "[:" <> type <> "]"
+
+  @doc """
   The namespace of a requested gRPC method (technology `grpc`): the host
   that a channel target names, in lower case, without scheme, user info
   and port, or `nil` if the target names no host that a service could

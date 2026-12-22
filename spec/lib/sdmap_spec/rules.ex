@@ -157,6 +157,7 @@ defmodule SdmapSpec.Rules do
       matches_errors(elements, links) ++
       intercepts_errors(elements, links) ++
       aspect_errors(elements) ++
+      graph_errors(elements) ++
       Ui.errors(elements, links) ++
       typed_errors(elements, links, "overrides", "function", "function") ++
       typed_errors(elements, links, "implements", "function", "function") ++
@@ -337,7 +338,9 @@ defmodule SdmapSpec.Rules do
   defp pair_lists("derives"),
     do: [{"fields", &pair_sort_key(&1, ["field", "path", "expression"])}]
 
-  defp pair_lists("reads"), do: [{"via", &pair_sort_key(&1, ["entity", "path"])}]
+  defp pair_lists(type) when type in ["reads", "writes"],
+    do: [{"via", &pair_sort_key(&1, ["entity", "path"])}]
+
   defp pair_lists("carries"), do: [{"input", & &1}, {"output", & &1}]
   defp pair_lists("presents"), do: [{"edits", & &1}, {"errors", & &1}, {"shows", & &1}]
 
@@ -354,6 +357,23 @@ defmodule SdmapSpec.Rules do
         do:
           {"/links/#{index}/attributes/lifecycle",
            "must be sorted by entity, each once, with sorted events"}
+  end
+
+  # The lists of the attribute `graph`: properties by name, each once, the
+  # identifier, and the ends of a relationship.
+  defp graph_errors(elements) do
+    for {%{"attributes" => %{"graph" => graph}}, index} when is_map(graph) <-
+          Enum.with_index(elements),
+        {key, sort_key} <- [
+          {"properties", &pair_sort_key(&1, ["name"])},
+          {"identifier", & &1},
+          {"ends", &pair_sort_key(&1, ["from", "to"])}
+        ],
+        list = graph[key],
+        is_list(list),
+        keys = Enum.map(list, sort_key),
+        keys != keys |> Enum.uniq() |> Enum.sort(),
+        do: {"/elements/#{index}/attributes/graph/#{key}", "must be sorted, each once"}
   end
 
   defp entities_errors(links) do
