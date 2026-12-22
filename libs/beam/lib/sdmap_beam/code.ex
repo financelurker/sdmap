@@ -235,6 +235,8 @@ defmodule SdmapBeam.Code do
   @move 64
   @apply 112
   @apply_last 113
+  # The most arguments a BEAM function can take.
+  @max_arity 255
 
   @typedoc """
   A call: of a function of the same module by its name and arity
@@ -448,7 +450,8 @@ defmodule SdmapBeam.Code do
     end
   end
 
-  defp step({@func_info, [{2, _module}, {2, name}, {0, arity}]}, state, atoms, _lines) do
+  defp step({@func_info, [{2, _module}, {2, name}, {0, arity}]}, state, atoms, _lines)
+       when arity <= @max_arity do
     with {:ok, name} <- atom(atoms, name) do
       line = if state.line in [nil, 0], do: nil, else: state.line
       state = finish(state)

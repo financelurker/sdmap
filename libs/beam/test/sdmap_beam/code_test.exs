@@ -104,6 +104,27 @@ defmodule SdmapBeam.CodeTest do
     assert Code.read(later, atoms) == {:error, {:unknown_opcode, 250}}
   end
 
+  test "reports a function with more arguments than BEAM allows", %{modules: modules} do
+    {:ok, chunks} = Chunks.read(modules[SdmapBeamCodeTest.Store])
+    {:ok, atoms} = Atoms.read(chunks)
+    <<_size::32, 0::32, max::32, _::binary>> = chunks["Code"]
+
+    # label 1, func_info with the module, atom 2 and the arity, label 2,
+    # return, int_code_end.
+    code = fn arity ->
+      stream = <<1, 0x10, 2, 0x12, 0x22>> <> arity <> <<1, 0x20, 19, 3>>
+      %{chunks | "Code" => <<16::32, 0::32, max::32, 3::32, 0::32>> <> stream}
+    end
+
+    assert {:ok, [%{arity: 255}]} = Code.read(code.(<<0x08, 0xFF>>), atoms, control_flow: :elixir)
+
+    # 256 and 2^40: a damaged file must not make the control flow allocate
+    # a register for each argument.
+    for arity <- [<<0x28, 0x00>>, <<0x98, 1, 0, 0, 0, 0, 0>>] do
+      assert Code.read(code.(arity), atoms, control_flow: :elixir) == {:error, :malformed}
+    end
+  end
+
   property "never raises on a damaged Code chunk", %{modules: modules} do
     {:ok, chunks} = Chunks.read(modules[SdmapBeamCodeTest.Build])
     {:ok, atoms} = Atoms.read(chunks)
