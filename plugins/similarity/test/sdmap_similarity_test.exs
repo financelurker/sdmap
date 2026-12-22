@@ -235,6 +235,30 @@ defmodule SdmapSimilarityTest do
     assert %{"element" => ids["CustomerDto"], "field" => "mail"} in email["fields"]
   end
 
+  test "nodes of a graph database are structures" do
+    node =
+      Element.new("dataset", "app", SdmapSpec.Contract.key("neo4j", "app", "(:Customer)"),
+        name: "(:Customer)",
+        attributes: %{
+          "graph" => %{
+            "kind" => "node",
+            "properties" => [
+              %{"name" => "tags", "type" => "java.util.List<java.lang.String>"},
+              %{"name" => "email", "type" => "java.lang.String"}
+            ]
+          }
+        }
+      )
+
+    assert [%{technology: "graph", tokens: ["customer"], fields: [email, tags]}] =
+             SdmapSimilarity.Structures.all([node], [])
+
+    assert {email.name, email.kind} == {"email", :text}
+
+    assert {tags.name, tags.kind} ==
+             {"tags", SdmapSimilarity.Types.java("java.util.List", MapSet.new())}
+  end
+
   test "rejects options" do
     assert SdmapSimilarity.validate_options(%{}) == :ok
     assert {:error, [{"/threshold", _}]} = SdmapSimilarity.validate_options(%{"threshold" => 1})

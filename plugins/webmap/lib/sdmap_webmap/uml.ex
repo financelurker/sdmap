@@ -55,7 +55,7 @@ defmodule SdmapWebmap.Uml do
   # analyzer recorded stays out of the page.
   @shown_attributes ~w(kind access super interfaces annotations source_file fields parameters
                        returns layout purl group artifact version main_class start_class path size
-                       view_name media_type defined_in profiles contract http java sql schedule kafka
+                       view_name media_type defined_in profiles contract http java sql graph schedule kafka
                        amqp jms grpc spring flyway jpa required secret env jvm_property
                        argument file)
 
@@ -107,6 +107,23 @@ defmodule SdmapWebmap.Uml do
     end
     |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
     |> Map.new(fn {id, list} -> {id, list |> Enum.sort() |> Enum.map(&elem(&1, 1))} end)
+  end
+
+  # For each kind of nodes and relationships of a graph: the relationships
+  # it is part of, as [from, relationship, to], each an element number, or
+  # the label of nodes that the map does not have.
+  defp joins(elements, numbers) do
+    number = fn
+      nil -> nil
+      {label, id} -> numbers[id] || label
+    end
+
+    for {r, from, to} <- SdmapUml.DataModel.ends(elements),
+        numbers[r] != nil,
+        id <- Enum.uniq([r | for({_, id} when id != nil <- [from, to], do: id)]) do
+      {id, [number.(from), numbers[r], number.(to)]}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
   defp view_files(input, others) do
@@ -200,6 +217,7 @@ defmodule SdmapWebmap.Uml do
       variants: variants,
       entries: entries(full_elements, full_links, numbers, beans),
       similar: others.similar,
+      joins: joins(full_elements, numbers),
       flow_boxes: MapSet.new(),
       class_flows: %{},
       builders: builders,
@@ -1850,6 +1868,7 @@ defmodule SdmapWebmap.Uml do
     |> with_aspects(e, Map.get(ctx.calls, id, []), ctx)
     |> with_entries(Map.get(ctx.entries, id, []))
     |> with_similar(Map.get(ctx.similar, id, []), ctx.numbers)
+    |> put_if("joins", ctx.joins[id], ctx.joins[id])
   end
 
   # For each class or data type that the structure of a method or of a

@@ -7,7 +7,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 Inferencer `similarity`: estimates which data structures of a map hold the
 same data, also across technologies: Java data classes and records,
-database tables and Protocol Buffers messages. It runs only if the
+database tables, nodes and relationships of a graph database, and Protocol
+Buffers messages. It runs only if the
 configuration lists it:
 
 ```json
@@ -90,7 +91,8 @@ Classical schema matching, without training and without any model file:
 
 1. **Structures:** classes and records that look like data (instance
    fields, mostly accessors, no Spring stereotype, not generated code),
-   tables with their columns, and Protocol Buffers messages.
+   tables with their columns, nodes and relationships of a graph database
+   with their properties, and Protocol Buffers messages.
 2. **Names:** split into tokens (`customerId` → `customer`, `id`), lower
    case, singular, with a small English and German synonym dictionary. A
    field drops the structure's own name as a prefix (`customer_name` in

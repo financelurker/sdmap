@@ -136,7 +136,8 @@ functions or `<script>` elements, which stay diagnostics
 
 Inferencers estimate, after the analyzers, what the sources do not say for
 certain. They run only if `inferencers` lists them. `similarity` finds data
-structures that hold the same data: Java data classes, database tables and
+structures that hold the same data: Java data classes, database tables, the
+nodes and relationships of a graph database and
 protobuf messages, also across technologies, by the names and types of
 their fields:
 

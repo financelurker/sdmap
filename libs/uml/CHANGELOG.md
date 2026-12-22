@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapUml.DataModel` shows a graph database too: the kinds of nodes and
+  relationships that a `dataset` with the attribute `graph` is connected
+  to, and the classes stored in them. The component diagram lists them in
+  "Database" with their properties. Classes that Spring Data Neo4j or
+  Neo4j-OGM stores as nodes have the stereotype `entity`.
 - A library with namespaces of its own, such as an application of an OTP
   release, holds its code in the component diagram, nested by the names
   of its namespaces. The libraries that Erlang/OTP and Elixir ship

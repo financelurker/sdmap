@@ -231,6 +231,9 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .struct-head.kind-entity, #uml-deep .struct-head.kind-entity { fill: #eef5ff; }
 #uml .struct-head.kind-message, #uml-deep .struct-head.kind-message { fill: #e6f6f8; }
 #uml .struct-head.kind-table, #uml-deep .struct-head.kind-table { fill: #eef2f7; }
+#uml .struct-head.kind-node, #uml-deep .struct-head.kind-node { fill: #eaf5ec; }
+#uml .struct-head.kind-relationship, #uml-deep .struct-head.kind-relationship { fill: none; }
+#uml .struct-box.kind-relationship, #uml-deep .struct-box.kind-relationship { fill: #e6f4f1; stroke: #1f8a70; rx: 16px; }
 #uml .struct-head.kind-embeddable, #uml-deep .struct-head.kind-embeddable { fill: #f4f8ff; }
 #uml .struct-box.kind-embeddable, #uml-deep .struct-box.kind-embeddable { stroke-dasharray: 5 3; }
 #uml .struct-head.kind-projection, #uml-deep .struct-head.kind-projection { fill: #fff4e0; }

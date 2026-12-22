@@ -2376,6 +2376,33 @@ test.describe("large", () => {
   });
 });
 
+test("a graph's data model joins nodes and relationships with the classes stored so", async ({ page }) => {
+  test.skip(!maps.includes("graph"), "no graph map");
+  const errors = await open(page, "graph");
+  const node = '#uml g.box.kind-table:has(> g.text > text.name:text-is("Movie"))';
+  const model = node + " > g.table-model";
+  await zoomToNode(page, "#uml g.box.kind-component");
+  for (let i = 0; i < 8 && (await page.locator(node).count()) === 0; i++) await zoomIn(page, 1.4);
+  await zoomToNode(page, node);
+  for (let i = 0; i < 12 && (await page.locator(model + " text.struct-member").count()) === 0; i++) await zoomIn(page, 1.4);
+  expect((await texts(page, model + " text.struct-stereotype")).sort()).toEqual(["«entity»", "«entity»", "«node»", "«node»", "«relationship»"]);
+  // The person's end of the relationship is a line, the movie's an arrow.
+  await expect(page.locator(model + " polyline.struct-edge.both")).toHaveCount(1);
+  await expect(page.locator(model + " polyline.struct-edge.maps")).toHaveCount(3);
+  // A property and the field stored in it are highlighted together.
+  await page.locator(model + " text.struct-member", { hasText: /^tagline/ }).click();
+  await expect.poll(async () => (await texts(page, model + " text.struct-member.chained")).sort()).toEqual(["-description: String", "tagline: String"]);
+  // The panel lists the properties, and the relationships as links.
+  const list = (title) => page.locator(`#uml-panel h3:text-is("${title}") + ul > li`);
+  await page.locator(node + " > g.text > text.name").first().click();
+  await expect(list("Properties")).toHaveText(["released: String", "tagline: String", "title: String"]);
+  await expect(list("Relationships")).toHaveText(["ACTED_IN ← Person"]);
+  await list("Relationships").locator("a.jump").first().click();
+  await settle(page);
+  await expect(list("Joins")).toHaveText(["Person → Movie"]);
+  expect(errors).toEqual([]);
+});
+
 test.describe("shop data model", () => {
   test.skip(!maps.includes("shop"), "no shop map");
 
