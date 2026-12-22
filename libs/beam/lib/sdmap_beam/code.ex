@@ -246,9 +246,10 @@ defmodule SdmapBeam.Code do
   @typedoc """
   A function: its name and arity as in the file, its first line (`nil`
   if the file records none) and its calls in the order of the code, each
-  as often as the code makes it.
+  as often as the code makes it, and its `control_flow` if asked for.
   """
   @type function_code :: %{
+          optional(:control_flow) => map(),
           name: String.t(),
           arity: non_neg_integer(),
           line: pos_integer() | nil,
@@ -261,26 +262,60 @@ defmodule SdmapBeam.Code do
   @doc """
   The functions of a module in the order of its code. Needs the atom table
   (`SdmapBeam.Atoms.read/1`) to name them.
-  """
-  @spec read(%{String.t() => binary()}, SdmapBeam.Atoms.t()) ::
-          {:ok, [function_code()]} | {:error, reason()}
-  def read(%{"Code" => code} = chunks, atoms) do
-    atoms = List.to_tuple(atoms)
 
-    with {:ok, instructions} <- instructions(code),
+  With the option `control_flow: :elixir` or `:erlang` (the language of
+  the module), each function also has its `control_flow`
+  (`SdmapBeam.ControlFlow.build/2`).
+  """
+  @spec read(%{String.t() => binary()}, SdmapBeam.Atoms.t(), keyword()) ::
+          {:ok, [function_code()]} | {:error, reason()}
+  def read(chunks, atoms, opts \\ [])
+
+  def read(%{"Code" => code} = chunks, atoms, opts) do
+    atoms = List.to_tuple(atoms)
+    language = Keyword.get(opts, :control_flow)
+
+    with {:ok, instructions} <- instructions(code, language != nil),
          {:ok, imports} <- imports(chunks, atoms),
          {:ok, funs} <- funs(chunks),
          {:ok, lines} <- Lines.items(chunks),
-         {:ok, functions, labels} <- functions(instructions, atoms, List.to_tuple(lines)) do
-      resolve(functions, labels, imports, funs)
+         lines = List.to_tuple(lines),
+         {:ok, functions, labels} <- functions(instructions, atoms, lines),
+         {:ok, functions} <- resolve(functions, labels, imports, funs) do
+      tables = %{atoms: atoms, imports: imports, funs: funs, labels: labels, lines: lines}
+      flows(functions, tables, language)
     end
   end
 
-  def read(_chunks, _atoms), do: {:error, {:missing_chunk, "Code"}}
+  def read(_chunks, _atoms, _opts), do: {:error, {:missing_chunk, "Code"}}
+
+  defp flows(functions, _tables, nil),
+    do: {:ok, Enum.map(functions, &Map.drop(&1, [:code, :clause]))}
+
+  defp flows(functions, tables, language) do
+    Enum.reduce_while(functions, {:ok, []}, fn f, {:ok, acc} ->
+      ctx =
+        Map.merge(tables, %{clause: f.clause, line: f.line, arity: f.arity, language: language})
+
+      case SdmapBeam.ControlFlow.build(f.code, ctx) do
+        {:ok, flow} ->
+          f = f |> Map.drop([:code, :clause]) |> Map.put(:control_flow, flow)
+          {:cont, {:ok, [f | acc]}}
+
+        error ->
+          {:halt, error}
+      end
+    end)
+    |> case do
+      {:ok, functions} -> {:ok, Enum.reverse(functions)}
+      error -> error
+    end
+  end
 
   ## Instructions
 
-  defp instructions(<<header_size::32, rest::binary>>) when header_size <= byte_size(rest) do
+  defp instructions(<<header_size::32, rest::binary>>, all?)
+       when header_size <= byte_size(rest) do
     <<header::binary-size(^header_size), stream::binary>> = rest
 
     case header do
@@ -288,26 +323,27 @@ defmodule SdmapBeam.Code do
         {:error, {:unknown_opcode, max_opcode}}
 
       <<0::32, _max_opcode::32, _labels::32, _funs::32, _::binary>> ->
-        decode(stream, [])
+        decode(stream, all?, [])
 
       _ ->
         {:error, :malformed}
     end
   end
 
-  defp instructions(_code), do: {:error, :malformed}
+  defp instructions(_code, _all?), do: {:error, :malformed}
 
-  defp decode(<<>>, acc), do: {:ok, Enum.reverse(acc)}
-  defp decode(<<@int_code_end, _::binary>>, acc), do: {:ok, Enum.reverse(acc)}
+  defp decode(<<>>, _all?, acc), do: {:ok, Enum.reverse(acc)}
+  defp decode(<<@int_code_end, _::binary>>, _all?, acc), do: {:ok, Enum.reverse(acc)}
 
-  defp decode(<<opcode, rest::binary>>, acc)
+  defp decode(<<opcode, rest::binary>>, all?, acc)
        when opcode >= 1 and opcode <= tuple_size(@arities) do
     with {:ok, operands, rest} <- operands(elem(@arities, opcode - 1), rest, []) do
-      decode(rest, keep(opcode, operands, acc))
+      acc = if all?, do: [{opcode, operands} | acc], else: keep(opcode, operands, acc)
+      decode(rest, all?, acc)
     end
   end
 
-  defp decode(<<opcode, _::binary>>, _acc), do: {:error, {:unknown_opcode, opcode}}
+  defp decode(<<opcode, _::binary>>, _all?, _acc), do: {:error, {:unknown_opcode, opcode}}
 
   defp operands(0, rest, acc), do: {:ok, Enum.reverse(acc), rest}
 
@@ -315,7 +351,8 @@ defmodule SdmapBeam.Code do
     with {:ok, operand, rest} <- Compact.operand(rest), do: operands(n - 1, rest, [operand | acc])
   end
 
-  # Only the instructions that name functions, labels and lines are kept.
+  # Without the control flow, only the instructions that name functions,
+  # labels and lines are kept.
   defp keep(opcode, operands, acc)
        when opcode in [@label, @func_info, @make_fun2, @make_fun3, @line] or
               opcode in @calls or opcode in @calls_ext,
@@ -329,12 +366,12 @@ defmodule SdmapBeam.Code do
   # with the calls still naming labels, imports and anonymous functions,
   # and a map from each label to the function it belongs to.
   defp functions(instructions, atoms, lines) do
-    initial = %{current: nil, line: nil, functions: [], labels: %{}}
+    initial = %{current: nil, line: nil, label: nil, functions: [], labels: %{}}
 
     instructions
     |> Enum.reduce_while({:ok, initial}, fn instruction, {:ok, state} ->
       case step(instruction, state, atoms, lines) do
-        {:ok, state} -> {:cont, {:ok, state}}
+        {:ok, state} -> {:cont, {:ok, record(instruction, state)}}
         error -> {:halt, error}
       end
     end)
@@ -356,16 +393,17 @@ defmodule SdmapBeam.Code do
     with {:ok, name} <- atom(atoms, name) do
       line = if state.line in [nil, 0], do: nil, else: state.line
       state = finish(state)
-      {:ok, %{state | current: %{name: name, arity: arity, line: line, calls: []}}}
+      current = %{name: name, arity: arity, line: line, calls: [], code: [], clause: state.label}
+      {:ok, %{state | current: current}}
     end
   end
 
   defp step({@label, [{0, label}]}, %{current: nil} = state, _atoms, _lines),
-    do: {:ok, %{state | labels: Map.put(state.labels, label, nil)}}
+    do: {:ok, %{state | label: label, labels: Map.put(state.labels, label, nil)}}
 
   defp step({@label, [{0, label}]}, state, _atoms, _lines) do
     %{name: name, arity: arity} = state.current
-    {:ok, %{state | labels: Map.put(state.labels, label, {name, arity})}}
+    {:ok, %{state | label: label, labels: Map.put(state.labels, label, {name, arity})}}
   end
 
   defp step({_opcode, _operands}, %{current: nil}, _atoms, _lines), do: {:error, :malformed}
@@ -382,14 +420,34 @@ defmodule SdmapBeam.Code do
   defp step({@make_fun3, [{0, fun} | _]}, state, _atoms, _lines),
     do: {:ok, add(state, {:fun, fun})}
 
+  # The other instructions are only kept for the control flow.
+  defp step({opcode, _operands}, state, _atoms, _lines)
+       when opcode not in [@label, @func_info, @make_fun2, @make_fun3, @line] and
+              opcode not in @calls and opcode not in @calls_ext,
+       do: {:ok, state}
+
   defp step(_instruction, _state, _atoms, _lines), do: {:error, :malformed}
 
   defp add(state, call), do: update_in(state.current.calls, &[call | &1])
 
+  # The instructions of the current function after its `func_info`.
+  defp record({@func_info, _}, state), do: state
+  defp record(_instruction, %{current: nil} = state), do: state
+  defp record(instruction, state), do: update_in(state.current.code, &[instruction | &1])
+
   defp finish(%{current: nil} = state), do: state
 
+  # The label and line before the next function's `func_info` are not
+  # part of the function.
   defp finish(state) do
-    function = %{state.current | calls: Enum.reverse(state.current.calls)}
+    code = Enum.drop_while(state.current.code, fn {op, _} -> op in [@label, @line] end)
+
+    function = %{
+      state.current
+      | calls: Enum.reverse(state.current.calls),
+        code: Enum.reverse(code)
+    }
+
     %{state | current: nil, functions: [function | state.functions]}
   end
 

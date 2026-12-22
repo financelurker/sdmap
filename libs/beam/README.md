@@ -16,7 +16,8 @@ describes it.
 | `SdmapBeam.Chunks.read/1` | The chunks of a BEAM file |
 | `SdmapBeam.Atoms.read/1` | The atom table (`AtU8`, `Atom`) |
 | `SdmapBeam.Exports.read/2` | The exported functions (`ExpT`) |
-| `SdmapBeam.Code.read/2` | The functions of a module, their first lines and the calls in their code, from the `Code`, `ImpT`, `FunT` and `Line` chunks |
+| `SdmapBeam.Code.read/3` | The functions of a module, their first lines and the calls in their code, from the `Code`, `ImpT`, `FunT` and `Line` chunks; with `control_flow:`, also their control flow |
+| `SdmapBeam.ControlFlow.build/2` | The control flow of a function as a graph in the terms of a UML activity, as the specification's `control_flow` |
 | `SdmapBeam.Lines.files/1` | The source files that the `Line` chunk records |
 | `SdmapBeam.Lines.items/1` | The line numbers that the `Line` chunk records |
 | `SdmapBeam.Term.decode/1` | Erlang's external term format, as in the `Attr` chunk |
