@@ -11,7 +11,7 @@ defmodule SdmapMapReferences.MixProject do
     [
       app: :sdmap_map_references,
       version: @version,
-      elixir: "~> 1.20",
+      elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description: "References to the maps of other projects for Software Documentation Map.",

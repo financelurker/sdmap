@@ -11,7 +11,7 @@ defmodule SdmapSimilarity.MixProject do
     [
       app: :sdmap_similarity,
       version: @version,
-      elixir: "~> 1.20",
+      elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description: "Similarity of data structures, estimated, for Software Documentation Map.",

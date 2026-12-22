@@ -11,7 +11,7 @@ defmodule SdmapMermaid.MixProject do
     [
       app: :sdmap_mermaid,
       version: @version,
-      elixir: "~> 1.20",
+      elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description: "Mermaid diagram output for Software Documentation Map.",

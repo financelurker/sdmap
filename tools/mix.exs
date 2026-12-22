@@ -8,7 +8,7 @@ defmodule SdmapTools.MixProject do
     [
       app: :sdmap_tools,
       version: "0.0.0-dev",
-      elixir: "~> 1.20",
+      elixir: "~> 1.18",
       deps: deps(),
       dialyzer: [
         plt_local_path: "priv/plts",

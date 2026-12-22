@@ -11,7 +11,7 @@ defmodule SdmapThymeleafSpring.MixProject do
     [
       app: :sdmap_thymeleaf_spring,
       version: @version,
-      elixir: "~> 1.20",
+      elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description:

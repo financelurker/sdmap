@@ -166,9 +166,13 @@ jobs:
           java-version: ${{ env.PETCLINIC_JAVA }}
           cache: maven
           cache-dependency-path: petclinic/pom.xml
+      # The release is built with the oldest Erlang/OTP and Elixir that
+      # docs/installation.md names. The container images below are built with
+      # those in .tool-versions and must give the same map.
       - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
-          version-file: .tool-versions
+          otp-version: "26.2.5.21"
+          elixir-version: "1.18.3-otp-26"
           version-type: strict
       # The runner's Maven instead of ./mvnw, which downloads Maven from
       # Maven Central, and a mirror of Maven Central, because Maven Central
