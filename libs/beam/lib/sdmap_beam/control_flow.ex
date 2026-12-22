@@ -66,6 +66,18 @@ defmodule SdmapBeam.ControlFlow do
   loops; otherwise without it (`== :ok`, `is_map`, `{:ok, _}`). Any other
   condition is `computed`. A condition has at most #{200} characters.
 
+  Calls have `"from"`, what each argument is, a call on a module known
+  only at run time `"on"`, its module, and returns `"value"`, what they
+  return, as the values that the registers hold there: an argument of the
+  function (`%{"parameter" => 0}`), the result of a call or anonymous
+  function (`%{"node" => 3}`), a constant (`%{"constant" => ":ok"}`, also
+  a literal of atoms and integers in tuples and lists, `"…"` for a string
+  or any other literal), a field (`%{"field" => "id", "of" => …}`), a
+  tuple the code builds (`%{"tuple" => […]}`, its values in order), any
+  other value built or computed from others (`%{"computed" => […]}`), one
+  of several by the way taken (`%{"one_of" => […]}`), or `nil`. At most
+  #{6} values and #{4} levels; beyond them, `nil`.
+
   The code is only read. A jump to a label that the function does not
   have gives `{:error, :malformed}`.
   """
@@ -76,6 +88,8 @@ defmodule SdmapBeam.ControlFlow do
   @max_text 200
   @max_pattern 8
   @max_depth 6
+  @max_set 6
+  @max_flow_depth 4
 
   @label 1
   @line 153
@@ -107,6 +121,12 @@ defmodule SdmapBeam.ControlFlow do
   @gc_bifs [124, 125, 152]
   @bif0 9
   @get_map_elements 158
+  @put_list 69
+  @put_tuple2 164
+  @put_map_assoc 154
+  @put_map_exact 155
+  @bs_create_bin 177
+  @swap 169
 
   # Calls by label, by import; the tail calls among them.
   @calls [4, 5, 6]
@@ -173,9 +193,12 @@ defmodule SdmapBeam.ControlFlow do
   label of each anonymous function as tuples by index, the function each
   label belongs to, the line of each line item, the label that the
   function's clauses fail to (before its `func_info`), the line of its
-  `func_info`, its arity and the language of the module.
+  `func_info`, its arity and the language of the module; with them, the
+  literals (`SdmapBeam.Literals`), which constants in the data flow are
+  written from.
   """
   @type context :: %{
+          optional(:literals) => tuple(),
           atoms: tuple(),
           imports: tuple(),
           funs: tuple(),
@@ -282,7 +305,7 @@ defmodule SdmapBeam.ControlFlow do
     blocks = blocks(instructions) ++ failure(ctx, length(instructions))
     at = labels(blocks)
     raw = List.to_tuple(blocks)
-    regs = registers(blocks, at, ctx)
+    {regs, uses} = registers(blocks, at, ctx)
 
     blocks =
       blocks
@@ -310,7 +333,9 @@ defmodule SdmapBeam.ControlFlow do
       real: real,
       resolved: resolved,
       entry: entry,
-      incoming: incoming(blocks, real, resolved, entry)
+      incoming: incoming(blocks, real, resolved, entry),
+      uses: uses,
+      context: ctx
     }
     |> emit(instructions)
     |> truncate()
@@ -886,7 +911,7 @@ defmodule SdmapBeam.ControlFlow do
          next + length(list)}
       end)
 
-    nodes = Enum.reverse([{nil, nil, %{"kind" => "final"}} | nodes])
+    nodes = [{nil, nil, %{"kind" => "final"}} | nodes] |> Enum.reverse() |> with_flow(ctx)
     final = length(nodes) - 1
     ctx = Map.merge(ctx, %{ids: ids, per_block: per_block, final: final})
 
@@ -943,6 +968,163 @@ defmodule SdmapBeam.ControlFlow do
 
   defp with_line({_pos, _line, node}), do: Map.delete(node, "bare")
 
+  ## Data flow
+
+  # The arguments of calls (`from`), the module of a call on a module
+  # known only at run time (`on`) and what returns return (`value`), as
+  # the values the registers prove, with the result of a call or an
+  # anonymous function as the number of its node.
+  defp with_flow(nodes, %{uses: uses, context: ctx}) do
+    index =
+      nodes
+      |> Enum.with_index()
+      |> Enum.reduce(%{}, fn
+        {{pos, _, %{"kind" => "call"}}, n}, acc when pos != nil -> Map.put_new(acc, pos, n)
+        _, acc -> acc
+      end)
+
+    Enum.map(nodes, fn {pos, line, node} ->
+      {pos, line, flow_node(node, Map.get(uses, pos), index, ctx)}
+    end)
+  end
+
+  defp flow_node(%{"kind" => "call"} = node, %{from: from} = use, index, ctx)
+       when not is_map_key(node, "lambda") do
+    node =
+      if from == [],
+        do: node,
+        else: Map.put(node, "from", Enum.map(from, &flow(&1, index, ctx, 0)))
+
+    case Map.fetch(use, :on) do
+      {:ok, on} -> Map.put(node, "on", flow(on, index, ctx, 0))
+      :error -> node
+    end
+  end
+
+  defp flow_node(%{"kind" => "return"} = node, %{returns: value}, index, ctx) do
+    case flow(value, index, ctx, 0) do
+      nil -> node
+      v -> Map.put(node, "value", v)
+    end
+  end
+
+  defp flow_node(node, _use, _index, _ctx), do: node
+
+  # A value in the terms of the specification, or nil where it is not
+  # known; values nested deeper than a few levels are not known either.
+  defp flow(_value, _index, _ctx, depth) when depth > @max_flow_depth, do: nil
+  defp flow({:arg, n}, _index, _ctx, _depth), do: %{"parameter" => n - 1}
+
+  defp flow({:const, {:literal, i}}, _index, ctx, _depth),
+    do: %{"constant" => literal_text(i, ctx) || "…"}
+
+  defp flow({:const, c}, _index, ctx, _depth), do: %{"constant" => constant(c, ctx) || "…"}
+
+  defp flow({:tuple, values}, index, ctx, depth),
+    do: %{"tuple" => Enum.map(values, &flow(&1, index, ctx, depth + 1))}
+
+  defp flow({:call, _kind, _i, pos}, index, _ctx, _depth) do
+    case Map.fetch(index, pos) do
+      {:ok, n} -> %{"node" => n}
+      :error -> nil
+    end
+  end
+
+  defp flow({:field, v, i}, index, ctx, depth) do
+    case flow(v, index, ctx, depth + 1) do
+      nil -> nil
+      of -> %{"field" => atom(ctx, i), "of" => of}
+    end
+  end
+
+  defp flow({kind, v, _x}, index, ctx, depth) when kind in [:elem, :hd, :tl],
+    do: flows(:computed, [v], index, ctx, depth)
+
+  defp flow({:bif, _i, values}, index, ctx, depth),
+    do: flows(:computed, values, index, ctx, depth)
+
+  defp flow({kind, values}, index, ctx, depth) when kind in [:computed, :one_of],
+    do: flows(kind, values, index, ctx, depth)
+
+  defp flow(_value, _index, _ctx, _depth), do: nil
+
+  # Values that are computed from others or one of others: sorted, and
+  # not known past a few, or where one is not known. Constants alone
+  # give no computed value.
+  defp flows(kind, values, index, ctx, depth) do
+    key = Atom.to_string(kind)
+
+    values =
+      values
+      |> Enum.map(&flow(&1, index, ctx, depth + 1))
+      |> Enum.flat_map(fn
+        %{^key => inner} -> inner
+        value -> [value]
+      end)
+      |> Enum.uniq()
+      |> Enum.sort()
+
+    cond do
+      nil in values -> nil
+      length(values) > @max_set -> nil
+      kind == :computed and Enum.all?(values, &is_map_key(&1, "constant")) -> nil
+      kind == :one_of and length(values) == 1 -> hd(values)
+      true -> %{key => values}
+    end
+  end
+
+  # A literal of atoms, integers, tuples and lists as the language writes
+  # it, or nil: a string, a list of integers (which may be one) and any
+  # other term have no text.
+  defp literal_text(i, ctx) do
+    literals = Map.get(ctx, :literals, {})
+
+    with true <- i < tuple_size(literals),
+         encoded = elem(literals, i),
+         true <- byte_size(encoded) <= @max_text * 4,
+         {:ok, term} <- SdmapBeam.Term.decode(encoded),
+         text when is_binary(text) <- term_text(term, ctx),
+         true <- String.length(text) <= @max_text do
+      text
+    else
+      _ -> nil
+    end
+  end
+
+  defp term_text({:atom, name}, ctx), do: atom_text(name, ctx)
+  defp term_text(n, _ctx) when is_integer(n), do: Integer.to_string(n)
+  defp term_text({:tuple, items}, ctx), do: terms_text("{", items, "}", ctx)
+
+  defp term_text(items, ctx) when is_list(items),
+    do: if(Enum.any?(items, &is_integer/1), do: nil, else: terms_text("[", items, "]", ctx))
+
+  defp term_text(_term, _ctx), do: nil
+
+  defp terms_text(open, items, close, ctx) do
+    texts = Enum.map(items, &term_text(&1, ctx))
+    if nil in texts, do: nil, else: open <> Enum.join(texts, ", ") <> close
+  end
+
+  # After truncation, a value that names a node left out is not known.
+  defp cut_flow(node) do
+    node
+    |> Map.new(fn
+      {k, v} when k in ["on", "value"] -> {k, cut(v)}
+      {"from", vs} -> {"from", Enum.map(vs, &cut/1)}
+      kv -> kv
+    end)
+    |> Map.reject(fn {k, v} -> k == "value" and v == nil end)
+  end
+
+  defp cut(value), do: if(beyond?(value), do: nil, else: value)
+
+  defp beyond?(%{"node" => n}), do: n >= @max_nodes
+  defp beyond?(%{"of" => of}), do: beyond?(of)
+  defp beyond?(%{"computed" => vs}), do: Enum.any?(vs, &beyond?/1)
+  defp beyond?(%{"one_of" => vs}), do: Enum.any?(vs, &beyond?/1)
+  defp beyond?(%{"tuple" => vs}), do: Enum.any?(vs, &beyond?/1)
+  defp beyond?(_value), do: false
+
   # The code between a `try` or `catch` and the last `try_end` of the
   # same register before its handler, with the handler's first node.
   defp regions(instructions, nodes, ctx) do
@@ -986,7 +1168,7 @@ defmodule SdmapBeam.ControlFlow do
     kept? = &(&1 < @max_nodes)
 
     %{
-      "nodes" => Enum.take(nodes, @max_nodes),
+      "nodes" => nodes |> Enum.take(@max_nodes) |> Enum.map(&cut_flow/1),
       "edges" => Enum.filter(edges, &(kept?.(&1["from"]) and kept?.(&1["to"]))),
       "regions" =>
         for r <- regions, kept?.(r["handler"]) do
@@ -998,12 +1180,15 @@ defmodule SdmapBeam.ControlFlow do
 
   ## Values in registers
 
-  # For each block, what the registers hold before its last instruction
-  # on every way into it: an argument of the function as it came in
-  # (`{:arg, n}`), the message of a `receive`, a constant
-  # (`{:const, text}`) or a value the code computes (`{:expr, text}`).
-  # Ways back (loops) are followed until nothing changes; the handlers of
-  # exceptions know nothing.
+  # For each block, what the registers hold before its last instruction:
+  # an argument of the function as it came in (`{:arg, n}`), the message
+  # of a `receive`, a constant (`{:const, operand}`), the result of the
+  # call or anonymous function at a place (`{:call, kind, i, pos}`), a
+  # value the code computes from others, or where ways meet, one of the
+  # values they bring (`{:one_of, values}`). Ways back (loops) are
+  # followed until nothing changes; the handlers of exceptions know
+  # nothing. With it, the uses of the calls and returns by their place
+  # (see `use/3`).
   defp registers(blocks, at, ctx) do
     raw = List.to_tuple(blocks)
     args = for i <- 0..(ctx.arity - 1)//1, into: %{}, do: {{:x, i}, {:arg, i + 1}}
@@ -1012,19 +1197,20 @@ defmodule SdmapBeam.ControlFlow do
   end
 
   defp settle_registers(raw, at, ctx, args, handlers, back, round) do
-    {befores, back_outs} = register_pass(raw, at, ctx, args, handlers, back)
-    next = Map.merge(back_outs, back, fn _t, new, old -> meet(new, old) end)
+    {befores, back_outs, uses} = register_pass(raw, at, ctx, args, handlers, back)
+    next = Map.merge(back_outs, back, fn _t, new, old -> join(new, old) end)
 
     cond do
       next == back ->
-        befores
+        {befores, uses}
 
       round < 20 ->
         settle_registers(raw, at, ctx, args, handlers, next, round + 1)
 
       true ->
         unknown = Map.new(next, fn {t, _} -> {t, %{}} end)
-        elem(register_pass(raw, at, ctx, args, handlers, unknown), 0)
+        {befores, _outs, uses} = register_pass(raw, at, ctx, args, handlers, unknown)
+        {befores, uses}
     end
   end
 
@@ -1034,7 +1220,7 @@ defmodule SdmapBeam.ControlFlow do
     count = tuple_size(raw)
 
     0..(count - 1)//1
-    |> Enum.reduce({%{}, %{}, %{}}, fn i, {ins, befores, outs} ->
+    |> Enum.reduce({%{}, %{}, %{}, %{}}, fn i, {ins, befores, outs, uses} ->
       b = elem(raw, i)
 
       state =
@@ -1047,34 +1233,93 @@ defmodule SdmapBeam.ControlFlow do
         end
 
       if state == nil,
-        do: {ins, befores, outs},
-        else: register_block(b, i, state, {ins, befores, outs}, count, at, ctx)
+        do: {ins, befores, outs, uses},
+        else: register_block(b, i, state, {ins, befores, outs, uses}, count, at, ctx)
     end)
-    |> then(fn {_ins, befores, outs} -> {befores, outs} end)
+    |> then(fn {_ins, befores, outs, uses} -> {befores, outs, uses} end)
   end
 
-  defp register_block(b, i, state, {ins, befores, outs}, count, at, ctx) do
+  defp register_block(b, i, state, {ins, befores, outs, uses}, count, at, ctx) do
     {init, last} = Enum.split(b.instrs, -1)
-    before = Enum.reduce(init, state, fn {_, _, instr}, regs -> transfer(instr, regs, ctx) end)
-    out = Enum.reduce(last, before, fn {_, _, instr}, regs -> transfer(instr, regs, ctx) end)
+    {before, uses} = Enum.reduce(init, {state, uses}, &step(&1, &2, ctx))
+    {out, uses} = Enum.reduce(last, {before, uses}, &step(&1, &2, ctx))
 
     {ins, outs} =
       for t <- raw_ways(b, i, count, at, ctx), reduce: {ins, outs} do
-        {ins, outs} when t > i -> {Map.update(ins, t, out, &meet(&1, out)), outs}
-        {ins, outs} -> {ins, Map.update(outs, t, out, &meet(&1, out))}
+        {ins, outs} when t > i -> {Map.update(ins, t, out, &join(&1, out)), outs}
+        {ins, outs} -> {ins, Map.update(outs, t, out, &join(&1, out))}
       end
 
-    {ins, Map.put(befores, i, before), outs}
+    {ins, Map.put(befores, i, before), outs, uses}
   end
 
-  # The state at the head of a loop: what the way in and the ways back
-  # agree on.
-  defp back_in(state, back, i), do: meet(state, Map.get(back, i))
+  defp step({pos, _line, instr}, {regs, uses}, ctx) do
+    uses =
+      case use(instr, pos, regs) do
+        nil -> uses
+        use -> Map.put(uses, pos, use)
+      end
+
+    {transfer(instr, pos, regs, ctx), uses}
+  end
+
+  # What a call is given (`from`: the arguments in x0, x1, …; `on`: the
+  # module of an `apply`, after them), and what a return or a tail call
+  # returns (`returns`).
+  defp use({op, [{0, arity}, target | _]}, pos, regs)
+       when (op in @calls or op in @calls_ext) and arity <= 255 do
+    use = %{from: arguments(regs, arity)}
+    if op in @tail, do: Map.put(use, :returns, result(target, pos)), else: use
+  end
+
+  defp use({op, [{0, arity} | _]}, pos, regs) when op in [@apply, @apply_last] and arity <= 255 do
+    use = %{from: arguments(regs, arity), on: Map.get(regs, {:x, arity})}
+    if op == @apply_last, do: Map.put(use, :returns, {:call, :apply, nil, pos}), else: use
+  end
+
+  defp use({@return, []}, _pos, regs), do: %{returns: Map.get(regs, {:x, 0})}
+  defp use(_instruction, _pos, _regs), do: nil
+
+  defp arguments(regs, arity), do: for(n <- 0..(arity - 1)//1, do: Map.get(regs, {:x, n}))
+
+  defp result({5, label}, pos), do: {:call, :label, label, pos}
+  defp result({0, i}, pos), do: {:call, :import, i, pos}
+  defp result(_target, _pos), do: nil
+
+  # The state at the head of a loop: the way in joined with the ways back.
+  defp back_in(state, back, i), do: join(state, Map.get(back, i))
 
   defp handlers_of(blocks, at), do: Enum.flat_map(blocks, &handlers(&1, at))
 
-  defp meet(a, nil), do: a
-  defp meet(a, b), do: Map.filter(a, fn {k, v} -> Map.get(b, k) == v end)
+  # Where ways meet, a register keeps a value only if every way brings
+  # one: the same, or one of a few by the way taken.
+  defp join(a, nil), do: a
+
+  defp join(a, b) do
+    for {k, v} <- a,
+        w = Map.get(b, k),
+        w != nil,
+        value = either(v, w),
+        value != nil,
+        into: %{},
+        do: {k, value}
+  end
+
+  defp either(v, v), do: v
+  defp either(v, w), do: bounded(:one_of, members(v, :one_of) ++ members(w, :one_of))
+
+  defp members({kind, values}, kind) when is_list(values), do: values
+  defp members(value, _kind), do: [value]
+
+  defp bounded(kind, values) do
+    values = values |> Enum.uniq() |> Enum.sort()
+
+    cond do
+      nil in values -> nil
+      length(values) > @max_set -> nil
+      true -> {kind, values}
+    end
+  end
 
   defp raw_ways(%{failure: _}, _i, _count, _at, _ctx), do: []
 
@@ -1117,7 +1362,56 @@ defmodule SdmapBeam.ControlFlow do
     for {5, l} <- operands, t = Map.get(at, l), do: t
   end
 
+  # The results of calls and anonymous functions name their place.
+  defp transfer({op, [_arity, target | _] = operands}, pos, regs, _ctx) when op in [4, 7],
+    do: regs |> y_only() |> forget(operands) |> put({:x, 0}, result(target, pos))
+
+  defp transfer({@apply, _}, pos, regs, _ctx),
+    do: regs |> y_only() |> put({:x, 0}, {:call, :apply, nil, pos})
+
+  defp transfer({@make_fun2, [{0, i}]}, pos, regs, _ctx),
+    do: regs |> y_only() |> put({:x, 0}, {:call, :fun, i, pos})
+
+  defp transfer({@make_fun3, [{0, i}, dst | _]}, pos, regs, _ctx),
+    do: put(regs, register(dst), {:call, :fun, i, pos})
+
+  defp transfer(instruction, _pos, regs, ctx), do: transfer(instruction, regs, ctx)
+
   defp transfer({@move, [src, dst]}, regs, _ctx), do: put(regs, register(dst), held(src, regs))
+
+  defp transfer({@swap, [a, b]}, regs, _ctx) do
+    {x, y} = {held(a, regs), held(b, regs)}
+    regs |> forget([a, b]) |> put(register(a), y) |> put(register(b), x)
+  end
+
+  # Terms the code builds: what they are built from.
+  defp transfer({@put_list, [head, tail, dst]}, regs, _ctx),
+    do: put(regs, register(dst), built([head, tail], regs))
+
+  defp transfer({@put_tuple2, [dst, {:list, elements}]}, regs, _ctx) do
+    tuple = if length(elements) <= @max_set, do: {:tuple, Enum.map(elements, &held(&1, regs))}
+    put(regs, register(dst), tuple)
+  end
+
+  defp transfer({op, [_fail, src, dst, _live, {:list, pairs}]}, regs, _ctx)
+       when op in [@put_map_assoc, @put_map_exact] do
+    values = pairs |> Enum.drop(1) |> Enum.take_every(2)
+    base = if register(src), do: [src], else: []
+    regs |> forget([dst]) |> put(register(dst), built(base ++ values, regs))
+  end
+
+  defp transfer(
+         {@bs_create_bin, [_fail, _alloc, _live, _unit, dst, {:list, segments}]},
+         regs,
+         ctx
+       ) do
+    parts =
+      for [{2, type}, _seg, _unit, _flags, src, _size] <- Enum.chunk_every(segments, 6),
+          atom(ctx, type) != "string",
+          do: src
+
+    regs |> forget([dst]) |> put(register(dst), built(parts, regs))
+  end
 
   defp transfer({@get_tuple_element, [src, {_, n}, dst]}, regs, _ctx) when is_integer(n),
     do: put(regs, register(dst), derived(:elem, src, n, regs))
@@ -1148,22 +1442,17 @@ defmodule SdmapBeam.ControlFlow do
        when op in @tests or op in [@select_val, @select_tuple_arity],
        do: regs
 
-  defp transfer({@trim, _}, regs, _ctx), do: y_only(regs)
+  # `trim n`: the first n y registers go, the others move down.
+  defp transfer({@trim, [{0, n} | _]}, regs, _ctx) do
+    for {{kind, i} = reg, v} <- regs, kind == :x or i >= n, into: %{} do
+      if kind == :y, do: {{:y, i - n}, v}, else: {reg, v}
+    end
+  end
+
   defp transfer({@loop_rec, _}, regs, _ctx), do: Map.put(regs, {:x, 0}, :message)
 
   defp transfer({op, _}, regs, _ctx) when op in [@wait, @wait_timeout, @timeout],
     do: y_only(regs)
-
-  defp transfer({op, [_arity, target | _] = operands}, regs, _ctx) when op in [4, 7] do
-    call =
-      case target do
-        {5, label} -> {:call, :label, label}
-        {0, i} -> {:call, :import, i}
-        _ -> nil
-      end
-
-    regs |> y_only() |> forget(operands) |> put({:x, 0}, call)
-  end
 
   defp transfer({op, operands}, regs, _ctx) when op in @x_clobbering,
     do: regs |> y_only() |> forget(operands)
@@ -1180,6 +1469,15 @@ defmodule SdmapBeam.ControlFlow do
   defp transfer({_op, operands}, regs, _ctx), do: forget(regs, operands)
 
   defp y_only(regs), do: Map.filter(regs, fn {{kind, _}, _} -> kind == :y end)
+
+  # A term built from the values of operands, or nil if one is unknown.
+  defp built(operands, regs) do
+    values = Enum.map(operands, &held(&1, regs))
+
+    if nil in values,
+      do: nil,
+      else: bounded(:computed, Enum.flat_map(values, &members(&1, :computed)))
+  end
 
   defp bif(_regs, _i, []), do: throw(:malformed)
 
@@ -1205,6 +1503,11 @@ defmodule SdmapBeam.ControlFlow do
   defp depth({:tl, v, _}, d), do: depth(v, d + 1)
   defp depth({:field, v, _}, d), do: depth(v, d + 1)
   defp depth({:bif, _, vs}, d), do: vs |> Enum.map(&depth(&1, d + 1)) |> Enum.max(fn -> d end)
+
+  defp depth({kind, vs}, d) when kind in [:computed, :tuple],
+    do: vs |> Enum.map(&depth(&1, d + 1)) |> Enum.max(fn -> d end)
+
+  defp depth({:one_of, vs}, d), do: vs |> Enum.map(&depth(&1, d)) |> Enum.max(fn -> d end)
   defp depth(_value, d), do: d
 
   defp derived(kind, src, x, regs) do
@@ -1236,7 +1539,8 @@ defmodule SdmapBeam.ControlFlow do
   end
 
   defp constant_operand?({2, i}) when is_integer(i), do: true
-  defp constant_operand?({1, v}) when is_integer(v) and v < 1 <<< 15, do: true
+  defp constant_operand?({1, _v}), do: true
+  defp constant_operand?({:literal, i}) when is_integer(i), do: true
   defp constant_operand?(_operand), do: false
 
   ## Values as text
@@ -1248,14 +1552,14 @@ defmodule SdmapBeam.ControlFlow do
   defp render(:message, _ctx), do: "message"
   defp render({:const, operand}, ctx), do: constant(operand, ctx)
 
-  defp render({:call, :label, label}, ctx) do
+  defp render({:call, :label, label, _pos}, ctx) do
     case Map.get(ctx.labels, label) do
       {name, arity} -> call_text(nil, name, arity, ctx)
       _ -> nil
     end
   end
 
-  defp render({:call, :import, i}, ctx) do
+  defp render({:call, :import, i, _pos}, ctx) do
     {module, name, arity} = imported(ctx, i)
     call_text(module, name, arity, ctx)
   end
@@ -1264,6 +1568,14 @@ defmodule SdmapBeam.ControlFlow do
     case render(v, ctx) do
       nil -> nil
       text -> part_text(kind, text, x, ctx)
+    end
+  end
+
+  # Where ways bring different values, the text they agree on.
+  defp render({:one_of, values}, ctx) do
+    case values |> Enum.map(&render(&1, ctx)) |> Enum.uniq() do
+      [text] -> text
+      _ -> nil
     end
   end
 

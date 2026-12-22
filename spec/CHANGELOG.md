@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A source can have parts, such as the artifacts of a project with several
   modules: each is an entry of its own in the snapshot and in the map, with
   the id `<source>/<part>`. Snapshots and maps without parts are unchanged.
+- Data flow: the value `tuple`, a fixed group of values that the code
+  builds and passes on as one value, in their order, such as a tuple in
+  Erlang, Elixir or Python.
+- BEAM data flow: the `call` nodes of Erlang and Elixir functions have
+  `from`, where each argument comes from, and a call on a module known
+  only at run time has `on`, the module; `return` nodes have `value`.
+  Constants are integers, atoms and literals of them in tuples and lists
+  as the language writes them; strings and other literals stay `…`. The
+  example of an OTP release shows them.
 - BEAM components: a module that implements the behaviour of an OTP
   process or application (`gen_server`, `GenServer`, `supervisor`,
   `application`, …) or a behaviour of a unit of the map is represented by

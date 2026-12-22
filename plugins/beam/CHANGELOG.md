@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The control flow of a function has its data flow: each call where its
+  arguments come from (`from`), a call on a module known only at run
+  time its module (`on`), and each return what it returns (`value`).
+  The BEAM files are read on all schedulers, so the analyzer takes less
+  time than before despite the extra work.
+
 - A module with a behaviour of an OTP process or application, such as
   `GenServer`, or a behaviour that the release defines, such as
   `SdmapSdk.Analyzer` in SDMap's own release, is represented by a

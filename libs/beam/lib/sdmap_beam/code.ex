@@ -26,7 +26,7 @@ defmodule SdmapBeam.Code do
   opcode is reported as `{:unknown_opcode, n}`.
   """
 
-  alias SdmapBeam.{Compact, Lines}
+  alias SdmapBeam.{Compact, Lines, Literals}
 
   # Operands per opcode, from opcode 1 on; derived from genop.tab of
   # Erlang/OTP 29 (Apache-2.0).
@@ -292,7 +292,7 @@ defmodule SdmapBeam.Code do
          {:ok, functions, labels} <- functions(instructions, atoms, lines),
          {:ok, functions} <- resolve(functions, labels, imports, funs, atoms) do
       tables = %{atoms: atoms, imports: imports, funs: funs, labels: labels, lines: lines}
-      flows(functions, tables, language)
+      flows(functions, Map.put(tables, :chunks, chunks), language)
     end
   end
 
@@ -327,6 +327,9 @@ defmodule SdmapBeam.Code do
     do: {:ok, Enum.map(functions, &Map.drop(&1, [:code, :clause]))}
 
   defp flows(functions, tables, language) do
+    {chunks, tables} = Map.pop(tables, :chunks)
+    tables = Map.put(tables, :literals, literals(chunks))
+
     Enum.reduce_while(functions, {:ok, []}, fn f, {:ok, acc} ->
       ctx =
         Map.merge(tables, %{clause: f.clause, line: f.line, arity: f.arity, language: language})
@@ -343,6 +346,15 @@ defmodule SdmapBeam.Code do
     |> case do
       {:ok, functions} -> {:ok, Enum.reverse(functions)}
       error -> error
+    end
+  end
+
+  # The literals of the file; none where they cannot be read, so that
+  # constants in the data flow stay `…`.
+  defp literals(chunks) do
+    case Literals.read(chunks) do
+      {:ok, literals} -> literals
+      {:error, _} -> {}
     end
   end
 

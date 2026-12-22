@@ -20,7 +20,7 @@ describes it.
 | `SdmapBeam.Code.instructions/3` | The instructions of one function |
 | `SdmapBeam.Callbacks.read/2` | The callbacks of a behaviour, optional ones and macros, from the code of `behaviour_info/1` and the literals it returns |
 | `SdmapBeam.Literals.read/1` | The literal table (`LitT`), uncompressed or inflated with zlib up to the size it states, at most 64 MiB |
-| `SdmapBeam.ControlFlow.build/2` | The control flow of a function as a graph in the terms of a UML activity, as the specification's `control_flow` |
+| `SdmapBeam.ControlFlow.build/2` | The control flow of a function as a graph in the terms of a UML activity, with the data flow of its calls and returns, as the specification's `control_flow` |
 | `SdmapBeam.Lines.files/1` | The source files that the `Line` chunk records |
 | `SdmapBeam.Lines.items/1` | The line numbers that the `Line` chunk records |
 | `SdmapBeam.Term.decode/1` | Erlang's external term format, as in the `Attr` chunk |
