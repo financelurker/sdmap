@@ -402,6 +402,106 @@ defmodule SdmapJpa.AnalyzerTest do
              Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "io.sdmap.cb.OrderLine"))
   end
 
+  # The associations of an entity of the shop app, with its class and
+  # members changed by `fun`.
+  defp associations(key, fun) do
+    elements = Enum.map(shop_elements(), fun)
+    id = Enum.find(elements, &(&1.type == "unit" and &1.key == key)).id
+    c = analyze(input(shop(), elements))
+    Enum.find(c.enrichments, &(&1.element == id)).attributes["jpa"]["associations"]
+  end
+
+  defp jpa(simple, values \\ %{}),
+    do: %{"type" => "jakarta.persistence." <> simple, "values" => values}
+
+  defp cascade(names), do: for(n <- names, do: %{"enum" => "CascadeType", "constant" => n})
+
+  @order "io.sdmap.shop.order.PurchaseOrder"
+  @account "io.sdmap.shop.order.CustomerAccount"
+
+  test "an entity names the associations that cascade, also Hibernate's and those embedded" do
+    embeddable = "io.sdmap.shop.order.OrderAudit"
+    hibernate = "org.hibernate.annotations.Cascade"
+    to_one = &%{"name" => &1, "type" => @account, "annotations" => &2}
+
+    found =
+      associations(@order, fn
+        %{key: @order} = e ->
+          fields = [
+            to_one.("plain", [jpa("ManyToOne")]),
+            to_one.("detached", [jpa("ManyToOne", %{"cascade" => cascade(["DETACH"])})]),
+            to_one.("own", [
+              jpa("ManyToOne"),
+              %{"type" => hibernate, "values" => %{"value" => cascade(~w(SAVE_UPDATE DELETE))}}
+            ]),
+            %{"name" => "details", "type" => embeddable, "annotations" => []}
+          ]
+
+          put_in(e.attributes["fields"], e.attributes["fields"] ++ fields)
+
+        %{key: ^embeddable, type: "unit"} = e ->
+          field = to_one.("payer", [jpa("OneToOne", %{"orphanRemoval" => true})])
+
+          %{
+            e
+            | attributes:
+                Map.merge(e.attributes, %{
+                  "annotations" => [jpa("Embeddable")],
+                  "fields" => [field]
+                })
+          }
+
+        e ->
+          e
+      end)
+
+    assert %{"field" => "details.payer", "orphan_removal" => true, "target" => @account} in found
+
+    assert %{"cascade" => ~w(MERGE PERSIST REMOVE), "field" => "own", "target" => @account} in found
+
+    refute Enum.any?(found, &(&1["field"] in ["plain", "detached"]))
+  end
+
+  test "an association annotated on the getter cascades" do
+    carrier = "io.sdmap.shop.shipping.Carrier"
+    unit = Enum.find(shop_elements(), &(&1.type == "unit" and &1.key == carrier))
+
+    getter =
+      Element.new("function", unit.source, carrier <> "#getOwner()L" <> @account <> ";",
+        parent: unit.id,
+        attributes: %{
+          "returns" => @account,
+          "parameters" => [],
+          "annotations" => [jpa("ManyToOne", %{"cascade" => cascade(["ALL"])})]
+        }
+      )
+
+    c = analyze(input(shop(), [getter | shop_elements()]))
+    jpa = Enum.find(c.enrichments, &(&1.element == unit.id)).attributes["jpa"]
+
+    assert jpa["associations"] == [
+             %{"cascade" => ["ALL"], "field" => "owner", "target" => @account}
+           ]
+  end
+
+  test "reads orm.xml where Spring Boot's plugins put it, in META-INF of the JAR" do
+    {:ok, files} = :zip.extract(shop(), [:memory])
+
+    moved =
+      for {name, content} <- files do
+        name = to_string(name)
+
+        {String.to_charlist(
+           String.replace_prefix(name, "BOOT-INF/classes/META-INF/", "META-INF/")
+         ), content}
+      end
+
+    assert Enum.any?(moved, &(elem(&1, 0) == ~c"META-INF/orm.xml"))
+    {:ok, {_, bytes}} = :zip.create(~c"app.jar", moved, [:memory])
+    elements = shop_elements()
+    assert maps(analyze(input(bytes, elements)), elements) == maps(analyze(input()), elements)
+  end
+
   test "an inverse one-to-one relation has no column in its entity's table" do
     one_to_one = %{"type" => "jakarta.persistence.OneToOne", "values" => %{"mappedBy" => "order"}}
 

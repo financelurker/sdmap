@@ -5,10 +5,14 @@ defmodule SdmapSpring.Cascades do
   @moduledoc """
   The entities that JPA cascades an access to: an access that persists,
   updates or removes objects of an entity does the same to the objects
-  its associations (`@OneToOne`, `@OneToMany`, `@ManyToOne`,
-  `@ManyToMany`, of `jakarta.persistence` or `javax.persistence`) reach,
-  where the association says so, and writes their tables, so their
-  callbacks run there too.
+  its associations reach, where the association says so, and writes their
+  tables, so their callbacks run there too. The associations are those
+  that the `jpa` analyzer puts on the entity (`associations` of the
+  attribute `jpa`), from annotations and XML.
+
+  Each of these events also writes the join and collection tables of the
+  entity's own to-many fields (`@ManyToMany`, `@ElementCollection` …),
+  which need no cascade.
 
   | Event | Cascades along an association with |
   |---|---|
@@ -18,16 +22,13 @@ defmodule SdmapSpring.Cascades do
   | `load` | never (fetching is not cascading) |
 
   Cascades go on from the entities reached, each entity and event once,
-  so a circle of associations ends. The fields are those of the entity
-  and its super classes (`SdmapSpring.Java.fields/2`); the target is the
-  field's class or its collection's element type, and its concrete
-  entities are those of `SdmapSpring.Lifecycle.entities/2`.
+  so a circle of associations ends. The concrete entities of a target are
+  those of `SdmapSpring.Lifecycle.entities/2`.
   """
 
   alias SdmapSpring.{Java, Lifecycle}
 
-  @packages ["jakarta.persistence.", "javax.persistence."]
-  @associations ~w(OneToOne OneToMany ManyToOne ManyToMany)
+  @changes ~w(persist update remove)
   @max_depth 16
 
   @typedoc "An access: its kind, the method, the table and its attributes."
@@ -36,22 +37,32 @@ defmodule SdmapSpring.Cascades do
   @doc """
   The accesses of cascades from `access`: for each concrete entity that
   the cascades of its `lifecycle` reach, a `writes` of each of its
-  tables (`tables`, by class name) with the events cascaded to it,
-  heuristic if the access is. None for an access without `lifecycle`.
+  tables (`tables`, by class name) with the events cascaded to it, and,
+  for it and the entities of `access`, a `writes` of the tables of their
+  to-many fields (`collections`, by class name); heuristic if the access
+  is. None for an access without `lifecycle`.
   """
-  @spec accesses(access(), Java.t(), Lifecycle.entities(), %{String.t() => [String.t()]}) ::
-          [access()]
-  def accesses({_type, method, _table, attrs}, java, lifecycles, tables) do
+  @spec accesses(access(), Java.t(), Lifecycle.entities(), tables, tables) :: [access()]
+        when tables: %{String.t() => [String.t()]}
+  def accesses({_type, method, _table, attrs}, java, lifecycles, tables, collections) do
     start = for %{"entity" => e, "events" => events} <- attrs["lifecycle"] || [], do: {e, events}
+    reached = reach(start, java, lifecycles)
+    base = Map.take(attrs, ["heuristic"])
 
-    for {entity, events} <- reach(start, java, lifecycles),
-        table <- Map.get(tables, entity, []),
-        do: {"writes", method, table, cascaded_attrs(attrs, entity, events)}
-  end
+    cascaded =
+      for {entity, events} <- reached, table <- Map.get(tables, entity, []) do
+        lifecycle = [%{"entity" => entity, "events" => events}]
+        {"writes", method, table, Map.put(base, "lifecycle", lifecycle)}
+      end
 
-  defp cascaded_attrs(attrs, entity, events) do
-    lifecycle = %{"lifecycle" => [%{"entity" => entity, "events" => events}]}
-    if attrs["heuristic"] == true, do: Map.put(lifecycle, "heuristic", true), else: lifecycle
+    collected =
+      for {entity, events} <- start ++ reached,
+          Enum.any?(events, &(&1 in @changes)),
+          table <- Map.get(collections, entity, []),
+          uniq: true,
+          do: {"writes", method, table, base}
+
+    cascaded ++ collected
   end
 
   @doc """
@@ -103,38 +114,22 @@ defmodule SdmapSpring.Cascades do
   # The classes that the associations of an entity reach, each with the
   # events cascaded to it from `events`, by field name.
   defp targets(java, entity, events) do
-    case java.types[entity] do
-      nil ->
-        []
+    associations =
+      case java.types[entity] do
+        %{attributes: %{"jpa" => %{"associations" => associations}}} -> associations
+        _ -> []
+      end
 
-      class ->
-        for {_name, field} <- java |> Java.fields(class) |> Enum.sort(),
-            association = association(field),
-            association != nil,
-            cascaded = cascaded(association, events),
-            cascaded != [],
-            target = Java.element_type(field),
-            is_binary(target),
-            do: {target, cascaded}
-    end
-  end
-
-  defp association(field) do
-    Enum.find(field["annotations"] || [], fn
-      %{"type" => type} when is_binary(type) ->
-        Enum.any?(@packages, fn p -> Enum.any?(@associations, &(type == p <> &1)) end)
-
-      _ ->
-        false
-    end)
+    for %{"target" => target} = association <- associations,
+        cascaded = cascaded(association, events),
+        cascaded != [],
+        do: {target, cascaded}
   end
 
   defp cascaded(association, events) do
-    types =
-      for %{"constant" => c} <- Java.values(association, "cascade"), into: MapSet.new(), do: c
-
-    orphans? = true in Java.values(association, "orphanRemoval")
-    any? = &Enum.any?(&1, fn t -> MapSet.member?(types, t) end)
+    types = association["cascade"] || []
+    orphans? = association["orphan_removal"] == true
+    any? = &Enum.any?(&1, fn t -> t in types end)
 
     events
     |> Enum.flat_map(fn

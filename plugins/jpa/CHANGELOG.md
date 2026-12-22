@@ -128,6 +128,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An entity names its associations that cascade or remove orphans
+  (`associations` of the attribute `jpa`), from annotations on fields and
+  getters, in embeddables, Hibernate's `@Cascade` and `orm.xml`.
+- `orm.xml` and the files that `persistence.xml` names are found where
+  Spring Boot's plugins put them, in `META-INF` at the root of the JAR.
 - With `metadata-complete` in `orm.xml`, callback annotations on the
   methods of the class no longer count.
 

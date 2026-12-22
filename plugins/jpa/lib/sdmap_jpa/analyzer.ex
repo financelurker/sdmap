@@ -105,6 +105,16 @@ defmodule SdmapJpa.Analyzer do
 
   @packages ["jakarta.persistence.", "javax.persistence."]
   @to_one ["ManyToOne", "OneToOne"]
+  @to_many ["OneToMany", "ManyToMany"]
+  # The cascades that change data, by the names of JPA and Hibernate.
+  @cascades %{
+    "ALL" => ["ALL"],
+    "PERSIST" => ["PERSIST"],
+    "MERGE" => ["MERGE"],
+    "REMOVE" => ["REMOVE"],
+    "DELETE" => ["REMOVE"],
+    "SAVE_UPDATE" => ["MERGE", "PERSIST"]
+  }
   @jpa_groups [
     "jakarta.persistence",
     "javax.persistence",
@@ -341,6 +351,7 @@ defmodule SdmapJpa.Analyzer do
                 compact(%{
                   "entity" => entity_name(class),
                   "table" => table_of(mappings),
+                  "associations" => associations(class, ctx),
                   "named_queries" => named_queries(class)
                 })
             }
@@ -509,18 +520,24 @@ defmodule SdmapJpa.Analyzer do
 
   defp mapping_files(a) do
     by_name = Map.new(a.entries, &{&1.name, &1})
-    content = &with(%{} = e <- by_name[a.prefix <> &1], {:ok, c} <- Zip.read(a.bytes, e), do: c)
 
-    persistence =
-      case content.("META-INF/persistence.xml") do
-        c when is_binary(c) -> c
+    # Spring Boot's plugins put the classpath's `META-INF` at the root of
+    # the JAR, not below the classes.
+    file = fn path ->
+      entry = by_name[a.prefix <> path] || by_name[path]
+
+      case entry && Zip.read(a.bytes, entry) do
+        {:ok, content} -> %{entry: entry.name, content: content}
         _ -> nil
       end
+    end
 
-    for path <- OrmXml.paths(persistence),
-        c = content.(path),
-        is_binary(c),
-        do: %{entry: a.prefix <> path, content: c}
+    persistence = file.("META-INF/persistence.xml")
+
+    for path <- OrmXml.paths(persistence && persistence.content),
+        found = file.(path),
+        found != nil,
+        do: found
   end
 
   # Hibernate's mapping files of the artifact, in the order of their
@@ -1006,6 +1023,73 @@ defmodule SdmapJpa.Analyzer do
     end
   end
 
+  ## Associations
+
+  # The associations of an entity that pass its changes on to the entity
+  # at the other end: by their `cascade`, by Hibernate's `@Cascade` or by
+  # `orphanRemoval`; also inherited ones and, by path, those of embedded
+  # objects; sorted by field.
+  defp associations(class, ctx) do
+    for(c <- lineage(class, ctx), a <- associations(c, "", ctx, 0), do: a)
+    |> Enum.uniq_by(& &1["field"])
+    |> Enum.sort_by(& &1["field"])
+  end
+
+  defp associations(class, path, ctx, depth) do
+    for f <- persistent_fields(class),
+        a <- association(f, path <> f["name"], ctx, depth),
+        do: a
+  end
+
+  defp association(f, path, ctx, depth) do
+    relation = Enum.find_value(@to_one ++ @to_many, &annotation(f["annotations"], &1))
+    embeddable = ctx.classes[f["type"]]
+
+    cond do
+      relation != nil ->
+        passed_on(f, path, cascade(relation, f["annotations"]))
+
+      embeddable != nil and depth < @max_embedding and
+          (embedded?(f) or embeddable?(embeddable)) ->
+        associations(embeddable, path <> ".", ctx, depth + 1)
+
+      true ->
+        []
+    end
+  end
+
+  defp passed_on(_f, _path, {[], false}), do: []
+
+  defp passed_on(f, path, {cascade, orphans?}) do
+    [
+      compact(%{
+        "field" => path,
+        "target" => target_type(f, element_type(f)),
+        "cascade" => cascade,
+        "orphan_removal" => if(orphans?, do: true)
+      })
+    ]
+  end
+
+  # What an association cascades, in JPA's names, and whether it removes
+  # orphans. Hibernate's own names stand for those of JPA.
+  defp cascade(relation, annotations) do
+    hibernate =
+      annotations
+      |> List.wrap()
+      |> Enum.find(&(&1["type"] == "org.hibernate.annotations.Cascade"))
+
+    names =
+      for %{"constant" => c} <-
+            List.wrap(raw(relation, "cascade")) ++ List.wrap(raw(hibernate, "value")),
+          do: c
+
+    cascade =
+      names |> Enum.flat_map(&Map.get(@cascades, &1, [])) |> Enum.uniq() |> Enum.sort()
+
+    {cascade, raw(relation, "orphanRemoval") == true or "DELETE_ORPHAN" in names}
+  end
+
   ## Named queries
 
   # The named queries of an entity: `@NamedQuery` (JPQL),
@@ -1153,10 +1237,15 @@ defmodule SdmapJpa.Analyzer do
         do: {prefix <> name, column_name}
   end
 
-  defp mapped_fields(class) do
+  defp persistent_fields(class) do
     for f <- List.wrap(class.attributes["fields"]),
         not Enum.any?(f["access"] || [], &(&1 in ["static", "transient"])),
         annotation(f["annotations"], "Transient") == nil,
+        do: f
+  end
+
+  defp mapped_fields(class) do
+    for f <- persistent_fields(class),
         not formula?(f),
         not collection?(f),
         not inverse_one_to_one?(f),
@@ -1184,7 +1273,7 @@ defmodule SdmapJpa.Analyzer do
   # The entity a relation names (`targetEntity`), else the field's type
   # (`default`).
   defp target_type(f, default \\ nil) do
-    Enum.find_value(@to_one ++ ["OneToMany", "ManyToMany"], default || f["type"], fn r ->
+    Enum.find_value(@to_one ++ @to_many, default || f["type"], fn r ->
       case raw(annotation(f["annotations"], r), "targetEntity") do
         %{"class" => key} when is_binary(key) -> key
         _ -> nil

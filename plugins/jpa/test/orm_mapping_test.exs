@@ -254,6 +254,22 @@ defmodule SdmapJpa.OrmMappingTest do
            ]
   end
 
+  test "reads the cascades and orphan removal of a relation" do
+    xml =
+      mappings("""
+      <entity class="Book"><attributes>
+        <one-to-many name="pages" orphan-removal="true">
+          <cascade><cascade-persist/><cascade-remove/><cascade-detach/></cascade>
+        </one-to-many>
+      </attributes></entity>
+      """)
+
+    book = overlay([class("p.Book", [], [field("pages")])], xml)["p.Book"]
+    assert [{"OneToMany", values}] = field_annotations(book, "pages")
+    assert values["orphanRemoval"] == true
+    assert Enum.map(values["cascade"], & &1["constant"]) == ["PERSIST", "REMOVE"]
+  end
+
   test "with metadata-complete, the annotations of a class, its fields and getters do not count" do
     xml =
       mappings("""

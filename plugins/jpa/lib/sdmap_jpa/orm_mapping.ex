@@ -28,7 +28,8 @@ defmodule SdmapJpa.OrmMapping do
     * `<named-query>`, `<named-native-query>` and
       `<named-stored-procedure-query>` outside the classes (`queries`, as
       `@NamedQueries` and the like);
-    * `target-entity` of a relation, as `targetEntity`;
+    * `target-entity`, `<cascade>` and `orphan-removal` of a relation, as
+      `targetEntity`, `cascade` and `orphanRemoval`;
     * `<persistence-unit-metadata><xml-mapping-metadata-complete/>`.
 
   As in JPA, the XML wins over the annotations: an element of a class
@@ -434,7 +435,24 @@ defmodule SdmapJpa.OrmMapping do
 
   defp relation(simple, a) do
     target = with t when is_binary(t) <- text(a.attrs["target-entity"]), do: %{"class" => t}
-    ann(simple, %{"mappedBy" => text(a.attrs["mapped-by"]), "targetEntity" => target})
+
+    ann(simple, %{
+      "mappedBy" => text(a.attrs["mapped-by"]),
+      "targetEntity" => target,
+      "cascade" => cascade(a),
+      "orphanRemoval" => if(a.attrs["orphan-removal"] == "true", do: true)
+    })
+  end
+
+  # `<cascade><cascade-all/></cascade>` as `cascade = CascadeType.ALL`.
+  defp cascade(a) do
+    names =
+      for c <- SdmapXml.children(a, "cascade"),
+          name <- ~w(all persist merge remove),
+          SdmapXml.children(c, "cascade-" <> name) != [],
+          do: %{"enum" => @jpa <> "CascadeType", "constant" => String.upcase(name)}
+
+    if names != [], do: names
   end
 
   # A `target-entity` without a package is in the file's `<package>`.

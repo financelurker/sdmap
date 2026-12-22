@@ -456,6 +456,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Saving and removing objects through JPA also writes the join and
+  collection tables of their entity (`@ManyToMany`, `@ElementCollection`
+  …), and cascades along every association the `jpa` analyzer finds: also
+  those on getters, in embeddables, in `orm.xml` and with Hibernate's
+  `@Cascade`.
 - Files below the folder of `spring.thymeleaf.prefix` (in any profile)
   with its suffix are templates with their view names, so that the UI
   flow of an application that keeps its templates elsewhere than
