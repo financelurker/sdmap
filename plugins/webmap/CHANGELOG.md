@@ -216,6 +216,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Activities are easier to read, for every technology: each `return` is
+  an end of its own with the value it returns where the data flow proves
+  it (`return total`), so branches that return apart no longer merge into
+  one line; the guards of a decision stand where its edges leave it, not
+  over the node they lead to; a loop's way back enters the side of its
+  head; and a branch that only changes local variables is a step
+  "update i, total" instead of vanishing.
+
 - Activities lay out a loop over elements as a whole wherever it stands:
   its head, below it to the right its body in a column, the ways back to
   the head in a lane right of the body into the head's side, and

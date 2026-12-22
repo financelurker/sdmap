@@ -70,7 +70,11 @@ defmodule SdmapWebmap.Activity do
       activity of the handler that offers the contract (`messages`).
       Every other node and the activity's own effects show the contract
       alone.
-    * A `return` is no node: its path leads to the final node.
+    * A `return` is an end of its own (`return`), with the value it
+      returns as its text where the data flow proves it (see
+      `return_text/3`); its path ends there, and the final node goes
+      when no path reaches it. An `update` (a branch that only changes
+      local variables) is a step that names them.
     * A lambda is a `lambda` action, with the key of its body's activity
       if that is a method of the bean. A lambda body always has its
       activity, also when it leaves the application by a contract (the
@@ -115,10 +119,13 @@ defmodule SdmapWebmap.Activity do
   The result is a JSON-compatible map:
 
     * `nodes`: `[kind, line, text, target, inputs, outputs, extra]` each,
-      where `kind` is `initial`, `final`, `merge`, `decision`, `throw`,
+      where `kind` is `initial`, `final`, `return`, `update`, `merge`,
+      `decision`, `throw`,
       `action`, `lambda`, `create`, `internal`, `prepare` or `object`;
       `line` the source line or `nil`; `text` the condition of a decision
-      (`nil` if computed), the label of an action, `create`, `prepare` or
+      (`nil` if computed), the value a `return` returns (`nil` if not
+      known), the variables of an `update`, the label of an action,
+      `create`, `prepare` or
       `object`; `target` the element number of an action's method;
       `inputs` and `outputs` the object nodes of the node; `extra` for an
       `internal` or `prepare` step `[calls, reaches, steps, effects]` (for
@@ -983,6 +990,7 @@ defmodule SdmapWebmap.Activity do
       raw_nodes
       |> Enum.with_index()
       |> Map.new(fn {n, i} -> {i, place_node(n, i, placement, env, own)} end)
+      |> returned_values(raw_nodes, attributes)
 
     {classified, ins} = used_fields(classified, raw_nodes, placement, env)
 
@@ -999,6 +1007,7 @@ defmodule SdmapWebmap.Activity do
           uniq: true,
           do: {f, t, loop_guard(nodes[f], guard(e))}
 
+    {nodes, edges} = own_ends(nodes, edges)
     {nodes, edges, flow} = branch(nodes, edges, flow)
     graph = %{nodes: nodes, edges: edges, ins: ins, outs: %{}, attached: %{}}
     original = graph
@@ -1038,12 +1047,70 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
+  # ---- Returns ----
+
+  # Each return is an end of its own, named by the value it returns where
+  # the data flow proves it: a parameter, a call (`getName()`), a field, a
+  # number or `this`; a text constant stands as `"…"`, since it may hold a
+  # secret.
+  defp returned_values(nodes, raw_nodes, attributes) do
+    names = Map.get(attributes, "parameter_names", [])
+    raw = List.to_tuple(raw_nodes)
+
+    Map.new(nodes, fn
+      {i, {:end, line, nil}} -> {i, {:end, line, return_text(elem(raw, i)["value"], raw, names)}}
+      other -> other
+    end)
+  end
+
+  defp return_text(%{"parameter" => p}, _raw, names), do: Enum.at(names, p)
+  defp return_text(%{"constant" => "…"}, _raw, _names), do: ~s("…")
+  defp return_text(%{"constant" => c}, _raw, _names), do: c
+  defp return_text(%{"this" => true}, _raw, _names), do: "this"
+  defp return_text(%{"field" => f, "of" => %{"this" => true}}, _raw, _names), do: f
+
+  defp return_text(%{"field" => f, "of" => of}, raw, names) do
+    case return_text(of, raw, names) do
+      nil -> nil
+      text -> text <> "." <> f
+    end
+  end
+
+  defp return_text(%{"static" => s}, _raw, _names) do
+    [class | rest] = String.split(s, "#")
+    Enum.join([simple(class) | rest], ".")
+  end
+
+  defp return_text(%{"node" => j}, raw, _names) when is_integer(j) and j < tuple_size(raw) do
+    case elem(raw, j) do
+      %{"kind" => "call", "method" => m} when is_binary(m) -> Pipeline.name(m) <> "()"
+      %{"kind" => "create", "class" => c} when is_binary(c) -> "new " <> simple(c) <> "()"
+      _ -> nil
+    end
+  end
+
+  defp return_text(_value, _raw, _names), do: nil
+
+  # A return ends its own path: its edge to the final node goes, and the
+  # final node with it when nothing else reaches it.
+  defp own_ends(nodes, edges) do
+    edges = Enum.reject(edges, fn {f, _t, _g} -> match?({:end, _, _}, nodes[f]) end)
+    reached = MapSet.new(edges, &elem(&1, 1))
+
+    nodes =
+      nodes
+      |> Enum.reject(fn {i, n} -> n == {:final} and not MapSet.member?(reached, i) end)
+      |> Map.new()
+
+    {nodes, edges}
+  end
+
   # A call that makes requests is a node of its own (see `request/3`); a
   # call of its fluent chain is part of it.
   defp place_node(n, i, placement, env, own) do
     cond do
       links = placement.calls[i] -> request(line(n), links, env)
-      Map.has_key?(placement.joined, i) -> {:return, nil}
+      Map.has_key?(placement.joined, i) -> {:skip}
       true -> classify(n, Map.put(env, :position, i), own)
     end
   end
@@ -1061,7 +1128,7 @@ defmodule SdmapWebmap.Activity do
         j = Map.get(placement.joined, j, j),
         reduce: {nodes, %{}} do
       {nodes, ins} ->
-        {Map.put(nodes, i, {:return, nil}), Map.update(ins, j, [text], &(&1 ++ [text]))}
+        {Map.put(nodes, i, {:skip}), Map.update(ins, j, [text], &(&1 ++ [text]))}
     end
   end
 
@@ -1166,7 +1233,11 @@ defmodule SdmapWebmap.Activity do
   defp classify(%{"kind" => kind}, _env, _own) when kind in ["initial", "final", "merge"],
     do: {String.to_atom(kind)}
 
-  defp classify(%{"kind" => "return"} = n, _env, _own), do: {:return, line(n)}
+  defp classify(%{"kind" => "return"} = n, _env, _own), do: {:end, line(n), nil}
+
+  defp classify(%{"kind" => "update", "variables" => [_ | _] = vs} = n, _env, _own),
+    do: {:update, line(n), Enum.join(vs, ", ")}
+
   defp classify(%{"kind" => "throw"} = n, _env, _own), do: {:throw, line(n)}
 
   defp classify(%{"kind" => "decision"} = n, _env, _own) do
@@ -1184,7 +1255,7 @@ defmodule SdmapWebmap.Activity do
     {text, type} = field(n["class"], n["field"], env)
 
     if hidden?(text(n["class"]), env) or (dir == :in and bean_class?(type, env)),
-      do: {:return, nil},
+      do: {:skip},
       else: {:object, dir, text}
   end
 
@@ -1732,7 +1803,7 @@ defmodule SdmapWebmap.Activity do
       nodes ->
         [first | rest] = chain.members
         node = pipeline_node(chain, raw, env, own)
-        Enum.reduce(rest, Map.put(nodes, first, node), &Map.put(&2, &1, {:return, nil}))
+        Enum.reduce(rest, Map.put(nodes, first, node), &Map.put(&2, &1, {:skip}))
     end
   end
 
@@ -1744,7 +1815,7 @@ defmodule SdmapWebmap.Activity do
   # are anywhere else, so that they open the same way. The other nodes
   # become returns, and their inputs those of the block.
   defp creations(nodes, ins, raw_nodes, flow, attributes, env, own) do
-    skip = for {i, {:return, nil}} <- nodes, into: MapSet.new(), do: i
+    skip = for {i, {:skip}} <- nodes, into: MapSet.new(), do: i
     names = Map.get(attributes, "parameter_names", [])
     role = &creation_role(&1, env)
 
@@ -1761,7 +1832,7 @@ defmodule SdmapWebmap.Activity do
   # The block at its first node, the others returns, their inputs its.
   defp put_creation(node, [first | rest] = all, nodes, ins) do
     moved = Enum.flat_map(all, &Map.get(ins, &1, []))
-    nodes = Enum.reduce(rest, Map.put(nodes, first, node), &Map.put(&2, &1, {:return, nil}))
+    nodes = Enum.reduce(rest, Map.put(nodes, first, node), &Map.put(&2, &1, {:skip}))
     ins = Map.drop(ins, all)
     {nodes, if(moved == [], do: ins, else: Map.put(ins, first, moved))}
   end
@@ -2131,7 +2202,7 @@ defmodule SdmapWebmap.Activity do
 
         nodes
         |> Map.put(i, {:loop, line(d), loop_header(each)})
-        |> then(&Enum.reduce(walk, &1, fn j, acc -> Map.put(acc, j, {:return, nil}) end))
+        |> then(&Enum.reduce(walk, &1, fn j, acc -> Map.put(acc, j, {:skip}) end))
     end
   end
 
@@ -2247,7 +2318,7 @@ defmodule SdmapWebmap.Activity do
 
         lambdas
         |> Enum.flat_map(&[&1 | null_check(raw, &1)])
-        |> Enum.reduce(nodes, &Map.put(&2, &1, {:return, nil}))
+        |> Enum.reduce(nodes, &Map.put(&2, &1, {:skip}))
         |> Map.put(j, {:fold, line, [label], reaches, steps, []})
 
       _ ->
@@ -2653,7 +2724,7 @@ defmodule SdmapWebmap.Activity do
   defp detach(graph) do
     removable =
       graph.nodes
-      |> Enum.filter(fn {_i, n} -> elem(n, 0) in [:object, :return] end)
+      |> Enum.filter(fn {_i, n} -> elem(n, 0) in [:object, :skip] end)
       |> Enum.map(&elem(&1, 0))
       |> Enum.sort()
 
@@ -2698,7 +2769,7 @@ defmodule SdmapWebmap.Activity do
     case graph.nodes[j] do
       {:object, _, _} -> along(graph, j, dir, steps - 1)
       {:detached} -> along(graph, j, dir, steps - 1)
-      {:return, _} -> along(graph, j, dir, steps - 1)
+      {:skip} -> along(graph, j, dir, steps - 1)
       n -> if takes_data?(n, dir), do: j
     end
   end
@@ -2884,8 +2955,8 @@ defmodule SdmapWebmap.Activity do
       {:throw, line} ->
         ["throw", line, nil, nil, ins, outs, nil]
 
-      {:create, line, label} ->
-        ["create", line, label, nil, ins, outs, nil]
+      {kind, line, text} when kind in [:create, :end, :update] ->
+        [kind_name(kind), line, text, nil, ins, outs, nil]
 
       {:action, line, label, n, effects} ->
         action_json(line, label, n, effects, ins, outs, env)
@@ -2897,6 +2968,9 @@ defmodule SdmapWebmap.Activity do
         calling_json(node, ins, outs, env)
     end
   end
+
+  defp kind_name(:end), do: "return"
+  defp kind_name(kind), do: Atom.to_string(kind)
 
   # An action of a bean on a method it inherits: its activity is in the
   # file of the method's class.

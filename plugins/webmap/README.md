@@ -138,8 +138,13 @@ its tables with their columns, types and primary keys.
   left out. Decisions show their condition, or "computed" with the source
   line where the condition is computed; protected regions have dashed
   outlines and a zigzag edge down to their handler, which stands below
-  them, named by the exceptions it catches; loops return in lanes
-  right of the whole. A loop over the elements of a collection, an
+  them, named by the exceptions it catches; the guards of a decision
+  stand where its edges leave it; loops return in lanes right of the
+  whole, into the side of their head. Each `return` is an end of its
+  own, with the value it returns where the data flow proves it
+  (`return total`, `return getName()`; a text constant stands as `"…"`),
+  so that branches that return apart stay apart. A branch that only
+  changes local variables is a step "update i, total". A loop over the elements of a collection, an
   iterator or an array is one node at its head, "↻ for each Item i in
   items", with an edge "[done]" out of the loop. Where nothing else
   enters or leaves it, such a loop is laid out as a whole: its body in a

@@ -1012,11 +1012,11 @@ defmodule SdmapWebmap.UmlTest do
                [["helper()"], ["B"], [["helper()", nil, [], "no code"]], []]
              ],
              ["action", 6, "B.x()", number.(x), [], [], [nil, []]],
-             ["object", nil, "f : int", nil, [], [], "in"],
-             ["final", nil, nil, nil, [], [], nil]
+             # The read of the field goes into the return that ends the path.
+             ["return", 8, nil, nil, ["f : int"], [], nil]
            ]
 
-    assert w["edges"] == [[0, 1, nil], [1, 2, nil], [2, 3, nil], [3, 4, nil]]
+    assert w["edges"] == [[0, 1, nil], [1, 2, nil], [2, 3, nil]]
     assert w["params"] == []
     assert w["result"] == nil
   end
