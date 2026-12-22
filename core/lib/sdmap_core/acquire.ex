@@ -15,6 +15,10 @@ defmodule SdmapCore.Acquire do
   other sources are still acquired. Sources no longer configured are removed
   from the snapshot, and so are blobs nothing references.
 
+  A connector may deliver a source with parts (`SdmapSdk.Acquisition`). Each
+  part is an entry `<source>/<part>` of its own. Entries of a source are
+  replaced or kept together.
+
   Acquire is the only step that reads outside the snapshot and the only one
   that records the time: as `retrieved_at` of each item, in the snapshot,
   never in an output.
@@ -23,7 +27,10 @@ defmodule SdmapCore.Acquire do
   require Logger
 
   alias SdmapCore.{Config, Plugins, Snapshot}
-  alias SdmapSdk.{Diagnostic, Item}
+  alias SdmapSdk.{Acquisition, Diagnostic, Item}
+
+  @part_name ~r/\A[A-Za-z0-9._-]{1,128}\z/
+  @type_name ~r/\A[a-z][a-z0-9_-]{0,63}\z/
 
   @typedoc """
   What acquire reports through its option `progress`: `{:sources, total}`
@@ -55,7 +62,7 @@ defmodule SdmapCore.Acquire do
 
     with :ok <- Plugins.check(plugins, config, [:connectors]),
          {:ok, old} <- existing(config.snapshot_dir) do
-      old_entries = Map.new(old["sources"], &{&1["id"], &1})
+      old_entries = Enum.group_by(old["sources"], &Snapshot.source_id/1)
 
       progress.({:sources, length(config.sources)})
 
@@ -64,14 +71,14 @@ defmodule SdmapCore.Acquire do
           id = s.source.id
           progress.({:source, id, :started})
 
-          {status, _entry, _diagnostics} =
-            result = acquire_source(s, old_entries[id], plugins, config, now)
+          {status, _entries, _diagnostics} =
+            result = acquire_source(s, Map.get(old_entries, id, []), plugins, config, now)
 
           progress.({:source, id, status})
           {id, result}
         end
 
-      entries = for {_, {_, entry, _}} <- results, entry != nil, do: entry
+      entries = Enum.flat_map(results, fn {_, {_, entries, _}} -> entries end)
       manifest = %{Snapshot.empty() | "sources" => Enum.sort_by(entries, & &1["id"])}
       Snapshot.write_manifest(config.snapshot_dir, manifest)
       Snapshot.prune(config.snapshot_dir, manifest)
@@ -94,11 +101,14 @@ defmodule SdmapCore.Acquire do
     end
   end
 
-  # Returns {status, manifest entry or nil, diagnostics}.
+  # Returns {status, manifest entries, diagnostics}. `old` are the entries of
+  # the source and its parts in the existing snapshot.
   defp acquire_source(%{source: %{mode: :frozen} = source} = s, old, _plugins, config, _now) do
+    entry = Enum.find(old, &(&1["id"] == source.id))
+
     cond do
-      old == nil ->
-        {:failed, nil,
+      entry == nil ->
+        {:failed, [],
          [
            error(
              :missing_frozen_source,
@@ -108,53 +118,63 @@ defmodule SdmapCore.Acquire do
            )
          ]}
 
-      old["type"] != source.type ->
-        {:failed, nil,
-         [error(:frozen_type_mismatch, "the frozen entry has type #{old["type"]}", s, config)]}
+      entry["type"] != source.type ->
+        {:failed, [],
+         [error(:frozen_type_mismatch, "the frozen entry has type #{entry["type"]}", s, config)]}
 
       true ->
-        {:kept, %{old | "mode" => "frozen"}, []}
+        {:kept, Enum.map(old, &%{&1 | "mode" => "frozen"}), []}
     end
   end
 
   defp acquire_source(%{source: source} = s, old, plugins, config, now) do
     connector = Map.fetch!(plugins.connectors, source.type)
 
-    with {:ok, items} <- call(connector, source, s, config),
-         {:ok, items} <- check_items(items, s, config),
-         {:ok, stored} <- store(items, config.snapshot_dir, s, config) do
+    with {:ok, acquisition} <- call(connector, source, s, config),
+         :ok <- check_parts(acquisition, s, config),
+         delivered = [
+           {source.id, source.type, acquisition.items}
+           | for(p <- acquisition.parts, do: {"#{source.id}/#{p.name}", p.type, p.items})
+         ],
+         {:ok, stored} <- store_all(delivered, s, config) do
       retrieved_at = now.() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
-
-      entry = %{
-        "id" => source.id,
-        "type" => source.type,
-        "mode" => Atom.to_string(source.mode),
-        "items" =>
-          for {item, blob} <- stored do
-            %{
-              "key" => item.key,
-              "sha256" => blob.sha256,
-              "size" => blob.size,
-              "origin" => item.origin,
-              "revision" => item.revision,
-              "retrieved_at" => retrieved_at
-            }
-          end
-      }
-
-      {:acquired, entry, []}
+      entries = for {id, type, items} <- stored, do: entry(id, type, source, items, retrieved_at)
+      {:acquired, entries, acquisition.diagnostics}
     else
       {:error, diagnostic} -> {:failed, old, [diagnostic]}
     end
   end
 
+  defp entry(id, type, source, stored, retrieved_at) do
+    %{
+      "id" => id,
+      "type" => type,
+      "mode" => Atom.to_string(source.mode),
+      "items" =>
+        for {item, blob} <- stored do
+          %{
+            "key" => item.key,
+            "sha256" => blob.sha256,
+            "size" => blob.size,
+            "origin" => item.origin,
+            "revision" => item.revision,
+            "retrieved_at" => retrieved_at
+          }
+        end
+    }
+  end
+
   defp call(connector, source, s, config) do
     case connector.acquire(source) do
       {:ok, items} when is_list(items) ->
-        {:ok, items}
+        {:ok, %Acquisition{items: items}}
+
+      {:ok, %Acquisition{} = acquisition} ->
+        {:ok,
+         %{acquisition | diagnostics: Enum.map(acquisition.diagnostics, &located(&1, source))}}
 
       {:error, %Diagnostic{} = d} ->
-        {:error, %{d | location: Map.put(d.location, "source", source.id)}}
+        {:error, located(d, source)}
 
       other ->
         {:error,
@@ -169,6 +189,49 @@ defmodule SdmapCore.Acquire do
     e ->
       {:error,
        error(:connector_crashed, "the connector failed: #{Exception.message(e)}", s, config)}
+  end
+
+  defp located(diagnostic, source),
+    do: %{diagnostic | location: Map.put(diagnostic.location, "source", source.id)}
+
+  defp check_parts(%Acquisition{parts: parts}, s, config) do
+    valid? = fn
+      %{name: name, type: type, items: items} when is_binary(name) and is_binary(type) ->
+        name =~ @part_name and type =~ @type_name and is_list(items)
+
+      _ ->
+        false
+    end
+
+    cond do
+      not Enum.all?(parts, valid?) ->
+        {:error,
+         error(:invalid_connector_result, "the connector returned an invalid part", s, config)}
+
+      length(Enum.uniq_by(parts, & &1.name)) != length(parts) ->
+        {:error,
+         error(
+           :invalid_connector_result,
+           "the connector returned two parts with the same name",
+           s,
+           config
+         )}
+
+      true ->
+        :ok
+    end
+  end
+
+  # Checks and stores the items of the source and of its parts.
+  defp store_all(delivered, s, config) do
+    Enum.reduce_while(delivered, {:ok, []}, fn {id, type, items}, {:ok, acc} ->
+      with {:ok, items} <- check_items(items, s, config),
+           {:ok, stored} <- store(items, config.snapshot_dir, s, config) do
+        {:cont, {:ok, [{id, type, stored} | acc]}}
+      else
+        error -> {:halt, error}
+      end
+    end)
   end
 
   defp check_items(items, s, config) do

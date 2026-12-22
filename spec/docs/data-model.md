@@ -30,8 +30,8 @@ it was acquired:
 
 | Member | Meaning |
 |---|---|
-| `id` | The source's id from the configuration |
-| `type` | The connector type, for example `jar` |
+| `id` | The source's id from the configuration; for a [part of a source](snapshots.md#sources-with-parts), followed by `/` and the name of the part, such as `shop/shop-core` |
+| `type` | The connector type, for example `jar`; for a part, the type it was delivered as |
 | `mode` | `frozen`, `pinned` or `refreshed` (see [Snapshots](snapshots.md)) |
 | `snapshot` | The [value id](encoding-and-ids.md#identifiers) of the source's entry in the snapshot manifest |
 

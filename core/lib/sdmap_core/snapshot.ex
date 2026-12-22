@@ -27,6 +27,10 @@ defmodule SdmapCore.Snapshot do
   @spec empty() :: manifest()
   def empty, do: %{"snapshot_version" => SdmapSpec.version(), "sources" => []}
 
+  @doc "The id of the configured source that a manifest entry, or a part of it, belongs to."
+  @spec source_id(map()) :: String.t()
+  def source_id(%{"id" => id}), do: id |> String.split("/", parts: 2) |> hd()
+
   @doc """
   Reads and validates the manifest of the snapshot in `dir`. A missing
   manifest is `{:error, :missing}`.

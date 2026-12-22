@@ -15,6 +15,10 @@
   },
   "$defs": {
     "name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+    "source_id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,63}(/[A-Za-z0-9._-]{1,128})?$"
+    },
     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "timestamp": {
       "type": "string",
@@ -25,7 +29,7 @@
       "required": ["id", "type", "mode", "items"],
       "additionalProperties": false,
       "properties": {
-        "id": {"$ref": "#/$defs/name"},
+        "id": {"$ref": "#/$defs/source_id"},
         "type": {"$ref": "#/$defs/name"},
         "mode": {"enum": ["frozen", "pinned", "refreshed"]},
         "items": {

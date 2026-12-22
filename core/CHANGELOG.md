@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A connector can deliver a source with parts (`SdmapSdk.Acquisition`):
+  acquire writes each part as an entry `<source>/<part>` of the snapshot,
+  and build analyzes it like a configured source.
 - Enrichments of the attribute `graph` are joined with what the element
   has, so that several analyzers can describe the same graph data.
 

@@ -665,6 +665,25 @@ defmodule SdmapSpecTest do
     end
   end
 
+  describe "parts of sources" do
+    test "have the id of the source, a slash and their name; a configuration may not name them" do
+      with_id = fn doc, id -> put_in(doc, ["sources", Access.at(0), "id"], id) end
+
+      for id <- ["shop/shop-core", "shop/Shop.Core_2"] do
+        assert SdmapSpec.validate(:snapshot, with_id.(example(:snapshot), id)) == :ok
+      end
+
+      for id <- ["/core", "shop/", "shop/a/b", "Shop/core", "shop/a b"],
+          kind <- [:snapshot, :map] do
+        assert {:error, errors} = SdmapSpec.validate(kind, with_id.(example(kind), id))
+        assert Enum.any?(errors, &match?({"/sources/0/id", _}, &1))
+      end
+
+      assert {:error, [{"/sources/0/id", _} | _]} =
+               SdmapSpec.validate(:config, with_id.(example(:config), "shop/core"))
+    end
+  end
+
   describe "snapshot rules" do
     test "report unsorted items" do
       snapshot = example(:snapshot)
