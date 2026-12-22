@@ -153,6 +153,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapUml.Dispatch` and `SdmapUml.Sequence.implementations/2` moved to
+  `sdmap_reach` (`SdmapReach.Dispatch`), unchanged, so that the core's
+  queries can use them.
+
 - `SdmapUml.Dispatch.targets/5` (before: `targets/6`, with a position)
   finds the object of a call from where the control flow says it comes
   from (`on`, `from`) instead of the fields read on the call's line: a

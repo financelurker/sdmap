@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapUml.DispatchTest do
+defmodule SdmapReach.DispatchTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
+  alias SdmapReach.Dispatch
   alias SdmapSdk.{Element, Link}
-  alias SdmapUml.Dispatch
 
   defp class(key, attributes \\ %{}, parent \\ nil) do
     name = key |> String.split(~r/[.$]/) |> List.last()
@@ -370,8 +370,8 @@ defmodule SdmapUml.DispatchTest do
   end
 
   test "in the injection app, a call runs the beans that Spring puts at its field" do
-    {elements, links} = SdmapUml.TestHelper.injection_app()
-    index = Dispatch.index(elements, links, SdmapUml.Sequence.implementations(elements, links))
+    {elements, links} = SdmapReach.TestHelper.injection_app()
+    index = Dispatch.index(elements, links, Dispatch.implementations(elements, links))
     by_key = Map.new(elements, &{&1.key, &1})
     short = &String.replace_prefix(&1, "io.sdmap.injection.", "")
     run = Enum.find(elements, &String.starts_with?(&1.key, "io.sdmap.injection.Client#run("))
@@ -485,6 +485,64 @@ defmodule SdmapUml.DispatchTest do
   test "a method that inherits into a class with other targets has a variant for it" do
     r = report_map()
     assert Dispatch.variants(r.index) == %{r.render.id => [r.audit]}
+  end
+
+  test "what a method's dispatched calls reach is what their places reach together" do
+    m = map()
+    keys = fn ids -> m.elements |> Enum.filter(&(&1.id in ids)) |> Enum.map(& &1.key) end
+
+    reached = fn run, links ->
+      elements = Enum.map(m.elements, &if(&1.id == run.id, do: run, else: &1))
+      index = Dispatch.index(elements, m.links ++ links, m.implementations)
+      Dispatch.reached(index, elements)
+    end
+
+    mail = points(m, [%{"field" => "notifier", "beans" => ["x.Mail"]}])
+    assert %{} = found = reached.(m.run, [mail])
+    assert Map.keys(found) == [{m.run.id, m.send.id}]
+    assert keys.(found[{m.run.id, m.send.id}]) == ["x.Mail#send()V"]
+    assert found[{m.run.id, m.send.id}] == Enum.sort(found[{m.run.id, m.send.id}])
+
+    # A second place, on no field: the call reaches what both reach.
+    other = %{call_node() | "on" => nil, "line" => 9}
+
+    both = %{
+      m.run
+      | attributes: flow([hd(m.run.attributes["control_flow"]["nodes"]), call_node(), other])
+    }
+
+    assert length(reached.(both, [mail])[{m.run.id, m.send.id}]) == 5
+
+    # Not known: a truncated control flow, no node that makes the call, a
+    # place without targets (a method that the map has no code for).
+    cut = put_in(m.run.attributes["control_flow"]["truncated"], true).run
+    assert reached.(cut, [mail]) == %{}
+    assert reached.(%{m.run | attributes: flow([])}, [mail]) == %{}
+
+    index = Dispatch.index(m.elements, m.links, %{})
+    assert Dispatch.reached(index, m.elements) == %{}
+  end
+
+  test "a call is followed to what it reaches, and to methods without code as before" do
+    call = Link.new("calls", "from", "api", %{"dispatch" => true})
+    code? = &(&1 in ["impl", "other", "sub"])
+
+    # Not dispatched: the called method alone.
+    assert Dispatch.followed(Link.new("calls", "from", "api"), ["impl"], ["impl"], code?) == [
+             "api"
+           ]
+
+    # Dispatched, nothing known: the method and all below it.
+    assert Dispatch.followed(call, nil, ["impl", "other"], code?) == ["api", "impl", "other"]
+    # Known: of the methods with code only those reached; the called
+    # method and a method below it that have no code stay.
+    assert Dispatch.followed(call, ["impl"], ["impl", "other", "proxy"], code?) ==
+             ["impl", "api", "proxy"]
+
+    # A called method with code that is not reached is not followed.
+    concrete = Link.new("calls", "from", "impl", %{"dispatch" => true})
+    assert Dispatch.followed(concrete, ["sub"], ["sub"], code?) == ["sub"]
+    assert Dispatch.followed(concrete, ["impl", "sub"], ["sub"], code?) == ["impl", "sub"]
   end
 
   property "the targets do not depend on the order of elements and links" do

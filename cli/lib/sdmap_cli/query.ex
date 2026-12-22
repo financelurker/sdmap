@@ -81,7 +81,7 @@ defmodule SdmapCli.Query do
 
   alias SdmapCli.Query.Impact, as: ImpactOutput
   alias SdmapCore.Query
-  alias SdmapCore.Query.{Flow, Index}
+  alias SdmapCore.Query.{Dispatched, Flow, Index}
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.CanonicalJson
 
@@ -330,8 +330,11 @@ defmodule SdmapCli.Query do
       with {:ok, config, built} <- SdmapCore.build_map(config_path, plugins, cache: :only),
            views = SdmapCore.Build.views(config.views, built.elements, built.links),
            {:ok, view} <- SdmapCli.View.select(views, view_name) do
+        # With what the dispatched calls reach, as the query index has it.
+        marked = Dispatched.mark(built.elements, built.links)
+
         {elements, links, shadows} =
-          SdmapCli.View.project_with_shadows(built.elements, built.links, view)
+          SdmapCli.View.project_with_shadows(built.elements, marked, view)
 
         by_id = Map.new(elements, &{&1.id, &1})
 
@@ -344,7 +347,7 @@ defmodule SdmapCli.Query do
            links: links,
            whole: %{
              elements: built.elements,
-             links: built.links,
+             links: marked,
              owner: &Map.get(by_id, Map.get(shadows, &1, &1))
            },
            inferencers: built.map["inferencers"],

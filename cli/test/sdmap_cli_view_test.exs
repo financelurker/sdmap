@@ -5,6 +5,7 @@ defmodule SdmapCliViewTest do
   use ExUnit.Case, async: true
 
   alias SdmapCli.View
+  alias SdmapCore.Query.Dispatched
   alias SdmapSdk.{Element, Link}
 
   @code %{name: "code", layers: ["java", "spring"], abstractions: []}
@@ -121,6 +122,80 @@ defmodule SdmapCliViewTest do
              {"x.Api#run()V", "reads", "orders", %{}},
              {"x.Api#run()V", "writes", "orders", %{}}
            ]
+  end
+
+  # What the query index knows a dispatched call to reach travels on the
+  # links (see `SdmapCore.Query.Dispatched`).
+  defp reaching(link, ids),
+    do: %{link | attributes: Map.put(link.attributes, "sdmap.reaches", ids)}
+
+  defp reaches(links, by_id) do
+    {plain, reaches} = Dispatched.split(links)
+    assert Enum.all?(plain, &(not is_map_key(&1.attributes, "sdmap.reaches")))
+    Map.new(reaches, fn {{from, to}, ids} -> {{by_id[from], by_id[to]}, ids} end)
+  end
+
+  test "a call through hidden functions reaches what the hidden calls reach together" do
+    {elements, links} = private_map()
+    by_id = Map.new(elements, &{&1.id, &1.key})
+    d = Enum.find(elements, &(&1.key == "x.Api#d()V"))
+    run = Enum.find(elements, &(&1.key == "x.Api#run()V"))
+
+    marked =
+      Enum.map(links, fn
+        %Link{type: "calls", attributes: %{"dispatch" => true, "heuristic" => true}} = l ->
+          reaching(l, ["m1"])
+
+        %Link{type: "calls", attributes: %{"dispatch" => true}} = l ->
+          reaching(l, ["m2"])
+
+        l ->
+          l
+      end)
+
+    {_shown, shown_links} = View.project(elements, marked, @code)
+
+    assert reaches(shown_links, by_id) == %{
+             {"x.Api#run()V", "x.Api#d()V"} => ["m1"],
+             {"x.Api#go()V", "x.Api#d()V"} => ["m2"]
+           }
+
+    # With a call of its own that is not dispatched, run() reaches d() too.
+    own = Link.new("calls", run.id, d.id, %{"order" => 2})
+    {_shown, shown_links} = View.project(elements, [own | marked], @code)
+    assert reaches(shown_links, by_id)[{"x.Api#run()V", "x.Api#d()V"}] == Enum.sort(["m1", d.id])
+
+    # A hidden call that may reach every method: so may the shown one.
+    open = Enum.map(marked, &%{&1 | attributes: Map.delete(&1.attributes, "sdmap.reaches")})
+    {_shown, shown_links} = View.project(elements, open, @code)
+    assert reaches(shown_links, by_id) == %{}
+  end
+
+  test "a bean's call reaches what the calls of its methods reach together" do
+    pkg = el("namespace", "x", nil, nil)
+    api = el("unit", "x.Api", ["public"], pkg)
+    port = el("unit", "x.Port", ["public"], pkg)
+    one = el("function", "x.Api#one()V", ["public"], api)
+    two = el("function", "x.Api#two()V", ["public"], api)
+    send = el("function", "x.Port#send()V", ["public"], port)
+    bean = el("component", "x.Api", nil, nil, ["spring"])
+    elements = [pkg, api, port, one, two, send, bean]
+    by_id = Map.new(elements, &{&1.id, &1.key})
+    call = &Link.new("calls", &1.id, send.id, %{"dispatch" => true})
+    represents = Link.new("represents", bean.id, api.id)
+
+    links = [reaching(call.(one), ["m1"]), reaching(call.(two), ["m2"]), represents]
+    {_shown, shown_links} = View.project(elements, links, @augmented)
+    assert reaches(shown_links, by_id) == %{{"x.Api", "x.Port#send()V"} => ["m1", "m2"]}
+
+    # One of them may reach every method: so may the bean's call.
+    links = [reaching(call.(one), ["m1"]), call.(two), represents]
+    {_shown, shown_links} = View.project(elements, links, @augmented)
+    assert reaches(shown_links, by_id) == %{}
+
+    # Without a bean in the way, each call keeps its own.
+    {_shown, shown_links} = View.project(elements, hd(links) |> List.wrap(), @code)
+    assert reaches(shown_links, by_id) == %{{"x.Api#one()V", "x.Port#send()V"} => ["m1"]}
   end
 
   test "augmented shadows the class by its bean, with the same access rules" do

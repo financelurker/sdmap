@@ -6,7 +6,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 # Agent notes: Reach library (`sdmap_reach`)
 
 Where a chain of a Software Documentation Map goes on from a contract, as
-steps 3 and 5 of the specification's "Following a chain" say, shared by
+steps 3 and 5 of the specification's "Following a chain" say, and which
+methods a dispatched call may run (`SdmapReach.Dispatch`), shared by
 every reader that follows a call to the code handling it: the core's query
 and the outputs (such as the web map's activity diagrams).
 

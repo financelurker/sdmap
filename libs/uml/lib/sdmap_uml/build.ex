@@ -723,9 +723,9 @@ defmodule SdmapUml.Build do
   end
 
   # The methods each method calls, with every method a dispatched call may
-  # reach in its place (see `SdmapUml.Sequence.implementations/2`), sorted.
+  # reach in its place (see `SdmapReach.Dispatch.implementations/2`), sorted.
   defp callees(elements, links) do
-    implementations = SdmapUml.Sequence.implementations(elements, links)
+    implementations = SdmapReach.Dispatch.implementations(elements, links)
 
     for(
       %{type: "calls", from: f, to: t} <- links,

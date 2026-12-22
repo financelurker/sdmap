@@ -1,0 +1,316 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapCore.QueryDispatchedTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  alias SdmapCore.Query
+  alias SdmapCore.Query.{Dispatched, Index}
+  alias SdmapReach.Dispatch
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.Contract
+
+  defp el(type, key, opts), do: Element.new(type, "app", key, opts)
+
+  defp class(key, attributes \\ %{}), do: el("unit", key, name: key, attributes: attributes)
+
+  defp method(class, name, attributes) do
+    el("function", "#{class.key}##{name}", name: name, parent: class.id, attributes: attributes)
+  end
+
+  defp contract(type, technology, address) do
+    el(type, Contract.key(technology, nil, address),
+      name: address,
+      attributes: %{
+        "contract" => Contract.attribute(Contract.concept(type), technology, nil, address)
+      }
+    )
+  end
+
+  defp code(nodes \\ []), do: %{"control_flow" => %{"nodes" => nodes, "edges" => []}}
+
+  defp call(method, more),
+    do: Map.merge(%{"kind" => "call", "method" => method.key, "dispatch" => true}, more)
+
+  # GET /go runs Caller.go(), which calls Api.run() on an Impl: that runs
+  # Impl.run() or Sub.run() below it, not Other.run(). Proxied is an
+  # interface below Api that the map has no class for. Caller.any() makes
+  # the same call on any Api. Api.handle(Object) is implemented by the
+  # bridge of Impl, which calls Impl.handle(String).
+  defp map do
+    api = class("a.Api", %{"kind" => "interface"})
+    impl = class("a.Impl", %{"interfaces" => ["a.Api"]})
+    sub = class("a.Sub", %{"super" => "a.Impl"})
+    other = class("a.Other", %{"interfaces" => ["a.Api"]})
+    proxied = class("a.Proxied", %{"kind" => "interface", "interfaces" => ["a.Api"]})
+    caller = class("a.Caller")
+    abstract = %{"access" => ["public", "abstract"]}
+
+    run = method(api, "run()V", abstract)
+    handle = method(api, "handle(Ljava/lang/Object;)V", abstract)
+    impl_run = method(impl, "run()V", code())
+    sub_run = method(sub, "run()V", code())
+    other_run = method(other, "run()V", code())
+    proxied_run = method(proxied, "run()V", abstract)
+    typed = method(impl, "handle(Ljava/lang/String;)V", code())
+
+    bridge =
+      method(
+        impl,
+        "handle(Ljava/lang/Object;)V",
+        Map.put(code(), "access", ["public", "synthetic", "bridge"])
+      )
+
+    go = method(caller, "go()V", code([call(run, %{"receiver" => "a.Impl", "line" => 3})]))
+    any = method(caller, "any()V", code([call(run, %{"line" => 7})]))
+    pass = method(caller, "pass()V", code([call(handle, %{"line" => 9})]))
+
+    entries = for path <- ~w(/go /any /pass), do: contract("operation", "http", "GET " <> path)
+    tables = for name <- ~w(impl sub other proxied typed), do: contract("dataset", "sql", name)
+    [get_go, get_any, get_pass] = entries
+    [t_impl, t_sub, t_other, t_proxied, t_typed] = tables
+
+    links = [
+      Link.new("exposes", go.id, get_go.id),
+      Link.new("exposes", any.id, get_any.id),
+      Link.new("exposes", pass.id, get_pass.id),
+      Link.new("calls", go.id, run.id, %{"order" => 0, "dispatch" => true}),
+      Link.new("calls", any.id, run.id, %{"order" => 0, "dispatch" => true}),
+      Link.new("calls", pass.id, handle.id, %{"order" => 0, "dispatch" => true}),
+      Link.new("calls", bridge.id, typed.id, %{"order" => 0}),
+      Link.new("implements", impl_run.id, run.id),
+      Link.new("implements", other_run.id, run.id),
+      Link.new("implements", bridge.id, handle.id),
+      Link.new("overrides", sub_run.id, impl_run.id),
+      Link.new("overrides", proxied_run.id, run.id),
+      Link.new("writes", impl_run.id, t_impl.id),
+      Link.new("writes", sub_run.id, t_sub.id),
+      Link.new("writes", other_run.id, t_other.id),
+      Link.new("reads", proxied_run.id, t_proxied.id),
+      Link.new("writes", typed.id, t_typed.id)
+    ]
+
+    elements =
+      [api, impl, sub, other, proxied, caller, run, handle, impl_run, sub_run, other_run] ++
+        [proxied_run, typed, bridge, go, any, pass] ++ entries ++ tables
+
+    {Enum.sort_by(elements, & &1.id), Enum.sort_by(links, &Link.sort_key/1)}
+  end
+
+  defp id(elements, key), do: Enum.find(elements, &(&1.key == key)).id
+
+  defp keys(elements, ids),
+    do: elements |> Enum.filter(&(&1.id in ids)) |> Enum.map(& &1.key) |> Enum.sort()
+
+  defp reached(page), do: page.items |> Enum.map(&{&1.element.key, &1.dispatch}) |> Enum.sort()
+
+  defp effects(elements, links, ref) do
+    {:ok, result} = Query.impact(elements, links, ref, [])
+    result.downstream |> Enum.map(&{&1.link.type, &1.element.name}) |> Enum.sort()
+  end
+
+  defp triggers(elements, links, ref) do
+    {:ok, result} = Query.impact(elements, links, ref, [])
+    result.upstream |> Enum.map(& &1.entry.name) |> Enum.sort()
+  end
+
+  test "mark puts on a dispatched call what its places reach; split takes it off again" do
+    {elements, links} = map()
+    marked = Dispatched.mark(elements, links)
+    {plain, reaches} = Dispatched.split(marked)
+
+    assert plain == links
+    assert Dispatched.mark(elements, marked) == marked
+
+    go = id(elements, "a.Caller#go()V")
+    run = id(elements, "a.Api#run()V")
+    assert keys(elements, reaches[{go, run}]) == ["a.Impl#run()V", "a.Sub#run()V"]
+    assert reaches[{go, run}] == Enum.sort(reaches[{go, run}])
+
+    # A bridge stands for the method it calls.
+    pass = id(elements, "a.Caller#pass()V")
+    handle = id(elements, "a.Api#handle(Ljava/lang/Object;)V")
+    assert keys(elements, reaches[{pass, handle}]) == ["a.Impl#handle(Ljava/lang/String;)V"]
+
+    # The same as the resolution gives for the places of the call.
+    index = Dispatch.index(elements, links, Dispatch.implementations(elements, links))
+    assert reaches == Dispatch.reached(index, elements)
+  end
+
+  test "no answer shows the mark" do
+    {elements, links} = map()
+    marked = Dispatched.mark(elements, links)
+    index = Index.new(elements, marked)
+
+    for %Element{id: id} <- elements do
+      opts = [direction: :both, depth: 2]
+      assert Query.links(elements, marked, id, opts) == Query.links(elements, links, id, opts)
+      assert Query.links(index, [], id, opts) == Query.links(elements, links, id, opts)
+      assert Query.show(elements, marked, id) == Query.show(elements, links, id)
+
+      with {:ok, _, page} <- Query.chain(elements, marked, id, []) do
+        assert Enum.all?(page.items, &(&1.link in links))
+      end
+    end
+
+    Index.delete(index)
+  end
+
+  test "merged joins the marks of calls that become one link" do
+    marked = &Link.new("calls", "f", "t", %{"dispatch" => true, "sdmap.reaches" => &1})
+    open = Link.new("calls", "f", "t", %{"dispatch" => true})
+    direct = Link.new("calls", "f", "t", %{})
+    ids = fn links -> links |> Dispatched.split() |> elem(1) |> Map.get({"f", "t"}) end
+    join = &[%{open | attributes: Dispatched.merged(%{"dispatch" => true}, &1, "t")}]
+
+    assert ids.(join.([marked.(["b"]), marked.(["a", "b"])])) == ["a", "b"]
+    # A call that is not dispatched reaches the called method itself.
+    assert ids.(join.([marked.(["a"]), direct])) == ["a", "t"]
+    # One call that may reach every method: so may the link.
+    assert ids.(join.([marked.(["a"]), open])) == nil
+    assert ids.(join.([direct])) == nil
+    # A link that is not dispatched has no mark.
+    assert Dispatched.merged(%{"sdmap.reaches" => ["a"]}, [marked.(["a"])], "t") == %{}
+  end
+
+  test "chain follows a marked call to the methods its places reach" do
+    {elements, links} = map()
+    marked = Dispatched.mark(elements, links)
+
+    {:ok, _, page} = Query.chain(elements, links, "a.Caller#go()V", depth: 1)
+
+    assert reached(page) == [
+             {"a.Api#run()V", false},
+             {"a.Impl#run()V", true},
+             {"a.Other#run()V", true},
+             {"a.Proxied#run()V", true},
+             {"a.Sub#run()V", true}
+           ]
+
+    # The called method and the one below it that have no code stay.
+    {:ok, _, page} = Query.chain(elements, marked, "a.Caller#go()V", depth: 1)
+
+    assert reached(page) == [
+             {"a.Api#run()V", false},
+             {"a.Impl#run()V", true},
+             {"a.Proxied#run()V", true},
+             {"a.Sub#run()V", true}
+           ]
+
+    # On any Api, the call reaches every class.
+    {:ok, _, page} = Query.chain(elements, marked, "a.Caller#any()V", depth: 1)
+    assert length(page.items) == 5
+
+    # Through the bridge to the method it stands for.
+    {:ok, _, page} = Query.chain(elements, marked, "a.Caller#pass()V", depth: 1)
+
+    assert reached(page) == [
+             {"a.Api#handle(Ljava/lang/Object;)V", false},
+             {"a.Impl#handle(Ljava/lang/String;)V", true}
+           ]
+  end
+
+  test "impact names the effects behind a marked call, and the entries from the other end" do
+    {elements, links} = map()
+    marked = Dispatched.mark(elements, links)
+
+    assert effects(elements, links, "GET /go") ==
+             [{"reads", "proxied"}, {"writes", "impl"}, {"writes", "other"}, {"writes", "sub"}]
+
+    assert effects(elements, marked, "GET /go") ==
+             [{"reads", "proxied"}, {"writes", "impl"}, {"writes", "sub"}]
+
+    assert effects(elements, marked, "GET /pass") == [{"writes", "typed"}]
+
+    assert triggers(elements, links, "sql - other") == ["GET /any", "GET /go"]
+    assert triggers(elements, marked, "sql - other") == ["GET /any"]
+    assert triggers(elements, marked, "sql - impl") == ["GET /any", "GET /go"]
+    assert triggers(elements, marked, "sql - proxied") == ["GET /any", "GET /go"]
+    # Back through the method that the bridge stands for.
+    assert triggers(elements, marked, "sql - typed") == ["GET /pass"]
+  end
+
+  test "both directions of impact agree, marked or not" do
+    {elements, links} = map()
+
+    for links <- [links, Dispatched.mark(elements, links)] do
+      entries = for %Element{type: "operation"} = e <- elements, do: e.name
+
+      forward =
+        for entry <- entries,
+            {_type, table} <- effects(elements, links, entry),
+            do: {entry, table}
+
+      backward =
+        for %Element{type: "dataset"} = table <- elements,
+            entry <- triggers(elements, links, table.id),
+            do: {entry, table.name}
+
+      assert Enum.sort(forward) == Enum.sort(backward)
+    end
+  end
+
+  test "a view's index shows what a call reaches as the view shows the methods" do
+    {elements, links} = map()
+    marked = Dispatched.mark(elements, links)
+    go = id(elements, "a.Caller#go()V")
+    run = id(elements, "a.Api#run()V")
+    impl = id(elements, "a.Impl")
+    hidden = [id(elements, "a.Impl#run()V"), id(elements, "a.Sub#run()V")]
+
+    # The class a.Impl shadows both methods.
+    shadows = for id <- hidden, do: {{:shadow, id}, impl}
+    index = Index.new(Enum.reject(elements, &(&1.id in hidden)), marked, shadows)
+
+    any = id(elements, "a.Caller#any()V")
+    assert Index.reaches(index, go, run) == [impl]
+    assert impl in Index.reaches(index, any, run)
+    assert Index.reaching(index, impl) == Enum.sort([go, any])
+    assert Index.reaching(index, id(elements, "a.Other#run()V")) == [any]
+    assert Index.reaches(index, run, go) == nil
+    assert Index.reaching(index, run) == []
+    Index.delete(index)
+  end
+
+  @tag :tmp_dir
+  property "lists, an index in memory and one in files answer alike, in any order", %{
+    tmp_dir: tmp
+  } do
+    {elements, links} = map()
+    marked = Dispatched.mark(elements, links)
+    refs = for %Element{type: type} = e <- elements, type != "unit", do: e.id
+
+    expected =
+      for ref <- refs,
+          do: {Query.chain(elements, marked, ref, []), Query.impact(elements, marked, ref, [])}
+
+    check all(
+            e <- StreamData.constant(elements) |> StreamData.map(&Enum.shuffle/1),
+            l <- StreamData.constant(marked) |> StreamData.map(&Enum.shuffle/1),
+            max_runs: 10
+          ) do
+      dir = Path.join(tmp, "index")
+      File.rm_rf!(dir)
+      File.mkdir_p!(dir)
+      :ok = Index.write(dir, e, l)
+      sizes = Map.new(File.ls!(dir), &{&1, File.stat!(Path.join(dir, &1)).size})
+      {:ok, on_disk} = Index.open(dir, sizes)
+      in_memory = Index.new(e, l)
+
+      for index <- [in_memory, on_disk] do
+        assert for(
+                 ref <- refs,
+                 do: {Query.chain(index, [], ref, []), Query.impact(index, [], ref, [])}
+               ) ==
+                 expected
+      end
+
+      assert for(ref <- refs, do: {Query.chain(e, l, ref, []), Query.impact(e, l, ref, [])}) ==
+               expected
+
+      Index.delete(in_memory)
+      Index.delete(on_disk)
+    end
+  end
+end

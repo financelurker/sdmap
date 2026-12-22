@@ -414,7 +414,7 @@ defmodule SdmapWebmap.ActivityTest do
     represents =
       SdmapSdk.Link.new("represents", env.ids[11], env.ids[2])
 
-    index = SdmapUml.Dispatch.index(Map.values(env.by_id), [represents], env.implementations)
+    index = SdmapReach.Dispatch.index(Map.values(env.by_id), [represents], env.implementations)
     Map.put(env, :dispatch, index)
   end
 
@@ -648,7 +648,7 @@ defmodule SdmapWebmap.ActivityTest do
     assert ["action", 7, "SubBean.run()", 23, [], [], ["c-item", []]] = Enum.at(a["nodes"], 1)
 
     # Where the method runs other code for objects of Sub (see
-    # `SdmapUml.Dispatch.variants/1`): the action opens its activity for Sub,
+    # `SdmapReach.Dispatch.variants/1`): the action opens its activity for Sub,
     # which its class's file holds next to its own.
     varied =
       Map.merge(coded, %{classes: %{item.id => "c-item"}, variants: %{flowing.id => [sub]}})
@@ -2019,6 +2019,45 @@ defmodule SdmapWebmap.ActivityTest do
              m5 => {0, 0b01},
              impl.id => {0b01, 0b01}
            }
+  end
+
+  test "effects behind a dispatched call are those of the methods its places reach" do
+    table = fn name ->
+      Element.new("dataset", "s", name,
+        name: name,
+        attributes: %{"contract" => %{"technology" => "sql"}}
+      )
+    end
+
+    [a, b, p] = Enum.map(~w(a b p), table)
+    code = %{"control_flow" => %{"nodes" => []}}
+    impl_a = Element.new("function", "s", "A#x()V", name: "x()", attributes: code)
+    impl_b = Element.new("function", "s", "B#x()V", name: "x()", attributes: code)
+    iface = Element.new("function", "s", "I#x()V", name: "x()")
+    by_id = Map.new([a, b, p, impl_a, impl_b, iface], &{&1.id, &1})
+
+    links = [
+      SdmapSdk.Link.new("calls", "m", iface.id, %{"dispatch" => true}),
+      SdmapSdk.Link.new("writes", impl_a.id, a.id),
+      SdmapSdk.Link.new("writes", impl_b.id, b.id),
+      # What the map says about the interface method holds for every class.
+      SdmapSdk.Link.new("reads", iface.id, p.id)
+    ]
+
+    implementations = %{iface.id => [impl_a, impl_b]}
+
+    names = fn effects ->
+      {_direct, all} = effects.by_method["m"]
+
+      for {e, i} <- Enum.with_index(Tuple.to_list(effects.all)),
+          Bitwise.band(all, Bitwise.bsl(1, i)) != 0,
+          do: elem(e, 0)
+    end
+
+    assert names.(Activity.effects(links, by_id, implementations)) == ["a", "b", "p"]
+
+    reached = %{{"m", iface.id} => [impl_a.id]}
+    assert names.(Activity.effects(links, by_id, implementations, reached)) == ["a", "p"]
   end
 
   property "the effects do not depend on the order of the links" do

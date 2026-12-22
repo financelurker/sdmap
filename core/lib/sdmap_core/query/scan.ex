@@ -10,7 +10,7 @@ defmodule SdmapCore.Query.Scan do
   checks it.
   """
 
-  alias SdmapCore.Query.{Abstract, Aspects}
+  alias SdmapCore.Query.{Abstract, Aspects, Dispatched}
   alias SdmapReach, as: Reach
   alias SdmapSdk.{Element, Link}
 
@@ -193,6 +193,7 @@ defmodule SdmapCore.Query.Scan do
   def links(elements, links, ref, opts) do
     with {:ok, start} <- resolve(elements, ref) do
       by_id = Map.new(elements, &{&1.id, &1})
+      {links, _reaches} = Dispatched.split(links)
       links = Enum.filter(links, &(opts[:types] in [nil, []] or &1.type in opts[:types]))
       directions = directions(Keyword.get(opts, :direction, :out))
       out = Enum.group_by(links, & &1.from)
@@ -306,6 +307,7 @@ defmodule SdmapCore.Query.Scan do
   end
 
   defp chain_graph(elements, links) do
+    {links, reaches} = Dispatched.split(links)
     by_id = Map.new(elements, &{&1.id, &1})
     present = Enum.filter(links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
     role = fn l -> @entry_links |> Map.get(l.type, {nil, nil}) |> elem(1) end
@@ -345,6 +347,7 @@ defmodule SdmapCore.Query.Scan do
         present
         |> Enum.filter(&(&1.type in ["overrides", "implements"]))
         |> Enum.group_by(& &1.to, & &1.from),
+      reaches: reaches,
       contracts: contracts,
       intercepts: present |> Enum.filter(&(&1.type == "intercepts")) |> Enum.group_by(& &1.to),
       mapped_by:
@@ -447,7 +450,7 @@ defmodule SdmapCore.Query.Scan do
   defp next(element, graph) do
     if SdmapSpec.Contract.concept(element.type) == nil do
       for l <- Map.get(graph.calls, element.id, []) ++ Map.get(graph.out, element.id, []),
-          step <- [{l, graph.by_id[l.to], false} | dispatched(l, graph)],
+          step <- followed(l, graph),
           do: step
     else
       {_ends, contracts} = Reach.from(element, reach(graph))
@@ -471,18 +474,28 @@ defmodule SdmapCore.Query.Scan do
 
   defp carried(_element, _graph), do: []
 
-  # The methods a call marked `dispatch: true` may reach instead of the one
-  # it leads to: those overriding it, directly or further down.
-  defp dispatched(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, graph) do
-    link.to
-    |> overriders(graph.overriders, MapSet.new([link.to]))
-    |> MapSet.delete(link.to)
-    |> Enum.map(&graph.by_id[&1])
-    |> Enum.sort_by(&{&1.key, &1.id})
-    |> Enum.map(&{link, &1, true})
+  # Where a link leads: to its element, and for a call marked
+  # `dispatch: true` to the methods it may reach instead, as in
+  # `SdmapCore.Query`: those overriding it, directly or further down, and
+  # of those with code only the ones its places reach, where the links
+  # say so (see `SdmapCore.Query.Dispatched`).
+  defp followed(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, graph) do
+    code? = &match?(%{attributes: %{"control_flow" => %{}}}, graph.by_id[&1])
+
+    below =
+      link.to
+      |> overriders(graph.overriders, MapSet.new([link.to]))
+      |> MapSet.delete(link.to)
+      |> MapSet.to_list()
+
+    link
+    |> SdmapReach.Dispatch.followed(graph.reaches[{link.from, link.to}], below, code?)
+    |> Enum.flat_map(&List.wrap(graph.by_id[&1]))
+    |> Enum.sort_by(&{&1.id != link.to, &1.key, &1.id})
+    |> Enum.map(&{link, &1, &1.id != link.to})
   end
 
-  defp dispatched(_link, _graph), do: []
+  defp followed(link, graph), do: [{link, graph.by_id[link.to], false}]
 
   defp overriders(id, by_target, seen) do
     by_target

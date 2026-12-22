@@ -318,9 +318,11 @@ defmodule SdmapCore.Query.Index.Files do
        do: is_list(value) and Enum.all?(value, &link?/1)
 
   defp valid?({:ref, _kind, _value}, value), do: ids?(value)
+  defp valid?({:reaches, _from, _to}, value), do: ids?(value)
 
-  defp valid?({kind, _id}, value) when kind in [:overriders, :contract, :places, :represented],
-    do: ids?(value)
+  defp valid?({kind, _id}, value)
+       when kind in [:overriders, :contract, :places, :represented, :reaching],
+       do: ids?(value)
 
   defp valid?(:intercepts, value), do: is_boolean(value)
   defp valid?({:shadow, _id}, value), do: is_binary(value)

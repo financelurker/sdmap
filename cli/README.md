@@ -220,7 +220,8 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   (those `entries` lists) from which the element can be reached, other
   than the element itself; a message channel that no code of the map
   sends to says `(no publisher in the map)`. `effects` lists the
-  contracts that the element and the code it calls (also by dispatch)
+  contracts that the element and the code it calls (also by dispatch, to
+  the implementations that the web map's activity shows for the call)
   read, write, request and send to (`read «sql» customers`), and on the
   other side of a request, message or watched data that code of the map
   receives, what that code does, indented under the effect it lies

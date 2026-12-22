@@ -6,9 +6,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 # Reach library (`sdmap_reach`)
 
 Where a chain of a Software Documentation Map goes on from a contract, as
-steps 3 and 5 of the specification's "Following a chain" say, shared by
-every reader that follows a call to the code handling it: the core's
-query and the outputs (such as the web map's activity diagrams).
+steps 3 and 5 of the specification's "Following a chain" say, and which
+methods a dispatched call may run (step 1 and "Narrowing a dispatched
+call"), shared by every reader that follows a call to the code handling
+it: the core's query and the outputs (such as the web map's activity
+diagrams).
 
 | Function | Does |
 |---|---|
@@ -16,6 +18,10 @@ query and the outputs (such as the web map's activity diagrams).
 | `SdmapReach.to/2` | The contracts from which a chain goes on to a contract |
 | `SdmapReach.offerers/2` | The code that offers a contract (`exposes`, `listens`, `handles`), each with its link and whether it is only possible |
 | `SdmapReach.access/2` | How to read a map given as lists of elements and links |
+| `SdmapReach.Dispatch.targets/5` | For a dispatched call in a method's code: each class the object may be of, with the method that runs for it |
+| `SdmapReach.Dispatch.implementations/2` | The methods with code that override or implement each method |
+| `SdmapReach.Dispatch.reached/2` | For each dispatched call of a method, the methods that the places making it reach together |
+| `SdmapReach.Dispatch.followed/4` | The methods to follow for a `calls` link, given that |
 
 Readers pass how they read the map (`t:SdmapReach.access/0`), so the same
 rules hold for an index, a streamed graph and plain lists. Results are

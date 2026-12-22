@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Maven modules: the artifact of a module of a Maven project has the
   attribute `maven`, with the module's POM and packaging, whether it was
   built, and the Maven profiles it can be built with.
+- "Narrowing a dispatched call": following a chain, a reader may leave
+  out the methods with code that a `calls` link with `dispatch: true`
+  cannot reach, as the `call` nodes of the caller show it (`receiver`,
+  `this`, the `beans` of an injection point, type arguments). Methods
+  without code are followed as before.
 - `injects` links may carry `points`: the fields and methods of the unit
   that get the other unit's objects injected, each with the classes of
   the objects that arrive there (`beans`) where the analyzer can tell.

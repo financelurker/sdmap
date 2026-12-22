@@ -341,7 +341,7 @@ defmodule SdmapUml.SequenceTest do
     {elements, links, handle} = bridged()
     keys = fn methods -> Enum.map(methods, & &1.key) end
 
-    assert keys.(Sequence.implementations(elements, links)[handle.id]) == [
+    assert keys.(SdmapReach.Dispatch.implementations(elements, links)[handle.id]) == [
              "p.Odd#handle(Object)",
              "p.Text#handle(String)",
              "p.Sub#handle(String)"
@@ -350,11 +350,13 @@ defmodule SdmapUml.SequenceTest do
 
   property "the implementations do not depend on the order of elements and links" do
     {elements, links, _handle} = bridged()
-    expected = Sequence.implementations(elements, links)
+    expected = SdmapReach.Dispatch.implementations(elements, links)
 
     check all(seed <- StreamData.integer(), max_runs: 50) do
       :rand.seed(:exsss, seed)
-      assert Sequence.implementations(Enum.shuffle(elements), Enum.shuffle(links)) == expected
+
+      assert SdmapReach.Dispatch.implementations(Enum.shuffle(elements), Enum.shuffle(links)) ==
+               expected
     end
   end
 
