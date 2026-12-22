@@ -6,8 +6,9 @@ defmodule SdmapSpring.ViewsTest do
 
   import SdmapSpring.TestHelper
 
+  alias SdmapSdk.Element
   alias SdmapSpec.CanonicalJson
-  alias SdmapSpring.Analyzer
+  alias SdmapSpring.{Analyzer, Java, Views}
 
   doctest SdmapSpring.Views
 
@@ -153,7 +154,7 @@ defmodule SdmapSpring.ViewsTest do
 
     assert [
              %{"name" => "owner", "source" => "method", "method" => @pets <> "findOwner" <> _},
-             %{"name" => "owner", "source" => "parameter", "heuristic" => true},
+             %{"name" => "owner", "source" => "parameter"} = owner,
              %{"name" => "pet", "source" => "code", "line" => 44},
              %{
                "name" => "types",
@@ -162,6 +163,8 @@ defmodule SdmapSpring.ViewsTest do
                "generic_type" => "java.util.Collection<io.sdmap.mvc.owner.PetType>"
              }
            ] = f[init_pet]["model"]
+
+    refute Map.has_key?(owner, "heuristic")
 
     visit = @visits <> "initNewVisitForm(ILjava/util/Map;)Ljava/lang/String;"
     assert model(f, visit) == [{"visit", "code", "io.sdmap.mvc.owner.Visit"}]
@@ -172,8 +175,8 @@ defmodule SdmapSpring.ViewsTest do
         "Lorg/springframework/validation/BindingResult;)Ljava/lang/String;"
 
     assert [
-             %{"name" => "owner", "source" => "parameter", "heuristic" => true},
-             %{"name" => "visit", "source" => "parameter", "heuristic" => true}
+             %{"name" => "owner", "source" => "parameter"},
+             %{"name" => "visit", "source" => "parameter"}
            ] = f[new_visit]["model"]
 
     created = f[@owners <> "processCreationForm(L#{path(@owner)};" <> binding_redirect()]["model"]
@@ -199,6 +202,112 @@ defmodule SdmapSpring.ViewsTest do
              &(&1["name"] == "featured")
            )
   end
+
+  describe "a parameter without @ModelAttribute" do
+    @form "a.Form"
+
+    test "is a model attribute whatever annotations do not bind it" do
+      form = [{"form", @form, nil}]
+      assert bound(@form) == form
+      assert bound(@form, ["jakarta.validation.Valid"]) == form
+      assert bound(@form, ["org.springframework.validation.annotation.Validated"]) == form
+      assert bound(@form, ["org.springframework.lang.Nullable"]) == form
+      assert bound(@form, ["a.Checked"]) == form
+      assert bound(@form <> "[]") == [{"formList", @form <> "[]", nil}]
+    end
+
+    test "is none if an annotation binds it, also as a meta-annotation" do
+      for a <- ~w(web.bind.annotation.RequestBody web.bind.annotation.SessionAttribute
+                  security.core.annotation.AuthenticationPrincipal),
+          do: assert(bound(@form, ["org.springframework." <> a]) == [])
+
+      assert bound(@form, ["a.CurrentUser"]) == []
+    end
+
+    test "is none if its type is simple or Spring resolves it" do
+      for type <- ~w(int int[] java.lang.String java.lang.String[] java.nio.file.Path
+                     a.Status a.Status[] a.Amount a.Login a.Settings
+                     org.springframework.data.domain.Pageable
+                     org.springframework.web.multipart.MultipartFile[]),
+          do: assert(bound(type) == [], type)
+
+      file = "org.springframework.web.multipart.MultipartFile"
+      assert bound("java.util.List", [], "java.util.List<#{file}>") == []
+    end
+
+    test "is heuristic if its type is not in the map or the artifact resolves arguments" do
+      assert bound("b.Other") == [{"other", "b.Other", true}]
+
+      resolver =
+        unit("a.TenantResolver", %{
+          "interfaces" => ["org.springframework.web.method.support.HandlerMethodArgumentResolver"]
+        })
+
+      assert bound(@form, [], nil, [resolver]) == [{"form", @form, true}]
+
+      # Spring asks no other resolver where the annotation is given.
+      annotation = "org.springframework.web.bind.annotation.ModelAttribute"
+      assert bound(@form, [annotation], nil, [resolver]) == [{"form", @form, nil}]
+    end
+  end
+
+  # The model attributes, as {name, type, heuristic}, of a handler with one
+  # parameter.
+  defp bound(type, annotations \\ [], generic \\ nil, extra \\ []) do
+    spring = "org.springframework."
+    artifact = %Element{id: "a", type: "artifact", key: "a", name: "a", source: "s"}
+
+    handler = %Element{
+      id: "handler",
+      type: "function",
+      key: "a.Controller#show()Ljava/lang/String;",
+      name: "show",
+      source: "s",
+      parent: "a.Controller",
+      attributes: %{
+        "annotations" => [annotation(spring <> "web.bind.annotation.GetMapping")],
+        "parameters" => [type],
+        "generic_parameters" => [generic || type],
+        "parameter_annotations" => [Enum.map(annotations, &annotation/1)]
+      }
+    }
+
+    classes =
+      [
+        unit("a.Controller", %{"annotations" => [annotation(spring <> "stereotype.Controller")]}),
+        unit(@form),
+        unit("a.Status", %{"kind" => "enum", "super" => "java.lang.Enum"}),
+        unit("a.Amount", %{"super" => "java.lang.Number"}),
+        unit("a.Login", %{"interfaces" => ["java.security.Principal"]}),
+        unit("a.Settings", %{"interfaces" => ["java.util.Map"]}),
+        unit("a.Checked", %{
+          "annotations" => [annotation(spring <> "validation.annotation.Validated")]
+        }),
+        unit("a.CurrentUser", %{
+          "annotations" => [
+            annotation("a.CurrentUser"),
+            annotation(spring <> "security.core.annotation.AuthenticationPrincipal")
+          ]
+        })
+      ] ++ extra
+
+    java = Java.index(artifact, [artifact, handler | classes])
+    facts = Views.facts(java, classes, MapSet.new(["handler"]), fn _ -> {:error, :none} end)
+    for m <- facts["handler"]["model"] || [], do: {m["name"], m["type"], m["heuristic"]}
+  end
+
+  defp unit(key, attributes \\ %{}),
+    do: %Element{
+      id: key,
+      type: "unit",
+      key: key,
+      name: key,
+      source: "s",
+      parent: "a",
+      attributes: Map.merge(%{"kind" => "class", "super" => "java.lang.Object"}, attributes)
+    }
+
+  defp annotation(type), do: %{"type" => type, "values" => %{}}
 
   test "texts other than view names never appear" do
     text = facts() |> CanonicalJson.encode!()

@@ -20,7 +20,7 @@ defmodule SdmapSpring.Projections do
         an interface's getters, resolved the way Spring resolves them (a
         field, else a field whose name starts the property and, in its
         class, the rest); a getter with `@Value("\#{target.…}")` (an open
-        projection) by the paths after `target` in its expression; a class
+        projection) by the fields its expressions read from `target`; a class
         or record by the parameter names of its constructor (the one with
         `@PersistenceCreator`, else the only one with parameters); a
         getter that returns another projection interface for an
@@ -46,6 +46,7 @@ defmodule SdmapSpring.Projections do
   """
 
   alias SdmapSdk.{Element, Link}
+  alias SdmapSpel.{Node, Tree}
   alias SdmapSpring.Java
 
   @containers ~w(java.util.List java.util.Collection java.util.Set java.util.Optional
@@ -436,53 +437,77 @@ defmodule SdmapSpring.Projections do
 
   ## Open projections
 
+  # The text of a getter's `@Value`, which makes the projection open.
   defp spel(method) do
     with %{} = a <- Enum.find(Java.annotations(method), &(&1["type"] == @value)),
-         "\#{" <> _ = text <- Java.string(a, "value") do
-      text
-    else
-      _ -> nil
-    end
+         do: Java.string(a, "value")
   end
 
-  # The paths after `target` in a SpEL expression; a getter call at the
-  # end stands for its property, another method call is left out.
-  defp open_entries(ctx, prop, expression, entity) do
+  # The paths read from `target` in the expressions of a text; nothing for
+  # one that does not parse.
+  defp open_entries(ctx, prop, text, entity) do
+    parts =
+      case SdmapSpel.parse_template(text) do
+        {:ok, %{diagnostics: [], parts: parts}} -> parts
+        _ -> []
+      end
+
     paths =
-      ~r/(?<![\w.$#@])target((?:\s*\.\s*[A-Za-z_$][\w$]*)+)(\s*\(\s*\))?/
-      |> Regex.scan(expression)
-      |> Enum.map(&spel_path/1)
-      |> Enum.reject(&(&1 == [] or not field?(ctx, entity, hd(&1))))
-      |> Enum.map(&Enum.join(&1, "."))
-      |> Enum.uniq()
+      for %{kind: :expression, node: node} <- parts,
+          steps <- target_steps(node),
+          [_ | _] = path <- [target_path(ctx, entity, steps)],
+          uniq: true,
+          do: path
 
-    case paths do
-      [path] ->
-        if String.trim(expression) == "\#{target.#{path}}",
-          do: [%{"field" => prop, "path" => path}],
-          else: [%{"field" => prop, "path" => path, "expression" => expression}]
-
-      _ ->
-        for path <- paths, do: %{"field" => prop, "path" => path, "expression" => expression}
+    for path <- paths do
+      entry = %{"field" => prop, "path" => Enum.join(path, ".")}
+      if copy?(parts, path), do: entry, else: Map.put(entry, "expression", text)
     end
   end
 
-  defp spel_path([_, segments | call]) do
-    parts = segments |> String.split(".") |> Enum.map(&String.trim/1) |> Enum.drop(1)
+  # Whether the text is nothing but the read of the path.
+  defp copy?([%{kind: :expression, node: node}], path),
+    do: Tree.property_path(node) == ["target" | path]
 
-    case {call, Enum.split(parts, -1)} do
-      {[], _} -> parts
-      {[_], {init, [last]}} -> init ++ List.wrap(getter_property(last))
-      _ -> []
+  defp copy?(_parts, _path), do: false
+
+  # The steps after `target` in each chain that starts with it. Inside a
+  # selection or projection, a name is read from the items instead.
+  defp target_steps(%Node{kind: kind}) when kind in [:selection, :projection], do: []
+
+  defp target_steps(%Node{
+         kind: :compound,
+         children: [%Node{kind: :property, value: "target"} | steps]
+       }),
+       do: [steps | Enum.flat_map(steps, &target_steps/1)]
+
+  defp target_steps(%Node{children: children}),
+    do: children |> Enum.reject(&is_nil/1) |> Enum.flat_map(&target_steps/1)
+
+  # The fields that the steps read, by name or getter, up to the first
+  # step that is no field, such as a call on the value.
+  defp target_path(_ctx, _class, []), do: []
+  defp target_path(_ctx, nil, _steps), do: []
+
+  defp target_path(ctx, class, [step | steps]) do
+    name = step_property(step)
+
+    case fields(ctx, class)[name] do
+      nil -> []
+      field -> [name | target_path(ctx, ctx.java.types[Java.element_type(field)], steps)]
     end
   end
 
-  defp getter_property(name) do
+  defp step_property(%Node{kind: :property, value: name}), do: name
+
+  defp step_property(%Node{kind: :method, value: name, children: []}) do
     case Regex.run(~r/\A(?:get|is)([A-Z]\w*)\z/, name) do
       [_, rest] -> decapitalize(rest)
       nil -> nil
     end
   end
+
+  defp step_property(_node), do: nil
 
   ## Names and paths
 
