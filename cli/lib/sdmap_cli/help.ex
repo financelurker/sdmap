@@ -418,10 +418,14 @@ defmodule SdmapCli.Help do
     key = if device == :stdio, do: :stdout, else: :stderr
 
     case :io.getopts(:standard_io) do
-      opts when is_list(opts) -> Keyword.get(opts, key, false) == true
+      opts when is_list(opts) -> Keyword.get_lazy(opts, key, fn -> isatty(opts, key) end) == true
       _ -> false
     end
   end
+
+  # The standard I/O server of Erlang/OTP 26 has the option `terminal`, but
+  # not yet one for each device.
+  defp isatty(opts, key), do: Keyword.has_key?(opts, :terminal) and :prim_tty.isatty(key)
 
   defp env_columns do
     case Integer.parse(System.get_env("COLUMNS", "")) do

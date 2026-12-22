@@ -166,6 +166,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Built with Erlang/OTP 26, as on Fedora 44, the CLI shows colors and the
+  progress of `acquire`, `build` and `run` in a terminal, too.
 - `sdmap diagram sequence` with an entry that is in the map neither as an
   entry point nor as a method answers at once (on a map of 163,003
   elements: under 1 s instead of 37 s, or 7 s through the map server). The
