@@ -41,7 +41,7 @@
 {"attributes":{},"from":"28a99ec6d0043b1949d82abef296b856f3fb834b220f484f1d7f369cd82cc366","to":"dac714758f22e5b04ad92a530261509b003a5de557dd058b54e5ffb70d03ab22","type":"represents"}
 {"attributes":{},"from":"2cf7f3259a4133c62d7144e474cb50121b30fed0e74c4cd11f830a266e456d89","to":"78ba2659cddbb280793124f59e485bc64da0bad5bd9016cc6aba7a26be9c06a4","type":"represents"}
 {"attributes":{"heuristic":true},"from":"2d822d9d4261fb9050a77c3c25bfa2a72673f37f9847e0364e26dded8bfc72ee","to":"f6921076e7b52f8f299a77391c3ea4c98822d19ca3145d6c0730b22c0924dea2","type":"handles"}
-{"attributes":{},"from":"32d01dab35ec1bbf22c5b7db2a7aa9e995d7ea116c2d82d87874b12cd4344191","to":"78ba2659cddbb280793124f59e485bc64da0bad5bd9016cc6aba7a26be9c06a4","type":"injects"}
+{"attributes":{"points":[{"beans":["io.sdmap.files.catalog.CatalogProperties"],"field":"properties"}]},"from":"32d01dab35ec1bbf22c5b7db2a7aa9e995d7ea116c2d82d87874b12cd4344191","to":"78ba2659cddbb280793124f59e485bc64da0bad5bd9016cc6aba7a26be9c06a4","type":"injects"}
 {"attributes":{},"from":"3a73fbd57b1afbb72c73f046964b9c9b51cddc9f4329feb3cde39849cdb12ca0","to":"f37a2cab056f85edabfc5f2e57e50bdcd70c32a4e375d763e1c690d4418c4475","type":"injects"}
 {"attributes":{},"from":"3d0cd5da0401d616da78f461b8fa7b07e86f51aee2e37dfb7fb70d8b0ca7c2b9","to":"3a73fbd57b1afbb72c73f046964b9c9b51cddc9f4329feb3cde39849cdb12ca0","type":"represents"}
 {"attributes":{},"from":"48c2170baa7d6f7295e997cd6ddcd816db458e4abfab95e4d49798b513214c91","to":"078f941c962dc5ce1b5911adebcb23038785b64eb3d9beaa4b42fc08b84b5144","type":"represents"}

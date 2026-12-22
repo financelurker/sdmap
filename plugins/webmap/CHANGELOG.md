@@ -241,6 +241,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A dispatched call on a field that holds injected beans branches only
+  to the beans that Spring puts there, as the `injects` link names them
+  (`points`): the primary or qualified one instead of every
+  implementation, the class a `@Bean` method or `FactoryBean` returns,
+  a lambda that is a bean. This also holds where the field is one of a
+  super class, read through a getter or a variable, or taken from a
+  list, map or provider.
+
 - The panel's lists of links name the class or module of each method or
   function they lead to, so that the functions that implement one
   callback, or methods of one name, can be told apart.

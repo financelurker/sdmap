@@ -132,7 +132,8 @@ defmodule SdmapSpring.Analyzer do
       `represents` link to the class; attributes `framework` (`spring`)
       and `stereotypes`
 
-  New links: `injects` from a bean to the classes injected into it,
+  New links: `injects` from a class to the classes whose beans are
+  injected into it, with the beans at each field (`SdmapSpring.Injection`),
   `reads_config` from classes and methods to the keys they read, and
   `exposes` links of functional routes (see `SdmapSpring.Routes`) and
   `renders` from controller methods to templates whose view name appears
@@ -184,6 +185,7 @@ defmodule SdmapSpring.Analyzer do
     GrpcBeans,
     HttpClients,
     HttpClientSetup,
+    Injection,
     Java,
     JaxRs,
     Messaging,
@@ -484,7 +486,7 @@ defmodule SdmapSpring.Analyzer do
     endpoints = Enum.map(served, fn {element, links, _info} -> {element, links} end)
     archive.step.(3)
     {jobs, job_links} = jobs(java, classes)
-    injects = injects(java, classes)
+    injects = Injection.injects(java, classes)
     archive.step.(4)
     {renders, render_warnings} = renders(java, archive, classes, templates)
     archive.step.(5)
@@ -2389,17 +2391,6 @@ defmodule SdmapSpring.Analyzer do
   end
 
   defp prefixed(keys, prefix), do: Enum.filter(keys, &String.starts_with?(&1, prefix <> "."))
-
-  ## Injection
-
-  defp injects(java, classes) do
-    for class <- classes,
-        Beans.stereotypes(java, class) != [],
-        type <- Beans.injected_types(java, class),
-        target = java.types[type],
-        target != nil and target.id != class.id,
-        do: Link.new("injects", class.id, target.id)
-  end
 
   ## Templates rendered by controllers
 

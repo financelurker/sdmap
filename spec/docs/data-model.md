@@ -946,6 +946,24 @@ A `listens` link may carry attributes that say when the listener runs:
 - `condition`: the condition under which the listener runs, as written in
   the code (such as a SpEL expression); it is not evaluated.
 
+An `injects` link may carry the attribute `points`: the places where the
+unit holds what it gets injected of the other unit, sorted, each an object
+with
+
+- `field`: the name of the field that is injected, or that a constructor
+  or setter stores the injected parameter in, or `method`: the key of a
+  method whose result the framework provides (such as a Spring `@Lookup`
+  method);
+- `beans`: the keys of the classes of the objects that arrive there,
+  sorted, as far as the analyzer can tell from the code: of the unit the
+  link leads to, of the units below it, or of a function where the
+  object is a lambda or method reference. It is left out where the
+  analyzer cannot tell; then any object of the type may arrive.
+
+A viewer that follows a call made on such a field or method reaches the
+methods of these classes only. A field of a super class is listed on the
+links of the classes below it that the framework creates.
+
 A `calls` link may carry the attribute `order`, an integer: the rank of the
 call among the `calls` links from the same method, by the first place in
 the method's code where the called method is called. The ranks of one

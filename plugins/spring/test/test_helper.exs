@@ -129,6 +129,20 @@ defmodule SdmapSpring.TestHelper do
   @doc "What the jar analyzer finds in the aspects app."
   def aspects_app_elements, do: golden_elements(@aspects_golden)
 
+  @injection_app Path.expand("../../jar/test/fixtures/injection-app/injection-app.jar", __DIR__)
+  @injection_golden Path.expand("../../jar/test/golden/injection-app.jsonl", __DIR__)
+
+  @doc """
+  The injection app: beans of classes, `@Bean` methods and a FactoryBean,
+  and a bean that gets them injected in each way, with the jar analyzer's
+  elements and `calls` links.
+  """
+  def injection_app(elements \\ golden_elements(@injection_golden)),
+    do: %{input(File.read!(@injection_app), elements) | links: golden_links(@injection_golden)}
+
+  @doc "What the jar analyzer finds in the injection app."
+  def injection_app_elements, do: golden_elements(@injection_golden)
+
   @web_aspects_app Path.expand(
                      "../../jar/test/fixtures/web-aspects-app/web-aspects-app.jar",
                      __DIR__

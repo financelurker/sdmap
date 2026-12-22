@@ -69,8 +69,22 @@ defmodule SdmapUml.DispatchTest do
     }
   end
 
-  defp call_node,
-    do: %{"kind" => "call", "method" => "x.Notifier#send()V", "dispatch" => true, "line" => 5}
+  # A call of Notifier.send() on the field `notifier` of `this`.
+  defp call_node do
+    %{
+      "kind" => "call",
+      "method" => "x.Notifier#send()V",
+      "dispatch" => true,
+      "line" => 5,
+      "on" => on_field("notifier")
+    }
+  end
+
+  defp on_field(name), do: %{"field" => name, "of" => %{"this" => true}}
+
+  defp flow(nodes), do: %{"control_flow" => %{"nodes" => nodes}}
+
+  defp points(m, points), do: Link.new("injects", m.svc.id, m.notifier.id, %{"points" => points})
 
   defp targets(m, links \\ [], node \\ call_node()) do
     index = Dispatch.index(m.elements, m.links ++ links, m.implementations)
@@ -99,8 +113,145 @@ defmodule SdmapUml.DispatchTest do
            ]
 
     # Not on a field of the caller's class: nothing to narrow by.
-    unfed = %{call_node() | "line" => 6}
-    assert length(targets(m, [injects], unfed)) == 5
+    assert length(targets(m, [injects], Map.delete(call_node(), "on"))) == 5
+    assert length(targets(m, [injects], %{call_node() | "on" => %{"parameter" => 0}})) == 5
+    assert length(targets(m, [injects], %{call_node() | "on" => nil})) == 5
+  end
+
+  test "the beans of the injection point are the targets" do
+    m = map()
+    # Night is no component, the lambda is a bean made by a `@Bean` method.
+    beans = ["x.Night", "x.Svc#lambda$run$0()V"]
+
+    assert targets(m, [points(m, [%{"field" => "notifier", "beans" => beans}])]) == [
+             {"x.Night", "x.Base#send()V"},
+             {nil, "x.Svc#lambda$run$0()V"}
+           ]
+
+    # A point that does not name its beans narrows nothing, and neither
+    # do beans that leave no target.
+    assert length(targets(m, [points(m, [%{"field" => "notifier"}])])) == 5
+    none = [%{"field" => "notifier", "beans" => ["x.Svc", "x.Other#run()V"]}]
+    assert length(targets(m, [points(m, none)])) == 5
+    # The point of another field does not count.
+    assert length(targets(m, [points(m, [%{"field" => "other", "beans" => ["x.Mail"]}])])) == 2
+  end
+
+  test "a method of a super class takes the points of the classes below it" do
+    m = map()
+    sub = class("x.SubSvc", %{"super" => "x.Svc"})
+    low = class("x.LowSvc", %{"super" => "x.SubSvc"})
+
+    point = fn c, bean ->
+      %{"points" => [%{"field" => "notifier", "beans" => [bean]}]}
+      |> then(&Link.new("injects", c.id, m.notifier.id, &1))
+    end
+
+    links = [point.(sub, "x.Mail"), point.(low, "x.Sms") | m.links]
+    index = Dispatch.index([sub, low | m.elements], links, m.implementations)
+
+    keys = fn this ->
+      for {c, _} <- Dispatch.targets(index, m.send, call_node(), m.run, this), do: c.key
+    end
+
+    assert keys.(nil) == ["x.Mail", "x.Sms"]
+    assert keys.(sub) == ["x.Mail"]
+    assert keys.(low) == ["x.Sms"]
+  end
+
+  test "the object comes from a getter, an injected method or calls outside the map" do
+    m = map()
+
+    getter =
+      method(m.svc, "getNotifier", %{"property" => %{"access" => "read", "name" => "notifier"}})
+
+    lookup = method(m.svc, "create")
+    on_this = fn key -> %{"kind" => "call", "this" => true, "method" => key} end
+
+    outside = fn on, from ->
+      %{
+        "kind" => "call",
+        "method" => "java.util.Map#get(Ljava/lang/Object;)Ljava/lang/Object;",
+        "on" => on,
+        "from" => from
+      }
+    end
+
+    links = [
+      points(m, [
+        %{"field" => "notifier", "beans" => ["x.Mail"]},
+        %{"method" => lookup.key, "beans" => ["x.Sms"]}
+      ])
+    ]
+
+    keys = fn nodes, parameters ->
+      run = %{
+        m.run
+        | attributes:
+            Map.put(
+              flow(nodes ++ [%{call_node() | "on" => %{"node" => 0}}]),
+              "parameters",
+              parameters
+            )
+      }
+
+      index = Dispatch.index([getter, lookup | m.elements], m.links ++ links, m.implementations)
+
+      for {c, _} <-
+            Dispatch.targets(
+              index,
+              m.send,
+              List.last(nodes ++ [%{call_node() | "on" => %{"node" => 0}}]),
+              run
+            ),
+          do: c && c.key
+    end
+
+    assert keys.([on_this.(getter.key)], []) == ["x.Mail"]
+    assert keys.([on_this.(lookup.key)], []) == ["x.Sms"]
+    # all.get(key): a key that holds no Notifier does not count ...
+    assert keys.([outside.(on_field("notifier"), [%{"parameter" => 0}])], ["java.lang.String"]) ==
+             ["x.Mail"]
+
+    assert keys.([outside.(on_field("notifier"), [%{"constant" => "…"}])], []) == ["x.Mail"]
+    # ... one that may hold one leaves the object open.
+    assert length(
+             keys.([outside.(on_field("notifier"), [%{"parameter" => 0}])], ["java.lang.Object"])
+           ) == 5
+
+    assert length(keys.([outside.(on_field("notifier"), [%{"parameter" => 0}])], ["x.Sms"])) == 5
+    # A call into the map that returns a Notifier is not followed.
+    assert length(keys.([Map.delete(on_this.(getter.key), "this")], [])) == 5
+  end
+
+  test "one of several values counts only if all of them are known" do
+    m = map()
+
+    svc = %{
+      m.svc
+      | attributes: %{
+          "fields" => for(n <- ["notifier", "spare"], do: %{"name" => n, "type" => "x.Notifier"})
+        }
+    }
+
+    elements = [svc | Enum.reject(m.elements, &(&1.id == svc.id))]
+
+    links = [
+      points(m, [
+        %{"field" => "notifier", "beans" => ["x.Mail"]},
+        %{"field" => "spare", "beans" => ["x.Sms"]}
+      ])
+    ]
+
+    keys = fn values ->
+      index = Dispatch.index(elements, m.links ++ links, m.implementations)
+      node = %{call_node() | "on" => %{"one_of" => values}}
+      for {c, _} <- Dispatch.targets(index, m.send, node, m.run), do: c && c.key
+    end
+
+    assert keys.([on_field("notifier"), on_field("spare")]) == ["x.Mail", "x.Sms"]
+    assert keys.([on_field("notifier"), %{"constant" => nil}]) == ["x.Mail"]
+    assert length(keys.([on_field("notifier"), %{"parameter" => 0}])) == 5
   end
 
   test "a receiver narrows the classes to those below it, without lambdas" do
@@ -127,9 +278,8 @@ defmodule SdmapUml.DispatchTest do
 
     convert = method(converter, "convert", %{"access" => ["public", "abstract"]})
     impls = for c <- [to_int, to_str, open], do: method(c, "convert")
-    call = %{"kind" => "call", "method" => convert.key, "dispatch" => true, "line" => 3}
-    read = %{"kind" => "read", "class" => "x.User", "field" => "c", "line" => 3}
-    caller = method(user, "go", %{"control_flow" => %{"nodes" => [read, call]}})
+    call = %{"kind" => "call", "method" => convert.key, "dispatch" => true, "on" => on_field("c")}
+    caller = method(user, "go", flow([call]))
 
     index =
       Dispatch.index(
@@ -152,18 +302,17 @@ defmodule SdmapUml.DispatchTest do
       "line" => 4
     }
 
-    call = %{call_node() | "line" => 6}
-    run = %{m.run | attributes: %{"control_flow" => %{"nodes" => [created, call]}}}
+    call = %{call_node() | "on" => %{"node" => 0}}
+    run = %{m.run | attributes: flow([created, call])}
     index = Dispatch.index(m.elements, m.links, m.implementations)
 
     assert [{nil, %{key: "x.Svc#lambda$run$0()V"}}] = Dispatch.targets(index, m.send, call, run)
 
     # The same call on a field: the lambda is no target of its own.
-    read = %{"kind" => "read", "class" => "x.Svc", "field" => "notifier", "line" => 6}
-    fed = %{m.run | attributes: %{"control_flow" => %{"nodes" => [created, read, call]}}}
+    fed = %{m.run | attributes: flow([created, call_node()])}
     injects = Link.new("injects", m.svc.id, m.notifier.id)
     index = Dispatch.index(m.elements, [injects | m.links], m.implementations)
-    assert length(Dispatch.targets(index, m.send, call, fed)) == 2
+    assert length(Dispatch.targets(index, m.send, call_node(), fed)) == 2
   end
 
   test "in a lambda's body, the field read where the lambda is created narrows the call" do
@@ -199,45 +348,77 @@ defmodule SdmapUml.DispatchTest do
         }
       })
 
+    in_body = %{call_node() | "on" => %{"parameter" => 0}}
+
     body =
       method(svc, "lambda$pick$0", %{
         "access" => ["private", "synthetic"],
-        "control_flow" => %{"nodes" => [call_node()]}
+        "parameters" => ["x.Notifier"],
+        "control_flow" => %{"nodes" => [in_body]}
       })
 
     elements = [svc, creator, body | Enum.reject(m.elements, &(&1.id == svc.id))]
     injects = Link.new("injects", svc.id, m.notifier.id)
     index = Dispatch.index(elements, [injects | m.links], m.implementations)
 
-    assert for({c, _} <- Dispatch.targets(index, m.send, call_node(), body), do: c.key) ==
+    assert for({c, _} <- Dispatch.targets(index, m.send, in_body, body), do: c.key) ==
              ["x.Mail", "x.Sms"]
 
     # Without the injection, the field holds any Notifier, the lambda too.
     index = Dispatch.index(elements, m.links, m.implementations)
-    assert length(Dispatch.targets(index, m.send, call_node(), body)) == 5
+    assert length(Dispatch.targets(index, m.send, in_body, body)) == 5
   end
 
-  test "a field read before an earlier decision on the line does not feed the call" do
-    m = map()
-    read = %{"kind" => "read", "class" => "x.Svc", "field" => "notifier", "line" => 5}
-    decision = %{"kind" => "decision", "line" => 5}
-    run = %{m.run | attributes: %{"control_flow" => %{"nodes" => [read, decision, call_node()]}}}
-    injects = Link.new("injects", m.svc.id, m.notifier.id)
-    index = Dispatch.index(m.elements, [injects | m.links], m.implementations)
-    assert length(Dispatch.targets(index, m.send, call_node(), run)) == 5
-  end
+  test "in the injection app, a call runs the beans that Spring puts at its field" do
+    {elements, links} = SdmapUml.TestHelper.injection_app()
+    index = Dispatch.index(elements, links, SdmapUml.Sequence.implementations(elements, links))
+    by_key = Map.new(elements, &{&1.key, &1})
+    short = &String.replace_prefix(&1, "io.sdmap.injection.", "")
+    run = Enum.find(elements, &String.starts_with?(&1.key, "io.sdmap.injection.Client#run("))
 
-  test "of equal calls on one line, only the one after the field read is made on it" do
-    m = map()
-    read = %{"kind" => "read", "class" => "x.Svc", "field" => "notifier", "line" => 5}
-    decision = %{"kind" => "decision", "line" => 5}
-    nodes = [read, call_node(), decision, call_node()]
-    run = %{m.run | attributes: %{"control_flow" => %{"nodes" => nodes}}}
-    injects = Link.new("injects", m.svc.id, m.notifier.id)
-    index = Dispatch.index(m.elements, [injects | m.links], m.implementations)
+    actual =
+      for %{"kind" => "call", "dispatch" => true, "method" => key} = node <-
+            run.attributes["control_flow"]["nodes"],
+          target = by_key[key],
+          target != nil do
+        names = for {c, m} <- Dispatch.targets(index, target, node, run), do: short.((c || m).key)
+        {key |> short.() |> String.split("(") |> hd(), names}
+      end
 
-    assert length(Dispatch.targets(index, m.send, call_node(), run, 1)) == 2
-    assert length(Dispatch.targets(index, m.send, call_node(), run, 3)) == 5
+    both = ["MailNotifier", "SmsNotifier"]
+    stores = ["FileStore", "MemoryStore"]
+
+    assert actual == [
+             # notifier: the primary bean; mail: the qualified one; the field
+             # of the super class; the `@Lookup` method fresh().
+             {"Notifier#send", ["SmsNotifier"]},
+             {"Notifier#send", ["MailNotifier"]},
+             {"Notifier#send", ["SmsNotifier"]},
+             {"Client#fresh", ["Client"]},
+             {"Notifier#send", ["SmsNotifier"]},
+             # The loop over the list of all, then the parameter: any Notifier.
+             {"Notifier#send", both},
+             {"Notifier#send", both ++ ["TestNotifier"]},
+             # memory: the bean of that name; the getter of a field without
+             # a point, the map and the provider: every bean of the type.
+             {"Store#save", ["MemoryStore"]},
+             {"Base#getStore", ["Client"]},
+             {"Store#save", stores},
+             {"Store#save", stores},
+             {"Store#save", stores},
+             # By type arguments; made by a FactoryBean and by `@Bean` methods:
+             # a class, a lambda, and one whose class the code does not show.
+             {"Handler#handle", ["OrderHandler"]},
+             {"Gateway#call", ["HttpGateway"]},
+             {"Clock#now", ["SystemClock"]},
+             {"Greeter#greet", ["Made#lambda$greeter$0()Ljava/lang/String;"]},
+             {"Codec#encode",
+              [
+                "Codec#lambda$of$0(Lio/sdmap/injection/Clock;Ljava/lang/String;)Ljava/lang/String;"
+              ]},
+             # The decorator in front of the generated mapper.
+             {"Mapper#map", ["MapperDecorator"]}
+           ]
   end
 
   test "an implements link makes a class a subtype where its attributes do not say so" do
@@ -290,7 +471,7 @@ defmodule SdmapUml.DispatchTest do
     on_this = Map.put(r.call, "this", true)
 
     keys = fn node, this ->
-      for {c, m} <- Dispatch.targets(r.index, r.header, node, r.render, nil, this),
+      for {c, m} <- Dispatch.targets(r.index, r.header, node, r.render, this),
           do: {c.key, m.key}
     end
 

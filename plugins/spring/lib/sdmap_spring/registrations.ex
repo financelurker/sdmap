@@ -22,10 +22,9 @@ defmodule SdmapSpring.Registrations do
   whose code cannot be read so is `unresolved`, not guessed.
   """
 
-  alias SdmapSpring.Java
+  alias SdmapSpring.{Injection, Java}
 
   @bean "org.springframework.context.annotation.Bean"
-  @qualifier "org.springframework.beans.factory.annotation.Qualifier"
 
   @typedoc """
   An interceptor: `id`, which names its setup component (its class, or
@@ -233,11 +232,10 @@ defmodule SdmapSpring.Registrations do
   def clients_of(_java, _clients, _class, _receiver, _assignable), do: []
 
   @doc """
-  The bean names of the `clients` that Spring injects into a field or
-  parameter (`name`, `type`, `annotations`): the bean that its
-  `@Qualifier` names, else the bean named like it, else the only client
-  whose type `assignable` (its type, client type) accepts; `[]` if none
-  or several fit.
+  The bean name of the one among `clients` that Spring injects into a
+  field or parameter (`name`, `type`, `annotations`), chosen among those
+  whose type `assignable` (its type, client type) accepts as
+  `SdmapSpring.Injection.choose/3` chooses; `[]` if none or several fit.
   """
   @spec injected(
           [
@@ -252,20 +250,13 @@ defmodule SdmapSpring.Registrations do
         ) :: [String.t()]
   def injected(clients, field, assignable) do
     typed =
-      Enum.filter(clients, &(field["type"] == &1.type or assignable.(field["type"], &1.type)))
+      for c <- clients,
+          field["type"] == c.type or assignable.(field["type"], c.type),
+          do: %{names: [c.bean]}
 
-    qualifier =
-      Enum.find_value(field["annotations"] || [], fn a ->
-        if a["type"] == @qualifier, do: Java.string(a, "value")
-      end)
-
-    named = fn name -> for c <- typed, c.bean == name, do: c.bean end
-
-    cond do
-      qualifier != nil -> named.(qualifier)
-      named.(field["name"]) != [] -> named.(field["name"])
-      length(typed) == 1 -> Enum.map(typed, & &1.bean)
-      true -> []
+    case typed |> Injection.choose(field) |> Enum.flat_map(& &1.names) |> Enum.uniq() do
+      [bean] -> [bean]
+      _ -> []
     end
   end
 end
