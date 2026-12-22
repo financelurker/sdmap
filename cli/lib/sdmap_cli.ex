@@ -68,8 +68,8 @@ defmodule SdmapCli do
   @update_hint """
   sdmap update does nothing in this installation. It is a command of the Bash
   function sdmap in cli/shell/sdmap.sh of the SDMap repository, which pulls the
-  repository, rebuilds the container image and reloads itself. Source that
-  file from your shell, or define your own alias or function to update sdmap.
+  repository, rebuilds the container image or, with SDMAP_ENGINE=native, the
+  release, and reloads itself. Source that file from your shell to use it.
   """
 
   @doc "The plugin modules the CLI bundles."

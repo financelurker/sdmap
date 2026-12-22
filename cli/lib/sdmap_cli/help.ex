@@ -331,8 +331,9 @@ defmodule SdmapCli.Help do
       usage: ["sdmap update"],
       about: [
         "Does nothing here: it exists so that the Bash function `sdmap` in " <>
-          "`cli/shell/sdmap.sh`, which runs the container image, can offer `sdmap update`. " <>
-          "There it pulls the repository, rebuilds the image and reloads the function. " <>
+          "`cli/shell/sdmap.sh`, which runs the container image or the release, can offer " <>
+          "`sdmap update`. There it pulls the repository, rebuilds the image or the " <>
+          "release and reloads the function. " <>
           "The CLI itself prints a hint and exits with code 2, whatever arguments follow."
       ],
       options: [],

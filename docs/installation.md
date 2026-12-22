@@ -86,7 +86,9 @@ and `sdmap diagram`, at once while the map server runs):
 
 `SDMAP_ENGINE` (`podman` or `docker`; default: Podman if installed) and
 `SDMAP_IMAGE` (default: `sdmap`) change the engine and image, for example
-`SDMAP_IMAGE=sdmap:debian sdmap update --build-arg BASE=debian`.
+`SDMAP_IMAGE=sdmap:debian sdmap update --build-arg BASE=debian`. With
+`SDMAP_ENGINE=native`, the function runs the
+[release](#shell-function-for-the-release) instead.
 
 ## Release without a container
 
@@ -136,8 +138,24 @@ ln -s "$PWD/_build/prod/rel/sdmap/bin/sdmap" ~/.local/bin/sdmap
 - `LICENSES/` holds the license texts and `DEPENDENCIES.md`, the list of
   every application in the release with its version and license.
 
-For Bash completion, link only the completion script, from the repository
-root:
+### Shell function for the release
+
+The [shell function](#shell-function) `sdmap` runs the release, too, and from
+any folder of a project. Link it as shown there, and choose the release:
+
+```sh
+echo 'export SDMAP_ENGINE=native' > ~/.bashrc.d/sdmap-engine.sh
+```
+
+In a new shell, `sdmap update` pulls the repository and builds the release, also
+for the first time; arguments after its own options go to `mix release`. If the
+code does not compile, the last release stays usable. `sdmap ...` runs in the
+nearest folder, from the current one upwards, that holds `sdmap.json`, but with
+`--config` in the current one. After an update, restart a running map server
+with `sdmap map-server restart`.
+
+Without the function, link only the completion script, from the repository root,
+to get Bash completion:
 
 ```sh
 ln -s "$PWD/cli/shell/sdmap-completion.sh" ~/.bashrc.d/sdmap-completion.sh
