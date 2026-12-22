@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each, through `nested`, for the progress bars of `sdmap run`; its result
   does not depend on it.
 
+- Spring Data JDBC (`SdmapSpring.Jdbc`): the tables that aggregates are
+  stored in, and what repositories and `JdbcAggregateTemplate` read and
+  write: an aggregate as a whole, with the tables of its parts. Its
+  repositories no longer give the warning `unsupported_data_store`; those
+  of R2DBC still do.
+
 - Spring Data Neo4j (`SdmapSpring.Neo4j`): the labels, relationship types
   and procedures of the graph database (technology `neo4j`), the classes
   that map to them, and what repositories, `Neo4jTemplate` and

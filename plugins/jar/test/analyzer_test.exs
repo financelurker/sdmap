@@ -36,6 +36,8 @@ defmodule SdmapJar.AnalyzerTest do
   @messaging Path.expand("fixtures/messaging-app/messaging-app.jar", __DIR__)
   @neo4j_golden Path.expand("golden/neo4j-app.jsonl", __DIR__)
   @neo4j Path.expand("fixtures/neo4j-app/neo4j-app.jar", __DIR__)
+  @jdbc_golden Path.expand("golden/jdbc-app.jsonl", __DIR__)
+  @jdbc Path.expand("fixtures/jdbc-app/jdbc-app.jar", __DIR__)
   @dispatch Path.expand("fixtures/dispatch/dispatch.jar", __DIR__)
   @aspects Path.expand("fixtures/aspects-app/aspects-app.jar", __DIR__)
   @aspects_golden Path.expand("golden/aspects-app.jsonl", __DIR__)
@@ -111,6 +113,16 @@ defmodule SdmapJar.AnalyzerTest do
     if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@neo4j_golden, actual)
 
     assert actual == File.read!(@neo4j_golden),
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the JDBC app" do
+    {:ok, contribution} = Analyzer.analyze(input(File.read!(@jdbc)))
+    actual = canonical(contribution)
+
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@jdbc_golden, actual)
+
+    assert actual == File.read!(@jdbc_golden),
            "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 

@@ -260,6 +260,7 @@ defmodule SdmapSpring.Analyzer do
       "intercepts",
       "listens",
       "maps:neo4j",
+      "maps:sql",
       "function.spring",
       "operation",
       "publishes",
