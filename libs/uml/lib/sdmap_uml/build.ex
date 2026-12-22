@@ -1095,7 +1095,9 @@ defmodule SdmapUml.Build do
     key |> String.replace_prefix(prefix, "") |> String.replace("$", ".")
   end
 
-  defp kind_stereotypes(kind) when kind in ~w(interface enum record annotation), do: [kind]
+  defp kind_stereotypes(kind) when kind in ~w(interface enum record annotation behaviour),
+    do: [kind]
+
   defp kind_stereotypes(_kind), do: []
 
   # Lists that analyzers put into a map-valued attribute, such as
@@ -1133,8 +1135,11 @@ defmodule SdmapUml.Build do
           else: simple_type(a["generic_returns"] || a["returns"])
         ),
       static: "static" in access,
-      stereotypes: if(constructor?, do: ["create"], else: []) ++ extension_list(a, "roles"),
-      annotations: m |> annotation_names()
+      stereotypes:
+        if(constructor?, do: ["create"], else: []) ++
+          if(a["kind"] == "callback", do: ["callback"], else: []) ++ extension_list(a, "roles"),
+      annotations: m |> annotation_names(),
+      properties: if(a["optional"] == true, do: ["optional"], else: [])
     }
   end
 

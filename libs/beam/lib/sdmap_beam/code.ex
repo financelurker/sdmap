@@ -289,6 +289,31 @@ defmodule SdmapBeam.Code do
 
   def read(_chunks, _atoms, _opts), do: {:error, {:missing_chunk, "Code"}}
 
+  @doc """
+  The instructions of the function `name/arity` after its `func_info`,
+  each as its opcode and operands (`SdmapBeam.Compact.operand/1`), or
+  `nil` if the module has no such function.
+  """
+  @spec instructions(%{String.t() => binary()}, SdmapBeam.Atoms.t(), {String.t(), arity()}) ::
+          {:ok, [{pos_integer(), [Compact.operand()]}] | nil} | {:error, reason()}
+  def instructions(%{"Code" => code}, atoms, {name, arity}) do
+    atoms = List.to_tuple(atoms)
+
+    with {:ok, instructions} <- instructions(code, true) do
+      instructions
+      |> Enum.drop_while(fn
+        {@func_info, [_module, {2, n}, {0, ^arity}]} -> atom(atoms, n) != {:ok, name}
+        _instruction -> true
+      end)
+      |> case do
+        [_func_info | rest] -> {:ok, Enum.take_while(rest, &(elem(&1, 0) != @func_info))}
+        [] -> {:ok, nil}
+      end
+    end
+  end
+
+  def instructions(_chunks, _atoms, _function), do: {:error, {:missing_chunk, "Code"}}
+
   defp flows(functions, _tables, nil),
     do: {:ok, Enum.map(functions, &Map.drop(&1, [:code, :clause]))}
 

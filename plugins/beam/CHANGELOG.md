@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Each callback of a behaviour in the map is a `function` with the
+  `kind` `callback` (and `optional` or `macro` where it applies), and
+  each exported function of a module `implements` the callback of the
+  same name and arity of its behaviour. Where the behaviour has a
+  function of that name, as a protocol does, the link is `overrides`.
+  `behaviour_info/1`, which the compiler generates, is no longer a
+  function of the map.
+
 - The control flow of a function shows `receive` and `send`, the errors
   the compiler adds when no clause or pattern matches, and names more
   values in conditions (see `SdmapBeam.ControlFlow`). Each module's code

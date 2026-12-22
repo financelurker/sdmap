@@ -208,6 +208,26 @@ defmodule SdmapUml.BuildTest do
     assert edges([root]) |> Enum.map(&{&1.from, &1.to, &1.kind}) |> Enum.sort() == edges
   end
 
+  test "marks a behaviour and its callbacks, optional ones with a property" do
+    artifact = element("artifact", "a.jar")
+    package = element("namespace", "p", parent: artifact.id)
+    plugin = class(package, "Plugin", attributes: %{"kind" => "behaviour"})
+    run = method(plugin, "run", attributes: %{"kind" => "callback"})
+    stop = method(plugin, "stop", attributes: %{"kind" => "callback", "optional" => true})
+    helper = method(plugin, "helper")
+
+    [root] = Build.build([artifact, package, plugin, run, stop, helper], [])
+    node = find(all_nodes([root]), "Plugin")
+
+    assert node.stereotypes == ["behaviour"]
+
+    assert Enum.map(node.operations, &{&1.name, &1.stereotypes, &1.properties}) == [
+             {"helper", [], []},
+             {"run", ["callback"], []},
+             {"stop", ["callback"], ["optional"]}
+           ]
+  end
+
   test "does not draw links inside one node or between roots" do
     a = element("artifact", "a.jar")
     b = element("artifact", "b.jar")

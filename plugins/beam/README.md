@@ -27,13 +27,18 @@ The elements follow the spec's
 | `library` | Each application with an `.app` file, with its version, description and the applications it needs. Applications that Erlang/OTP or Elixir ship get `otp: true` and no further elements |
 | `namespace` | The module name prefixes of an application's modules |
 | `unit` | Each module, with its `kind` (module, struct, exception, protocol, implementation, behaviour), behaviours and source file |
-| `function` | Each function and macro, exported (`access: ["public"]`) or not (`["private"]`), and the body of each anonymous function (`kind: "anonymous"`, `access: ["private", "synthetic"]` as a Java lambda body, named such as `fn 0 in run/2`), with its first line |
+| `function` | Each function and macro, exported (`access: ["public"]`) or not (`["private"]`), and the body of each anonymous function (`kind: "anonymous"`, `access: ["private", "synthetic"]` as a Java lambda body, named such as `fn 0 in run/2`), with its first line; and each callback of a behaviour (`kind: "callback"`, no code), unless the behaviour has a function of that name and arity |
 
 Each application gets a `depends_on` link to every application it needs
 that the release holds. Each function `calls` the functions of the map
 that its code calls by name and the anonymous functions it creates, in
 the order of the code; the calls in other functions that the compiler
-generates count for the function that calls them.
+generates count for the function that calls them. Each exported
+function `implements` the callback of the same name and arity of each
+behaviour of its module that the map holds, or `overrides` the
+behaviour's function of that name, as the functions of a protocol's
+implementation do. Behaviours outside the map, such as `gen_server`,
+get no links.
 
 Each function with code gets the attribute `control_flow`: its control
 flow read from the code, as a graph in the terms of a UML activity

@@ -18,10 +18,16 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       their library, and their functions and macros, exported or not, and
       the bodies of their anonymous functions are `function`s with their
       first lines.
+    * Each callback of a behaviour is a `function` with the `kind`
+      `callback` and no code, unless the behaviour has a function of the
+      same name and arity.
     * A function `calls` the functions of the map that its code calls by
       name, and the anonymous functions it creates, in the order of the
       code. Calls in other functions that the compiler generates count as
       calls of the functions that call them.
+    * An exported function `implements` the callback of the same name and
+      arity of each behaviour of its module that the map holds, or
+      `overrides` the behaviour's function of that name.
     * Each function with code has its `control_flow`
       (`SdmapBeam.ControlFlow`), its calls naming the keys of the
       functions they call, unless the option `control_flow` is `false`.
@@ -54,7 +60,17 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
   @impl true
   def provides,
-    do: ["artifact", "library", "namespace", "unit", "function", "depends_on", "calls"]
+    do: [
+      "artifact",
+      "library",
+      "namespace",
+      "unit",
+      "function",
+      "depends_on",
+      "calls",
+      "implements",
+      "overrides"
+    ]
 
   @impl true
   def reads, do: []
@@ -134,7 +150,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
     %{
       elements: [artifact] ++ Enum.map(apps, & &1.element) ++ namespaces ++ code,
-      links: depends_on(apps) ++ calls(units, code),
+      links: depends_on(apps) ++ calls(units, code) ++ implements(units, code),
       diagnostics: release_diags ++ app_diags ++ module_diags ++ no_applications(apps, ctx)
     }
   end
@@ -469,13 +485,38 @@ defmodule SdmapBeamAnalyzer.Analyzer do
         )
       end
 
+    written = MapSet.new(functions, &{&1.attributes["name"], &1.attributes["arity"]})
+
+    callbacks =
+      for c <- Enum.uniq_by(module.callbacks, &{&1.name, &1.arity}),
+          {c.name, c.arity} not in written do
+        Element.new("function", ctx.source, key(module.name, c.name, c.arity),
+          name: "#{c.name}/#{c.arity}",
+          parent: unit.id,
+          layers: [language],
+          attributes:
+            Map.reject(
+              %{
+                "kind" => "callback",
+                "name" => c.name,
+                "arity" => c.arity,
+                "access" => ["public"],
+                "optional" => c.optional,
+                "macro" => c.kind == :macro
+              },
+              fn {_k, v} -> v == false end
+            )
+        )
+      end
+
     %{
       namespace: namespace,
       library: app.element.id,
       language: language,
       module: module.name,
+      info: module,
       code: code,
-      elements: [unit | functions]
+      elements: [unit | functions ++ callbacks]
     }
   end
 
@@ -533,7 +574,12 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     do:
       anonymous(name) != nil or
         (not String.starts_with?(name, "-") and
-           {name, arity} not in [{"module_info", 0}, {"module_info", 1}, {"__info__", 1}])
+           {name, arity} not in [
+             {"module_info", 0},
+             {"module_info", 1},
+             {"__info__", 1},
+             {"behaviour_info", 1}
+           ])
 
   ## Control flow
 
@@ -596,6 +642,34 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       {:remote, target, name, arity} ->
         [key(Module.name(target), name, arity)]
     end)
+  end
+
+  ## Implements
+
+  # From each exported function of a module to the callback of the same
+  # name, arity and kind of each behaviour of the module in the map: an
+  # implements link to the callback, or an overrides link to the function
+  # of the behaviour that has its name.
+  defp implements(units, elements) do
+    ids = for e <- elements, e.type == "function", into: %{}, do: {e.key, e}
+
+    callbacks =
+      Map.new(
+        units,
+        &{&1.module, MapSet.new(&1.info.callbacks, fn c -> {c.name, c.arity, c.kind} end)}
+      )
+
+    for %{module: module, info: info} <- units,
+        behaviour <- info.behaviours,
+        Map.has_key?(callbacks, behaviour),
+        %{name: name, arity: arity, kind: kind} <- info.functions,
+        {name, arity, kind} in callbacks[behaviour],
+        from = ids[key(module, name, arity)],
+        to = ids[key(behaviour, name, arity)],
+        from != nil and to != nil do
+      type = if to.attributes["kind"] == "callback", do: "implements", else: "overrides"
+      Link.new(type, from.id, to.id)
+    end
   end
 
   defp inline(nil, _module, _by_name, _seen), do: []
