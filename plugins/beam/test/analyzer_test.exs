@@ -153,7 +153,8 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
            ] = for(%{"kind" => "call"} = n <- flow["nodes"], do: n)
 
     assert %{"dynamic" => "only/1"} = hd(for %{"kind" => "call"} = n <- flow["nodes"], do: n)
-    assert Map.keys(unresolved) == ["dynamic", "kind", "line"]
+    assert Map.keys(unresolved) == ["dynamic", "kind", "line", "on"]
+    assert unresolved["on"] == %{"parameter" => 0}
   end
 
   defp chunk_form({:dot, _} = dot, acc), do: {:cont, Enum.reverse([dot | acc]), []}

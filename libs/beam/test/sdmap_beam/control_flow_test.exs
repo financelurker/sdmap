@@ -86,6 +86,15 @@ defmodule SdmapBeam.ControlFlowTest do
       module.run(x)
     end
 
+    def chain(path) do
+      with {:ok, x} <- fetch(path), {:ok, y} <- fetch(x) do
+        {:ok, c(%{path: path, y: y}), "n=\#{y}"}
+      end
+    end
+
+    def constants(x), do: (a(42); b(:ok); c("secret"); a(x.a.b); b(x.a.b.c.d.e))
+    def literals, do: (a({:error, [:enoent]}); b([1, 2]); c({:k, "s"}))
+
     defp a(_ \\\\ 1), do: 1
     defp b(_ \\\\ 1), do: 2
     defp c(_), do: 3
@@ -154,6 +163,7 @@ defmodule SdmapBeam.ControlFlowTest do
           |> Enum.sort()
           |> Enum.map_join(" ", fn
             {"call", call} -> "call=#{call |> Tuple.to_list() |> Enum.join(":")}"
+            {k, v} when k in ["from", "on", "value"] -> "#{k}=#{value_text(v)}"
             {k, v} -> "#{k}=#{v}"
           end)
 
@@ -172,6 +182,21 @@ defmodule SdmapBeam.ControlFlowTest do
     |> Enum.map_join("\n", &String.trim_trailing/1)
     |> Kernel.<>("\n")
   end
+
+  # A value of the data flow as short text: `p0` a parameter, `n3` the
+  # result of node 3, `_` not known.
+  defp value_text(nil), do: "_"
+
+  defp value_text(list) when is_list(list),
+    do: "[" <> Enum.map_join(list, ",", &value_text/1) <> "]"
+
+  defp value_text(%{"parameter" => i}), do: "p#{i}"
+  defp value_text(%{"node" => n}), do: "n#{n}"
+  defp value_text(%{"constant" => c}), do: c
+  defp value_text(%{"field" => f, "of" => of}), do: "#{value_text(of)}.#{f}"
+  defp value_text(%{"computed" => vs}), do: "computed(#{Enum.map_join(vs, ",", &value_text/1)})"
+  defp value_text(%{"one_of" => vs}), do: "one_of(#{Enum.map_join(vs, ",", &value_text/1)})"
+  defp value_text(%{"tuple" => vs}), do: "{#{Enum.map_join(vs, ",", &value_text/1)}}"
 
   defp kinds(flow), do: Enum.map(flow["nodes"], & &1["kind"])
 
@@ -347,6 +372,93 @@ defmodule SdmapBeam.ControlFlowTest do
     assert ControlFlow.atom_text("case", %{language: :erlang}) == "'case'"
   end
 
+  defp calls(flow), do: for(%{"kind" => "call"} = n <- flow["nodes"], do: n)
+  defp returns(flow), do: for(%{"kind" => "return"} = n <- flow["nodes"], do: n["value"])
+
+  test "a call has where its arguments come from, a return what it returns",
+       %{elixir: binary} do
+    flow = flows(binary, :elixir)["chain/1"]
+
+    assert [
+             %{"from" => [%{"parameter" => 0}]},
+             %{"from" => [%{"computed" => [%{"node" => 1}]}]},
+             %{"from" => [%{"computed" => [%{"node" => 3}, %{"parameter" => 0}]}]},
+             %{"from" => [%{"computed" => [%{"node" => 3}]}]}
+           ] = calls(flow)
+
+    # `{:ok, c(…), "n=…"}` (the compiler knows that `c/1` gives 3), or
+    # what a failed match gives: one of the two results of `fetch/1`.
+    assert [
+             %{"tuple" => [%{"constant" => ":ok"}, %{"constant" => "3"}, %{"computed" => _}]},
+             %{"one_of" => [%{"node" => 1}, %{"node" => 3}]}
+           ] = returns(flow)
+
+    assert returns(flows(binary, :elixir)["walk/1"]) == [%{"node" => 3}, %{"constant" => ":done"}]
+  end
+
+  test "constants are numbers and atoms, never strings; deep values are not known",
+       %{elixir: binary} do
+    assert [
+             [%{"constant" => "42"}],
+             [%{"constant" => ":ok"}],
+             [%{"constant" => "…"}],
+             [field],
+             [nil]
+           ] =
+             Enum.map(calls(flows(binary, :elixir)["constants/1"]), & &1["from"])
+
+    assert field == %{"field" => "b", "of" => %{"field" => "a", "of" => %{"parameter" => 0}}}
+
+    # A list of integers may be a string.
+    assert [["{:error, [:enoent]}"], ["…"], ["…"]] =
+             for(
+               n <- calls(flows(binary, :elixir)["literals/0"]),
+               do: for(v <- n["from"], do: v["constant"])
+             )
+  end
+
+  test "a call on a module known only at run time has the module as on",
+       %{elixir: elixir, erlang: erlang} do
+    assert [%{"on" => %{"parameter" => 0}, "from" => [%{"parameter" => 1}]}, %{"on" => p0}] =
+             calls(flows(elixir, :elixir)["dispatch/2"])
+
+    assert p0 == %{"parameter" => 0}
+
+    assert [%{"on" => %{"parameter" => 0}} = start, %{"from" => [%{"constant" => "1"}]}] =
+             calls(flows(erlang, :erlang)["dispatch/1"])
+
+    refute Map.has_key?(start, "from")
+  end
+
+  test "trim moves the y registers down and keeps the x registers" do
+    ctx = %{
+      atoms: {},
+      imports: {},
+      funs: {},
+      labels: %{},
+      lines: {},
+      clause: nil,
+      line: nil,
+      arity: 2,
+      language: :elixir
+    }
+
+    # y1 = arg2; after `trim 1` it is y0.
+    moved = [
+      {1, [{0, 2}]},
+      {64, [{3, 1}, {4, 1}]},
+      {136, [{0, 1}, {0, 1}]},
+      {64, [{4, 0}, {3, 0}]}
+    ]
+
+    assert {:ok, flow} = ControlFlow.build(moved ++ [{19, []}], ctx)
+    assert returns(flow) == [%{"parameter" => 1}]
+
+    kept = [{1, [{0, 2}]}, {64, [{3, 1}, {4, 1}]}, {136, [{0, 1}, {0, 1}]}, {19, []}]
+    assert {:ok, flow} = ControlFlow.build(kept, ctx)
+    assert returns(flow) == [%{"parameter" => 0}]
+  end
+
   test "cuts the graph after 500 nodes" do
     calls = Enum.map_join(1..600, "\n", &"    :erlang.put(:k, #{&1})\n    Map.new()")
 
@@ -364,6 +476,10 @@ defmodule SdmapBeam.ControlFlowTest do
     assert flow["truncated"]
     assert length(flow["nodes"]) == 500
     assert Enum.all?(flow["edges"], &(&1["from"] < 500 and &1["to"] < 500))
+
+    # Values name no node that is left out.
+    assert [_ | _] = for(%{"from" => [_, %{"constant" => _}]} <- flow["nodes"], do: true)
+    refute flow["nodes"] |> inspect() |> String.match?(~r/"node" => [5-9]\d\d/)
   end
 
   test "a jump to a label the function does not have is malformed" do

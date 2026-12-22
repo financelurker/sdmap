@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the Maven profiles it can be built with.
 - A source with parts, such as a Maven project, is one entry in the list of
   sources, with the number of its parts. Its tooltip names them all.
+- A return of an Erlang or Elixir function says what it returns, in the
+  notation of its conditions: `return read(…)`, `return Path.expand(…)`,
+  `return arg1`, `return :ok`, `return {:ok, from_doc(…)}`.
+
 - A module of an OTP release with the behaviour of an OTP process or
   one of the release, such as an analyzer of SDMap, shows as a component
   with its public functions as behaviours, framed by its behaviour
@@ -252,7 +256,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a lambda that is a bean. This also holds where the field is one of a
   super class, read through a getter or a variable, or taken from a
   list, map or provider.
-
+- The activities of the methods of classes that no bean represents, such
+  as all functions of an OTP release, are built on all schedulers, as
+  those of beans are: the same files, faster.
 - The panel's lists of links name the class or module of each method or
   function they lead to, so that the functions that implement one
   callback, or methods of one name, can be told apart.

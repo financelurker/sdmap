@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapBeam.ControlFlow` gives the data flow of calls and returns, as
+  the specification's `from`, `on` and `value`: what each argument of a
+  call is, the module of a call on a module known only at run time, and
+  what a return returns. It follows the values through the registers and
+  joins them where ways meet (`one_of`). Tuples keep their values in
+  order; literals of atoms and integers are written as the language
+  writes them (`{:error, :enoent}`); strings stay `…`.
+
 - `SdmapBeam.Code.read/3` lists a call on a module known only at run time
   (`module.run(x)`, the instructions `apply` and `apply_last`) as
   `{:dynamic, name, arity}` where the code moves the function's name into
@@ -66,6 +74,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sizes and nesting.
 
 ### Fixed
+
+- `SdmapBeam.ControlFlow` follows the registers through `trim`, which
+  moves the y registers down and keeps the x registers; it took all
+  values after it as unknown. It also keeps the registers that a tuple,
+  list, map or binary is built from. Conditions name their values in
+  more places.
 
 - `SdmapBeam.Code.read/3` reports a function whose `func_info` claims more
   than 255 arguments, the most BEAM allows, as `:malformed`. A damaged or

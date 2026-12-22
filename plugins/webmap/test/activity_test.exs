@@ -658,7 +658,17 @@ defmodule SdmapWebmap.ActivityTest do
     assert ["action", 7, "SubBean.run()", 23, [], [], ["c-item", [], "23@30"]] =
              Enum.at(a["nodes"], 1)
 
-    assert %{"c-item" => %{"23" => _, "23@30" => _}} = Activity.classes([flowing], varied)
+    assert %{"c-item" => %{"23" => _, "23@30" => _}} =
+             classes = Activity.classes([flowing], varied)
+
+    # Built by tasks, each method with the same environment, they are the same.
+    in_tasks = fn methods, fun ->
+      methods
+      |> Task.async_stream(&fun.(&1, varied), ordered: true)
+      |> Enum.map(fn {:ok, built} -> built end)
+    end
+
+    assert Activity.classes([flowing], varied, in_tasks) == classes
   end
 
   test "an abstract method that nothing in the map implements is a call like any other" do
@@ -707,6 +717,46 @@ defmodule SdmapWebmap.ActivityTest do
     assert ["internal", 4, nil, nil, [], [], [names, [], steps, []]] = Enum.at(a["nodes"], 1)
     assert names == ["Analyzer.analyze/1() (heuristic)", "?.type/0()"]
     assert [["Analyzer.analyze/1() (heuristic)" | _], ["?.type/0()" | _]] = steps
+  end
+
+  test "a return of an Erlang or Elixir function says what it returns in its language" do
+    returned = fn key, layer, value ->
+      flow =
+        straight([
+          call("SdmapCore.Config#read/2", 1),
+          call("Path#expand/1", 2),
+          call("lists#reverse/1", 3),
+          %{"kind" => "return", "value" => value}
+        ])
+
+      f =
+        Element.new("function", "s", key,
+          name: "f",
+          layers: [layer],
+          attributes: %{"control_flow" => flow}
+        )
+
+      [["return", nil, text | _]] =
+        for ["return" | _] = n <- Activity.build(f, env(), 10)["nodes"], do: n
+
+      text
+    end
+
+    elixir = &returned.("SdmapCore.Config#load/1", "elixir", &1)
+    erlang = &returned.("SdmapCore.Config#load/1", "erlang", &1)
+
+    assert elixir.(%{"node" => 1}) == "read(…)"
+    assert elixir.(%{"node" => 2}) == "Path.expand(…)"
+    assert elixir.(%{"node" => 3}) == ":lists.reverse(…)"
+    assert elixir.(%{"parameter" => 0}) == "arg1"
+    assert elixir.(%{"constant" => ":ok"}) == ":ok"
+    assert elixir.(%{"constant" => "…"}) == "…"
+    assert elixir.(%{"field" => "name", "of" => %{"parameter" => 1}}) == "arg2.name"
+    assert elixir.(%{"computed" => [%{"parameter" => 0}, %{"node" => 1}]}) == nil
+    assert elixir.(%{"tuple" => [%{"constant" => ":ok"}, %{"node" => 1}]}) == "{:ok, read(…)}"
+    assert elixir.(%{"tuple" => [%{"constant" => ":error"}, nil]}) == "{:error, …}"
+    assert erlang.(%{"node" => 3}) == "lists:reverse(…)"
+    assert erlang.(%{"field" => "name", "of" => %{"parameter" => 0}}) == "maps:get(name, Arg1)"
   end
 
   test "a branch keeps internal steps apart" do

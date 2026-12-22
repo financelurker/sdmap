@@ -169,7 +169,7 @@ defmodule SdmapWebmap.Activity do
       any: the request coming in, the response going out
   """
 
-  alias SdmapWebmap.Activity.{Aspects, Closure, Pipeline}
+  alias SdmapWebmap.Activity.{Aspects, BeamText, Closure, Pipeline}
 
   @type env :: %{
           optional(:files) => %{String.t() => String.t()},
@@ -270,45 +270,67 @@ defmodule SdmapWebmap.Activity do
   @spec bean([SdmapSdk.Element.t()], env(), non_neg_integer() | nil) ::
           {%{String.t() => map()}, [SdmapSdk.Element.t()]}
   def bean(methods, env, own) do
-    {acc, outside} = reach(methods, env, own, {%{}, []}, %{})
+    {acc, outside} = reach(methods, env, own, {%{}, []}, %{}, in_turn(env))
     {acc, outside |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.id)}
   end
+
+  @typedoc """
+  Maps a function over a list, in order, calling it with each item and
+  the `env` that `classes/3` got (or the same term, read from elsewhere).
+  """
+  @type mapper :: ([SdmapSdk.Element.t()], (SdmapSdk.Element.t(), env() -> term()) -> [term()])
+
+  @doc "`classes/3`, building one method after another."
+  @spec classes([SdmapSdk.Element.t()], env()) :: %{String.t() => %{String.t() => map()}}
+  def classes(methods, env), do: classes(methods, env, in_turn(env))
 
   @doc """
   The activities of the methods `methods` of classes that are no beans
   (see `class_file/2`) and of those that they reach in such classes,
   directly or through others: by the file of each class, by `key/2`.
+  The methods found in each round are built by `map`, which may spread
+  them over schedulers.
   """
-  @spec classes([SdmapSdk.Element.t()], env()) :: %{String.t() => %{String.t() => map()}}
-  def classes(methods, env) do
-    {acc, []} = reach(methods, Map.put(env, :in_classes, true), nil, {%{}, []}, %{})
+  @spec classes([SdmapSdk.Element.t()], env(), mapper()) ::
+          %{String.t() => %{String.t() => map()}}
+  def classes(methods, env, map) do
+    {acc, []} = reach(methods, Map.put(env, :in_classes, true), nil, {%{}, []}, %{}, map)
 
     Enum.reduce(acc, %{}, fn {{file, key}, activity}, files ->
       Map.update(files, file, %{key => activity}, &Map.put(&1, key, activity))
     end)
   end
 
-  defp reach([], _env, _own, acc, _seen), do: acc
+  defp in_turn(env), do: fn list, fun -> Enum.map(list, &fun.(&1, env)) end
 
-  defp reach(methods, env, own, {acc, outside}, seen) do
+  defp reach([], _env, _own, acc, _seen, _map), do: acc
+
+  defp reach(methods, env, own, {acc, outside}, seen, map) do
     seen = Enum.reduce(methods, seen, &Map.put(&2, &1.id, true))
+    in_classes? = env[:in_classes] == true
 
     {acc, next, outside} =
-      Enum.reduce(methods, {acc, [], outside}, fn m, {acc, next, outside} ->
-        case with_helpers(m, env, own) do
-          nil ->
-            {acc, next, outside}
+      methods
+      |> map.(fn m, env ->
+        built(m, if(in_classes?, do: Map.put(env, :in_classes, true), else: env), own)
+      end)
+      |> Enum.reduce({acc, [], outside}, fn
+        nil, state ->
+          state
 
-          {activity, refs} ->
-            {acc, refs} = variants(m, env, own, Map.put(acc, place(m, env), activity), refs)
-            # Methods of other beans are built in their bean's file.
-            refs = Enum.reject(refs, &match?({:bean, _, _}, &1))
+        {placed, refs}, {acc, next, outside} ->
+          acc =
+            Enum.reduce(placed, acc, fn {place, activity}, acc ->
+              Map.put(acc, place, activity)
+            end)
 
-            {inside, more} =
-              Enum.split_with(refs, &(env[:in_classes] == true or not match?({:class, _, _}, &1)))
+          # Methods of other beans are built in their bean's file.
+          refs = Enum.reject(refs, &match?({:bean, _, _}, &1))
 
-            {acc, next ++ Enum.map(inside, &target/1), outside ++ Enum.map(more, &target/1)}
-        end
+          {inside, more} =
+            Enum.split_with(refs, &(in_classes? or not match?({:class, _, _}, &1)))
+
+          {acc, next ++ Enum.map(inside, &target/1), outside ++ Enum.map(more, &target/1)}
       end)
 
     next =
@@ -317,20 +339,36 @@ defmodule SdmapWebmap.Activity do
       |> Enum.uniq_by(& &1.id)
       |> Enum.sort_by(& &1.id)
 
-    reach(next, env, own, {acc, outside}, seen)
+    reach(next, env, own, {acc, outside}, seen, map)
+  end
+
+  # The activities of `m` where they go, its own first, and what they
+  # reach; `nil` if it has no control flow.
+  defp built(m, env, own) do
+    case with_helpers(m, env, own) do
+      nil ->
+        nil
+
+      {activity, refs} ->
+        {placed, refs} = variants(m, env, own, refs)
+        {[{place(m, env), activity} | placed], refs}
+    end
   end
 
   # The activities of `m` for objects of the classes below its own that
-  # run it with other targets (see `SdmapUml.Dispatch.variants/1`), next to
-  # its own, under its key and that of the class (see `variant/3`).
-  defp variants(m, env, own, acc, refs) do
-    for class <- env |> Map.get(:variants, %{}) |> Map.get(m.id, []),
-        key = variant(m, class, env),
-        key != nil,
-        {activity, more} <- [with_helpers(m, Map.put(env, :this, class), own)],
-        reduce: {acc, refs} do
-      {acc, refs} -> {Map.put(acc, place(m, env, key), activity), refs ++ more}
-    end
+  # run it with other targets (see `SdmapUml.Dispatch.variants/1`), under
+  # its key and that of the class (see `variant/3`), in order.
+  defp variants(m, env, own, refs) do
+    {placed, refs} =
+      for class <- env |> Map.get(:variants, %{}) |> Map.get(m.id, []),
+          key = variant(m, class, env),
+          key != nil,
+          {activity, more} <- [with_helpers(m, Map.put(env, :this, class), own)],
+          reduce: {[], refs} do
+        {placed, refs} -> {[{place(m, env, key), activity} | placed], refs ++ more}
+      end
+
+    {Enum.reverse(placed), refs}
   end
 
   # The key of the activity of `m` for objects of `class`, if it has one:
@@ -993,7 +1031,7 @@ defmodule SdmapWebmap.Activity do
       raw_nodes
       |> Enum.with_index()
       |> Map.new(fn {n, i} -> {i, place_node(n, i, placement, env, own)} end)
-      |> returned_values(raw_nodes, attributes)
+      |> returned_values(raw_nodes, attributes, Map.get(env, :caller))
 
     {classified, ins} = used_fields(classified, raw_nodes, placement, env)
 
@@ -1055,13 +1093,20 @@ defmodule SdmapWebmap.Activity do
   # Each return is an end of its own, named by the value it returns where
   # the data flow proves it: a parameter, a call (`getName()`), a field, a
   # number or `this`; a text constant stands as `"…"`, since it may hold a
-  # secret.
-  defp returned_values(nodes, raw_nodes, attributes) do
+  # secret. Erlang and Elixir functions write it in their language
+  # (`SdmapWebmap.Activity.BeamText`).
+  defp returned_values(nodes, raw_nodes, attributes, method) do
     names = Map.get(attributes, "parameter_names", [])
     raw = List.to_tuple(raw_nodes)
 
+    text =
+      case BeamText.language(method) do
+        nil -> &return_text(&1, raw, names)
+        language -> &BeamText.text(&1, raw, language, BeamText.module(method.key))
+      end
+
     Map.new(nodes, fn
-      {i, {:end, line, nil}} -> {i, {:end, line, return_text(elem(raw, i)["value"], raw, names)}}
+      {i, {:end, line, nil}} -> {i, {:end, line, text.(elem(raw, i)["value"])}}
       other -> other
     end)
   end
@@ -1832,8 +1877,15 @@ defmodule SdmapWebmap.Activity do
   # `SdmapUml.Creation`) by one `creation` node at its first node: a step per
   # attribute, holding the calls that compute its value as the nodes they
   # are anywhere else, so that they open the same way. The other nodes
-  # become returns, and their inputs those of the block.
+  # become returns, and their inputs those of the block. The objects are
+  # those of the JVM: an Erlang or Elixir function has no such blocks.
   defp creations(nodes, ins, raw_nodes, flow, attributes, env, own) do
+    if BeamText.language(Map.get(env, :caller)),
+      do: {nodes, ins},
+      else: object_creations(nodes, ins, raw_nodes, flow, attributes, env, own)
+  end
+
+  defp object_creations(nodes, ins, raw_nodes, flow, attributes, env, own) do
     skip = for {i, {:skip}} <- nodes, into: MapSet.new(), do: i
     names = Map.get(attributes, "parameter_names", [])
     role = &creation_role(&1, env)

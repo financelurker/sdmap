@@ -486,12 +486,14 @@ defmodule SdmapWebmap.Uml do
   # `parallel_map/2` with `shared` as a second argument, which the tasks
   # read as a persistent term instead of copying it; too large to share,
   # it is read by one item after another in this process.
-  defp shared_map(list, shared, fun) do
-    with_shared(shared, fn
-      {:persistent, _} = source -> parallel_map(list, &fun.(&1, shared(source)))
-      {:own, shared} -> Enum.map(list, &fun.(&1, shared))
-    end)
-  end
+  defp shared_map(list, shared, fun), do: with_shared(shared, &map_shared(list, &1, fun))
+
+  # `fun` of each item of `list` and the data of `source`: on all
+  # schedulers if it is shared, else one item after another.
+  defp map_shared(list, {:persistent, _} = source, fun),
+    do: parallel_map(list, &fun.(&1, shared(source)))
+
+  defp map_shared(list, {:own, data}, fun), do: Enum.map(list, &fun.(&1, data))
 
   # Calls `fun` with the source of `data`: `{:persistent, key}` if it is
   # shared as a persistent term for the call, else `{:own, data}`. It is
@@ -714,7 +716,7 @@ defmodule SdmapWebmap.Uml do
       anonymous: Activity.anonymous_classes(by_key)
     }
 
-    found =
+    with_activities =
       for {%Box{} = box, _} <- boxes,
           own = box.element && ctx.numbers[box.element],
           items = behaviour_items(box),
@@ -722,21 +724,35 @@ defmodule SdmapWebmap.Uml do
           items != [] or extra != [] do
         {box.id, items, extra, own}
       end
-      |> shared_map({env, ctx}, fn {id, items, extra, own}, {env, ctx} ->
-        {activities, outside} = activities(items, extra, own, env, ctx)
-        {id, activities, outside}
-      end)
-      |> Enum.reject(fn {_id, activities, _outside} -> activities == %{} end)
 
-    outside =
-      found
-      |> Enum.flat_map(&elem(&1, 2))
-      |> Enum.concat(own_flows(env))
-      |> Enum.uniq_by(& &1.id)
-      |> Enum.sort_by(& &1.id)
+    # The activities of the beans, then those of the classes they reach,
+    # read `env` and `ctx` as one shared term.
+    with_shared({env, ctx}, fn source ->
+      found =
+        with_activities
+        |> map_shared(source, fn {id, items, extra, own}, {env, ctx} ->
+          {activities, outside} = activities(items, extra, own, env, ctx)
+          {id, activities, outside}
+        end)
+        |> Enum.reject(fn {_id, activities, _outside} -> activities == %{} end)
 
-    {Enum.map(found, fn {id, activities, _} -> {id, activities} end),
-     outside |> Activity.classes(env) |> Enum.sort()}
+      outside =
+        found
+        |> Enum.flat_map(&elem(&1, 2))
+        |> Enum.concat(own_flows(env))
+        |> Enum.uniq_by(& &1.id)
+        |> Enum.sort_by(& &1.id)
+
+      classes = Activity.classes(outside, env, class_mapper(source))
+
+      {Enum.map(found, fn {id, activities, _} -> {id, activities} end), Enum.sort(classes)}
+    end)
+  end
+
+  # Builds the methods of classes for `Activity.classes/3` with the
+  # environment of `source` (see `flows/4`).
+  defp class_mapper(source) do
+    fn methods, fun -> map_shared(methods, source, fn m, {env, _ctx} -> fun.(m, env) end) end
   end
 
   # The methods with a control flow of the classes that no bean

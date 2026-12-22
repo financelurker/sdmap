@@ -44,7 +44,8 @@ get no links.
 Each function with code gets the attribute `control_flow`: its control
 flow read from the code, as a graph in the terms of a UML activity
 (calls, anonymous functions, decisions with their conditions where they
-can be named, merges, raises, `try` regions; see the
+can be named, merges, raises, `try` regions, and where the arguments of
+calls come from and what returns return; see the
 [data model](../../spec/docs/data-model.md#control-flow) and
 `SdmapBeam.ControlFlow`). It makes the map larger; the option
 `"control_flow": false` leaves it out.

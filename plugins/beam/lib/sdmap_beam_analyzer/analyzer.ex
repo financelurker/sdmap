@@ -354,30 +354,24 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   # The modules of the applications that Erlang/OTP and Elixir do not
   # ship, each once: a module that two applications hold is kept in the
   # first one by path.
+  # The BEAM files are read on all schedulers, each in a process of its
+  # own, and their results kept in the order of the keys.
   defp modules(keys, apps, ctx) do
     results =
-      for app <- apps,
-          not app.otp?,
-          key <- keys,
-          Path.dirname(key) == "lib/" <> app.dir <> "/ebin",
-          Path.extname(key) == ".beam" do
-        with {:ok, binary} <- ctx.read.(key),
-             {:ok, module} <- Module.read(binary) do
-          {:ok, app, key, module, code(binary, module.language, key, ctx)}
-        else
-          {:error, %Diagnostic{} = d} ->
-            {:error, d}
-
-          {:error, reason} ->
-            {:error,
-             warning(
-               ctx,
-               :unreadable_module,
-               "the BEAM file cannot be read: #{reason(reason)}",
-               key
-             )}
-        end
-      end
+      for(
+        app <- apps,
+        not app.otp?,
+        key <- keys,
+        Path.dirname(key) == "lib/" <> app.dir <> "/ebin",
+        Path.extname(key) == ".beam",
+        do: {app, key}
+      )
+      |> Task.async_stream(fn {app, key} -> module(app, key, ctx) end,
+        ordered: true,
+        timeout: :infinity,
+        max_concurrency: System.schedulers_online()
+      )
+      |> Enum.map(fn {:ok, result} -> result end)
 
     {modules, duplicates} =
       for({:ok, app, key, module, code} <- results, do: {app, key, module, code})
@@ -416,13 +410,26 @@ defmodule SdmapBeamAnalyzer.Analyzer do
      errors ++ code_errors ++ duplicates ++ unlisted}
   end
 
+  defp module(app, key, ctx) do
+    with {:ok, binary} <- ctx.read.(key),
+         {:ok, module} <- Module.read(binary) do
+      {:ok, app, key, module, code(binary, module.language, key, ctx)}
+    else
+      {:error, %Diagnostic{} = d} ->
+        {:error, d}
+
+      {:error, reason} ->
+        {:error,
+         warning(ctx, :unreadable_module, "the BEAM file cannot be read: #{reason(reason)}", key)}
+    end
+  end
+
   # The functions of a module's code, or a warning if it cannot be read.
-  # The code is read in a process of its own: the work in between does not
-  # grow the heap that holds the map (three times faster for a release).
   defp code(binary, language, key, ctx) do
     with {:ok, chunks} <- Chunks.read(binary),
          {:ok, atoms} <- Atoms.read(chunks),
-         {:ok, functions} <- read_code(chunks, atoms, language, ctx) do
+         {:ok, functions} <-
+           Code.read(chunks, atoms, control_flow: if(ctx.control_flow, do: language)) do
       {:ok, functions}
     else
       {:error, reason} ->
@@ -435,12 +442,6 @@ defmodule SdmapBeamAnalyzer.Analyzer do
            key
          )}
     end
-  end
-
-  defp read_code(chunks, atoms, language, ctx) do
-    fn -> Code.read(chunks, atoms, control_flow: if(ctx.control_flow, do: language)) end
-    |> Task.async()
-    |> Task.await(:infinity)
   end
 
   defp atom_name(%Module{language: :elixir, name: name}), do: "Elixir." <> name

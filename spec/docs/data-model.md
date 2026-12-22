@@ -271,12 +271,29 @@ fields of an object a builder fills. Each is a value:
 | `{"field": f, "of": v}` | the field `f` read from the value `v` |
 | `{"computed": [v, …]}` | a value computed from these values, such as by arithmetic or string concatenation; a cast keeps the value as it is |
 | `{"one_of": [v, …]}` | one of these values, by the path the code took |
+| `{"tuple": [v, …]}` | a tuple the code builds of these values, in their order: a fixed group of values passed on as one value, such as a tuple in Erlang, Elixir or Python; a value of it that is not known is `null` |
 | `null` | unknown: the code computes it in a way that is not followed |
 
 A value that is not known is `null`, never guessed. A call of a static
 method has no `on`; a call or constructor without parameters has no
 `from`. Values in `computed` and `one_of` are sorted, and both are cut
 to `null` past a few values or levels.
+
+The `beam` analyzer gives them for Erlang and Elixir functions too,
+following the values through the registers of the BEAM code. There a
+value is an argument of the function as it came in (`parameter`, from
+`0`), the result of a call or of the creation of an anonymous function
+(`node`), a constant, a field of a map or struct with an atom key
+(`field`, as `config.snapshot`), a tuple the code builds (`tuple`, as
+`{:ok, value}`), a value the code builds or computes from others
+(`computed`: a list, map or binary, such as a string interpolation, an
+operator, or a part of a value, such as `elem(tuple, 0)`), or `one_of`.
+A constant is written as the module's language writes it: an integer,
+an atom (`42`, `:ok`, `SdmapCore.Config`; `ok` in Erlang), or a literal
+of them in tuples and lists (`{:error, :enoent}`); a string, a list of
+integers (which may be one) and any other literal are `…`. Only a call
+on a module known only at run time (`module.run(x)`) has `on`: the
+module. A tail call returns the result of its call.
 
 A call of a plain getter or setter stays a `call`; viewers can show it as
 data flow through the called method's `property`. Arithmetic, local

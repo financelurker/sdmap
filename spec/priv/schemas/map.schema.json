@@ -422,7 +422,8 @@
             "field": {"$ref": "#/$defs/text"},
             "of": {"$ref": "#/$defs/flow_value"},
             "computed": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/flow_value"}},
-            "one_of": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/flow_value"}}
+            "one_of": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/flow_value"}},
+            "tuple": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/flow_value"}}
           }
         }
       ]
