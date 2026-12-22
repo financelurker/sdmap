@@ -8,9 +8,12 @@ defmodule SdmapSdk.Connector do
   A connector is the only kind of plugin that may read outside the snapshot,
   such as files or, if the configuration allows it, the network. It returns
   the items it read; SDMap stores them in the snapshot with their provenance.
+  A connector whose source has several parts, or that has warnings, returns
+  an `SdmapSdk.Acquisition`.
 
-  In mode `:pinned`, the connector MUST return an error if the source does not
-  match `revision`. Mode `:frozen` sources are not passed to connectors.
+  In mode `:pinned`, the connector MUST return an error if the source, with
+  all its parts, does not match `revision`. Mode `:frozen` sources are not
+  passed to connectors.
   """
 
   @doc "The source type this connector handles, as used in the configuration."
@@ -25,7 +28,8 @@ defmodule SdmapSdk.Connector do
   """
   @callback validate_options(options :: map()) :: :ok | {:error, [SdmapSpec.error()]}
 
-  @doc "Reads the source and returns its items, sorted by key or not."
+  @doc "Reads the source and returns its items, and parts if it has any, in any order."
   @callback acquire(SdmapSdk.Source.t()) ::
-              {:ok, [SdmapSdk.Item.t()]} | {:error, SdmapSdk.Diagnostic.t()}
+              {:ok, [SdmapSdk.Item.t()] | SdmapSdk.Acquisition.t()}
+              | {:error, SdmapSdk.Diagnostic.t()}
 end

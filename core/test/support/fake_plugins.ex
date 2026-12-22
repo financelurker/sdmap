@@ -22,10 +22,45 @@ defmodule SdmapCore.Test.Connector do
     if Map.has_key?(items, "fail") do
       {:error, SdmapSdk.Diagnostic.error(:failed, "asked to fail")}
     else
+      {:ok, items(items)}
+    end
+  end
+
+  def items(items) do
+    for {key, content} <- items do
+      %SdmapSdk.Item{key: key, content: {:binary, content}, origin: "options", revision: "r1"}
+    end
+  end
+end
+
+defmodule SdmapCore.Test.PartsConnector do
+  @moduledoc false
+  @behaviour SdmapSdk.Connector
+
+  @impl true
+  def type, do: "parts"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def validate_options(_), do: :ok
+
+  # Parts of type "fake" from the options, as [name, items], and a warning.
+  @impl true
+  def acquire(source) do
+    if source.options["fail"] do
+      {:error, SdmapSdk.Diagnostic.error(:failed, "asked to fail")}
+    else
+      parts =
+        for [name, items] <- source.options["parts"] do
+          %{name: name, type: "fake", items: SdmapCore.Test.Connector.items(items)}
+        end
+
       {:ok,
-       for {key, content} <- items do
-         %SdmapSdk.Item{key: key, content: {:binary, content}, origin: "options", revision: "r1"}
-       end}
+       %SdmapSdk.Acquisition{
+         items: SdmapCore.Test.Connector.items(%{"pom" => ""}),
+         parts: parts,
+         diagnostics: [SdmapSdk.Diagnostic.warning(:part_missing, "a part is missing")]
+       }}
     end
   end
 end

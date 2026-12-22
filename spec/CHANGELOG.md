@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that get the other unit's objects injected, each with the classes of
   the objects that arrive there (`beans`) where the analyzer can tell.
   Viewers narrow a call on such a field or method to these classes.
+- A source can have parts, such as the artifacts of a project with several
+  modules: each is an entry of its own in the snapshot and in the map, with
+  the id `<source>/<part>`. Snapshots and maps without parts are unchanged.
 - BEAM components: a module that implements the behaviour of an OTP
   process or application (`gen_server`, `GenServer`, `supervisor`,
   `application`, …) or a behaviour of a unit of the map is represented by

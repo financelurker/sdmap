@@ -59,6 +59,17 @@ was retrieved (UTC, whole seconds). Sources are sorted by `id`, items by
 The retrieval time is part of the snapshot, not of the outputs. Outputs
 identify a source's snapshot by the value id of its manifest entry.
 
+### Sources with parts
+
+A source can have **parts**, such as the built artifacts of a project with
+several modules. Each part is an entry of its own, directly usable by the
+analyzers for its type: its `id` is the id of the source, `/`, and the name
+of the part (`shop/shop-core`), and its `type` can differ from that of the
+source. The snapshot MUST also hold the entry of the source itself, which
+has the items that belong to no part, if any. The mode of the source is the
+mode of all its parts, and acquire replaces or keeps them together. A
+configuration names only sources, never parts, so its ids have no `/`.
+
 ## Acquisition modes
 
 Each source has one of three modes:

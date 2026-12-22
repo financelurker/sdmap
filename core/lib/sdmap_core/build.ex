@@ -393,26 +393,33 @@ defmodule SdmapCore.Build do
   defp snapshot_sources(config, manifest) do
     entries = Map.new(manifest["sources"], &{&1["id"], &1})
 
-    {sources, errors} =
-      Enum.reduce(config.sources, {[], []}, fn %{source: source}, {ok, errors} ->
+    errors =
+      Enum.flat_map(config.sources, fn %{source: source} ->
         case entries[source.id] do
-          %{"type" => type} = entry when type == source.type ->
-            {[snapshot_source(entry) | ok], errors}
+          %{"type" => type} when type == source.type ->
+            []
 
           nil ->
-            {ok,
-             [missing(source, "the snapshot has no entry for this source; run acquire") | errors]}
+            [missing(source, "the snapshot has no entry for this source; run acquire")]
 
           entry ->
-            {ok,
-             [
-               missing(source, "the snapshot entry has type #{entry["type"]}; run acquire")
-               | errors
-             ]}
+            [missing(source, "the snapshot entry has type #{entry["type"]}; run acquire")]
         end
       end)
 
-    if errors == [], do: {:ok, Enum.reverse(sources)}, else: {:error, Enum.reverse(errors)}
+    if errors == [],
+      do: {:ok, Enum.map(configured_entries(config, manifest), &snapshot_source/1)},
+      else: {:error, errors}
+  end
+
+  # The manifest entries of the configured sources and their parts, sorted
+  # by id.
+  defp configured_entries(config, manifest) do
+    ids = MapSet.new(config.sources, & &1.source.id)
+
+    manifest["sources"]
+    |> Enum.filter(&MapSet.member?(ids, Snapshot.source_id(&1)))
+    |> Enum.sort_by(& &1["id"])
   end
 
   defp missing(source, message),
@@ -474,7 +481,7 @@ defmodule SdmapCore.Build do
   ## Analyzers
 
   defp analyze(config, plugins, sources, read, progress) do
-    source_ids = MapSet.new(config.sources, & &1.source.id)
+    source_ids = MapSet.new(sources, & &1.id)
     {enabled, disabled} = Enum.split_with(config.analyzers, & &1.enabled)
     listed = Map.new(enabled, &{&1.type, &1})
     excluded = MapSet.new(disabled, & &1.type)
@@ -1059,18 +1066,14 @@ defmodule SdmapCore.Build do
   """
   @spec head(Config.t(), map()) :: map()
   def head(config, manifest) do
-    entries = Map.new(manifest["sources"], &{&1["id"], &1})
-
     %{
       "spec_version" => SdmapSpec.version(),
       "name" => config.name,
       "sources" =>
-        for %{source: s} <- config.sources do
-          entry = entries[s.id]
-
+        for entry <- configured_entries(config, manifest) do
           %{
-            "id" => s.id,
-            "type" => s.type,
+            "id" => entry["id"],
+            "type" => entry["type"],
             "mode" => entry["mode"],
             "snapshot" => SdmapSpec.Id.value_id(entry)
           }
