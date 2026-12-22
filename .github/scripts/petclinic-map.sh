@@ -38,6 +38,15 @@ cd "$WORK"
 "$SDMAP" version
 "$SDMAP" acquire
 "$SDMAP" build
+
+# In a terminal, sdmap writes in color, on standard output (help) and standard
+# error (build). How it recognizes one depends on the version of Erlang/OTP.
+for command in help build; do
+  TERM=xterm NO_COLOR='' script -qec "'$SDMAP' $command" /dev/null | grep "$(printf '\033\[1')" > /dev/null ||
+    { echo "sdmap $command writes no color in a terminal" >&2; exit 1; }
+done
+echo "help and build write in color in a terminal"
+
 cp -R sdmap/map first-build
 cp -R sdmap/mermaid first-mermaid
 cp -R sdmap/json first-json
