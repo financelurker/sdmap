@@ -126,6 +126,7 @@ defmodule SdmapCliTest do
              {"jpa", "not_applicable"},
              {"js", "not_applicable"},
              {"lognet_grpc", "not_applicable"},
+             {"neo4j", "not_applicable"},
              {"sdmap", "not_applicable"},
              {"spring", "ran"},
              {"ui", "not_applicable"}
@@ -601,6 +602,39 @@ defmodule SdmapCliTest do
   end
 
   @files Path.expand("../../plugins/jar/test/fixtures/file-app/file-app.jar", __DIR__)
+
+  @neo4j Path.expand("../../plugins/jar/test/fixtures/neo4j-app/neo4j-app.jar", __DIR__)
+
+  test "spring and neo4j describe a graph database together, each dataset once", %{
+    tmp_dir: dir
+  } do
+    File.cp!(@neo4j, Path.join(dir, "app.jar"))
+
+    source = %{
+      "id" => "app",
+      "type" => "jar",
+      "mode" => "refreshed",
+      "options" => %{"path" => "app.jar"}
+    }
+
+    config = Path.join(dir, "sdmap.json")
+    File.write!(config, JSON.encode!(project_config("Neo4j", [source], [%{"type" => "jar"}])))
+    assert {0, _, err} = run(["run", "--config", config])
+    refute err =~ "error"
+    map = JSON.decode!(File.read!(Path.join(dir, "sdmap/json/map.json")))
+    assert SdmapSpec.validate(:map, map) == :ok
+
+    status = Map.new(map["analyzers"], &{&1["type"], &1["status"]})
+    assert {status["spring"], status["neo4j"]} == {"ran", "ran"}
+
+    # `stars` is known from the driver's Cypher, the classes from Spring's.
+    graphs = for %{"attributes" => %{"graph" => g}} = e <- map["elements"], do: {e["name"], g}
+    assert length(graphs) == length(Enum.uniq_by(graphs, &elem(&1, 0)))
+    graphs = Map.new(graphs)
+    assert graphs["[:RATED]"]["properties"] == [%{"name" => "stars"}]
+    assert "tagline" in Enum.map(graphs["(:Movie)"]["properties"], & &1["name"])
+    assert graphs["(:Studio)"] == %{"kind" => "node"}
+  end
 
   test "spring and java_io find files and resources together, each dataset once", %{
     tmp_dir: dir

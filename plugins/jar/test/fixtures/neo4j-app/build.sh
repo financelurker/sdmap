@@ -4,8 +4,8 @@
 #
 # Builds neo4j-app.jar, a small JAR in the Spring Boot layout whose classes
 # use the graph database Neo4j, from the sources in this folder. The Spring
-# types in stubs/ are placeholders with the real names; they are compiled
-# but not packaged.
+# and driver types in stubs/ are placeholders with the real names; they are
+# compiled but not packaged.
 #
 #   ./build.sh          rebuild neo4j-app.jar
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes

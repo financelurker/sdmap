@@ -47,7 +47,7 @@ defmodule SdmapCli do
   (`SdmapJar`), analyzers `spring` (`SdmapSpring`), `flyway` (`SdmapFlyway`),
   `html` (`SdmapHtmlAnalyzer`) with the dialects `thymeleaf` (`SdmapThymeleaf`),
   `thymeleaf_spring` (`SdmapThymeleafSpring`) and `htmx` (`SdmapHtmx`),
-  `js` (`SdmapJsAnalyzer`), `ui` (`SdmapUi`) and `jpa` (`SdmapJpa`), `java_io` (`SdmapJavaIo`), `grpc_java` and `grpc_fallback` (`SdmapGrpcJava`), `grpc_spring`
+  `js` (`SdmapJsAnalyzer`), `ui` (`SdmapUi`) and `jpa` (`SdmapJpa`), `java_io` (`SdmapJavaIo`), `neo4j` (`SdmapNeo4j`), `grpc_java` and `grpc_fallback` (`SdmapGrpcJava`), `grpc_spring`
   (`SdmapGrpcSpring`), `lognet_grpc` (`SdmapLognetGrpc`), connector
   `otp_release` and analyzer `beam` (`SdmapBeamAnalyzer`),
   connector and analyzer
@@ -87,6 +87,7 @@ defmodule SdmapCli do
         SdmapUi.plugins() ++
         SdmapJpa.plugins() ++
         SdmapJavaIo.plugins() ++
+        SdmapNeo4j.plugins() ++
         SdmapGrpcJava.plugins() ++
         SdmapGrpcSpring.plugins() ++
         SdmapLognetGrpc.plugins() ++

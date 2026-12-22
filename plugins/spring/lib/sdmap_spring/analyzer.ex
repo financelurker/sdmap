@@ -251,6 +251,7 @@ defmodule SdmapSpring.Analyzer do
       "config_property",
       "config_source",
       "dataset",
+      "dataset.graph",
       "dataset.spring",
       "derives",
       "exposes",
@@ -372,19 +373,24 @@ defmodule SdmapSpring.Analyzer do
         analyze_artifact(java, input.read, limits, input.links, input.elements, step)
       end)
 
+    {elements, additions} = results |> Enum.flat_map(& &1.elements) |> elements(input.elements)
+
     {:ok,
      %Contribution{
-       elements: elements(Enum.flat_map(results, & &1.elements)),
+       elements: elements,
        links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
-       enrichments: Enum.flat_map(results, & &1.enrichments),
+       enrichments: Enum.flat_map(results, & &1.enrichments) ++ additions,
        diagnostics: Enum.flat_map(results, & &1.diagnostics)
      }}
   end
 
-  # Modules of one application may each know a part of its graph database.
-  defp elements(all) do
+  # Modules of one application, and the `neo4j` analyzer, may each know a
+  # part of its graph database.
+  defp elements(all, known) do
     {graph, others} = Enum.split_with(all, &neo4j?/1)
-    others ++ SdmapCypher.Contracts.merge(graph)
+    known = for e <- known, neo4j?(e), into: %{}, do: {e.id, e}
+    {graph, enrichments} = SdmapCypher.Contracts.split(graph, known)
+    {others ++ graph, enrichments}
   end
 
   defp neo4j?(%{attributes: %{"contract" => %{"technology" => "neo4j"}}}), do: true

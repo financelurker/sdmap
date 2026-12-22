@@ -12,7 +12,7 @@ defmodule SdmapCypher.Contracts do
   elements and links of these.
   """
 
-  alias SdmapSdk.{Element, Link}
+  alias SdmapSdk.{Element, Enrichment, Graph, Link}
   alias SdmapSpec.Contract
 
   @typedoc "What a fact is about: a label, a relationship type or a procedure."
@@ -150,7 +150,7 @@ defmodule SdmapCypher.Contracts do
       attributes:
         if(kind == :procedure,
           do: contract,
-          else: Map.put(contract, "graph", graph(Atom.to_string(kind), details))
+          else: Map.put(contract, "graph", graph(kind, details))
         )
     )
   end
@@ -160,34 +160,22 @@ defmodule SdmapCypher.Contracts do
   defp address({:procedure, name}), do: name
 
   defp graph(kind, details) do
-    ends =
-      for {from, to} <- details[:ends] || [],
-          one = for({k, v} <- [{"from", from}, {"to", to}], v != nil, into: %{}, do: {k, v}),
-          one != %{},
-          do: one
+    named = fn keys, {a, b} ->
+      for {k, v} <- Enum.zip(keys, [a, b]), v != nil, into: %{}, do: {k, v}
+    end
 
-    compact(%{
-      "kind" => kind,
-      "properties" => properties(details[:properties] || []),
-      "identifier" => (details[:identifier] || []) |> Enum.uniq() |> Enum.sort(),
-      "ends" => ends |> Enum.uniq() |> Enum.sort_by(&{&1["from"] || "", &1["to"] || ""})
-    })
+    ends = details |> Map.get(:ends, []) |> Enum.map(&named.(["from", "to"], &1))
+
+    Graph.join([
+      %{
+        "kind" => Atom.to_string(kind),
+        "properties" =>
+          details |> Map.get(:properties, []) |> Enum.map(&named.(["name", "type"], &1)),
+        "identifier" => Map.get(details, :identifier, []),
+        "ends" => Enum.reject(ends, &(&1 == %{}))
+      }
+    ])
   end
-
-  # Each property once, with the first of the types that are known.
-  defp properties(list) do
-    list
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.sort()
-    |> Enum.map(fn {name, types} ->
-      case types |> Enum.reject(&is_nil/1) |> Enum.sort() do
-        [] -> %{"name" => name}
-        [type | _] -> %{"name" => name, "type" => type}
-      end
-    end)
-  end
-
-  defp compact(map), do: Map.reject(map, fn {_, v} -> v == [] end)
 
   @doc """
   One element for each id, sorted by id: the elements of `element/3` with
@@ -201,19 +189,25 @@ defmodule SdmapCypher.Contracts do
     |> Enum.map(fn {_id, same} -> join(same) end)
   end
 
-  defp join([%{attributes: %{"graph" => %{"kind" => kind}}} = first, _ | _] = same) do
-    graphs = Enum.map(same, & &1.attributes["graph"])
-    all = fn key -> Enum.flat_map(graphs, &(&1[key] || [])) end
-
-    joined =
-      graph(kind, %{
-        properties: for(p <- all.("properties"), do: {p["name"], p["type"]}),
-        identifier: all.("identifier"),
-        ends: for(e <- all.("ends"), do: {e["from"], e["to"]})
-      })
-
-    put_in(first.attributes["graph"], joined)
-  end
+  defp join([%{attributes: %{"graph" => _}} = first, _ | _] = same),
+    do: put_in(first.attributes["graph"], Graph.join(Enum.map(same, & &1.attributes["graph"])))
 
   defp join([first | _]), do: first
+
+  @doc """
+  The elements of `contribution/3` that the map does not have yet
+  (`known`, by id), and enrichments that add what is new to those it has.
+  """
+  @spec split([Element.t()], %{String.t() => Element.t()}) :: {[Element.t()], [Enrichment.t()]}
+  def split(elements, known) do
+    {old, new} = elements |> merge() |> Enum.split_with(&Map.has_key?(known, &1.id))
+
+    enrichments =
+      for %{id: id, attributes: %{"graph" => graph}} <- old,
+          had = known[id].attributes["graph"],
+          had == nil or Graph.join([had, graph]) != had,
+          do: Enrichment.new(id, attributes: %{"graph" => graph})
+
+    {new, enrichments}
+  end
 end

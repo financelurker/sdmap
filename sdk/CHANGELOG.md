@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An enrichment may add to the attribute `graph` of a `dataset` that
+  another analyzer found; SDMap joins what both say (`SdmapSdk.Graph`).
+
 - `progress` in `SdmapSdk.Analyzer.Input`: an analyzer may call it with the
   items done, their total and their unit, so that SDMap can show a progress
   bar. Its result must not depend on the call. By default it does nothing
