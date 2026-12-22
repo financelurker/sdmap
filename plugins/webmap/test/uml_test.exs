@@ -188,6 +188,19 @@ defmodule SdmapWebmap.UmlTest do
              for({_, %{"type" => "artifact"} = e} <- map["elements"], do: e)
   end
 
+  test "says the scope of a dependency and when it holds" do
+    base = input()
+    [artifact] = for %{type: "artifact"} = e <- base.elements, do: e
+    [lib] = for %{type: "library"} = e <- base.elements, do: e
+    attributes = %{"scope" => "runtime", "optional" => true, "profiles" => ["pg"]}
+    link = Link.new("depends_on", artifact.id, lib.id, attributes)
+    files = files(%{base | links: Enum.sort_by([link | base.links], &Link.sort_key/1)})
+
+    assert Enum.any?(files, fn {_path, content} ->
+             content =~ ~s|"depends_on (runtime, optional, only with profile pg)"|
+           end)
+  end
+
   test "shows only the augmented view, whatever views are configured" do
     input = with_representers(false)
     files = files(input)

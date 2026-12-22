@@ -6,13 +6,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 # Maven plugin (`sdmap_maven_analyzer`)
 
 Maps a Maven project from its folder: every module with the artifact it
-was built into. POMs are read through [`sdmap_maven`](../../libs/maven/);
+was built into and what it depends on. POMs are read through [`sdmap_maven`](../../libs/maven/);
 Maven never runs, and nothing of the project is executed or loaded.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmapMavenAnalyzer.Connector` | connector `maven` | Delivers the POMs and, as a part of the source, the built artifact of each module |
-| `SdmapMavenAnalyzer.Analyzer` | analyzer `maven` | Says of each artifact which module it is and which profiles it has, and shows the modules that were not built |
+| `SdmapMavenAnalyzer.Connector` | connector `maven` | Delivers the POMs, with the parents and BOMs from the local Maven repository, and, as a part of the source, the built artifact of each module |
+| `SdmapMavenAnalyzer.Analyzer` | analyzer `maven` | Says of each artifact which module it is and which profiles it has, links it to its dependencies, and shows the modules that were not built |
 
 ## Configuration
 
@@ -27,6 +27,7 @@ folder of its root `pom.xml`, relative to the configuration file:
 |---|---|
 | `path` | The folder of the root POM (required) |
 | `profiles` | The Maven profiles the project was built with, as in `mvn -P`. Those active by default need not be named |
+| `repository` | The local Maven repository (default: `~/.m2/repository`). Only POMs are read from it, never its JARs or `settings.xml` |
 
 ## What it finds
 
@@ -46,15 +47,27 @@ modules share an `artifactId`, a digest of the module's path follows it.
   which there are, what activates and what they change, and which the map
   applies. A module that only a profile not applied adds is shown and
   marked; it is no warning if it is not built.
+- **Dependencies** that a module declares or inherits are `depends_on`
+  links with their scope, to the artifact of another module, to the
+  library the artifact bundles, or else to a library with
+  `bundled: false`. Those that only a profile not applied adds name it.
+  Test dependencies are left out.
+- **Bundled libraries** whose JAR does not name its Maven coordinates get
+  them, and so a purl, if the file name fits exactly one dependency or
+  managed dependency of the module.
+
+Parents and BOMs outside the project, such as
+`spring-boot-starter-parent`, are copied from the local repository into
+the snapshot. Building the project with Maven puts them there. One that is
+missing is the warning `missing_pom`; versions that only it sets are then
+unknown.
 
 ## Limits
 
-- Parents outside the project, such as `spring-boot-starter-parent`, are
-  not read yet. A build folder or `finalName` that only they set is not
-  known.
-- Dependencies are not read from the POMs yet.
-- Nothing outside the project folder is read, and no symbolic link is
-  followed. A POM may have at most 4 MiB.
+- Only the dependencies of the POMs are read, not what those depend on in
+  turn. A version range is an unknown version.
+- Outside the project folder only POMs of the local repository are read,
+  and no symbolic link is followed. A POM may have at most 4 MiB.
 
 ## License
 

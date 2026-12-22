@@ -845,6 +845,18 @@ defmodule SdmapUml.BuildTest do
       assert [%Edge{kind: :dependency, labels: ["depends on"]}] = edges([root])
     end
 
+    test "that are not bundled are a group of their own", %{elements: elements} do
+      needed =
+        element("library", "pkg:maven/g/a@1",
+          name: "a 1",
+          parent: hd(elements).id,
+          attributes: %{"bundled" => false}
+        )
+
+      [root] = Build.build([needed | elements], [])
+      assert %{children: [%Node{name: "a 1"}]} = root |> find("Libraries") |> find("Not bundled")
+    end
+
     test "draw only the dependencies that no path of others implies", %{elements: elements} do
       [release | _] = elements
       lib = fn name -> element("library", "path:lib/#{name}", name: name, parent: release.id) end

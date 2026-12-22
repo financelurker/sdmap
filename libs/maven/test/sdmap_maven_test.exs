@@ -218,4 +218,116 @@ defmodule SdmapMavenTest do
       end
     end
   end
+
+  describe "dependencies" do
+    defp dependency(artifact, more),
+      do:
+        "<dependency><groupId>x</groupId><artifactId>#{artifact}</artifactId>#{more}</dependency>"
+
+    defp managed(content),
+      do: "<dependencyManagement><dependencies>#{content}</dependencies></dependencyManagement>"
+
+    defp with_repository(files, repository) do
+      load(files,
+        repository: fn {_, artifact, _} ->
+          with :error <- Map.fetch(repository, artifact), do: {:error, :missing}
+        end
+      )
+    end
+
+    defp external(artifact, content),
+      do:
+        "<project><groupId>x</groupId><artifactId>#{artifact}</artifactId>" <>
+          "<version>1</version><packaging>pom</packaging>#{content}</project>"
+
+    test "take what is missing from the parents and BOMs of the repository" do
+      import_bom = "<version>${bom}</version><type>pom</type><scope>import</scope>"
+
+      parent =
+        external(
+          "parent",
+          "<properties><v>7</v><bom>1</bom></properties>" <>
+            managed(
+              dependency("a", "<version>${v}</version><scope>runtime</scope>") <>
+                dependency("bom", import_bom)
+            ) <> "<dependencies>#{dependency("b", "")}</dependencies>"
+        )
+
+      bom =
+        external(
+          "bom",
+          "<properties><v>9</v></properties>" <>
+            managed(
+              dependency("a", "<version>0</version>") <>
+                dependency("b", "<version>${v}</version>")
+            )
+        )
+
+      files = %{
+        "pom.xml" =>
+          "<project><parent><groupId>x</groupId><artifactId>parent</artifactId><version>1</version>" <>
+            "</parent><artifactId>app</artifactId><properties><v>8</v></properties><dependencies>" <>
+            dependency("a", "") <>
+            dependency("c", "<version>${nope}</version><optional>true</optional>") <>
+            dependency("t", "<scope>test</scope>") <> "</dependencies></project>"
+      }
+
+      project = with_repository(files, %{"parent" => parent, "bom" => bom})
+      assert project.problems == []
+      assert project.repository == [{"x", "bom", "1"}, {"x", "parent", "1"}]
+      [app] = project.modules
+
+      # A property is the module's own, but in a BOM the BOM's.
+      assert for(d <- app.dependencies, do: {d.artifact, d.version, d.scope, d.optional}) == [
+               {"a", "8", "runtime", false},
+               {"b", "9", "compile", false},
+               {"c", nil, "compile", true}
+             ]
+
+      assert for(d <- app.managed, do: {d.artifact, d.version}) |> Enum.sort() ==
+               [{"a", "8"}, {"b", "9"}]
+
+      project = with_repository(files, %{"parent" => parent})
+      assert project.problems == [{"x:bom:1", :missing}]
+      assert %{version: nil} = Enum.find(hd(project.modules).dependencies, &(&1.artifact == "b"))
+    end
+
+    test "of a profile that is not applied name it" do
+      pom =
+        external(
+          "app",
+          "<dependencies>#{dependency("a", "<version>1</version>")}</dependencies><profiles>" <>
+            profile(
+              "p",
+              "<dependencies>#{dependency("b", "<version>2</version>")}</dependencies>"
+            ) <>
+            "</profiles>"
+        )
+
+      files = %{"pom.xml" => String.replace(pom, "<packaging>pom</packaging>", "")}
+
+      profiles = fn project ->
+        for d <- hd(project.modules).dependencies, do: {d.artifact, d.profiles}
+      end
+
+      assert profiles.(load(files)) == [{"a", []}, {"b", ["p"]}]
+      assert profiles.(load(files, profiles: ["p"])) == [{"a", []}, {"b", []}]
+    end
+
+    test "survive BOMs and parents that name each other" do
+      import_bom = "<version>1</version><type>pom</type><scope>import</scope>"
+      bom = fn name, other -> external(name, managed(dependency(other, import_bom))) end
+
+      files = %{
+        "pom.xml" =>
+          "<project><groupId>x</groupId><artifactId>app</artifactId><version>1</version>" <>
+            managed(dependency("one", import_bom)) <> "</project>"
+      }
+
+      project =
+        with_repository(files, %{"one" => bom.("one", "two"), "two" => bom.("two", "one")})
+
+      assert [%{dependencies: [], managed: []}] = project.modules
+    end
+  end
 end

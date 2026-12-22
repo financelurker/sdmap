@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The shell function `sdmap` of `cli/shell/sdmap.sh` mounts the local Maven
+  repository read-only into the container for `acquire` and `run`.
 - The CLI bundles the connector and analyzer `maven`, which map all modules
   of a Maven project from its folder.
 - With `SDMAP_ENGINE=native`, the shell function `sdmap` of

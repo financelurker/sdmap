@@ -73,7 +73,7 @@ leads in a circle.
 | Type | What it is | Typical parent |
 |---|---|---|
 | `artifact` | A shippable artifact, such as a JAR | none |
-| `library` | An artifact contained in another one, such as a JAR in `BOOT-INF/lib/`, a module of an EAR or an application of an OTP release | `artifact` |
+| `library` | An artifact contained in another one, such as a JAR in `BOOT-INF/lib/`, a module of an EAR or an application of an OTP release; or, with `bundled: false`, one that it needs but does not contain | `artifact` |
 | `namespace` | A namespace of code units, such as a Java package (see [Code elements](#code-elements)) | `artifact`, or the `library` that holds it |
 | `unit` | A unit of code, such as a Java class, interface, enum, record or annotation type; its `kind` says which | `namespace` |
 | `function` | Something code can call, such as a Java method or constructor; its `kind` says which | `unit` |
@@ -130,7 +130,7 @@ strings, as are integers beyond the range of attribute values.
 | Type | Key | Attributes |
 |---|---|---|
 | `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version` (from its `pom.properties`, or else from Spring Boot's `META-INF/build-info.properties`), `main_class`, `start_class`, `spring_boot_version` (from the manifest) |
-| `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
+| `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `bundled: false`, without `path`, `sha256` and `size`, if the artifact needs the library but does not contain it; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `namespace` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`) |
 | `function` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `kind` (`method`, `constructor`, `static_initializer`), `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `inherited` |
@@ -367,16 +367,26 @@ Its attribute `maven` says which module it is:
 | `profiles` | the Maven profiles that the module's POM, its parents in the project and the POMs that list it as a module declare, by `id` and `declared_in` |
 | `only_in_profiles` | the profiles that add the module to the project, if no profile applied does and it is not in the project without them |
 
-Each profile has its `id`, the path of the POM it is `declared_in`, the
-members of the POM it `changes` (such as `dependencies` or `modules`),
-and whether it was `applied`: it is active by default or was asked for,
-so the map describes the project with it. Its `activation` is an object
+Each profile has its `id`, the path of the POM it is `declared_in` (or
+that POM's coordinates, `group:artifact:version`, if it is not in the
+project), the members of the POM it `changes` (such as `dependencies` or
+`modules`), and whether it was `applied`: it is active by default or was
+asked for, so the map describes the project with it. Its `activation` is an object
 with `default: true` if it is active by default, and the conditions
 `jdk`, `os`, `property` (the name only) and `file` as text; without any,
 the profile is active only when it is asked for. The conditions are never
 evaluated, because they depend on the machine. The value of a property is
 never part of the map. Maven profiles choose what is built; they are not
 the profiles of an application's configuration, such as Spring's.
+
+The module's artifact has a `depends_on` link to each dependency that its
+POM declares or inherits: to the artifact of that module of the project,
+or else to the `library`, which has `bundled: false` if the artifact does
+not contain it. Test dependencies are left out. The link has the
+dependency's `scope` (`compile`, `runtime`, `provided` or `system`),
+`optional: true` if it is optional, and `profiles` with the ids of the
+profiles that add it, if it holds only with one of them and none was
+applied.
 
 ### Attributes of BEAM elements
 
@@ -939,7 +949,7 @@ follow the code otherwise leave it out.
 | `includes` | `screen` or `area` → shared `area` that it shows, such as the navigation bar of a layout (structural); attribute `conditional: true` if it is shown only under a condition; never in a circle |
 | `leads_to` | `interaction` → `screen` or `area` that a human is on after it ends with one of the `outcomes` (structural); see [Flow](#flow) |
 | `binds` | `config_property` → `config_source` that the framework can bind the key from |
-| `depends_on` | `library` → `library` that it needs to run, such as an OTP application → an application named in its `applications` (structural, not a realization) |
+| `depends_on` | `artifact` or `library` → `artifact` or `library` that it needs, such as an OTP application → an application named in its `applications`, or a Maven module → [its dependencies](#attributes-of-maven-modules) (structural, not a realization) |
 | `overrides` | function → function with code that it overrides (see [Overriding and implementing](#overriding-and-implementing)) |
 | `implements` | function → function without code that it implements, such as an abstract or interface method, also as the body of a lambda (`lambda: true`; see [Overriding and implementing](#overriding-and-implementing)) |
 | `maps` | `unit` → `dataset` it is mapped to by an object-relational mapper, such as a JPA entity to its table (structural, not a realization); attribute `fields` (see [Attributes of JPA elements](#attributes-of-jpa-elements)) |

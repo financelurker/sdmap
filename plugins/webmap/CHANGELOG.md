@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The links in the details show the scope of a dependency, whether it is
+  optional and the Maven profiles it needs.
 - The details of an artifact show the module of the Maven project it is and
   the Maven profiles it can be built with.
 - A source with parts, such as a Maven project, is one entry in the list of

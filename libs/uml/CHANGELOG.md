@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Libraries that an artifact needs but does not bundle are a group of
+  their own, "Not bundled".
 - Components with `behaviours`, which represent modules of an OTP
   release, lie in a frame per stereotype, such as "Analyzers" or "Gen
   servers", before the other frames, instead of all in "Components". An

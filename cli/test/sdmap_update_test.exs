@@ -236,4 +236,21 @@ defmodule SdmapUpdateTest do
     assert complete.("sdmap update -v --v") == ["--verbose"]
     assert complete.("sdmap update --build-arg -") == []
   end
+
+  test "acquire may read the local Maven repository, other commands may not", ctx do
+    home = Path.join(ctx.tmp_dir, "home")
+    project = Path.join(ctx.tmp_dir, "project")
+    File.mkdir_p!(project)
+    File.write!(Path.join(project, "sdmap.json"), "{}")
+    mount = "-v #{home}/.m2/repository:/home/sdmap/.m2/repository:ro"
+
+    {out, _, 0} = bash(ctx, "cd '#{project}' && sdmap acquire", [{"HOME", home}])
+    refute out =~ ".m2"
+
+    File.mkdir_p!(Path.join(home, ".m2/repository"))
+    {out, _, 0} = bash(ctx, "cd '#{project}' && sdmap acquire", [{"HOME", home}])
+    assert out =~ mount
+    {out, _, 0} = bash(ctx, "cd '#{project}' && sdmap build", [{"HOME", home}])
+    refute out =~ ".m2"
+  end
 end

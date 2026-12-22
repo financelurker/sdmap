@@ -14,6 +14,17 @@ defmodule SdmapMaven.Pom do
   """
   @type activation :: %{String.t() => String.t() | true}
 
+  @typedoc "A dependency as written; `type` is `jar` unless it says otherwise."
+  @type dependency :: %{
+          group: String.t() | nil,
+          artifact: String.t() | nil,
+          version: String.t() | nil,
+          type: String.t(),
+          classifier: String.t() | nil,
+          scope: String.t() | nil,
+          optional: String.t() | nil
+        }
+
   @typedoc """
   A profile. `changes` names the members of the POM it sets, such as
   `dependencies`, sorted.
@@ -24,6 +35,8 @@ defmodule SdmapMaven.Pom do
           changes: [String.t()],
           modules: [String.t()],
           properties: %{String.t() => String.t()},
+          dependencies: [dependency()],
+          managed: [dependency()],
           final_name: String.t() | nil,
           directory: String.t() | nil
         }
@@ -43,6 +56,8 @@ defmodule SdmapMaven.Pom do
           parent: parent() | nil,
           modules: [String.t()],
           properties: %{String.t() => String.t()},
+          dependencies: [dependency()],
+          managed: [dependency()],
           final_name: String.t() | nil,
           directory: String.t() | nil,
           profiles: [profile()]
@@ -97,8 +112,27 @@ defmodule SdmapMaven.Pom do
           into: %{},
           do: {name, value}
         ),
+      dependencies: for(d <- list(element, "dependencies", "dependency"), do: dependency(d)),
+      managed:
+        for(
+          m <- SdmapXml.children(element, "dependencyManagement"),
+          d <- list(m, "dependencies", "dependency"),
+          do: dependency(d)
+        ),
       final_name: build && text(build, "finalName"),
       directory: build && text(build, "directory")
+    }
+  end
+
+  defp dependency(element) do
+    %{
+      group: text(element, "groupId"),
+      artifact: text(element, "artifactId"),
+      version: text(element, "version"),
+      type: text(element, "type") || "jar",
+      classifier: text(element, "classifier"),
+      scope: text(element, "scope"),
+      optional: text(element, "optional")
     }
   end
 

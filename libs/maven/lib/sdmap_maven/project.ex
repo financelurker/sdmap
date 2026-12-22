@@ -5,10 +5,19 @@ defmodule SdmapMaven.Project do
   @moduledoc """
   The modules of a Maven project, found from its root POM.
 
-  A module gets its coordinates, properties and build settings from its own
-  POM and from its parents, as far as they are in the project; `${…}` is
-  replaced with these properties. What stays unknown, such as a version
-  that only the command line gives, is `nil`.
+  A module gets its coordinates, properties, build settings and
+  dependencies from its own POM and from its parents; `${…}` is replaced
+  with these properties. Parents that are not in the project, and the BOMs
+  whose dependency management is imported, come from the local Maven
+  repository, if `load/2` can read it. What stays unknown, such as a
+  version that only the command line gives, is `nil`.
+
+  ## Dependencies
+
+  The dependencies of a module are those its POM and its parents declare,
+  not those these need in turn. Versions and scopes that they leave out
+  come from the dependency management. Dependencies of the scope
+  `test` are left out: they are no part of what is built.
 
   ## Profiles
 
@@ -24,12 +33,33 @@ defmodule SdmapMaven.Project do
 
   @max_poms 5_000
   @max_parents 32
+  @max_boms 16
   @max_text 1_024
+
+  @typedoc "Group, artifact and version of a POM in the repository."
+  @type coordinates :: {String.t(), String.t(), String.t()}
+
+  @typedoc """
+  A dependency of a module. `profiles` is empty if the module has it as it
+  was loaded, and else names the profiles, none of them applied, that add
+  it.
+  """
+  @type dependency :: %{
+          group: String.t(),
+          artifact: String.t(),
+          version: String.t() | nil,
+          type: String.t(),
+          classifier: String.t() | nil,
+          scope: String.t(),
+          optional: boolean(),
+          profiles: [String.t()]
+        }
 
   @typedoc """
   A profile that a module can be built with, with the path of the POM that
   declares it: the module's own, that of a parent, or that of a POM that
-  lists it as a module.
+  lists it as a module; for a parent from the repository its coordinates,
+  such as `org.example:parent:1.0`.
   """
   @type profile :: %{
           id: String.t(),
@@ -42,6 +72,7 @@ defmodule SdmapMaven.Project do
   @typedoc """
   A module: the path of its POM in the project, its coordinates, the
   folder it is built into and the name of its artifact without extension.
+  `managed` are the coordinates of its dependency management.
   """
   @type maven_module :: %{
           pom: String.t(),
@@ -52,45 +83,66 @@ defmodule SdmapMaven.Project do
           directory: String.t() | nil,
           final_name: String.t() | nil,
           profiles: [profile()],
-          only_in_profiles: [String.t()]
+          only_in_profiles: [String.t()],
+          dependencies: [dependency()],
+          managed: [Pom.dependency()]
         }
 
   @typedoc """
   A POM that was left out, and why: what `read` said, that it is malformed
-  or that it lies outside the project.
+  or that it lies outside the project. A POM of the repository is named by
+  its coordinates.
   """
   @type problem :: {path :: String.t(), reason :: term()}
 
-  @type t :: %{modules: [maven_module()], poms: [String.t()], problems: [problem()]}
+  @type t :: %{
+          modules: [maven_module()],
+          poms: [String.t()],
+          repository: [coordinates()],
+          problems: [problem()]
+        }
 
   @doc """
   Finds the modules of the project whose root POM is `pom.xml`.
 
   `read` returns the content of a file, given its path in the project.
-  Option `profiles` lists the profiles to apply. `poms` in the result are
-  the paths of all POMs that were read, sorted; `modules` are sorted by
-  the path of their POM.
+  Option `profiles` lists the profiles to apply; option `repository` is a
+  function that returns the content of a POM in the local repository, given
+  its coordinates. `poms` in the result are the paths of all POMs of the
+  project that were read, and `repository` the coordinates of those of the
+  repository, sorted; `modules` are sorted by the path of their POM.
   """
   @spec load((String.t() -> {:ok, binary()} | {:error, term()}), keyword()) :: t()
   def load(read, opts \\ []) do
-    asked = Keyword.get(opts, :profiles, [])
-    state = %{read: read, asked: asked, poms: %{}, listed: %{}, problems: %{}}
+    state = %{
+      read: read,
+      repository: Keyword.get(opts, :repository),
+      asked: Keyword.get(opts, :profiles, []),
+      poms: %{},
+      parents: %{},
+      managed: %{},
+      listed: %{},
+      problems: %{}
+    }
+
     state = visit([{"pom.xml", nil}], state)
-    poms = for {path, {:ok, pom}} <- state.poms, into: %{}, do: {path, pom}
-
     active = active(state.listed)
-
-    modules =
-      for path <- state.listed |> Map.keys() |> Enum.sort(), Map.has_key?(poms, path) do
-        maven_module(path, active, poms, state)
-      end
+    paths = for path <- Map.keys(state.listed), match?({:ok, _}, state.poms[path]), do: path
+    {modules, state} = Enum.map_reduce(Enum.sort(paths), state, &maven_module(&1, active, &2))
+    read = for {key, {:ok, _}} <- state.poms, do: key
 
     %{
       modules: modules,
-      poms: poms |> Map.keys() |> Enum.sort(),
-      problems: Enum.sort(state.problems)
+      poms: read |> Enum.filter(&is_binary/1) |> Enum.sort(),
+      repository: read |> Enum.filter(&is_tuple/1) |> Enum.sort(),
+      problems: Enum.sort(for {key, reason} <- state.problems, do: {label(key), reason})
     }
   end
+
+  # A POM is known by its path in the project or, in the repository, by its
+  # coordinates.
+  defp label({group, artifact, version}), do: "#{group}:#{artifact}:#{version}"
+  defp label(path), do: path
 
   # `listed` maps the path of each module's POM to the POMs that list it,
   # each with the profile that does so if it is not applied (else nil).
@@ -130,29 +182,41 @@ defmodule SdmapMaven.Project do
       for p <- pom.profiles, m <- p.modules, do: {m, if(p.id in applied, do: nil, else: p.id)}
   end
 
-  # Reads the parents that are in the project, which need not list the POM
-  # as a module.
-  defp parents(_path, _pom, state, 0), do: state
+  # Reads the parents of a POM and notes which POM is whose parent.
+  defp parents(key, _pom, state, left) when left == 0 or is_map_key(state.parents, key), do: state
 
-  defp parents(path, pom, state, left) do
-    case parent_path(path, pom) do
-      nil ->
-        state
+  defp parents(key, pom, state, left) do
+    {parent, state} = parent(key, pom, state)
+    state = put_in(state.parents[key], parent)
+    if parent, do: parents(parent, pom!(parent, state), state, left - 1), else: state
+  end
 
-      parent when is_map_key(state.poms, parent) ->
-        state
+  defp parent(_key, %{parent: nil}, state), do: {nil, state}
 
-      parent ->
-        # A parent that is not in the project is no problem: Maven takes it
-        # from a repository.
-        problems = state.problems
+  defp parent(key, pom, state) do
+    path = parent_path(key, pom)
 
-        case pom(parent, state) do
-          {{:ok, pom}, state} -> parents(parent, pom, state, left - 1)
-          {_, state} -> %{state | problems: problems}
-        end
+    # A POM that is not at this path is no problem: Maven then takes the
+    # parent from a repository.
+    {found, read} = if path, do: pom(path, state), else: {:error, state}
+
+    if match?({:ok, _}, found) and parent?(elem(found, 1), pom.parent),
+      do: {path, read},
+      else: from_repository(pom.parent, %{read | problems: state.problems})
+  end
+
+  # The key of a POM of the repository, nil if it cannot be read.
+  defp from_repository(%{group: g, artifact: a, version: v}, state)
+       when is_binary(g) and is_binary(a) and is_binary(v) and state.repository != nil do
+    case pom({g, a, v}, state) do
+      {{:ok, _}, state} -> {{g, a, v}, state}
+      {_, state} -> {nil, state}
     end
   end
+
+  defp from_repository(_named, state), do: {nil, state}
+
+  defp pom!(key, state), do: elem(state.poms[key], 1)
 
   defp pom(path, state) do
     case state.poms do
@@ -163,7 +227,8 @@ defmodule SdmapMaven.Project do
         {:error, put_in(state.problems[path], :too_many_poms)}
 
       _ ->
-        pom = with {:ok, bytes} <- state.read.(path), do: Pom.parse(bytes)
+        read = if is_tuple(path), do: state.repository, else: state.read
+        pom = with {:ok, bytes} <- read.(path), do: Pom.parse(bytes)
         state = put_in(state.poms[path], pom)
 
         case pom do
@@ -173,7 +238,7 @@ defmodule SdmapMaven.Project do
     end
   end
 
-  defp parent_path(_path, %{parent: nil}), do: nil
+  defp parent_path(key, _pom) when is_tuple(key), do: nil
   defp parent_path(_path, %{parent: %{relative_path: ""}}), do: nil
 
   defp parent_path(path, %{parent: %{relative_path: relative}}) do
@@ -223,53 +288,163 @@ defmodule SdmapMaven.Project do
 
   ## Modules
 
-  defp maven_module(path, active, poms, state) do
-    chain = chain(path, poms, [])
-    pom = poms[path]
+  defp maven_module(path, active, state) do
+    chain = chain(path, state, [])
+    pom = pom!(path, state)
+    properties = properties(chain, state.asked)
+    final_name = setting(chain, :final_name, state.asked) || "${artifactId}-${version}"
+    directory = setting(chain, :directory, state.asked) || "target"
+    {managed, state} = managed(path, state, @max_boms)
+
+    {%{
+       pom: path,
+       group: properties["project.groupId"] |> expand(properties),
+       artifact: expand(pom.artifact, properties),
+       version: properties["project.version"] |> expand(properties),
+       packaging: expand(pom.packaging, properties) || "jar",
+       directory: directory |> expand(properties) |> directory(path),
+       final_name: expand(final_name, properties),
+       profiles: profiles(path, chain, state),
+       only_in_profiles: only_in_profiles(path, state.listed, active),
+       dependencies: dependencies(chain, properties, managed, state.asked),
+       managed: managed |> Enum.sort() |> Enum.map(&elem(&1, 1))
+     }, state}
+  end
+
+  # The POM and its parents, the nearest first.
+  defp chain(key, state, seen) do
+    parent = state.parents[key]
+    link = {key, pom!(key, state)}
+
+    if parent == nil or parent in seen or length(seen) >= @max_parents,
+      do: [link],
+      else: [link | chain(parent, state, [key | seen])]
+  end
+
+  # The properties of the first POM of the chain, with those it inherits.
+  defp properties([{key, pom} | _] = chain, asked) do
     group = first(chain, & &1.group) || (pom.parent && pom.parent.group)
     version = first(chain, & &1.version) || (pom.parent && pom.parent.version)
 
-    properties =
-      chain
-      |> Enum.reverse()
-      |> Enum.reduce(%{}, fn {_, pom}, acc ->
-        Enum.reduce([pom | applied_profiles(pom, state.asked)], acc, fn from, acc ->
-          Map.merge(acc, from.properties)
-        end)
-      end)
-      |> Map.merge(built_in(path, pom, group, version))
-
-    final_name = setting(chain, :final_name, state.asked) || "${artifactId}-${version}"
-    directory = setting(chain, :directory, state.asked) || "target"
-
-    %{
-      pom: path,
-      group: expand(group, properties),
-      artifact: expand(pom.artifact, properties),
-      version: expand(version, properties),
-      packaging: expand(pom.packaging, properties) || "jar",
-      directory: directory |> expand(properties) |> directory(path),
-      final_name: expand(final_name, properties),
-      profiles: profiles(path, chain, poms, state),
-      only_in_profiles: only_in_profiles(path, state.listed, active)
-    }
+    chain
+    |> Enum.reverse()
+    |> Enum.reduce(%{}, fn {_, pom}, acc ->
+      Enum.reduce([pom | applied_profiles(pom, asked)], acc, &Map.merge(&2, &1.properties))
+    end)
+    |> Map.merge(built_in(key, pom, group, version))
   end
 
-  # The POM and its parents in the project, the nearest first.
-  defp chain(path, poms, seen) do
-    pom = poms[path]
-    seen = [path | seen]
-    parent = parent_path(path, pom)
+  ## Dependencies
 
-    if parent != nil and parent not in seen and length(seen) < @max_parents and
-         parent?(poms[parent], pom.parent),
-       do: [{path, pom} | chain(parent, poms, seen)],
-       else: [{path, pom}]
+  # What the chain declares, a profile before its POM and the nearest first.
+  defp declared(chain, field, asked) do
+    for {_, pom} <- chain,
+        from <- Enum.reverse(applied_profiles(pom, asked)) ++ [pom],
+        dependency <- Map.fetch!(from, field),
+        do: dependency
+  end
+
+  # The dependency management of a POM: its own and its parents', then that
+  # of the BOMs it imports.
+  defp managed(key, state, left) when is_map_key(state.managed, key) or left == 0,
+    do: {Map.get(state.managed, key, %{}), state}
+
+  defp managed(key, state, left) do
+    state = parents(key, pom!(key, state), state, @max_parents)
+    chain = chain(key, state, [])
+    properties = properties(chain, state.asked)
+
+    {boms, own} =
+      chain
+      |> declared(:managed, state.asked)
+      |> Enum.map(&expand_dependency(&1, properties))
+      |> Enum.split_with(&(&1.scope == "import"))
+
+    # Ends a circle of BOMs.
+    state = put_in(state.managed[key], %{})
+
+    {managed, state} =
+      Enum.reduce(boms, {by_key(own), state}, fn bom, {managed, state} ->
+        {key, state} = bom(bom, state)
+        {imported, state} = if key, do: managed(key, state, left - 1), else: {%{}, state}
+        {Map.merge(imported, managed), state}
+      end)
+
+    {managed, put_in(state.managed[key], managed)}
+  end
+
+  # A BOM may be a module of the project itself.
+  defp bom(bom, state) do
+    in_project =
+      for {path, {:ok, pom}} when is_binary(path) <- state.poms,
+          pom.artifact == bom.artifact,
+          properties = properties(chain(path, state, []), state.asked),
+          expand(properties["project.groupId"], properties) == bom.group,
+          expand(properties["project.version"], properties) == bom.version,
+          do: path
+
+    case in_project do
+      [] -> from_repository(bom, state)
+      paths -> {Enum.min(paths), state}
+    end
+  end
+
+  defp dependencies(chain, properties, managed, asked) do
+    own =
+      chain
+      |> declared(:dependencies, asked)
+      |> Enum.map(&expand_dependency(&1, properties))
+      |> by_key()
+
+    in_profiles =
+      for {_, pom} <- chain,
+          profile <- pom.profiles -- applied_profiles(pom, asked),
+          properties = Map.merge(properties, profile.properties),
+          managed = Map.merge(managed, by_key(expand_all(profile.managed, properties))),
+          {key, dependency} <- by_key(expand_all(profile.dependencies, properties)),
+          not is_map_key(own, key),
+          do: {key, dependency |> complete(managed) |> Map.put(:profiles, [profile.id])}
+
+    all =
+      Enum.reduce(in_profiles, Map.new(own, fn {k, d} -> {k, complete(d, managed)} end), fn
+        {key, dependency}, acc ->
+          Map.update(acc, key, dependency, fn known ->
+            %{known | profiles: Enum.sort(Enum.uniq(known.profiles ++ dependency.profiles))}
+          end)
+      end)
+
+    for {{group, artifact, _, _}, dependency} <- Enum.sort(all),
+        group != nil and artifact != nil and dependency.scope != "test",
+        do: dependency
+  end
+
+  defp expand_all(dependencies, properties),
+    do: Enum.map(dependencies, &expand_dependency(&1, properties))
+
+  defp expand_dependency(dependency, properties),
+    do: Map.new(dependency, fn {field, text} -> {field, expand(text, properties)} end)
+
+  # The first of each.
+  defp by_key(dependencies) do
+    for d <- dependencies, reduce: %{} do
+      acc -> Map.put_new(acc, {d.group, d.artifact, d.type, d.classifier}, d)
+    end
+  end
+
+  defp complete(dependency, managed) do
+    key = {dependency.group, dependency.artifact, dependency.type, dependency.classifier}
+    from = Map.get(managed, key, %{version: nil, scope: nil})
+
+    %{
+      dependency
+      | version: dependency.version || from.version,
+        scope: dependency.scope || from.scope || "compile",
+        optional: dependency.optional == "true"
+    }
+    |> Map.put(:profiles, [])
   end
 
   # Maven takes the POM at the relative path only if it is the parent named.
-  defp parent?(nil, _named), do: false
-
   defp parent?(pom, named),
     do: pom.artifact == named.artifact and (pom.group == nil or pom.group == named.group)
 
@@ -282,8 +457,8 @@ defmodule SdmapMaven.Project do
     end)
   end
 
-  defp built_in(path, pom, group, version) do
-    dir = Path.dirname(path)
+  defp built_in(key, pom, group, version) do
+    dir = if is_binary(key), do: Path.dirname(key), else: "."
 
     own =
       for {name, value} <- [
@@ -355,16 +530,16 @@ defmodule SdmapMaven.Project do
   end
 
   # The profiles of the module, of its parents and of the POMs that list it.
-  defp profiles(path, chain, poms, state) do
+  defp profiles(path, chain, state) do
     own = Enum.map(chain, &elem(&1, 0))
 
     for declared_in <- Enum.uniq(own ++ listing([path], state.listed, [])),
-        pom = poms[declared_in],
+        pom = pom!(declared_in, state),
         applied = applied(pom, state.asked),
         p <- pom.profiles do
       %{
         id: p.id,
-        declared_in: declared_in,
+        declared_in: label(declared_in),
         activation: p.activation,
         changes: p.changes,
         applied: p.id in applied

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapMaven.Project` returns the dependencies of each module, and reads
+  parents and BOMs outside the project with the option `repository`.
 - `SdmapMaven.Pom` reads a POM, and `SdmapMaven.Project` finds the modules
   of a project with their coordinates, build folder, artifact name and
   profiles, without running Maven.

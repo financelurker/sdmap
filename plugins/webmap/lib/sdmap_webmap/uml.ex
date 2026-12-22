@@ -57,7 +57,7 @@ defmodule SdmapWebmap.Uml do
                        returns layout purl group artifact version main_class start_class path size
                        view_name media_type defined_in profiles contract http java sql graph schedule kafka
                        amqp jms grpc spring flyway jpa required secret env jvm_property
-                       argument file maven)
+                       argument file maven bundled)
 
   # The steps of preparing the files, for the progress of the output;
   # making the files then reports one per file.
@@ -961,16 +961,29 @@ defmodule SdmapWebmap.Uml do
     links
     |> Enum.flat_map(fn l ->
       h = if Map.get(l.attributes, "heuristic") == true, do: 1, else: 0
+      type = link_label(l)
 
       case {number.(l.from), number.(l.to)} do
         {nil, _} -> []
         {_, nil} -> []
-        {from, to} -> [{from, ["out", to, l.type, h]}, {to, ["in", from, l.type, h]}]
+        {from, to} -> [{from, ["out", to, type, h]}, {to, ["in", from, type, h]}]
       end
     end)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {n, list} -> {n, list |> Enum.sort() |> Enum.uniq()} end)
   end
+
+  # The type of a link, and of a dependency also its scope and when it holds.
+  defp link_label(%{type: "depends_on", attributes: %{"scope" => scope} = attributes}) do
+    notes =
+      [scope] ++
+        if(attributes["optional"], do: ["optional"], else: []) ++
+        for(profile <- attributes["profiles"] || [], do: "only with profile " <> profile)
+
+    "depends_on (#{Enum.join(notes, ", ")})"
+  end
+
+  defp link_label(link), do: link.type
 
   # For each method: the methods it calls, in order, as [method number,
   # number of the method's class], and the number of the bean that

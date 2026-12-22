@@ -7,9 +7,11 @@ defmodule SdmapMavenAnalyzer.Connector do
   its modules were built into.
 
   The items of the source are the POMs of all modules, and of their parents
-  in the project, with their path in the project as key, and
-  `modules.json`, which says what the connector found: the `profiles`
-  it applied and the `parts`, the name of each module's part by the path of
+  in the project, with their path in the project as key. Parents and
+  imported BOMs that are not in the project come from the local Maven
+  repository, with the key `repository:<group>:<artifact>:<version>`. The
+  item `modules.json` says what the connector found: the `profiles` it
+  applied and the `parts`, the name of each module's part by the path of
   its POM.
 
   Each module that builds an artifact (every packaging but `pom`) is a part:
@@ -23,7 +25,8 @@ defmodule SdmapMavenAnalyzer.Connector do
   A part is named after the module's `artifactId`, with a digest of the path
   of its POM if two modules share it.
 
-  Maven never runs. Nothing outside the project folder is read and no
+  Maven never runs and the network is never used. Outside the project
+  folder, only POMs of the local repository are read, and in neither a
   symbolic link is followed. What cannot be read, apart from the root POM,
   is a warning.
 
@@ -33,6 +36,9 @@ defmodule SdmapMavenAnalyzer.Connector do
       configuration file
     * `profiles`: the ids of the Maven profiles the project is built with,
       as in `mvn -P`; profiles that are active by default need not be named
+    * `repository`: the local Maven repository, relative to the
+      configuration file if it is neither absolute nor begins with `~/`;
+      by default `~/.m2/repository`. Maven's `settings.xml` is not read
 
   The revision of each item is `sha256:<digest of the file>`. The revision
   of the source, which mode `pinned` checks, is `sha256:` and the digest of
@@ -50,11 +56,17 @@ defmodule SdmapMavenAnalyzer.Connector do
   @modules "modules.json"
   @max_pom_size 4 * 1024 * 1024
   @max_candidates 50
+  @repository "~/.m2/repository"
+  @coordinate ~r/\A[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}\z/
   @other_artifacts ~r/-(sources|javadoc|tests|test-sources|test-javadoc)\.[a-z]+\z/
 
   @doc "The key of the item that says what the connector found."
   @spec modules_key() :: String.t()
   def modules_key, do: @modules
+
+  @doc "The key of the item with a POM of the repository."
+  @spec repository_key(Project.coordinates()) :: String.t()
+  def repository_key({group, artifact, version}), do: "repository:#{group}:#{artifact}:#{version}"
 
   @impl true
   def type, do: "maven"
@@ -86,6 +98,8 @@ defmodule SdmapMavenAnalyzer.Connector do
       else: [{"/profiles", "must be a list of non-empty strings"}]
   end
 
+  defp option_error({"repository", path}) when is_binary(path) and path != "", do: []
+  defp option_error({"repository", _}), do: [{"/repository", "must be a non-empty string"}]
   defp option_error({key, _}), do: [{"/" <> key, "is not an option of the maven connector"}]
 
   @impl true
@@ -94,15 +108,28 @@ defmodule SdmapMavenAnalyzer.Connector do
     root = Path.expand(path, source.base_dir)
     loc = %{"source" => source.id, "path" => path}
     asked = source.options |> Map.get("profiles", []) |> Enum.uniq() |> Enum.sort()
-    project = Project.load(&read_pom(root, &1), profiles: asked)
+    repository = Map.get(source.options, "repository", @repository)
+    repository_root = Path.expand(repository, source.base_dir)
+
+    project =
+      Project.load(&read_pom(root, &1),
+        profiles: asked,
+        repository: &read_repository(repository_root, &1)
+      )
+
+    from_repository =
+      for coordinates <- project.repository,
+          do: {repository_key(coordinates), repository_path(coordinates)}
 
     with :ok <- root_pom(project, loc),
          {:ok, parts, warnings} <- parts(project, root, path, loc),
-         {:ok, poms} <- items(Enum.map(project.poms, &{&1, &1}), root, path, loc) do
+         {:ok, poms} <- items(Enum.map(project.poms, &{&1, &1}), root, path, loc),
+         {:ok, more} <- items(from_repository, repository_root, repository, loc) do
       acquisition = %Acquisition{
-        items: [modules_item(asked, parts, path) | poms],
+        items: [modules_item(asked, parts, path) | poms ++ more],
         parts: Enum.map(parts, &Map.delete(&1, :pom)),
-        diagnostics: problems(project, loc) ++ unknown_profiles(project, asked, loc) ++ warnings
+        diagnostics:
+          problems(project, repository, loc) ++ unknown_profiles(project, asked, loc) ++ warnings
       }
 
       check_revision(source, acquisition, loc)
@@ -124,9 +151,19 @@ defmodule SdmapMavenAnalyzer.Connector do
     end
   end
 
-  defp problems(project, loc) do
+  defp problems(project, repository, loc) do
     for {pom, reason} <- project.problems do
-      Diagnostic.warning(:unreadable_pom, "#{pom} is left out: #{reason(reason)}", loc)
+      case reason do
+        :not_in_repository ->
+          message =
+            "the POM #{pom} is not in the local repository #{repository}, so what it sets, " <>
+              "such as versions, is unknown; building the project with Maven puts it there"
+
+          Diagnostic.warning(:missing_pom, message, loc)
+
+        _ ->
+          Diagnostic.warning(:unreadable_pom, "#{pom} is left out: #{reason(reason)}", loc)
+      end
     end
   end
 
@@ -152,6 +189,19 @@ defmodule SdmapMavenAnalyzer.Connector do
     with {:ok, size} <- regular(root, key) do
       if size > @max_pom_size, do: {:error, :too_large}, else: File.read(Path.join(root, key))
     end
+  end
+
+  defp read_repository(root, coordinates) do
+    if Enum.all?(Tuple.to_list(coordinates), &(&1 =~ @coordinate)) do
+      with {:error, :enoent} <- read_pom(root, repository_path(coordinates)),
+           do: {:error, :not_in_repository}
+    else
+      {:error, :invalid_coordinates}
+    end
+  end
+
+  defp repository_path({group, artifact, version}) do
+    Path.join([String.replace(group, ".", "/"), artifact, version, "#{artifact}-#{version}.pom"])
   end
 
   # The size of a regular file that no symbolic link below the root leads to.
