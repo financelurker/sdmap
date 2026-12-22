@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapSql.Query.select/1`: what the outermost `SELECT` of a query (SQL or
   JPQL) selects: the class and arguments of a constructor expression, or
   the selected values with their paths and aliases; the names of its
-  `FROM` clause and its joins with their aliases.
+  `FROM` clause and its joins with their aliases. A JPQL query that
+  begins with `FROM` selects its entities, without `items`.
 - `SdmapSql.Query.sources/1`: the `FROM` clause and joins of every `SELECT`
   of a query, also of its sub-queries.
 - `SdmapSql.Schema` applies statements file by file and keeps the final

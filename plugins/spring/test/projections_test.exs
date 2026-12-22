@@ -378,10 +378,42 @@ defmodule SdmapSpring.ProjectionsTest do
       assert [%{from: "class a.OrderSummary"}] = Projections.links(ctx, sources)
     end
 
+    test "fill it from the entity also without a select, or with an alias" do
+      for text <- ["from Order o where o.number = ?1", "from Order", "select o as o from Order o"] do
+        {ctx, sources} = world("java.util.List<a.OrderSummary>", query(text))
+        assert [link] = Projections.links(ctx, sources), text
+        assert "customerName" in Enum.map(fields(link), & &1["field"])
+      end
+    end
+
+    test "match native columns to getters by their names, not by the fields they map to" do
+      for text <- [
+            "SELECT * FROM orders",
+            "select o.* from orders o",
+            "select id, order_no from orders"
+          ] do
+        {ctx, sources} =
+          world("java.util.List<a.OrderSummary>", query(text, true), [
+            method("a.OrderSummary", "getOrderNo()Ljava/lang/String;")
+          ])
+
+        ctx = put_in(ctx.columns["a.Order"], %{"order_no" => "number", "id" => "id"})
+        assert [link] = Projections.links(ctx, sources), text
+
+        assert fields(link) == [
+                 %{"field" => "id", "path" => "id"},
+                 %{"field" => "orderNo", "path" => "number"}
+               ]
+      end
+    end
+
     test "leave out queries that give no projection" do
       for {text, native?} <- [
             {"select o.number from Order o", false},
-            {"SELECT * FROM orders", true},
+            {"select o, c from Order o join o.customer c", false},
+            {"from Order o, Customer c", false},
+            {"SELECT * FROM orders o JOIN customer c ON c.id = o.customer_id", true},
+            {"SELECT count(*) FROM orders", true},
             {"update Order o set o.number = 1", false}
           ] do
         {ctx, sources} = world("java.util.List<a.OrderSummary>", query(text, native?))

@@ -16,7 +16,8 @@ defmodule SdmapSpring.Projections do
 
     * **Repository methods** that return a projection instead of their
       entity (`List<OrderSummary>`, `Optional<…>`, `Page<…>` …):
-      * without a query (or with one that selects the entity), by name:
+      * without a query (or with one that selects the entity, also `from
+        Order o` without a `select`), by name:
         an interface's getters, resolved the way Spring resolves them (a
         field, else a field whose name starts the property and, in its
         class, the rest); a getter with `@Value("\#{target.…}")` (an open
@@ -33,7 +34,9 @@ defmodule SdmapSpring.Projections do
       * with aliases (`select o.number as number …`, or native SQL
         `select first_name as firstName …`), an interface's getters by
         alias, a column of native SQL to the entity field it maps to
-        (the `maps` link's `fields`).
+        (the `maps` link's `fields`). In native SQL a column without an
+        alias counts by its name (`customer_id` for `getCustomerId()`), and
+        `*` stands for the columns of the entity unless the query joins.
     * **JPQL constructor expressions** in queries the code runs through
       the `EntityManager` or a Hibernate `Session`.
     * **Dynamic projections**: the class constant passed to a repository
@@ -174,24 +177,25 @@ defmodule SdmapSpring.Projections do
 
   defp from_query(ctx, projection, entity, select, native?) do
     cond do
-      Enum.any?(select.items, & &1.alias) and interface?(projection) ->
-        by_alias(ctx, projection, entity, select, native?)
-
       not native? and selects_root?(select) ->
         by_name(ctx, projection, entity)
+
+      interface?(projection) ->
+        by_alias(ctx, projection, entity, select, native?)
 
       true ->
         []
     end
   end
 
-  # `select o from Order o`: the projection is filled from the entity.
-  defp selects_root?(%{items: items} = select) do
-    roots = select |> aliases_of() |> Map.keys()
+  # `select o from Order o`, or `from Order o`: the projection is filled
+  # from the entity. Several values are read by their aliases instead.
+  defp selects_root?(%{items: [], from: from}), do: match?([_], from)
 
-    items != [] and
-      Enum.all?(items, &(&1.expression == nil and &1.paths in Enum.map(roots, fn r -> [[r]] end)))
-  end
+  defp selects_root?(%{items: [%{expression: nil, paths: [[root]]}]} = select),
+    do: Map.has_key?(aliases_of(select), root)
+
+  defp selects_root?(_select), do: false
 
   defp aliases_of(select),
     do: Map.new(select.from, &{&1.alias || List.last(&1.name), &1.name})
@@ -223,24 +227,50 @@ defmodule SdmapSpring.Projections do
     end
   end
 
-  # Aliases matched to an interface's getters.
+  # Aliases, or in native SQL also the names of columns, matched to an
+  # interface's getters.
   defp by_alias(ctx, projection, entity, select, native?) do
     props =
       ctx.java |> Java.methods(projection) |> Enum.map(&property/1) |> Enum.reject(&is_nil/1)
 
     by_lower = Map.new(props, &{String.downcase(&1), &1})
 
-    resolve =
+    {items, resolve} =
       if native?,
-        do: native_resolver(ctx, entity),
-        else: jpql_resolver(ctx, select)
+        do: {native_items(ctx, entity, select), native_resolver(ctx, entity)},
+        else: {select.items, jpql_resolver(ctx, select)}
 
-    for item <- select.items,
+    for item <- items,
         item.alias != nil,
         prop = by_lower[String.downcase(item.alias)],
         prop != nil,
         {e, entry} <- entries(item, prop, resolve) do
       {projection.key, e, [entry], true}
+    end
+  end
+
+  # The values of native SQL under the name that Spring looks for a getter
+  # by: the alias or the column, without underscores.
+  defp native_items(ctx, entity, select) do
+    for item <- Enum.flat_map(select.items, &columns(ctx, entity, select, &1)) do
+      name = item.alias || if(item.expression == nil, do: List.last(hd(item.paths)))
+      %{item | alias: name && String.replace(name, "_", "")}
+    end
+  end
+
+  # `*` and `o.*` as the entity's columns; with a join, the columns may be
+  # those of another table.
+  defp columns(ctx, entity, select, %{expression: expression} = item) do
+    cond do
+      expression == nil or not String.ends_with?(expression, "*") ->
+        [item]
+
+      select.joins == [] and match?([_], select.from) ->
+        for column <- ctx.columns |> Map.get(entity.key, %{}) |> Map.keys() |> Enum.sort(),
+            do: %{alias: nil, paths: [[column]], expression: nil}
+
+      true ->
+        []
     end
   end
 
