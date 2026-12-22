@@ -14,7 +14,9 @@ defmodule SdmapCore.Query.Impact do
   receives, the search goes on to the methods that receive it
   (`receivers`), as a chain does (`SdmapReach`). Stored data
   that no trigger watches and configuration end it. Each effect comes
-  once, with the methods that make it, without the decisions on the way.
+  once, with the methods that make it, without the decisions on the way:
+  where the fewest requests, messages and written data lie between the
+  start and it, and there at its first place in the code.
 
   **Triggers** (`triggers/2`), upstream: the entries of the map (as
   `SdmapCore.Query.entries/5` chooses them) from which the elements can be
@@ -84,7 +86,12 @@ defmodule SdmapCore.Query.Impact do
   reached across, or nil), whether it may happen only by dispatch or
   through a `matches` link (`possible`) and, for a request or a message,
   whether a method of the map receives it (`received`; `true` for other
-  links).
+  links). `later` says that an effect behind `through` does not happen
+  while its sender waits, as the `listens` link of the method that
+  received it tells: the `phase` of the sender's transaction after which the listener
+  runs (such as `after_commit`), or else `asynchronous` for a listener
+  that does not run in the sender's thread (no `synchronous: true`); nil
+  otherwise.
   """
   @type effect :: %{
           link: Link.t(),
@@ -92,7 +99,8 @@ defmodule SdmapCore.Query.Impact do
           via: [Element.t()],
           through: Element.t() | nil,
           possible: boolean(),
-          received: boolean()
+          received: boolean(),
+          later: String.t() | nil
         }
 
   @typedoc """
@@ -111,7 +119,9 @@ defmodule SdmapCore.Query.Impact do
   @doc """
   The effects of `starts` (methods and contracts), one for each link type
   and contract, in the order the code makes them: depth first, by the
-  order of the calls and links of each method. `cut` is `true` if the
+  order of the steps of each method (`access.outgoing`). An effect that
+  is made at several places stands where the fewest contracts lie
+  between (`through`), and there at the first one. `cut` is `true` if the
   search stopped at its bound.
   """
   @spec effects([Element.t()], access()) :: %{effects: [effect()], cut: boolean()}
@@ -122,11 +132,11 @@ defmodule SdmapCore.Query.Impact do
     sure = search(starts, access, false, map_size(all.effects))
 
     effects =
-      all.order
-      |> Enum.reverse()
-      |> Enum.map(fn key ->
-        e = all.effects[key]
-        %{e | via: Enum.reverse(e.via), possible: not Map.has_key?(sure.effects, key)}
+      all.effects
+      |> Enum.sort_by(fn {_key, e} -> e.place end)
+      |> Enum.map(fn {key, e} ->
+        e = %{e | via: Enum.reverse(e.via), possible: not Map.has_key?(sure.effects, key)}
+        Map.drop(e, [:depth, :place])
       end)
 
     %{effects: effects, cut: all.cut}
@@ -183,18 +193,14 @@ defmodule SdmapCore.Query.Impact do
 
   # A depth-first search from the starts; `possible`: whether to follow
   # calls by dispatch and receivers through `matches` links. It ends
-  # early once it has found `wanted` effects (nil: never).
+  # early once it has found `wanted` effects (nil: never). Each element
+  # is on the stack with its level: the contract it lies behind
+  # (`through`), how many lie between the start and it (`depth`) and
+  # `later` (see `t:effect/0`). An element or effect found again with
+  # fewer contracts between is visited or placed again.
   defp search(starts, access, possible, wanted) do
-    stack = Enum.map(starts, &{:node, &1, nil})
-
-    state = %{
-      seen: MapSet.new(),
-      effects: %{},
-      order: [],
-      visits: 0,
-      cut: false,
-      wanted: wanted
-    }
+    stack = Enum.map(starts, &{:node, &1, %{through: nil, depth: 0, later: nil}})
+    state = %{seen: %{}, effects: %{}, visits: 0, cut: false, wanted: wanted}
 
     walk(stack, access, possible, state)
   end
@@ -208,38 +214,49 @@ defmodule SdmapCore.Query.Impact do
   defp walk(_stack, _access, _possible, %{visits: v} = state) when v >= @max_visits,
     do: %{state | cut: true}
 
-  defp walk([{:effect, link, contract, method, through} | rest], access, possible, state) do
+  defp walk([{:effect, link, contract, method, level} | rest], access, possible, state) do
     key = {link.type, contract.id}
 
-    state =
-      case Map.fetch(state.effects, key) do
-        {:ok, e} ->
-          via = if method in e.via, do: e.via, else: [method | e.via]
-          put_in(state.effects[key], %{e | via: via})
+    e =
+      case state.effects do
+        %{^key => e} ->
+          %{e | via: if(method in e.via, do: e.via, else: [method | e.via])}
 
-        :error ->
-          e = %{
+        _ ->
+          %{
             link: link,
             element: contract,
             via: [method],
-            through: through,
+            through: nil,
             possible: false,
-            received: received?(link, contract, access)
+            received: received?(link, contract, access),
+            later: nil,
+            depth: nil,
+            place: nil
           }
-
-          %{state | effects: Map.put(state.effects, key, e), order: [key | state.order]}
       end
 
-    next = if link.type in @receiving, do: [{:node, contract, contract}], else: []
+    # A number sorts before nil: a new effect is placed, a known one only
+    # where fewer contracts lie between.
+    e =
+      if level.depth < e.depth,
+        do: Map.merge(e, Map.put(level, :place, state.visits)),
+        else: e
+
+    state = %{state | effects: Map.put(state.effects, key, e), visits: state.visits + 1}
+    behind = %{through: contract, depth: level.depth + 1, later: nil}
+    next = if link.type in @receiving, do: [{:node, contract, behind}], else: []
     walk(next ++ rest, access, possible, state)
   end
 
-  defp walk([{:node, element, through} | rest], access, possible, state) do
-    if MapSet.member?(state.seen, element.id) do
-      walk(rest, access, possible, state)
-    else
-      state = %{state | seen: MapSet.put(state.seen, element.id), visits: state.visits + 1}
-      walk(steps(element, through, access, possible) ++ rest, access, possible, state)
+  defp walk([{:node, %Element{id: id} = element, level} | rest], access, possible, state) do
+    case state.seen do
+      %{^id => depth} when depth <= level.depth ->
+        walk(rest, access, possible, state)
+
+      seen ->
+        state = %{state | seen: Map.put(seen, id, level.depth), visits: state.visits + 1}
+        walk(steps(element, level, access, possible) ++ rest, access, possible, state)
     end
   end
 
@@ -249,22 +266,30 @@ defmodule SdmapCore.Query.Impact do
 
   defp received?(_link, _contract, _access), do: true
 
-  defp steps(element, through, access, possible) do
+  defp steps(element, level, access, possible) do
     cond do
       not contract?(element) ->
         for {link, target, dispatch} <- access.outgoing.(element),
             possible or not dispatch,
-            do: step(link, target, element, through)
+            do: step(link, target, element, level)
 
       access.ends?.(element) ->
         []
 
       true ->
-        for {_link, method, p} <- access.receivers.(element),
+        for {link, method, p} <- access.receivers.(element),
             possible or not p,
-            do: {:node, method, through}
+            do: {:node, method, %{level | later: level.through && later(link)}}
     end
   end
+
+  # When a listener runs, if not while the sender waits (see `t:effect/0`).
+  defp later(%Link{type: "listens", attributes: %{"phase" => phase}}) when is_binary(phase),
+    do: phase
+
+  defp later(%Link{type: "listens", attributes: %{"synchronous" => true}}), do: nil
+  defp later(%Link{type: "listens"}), do: "asynchronous"
+  defp later(_link), do: nil
 
   @doc """
   The paths from `from` (a method or a contract) to `to` (a method or a
@@ -703,10 +728,10 @@ defmodule SdmapCore.Query.Impact do
   defp strip(%{kind: :effect} = e), do: %{e | receivers: []}
   defp strip(%{kind: kind} = c) when kind in [:call, :handler], do: %{c | items: []}
 
-  defp step(link, target, method, through) do
+  defp step(link, target, method, level) do
     if contract?(target),
-      do: {:effect, link, target, method, through},
-      else: {:node, target, through}
+      do: {:effect, link, target, method, level},
+      else: {:node, target, level}
   end
 
   ## Triggers

@@ -115,7 +115,8 @@ defmodule SdmapSql do
   The tables that a statement or query reads and writes, as names split at
   dots (as written, without duplicates, in order): `FROM` and `JOIN` read,
   and so do the further names of a `FROM` list (`FROM a, b`); `INSERT
-  INTO`, `MERGE INTO`, `REPLACE INTO`, `UPDATE` and `DELETE FROM` write.
+  INTO`, `MERGE INTO`, `REPLACE INTO`, `UPDATE`, `DELETE FROM` and
+  `TRUNCATE [TABLE]` write.
   It also works for JPQL and HQL, whose names are entity names: `DELETE`
   without `FROM`, `UPDATE VERSIONED` and `JOIN FETCH`. An `UPDATE` that is
   no statement (`ON CONFLICT DO UPDATE`, `ON DUPLICATE KEY UPDATE`, `FOR
@@ -132,6 +133,9 @@ defmodule SdmapSql do
 
       iex> SdmapSql.uses("select o from PurchaseOrder o, Customer c where o.customer = c")
       %{reads: [["PurchaseOrder"], ["Customer"]], writes: []}
+
+      iex> SdmapSql.uses("TRUNCATE TABLE shop.audit_log")
+      %{reads: [], writes: [["shop", "audit_log"]]}
   """
   @spec uses(binary()) :: %{reads: [path()], writes: [path()]}
   def uses(text) when is_binary(text) do
@@ -255,7 +259,7 @@ defmodule SdmapSql do
                WINDOW SET VALUES RETURNING FOR SELECT START CONNECT QUALIFY)
 
   # The tables a body writes (INSERT INTO, UPDATE, DELETE [FROM], MERGE
-  # INTO) and reads (FROM, JOIN and further names of a FROM list after a
+  # INTO, TRUNCATE) and reads (FROM, JOIN and further names of a FROM list after a
   # comma), by their names as written. The scan keeps the previous word,
   # the parenthesis depth and the depths with an open FROM list.
   defp uses(tokens, acc), do: scan_uses(tokens, %{previous: nil, depth: 0, lists: []}, acc)
@@ -321,6 +325,17 @@ defmodule SdmapSql do
 
   defp use_of("FROM", "DELETE", rest, {reads, writes}),
     do: {written(name_after(rest), reads, writes), false}
+
+  # TRUNCATE [TABLE] name empties the table. Not a statement: GRANT
+  # TRUNCATE, a trigger's BEFORE TRUNCATE; a function call: TRUNCATE(n, 2).
+  defp use_of("TRUNCATE", p, _rest, acc) when p in @not_update, do: {acc, false}
+
+  defp use_of("TRUNCATE", _p, rest, {reads, writes}) do
+    case rest |> skip_words(~w(TABLE)) |> name_after() do
+      {_, false} = name -> {written(name, reads, writes), false}
+      _ -> {{reads, writes}, false}
+    end
+  end
 
   # HQL's DELETE without FROM: `delete Product where …`.
   defp use_of("DELETE", _p, [{:word, w} | _] = rest, {reads, writes}) do

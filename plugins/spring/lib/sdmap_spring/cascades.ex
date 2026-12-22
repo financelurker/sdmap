@@ -47,7 +47,7 @@ defmodule SdmapSpring.Cascades do
   def accesses({_type, method, _table, attrs}, java, lifecycles, tables, collections) do
     start = for %{"entity" => e, "events" => events} <- attrs["lifecycle"] || [], do: {e, events}
     reached = reach(start, java, lifecycles)
-    base = Map.take(attrs, ["heuristic"])
+    base = Map.take(attrs, ["heuristic", "lines"])
 
     cascaded =
       for {entity, events} <- reached, table <- Map.get(tables, entity, []) do

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapCypher.Contracts.contribution/3` keeps the `lines` of the links
+  it joins: the source lines of the calls at which an access was found.
+
 - `SdmapCypher.uses/1`: the labels, relationship types and procedures
   that a Cypher query reads, writes and calls, with their properties and
   the ends of relationships.

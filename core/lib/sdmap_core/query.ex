@@ -281,12 +281,15 @@ defmodule SdmapCore.Query do
 
   @doc """
   The chain of interactions from one element, as the specification's
-  "Following a chain" describes it, depth first: from code, its `calls`
-  (in their `order`, then by key), each followed, if the call is marked
+  "Following a chain" describes it, depth first: from code, its `calls`,
+  each followed, if the call is marked
   `dispatch: true`, by the methods that override or implement the called
   one, directly or further down (following `overrides` and `implements`
   links backwards, by key), and
-  then the contracts it realizes with role `out` (by link type and key); from a contract, the code that
+  the contracts it realizes with role `out`, all in the order of the
+  code (`SdmapCore.Query.Flow.in_order/3`; where the control flow does
+  not place them, calls in their `order`, then by key, then the
+  contracts by link type and key); from a contract, the code that
   realizes a contract with the same contract id, or one that a `matches`
   link joins with it, with role `in`, in this map (by link type and key),
   and from an interaction then the classes and data types it `carries`
@@ -320,11 +323,10 @@ defmodule SdmapCore.Query do
 
           owner ->
             access = %{
-              next: &steps(&1, index),
+              next: &steps(&1, index, for(step <- reads(&1, index), do: [step])),
               element: &Index.element(index, &1),
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
-              reads: &reads(&1, index),
               ends?: &Reach.ends?(&1, reach(index))
             }
 
@@ -335,15 +337,16 @@ defmodule SdmapCore.Query do
     end
   end
 
-  # The reads links of a method with the contracts they lead to, by key.
+  # The steps along the reads links of a method, by the key of the
+  # contract.
   defp reads(method, index) do
     for l <- Index.links(index, :out, method.id),
         l.type == "reads",
         table = Index.element(index, l.to),
         table != nil do
-      {l, table}
+      {l, table, false}
     end
-    |> Enum.sort_by(fn {_, t} -> {t.key, t.id} end)
+    |> Enum.sort_by(fn {_, t, _} -> {t.key, t.id} end)
   end
 
   # The steps below an element, and the elements expanded so far.
@@ -384,15 +387,12 @@ defmodule SdmapCore.Query do
   # offers a contract of the same id, and for an interaction then the
   # information it carries.
   # The steps from an element with the code that intercepts them (rule 7)
-  # and the callbacks of their data (rule 8).
-  defp steps(element, index) do
-    access = Index.aspect_access(index)
-
+  # and the callbacks of their data (rule 8), in the order of its code,
+  # together with `reads`: for each read its step with what belongs to it.
+  defp steps(element, index, reads \\ [], aspects \\ nil) do
     element
     |> next(index)
-    |> Aspects.unscoped()
-    |> Aspects.around(element, access)
-    |> Aspects.lifecycle(access, &scoped(&1, index))
+    |> Aspects.woven(element, aspects || Index.aspect_access(index), &scoped(&1, index), reads)
   end
 
   # The steps of code along `reads` and `writes` links with `entities`.
@@ -728,16 +728,14 @@ defmodule SdmapCore.Query do
     %{
       element: &Index.element(index, &1),
       outgoing: fn method ->
-        for {l, t, _} = step <-
-              Aspects.lifecycle(
-                Aspects.around(Aspects.unscoped(next(method, index)), method, aspects) ++
-                  for({l, t} <- reads(method, index), do: {l, t, false}),
-                aspects,
-                &scoped(&1, index)
-              ),
+        reads =
+          for step <- reads(method, index),
+              do: Aspects.lifecycle([step], aspects, &scoped(&1, index))
+
+        for {l, t, dispatch} <- steps(method, index, reads, aspects),
             l.type in ["calls", "intercepts"] or l.type in @effect_links,
             t != nil,
-            do: step
+            do: {l, t, dispatch and not only?(index, l, t)}
       end,
       receivers: &receivers(&1, reach, aspects),
       ends?: &Reach.ends?(&1, reach),
@@ -817,6 +815,13 @@ defmodule SdmapCore.Query do
     |> Enum.uniq()
     |> Enum.sort()
   end
+
+  # Whether the map proves that a dispatched call reaches this method
+  # and no other: its places reach it alone.
+  defp only?(index, %Link{type: "calls"} = link, target),
+    do: Index.reaches(index, link.from, link.to) == [target.id]
+
+  defp only?(_index, _link, _target), do: false
 
   # Whether the dispatched call of the link may reach every method that
   # overrides or implements the called one: the index does not name those

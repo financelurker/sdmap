@@ -25,8 +25,16 @@ defmodule SdmapSpring.JdbcTest do
     %{contribution: contribution}
   end
 
-  # The links of a method or class to tables, by name.
-  defp uses(%{contribution: c}, from) do
+  # The links of a method or class to tables, by name; the lines of the
+  # calls are a test of their own.
+  defp uses(context, from),
+    do:
+      for(
+        {type, to, attributes} <- lined(context, from),
+        do: {type, to, Map.delete(attributes, "lines")}
+      )
+
+  defp lined(%{contribution: c}, from) do
     names = Map.new(jdbc_app_elements() ++ c.elements, &{&1.id, &1})
 
     for l <- c.links,
@@ -131,6 +139,18 @@ defmodule SdmapSpring.JdbcTest do
 
     assert Enum.sort(uses(context, "Purchases#insert")) ==
              aggregate("writes", %{"heuristic" => true})
+  end
+
+  test "what the code does through the template has the line of the call", context do
+    for from <- ~w(Purchases#load Purchases#clear Purchases#insert),
+        {_type, _to, attributes} <- lined(context, from) do
+      assert [line] = attributes["lines"]
+      assert is_integer(line) and line > 0
+    end
+
+    # A repository's method has none.
+    for {_type, _to, attributes} <- lined(context, "OrderRepository#findByNumber"),
+        do: refute(Map.has_key?(attributes, "lines"))
   end
 
   test "only a repository of R2DBC gives a warning", context do

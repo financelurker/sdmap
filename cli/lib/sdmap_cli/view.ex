@@ -31,7 +31,9 @@ defmodule SdmapCli.View do
   the caller calls what the hidden function calls, down to the next
   shown function, so the calls of `chain` and `links` do not break off
   there. The calls of a hidden function count at the place where it is
-  called (`order`), and such a call takes its other attributes, such as
+  called (`order`, and `lines`: the lines of the shown function's code
+  at which it calls the hidden function), and such a call takes its
+  other attributes, such as
   `dispatch` and `heuristic`, from the call of the shown function. Where
   several calls become one link this way, or because a bean shadows the
   methods that make them, the link reaches what they reach together (see
@@ -39,8 +41,10 @@ defmodule SdmapCli.View do
   hidden function does besides calling (`reads`, `writes`, `requests`,
   `publishes`, `requires`, `uses`, `renders`, `reads_resource`,
   `reads_config`) the shown function does through it: it gets those
-  links, with their attributes but without `lines` (which place them in
-  the hidden function's code), unless it has the same link itself. The
+  links, with their attributes, unless it has the same link itself. Their
+  `lines` are those of the call of the hidden function too, not those of
+  the hidden function's code, so that they stand at the place of that
+  call (`SdmapCore.Query.Flow.in_order/3`). The
   result is sorted like the projection, so it does not depend on the
   order of the input.
   """
@@ -120,7 +124,7 @@ defmodule SdmapCli.View do
           kept?.(from),
           Enum.any?(ls, &MapSet.member?(hidden, &1.to)),
           into: %{},
-          do: {from, inline(from, calls, effects, hidden, kept?)}
+          do: {from, inline(by_id[from], calls, effects, hidden, kept?, by_id)}
 
     links =
       links
@@ -159,9 +163,13 @@ defmodule SdmapCli.View do
   # link once, at its first place, with the attributes found there and
   # `dispatch` if any of its places has it, `heuristic` only if all have it.
   # The `lines` of what a hidden function does are lines of its own code,
-  # not of the shown function's, so they are left out.
-  defp inline(from, calls, effects, hidden, kept?) do
-    {found, _seen} = walk(calls[from], from, calls, effects, hidden, kept?, {[], %{}})
+  # so it gets those at which the shown function calls the hidden one.
+  defp inline(%Element{id: from} = shown, calls, effects, hidden, kept?, by_id) do
+    lines = fn id -> call_lines(shown, by_id[id]) end
+
+    {found, _seen} =
+      walk(calls[from], {from, nil, lines}, calls, effects, hidden, kept?, {[], %{}})
+
     found = Enum.reverse(found)
     all = Enum.group_by(found, &{&1.type, &1.to})
 
@@ -175,33 +183,55 @@ defmodule SdmapCli.View do
 
       if first.type == "calls",
         do: {%{first | from: from, attributes: Map.put(attributes, "order", i)}, i + 1},
-        else: {%{first | from: from, attributes: Map.delete(attributes, "lines")}, i}
+        else: {%{first | from: from, attributes: attributes}, i}
     end)
     |> elem(0)
   end
 
-  defp walk(ls, from, calls, effects, hidden, kept?, acc) do
-    Enum.reduce(ls, acc, fn l, {found, seen} ->
+  # `at`: the lines of the shown function at which it calls the hidden
+  # function that the walk is in (nil in the shown function itself).
+  defp walk(ls, {from, at, _lines} = place, calls, effects, hidden, kept?, acc) do
+    Enum.reduce(ls, acc, fn l, {found, seen} = acc ->
       cond do
         kept?.(l.to) and (l.from == from or l.to != from) ->
-          {[l | found], seen}
+          {[at(l, at) | found], seen}
 
         MapSet.member?(hidden, l.to) and not Map.has_key?(seen, l.to) ->
-          walk(
-            Map.get(calls, l.to, []),
-            from,
-            calls,
-            effects,
-            hidden,
-            kept?,
-            {Enum.reverse(Map.get(effects, l.to, []), found), Map.put(seen, l.to, true)}
-          )
+          below(l.to, place, calls, effects, hidden, kept?, acc)
 
         true ->
-          {found, seen}
+          acc
       end
     end)
   end
+
+  # What the hidden function `id` does and calls.
+  defp below(id, {_from, at, lines} = place, calls, effects, hidden, kept?, {found, seen}) do
+    at = at || lines.(id)
+    done = for e <- Map.get(effects, id, []), do: at(e, at)
+    acc = {Enum.reverse(done, found), Map.put(seen, id, true)}
+    walk(Map.get(calls, id, []), put_elem(place, 1, at), calls, effects, hidden, kept?, acc)
+  end
+
+  defp at(link, nil), do: link
+  defp at(link, []), do: %{link | attributes: Map.delete(link.attributes, "lines")}
+  defp at(link, lines), do: %{link | attributes: Map.put(link.attributes, "lines", lines)}
+
+  # The lines at which the code of a function calls another one.
+  defp call_lines(%Element{attributes: %{"control_flow" => %{"nodes" => nodes}}}, %Element{} = to)
+       when is_list(nodes) do
+    key = to.key
+
+    for(
+      %{"kind" => "call", "method" => ^key, "line" => line} <- nodes,
+      is_integer(line),
+      do: line
+    )
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp call_lines(_from, _to), do: []
 
   defp flags(attributes, all) do
     attributes

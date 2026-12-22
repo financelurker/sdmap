@@ -266,7 +266,7 @@ defmodule SdmapSpring.Data do
     access = merge_access(access ++ Enum.flat_map(access, &cascades(ctx, &1)))
 
     new_operations =
-      for {:requests, _method, routine, kind} <- access,
+      for {:requests, _method, routine, kind, _lines} <- access,
           not Map.has_key?(ctx.operations, routine),
           do: operation(ctx, routine, kind)
 
@@ -281,8 +281,11 @@ defmodule SdmapSpring.Data do
     links =
       for a <- access do
         case a do
-          {:requests, method, routine, _kind} -> Link.new("requests", method.id, op_ids[routine])
-          {type, method, table, attrs} -> Link.new(type, method.id, table, attrs)
+          {:requests, method, routine, _kind, lines} ->
+            Link.new("requests", method.id, op_ids[routine], Java.with_lines(%{}, lines))
+
+          {type, method, table, attrs} ->
+            Link.new(type, method.id, table, attrs)
         end
       end
 
@@ -616,7 +619,7 @@ defmodule SdmapSpring.Data do
     cond do
       a = find(annotations, @procedure) ->
         name = Java.string(a, "procedureName") || Java.string(a, "value") || method_name(method)
-        [{:requests, method, routine_address(name), "procedure"}]
+        [{:requests, method, routine_address(name), "procedure", []}]
 
       a = find(annotations, @query) ->
         query_access(ctx, repo, method, a, find(annotations, @modifying) != nil)
@@ -759,6 +762,7 @@ defmodule SdmapSpring.Data do
   end
 
   defp access_key({type, method, table, attrs}) when is_map(attrs), do: {type, method.id, table}
+  defp access_key({:requests, method, routine, kind, _lines}), do: {method.id, routine, kind}
   defp access_key(other), do: other
 
   defp merge_attrs({type, method, table, a}, {_, _, _, b}) when is_map(a) do
@@ -771,10 +775,32 @@ defmodule SdmapSpring.Data do
     attrs = if heuristic?, do: Map.put(attrs, "heuristic", true), else: attrs
     attrs = if vias == [], do: attrs, else: Map.put(attrs, "via", vias)
     attrs = if named?, do: Map.put(attrs, "named", true), else: attrs
+    attrs = Java.with_lines(attrs, Map.get(a, "lines", []) ++ Map.get(b, "lines", []))
     {type, method, table, Lifecycle.merge(attrs, b["lifecycle"])}
   end
 
+  defp merge_attrs({:requests, method, routine, kind, a}, {:requests, _, _, _, b}),
+    do: {:requests, method, routine, kind, a ++ b}
+
   defp merge_attrs(first, _other), do: first
+
+  # An access with the line of the call that makes it (a call site or an
+  # argument of `SdmapJavaArchive.ClassFile`), if the control flow of the
+  # method has it.
+  defp at(access, site) do
+    method = elem(access, 1)
+
+    case {access, is_map(method) and Java.call_line(method, site)} do
+      {{type, _, table, attrs}, line} when is_map(attrs) and is_integer(line) ->
+        {type, method, table, Map.put(attrs, "lines", [line])}
+
+      {{:requests, _, routine, kind, lines}, line} when is_integer(line) ->
+        {:requests, method, routine, kind, [line | lines]}
+
+      _ ->
+        access
+    end
+  end
 
   defp names?(attrs), do: attrs["named"] == true or not Map.has_key?(attrs, "via")
 
@@ -874,14 +900,14 @@ defmodule SdmapSpring.Data do
   # what the method of a custom base class does (`SdmapSpring.RepositoryBase`,
   # heuristic), else, unless a fragment has it, by the name.
   defp inherited_calls(ctx, m, element, repos) do
-    for {:call, {owner, name, _}} <- m.sequence,
+    for {:call, {owner, name, _} = call} <- m.sequence,
         repo = repos[owner],
         repo != nil,
         not Enum.any?(repo.methods, &(method_name(&1) == name)),
         {type, attrs} <- inherited_types(ctx, repo, name),
         table <- repo.tables,
         uniq: true,
-        do: {type, element, table, attrs}
+        do: {type, element, table, Java.with_lines(attrs, Java.call_lines(element, call))}
   end
 
   # A base class's interface is implemented by a class of the artifact
@@ -909,10 +935,11 @@ defmodule SdmapSpring.Data do
         %{call: {_, "withSchemaName", _}, strings: [schema | _]}, {acc, _} ->
           {acc, schema}
 
-        %{call: {_, call, _}, strings: [name | _]}, {acc, schema} ->
+        %{call: {_, call, _}, strings: [name | _]} = site, {acc, schema} ->
           path = if schema, do: schema <> "." <> name, else: name
           kind = if call == "withFunctionName", do: "function", else: "procedure"
-          {[{:requests, element, routine_address(path), kind} | acc], nil}
+          request = {:requests, element, routine_address(path), kind, []}
+          {[at(request, site) | acc], nil}
 
         _, acc ->
           acc
@@ -930,7 +957,7 @@ defmodule SdmapSpring.Data do
         table = table(ctx.datasets, path),
         table != nil,
         uniq: true,
-        do: {type, element, table, %{"heuristic" => true}}
+        do: at({type, element, table, %{"heuristic" => true}}, site)
   end
 
   # The SQL of a JDBC call: what the code assembles, else a constant of
@@ -1007,7 +1034,9 @@ defmodule SdmapSpring.Data do
   defp jpa_access(true, ctx, m, element) do
     m
     |> EntityManager.uses()
-    |> Enum.flat_map(fn {use, call} -> jpa_use(ctx, element, use, call) end)
+    |> Enum.flat_map(fn {use, site} ->
+      ctx |> jpa_use(element, use, site.call) |> Enum.map(&at(&1, site))
+    end)
     |> Enum.uniq()
   end
 
@@ -1037,7 +1066,7 @@ defmodule SdmapSpring.Data do
   defp jpa_use(ctx, element, {:named, name}) do
     case ctx.named[name] do
       %{"procedure" => procedure} ->
-        [{:requests, element, routine_address(procedure), "procedure"}]
+        [{:requests, element, routine_address(procedure), "procedure", []}]
 
       %{"query" => query} = named ->
         jpa_use(ctx, element, {:query, query, named["native"] == true})
@@ -1048,7 +1077,7 @@ defmodule SdmapSpring.Data do
   end
 
   defp jpa_use(_ctx, element, {:procedure, name}),
-    do: [{:requests, element, routine_address(name), "procedure"}]
+    do: [{:requests, element, routine_address(name), "procedure", []}]
 
   # An entity of a call goes through the life of its objects, as
   # `SdmapSpring.Lifecycle` says.

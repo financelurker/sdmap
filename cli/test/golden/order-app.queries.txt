@@ -18,7 +18,7 @@ $ sdmap query impact function:io.sdmap.orders.order.OrderService#place(Ljava/lan
 - request «http» POST /payments (no provider in the map)
 - write «sql» orders
 - publish «kafka» orders.placed
-  - write «sql» shipments
+  - write «sql» shipments (asynchronous)
 
 $ sdmap query impact POST /orders
 ## element
@@ -36,7 +36,7 @@ $ sdmap query impact POST /orders
 - request «http» POST /payments (no provider in the map)
 - write «sql» orders
 - publish «kafka» orders.placed
-  - write «sql» shipments
+  - write «sql» shipments (asynchronous)
 
 $ sdmap query impact kafka orders.placed --view code
 ## element
@@ -89,7 +89,7 @@ $ sdmap query impact POST /orders --color always
 - ␛[35mrequest␛[0m «http» POST /payments (no provider in the map)
 - ␛[31mwrite␛[0m «sql» orders
 - ␛[35mpublish␛[0m «kafka» orders.placed
-  - ␛[31mwrite␛[0m «sql» shipments
+  - ␛[31mwrite␛[0m «sql» shipments (asynchronous)
 
 $ sdmap query impact function:io.sdmap.orders.order.OrderService#place(Ljava/lang/String;)Z --details
 ## element
@@ -132,7 +132,7 @@ $ sdmap query impact function:io.sdmap.orders.order.OrderService#place(Ljava/lan
 - publish «kafka» orders.placed
   - via "OrderEvents.placed"
   - id "cabfbdc7", key "kafka - orders.placed"
-  - write «sql» shipments
+  - write «sql» shipments (asynchronous)
     - via "ShippingListener.onPlaced"
     - id "7e316a04", key "sql io.sdmap:order-app shipments"
 

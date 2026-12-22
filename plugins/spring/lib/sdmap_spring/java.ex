@@ -285,23 +285,55 @@ defmodule SdmapSpring.Java do
   method has no control flow, it was cut short, or it holds no line.
   """
   @spec call_line(Element.t(), SdmapJavaArchive.ClassFile.call_site()) :: pos_integer() | nil
-  def call_line(method, %{call: {class, name, descriptor}, occurrence: occurrence}) do
-    key = "#{class}##{name}#{descriptor}"
-
-    case method.attributes["control_flow"] do
-      %{"nodes" => nodes} when is_list(nodes) ->
-        nodes
-        |> Enum.filter(&match?(%{"kind" => "call", "method" => ^key}, &1))
-        |> Enum.at(occurrence)
-        |> case do
-          %{"line" => line} when is_integer(line) and line > 0 -> line
-          _ -> nil
-        end
-
-      _ ->
-        nil
+  def call_line(method, %{call: call, occurrence: occurrence}) do
+    case method |> calls_of(call) |> Enum.at(occurrence) do
+      %{"line" => line} when is_integer(line) and line > 0 -> line
+      _ -> nil
     end
   end
+
+  @doc """
+  The source lines of the calls of a method (class and name, with or
+  without descriptor, as the bytecode names it) in the code of `method`,
+  as the `call` nodes of its `control_flow` have them, sorted.
+  """
+  @spec call_lines(Element.t(), {String.t(), String.t()} | {String.t(), String.t(), String.t()}) ::
+          [pos_integer()]
+  def call_lines(method, call) do
+    for(%{"line" => line} <- calls_of(method, call), is_integer(line) and line > 0, do: line)
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  @doc """
+  The attributes of a link with the source lines of the calls it was
+  found at (`lines`, sorted), if any is known.
+  """
+  @spec with_lines(map(), [pos_integer()]) :: map()
+  def with_lines(attributes, []), do: Map.delete(attributes, "lines")
+
+  def with_lines(attributes, lines),
+    do: Map.put(attributes, "lines", lines |> Enum.uniq() |> Enum.sort())
+
+  # The `call` nodes of the method's control flow that call a method as
+  # the bytecode names it: by the class it is called on, which a node has
+  # as `receiver` where the method is declared further up.
+  defp calls_of(%Element{attributes: %{"control_flow" => %{"nodes" => nodes}}}, call)
+       when is_list(nodes) do
+    {class, name} = {elem(call, 0), elem(call, 1)}
+    prefix = "#" <> name <> if(tuple_size(call) == 3, do: elem(call, 2), else: "(")
+
+    Enum.filter(nodes, fn
+      %{"kind" => "call", "method" => key} = node ->
+        [owner, rest] = String.split(key, "#", parts: 2)
+        (node["receiver"] || owner) == class and String.starts_with?("#" <> rest, prefix)
+
+      _ ->
+        false
+    end)
+  end
+
+  defp calls_of(_method, _call), do: []
 
   @doc "The annotations of an element (class, method), as recorded by the `jar` analyzer."
   @spec annotations(Element.t()) :: [map()]

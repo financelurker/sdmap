@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `reads`, `writes` and `requests` links to tables, graph data and
+  routines carry `lines` where the access is made at a call in the code:
+  `JdbcTemplate`, `NamedParameterJdbcTemplate`, `JdbcClient`,
+  `SimpleJdbcCall`, `EntityManager`, Hibernate's `Session` and
+  `HibernateTemplate`, `JdbcAggregateTemplate`, `Neo4jTemplate`,
+  `Neo4jClient`, a repository method that the repository inherits, and a
+  generic DAO's method called for an entity. Queries then list the access
+  where the code makes it. A repository method's own query has none.
+
 - `injects` links carry `points`: for each field that holds injected
   beans and each `@Lookup` method, the classes of the beans that arrive
   there. The beans are the classes with a stereotype, XML beans, and

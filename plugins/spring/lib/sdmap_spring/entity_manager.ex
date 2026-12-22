@@ -117,9 +117,10 @@ defmodule SdmapSpring.EntityManager do
 
   @doc """
   What the calls of a parsed method (`SdmapJavaArchive.ClassFile`) use, with
-  the call each comes from, in bytecode order.
+  the call site or argument each comes from (its `call` and `occurrence`),
+  in bytecode order.
   """
-  @spec uses(map()) :: [{use(), {String.t(), String.t(), String.t()}}]
+  @spec uses(map()) :: [{use(), map()}]
   def uses(m) do
     sites = ClassFile.call_sites(m, site_targets())
     Enum.flat_map(sites, &site_uses(m, &1)) ++ Enum.flat_map(m.arguments, &argument_uses/1)
@@ -136,7 +137,7 @@ defmodule SdmapSpring.EntityManager do
       for owner <- @querydsl, name <- @querydsl_reads ++ @querydsl_writes, do: {owner, name}
   end
 
-  defp site_uses(m, %{call: {owner, name, descriptor} = call} = site) do
+  defp site_uses(m, %{call: {owner, name, descriptor}} = site) do
     found =
       cond do
         owner in @querydsl -> querydsl(name, site)
@@ -147,7 +148,7 @@ defmodule SdmapSpring.EntityManager do
         true -> nil
       end
 
-    if found, do: [{found, call}], else: []
+    if found, do: [{found, site}], else: []
   end
 
   # A call whose first parameter is a string: a query, as the code
@@ -211,13 +212,13 @@ defmodule SdmapSpring.EntityManager do
 
   defp entity(type, %{classes: classes}), do: {:entity, type, Enum.reverse(classes), false}
 
-  defp argument_uses(%{call: {_, name, _} = call, type: {kind, class}}) do
+  defp argument_uses(%{call: {_, name, _}, type: {kind, class}} = argument) do
     type = if name in @object_reads, do: "reads", else: "writes"
-    [{{:entity, type, [class], kind != :exact}, call}]
+    [{{:entity, type, [class], kind != :exact}, argument}]
   end
 
-  defp argument_uses(%{call: {_, name, _} = call}) do
+  defp argument_uses(%{call: {_, name, _}} = argument) do
     type = if name in @object_reads, do: "reads", else: "writes"
-    [{{:entity, type, [], true}, call}]
+    [{{:entity, type, [], true}, argument}]
   end
 end

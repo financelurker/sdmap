@@ -980,11 +980,17 @@ happens. The `spring` analyzer sets it for the requests and messages it
 finds at calls in the bytecode (`RestTemplate`, `RestClient`, `WebClient`,
 `KafkaTemplate`, `ApplicationEventPublisher`), the `grpc_java`,
 `grpc_spring` and `spring` analyzers for the gRPC requests at calls of
-stub methods, and the `java_io` and
+stub methods, the `java_io` and
 `spring` analyzers for the files and resources code reads and writes,
+and the `spring` analyzer for the tables, graph data and routines that
+code reads, writes and calls through a template, a client, an entity
+manager or a session (`JdbcTemplate`, `JdbcClient`, `SimpleJdbcCall`,
+`EntityManager`, `JdbcAggregateTemplate`, `Neo4jTemplate`, …) or through
+a repository method that the repository does not declare itself,
 from the `call` node of the control flow; a use that is
-not made at a call of the method (an HTTP interface method, a reply by
-`@SendTo`) or whose method has no control flow has none.
+not made at a call of the method (a repository method with its query, an
+HTTP interface method, a reply by `@SendTo`) or whose method has no
+control flow has none.
 
 A `listens` link may carry attributes that say when the listener runs:
 
@@ -1367,6 +1373,8 @@ A chain of interactions is followed like this:
    links backwards, transitively: any of them may run instead. A reader
    may leave out the methods with code that the map shows the call cannot
    reach (see [Narrowing a dispatched call](#narrowing-a-dispatched-call)).
+   The links out of a method are followed in the order of its code (see
+   [The order within a method](#the-order-within-a-method)).
 2. At a realization link with role `out`, go to its contract.
 3. From the contract, go to the code of every realization link with role
    `in` that leads to a contract with the same contract id, or to one
@@ -1440,6 +1448,34 @@ if it has none, are followed in any case: such a method stands for
 classes that the map does not hold, such as the proxy a framework makes
 of a repository interface, and what the map says about it holds
 whichever class runs.
+
+A link that reaches one method this way reaches it for sure: a reader
+that tells what may happen from what does happen counts it like a call
+that is not dispatched.
+
+### The order within a method
+
+What a method does, it does in the order of its code. A reader that
+lists the links out of a method (its `calls` and its realization links)
+places each by the method's [`control_flow`](#control-flow), where it
+has one:
+
+- a `calls` link at the first `call` node of the called method. The body
+  of a lambda (a node with `lambda: true`) counts where the lambda is
+  used: at the first node that has that node as its `on` or among its
+  `from`, if there is one, since the code writes a lambda where it hands
+  it over, not where it runs;
+- a link with `lines` at the first place they give. On a line, that is
+  the first `call` node that is not the node of one of the method's
+  `calls` links: the call that does it, not one in its arguments. If
+  every node of the line is such a node, it is the first one;
+- a `calls` link without a node behind the `calls` link before it by
+  `order`, and any other link without `lines` at the end.
+
+A compiler repeats the body of a `finally` on every way out of the
+`try`, the first copy before the `catch` blocks. Such code is placed at
+its last copy, where the source has it: the last node on the same line
+that calls the same method.
 
 ## Cross-cutting behaviour
 

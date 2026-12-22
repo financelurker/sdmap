@@ -181,10 +181,13 @@ defmodule SdmapSpring.Jdbc do
     named? = vias != [] and Enum.any?(attrs, &(&1["via"] == nil))
     heuristic? = Enum.all?(attrs, &(&1["heuristic"] == true))
 
+    lines = attrs |> Enum.flat_map(&(&1["lines"] || [])) |> Enum.uniq() |> Enum.sort()
+
     for {key, value, true} <- [
           {"via", vias, vias != []},
           {"named", true, named?},
-          {"heuristic", true, heuristic?}
+          {"heuristic", true, heuristic?},
+          {"lines", lines, lines != []}
         ],
         into: %{},
         do: {key, value}
@@ -286,17 +289,27 @@ defmodule SdmapSpring.Jdbc do
     by_class = for t <- @templates, n <- @by_class, do: {t, n}
 
     by_constant =
-      for %{call: {_, name, _}, classes: classes} <- ClassFile.call_sites(m, by_class),
+      for %{call: {_, name, _}, classes: classes} = site <- ClassFile.call_sites(m, by_class),
           class <- Enum.take(Enum.reverse(classes), 1),
           found <- template_access(ctx, element, class, name),
-          do: found
+          do: at(found, element, site)
 
     by_constant ++
-      for %{call: {_, _, "(Ljava/lang/Object;" <> _}, type: {kind, class}} <- m.arguments,
+      for %{call: {_, _, "(Ljava/lang/Object;" <> _}, type: {kind, class}} = argument <-
+            m.arguments,
           attrs = if(kind == :exact, do: %{}, else: %{"heuristic" => true}),
           found <- aggregate(ctx, element, class, "writes", attrs),
-          do: found
+          do: at(found, element, argument)
   end
+
+  # An access with the line of the call that makes it, if the control
+  # flow of the method has it.
+  defp at({:access, {type, method, path, attrs}}, element, site) do
+    lines = List.wrap(Java.call_line(element, site))
+    {:access, {type, method, path, Java.with_lines(attrs, lines)}}
+  end
+
+  defp at(found, _element, _site), do: found
 
   defp template_access(ctx, element, class, "delete" <> _),
     do: aggregate(ctx, element, class, "writes", %{})

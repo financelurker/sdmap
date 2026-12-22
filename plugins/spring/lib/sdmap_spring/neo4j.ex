@@ -183,12 +183,26 @@ defmodule SdmapSpring.Neo4j do
   defp calls(ctx, m, element) do
     by_class = for t <- @templates, n <- ["save" | @by_class], do: {t, n}
 
-    Enum.flat_map(ClassFile.call_sites(m, queries() ++ by_class), &site(ctx, m, element, &1)) ++
-      for %{call: {_, _, "(Ljava/lang/Object;" <> _}, type: {kind, class}} <- m.arguments,
+    for(
+      site <- ClassFile.call_sites(m, queries() ++ by_class),
+      found <- site(ctx, m, element, site),
+      do: at(found, element, site)
+    ) ++
+      for %{call: {_, _, "(Ljava/lang/Object;" <> _}, type: {kind, class}} = argument <-
+            m.arguments,
           Model.node?(ctx.model, class),
           found <- entity(ctx, element, class, :save, heuristic(kind != :exact)),
-          do: found
+          do: at(found, element, argument)
   end
+
+  # An access with the line of the call that makes it, if the control
+  # flow of the method has it.
+  defp at({:access, {type, method, ref, attrs}}, element, site) do
+    lines = List.wrap(Java.call_line(element, site))
+    {:access, {type, method, ref, Java.with_lines(attrs, lines)}}
+  end
+
+  defp at(found, _element, _site), do: found
 
   defp site(ctx, m, element, %{call: {owner, name, descriptor}} = site) do
     if owner in @clients or String.starts_with?(descriptor, "(Ljava/lang/String;") do

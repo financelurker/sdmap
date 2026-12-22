@@ -109,6 +109,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap query impact`, `chain` and `path` list what a method does in the
+  order of its code: an effect of the method itself stands between its
+  calls where the code makes it, a read is no longer listed last, a
+  lambda counts where it is used, and code in `try`, `catch` and
+  `finally` in the order of the source. `impact` shows an effect once,
+  where the fewest requests and messages lie between: a table that a
+  method writes itself stands on its level, not only under an event
+  whose listener writes it too. An effect behind an interface call that
+  reaches one implementation for sure is no longer `(possible)`. An
+  effect of a listener that runs later says so: `(after commit)` for a
+  listener bound to the sender's transaction, `(asynchronous)` for one
+  that does not run in the sender's thread; in JSON, the field `later`.
+- In a view that hides private functions, what such a function calls and
+  does stands at the call of the function (the links have its `lines`),
+  not at the end of the calling method.
+
 - `sdmap query impact`, `chain`, `path` and `aspects` follow a call of an
   interface method, or of one that other methods override, to the
   implementations that the web map's activity shows for it: on a field

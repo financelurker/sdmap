@@ -99,6 +99,19 @@ defmodule SdmapSqlTest do
                %{reads: [["Order"]], writes: [["Product"]]}
     end
 
+    test "TRUNCATE writes the table, with or without TABLE" do
+      assert uses("TRUNCATE TABLE audit_log") == %{reads: [], writes: [["audit_log"]]}
+
+      assert uses("truncate shop.audit_log restart identity") ==
+               %{reads: [], writes: [["shop", "audit_log"]]}
+
+      # Not a statement: a privilege, a trigger's event, a function call.
+      assert uses("GRANT TRUNCATE ON audit_log TO admin") == %{reads: [], writes: []}
+
+      assert uses("SELECT TRUNCATE(price, 2) FROM product") ==
+               %{reads: [["product"]], writes: []}
+    end
+
     test "FROM lists" do
       assert uses(
                "select * from a x, b as y, (select 1 from c, e) z, d where q in (select 1 from f), g"

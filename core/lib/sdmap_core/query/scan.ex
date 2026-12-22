@@ -265,12 +265,13 @@ defmodule SdmapCore.Query.Scan do
 
   @doc """
   The chain of interactions from one element, as the specification's
-  "Following a chain" describes it, depth first: from code, its `calls`
-  (in their `order`, then by key), each followed, if the call is marked
+  "Following a chain" describes it, depth first: from code, its `calls`,
+  each followed, if the call is marked
   `dispatch: true`, by the methods that override or implement the called
   one, directly or further down (following `overrides` and `implements`
   links backwards, by key), and
-  then the contracts it realizes with role `out` (by link type and key); from a contract, the code that
+  the contracts it realizes with role `out`, all in the order of the
+  code (see `SdmapCore.Query.chain/4`); from a contract, the code that
   realizes a contract with the same contract id with role `in`, in this
   map (by link type and key), and from an interaction then the classes
   and data types it `carries` (by key). A `data` or `configuration` contract ends
@@ -291,11 +292,10 @@ defmodule SdmapCore.Query.Scan do
 
           owner ->
             access = %{
-              next: &steps(&1, graph),
+              next: &steps(&1, graph, for(step <- Map.get(graph.reads, &1.id, []), do: [step])),
               element: &graph.by_id[&1],
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
-              reads: &Map.get(graph.reads, &1.id, []),
               ends?: &Reach.ends?(&1, reach(graph))
             }
 
@@ -341,8 +341,10 @@ defmodule SdmapCore.Query.Scan do
       reads:
         present
         |> Enum.filter(&(&1.type == "reads"))
-        |> Enum.group_by(& &1.from, &{&1, by_id[&1.to]})
-        |> Map.new(fn {from, ls} -> {from, Enum.sort_by(ls, fn {_, t} -> {t.key, t.id} end)} end),
+        |> Enum.group_by(& &1.from, &{&1, by_id[&1.to], false})
+        |> Map.new(fn {from, ls} ->
+          {from, Enum.sort_by(ls, fn {_, t, _} -> {t.key, t.id} end)}
+        end),
       overriders:
         present
         |> Enum.filter(&(&1.type in ["overrides", "implements"]))
@@ -365,15 +367,12 @@ defmodule SdmapCore.Query.Scan do
   end
 
   # The steps from an element with the code that intercepts them (rule 7)
-  # and the callbacks of their data (rule 8).
-  defp steps(element, graph) do
-    access = aspect_access(graph)
-
+  # and the callbacks of their data (rule 8), in the order of its code,
+  # together with `reads`: for each read its step with what belongs to it.
+  defp steps(element, graph, reads \\ []) do
     element
     |> next(graph)
-    |> Aspects.unscoped()
-    |> Aspects.around(element, access)
-    |> Aspects.lifecycle(access, &scoped(&1, graph))
+    |> Aspects.woven(element, aspect_access(graph), &scoped(&1, graph), reads)
   end
 
   # The steps of code along `reads` and `writes` links with `entities`.

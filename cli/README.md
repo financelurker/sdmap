@@ -178,9 +178,9 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   these technologies only, `java` included if named; `--exported` keeps
   only Java API in packages that the module descriptor exports.
 - `chain ELEMENT`: what happens from a method or a contract on, depth
-  first, up to `--depth` steps (1 to 20, default 8): the calls of code (in
-  the order of the code), the contracts it uses (`requests`, `publishes`,
-  `writes`, `requires`), and from a contract the code that offers a
+  first, up to `--depth` steps (1 to 20, default 8): the calls of code
+  and the contracts it uses (`requests`, `publishes`, `writes`,
+  `requires`), in the order of the code, and from a contract the code that offers a
   contract with the same contract id, or one that a `matches` link joins
   with it (`exposes`, `listens`, `handles`), in any source of the map.
   From an interaction of a user interface it goes to what offers it (a
@@ -225,12 +225,20 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   read, write, request and send to (`read «sql» customers`), and on the
   other side of a request, message or watched data that code of the map
   receives, what that code does, indented under the effect it lies
-  behind: each once, in the order of the code, with `(possible)` if only
-  a call by dispatch or a `matches` link leads to it, and `(no listener
-  in the map)` or `(no provider in the map)` if no code of the map
-  receives the message or the request. Each method and contract is
-  visited once, so the lists are complete; a search stops only after
-  100,000 visits, and a last item then says so. `--limit` cuts each
+  behind: each once, in the order of the code (what a method does itself
+  stands between its calls where the code makes it; a lambda counts
+  where it is used), and where it is made at several places, at the one
+  with the fewest requests and messages between, so that a table a
+  method writes itself stands on its level even if a listener of its
+  event writes it too. An effect has `(possible)` if only a call by
+  dispatch that may reach several methods or a `matches` link leads to
+  it, `(after commit)` or `(asynchronous)` if its listener runs after
+  the sender's transaction or outside the sender's thread (it may then
+  happen later than what follows it in the list; in JSON, `later`), and
+  `(no listener in the map)` or `(no provider in the map)` if no code of
+  the map receives the message or the request. The search visits every
+  method and contract it can reach, so the lists are complete; it stops
+  only after 100,000 visits, and a last item then says so. `--limit` cuts each
   section. `--details` adds the key, the id (its first 8 digits) and the
   artifact, package and class the element is in, and under each item the
   methods it comes through (`via "Orders.save"`) and its id and key
