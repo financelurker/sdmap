@@ -314,8 +314,11 @@ members) and `code` (no abstractions). Without `--view`, the first view
 is used, so `augmented` for a map with abstractions. In every view, code
 is shown only if other code may use it: types and members that are
 `public` or `protected`, without synthetic and bridge methods, inside a
-shown type. A call into a hidden synthetic method (a lambda) is followed
-to what that method calls. With `--view` naming a view without abstractions, such as
+shown type. A call into a hidden function (a private method, a lambda) is
+followed to the shown functions it calls, at the place in the code where
+the hidden function is called, and keeps `dispatch` where the call of the
+shown function has it. What the hidden function reads, writes, requests,
+publishes or renders, the shown function that calls it does. With `--view` naming a view without abstractions, such as
 `code`, `entries` lists the public Java API (`java` contracts) along with
 the endpoints, channels and triggers. An unknown name lists the views
 there are.

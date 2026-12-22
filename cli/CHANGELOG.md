@@ -105,6 +105,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap query` follows calls through every hidden function, such as a
+  private method or an Elixir `defp`, not only through lambdas: `chain`
+  and `links` reach the shown functions behind it, in the order of the
+  code. `chain SdmapCore.Build#run/2` on SDMap's own map now goes on to
+  the analyzers and outputs instead of stopping after 4 steps. What a
+  hidden function reads, writes, requests, publishes or renders shows at
+  the shown function that calls it, so `chain` of a method whose private
+  helper writes a file now shows that file.
 - Building the release needs Elixir 1.18 and Erlang/OTP 26 or later
   instead of Elixir 1.20, so the packages of Ubuntu 26.04 and Fedora 44
   are enough. With an older Erlang/OTP, `mix` stops with a message.
@@ -166,6 +174,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sdmap query chain` follows a call of an interface method in a lambda
+  on to its implementations: the call keeps `dispatch`.
 - Built with Erlang/OTP 26, as on Fedora 44, the CLI shows colors and the
   progress of `acquire`, `build` and `run` in a terminal, too.
 - `sdmap diagram sequence` with an entry that is in the map neither as an
