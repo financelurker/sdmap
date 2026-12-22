@@ -64,3 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`SdmapBeam.Term`) and of Erlang terms written as text, as in `.app`
   and `.rel` files (`SdmapBeam.TermText`). They create no atoms and limit
   sizes and nesting.
+
+### Fixed
+
+- `SdmapBeam.Code.read/3` reports a function whose `func_info` claims more
+  than 255 arguments, the most BEAM allows, as `:malformed`. A damaged or
+  crafted BEAM file made `SdmapBeam.ControlFlow` allocate a register for
+  each of up to 2^64 arguments, so that the whole run ran out of memory
+  instead of reporting the file.
