@@ -102,6 +102,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Building the release needs Elixir 1.18 and Erlang/OTP 26 or later
+  instead of Elixir 1.20, so the packages of Ubuntu 26.04 and Fedora 44
+  are enough. With an older Erlang/OTP, `mix` stops with a message.
+
 - Queries and diagrams name code elements by the new types of the
   specification: `unit:KEY`, `function:KEY` and `namespace:KEY` instead of
   `class:`, `method:` and `package:`, also in `--type` and in the output.

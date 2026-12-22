@@ -7,11 +7,18 @@ defmodule SdmapCli.MixProject do
   @version "0.0.0-dev"
   @source_url "https://github.com/financelurker/sdmap"
 
+  # Mix checks the version of Elixir (`elixir:` below), but not that of
+  # Erlang/OTP. OTP 25 compiles SDMap, too, but matches binary patterns of
+  # libs/beam wrongly, so that valid files are not read.
+  if String.to_integer(System.otp_release()) < 26 do
+    Mix.raise("SDMap needs Erlang/OTP 26 or later, but this is #{System.otp_release()}")
+  end
+
   def project do
     [
       app: :sdmap_cli,
       version: @version,
-      elixir: "~> 1.20",
+      elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       releases: releases(),

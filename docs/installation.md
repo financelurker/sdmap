@@ -90,10 +90,23 @@ and `sdmap diagram`, at once while the map server runs):
 
 ## Release without a container
 
-Build the Mix release with the Erlang/OTP and Elixir versions in
-[`.tool-versions`](../.tool-versions). The CLI uses its sibling folders
-(`core/`, `libs/`, `plugins/…`) as path dependencies, so building the `cli/`
-folder on its own fails with "the dependency is not available".
+Building the release needs **Elixir 1.18** and **Erlang/OTP 26**, or later
+versions. The packages of these distributions are recent enough:
+
+```sh
+sudo apt install git elixir erlang-xmerl   # Ubuntu 26.04, Debian 13
+sudo dnf install git elixir erlang-xmerl   # Fedora 44
+```
+
+Ubuntu 24.04 and Debian 12 ship older ones. Use the container image there, or
+install the versions in [`.tool-versions`](../.tool-versions), which SDMap is
+developed with, for example with `asdf` or `mise`. The map does not depend on
+the versions: CI builds the release with the oldest ones and the container
+images with those in `.tool-versions`, and compares their maps.
+
+The CLI uses its sibling folders (`core/`, `libs/`, `plugins/…`) as path
+dependencies, so building the `cli/` folder on its own fails with "the
+dependency is not available".
 
 ```sh
 cd cli

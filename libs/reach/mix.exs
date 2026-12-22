@@ -11,7 +11,7 @@ defmodule SdmapReach.MixProject do
     [
       app: :sdmap_reach,
       version: @version,
-      elixir: "~> 1.20",
+      elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description:

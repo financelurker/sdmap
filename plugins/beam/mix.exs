@@ -11,7 +11,7 @@ defmodule SdmapBeamAnalyzer.MixProject do
     [
       app: :sdmap_beam_analyzer,
       version: @version,
-      elixir: "~> 1.20",
+      elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description: "OTP release connector and BEAM analyzer for Software Documentation Map.",

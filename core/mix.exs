@@ -11,7 +11,7 @@ defmodule SdmapCore.MixProject do
     [
       app: :sdmap_core,
       version: @version,
-      elixir: "~> 1.20",
+      elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       elixirc_paths: elixirc_paths(Mix.env()),
       deps: deps(),

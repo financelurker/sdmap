@@ -11,7 +11,7 @@ defmodule SdmapJson.MixProject do
     [
       app: :sdmap_json,
       version: @version,
-      elixir: "~> 1.20",
+      elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description: "Map as JSON output for Software Documentation Map.",

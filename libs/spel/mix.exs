@@ -11,7 +11,7 @@ defmodule SdmapSpel.MixProject do
     [
       app: :sdmap_spel,
       version: @version,
-      elixir: "~> 1.20",
+      elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       description:
