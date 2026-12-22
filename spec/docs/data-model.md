@@ -362,6 +362,7 @@ with an upper case letter is written with a leading `:`, such as
 | `namespace` | the application, `/`, and the module name up to its last `.`, such as `sdmap_core/SdmapCore.Query`; `(default namespace)` after the `/` for a module name without `.` | none |
 | `unit` | the module name, such as `SdmapCore.Build` | `kind` (see below), `behaviours` (the modules named by its `behaviour` attributes, sorted), `source_file` (the path of the source file that the `Line` chunk records, left out if it is absolute) |
 | `function` | module name, `#`, function name, `/` and arity, such as `SdmapCore.Build#run/2` | `kind` (`function`, `macro`, `anonymous` or `callback`), `name`, `arity`, `access` (`["public"]` if the module exports it, else `["private"]`; `["private", "synthetic"]` for the body of an anonymous function, as for the body of a Java lambda), `line` (its first line, from the `Line` and `Code` chunks); for a callback `optional: true` if the behaviour declares it optional and `macro: true` for a macro callback |
+| `component` | the module name, as for its unit | `framework: "beam"`, `stereotypes` and `behaviours` (see below); layer `otp`; its `parent` is the artifact, and it `represents` the module's unit |
 
 The `kind` of a unit follows from the functions that the module exports,
 in this order: `protocol` if it exports `__protocol__/1`;
@@ -382,6 +383,19 @@ and arity for one in a macro). Other functions that the compiler
 generates, `module_info/0`, `module_info/1`, `__info__/1`,
 `behaviour_info/1` and the other ones whose name begins with `-`, have
 no element.
+
+A module that implements the behaviour of an OTP process or application
+(`gen_server`, `gen_statem`, `gen_event`, `supervisor` or `application`,
+or in Elixir `GenServer`, `Supervisor`, `DynamicSupervisor` or
+`Application`), or a behaviour of a unit of the map, is a part of the
+application with a role, as a Spring bean is: a `component` represents
+it. Its `behaviours` are those of the module's behaviours that make it a
+component, sorted; its `stereotypes` name them, sorted and each once:
+`gen_server`, `gen_statem`, `gen_event`, `supervisor` (also for
+`DynamicSupervisor`) or `application`, and for a behaviour of the map the
+last part of its name, written in lower case with `_` between words, such
+as `analyzer` for `SdmapSdk.Analyzer`. Other behaviours, such as Elixir's
+`Exception`, make no component.
 
 A behaviour declares callbacks (`@callback` and `@macrocallback` in
 Elixir, `-callback` in Erlang), which the compiler records only in the
@@ -806,7 +820,7 @@ same ids. The interceptors of gRPC are part of its [setup](#setup).
 Layers group elements and links by technical concern, so that a viewer can
 show or hide them. Layer names match `^[a-z][a-z0-9_-]{0,63}$`. Version 0.1.0
 uses: `java`, `spring`, `config`, `database`, `templates`, `jobs`,
-`resources`, `libraries`, `messaging`, `clients`, `jpa`, `grpc`, `setup`, `aspects`, `ui`, `elixir` and `erlang`. Other names MAY be used by plugins.
+`resources`, `libraries`, `messaging`, `clients`, `jpa`, `grpc`, `setup`, `aspects`, `ui`, `elixir`, `erlang` and `otp`. Other names MAY be used by plugins.
 
 ### Bundled elements
 

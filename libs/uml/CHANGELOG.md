@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Components with `behaviours`, which represent modules of an OTP
+  release, lie in a frame per stereotype, such as "Analyzers" or "Gen
+  servers", before the other frames, instead of all in "Components". An
+  application lies in "Setup", as a Spring application class does.
+
 - A BEAM behaviour is a class with the stereotype «behaviour»; its
   callbacks are operations with the stereotype «callback», optional ones
   with the property `{optional}`.

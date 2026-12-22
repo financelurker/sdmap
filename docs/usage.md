@@ -86,7 +86,9 @@ reach any service of the map that serves it), and so on. `beam` applies to
 an OTP release, read by the connector `otp_release` from the folder that
 `mix release` or `rebar3 release` builds (`"options": {"path":
 "_build/prod/rel/my_app"}`): its applications, their dependencies, modules
-and exported functions. The map lists every analyzer
+and functions with their calls, and as components the modules with the
+behaviour of an OTP process (such as `GenServer`) or one the release
+defines. The map lists every analyzer
 with its version and whether it ran. To keep one from running, or to give it
 options, add it to `analyzers`:
 

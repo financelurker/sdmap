@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A module with a behaviour of an OTP process or application, such as
+  `GenServer`, or a behaviour that the release defines, such as
+  `SdmapSdk.Analyzer` in SDMap's own release, is represented by a
+  `component` (layer `otp`, `framework: "beam"`) with the behaviours as
+  stereotypes (`gen_server`, `analyzer`). The map then has the views
+  `augmented` and `code`, so `sdmap query` uses `augmented` unless
+  `--view code` is given, and the web map shows these modules as
+  components with their public functions as behaviours.
+
 - A call on a module known only at run time (`module.run(x)`) `calls`
   the callback of that name and arity, with `dispatch` and `heuristic`:
   the only one of the behaviours in the map, or else the one of the

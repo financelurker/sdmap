@@ -32,6 +32,13 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     * An exported function `implements` the callback of the same name and
       arity of each behaviour of its module that the map holds, or
       `overrides` the behaviour's function of that name.
+    * A module with a behaviour of an OTP process or application
+      (`gen_server`, `gen_statem`, `gen_event`, `supervisor`,
+      `application`, and Elixir's `GenServer`, `Supervisor`,
+      `DynamicSupervisor` and `Application`), or with a behaviour that the
+      release defines, is represented by a `component` in the layer `otp`,
+      as a Spring bean represents its class: its stereotypes name the
+      behaviours (`gen_server`, or `analyzer` for `SdmapSdk.Analyzer`).
     * Each function with code has its `control_flow`
       (`SdmapBeam.ControlFlow`), its calls naming the keys of the
       functions they call, unless the option `control_flow` is `false`.
@@ -70,10 +77,12 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       "namespace",
       "unit",
       "function",
+      "component",
       "depends_on",
       "calls",
       "implements",
-      "overrides"
+      "overrides",
+      "represents"
     ]
 
   @impl true
@@ -154,9 +163,17 @@ defmodule SdmapBeamAnalyzer.Analyzer do
         attributes: Map.put(release, "layout", "otp-release")
       )
 
+    components = components(units, ctx)
+
     %{
-      elements: [artifact] ++ Enum.map(apps, & &1.element) ++ namespaces ++ code,
-      links: depends_on(apps) ++ calls(units, code, ctx) ++ implements(units, code),
+      elements:
+        [artifact] ++
+          Enum.map(apps, & &1.element) ++
+          namespaces ++ code ++ Enum.map(components, &elem(&1, 0)),
+      links:
+        depends_on(apps) ++
+          calls(units, code, ctx) ++
+          implements(units, code) ++ Enum.map(components, &elem(&1, 1)),
       diagnostics: release_diags ++ app_diags ++ module_diags ++ no_applications(apps, ctx)
     }
   end
@@ -735,6 +752,60 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       type = if to.attributes["kind"] == "callback", do: "implements", else: "overrides"
       Link.new(type, from.id, to.id)
     end
+  end
+
+  ## Components
+
+  # The behaviours of OTP processes and applications, each with the
+  # stereotype of its components.
+  @processes %{
+    "gen_server" => "gen_server",
+    "GenServer" => "gen_server",
+    "gen_statem" => "gen_statem",
+    "gen_event" => "gen_event",
+    "supervisor" => "supervisor",
+    "Supervisor" => "supervisor",
+    "DynamicSupervisor" => "supervisor",
+    "application" => "application",
+    "Application" => "application"
+  }
+
+  # A component for each module with a behaviour of an OTP process or
+  # application or one that the release defines, which represents the
+  # module.
+  defp components(units, ctx) do
+    own =
+      for %{module: module, info: %{kind: "behaviour"}} <- units, into: MapSet.new(), do: module
+
+    for %{module: module, info: info, elements: [unit | _]} <- units,
+        behaviours =
+          Enum.filter(info.behaviours, &(Map.has_key?(@processes, &1) or &1 in own)),
+        behaviours != [] do
+      component =
+        Element.new("component", ctx.source, module,
+          name: String.trim_leading(module, ":"),
+          parent: ctx.artifact,
+          layers: ["otp"],
+          attributes: %{
+            "framework" => "beam",
+            "stereotypes" => behaviours |> Enum.map(&stereotype/1) |> Enum.uniq() |> Enum.sort(),
+            "behaviours" => behaviours
+          }
+        )
+
+      {component, Link.new("represents", component.id, unit.id)}
+    end
+  end
+
+  # `gen_server` for `GenServer`, `analyzer` for `SdmapSdk.Analyzer`.
+  defp stereotype(behaviour) do
+    Map.get_lazy(@processes, behaviour, fn ->
+      behaviour
+      |> String.trim_leading(":")
+      |> String.split(".")
+      |> List.last()
+      |> Macro.underscore()
+    end)
   end
 
   defp inline(nil, _module, _by_name, _seen, _ctx), do: []

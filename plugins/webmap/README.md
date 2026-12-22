@@ -41,9 +41,11 @@ its tables with their columns, types and primary keys.
 - **One view:** the map shows its augmented view only: where code is
   represented by something more abstract (a class by its Spring bean, its
   bean framed by its stereotype: Web, gRPC, Services, Persistence, Setup,
-  Components), the abstraction stands in place of the code, with the
-  links of the code drawn between the abstractions. Code shows only where
-  nothing represents it. Configured views of the map are ignored here.
+  Components; a module of an OTP release by its component, framed by its
+  behaviour, such as Analyzers), the abstraction stands in place of the
+  code, with the links of the code drawn between the abstractions. Code
+  shows only where nothing represents it. Configured views of the map are
+  ignored here.
   Searching for a represented class finds its bean.
 - **Select** with a click whatever is shown, at every zoom level: a box,
   a member (anywhere on its row), a port, a behaviour, a line, or a node,
