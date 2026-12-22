@@ -19,7 +19,7 @@ defmodule SdmapSpring.Cascades do
   | `persist` | `cascade` `PERSIST`, `MERGE` or `ALL` |
   | `update` | `cascade` `MERGE` or `ALL`; `orphanRemoval = true` removes the orphans (`remove`) |
   | `remove` | `cascade` `REMOVE` or `ALL`, or `orphanRemoval = true` |
-  | `load` | never (fetching is not cascading) |
+  | `load` | never (see `SdmapSpring.Fetches`) |
 
   Cascades go on from the entities reached, each entity and event once,
   so a circle of associations ends. The concrete entities of a target are
@@ -114,16 +114,19 @@ defmodule SdmapSpring.Cascades do
   # The classes that the associations of an entity reach, each with the
   # events cascaded to it from `events`, by field name.
   defp targets(java, entity, events) do
-    associations =
-      case java.types[entity] do
-        %{attributes: %{"jpa" => %{"associations" => associations}}} -> associations
-        _ -> []
-      end
-
-    for %{"target" => target} = association <- associations,
+    for %{"target" => target} = association <- associations(java, entity),
         cascaded = cascaded(association, events),
         cascaded != [],
         do: {target, cascaded}
+  end
+
+  @doc "The associations that the `jpa` analyzer put on an entity (a class name)."
+  @spec associations(Java.t(), String.t()) :: [map()]
+  def associations(java, entity) do
+    case java.types[entity] do
+      %{attributes: %{"jpa" => %{"associations" => associations}}} -> associations
+      _ -> []
+    end
   end
 
   defp cascaded(association, events) do

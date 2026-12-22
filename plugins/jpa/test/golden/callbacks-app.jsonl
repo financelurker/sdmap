@@ -34,4 +34,4 @@
 {"attributes":{"jpa":{"entity":"OrderLog","table":"order_log"}},"enrich":"1762519537bde44e7a723a55fc55d54c19b871e5bde6f969effa525cce0f35ff","layers":["jpa"]}
 {"attributes":{"jpa":{"associations":[{"cascade":["ALL"],"field":"lines","orphan_removal":true,"target":"io.sdmap.cb.OrderLine"}],"entity":"Order","table":"orders"}},"enrich":"9a5bee3d0e433826e00e1c06d46e192a7b82ea58807a7080012143f6196de3a9","layers":["jpa"]}
 {"attributes":{"jpa":{"entity":"Customer","table":"customer"}},"enrich":"b926abaf5000b2aef6b9932deb9e91cee98a76748f125363b0ae53f63ebc4dfa","layers":["jpa"]}
-{"attributes":{"jpa":{"entity":"OrderLine","table":"order_lines"}},"enrich":"dafe5f5878cf968f08b1a9ef81e1cacf5a5c609ec9a5d49d303a819cfae7823f","layers":["jpa"]}
+{"attributes":{"jpa":{"associations":[{"fetch":"EAGER","field":"order","target":"io.sdmap.cb.Order"}],"entity":"OrderLine","table":"order_lines"}},"enrich":"dafe5f5878cf968f08b1a9ef81e1cacf5a5c609ec9a5d49d303a819cfae7823f","layers":["jpa"]}

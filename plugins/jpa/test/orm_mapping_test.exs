@@ -254,11 +254,11 @@ defmodule SdmapJpa.OrmMappingTest do
            ]
   end
 
-  test "reads the cascades and orphan removal of a relation" do
+  test "reads the cascades, orphan removal and fetch type of a relation" do
     xml =
       mappings("""
       <entity class="Book"><attributes>
-        <one-to-many name="pages" orphan-removal="true">
+        <one-to-many name="pages" orphan-removal="true" fetch="EAGER">
           <cascade><cascade-persist/><cascade-remove/><cascade-detach/></cascade>
         </one-to-many>
       </attributes></entity>
@@ -267,6 +267,7 @@ defmodule SdmapJpa.OrmMappingTest do
     book = overlay([class("p.Book", [], [field("pages")])], xml)["p.Book"]
     assert [{"OneToMany", values}] = field_annotations(book, "pages")
     assert values["orphanRemoval"] == true
+    assert values["fetch"]["constant"] == "EAGER"
     assert Enum.map(values["cascade"], & &1["constant"]) == ["PERSIST", "REMOVE"]
   end
 

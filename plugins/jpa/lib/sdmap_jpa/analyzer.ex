@@ -1026,9 +1026,10 @@ defmodule SdmapJpa.Analyzer do
   ## Associations
 
   # The associations of an entity that pass its changes on to the entity
-  # at the other end: by their `cascade`, by Hibernate's `@Cascade` or by
-  # `orphanRemoval`; also inherited ones and, by path, those of embedded
-  # objects; sorted by field.
+  # at the other end (by their `cascade`, by Hibernate's `@Cascade` or by
+  # `orphanRemoval`) or load it with the entity (`fetch`), and the element
+  # collections loaded with it; also inherited ones and, by path, those of
+  # embedded objects; sorted by field.
   defp associations(class, ctx) do
     for(c <- lineage(class, ctx), a <- associations(c, "", ctx, 0), do: a)
     |> Enum.uniq_by(& &1["field"])
@@ -1047,7 +1048,12 @@ defmodule SdmapJpa.Analyzer do
 
     cond do
       relation != nil ->
-        passed_on(f, path, cascade(relation, f["annotations"]))
+        eager = if to_one?(f), do: "EAGER", else: "LAZY"
+        target = target_type(f, element_type(f))
+        passed_on(path, target, cascade(relation, f["annotations"]), eager?(relation, eager))
+
+      collection = annotation(f["annotations"], "ElementCollection") ->
+        passed_on(path, nil, {[], false}, eager?(collection, "LAZY"))
 
       embeddable != nil and depth < @max_embedding and
           (embedded?(f) or embeddable?(embeddable)) ->
@@ -1058,15 +1064,24 @@ defmodule SdmapJpa.Analyzer do
     end
   end
 
-  defp passed_on(_f, _path, {[], false}), do: []
+  # `fetch`, or JPA's default: to-one relations load with the entity.
+  defp eager?(annotation, default) do
+    case raw(annotation, "fetch") do
+      %{"constant" => fetch} -> fetch == "EAGER"
+      _ -> default == "EAGER"
+    end
+  end
 
-  defp passed_on(f, path, {cascade, orphans?}) do
+  defp passed_on(_path, _target, {[], false}, false), do: []
+
+  defp passed_on(path, target, {cascade, orphans?}, eager?) do
     [
       compact(%{
         "field" => path,
-        "target" => target_type(f, element_type(f)),
+        "target" => target,
         "cascade" => cascade,
-        "orphan_removal" => if(orphans?, do: true)
+        "orphan_removal" => if(orphans?, do: true),
+        "fetch" => if(eager?, do: "EAGER")
       })
     ]
   end

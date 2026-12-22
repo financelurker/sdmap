@@ -28,8 +28,8 @@ defmodule SdmapJpa.OrmMapping do
     * `<named-query>`, `<named-native-query>` and
       `<named-stored-procedure-query>` outside the classes (`queries`, as
       `@NamedQueries` and the like);
-    * `target-entity`, `<cascade>` and `orphan-removal` of a relation, as
-      `targetEntity`, `cascade` and `orphanRemoval`;
+    * `target-entity`, `<cascade>`, `orphan-removal` and `fetch` of a
+      relation, as `targetEntity`, `cascade`, `orphanRemoval` and `fetch`;
     * `<persistence-unit-metadata><xml-mapping-metadata-complete/>`.
 
   As in JPA, the XML wins over the annotations: an element of a class
@@ -440,8 +440,16 @@ defmodule SdmapJpa.OrmMapping do
       "mappedBy" => text(a.attrs["mapped-by"]),
       "targetEntity" => target,
       "cascade" => cascade(a),
+      "fetch" => fetch(a),
       "orphanRemoval" => if(a.attrs["orphan-removal"] == "true", do: true)
     })
+  end
+
+  defp fetch(a) do
+    case a.attrs["fetch"] do
+      f when f in ["EAGER", "LAZY"] -> %{"enum" => @jpa <> "FetchType", "constant" => f}
+      _ -> nil
+    end
   end
 
   # `<cascade><cascade-all/></cascade>` as `cascade = CascadeType.ALL`.
@@ -479,7 +487,8 @@ defmodule SdmapJpa.OrmMapping do
           []
       end
 
-    [ann("ElementCollection", %{})] ++ column(a) ++ table ++ list_columns(a) ++ overrides(a)
+    [ann("ElementCollection", %{"fetch" => fetch(a)})] ++
+      column(a) ++ table ++ list_columns(a) ++ overrides(a)
   end
 
   defp column(a) do

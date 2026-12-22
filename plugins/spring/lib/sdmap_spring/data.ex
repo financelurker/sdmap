@@ -72,7 +72,8 @@ defmodule SdmapSpring.Data do
     * An access that persists, updates or removes entities (attribute
       `lifecycle`, `SdmapSpring.Lifecycle`) also writes the tables of the
       entities that JPA cascades it to (`SdmapSpring.Cascades`), with the
-      events cascaded to them.
+      events cascaded to them; one that loads entities also reads the
+      tables of what JPA loads with them (`SdmapSpring.Fetches`).
 
   Repositories, classes and code of Spring Data Neo4j are read by
   `SdmapSpring.Neo4j`.
@@ -685,7 +686,8 @@ defmodule SdmapSpring.Data do
     do: Map.put(attrs, "via", for({root, path} <- vias, do: %{"entity" => root, "path" => path}))
 
   # The writes of the entities that an access with a lifecycle cascades to,
-  # and of the join and collection tables.
+  # and of the join and collection tables; the reads of what is loaded with
+  # the entities it loads.
   defp cascades(ctx, {_type, _method, _table, attrs} = access) when is_map(attrs),
     do:
       SdmapSpring.Cascades.accesses(
@@ -694,7 +696,14 @@ defmodule SdmapSpring.Data do
         ctx.lifecycles,
         ctx.entities,
         ctx.collections_of
-      )
+      ) ++
+        SdmapSpring.Fetches.accesses(
+          access,
+          ctx.entity_java,
+          ctx.lifecycles,
+          ctx.entities,
+          ctx.collections
+        )
 
   defp cascades(_ctx, _access), do: []
 
