@@ -5380,7 +5380,10 @@
     var html = head + "<ul>";
     list.slice(0, 200).forEach(function (l) {
       var e = searchIndex.entries[l[1]];
-      html += "<li>" + escapeHtml(l[2]) + (l[3] ? " (heuristic)" : "") + " " + jump(e[0], place(l[1])) +
+      // A member, such as a method, with the class or module it is in:
+      // its key up to the "#".
+      var owner = e[4] && e[2].indexOf("#") > 0 ? " " + escapeHtml(e[2].split("#")[0]) : "";
+      html += "<li>" + escapeHtml(l[2]) + (l[3] ? " (heuristic)" : "") + " " + jump(e[0], place(l[1])) + owner +
         ' <span class="type">' + escapeHtml(e[1]) + "</span></li>";
     });
     return html + "</ul>";
