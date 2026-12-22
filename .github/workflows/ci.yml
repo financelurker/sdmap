@@ -5,8 +5,12 @@ name: CI
 
 on:
   pull_request:
+  # A pull request merges only when it is up to date with main, so this run sees
+  # a state that has passed already. It runs only the jobs whose caches the pull
+  # requests read (they cannot read each other's); by hand, it runs all.
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        project: [spec, sdk, core, cli, libs/java_archive, libs/files, libs/protobuf_wire, libs/beam, libs/aspectj, libs/sql, libs/cypher, libs/html, libs/spel, libs/js, libs/xml, libs/spring_config, libs/reach, libs/uml, plugins/jar, plugins/spring, plugins/flyway, plugins/html, plugins/thymeleaf, plugins/thymeleaf_spring, plugins/htmx, plugins/js, plugins/ui, plugins/jpa, plugins/java_io, plugins/neo4j, plugins/grpc_java, plugins/grpc_spring, plugins/lognet_grpc, plugins/beam, plugins/webmap, plugins/mermaid, plugins/json, plugins/similarity, plugins/map_references, tools]
+        project: ${{ fromJSON(github.event_name == 'push' && '["plugins/webmap"]' || '["spec", "sdk", "core", "cli", "libs/java_archive", "libs/files", "libs/protobuf_wire", "libs/beam", "libs/aspectj", "libs/sql", "libs/cypher", "libs/html", "libs/spel", "libs/js", "libs/xml", "libs/spring_config", "libs/reach", "libs/uml", "plugins/jar", "plugins/spring", "plugins/flyway", "plugins/html", "plugins/thymeleaf", "plugins/thymeleaf_spring", "plugins/htmx", "plugins/js", "plugins/ui", "plugins/jpa", "plugins/java_io", "plugins/neo4j", "plugins/grpc_java", "plugins/grpc_spring", "plugins/lognet_grpc", "plugins/beam", "plugins/webmap", "plugins/mermaid", "plugins/json", "plugins/similarity", "plugins/map_references", "tools"]') }}
     defaults:
       run:
         working-directory: ${{ matrix.project }}
@@ -41,15 +45,26 @@ jobs:
           # dependencies), so their sources are part of the key; otherwise
           # Dialyzer would check against stale copies of them.
           key: ${{ matrix.project }}-${{ hashFiles('.tool-versions', format('{0}/mix.lock', matrix.project), '*/mix.exs', '*/lib/**', '*/priv/**', '*/*/mix.exs', '*/*/lib/**', '*/*/priv/**') }}
+      # Dialyzer's base for Erlang/OTP depends on .tool-versions only, so all
+      # projects share one, which outlives the changes of the key above.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sdmap-otp-plt
+          key: otp-plt-${{ hashFiles('.tool-versions') }}
       - run: mix deps.get --check-locked
       - run: mix format --check-formatted
       - run: mix compile --warnings-as-errors
       - run: mix credo --strict
+      - name: Take over the shared Dialyzer base
+        run: mkdir -p priv/plts ~/.cache/sdmap-otp-plt && cp -ru ~/.cache/sdmap-otp-plt/. priv/plts
       - run: mix dialyzer --format github
+      - name: Keep the Dialyzer base for the other projects
+        run: find priv/plts -name '*.plt' ! -name '*_elixir-*' -exec cp -u -t ~/.cache/sdmap-otp-plt {} +
       - run: mix test --warnings-as-errors
 
   repository:
     name: repository checks
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,6 +86,7 @@ jobs:
 
   fixtures:
     name: test fixtures are reproducible
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -225,7 +241,8 @@ jobs:
 
   # One check for the ruleset of `main` to require, so that adding or
   # renaming a job or matrix entry needs no change to the ruleset. It fails
-  # when any job above failed or was cancelled or skipped.
+  # when any job above failed or was cancelled or skipped; only the push to
+  # main skips jobs on purpose.
   passed:
     name: CI passed
     if: always()
@@ -235,8 +252,9 @@ jobs:
       - name: Check the results of all jobs
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
+          ALSO_FINE: ${{ github.event_name == 'push' && 'skipped' || 'success' }}
         run: |
           echo "Results: $RESULTS"
           for result in $RESULTS; do
-            if [ "$result" != success ]; then exit 1; fi
+            if [ "$result" != success ] && [ "$result" != "$ALSO_FINE" ]; then exit 1; fi
           done
