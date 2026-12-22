@@ -151,6 +151,18 @@ defmodule SdmapSpecTest do
                  with_flow.(update.(%{"kind" => "update", "variables" => []}))
                )
 
+      # Erlang and Elixir: send, receive, and the error the compiler adds.
+      for node <- [
+            %{"kind" => "send", "line" => 3},
+            %{"kind" => "receive"},
+            %{"kind" => "throw", "error" => "FunctionClauseError"}
+          ] do
+        assert SdmapSpec.validate(:map, with_flow.(update.(node))) == :ok
+      end
+
+      assert {:error, [{"/elements/0/attributes/control_flow/nodes/2/error", _}]} =
+               SdmapSpec.validate(:map, with_flow.(update.(%{"kind" => "throw", "error" => ""})))
+
       # The rules: numbers of nodes and order.
       broken = %{
         flow

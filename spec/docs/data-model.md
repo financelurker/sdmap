@@ -220,16 +220,24 @@ activity diagram. It holds:
   | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
   | `decision` | decision node | `condition`, or `computed: true`; `for_each` at the head of a loop over elements (see below) |
   | `merge` | merge node, where flows join, such as the head of a loop | |
-  | `throw` | raise exception action: a `throw`, or in Erlang and Elixir a `raise` or a call of `erlang:error`, `exit` or `throw` | |
+  | `throw` | raise exception action: a `throw`, or in Erlang and Elixir a `raise` or a call of `erlang:error`, `exit` or `throw` | `error`: the error that the compiler adds where no clause or pattern matches, in Elixir the exception (`FunctionClauseError`, `MatchError`, `CaseClauseError`, `WithClauseError`, …), in Erlang the reason (`function_clause`, `badmatch`, `case_clause`, `if_clause`, …) |
   | `return` | the end of a path; its edge leads to `final` | `value`: what the method returns there, if it returns a value (see [Data flow](#data-flow-of-calls)) |
+  | `send` | send signal action: in Erlang and Elixir, a `send` of a message to a process | |
+  | `receive` | accept event action: in Erlang and Elixir, a `receive` that waits for a message | |
 
   Every node but `initial`, `final` and `merge` has the source `line`
-  where the file records line numbers.
+  where the file records one for it. A BEAM file records lines only for
+  code that can fail, such as calls, so there tests, returns and most
+  tail calls have no `line`.
 - `edges`: the control flow, each from the node `from` to the node `to`,
   sorted by `from`, `to` and `guard`. The edges out of a decision have a
   `guard`: `true` and `false`, or `case 1, 2` and `default` after a switch
   or another test of one value against several, with the values written
-  as the language writes them (`case :ok, :error` in Elixir).
+  as the language writes them (`case :ok, :error` in Elixir). The edges
+  out of a `receive` have the guard `message` for the way when a message
+  has come and, if it has a timeout, `after` and the time in
+  milliseconds (`after 5000`, or `after …` where the code computes it);
+  a message that no clause matches leads back to the `receive`.
 - `regions`: the protected ranges of the code, as interruptible regions:
   the `nodes` in the range (sorted), the node `handler` where its exception
   handler starts, and the `exception` class it catches, or `any` for a
@@ -303,21 +311,30 @@ stay in the flow; viewers can hide them behind the loop.
 
 A BEAM file has no names of local variables. For Erlang and Elixir
 functions, a condition is named where a value is compared with a constant
-or tested for a type or a pattern, in the notation of the module's
-language: the value is the function's argument as it came in, written
-`arg1`, `arg2`, … (`Arg1` in Erlang), such as `arg1 == :ok`,
-`is_map(arg1)` or `match?({:ok, _}, arg1)`, or is left out where it is
-another value (`== :ok`, `{:ok, _}`). Any other condition is `computed`.
+or another value, or tested for a type or a pattern, in the notation of
+the module's language. It names the value where the code shows where the
+value comes from: the function's argument as it came in, written `arg1`,
+`arg2`, … (`Arg1` in Erlang); the message of a `receive`, `message`
+(`Message`); the result of a call, written as the call without its
+arguments (`MapServer.status(…)`, the last part of an Elixir alias;
+`map_server:status(…)`); a part of such a value (`arg1.id`,
+`elem(arg1, 0)`, `hd(arg1)`; `maps:get(id, Arg1)`, `element(1, Arg1)`);
+or a built-in operation on such values (`arg2 * 60`, `length(arg1)`).
+Examples: `arg1 == :ok`, `is_map(arg1)`, `match?({:ok, _}, arg1)`,
+`MapServer.status(…).idle_s >= (arg2 * 60)`. Where the value is another
+one, it is left out (`== :ok`, `{:ok, _}`). Any other condition is
+`computed`.
 
 Static analysis gives every path through a method, not the path taken at
 run time. It cannot tell which implementation a call through an interface
 reaches, and it shows an exception only where the method throws it or a
 region catches it. The `jar` analyzer reads `control_flow` from bytecode;
 code that javac copies, such as a `finally` block, appears once per copy.
-The `beam` analyzer reads it from the code of BEAM files; paths that end
-in a failure the compiler adds when no clause matches (`function_clause`,
-`case_clause`, `badmatch` and the like) are left out, so that a decision
-keeps only its other ways.
+The `beam` analyzer reads it from the code of BEAM files; a path that ends
+in a failure the compiler adds when no clause or pattern matches ends in
+a `throw` with that `error`, so that the guard of a function's last
+clause and a match such as `{:ok, v} = read(path)` stay visible. The way
+the Elixir compiler adds for `x.field` where `x` is no map is left out.
 
 ### Attributes of BEAM elements
 

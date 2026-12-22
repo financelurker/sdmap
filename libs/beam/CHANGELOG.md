@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapBeam.ControlFlow` builds `receive` and `send` nodes, ends paths
+  that fail with an error the compiler adds (no clause or pattern
+  matches) in a `throw` with its `error` instead of leaving them out,
+  names the message, results of calls, parts of values and built-in
+  operations in conditions, follows values through loops, gives lines
+  only where the BEAM file records them, and leaves out the way Elixir
+  adds for `x.field` where `x` is no map.
 - `SdmapBeam.ControlFlow`: the control flow of a function as a graph in
   the terms of a UML activity, in the format of `control_flow` in the
   specification: calls, the creation of anonymous functions, decisions

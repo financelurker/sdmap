@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The control flow of a function shows `receive` and `send`, the errors
+  the compiler adds when no clause or pattern matches, and names more
+  values in conditions (see `SdmapBeam.ControlFlow`). Each module's code
+  is read in a process of its own, which keeps reading a release fast.
 - Each function with code gets the attribute `control_flow`, its control
   flow as a UML activity graph, so that the web map can draw Erlang and
   Elixir functions as activities. The option `"control_flow": false`

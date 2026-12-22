@@ -120,11 +120,12 @@ defmodule SdmapWebmap.Activity do
 
     * `nodes`: `[kind, line, text, target, inputs, outputs, extra]` each,
       where `kind` is `initial`, `final`, `return`, `update`, `merge`,
-      `decision`, `throw`,
+      `decision`, `throw`, `receive`, `send`,
       `action`, `lambda`, `create`, `internal`, `prepare` or `object`;
       `line` the source line or `nil`; `text` the condition of a decision
       (`nil` if computed), the value a `return` returns (`nil` if not
-      known), the variables of an `update`, the label of an action,
+      known), the variables of an `update`, the error a `throw` raises
+      where the compiler adds it (`nil` otherwise), the label of an action,
       `create`, `prepare` or
       `object`; `target` the element number of an action's method;
       `inputs` and `outputs` the object nodes of the node; `extra` for an
@@ -1238,7 +1239,10 @@ defmodule SdmapWebmap.Activity do
   defp classify(%{"kind" => "update", "variables" => [_ | _] = vs} = n, _env, _own),
     do: {:update, line(n), Enum.join(vs, ", ")}
 
-  defp classify(%{"kind" => "throw"} = n, _env, _own), do: {:throw, line(n)}
+  defp classify(%{"kind" => "throw"} = n, _env, _own), do: {:throw, line(n), n["error"]}
+
+  defp classify(%{"kind" => "receive"} = n, _env, _own), do: {:receive, line(n), nil}
+  defp classify(%{"kind" => "send"} = n, _env, _own), do: {:send, line(n), nil}
 
   defp classify(%{"kind" => "decision"} = n, _env, _own) do
     case n["condition"] do
@@ -2952,10 +2956,7 @@ defmodule SdmapWebmap.Activity do
       {:loop, line, text} ->
         ["loop", line, text, nil, ins, outs, nil]
 
-      {:throw, line} ->
-        ["throw", line, nil, nil, ins, outs, nil]
-
-      {kind, line, text} when kind in [:create, :end, :update] ->
+      {kind, line, text} when kind in [:create, :end, :update, :throw, :receive, :send] ->
         [kind_name(kind), line, text, nil, ins, outs, nil]
 
       {:action, line, label, n, effects} ->

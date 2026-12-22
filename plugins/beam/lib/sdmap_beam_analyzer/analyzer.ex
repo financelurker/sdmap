@@ -378,11 +378,12 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   end
 
   # The functions of a module's code, or a warning if it cannot be read.
+  # The code is read in a process of its own: the work in between does not
+  # grow the heap that holds the map (three times faster for a release).
   defp code(binary, language, key, ctx) do
     with {:ok, chunks} <- Chunks.read(binary),
          {:ok, atoms} <- Atoms.read(chunks),
-         {:ok, functions} <-
-           Code.read(chunks, atoms, control_flow: if(ctx.control_flow, do: language)) do
+         {:ok, functions} <- read_code(chunks, atoms, language, ctx) do
       {:ok, functions}
     else
       {:error, reason} ->
@@ -395,6 +396,12 @@ defmodule SdmapBeamAnalyzer.Analyzer do
            key
          )}
     end
+  end
+
+  defp read_code(chunks, atoms, language, ctx) do
+    fn -> Code.read(chunks, atoms, control_flow: if(ctx.control_flow, do: language)) end
+    |> Task.async()
+    |> Task.await(:infinity)
   end
 
   defp atom_name(%Module{language: :elixir, name: name}), do: "Elixir." <> name
