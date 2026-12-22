@@ -185,6 +185,38 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
            ]
   end
 
+  test "makes a component of each module with a behaviour of an OTP process or of the release" do
+    {:ok, c} = Analyzer.analyze(input())
+    artifact = by_key(c, "artifact", "artifact")
+    by_id = Map.new(c.elements, &{&1.id, &1})
+
+    components =
+      for %Element{type: "component"} = e <- c.elements,
+          do: {e.key, e.name, e.parent == artifact.id, e.layers, e.attributes}
+
+    # Exception, a behaviour of Elixir, makes no component of Greeter.Failure.
+    assert Enum.sort(components) == [
+             {"Greeter.Hello", "Greeter.Hello", true, ["otp"],
+              %{"framework" => "beam", "stereotypes" => ["greeter"], "behaviours" => ["Greeter"]}},
+             {"counter_server", "counter_server", true, ["otp"],
+              %{
+                "framework" => "beam",
+                "stereotypes" => ["gen_server"],
+                "behaviours" => ["gen_server"]
+              }}
+           ]
+
+    represents =
+      for l <- c.links,
+          l.type == "represents",
+          do: {by_id[l.from].key, by_id[l.to].type, by_id[l.to].key}
+
+    assert Enum.sort(represents) == [
+             {"Greeter.Hello", "unit", "Greeter.Hello"},
+             {"counter_server", "unit", "counter_server"}
+           ]
+  end
+
   test "gives each function with code its control flow, its calls naming function keys" do
     {:ok, c} = Analyzer.analyze(input())
     flow = fn key -> by_key(c, "function", key).attributes["control_flow"] end

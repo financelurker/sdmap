@@ -332,5 +332,52 @@ defmodule SdmapUml.ViewTest do
     end
   end
 
+  test "frames the components of behaviours by stereotype, before the other frames" do
+    artifact = Element.new("artifact", "s", "artifact", name: "release")
+    ns = Element.new("namespace", "s", "app/X", parent: artifact.id, layers: ["elixir"])
+
+    pairs =
+      for {key, stereotypes, behaviours} <- [
+            {"X.Analyzer", ["analyzer"], ["X.Behaviour"]},
+            {"X.Other", ["analyzer"], ["X.Behaviour"]},
+            {"X.Server", ["gen_server"], ["GenServer"]},
+            {"X.App", ["application"], ["Application"]},
+            {"X.Job", ["component"], nil}
+          ] do
+        unit = Element.new("unit", "s", key, parent: ns.id, layers: ["elixir"])
+        attributes = %{"framework" => "beam", "stereotypes" => stereotypes}
+
+        attributes =
+          if behaviours, do: Map.put(attributes, "behaviours", behaviours), else: attributes
+
+        component =
+          Element.new("component", "s", key,
+            name: key,
+            parent: artifact.id,
+            layers: ["otp"],
+            attributes: attributes
+          )
+
+        {[unit, component], Link.new("represents", component.id, unit.id)}
+      end
+
+    elements = [artifact, ns | Enum.flat_map(pairs, &elem(&1, 0))]
+    links = Enum.map(pairs, &elem(&1, 1))
+    view = %{name: "augmented", layers: ["elixir", "otp"], abstractions: ["otp"]}
+    {elements, links} = View.project(elements, links, view)
+    [app] = SdmapUml.diagrams(elements, links)
+
+    # An application lies in Setup and a component without behaviours in
+    # Components, as for Spring.
+    frames = for f <- app.children, do: {f.name, Enum.map(f.children, & &1.name)}
+
+    assert frames == [
+             {"Analyzers", ["X.Analyzer", "X.Other"]},
+             {"Gen servers", ["X.Server"]},
+             {"Setup", ["X.App"]},
+             {"Components", ["X.Job"]}
+           ]
+  end
+
   defp name(app, id), do: Enum.find_value(app.children, &(&1.id == id && &1.name))
 end

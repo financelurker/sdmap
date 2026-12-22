@@ -362,7 +362,10 @@ defmodule SdmapUml.Build do
 
   # Frames of components by stereotype: the first frame that names one of
   # a component's stereotypes holds it, the last one all others. The words
-  # are those frameworks commonly use; no framework is named.
+  # are those frameworks commonly use; no framework is named. Of the
+  # others, a component with `behaviours` (one that represents a module of
+  # an OTP release) lies in a frame of its first stereotype instead, before
+  # these frames.
   @frames [
     {"web", "Web", ~w(controller rest_controller controller_advice)},
     {"grpc", "gRPC", ~w(grpc_service)},
@@ -394,12 +397,18 @@ defmodule SdmapUml.Build do
       Enum.group_by(components, fn c ->
         stereotypes = Map.get(c.attributes, "stereotypes", [])
 
-        Enum.find_value(@frames, fn {key, _, words} ->
+        @frames
+        |> Enum.find_value(fn {key, _, words} ->
           (words == nil or Enum.any?(stereotypes, &(&1 in words))) && key
         end)
+        |> behaviour_frame(c, stereotypes)
       end)
 
-    for {key, name, _} <- @frames,
+    behaviour_frames =
+      for "behaviour-" <> stereotype = key <- framed |> Map.keys() |> Enum.sort(),
+          do: {key, plural(stereotype), nil}
+
+    for {key, name, _} <- behaviour_frames ++ @frames,
         members = Map.get(framed, key, []),
         extra = if(key == "setup", do: setup_frames, else: []),
         members != [] or extra != [] do
@@ -417,6 +426,28 @@ defmodule SdmapUml.Build do
 
       group(base <> "/components/" <> key, name, :package, nodes ++ extra, row: @rows[key])
     end
+  end
+
+  # The frame of a component with `behaviours` that no frame names: the
+  # one of its first stereotype, such as "Analyzers" for `analyzer`.
+  defp behaviour_frame("components", %{attributes: %{"behaviours" => [_ | _]}}, [first | _])
+       when is_binary(first),
+       do: "behaviour-" <> first
+
+  defp behaviour_frame(key, _component, _stereotypes), do: key
+
+  # "Analyzers" for `analyzer`, "Gen servers" for `gen_server`.
+  defp plural(stereotype) do
+    words = String.replace(stereotype, "_", " ")
+
+    plural =
+      cond do
+        String.ends_with?(words, ["s", "x", "z", "ch", "sh"]) -> words <> "es"
+        String.match?(words, ~r/[^aeiou]y$/) -> String.slice(words, 0..-2//1) <> "ies"
+        true -> words <> "s"
+      end
+
+    String.capitalize(plural)
   end
 
   # A frame for each technology's setup (key `setup <technology>`) with a

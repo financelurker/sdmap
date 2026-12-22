@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- BEAM components: a module that implements the behaviour of an OTP
+  process or application (`gen_server`, `GenServer`, `supervisor`,
+  `application`, …) or a behaviour of a unit of the map is represented by
+  a `component` in the new layer `otp`, with `framework: "beam"`, its
+  `behaviours` and `stereotypes` named after them (`gen_server`,
+  `analyzer` for `SdmapSdk.Analyzer`). The example of an OTP release
+  shows one.
 - BEAM calls on a module known only at run time (`module.run(x)`) lead
   to the callback of that name and arity: the only one of the behaviours
   in the map, or else the one of the calling unit's own behaviour. The

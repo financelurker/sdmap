@@ -310,7 +310,8 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
 `--view NAME` picks the view of the map a query sees, as in the web map:
 the configuration's `views`, or without them `augmented` (all
 abstractions: a Spring bean stands in for its class and the class's
-members) and `code` (no abstractions). Without `--view`, the first view
+members, a component of an OTP release for its module) and `code` (no
+abstractions). Without `--view`, the first view
 is used, so `augmented` for a map with abstractions. In every view, code
 is shown only if other code may use it: types and members that are
 `public` or `protected`, without synthetic and bridge methods, inside a

@@ -28,6 +28,7 @@ The elements follow the spec's
 | `namespace` | The module name prefixes of an application's modules |
 | `unit` | Each module, with its `kind` (module, struct, exception, protocol, implementation, behaviour), behaviours and source file |
 | `function` | Each function and macro, exported (`access: ["public"]`) or not (`["private"]`), and the body of each anonymous function (`kind: "anonymous"`, `access: ["private", "synthetic"]` as a Java lambda body, named such as `fn 0 in run/2`), with its first line; and each callback of a behaviour (`kind: "callback"`, no code), unless the behaviour has a function of that name and arity |
+| `component` (layer `otp`) | Each module with a behaviour of an OTP process or application (`gen_server`, `gen_statem`, `gen_event`, `supervisor`, `application`, and Elixir's `GenServer`, `Supervisor`, `DynamicSupervisor`, `Application`) or a behaviour that the release defines, keyed and named by the module. It `represents` the module, as a Spring bean its class, and its `stereotypes` name the behaviours: `gen_server`, `supervisor`, `application`, or for a behaviour of the release the last part of its name, such as `analyzer` for `SdmapSdk.Analyzer` |
 
 Each application gets a `depends_on` link to every application it needs
 that the release holds. Each function `calls` the functions of the map

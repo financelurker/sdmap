@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A module of an OTP release with the behaviour of an OTP process or
+  one of the release, such as an analyzer of SDMap, shows as a component
+  with its public functions as behaviours, framed by its behaviour
+  ("Analyzers", "Gen servers"), as a Spring bean does.
+
 - Activities show a call in Erlang or Elixir on a module known only at
   run time (`module.analyze(input)`) as the call of the callback that it
   is paired with by name, marked "(heuristic)", or as `?.type/0()` where
