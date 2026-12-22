@@ -10,7 +10,7 @@ between them) from a snapshot of its sources, offline and
 deterministically, and renders it into outputs. See the
 [README](README.md) and [`docs/`](docs/) for the concepts.
 
-The repository holds 38 separate Mix projects. Work in one project at a
+The repository holds 39 separate Mix projects. Work in one project at a
 time: read its `AGENTS.md` before you change it. Read other projects only
 when the change crosses into them.
 

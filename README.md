@@ -211,6 +211,7 @@ lockfile, license and changelog, and is released on its own.
 | [`libs/beam/`](libs/beam/) | `sdmap_beam` | Reader of BEAM files and of Erlang terms written as text, shared by plugins | AGPL-3.0-only |
 | [`libs/aspectj/`](libs/aspectj/) | `sdmap_aspectj` | Parser and matcher of AspectJ pointcut expressions, shared by plugins | AGPL-3.0-only |
 | [`libs/sql/`](libs/sql/) | `sdmap_sql` | Reader of SQL schema files and migrations, shared by plugins | AGPL-3.0-only |
+| [`libs/cypher/`](libs/cypher/) | `sdmap_cypher` | Reader of Cypher queries: the labels, relationship types and procedures they use | AGPL-3.0-only |
 | [`libs/html/`](libs/html/) | `sdmap_html` | Tolerant HTML parser with source positions and limits, shared by plugins | AGPL-3.0-only |
 | [`libs/xml/`](libs/xml/) | `sdmap_xml` | Reader of untrusted XML documents into a tree (no entities, no external DTDs, limits), shared by plugins | AGPL-3.0-only |
 | [`libs/spel/`](libs/spel/) | `sdmap_spel` | Parser of the Spring Expression Language with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
