@@ -97,26 +97,28 @@ defmodule SdmapSpring.JdbcModel do
   def parts(model, key), do: for({:part, p} <- members(model, key), do: p)
 
   @doc """
-  All parts of the aggregate of a class, each with its path from the root
-  and whether the first step of it is a collection; a class that contains
-  itself ends the path.
+  The parts of the aggregate of a class, each with its path from the root,
+  by way of the root's own parts that `through?` holds for. A class that
+  several fields refer to is listed for each, but what it contains only
+  once, so that the result grows with the classes, not with the paths
+  through them.
   """
-  @spec aggregate(t(), String.t()) :: [{String.t(), [String.t()], boolean()}]
-  def aggregate(model, root) do
-    for p <- parts(model, root),
-        {class, path} <- [{p.class, [p.field]} | below(model, p.class, [p.field], [root])],
-        do: {class, path, p.collection}
+  @spec aggregate(t(), String.t(), (part() -> boolean())) :: [{String.t(), [String.t()]}]
+  def aggregate(model, root, through? \\ fn _part -> true end) do
+    own = for p <- parts(model, root), through?.(p), do: {p.class, [p.field]}
+    reach(model, own, MapSet.new([root]))
   end
 
-  defp below(model, class, path, above) do
-    if class in above do
-      []
-    else
-      for p <- parts(model, class),
-          path = path ++ [p.field],
-          found <- [{p.class, path} | below(model, p.class, path, [class | above])],
-          do: found
-    end
+  defp reach(_model, [], _seen), do: []
+
+  defp reach(model, found, seen) do
+    {next, seen} =
+      Enum.flat_map_reduce(found, seen, fn {class, _path} = part, seen ->
+        if class in seen, do: {[], seen}, else: {[part], MapSet.put(seen, class)}
+      end)
+
+    below = for {class, path} <- next, p <- parts(model, class), do: {p.class, path ++ [p.field]}
+    found ++ reach(model, below, seen)
   end
 
   @doc ~S"""

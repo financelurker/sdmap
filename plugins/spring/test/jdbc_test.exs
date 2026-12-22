@@ -8,7 +8,7 @@ defmodule SdmapSpring.JdbcTest do
   import SdmapSpring.TestHelper
 
   alias SdmapSdk.Element
-  alias SdmapSpring.{Analyzer, JdbcModel}
+  alias SdmapSpring.{Analyzer, Java, JdbcModel}
 
   doctest JdbcModel
 
@@ -157,6 +157,32 @@ defmodule SdmapSpring.JdbcTest do
                 "named" => true,
                 "via" => [%{"entity" => @package <> "Category", "path" => "children"}]
               }}
+           ]
+  end
+
+  test "a class that many paths lead to is looked into once" do
+    types =
+      for i <- 0..40, into: %{} do
+        parts =
+          for name <- ["a", "b"], i < 40 do
+            %{"name" => name, "type" => "C#{i + 1}", "access" => [], "annotations" => []}
+          end
+
+        attributes = %{"kind" => "class", "super" => "java.lang.Object", "fields" => parts}
+        {"C#{i}", Element.new("unit", "app", "C#{i}", attributes: attributes)}
+      end
+
+    artifact = Element.new("artifact", "app", "app")
+    java = %Java{artifact: artifact, classes: types, types: types, methods_of: %{}, by_id: %{}}
+    aggregate = JdbcModel.aggregate(JdbcModel.read(java), "C0")
+
+    assert length(aggregate) == 80
+
+    assert Enum.take(aggregate, 4) == [
+             {"C1", ["a"]},
+             {"C1", ["b"]},
+             {"C2", ["a", "a"]},
+             {"C2", ["a", "b"]}
            ]
   end
 

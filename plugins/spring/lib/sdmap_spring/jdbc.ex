@@ -80,7 +80,7 @@ defmodule SdmapSpring.Jdbc do
     for(
       root <- roots,
       JdbcModel.table(model, root) != nil,
-      class <- [root | for({class, _, _} <- JdbcModel.aggregate(model, root), do: class)],
+      class <- [root | for({class, _path} <- JdbcModel.aggregate(model, root), do: class)],
       do: class
     )
     |> Enum.uniq()
@@ -237,14 +237,14 @@ defmodule SdmapSpring.Jdbc do
 
     named ++
       for entity <- loaded,
-          {class, path, true} <- JdbcModel.aggregate(ctx.model, entity),
+          {class, path} <- JdbcModel.aggregate(ctx.model, entity, & &1.collection),
           do: part(ctx, method, entity, {class, path}, "reads", %{})
   end
 
   # An access to all tables of an aggregate, and one to its root only.
   defp aggregate(ctx, method, entity, type, attrs) do
     root(ctx, method, entity, type, attrs) ++
-      for {class, path, _collection} <- JdbcModel.aggregate(ctx.model, entity),
+      for {class, path} <- JdbcModel.aggregate(ctx.model, entity),
           do: part(ctx, method, entity, {class, path}, type, attrs)
   end
 
