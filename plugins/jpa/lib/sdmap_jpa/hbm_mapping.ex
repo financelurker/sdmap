@@ -262,7 +262,7 @@ defmodule SdmapJpa.HbmMapping do
     do: column(a, table)
 
   defp property(%{name: "many-to-one"} = a, _file, _table),
-    do: [ann("ManyToOne", %{}), ann("JoinColumn", %{"name" => column_name(a)})]
+    do: [ann("ManyToOne", fetch(a)), ann("JoinColumn", %{"name" => column_name(a)})]
 
   defp property(%{name: "one-to-one"}, _file, _table), do: [ann("Transient", %{})]
 
@@ -273,7 +273,13 @@ defmodule SdmapJpa.HbmMapping do
   defp property(_a, _file, _table), do: nil
 
   defp key(%{name: "key-property"} = k), do: column(k)
-  defp key(k), do: [ann("ManyToOne", %{}), ann("JoinColumn", %{"name" => column_name(k)})]
+  defp key(k), do: [ann("ManyToOne", fetch(k)), ann("JoinColumn", %{"name" => column_name(k)})]
+
+  # Unlike JPA, these files load a to-one relation late by default.
+  defp fetch(a) do
+    eager? = a.attrs["lazy"] == "false" or a.attrs["fetch"] == "join"
+    %{"fetch" => %{"constant" => if(eager?, do: "EAGER", else: "LAZY")}}
+  end
 
   # The columns of a component's properties, as overrides of the
   # embeddable's.

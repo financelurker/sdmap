@@ -456,6 +456,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Loading objects through JPA also reads the tables of the associations
+  loaded with them (`EAGER`, the default of `@ManyToOne` and `@OneToOne`),
+  with the path to them (`via`).
 - Saving and removing objects through JPA also writes the join and
   collection tables of their entity (`@ManyToMany`, `@ElementCollection`
   …), and cascades along every association the `jpa` analyzer finds: also

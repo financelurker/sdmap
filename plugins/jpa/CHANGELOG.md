@@ -128,7 +128,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- An entity names its associations that cascade or remove orphans
+- An entity names its associations that cascade, remove orphans or load
+  with it (`fetch`)
   (`associations` of the attribute `jpa`), from annotations on fields and
   getters, in embeddables, Hibernate's `@Cascade` and `orm.xml`.
 - `orm.xml` and the files that `persistence.xml` names are found where

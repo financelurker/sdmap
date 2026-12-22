@@ -655,10 +655,11 @@ On an entity class it adds the layer `jpa` and the attribute `jpa` with
 `named_queries`: its named queries, each with `name` and either `query`
 (JPQL, or SQL with `native: true`) or `procedure` (a stored procedure),
 sorted by name. `associations` lists its associations that pass changes
-on to the entity at the other end, sorted by `field` (its path, for one in
-an embedded object), each with `target` (the class at the other end),
-`cascade` (`ALL`, `MERGE`, `PERSIST`, `REMOVE`, sorted) and
-`orphan_removal: true`, where it has them.
+on to the entity at the other end or load it with the entity, sorted by
+`field` (its path, for one in an embedded object), each with `target` (the
+class at the other end; none for an element collection), `cascade` (`ALL`,
+`MERGE`, `PERSIST`, `REMOVE`, sorted), `orphan_removal: true` and
+`fetch: EAGER`, where it has them.
 
 Its `maps` links carry the attribute `fields`: each mapped field of the
 entity and the column it is stored in (for a to-one relation, its join
@@ -823,7 +824,9 @@ has it, a bulk update, native SQL or JDBC does not. An access that JPA
 cascades to the entities its associations reach (`cascade`,
 `orphanRemoval`) also writes their tables, each with a `lifecycle` of
 the events cascaded to them. It also writes the join and collection
-tables of the entities it changes, without a `lifecycle`. Readers run the
+tables of the entities it changes, without a `lifecycle`. An access that
+loads an entity also `reads` the tables of what JPA loads with it (`fetch`
+`EAGER`), with `via` and, for an entity, a `lifecycle`. Readers run the
 callbacks of an access only from its `lifecycle`; an access without it
 sets off none.
 

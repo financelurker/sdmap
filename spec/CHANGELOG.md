@@ -29,7 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   language (`case :ok, :error`), and conditions on the function's
   arguments as `arg1` (`Arg1` in Erlang). No change to the schema.
 - The attribute `jpa` of an entity names its associations that cascade
-  changes or remove orphans (`associations`). No change to the schema.
+  changes, remove orphans or load with the entity (`associations`). No
+  change to the schema.
 - Graph databases: technology `neo4j`, whose `dataset`s are the nodes with
   a label (`(:Movie)`) and the relationships of a type (`[:ACTED_IN]`), and
   whose `operation`s are procedures, and the attribute `graph` with their

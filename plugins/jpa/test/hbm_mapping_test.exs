@@ -97,7 +97,7 @@ defmodule SdmapJpa.HbmMappingTest do
 
     assert short(e.attributes["shop"]) == [
              {"Id", %{}},
-             {"ManyToOne", %{}},
+             {"ManyToOne", %{"fetch" => %{"constant" => "LAZY"}}},
              {"JoinColumn", %{"name" => "shop_ref"}}
            ]
 

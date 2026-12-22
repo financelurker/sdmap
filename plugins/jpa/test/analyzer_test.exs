@@ -416,10 +416,12 @@ defmodule SdmapJpa.AnalyzerTest do
 
   defp cascade(names), do: for(n <- names, do: %{"enum" => "CascadeType", "constant" => n})
 
+  defp fetch(name), do: %{"enum" => "FetchType", "constant" => name}
+
   @order "io.sdmap.shop.order.PurchaseOrder"
   @account "io.sdmap.shop.order.CustomerAccount"
 
-  test "an entity names the associations that cascade, also Hibernate's and those embedded" do
+  test "an entity names the associations that cascade or load with it, also embedded ones" do
     embeddable = "io.sdmap.shop.order.OrderAudit"
     hibernate = "org.hibernate.annotations.Cascade"
     to_one = &%{"name" => &1, "type" => @account, "annotations" => &2}
@@ -429,9 +431,13 @@ defmodule SdmapJpa.AnalyzerTest do
         %{key: @order} = e ->
           fields = [
             to_one.("plain", [jpa("ManyToOne")]),
-            to_one.("detached", [jpa("ManyToOne", %{"cascade" => cascade(["DETACH"])})]),
+            to_one.("lazy", [
+              jpa("ManyToOne", %{"cascade" => cascade(["DETACH"]), "fetch" => fetch("LAZY")})
+            ]),
+            to_one.("tags", [jpa("ElementCollection", %{"fetch" => fetch("EAGER")})]),
+            to_one.("notes", [jpa("ElementCollection")]),
             to_one.("own", [
-              jpa("ManyToOne"),
+              jpa("ManyToOne", %{"fetch" => fetch("LAZY")}),
               %{"type" => hibernate, "values" => %{"value" => cascade(~w(SAVE_UPDATE DELETE))}}
             ]),
             %{"name" => "details", "type" => embeddable, "annotations" => []}
@@ -455,11 +461,20 @@ defmodule SdmapJpa.AnalyzerTest do
           e
       end)
 
-    assert %{"field" => "details.payer", "orphan_removal" => true, "target" => @account} in found
+    assert %{
+             "fetch" => "EAGER",
+             "field" => "details.payer",
+             "orphan_removal" => true,
+             "target" => @account
+           } in found
+
+    # To-one relations load with the entity by default, collections do not.
+    assert %{"fetch" => "EAGER", "field" => "plain", "target" => @account} in found
+    assert %{"fetch" => "EAGER", "field" => "tags"} in found
 
     assert %{"cascade" => ~w(MERGE PERSIST REMOVE), "field" => "own", "target" => @account} in found
 
-    refute Enum.any?(found, &(&1["field"] in ["plain", "detached"]))
+    refute Enum.any?(found, &(&1["field"] in ["lazy", "notes"]))
   end
 
   test "an association annotated on the getter cascades" do
@@ -480,7 +495,12 @@ defmodule SdmapJpa.AnalyzerTest do
     jpa = Enum.find(c.enrichments, &(&1.element == unit.id)).attributes["jpa"]
 
     assert jpa["associations"] == [
-             %{"cascade" => ["ALL"], "field" => "owner", "target" => @account}
+             %{
+               "cascade" => ["ALL"],
+               "fetch" => "EAGER",
+               "field" => "owner",
+               "target" => @account
+             }
            ]
   end
 

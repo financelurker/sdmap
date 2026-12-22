@@ -281,7 +281,8 @@ so that what a listener writes counts as an effect; a bulk update or
 JDBC runs none. Saving or removing an entity also does so to the
 entities its associations cascade to (`cascade = ALL`, `orphanRemoval`):
 saving an Order writes its lines' table and runs their callbacks;
-loading does not cascade. The join and collection tables of its to-many
+loading reads the tables of the associations loaded with the entity
+(`EAGER`, the default of `@ManyToOne` and `@OneToOne`). The join and collection tables of its to-many
 fields (`@ManyToMany`, `@ElementCollection`) are written with it. Hibernate Envers writes the audit table of the entity
 that changes (`orders_AUD`) and `REVINFO`; saving an Order does not
 reach the audit tables of other entities. Sequence diagrams and the activities and sequences of
