@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapBeam.ControlFlow`: the control flow of a function as a graph in
+  the terms of a UML activity, in the format of `control_flow` in the
+  specification: calls, the creation of anonymous functions, decisions
+  from tests, `select_val` and `select_tuple_arity`, returns, throws
+  (`raise`, `erlang:error/exit/throw`), merges, and the code a `try` or
+  `catch` protects as regions. Conditions on constants, types and
+  patterns are named, with the function's arguments as `arg1` (`Arg1` in
+  Erlang); others are computed. Paths to failures that the compiler adds
+  when no clause matches are left out, and the test of a string
+  interpolation is a plain call of `to_string`. At most 500 nodes.
+- `SdmapBeam.Code.read/3` with `control_flow: :elixir` or `:erlang`
+  decodes all instructions and adds each function's `control_flow`.
 - `SdmapBeam.Code.read/2`: the functions of a module in the order of its
   code, with their first lines and their calls: local, of other modules
   (`ImpT`) and the creation of anonymous functions (`FunT`). Decodes the
