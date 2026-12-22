@@ -58,6 +58,9 @@ Synthetic functions (attribute `access` with `synthetic`, such as the body
 of a Java lambda or of an anonymous Elixir function) open from the
 function that creates them, not on their own.
 
+The `jar` analyzer (Java bytecode) and the `beam` analyzer (Erlang and
+Elixir releases) provide all three.
+
 To check the result, build the map with only your analyzer and open the
 web map: the panel of a function with a control flow offers **Show
 activity**. The JSON output shows the `control_flow` attribute as the

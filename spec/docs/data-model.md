@@ -203,8 +203,8 @@ is not listed.
 
 #### Control flow
 
-`control_flow` is the control flow of a method with code, as a graph in
-the terms of a UML activity, so that viewers can draw the method as an
+`control_flow` is the control flow of a method or function with code, as
+a graph in the terms of a UML activity, so that viewers can draw it as an
 activity diagram. It holds:
 
 - `nodes`: the steps of the method in the order of the code. A node is
@@ -214,20 +214,22 @@ activity diagram. It holds:
   |---|---|---|
   | `initial` | initial node; always the first node | |
   | `final` | activity final node; the last node, unless the graph is truncated | |
-  | `call` | call behavior action | `method`: the key of the method the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda or method reference; `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)) |
+  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function; `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)) |
   | `create` | create object action | `class`; `method`: the constructor, if known; `from` (see [Data flow](#data-flow-of-calls)) |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field` |
   | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
   | `decision` | decision node | `condition`, or `computed: true`; `for_each` at the head of a loop over elements (see below) |
   | `merge` | merge node, where flows join, such as the head of a loop | |
-  | `throw` | raise exception action | |
+  | `throw` | raise exception action: a `throw`, or in Erlang and Elixir a `raise` or a call of `erlang:error`, `exit` or `throw` | |
   | `return` | the end of a path; its edge leads to `final` | `value`: what the method returns there, if it returns a value (see [Data flow](#data-flow-of-calls)) |
 
   Every node but `initial`, `final` and `merge` has the source `line`
-  where the class file records line numbers.
+  where the file records line numbers.
 - `edges`: the control flow, each from the node `from` to the node `to`,
   sorted by `from`, `to` and `guard`. The edges out of a decision have a
-  `guard`: `true` and `false`, or `case 1, 2` and `default` after a switch.
+  `guard`: `true` and `false`, or `case 1, 2` and `default` after a switch
+  or another test of one value against several, with the values written
+  as the language writes them (`case :ok, :error` in Elixir).
 - `regions`: the protected ranges of the code, as interruptible regions:
   the `nodes` in the range (sorted), the node `handler` where its exception
   handler starts, and the `exception` class it catches, or `any` for a
@@ -299,11 +301,23 @@ a call, written as in `condition`), each only where the code names it.
 The calls that walk the elements (`iterator()`, `hasNext()`, `next()`)
 stay in the flow; viewers can hide them behind the loop.
 
+A BEAM file has no names of local variables. For Erlang and Elixir
+functions, a condition is named where a value is compared with a constant
+or tested for a type or a pattern, in the notation of the module's
+language: the value is the function's argument as it came in, written
+`arg1`, `arg2`, … (`Arg1` in Erlang), such as `arg1 == :ok`,
+`is_map(arg1)` or `match?({:ok, _}, arg1)`, or is left out where it is
+another value (`== :ok`, `{:ok, _}`). Any other condition is `computed`.
+
 Static analysis gives every path through a method, not the path taken at
 run time. It cannot tell which implementation a call through an interface
 reaches, and it shows an exception only where the method throws it or a
 region catches it. The `jar` analyzer reads `control_flow` from bytecode;
 code that javac copies, such as a `finally` block, appears once per copy.
+The `beam` analyzer reads it from the code of BEAM files; paths that end
+in a failure the compiler adds when no clause matches (`function_clause`,
+`case_clause`, `badmatch` and the like) are left out, so that a decision
+keeps only its other ways.
 
 ### Attributes of BEAM elements
 

@@ -14,7 +14,7 @@ loaded.
 | Plugin | Type | Does |
 |---|---|---|
 | `SdmapBeamAnalyzer.Connector` | connector `otp_release` | Delivers the files of a release folder that describe its applications and modules |
-| `SdmapBeamAnalyzer.Analyzer` | analyzer `beam` | Builds the release's elements and the links between its applications |
+| `SdmapBeamAnalyzer.Analyzer` | analyzer `beam` | Builds the release's elements, the links between them and the control flow of its functions |
 
 ## What it finds
 
@@ -35,6 +35,14 @@ that its code calls by name and the anonymous functions it creates, in
 the order of the code; the calls in other functions that the compiler
 generates count for the function that calls them.
 
+Each function with code gets the attribute `control_flow`: its control
+flow read from the code, as a graph in the terms of a UML activity
+(calls, anonymous functions, decisions with their conditions where they
+can be named, merges, raises, `try` regions; see the
+[data model](../../spec/docs/data-model.md#control-flow) and
+`SdmapBeam.ControlFlow`). It makes the map larger; the option
+`"control_flow": false` leaves it out.
+
 A file that cannot be read, a module that two applications hold and a
 module that its application does not list are reported as warnings; the
 rest of the release is still mapped. A module whose code cannot be read
@@ -54,7 +62,7 @@ configuration file:
 It reads only `releases/start_erl.data`, `releases/*/*.rel` and
 `lib/*/ebin/*.app|*.beam`, never the runtime or `priv/`. A symbolic link
 among them is an error. The analyzer starts on its own for every
-`otp_release` source and has no options.
+`otp_release` source; its only option is `control_flow` (see above).
 
 ## Test fixture
 
