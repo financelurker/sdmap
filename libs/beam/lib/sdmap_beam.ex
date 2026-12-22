@@ -8,11 +8,13 @@ defmodule SdmapBeam do
 
   | Module | Reads |
   |---|---|
-  | `SdmapBeam.Module` | What a BEAM file says about its module: name, language, kind, behaviours, functions and macros, source file |
+  | `SdmapBeam.Module` | What a BEAM file says about its module: name, language, kind, behaviours, functions and macros, callbacks, source file |
   | `SdmapBeam.Chunks` | The chunks of a BEAM file |
   | `SdmapBeam.Atoms` | The atom table (`AtU8`, `Atom`) |
   | `SdmapBeam.Exports` | The exported functions (`ExpT`) |
   | `SdmapBeam.Code` | The functions of a module and the calls in their code (`Code`, `ImpT`, `FunT`) |
+  | `SdmapBeam.Callbacks` | The callbacks of a behaviour, from `behaviour_info/1` |
+  | `SdmapBeam.Literals` | The literal table (`LitT`) |
   | `SdmapBeam.Lines` | The source files and line numbers that the `Line` chunk records |
   | `SdmapBeam.Term` | Erlang's external term format, as in the `Attr` chunk |
   | `SdmapBeam.TermText` | Erlang terms written as text, as in `.app` and `.rel` files |

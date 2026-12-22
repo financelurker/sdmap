@@ -100,6 +100,32 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
            ]
   end
 
+  test "maps the callbacks of behaviours and links the functions that implement them" do
+    {:ok, c} = Analyzer.analyze(input())
+    keys = Map.new(c.elements, &{&1.id, &1.key})
+
+    assert by_key(c, "function", "Greeter#greet/1").attributes == %{
+             "kind" => "callback",
+             "name" => "greet",
+             "arity" => 1,
+             "access" => ["public"]
+           }
+
+    assert by_key(c, "function", "Greeter#behaviour_info/1") == nil
+
+    # A protocol's function has code: its implementations override it.
+    # Erlang/OTP's gen_server is not in the map.
+    links =
+      for l <- c.links,
+          l.type in ["implements", "overrides"],
+          do: {l.type, keys[l.from], keys[l.to]}
+
+    assert Enum.sort(links) == [
+             {"implements", "Greeter.Hello#greet/1", "Greeter#greet/1"},
+             {"overrides", "Greeter.Size.List#size/1", "Greeter.Size#size/1"}
+           ]
+  end
+
   test "gives each function with code its control flow, its calls naming function keys" do
     {:ok, c} = Analyzer.analyze(input())
     flow = fn key -> by_key(c, "function", key).attributes["control_flow"] end

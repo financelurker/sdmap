@@ -232,6 +232,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The panel's lists of links name the class or module of each method or
+  function they lead to, so that the functions that implement one
+  callback, or methods of one name, can be told apart.
 - A branch of an activity that ends (in an error, a return or the end)
   stands beside the decision, and the way on goes straight down instead
   of round it and on from below its end.

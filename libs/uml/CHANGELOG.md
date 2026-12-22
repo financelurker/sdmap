@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A BEAM behaviour is a class with the stereotype «behaviour»; its
+  callbacks are operations with the stereotype «callback», optional ones
+  with the property `{optional}`.
+
 - `SdmapUml.DataModel` shows a graph database too: the kinds of nodes and
   relationships that a `dataset` with the attribute `graph` is connected
   to, and the classes stored in them. The component diagram lists them in

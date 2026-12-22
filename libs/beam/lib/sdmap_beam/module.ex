@@ -5,17 +5,18 @@ defmodule SdmapBeam.Module do
   @moduledoc """
   What a BEAM file says about its module, as the specification's
   "Attributes of BEAM elements" uses it: its name and language, its kind,
-  its behaviours, its functions and macros, and its source file.
+  its behaviours, its functions and macros, the callbacks it declares if
+  it is a behaviour, and its source file.
 
   Module names are written as in Elixir source: `Elixir.SdmapCore.Build`
   as `SdmapCore.Build`, an Erlang module by its name, and an Erlang
   module whose name begins with an upper case letter with a leading `:`.
   """
 
-  alias SdmapBeam.{Atoms, Chunks, Exports, Lines, Term}
+  alias SdmapBeam.{Atoms, Callbacks, Chunks, Exports, Lines, Term}
 
   @enforce_keys [:name, :language, :kind, :behaviours, :functions]
-  defstruct [:name, :language, :kind, :behaviours, :functions, :source_file]
+  defstruct [:name, :language, :kind, :behaviours, :functions, :source_file, callbacks: []]
 
   @typedoc "A function or macro, by its name and arity as written in the source."
   @type function_info :: %{name: String.t(), arity: non_neg_integer(), kind: :function | :macro}
@@ -24,8 +25,10 @@ defmodule SdmapBeam.Module do
   A module: `name` as written in Elixir source, `language` `:elixir` or
   `:erlang`, `kind` as the specification defines it, `behaviours` sorted,
   `functions` the exported functions and macros other than those the
-  compiler generates, sorted by name, then arity, and `source_file`
-  (`nil` unless the `Line` chunk records exactly one relative path).
+  compiler generates, sorted by name, then arity, `callbacks` those of a
+  module that exports `behaviour_info/1` (`SdmapBeam.Callbacks`), and
+  `source_file` (`nil` unless the `Line` chunk records exactly one
+  relative path).
   """
   @type t :: %__MODULE__{
           name: String.t(),
@@ -33,6 +36,7 @@ defmodule SdmapBeam.Module do
           kind: String.t(),
           behaviours: [String.t()],
           functions: [function_info()],
+          callbacks: [Callbacks.callback()],
           source_file: String.t() | nil
         }
 
@@ -43,7 +47,7 @@ defmodule SdmapBeam.Module do
           | {:missing_chunk, String.t()}
           | {:attributes, Term.reason()}
 
-  @generated [{"module_info", 0}, {"module_info", 1}, {"__info__", 1}]
+  @generated [{"module_info", 0}, {"module_info", 1}, {"__info__", 1}, {"behaviour_info", 1}]
 
   @doc "Reads the module of a BEAM file."
   @spec read(binary()) :: {:ok, t()} | {:error, reason()}
@@ -60,6 +64,7 @@ defmodule SdmapBeam.Module do
          kind: kind(exports),
          behaviours: behaviours(attributes),
          functions: functions(exports),
+         callbacks: callbacks(chunks, atoms, exports),
          source_file: source_file(files)
        }}
     end
@@ -120,6 +125,10 @@ defmodule SdmapBeam.Module do
       name(module)
     end
     |> Enum.sort()
+  end
+
+  defp callbacks(chunks, atoms, exports) do
+    if {"behaviour_info", 1} in exports, do: Callbacks.read(chunks, atoms), else: []
   end
 
   defp functions(exports) do

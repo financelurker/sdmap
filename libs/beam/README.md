@@ -12,11 +12,14 @@ describes it.
 
 | Function | Reads |
 |---|---|
-| `SdmapBeam.Module.read/1` | What a BEAM file says about its module: its name as written in Elixir source, its language, its kind (`module`, `behaviour`, `protocol`, `implementation`, `struct`, `exception`), its behaviours, its exported functions and macros, and its source file |
+| `SdmapBeam.Module.read/1` | What a BEAM file says about its module: its name as written in Elixir source, its language, its kind (`module`, `behaviour`, `protocol`, `implementation`, `struct`, `exception`), its behaviours, its exported functions and macros, its callbacks if it is a behaviour, and its source file |
 | `SdmapBeam.Chunks.read/1` | The chunks of a BEAM file |
 | `SdmapBeam.Atoms.read/1` | The atom table (`AtU8`, `Atom`) |
 | `SdmapBeam.Exports.read/2` | The exported functions (`ExpT`) |
 | `SdmapBeam.Code.read/3` | The functions of a module, their first lines and the calls in their code, from the `Code`, `ImpT`, `FunT` and `Line` chunks; with `control_flow:`, also their control flow |
+| `SdmapBeam.Code.instructions/3` | The instructions of one function |
+| `SdmapBeam.Callbacks.read/2` | The callbacks of a behaviour, optional ones and macros, from the code of `behaviour_info/1` and the literals it returns |
+| `SdmapBeam.Literals.read/1` | The literal table (`LitT`), uncompressed or inflated with zlib up to the size it states, at most 64 MiB |
 | `SdmapBeam.ControlFlow.build/2` | The control flow of a function as a graph in the terms of a UML activity, as the specification's `control_flow` |
 | `SdmapBeam.Lines.files/1` | The source files that the `Line` chunk records |
 | `SdmapBeam.Lines.items/1` | The line numbers that the `Line` chunk records |

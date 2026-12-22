@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- BEAM callbacks: each callback of a behaviour is a `function` with the
+  `kind` `callback` (with `optional` and `macro` where they apply), and
+  an exported function `implements` the callback of the same name and
+  arity of its unit's behaviours, or `overrides` the behaviour's
+  function of that name. `behaviour_info/1` has no element. The example
+  of an OTP release shows a behaviour.
 - Control flow nodes `send` (send signal action) and `receive` (accept
   event action) for Erlang and Elixir, with the guards `message` and
   `after 5000` on the edges out of a `receive`.

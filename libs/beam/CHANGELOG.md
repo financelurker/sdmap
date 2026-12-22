@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapBeam.Module.read/1` reads the `callbacks` of a behaviour, with
+  optional ones and macros, from the code of its `behaviour_info/1`
+  (`SdmapBeam.Callbacks`), and no longer lists `behaviour_info/1` among
+  its functions. `SdmapBeam.Literals.read/1` reads the literal table
+  (`LitT`), uncompressed as Erlang/OTP 28 and later write it or inflated
+  with zlib in bounded steps; `SdmapBeam.Code.instructions/3` returns the
+  instructions of one function.
+
 - `SdmapBeam.ControlFlow` builds `receive` and `send` nodes, ends paths
   that fail with an error the compiler adds (no clause or pattern
   matches) in a `throw` with its `error` instead of leaving them out,

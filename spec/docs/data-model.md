@@ -361,7 +361,7 @@ with an upper case letter is written with a leading `:`, such as
 | `library` | `path:` and the path of the application's folder in the release, such as `path:lib/sdmap_core-0.1.0` | `path`, `application`, `version`, `description` (from the `.app` file), `applications` (the applications it needs, from `applications` and `included_applications`, sorted), `otp: true` for an application that Erlang/OTP or Elixir ships, such as `kernel` or `logger`; layer `libraries` |
 | `namespace` | the application, `/`, and the module name up to its last `.`, such as `sdmap_core/SdmapCore.Query`; `(default namespace)` after the `/` for a module name without `.` | none |
 | `unit` | the module name, such as `SdmapCore.Build` | `kind` (see below), `behaviours` (the modules named by its `behaviour` attributes, sorted), `source_file` (the path of the source file that the `Line` chunk records, left out if it is absolute) |
-| `function` | module name, `#`, function name, `/` and arity, such as `SdmapCore.Build#run/2` | `kind` (`function`, `macro` or `anonymous`), `name`, `arity`, `access` (`["public"]` if the module exports it, else `["private"]`; `["private", "synthetic"]` for the body of an anonymous function, as for the body of a Java lambda), `line` (its first line, from the `Line` and `Code` chunks) |
+| `function` | module name, `#`, function name, `/` and arity, such as `SdmapCore.Build#run/2` | `kind` (`function`, `macro`, `anonymous` or `callback`), `name`, `arity`, `access` (`["public"]` if the module exports it, else `["private"]`; `["private", "synthetic"]` for the body of an anonymous function, as for the body of a Java lambda), `line` (its first line, from the `Line` and `Code` chunks); for a callback `optional: true` if the behaviour declares it optional and `macro: true` for a macro callback |
 
 The `kind` of a unit follows from the functions that the module exports,
 in this order: `protocol` if it exports `__protocol__/1`;
@@ -379,8 +379,25 @@ function it is written in, such as `-run/2-fun-0-` for the first one in
 such as `SdmapCore.Build#-run/2-fun-0-/2` (its arity counts the values
 it captures too), and the name `fn 0 in run/2` (with the macro's name
 and arity for one in a macro). Other functions that the compiler
-generates, `module_info/0`, `module_info/1`, `__info__/1` and the other
-ones whose name begins with `-`, have no element.
+generates, `module_info/0`, `module_info/1`, `__info__/1`,
+`behaviour_info/1` and the other ones whose name begins with `-`, have
+no element.
+
+A behaviour declares callbacks (`@callback` and `@macrocallback` in
+Elixir, `-callback` in Erlang), which the compiler records only in the
+code of `behaviour_info/1`. Each callback is a `function` of the
+behaviour's unit with the `kind` `callback`, `access: ["public"]` and no
+`line`, since it has no code; a macro callback has the name and arity as
+written in the source. A behaviour that has a function of the same name
+and arity as a callback, as a protocol has for each of its functions,
+gets no element for that callback.
+
+An exported function `implements` the callback of the same name, arity
+and kind (function or macro) of each behaviour of its unit that the map
+holds; where the behaviour has a function with code instead, the link is
+[`overrides`](#overriding-and-implementing). A behaviour outside the map,
+such as `gen_server` or Elixir's `Exception`, stays in the unit's
+`behaviours` but has no elements, so it gets no link.
 
 A function's `calls` links lead to the functions of the map that its
 code calls by name, locally or in another module (such as
