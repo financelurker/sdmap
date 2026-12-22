@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each, through `nested`, for the progress bars of `sdmap run`; its result
   does not depend on it.
 
+- Spring Data Neo4j (`SdmapSpring.Neo4j`): the labels, relationship types
+  and procedures of the graph database (technology `neo4j`), the classes
+  that map to them, and what repositories, `Neo4jTemplate` and
+  `Neo4jClient` read, write and call. Its repositories no longer give the
+  warning `unsupported_data_store`; a query that cannot be read gives
+  `unresolved_cypher`.
+
 - Served `http` operations record their path variables with the types
   of the handlers' `@PathVariable` parameters (`http.variables`).
 - `EntityManager` named queries are also found among the named queries

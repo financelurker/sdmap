@@ -258,6 +258,7 @@ defmodule SdmapSpring.Analyzer do
       "injects",
       "intercepts",
       "listens",
+      "maps:neo4j",
       "function.spring",
       "operation",
       "publishes",
@@ -373,12 +374,21 @@ defmodule SdmapSpring.Analyzer do
 
     {:ok,
      %Contribution{
-       elements: Enum.flat_map(results, & &1.elements),
+       elements: elements(Enum.flat_map(results, & &1.elements)),
        links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
        enrichments: Enum.flat_map(results, & &1.enrichments),
        diagnostics: Enum.flat_map(results, & &1.diagnostics)
      }}
   end
+
+  # Modules of one application may each know a part of its graph database.
+  defp elements(all) do
+    {graph, others} = Enum.split_with(all, &neo4j?/1)
+    others ++ SdmapCypher.Contracts.merge(graph)
+  end
+
+  defp neo4j?(%{attributes: %{"contract" => %{"technology" => "neo4j"}}}), do: true
+  defp neo4j?(_element), do: false
 
   defp analyze_artifact(java, read, limits, links, elements, step) do
     source = java.artifact.source

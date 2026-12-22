@@ -29,11 +29,21 @@ defmodule SdmapCypher.MixProject do
 
   defp deps do
     [
+      {:sdmap_spec, sdmap_dep("spec", "~> 0.0.0-dev")},
+      {:sdmap_sdk, sdmap_dep("sdk", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},
       {:stream_data, "~> 1.4", only: :test}
     ]
+  end
+
+  # Sibling projects in this repository are path dependencies during
+  # development, named by their folder relative to the repository root. Set
+  # SDMAP_HEX=1 to resolve them from Hex instead, which is required when
+  # publishing, because Hex packages cannot depend on paths.
+  defp sdmap_dep(dir, requirement) do
+    if System.get_env("SDMAP_HEX") == "1", do: requirement, else: [path: "../../#{dir}"]
   end
 
   defp package do
