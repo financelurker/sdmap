@@ -17,6 +17,10 @@ permissions:
 
 env:
   MIX_ENV: test
+  # Up to Elixir 1.20, a build can wait for its own lock forever when the system
+  # gives it the same port twice. Each job runs one build at a time, so it needs
+  # no lock.
+  MIX_OS_CONCURRENCY_LOCK: "0"
 
 jobs:
   project:
