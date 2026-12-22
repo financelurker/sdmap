@@ -31,6 +31,11 @@ defmodule SdmapUml.Structure.Route do
   boxes beside them allows, in the order of where they come from and go
   to, so that they cross as little as possible.
 
+  **Easing.** The cheapest path hugs the obstacles. At the end each part
+  between the stubs moves on to twice the clearance from the boxes beside
+  it, or to the middle where they are closer together, unless that brings
+  it too close to another line or makes it cross more of them.
+
   The result is a pure function of the boxes and the requests.
   """
 
@@ -97,10 +102,77 @@ defmodule SdmapUml.Structure.Route do
 
     # Parts are spread along one axis at a time, so a line's parts can
     # together move into a box; such a line keeps its route unspread.
-    Map.new(nudged, fn {key, points} ->
+    nudged
+    |> Map.new(fn {key, points} ->
       if into_box?(points, boxes) and not into_box?(routes[key], boxes),
         do: {key, routes[key]},
         else: {key, points}
+    end)
+    |> ease(boxes, Keyword.get(opts, :avoid, []), 2 * c, spacing)
+  end
+
+  ## Easing
+
+  # Each inner part, line by line, moves away from the boxes beside it,
+  # in a few rounds, since a line that moves makes room for others.
+  defp ease(routes, boxes, avoid, wanted, spacing) do
+    keys = routes |> Map.keys() |> Enum.sort()
+
+    for _ <- 1..3, key <- keys, reduce: routes do
+      routes ->
+        others = Enum.flat_map(avoid ++ Map.values(Map.delete(routes, key)), &parts/1)
+
+        Map.update!(routes, key, fn points ->
+          1..(length(points) - 3)//1
+          |> Enum.reduce(points, &ease_part(&2, &1, boxes, others, wanted, spacing))
+          |> simplify()
+        end)
+    end
+  end
+
+  # The part from point k on goes to the nearest place that is `wanted`
+  # away from the boxes, or the middle between them, and the spacing away
+  # from the lines beside it, on either side of them. It stays if at all
+  # such places the line would run into a box or cross more lines.
+  defp ease_part(points, k, boxes, others, wanted, spacing) do
+    {axis, at, lo, hi} = points |> Enum.slice(k, 2) |> parts() |> hd()
+    {box_lo, box_hi} = room(axis, at, lo, hi, boxes, div(wanted, 2))
+    beside = for {^axis, a, l, h} <- others, l < hi and h > lo, do: a
+    margin = min(wanted, div(box_hi - box_lo, 2))
+    {low, high} = {box_lo + margin, box_hi - margin}
+    before = crossings(points, others)
+
+    [at |> max(low) |> min(high) | Enum.flat_map(beside, &[&1 - spacing, &1 + spacing])]
+    |> Enum.filter(fn to ->
+      to in low..high//1 and Enum.all?(beside, &(abs(&1 - to) >= spacing))
+    end)
+    |> Enum.sort_by(&{abs(&1 - at), &1})
+    |> Enum.find_value(points, fn to ->
+      move = {axis, to - at}
+
+      moved =
+        points |> List.update_at(k, &shift(&1, move)) |> List.update_at(k + 1, &shift(&1, move))
+
+      if not into_box?(moved, boxes) and crossings(moved, others) <= before, do: moved
+    end)
+  end
+
+  # The parts of a line: the axis each runs along, where, and its span.
+  defp parts(points) do
+    for [{x1, y1}, {x2, y2}] <- Enum.chunk_every(points, 2, 1, :discard) do
+      if x1 == x2,
+        do: {:v, x1, min(y1, y2), max(y1, y2)},
+        else: {:h, y1, min(x1, x2), max(x1, x2)}
+    end
+  end
+
+  defp crossings(points, others) do
+    own = parts(points)
+
+    Enum.sum_by(others, fn {axis, at, lo, hi} ->
+      Enum.count(own, fn {a, t, l, h} ->
+        a != axis and l <= at and at <= h and lo <= t and t <= hi
+      end)
     end)
   end
 

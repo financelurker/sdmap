@@ -148,6 +148,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The lines of class diagrams and data models run twice as far from the
+  boxes they pass, or down the middle where the boxes are closer
+  together, and boxes side by side stand further apart, so that two lines
+  fit between them.
 - The contracts a behaviour uses through the methods it calls are found
   from the strongly connected components of the calls, once for all
   methods, instead of by a search for each method; the diagrams are the
