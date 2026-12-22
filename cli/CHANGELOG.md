@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The CLI bundles the connector and analyzer `maven`, which map all modules
+  of a Maven project from its folder.
 - With `SDMAP_ENGINE=native`, the shell function `sdmap` of
   `cli/shell/sdmap.sh` runs the release instead of the container image,
   from any folder below `sdmap.json`, and `sdmap update` builds it.

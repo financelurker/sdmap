@@ -82,6 +82,45 @@ defmodule SdmapCliTest do
     Enum.map_join([data | nodes] ++ links, &(SdmapSpec.CanonicalJson.encode!(&1) <> "\n"))
   end
 
+  test "maps the modules of a Maven project, built or not", %{tmp_dir: dir} do
+    config = setup_project(dir)
+
+    parent =
+      "<parent><groupId>com.example</groupId><artifactId>shop</artifactId><version>1</version></parent>"
+
+    for {path, pom} <- [
+          {"pom.xml",
+           "<groupId>com.example</groupId><artifactId>shop</artifactId><version>1</version>" <>
+             "<packaging>pom</packaging><modules><module>app</module><module>core</module></modules>" <>
+             "<profiles><profile><id>prod</id></profile></profiles>"},
+          {"app/pom.xml", parent <> "<artifactId>app</artifactId>"},
+          {"core/pom.xml", parent <> "<artifactId>core</artifactId>"}
+        ] do
+      file = Path.join([dir, "shop", path])
+      File.mkdir_p!(Path.dirname(file))
+      File.write!(file, "<project>#{pom}</project>")
+    end
+
+    File.mkdir_p!(Path.join(dir, "shop/app/target"))
+    File.cp!(@fixture, Path.join(dir, "shop/app/target/app-1.jar"))
+
+    source = %{"type" => "maven", "mode" => "refreshed", "id" => "shop"}
+    source = Map.put(source, "options", %{"path" => "shop", "profiles" => ["prod"]})
+    json = config |> File.read!() |> JSON.decode!() |> Map.put("sources", [source])
+    File.write!(config, JSON.encode!(json))
+
+    assert {0, "", err} = run(["run", "--config", config])
+    assert err =~ "warning[module_not_built]"
+    map = JSON.decode!(File.read!(Path.join(dir, "sdmap/json/map.json")))
+    assert SdmapSpec.validate(:map, map) == :ok
+
+    assert for(%{"type" => "artifact"} = a <- map["elements"], do: a)
+           |> Enum.map(&{&1["source"], &1["attributes"]["maven"]["built"]})
+           |> Enum.sort() == [{"shop/app", true}, {"shop/core", false}]
+
+    assert Enum.any?(map["elements"], &(&1["type"] == "unit" and &1["source"] == "shop/app"))
+  end
+
   test "acquire and build the sample app into a web map", %{tmp_dir: dir} do
     config = setup_project(dir)
     # Steps go to standard error, as cargo writes them; standard output
@@ -126,6 +165,7 @@ defmodule SdmapCliTest do
              {"jpa", "not_applicable"},
              {"js", "not_applicable"},
              {"lognet_grpc", "not_applicable"},
+             {"maven", "not_applicable"},
              {"neo4j", "not_applicable"},
              {"sdmap", "not_applicable"},
              {"spring", "ran"},

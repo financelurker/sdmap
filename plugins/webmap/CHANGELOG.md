@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The details of an artifact show the module of the Maven project it is and
+  the Maven profiles it can be built with.
+- A source with parts, such as a Maven project, is one entry in the list of
+  sources, with the number of its parts. Its tooltip names them all.
 - A module of an OTP release with the behaviour of an OTP process or
   one of the release, such as an analyzer of SDMap, shows as a component
   with its public functions as behaviours, framed by its behaviour

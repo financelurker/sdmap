@@ -926,4 +926,12 @@ defmodule SdmapJpa.AnalyzerTest do
     assert_received {:progress, total, total, "artifacts"}
     assert_received {:nested, _source, entities, entities, "entities"}
   end
+
+  test "skips artifacts without a JAR, such as a Maven module that was not built" do
+    input = input()
+    unbuilt = SdmapSdk.Element.new("artifact", "app/core", "artifact")
+
+    assert Analyzer.analyze(%{input | elements: [unbuilt | input.elements]}) ==
+             Analyzer.analyze(input)
+  end
 end

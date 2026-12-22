@@ -560,6 +560,8 @@ error: the JAR does not match the pinned revision (it is sha256:…) [revision_m
 | Analyzer | `lognet_grpc` | [`sdmap_lognet_grpc`](../plugins/lognet_grpc/) |
 | Connector | `otp_release` | [`sdmap_beam_analyzer`](../plugins/beam/) |
 | Analyzer | `beam` | [`sdmap_beam_analyzer`](../plugins/beam/) |
+| Connector | `maven` | [`sdmap_maven_analyzer`](../plugins/maven/) |
+| Analyzer | `maven` | [`sdmap_maven_analyzer`](../plugins/maven/) |
 | Connector | `sdmap` | [`sdmap`](../plugins/map_references/) |
 | Analyzer | `sdmap` | [`sdmap`](../plugins/map_references/) |
 | Inferencer | `similarity` | [`sdmap_similarity`](../plugins/similarity/) |

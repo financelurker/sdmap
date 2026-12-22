@@ -126,9 +126,13 @@ defmodule SdmapJavaIo.Analyzer do
     callers =
       input.links |> Enum.filter(&(&1.type == "calls")) |> Enum.group_by(& &1.to, & &1.from)
 
+    jars = for source <- input.sources, source.type == "jar", do: source.id
+
     results =
       for artifact <-
-            input.elements |> Enum.filter(&(&1.type == "artifact")) |> Enum.sort_by(& &1.id),
+            input.elements
+            |> Enum.filter(&(&1.type == "artifact" and &1.source in jars))
+            |> Enum.sort_by(& &1.id),
           do: analyze_artifact(artifact, input, by_id, callers)
 
     {:ok,

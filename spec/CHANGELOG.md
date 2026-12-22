@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Maven modules: the artifact of a module of a Maven project has the
+  attribute `maven`, with the module's POM and packaging, whether it was
+  built, and the Maven profiles it can be built with.
 - `injects` links may carry `points`: the fields and methods of the unit
   that get the other unit's objects injected, each with the classes of
   the objects that arrive there (`beans`) where the analyzer can tell.
