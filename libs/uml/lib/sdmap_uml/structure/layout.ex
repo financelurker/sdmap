@@ -46,7 +46,7 @@ defmodule SdmapUml.Structure.Layout do
   @lh 26.0
   @head 2.4 * @f
   @label_factor 0.62
-  @gap 3.0 * @f
+  @gap 5.0 * @f
   @aspect 1.6
   @clearance 20
   @spacing 12

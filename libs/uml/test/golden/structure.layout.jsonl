@@ -1,20 +1,20 @@
-{"height":1198,"width":786}
-{"box":"parameters m","h":136,"w":474,"x":201,"y":0}
-{"box":"c a.OwnerForm","h":110,"w":292,"x":259,"y":236}
-{"box":"c a.Side","h":84,"w":175,"x":611,"y":236}
-{"box":"c a.OwnerDto","h":110,"w":279,"x":72,"y":458}
-{"box":"c a.PetForm","h":110,"w":214,"x":366,"y":680}
-{"box":"c a.Base","h":84,"w":117,"x":640,"y":680}
-{"box":"c a.PetDto","h":136,"w":422,"x":0,"y":878}
-{"box":"c a.VisitDto","h":84,"w":240,"x":91,"y":1114}
-{"box":"c a.PetType","h":84,"w":201,"x":391,"y":1114}
-{"edge":["parameters m","c a.OwnerForm"],"kind":"association","label":["form 1",415,227],"points":[[405,136],[405,236]]}
-{"edge":["parameters m","c a.Side"],"kind":"association","label":["side 1",653,227],"points":[[643,136],[643,236]]}
-{"edge":["parameters m","c a.OwnerDto"],"kind":"association","label":["result 1",249,449],"points":[[239,136],[239,458]]}
-{"edge":["c a.OwnerForm","c a.PetForm"],"kind":"association","label":["pets 0..*",468,671],"points":[[458,346],[458,680]]}
-{"edge":["c a.Side","c a.Base"],"kind":"association","label":["base 1",708,671],"points":[[698,320],[698,680]]}
-{"edge":["c a.Side","c a.Base"],"kind":"generalization","label":null,"points":[[718,320],[718,680]]}
-{"edge":["c a.OwnerDto","c a.PetDto"],"kind":"both","label":["pets 0..*",221,869],"points":[[211,568],[211,878]]}
-{"edge":["c a.PetForm","c a.PetType"],"kind":"association","label":["type 1",495,1105],"points":[[485,790],[485,1114]]}
-{"edge":["c a.PetDto","c a.PetType"],"kind":"association","label":["type 1",416,1105],"points":[[406,1014],[406,1114]]}
-{"edge":["c a.PetDto","c a.VisitDto"],"kind":"association","label":["lastVisit 0..1",221,1105],"points":[[211,1014],[211,1114]]}
+{"height":778,"width":1021}
+{"box":"parameters m","h":136,"w":474,"x":311,"y":0}
+{"box":"c a.OwnerForm","h":110,"w":292,"x":0,"y":236}
+{"box":"c a.OwnerDto","h":110,"w":279,"x":425,"y":236}
+{"box":"c a.Side","h":84,"w":175,"x":846,"y":236}
+{"box":"c a.PetForm","h":110,"w":214,"x":39,"y":458}
+{"box":"c a.PetDto","h":136,"w":422,"x":353,"y":458}
+{"box":"c a.Base","h":84,"w":116,"x":875,"y":458}
+{"box":"c a.PetType","h":84,"w":201,"x":255,"y":694}
+{"box":"c a.VisitDto","h":84,"w":240,"x":556,"y":694}
+{"edge":["parameters m","c a.OwnerForm"],"kind":"association","label":["form 1",292,227],"points":[[321,136],[321,176],[282,176],[282,236]]}
+{"edge":["parameters m","c a.Side"],"kind":"association","label":["side 1",866,227],"points":[[775,136],[775,176],[856,176],[856,236]]}
+{"edge":["parameters m","c a.OwnerDto"],"kind":"association","label":["result 1",574,227],"points":[[564,136],[564,236]]}
+{"edge":["c a.OwnerForm","c a.PetForm"],"kind":"association","label":["pets 0..*",156,449],"points":[[146,346],[146,458]]}
+{"edge":["c a.Side","c a.Base"],"kind":"association","label":["base 1",943,449],"points":[[933,320],[933,458]]}
+{"edge":["c a.Side","c a.Base"],"kind":"generalization","label":null,"points":[[953,320],[953,458]]}
+{"edge":["c a.OwnerDto","c a.PetDto"],"kind":"both","label":["pets 0..*",574,449],"points":[[564,346],[564,458]]}
+{"edge":["c a.PetForm","c a.PetType"],"kind":"association","label":["type 1",275,685],"points":[[243,568],[243,608],[265,608],[265,694]]}
+{"edge":["c a.PetDto","c a.PetType"],"kind":"association","label":["type 1",414,685],"points":[[404,594],[404,694]]}
+{"edge":["c a.PetDto","c a.VisitDto"],"kind":"association","label":["lastVisit 0..1",675,685],"points":[[665,594],[665,694]]}

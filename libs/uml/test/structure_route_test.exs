@@ -118,4 +118,29 @@ defmodule SdmapUml.Structure.RouteTest do
     xs = Enum.map(points, &elem(&1, 0))
     assert Enum.min(xs) <= -20 or Enum.max(xs) >= 120
   end
+
+  test "a line keeps twice the clearance to the boxes it passes" do
+    boxes = [
+      %{id: :a, x: 0, y: 0, w: 100, h: 60},
+      %{id: :b, x: 0, y: 200, w: 100, h: 60},
+      %{id: :c, x: 0, y: 400, w: 100, h: 60}
+    ]
+
+    request = %{key: 1, start: {50, 60, :down}, finish: {50, 400, :up}}
+
+    assert Route.route(boxes, [request], clearance: 20)[1] ==
+             [{50, 60}, {50, 160}, {-40, 160}, {-40, 300}, {50, 300}, {50, 400}]
+  end
+
+  test "a line runs down the middle of a narrow gap" do
+    boxes = [
+      %{id: :a, x: 60, y: 0, w: 100, h: 60},
+      %{id: :b, x: -200, y: 200, w: 270, h: 60},
+      %{id: :c, x: 130, y: 200, w: 270, h: 60},
+      %{id: :d, x: 40, y: 400, w: 100, h: 60}
+    ]
+
+    request = %{key: 1, start: {80, 60, :down}, finish: {80, 400, :up}}
+    assert {100, 160} in Route.route(boxes, [request], clearance: 20)[1]
+  end
 end

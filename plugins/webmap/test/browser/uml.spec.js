@@ -2450,6 +2450,7 @@ test.describe("shop data model", () => {
     await zoomToNode(page, "#uml g.box.kind-component");
     for (let i = 0; i < 8 && (await page.locator(table).count()) === 0; i++) await zoomIn(page, 1.4);
     await zoomToNode(page, table);
+    await zoomIn(page, 0.85);
     const model = table + " > g.table-model";
     for (let i = 0; i < 6 && (await page.locator(model).count()) === 0; i++) await zoomIn(page, 1.4);
     // Wide enough to show its classes, too small for their members: names
