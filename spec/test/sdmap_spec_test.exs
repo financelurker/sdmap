@@ -242,6 +242,47 @@ defmodule SdmapSpecTest do
       assert [{"/links/0/attributes/lines", _} | _] = with_lines.([])
     end
 
+    test "check the graph data of datasets" do
+      map = example(:map)
+      contract = SdmapSpec.Contract.attribute("data", "neo4j", "a:b", "(:Movie)")
+
+      errors = fn graph ->
+        elements =
+          for {e, i} <- Enum.with_index(map["elements"]) do
+            if i == 0,
+              do: %{
+                e
+                | "type" => "dataset",
+                  "attributes" => %{"contract" => contract, "graph" => graph}
+              },
+              else: e
+          end
+
+        case SdmapSpec.validate(:map, %{map | "elements" => elements}) do
+          :ok -> []
+          {:error, errors} -> for {"/elements/0/attributes/graph" <> p, _} <- errors, do: p
+        end
+      end
+
+      title = %{"name" => "title", "type" => "String"}
+      node = %{"kind" => "node", "properties" => [title], "identifier" => ["title"]}
+      ends = [%{"to" => "Movie"}, %{"from" => "Person", "to" => "Movie"}]
+      relationship = %{"kind" => "relationship", "ends" => ends}
+
+      assert errors.(node) == []
+      assert errors.(%{"kind" => "node"}) == []
+      assert errors.(relationship) == []
+
+      assert errors.(%{node | "properties" => [title, %{"name" => "born"}]}) == ["/properties"]
+      assert "/properties" in errors.(%{node | "properties" => [title, %{"name" => "title"}]})
+      assert errors.(%{node | "identifier" => ["title", "id"]}) == ["/identifier"]
+      assert errors.(%{relationship | "ends" => Enum.reverse(ends)}) == ["/ends"]
+      assert [_ | _] = errors.(%{relationship | "ends" => [%{}]})
+      assert [_ | _] = errors.(Map.put(node, "ends", ends))
+      assert [_ | _] = errors.(%{"kind" => "table"})
+      assert [_ | _] = errors.(%{"properties" => [title]})
+    end
+
     test "check the field pairs of maps, copies and derives links" do
       map = example(:map)
       [calls | rest] = map["links"]
@@ -306,6 +347,11 @@ defmodule SdmapSpecTest do
       assert errors.("reads", %{"via" => [tags], "named" => true}) == []
       assert [_ | _] = errors.("reads", %{"named" => true})
       assert [_ | _] = errors.("reads", %{"via" => [tags], "named" => false})
+
+      assert errors.("writes", %{"via" => [prices, tags]}) == []
+
+      assert [{"/links/0/attributes/via", "must be sorted"}] =
+               errors.("writes", %{"via" => [tags, prices]})
 
       order = %{"entity" => "x.Order", "events" => ~w(persist update)}
       item = %{"entity" => "x.Item", "events" => ["load"]}

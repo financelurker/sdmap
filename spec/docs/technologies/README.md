@@ -28,6 +28,7 @@ concrete ones, and when two of them
 | [`jms`](jms.md) | `message` | `channel` |
 | [`spring_event`](spring_event.md) | `message` | `channel` |
 | [`sql`](sql.md) | `data`, `call` | `dataset`, `operation` |
+| [`neo4j`](neo4j.md) | `data`, `call` | `dataset`, `operation` |
 | [`schedule`](schedule.md) | `trigger` | `trigger` |
 | [`env`](env.md) | `configuration` | `config_source` |
 | [`jvm_property`](jvm_property.md) | `configuration` | `config_source` |
