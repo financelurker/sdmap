@@ -141,6 +141,82 @@ defmodule SdmapUpdateTest do
            """
   end
 
+  # A fake mix that notes its arguments, folder and MIX_ENV, fails for the task
+  # in $FAKE_MIX_FAIL, and builds a release that prints its folder and arguments.
+  defp fake_mix(ctx) do
+    mix = Path.join(ctx.bin, "mix")
+
+    File.write!(mix, """
+    #!/bin/sh
+    echo "mix output: $* ($PWD, $MIX_ENV)"
+    [ "$1" = "$FAKE_MIX_FAIL" ] && exit 4
+    [ "$1" = release ] || exit 0
+    mkdir -p _build/prod/rel/sdmap/bin
+    printf '#!/bin/sh\necho "release: $PWD: $*"\nexit "${FAKE_RELEASE_EXIT:-0}"\n' > _build/prod/rel/sdmap/bin/sdmap
+    chmod +x _build/prod/rel/sdmap/bin/sdmap
+    """)
+
+    File.chmod!(mix, 0o755)
+  end
+
+  @native {"SDMAP_ENGINE", "native"}
+
+  test "builds the release with the native engine", ctx do
+    fake_mix(ctx)
+
+    {out, "", 0} = bash(ctx, "sdmap update", [@native])
+
+    assert out == """
+           sdmap update: pulling #{ctx.checkout} ...
+           sdmap update: building the release ...
+           sdmap update: done (already up to date at #{head(ctx.checkout)})
+           """
+
+    {out, "", 0} = bash(ctx, "sdmap update -v -- --quiet", [@native])
+    cli = Path.join(ctx.checkout, "cli")
+
+    assert for("mix output: " <> call <- String.split(out, "\n"), do: call) == [
+             "local.hex --if-missing --force (#{cli}, prod)",
+             "deps.get --only prod --check-locked (#{cli}, prod)",
+             "release --overwrite --quiet (#{cli}, prod)"
+           ]
+  end
+
+  test "a native build that fails stops the update", ctx do
+    fake_mix(ctx)
+    {out, err, 4} = bash(ctx, "sdmap update", [@native, {"FAKE_MIX_FAIL", "deps.get"}])
+    refute out =~ "done"
+    refute err =~ "mix output: release"
+    assert err =~ "sdmap update: building the release failed (exit code 4)\n"
+  end
+
+  test "runs the release in the folder that holds sdmap.json", ctx do
+    fake_mix(ctx)
+    project = Path.join(ctx.tmp_dir, "a project")
+    below = Path.join(project, "src/main")
+    File.mkdir_p!(below)
+    run = fn dir, args, env -> bash(ctx, "cd '#{dir}' && sdmap #{args}", [@native | env]) end
+
+    assert {"", "sdmap: the release is not built yet; build it with: sdmap update\n", 127} =
+             run.(below, "version", [])
+
+    {_, "", 0} = bash(ctx, "sdmap update", [@native])
+    assert run.(below, "help", []) == {"release: #{below}: help\n", "", 0}
+
+    File.write!(Path.join(project, "sdmap.json"), "{}")
+
+    for args <- ["build", "query find x", "map-server start", "map-server restart"] do
+      assert run.(below, args, []) == {"release: #{project}: #{args}\n", "", 0}
+    end
+
+    # --config is relative to the current folder.
+    for args <- ["build --config x.json", "query find x --config=x.json"] do
+      assert run.(below, args, []) == {"release: #{below}: #{args}\n", "", 0}
+    end
+
+    assert {_, "", 3} = run.(below, "build", [{"FAKE_RELEASE_EXIT", "3"}])
+  end
+
   test "completes the options of update until the first build argument", ctx do
     complete = fn line ->
       script = """

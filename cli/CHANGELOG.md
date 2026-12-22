@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- With `SDMAP_ENGINE=native`, the shell function `sdmap` of
+  `cli/shell/sdmap.sh` runs the release instead of the container image,
+  from any folder below `sdmap.json`, and `sdmap update` builds it.
 - `query similar` and `query family` show the properties of a graph
   database's nodes and relationships.
 - The CLI bundles the analyzer `neo4j`, which finds what code does with a

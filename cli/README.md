@@ -456,7 +456,8 @@ until it is stopped; `--idle-timeout MIN` stops it after that many minutes
 without a request, and `--max-memory MB` stops it if the loaded map takes
 more. `sdmap clean` stops it. The shell function `sdmap` (`shell/sdmap.sh`)
 talks to the server itself, without starting a container or a BEAM, and
-starts it as a detached container on the host's network.
+starts it as a detached container on the host's network (as a process with
+`SDMAP_ENGINE=native`).
 
 `diagnose map` measures how smoothly the UML view of the built web map runs.
 It starts a headless Chromium, Chrome or Edge, opens the `webmap` output of
@@ -506,9 +507,8 @@ A path that fails (for example a timeout) is reported and the exit code is 1.
 
 `update` does nothing in the CLI: it prints a hint and exits with code 2.
 The Bash function `sdmap` in [`shell/sdmap.sh`](shell/sdmap.sh), which runs the
-container image, handles `sdmap update` itself (see
-[Installation](../docs/installation.md#shell-function)); if you run the release without a container, define your own alias
-or function for updating.
+container image or, with `SDMAP_ENGINE=native`, the release, handles
+`sdmap update` itself (see [Installation](../docs/installation.md#shell-function)).
 
 Bash completion for these commands is in
 [`shell/sdmap-completion.sh`](shell/sdmap-completion.sh); `shell/sdmap.sh` loads it.

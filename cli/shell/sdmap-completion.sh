@@ -55,17 +55,17 @@ _SDMAP_DIAGNOSE_OPTIONS="--config --output --seed --steps --slowdown --browser -
 # yet, or another "cache" in the configuration), sdmap query views gives them.
 # Only lines that are view names count.
 _sdmap_views() {
-  local config=sdmap.json k names
+  local config="" k names
   for ((k = 1; k < COMP_CWORD; k++)); do
     if [ "${COMP_WORDS[k]}" = --config ]; then config="${COMP_WORDS[k + 1]}"; fi
   done
   config="${config/#\~/$HOME}"
   local file
-  file="$(dirname -- "$config")/sdmap/cache/views.txt"
+  file="$(dirname -- "${config:-sdmap.json}")/sdmap/cache/views.txt"
   if [ -f "$file" ]; then
     names="$(head -c 65536 -- "$file")"
   else
-    names="$(sdmap query views --config "$config" </dev/null 2>/dev/null | cut -f1)"
+    names="$(sdmap query views ${config:+--config "$config"} </dev/null 2>/dev/null | cut -f1)"
   fi
   printf '%s\n' "$names" | grep -E '^[a-z][a-z0-9_-]{0,63}$'
 }
@@ -182,7 +182,8 @@ _sdmap_hint() {
 # in COMPREPLY. $2 is the value of --config, $3 that of --view, if any. The
 # project's map server answers at once (sdmap query complete); without one,
 # sdmap answers from the cache, which takes a while: the installed one, or
-# the function of sdmap.sh, which starts a container for it.
+# the function of sdmap.sh, which starts a container for it (or the release,
+# with SDMAP_ENGINE=native).
 _sdmap_references() {
   local word="$1" config="$2" view="$3" dir out="" code=125 last common
   local -a args=(query complete "$word") lines=()

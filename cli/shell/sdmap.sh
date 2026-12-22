@@ -1,21 +1,23 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Bash functions to run sdmap from its container image as if it were installed.
+# Bash functions to run sdmap from its container image, or from the release
+# built in this checkout (SDMAP_ENGINE=native), as if it were installed.
 # Source this file from your shell, for example by linking it into
 # ~/.bashrc.d, so that every new shell loads the version of your checkout:
 #
 #   ln -s /path/to/sdmap/cli/shell/sdmap.sh ~/.bashrc.d/sdmap.sh
 #
-#   sdmap acquire           # runs the image in the folder that holds sdmap.json
+#   sdmap acquire           # runs in the folder that holds sdmap.json
 #   sdmap build
 #   sdmap run               # acquire, then build
-#   sdmap map-server start  # keeps the map in memory in a container that
-#                           # stays up; query and diagram then ask it
-#                           # directly, without starting a container
-#   sdmap update            # pulls this repository, rebuilds the image and
-#                           # reloads these functions and the completion;
-#                           # -v shows the output of git and the build
+#   sdmap map-server start  # keeps the map in memory in a container or
+#                           # process that stays up; query and diagram
+#                           # then ask it directly, without starting sdmap
+#   sdmap update            # pulls this repository, rebuilds the image or
+#                           # release and reloads these functions and the
+#                           # completion; -v shows the output of git and
+#                           # the build
 #
 # sdmap update runs here, in the shell, not in the container; the update
 # command of the CLI itself only prints a hint. It also loads the Bash
@@ -23,7 +25,9 @@
 #
 # Settings, as environment variables:
 #
-#   SDMAP_ENGINE   podman or docker (default: podman if installed, else docker)
+#   SDMAP_ENGINE   podman, docker or native (default: podman if installed, else
+#                  docker); native runs the release without a container and
+#                  needs Erlang/OTP and Elixir to build it
 #   SDMAP_IMAGE    image name (default: sdmap), for example sdmap:debian
 
 # This file, with symbolic links resolved, so sdmap update finds the repository.
@@ -32,7 +36,7 @@ _SDMAP_SHELL_FILE="$(readlink -f "${BASH_SOURCE[0]}")"
 # shellcheck source=sdmap-completion.sh
 source "$(dirname "$_SDMAP_SHELL_FILE")/sdmap-completion.sh"
 
-# Prints the container engine to use.
+# Prints the engine to use: podman, docker or native.
 _sdmap_engine() {
   if [ -n "${SDMAP_ENGINE:-}" ]; then
     printf '%s\n' "$SDMAP_ENGINE"
@@ -43,9 +47,27 @@ _sdmap_engine() {
   fi
 }
 
-# Runs sdmap in the container, except `sdmap update`, which runs _sdmap_update. The
-# nearest folder, from here upwards, that holds sdmap.json is mounted at /work;
-# without one, nothing is mounted (enough for `sdmap help` and `sdmap version`).
+# Runs the release that sdmap update built in this checkout. $1 is the folder
+# that holds sdmap.json, where it runs; without one there, or with --config,
+# which is relative to the current folder, it runs in the current folder.
+_sdmap_native() {
+  local dir="$1" bin="${_SDMAP_SHELL_FILE%/shell/*}/_build/prod/rel/sdmap/bin/sdmap" arg
+  shift
+  if [ ! -x "$bin" ]; then
+    printf 'sdmap: the release is not built yet; build it with: sdmap update\n' >&2
+    return 127
+  fi
+  [ -f "$dir/sdmap.json" ] || dir="$PWD"
+  for arg in "$@"; do
+    case "$arg" in --config | --config=*) dir="$PWD" ;; esac
+  done
+  (cd "$dir" && exec "$bin" "$@")
+}
+
+# Runs sdmap in the container, or with _sdmap_native if the engine is native;
+# `sdmap update` runs _sdmap_update. The nearest folder, from here upwards, that
+# holds sdmap.json is mounted at /work; without one, nothing is mounted (enough
+# for `sdmap help` and `sdmap version`).
 sdmap() {
   if [ "${1:-}" = update ]; then
     shift
@@ -75,10 +97,14 @@ sdmap() {
 
   # A running map server answers queries and diagrams of this project at
   # once; without one, or for anything else, the command runs in a
-  # container as usual.
+  # container, or natively, as usual.
   if [ -f "$dir/sdmap.json" ] && _sdmap_servable "$@"; then
     case "${1:-} ${2:-}" in
       "map-server start" | "map-server restart")
+        if [ "$engine" = native ]; then
+          _sdmap_native "$dir" "$@"
+          return
+        fi
         _sdmap_map_server_start "$engine" "$image" "$dir" "${opts[@]}" -- "$@"
         return
         ;;
@@ -88,7 +114,11 @@ sdmap() {
     if [ "$code" -ne 125 ]; then return "$code"; fi
   fi
 
-  "$engine" run "${opts[@]}" "$image" "$@"
+  if [ "$engine" = native ]; then
+    _sdmap_native "$dir" "$@"
+  else
+    "$engine" run "${opts[@]}" "$image" "$@"
+  fi
 }
 
 # Whether the map server may answer this command line: query, diagram and
@@ -180,16 +210,27 @@ _sdmap_update_step() {
   return "$status"
 }
 
+# Builds the release in the cli folder $1; the other arguments go to mix
+# release. If the code does not compile, the last release stays as it is. Reads
+# no input, so that no question of mix waits unseen.
+_sdmap_build_release() (
+  cd "$1" && shift && export MIX_ENV=prod &&
+    mix local.hex --if-missing --force &&
+    mix deps.get --only prod --check-locked &&
+    mix release --overwrite "$@"
+) </dev/null
+
 # Pulls the repository this file belongs to (fast-forward only), rebuilds the
-# image and reloads this file in the current shell, so the new functions and
-# completion are ready right away.
+# image, or the release with SDMAP_ENGINE=native, and reloads this file in the
+# current shell, so the new functions and completion are ready right away.
 #
 # By default it prints one line per step and shows the output of git and the
 # build only for a step that fails. -v or --verbose shows all output.
 #
 # Its own options come first; the first other argument, and everything after
-# it, goes to the engine's build command. -- ends its own options. So a -v
-# after a build argument goes to the build (podman build -v adds a volume):
+# it, goes to the build command (podman build, docker build or mix release).
+# -- ends its own options. So a -v after a build argument goes to the build
+# (podman build -v adds a volume):
 #
 #   sdmap update -v
 #   SDMAP_IMAGE=sdmap:debian sdmap update --build-arg BASE=debian
@@ -209,8 +250,13 @@ _sdmap_update() {
   before="$(git -C "$repo" rev-parse --short HEAD)" || return
   _sdmap_update_step "pulling $repo" git -C "$repo" pull --ff-only || return
   after="$(git -C "$repo" rev-parse --short HEAD)" || return
-  _sdmap_update_step "building image $image with $engine" \
-    "$engine" build -t "$image" "$@" "$repo" || return
+  if [ "$engine" = native ]; then
+    _sdmap_update_step "building the release" \
+      _sdmap_build_release "${file%/shell/*}" "$@" || return
+  else
+    _sdmap_update_step "building image $image with $engine" \
+      "$engine" build -t "$image" "$@" "$repo" || return
+  fi
   # shellcheck source=/dev/null
   source "$file" || return
   if [ "$before" = "$after" ]; then

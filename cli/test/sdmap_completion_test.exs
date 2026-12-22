@@ -139,7 +139,8 @@ defmodule SdmapCompletionTest do
 
     File.write!(fake, """
     #!/bin/sh
-    [ "$1 $2 $3 $4" = "query views --config conf/sdmap.json" ] || exit 2
+    [ "$*" = "query views" ] && echo default && exit
+    [ "$*" = "query views --config conf/sdmap.json" ] || exit 2
     printf 'main\\tlayers none\\tabstractions none\\nextra\\tlayers a\\tabstractions none\\n'
     """)
 
@@ -149,6 +150,9 @@ defmodule SdmapCompletionTest do
              "extra",
              "main"
            ]
+
+    # Without --config, sdmap finds the configuration itself.
+    assert complete("sdmap query entries --view ", dir, bin) == ["default"]
 
     # Without sdmap, nothing.
     assert complete("sdmap query entries --view ", dir) == []
