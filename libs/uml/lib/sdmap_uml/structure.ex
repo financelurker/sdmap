@@ -21,7 +21,8 @@ defmodule SdmapUml.Structure do
   file records them); an enum its constants. A class that a gRPC
   `data_type` represents is that data type, with the fields of its message
   or the values of its enum. Stereotypes: `record`, `enumeration`,
-  `interface`, `entity` (a JPA `@Entity`), `embeddable` (a JPA
+  `interface`, `entity` (a JPA `@Entity`, or a class whose objects Spring
+  Data Neo4j or Neo4j-OGM stores as nodes), `embeddable` (a JPA
   `@Embeddable`) and `message`; none for a plain
   class.
 
@@ -45,6 +46,9 @@ defmodule SdmapUml.Structure do
   alias SdmapSdk.Element
   alias SdmapUml.{Build, Signature}
 
+  @entities ~w(jakarta.persistence.Entity javax.persistence.Entity
+               org.springframework.data.neo4j.core.schema.Node
+               org.neo4j.ogm.annotation.NodeEntity)
   @max_nodes 60
   @max_type_length 4_000
   @max_type_depth 32
@@ -421,7 +425,7 @@ defmodule SdmapUml.Structure do
       for %{"type" => t} <- a |> Map.get("annotations", []) |> list(), is_binary(t), do: t
 
     cond do
-      Enum.any?(types, &(&1 in ["jakarta.persistence.Entity", "javax.persistence.Entity"])) ->
+      Enum.any?(types, &(&1 in @entities)) ->
         "entity"
 
       Enum.any?(

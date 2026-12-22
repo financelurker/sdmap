@@ -279,6 +279,44 @@ defmodule SdmapUml.BuildTest do
     assert names(find(database, "two.sql").children) == ["u"]
   end
 
+  test "nodes and relationships of a graph database stand beside the tables of a schema file" do
+    a = element("artifact", "a.jar")
+
+    table =
+      element("dataset", "sql - t",
+        name: "t",
+        parent: a.id,
+        attributes: %{"sql" => %{"schema_file" => "one.sql"}}
+      )
+
+    movie =
+      element("dataset", "neo4j - (:Movie)",
+        name: "(:Movie)",
+        parent: a.id,
+        attributes: %{
+          "contract" => %{"technology" => "neo4j"},
+          "graph" => %{
+            "kind" => "node",
+            "properties" => [
+              %{"name" => "tags", "type" => "java.util.List<java.lang.String>"},
+              %{"name" => "title"}
+            ],
+            "identifier" => ["title"]
+          }
+        }
+      )
+
+    [root] = Build.build([table, a, movie], [])
+    database = find(root, "Database")
+    assert names(database.children) == ["neo4j", "one.sql"]
+    assert [%{name: "Movie", stereotypes: ["node"]} = node] = find(database, "neo4j").children
+
+    assert for(m <- node.attributes, do: {m.name, m.type, m.properties}) == [
+             {"tags", "List<String>", []},
+             {"title", nil, ["ID"]}
+           ]
+  end
+
   test "the environment is the required interface of the artifact's config sources" do
     a = element("artifact", "a.jar")
 

@@ -3,7 +3,8 @@
 
 defmodule SdmapUml.DataModel do
   @moduledoc """
-  The data model of a table (a `dataset` of technology `sql`) as one
+  The data model of a table (a `dataset` of technology `sql`), or of a kind
+  of nodes or relationships in a graph database, as one
   diagram with two sides, as the web map shows it when zooming into the
   table:
 
@@ -13,6 +14,12 @@ defmodule SdmapUml.DataModel do
       and an association from the table with the foreign key to the table
       it refers to, named by the column where the map knows it (from the
       `maps` link of the entity that owns it).
+      For the nodes or relationships of a graph database (a `dataset` with
+      the attribute `graph`), the kinds of nodes and relationships it is
+      connected to, as classes with the stereotypes `node` and
+      `relationship`: their properties as attributes (`{ID}`), a line from
+      the nodes that a relationship starts at, and an arrow to those it
+      leads to.
     * **Application** (right): the class diagram (`SdmapUml.Structure`) of
       the entity that `maps` to the table, with the entities, embeddables
       and other classes it reaches, and the projections that are derived
@@ -37,6 +44,7 @@ defmodule SdmapUml.DataModel do
   """
 
   alias SdmapSdk.Element
+  alias SdmapSpec.Contract
   alias SdmapUml.{Build, Structure}
   alias SdmapUml.Structure.Layout
   alias SdmapUml.Structure.Node
@@ -45,11 +53,16 @@ defmodule SdmapUml.DataModel do
   @f 20
   @corridor 9 * @f
   @max_tables 30
+  @start "«start»"
+
+  @typedoc "How nodes and a relationship meet: it starts at them (`:from`) or leads to them (`:to`)."
+  @type half :: :from | :to
 
   @typedoc "What `of/2` needs of the map, built once by `index/2`."
   @type index :: %{
           by_id: %{String.t() => Element.t()},
           tables: %{String.t() => String.t()},
+          halves: %{String.t() => [{String.t(), half()}]},
           maps_to: %{String.t() => String.t()},
           maps_all: %{String.t() => [String.t()]},
           mapped_by: %{String.t() => [String.t()]},
@@ -91,6 +104,7 @@ defmodule SdmapUml.DataModel do
     %{
       by_id: by_id,
       tables: tables,
+      halves: halves(elements),
       maps_to: own_tables(maps),
       maps_all:
         maps
@@ -102,6 +116,43 @@ defmodule SdmapUml.DataModel do
       derived: Enum.group_by(derives, & &1.to, &{&1.from, List.wrap(&1.attributes["fields"])}),
       resolve: Structure.resolver(elements, links)
     }
+  end
+
+  @typedoc "The label of a kind of nodes, and its element's id if the map has it."
+  @type graph_end :: {String.t(), String.t() | nil} | nil
+
+  @doc """
+  What each kind of relationships of the graph databases joins: its id, and
+  the nodes it goes from and to, by its name; an end is `nil` if it is not known.
+  """
+  @spec ends([Element.t()]) :: [{String.t(), graph_end(), graph_end()}]
+  def ends(elements) do
+    graphs = Enum.filter(elements, &graph?/1)
+    ids = Map.new(graphs, &{table_key(&1, &1.attributes["contract"]["address"]), &1.id})
+
+    find = fn r, label ->
+      if is_binary(label), do: {label, ids[table_key(r, Contract.node_address(label))]}
+    end
+
+    for %{attributes: %{"graph" => %{"ends" => ends}}} = r when is_list(ends) <- graphs,
+        %{} = e <- ends do
+      {r.name, {r.id, find.(r, e["from"]), find.(r, e["to"])}}
+    end
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.map(&elem(&1, 1))
+  end
+
+  # For each kind of nodes and relationships of a graph, those it meets.
+  defp halves(elements) do
+    for {r, from, to} <- ends(elements),
+        {{_, node}, half} when node != nil <- [{from, :from}, {to, :to}],
+        pair <- [{r, {node, half}}, {node, {r, half}}] do
+      pair
+    end
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
   # The own table of each class: of its maps links (not those of a
@@ -125,11 +176,11 @@ defmodule SdmapUml.DataModel do
     end)
   end
 
-  @doc "The data model of a table, or `nil` for any other element."
+  @doc "The data model of a table or of a kind of graph data, or `nil` for any other element."
   @spec of(String.t(), index()) :: t() | nil
   def of(id, index) do
     case index.by_id[id] do
-      %Element{} = table -> if sql?(table), do: build(table, index)
+      %Element{} = table -> if sql?(table) or graph?(table), do: build(table, index)
       _ -> nil
     end
   end
@@ -139,12 +190,14 @@ defmodule SdmapUml.DataModel do
 
   defp sql?(_), do: false
 
+  defp graph?(e), do: Build.graph(e) != nil
+
   defp table_key(e, address), do: {e.attributes["contract"]["namespace"], address}
 
   ## Building
 
   defp build(table, index) do
-    left = database(table, index)
+    left = if graph?(table), do: graph(table, index), else: database(table, index)
     right = application(table, index)
     model = compose(left, right, index)
     Map.put(model, :chains, chains(model.nodes, index))
@@ -274,7 +327,11 @@ defmodule SdmapUml.DataModel do
 
   # The tables, breadth first through foreign keys both ways.
   defp database(root, index) do
-    {order, links} = reach([root.id], MapSet.new([root.id]), [root.id], [], index)
+    refs = fn id ->
+      Enum.map(out_refs(id, index), &{&1, id}) ++ Enum.map(in_refs(id, index), &{&1, &1})
+    end
+
+    {order, links} = reach([root.id], MapSet.new([root.id]), [root.id], [], refs)
     fks = Map.new(order, &{&1, fk_columns(&1, index)})
 
     nodes =
@@ -315,6 +372,50 @@ defmodule SdmapUml.DataModel do
      edges}
   end
 
+  # The kinds of nodes and relationships, breadth first. Edges point from
+  # the box found first (for the layout). That from a relationship's start
+  # is a line without a head, so its label marks it until it is laid out.
+  defp graph(root, index) do
+    meets = &Map.get(index.halves, &1, [])
+    {order, _links} = reach([root.id], MapSet.new([root.id]), [root.id], [], meets)
+    rank = order |> Enum.with_index() |> Map.new()
+
+    nodes =
+      for id <- order do
+        e = index.by_id[id]
+        {kind, name, members} = Build.graph(e)
+
+        %Node{
+          id: id,
+          name: name,
+          element: id,
+          stereotype: kind,
+          members:
+            for(
+              {name, type, id?} <- members,
+              do: member(name, type, if(id?, do: ["ID"], else: []))
+            )
+        }
+      end
+
+    edges =
+      for a <- order, {b, half} <- meets.(a), rank[b] > rank[a] do
+        relationship? = index.by_id[a].attributes["graph"]["kind"] == "relationship"
+
+        %{
+          from: a,
+          to: b,
+          kind: :association,
+          role: if(half == :from, do: @start, else: ""),
+          multiplicity: nil,
+          reverse: relationship? != (half == :to)
+        }
+      end
+
+    {%Structure{root: root.id, nodes: nodes, edges: Enum.map(edges, &Map.delete(&1, :reverse))},
+     edges}
+  end
+
   # A column as an attribute: its type, marked `{PK}` and `{FK}`.
   defp column(c, pk, fk) do
     marks =
@@ -324,16 +425,21 @@ defmodule SdmapUml.DataModel do
       ]
       |> Enum.reject(&is_nil/1)
 
-    type = c["type"] && Build.simple_type(to_string(c["type"]))
-    type = if marks == [], do: type, else: "#{type} {#{Enum.join(marks, ", ")}}"
-    %{name: c["name"], type: type, visibility: nil, result: false}
+    member(c["name"], c["type"] && Build.simple_type(to_string(c["type"])), marks)
   end
 
-  defp reach([], _seen, order, links, _index), do: {Enum.reverse(order), Enum.reverse(links)}
+  defp member(name, type, marks) do
+    type = if marks == [], do: type, else: "#{type} {#{Enum.join(marks, ", ")}}"
+    %{name: name, type: type, visibility: nil, result: false}
+  end
 
-  defp reach([id | queue], seen, order, links, index) do
+  # `refs` gives what a table refers to and is referred to by, each with
+  # what to say about the link.
+  defp reach([], _seen, order, links, _refs), do: {Enum.reverse(order), Enum.reverse(links)}
+
+  defp reach([id | queue], seen, order, links, refs) do
     found =
-      (Enum.map(out_refs(id, index), &{&1, id}) ++ Enum.map(in_refs(id, index), &{&1, &1}))
+      refs.(id)
       |> Enum.reject(fn {other, _} -> other == id end)
       |> Enum.uniq_by(&elem(&1, 0))
       |> Enum.sort()
@@ -345,7 +451,7 @@ defmodule SdmapUml.DataModel do
           else: {q ++ [other], MapSet.put(s, other), [other | o], [{id, other, holder} | l]}
       end)
 
-    reach(queue, seen, order, links, index)
+    reach(queue, seen, order, links, refs)
   end
 
   defp out_refs(id, index) do
@@ -476,7 +582,9 @@ defmodule SdmapUml.DataModel do
   ## Composition
 
   defp compose({left_s, left_edges}, right_s, index) do
-    l = Layout.layout(left_s, aspect: 0.8)
+    # A node's relationships read best side by side.
+    aspect = if graph?(index.by_id[left_s.root]), do: 1.6, else: 0.8
+    l = Layout.layout(left_s, aspect: aspect)
     l = %{l | edges: flip(l.edges, left_edges)}
 
     case right_s do
@@ -526,13 +634,15 @@ defmodule SdmapUml.DataModel do
       else: e
   end
 
-  # Edges whose foreign key is at the child point from it to the parent.
+  # Edges whose foreign key is at the child point from it to the parent,
+  # as do those of a graph whose relationship leads there.
   defp flip(edges, walk_edges) do
     reverse = for(e <- walk_edges, e.reverse, into: MapSet.new(), do: {e.from, e.to})
 
     Enum.map(edges, fn e ->
       e = if e.label, do: %{e | label: %{e.label | text: String.trim(e.label.text)}}, else: e
       e = if e.label && e.label.text == "", do: %{e | label: nil}, else: e
+      e = if e.label && e.label.text == @start, do: %{e | kind: :both, label: nil}, else: e
 
       if MapSet.member?(reverse, {e.from, e.to}),
         do: %{e | points: Enum.reverse(e.points)},

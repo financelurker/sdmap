@@ -287,6 +287,131 @@ defmodule SdmapUml.DataModelTest do
     assert classes == ["class a.Payment"]
   end
 
+  defp graph(kind, name, properties, identifier \\ [], ends \\ []) do
+    address = if kind == "node", do: "(:#{name})", else: "[:#{name}]"
+
+    %Element{
+      id: "graph " <> name,
+      type: "dataset",
+      key: "db/" <> address,
+      name: address,
+      source: "s",
+      attributes: %{
+        "contract" => %{"technology" => "neo4j", "namespace" => "db", "address" => address},
+        "graph" => %{
+          "kind" => kind,
+          "properties" => for(p <- properties, do: %{"name" => p, "type" => "java.lang.String"}),
+          "identifier" => identifier,
+          "ends" => for({from, to} <- ends, do: %{"from" => from, "to" => to})
+        }
+      }
+    }
+  end
+
+  defp graph_world do
+    elements = [
+      graph("node", "Movie", ["tagline", "title"], ["title"]),
+      graph("node", "Person", ["name"]),
+      graph("node", "Unrelated", []),
+      graph("relationship", "ACTED_IN", ["roles"], [], [{"Person", "Movie"}]),
+      graph("relationship", "KNOWS", [], [], [{"Person", "Person"}]),
+      class(
+        "a.Movie",
+        "class",
+        [
+          {"title", "java.lang.String"},
+          {"description", "java.lang.String"},
+          {"actors", "a.Role"}
+        ],
+        ["org.springframework.data.neo4j.core.schema.Node"]
+      ),
+      class("a.Role", "class", [{"roles", "java.lang.String"}])
+    ]
+
+    links = [
+      Link.new("maps", "class a.Movie", "graph Movie", %{
+        "fields" => [
+          %{"field" => "description", "column" => "tagline"},
+          %{"field" => "title", "column" => "title"}
+        ]
+      }),
+      Link.new("maps", "class a.Movie", "graph ACTED_IN", %{
+        "collection" => true,
+        "fields" => [%{"field" => "actors", "column" => "ACTED_IN"}]
+      }),
+      Link.new("maps", "class a.Role", "graph ACTED_IN", %{
+        "fields" => [%{"field" => "roles", "column" => "roles"}]
+      })
+    ]
+
+    {elements, links}
+  end
+
+  test "shows the nodes and relationships of a graph and the classes that map to them" do
+    {elements, links} = graph_world()
+    model = DataModel.of("graph Movie", DataModel.index(elements, links))
+
+    assert for(n <- model.nodes, do: {n.name, n.stereotype}) ==
+             [
+               {"Movie", "node"},
+               {"ACTED_IN", "relationship"},
+               {"Person", "node"},
+               {"KNOWS", "relationship"},
+               {"Movie", "entity"},
+               {"Role", nil}
+             ]
+
+    assert for(m <- hd(model.nodes).members, do: {m.name, m.type}) ==
+             [{"tagline", "String"}, {"title", "String {ID}"}]
+
+    # A line from where a relationship starts, an arrow to where it leads.
+    edges = for e <- model.layout.edges, do: {e.from, e.to, e.kind, e.label && e.label.text}
+
+    assert Enum.sort(edges) == [
+             {"class a.Movie", "class a.Role", :association, "actors 1"},
+             {"class a.Movie", "graph Movie", :maps, "maps"},
+             {"class a.Role", "graph ACTED_IN", :maps, "maps"},
+             {"graph ACTED_IN", "graph Person", :both, nil},
+             {"graph Movie", "graph ACTED_IN", :association, nil},
+             {"graph Person", "graph KNOWS", :association, nil},
+             {"graph Person", "graph KNOWS", :both, nil}
+           ]
+
+    # The arrow ends at the movie, above the relationship.
+    arrow =
+      Enum.find(model.layout.edges, &({&1.from, &1.to} == {"graph Movie", "graph ACTED_IN"}))
+
+    movie = Enum.find(model.layout.boxes, &(&1.id == "graph Movie"))
+    assert elem(List.last(arrow.points), 1) == movie.y + movie.h
+
+    assert [{"class a.Movie", 1}, {"graph Movie", 0}] in model.chains
+    assert [{"class a.Role", 0}, {"graph ACTED_IN", 0}] in model.chains
+  end
+
+  test "tells what the relationships of a graph join, also nodes that the map does not have" do
+    {elements, _links} = graph_world()
+    likes = graph("relationship", "LIKES", [], [], [{"Person", "Song"}])
+
+    assert DataModel.ends([likes | elements]) == [
+             {"graph ACTED_IN", {"Person", "graph Person"}, {"Movie", "graph Movie"}},
+             {"graph KNOWS", {"Person", "graph Person"}, {"Person", "graph Person"}},
+             {"graph LIKES", {"Person", "graph Person"}, {"Song", nil}}
+           ]
+  end
+
+  property "a graph's model does not depend on the order of elements and links" do
+    {elements, links} = graph_world()
+    expected = DataModel.of("graph ACTED_IN", DataModel.index(elements, links))
+
+    check all(
+            es <- constant(elements) |> map(&Enum.shuffle/1),
+            ls <- constant(links) |> map(&Enum.shuffle/1),
+            max_runs: 25
+          ) do
+      assert DataModel.of("graph ACTED_IN", DataModel.index(es, ls)) == expected
+    end
+  end
+
   test "is nil for anything but a table" do
     {elements, links} = world()
     index = DataModel.index(elements, links)

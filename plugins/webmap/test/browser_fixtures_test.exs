@@ -26,6 +26,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       one method, with tables, topics it publishes to and configuration,
       for the contracts beside a bean, a bus of many triggers and the cards
       of a component's interfaces
+    * `graph`: nodes and relationships of a graph database, with the classes
+      that map to them, for their data model
     * `otp-release`: the sample release of the BEAM plugin, an Elixir and
       an Erlang application whose code is inside their libraries
     * `plain-java`: the sample app as the JAR analyzer alone sees it, with
@@ -121,6 +123,11 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   test "writes the shop app, with entities, tables and projections", %{dir: dir} do
     {elements, links} = sample_app(@shop_goldens)
     write(Path.join(dir, "shop"), "Shop", elements, links)
+  end
+
+  test "writes a map of a graph database", %{dir: dir} do
+    {elements, links} = graph_map()
+    write(Path.join(dir, "graph"), "Graph", elements, links)
   end
 
   test "writes a map of a bean with many triggers and of tables", %{dir: dir} do
@@ -730,6 +737,70 @@ defmodule SdmapWebmap.BrowserFixturesTest do
            )
        }}
     ]
+  end
+
+  # Persons act in movies, and the classes that Spring Data Neo4j stores so.
+  defp graph_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "movies 1.0")
+    package = Element.new("namespace", "app", "com.movies", parent: artifact.id, layers: ["java"])
+    text = "java.lang.String"
+    movie = graph_class(package, "Movie", %{"description" => text, "roles" => "com.movies.Role"})
+    role = graph_class(package, "Role", %{"part" => text, "person" => "com.movies.Person"})
+    person = graph_class(package, "Person", %{"name" => text})
+    movies = graph_data(artifact, "node", "(:Movie)", ~w(released tagline title), [])
+    persons = graph_data(artifact, "node", "(:Person)", ["name"], [])
+    ends = [%{"from" => "Person", "to" => "Movie"}]
+    acted_in = graph_data(artifact, "relationship", "[:ACTED_IN]", ["part"], ends)
+
+    links =
+      for {class, data, field, column} <- [
+            {movie, movies, "description", "tagline"},
+            {role, acted_in, "part", "part"},
+            {person, persons, "name", "name"}
+          ] do
+        fields = [%{"field" => field, "column" => column}]
+        Link.new("maps", class.id, data.id, %{"fields" => fields})
+      end
+
+    {[artifact, package, movie, role, person, movies, persons, acted_in], links}
+  end
+
+  defp graph_class(package, name, fields) do
+    kind = if name == "Role", do: "RelationshipProperties", else: "Node"
+    annotation = "org.springframework.data.neo4j.core.schema." <> kind
+
+    Element.new("unit", "app", "com.movies." <> name,
+      name: name,
+      parent: package.id,
+      layers: ["java"],
+      attributes: %{
+        "kind" => "class",
+        "access" => ["public"],
+        "annotations" => [%{"type" => annotation, "values" => %{}}],
+        "fields" =>
+          for(
+            {n, t} <- Enum.sort(fields),
+            do: %{"name" => n, "type" => t, "access" => ["private"]}
+          )
+      }
+    )
+  end
+
+  defp graph_data(artifact, kind, address, properties, ends) do
+    graph = %{
+      "kind" => kind,
+      "properties" => for(p <- properties, do: %{"name" => p, "type" => "java.lang.String"})
+    }
+
+    Element.new("dataset", "app", "neo4j - " <> address,
+      name: address,
+      parent: artifact.id,
+      layers: ["database"],
+      attributes: %{
+        "contract" => SdmapSpec.Contract.attribute("data", "neo4j", nil, address),
+        "graph" => if(ends == [], do: graph, else: Map.put(graph, "ends", ends))
+      }
+    )
   end
 
   # A shop. EventHub.onEvent() listens on 24 Kafka topics and cancels

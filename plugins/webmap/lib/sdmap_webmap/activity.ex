@@ -531,7 +531,7 @@ defmodule SdmapWebmap.Activity do
     indexed = Enum.with_index(all)
 
     tables =
-      for {{_, _, "table", _, _, id}, i} <- indexed, reduce: %{} do
+      for {{_, "sql", "table", _, _, id}, i} <- indexed, reduce: %{} do
         acc -> Map.update(acc, id, [1 <<< i], &(&1 ++ [1 <<< i]))
       end
 
@@ -720,7 +720,7 @@ defmodule SdmapWebmap.Activity do
 
   defp shape(_element, type, tech), do: shape(type, tech)
 
-  defp shape("dataset", "sql"), do: "table"
+  defp shape("dataset", tech) when tech in ["sql", "neo4j"], do: "table"
   defp shape("dataset", tech) when tech in ["folder", "directory"], do: "folder"
   defp shape("dataset", _tech), do: "records"
   defp shape("operation", _tech), do: "call"

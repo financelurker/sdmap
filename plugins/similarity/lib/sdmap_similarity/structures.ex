@@ -18,6 +18,8 @@ defmodule SdmapSimilarity.Structures do
       `data_type` represents, and Protocol Buffers messages) are left out:
       their `data_type` stands for them.
     * tables (`dataset` elements with `sql` columns)
+    * nodes and relationships of a graph database (`dataset` elements with
+      `graph` properties)
     * Protocol Buffers messages (`data_type` elements with `grpc` fields)
 
   A structure keeps at most #{100} fields, sorted by name.
@@ -95,6 +97,20 @@ defmodule SdmapSimilarity.Structures do
       end
 
     [new(e, "sql", fields)]
+  end
+
+  defp structure(
+         %Element{type: "dataset", attributes: %{"graph" => %{"properties" => properties}}} = e,
+         ctx
+       )
+       when is_list(properties) do
+    fields =
+      for p <- properties, is_binary(p["name"]) do
+        type = p["type"] && p["type"] |> String.split("<") |> hd()
+        {p["name"], Types.java(type, ctx.classes)}
+      end
+
+    [new(e, "graph", fields)]
   end
 
   defp structure(

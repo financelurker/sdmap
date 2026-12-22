@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Nodes and relationships of a graph database are structures, with their
+  properties as fields.
 - Inferencer `match` (`SdmapSimilarity.Match`): rates each `matches` link
   with a value from 0 to 100 by fixed rules (its basis, the constant
   segments both paths share, a shared namespace, how many candidates the

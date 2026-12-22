@@ -126,7 +126,8 @@ defmodule SdmapCli.Similar do
   @doc """
   The fields of a structure in the order it declares them, each with its
   type as the code writes it, shortened to the simple name: the instance
-  fields of a class, the columns of a table, the fields of a message.
+  fields of a class, the columns of a table, the properties of a graph's
+  nodes or relationships, the fields of a message.
   """
   @spec fields(Element.t()) :: [{String.t(), String.t() | nil}]
   def fields(%Element{type: "unit"} = e) do
@@ -137,9 +138,17 @@ defmodule SdmapCli.Similar do
   end
 
   def fields(%Element{type: "dataset"} = e) do
-    for c <- List.wrap(get_in(e.attributes, ["sql", "columns"])),
-        is_binary(c["name"]),
-        do: {c["name"], c["type"]}
+    columns =
+      for c <- List.wrap(get_in(e.attributes, ["sql", "columns"])),
+          is_binary(c["name"]),
+          do: {c["name"], c["type"]}
+
+    properties =
+      for p <- List.wrap(get_in(e.attributes, ["graph", "properties"])),
+          is_binary(p["name"]),
+          do: {p["name"], SdmapUml.Build.simple_type(p["type"])}
+
+    columns ++ properties
   end
 
   def fields(%Element{type: "data_type"} = e) do

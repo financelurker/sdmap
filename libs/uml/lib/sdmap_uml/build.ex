@@ -879,7 +879,7 @@ defmodule SdmapUml.Build do
 
   defp use_shape(%{type: type}, technology), do: use_shape(type, technology)
 
-  defp use_shape("dataset", "sql"), do: "table"
+  defp use_shape("dataset", tech) when tech in ["sql", "neo4j"], do: "table"
   defp use_shape("dataset", tech) when tech in ["folder", "directory"], do: "folder"
   defp use_shape("dataset", _tech), do: "records"
   defp use_shape("operation", _tech), do: "call"
@@ -1197,26 +1197,7 @@ defmodule SdmapUml.Build do
     by_file = Enum.group_by(tables, &(sql.(&1)["schema_file"] || ""))
 
     table_nodes = fn list ->
-      for t <- Enum.sort_by(list, &{&1.name, &1.id}) do
-        pk = Map.get(sql.(t), "primary_key", [])
-
-        %Node{
-          id: t.id,
-          element: t.id,
-          kind: :table,
-          name: t.name,
-          stereotypes: ["table"],
-          layers: t.layers,
-          attributes:
-            for col <- Map.get(sql.(t), "columns", []) do
-              %Member{
-                name: col["name"],
-                type: col["type"],
-                properties: if(col["name"] in pk, do: ["PK"], else: [])
-              }
-            end
-        }
-      end
+      list |> Enum.sort_by(&{&1.name, &1.id}) |> Enum.map(&table_node/1)
     end
 
     children =
@@ -1229,7 +1210,7 @@ defmodule SdmapUml.Build do
             %Node{
               id: base <> "/database/" <> file,
               kind: :package,
-              name: file,
+              name: if(file == "", do: graph_technology(by_file[file]), else: file),
               children: table_nodes.(by_file[file])
             }
           end
@@ -1243,6 +1224,58 @@ defmodule SdmapUml.Build do
       port: :required
     }
   end
+
+  # What stands for the schema file of graph data, which has none.
+  defp graph_technology(datasets) do
+    if Enum.all?(datasets, &graph/1),
+      do: hd(datasets).attributes["contract"]["technology"],
+      else: ""
+  end
+
+  defp table_node(t) do
+    {stereotype, name, attributes} = graph(t) || table(t)
+    key = if stereotype == "table", do: "PK", else: "ID"
+
+    %Node{
+      id: t.id,
+      element: t.id,
+      kind: :table,
+      name: name,
+      stereotypes: [stereotype],
+      layers: t.layers,
+      attributes:
+        for {name, type, key?} <- attributes do
+          %Member{name: name, type: type, properties: if(key?, do: [key], else: [])}
+        end
+    }
+  end
+
+  defp table(t) do
+    sql = Map.get(t.attributes, "sql", %{})
+    pk = Map.get(sql, "primary_key", [])
+
+    {"table", t.name,
+     for(c <- Map.get(sql, "columns", []), do: {c["name"], c["type"], c["name"] in pk})}
+  end
+
+  @doc """
+  What a `dataset` of a graph database shows: its kind (`node` or
+  `relationship`), the label or type without the pattern around it, and
+  its properties, each with its simple type and whether it identifies;
+  `nil` for any other element.
+  """
+  @spec graph(SdmapSdk.Element.t()) ::
+          {String.t(), String.t(), [{String.t(), String.t() | nil, boolean()}]} | nil
+  def graph(%{type: "dataset", attributes: %{"graph" => %{"kind" => kind} = graph}} = e) do
+    ids = Map.get(graph, "identifier", [])
+
+    {kind, Regex.replace(~r/\A(?:\(:(.*)\)|\[:(.*)\])\z/su, e.name, "\\1\\2"),
+     for p <- Map.get(graph, "properties", []) do
+       {p["name"], simple_type(p["type"]), p["name"] in ids}
+     end}
+  end
+
+  def graph(_element), do: nil
 
   ## Configuration
 

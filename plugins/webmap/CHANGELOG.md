@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Activities draw a `receive` of Erlang and Elixir as UML's accept event
   action and a `send` as a send signal action, and name the error on a
   `throw` that the compiler adds (`FunctionClauseError`, `MatchError`, …).
+- Zooming into nodes or relationships of a graph database shows its data
+  model: on the left the nodes and relationships, on the right the classes
+  stored in them. They have the shape of a table, and the panel lists
+  their properties, a node's relationships and what a relationship joins.
 - Activities show creating an object (a builder, Lombok's too, setters
   on a new object, a record or other constructor that stores its
   arguments, or a copy with `toBuilder()` or a `with` method) as a block

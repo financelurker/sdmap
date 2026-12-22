@@ -14,9 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `query similar` and `query family` show the properties of a graph
+  database's nodes and relationships.
 - The CLI bundles the analyzer `neo4j`, which finds what code does with a
   graph database through the Neo4j Java driver and Neo4j-OGM.
-
 - The CLI bundles the connector `otp_release` and the analyzer `beam`,
   which map an OTP release.
 - The CLI bundles the analyzer `grpc_fallback`.

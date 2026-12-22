@@ -5084,7 +5084,7 @@
       }
       if (v.enum) return v.enum.split(".").pop() + "." + v.constant;
       if (v["class"]) return v["class"] + ".class";
-      if (v.name && v.type) return v.name + ": " + v.type.split(".").pop();
+      if (v.name && v.type) return v.name + ": " + v.type.replace(/[\w$]+\./g, "");
       return Object.keys(v).sort().map(function (k) { return k + ": " + value(v[k]); }).join("; ");
     }
     return String(v);
@@ -5146,8 +5146,9 @@
     if (e) {
       var keys = Object.keys(e.attributes).sort().filter(function (k) {
         var v = e.attributes[k];
-        return v !== null && v !== "" && !(Array.isArray(v) && v.length === 0);
+        return v !== null && v !== "" && !(Array.isArray(v) && v.length === 0) && k !== "graph";
       });
+      html += graphSection(e);
       if (keys.length) {
         html += "<h3>Details</h3><dl>";
         keys.forEach(function (k) {
@@ -5292,6 +5293,35 @@
       });
     };
     apply();
+  }
+
+  // Of nodes and relationships of a graph database: their properties, and
+  // the relationships of the nodes or what the relationship joins, each
+  // written from the side of the element selected.
+  function graphSection(e) {
+    var graph = e.attributes.graph;
+    if (!graph) return "";
+    var ids = graph.identifier || [];
+    var html = "";
+    if ((graph.properties || []).length) {
+      html += "<h3>Properties</h3><ul>" + graph.properties.map(function (p) {
+        return "<li>" + escapeHtml(p.type ? value(p) : p.name) + (ids.indexOf(p.name) < 0 ? "" : " {ID}") + "</li>";
+      }).join("") + "</ul>";
+    }
+    if (!e.joins) return html;
+    var node = graph.kind === "node";
+    html += "<h3>" + (node ? "Relationships" : "Joins") + "</h3>";
+    if (!searchIndex) { loadSearch(); return html + '<p class="hint">Loading…</p>'; }
+    // The label or type of an element, without the pattern around it.
+    var link = function (n) {
+      if (typeof n !== "number") return escapeHtml(n || "any node");
+      return jump(searchIndex.entries[n][0].replace(/^\(:(.*)\)$|^\[:(.*)\]$/, "$1$2"), place(n));
+    };
+    return html + "<ul>" + e.joins.map(function (j) {
+      if (!node) return "<li>" + link(j[0]) + " → " + link(j[2]) + "</li>";
+      var out = j[0] === selected.element;
+      return "<li>" + link(j[1]) + (out ? " → " + link(j[2]) : " ← " + link(j[0])) + "</li>";
+    }).join("") + "</ul>";
   }
 
   // Data structures: those that facts join to this one (maps, copies,
