@@ -50,6 +50,7 @@ defmodule SdmapCli do
   `js` (`SdmapJsAnalyzer`), `ui` (`SdmapUi`) and `jpa` (`SdmapJpa`), `java_io` (`SdmapJavaIo`), `neo4j` (`SdmapNeo4j`), `grpc_java` and `grpc_fallback` (`SdmapGrpcJava`), `grpc_spring`
   (`SdmapGrpcSpring`), `lognet_grpc` (`SdmapLognetGrpc`), connector
   `otp_release` and analyzer `beam` (`SdmapBeamAnalyzer`),
+  connector and analyzer `maven` (`SdmapMavenAnalyzer`),
   connector and analyzer
   `sdmap` (`SdmapMapReferences`), inferencers `similarity` (`SdmapSimilarity`) and
   `match` (`SdmapSimilarity.Match`), which run only if the configuration
@@ -92,6 +93,7 @@ defmodule SdmapCli do
         SdmapGrpcSpring.plugins() ++
         SdmapLognetGrpc.plugins() ++
         SdmapBeamAnalyzer.plugins() ++
+        SdmapMavenAnalyzer.plugins() ++
         SdmapMapReferences.plugins() ++
         [SdmapSimilarity, SdmapSimilarity.Match, SdmapWebmap, SdmapMermaid, SdmapJson]
 

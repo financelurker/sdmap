@@ -128,6 +128,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An artifact without a JAR in the snapshot, such as a Maven module that
+  was not built, no longer makes the analyzer report an unreadable JAR.
 - An entity names its associations that cascade, remove orphans or load
   with it (`fetch`)
   (`associations` of the attribute `jpa`), from annotations on fields and

@@ -28,6 +28,23 @@ your build produced:
 }
 ```
 
+### A Maven project
+
+For a project that Maven builds, name its folder instead of single JARs.
+Build it first (`mvn package`); SDMap reads the POMs and the artifacts in
+the build folders and never runs Maven:
+
+```json
+{"id": "shop", "type": "maven", "mode": "refreshed", "options": {"path": "."}}
+```
+
+Each module becomes a source of its own in the map, such as
+`shop/shop-core`. A module that is not built is shown without its code,
+with a warning. The map names the Maven profiles of each module and those
+that are active by default; add `"profiles": ["prod"]` to the options if
+you built the project with `-P prod`. See the
+[plugin's README](../plugins/maven/README.md) for the details.
+
 ## Run
 
 From the same folder:

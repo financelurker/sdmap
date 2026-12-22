@@ -184,11 +184,12 @@ defmodule SdmapJpa.Analyzer do
   @impl true
   def analyze(input) do
     by_id = Map.new(input.elements, &{&1.id, &1})
+    jars = for source <- input.sources, source.type == "jar", do: source.id
 
     results =
       SdmapSdk.Analyzer.map_nested(
         input,
-        Enum.filter(input.elements, &(&1.type == "artifact")),
+        Enum.filter(input.elements, &(&1.type == "artifact" and &1.source in jars)),
         "artifacts",
         & &1.source,
         &analyze_artifact/2

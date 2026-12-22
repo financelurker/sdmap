@@ -49,3 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Renamed the Mix application `sdm_java_io` to `sdmap_java_io` and its modules from
   `SdmJavaIo` to `SdmapJavaIo`.
+
+### Fixed
+
+- An artifact without a JAR in the snapshot, such as a Maven module that
+  was not built, no longer makes the analyzer report an unreadable JAR.

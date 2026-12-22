@@ -238,4 +238,12 @@ defmodule SdmapJavaIo.AnalyzerTest do
     assert Analyzer.validate_options(%{}) == :ok
     assert {:error, [{"/depth", _}]} = Analyzer.validate_options(%{"depth" => 3})
   end
+
+  test "skips artifacts without a JAR, such as a Maven module that was not built" do
+    input = input()
+    unbuilt = SdmapSdk.Element.new("artifact", "app/core", "artifact")
+
+    assert Analyzer.analyze(%{input | elements: [unbuilt | input.elements]}) ==
+             Analyzer.analyze(input)
+  end
 end

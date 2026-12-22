@@ -336,6 +336,31 @@ a `throw` with that `error`, so that the guard of a function's last
 clause and a match such as `{:ok, v} = read(path)` stay visible. The way
 the Elixir compiler adds for `x.field` where `x` is no map is left out.
 
+### Attributes of Maven modules
+
+Each module of a Maven project that builds an artifact is an `artifact`
+of a source of its own, a [part](snapshots.md) of the project's source.
+Its attribute `maven` says which module it is:
+
+| Field | Meaning |
+|---|---|
+| `pom` | the path of the module's POM in the project |
+| `packaging` | its packaging, such as `jar` or `war` |
+| `built` | `false` if the snapshot has no built artifact of the module. The artifact then has its coordinates, but no `sha256`, `size` or `layout` and no code |
+| `profiles` | the Maven profiles that the module's POM, its parents in the project and the POMs that list it as a module declare, by `id` and `declared_in` |
+| `only_in_profiles` | the profiles that add the module to the project, if no profile applied does and it is not in the project without them |
+
+Each profile has its `id`, the path of the POM it is `declared_in`, the
+members of the POM it `changes` (such as `dependencies` or `modules`),
+and whether it was `applied`: it is active by default or was asked for,
+so the map describes the project with it. Its `activation` is an object
+with `default: true` if it is active by default, and the conditions
+`jdk`, `os`, `property` (the name only) and `file` as text; without any,
+the profile is active only when it is asked for. The conditions are never
+evaluated, because they depend on the machine. The value of a property is
+never part of the map. Maven profiles choose what is built; they are not
+the profiles of an application's configuration, such as Spring's.
+
 ### Attributes of BEAM elements
 
 An OTP release, as `mix release` or `rebar3 release` builds it, is an

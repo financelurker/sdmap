@@ -278,9 +278,15 @@
 
 
     document.getElementById("title").textContent = data.name;
-    document.getElementById("sources").textContent = "Sources: " + data.sources.map(function (s) {
-      return s.id + " (" + s.type + ", " + s.mode + ", snapshot " + s.snapshot.slice(0, 12) + ")";
-    }).join("; ");
+    // A source with parts is one entry; the tooltip names them all.
+    var describe = function (s) {
+      var parts = data.sources.filter(function (p) { return p.id.indexOf(s.id + "/") === 0; }).length;
+      return s.id + " (" + s.type + ", " + s.mode + ", snapshot " + s.snapshot.slice(0, 12) +
+        (parts ? ", " + parts + (parts === 1 ? " part" : " parts") : "") + ")";
+    };
+    var sources = document.getElementById("sources");
+    sources.textContent = "Sources: " + data.sources.filter(function (s) { return s.id.indexOf("/") < 0; }).map(describe).join("; ");
+    if (data.sources.some(function (s) { return s.id.indexOf("/") >= 0; })) sources.title = data.sources.map(describe).join("\n");
 
     started = true;
     interaction();
@@ -5146,9 +5152,9 @@
     if (e) {
       var keys = Object.keys(e.attributes).sort().filter(function (k) {
         var v = e.attributes[k];
-        return v !== null && v !== "" && !(Array.isArray(v) && v.length === 0) && k !== "graph";
+        return v !== null && v !== "" && !(Array.isArray(v) && v.length === 0) && k !== "graph" && k !== "maven";
       });
-      html += graphSection(e);
+      html += graphSection(e) + mavenSection(e);
       if (keys.length) {
         html += "<h3>Details</h3><dl>";
         keys.forEach(function (k) {
@@ -5293,6 +5299,26 @@
       });
     };
     apply();
+  }
+
+  // The module of a Maven project that an artifact is, and the profiles it
+  // can be built with.
+  function mavenSection(e) {
+    var maven = e.attributes.maven;
+    if (!maven) return "";
+    var html = "<h3>Maven module</h3><p>" + escapeHtml(maven.pom + " (" + maven.packaging + ")") +
+      (maven.built ? "" : "<br><b>Not built</b>: its code is not in the map") +
+      (maven.only_in_profiles ? "<br>Only with the profile " + escapeHtml(maven.only_in_profiles.join(" or ")) : "") + "</p>";
+    if (!maven.profiles.length) return html;
+    return html + "<h3>Maven profiles</h3><ul>" + maven.profiles.map(function (p) {
+      var when = Object.keys(p.activation).sort().map(function (k) {
+        return k === "default" ? "active by default" : "if " + k + " " + p.activation[k];
+      });
+      if (!when.length) when = ["only with -P " + p.id];
+      var notes = (p.applied ? ["applied"] : []).concat(when, p.changes.length ? ["changes " + p.changes.join(", ")] : [],
+        ["in " + p.declared_in]);
+      return "<li><b>" + escapeHtml(p.id) + "</b>: " + escapeHtml(notes.join("; ")) + "</li>";
+    }).join("") + "</ul>";
   }
 
   // Of nodes and relationships of a graph database: their properties, and

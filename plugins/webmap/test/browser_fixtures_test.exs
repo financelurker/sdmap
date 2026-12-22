@@ -31,7 +31,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     * `otp-release`: the sample release of the BEAM plugin, an Elixir and
       an Erlang application whose code is inside their libraries
     * `plain-java`: the sample app as the JAR analyzer alone sees it, with
-      no beans: the activities of its methods open from their classes
+      no beans: the activities of its methods open from their classes. Its
+      artifact is a module of a Maven project
 
     * `creations`: a bean that creates an object with a builder from getters,
       another bean's call, a helper whose result feeds two attributes and
@@ -87,7 +88,40 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
   test "writes the sample app without beans", %{dir: dir} do
     {elements, links} = sample_app(Enum.take(@goldens, 1))
-    write(Path.join(dir, "plain-java"), "Plain Java", elements, links)
+
+    maven = %{
+      "pom" => "app/pom.xml",
+      "packaging" => "jar",
+      "built" => true,
+      "profiles" => [
+        %{
+          "id" => "<b>dev</b>",
+          "declared_in" => "pom.xml",
+          "activation" => %{"default" => true},
+          "changes" => ["build"],
+          "applied" => true
+        },
+        %{
+          "id" => "prod",
+          "declared_in" => "pom.xml",
+          "activation" => %{},
+          "changes" => [],
+          "applied" => false
+        }
+      ]
+    }
+
+    elements =
+      Enum.map(elements, fn
+        %{type: "artifact"} = e -> %{e | attributes: Map.put(e.attributes, "maven", maven)}
+        e -> e
+      end)
+
+    sources =
+      for {id, type} <- [{"shop", "maven"}, {"shop/app", "jar"}, {"shop/core", "maven"}],
+          do: %{id: id, type: type, mode: :refreshed, snapshot: String.duplicate("0", 64)}
+
+    write(Path.join(dir, "plain-java"), "Plain Java", elements, links, [], sources)
   end
 
   test "writes the pipeline app", %{dir: dir} do
@@ -153,7 +187,9 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
   # The views are the defaults a core derives: augmented (all
   # abstractions), if there are any, then code.
-  defp write(dir, name, elements, links, inferences \\ []) do
+  @sources [%{id: "app", type: "jar", mode: :pinned, snapshot: String.duplicate("0", 64)}]
+
+  defp write(dir, name, elements, links, inferences \\ [], sources \\ @sources) do
     layers = elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
     from = for %{type: "represents", from: f} <- links, into: MapSet.new(), do: f
 
@@ -166,7 +202,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
     input = %SdmapSdk.Output.Input{
       name: name,
-      sources: [%{id: "app", type: "jar", mode: :pinned, snapshot: String.duplicate("0", 64)}],
+      sources: sources,
       elements: Enum.sort_by(elements, & &1.id),
       links: Enum.sort_by(links, &Link.sort_key/1),
       inferences: Enum.sort_by(inferences, & &1.id),

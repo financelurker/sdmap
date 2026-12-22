@@ -171,6 +171,23 @@ defmodule SdmapWebmap.UmlTest do
     {entry, search}
   end
 
+  test "gives the page the Maven module of an artifact" do
+    base = input()
+    maven = %{"pom" => "app/pom.xml", "packaging" => "jar", "built" => true, "profiles" => []}
+
+    elements =
+      Enum.map(base.elements, fn
+        %{type: "artifact"} = e -> %{e | attributes: Map.put(e.attributes, "maven", maven)}
+        e -> e
+      end)
+
+    {"map", [map]} =
+      files(%{base | elements: elements}) |> List.keyfind("uml/map.js", 0) |> elem(1) |> call()
+
+    assert [%{"attributes" => %{"maven" => ^maven}}] =
+             for({_, %{"type" => "artifact"} = e} <- map["elements"], do: e)
+  end
+
   test "shows only the augmented view, whatever views are configured" do
     input = with_representers(false)
     files = files(input)

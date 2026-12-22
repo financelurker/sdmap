@@ -1997,6 +1997,19 @@ test.describe("aspects", () => {
 test.describe("plain-java", () => {
   test.skip(!maps.includes("plain-java"), "no plain-java map");
 
+  test("shows the Maven module and profiles of an artifact, and its project as one source", async ({ page }) => {
+    const errors = await open(page, "plain-java");
+    await expect(page.locator("#sources")).toHaveText("Sources: shop (maven, refreshed, snapshot 000000000000, 2 parts)");
+    await expect(page.locator("#sources")).toHaveAttribute("title", /shop\/core \(maven/);
+    await page.locator("#uml g.box.kind-component text.name").first().click();
+    await expect(page.locator("#uml-panel")).toContainText("app/pom.xml (jar)");
+    await expect(page.locator("#uml-panel li").filter({ hasText: "in pom.xml" })).toHaveText([
+      "<b>dev</b>: applied; active by default; changes build; in pom.xml",
+      "prod: only with -P prod; in pom.xml"
+    ]);
+    expect(errors).toEqual([]);
+  });
+
   test("opens the activity of a method from its class, without beans", async ({ page }) => {
     const errors = await open(page, "plain-java");
     const act = "#uml g.opened-activity text.act-title";
