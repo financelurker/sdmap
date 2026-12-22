@@ -72,6 +72,15 @@ defmodule SdmapBeam.ControlFlowTest do
 
     def notify(pid), do: send(pid, :hi)
 
+    def idle(server, t) do
+      if Map.fetch!(server, :s).idle >= t * 60, do: a(), else: b()
+    end
+
+    def must(m) do
+      {:ok, v} = fetch(m)
+      c(v)
+    end
+
     defp a(_ \\\\ 1), do: 1
     defp b(_ \\\\ 1), do: 2
     defp c(_), do: 3
@@ -190,16 +199,49 @@ defmodule SdmapBeam.ControlFlowTest do
              ["case :error", "case :ok", "default", "false", "false", "true", "true"]
   end
 
-  test "names the tests of clauses on the arguments; failing clauses add no way",
+  test "names the tests of clauses on the arguments; no clause matching raises",
        %{elixir: binary} do
     flow = flows(binary, :elixir)["clauses/2"]
 
     assert Enum.map(decisions(flow), & &1["condition"]) ==
-             ["is_map(arg1)", "match?(%{k: _}, arg1)", "arg1 == :a"]
+             [
+               "is_map(arg1)",
+               "match?(%{k: _}, arg1)",
+               "arg1 == :a",
+               "is_integer(arg1) and arg1 >= 4"
+             ]
 
-    # The guard of the last clause fails to `function_clause`: no decision.
-    refute "throw" in kinds(flow)
+    # The guard of the last clause fails to `function_clause`.
+    assert [%{"error" => "FunctionClauseError"}] =
+             for(%{"kind" => "throw"} = n <- flow["nodes"], do: n)
+
     assert Enum.count(kinds(flow), &(&1 == "return")) == 3
+  end
+
+  test "a match that fails raises the error the compiler adds", %{elixir: binary} do
+    flow = flows(binary, :elixir)["must/1"]
+    assert %{"error" => "MatchError"} = Enum.find(flow["nodes"], &(&1["kind"] == "throw"))
+    # The compiler knows that `fetch/1` returns `:error` or `{:ok, v}`.
+    assert ["is_tuple(fetch(…))"] = Enum.map(decisions(flow), & &1["condition"])
+  end
+
+  test "names results of calls, fields and operators; Elixir's way for a field of no map is left out",
+       %{elixir: binary} do
+    flow = flows(binary, :elixir)["idle/2"]
+
+    assert Enum.map(decisions(flow), & &1["condition"]) == [
+             "Map.fetch!(arg1, :s).idle >= (arg2 * 60)"
+           ]
+
+    refute Enum.any?(flow["nodes"], &match?(%{"call" => {:remote, "elixir_erl_pass", _, _}}, &1))
+  end
+
+  test "calls have the line the file records; tail calls only where it records one",
+       %{elixir: binary} do
+    flows = flows(binary, :elixir)
+    assert [%{"line" => _}, %{}] = for(%{"kind" => "call"} = n <- flows["must/1"]["nodes"], do: n)
+    refute Map.has_key?(Enum.at(flows["must/1"]["nodes"], 2), "line")
+    assert Enum.all?(decisions(flows["kind/1"]), &(not Map.has_key?(&1, "line")))
   end
 
   test "a comparison with a constant names the argument", %{elixir: binary} do
@@ -227,7 +269,7 @@ defmodule SdmapBeam.ControlFlowTest do
            ] = flow["nodes"]
   end
 
-  test "raise is a throw, send a call of erlang:send/2", %{elixir: binary} do
+  test "raise is a throw, send a send", %{elixir: binary} do
     flows = flows(binary, :elixir)
     assert List.last(kinds(flows["fail/1"]), 2) == "final"
     assert "throw" in kinds(flows["fail/1"])
@@ -235,8 +277,7 @@ defmodule SdmapBeam.ControlFlowTest do
     refute "decision" in kinds(flows["fail/1"])
     refute "return" in kinds(flows["fail/1"])
 
-    assert %{"call" => {:remote, "erlang", "send", 2}} =
-             Enum.find(flows["notify/1"]["nodes"], &(&1["kind"] == "call"))
+    assert ["initial", "send", "return", "final"] = kinds(flows["notify/1"])
   end
 
   test "try protects its body with a region, its handler reached by exceptions",
@@ -253,12 +294,17 @@ defmodule SdmapBeam.ControlFlowTest do
     assert elem(nodes, outer["handler"])["call"] == {:local, "c", 1}
   end
 
-  test "receive is a loop: a merge, then a computed decision", %{elixir: binary} do
+  test "receive is a loop: a merge, then the receive with its message and its after",
+       %{elixir: binary} do
     flow = flows(binary, :elixir)["wait/0"]
-    assert ["initial", "merge", "decision" | _] = kinds(flow)
-    assert %{"computed" => true} = Enum.at(flow["nodes"], 2)
-    # Ways back to the merge: the next message and the wait.
-    assert Enum.count(flow["edges"], &(&1["to"] == 1)) >= 2
+    assert ["initial", "merge", "receive", "decision" | _] = kinds(flow)
+
+    assert ["after 100", "message"] =
+             for(%{"from" => 2, "guard" => g} <- flow["edges"], do: g) |> Enum.sort()
+
+    assert [%{"condition" => "match?({:msg, _}, message)"}] = decisions(flow)
+    # A message that does not match waits for the next.
+    assert %{"from" => 3, "to" => 1, "guard" => "false"} in flow["edges"]
   end
 
   test "writes conditions in Erlang's notation for Erlang modules", %{erlang: binary} do

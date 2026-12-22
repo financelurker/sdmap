@@ -367,7 +367,7 @@
       "additionalProperties": false,
       "properties": {
         "kind": {
-          "enum": ["initial", "final", "call", "create", "read", "write", "update", "decision", "merge", "throw", "return"]
+          "enum": ["initial", "final", "call", "create", "read", "write", "update", "decision", "merge", "throw", "return", "send", "receive"]
         },
         "method": {"$ref": "#/$defs/text"},
         "class": {"$ref": "#/$defs/text"},
@@ -387,6 +387,7 @@
         "variables": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
         "condition": {"$ref": "#/$defs/text"},
         "computed": {"const": true},
+        "error": {"$ref": "#/$defs/text"},
         "for_each": {
           "type": "object",
           "additionalProperties": false,

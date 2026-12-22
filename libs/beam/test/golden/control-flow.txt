@@ -1,25 +1,31 @@
 -double/1-fun-0-/1 truncated=false
   0 initial
-  1 return line=51
+  1 return
   2 final
   0 -> 1
   1 -> 2
 
 -fetch_both/1-fun-0-/1 truncated=false
   0 initial
-  1 return line=16
-  2 final
+  1 decision condition=arg1 == :error
+  2 return
+  3 throw error=WithClauseError
+  4 final
   0 -> 1
-  1 -> 2
+  1 -> 2 true
+  1 -> 3 false
+  2 -> 4
 
 -inlined-__info__/1-/1 truncated=false
   0 initial
-  1 final
+  1 throw error=FunctionClauseError
+  2 final
+  0 -> 1
 
 a/0 truncated=false
   0 initial
-  1 call call=local:a:1 line=60
-  2 return line=60
+  1 call call=local:a:1
+  2 return
   3 final
   0 -> 1
   1 -> 2
@@ -27,15 +33,15 @@ a/0 truncated=false
 
 a/1 truncated=false
   0 initial
-  1 return line=60
+  1 return
   2 final
   0 -> 1
   1 -> 2
 
 b/0 truncated=false
   0 initial
-  1 call call=local:b:1 line=61
-  2 return line=61
+  1 call call=local:b:1
+  2 return
   3 final
   0 -> 1
   1 -> 2
@@ -43,25 +49,25 @@ b/0 truncated=false
 
 b/1 truncated=false
   0 initial
-  1 return line=61
+  1 return
   2 final
   0 -> 1
   1 -> 2
 
 c/1 truncated=false
   0 initial
-  1 return line=62
+  1 return
   2 final
   0 -> 1
   1 -> 2
 
 choose/1 truncated=false
   0 initial
-  1 decision condition=arg1 line=31
-  2 call call=local:b:0 line=31
-  3 return line=31
-  4 call call=local:a:0 line=31
-  5 return line=31
+  1 decision condition=arg1
+  2 call call=local:b:0
+  3 return
+  4 call call=local:a:0
+  5 return
   6 final
   0 -> 1
   1 -> 2 case false, nil
@@ -73,37 +79,41 @@ choose/1 truncated=false
 
 clauses/2 truncated=false
   0 initial
-  1 decision condition=is_map(arg1) line=11
-  2 decision condition=match?(%{k: _}, arg1) line=11
-  3 call call=local:b:1 line=11
-  4 return line=11
-  5 decision condition=arg1 == :a line=11
+  1 decision condition=is_map(arg1)
+  2 decision condition=match?(%{k: _}, arg1)
+  3 call call=local:b:1
+  4 return
+  5 decision condition=arg1 == :a
   6 call call=local:a:0 line=11
-  7 return line=11
+  7 return
   8 merge
-  9 call call=local:c:1 line=11
-  10 return line=11
-  11 final
+  9 decision condition=is_integer(arg1) and arg1 >= 4
+  10 call call=local:c:1
+  11 return
+  12 throw error=FunctionClauseError
+  13 final
   0 -> 1
   1 -> 2 true
   1 -> 5 false
   2 -> 3 true
   2 -> 8 false
   3 -> 4
-  4 -> 11
+  4 -> 13
   5 -> 6 true
   5 -> 8 false
   6 -> 7
-  7 -> 11
+  7 -> 13
   8 -> 9
-  9 -> 10
+  9 -> 10 true
+  9 -> 12 false
   10 -> 11
+  11 -> 13
 
 double/1 truncated=false
   0 initial
   1 call call=fun:-double/1-fun-0-:1 lambda=true line=51
-  2 call call=remote:Elixir.Enum:map:2 line=51
-  3 return line=51
+  2 call call=remote:Elixir.Enum:map:2
+  3 return
   4 final
   0 -> 1
   1 -> 2
@@ -114,7 +124,7 @@ fail/1 truncated=false
   0 initial
   1 call call=remote:Elixir.String.Chars:to_string:1 line=56
   2 call call=remote:Elixir.ArgumentError:exception:1 line=56
-  3 throw line=56
+  3 throw
   4 final
   0 -> 1
   1 -> 2
@@ -122,8 +132,8 @@ fail/1 truncated=false
 
 fetch/1 truncated=false
   0 initial
-  1 call call=remote:maps:find:2 line=63
-  2 return line=63
+  1 call call=remote:maps:find:2
+  2 return
   3 final
   0 -> 1
   1 -> 2
@@ -132,14 +142,14 @@ fetch/1 truncated=false
 fetch_both/1 truncated=false
   0 initial
   1 call call=local:fetch:1 line=16
-  2 decision condition=is_tuple line=16
+  2 decision condition=is_tuple(fetch(…))
   3 call call=local:fetch:1 line=16
-  4 decision condition=is_tuple line=16
-  5 call call=local:c:1 line=16
-  6 return line=16
+  4 decision condition=is_tuple(fetch(…))
+  5 call call=local:c:1
+  6 return
   7 merge
-  8 call call=local:-fetch_both/1-fun-0-:1 line=16
-  9 return line=16
+  8 call call=local:-fetch_both/1-fun-0-:1
+  9 return
   10 final
   0 -> 1
   1 -> 2
@@ -157,16 +167,16 @@ fetch_both/1 truncated=false
 guarded/1 truncated=false
   0 initial
   1 call call=local:a:1 line=35
-  2 decision condition=== :error line=35
-  3 decision computed=true line=35
-  4 decision condition=!= :badarg line=35
-  5 decision computed=true line=35
+  2 decision condition=== :error
+  3 decision computed=true
+  4 decision condition=!= :badarg
+  5 decision computed=true
   6 merge
   7 call call=remote:Elixir.Exception:normalize:3 line=37
   8 call call=local:b:1 line=37
   9 merge
   10 call call=local:c:1 line=39
-  11 return line=39
+  11 return
   12 merge
   13 throw line=39
   14 call call=local:c:1 line=39
@@ -193,19 +203,35 @@ guarded/1 truncated=false
   region [1] -> 2 any
   region [1, 2, 3, 4, 5, 6, 7, 8] -> 14 any
 
+idle/2 truncated=false
+  0 initial
+  1 decision condition=Map.fetch!(arg1, :s).idle >= (arg2 * 60)
+  2 call call=local:a:0
+  3 return
+  4 call call=local:b:0
+  5 return
+  6 final
+  0 -> 1
+  1 -> 2 true
+  1 -> 4 false
+  2 -> 3
+  3 -> 6
+  4 -> 5
+  5 -> 6
+
 kind/1 truncated=false
   0 initial
-  1 decision condition=is_tuple(arg1) line=2
-  2 decision condition=match?({:ok, _}, arg1) line=2
-  3 call call=local:c:1 line=2
-  4 return line=2
-  5 decision condition=arg1 line=2
-  6 call call=local:a:0 line=2
-  7 return line=2
-  8 call call=local:b:0 line=2
-  9 return line=2
+  1 decision condition=is_tuple(arg1)
+  2 decision condition=match?({:ok, _}, arg1)
+  3 call call=local:c:1
+  4 return
+  5 decision condition=arg1
+  6 call call=local:a:0
+  7 return
+  8 call call=local:b:0
+  9 return
   10 merge
-  11 return line=2
+  11 return
   12 final
   0 -> 1
   1 -> 2 true
@@ -224,10 +250,25 @@ kind/1 truncated=false
   10 -> 11
   11 -> 12
 
+must/1 truncated=false
+  0 initial
+  1 call call=local:fetch:1 line=65
+  2 decision condition=is_tuple(fetch(…))
+  3 call call=local:c:1
+  4 return
+  5 throw error=MatchError line=65
+  6 final
+  0 -> 1
+  1 -> 2
+  2 -> 3 true
+  2 -> 5 false
+  3 -> 4
+  4 -> 6
+
 notify/1 truncated=false
   0 initial
-  1 call call=remote:erlang:send:2 line=58
-  2 return line=58
+  1 send
+  2 return
   3 final
   0 -> 1
   1 -> 2
@@ -235,13 +276,13 @@ notify/1 truncated=false
 
 sign/1 truncated=false
   0 initial
-  1 decision condition=arg1 > 10 line=23
-  2 call call=local:a:0 line=23
-  3 return line=23
-  4 decision condition=arg1 < 0 line=23
-  5 call call=local:b:0 line=23
-  6 return line=23
-  7 return line=23
+  1 decision condition=arg1 > 10
+  2 call call=local:a:0
+  3 return
+  4 decision condition=arg1 < 0
+  5 call call=local:b:0
+  6 return
+  7 return
   8 final
   0 -> 1
   1 -> 2 true
@@ -257,39 +298,40 @@ sign/1 truncated=false
 wait/0 truncated=false
   0 initial
   1 merge
-  2 decision computed=true line=43
-  3 decision condition={:msg, _} line=43
-  4 call call=local:a:1 line=43
-  5 return line=43
-  6 decision computed=true line=43
-  7 call call=local:b:0 line=43
-  8 return line=43
-  9 final
+  2 receive
+  3 decision condition=match?({:msg, _}, message)
+  4 call call=local:a:1
+  5 return
+  6 call call=local:b:0
+  7 return
+  8 final
   0 -> 1
   1 -> 2
-  2 -> 3 true
-  2 -> 6 false
+  2 -> 3 message
+  2 -> 6 after 100
   3 -> 1 false
   3 -> 4 true
   4 -> 5
-  5 -> 9
-  6 -> 1 false
-  6 -> 7 true
+  5 -> 8
+  6 -> 7
   7 -> 8
-  8 -> 9
 
 walk/1 truncated=false
   0 initial
-  1 decision condition=match?([_ | _], arg1) line=53
+  1 decision condition=match?([_ | _], arg1)
   2 call call=local:a:1 line=54
-  3 call call=local:walk:1 line=54
-  4 return line=54
-  5 return line=54
-  6 final
+  3 call call=local:walk:1
+  4 return
+  5 decision condition=arg1 == []
+  6 return
+  7 throw error=FunctionClauseError
+  8 final
   0 -> 1
   1 -> 2 true
   1 -> 5 false
   2 -> 3
   3 -> 4
-  4 -> 6
-  5 -> 6
+  4 -> 8
+  5 -> 6 true
+  5 -> 7 false
+  6 -> 8

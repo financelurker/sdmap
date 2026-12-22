@@ -1834,7 +1834,8 @@
       case "action": return [nd[2] || ""];
       case "lambda": return [nd[2] ? "λ: " + nd[2] : "λ"];
       case "pipeline": case "loop": case "creation": return [nd[2] || ""];
-      case "throw": return ["throw"];
+      case "throw": return [nd[2] || "throw"];
+      case "receive": case "send": return [nd[0]];
       case "update": return ["update " + (nd[2] || "")];
       case "internal":
         var lines = ["internal: " + (nd[6][0].length ? nd[6][0].join(", ") : "…")];
@@ -2615,16 +2616,26 @@
         b = exit && entry ? body(h, entry, h) : null;
         if (b && b.set[exit[1]]) b = null;
       } else if (kind === "decision") {
-        for (var q = 0; q < 2 && !b; q++) {
-          entry = out[h][q]; exit = out[h][1 - q];
-          b = a.nodes[exit[1]][0] !== "port" && entry[1] !== exit[1] ? body(h, entry, exit[1]) : null;
+        // Of the two ways, the body is one that reaches the other's end,
+        // else the shorter one: it stands aside, the longer goes on.
+        var best = null;
+        for (var q = 0; q < 2; q++) {
+          var en = out[h][q], ex = out[h][1 - q];
+          var c = a.nodes[ex[1]][0] !== "port" && en[1] !== ex[1] ? body(h, en, ex[1]) : null;
+          if (!c) continue;
+          c.reaches = c.list.some(function (u) { return out[u].some(function (e) { return e[1] === ex[1]; }); });
+          if (!best || c.reaches && !best.b.reaches || c.reaches === best.b.reaches && c.list.length < best.b.list.length) best = { b: c, entry: en, exit: ex };
         }
+        if (best) { b = best.b; entry = best.entry; exit = best.exit; }
       }
       // A branch that ends in a merge of its own holds it.
       var join = b && kind === "decision" && a.nodes[exit[1]][0] === "merge" && !framed[exit[1]] &&
         into[exit[1]].every(function (e) { return e[0] === h || b.set[e[0]]; }) ? exit[1] : null;
       if (has(join)) b.set[join] = true;
-      if (b) found.push({ kind: kind, head: h, entry: entry, exit: exit, body: b.list, set: b.set, join: join });
+      // A body that never reaches the end (`aside`) stands beside the way
+      // on, which goes straight down instead of round it.
+      var aside = b && kind === "decision" && !b.reaches;
+      if (b) found.push({ kind: kind, head: h, entry: entry, exit: exit, body: b.list, set: b.set, join: join, aside: aside });
     }
     var kept = found.filter(function (g) { return !found.some(function (o) { return o !== g && o.set[g.head] && !g.set[o.head]; }); });
     // Two that share nodes and hold neither: both as any other nodes.
@@ -2642,7 +2653,19 @@
     var loop = g.kind === "loop", b = groupBody(a, g, loop ? hw / 4 : 0, hh + (loop ? 1.6 : 2.4) * lh), geo = b.geo;
     var far, bottom;
     geo.nodes[g.head] = { x: 0, y: hh / 2, w: hw, h: hh };
-    if (loop) {
+    if (g.aside) {
+      // Left of the way on, entered from the head's left corner.
+      b = groupBody(a, g, -hw / 2 - clear - b.maxX, hh + 2.4 * lh);
+      b.geo.nodes[g.head] = geo.nodes[g.head];
+      geo = b.geo;
+      var bx = b.geo.nodes[g.entry[1]].x;
+      geo.edges[geo.edges.length - 1].pts = [[-hw / 2, hh / 2], [bx, hh / 2], [bx, hh + 2.4 * lh]];
+      geo.edges[geo.edges.length - 1].label = [-hw / 2 - cw, hh / 2 - cw];
+      geo.edges[geo.edges.length - 1].anchor = "end";
+      bottom = b.maxY + 1.5 * lh;
+      geo.edges.push({ pts: [[0, hh], [0, bottom]], guard: g.exit[2], plain: true, to: -1, label: [cw, hh + lh] });
+      far = { L: Math.max(-b.minX, hw / 2 + ((g.entry[2] || "").length + 3) * cw), R: hw / 2 + conditionWidth(a.nodes[g.head]) };
+    } else if (loop) {
       // Back to the head: from the right corner of a condition where
       // nothing stands right of it, else from below the node.
       var lane = Math.max(b.maxX, hw / 2) + clear, low = b.maxY;
@@ -2702,6 +2725,11 @@
       bottom += js[1];
       far = { L: Math.max(-leftX, hw / 2 + ((g.exit[2] || "").length + 3) * cw), R: Math.max(b.maxX, hw / 2 + conditionWidth(a.nodes[g.head])) };
     }
+    // Wide enough for every edge it draws, each without steps.
+    geo.edges.forEach(function (e) {
+      e.pts = straight(e.pts);
+      e.pts.forEach(function (q) { far.L = Math.max(far.L, -q[0]); far.R = Math.max(far.R, q[0]); });
+    });
     groupSides(a, g.head, geo, hh, far);
     // The node's own lists stay empty: the head and body show their
     // objects themselves.
@@ -2709,6 +2737,31 @@
     nd.__group = geo;
     nd.__size = [2 * (Math.max(far.L, far.R) + cw), bottom];
     return nd;
+  }
+
+  // A route without repeated points, and without steps that go out in
+  // one direction twice: across, down, across again becomes across to
+  // the outer lane, then down. The outer lane lies outside all that the
+  // inner one went round.
+  function straight(pts) {
+    var q = [];
+    pts.forEach(function (p) {
+      var l = q[q.length - 1], m = q[q.length - 2];
+      if (l && Math.abs(l[0] - p[0]) < 1e-6 && Math.abs(l[1] - p[1]) < 1e-6) return;
+      if (m && (Math.abs(m[0] - l[0]) < 1e-6 && Math.abs(l[0] - p[0]) < 1e-6 || Math.abs(m[1] - l[1]) < 1e-6 && Math.abs(l[1] - p[1]) < 1e-6)) q.pop();
+      q.push(p);
+    });
+    for (var i = 0; i + 3 < q.length; i++) {
+      var a = q[i], b = q[i + 1], c = q[i + 2], d = q[i + 3];
+      var across = Math.abs(a[1] - b[1]) < 1e-6 && Math.abs(b[0] - c[0]) < 1e-6 && Math.abs(c[1] - d[1]) < 1e-6;
+      if (across && (b[0] - a[0]) * (d[0] - c[0]) > 0) {
+        q.splice(i + 1, 2, [d[0], a[1]]);
+        // Down the outer lane on, the corner where the step ended goes.
+        if (i + 3 < q.length && Math.abs(q[i + 3][0] - d[0]) < 1e-6) q.splice(i + 2, 1);
+        i = Math.max(-1, i - 2);
+      }
+    }
+    return q;
   }
 
   // The room the condition of a decision takes beside it.
@@ -2758,7 +2811,7 @@
         return;
       }
       pts.forEach(function (q) { grow(q[0], q[1], q[0]); });
-      b.geo.edges.push({ pts: pts, guard: e.guard, to: g.body[e.to - 1], label: shift(e.label), anchor: e.anchor });
+      b.geo.edges.push({ pts: pts, guard: e.guard, to: g.body[e.to - 1], label: shift(e.label), anchor: e.anchor, plain: e.plain });
     });
     // Into the body, straight down from the head.
     b.geo.edges.push({ pts: [[bx, top - (g.kind === "loop" ? 1.6 : 2.4) * metrics.line_height], [bx, top]], guard: g.entry[2], to: g.entry[1] });
@@ -3475,7 +3528,15 @@
       return;
     }
     var cls = kind === "object" ? "act-object" : "act-node kind-" + kind + (endsAll(nd) ? " ends" : "");
-    D.rect(g, x - w / 2, y - h / 2, w, h, { rx: kind === "object" ? 0 : p, "class": cls + mark(pick) }).__pick = pick;
+    // UML's accept event action (a notch on the left) and send signal
+    // action (a point on the right).
+    if (kind === "receive" || kind === "send") {
+      var n = h / 2, l = x - w / 2, r = x + w / 2, t = y - h / 2, b = y + h / 2;
+      var pts = kind === "receive" ? [l, t, r, t, r, b, l, b, l + n, y, l, t] : [l, t, r - n, t, r, y, r - n, b, l, b, l, t];
+      D.poly("path", g, pts, { "class": cls + mark(pick) }).__pick = pick;
+    } else {
+      D.rect(g, x - w / 2, y - h / 2, w, h, { rx: kind === "object" ? 0 : p, "class": cls + mark(pick) }).__pick = pick;
+    }
     var rows = nodeRows(nd);
     if (showText) {
       rows.forEach(function (r, q) {

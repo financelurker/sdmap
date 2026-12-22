@@ -13,6 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Control flow nodes `send` (send signal action) and `receive` (accept
+  event action) for Erlang and Elixir, with the guards `message` and
+  `after 5000` on the edges out of a `receive`.
+- `error` on a `throw` node: the error that the compiler adds where no
+  clause or pattern matches (`FunctionClauseError`, `MatchError`, … in
+  Elixir; `function_clause`, `badmatch`, … in Erlang).
+- Conditions of Erlang and Elixir functions name more values: the
+  message of a `receive`, results of calls (`MapServer.status(…)`), parts
+  of values (`arg1.id`, `elem(arg1, 0)`) and built-in operations
+  (`arg2 * 60`).
 - `control_flow` describes the functions of Erlang and Elixir too: calls
   of functions and anonymous functions, `throw` for `raise` and calls of
   `erlang:error`, `exit` and `throw`, guards in the notation of the
@@ -280,6 +290,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The control flow of Erlang and Elixir functions keeps the paths that end
+  in an error the compiler adds where no clause or pattern matches, as a
+  `throw` with its `error`, instead of leaving them out. Its nodes have a
+  `line` only where the BEAM file records one (calls, sends, throws),
+  instead of the last line recorded before them.
 - **Breaking:** the code element types `package`, `class` and `method` are
   now `namespace`, `unit` and `function`, so that the data model does not
   depend on Java and can hold the code of other languages. What an

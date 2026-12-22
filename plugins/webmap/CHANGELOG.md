@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Activities draw a `receive` of Erlang and Elixir as UML's accept event
+  action and a `send` as a send signal action, and name the error on a
+  `throw` that the compiler adds (`FunctionClauseError`, `MatchError`, …).
 - Activities show creating an object (a builder, Lombok's too, setters
   on a new object, a record or other constructor that stores its
   arguments, or a copy with `toBuilder()` or a `with` method) as a block
@@ -162,6 +165,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An edge that a branch of an activity routes round its body no longer
+  runs out of the activity's frame.
+- A routed edge of an activity no longer climbs out in steps: it goes
+  across to its outer lane once, then down.
+- A way of a nested branch that goes on outside it no longer ends in an
+  arrow where the flow simply continues.
 - Guards of a decision whose edges leave on the same side (three or more
   ways, such as a `case` over atoms) no longer stand on top of each
   other at the decision: those stand where their edges end.
@@ -219,6 +228,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A branch of an activity that ends (in an error, a return or the end)
+  stands beside the decision, and the way on goes straight down instead
+  of round it and on from below its end.
 - Activities are easier to read, for every technology: each `return` is
   an end of its own with the value it returns where the data flow proves
   it (`return total`), so branches that return apart no longer merge into
