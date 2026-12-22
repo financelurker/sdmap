@@ -8,45 +8,22 @@ defmodule SdmapSpring.CascadesTest do
   alias SdmapSdk.Element
   alias SdmapSpring.{Cascades, Java}
 
-  defp association(type, opts) do
-    values =
-      %{}
-      |> then(&if opts[:cascade], do: Map.put(&1, "cascade", constants(opts[:cascade])), else: &1)
-      |> then(&if opts[:orphans], do: Map.put(&1, "orphanRemoval", true), else: &1)
-
-    %{"type" => "jakarta.persistence." <> type, "values" => values}
+  defp association(field, target, cascade, orphans? \\ false) do
+    association = %{"field" => field, "target" => target, "cascade" => cascade}
+    if orphans?, do: Map.put(association, "orphan_removal", true), else: association
   end
 
-  defp constants(names),
-    do: for(n <- names, do: %{"enum" => "jakarta.persistence.CascadeType", "constant" => n})
-
-  defp field(name, type, annotations, generic \\ nil) do
-    %{"name" => name, "type" => type, "generic_type" => generic, "annotations" => annotations}
-  end
-
-  defp class(key, fields, super \\ nil) do
-    attributes = %{"fields" => fields}
-    attributes = if super, do: Map.put(attributes, "super", super), else: attributes
-    Element.new("unit", "app", key, attributes: attributes)
-  end
+  # An entity as the jpa analyzer leaves it.
+  defp class(key, associations),
+    do: Element.new("unit", "app", key, attributes: %{"jpa" => %{"associations" => associations}})
 
   # Order → lines (ALL, orphans) → product (PERSIST) → order (MERGE): a circle.
   defp java do
     classes = [
-      class("Order", [
-        field(
-          "lines",
-          "java.util.List",
-          [association("OneToMany", cascade: ["ALL"], orphans: true)],
-          "java.util.List<Line>"
-        ),
-        field("customer", "Customer", [association("ManyToOne", [])])
-      ]),
-      class("Line", [
-        field("product", "Product", [association("ManyToOne", cascade: ["PERSIST"])])
-      ]),
-      class("Product", [field("order", "Order", [association("OneToOne", cascade: ["MERGE"])])]),
-      class("Customer", [])
+      class("Order", [association("lines", "Line", ["ALL"], true)]),
+      class("Line", [association("product", "Product", ["PERSIST"])]),
+      class("Product", [association("order", "Order", ["MERGE"])]),
+      Element.new("unit", "app", "Customer")
     ]
 
     types = Map.new(classes, &{&1.key, &1})
@@ -87,6 +64,39 @@ defmodule SdmapSpring.CascadesTest do
 
     assert Cascades.reach([{"Order", ["remove"]}], java(), lifecycles) ==
              [{"FreeLine", ["remove"]}, {"PaidLine", ["remove"]}]
+  end
+
+  test "changes also write the join and collection tables, also of the entities reached" do
+    method = Element.new("function", "app", "OrderRepository#save")
+    tables = %{"Order" => ["orders"], "Line" => ["lines"], "Product" => ["products"]}
+    collections = %{"Order" => ["order_tags"], "Line" => ["line_notes"]}
+
+    accesses = fn events, attrs ->
+      attrs = Map.put(attrs, "lifecycle", [%{"entity" => "Order", "events" => events}])
+
+      {"writes", method, "orders", attrs}
+      |> Cascades.accesses(java(), @lifecycles, tables, collections)
+      |> Enum.map(fn {"writes", ^method, table, attrs} -> {table, attrs} end)
+    end
+
+    assert [
+             {"lines", %{"lifecycle" => [%{"entity" => "Line", "events" => ["remove"]}]}},
+             {"order_tags", %{}},
+             {"line_notes", %{}}
+           ] = accesses.(["remove"], %{})
+
+    assert {"order_tags", %{"heuristic" => true}} in accesses.(["persist"], %{"heuristic" => true})
+
+    assert accesses.(["load"], %{}) == []
+
+    # A bulk update goes past the life of objects.
+    assert Cascades.accesses(
+             {"writes", method, "orders", %{}},
+             java(),
+             @lifecycles,
+             tables,
+             collections
+           ) == []
   end
 
   property "the order of the start does not change what cascades reach" do

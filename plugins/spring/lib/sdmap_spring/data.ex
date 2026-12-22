@@ -188,6 +188,7 @@ defmodule SdmapSpring.Data do
       for {home, ns} <- homes do
         datasets = datasets(known, ns)
         table_ids = MapSet.new(Map.values(datasets))
+        collections = collection_tables(class_by_id, links, table_ids)
         entity_tables = entity_tables(class_by_id, links, table_ids)
 
         ctx = %{
@@ -199,7 +200,8 @@ defmodule SdmapSpring.Data do
           entities: entity_tables,
           keys: projection_ctx.entities,
           entity_java: entity_java,
-          collections: collection_tables(class_by_id, links, table_ids),
+          collections: collections,
+          collections_of: tables_by_class(collections),
           values: values,
           bases: bases,
           named: named,
@@ -376,6 +378,12 @@ defmodule SdmapSpring.Data do
     )
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {key, ids} -> {key, ids |> Enum.uniq() |> Enum.sort()} end)
+  end
+
+  defp tables_by_class(collections) do
+    collections
+    |> Enum.group_by(fn {{class, _field}, _} -> class end, &elem(&1, 1))
+    |> Map.new(fn {class, ids} -> {class, ids |> Enum.concat() |> Enum.uniq() |> Enum.sort()} end)
   end
 
   defp entity_name_of(java, key) do
@@ -676,9 +684,17 @@ defmodule SdmapSpring.Data do
   defp via(attrs, vias),
     do: Map.put(attrs, "via", for({root, path} <- vias, do: %{"entity" => root, "path" => path}))
 
-  # The writes of the entities that an access with a lifecycle cascades to.
+  # The writes of the entities that an access with a lifecycle cascades to,
+  # and of the join and collection tables.
   defp cascades(ctx, {_type, _method, _table, attrs} = access) when is_map(attrs),
-    do: SdmapSpring.Cascades.accesses(access, ctx.entity_java, ctx.lifecycles, ctx.entities)
+    do:
+      SdmapSpring.Cascades.accesses(
+        access,
+        ctx.entity_java,
+        ctx.lifecycles,
+        ctx.entities,
+        ctx.collections_of
+      )
 
   defp cascades(_ctx, _access), do: []
 
