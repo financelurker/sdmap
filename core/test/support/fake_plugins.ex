@@ -266,6 +266,80 @@ defmodule SdmapCore.Test.Diagnoser do
   end
 end
 
+defmodule SdmapCore.Test.Nodes do
+  @moduledoc false
+  # A dataset of a graph database under every artifact the fake analyzer
+  # found.
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Element}
+  alias SdmapSpec.Contract
+
+  @impl true
+  def type, do: "nodes"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["fake"]
+  @impl true
+  def provides, do: ["dataset"]
+  @impl true
+  def reads, do: ["artifact"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(input) do
+    address = Contract.node_address("Movie")
+
+    datasets =
+      for e <- input.elements, e.type == "artifact" do
+        Element.new("dataset", e.source, Contract.key("neo4j", "app", address),
+          name: address,
+          parent: e.id,
+          attributes: %{
+            "contract" => Contract.attribute("data", "neo4j", "app", address),
+            "graph" => %{"kind" => "node", "properties" => [%{"name" => "title"}]}
+          }
+        )
+      end
+
+    {:ok, %Contribution{elements: datasets}}
+  end
+end
+
+defmodule SdmapCore.Test.MoreNodes do
+  @moduledoc false
+  # Adds to the graph data of the nodes analyzer; the option "kind" gives
+  # the kind it claims.
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Enrichment}
+
+  @impl true
+  def type, do: "more_nodes"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["nodes"]
+  @impl true
+  def provides, do: ["dataset.graph"]
+  @impl true
+  def reads, do: ["dataset"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(input) do
+    graph = %{"kind" => input.options["kind"], "properties" => [%{"name" => "released"}]}
+
+    enrichments =
+      for e <- input.elements,
+          e.type == "dataset",
+          do: Enrichment.new(e.id, attributes: %{"graph" => graph})
+
+    {:ok, %Contribution{enrichments: enrichments}}
+  end
+end
+
 defmodule SdmapCore.Test.Output do
   @moduledoc false
   @behaviour SdmapSdk.Output

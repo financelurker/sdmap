@@ -19,4 +19,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the ends of relationships.
 - `SdmapCypher.Contracts`: the `dataset` of a label or relationship type
   and the `operation` of a procedure (technology `neo4j`), from the facts
-  of queries and classes, with the links of what uses them.
+  of queries and classes, with the links of what uses them, and `split/2` for what
+  an earlier analyzer already found.

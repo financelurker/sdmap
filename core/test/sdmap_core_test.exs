@@ -359,6 +359,36 @@ defmodule SdmapCoreTest do
     end
   end
 
+  test "enrichments add to graph data of the same kind", %{tmp_dir: dir} do
+    plugins = plugins() ++ [SdmapCore.Test.Nodes, SdmapCore.Test.MoreNodes]
+
+    for {kind, properties, errors} <- [
+          {"node", ["released", "title"], []},
+          {"relationship", ["title"], [:invalid_contribution]}
+        ] do
+      sub = Path.join(dir, kind)
+      File.mkdir_p!(sub)
+
+      config =
+        write_config(sub, %{
+          "analyzers" => [
+            %{"type" => "fake"},
+            %{"type" => "nodes"},
+            %{"type" => "more_nodes", "options" => %{"kind" => kind}}
+          ]
+        })
+
+      {:ok, _} = SdmapCore.acquire(config, plugins, now: now())
+      assert {:ok, report} = SdmapCore.build(config, plugins)
+      assert [_ | _] = datasets = Enum.filter(report.map["elements"], &(&1["type"] == "dataset"))
+
+      for %{"attributes" => %{"graph" => graph}} <- datasets,
+          do: assert(Enum.map(graph["properties"], & &1["name"]) == properties)
+
+      assert for(%{severity: :error, code: code} <- report.diagnostics, do: code) == errors
+    end
+  end
+
   test "the map records every analyzer with its version and status", %{tmp_dir: dir} do
     config =
       write_config(dir, %{

@@ -7,12 +7,14 @@ defmodule SdmapSdk.Enrichment do
   earlier analyzer.
 
   Enrichments only add: layers are added to the element's layers, and each
-  attribute must be new for the element. The one exception is
+  attribute must be new for the element, with two exceptions. One is
   `diagnostics` (of screens and areas, see the specification's "User
   interfaces"): an enrichment may add entries to it, and SDMap joins them
   with those the element has, without repeats and sorted
   (`SdmapSdk.Ui.diagnostics/1`), so that a later analyzer can report what
   it cannot recognize where an earlier one has reported something too.
+  The other is `graph` (of graph data): SDMap joins what the enrichment
+  says with what the element has (`SdmapSdk.Graph.join/1`).
   An analyzer can never change or remove what another one found.
 
   A framework analyzer uses enrichments, for example, to put a class found

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Enrichments of the attribute `graph` are joined with what the element
+  has, so that several analyzers can describe the same graph data.
+
 - `acquire` and `build` take the option `progress`, a function that gets
   each step as it happens (sources, cache hit or miss, analyzers with
   their own progress and diagnostics, the map, outputs), for a progress

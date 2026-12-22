@@ -58,8 +58,9 @@ defmodule SdmapCore.Build do
   require Logger
 
   @layer_name ~r/\A[a-z][a-z0-9_-]{0,63}\z/
-  # The one attribute that an enrichment may add entries to (see `SdmapSdk.Enrichment`).
+  # The attributes that an enrichment may add to (see `SdmapSdk.Enrichment`).
   @appendable "diagnostics"
+  @joined "graph"
   # How many bytes of snapshot items the analysis keeps once read.
   @read_cache_bytes 2 * 1024 * 1024 * 1024
 
@@ -78,7 +79,7 @@ defmodule SdmapCore.Build do
   }
 
   alias SdmapSdk.Analyzer.{Contribution, Input, SnapshotSource}
-  alias SdmapSdk.{Diagnostic, Element, Enrichment, Link, Ui}
+  alias SdmapSdk.{Diagnostic, Element, Enrichment, Graph, Link, Ui}
 
   @typedoc """
   What a build reports through its option `progress` as it goes, for a
@@ -958,11 +959,17 @@ defmodule SdmapCore.Build do
              "an enrichment's #{@appendable} are not a list",
              loc
            ),
+         :ok <-
+           check(
+             Enum.all?(enrichments, &joinable?(&1.attributes, existing[&1.element])),
+             "an enrichment's #{@joined} is not of the kind that the element has",
+             loc
+           ),
          set =
            for(
              e <- enrichments,
              key <- Map.keys(e.attributes),
-             key != @appendable,
+             key not in [@appendable, @joined],
              do: {e.element, key}
            ),
          :ok <-
@@ -981,6 +988,11 @@ defmodule SdmapCore.Build do
     end
   end
 
+  defp joinable?(%{@joined => %{"kind" => kind}}, element),
+    do: match?(%{"kind" => ^kind}, Map.get(element.attributes, @joined, %{"kind" => kind}))
+
+  defp joinable?(attributes, _element), do: not Map.has_key?(attributes, @joined)
+
   defp apply_enrichment(enrichment, acc, existing) do
     element = Map.get(acc, enrichment.element, existing[enrichment.element])
 
@@ -990,6 +1002,7 @@ defmodule SdmapCore.Build do
         attributes:
           Map.merge(element.attributes, enrichment.attributes, fn
             @appendable, old, new -> Ui.diagnostics(old ++ new)
+            @joined, old, new -> Graph.join([old, new])
           end)
     })
   end
