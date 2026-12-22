@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `intercepts` links from the bean methods that `@PreAuthorize`,
+  `@PostAuthorize`, `@PreFilter` and `@PostFilter` call, such as
+  `@guard.mayRead(#id)`, to what the rule guards; warning
+  `rule_bean_not_found` where the bean or its method is not found. The
+  interceptor of these rules has Spring Security's `order` unless its
+  switch names one.
 - The analyzer reports its progress over the sources through `progress`
   in its input, and over the analyses of each source's artifact, one step
   each, through `nested`, for the progress bars of `sdmap run`; its result
@@ -475,6 +481,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The pointcut `bean(…)` knows the name that `@Service`, `@Repository`,
+  `@Controller`, `@RestController` or `@Configuration` gives a bean.
 - Loading objects through JPA also reads the tables of the associations
   loaded with them (`EAGER`, the default of `@ManyToOne` and `@OneToOne`),
   with the path to them (`via`).

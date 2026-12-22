@@ -28,6 +28,13 @@ defmodule SdmapSpring.Beans do
      "configuration_properties"}
   ]
 
+  # The stereotypes whose `value` names the bean.
+  @naming ~w(org.springframework.context.annotation.Configuration
+             org.springframework.stereotype.Component
+             org.springframework.stereotype.Service
+             org.springframework.stereotype.Repository
+             org.springframework.stereotype.Controller
+             org.springframework.web.bind.annotation.RestController)
   @autowired "org.springframework.beans.factory.annotation.Autowired"
   @inject ["jakarta.inject.Inject", "javax.inject.Inject"]
   @resource ["jakarta.annotation.Resource", "javax.annotation.Resource"]
@@ -70,6 +77,42 @@ defmodule SdmapSpring.Beans do
       do: ["controller"],
       else: []
   end
+
+  @doc "Whether a class is a bean through a stereotype annotation."
+  @spec component?(Java.t(), SdmapSdk.Element.t()) :: boolean()
+  def component?(java, class) do
+    annotations = Java.annotations(class)
+
+    Enum.any?(@stereotypes, fn {type, name} ->
+      name != "configuration_properties" and Java.has?(java, annotations, type)
+    end)
+  end
+
+  @doc """
+  The bean name of a class with a stereotype: the stereotype's `value`,
+  else the class name with a lower-case first letter.
+  """
+  @spec bean_name(Java.t(), SdmapSdk.Element.t()) :: String.t()
+  def bean_name(java, class) do
+    explicit =
+      Java.annotations(class)
+      |> Enum.find_value(fn a ->
+        if Enum.any?(@naming, &Java.has?(java, [a], &1)), do: Java.string(a, "value")
+      end)
+
+    case explicit do
+      name when is_binary(name) and name != "" ->
+        name
+
+      _ ->
+        simple = class.key |> String.split(".") |> List.last() |> String.split("$") |> List.last()
+        decapitalize(simple)
+    end
+  end
+
+  defp decapitalize(<<a, b, _::binary>> = name) when a in ?A..?Z and b in ?A..?Z, do: name
+  defp decapitalize(<<a, rest::binary>>) when a in ?A..?Z, do: <<a + 32, rest::binary>>
+  defp decapitalize(name), do: name
 
   @doc """
   The class names a bean gets injected: parameters of its constructor (the

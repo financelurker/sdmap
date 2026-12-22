@@ -86,12 +86,21 @@ defmodule SdmapSpring.Aspects do
   `@PostAuthorize` or `@PostFilter`, `around` with both; validation runs
   `before`, or `around` with a constrained return value; all other
   concerns run `around` (`binding: annotation`). The `order` comes from
-  the switch's `order` attribute and is left out otherwise.
+  the switch's `order` attribute, for the pre/post annotations else from
+  Spring Security's own order (`@PreFilter` 100, `@PreAuthorize` 200,
+  `@PostAuthorize` 500, `@PostFilter` 600; the first of several), and is
+  left out otherwise.
+
+  A bean method that a pre/post annotation calls (`@guard.mayRead(#id)`)
+  runs where the rule does: a link from it to the same place, `before` or
+  `after_returning`, with the `order` after that of the rule
+  (`SdmapSpring.RuleBeans`). A call whose bean or method is not found, or
+  not only one, gets the warning `rule_bean_not_found`.
   """
 
   alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
   alias SdmapSdk.Aspect.Index
-  alias SdmapSpring.{Beans, Data, Java}
+  alias SdmapSpring.{Beans, Data, Java, RuleBeans}
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   @spring_tx "org.springframework.transaction.annotation.Transactional"
@@ -206,6 +215,8 @@ defmodule SdmapSpring.Aspects do
         setup -> Enum.flat_map(repositories, &repository_links(java, &1, setup))
       end
 
+    {rule_links, missing} = rule_links(java, classes, found)
+
     diagnostics =
       for {concern, rule} <- rules(),
           setups[rule.switch] == nil,
@@ -214,10 +225,39 @@ defmodule SdmapSpring.Aspects do
           uniq: true,
           do: not_enabled(java, class, concern, rule)
 
-    result(java, found ++ repository_links ++ extra, diagnostics)
+    result(java, found ++ repository_links ++ extra, rule_links, diagnostics ++ missing)
   end
 
-  defp result(java, targets, diagnostics) do
+  # The links of the bean methods that the rules of the security links in
+  # `found` call, and the warnings of calls that were not found.
+  defp rule_links(java, classes, found) do
+    beans = RuleBeans.beans(java, classes)
+
+    guarded =
+      for {"security", to, opts} <- found, settings = opts[:settings]["security"] do
+        {calls, missing} = RuleBeans.calls(java, beans, settings)
+
+        links =
+          for call <- calls, call.method.id != to do
+            Aspect.intercepts(call.method.id, to, call_options(call, opts, settings))
+          end
+
+        {links, Enum.map(missing, &rule_bean_not_found(java, to, &1))}
+      end
+
+    {Enum.flat_map(guarded, &elem(&1, 0)), Enum.flat_map(guarded, &elem(&1, 1))}
+  end
+
+  # The options of a security link for a method its rule calls, right after
+  # the rule, also where the switch names the order.
+  defp call_options(call, opts, settings) do
+    order =
+      if opts[:order] == RuleBeans.order(settings), do: call.order, else: opts[:order] + 1
+
+    opts |> Keyword.delete(:settings) |> Keyword.merge(phase: call.phase, order: order)
+  end
+
+  defp result(java, targets, rule_links, diagnostics) do
     concerns = Map.new(concerns(), &{&1.concern, &1})
 
     used =
@@ -240,6 +280,7 @@ defmodule SdmapSpring.Aspects do
       |> Enum.map(fn {concern, to, opts} ->
         Aspect.intercepts(Aspect.id(java.artifact, "spring", concern), to, opts)
       end)
+      |> Enum.concat(rule_links)
       |> Enum.sort_by(&Link.sort_key/1)
 
     %{
@@ -782,6 +823,7 @@ defmodule SdmapSpring.Aspects do
 
   defp options(concern, settings, setup, class?) do
     phase = if concern[:phase], do: concern.phase.(settings), else: "around"
+    order = setup.order || RuleBeans.order(settings)
 
     [
       phase: phase,
@@ -789,7 +831,7 @@ defmodule SdmapSpring.Aspects do
       binding: "annotation",
       stage: "invocation"
     ] ++
-      if(setup.order, do: [order: setup.order], else: []) ++
+      if(order, do: [order: order], else: []) ++
       if(setup.heuristic, do: [heuristic: true], else: []) ++
       if(settings == %{}, do: [], else: [settings: %{concern.concern => settings}]) ++
       if(class?, do: [scope: %{"methods" => method_scope(setup)}], else: [])
@@ -1118,6 +1160,14 @@ defmodule SdmapSpring.Aspects do
       :aspect_not_enabled,
       "#{class.key}: #{rule.label} has no effect: #{@hints[rule.switch]}",
       %{"source" => java.artifact.source, "item" => "artifact", "element" => class.id}
+    )
+  end
+
+  defp rule_bean_not_found(java, id, call) do
+    Diagnostic.warning(
+      :rule_bean_not_found,
+      "#{java.by_id[id].key}: the security rule calls #{call}, but not exactly one such bean method is in the map",
+      %{"source" => java.artifact.source, "item" => "artifact", "element" => id}
     )
   end
 end
