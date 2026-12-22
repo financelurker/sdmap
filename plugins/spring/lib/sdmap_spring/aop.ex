@@ -57,7 +57,6 @@ defmodule SdmapSpring.Aop do
   @join_points ~w(org.aspectj.lang.JoinPoint org.aspectj.lang.ProceedingJoinPoint
                   org.aspectj.lang.JoinPoint$StaticPart)
   @order "org.springframework.core.annotation.Order"
-  @component "org.springframework.stereotype.Component"
   @unsupported_types [
     "org.springframework.aop.Advisor",
     "org.springframework.aop.support.DefaultPointcutAdvisor",
@@ -331,7 +330,7 @@ defmodule SdmapSpring.Aop do
         methods != [] do
       supertypes = WebAspects.supertypes(java, class)
       class_annotations = annotation_types(java, Java.hierarchy(java, class))
-      bean = bean_name(java, class)
+      bean = Beans.bean_name(java, class)
 
       join_points =
         for m <- methods do
@@ -358,29 +357,6 @@ defmodule SdmapSpring.Aop do
   defp annotation_types(_java, elements) do
     for e <- elements, a <- Java.annotations(e), is_binary(a["type"]), uniq: true, do: a["type"]
   end
-
-  # The bean name: the stereotype's `value`, else the class name with a
-  # lower-case first letter.
-  defp bean_name(java, class) do
-    explicit =
-      Java.annotations(class)
-      |> Enum.find_value(fn a ->
-        if Java.has?(java, [a], @component), do: Java.string(a, "value")
-      end)
-
-    case explicit do
-      name when is_binary(name) and name != "" ->
-        name
-
-      _ ->
-        simple = class.key |> String.split(".") |> List.last() |> String.split("$") |> List.last()
-        decapitalize(simple)
-    end
-  end
-
-  defp decapitalize(<<a, b, _::binary>> = name) when a in ?A..?Z and b in ?A..?Z, do: name
-  defp decapitalize(<<a, rest::binary>>) when a in ?A..?Z, do: <<a + 32, rest::binary>>
-  defp decapitalize(name), do: name
 
   ## Links
 

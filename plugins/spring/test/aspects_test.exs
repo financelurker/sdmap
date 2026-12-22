@@ -292,11 +292,13 @@ defmodule SdmapSpring.AspectsTest do
              (@a <> "AdminService#purge()V") =>
                at(%{
                  "phase" => "before",
+                 "order" => 200,
                  "security" => Map.put(secured, "pre_authorize", "hasRole('ADMIN')")
                }),
              (@a <> "AdminService#owner(J)Ljava/lang/String;") =>
                at(%{
                  "phase" => "around",
+                 "order" => 500,
                  "security" =>
                    Map.put(secured, "post_authorize", "returnObject == authentication.name")
                })
@@ -350,6 +352,103 @@ defmodule SdmapSpring.AspectsTest do
              {@a <> "StockClient", "@Retryable"},
              {@a <> "StockClient", "@Retryable"}
            ]
+  end
+
+  describe "a bean method that a security rule calls" do
+    @purge @a <> "AdminService#purge()V"
+    @owner @a <> "AdminService#owner(J)Ljava/lang/String;"
+    @audit @a <> "AdminService#audit()Ljava/lang/String;"
+
+    # `purge` with the rule, and `owner` with the rule `post`.
+    defp with_rules(pre, post \\ "true") do
+      Enum.map(aspects_app_elements(), fn e ->
+        case e.key do
+          @purge -> with_rule(e, pre)
+          @owner -> with_rule(e, post)
+          _ -> e
+        end
+      end)
+    end
+
+    defp with_rule(method, rule) do
+      update_in(method.attributes["annotations"], fn annotations ->
+        Enum.map(annotations, &put_in(&1, ["values", "value"], rule))
+      end)
+    end
+
+    defp rule_calls(elements) do
+      {c, n} = analyze(elements)
+
+      links =
+        for l <- c.links,
+            l.type == "intercepts",
+            String.starts_with?(n[l.to], @a <> "AdminService"),
+            not String.starts_with?(n[l.from], "aspect "),
+            into: %{},
+            do: {{n[l.from], n[l.to]}, l.attributes}
+
+      {links, for(d <- c.diagnostics, d.code == :rule_bean_not_found, do: d.message)}
+    end
+
+    test "runs where the rule does, inside it" do
+      assert {links, []} =
+               rule_calls(with_rules("@adminService.audit() and true", "!@adminService.audit()"))
+
+      assert links == %{
+               {@audit, @purge} => at(%{"phase" => "before", "order" => 201}),
+               {@audit, @owner} => at(%{"phase" => "after_returning", "order" => 501})
+             }
+    end
+
+    test "is found in a repository, and by its number of arguments" do
+      assert {links, []} = rule_calls(with_rules("@orderRepository.findById(#id).present"))
+      assert [{from, @purge}] = Map.keys(links)
+      assert from =~ "OrderRepository#findById("
+
+      assert {none, [message]} = rule_calls(with_rules("@adminService.audit(#id)"))
+      assert none == %{}
+      assert message =~ "@adminService.audit"
+    end
+
+    test "is found by the name that the stereotype gives the bean" do
+      elements =
+        "@admin.audit()"
+        |> with_rules()
+        |> annotate("AdminService", fn annotations ->
+          Enum.map(annotations, fn a ->
+            if String.ends_with?(a["type"], ".Service"),
+              do: put_in(a, ["values", "value"], "admin"),
+              else: a
+          end)
+        end)
+
+      assert {%{{@audit, @purge} => _}, []} = rule_calls(elements)
+    end
+
+    test "is not guessed: an unknown bean warns, a string or a broken rule names none" do
+      assert {none, [message]} = rule_calls(with_rules("@guard.mayRead(#id)"))
+      assert none == %{}
+      assert message =~ "purge()V: the security rule calls @guard.mayRead"
+
+      assert rule_calls(with_rules("'@adminService.audit()' == #x", "@adminService.audit(")) ==
+               {%{}, []}
+    end
+
+    test "follows the order that the switch names" do
+      elements =
+        "@adminService.audit()"
+        |> with_rules()
+        |> annotate("FeaturesConfig", fn annotations ->
+          Enum.map(annotations, fn a ->
+            if String.ends_with?(a["type"], ".EnableMethodSecurity"),
+              do: put_in(a, ["values", "order"], 7),
+              else: a
+          end)
+        end)
+
+      assert {links, []} = rule_calls(elements)
+      assert links[{@audit, @purge}]["order"] == 8
+    end
   end
 
   test "jsr250Enabled switches @RolesAllowed on, besides the class's @Secured" do
