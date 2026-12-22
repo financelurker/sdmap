@@ -308,6 +308,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `spring.model`: an entry with `source: parameter` is `heuristic` only
+  where the analyzer cannot tell whether Spring binds the parameter; the
+  name derived from its declared type is certain. No change to the schema.
 - The control flow of Erlang and Elixir functions keeps the paths that end
   in an error the compiler adds where no clause or pattern matches, as a
   `throw` with its `error`, instead of leaving them out. Its nodes have a

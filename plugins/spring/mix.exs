@@ -36,6 +36,7 @@ defmodule SdmapSpring.MixProject do
       {:sdmap_cypher, sdmap_dep("libs/cypher", "~> 0.0.0-dev")},
       {:sdmap_aspectj, sdmap_dep("libs/aspectj", "~> 0.0.0-dev")},
       {:sdmap_spring_config, sdmap_dep("libs/spring_config", "~> 0.0.0-dev")},
+      {:sdmap_spel, sdmap_dep("libs/spel", "~> 0.0.0-dev")},
       {:sdmap_files, sdmap_dep("libs/files", "~> 0.0.0-dev")},
       {:sdmap_xml, sdmap_dep("libs/xml", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},

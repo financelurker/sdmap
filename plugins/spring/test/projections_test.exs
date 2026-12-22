@@ -230,6 +230,62 @@ defmodule SdmapSpring.ProjectionsTest do
     end
   end
 
+  # The entries of a getter `getX` of the summary with this `@Value`.
+  defp open(text) do
+    getter =
+      method("a.OrderSummary", "getX()Ljava/lang/String;", %{
+        "annotations" => [%{"type" => @value, "values" => %{"value" => text}}]
+      })
+
+    {ctx, sources} = world("java.util.List<a.OrderSummary>", %{}, [getter])
+    [link] = Projections.links(ctx, sources)
+    for %{"field" => "x"} = f <- fields(link), do: {f["path"], f["expression"]}
+  end
+
+  describe "open projections" do
+    test "follow safe navigation and getters to the last field" do
+      assert open("\#{target.customer?.name}") == [{"customer.name", nil}]
+      assert open("\#{ target.customer.name }") == [{"customer.name", nil}]
+
+      getters = "\#{target.getCustomer().getName()}"
+      assert open(getters) == [{"customer.name", getters}]
+    end
+
+    test "end at a call on the value" do
+      series = "\#{target.number.substring(0, 3)}"
+      assert open(series) == [{"number", series}]
+
+      size = "\#{target.customer.getFullName()}"
+      assert open(size) == [{"customer", size}]
+    end
+
+    test "read expressions within text, and no text as an expression" do
+      title = "Order \#{target.number} of \#{target.customer.name}"
+      assert open(title) == [{"customer.name", title}, {"number", title}]
+
+      hint = "\#{'see target.number: ' + target.id}"
+      assert open(hint) == [{"id", hint}]
+    end
+
+    test "read the arguments of calls" do
+      price = "\#{@prices.of(target.number, target.customer.name.concat(target.id))}"
+      assert open(price) == [{"customer.name", price}, {"id", price}, {"number", price}]
+    end
+
+    test "leave out what is not read from the entity or does not parse" do
+      for text <- [
+            "\#{args[0]}",
+            "\#{target}",
+            "\#{target.unknown}",
+            "\#{@numbers.all.?[target.number == '1']}",
+            "\#{target.number +}",
+            "\#{target.number",
+            "none"
+          ],
+          do: assert(open(text) == [], text)
+    end
+  end
+
   describe "repository methods with a query" do
     test "link a JPQL constructor expression by position, through join aliases" do
       {ctx, sources} =

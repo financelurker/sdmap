@@ -232,6 +232,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The expressions of open projections (`@Value("#{target.…}")`) are parsed
+  with `sdmap_spel`: safe navigation (`target.customer?.name`), getters
+  within a path and expressions within text (`Order #{target.number}`) are
+  read, a call on the value ends the path (`target.number.substring(0, 3)`
+  reads `number`), and `target.x` in a string literal is no longer read.
+- Parameters that Spring binds as model attributes without
+  `@ModelAttribute` are recognized by Spring's own rules: `@Validated` and
+  other annotations that bind nothing no longer hide them, nor does an
+  array of a class; enums, other simple types of the application, lists of
+  uploaded files and parameters with a binding annotation as a
+  meta-annotation (such as an own `@CurrentUser`) no longer count. They
+  are `heuristic` only if their type is not in the map or the application
+  has an argument resolver of its own.
 - The analyzer reads each class of an artifact once, finds archive
   entries by name, and works on data access, HTTP clients and gRPC beside
   its other steps; its result does not change.
