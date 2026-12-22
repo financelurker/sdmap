@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `injects` links carry `points`: for each field that holds injected
+  beans and each `@Lookup` method, the classes of the beans that arrive
+  there. The beans are the classes with a stereotype, XML beans, and
+  what `@Bean` methods and `FactoryBean`s return according to their
+  code (a class, or a lambda); Spring's choice among several of a type
+  is followed (`@Qualifier`, `@Named`, `@Resource`, `@Primary`, the name
+  of the field or parameter, type arguments; all of them for a
+  collection, map, array or `ObjectProvider`). Fields of super classes
+  count, and so do annotated fields and setters of classes without a
+  stereotype, which now have `injects` links too.
+
 - `intercepts` links from the bean methods that `@PreAuthorize`,
   `@PostAuthorize`, `@PreFilter` and `@PostFilter` call, such as
   `@guard.mayRead(#id)`, to what the rule guards; warning

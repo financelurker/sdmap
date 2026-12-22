@@ -41,6 +41,8 @@ defmodule SdmapJar.AnalyzerTest do
   @dispatch Path.expand("fixtures/dispatch/dispatch.jar", __DIR__)
   @aspects Path.expand("fixtures/aspects-app/aspects-app.jar", __DIR__)
   @aspects_golden Path.expand("golden/aspects-app.jsonl", __DIR__)
+  @injection Path.expand("fixtures/injection-app/injection-app.jar", __DIR__)
+  @injection_golden Path.expand("golden/injection-app.jsonl", __DIR__)
   @web_aspects Path.expand("fixtures/web-aspects-app/web-aspects-app.jar", __DIR__)
   @web_aspects_golden Path.expand("golden/web-aspects-app.jsonl", __DIR__)
   @security Path.expand("fixtures/security-app/security-app.jar", __DIR__)
@@ -133,6 +135,16 @@ defmodule SdmapJar.AnalyzerTest do
     if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@aspects_golden, actual)
 
     assert actual == File.read!(@aspects_golden),
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the injection app" do
+    {:ok, contribution} = Analyzer.analyze(input(File.read!(@injection)))
+    actual = canonical(contribution)
+
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@injection_golden, actual)
+
+    assert actual == File.read!(@injection_golden),
            "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 

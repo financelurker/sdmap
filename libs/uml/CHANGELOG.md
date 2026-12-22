@@ -153,6 +153,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapUml.Dispatch.targets/5` (before: `targets/6`, with a position)
+  finds the object of a call from where the control flow says it comes
+  from (`on`, `from`) instead of the fields read on the call's line: a
+  field of `this`, also an inherited one or one read into a variable
+  before; a getter of `this`; calls of methods outside the map that
+  start there (`list.iterator().next()`, `map.get(key)`,
+  `provider.getObject()`). Where the `injects` link names the beans of
+  that field or method (`points`), the call runs for exactly those,
+  also for a bean that is no component (made by a `@Bean` method or a
+  `FactoryBean`) or a lambda. A narrowing that would leave no target
+  does not apply.
 - The lines of class diagrams and data models run twice as far from the
   boxes they pass, or down the middle where the boxes are closer
   together, and boxes side by side stand further apart, so that two lines

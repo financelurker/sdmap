@@ -179,7 +179,6 @@ defmodule SdmapWebmap.Activity do
           optional(:implementations) => %{String.t() => [SdmapSdk.Element.t()]},
           optional(:dispatch) => SdmapUml.Dispatch.t(),
           optional(:caller) => SdmapSdk.Element.t(),
-          optional(:position) => non_neg_integer(),
           optional(:variants) => %{String.t() => [SdmapSdk.Element.t()]},
           optional(:this) => SdmapSdk.Element.t(),
           optional(:calling) => MapSet.t(String.t()),
@@ -1115,7 +1114,7 @@ defmodule SdmapWebmap.Activity do
     cond do
       links = placement.calls[i] -> request(line(n), links, env)
       Map.has_key?(placement.joined, i) -> {:skip}
-      true -> classify(n, Map.put(env, :position, i), own)
+      true -> classify(n, env, own)
     end
   end
 
@@ -1589,7 +1588,7 @@ defmodule SdmapWebmap.Activity do
 
   # A dispatched call: a decision on the call with a branch for each
   # class of object it may be made on, calling the method that runs for
-  # that class, and one for each lambda (see `SdmapUml.Dispatch.targets/4`).
+  # that class, and one for each lambda (see `SdmapUml.Dispatch.targets/5`).
   # A single target is called directly, named after its class, unless it
   # is the body of a lambda, which keeps its branch to say where it is. A
   # call that the map knows no target of is called like any other method,
@@ -1629,7 +1628,6 @@ defmodule SdmapWebmap.Activity do
           target,
           n,
           Map.get(env, :caller),
-          Map.get(env, :position),
           Map.get(env, :this)
         )
     end
@@ -2130,7 +2128,7 @@ defmodule SdmapWebmap.Activity do
             n,
             ctx.env.by_key[n["method"]],
             n["method"],
-            Map.put(ctx.env, :position, i),
+            ctx.env,
             ctx.own
           )
 

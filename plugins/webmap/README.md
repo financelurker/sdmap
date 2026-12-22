@@ -228,6 +228,11 @@ its tables with their columns, types and primary keys.
   its class and the line of its code (`[ImportController λ:60]`) and
   opens like any lambda. Which lambda reaches the call at run time the map
   cannot tell, so every lambda of the interface in the map is a branch.
+  A call on a field that holds injected beans (or on what a getter, a
+  loop, a map or a provider gives of it) has a branch only for the beans
+  that the map names for that field (`points` of the `injects` link), so
+  a class that is no bean, or a bean that another one is preferred to,
+  is no branch.
   The sequence shows the same targets, one `alt` for each place that
   makes the call. Zooming into a branch whose class inherits the method
   shows what runs for that class: a call the method makes on `this`

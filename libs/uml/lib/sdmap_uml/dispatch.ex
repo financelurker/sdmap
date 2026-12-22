@@ -16,22 +16,34 @@ defmodule SdmapUml.Dispatch do
   `SdmapUml.Sequence.implementations/2`). A lambda or method reference that
   implements the method is a target of its own, with no class.
 
-  Two facts of the call's code narrow the classes, where the call is made
-  on a field of the caller's class (read on the call's line, whose type is
-  the receiver or has it as a type argument, as in `Map<String, Strategy>`):
+  Where the map shows which object of the caller the call is made on, two
+  facts narrow the classes. The object comes from a field of `this`, from
+  a getter of `this` or another method of `this` that is an injection
+  point, or from calls of methods outside the map that start there
+  (`ports.iterator().next()`, `provider.getObject()`, `map.get(key)`,
+  `list.stream().filter(…).findFirst().orElseThrow()`), as the call's `on`
+  and the `on` and `from` of those calls tell; an argument counts unless
+  its type cannot hold the object. Where one of several values is used
+  (`one_of`), all of them must be known.
 
-    * **Beans.** If the class gets that type injected (an `injects` link,
-      such as the `spring` analyzer writes), the field holds beans: only
-      classes that a `component` represents, and no lambdas.
+    * **Beans.** If the `injects` link of the object's class (or, for a
+      method of a super class, of the classes below it) names the beans
+      at that field or method (`points`), the call runs for exactly
+      those: their classes, or the function of a lambda that is a bean.
+      A point without `beans` narrows nothing. Without a point, if the
+      class gets the field's type injected, the field holds beans: only
+      classes that a `component` represents, and no lambdas. A narrowing
+      that leaves no target does not apply.
     * **Type arguments.** If the field's generic type gives the receiver
       type arguments (`Converter<String, Integer>`), a class that
       implements or extends the receiver with other ones is left out.
       Type variables and wildcards narrow nothing.
 
-  In the body of a lambda, a call on no field of its own is narrowed by
-  the field read on the line that creates the lambda, before it
-  (`strategies.get(key)` in `Optional.ofNullable(strategies.get(key)).map(s -> s.run(in))`):
-  the lambda's parameter usually comes from there.
+  In the body of a lambda, a call whose object the map does not place is
+  narrowed by the field read on the line that creates the lambda, before
+  it (`strategies.get(key)` in
+  `Optional.ofNullable(strategies.get(key)).map(s -> s.run(in))`): the
+  lambda's parameter usually comes from there.
 
   A call on no field and no known receiver, in a method that creates
   lambdas that implement the called method itself, is made on one of
@@ -48,13 +60,15 @@ defmodule SdmapUml.Dispatch do
 
   alias SdmapSdk.Element
 
-  @typedoc "The index of a map that `targets/4` needs."
+  @typedoc "The index of a map that `targets/5` needs."
   @type t :: %{
           by_id: %{String.t() => Element.t()},
           classes: %{String.t() => Element.t()},
           children: %{String.t() => [String.t()]},
           beans: MapSet.t(String.t()),
           injects: MapSet.t({String.t(), String.t()}),
+          points: %{{String.t(), String.t(), String.t()} => [String.t()] | nil},
+          functions: %{String.t() => Element.t()},
           implementations: %{String.t() => [Element.t()]},
           created: %{String.t() => {Element.t(), non_neg_integer()}}
         }
@@ -63,6 +77,11 @@ defmodule SdmapUml.Dispatch do
   @type target :: {Element.t() | nil, Element.t()}
 
   @object "java.lang.Object"
+
+  # Types whose values hold no object of the map.
+  @values ~w(boolean byte char short int long float double java.lang.String java.lang.Class
+             java.lang.Boolean java.lang.Byte java.lang.Character java.lang.Short
+             java.lang.Integer java.lang.Long java.lang.Float java.lang.Double)
 
   # Nodes that end the evaluation of the call's receiver, walking back.
   @boundaries ["decision", "merge", "return", "throw", "initial"]
@@ -88,12 +107,22 @@ defmodule SdmapUml.Dispatch do
 
     injects = for l <- links, l.type == "injects", into: MapSet.new(), do: {l.from, l.to}
 
+    points =
+      for %{type: "injects", from: from, attributes: %{"points" => points}} <- links,
+          %{} = point <- List.wrap(points),
+          kind <- ["field", "method"],
+          is_binary(point[kind]),
+          into: %{},
+          do: {{from, kind, point[kind]}, point["beans"]}
+
     %{
       by_id: by_id,
       classes: classes,
       children: children,
       beans: beans,
       injects: injects,
+      points: points,
+      functions: for(%Element{type: "function"} = m <- elements, into: %{}, do: {m.key, m}),
       implementations: implementations,
       created: created(elements)
     }
@@ -113,37 +142,89 @@ defmodule SdmapUml.Dispatch do
 
   @doc """
   The targets of a dispatched call `node` of method `target`, made in the
-  control flow of `caller` at `position` among its nodes (the first node
-  equal to `node` if nil), for an object of class `this` if given (see
+  control flow of `caller`, for an object of class `this` if given (see
   the module documentation); empty if the map knows none.
   """
-  @spec targets(
-          t(),
-          Element.t(),
-          map(),
-          Element.t() | nil,
-          non_neg_integer() | nil,
-          Element.t() | nil
-        ) :: [target()]
-  def targets(index, %Element{} = target, node, caller, position \\ nil, this \\ nil) do
+  @spec targets(t(), Element.t(), map(), Element.t() | nil, Element.t() | nil) :: [target()]
+  def targets(index, %Element{} = target, node, caller, this \\ nil) do
     impls = Map.get(index.implementations, target.id, [target])
     {lambdas, methods} = Enum.split_with(impls, &lambda?/1)
 
     case this_class(index, node, caller, this) do
-      nil -> by_receiver(index, target, node, caller, position, lambdas, methods)
+      nil -> by_receiver(index, target, node, caller, this, {lambdas, methods})
       key -> found(index, node, key, [], methods, {false, nil})
     end
   end
 
-  defp by_receiver(index, target, node, caller, position, lambdas, methods) do
+  defp by_receiver(index, target, node, caller, this, {lambdas, methods}) do
     receiver = node["receiver"] || owner_key(index, target)
-    narrowing = narrowing(index, {node, position}, caller, receiver)
-    local = if narrowing == :none, do: local_lambdas(lambdas, node, caller), else: []
+    class = this_class(index, %{"this" => true}, caller, this)
+    refs = origins(index, node, caller, class, receiver, lambdas)
+    points = for ref <- List.wrap(refs), ref != :unknown, do: point(index, class, ref)
+    field = origin_field(index, refs, {class, caller}, receiver)
+    args = field && type_arguments(field, receiver)
+    all = &found(index, node, receiver, lambdas, methods, {&1, args})
 
+    with [] <- narrowed(index, points, {caller, field, receiver}, {lambdas, methods}, all),
+         [] <- local(lambdas, node, caller, refs, field) do
+      all.(false)
+    end
+  end
+
+  defp origin_field(index, [{"field", name}], {class, _caller}, receiver),
+    do: declared(index, class, name, receiver)
+
+  defp origin_field(index, :unknown, {_class, caller}, receiver),
+    do: creation_field(index, caller, receiver)
+
+  defp origin_field(_index, _refs, _where, _receiver), do: nil
+
+  # The targets where the injection points or the injected field narrow
+  # the call; none where they do not or where nothing would be left.
+  defp narrowed(index, points, {caller, field, receiver}, {lambdas, methods}, all) do
     cond do
-      local != [] -> for m <- Enum.sort_by(local, & &1.key), do: {nil, m}
-      narrowing == :none -> found(index, node, receiver, lambdas, methods, {false, nil})
-      true -> found(index, node, receiver, lambdas, methods, narrowing)
+      points != [] and Enum.all?(points, &is_list/1) ->
+        exactly(index, Enum.concat(points), impls(lambdas, methods))
+
+      :unknown not in points and field != nil and injected?(index, caller, field, receiver) ->
+        all.(true)
+
+      true ->
+        []
+    end
+  end
+
+  # The lambdas made in the calling method, where nothing says where the
+  # object comes from.
+  defp local(lambdas, node, caller, :unknown, nil) do
+    for m <- lambdas |> local_lambdas(node, caller) |> Enum.sort_by(& &1.key), do: {nil, m}
+  end
+
+  defp local(_lambdas, _node, _caller, _refs, _field), do: []
+
+  defp impls(lambdas, methods), do: {MapSet.new(lambdas, & &1.key), methods}
+
+  # The targets for the beans of an injection point: for the key of a
+  # class the method it runs, for the key of a function that implements
+  # the method (a lambda that is a bean) that function.
+  defp exactly(index, keys, {lambdas, methods}) do
+    owners = for m <- methods, code?(m), into: %{}, do: {owner_key(index, m), m}
+
+    for key <- Enum.uniq(keys),
+        target <- [exact(index, key, owners, lambdas)],
+        target != nil do
+      target
+    end
+    |> Enum.sort_by(fn {c, m} -> {if(c, do: c.key, else: owner_key(index, m)), m.key} end)
+  end
+
+  defp exact(index, key, owners, lambdas) do
+    case index.classes[key] do
+      %Element{} = class ->
+        with %Element{} = m <- nearest(index, key, owners), do: {class, m}
+
+      nil ->
+        if MapSet.member?(lambdas, key), do: {nil, index.functions[key]}
     end
   end
 
@@ -168,11 +249,8 @@ defmodule SdmapUml.Dispatch do
   """
   @spec variants(t()) :: %{String.t() => [Element.t()]}
   def variants(index) do
-    methods =
-      for {_, %Element{type: "function"} = m} <- index.by_id, into: %{}, do: {m.key, m}
-
     for {_, %Element{type: "function"} = m} <- index.by_id,
-        calls = this_calls(m, methods),
+        calls = this_calls(m, index.functions),
         calls != [],
         classes = variant_classes(index, m, calls),
         classes != [],
@@ -181,11 +259,10 @@ defmodule SdmapUml.Dispatch do
   end
 
   defp this_calls(m, methods) do
-    for {%{"kind" => "call", "dispatch" => true, "this" => true} = n, i} <-
-          Enum.with_index(flow_nodes(m.attributes)),
+    for %{"kind" => "call", "dispatch" => true, "this" => true} = n <- flow_nodes(m.attributes),
         target = methods[n["method"]],
         target != nil,
-        do: {target, n, i}
+        do: {target, n}
   end
 
   defp variant_classes(index, m, calls) do
@@ -197,8 +274,8 @@ defmodule SdmapUml.Dispatch do
         class = index.classes[key],
         instantiable?(class),
         nearest(index, key, owners) == m,
-        Enum.any?(calls, fn {target, n, i} ->
-          targets(index, target, n, m, i, class) != targets(index, target, n, m, i)
+        Enum.any?(calls, fn {target, n} ->
+          targets(index, target, n, m, class) != targets(index, target, n, m)
         end),
         do: class
   end
@@ -355,60 +432,170 @@ defmodule SdmapUml.Dispatch do
     end
   end
 
-  # Whether the call's field holds beans, and the type arguments it gives
-  # the receiver (nil if none or no field).
-  defp narrowing(index, at, caller, receiver) do
-    case feeding_field(index, at, caller, receiver) || creation_field(index, caller, receiver) do
-      nil -> :none
-      field -> {injected?(index, caller, field, receiver), type_arguments(field, receiver)}
+  # Where the object of the call comes from: fields (`{"field", name}`)
+  # and methods (`{"method", key}`) of `this`, or `:unknown`.
+  defp origins(_index, _node, nil, _class, _receiver, _lambdas), do: :unknown
+
+  defp origins(index, node, %Element{} = caller, class, receiver, lambdas) do
+    context = %{
+      index: index,
+      nodes: flow_nodes(caller.attributes),
+      parameters: Map.get(caller.attributes, "parameters", []),
+      class: class,
+      related: MapSet.new(descendants(index, receiver) ++ ancestors(index, receiver)),
+      lambdas?: lambdas != []
+    }
+
+    case origin(context, node["on"], 0) do
+      [] -> :unknown
+      refs -> if :unknown in refs, do: :unknown, else: Enum.uniq(refs)
     end
   end
 
-  # The field of the caller's class that the call is made on: read on the
-  # call's line before it, of the receiver type or with it as a type
-  # argument; the nearest such read. As %{class:, type:, generic:}.
-  defp feeding_field(_index, _at, nil, _receiver), do: nil
+  # The origins of a value; none for a value that cannot hold the object.
+  defp origin(_context, _value, depth) when depth > 16, do: [:unknown]
+  defp origin(_context, %{"constant" => _}, _depth), do: []
+  defp origin(_context, %{"computed" => _}, _depth), do: []
 
-  defp feeding_field(index, {node, position}, %Element{attributes: a}, receiver) do
-    nodes = flow_nodes(a)
+  defp origin(context, %{"field" => name, "of" => %{"this" => true}}, _depth),
+    do: typed(context, field(context.index, context.class, name, 0)["type"], [{"field", name}])
 
-    with i when is_integer(i) <- position(nodes, node, position),
-         line when is_integer(line) <- node["line"] do
-      nodes
-      |> Enum.take(i)
-      |> Enum.reverse()
-      |> Enum.take_while(&(&1["line"] == line and &1["kind"] not in @boundaries))
-      |> Enum.find_value(&field_of(index, &1, receiver))
+  defp origin(context, %{"static" => static}, _depth) when is_binary(static) do
+    with [class, name] <- String.split(static, "#", parts: 2),
+         %{"type" => type} <- field(context.index, class, name, 64) do
+      typed(context, type, [:unknown])
     else
+      _ -> [:unknown]
+    end
+  end
+
+  defp origin(context, %{"one_of" => values}, depth) when is_list(values),
+    do: Enum.flat_map(values, &origin(context, &1, depth + 1))
+
+  defp origin(context, %{"parameter" => i}, _depth) when is_integer(i),
+    do: typed(context, Enum.at(context.parameters, i), [:unknown])
+
+  defp origin(context, %{"node" => i}, depth) when is_integer(i) do
+    case Enum.at(context.nodes, i) do
+      %{"kind" => "call", "lambda" => true} ->
+        if context.lambdas?, do: [:unknown], else: []
+
+      %{"kind" => "call", "method" => key} = call when is_binary(key) ->
+        returned(context, call, context.index.functions[key], depth)
+
+      _ ->
+        [:unknown]
+    end
+  end
+
+  defp origin(_context, _value, _depth), do: [:unknown]
+
+  # What a call gives. A method outside the map gives what it is made on
+  # or is given, unless it returns a plain value. A call on `this` of a
+  # getter gives its field, of another method the method (an injection
+  # point such as a `@Lookup` method).
+  defp returned(context, %{"method" => key} = call, nil, depth) do
+    on = if Map.has_key?(call, "on"), do: [call["on"]], else: []
+    values = Enum.flat_map(on ++ (call["from"] || []), &origin(context, &1, depth + 1))
+    typed(context, return_type(key), values)
+  end
+
+  defp returned(context, call, %Element{key: key, attributes: a}, _depth) do
+    case {call, a} do
+      {%{"this" => true}, %{"property" => %{"access" => "read", "name" => name}}} ->
+        [{"field", name}]
+
+      {%{"this" => true}, _} ->
+        [{"method", key}]
+
+      _ ->
+        typed(context, a["returns"], [:unknown])
+    end
+  end
+
+  # `origins` if a value of the type may hold the object, else none: no
+  # primitive or plain value holds it, and no class of the map that is
+  # neither above nor below the receiver.
+  defp typed(context, type, origins) do
+    type = type && erased(type)
+
+    cond do
+      type in @values -> []
+      Map.has_key?(context.index.classes, type) and type not in context.related -> []
+      true -> origins
+    end
+  end
+
+  # The class a method returns, from the descriptor in its key; nil for
+  # a primitive, an array or no descriptor.
+  defp return_type(key) do
+    case key |> String.split(")") |> List.last() do
+      "L" <> class -> class |> String.trim_trailing(";") |> String.replace("/", ".")
+      plain when plain in ~w(Z B C S I J F D V) -> "int"
       _ -> nil
     end
   end
 
-  # In a lambda's body, the field read where the lambda is created.
-  defp creation_field(_index, nil, _receiver), do: nil
+  # The class and the classes above it.
+  defp ancestors(index, key), do: ancestors(index, [key], MapSet.new([key]), 0)
 
-  defp creation_field(index, %Element{key: key}, receiver) do
-    case index.created[key] do
-      {creator, i} ->
-        node = Enum.at(flow_nodes(creator.attributes), i)
-        feeding_field(index, {node, i}, creator, receiver)
+  defp ancestors(_index, [], seen, _depth), do: MapSet.to_list(seen)
+  defp ancestors(_index, _keys, seen, depth) when depth > 256, do: MapSet.to_list(seen)
+
+  defp ancestors(index, [key | rest], seen, depth) do
+    ups =
+      case index.classes[key] do
+        nil -> []
+        class -> Enum.reject(supers(class), &MapSet.member?(seen, &1))
+      end
+
+    ancestors(index, rest ++ ups, Enum.into(ups, seen), depth + 1)
+  end
+
+  # The beans at an injection point of the object's class, or of the
+  # classes below it that have the point: their keys, `:unknown` where
+  # the point does not name them, `:none` without a point.
+  defp point(_index, nil, _ref), do: :none
+
+  defp point(index, class, {kind, name}) do
+    own = fn key ->
+      case index.classes[key] do
+        %Element{id: id} -> Map.fetch(index.points, {id, kind, name})
+        nil -> :error
+      end
+    end
+
+    found =
+      case own.(class) do
+        {:ok, beans} -> [beans]
+        :error -> for key <- descendants(index, class), {:ok, beans} <- [own.(key)], do: beans
+      end
+
+    cond do
+      found == [] -> :none
+      Enum.all?(found, &is_list/1) -> Enum.concat(found)
+      true -> :unknown
+    end
+  end
+
+  # The field `name` of a class or of its super classes, as recorded.
+  defp field(_index, _class, _name, depth) when depth > 64, do: nil
+
+  defp field(index, class, name, depth) do
+    case index.classes[class] do
+      %Element{attributes: a} ->
+        Enum.find(Map.get(a, "fields", []), &(is_map(&1) and &1["name"] == name)) ||
+          field(index, a["super"], name, depth + 1)
 
       nil ->
         nil
     end
   end
 
-  defp position(nodes, node, nil), do: Enum.find_index(nodes, &(&1 == node))
-  defp position(nodes, node, i), do: if(Enum.at(nodes, i) == node, do: i)
-
-  defp field_of(index, %{"kind" => "read", "class" => class, "field" => name}, receiver) do
-    fields =
-      case index.classes[class] do
-        %Element{attributes: a} -> Map.get(a, "fields", [])
-        nil -> []
-      end
-
-    with %{"type" => type} = f <- Enum.find(fields, &(is_map(&1) and &1["name"] == name)),
+  # The field as %{class:, type:, generic:} if the call can be made on
+  # it: it is of the receiver type or has it as a type argument.
+  defp declared(index, class, name, receiver) do
+    with %{"type" => type} = f <- field(index, class, name, 0),
          generic = f["generic_type"] || type,
          true <- type == receiver or receiver in Enum.map(arguments(generic), &erased/1) do
       %{class: class, type: type, generic: generic}
@@ -417,7 +604,30 @@ defmodule SdmapUml.Dispatch do
     end
   end
 
-  defp field_of(_index, _node, _receiver), do: nil
+  # In a lambda's body, the field read on the line that creates the
+  # lambda, before it: the nearest such read of a field of the receiver
+  # type or with it as a type argument.
+  defp creation_field(_index, nil, _receiver), do: nil
+
+  defp creation_field(index, %Element{key: key}, receiver) do
+    with {creator, i} <- index.created[key],
+         nodes = flow_nodes(creator.attributes),
+         %{"line" => line} when is_integer(line) <- Enum.at(nodes, i) do
+      nodes
+      |> Enum.take(i)
+      |> Enum.reverse()
+      |> Enum.take_while(&(&1["line"] == line and &1["kind"] not in @boundaries))
+      |> Enum.find_value(fn
+        %{"kind" => "read", "class" => class, "field" => name} ->
+          declared(index, class, name, receiver)
+
+        _ ->
+          nil
+      end)
+    else
+      _ -> nil
+    end
+  end
 
   # Whether the caller's class gets the field's type, or the receiver,
   # injected.

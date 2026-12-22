@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `injects` links may carry `points`: the fields and methods of the unit
+  that get the other unit's objects injected, each with the classes of
+  the objects that arrive there (`beans`) where the analyzer can tell.
+  Viewers narrow a call on such a field or method to these classes.
 - BEAM components: a module that implements the behaviour of an OTP
   process or application (`gen_server`, `GenServer`, `supervisor`,
   `application`, …) or a behaviour of a unit of the map is represented by

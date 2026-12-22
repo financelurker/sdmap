@@ -960,7 +960,7 @@ defmodule SdmapWebmap.Uml do
   # show) count as calls of the method around it. Only shown methods.
   #
   # A dispatched call (a call node with `dispatch: true`) runs what
-  # `SdmapUml.Dispatch.targets/6` gives for it, as in activities, at each
+  # `SdmapUml.Dispatch.targets/5` gives for it, as in activities, at each
   # place in the control flow that makes it. With several targets, it is
   # ["alt", the called method's name with its class, [each target as a
   # call on the lifeline of its class, nil for a lambda], [the label of
@@ -1319,7 +1319,7 @@ defmodule SdmapWebmap.Uml do
           key == target.key and at in [nil, i],
           do:
             site_call(
-              SdmapUml.Dispatch.targets(env.dispatch, target, n, caller, i, env.this),
+              SdmapUml.Dispatch.targets(env.dispatch, target, n, caller, env.this),
               target,
               {caller.parent, i},
               mode(extension?, n, env)

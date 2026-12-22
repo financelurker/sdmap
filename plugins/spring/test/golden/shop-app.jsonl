@@ -150,7 +150,7 @@
 {"attributes":{"heuristic":true},"from":"0ec6f9532ccde6499954a5bb3f6bcef7f424367254a3c344d93b646ee39fdb9b","to":"cc10bc9c289d28f8604e3944fefa6c07c2b211a0932b52f8877b9aff8fa751cd","type":"requires"}
 {"attributes":{},"from":"0f3bc5f195531055f3e08a5d0a3fd84978cf5175fae5aa7e6f559ddb803aed4a","to":"ed9efbce7badeb51632c8859e7411abfb82fd18e48b9bc01bde0342b4eef5fb0","type":"reads_config"}
 {"attributes":{},"from":"1070ad11f6150820756de56ce8f020d307ab5739a36841c1107e02804c1d609b","to":"bfb46cecd692b932911bcf2bba09521b2480575615441cbca7f92aa66dd42e5f","type":"represents"}
-{"attributes":{},"from":"13c405975b39a795f01d2e6d27499bcd2aa3ca8f68955b92ae5af1a86b1e14d0","to":"c3eb410dece9cc026c617c59251c140d08dec1570f513c50d46b0427f76a3a46","type":"injects"}
+{"attributes":{"points":[{"beans":["io.sdmap.shop.order.OrderRepository"],"field":"orders"}]},"from":"13c405975b39a795f01d2e6d27499bcd2aa3ca8f68955b92ae5af1a86b1e14d0","to":"c3eb410dece9cc026c617c59251c140d08dec1570f513c50d46b0427f76a3a46","type":"injects"}
 {"attributes":{"heuristic":true},"from":"13c4b0471280bf13d3c2c4f5fac40fca3224ee9694ae09d93c1705ac314e8a61","to":"0150ce622f03477141c10807b57d087cace5af1facd13a508ef1abde47a6cb55","type":"reads"}
 {"attributes":{},"from":"19449a2b35f9ff9bf3a0abd198d5ef87addcac3292ecdb8d6adc4e05f7cb71ca","to":"4773826fc5353fc8e32b622233d67ce1bde417c5ac0162dcc14709bbbff2676f","type":"exposes"}
 {"attributes":{},"from":"19449a2b35f9ff9bf3a0abd198d5ef87addcac3292ecdb8d6adc4e05f7cb71ca","to":"5a027289120719039161e11e8c58386bea7339daffbe343700e7f2c27a0fefbb","type":"exposes"}
@@ -310,9 +310,9 @@
 {"attributes":{},"from":"cf0342f5d48b9de0d2e9c340f1aadb9b5a7281d758e9661154c8bf54da512999","to":"59b8b77c5f7888f4b867840b2d9905964fd2ba1262aa31c7d1ef75a3f7f0e271","type":"binds"}
 {"attributes":{},"from":"cf0342f5d48b9de0d2e9c340f1aadb9b5a7281d758e9661154c8bf54da512999","to":"95dd40e8e662d730187a371a26f42d069553679fea7e12860b4556cba8b1315c","type":"binds"}
 {"attributes":{},"from":"cf0342f5d48b9de0d2e9c340f1aadb9b5a7281d758e9661154c8bf54da512999","to":"0eee1c6272a832cef9b2b51a4ccb8046b0663e10867d87f51353579a1fcf5967","type":"requires"}
-{"attributes":{},"from":"d28ba4eeac1957bf6f9c72d71a657f3088254e6edee0a10f518f341ff83254a2","to":"13062e42b9926b0228c97eff002c64495dc66698b5a13402926869747b543b3a","type":"injects"}
-{"attributes":{},"from":"d28ba4eeac1957bf6f9c72d71a657f3088254e6edee0a10f518f341ff83254a2","to":"564bb0b49d8cd9d99bebe834397331ca5e0c6a0bf9f22a48d7b6943ffa6f6041","type":"injects"}
-{"attributes":{},"from":"d28ba4eeac1957bf6f9c72d71a657f3088254e6edee0a10f518f341ff83254a2","to":"c6c2d9b1f1ebae1f79a830d48cbfb7a27445419b3857f084293b1ca006a445a6","type":"injects"}
+{"attributes":{"points":[{"beans":["io.sdmap.shop.catalog.TagDao"],"field":"tagDao"}]},"from":"d28ba4eeac1957bf6f9c72d71a657f3088254e6edee0a10f518f341ff83254a2","to":"13062e42b9926b0228c97eff002c64495dc66698b5a13402926869747b543b3a","type":"injects"}
+{"attributes":{"points":[{"beans":["io.sdmap.shop.catalog.ProductCatalogService"],"field":"catalog"}]},"from":"d28ba4eeac1957bf6f9c72d71a657f3088254e6edee0a10f518f341ff83254a2","to":"564bb0b49d8cd9d99bebe834397331ca5e0c6a0bf9f22a48d7b6943ffa6f6041","type":"injects"}
+{"attributes":{"points":[{"beans":["io.sdmap.shop.catalog.TagRepository"],"field":"tags"}]},"from":"d28ba4eeac1957bf6f9c72d71a657f3088254e6edee0a10f518f341ff83254a2","to":"c6c2d9b1f1ebae1f79a830d48cbfb7a27445419b3857f084293b1ca006a445a6","type":"injects"}
 {"attributes":{},"from":"d45be3aaee709595f5071d64c9ca78848f23aa165ef8ac73dded97f0e3162c4f","to":"3e59cf3cd6c859bc3611b061de932c8fc60571425b7b048847f816a62994fcba","type":"exposes"}
 {"attributes":{"lifecycle":[{"entity":"io.sdmap.shop.order.PurchaseOrder","events":["load"]}]},"from":"d45be3aaee709595f5071d64c9ca78848f23aa165ef8ac73dded97f0e3162c4f","to":"88b4e529c250139eceb47469f987cf5eb6e3407cc52b3c34d597e6f63bd022a1","type":"reads"}
 {"attributes":{},"from":"d46ecfb5807dfaa3f9db49289ca132ce3cdcd687ecbb544dd6bc9c7e45f99810","to":"b5a69643b0d09bb0c28796fb4b0016d7d81af723dfc6d7e547acf9c132b09eb9","type":"requests"}
@@ -340,11 +340,11 @@
 {"attributes":{"heuristic":true},"from":"ef8aa401f81a6fe44b9800cd1946994d6beddf3e574c98e18013cabbb14a021a","to":"e3d1e67df5670af29e664c56bee622efbc8e730966bc1a7b14214f08db9b1874","type":"writes"}
 {"attributes":{"heuristic":true,"lifecycle":[{"entity":"io.sdmap.shop.catalog.Tag","events":["persist"]}]},"from":"f032328b441a83c29b9191ac2cdd3cc68ddbe4f8c01031514c9e6161316e86f8","to":"e3d1e67df5670af29e664c56bee622efbc8e730966bc1a7b14214f08db9b1874","type":"writes"}
 {"attributes":{},"from":"f108f687267bc199dfd445d9fa28be8f5d096249bd3b049380435a719d7fccdf","to":"13062e42b9926b0228c97eff002c64495dc66698b5a13402926869747b543b3a","type":"represents"}
-{"attributes":{},"from":"f1c21098527028bb0a2745a7f599ab6cabf4d0e44cf3f458e30b189480fb2f77","to":"23990988f5ba69fb6cceb3187669c8d6c015c4552bb773a42ec41c44f9d8fd83","type":"injects"}
-{"attributes":{},"from":"f1c21098527028bb0a2745a7f599ab6cabf4d0e44cf3f458e30b189480fb2f77","to":"70592c69a841806022a8b3762c9cc8f0df870806cc1c6e1545f5962a4ad9b3e3","type":"injects"}
+{"attributes":{"points":[{"beans":["io.sdmap.shop.catalog.ProductCatalogService"],"field":"products"}]},"from":"f1c21098527028bb0a2745a7f599ab6cabf4d0e44cf3f458e30b189480fb2f77","to":"23990988f5ba69fb6cceb3187669c8d6c015c4552bb773a42ec41c44f9d8fd83","type":"injects"}
+{"attributes":{"points":[{"beans":["io.sdmap.shop.catalog.TagDao"],"field":"tags"}]},"from":"f1c21098527028bb0a2745a7f599ab6cabf4d0e44cf3f458e30b189480fb2f77","to":"70592c69a841806022a8b3762c9cc8f0df870806cc1c6e1545f5962a4ad9b3e3","type":"injects"}
 {"attributes":{},"from":"f38fd19874eba7417053267b72a1142e757b11dbf0c306d5a945a1e1e973a8fe","to":"b0c5cfa620d42afb56244f7a8af21eb1eab0170e46190e43c4525101f7aaaf33","type":"requests"}
-{"attributes":{},"from":"f3e22c099ff74b7700cd166b3a4bc6c4c7231789f795584b84fbdaa53b93c93d","to":"19449a2b35f9ff9bf3a0abd198d5ef87addcac3292ecdb8d6adc4e05f7cb71ca","type":"injects"}
-{"attributes":{},"from":"f3e22c099ff74b7700cd166b3a4bc6c4c7231789f795584b84fbdaa53b93c93d","to":"c6c2d9b1f1ebae1f79a830d48cbfb7a27445419b3857f084293b1ca006a445a6","type":"injects"}
+{"attributes":{"points":[{"beans":["io.sdmap.shop.catalog.ProductRepository"],"field":"products"}]},"from":"f3e22c099ff74b7700cd166b3a4bc6c4c7231789f795584b84fbdaa53b93c93d","to":"19449a2b35f9ff9bf3a0abd198d5ef87addcac3292ecdb8d6adc4e05f7cb71ca","type":"injects"}
+{"attributes":{"points":[{"beans":["io.sdmap.shop.catalog.TagRepository"],"field":"tags"}]},"from":"f3e22c099ff74b7700cd166b3a4bc6c4c7231789f795584b84fbdaa53b93c93d","to":"c6c2d9b1f1ebae1f79a830d48cbfb7a27445419b3857f084293b1ca006a445a6","type":"injects"}
 {"attributes":{"heuristic":true,"lines":[22]},"from":"f445d470ecc481ea2568d81ea5070100382274e0ff671d7c49498b5d80387beb","to":"8be9cacfb902b2fe93ab8771bacb3859264986f420473f6765072a983155610a","type":"publishes"}
 {"attributes":{"heuristic":true,"lines":[22]},"from":"f445d470ecc481ea2568d81ea5070100382274e0ff671d7c49498b5d80387beb","to":"fd9c74ba0abb7f32aa34a5d4a6a68ae328af073f9b927097d65220901ef115c8","type":"publishes"}
 {"attributes":{},"from":"f4eeec51001d8109a03a6462b850cc0565b3a6e03f3aa9783b5f19d86bcfe8a6","to":"13c405975b39a795f01d2e6d27499bcd2aa3ca8f68955b92ae5af1a86b1e14d0","type":"represents"}

@@ -35,7 +35,7 @@ defmodule SdmapSpring.GrpcBeans do
   """
 
   alias SdmapJavaArchive.ClassFile
-  alias SdmapSpring.{Beans, CodeValues, Java, Registrations}
+  alias SdmapSpring.{Beans, CodeValues, Injection, Java, Registrations}
 
   @channel_types ["io.grpc.ManagedChannel", "io.grpc.Channel"]
   @channel_builders [
@@ -105,7 +105,7 @@ defmodule SdmapSpring.GrpcBeans do
 
     uses =
       for class <- classes,
-          points = Beans.injection_points(java, class),
+          points = Injection.points(java, class),
           points != [],
           m <- Java.methods(java, class),
           request <- get_in(m.attributes, ["grpc", "requests"]) || [],

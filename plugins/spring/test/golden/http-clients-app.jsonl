@@ -51,8 +51,8 @@
 {"attributes":{"clients":["38622111ad64a980b072ded554638c421ce941198e47fc53d014bf7981231784"],"heuristic":true,"lines":[19]},"from":"459318c492968efe9de6c221b9139d2b99cab7fe48ec29664d28423bfe6e896c","to":"5712480f4ea359fd9d5c007a5c906af60895454dac669a5c667ccd47fd5fce0a","type":"requests"}
 {"attributes":{},"from":"56995e6fe6587f975bcb4e0a6ef81a7d37e66e70cf477c77afa41c4f366a25c0","to":"7342197ad7a9577435e47cc6caf5e4fd4ccf711f32261469a1cc6f2847115bf0","type":"represents"}
 {"attributes":{},"from":"594edc1098bb2403452bbfb57644f4b4dec93894dfe1b915ac710b8c80ff70fa","to":"21ef8d7fd1fec42b9926d0f9f962a0e73f79019e0d5f7fa84a7b46cad49e8edd","type":"represents"}
-{"attributes":{},"from":"7342197ad7a9577435e47cc6caf5e4fd4ccf711f32261469a1cc6f2847115bf0","to":"520a2fddd4e8201866d8d4a787456eb24aedd79ffa66c24e0162107a7a64ca92","type":"injects"}
-{"attributes":{},"from":"7342197ad7a9577435e47cc6caf5e4fd4ccf711f32261469a1cc6f2847115bf0","to":"ab163e2ef4932e7d112633aae88b03865b69632d178526fd996f420dbb12aa04","type":"injects"}
+{"attributes":{"points":[{"field":"inventory"}]},"from":"7342197ad7a9577435e47cc6caf5e4fd4ccf711f32261469a1cc6f2847115bf0","to":"520a2fddd4e8201866d8d4a787456eb24aedd79ffa66c24e0162107a7a64ca92","type":"injects"}
+{"attributes":{"points":[{"field":"pricing"}]},"from":"7342197ad7a9577435e47cc6caf5e4fd4ccf711f32261469a1cc6f2847115bf0","to":"ab163e2ef4932e7d112633aae88b03865b69632d178526fd996f420dbb12aa04","type":"injects"}
 {"attributes":{},"from":"7f9312a15b5b6588644d3308a560fa51acbef2282dbcb70bf4f61294fac70fca","to":"8ca8096ea77f6a4aa8f2d0d2a61da475e76b937dd6d95189f846a4e6a2e38880","type":"represents"}
 {"attributes":{"binding":"global","mechanism":"pipeline","order":1,"phase":"before","stage":"transport"},"from":"82062f63d1755da446815ee0b988ae35dd53585569f02d14e017bc9f672e8631","to":"c886f856341145b268b59ebecf79f4c22554af13bdede03d5ed8479b07a2d7d7","type":"intercepts"}
 {"attributes":{"binding":"global","mechanism":"pipeline","order":2,"phase":"before","stage":"transport"},"from":"82062f63d1755da446815ee0b988ae35dd53585569f02d14e017bc9f672e8631","to":"fd59924994b95f82ef74c723db921a5c004c02677bc26e58879671a1768f5869","type":"intercepts"}
