@@ -346,6 +346,39 @@ defmodule SdmapCore.QueryTest do
     end
   end
 
+  property "matches are those of each pair of contracts" do
+    segment = StreamData.member_of(["{}", "a", "7", "**"])
+    path = StreamData.list_of(segment, min_length: 1, max_length: 3)
+    variables = StreamData.member_of([[], [%{"name" => "id", "type" => "integer"}]])
+
+    check all(
+            contracts <- StreamData.list_of(StreamData.tuple({path, variables}), max_length: 40)
+          ) do
+      elements =
+        for {{path, variables}, i} <- Enum.with_index(contracts) do
+          address = "GET /" <> Enum.join(path, "/")
+
+          Element.new("operation", "s#{i}", SdmapSpec.Contract.key("http", nil, address),
+            name: address,
+            attributes: %{
+              "contract" => SdmapSpec.Contract.attribute("call", "http", nil, address),
+              "http" => %{"variables" => variables}
+            }
+          )
+        end
+
+      sorted = Enum.sort_by(elements, & &1.id)
+
+      pairs =
+        for {a, i} <- Enum.with_index(sorted),
+            b <- Enum.drop(sorted, i + 1),
+            link <- SdmapCore.Matches.links([a, b]),
+            do: link
+
+      assert SdmapCore.Matches.links(elements) == Enum.sort_by(pairs, &Link.sort_key/1)
+    end
+  end
+
   test "chain goes from written data to the code that a matching trigger starts" do
     {elements, links} = file_services()
     {:ok, _, page} = Query.chain(elements, links, "exp.Export#run()V", [])
