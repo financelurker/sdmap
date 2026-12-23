@@ -109,6 +109,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `bin/sdmap` starts the VM with a binary heap of at least 8 MiB per
+  process (`+hmbs`), so that a process that keeps more binaries than the
+  VM's default allows is no longer collected in full at every garbage
+  collection. The web map's main process did so up to 22 times in a row;
+  SDMap's map of itself now builds in about 17.4 instead of 18.3 s. A
+  `+hmbs` in `ELIXIR_ERL_OPTIONS` overrides it.
+
 - `sdmap query impact`, `chain` and `path` list what a method does in the
   order of its code: an effect of the method itself stands between its
   calls where the code makes it, a read is no longer listed last, a

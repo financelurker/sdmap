@@ -48,8 +48,17 @@ literal_area_mb() {
 literal_mb=$(literal_area_mb || true)
 if [ -n "$literal_mb" ]; then
   ELIXIR_ERL_OPTIONS="+MIscs $literal_mb${ELIXIR_ERL_OPTIONS:+ $ELIXIR_ERL_OPTIONS}"
-  export ELIXIR_ERL_OPTIONS
 fi
+
+# A process whose old heap refers to more binaries than its binary heap
+# allows is collected in full at every garbage collection, and after a full
+# collection the VM may set that allowance below what the process keeps, so
+# it collects in full again and again. The main process of the web map,
+# which keeps about 1 MB of binaries while it computes the activities, did
+# so up to 22 times in a row. A minimum allowance of 8 MiB (1048576 words)
+# per process ends that. A `+hmbs` in ELIXIR_ERL_OPTIONS comes later and wins.
+ELIXIR_ERL_OPTIONS="+hmbs 1048576${ELIXIR_ERL_OPTIONS:+ $ELIXIR_ERL_OPTIONS}"
+export ELIXIR_ERL_OPTIONS
 
 run() {
   "$(dirname "$self")/sdmap-release" eval 'SdmapCli.main(System.argv())' "$@"
