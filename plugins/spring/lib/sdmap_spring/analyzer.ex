@@ -130,7 +130,9 @@ defmodule SdmapSpring.Analyzer do
     * `component` for each class with a stereotype (a bean), other than
       custom stereotype annotations, with a
       `represents` link to the class; attributes `framework` (`spring`)
-      and `stereotypes`
+      and `stereotypes`. The bean of a Spring Data repository also
+      represents the classes with the code of its fragments
+      (`SdmapSpring.Fragments`)
 
   New links: `injects` from a class to the classes whose beans are
   injected into it, with the beans at each field (`SdmapSpring.Injection`),
@@ -181,6 +183,7 @@ defmodule SdmapSpring.Analyzer do
     Environment,
     Events,
     FileTriggers,
+    Fragments,
     Grpc,
     GrpcBeans,
     HttpClients,
@@ -258,6 +261,7 @@ defmodule SdmapSpring.Analyzer do
       "derives",
       "exposes",
       "handles",
+      "implements",
       "injects",
       "intercepts",
       "listens",
@@ -679,6 +683,7 @@ defmodule SdmapSpring.Analyzer do
           injects ++
           renders ++
           represents ++
+          Fragments.links(java, components, archive.links) ++
           listens ++
           event_links ++
           requests ++

@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- A component that represents several classes runs the methods of each
+  of them where a dispatched call is narrowed, and the bean of a Spring
+  Data repository represents the classes with the code of its fragments
+  besides its interface. A method of such a class `implements` the
+  method of another interface of the repository that it replaces, with
+  the repository as `via`.
 - BEAM units: the `fields` of a struct or exception, in the order of
   `defstruct`, each public and without a type, and `references` links to
   every unit of the map whose module a module's code or literals name.

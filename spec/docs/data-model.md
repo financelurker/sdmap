@@ -610,7 +610,7 @@ the attributes naming files give the full path inside the artifact.
 | `template` | the file's path below the classpath root, such as `templates/owners/details.html`; for a file of a web application outside the classpath, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp` | `path`, `size`, `sha256`, `media_type`, `view_name` |
 | `trigger` (technology `schedule`) | see [contract keys](#contract-elements) | `contract`; `schedule`: `cron`, `zone`, `fixed_delay`, `fixed_rate`, `initial_delay`, `time_unit` |
 | `resource_file` | the file's path, as for `template` | `path`, `size`, `sha256`, `media_type` |
-| `component` | the class name of the bean | `framework` (`spring`), `stereotypes` (as on the class, see below); it `represents` its class |
+| `component` | the class name of the bean | `framework` (`spring`), `stereotypes` (as on the class, see below); it `represents` its class, and the bean of a Spring Data repository also the classes with the code of its fragments (see below) |
 | `channel` (technology `kafka`, `amqp` or `jms`) | see [contract keys](#contract-elements) | `contract`; `kafka`: `topic`; `amqp`: `queue`; `jms`: `destination` (as written in the code; a `${…}` placeholder stays as text) |
 | `channel` (technology `spring_event`) | see [contract keys](#contract-elements) | `contract`; `spring_event`: `class` |
 
@@ -630,6 +630,15 @@ org.springframework or below>, "classes": <number of its classes with a
 stereotype>}`. Attributes that
 later analyzers add to elements of other analyzers are named after the
 analyzer's type, so that analyzers for different frameworks cannot collide.
+
+The code of a fragment of a Spring Data repository (an interface of the
+application that the repository extends, such as `OwnerRepositoryCustom`)
+is in the class that Spring Data finds by name: the name of the
+fragment's interface, or that of the repository in the repository's
+package, followed by `Impl` or by the postfix that
+`@EnableJpaRepositories(repositoryImplementationPostfix = …)` sets. The
+repository's bean represents that class too, unless the class is a bean
+itself or several repositories use it.
 
 #### Model attributes and views
 
@@ -1226,6 +1235,12 @@ classes through which it implements it (here `Product`), sorted. A call
 of the interface method reaches the inherited one only on objects of
 these classes and their subclasses.
 
+A framework may put a class's method in the place of an interface method
+that the class does not implement itself: a fragment of a Spring Data
+repository comes before what the repository inherits from its other
+interfaces. The class's method then `implements` that method too, with
+the repository interface as `via`.
+
 A class of the map may inherit a method from a type outside the map, as
 `interface MyConsumer extends Consumer<String>` inherits `accept(Object)`
 from `java.util.function.Consumer`. Where code calls such a method
@@ -1595,7 +1610,11 @@ made on there (`ports.forEach(port -> port.run())`).
 
 A class that can have objects (neither an interface nor abstract) runs
 the nearest method with code that it declares or inherits; a bridge
-method stands for the method of its class that it calls. The link
+method stands for the method of its class that it calls. A component
+that represents several classes, as the bean of a Spring Data repository
+represents its interface and the classes with the code of its fragments,
+runs the methods of each of them: where one of them is among the classes
+of a node, so are the others. The link
 reaches the methods that its nodes reach together. Where a node would be
 left without a method, nothing is known about the link, and rule 1 of
 [Following a chain](#following-a-chain) holds as it is.
