@@ -293,6 +293,96 @@ defmodule SdmapUml.SequenceTest do
     assert Sequence.alternative(m.("p.A#run(Object)", %{"access" => ["synthetic"]}), "A") == "A"
   end
 
+  # The alt fragment of Api.run() in dispatching/1, with the body of a
+  # lambda in A (line 12) that implements it and makes the given calls.
+  defp lambda_alternative(calls, keep \\ & &1) do
+    {elements, links} = dispatching()
+    by_key = Map.new(elements, &{&1.key, &1})
+    flow = %{"nodes" => [%{"kind" => "call", "line" => 12}]}
+    access = ["private", "static", "synthetic"]
+
+    lambda =
+      element("function", "p.A#lambda$go$0()",
+        name: "lambda$go$0()",
+        parent: by_key["p.A"].id,
+        attributes: %{"access" => access, "control_flow" => flow}
+      )
+
+    made =
+      for {{key, attributes}, i} <- Enum.with_index(calls),
+          do: Link.new("calls", lambda.id, by_key[key].id, Map.put(attributes, "order", i))
+
+    links = [Link.new("implements", lambda.id, by_key["p.Api#run()"].id) | made] ++ keep.(links)
+    elements = [lambda | elements]
+    [d] = SdmapUml.sequences(elements, links, 3)
+
+    tree =
+      Sequence.tree(
+        by_key["p.A#go()"],
+        3,
+        Map.new(elements, &{&1.id, &1}),
+        Sequence.calls(links),
+        %{},
+        Sequence.dispatches(elements, links)
+      )
+
+    lines = d.text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
+    {Enum.drop_while(lines, &(not String.starts_with?(&1, "alt "))), tree}
+  end
+
+  test "the body of a lambda is one alternative with the calls it makes" do
+    {lines, tree} = lambda_alternative([{"p.Two#help()", %{}}, {"p.One#run()", %{}}])
+
+    # Not one alternative for each call of the body: its calls are the
+    # caller's, and no message goes to the body itself.
+    assert lines == [
+             "alt Api.run#40;#41;: A #955;:12",
+             "p1->>p2: help#40;#41;",
+             "p1->>p3: run#40;#41;",
+             "else One",
+             "p1->>p3: run#40;#41;",
+             "else Two",
+             "p1->>p2: run#40;#41;",
+             "p2->>p2: help#40;#41;",
+             "end"
+           ]
+
+    assert [%{alternatives: [%{body: %{key: "p.A#lambda$go$0()"}, calls: [_, _]}, _, _]}] = tree
+    assert Sequence.size(tree) == 6
+  end
+
+  test "a dispatched call of a lambda's body is a fragment in its alternative" do
+    {lines, tree} = lambda_alternative([{"p.Base#run()", %{"dispatch" => true}}])
+
+    assert lines == [
+             "alt Api.run#40;#41;: A #955;:12",
+             "alt Base.run#40;#41;: Two",
+             "p1->>p2: run#40;#41;",
+             "p2->>p2: help#40;#41;",
+             "end",
+             "else One",
+             "p1->>p3: run#40;#41;",
+             "else Two",
+             "p1->>p2: run#40;#41;",
+             "p2->>p2: help#40;#41;",
+             "end"
+           ]
+
+    assert Sequence.size(tree) == 7
+  end
+
+  test "the body of a lambda that makes no call is an empty alternative" do
+    {lines, _tree} = lambda_alternative([])
+    assert Enum.take(lines, 2) == ["alt Api.run#40;#41;: A #955;:12", "else One"]
+
+    # Also where nothing else implements the method: it is implemented.
+    {lines, tree} =
+      lambda_alternative([], fn links -> Enum.reject(links, &(&1.type == "implements")) end)
+
+    assert lines == ["alt Api.run#40;#41;: A #955;:12", "end"]
+    assert Sequence.size(tree) == 1
+  end
+
   test "a concrete called method is one of the alternatives" do
     {elements, links} = dispatching()
 
