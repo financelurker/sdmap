@@ -51,7 +51,7 @@ defmodule SdmapJavaArchive.Paths do
   local variables (`:iinc` makes one unknown), constants, field reads and
   writes, calls by kind, string concatenation by `invokedynamic` (as in
   `t:SdmapJavaArchive.Addresses.instruction/0`), other `invokedynamic`,
-  `new`, `checkcast`, stack operations, other instructions as the number
+  `new`, `checkcast`, `anewarray`, stack operations, other instructions as the number
   of values they take from and put on the stack, conditional jumps with
   the values they take and their relation to zero (`nil` for a
   comparison of two values or with null), `goto`, switches, returns,
@@ -77,6 +77,7 @@ defmodule SdmapJavaArchive.Paths do
           | :swap
           | :pop
           | :forget
+          | :new_array
           | {:stack, non_neg_integer(), non_neg_integer()}
           | {:if, 1 | 2, :eq | :ne | nil, non_neg_integer()}
           | {:goto, non_neg_integer()}
@@ -388,6 +389,9 @@ defmodule SdmapJavaArchive.Paths do
 
   defp execute(:pop, next, state, _ctx, acc), do: go(state, next, &drop(&1, 1), acc)
   defp execute(:forget, next, state, _ctx, acc), do: go(state, next, &forget/1, acc)
+
+  defp execute(:new_array, next, state, ctx, acc),
+    do: execute({:stack, 1, 1}, next, state, ctx, acc)
 
   defp execute({:stack, pops, pushes}, next, state, _ctx, acc) do
     go(

@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`SdmapSdk.Element#new/3`). Like `java`, it is a map's exposed entry
   point only if the map has no other one (`SdmapSpec.Contract.exposed/2`,
   `SdmapSpec.Contract.api?/1`, `SdmapSpec.Contract.beam_address/3`).
+- The attribute `steps` of a function, beside `control_flow`: what a
+  technology writes as several nodes, marked by the analyzer that knows
+  it, so that viewers need no rules for a language. The first kinds are
+  `iteration` (a loop over elements with the calls that walk them) and
+  `mechanics` (nodes that the source does not say).
+- `indirect: true` on a `call` node that runs code chosen only at run
+  time, such as by reflection.
 - The attribute `calls` of `exposes`, `listens` and `handles` links: for
   each method that serves several entries in branches of its own, such as
   a function with a clause for each command of a command line, the

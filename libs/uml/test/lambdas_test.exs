@@ -4,59 +4,43 @@
 defmodule SdmapUml.LambdasTest do
   use ExUnit.Case, async: true
 
+  doctest SdmapUml.Lambdas
+
   alias SdmapUml.Lambdas
 
-  defp call(key), do: %{"kind" => "call", "method" => key}
-  defp lambda(key), do: %{"kind" => "call", "method" => key, "lambda" => true}
+  @lambda %{"kind" => "call", "method" => "S#body", "lambda" => true}
 
-  defp flow(nodes, edges) do
-    %{"nodes" => nodes, "edges" => for({f, t} <- edges, do: %{"from" => f, "to" => t})}
-  end
+  defp call(from), do: %{"kind" => "call", "method" => "S#run", "from" => from}
 
-  defp straight(nodes), do: flow(nodes, for(i <- 0..(length(nodes) - 2), do: {i, i + 1}))
-
-  test "a lambda goes to the next call, past the object and null check of a reference" do
+  test "a lambda goes to the call that its value reaches, alone, in a list or on some paths" do
     nodes = [
-      %{"kind" => "initial"},
-      # opt.ifPresentOrElse(repo::save, () -> …)
-      %{"kind" => "read", "class" => "S", "field" => "repo"},
-      call("java.util.Objects#requireNonNull(Ljava/lang/Object;)Ljava/lang/Object;"),
-      lambda("R#save(LItem;)V"),
-      lambda("S#lambda$m$0()V"),
-      call(
-        "java.util.Optional#ifPresentOrElse(Ljava/util/function/Consumer;Ljava/lang/Runnable;)V"
-      ),
-      # retry(() -> …)
-      lambda("S#lambda$m$1()Ljava/lang/Object;"),
-      call("S#retry(Ljava/util/function/Supplier;)Ljava/lang/Object;"),
-      %{"kind" => "final"}
+      @lambda,
+      @lambda,
+      @lambda,
+      # A lambda that captures another gets nothing.
+      Map.put(@lambda, "from", [%{"node" => 0}]),
+      call([%{"node" => 0}, nil, %{"node" => 1}]),
+      call([%{"computed" => [%{"node" => 2}, %{"parameter" => 0}]}]),
+      call([%{"one_of" => [%{"constant" => "null"}, %{"node" => 3}]}])
     ]
 
-    assert Lambdas.receivers(straight(nodes)) == %{3 => 5, 4 => 5, 6 => 7}
+    assert Lambdas.receivers(nodes) == %{0 => 4, 1 => 4, 2 => 5, 3 => 6}
   end
 
-  test "a lambda before a branch or a join, or without a call that takes it, goes nowhere" do
+  test "a lambda with no call or several calls that get it goes nowhere" do
     nodes = [
-      %{"kind" => "initial"},
-      lambda("S#lambda$m$0()V"),
-      %{"kind" => "decision"},
-      call("A#a(Ljava/lang/Runnable;)V"),
-      lambda("S#lambda$m$1()V"),
-      %{"kind" => "merge"},
-      call("A#b(Ljava/lang/Runnable;)V"),
-      lambda("S#lambda$m$2()V"),
-      %{"kind" => "return"},
-      # A call that takes no object gets no lambda.
-      lambda("S#lambda$m$3()V"),
-      call("S#check()V"),
-      %{"kind" => "final"}
+      @lambda,
+      call([%{"node" => 0}]),
+      call([%{"node" => 0}]),
+      # Kept, returned, or what the call is made on.
+      @lambda,
+      %{"kind" => "call", "method" => "R#run", "on" => %{"node" => 3}},
+      %{"kind" => "return", "value" => %{"node" => 3}},
+      # Only a part of what the call gets.
+      call([%{"field" => "f", "of" => %{"node" => 3}}])
     ]
 
-    edges =
-      [{0, 1}, {1, 2}, {2, 3}, {2, 4}, {3, 5}, {4, 5}, {5, 6}, {6, 7}, {7, 8}, {8, 9}] ++
-        [{9, 10}, {10, 11}]
-
-    assert Lambdas.receivers(flow(nodes, edges)) == %{}
-    assert Lambdas.receivers(%{}) == %{}
+    assert Lambdas.receivers(nodes) == %{}
+    assert Lambdas.receivers([]) == %{}
   end
 end

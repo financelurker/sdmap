@@ -1059,6 +1059,7 @@ defmodule SdmapWebmap.Activity do
       raw_nodes
       |> Enum.with_index()
       |> Map.new(fn {n, i} -> {i, place_node(n, i, placement, env, own)} end)
+      |> mechanics(attributes)
       |> returned_values(raw_nodes, attributes, Map.get(env, :caller))
 
     {classified, ins} = used_fields(classified, raw_nodes, placement, env)
@@ -1066,9 +1067,9 @@ defmodule SdmapWebmap.Activity do
     {nodes, ins} =
       classified
       |> pipelines(raw_nodes, flow, env, own)
-      |> callbacks(raw_nodes, flow, env, own)
+      |> callbacks(raw_nodes, env, own)
       |> handed(raw_nodes, env, own)
-      |> loops(raw_nodes, flow)
+      |> loops(raw_nodes, attributes)
       |> creations(ins, raw_nodes, flow, attributes, env, own)
 
     edges =
@@ -1530,31 +1531,18 @@ defmodule SdmapWebmap.Activity do
   defp helper_of_bean(target, env),
     do: if(not MapSet.member?(env.behaviours, target.id), do: target)
 
-  # The calls of the JDK that run a method chosen at run time.
-  @reflection [
-    "java.lang.reflect.Method#invoke(",
-    "java.lang.reflect.Constructor#newInstance(",
-    "java.lang.reflect.Proxy#newProxyInstance(",
-    "java.lang.invoke.MethodHandle#invoke"
-  ]
-
   # Why the map ends at a call of code of the application (a class in one
   # of the map's own packages, see `root/1`) that opens nothing and is no
   # boundary: `unresolved` if the method's code is not in the map (such as
   # one declared in a library type, also an inherited one), `no code` if it has no control flow (an
   # abstract or native method), `not opened` if the page has no activity
-  # for it, and at a call by reflection, whose target only the run tells:
-  # `reflection`. Nil where the call opens, where it is a boundary, and
+  # for it. Nil where the call opens, where it is a boundary, and
   # for other calls of libraries and the JDK, where the map ends as
   # expected.
   defp ending(target, key, helper, env) do
     class = owner_key(target, env) || key |> String.split("#", parts: 2) |> hd()
 
-    cond do
-      String.starts_with?(key, @reflection) -> "reflection"
-      helper != nil or not own_code?(class, env) -> nil
-      true -> ending(target, env)
-    end
+    if helper == nil and own_code?(class, env), do: ending(target, env)
   end
 
   defp ending(target, env) do
@@ -1724,8 +1712,15 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  defp dispatch(_dispatch?, n, target, key, env, own),
-    do: call(target, key, line(n), env, own)
+  defp dispatch(_dispatch?, n, target, key, env, own) do
+    case {n, call(target, key, line(n), env, own)} do
+      {%{"indirect" => true}, {:fold, line, names, reaches, [{label, helper, effects, _}], p}} ->
+        {:fold, line, names, reaches, [{label, helper, effects, "reflection"}], p}
+
+      {_n, call} ->
+        call
+    end
+  end
 
   defp targets(target, n, env) do
     case Map.get(env, :dispatch) do
@@ -1922,7 +1917,7 @@ defmodule SdmapWebmap.Activity do
 
     keep? = fn
       {:receiver, i} ->
-        bound_receiver?(raw, i)
+        bound_receiver?(nodes, raw, i)
 
       i ->
         elem(raw, i)["lambda"] == true or elem(nodes[i], 0) not in [:action, :dispatch, :request]
@@ -2316,82 +2311,30 @@ defmodule SdmapWebmap.Activity do
 
   # ---- Loops over elements ----
 
-  @walk_calls ~w(hasNext hasMoreElements next nextElement)
-
   # The head of a loop over elements (a decision with `for_each`, see the
   # specification) is one `loop` node, "↻ for each Item i in items": the
-  # calls that walk the elements (`iterator()` before the loop,
-  # `hasNext()` and `next()` in it) and the merge before it leave the flow.
+  # other nodes of its step `iteration`, which only walk the elements,
+  # leave the flow.
   # Its edges say "done" where the loop ends and nothing into the body.
-  defp loops(nodes, raw_nodes, flow) do
-    raw = List.to_tuple(raw_nodes)
-    edges = Map.get(flow, "edges", [])
-    succ = Enum.group_by(edges, & &1["from"], & &1["to"])
-    pred = Enum.group_by(edges, & &1["to"], & &1["from"])
+  defp loops(nodes, raw_nodes, attributes) do
+    heads =
+      for {%{"kind" => "decision", "for_each" => %{} = each} = d, i} <- Enum.with_index(raw_nodes),
+          into: %{},
+          do: {i, {:loop, line(d), loop_header(each)}}
 
-    for i <- 0..(tuple_size(raw) - 1)//1,
-        %{"kind" => "decision", "for_each" => each} = d <- [elem(raw, i)],
-        is_map(each),
-        reduce: nodes do
-      nodes ->
-        walk = walking(i, raw, succ, pred)
-
-        nodes
-        |> Map.put(i, {:loop, line(d), loop_header(each)})
-        |> then(&Enum.reduce(walk, &1, fn j, acc -> Map.put(acc, j, {:skip}) end))
-    end
+    walk = for step <- steps(attributes, "iteration"), i <- step["nodes"], do: i
+    nodes |> skipped(walk) |> Map.merge(heads)
   end
 
-  # The nodes around a loop's head `i` that only walk the elements: the
-  # `hasNext()` before it, the merge before that and the `iterator()`
-  # before the merge, and the `next()` first in the body.
-  defp walking(i, raw, succ, pred) do
-    before = only(pred, i)
-    has_next = if walk_call?(raw, before), do: before
-    merge = merge_at(raw, if(has_next, do: only(pred, has_next), else: before))
-    iterators = for j <- Map.get(pred, merge, []), iterator_call?(elem(raw, j)), do: j
-    next = Enum.find_value(Map.get(succ, i, []), &first_call(&1, raw, succ))
-    next = if walk_call?(raw, next), do: next
-    Enum.reject([has_next, merge, next | iterators], &is_nil/1)
-  end
+  # What a layer needs to run and the source does not say (the steps
+  # `mechanics` of the specification) leaves the flow.
+  defp mechanics(nodes, attributes),
+    do: skipped(nodes, for(step <- steps(attributes, "mechanics"), i <- step["nodes"], do: i))
 
-  defp only(map, k) do
-    case Enum.uniq(Map.get(map, k, [])) do
-      [j] -> j
-      _ -> nil
-    end
-  end
+  defp steps(attributes, kind),
+    do: for(%{"kind" => ^kind} = step <- Map.get(attributes, "steps", []), do: step)
 
-  defp merge_at(_raw, nil), do: nil
-  defp merge_at(raw, j), do: if(elem(raw, j)["kind"] == "merge", do: j)
-
-  # The first call from node `j` on, past reads of fields.
-  defp first_call(nil, _raw, _succ), do: nil
-
-  defp first_call(j, raw, succ) do
-    case elem(raw, j) do
-      %{"kind" => "read"} -> first_call(only(succ, j), raw, succ)
-      %{"kind" => "call"} -> j
-      _ -> nil
-    end
-  end
-
-  defp walk_call?(_raw, nil), do: false
-
-  defp walk_call?(raw, j) do
-    case elem(raw, j) do
-      %{"kind" => "call", "method" => m} when is_binary(m) -> Pipeline.name(m) in @walk_calls
-      _ -> false
-    end
-  end
-
-  defp iterator_call?(%{"kind" => "call", "method" => m}) when is_binary(m) do
-    String.ends_with?(m, ")Ljava/util/Iterator;") or
-      String.ends_with?(m, ")Ljava/util/ListIterator;") or
-      String.ends_with?(m, ")Ljava/util/Enumeration;")
-  end
-
-  defp iterator_call?(_node), do: false
+  defp skipped(nodes, numbers), do: Enum.reduce(numbers, nodes, &Map.put(&2, &1, {:skip}))
 
   # "↻ for each Item i in items", leaving out what the code does not name.
   defp loop_header(each) do
@@ -2407,15 +2350,11 @@ defmodule SdmapWebmap.Activity do
   defp loop_guard(_node, guard), do: guard
 
   # Whether node `i` reads the object of a method reference
-  # (`prices::reprice`): javac checks it for null, then makes the
-  # reference.
-  defp bound_receiver?(raw, i) do
-    i + 2 < tuple_size(raw) and
-      match?(
-        %{"kind" => "call", "method" => "java.util.Objects#requireNonNull" <> _},
-        elem(raw, i + 1)
-      ) and
-      elem(raw, i + 2)["lambda"] == true
+  # (`prices::reprice`): the code checks it (a call that left the flow, see
+  # `mechanics/2`), then makes the reference.
+  defp bound_receiver?(nodes, raw, i) do
+    i + 2 < tuple_size(raw) and elem(raw, i + 1)["kind"] == "call" and
+      nodes[i + 1] == {:skip} and elem(raw, i + 2)["lambda"] == true
   end
 
   # ---- Callbacks ----
@@ -2426,15 +2365,14 @@ defmodule SdmapWebmap.Activity do
   # it stands where it runs, not before: the call's internal step opens
   # the lambda's body or the method a reference names, as a step of its
   # own after the call where the call opens something itself or gets
-  # several. The lambda node and javac's null check before a reference
-  # become returns, which `detach/1` takes out of the flow. A lambda whose
-  # body makes a request stays a node, named after the request, and so
-  # does a dispatched reference with several targets.
-  defp callbacks(nodes, raw_nodes, flow, env, own) do
+  # several. The lambda node leaves the flow. A lambda whose body makes a
+  # request stays a node, named after the request, and so does a dispatched
+  # reference with several targets.
+  defp callbacks(nodes, raw_nodes, env, own) do
     raw = List.to_tuple(raw_nodes)
 
     {attach, stay} =
-      flow
+      raw_nodes
       |> SdmapUml.Lambdas.receivers()
       |> Enum.split_with(fn {i, _j} -> attachable?(nodes[i], env) end)
 
@@ -2442,7 +2380,7 @@ defmodule SdmapWebmap.Activity do
     |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
     |> Enum.sort()
     |> Enum.reduce(nodes, fn {j, lambdas}, nodes -> attach(nodes, j, lambdas, raw, env, own) end)
-    |> after_receivers(stay)
+    |> after_receivers(for {i, j} <- stay, next_to?(i, j, nodes, raw), do: {i, j})
   end
 
   defp attach(nodes, j, lambdas, raw, env, own) do
@@ -2452,9 +2390,8 @@ defmodule SdmapWebmap.Activity do
         label = callback_label(label, Enum.map(chips, &elem(&1, 0)))
         steps = callback_steps({label, helper, effects, ends}, chips)
 
-        lambdas
-        |> Enum.flat_map(&[&1 | null_check(raw, &1)])
-        |> Enum.reduce(nodes, &Map.put(&2, &1, {:skip}))
+        nodes
+        |> skipped(lambdas)
         |> Map.put(j, {:fold, line, [label], reaches, steps, []})
 
       _ ->
@@ -2502,16 +2439,18 @@ defmodule SdmapWebmap.Activity do
   defp attachable?({:lambda, _, helper, _, _}, env), do: lambda_request(helper, env) == nil
   defp attachable?(node, _env), do: elem(node, 0) in [:action, :fold]
 
-  # javac's null check of the object of a method reference, right before it.
-  defp null_check(raw, i) do
-    case i > 0 && elem(raw, i - 1) do
-      %{"kind" => "call", "method" => "java.util.Objects#requireNonNull" <> _} -> [i - 1]
-      _ -> []
-    end
+  # Whether only reads, other lambdas and nodes that left the flow stand
+  # between lambda `i` and the call `j` that gets it.
+  defp next_to?(i, j, nodes, raw) do
+    Enum.all?((i + 1)..(j - 1)//1, fn k ->
+      nodes[k] == {:skip} or match?(%{"kind" => "read"}, elem(raw, k)) or
+        elem(raw, k)["lambda"] == true
+    end)
   end
 
   # A lambda as `{"λ:12", body, effects, ends}`, a method reference as
-  # `{"ItemRepository::save", method, effects, ends}`, each with what
+  # `{"ItemRepository::save", method, effects, ends}` (in Elixir
+  # `&Repo.save/1`, in Erlang `fun repo:save/1`), each with what
   # opens and why the map ends there, if it does.
   defp chip(%{"method" => key} = n, env, own) do
     target = env.by_key[key]
@@ -2521,8 +2460,18 @@ defmodule SdmapWebmap.Activity do
       {"λ" <> if(line, do: ":#{line}", else: ""), helper, effects, ends}
     else
       %{helper: helper, effects: effects, ends: ends} = reference(n, key, target, env, own)
-      [class, _] = String.split(key, "#", parts: 2)
-      {simple(class) <> "::" <> Pipeline.name(key), helper, effects, ends}
+      {reference_text(key, env), helper, effects, ends}
+    end
+  end
+
+  # A reference as the caller's language writes it.
+  defp reference_text(key, env) do
+    [class, function] = String.split(key, "#", parts: 2)
+
+    case BeamText.language(Map.get(env, :caller)) do
+      nil -> simple(class) <> "::" <> Pipeline.name(key)
+      :elixir -> "&" <> simple(class) <> "." <> function
+      :erlang -> "fun " <> class <> ":" <> function
     end
   end
 
@@ -2677,7 +2626,7 @@ defmodule SdmapWebmap.Activity do
         %{
           note: ref_note(body, env, own) || body_calls(body, env),
           helper: helper,
-          ends: ending(body, key, helper, env),
+          ends: if(n["indirect"], do: "reflection", else: ending(body, key, helper, env)),
           effects: leaving(body, env)
         }
     end

@@ -30,6 +30,12 @@ technology gets activities for its code by providing three things:
    the branch does not vanish into the decision. A function
    without code (abstract, native, generated at run time) has no
    `control_flow`.
+   Where the technology writes one step as several nodes (a loop with
+   its iterator) or adds nodes that the source does not say, mark them
+   in the attribute
+   [`steps`](../spec/docs/data-model.md#steps-of-a-control-flow): the web
+   map draws a marked step as one and has no rules of its own for your
+   language.
 2. **`calls` links** from the function to each function it calls, in
    the order of the code. A `call` node names the called function by the
    same key as the link (`method`), so that the activity can open it.

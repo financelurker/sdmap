@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Steps`: the steps `iteration` and `mechanics` of a
+  control flow, for the attribute `steps` of the specification.
+- `SdmapJavaArchive.ControlFlow`: `"indirect": true` on calls by
+  reflection.
+- `SdmapJavaArchive.DataFlow`: an array that is filled and handed on at
+  once (`List.of(a, b, …)`, varargs) is computed from its elements, and a
+  call of the superclass's constructor has its arguments.
 - `SdmapJavaArchive.Hierarchy.handed/3`: the methods of an object of a
   class that code outside the known classes may call when it gets the
   object as a given type: the public and protected instance methods with

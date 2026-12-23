@@ -172,7 +172,13 @@ defmodule SdmapWebmap.ActivityTest do
       "truncated" => false
     }
 
-    a = Activity.build(method(flow), env(), 10)
+    steps = %{
+      "steps" => [
+        %{"layer" => "java", "kind" => "iteration", "head" => 4, "nodes" => [1, 2, 3, 4, 6]}
+      ]
+    }
+
+    a = Activity.build(method(flow, steps), env(), 10)
 
     assert a["nodes"] == [
              ["initial", nil, nil, nil, [], [], nil],
@@ -187,7 +193,7 @@ defmodule SdmapWebmap.ActivityTest do
     bare = put_in(flow, ["nodes", Access.at(4), "for_each"], %{})
 
     assert ["loop", 3, "↻ for each element", nil, [], [], nil] in Activity.build(
-             method(bare),
+             method(bare, steps),
              env(),
              10
            )["nodes"]
@@ -211,6 +217,13 @@ defmodule SdmapWebmap.ActivityTest do
 
   defp ref(key, line), do: %{"kind" => "call", "method" => key, "lambda" => true, "line" => line}
 
+  # The node with the results of the nodes numbered `nodes` as arguments.
+  defp from(node, nodes), do: Map.put(node, "from", for(i <- nodes, do: %{"node" => i}))
+
+  # The null check at node `i` that the compiler adds.
+  defp mechanics(i),
+    do: %{"steps" => [%{"layer" => "java", "kind" => "mechanics", "nodes" => [i]}]}
+
   test "lambdas and method references are chips of the call that gets them, after it" do
     {e, body} = with_lambda(env(), "lambda$m$0", 1)
     e = Map.put(e, :files, %{e.by_key["com.x.Repo#save()V"].id => "repofile"})
@@ -219,7 +232,8 @@ defmodule SdmapWebmap.ActivityTest do
       straight([
         # Optional.map(() -> repo.save())
         ref(body.key, 1),
-        call("java.util.Optional#map(Ljava/util/function/Function;)Ljava/util/Optional;", 1),
+        call("java.util.Optional#map(Ljava/util/function/Function;)Ljava/util/Optional;", 1)
+        |> from([1]),
         # future.thenApply(repo::save): javac reads repo and checks it for null.
         %{"kind" => "read", "class" => "com.x.Svc", "field" => "repo", "line" => 2},
         call("java.util.Objects#requireNonNull(Ljava/lang/Object;)Ljava/lang/Object;", 2),
@@ -228,6 +242,7 @@ defmodule SdmapWebmap.ActivityTest do
           "java.util.concurrent.CompletableFuture#thenApply(Ljava/util/function/Function;)Ljava/util/concurrent/CompletableFuture;",
           2
         )
+        |> from([5])
       ])
 
     lambda_key = Activity.key(body, e)
@@ -252,7 +267,30 @@ defmodule SdmapWebmap.ActivityTest do
                ]
              ],
              _
-           ] = Activity.build(method(flow), e, 10)["nodes"]
+           ] = Activity.build(method(flow, mechanics(4)), e, 10)["nodes"]
+  end
+
+  test "a function handed to a call is written in the language of its caller" do
+    function = fn layer, module ->
+      Element.new("function", "s", module <> "#m/1",
+        name: "m/1",
+        layers: ["beam", layer],
+        attributes: %{
+          "control_flow" =>
+            straight([ref(module <> "#row/1", 3), from(call("Enum#map/2", 3), [1])])
+        }
+      )
+    end
+
+    for {layer, module, text} <- [
+          {"elixir", "My.Rows", "Enum.map/2(&Rows.row/1)"},
+          {"erlang", "my_rows", "Enum.map/2(fun my_rows:row/1)"}
+        ] do
+      m = function.(layer, module)
+
+      assert [_, ["internal", 3, _, _, _, _, [[^text] | _]], _] =
+               Activity.build(m, Map.put(env(), :caller, m), 10)["nodes"]
+    end
   end
 
   test "collections that run a lambda for each element, and bound method references, are blocks" do
@@ -317,7 +355,7 @@ defmodule SdmapWebmap.ActivityTest do
                ]
              ],
              _
-           ] = Activity.build(method(flow), e, 10)["nodes"]
+           ] = Activity.build(method(flow, mechanics(6)), e, 10)["nodes"]
 
     flow =
       straight([
@@ -521,7 +559,8 @@ defmodule SdmapWebmap.ActivityTest do
     invoke =
       "java.lang.reflect.Method#invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;"
 
-    assert [["Method.invoke()", nil, [], "reflection"]] = steps.(env, [call(invoke, 1)])
+    assert [["Method.invoke()", nil, [], "reflection"]] =
+             steps.(env, [Map.put(call(invoke, 1), "indirect", true)])
 
     # A lambda body that the map does not hold.
     lambda = %{"kind" => "call", "method" => "com.x.Svc#lambda$m$0()V", "lambda" => true}
@@ -639,7 +678,8 @@ defmodule SdmapWebmap.ActivityTest do
     end
 
     # As a chip of the call that gets it.
-    execute = call("java.util.concurrent.Executor#execute(Ljava/lang/Runnable;)V", 7)
+    execute =
+      from(call("java.util.concurrent.Executor#execute(Ljava/lang/Runnable;)V", 7), [1])
 
     assert [_, ["internal", 7, nil, nil, [], [], [_, [], [[label, ^opens, []]], []]], _] =
              nodes.(execute)
@@ -1591,7 +1631,14 @@ defmodule SdmapWebmap.ActivityTest do
           do: if(g, do: %{"from" => f, "to" => t, "guard" => g}, else: %{"from" => f, "to" => t})
 
     flow = %{"nodes" => nodes, "edges" => edges, "regions" => [], "truncated" => false}
-    a = Activity.build(method(flow), e, 10)
+
+    steps = %{
+      "steps" => [
+        %{"layer" => "java", "kind" => "iteration", "head" => 5, "nodes" => [2, 3, 4, 5, 6]}
+      ]
+    }
+
+    a = Activity.build(method(flow, steps), e, 10)
 
     assert [
              ["initial" | _],
@@ -1764,6 +1811,7 @@ defmodule SdmapWebmap.ActivityTest do
       straight([
         ref(body.key, 4),
         call("java.util.Optional#map(Ljava/util/function/Function;)Ljava/util/Optional;", 4)
+        |> from([1])
       ])
 
     a = Activity.build(method(flow), e, 10)

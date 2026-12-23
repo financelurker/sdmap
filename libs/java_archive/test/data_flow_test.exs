@@ -67,6 +67,41 @@ defmodule SdmapJavaArchive.DataFlowTest do
     assert amount_a["from"] == [%{"computed" => [%{"constant" => "…"}, %{"node" => total_a}]}]
   end
 
+  # The uses of the calls in a straight static method `m(A, B)`.
+  defp uses(instructions) do
+    pcs = 0..(length(instructions) - 1)
+    code = instructions |> Enum.with_index() |> Map.new(fn {i, pc} -> {pc, {i, pc + 1}} end)
+    DataFlow.uses([%{pcs: Enum.to_list(pcs), next: []}], code, MapSet.new(), "(LA;LB;)V", true)
+  end
+
+  @all {:invoke, {"T", "all", "([Ljava/lang/Object;)V"}, :static}
+
+  test "an array filled for a call is computed from its elements" do
+    put = fn i, value -> [:dup, {:int, i}, value, {:stack, 3, 0}] end
+    array = [{:int, 2}, :new_array] ++ put.(0, {:load, 0}) ++ put.(1, {:load, 1})
+
+    assert %{10 => %{from: [{:computed, [{:parameter, 0}, {:parameter, 1}]}]}} =
+             uses(array ++ [@all])
+
+    # Without elements, or kept in a variable where it may change: unknown.
+    assert %{2 => %{from: [:unknown]}} = uses([{:int, 0}, :new_array, @all])
+    assert %{12 => %{from: [:unknown]}} = uses(array ++ [{:store, 2}, {:load, 2}, @all])
+
+    # Past a few elements: unknown.
+    many = Enum.flat_map(0..6, &put.(&1, {:load, 0}))
+    assert %{30 => %{from: [:unknown]}} = uses([{:int, 7}, :new_array] ++ many ++ [@all])
+  end
+
+  test "a constructor's call of the one of its superclass has its arguments" do
+    nodes = Enum.find(parsed("NotFound").methods, &(&1.name == "<init>")).control_flow["nodes"]
+
+    assert Enum.any?(
+             nodes,
+             &(&1["kind"] == "call" and &1["method"] =~ "#<init>(" and
+                 &1["from"] == [%{"parameter" => 0}])
+           )
+  end
+
   test "a value set under a condition, and a constructor's object" do
     nodes = nodes("guarded")
     {_, id_at} = call(nodes, "id")

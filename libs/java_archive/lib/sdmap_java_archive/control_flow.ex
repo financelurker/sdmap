@@ -23,7 +23,9 @@ defmodule SdmapJavaArchive.ControlFlow do
         entry per parameter, the constant's text or `null`; and `"this":
         true` for a call on the object that runs the method (`this`) in
         an instance method that never stores to that variable, where the
-        bytecode loads it right before the call's arguments;
+        bytecode loads it right before the call's arguments; and
+        `"indirect": true` for a call by reflection, which runs a method
+        chosen at run time;
       * `"create"`: a `new` of `"class"`, with `"method"`, the constructor,
         when the call of the constructor follows in the same block;
       * `"read"` and `"write"`: a `getfield` or `putfield` of the field
@@ -261,11 +263,16 @@ defmodule SdmapJavaArchive.ControlFlow do
     end
   end
 
-  defp node({:call, ref, _}, pc, before, nodes, pending, locals),
-    do: {[{pc, ref |> call() |> with_arguments(ref, before, locals)} | nodes], pending}
+  defp node({:call, ref, _}, pc, before, nodes, pending, locals) do
+    node = ref |> call() |> indirect() |> with_arguments(ref, before, locals)
+    {[{pc, node} | nodes], pending}
+  end
 
   defp node({:lambda, refs, _captured}, pc, _before, nodes, pending, _locals) do
-    lambdas = for ref <- Enum.reverse(refs), do: {pc, Map.put(call(ref), "lambda", true)}
+    lambdas =
+      for ref <- Enum.reverse(refs),
+          do: {pc, ref |> call() |> indirect() |> Map.put("lambda", true)}
+
     {lambdas ++ nodes, pending}
   end
 
@@ -454,6 +461,18 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   defp call({class, name, descriptor}),
     do: %{"kind" => "call", "method" => class <> "#" <> name <> descriptor}
+
+  # The calls of the JDK that run a method chosen at run time.
+  @reflection [
+    "java.lang.reflect.Method#invoke(",
+    "java.lang.reflect.Constructor#newInstance(",
+    "java.lang.reflect.Proxy#newProxyInstance(",
+    "java.lang.invoke.MethodHandle#invoke"
+  ]
+
+  defp indirect(%{"method" => key} = node) do
+    if String.starts_with?(key, @reflection), do: Map.put(node, "indirect", true), else: node
+  end
 
   # The constant arguments of a call, if it has any: for each parameter
   # in order, the number or class literal it is given, or nil. Strings

@@ -23,7 +23,9 @@ defmodule SdmapJavaArchive.DataFlow do
       whose text may hold a secret, and for any other constant; `{:static, class, name}`: a static field,
       such as an enum constant;
     * `{:field, name, of}`: a field read from the value `of`;
-    * `{:computed, inputs}`: computed from the values `inputs` (sorted);
+    * `{:computed, inputs}`: computed from the values `inputs` (sorted),
+      such as an array the code fills with them and hands on at once
+      (`List.of(a, b, …)`, varargs);
     * `{:one_of, values}` (sorted): one of these, by the path taken;
     * `:unknown`: anything the simulation does not follow.
 
@@ -138,6 +140,8 @@ defmodule SdmapJavaArchive.DataFlow do
   defp join(v, v), do: v
   defp join(:unknown, _), do: :unknown
   defp join(_, :unknown), do: :unknown
+  defp join({:array, _}, _), do: :unknown
+  defp join(_, {:array, _}), do: :unknown
   defp join(a, b), do: deep(bounded(:one_of, members(a, :one_of) ++ members(b, :one_of)), 0)
 
   defp members({kind, values}, kind), do: values
@@ -169,7 +173,7 @@ defmodule SdmapJavaArchive.DataFlow do
 
   defp step({:store, slot}, _pc, s, u) do
     {v, s} = pop(s)
-    {%{s | locals: Map.put(s.locals, slot, v)}, u}
+    {%{s | locals: Map.put(s.locals, slot, kept(v))}, u}
   end
 
   defp step({:iinc, slot}, _pc, s, u) do
@@ -196,11 +200,12 @@ defmodule SdmapJavaArchive.DataFlow do
 
   defp step({:invoke, {_, name, descriptor}, kind}, pc, s, u) do
     {args, s} = pop_many(s, params(descriptor))
+    args = Enum.map(args, &given/1)
     {on, s} = if kind == :static, do: {nil, s}, else: pop(s)
 
     case {name, on} do
       {"<init>", {:result, at}} -> {s, Map.put(u, at, %{on: nil, from: args})}
-      {"<init>", _} -> {s, u}
+      {"<init>", _} -> {s, Map.put(u, pc, %{on: nil, from: args})}
       _ -> {push_result(s, descriptor, pc), Map.put(u, pc, %{on: on, from: args})}
     end
   end
@@ -212,7 +217,9 @@ defmodule SdmapJavaArchive.DataFlow do
 
   defp step({:indy, descriptor}, pc, s, u) do
     {captured, s} = pop_many(s, params(descriptor))
-    {push_result(s, descriptor, pc), Map.put(u, pc, %{on: nil, from: captured})}
+
+    {push_result(s, descriptor, pc),
+     Map.put(u, pc, %{on: nil, from: Enum.map(captured, &given/1)})}
   end
 
   defp step({:new, _class}, pc, s, u), do: {push(s, {:result, pc}), u}
@@ -237,6 +244,15 @@ defmodule SdmapJavaArchive.DataFlow do
 
   defp step(:pop, _pc, s, u), do: {elem(pop(s), 1), u}
 
+  defp step(:new_array, _pc, s, u), do: {s |> pop() |> elem(1) |> push({:array, []}), u}
+
+  # `anewarray`, then `dup`, the index, the value and `aastore` for each
+  # element: the array below the one stored into is the same.
+  defp step({:stack, 3, 0}, _pc, %{stack: [v, _, {:array, vs} = a, a | rest]} = s, u) do
+    array = if length(vs) < @max_set, do: {:array, [given(v) | vs]}, else: :unknown
+    {%{s | stack: [array | rest]}, u}
+  end
+
   defp step({:stack, n, out}, _pc, s, u) do
     {args, s} = pop_many(s, n)
     {if(out == 1, do: push(s, computed(args)), else: s), u}
@@ -247,7 +263,7 @@ defmodule SdmapJavaArchive.DataFlow do
 
   defp step({:return, :value}, pc, s, u) do
     {value, s} = pop(s)
-    {%{s | stack: []}, Map.put(u, pc, %{returns: value})}
+    {%{s | stack: []}, Map.put(u, pc, %{returns: given(value)})}
   end
 
   defp step({:return, _}, _pc, s, u), do: {%{s | stack: []}, u}
@@ -258,10 +274,18 @@ defmodule SdmapJavaArchive.DataFlow do
   defp push_result(s, descriptor, pc),
     do: if(String.ends_with?(descriptor, ")V"), do: s, else: push(s, {:result, pc}))
 
+  # An array handed on right after the code filled it is computed from its
+  # elements; one kept in a variable may change, so it is unknown.
+  defp given({:array, values}), do: computed(values)
+  defp given(value), do: value
+
+  defp kept({:array, _}), do: :unknown
+  defp kept(value), do: value
+
   # A value computed from others keeps them as its inputs; constants alone
   # give an unknown number, not a made-up one.
   defp computed(inputs) do
-    inputs = Enum.flat_map(inputs, &members(&1, :computed))
+    inputs = Enum.flat_map(inputs, &members(kept(&1), :computed))
 
     if Enum.all?(inputs, &match?({:constant, _}, &1)),
       do: :unknown,

@@ -154,8 +154,9 @@ its tables with their columns, types and primary keys.
   the body into the head's side, "[done]" down on the left and below the
   body to the middle. So is a condition whose branch only adds steps:
   the branch below it, the way past it on the left, both meeting below
-  the branch; the calls that walk the
-  elements (`iterator()`, `hasNext()`, `next()`) are left out. The page lays each activity out once, in layers, and
+  the branch. What only walks the elements (`iterator()`, `hasNext()`,
+  `next()`) and what the compiler adds is left out, as the attribute
+  `steps` of the map marks it. The page lays each activity out once, in layers, and
   keeps the layout; the same activity has the same layout in every
   browser. A lambda or method reference handed to a call folded into an
   internal step is a chip on that call (`TransactionTemplate.execute(λ:59)`,

@@ -189,6 +189,55 @@ defmodule SdmapSpecTest do
              )
     end
 
+    test "check the steps of a control flow" do
+      map = example(:map)
+      [element | rest] = map["elements"]
+      node = %{"kind" => "decision", "line" => 1, "computed" => true}
+      flow = %{"nodes" => List.duplicate(node, 6), "edges" => [], "regions" => []}
+      flow = Map.put(flow, "truncated", false)
+
+      validate = fn attributes ->
+        element = update_in(element, ["attributes"], &Map.merge(&1, attributes))
+        SdmapSpec.validate(:map, %{map | "elements" => [element | rest]})
+      end
+
+      check = fn steps -> validate.(%{"control_flow" => flow, "steps" => steps}) end
+
+      step = fn kind, nodes, more ->
+        Map.merge(%{"layer" => "java", "kind" => kind, "nodes" => nodes}, more)
+      end
+
+      loop = step.("iteration", [1, 2, 4], %{"head" => 2})
+      inner = step.("mechanics", [2], %{})
+      at = "/elements/0/attributes/steps"
+
+      # Apart, or one in the other.
+      assert check.([loop, inner, step.("mechanics", [5], %{})]) == :ok
+
+      # The schema.
+      for broken <- [
+            [],
+            [step.("jump", [1], %{})],
+            [Map.delete(inner, "layer")],
+            [Map.delete(loop, "head")]
+          ] do
+        assert {:error, [{^at <> _, _}]} = check.(broken)
+      end
+
+      # The rules.
+      assert {:error, [{^at, "needs a control_flow"}]} = validate.(%{"steps" => [loop]})
+      assert {:error, [{path, _}]} = check.([%{loop | "nodes" => [2, 6]}])
+      assert path == at <> "/0/nodes"
+      assert {:error, [{path, _}]} = check.([%{loop | "nodes" => [2, 1]}])
+      assert path == at <> "/0/nodes"
+      assert {:error, [{path, "must be one of the nodes"}]} = check.([%{loop | "head" => 3}])
+      assert path == at <> "/0/head"
+      assert {:error, [{path, _}]} = check.([loop, step.("mechanics", [2, 3], %{})])
+      assert path == at <> "/1/nodes"
+      assert {:error, [{path, _}]} = check.([inner, loop])
+      assert path == at <> "/1"
+    end
+
     test "report unsorted elements, unknown references and circles" do
       map = example(:map)
       [a, b | rest] = map["elements"]
