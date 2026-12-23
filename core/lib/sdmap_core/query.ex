@@ -735,7 +735,7 @@ defmodule SdmapCore.Query do
         for {l, t, dispatch} <- steps(method, index, reads, aspects),
             l.type in ["calls", "intercepts"] or l.type in @effect_links,
             t != nil,
-            do: {l, t, dispatch and not only?(index, l, t)}
+            do: {l, t, (dispatch and not only?(index, l, t)) or l.attributes["handed"] == true}
       end,
       receivers: &receivers(&1, reach, aspects),
       ends?: &Reach.ends?(&1, reach),

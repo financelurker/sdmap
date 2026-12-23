@@ -13,6 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Objects handed to code outside the map: a `calls` link may carry
+  `handed: true` where a method does not call the linked method itself but
+  hands an object that has it to code outside the map (`executor.execute(new
+  Task())` runs `Task.run()`), and the `call` or `create` node lists the
+  methods as `handed`. What lies behind such a link is possible, not
+  certain.
+- A node with `lambda: true` has the values that a lambda captures as
+  `from` and the object that a method reference is bound to as `on`.
+  "Narrowing a dispatched call" uses them: a reference to a method of the
+  object it is called on runs on what the call that gets it is made on,
+  and a parameter of a lambda's body is what the lambda captures or what
+  that call is made on.
 - Code in several sources: `calls`, `overrides` and `implements` links
   lead from one source to another where the code of one application is
   spread over several, and a method inherited from a class of another

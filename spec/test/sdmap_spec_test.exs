@@ -125,6 +125,13 @@ defmodule SdmapSpecTest do
       assert {:error, [{"/elements/0/attributes/control_flow/nodes/2/this", _}]} =
                SdmapSpec.validate(:map, with_flow.(on_this.(false)))
 
+      # What a call hands to code outside the map: the keys of the methods.
+      handed = fn value -> put_in(flow, ["nodes", Access.at(2), "handed"], value) end
+      assert SdmapSpec.validate(:map, with_flow.(handed.(["com.example.Task#run()V"]))) == :ok
+
+      assert {:error, [{"/elements/0/attributes/control_flow/nodes/2/handed", _}]} =
+               SdmapSpec.validate(:map, with_flow.(handed.([])))
+
       # The head of a loop over elements: only the three named fields.
       loop = fn value -> put_in(flow, ["nodes", Access.at(1), "for_each"], value) end
       each = %{"variable" => "pet", "element" => "com.example.Pet", "over" => "pets"}
@@ -235,6 +242,11 @@ defmodule SdmapSpecTest do
 
       assert {:error, [{"/links/0/attributes/order", _}]} =
                SdmapSpec.validate(:map, with_attributes.(%{"order" => -1}))
+
+      assert SdmapSpec.validate(:map, with_attributes.(%{"order" => 0, "handed" => true})) == :ok
+
+      assert {:error, [{"/links/0/attributes/handed", _}]} =
+               SdmapSpec.validate(:map, with_attributes.(%{"handed" => false}))
     end
 
     test "check the lines of requests and publishes links" do

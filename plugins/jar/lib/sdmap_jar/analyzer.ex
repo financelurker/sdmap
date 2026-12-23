@@ -108,7 +108,7 @@ defmodule SdmapJar.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJar.Across
+  alias SdmapJar.{Across, Handed}
   alias SdmapJavaArchive.{ClassFile, Descriptor, Hierarchy, Properties, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
@@ -373,7 +373,7 @@ defmodule SdmapJar.Analyzer do
 
   # What SdmapJar.Across reads of a source: its classes as the hierarchy
   # needs them, and the calls of each method that it could not resolve.
-  defp across(source, classes, resolved) do
+  defp across(source, classes, {resolved, gained}) do
     slim =
       for class <- classes do
         methods = Enum.map(class.methods, &Map.take(&1, [:name, :descriptor, :access]))
@@ -387,12 +387,21 @@ defmodule SdmapJar.Analyzer do
       for class <- classes,
           method <- class.methods,
           own = {class.name, method.name, method.descriptor},
-          refs = open_calls(own, method, resolved),
+          refs = shifted(open_calls(own, method, resolved), Map.get(gained, own, [])),
           refs != [],
           into: %{},
           do: {method_key(own), refs}
 
     %{id: source, classes: slim, open: open}
+  end
+
+  # The open calls with their places among the calls links of a caller
+  # that gains calls (see SdmapJar.Handed), which stand before them.
+  defp shifted(open, []), do: open
+
+  defp shifted(open, gained) do
+    for {ref, virtual?, before} <- open,
+        do: {ref, virtual?, before + Enum.count(gained, fn {_, _, at} -> at <= before end)}
   end
 
   defp layout(entries) do
@@ -757,13 +766,8 @@ defmodule SdmapJar.Analyzer do
 
     chains = chains(classes, hierarchy)
 
-    own_methods =
-      for class <- classes, method <- class.methods, into: %{} do
-        own = {class.name, method.name, method.descriptor}
-        flow = resolve_flow(method.control_flow, resolved, method_calls[own])
-        method = %{method | control_flow: flow}
-        {own, method_element(source, class, method, class_elements, chains)}
-      end
+    {own_methods, gained} =
+      own_methods(source, classes, {resolved, method_calls, hierarchy}, class_elements, chains)
 
     inherited_methods =
       for {_ref, {:ok, {class, name, descriptor} = target}} <- resolved,
@@ -783,10 +787,10 @@ defmodule SdmapJar.Analyzer do
           method <- class.methods,
           own = {class.name, method.name, method.descriptor},
           from = method_elements[own],
-          {{target, dispatch?}, rank} <- method_calls[own],
+          {{target, attributes}, rank} <- ranked(method_calls[own], Map.get(gained, own, [])),
           to = method_elements[target],
           to != nil,
-          do: Link.new("calls", from.id, to.id, call_attributes(rank, dispatch?))
+          do: Link.new("calls", from.id, to.id, Map.put(attributes, "order", rank))
 
     warnings =
       for {ref, {:ambiguous, candidates}} <- Enum.sort(resolved),
@@ -813,8 +817,48 @@ defmodule SdmapJar.Analyzer do
     elements = Map.values(packages) ++ Map.values(class_elements) ++ Map.values(method_elements)
 
     {elements, Enum.uniq(calls ++ overrides ++ lambdas ++ references ++ copies), warnings,
-     resolved}
+     {resolved, gained}}
   end
+
+  # The elements of the methods with code, their control flows resolved,
+  # and the calls that methods gain (see SdmapJar.Handed) beyond their own.
+  defp own_methods(source, classes, {resolved, method_calls, hierarchy}, class_elements, chains) do
+    for class <- classes, method <- class.methods, reduce: {%{}, %{}} do
+      {elements, gained} ->
+        own = {class.name, method.name, method.descriptor}
+        calls = for {{target, _dispatch?}, _rank} <- method_calls[own], do: target
+
+        {flow, new} =
+          method.control_flow
+          |> resolve_flow(resolved, method_calls[own])
+          |> Handed.flow(own, Enum.map(calls, &method_key/1), hierarchy)
+
+        method = %{method | control_flow: flow}
+        element = method_element(source, class, method, class_elements, chains)
+        new = Enum.reject(new, &(elem(&1, 0) in calls))
+
+        {Map.put(elements, own, element),
+         if(new == [], do: gained, else: Map.put(gained, own, new))}
+    end
+  end
+
+  # The calls of a method with those it gains (see SdmapJar.Handed), each
+  # before the call of its own that follows it in the code, with the
+  # attributes of its link.
+  defp ranked(calls, gained) do
+    own = for {{target, dispatch?}, rank} <- calls, do: {{rank, 1}, {target, dispatch(dispatch?)}}
+
+    new =
+      for {target, how, before} <- gained do
+        handed = if how == :called, do: %{}, else: %{"handed" => true}
+        {{before, 0}, {target, Map.merge(handed, dispatch(how == :dispatched))}}
+      end
+
+    (new ++ own) |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1)) |> Enum.with_index()
+  end
+
+  defp dispatch(true), do: %{"dispatch" => true}
+  defp dispatch(false), do: %{}
 
   # A `copies` link from each own class to each other own class that code
   # copies field values into (see `SdmapJavaArchive.Copies`), with the pairs
@@ -1147,9 +1191,6 @@ defmodule SdmapJar.Analyzer do
 
   defp via_attributes([]), do: %{}
   defp via_attributes(classes), do: %{"via" => classes}
-
-  defp call_attributes(rank, true), do: %{"order" => rank, "dispatch" => true}
-  defp call_attributes(rank, false), do: %{"order" => rank}
 
   defp ambiguous_call({class, name, descriptor}, candidates, loc) do
     Diagnostic.warning(

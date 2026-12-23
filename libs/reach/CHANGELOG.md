@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Dispatch` follows two more objects: a reference to a method
+  of the object it is called on (`Port::run`) runs on what the call that
+  gets the reference is made on, and a parameter of a lambda's body is a
+  value that the lambda captures or what the call that gets the lambda is
+  made on.
 - `SdmapReach.Dispatch`, moved from `sdmap_uml` (`SdmapUml.Dispatch`, and
   `implementations/2` from `SdmapUml.Sequence`) so that the query follows
   a dispatched call to the same methods as the outputs that draw the

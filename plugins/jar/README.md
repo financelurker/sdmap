@@ -40,6 +40,22 @@ conditions where they can be named, loops, exception regions; see the
 [data model](../../spec/docs/data-model.md#control-flow)). It makes the map
 larger; the option `"control_flow": false` leaves it out.
 
+## Calls that the bytecode does not name
+
+A library calls back: `executor.execute(new Task())` runs `Task.run()`,
+though the method that hands the task over names no `run`. Where the
+control flow of a method shows that it hands an object of a class of the
+source to code outside it (one that it creates, or `this`, as an
+argument typed with a library type other than `Object`, or as the object
+a library method is called on), the method gets a `calls` link with
+`handed: true` to each method of the object that the code there may
+call: the ones that override or implement a method of a library type
+(`SdmapJar.Handed`; see the
+[data model](../../spec/docs/data-model.md#objects-handed-to-code-outside-the-map)).
+Whether the library calls them is not known, so readers count what lies
+behind such a link as possible. An object that reaches the library
+through a field, a parameter or the result of a call is not followed.
+
 ## An application of several modules
 
 List every module JAR as a `jar` source of one map; the

@@ -21,6 +21,17 @@ arrays truncated=false
   3 -> 5
   4 -> 5
 
+bound truncated=false
+  0 initial
+  1 call from=p0 line=189 method=java.util.Objects#requireNonNull(Ljava/lang/Object;)Ljava/lang/Object;
+  2 call lambda=true line=189 method=io.sdmap.flow.Owner#getName()Ljava/lang/String; on=p0
+  3 return line=189 value=#2
+  4 final
+  0 -> 1
+  1 -> 2
+  2 -> 3
+  3 -> 4
+
 check truncated=false
   0 initial
   1 decision condition=value instanceof Owner line=82
@@ -54,7 +65,7 @@ constants truncated=false
   1 call arguments=_,4 from=p0,4 line=172 method=io.sdmap.flow.Flows#pick(Ljava/lang/Object;I)V on=this this=true
   2 call arguments=Owner.class,_ from=…,p1 line=173 method=io.sdmap.flow.Flows#pick(Ljava/lang/Object;I)V on=this this=true
   3 call from=… line=174 method=io.sdmap.flow.Flows#log(Ljava/lang/String;)V on=this this=true
-  4 call lambda=true line=175 method=io.sdmap.flow.Flows#lambda$constants$1(Ljava/util/List;)Ljava/util/List;
+  4 call from=p0 lambda=true line=175 method=io.sdmap.flow.Flows#lambda$constants$1(Ljava/util/List;)Ljava/util/List;
   5 call arguments=Owner.class,_ from=…,#4 line=175 method=io.sdmap.flow.Flows#with(Ljava/lang/Class;Ljava/util/function/Supplier;)V on=this
   6 call arguments=1,2 from=1,2 line=176 method=java.util.List#subList(II)Ljava/util/List; on=p0
   7 return line=176 value=#6
@@ -186,7 +197,7 @@ lambda$later$0 truncated=false
 
 later truncated=false
   0 initial
-  1 call lambda=true line=97 method=io.sdmap.flow.Flows#lambda$later$0(Lio/sdmap/flow/Owner;)Ljava/lang/String;
+  1 call from=p0 lambda=true line=97 method=io.sdmap.flow.Flows#lambda$later$0(Lio/sdmap/flow/Owner;)Ljava/lang/String;
   2 return line=97 value=#1
   3 final
   0 -> 1
@@ -205,6 +216,15 @@ log truncated=false
   2 -> 3
   3 -> 4
   4 -> 5
+
+own truncated=false
+  0 initial
+  1 call lambda=true line=193 method=io.sdmap.flow.Flows#log(Ljava/lang/String;)V on=this this=true
+  2 return line=193 value=#1
+  3 final
+  0 -> 1
+  1 -> 2
+  2 -> 3
 
 pick truncated=false
   0 initial
@@ -231,6 +251,15 @@ straight truncated=false
   3 -> 4
   4 -> 5
   5 -> 6
+
+unbound truncated=false
+  0 initial
+  1 call lambda=true line=197 method=io.sdmap.flow.Owner#getName()Ljava/lang/String;
+  2 return line=197 value=#1
+  3 final
+  0 -> 1
+  1 -> 2
+  2 -> 3
 
 with truncated=false
   0 initial

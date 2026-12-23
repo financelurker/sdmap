@@ -1066,6 +1066,169 @@ defmodule SdmapJar.AnalyzerTest do
              "pkg:maven/io.sdmap/greeting-lib@1.0.0"
   end
 
+  describe "objects handed to code outside the source" do
+    @handed Path.expand("fixtures/handed-app/handed-app.jar", __DIR__)
+    @jobs "io.sdmap.handed.Jobs#"
+    @task_run "io.sdmap.handed.Task#run()V"
+    @task_submit "io.sdmap.handed.Task#submit(Ljava/util/concurrent/Executor;)V"
+    @execute "java.util.concurrent.Executor#execute(Ljava/lang/Runnable;)V"
+
+    defp handed_app do
+      {:ok, c} = Analyzer.analyze(input(File.read!(@handed)))
+      c
+    end
+
+    # The calls of a method as {to, attributes}, in their order.
+    defp calls_of(contribution, from) do
+      for({^from, to, a} <- calls_by_key(contribution), do: {to, a})
+      |> Enum.sort_by(fn {_to, a} -> a["order"] end)
+    end
+
+    defp node_of(contribution, key, method) do
+      %Element{attributes: a} = Enum.find(contribution.elements, &(&1.key == key))
+      Enum.find(a["control_flow"]["nodes"], &(&1["method"] == method))
+    end
+
+    test "the method calls what the code may call back, where it hands the object over" do
+      c = handed_app()
+
+      assert calls_of(c, @jobs <> "named()V") == [
+               {"io.sdmap.handed.Store#open()V", %{"order" => 0}},
+               {"io.sdmap.handed.Task#<init>(Lio/sdmap/handed/Store;)V", %{"order" => 1}},
+               {@task_run, %{"order" => 2, "handed" => true}},
+               # Whether Runnable declares submit, the bytecode does not tell.
+               {@task_submit, %{"order" => 3, "handed" => true}},
+               {"io.sdmap.handed.Store#close()V", %{"order" => 4}}
+             ]
+
+      assert node_of(c, @jobs <> "named()V", @execute)["handed"] == [@task_run, @task_submit]
+
+      assert {"io.sdmap.handed.Jobs$1#run()V", %{"order" => 1, "handed" => true}} in calls_of(
+               c,
+               @jobs <> "anonymous()V"
+             )
+
+      # Thread.start() runs on the object: it may call what Worker overrides.
+      assert {"io.sdmap.handed.Worker#run()V", %{"order" => 1, "handed" => true}} in calls_of(
+               c,
+               @jobs <> "started()V"
+             )
+    end
+
+    test "this handed over may be an object of a class below" do
+      assert calls_of(
+               handed_app(),
+               "io.sdmap.handed.Task#submit(Ljava/util/concurrent/Executor;)V"
+             ) ==
+               [{@task_run, %{"order" => 0, "handed" => true, "dispatch" => true}}]
+    end
+
+    test "a setter, a parameter of type Object and a plain getter hand nothing over" do
+      c = handed_app()
+      handed = for {from, to, %{"handed" => true}} <- calls_by_key(c), do: {from, to}
+
+      refute Enum.any?(handed, fn {from, _to} ->
+               from in [
+                 @jobs <> "configured()Ljava/lang/Thread;",
+                 @jobs <> "kept(Ljava/util/List;)V"
+               ]
+             end)
+
+      refute Enum.any?(handed, fn {_from, to} -> to =~ "getStore" end)
+    end
+
+    test "a call through a library type on an object made there calls the method of its class" do
+      c = handed_app()
+      get = "io.sdmap.handed.Loader#get()Ljava/lang/Object;"
+
+      assert calls_of(c, @jobs <> "direct()Ljava/lang/String;") == [
+               {"io.sdmap.handed.Loader#<init>(Lio/sdmap/handed/Store;)V", %{"order" => 0}},
+               {get, %{"order" => 1}}
+             ]
+
+      assert %{"on" => %{"node" => _}} = node_of(c, @jobs <> "direct()Ljava/lang/String;", get)
+    end
+
+    test "a call that another source of the map resolves hands nothing over" do
+      function = fn source, key, nodes ->
+        Element.new("function", source, key,
+          attributes:
+            if(nodes, do: %{"control_flow" => %{"nodes" => nodes, "edges" => []}}, else: %{})
+        )
+      end
+
+      class = fn name, kind, interfaces, methods ->
+        methods = for {m, access} <- methods, do: %{name: m, descriptor: "()V", access: access}
+
+        %{
+          name: name,
+          kind: kind,
+          access: [],
+          super: "java.lang.Object",
+          interfaces: interfaces,
+          methods: methods
+        }
+      end
+
+      create = %{"kind" => "create", "class" => "a.Task"}
+
+      over = fn method ->
+        %{"kind" => "call", "method" => method, "handed" => ["a.Task#run()V"]}
+      end
+
+      idle = %{"kind" => "call", "method" => "b.Runner#idle()V"}
+
+      go = function.("a", "a.Caller#go()V", [create, over.("b.Runner#take()V")])
+      keep = function.("a", "a.Caller#keep()V", [create, over.("x.Lib#take()V"), idle])
+      run = function.("a", "a.Task#run()V", nil)
+      take = function.("b", "b.Runner#take()V", nil)
+      rest = function.("b", "b.Runner#idle()V", nil)
+
+      sources = [
+        %{
+          id: "a",
+          classes: [
+            class.("a.Caller", "class", [], [{"go", ["public"]}, {"keep", ["public"]}]),
+            class.("a.Task", "class", ["java.lang.Runnable"], [{"run", ["public"]}])
+          ],
+          open: %{
+            "a.Caller#go()V" => [{{"b.Runner", "take", "()V"}, false, 0}],
+            "a.Caller#keep()V" => [{{"b.Runner", "idle", "()V"}, false, 1}]
+          }
+        },
+        %{
+          id: "b",
+          classes: [
+            class.("b.Runner", "class", [], [
+              {"take", ["public", "static"]},
+              {"idle", ["public", "static"]}
+            ])
+          ],
+          open: %{}
+        }
+      ]
+
+      links = [
+        Link.new("calls", go.id, run.id, %{"order" => 0, "handed" => true}),
+        Link.new("calls", keep.id, run.id, %{"order" => 0, "handed" => true})
+      ]
+
+      {elements, links} = SdmapJar.Across.join([go, keep, run, take, rest], links, sources)
+      calls = for l <- links, do: {l.from, l.to, l.attributes}
+
+      assert Enum.sort(calls) ==
+               Enum.sort([
+                 {go.id, take.id, %{"order" => 0}},
+                 {keep.id, run.id, %{"order" => 0, "handed" => true}},
+                 {keep.id, rest.id, %{"order" => 1}}
+               ])
+
+      nodes = fn id -> Enum.find(elements, &(&1.id == id)).attributes["control_flow"]["nodes"] end
+      refute Enum.any?(nodes.(go.id), &Map.has_key?(&1, "handed"))
+      assert Enum.any?(nodes.(keep.id), &Map.has_key?(&1, "handed"))
+    end
+  end
+
   defp pom(group, artifact, version) do
     {"META-INF/maven/#{group}/#{artifact}/pom.properties",
      "groupId=#{group}\nartifactId=#{artifact}\nversion=#{version}\n"}

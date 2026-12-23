@@ -231,8 +231,9 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   with the fewest requests and messages between, so that a table a
   method writes itself stands on its level even if a listener of its
   event writes it too. An effect has `(possible)` if only a call by
-  dispatch that may reach several methods or a `matches` link leads to
-  it, `(after commit)` or `(asynchronous)` if its listener runs after
+  dispatch that may reach several methods, a method of an object that
+  the code hands to a library (`executor.execute(new Task())`) or a
+  `matches` link leads to it, `(after commit)` or `(asynchronous)` if its listener runs after
   the sender's transaction or outside the sender's thread (it may then
   happen later than what follows it in the list; in JSON, `later`), and
   `(no listener in the map)` or `(no provider in the map)` if no code of

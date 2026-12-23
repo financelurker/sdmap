@@ -15,7 +15,9 @@ defmodule SdmapJavaArchive.ControlFlow do
       * `"initial"` and `"final"`: the start and end of the activity,
         first and last;
       * `"call"`: a call of the method `"method"` (its map key), with
-        `"lambda": true` for the body of a lambda or method reference, and
+        `"lambda": true` for the body of a lambda or method reference
+        (with the values a lambda captures as `"from"`, and the object a
+        method reference is bound to as `"on"`), and
         `"arguments"` when it is given number constants or class literals
         (`buffer(100)`, `onErrorResume(TimeoutException.class, …)`): one
         entry per parameter, the constant's text or `null`; and `"this":
@@ -714,6 +716,23 @@ defmodule SdmapJavaArchive.ControlFlow do
        when kind in ["call", "create"] and not is_map_key(n, "lambda") do
     n = if on == nil, do: n, else: Map.put(n, "on", value(on, index))
     if from == [], do: n, else: Map.put(n, "from", Enum.map(from, &value(&1, index)))
+  end
+
+  # A lambda's body gets the values it captures as its first arguments
+  # (after `this`, if it is an instance method); a reference to a method
+  # that captures one value is bound to it: the call is made on that
+  # object.
+  defp with_use(%{"kind" => "call", "lambda" => true, "method" => key} = n, %{from: from}, index)
+       when from != [] do
+    values = Enum.map(from, &value(&1, index))
+
+    cond do
+      String.contains?(key, "#<init>(") -> n
+      String.contains?(key, "#lambda$") -> Map.put(n, "from", values)
+      values == [%{"this" => true}] -> n |> Map.put("on", hd(values)) |> Map.put("this", true)
+      match?([on] when on != nil, values) -> Map.put(n, "on", hd(values))
+      true -> n
+    end
   end
 
   defp with_use(%{"kind" => "return"} = n, %{returns: value}, index) do

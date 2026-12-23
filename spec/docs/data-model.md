@@ -214,7 +214,7 @@ activity diagram. It holds:
   |---|---|---|
   | `initial` | initial node; always the first node | |
   | `final` | activity final node; the last node, unless the graph is truncated | |
-  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function; `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)) |
+  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function; `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)) |
   | `create` | create object action | `class`; `method`: the constructor, if known; `from` (see [Data flow](#data-flow-of-calls)) |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field` |
   | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
@@ -276,7 +276,12 @@ fields of an object a builder fills. Each is a value:
 
 A value that is not known is `null`, never guessed. A call of a static
 method has no `on`; a call or constructor without parameters has no
-`from`. Values in `computed` and `one_of` are sorted, and both are cut
+`from`. On a node with `lambda: true`, the two tell what the code hands
+on with the lambda, where it hands on something: `from` lists the values
+that the body of a lambda captures (for Java, the first parameters of
+the body, after the object that runs it), and `on` is the object that a
+method reference is bound to (`owner::getName`), with `this: true` if it
+is the object that runs the method (`this::log`). Values in `computed` and `one_of` are sorted, and both are cut
 to `null` past a few values or levels.
 
 The `beam` analyzer gives them for Erlang and Elixir functions too,
@@ -1091,6 +1096,42 @@ elements](#attributes-of-beam-elements)). Without the attribute, the call
 reaches exactly the linked method. Where a call is made several times in a
 method, `dispatch` is set if any of them is virtual.
 
+#### Objects handed to code outside the map
+
+Code outside the map calls back: `executor.execute(new Task())` runs
+`Task.run()`, though the method that hands the task over names no `run`.
+A `calls` link may carry the attribute `handed: true`: the method does
+not call the linked method itself, but hands an object that has it to
+code outside the map, which may call it. The `call` or `create` node
+that hands the object over lists the methods as `handed`, and the link
+is ranked by the place of that node. The `jar` analyzer sets it where the control
+flow of one method shows it:
+
+- a call or constructor whose code is not in the map gets an object of a
+  class of the map (one that the method creates, or `this`) as an
+  argument whose parameter has a type outside the map other than
+  `java.lang.Object`; or
+- a call whose code is not in the map is made on an object that the
+  method creates, unless the call reads or sets a property by its name
+  (`getName()`, `isOpen()`, `setName(value)`).
+
+The methods are the ones that code outside the map can know: the public
+and protected instance methods with code, declared in the class or in a
+super class in the map, that override or implement a method of a type
+outside the map, or may do so because a type above the class is not in
+the map. Constructors, plain getters and setters (see `property`) and
+methods that `java.lang.Object` declares are left out; a bridge method
+stands back for the method of its name. Whether the code outside calls
+any of them is not known: a reader that tells what may happen from what
+does happen counts what lies behind such a link as possible. A link to
+a method that the method also calls itself has no `handed`.
+
+Where the object is created and the call that names a method of a type
+outside the map is made on it in the same method
+(`Supplier<String> names = new Loader(); names.get()`), the call is a
+plain call of the method of the class: the link and the node lead
+there, without `handed`.
+
 ### Overriding and implementing
 
 An `implements` or `overrides` link says that a method stands in for
@@ -1478,6 +1519,14 @@ show which classes the object of the call can be of:
   type arguments: not the classes that implement or extend the receiver
   with other ones.
 
+The object of a node is its `on`, with two exceptions for nodes with
+`lambda: true`. A reference to a method of the object that it is called
+on (`Port::run`, a node without `on`) runs on what the call that gets
+the reference is made on. In the body of a lambda, a parameter is a
+value that the lambda captures (the `from` of its node in the method
+that creates it) or, past those, what the call that gets the lambda is
+made on there (`ports.forEach(port -> port.run())`).
+
 A class that can have objects (neither an interface nor abstract) runs
 the nearest method with code that it declares or inherits; a bridge
 method stands for the method of its class that it calls. The link
@@ -1507,7 +1556,8 @@ has one:
   of a lambda (a node with `lambda: true`) counts where the lambda is
   used: at the first node that has that node as its `on` or among its
   `from`, if there is one, since the code writes a lambda where it hands
-  it over, not where it runs;
+  it over, not where it runs. A node that lists the method as `handed`
+  counts as a call of it, behind what the node does itself;
 - a link with `lines` at the first place they give. On a line, that is
   the first `call` node that is not the node of one of the method's
   `calls` links: the call that does it, not one in its arguments. If

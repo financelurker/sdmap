@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Hierarchy.handed/3`: the methods of an object of a
+  class that code outside the known classes may call when it gets the
+  object as a given type: the public and protected instance methods with
+  code that may override or implement a method of a library type.
+- `SdmapJavaArchive.ControlFlow`: a `call` node with `"lambda": true` has
+  the values that a lambda captures as `"from"`, and the object that a
+  method reference is bound to as `"on"` (with `"this": true` for
+  `this::method`).
 - `SdmapJavaArchive.ControlFlow`: an `update` node, with the sorted
   `"variables"` it stores to, for a branch of a decision that has no other
   step and would otherwise vanish into the decision (the body of a loop

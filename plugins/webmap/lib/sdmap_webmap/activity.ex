@@ -84,7 +84,14 @@ defmodule SdmapWebmap.Activity do
       node then also names the contracts). A method reference
       (`this::check`, `repo::save`, `String::trim`) is no lambda body: it
       stands for a call of the method it names, so it is a node like
-      that call.
+      that call, also where it is handed to a call or a pipeline; a
+      dispatched one that reaches several methods names them and what
+      they cause together.
+    * A constructor of the application whose code causes something is a
+      call that opens it.
+    * Behind a call that hands an object to code outside the map (its
+      node names the methods as `handed`) stands a step for each of
+      them, `Task::run (possible)`, that opens the method.
 
   A call opens, down to the code, wherever the method it calls has a
   control flow and is no boundary: a helper (a method of the bean's class
@@ -117,7 +124,9 @@ defmodule SdmapWebmap.Activity do
   such as an abstract or native method) or `not opened` (the page has no
   activity for it). So does a lambda whose body does not open, and the
   branch of a dispatched call that nothing in the map implements. Calls
-  of libraries and the JDK end the map as expected and say nothing.
+  of libraries and the JDK end the map as expected and say nothing, but
+  for a call by reflection (`Method.invoke`), which runs a method that
+  the map cannot tell: `reflection`.
 
   The result is a JSON-compatible map:
 
@@ -1058,6 +1067,7 @@ defmodule SdmapWebmap.Activity do
       classified
       |> pipelines(raw_nodes, flow, env, own)
       |> callbacks(raw_nodes, flow, env, own)
+      |> handed(raw_nodes, env, own)
       |> loops(raw_nodes, flow)
       |> creations(ins, raw_nodes, flow, attributes, env, own)
 
@@ -1338,6 +1348,9 @@ defmodule SdmapWebmap.Activity do
       (methods = anonymous_methods(class, env, own)) != [] ->
         anonymous(line(n), shown, methods)
 
+      (call = constructor(n, label, env, own)) != nil ->
+        call
+
       shown && Map.has_key?(env.numbers, shown.id) ->
         {:create, line(n), label}
 
@@ -1361,20 +1374,36 @@ defmodule SdmapWebmap.Activity do
 
     if lambda_body?(key, body),
       do: lambda(line(n), body, env, own),
-      else: classify(Map.delete(n, "lambda"), env, own)
+      else: called(n, key, body, env, own)
   end
 
   defp classify(%{"kind" => "call"} = n, env, own) do
     key = text(n["method"])
-    target = env.by_key[key]
+    called(n, key, env.by_key[key], env, own)
+  end
 
+  defp classify(n, _env, _own), do: {:fold, line(n), [], [], [], []}
+
+  defp called(n, key, target, env, own) do
     case SdmapUml.Prepare.step(key, Map.get(env, :builders, %{})) do
       nil -> plain_call(n, key, target, env, own)
       prepared -> prepare(line(n), call_label(key, target, env), prepared)
     end
   end
 
-  defp classify(n, _env, _own), do: {:fold, line(n), [], [], [], []}
+  # A constructor of the application whose code causes something: a call
+  # that opens it, as of any other method.
+  defp constructor(%{"method" => key} = n, label, env, own) when is_binary(key) do
+    with %SdmapSdk.Element{} = target <- env.by_key[key],
+         effects when effects != {0, 0} <- leaving(target, env) do
+      helper = helper(target, env, own)
+      fold(line(n), label <> "()", [], helper, effects, ending(target, key, helper, env))
+    else
+      _ -> nil
+    end
+  end
+
+  defp constructor(_node, _label, _env, _own), do: nil
 
   # The methods that an anonymous class of the application declares, as
   # chips (see `chip/3`): `new Runnable() { run() }` opens `run()` like a
@@ -1501,18 +1530,35 @@ defmodule SdmapWebmap.Activity do
   defp helper_of_bean(target, env),
     do: if(not MapSet.member?(env.behaviours, target.id), do: target)
 
+  # The calls of the JDK that run a method chosen at run time.
+  @reflection [
+    "java.lang.reflect.Method#invoke(",
+    "java.lang.reflect.Constructor#newInstance(",
+    "java.lang.reflect.Proxy#newProxyInstance(",
+    "java.lang.invoke.MethodHandle#invoke"
+  ]
+
   # Why the map ends at a call of code of the application (a class in one
   # of the map's own packages, see `root/1`) that opens nothing and is no
   # boundary: `unresolved` if the method's code is not in the map (such as
   # one declared in a library type, also an inherited one), `no code` if it has no control flow (an
   # abstract or native method), `not opened` if the page has no activity
-  # for it. Nil where the call opens, where it is a boundary, and for
-  # calls of libraries and the JDK, where the map ends as expected.
+  # for it, and at a call by reflection, whose target only the run tells:
+  # `reflection`. Nil where the call opens, where it is a boundary, and
+  # for other calls of libraries and the JDK, where the map ends as
+  # expected.
   defp ending(target, key, helper, env) do
     class = owner_key(target, env) || key |> String.split("#", parts: 2) |> hd()
 
     cond do
+      String.starts_with?(key, @reflection) -> "reflection"
       helper != nil or not own_code?(class, env) -> nil
+      true -> ending(target, env)
+    end
+  end
+
+  defp ending(target, env) do
+    cond do
       target == nil or Map.has_key?(target.attributes, "inherited") -> "unresolved"
       boundary?(target, env) -> nil
       not is_map(Map.get(target.attributes, "control_flow")) -> "no code"
@@ -2416,6 +2462,25 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
+  # The methods of an object that a call hands to code outside the map
+  # (the node's `handed`, see the specification): that code may run them,
+  # so each is a step of its own behind the call, marked as possible,
+  # that opens the method like the method a reference names.
+  defp handed(nodes, raw_nodes, env, own) do
+    for {%{"handed" => [_ | _] = keys}, j} <- Enum.with_index(raw_nodes),
+        {:fold, line, names, reaches, steps, prepared} <- [nodes[j]],
+        reduce: nodes do
+      nodes ->
+        chips =
+          for key <- keys, target = env.by_key[key], target != nil do
+            {text, helper, effects, ends} = chip(%{"method" => key}, env, own)
+            {text <> " (possible)", helper, effects, ends}
+          end
+
+        Map.put(nodes, j, {:fold, line, names, reaches, steps ++ chips, prepared})
+    end
+  end
+
   # A lambda that stays a node (its body makes a request) moves behind
   # the call that gets it, when it is the only one: the two swap places
   # on their straight path.
@@ -2455,10 +2520,9 @@ defmodule SdmapWebmap.Activity do
       {:lambda, line, helper, effects, ends} = lambda(line(n), target, env, own)
       {"λ" <> if(line, do: ":#{line}", else: ""), helper, effects, ends}
     else
-      helper = helper(target, env, own)
+      %{helper: helper, effects: effects, ends: ends} = reference(n, key, target, env, own)
       [class, _] = String.split(key, "#", parts: 2)
-      text = simple(class) <> "::" <> Pipeline.name(key)
-      {text, helper, leaving(target, env), ending(target, key, helper, env)}
+      {simple(class) <> "::" <> Pipeline.name(key), helper, effects, ends}
     end
   end
 
@@ -2578,19 +2642,14 @@ defmodule SdmapWebmap.Activity do
       }
     else
       {fin, fout} = if params == [], do: {Pipeline.owner(n), ret}, else: {List.last(params), ret}
-      helper = helper(body, env, own)
 
-      %{
+      Map.merge(reference(n, key, body, env, own), %{
         chip: {"ref", Pipeline.name(key) <> "()"},
-        note: ref_note(body, env, own) || body_calls(body, env),
-        helper: helper,
-        ends: ending(body, key, helper, env),
-        effects: leaving(body, env),
         in: fin,
         out: fout,
         inner: generic_arg(body && body.attributes["generic_returns"]),
         waits: body && body.attributes["generic_returns"]
-      }
+      })
     end
   end
 
@@ -2598,6 +2657,31 @@ defmodule SdmapWebmap.Activity do
     do: %{chip: {if(error?, do: "err", else: "ref"), simple(class)}}
 
   defp pipeline_arg(_node, _error?, _env, _own), do: %{}
+
+  # What a reference to a method opens and causes. A dispatched one stands
+  # for the methods that may run (see `targets/3`): a single one opens,
+  # several are named and give their effects together.
+  defp reference(n, key, body, env, own) do
+    case n["dispatch"] == true and body != nil and targets(body, n, env) do
+      [{_class, m}] ->
+        reference(%{}, m.key, m, env, own)
+
+      [_, _ | _] = targets ->
+        effects = for {_class, m} <- targets, do: %{effects: leaving(m, env)}
+        names = Enum.map_join(targets, ", ", fn {class, m} -> branch_label(class, m, env) end)
+        %{note: names, helper: nil, ends: nil, effects: step_effects(effects)}
+
+      _ ->
+        helper = helper(body, env, own)
+
+        %{
+          note: ref_note(body, env, own) || body_calls(body, env),
+          helper: helper,
+          ends: ending(body, key, helper, env),
+          effects: leaving(body, env)
+        }
+    end
+  end
 
   # A method reference to a method of another bean names it.
   defp ref_note(nil, _env, _own), do: nil

@@ -62,8 +62,9 @@ defmodule SdmapJavaArchive.DataFlow do
 
   @doc """
   The uses of the calls in `blocks` by the pc of the call; a constructor's
-  is filed under the pc of its `new`, and what a return of a value
-  returns under the pc of the return. `code` maps each pc to its
+  is filed under the pc of its `new`, the values that a lambda or method
+  reference captures under its pc as arguments, and what a return of a
+  value returns under the pc of the return. `code` maps each pc to its
   instruction, `handlers` start blocks whose stack holds an exception, and
   `descriptor` and `static?` give the parameters' slots.
   """
@@ -210,8 +211,8 @@ defmodule SdmapJavaArchive.DataFlow do
   end
 
   defp step({:indy, descriptor}, pc, s, u) do
-    {_captured, s} = pop_many(s, params(descriptor))
-    {push_result(s, descriptor, pc), u}
+    {captured, s} = pop_many(s, params(descriptor))
+    {push_result(s, descriptor, pc), Map.put(u, pc, %{on: nil, from: captured})}
   end
 
   defp step({:new, _class}, pc, s, u), do: {push(s, {:result, pc}), u}

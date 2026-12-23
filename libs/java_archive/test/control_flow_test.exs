@@ -182,6 +182,22 @@ defmodule SdmapJavaArchive.ControlFlowTest do
              Enum.filter(flows["later"]["nodes"], &(&1["kind"] == "call"))
   end
 
+  test "a lambda names what it captures, a method reference the object it is bound to" do
+    flows = flows()
+    lambda = fn name -> Enum.find(flows[name]["nodes"], &(&1["lambda"] == true)) end
+
+    assert %{"from" => [%{"parameter" => 0}]} = later = lambda.("later")
+    refute Map.has_key?(later, "on")
+
+    assert %{"on" => %{"parameter" => 0}} = bound = lambda.("bound")
+    refute Map.has_key?(bound, "from") or Map.has_key?(bound, "this")
+
+    assert %{"on" => %{"this" => true}, "this" => true} = lambda.("own")
+
+    unbound = lambda.("unbound")
+    refute Map.has_key?(unbound, "on") or Map.has_key?(unbound, "from")
+  end
+
   test "marks calls on this, not on another object of the same class" do
     header = {:call, {"com.x.Report", "header", "(I)V"}, :instance}
     # other.header(1); this.header(2); in an instance method.

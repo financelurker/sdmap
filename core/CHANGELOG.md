@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `query impact` and `query chain` follow a call to a method of an object
+  that the code hands to code outside the map (a `calls` link with
+  `handed: true`, such as `Task.run()` behind `executor.execute(new
+  Task())`), at the place of the call that hands it over. What lies behind
+  it is listed as possible, since the map cannot tell whether the code
+  outside calls the method.
 - A connector can deliver a source with parts (`SdmapSdk.Acquisition`):
   acquire writes each part as an entry `<source>/<part>` of the snapshot,
   and build analyzes it like a configured source.
