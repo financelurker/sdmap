@@ -17,6 +17,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The details of a command of a command line show its program, words and
   options.
 
+- The activity of a method shows what an object does that the code hands
+  to code outside the map: behind `executor.execute(new Task())` stands
+  the step `Task::run (possible)` with what it causes.
+- A constructor of the application that causes something (reads, writes,
+  sends, or calls that do) is a call that opens it, like any other call.
+- A method reference handed to a call (`ports.forEach(Port::run)`,
+  `executor.execute(this::load)`) opens the method that runs; several
+  methods that can run are named with what they cause together. A
+  parameter of a lambda is followed to the object it stands for
+  (`ports.forEach(port -> port.run())`).
+- A call that runs a method chosen at run time (`Method.invoke`,
+  `MethodHandle.invoke`) ends with "⊣ target unknown" instead of standing
+  there like a call that causes nothing.
 - The details of a library show its licenses.
 - The links in the details show the scope of a dependency, whether it is
   optional and the Maven profiles it needs.

@@ -517,10 +517,140 @@ defmodule SdmapWebmap.ActivityTest do
     # A library or the JDK is where the map ends as expected.
     assert [["Map.clear()", nil, []]] = steps.(env, [call("java.util.Map#clear()V", 1)])
 
+    # Reflection runs a method that only the run tells.
+    invoke =
+      "java.lang.reflect.Method#invoke(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;"
+
+    assert [["Method.invoke()", nil, [], "reflection"]] = steps.(env, [call(invoke, 1)])
+
     # A lambda body that the map does not hold.
     lambda = %{"kind" => "call", "method" => "com.x.Svc#lambda$m$0()V", "lambda" => true}
     a = Activity.build(method(straight([lambda])), env, 10)
     assert ["lambda", nil, nil, nil, [], [], [nil, [], "unresolved"]] = Enum.at(a["nodes"], 1)
+  end
+
+  # The env with a class Task that is no bean, whose run() calls Repo.save().
+  defp task_env(env) do
+    task = Element.new("unit", "s", "com.x.Task", name: "Task")
+
+    run =
+      Element.new("function", "s", "com.x.Task#run()V",
+        name: "run()",
+        parent: task.id,
+        attributes: %{"control_flow" => straight([call("com.x.Repo#save()V", 2)])}
+      )
+
+    env = %{
+      env
+      | by_key: Map.merge(env.by_key, %{task.key => task, run.key => run}),
+        by_id: Map.merge(env.by_id, %{task.id => task, run.id => run})
+    }
+
+    {Map.put(env, :classes, %{task.id => "c-task"}), run}
+  end
+
+  test "the methods of an object handed to code outside the map are steps behind the call" do
+    {env, run} = task_env(env())
+    execute = call("java.util.concurrent.Executor#execute(Ljava/lang/Runnable;)V", 1)
+
+    flow =
+      straight([
+        %{"kind" => "create", "class" => "com.x.Task", "line" => 1},
+        Map.merge(execute, %{
+          "from" => [%{"node" => 1}],
+          "handed" => [run.key, "com.x.Gone#run()V"]
+        })
+      ])
+
+    opens = ["c-task", Activity.key(run, env)]
+
+    assert [_, ["internal", 1, nil, nil, [], [], [_names, [], steps, []]], _] =
+             Activity.build(method(flow), env, 10)["nodes"]
+
+    assert steps == [
+             ["new Task()", nil, []],
+             ["Executor.execute()", nil, []],
+             ["Task::run (possible)", opens, []]
+           ]
+  end
+
+  test "a constructor of the application that causes something is a call that opens it" do
+    env = env()
+    item = env.by_key["com.x.Item"]
+    init = Element.new("function", "s", "com.x.Item#<init>()V", name: "Item()", parent: item.id)
+
+    env = %{
+      env
+      | by_key: Map.put(env.by_key, init.key, init),
+        by_id: Map.put(env.by_id, init.id, init)
+    }
+
+    create = %{"kind" => "create", "class" => "com.x.Item", "method" => init.key, "line" => 1}
+    build = fn env -> Enum.at(Activity.build(method(straight([create])), env, 10)["nodes"], 1) end
+
+    assert ["create", 1, "new Item", nil, [], [], nil] = build.(env)
+
+    causing =
+      Map.put(env, :effects, %{
+        all: {{"owners", "sql", "table", "in", nil, nil}},
+        by_method: %{init.id => {1, 1}}
+      })
+
+    assert [
+             "internal",
+             1,
+             nil,
+             nil,
+             [],
+             [],
+             [["new Item()"], [], [["new Item()", nil, effects]], _]
+           ] =
+             build.(causing)
+
+    assert [["owners", "sql", "table", "in" | _]] = effects
+  end
+
+  test "a method reference handed to a call opens the method that runs" do
+    env = dispatch_env()
+    [item_run, _repo_run] = env.implementations |> Map.values() |> hd()
+
+    flowing = %{
+      item_run
+      | attributes: %{"control_flow" => straight([call("com.x.Repo#save()V", 2)])}
+    }
+
+    env =
+      %{
+        env
+        | by_key: Map.put(env.by_key, flowing.key, flowing),
+          by_id: Map.put(env.by_id, flowing.id, flowing),
+          implementations: Map.new(env.implementations, fn {k, _} -> {k, [flowing]} end)
+      }
+      |> Map.put(:classes, %{flowing.parent => "c-item"})
+      |> indexed()
+
+    reference =
+      "com.x.Api#run()V" |> call(7) |> Map.put("lambda", true) |> Map.put("dispatch", true)
+
+    opens = ["c-item", Activity.key(flowing, env)]
+
+    nodes = fn receiver ->
+      Activity.build(method(straight([reference, receiver])), env, 10)["nodes"]
+    end
+
+    # As a chip of the call that gets it.
+    execute = call("java.util.concurrent.Executor#execute(Ljava/lang/Runnable;)V", 7)
+
+    assert [_, ["internal", 7, nil, nil, [], [], [_, [], [[label, ^opens, []]], []]], _] =
+             nodes.(execute)
+
+    assert label == "Executor.execute(Api::run)"
+
+    # As the step of a pipeline.
+    for_each = call("java.util.List#forEach(Ljava/util/function/Consumer;)V", 7)
+
+    assert [_, ["pipeline", 7, _, nil, [], [], [_, [step], [], "stream"]], _] = nodes.(for_each)
+    assert ["for each, do", [["ref", "run()"]], "Repo.save()", _, nil, ^opens, nil, []] = step
   end
 
   test "a lambda that implements the called method is a lambda branch" do

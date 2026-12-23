@@ -369,6 +369,104 @@ defmodule SdmapReach.DispatchTest do
     assert length(Dispatch.targets(index, m.send, in_body, body)) == 5
   end
 
+  # Svc with the fields `all` (a list of Notifier) and `notifier`, a
+  # method `each` with the given nodes, and the beans at the two fields.
+  defp handing(nodes) do
+    m = map()
+
+    list = %{
+      "name" => "all",
+      "type" => "java.util.List",
+      "generic_type" => "java.util.List<x.Notifier>"
+    }
+
+    fields = [list | m.svc.attributes["fields"]]
+    svc = %{m.svc | attributes: %{"fields" => fields}}
+    each = method(svc, "each", flow(nodes))
+
+    points = [
+      %{"field" => "all", "beans" => ["x.Mail"]},
+      %{"field" => "notifier", "beans" => ["x.Sms"]}
+    ]
+
+    %{
+      m
+      | elements: [svc, each | Enum.reject(m.elements, &(&1.id == svc.id))],
+        links: [points(m, points) | m.links],
+        run: each,
+        svc: svc
+    }
+  end
+
+  defp body(m, name, access, node) do
+    method(m.svc, name, %{
+      "access" => ["private", "synthetic" | access],
+      "parameters" => ["x.Notifier", "x.Notifier"],
+      "control_flow" => %{"nodes" => [node]}
+    })
+  end
+
+  test "in a lambda's body, a parameter is what the lambda captures or what its call is made on" do
+    lambda = %{"kind" => "call", "lambda" => true, "method" => "x.Svc#lambda$each$0()V"}
+    for_each = %{"kind" => "call", "method" => "java.util.List#forEach()V"}
+
+    # all.forEach(n -> n.send()), with `notifier` captured in a static body.
+    m =
+      handing([
+        Map.put(lambda, "from", [on_field("notifier")]),
+        Map.merge(for_each, %{"from" => [%{"node" => 0}], "on" => on_field("all")})
+      ])
+
+    targets = fn m, body, node ->
+      index = Dispatch.index([body | m.elements], m.links, m.implementations)
+      for {c, _} <- Dispatch.targets(index, m.send, node, body), do: c.key
+    end
+
+    captured = %{call_node() | "on" => %{"parameter" => 0}}
+    assert targets.(m, body(m, "lambda$each$0", ["static"], captured), captured) == ["x.Sms"]
+
+    element = %{call_node() | "on" => %{"parameter" => 1}}
+    assert targets.(m, body(m, "lambda$each$0", ["static"], element), element) == ["x.Mail"]
+
+    # A body that is no static method gets `this` first, which is no parameter.
+    m =
+      handing([
+        Map.put(lambda, "from", [%{"this" => true}, on_field("notifier")]),
+        Map.merge(for_each, %{"from" => [%{"node" => 0}], "on" => on_field("all")})
+      ])
+
+    assert targets.(m, body(m, "lambda$each$0", [], captured), captured) == ["x.Sms"]
+    assert targets.(m, body(m, "lambda$each$0", [], element), element) == ["x.Mail"]
+  end
+
+  test "a reference to a method of the object runs on what the call that gets it is made on" do
+    # all.forEach(Notifier::send)
+    reference = %{
+      "kind" => "call",
+      "lambda" => true,
+      "dispatch" => true,
+      "method" => "x.Notifier#send()V"
+    }
+
+    for_each = %{
+      "kind" => "call",
+      "method" => "java.util.List#forEach()V",
+      "from" => [%{"node" => 0}],
+      "on" => on_field("all")
+    }
+
+    m = handing([reference, for_each])
+    assert targets(m, [], reference) == [{"x.Mail", "x.Mail#send()V"}]
+
+    # notifier::send is bound to the field.
+    bound = Map.put(reference, "on", on_field("notifier"))
+    assert targets(handing([bound, for_each]), [], bound) == [{"x.Sms", "x.Sms#send()V"}]
+
+    # A call that is made on nothing known tells nothing.
+    m = handing([reference, Map.delete(for_each, "on")])
+    assert length(targets(m, [], reference)) == 5
+  end
+
   test "in the injection app, a call runs the beans that Spring puts at its field" do
     {elements, links} = SdmapReach.TestHelper.injection_app()
     index = Dispatch.index(elements, links, Dispatch.implementations(elements, links))

@@ -122,6 +122,32 @@ defmodule SdmapCore.QueryOrderTest do
       assert ordered(links, flow) == for(to <- ~w(a body b other), do: {"calls", to})
     end
 
+    test "a method handed to code outside the map stands at the node that hands it over" do
+      create = %{"kind" => "create", "class" => "Task", "method" => "new", "line" => 10}
+      execute = call("execute", 12, %{"from" => [%{"node" => 1}], "handed" => ["run"]})
+      flow = flow([create, call("jdbc", 11), execute, call("b", 13)])
+
+      links = [
+        link("calls", "new", %{"order" => 0}),
+        link("calls", "run", %{"order" => 1, "handed" => true}),
+        link("calls", "b", %{"order" => 2}),
+        link("writes", "t1", %{"lines" => [11]}),
+        link("reads", "t2", %{"lines" => [12]})
+      ]
+
+      # Behind what the call itself does: the query reads, then the rows are mapped.
+      assert ordered(links, flow) ==
+               [
+                 {"calls", "new"},
+                 {"writes", "t1"},
+                 {"reads", "t2"},
+                 {"calls", "run"},
+                 {"calls", "b"}
+               ]
+
+      assert Flow.calls_to(flow, "run") == [3]
+    end
+
     test "code that the compiler repeats stands at its last copy" do
       # try { jdbc(10); a(11); } catch { jdbc(13); } finally { jdbc(15); audit(16); }
       flow =

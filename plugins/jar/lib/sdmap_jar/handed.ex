@@ -1,0 +1,204 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapJar.Handed do
+  @moduledoc """
+  The calls of a method that its bytecode does not name: of the methods of
+  an object that it gives to code outside the source.
+
+  A library calls back: `executor.execute(new Task())` runs `Task.run()`,
+  and `new Mailer().start()` runs `Mailer.run()` if `Mailer` is a
+  `Thread`. The method names neither `run`. Its control flow tells where
+  an object goes (the `on` and `from` of its nodes), so two rules read it:
+
+    * **Handed over.** A call or constructor whose code is not in the
+      source (unresolved, or inherited from a library type) gets an object
+      of a class of the source: one that the method creates or `this`, as
+      an argument whose parameter has a library type other than
+      `java.lang.Object`, or one that the method creates as the object the
+      call is made on, unless the call reads or sets a property by its
+      name (`getName()`, `isOpen()`, `setName(value)`). The code there may
+      call the methods of the object
+      that may override or implement a method of a library type (see
+      `SdmapJavaArchive.Hierarchy.handed/3`). The method gets a `calls`
+      link with `handed: true` to each, and the node names them as
+      `handed`. A call that gets `this` may reach what overrides the
+      method further down, so its link has `dispatch: true` like any
+      other.
+    * **Called through a library type.** A call that names a method of a
+      library type and is made on an object that the method creates, the
+      class of which has the method in the source:
+      `Supplier<String> names = new Loader(); names.get()` calls
+      `Loader.get()`. The method gets a plain `calls` link, and the node
+      names the method of the class.
+
+  Where an object comes from a field, a parameter or a call, it is not
+  followed: only what one method shows counts.
+  """
+
+  alias SdmapJavaArchive.{Descriptor, Hierarchy}
+
+  @typedoc """
+  A call that a method gains: the method called, how (`:called` through a
+  library type, `:handed`, or `:dispatched` for a handed `this`), and the
+  number of the method's own calls before it in the code.
+  """
+  @type gained :: {Hierarchy.ref(), :called | :handed | :dispatched, non_neg_integer()}
+
+  @doc """
+  The control flow of a method of `class` with what the rules add to its
+  nodes, and the calls the method gains, in the order of the code. `calls`
+  are the keys of the methods that its own calls resolve to.
+  """
+  @spec flow(map() | nil, Hierarchy.ref(), [String.t()], Hierarchy.t()) ::
+          {map() | nil, [gained()]}
+  def flow(%{"nodes" => nodes} = flow, self, calls, hierarchy) do
+    ctx = %{
+      nodes: List.to_tuple(nodes),
+      self: self,
+      calls: MapSet.new(calls),
+      hierarchy: hierarchy
+    }
+
+    {nodes, {gained, _seen}} =
+      Enum.map_reduce(nodes, {[], MapSet.new()}, fn node, {gained, seen} ->
+        {node, new} = step(node, ctx)
+        new = for {target, how} <- new, target != self, do: {target, how, MapSet.size(seen)}
+        {node, {gained ++ new, seen(seen, node, ctx.calls)}}
+      end)
+
+    {%{flow | "nodes" => nodes}, Enum.uniq_by(gained, &elem(&1, 0))}
+  end
+
+  def flow(flow, _self, _calls, _hierarchy), do: {flow, []}
+
+  defp seen(seen, %{"method" => key}, calls) when is_binary(key),
+    do: if(MapSet.member?(calls, key), do: MapSet.put(seen, key), else: seen)
+
+  defp seen(seen, _node, _calls), do: seen
+
+  defp step(%{"kind" => kind, "method" => key} = node, ctx)
+       when kind in ["call", "create"] and is_binary(key) and not is_map_key(node, "lambda") do
+    objects = objects(node, ctx)
+
+    with [_ | _] <- objects,
+         {_class, _name, _descriptor} = ref <- ref(key),
+         true <- outside?(ctx.hierarchy, ref) do
+      on = for {:on, class, :created} <- objects, do: class
+      called(node, ref, on, objects, ctx.hierarchy)
+    else
+      _ -> {node, []}
+    end
+  end
+
+  defp step(node, _ctx), do: {node, []}
+
+  # A call through a library type on an object of a class that has the
+  # method, else a call that hands the object over.
+  defp called(
+         %{"kind" => "call"} = node,
+         {_, name, descriptor} = ref,
+         [class],
+         objects,
+         hierarchy
+       )
+       when name != "<init>" do
+    with {:ok, target} <- Hierarchy.resolve(hierarchy, {class, name, descriptor}),
+         nil <- Hierarchy.inherited(hierarchy, target) do
+      {Map.put(node, "method", key(target)), [{target, :called}]}
+    else
+      _ -> handed(node, ref, objects, hierarchy)
+    end
+  end
+
+  defp called(node, ref, _on, objects, hierarchy), do: handed(node, ref, objects, hierarchy)
+
+  defp handed(node, {_class, name, descriptor} = ref, objects, hierarchy) do
+    types = types(descriptor)
+
+    gained =
+      for {at, class, origin} <- objects,
+          at != :on or not (name == "<init>" or accessor?(name, types, descriptor)),
+          as = if(at == :on, do: declarer(hierarchy, ref), else: Enum.at(types, at)),
+          as != nil,
+          target <- Hierarchy.handed(hierarchy, class, as),
+          uniq: true do
+        {target,
+         if(origin == :this and Hierarchy.overridable?(hierarchy, target),
+           do: :dispatched,
+           else: :handed
+         )}
+      end
+
+    case gained do
+      [] -> {node, []}
+      _ -> {Map.put(node, "handed", gained |> Enum.map(&key(elem(&1, 0))) |> Enum.sort()), gained}
+    end
+  end
+
+  # A method that reads or sets a property, by the convention of its name.
+  defp accessor?("set" <> _, [_], descriptor), do: String.ends_with?(descriptor, ")V")
+  defp accessor?("get" <> _, [], descriptor), do: not String.ends_with?(descriptor, ")V")
+  defp accessor?("is" <> _, [], descriptor), do: String.ends_with?(descriptor, ")Z")
+  defp accessor?(_name, _types, _descriptor), do: false
+
+  # The objects of classes of the source that a node gets, each with
+  # where (`:on` or the number of the argument): the ones its method
+  # creates, and `this` as an argument.
+  defp objects(node, ctx) do
+    {self, _, _} = ctx.self
+
+    for {value, at} <- [{node["on"], :on} | Enum.with_index(List.wrap(node["from"]))],
+        value <- one_of(value),
+        object <- object(value, at, self, ctx.nodes),
+        do: object
+  end
+
+  defp one_of(%{"one_of" => values}) when is_list(values), do: values
+  defp one_of(value), do: [value]
+
+  defp object(%{"node" => i}, at, _self, nodes) when i < tuple_size(nodes) do
+    case elem(nodes, i) do
+      %{"kind" => "create", "class" => class} -> [{at, class, :created}]
+      _ -> []
+    end
+  end
+
+  defp object(%{"this" => true}, at, self, _nodes) when at != :on, do: [{at, self, :this}]
+  defp object(_value, _at, _self, _nodes), do: []
+
+  # Whether the code of a method is not in the source.
+  defp outside?(hierarchy, ref) do
+    case Hierarchy.resolve(hierarchy, ref) do
+      {:ok, target} -> Hierarchy.inherited(hierarchy, target) != nil
+      {:ambiguous, _candidates} -> false
+      _ -> true
+    end
+  end
+
+  # The library type that declares a method whose code is not in the
+  # source, as far as the hierarchy tells: the first, if several may.
+  defp declarer(hierarchy, {class, _name, _descriptor} = ref) do
+    case Hierarchy.inherited(hierarchy, ref) || Hierarchy.library_types(hierarchy, ref) do
+      [type | _] -> type
+      {_kind, [type | _]} -> type
+      nil -> class
+    end
+  end
+
+  defp types(descriptor) do
+    case Descriptor.method(descriptor) do
+      {:ok, {parameters, _returns}} -> parameters
+      :error -> []
+    end
+  end
+
+  defp key({class, name, descriptor}), do: "#{class}##{name}#{descriptor}"
+
+  defp ref(key) do
+    with [class, rest] <- String.split(key, "#", parts: 2),
+         [name, args] <- String.split(rest, "(", parts: 2) do
+      {class, name, "(" <> args}
+    end
+  end
+end

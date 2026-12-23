@@ -287,6 +287,130 @@ defmodule SdmapJavaArchive.Hierarchy do
     end
   end
 
+  @doc """
+  The methods that code outside the known classes may call on an object
+  of `class` that it gets as type `as`, sorted: none if `as` is
+  `java.lang.Object` or a known class. Else the instance methods with
+  code that the class declares or inherits from a known super class,
+  `public` or `protected`, that may override or implement a method of a
+  library type. A method may do so if it overrides or implements an
+  inherited method (see `inherit/2`), or if the top-most known methods it
+  overrides or implements, or it alone, belong to a type with a library
+  type above it (see `library_types/2`). A bridge method stands back for
+  the method of its name that it calls. The methods of
+  `java.lang.Object` do not count, and neither does a plain getter or
+  setter (`property`), which causes nothing.
+
+  Whether a library type declares the method is not known, so this is
+  what such code may call, not what it calls.
+
+      iex> classes = [
+      ...>   %{name: "a.Api", kind: "interface", access: ["abstract"], super: "java.lang.Object",
+      ...>     interfaces: [], methods: [%{name: "list", descriptor: "()V", access: ["public", "abstract"]}]},
+      ...>   %{name: "a.Task", kind: "class", access: [], super: "java.lang.Object",
+      ...>     interfaces: ["a.Api", "java.lang.Runnable"], methods: [
+      ...>       %{name: "list", descriptor: "()V", access: ["public"]},
+      ...>       %{name: "run", descriptor: "()V", access: ["public"]},
+      ...>       %{name: "toString", descriptor: "()Ljava/lang/String;", access: ["public"]}]}
+      ...> ]
+      iex> hierarchy = SdmapJavaArchive.Hierarchy.new(classes)
+      iex> SdmapJavaArchive.Hierarchy.handed(hierarchy, "a.Task", "java.lang.Runnable")
+      [{"a.Task", "run", "()V"}]
+      iex> SdmapJavaArchive.Hierarchy.handed(hierarchy, "a.Task", "java.lang.Object")
+      []
+  """
+  @spec handed(t(), String.t(), String.t()) :: [ref()]
+  def handed(hierarchy, class, as) do
+    case hierarchy.classes[class] do
+      %{kind: kind} when kind != "interface" and as != @object ->
+        if library?(hierarchy, as), do: handed(hierarchy, class), else: []
+
+      _ ->
+        []
+    end
+  end
+
+  defp handed(hierarchy, class) do
+    for type <- [class | super_classes(hierarchy, class)],
+        method <- hierarchy.classes[type].methods,
+        callable?(method),
+        reduce: %{} do
+      nearest -> Map.put_new(nearest, {method.name, method.descriptor}, type)
+    end
+    |> Enum.map(fn {{name, descriptor}, type} -> {type, name, descriptor} end)
+    |> Enum.filter(&library_method?(hierarchy, class, bridge(hierarchy, &1), 0))
+    |> Enum.sort()
+  end
+
+  # A type whose code is not among the classes.
+  defp library?(hierarchy, type),
+    do: not is_map_key(hierarchy.classes, type) or is_map_key(hierarchy.external, type)
+
+  defp callable?(method) do
+    overrider?(method) and not is_map_key(method, :inherited) and
+      "abstract" not in method.access and "bridge" not in method.access and
+      ("public" in method.access or "protected" in method.access) and
+      {method.name, method.descriptor} not in @object_methods and
+      Map.get(method, :property) == nil
+  end
+
+  # The bridge method that javac adds for a method which implements a
+  # generic method, if its class has one of the name with as many
+  # parameters: what the bridge overrides is what the method overrides.
+  defp bridge(hierarchy, {type, name, descriptor} = ref) do
+    arity = arity(descriptor)
+
+    Enum.find_value(hierarchy.classes[type].methods, ref, fn m ->
+      if m.name == name and "bridge" in m.access and arity(m.descriptor) == arity,
+        do: {type, name, m.descriptor}
+    end)
+  end
+
+  defp arity(descriptor) do
+    case SdmapJavaArchive.Descriptor.method(descriptor) do
+      {:ok, {parameters, _returns}} -> length(parameters)
+      :error -> nil
+    end
+  end
+
+  # Whether the method of an object of `class` may override or implement
+  # a method of a library type.
+  defp library_method?(_hierarchy, _class, _ref, depth) when depth >= @max_depth, do: false
+
+  defp library_method?(hierarchy, class, {type, _, _} = ref, depth) do
+    declaring = hierarchy.classes[type]
+
+    case overridden(hierarchy, declaring, hierarchy.methods[ref]) do
+      [] ->
+        library_above?(hierarchy, if(declaring.kind == "interface", do: type, else: class))
+
+      targets ->
+        Enum.any?(targets, fn target ->
+          is_map_key(hierarchy.methods[target], :inherited) or
+            library_method?(hierarchy, class, target, depth + 1)
+        end)
+    end
+  end
+
+  # Whether a known type has a library type among its super types, other
+  # than java.lang.Object.
+  defp library_above?(hierarchy, type) do
+    chain =
+      if hierarchy.classes[type].kind == "interface",
+        do: [type],
+        else: [type | super_classes(hierarchy, type)]
+
+    Enum.any?(chain ++ super_interfaces(hierarchy, chain), fn known ->
+      %{super: super, interfaces: interfaces} = hierarchy.classes[known]
+
+      library?(hierarchy, known) or
+        Enum.any?(
+          [super | interfaces],
+          &(is_binary(&1) and &1 != @object and library?(hierarchy, &1))
+        )
+    end)
+  end
+
   @typedoc """
   An overriding: the method, the method it overrides or implements, the
   classes through which it implements an interface method it inherits

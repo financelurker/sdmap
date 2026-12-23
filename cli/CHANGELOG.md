@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SDMap's own map, its 27 commands, such as `sdmap query entries`, are the
   interface "CLI", each with the options it takes.
 
+- `sdmap query impact` and `sdmap query chain` list what an object does
+  that the code hands to a library which may call it back (a `Runnable`
+  given to an executor, a started `Thread`, a listener that registers
+  itself), marked `(possible)`.
 - The CLI bundles the analyzer `beam_io`, which finds the files that
   Elixir and Erlang code of an OTP release reads and writes and the
   environment variables it reads.

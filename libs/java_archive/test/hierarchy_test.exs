@@ -285,6 +285,113 @@ defmodule SdmapJavaArchive.HierarchyTest do
     assert Hierarchy.library_types(hierarchy, {"a.Impl", "accept", "()V"}) == nil
   end
 
+  describe "handed/3" do
+    defp handed(classes, class, as, inherited \\ []) do
+      classes |> Hierarchy.new() |> Hierarchy.inherit(inherited) |> Hierarchy.handed(class, as)
+    end
+
+    test "gives the methods that may implement a method of a library type" do
+      classes = [
+        interface("a.Api", methods: [method("list", ["public", "abstract"])]),
+        class("a.Base", methods: [method("close"), method("hidden", ["private"])]),
+        class("a.Task",
+          super: "a.Base",
+          interfaces: ["a.Api", "java.lang.Runnable"],
+          methods: [
+            method("run"),
+            method("list"),
+            method("step", ["protected"]),
+            method("local", []),
+            method("make", ["public", "static"]),
+            %{name: "toString", descriptor: "()Ljava/lang/String;", access: ["public"]},
+            method("<init>")
+          ]
+        )
+      ]
+
+      # `list` implements a method of the application; `close` may come
+      # from Runnable as well as `run` and `step`: the hierarchy cannot tell.
+      assert handed(classes, "a.Task", "java.lang.Runnable") ==
+               [{"a.Base", "close", "()V"}, {"a.Task", "run", "()V"}, {"a.Task", "step", "()V"}]
+    end
+
+    test "gives none for an object handed over as Object or as a known type" do
+      classes = [
+        interface("a.Api", []),
+        class("a.Task", interfaces: ["a.Api", "java.lang.Runnable"], methods: [method("run")])
+      ]
+
+      assert handed(classes, "a.Task", "java.lang.Object") == []
+      assert handed(classes, "a.Task", "a.Api") == []
+      assert handed(classes, "a.Api", "java.lang.Runnable") == []
+      assert handed(classes, "a.Unknown", "java.lang.Runnable") == []
+    end
+
+    test "gives none for a class without a library type above it" do
+      classes = [
+        interface("a.Api", methods: [method("run", ["public", "abstract"])]),
+        class("a.Task", interfaces: ["a.Api"], methods: [method("run"), method("other")])
+      ]
+
+      assert handed(classes, "a.Task", "java.lang.Runnable") == []
+    end
+
+    test "counts a library type above an interface or a super class of the class" do
+      classes = [
+        interface("a.Job", interfaces: ["java.lang.Runnable"]),
+        class("a.Worker", super: "java.lang.Thread", methods: [method("run")]),
+        class("a.Sub", super: "a.Worker", methods: [method("extra")]),
+        class("a.Task", interfaces: ["a.Job"], methods: [method("run")])
+      ]
+
+      assert handed(classes, "a.Task", "java.lang.Runnable") == [{"a.Task", "run", "()V"}]
+
+      assert handed(classes, "a.Sub", "java.lang.Thread") ==
+               [{"a.Sub", "extra", "()V"}, {"a.Worker", "run", "()V"}]
+    end
+
+    test "a method that overrides an inherited method counts, one of the application does not" do
+      classes = [
+        class("a.Base", super: "lib.Template", methods: [method("own")]),
+        class("a.Task", super: "a.Base", methods: [method("own"), method("hook")])
+      ]
+
+      # `a.Base#hook` is inherited from lib.Template, `a.Base#own` is declared.
+      assert handed(classes, "a.Task", "lib.Template", [{"a.Base", "hook", "()V"}]) ==
+               [{"a.Task", "hook", "()V"}, {"a.Task", "own", "()V"}]
+
+      classes = [
+        interface("a.Api", methods: [method("own", ["public", "abstract"])]),
+        class("a.Task", super: "lib.Template", interfaces: ["a.Api"], methods: [method("own")])
+      ]
+
+      assert handed(classes, "a.Task", "lib.Template") == []
+    end
+
+    test "leaves out plain accessors, and takes a bridge for the method it calls" do
+      get = %{name: "get", descriptor: "()Ljava/lang/String;", access: ["public"]}
+      bridge = %{name: "get", descriptor: "()Ljava/lang/Object;", access: ["public", "bridge"]}
+      name = %{name: "getName", descriptor: "()Ljava/lang/String;", access: ["public"]}
+
+      classes = [
+        interface("a.Source",
+          methods: [%{bridge | access: ["public", "abstract"]}]
+        ),
+        class("a.Loader",
+          interfaces: ["java.util.function.Supplier"],
+          methods: [get, bridge, Map.put(name, :property, {:read, "name"})]
+        ),
+        class("a.Own", interfaces: ["a.Source", "java.lang.Runnable"], methods: [get, bridge])
+      ]
+
+      assert handed(classes, "a.Loader", "java.util.function.Supplier") ==
+               [{"a.Loader", "get", "()Ljava/lang/String;"}]
+
+      # The bridge implements a method of the application, so `get` does.
+      assert handed(classes, "a.Own", "java.lang.Runnable") == []
+    end
+  end
+
   test "inherited methods are overridden and implemented like known ones" do
     classes = [
       interface("a.MyConsumer", interfaces: ["java.util.function.Consumer"]),

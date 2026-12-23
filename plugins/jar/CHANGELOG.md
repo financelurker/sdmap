@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Calls that the bytecode does not name: a method that hands an object of
+  one of its classes to code outside the source (`executor.execute(new
+  Task())`, `new Mailer().start()` for a `Thread`, `this` given to a
+  registry) gets a `calls` link with `handed: true` to each method of the
+  object that the code there may call, the ones that override or implement
+  a method of a library type; the node that hands it over names them as
+  `handed`. A call through a library type on an object the method creates
+  (`Supplier<String> names = new Loader(); names.get()`) is a plain call
+  of the method of the class. Calls that read or set a property by its
+  name hand nothing over, and plain getters and setters are not handed.
+- Control flows name the values that a lambda captures (`from`) and the
+  object that a method reference is bound to (`on`).
 - The `jar` sources of one map are joined: a call that names a class of
   another source gets its `calls` link to the method there, with
   `dispatch` and, in the control flow, the method and `receiver` as inside

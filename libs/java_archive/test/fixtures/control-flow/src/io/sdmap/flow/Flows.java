@@ -183,4 +183,17 @@ public class Flows {
   private void pick(Object value, int count) {
     limit = limit + count;
   }
+
+  /** A method reference on an object, on this, and one that names only the type. */
+  public Supplier<String> bound(Owner owner) {
+    return owner::getName;
+  }
+
+  public java.util.function.Consumer<String> own() {
+    return this::log;
+  }
+
+  public java.util.function.Function<Owner, String> unbound() {
+    return Owner::getName;
+  }
 }

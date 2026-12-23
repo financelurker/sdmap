@@ -29,7 +29,8 @@ defmodule SdmapCore.Query.Flow do
   in the order of the code. The body of a lambda (a node with
   `lambda: true`) counts where the lambda is used, not where it is
   written: at the first node that is called on it or is given it as an
-  argument, if there is one.
+  argument, if there is one. A node that hands the method to code outside
+  the map (as one of its `handed`) counts as a call of it.
   """
   @spec calls_to(map() | nil, String.t()) :: [non_neg_integer()]
   def calls_to(%{"nodes" => nodes}, key) when is_list(nodes) do
@@ -38,7 +39,8 @@ defmodule SdmapCore.Query.Flow do
           do: {node, i}
 
     used = used(nodes, calls)
-    calls |> Enum.map(fn {node, i} -> at(node, i, used) end) |> Enum.sort()
+    handed = for {at, ^key, _line} <- handed(nodes), do: at
+    calls |> Enum.map(fn {node, i} -> at(node, i, used) end) |> Kernel.++(handed) |> Enum.sort()
   end
 
   def calls_to(_flow, _key), do: []
@@ -57,6 +59,13 @@ defmodule SdmapCore.Query.Flow do
     else
       %{}
     end
+  end
+
+  # The methods that nodes hand to code outside the map, as calls.
+  defp handed(nodes) do
+    for {%{"handed" => keys} = node, i} <- Enum.with_index(nodes),
+        key <- keys,
+        do: {i, key, node["line"]}
   end
 
   defp one_of(%{"one_of" => values}) when is_list(values), do: values
@@ -99,8 +108,11 @@ defmodule SdmapCore.Query.Flow do
       |> Enum.map(fn {node, i} -> {at(node, i, used), node["method"], node["line"]} end)
       |> Enum.sort_by(&elem(&1, 0))
 
+    # What a node hands over runs behind what the node does itself.
+    handed = for {at, method, line} <- handed(nodes), do: {at + 0.5, method, line}
+
     by_method =
-      Enum.reduce(calls, %{}, fn {at, method, line}, places ->
+      Enum.reduce(calls ++ handed, %{}, fn {at, method, line}, places ->
         placed(places, method, line, at)
       end)
 

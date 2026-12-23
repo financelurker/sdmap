@@ -328,6 +328,24 @@ defmodule SdmapCore.QueryImpactTest do
     refute r.cut
   end
 
+  test "downstream: what a handed call reaches is possible" do
+    {elements, links} = map()
+    take = Enum.find(elements, &(&1.name == "take(String)"))
+
+    links =
+      Enum.map(links, fn
+        %Link{type: "calls", to: to} = l when to == take.id ->
+          %{l | attributes: Map.put(l.attributes, "handed", true)}
+
+        l ->
+          l
+      end)
+
+    {:ok, r} = Query.impact(elements, links, service_key(), [])
+    assert "writes inventory via take(String) (possible)" in flat(r.downstream)
+    assert "writes orders via save(String)" in flat(r.downstream)
+  end
+
   test "upstream: the entries that reach the element, with the methods that receive them" do
     {elements, links} = map()
     {:ok, r} = Query.impact(elements, links, service_key(), [])

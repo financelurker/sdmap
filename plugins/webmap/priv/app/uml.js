@@ -1779,12 +1779,14 @@
   var END_TEXT = {
     "unresolved": "⊣ not in the map",
     "no code": "⊣ no code in the map",
-    "not opened": "⊣ not followed"
+    "not opened": "⊣ not followed",
+    "reflection": "⊣ target unknown"
   };
   var END_DETAIL = {
     "unresolved": "The map does not hold the called method, for example because a library type declares it, so it cannot follow the call.",
     "no code": "The called method has no code in the map (it is abstract or native), so there is nothing to follow.",
-    "not opened": "The map holds the code of the called method, but has no activity for it here."
+    "not opened": "The map holds the code of the called method, but has no activity for it here.",
+    "reflection": "The call runs a method that the program chooses at run time (reflection), so the map cannot tell which one."
   };
   function endText(reason) { return END_TEXT[reason] || "⊣ " + reason; }
 

@@ -234,16 +234,26 @@ its tables with their columns, types and primary keys.
   a class that is no bean, or a bean that another one is preferred to,
   is no branch. The effects shown at a call further up count the same
   branches, and so does `sdmap query`.
+  A method reference handed to a call (`ports.forEach(Port::run)`) is
+  followed the same way, and so is a call on a parameter of a lambda.
   The sequence shows the same targets, one `alt` for each place that
   makes the call. Zooming into a branch whose class inherits the method
   shows what runs for that class: a call the method makes on `this`
   reaches only the methods of that class (`AuditReport.header()` inside
   `Report.render()` called on an `AuditReport`).
+- **Objects handed to libraries:** where the code hands an object of
+  the application to code outside the map, which may call it back
+  (`executor.execute(new Task())`, a `Thread` that is started, a listener
+  that registers itself), a step `Task::run (possible)` stands behind
+  the call and opens the method. Whether the library calls it the map
+  cannot tell, so what it causes counts as possible, as in `sdmap
+  query`.
 - **Where the map ends:** a call of the application's own code that the
   map cannot follow is hatched and says why in red, after "⊣": `not in
   the map` (the method is not in the map, for example because a library
   type declares it), `no code in the map` (an abstract or native method)
   or `not followed` (the map has the code but no activity for it here).
+  A call by reflection (`Method.invoke`) says `target unknown`.
   So does a lambda whose body does not open, and the branch of a
   dispatched call that nothing implements (`⊣ no implementation in the
   map`). A node is hatched only when the map ends at all of its calls,

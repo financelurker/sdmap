@@ -609,6 +609,8 @@ defmodule SdmapReach.Dispatch do
   defp origins(_index, _node, nil, _class, _receiver, _lambdas), do: :unknown
 
   defp origins(index, node, %Element{} = caller, class, receiver, lambdas) do
+    {caller, value} = object(index, node, caller)
+
     context = %{
       index: index,
       nodes: flow_nodes(caller.attributes),
@@ -618,10 +620,42 @@ defmodule SdmapReach.Dispatch do
       lambdas?: lambdas != []
     }
 
-    case origin(context, node["on"], 0) do
+    case origin(context, value, 0) do
       [] -> :unknown
       refs -> if :unknown in refs, do: :unknown, else: Enum.uniq(refs)
     end
+  end
+
+  # The object of a call as a value, with the method in whose flow the
+  # value lies: the call's `on`. Two objects come from elsewhere. A
+  # reference to a method of the object that a call hands on (`Port::run`,
+  # a lambda node without `on`) runs on what the call that gets the
+  # reference is made on. In the body of a lambda, a parameter is a value
+  # that the lambda captures, or else what the call that gets the lambda is
+  # made on, in the method that creates the lambda.
+  defp object(index, node, caller) do
+    nodes = flow_nodes(caller.attributes)
+
+    case {node, index.created[caller.key]} do
+      {%{"lambda" => true}, _} when not is_map_key(node, "on") ->
+        {caller, given(nodes, Enum.find_index(nodes, &(&1 == node)))}
+
+      {%{"on" => %{"parameter" => p}}, {creator, i}} when is_integer(p) ->
+        nodes = flow_nodes(creator.attributes)
+        this = if "static" in Map.get(caller.attributes, "access", []), do: 0, else: 1
+        captured = nodes |> Enum.at(i) |> Map.get("from", []) |> Enum.drop(this)
+        {creator, if(p < length(captured), do: Enum.at(captured, p), else: given(nodes, i))}
+
+      _ ->
+        {caller, node["on"]}
+    end
+  end
+
+  # What the call that gets the result of node `i` is made on.
+  defp given(nodes, i) do
+    Enum.find_value(nodes, fn node ->
+      if %{"node" => i} in List.wrap(node["from"]), do: node["on"]
+    end)
   end
 
   # The origins of a value; none for a value that cannot hold the object.
