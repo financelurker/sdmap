@@ -49,6 +49,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `query chain` and `query impact` put the code of an advice that runs
+  after the place it intercepts (`phase` `after`, `after_returning` or
+  `after_throwing`) behind that place and what it does, as rule 7 of the
+  specification's "Following a chain" says. Before, every advice came in
+  front of the place, so an event that an advice publishes after a method
+  returns was listed before what the method writes.
 - `build` analyzes maps of many sources faster and with less memory, with
   the same result (42 sources, 44,540 elements: 43 s instead of 155 s).
   Analyzers read the map found so far from a persistent term, if it fits,

@@ -98,21 +98,32 @@ defmodule SdmapCli.Diagram.Abstract do
 
   ## Frames of cross-cutting behaviour
 
-  # The steps that intercept become the frames of the step after them,
-  # with the uses below them.
+  # The steps that intercept become the frames of the step they run
+  # round, with the uses below them: the step after them, or the step
+  # before them if they run after it.
   defp attach(nodes) do
     {acc, _pending} =
       Enum.reduce(nodes, {[], []}, fn
-        {%{link: %{type: "intercepts"}} = step, below}, {acc, pending} ->
-          {acc, [{step, attach(below)} | pending]}
+        {%{link: %{type: "intercepts"}} = step, below}, state ->
+          intercepting({step, attach(below)}, state)
 
         {step, below}, {acc, pending} ->
-          step = Map.put(step, :frames, frames(Enum.reverse(pending)))
-          {[{step, attach(below)} | acc], []}
+          {[{step, attach(below), pending} | acc], []}
       end)
 
-    Enum.reverse(acc)
+    for {step, below, round} <- Enum.reverse(acc),
+        do: {Map.put(step, :frames, frames(Enum.reverse(round))), below}
   end
+
+  # Code that runs after a step joins the step before it; other code waits
+  # for the step after it.
+  defp intercepting({%{link: link}, _} = code, {[{last, uses, round} | rest] = acc, []}) do
+    if Aspects.before?(link),
+      do: {acc, [code]},
+      else: {[{last, uses, [code | round]} | rest], []}
+  end
+
+  defp intercepting(code, {acc, pending}), do: {acc, [code | pending]}
 
   defp frames([]), do: []
 
