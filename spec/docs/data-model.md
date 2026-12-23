@@ -133,7 +133,7 @@ strings, as are integers beyond the range of attribute values.
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `bundled: false`, without `path`, `sha256` and `size`, if the artifact needs the library but does not contain it; `licenses`, as its POM names them, each with a `name`, a `url` or both; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `namespace` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`) |
-| `function` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `kind` (`method`, `constructor`, `static_initializer`), `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `inherited` |
+| `function` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `kind` (`method`, `constructor`, `static_initializer`), `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `steps`, `inherited` |
 
 `access` lists the Java modifiers that apply, sorted, such as
 `["final", "public"]`. A nested class's parent is its outer class. Its
@@ -214,7 +214,7 @@ activity diagram. It holds:
   |---|---|---|
   | `initial` | initial node; always the first node | |
   | `final` | activity final node; the last node, unless the graph is truncated | |
-  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function; `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)) |
+  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function; `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `indirect: true` if the call runs code chosen only at run time, such as by reflection |
   | `create` | create object action | `class`; `method`: the constructor, if known; `from` (see [Data flow](#data-flow-of-calls)) |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field` |
   | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
@@ -251,6 +251,34 @@ constant (`100`, `TimeoutException.class`, a class by its simple name) or
 `null` for any other value. A call without such constants has no
 `arguments`. String constants never appear, since they may hold secrets.
 
+##### Steps of a control flow
+
+A technology often writes one step as several nodes: a for-each loop in
+Java is four calls and a decision. The attribute `steps` of the function
+says so, beside `control_flow`, which stays complete. The analyzer that
+knows the technology marks the steps; viewers read them and need to know
+no language or library. Each step has:
+
+- `layer`: the technology whose step it is, such as `java`;
+- `kind`: what the nodes do together (see below);
+- `nodes`: their numbers, sorted.
+
+| Kind | Means | Further fields |
+|---|---|---|
+| `iteration` | a loop over elements: its head and the nodes that only walk the elements, not its body | `head`: the decision with `for_each` |
+| `mechanics` | nodes that the technology adds and the source does not say, such as the null check that `javac` puts before `owner::getName` | |
+
+For example, `for (Pet pet : pets)` with `iterator()` at node 1, a merge,
+`hasNext()`, the decision at node 4 and `next()`:
+
+```json
+"steps": [{"layer": "java", "kind": "iteration", "head": 4, "nodes": [1, 2, 3, 4, 5]}]
+```
+
+Two steps share no node, or one has all nodes of the other. They are
+sorted by `nodes`, then `layer`. A function without such steps has no
+`steps`.
+
 ##### Data flow of calls
 
 `on` is the object a call of an instance method is made on, and `from`
@@ -269,7 +297,7 @@ fields of an object a builder fills. Each is a value:
 | `{"constant": c}` | a constant: an `int` number or `null`; `…` for a string, which may hold a secret, and for any other constant |
 | `{"static": f}` | the static field `f` (class name, `#`, field name), such as an enum constant |
 | `{"field": f, "of": v}` | the field `f` read from the value `v` |
-| `{"computed": [v, …]}` | a value computed from these values, such as by arithmetic or string concatenation; a cast keeps the value as it is |
+| `{"computed": [v, …]}` | a value computed from these values, such as by arithmetic or string concatenation, or a list or array the code fills with them and hands on; a cast keeps the value as it is |
 | `{"one_of": [v, …]}` | one of these values, by the path the code took |
 | `{"tuple": [v, …]}` | a tuple the code builds of these values, in their order: a fixed group of values passed on as one value, such as a tuple in Erlang, Elixir or Python; a value of it that is not known is `null` |
 | `null` | unknown: the code computes it in a way that is not followed |
@@ -329,7 +357,9 @@ loop. It has the loop variable's name (`variable`) and declared type
 (`element`), and what the loop goes over (`over`: a variable, a field or
 a call, written as in `condition`), each only where the code names it.
 The calls that walk the elements (`iterator()`, `hasNext()`, `next()`)
-stay in the flow; viewers can hide them behind the loop.
+stay in the flow; a step `iteration` names them (see
+[Steps](#steps-of-a-control-flow)), so that viewers can hide them behind
+the loop.
 
 A BEAM file has no names of local variables. For Erlang and Elixir
 functions, a condition is named where a value is compared with a constant

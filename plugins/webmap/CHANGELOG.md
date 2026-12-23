@@ -280,6 +280,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Activities read what a language writes as several nodes from the
+  attribute `steps`, and the call that gets a lambda from the data flow,
+  instead of rules for Java. Lambdas in Erlang and Elixir now stand at
+  the call that gets them (`Enum.map/2(λ:12)`, `Enum.map/2(&Rows.row/1)`)
+  instead of as a step before it. In Java, a null check that `javac` adds
+  no longer shows, and a lambda is not shown at a call that does not get
+  it.
 - A dispatched call on a field that holds injected beans branches only
   to the beans that Spring puts there, as the `injects` link names them
   (`points`): the primary or qualified one instead of every

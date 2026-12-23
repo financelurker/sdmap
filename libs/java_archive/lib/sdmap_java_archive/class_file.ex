@@ -1723,12 +1723,14 @@ defmodule SdmapJavaArchive.ClassFile do
   defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x58..0x5E,
     do: :forget
 
+  defp path_instruction(<<0xBD, _::binary>>, _pc, _pool, _bootstrap), do: :new_array
+
   defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap)
        when op in 0x60..0x73 or op in 0x78..0x83 or op in 0x94..0x98,
        do: {:stack, 2, 1}
 
   defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap)
-       when op in 0x74..0x77 or op in 0x85..0x93 or op in [0xBC, 0xBD, 0xBE, 0xC1],
+       when op in 0x74..0x77 or op in 0x85..0x93 or op in [0xBC, 0xBE, 0xC1],
        do: {:stack, 1, 1}
 
   defp path_instruction(<<op, off::16-signed, _::binary>>, pc, _pool, _bootstrap)

@@ -1349,7 +1349,8 @@ defmodule SdmapJar.Analyzer do
           "property" => property(method.property),
           "fluent" => fluent(method, chains),
           "stores" => stores(method),
-          "control_flow" => method.control_flow
+          "control_flow" => method.control_flow,
+          "steps" => steps(method.control_flow)
         })
     )
   end
@@ -1373,6 +1374,13 @@ defmodule SdmapJar.Analyzer do
         "inherited" => types
       }
     )
+  end
+
+  defp steps(flow) do
+    case SdmapJavaArchive.Steps.of(flow) do
+      [] -> nil
+      steps -> steps
+    end
   end
 
   defp function_kind("<init>"), do: "constructor"

@@ -261,6 +261,7 @@
       "additionalProperties": {"$ref": "#/$defs/value"},
       "properties": {
         "control_flow": {"$ref": "#/$defs/control_flow"},
+        "steps": {"$ref": "#/$defs/steps"},
         "ui": {"$ref": "#/$defs/ui"},
         "embedded_code": {"$ref": "#/$defs/embedded_code"},
         "diagnostics": {"$ref": "#/$defs/diagnostics"},
@@ -330,6 +331,23 @@
       "if": {"properties": {"kind": {"const": "node"}}},
       "then": {"properties": {"ends": false}}
     },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["layer", "kind", "nodes"],
+        "additionalProperties": false,
+        "properties": {
+          "layer": {"$ref": "#/$defs/name"},
+          "kind": {"enum": ["iteration", "mechanics"]},
+          "nodes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/flow_index"}},
+          "head": {"$ref": "#/$defs/flow_index"}
+        },
+        "if": {"properties": {"kind": {"const": "iteration"}}},
+        "then": {"required": ["head"]}
+      }
+    },
     "control_flow": {
       "type": "object",
       "required": ["nodes", "edges", "regions", "truncated"],
@@ -380,6 +398,7 @@
         "dispatch": {"const": true},
         "heuristic": {"const": true},
         "dynamic": {"$ref": "#/$defs/text"},
+        "indirect": {"const": true},
         "receiver": {"$ref": "#/$defs/text"},
         "handed": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
         "this": {"const": true},

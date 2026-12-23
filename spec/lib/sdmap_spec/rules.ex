@@ -94,6 +94,10 @@ defmodule SdmapSpec.Rules do
       the `nodes` and `handler` of each region are numbers of its nodes;
       edges are sorted by `from`, `to` and `guard` without duplicates, and
       a region's `nodes` are sorted without duplicates.
+    * An element with a `steps` attribute has a `control_flow`; the `nodes`
+      of each step are numbers of its nodes, sorted without duplicates, and
+      a `head` is one of them. Steps are sorted by `nodes`, then `layer`,
+      and two of them share no node unless one has all nodes of the other.
 
   **Snapshot manifest**
 
@@ -696,8 +700,49 @@ defmodule SdmapSpec.Rules do
           end
       end
 
-    source ++ layers ++ parent ++ control_flow_errors(element["attributes"]["control_flow"], path)
+    attributes = element["attributes"]
+
+    source ++
+      layers ++
+      parent ++
+      control_flow_errors(attributes["control_flow"], path) ++
+      steps_errors(attributes["steps"], attributes["control_flow"], path)
   end
+
+  defp steps_errors(nil, _flow, _path), do: []
+
+  defp steps_errors(_steps, nil, path),
+    do: [{path <> "/attributes/steps", "needs a control_flow"}]
+
+  defp steps_errors(steps, flow, path) do
+    path = path <> "/attributes/steps"
+    count = length(flow["nodes"])
+    sets = for {step, i} <- Enum.with_index(steps), do: {i, step, MapSet.new(step["nodes"])}
+
+    each =
+      for {i, step, set} <- sets,
+          error <- step_errors(step, set, "#{path}/#{i}", count),
+          do: error
+
+    crossing =
+      for {i, _, a} <- sets,
+          Enum.any?(sets, fn {j, _, b} -> j < i and crossing?(a, b) end),
+          do:
+            {"#{path}/#{i}/nodes", "must contain or be apart from the nodes of every other step"}
+
+    each ++ crossing ++ sorted(steps, path, &{&1["nodes"], &1["layer"]})
+  end
+
+  defp step_errors(step, set, path, count) do
+    nodes = node_list_errors(step["nodes"], path, &(&1 < count))
+
+    if step["head"] == nil or MapSet.member?(set, step["head"]),
+      do: nodes,
+      else: [{path <> "/head", "must be one of the nodes"} | nodes]
+  end
+
+  defp crossing?(a, b),
+    do: not (MapSet.disjoint?(a, b) or MapSet.subset?(a, b) or MapSet.subset?(b, a))
 
   defp control_flow_errors(nil, _path), do: []
 
@@ -728,19 +773,15 @@ defmodule SdmapSpec.Rules do
         do: [],
         else: [{path <> "/handler", "must be the number of a node"}]
 
-    nodes =
-      cond do
-        not Enum.all?(region["nodes"], node?) ->
-          [{path <> "/nodes", "must be numbers of nodes"}]
+    handler ++ node_list_errors(region["nodes"], path, node?)
+  end
 
-        region["nodes"] != region["nodes"] |> Enum.sort() |> Enum.dedup() ->
-          [{path <> "/nodes", "must be sorted"}]
-
-        true ->
-          []
-      end
-
-    handler ++ nodes
+  defp node_list_errors(nodes, path, node?) do
+    cond do
+      not Enum.all?(nodes, node?) -> [{path <> "/nodes", "must be numbers of nodes"}]
+      nodes != nodes |> Enum.sort() |> Enum.dedup() -> [{path <> "/nodes", "must be sorted"}]
+      true -> []
+    end
   end
 
   # Follows parents from `id`. A chain longer than the number of elements

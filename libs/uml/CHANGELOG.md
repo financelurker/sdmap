@@ -57,7 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   over elements that only add one element to an attribute each time;
   split wherever other code comes between two steps.
 - `SdmapUml.Lambdas.receivers/1`: the call that gets each lambda and
-  method reference of a control flow.
+  function reference of a control flow, read from the data flow, in any
+  language.
 - `SdmapUml.Dispatch`: in a lambda's body, a call on no field of its own
   is narrowed by the field read where the lambda is created
   (`Optional.ofNullable(strategies.get(key)).map(s -> s.run(in))` runs
