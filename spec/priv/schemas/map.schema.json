@@ -334,19 +334,117 @@
     "steps": {
       "type": "array",
       "minItems": 1,
+      "uniqueItems": true,
       "items": {
         "type": "object",
         "required": ["layer", "kind", "nodes"],
         "additionalProperties": false,
         "properties": {
           "layer": {"$ref": "#/$defs/name"},
-          "kind": {"enum": ["iteration", "mechanics"]},
+          "kind": {"enum": ["creation", "iteration", "mechanics"]},
           "nodes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/flow_index"}},
-          "head": {"$ref": "#/$defs/flow_index"}
+          "head": {"$ref": "#/$defs/flow_index"},
+          "type": {"$ref": "#/$defs/text"},
+          "result": {"$ref": "#/$defs/text"},
+          "copy": {"const": true},
+          "parts": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "oneOf": [
+                {"$ref": "#/$defs/creation_set"},
+                {"$ref": "#/$defs/creation_call"},
+                {
+                  "type": "object",
+                  "required": ["head", "node", "name", "body"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "head": {"$ref": "#/$defs/flow_index"},
+                    "node": {"$ref": "#/$defs/flow_index"},
+                    "name": {"$ref": "#/$defs/text"},
+                    "body": {
+                      "type": "array",
+                      "items": {
+                        "oneOf": [
+                          {"$ref": "#/$defs/creation_call"},
+                          {
+                            "type": "object",
+                            "required": ["decision", "on", "back"],
+                            "additionalProperties": false,
+                            "properties": {
+                              "decision": {"$ref": "#/$defs/flow_index"},
+                              "on": {"$ref": "#/$defs/text"},
+                              "back": {"$ref": "#/$defs/text"}
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                },
+                {
+                  "type": "object",
+                  "required": ["decision", "branches"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "decision": {"$ref": "#/$defs/flow_index"},
+                    "branches": {
+                      "type": "array",
+                      "minItems": 2,
+                      "items": {
+                        "type": "object",
+                        "required": ["guard", "parts"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "guard": {"$ref": "#/$defs/text"},
+                          "parts": {
+                            "type": "array",
+                            "items": {
+                              "oneOf": [
+                                {"$ref": "#/$defs/creation_set"},
+                                {"$ref": "#/$defs/creation_call"}
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+          }
         },
-        "if": {"properties": {"kind": {"const": "iteration"}}},
-        "then": {"required": ["head"]}
+        "allOf": [
+          {
+            "if": {"properties": {"kind": {"const": "iteration"}}},
+            "then": {"required": ["head"]}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "creation"}}},
+            "then": {"required": ["parts"]}
+          }
+        ]
       }
+    },
+    "creation_set": {
+      "type": "object",
+      "required": ["node", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "node": {"$ref": "#/$defs/flow_index"},
+        "name": {"$ref": "#/$defs/text"},
+        "argument": {"$ref": "#/$defs/flow_index"},
+        "calls": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/flow_index"}},
+        "adds": {"const": true},
+        "chosen_by": {"$ref": "#/$defs/flow_index"}
+      }
+    },
+    "creation_call": {
+      "type": "object",
+      "required": ["call"],
+      "additionalProperties": false,
+      "properties": {"call": {"$ref": "#/$defs/flow_index"}}
     },
     "control_flow": {
       "type": "object",

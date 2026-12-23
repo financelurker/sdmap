@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapSdk.Acquisition`: a connector may return, instead of its items
   alone, also the parts of its source, each with a type and items of its
   own, and warnings. Existing connectors keep working.
+- An enrichment may add to the attribute `steps` of a `function` that
+  another analyzer found, so that each analyzer marks the steps of its
+  own technology (`SdmapSdk.Steps`).
 - An enrichment may add to the attribute `graph` of a `dataset` that
   another analyzer found; SDMap joins what both say (`SdmapSdk.Graph`).
 

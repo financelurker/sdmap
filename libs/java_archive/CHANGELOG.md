@@ -16,6 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapJavaArchive.Steps`: the steps `iteration` and `mechanics` of a
   control flow, for the attribute `steps` of the specification.
+- `SdmapJavaArchive.Creation`: the steps `creation`, where a control
+  flow creates an object step by step (a builder, setters on a new
+  object, a constructor that stores its arguments, a copy by
+  `toBuilder()` or a `with` method, a routine that sets part of an
+  object it is given), from the `on` and `from` of its calls: a step per
+  attribute with the calls that compute its value, calls that feed
+  several steps, conditions that only set attributes, and loops over
+  elements that only add one element to an attribute each time; split
+  wherever other code comes between two steps.
+  `SdmapJavaArchive.Creation.Roles` tells what each called method does
+  to the object.
 - `SdmapJavaArchive.ControlFlow`: `"indirect": true` on calls by
   reflection.
 - `SdmapJavaArchive.DataFlow`: an array that is filled and handed on at

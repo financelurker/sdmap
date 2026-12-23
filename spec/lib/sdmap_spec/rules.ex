@@ -96,8 +96,9 @@ defmodule SdmapSpec.Rules do
       a region's `nodes` are sorted without duplicates.
     * An element with a `steps` attribute has a `control_flow`; the `nodes`
       of each step are numbers of its nodes, sorted without duplicates, and
-      a `head` is one of them. Steps are sorted by `nodes`, then `layer`,
-      and two of them share no node unless one has all nodes of the other.
+      a `head` and the numbers in `parts`, but for `chosen_by`, are among
+      them. Steps are sorted by `nodes`, and two of them share no node
+      unless one has all nodes of the other.
 
   **Snapshot manifest**
 
@@ -730,15 +731,31 @@ defmodule SdmapSpec.Rules do
           do:
             {"#{path}/#{i}/nodes", "must contain or be apart from the nodes of every other step"}
 
-    each ++ crossing ++ sorted(steps, path, &{&1["nodes"], &1["layer"]})
+    order = steps |> Enum.with_index() |> sorted(path, fn {step, i} -> {step["nodes"], i} end)
+    each ++ crossing ++ order
   end
 
   defp step_errors(step, set, path, count) do
     nodes = node_list_errors(step["nodes"], path, &(&1 < count))
 
-    if step["head"] == nil or MapSet.member?(set, step["head"]),
-      do: nodes,
-      else: [{path <> "/head", "must be one of the nodes"} | nodes]
+    head =
+      if step["head"] == nil or MapSet.member?(set, step["head"]),
+        do: [],
+        else: [{path <> "/head", "must be one of the nodes"}]
+
+    parts =
+      for {part, i} <- Enum.with_index(step["parts"] || []),
+          not Enum.all?(part_numbers(part), &MapSet.member?(set, &1)),
+          do: {"#{path}/parts/#{i}", "must name only nodes of the step"}
+
+    nodes ++ head ++ parts
+  end
+
+  # The numbers of the nodes that a part of a creation stands for.
+  defp part_numbers(part) do
+    own = for key <- ["node", "call", "head", "decision"], n = part[key], do: n
+    inner = Enum.flat_map(part["branches"] || [], & &1["parts"]) ++ (part["body"] || [])
+    own ++ (part["calls"] || []) ++ Enum.flat_map(inner, &part_numbers/1)
   end
 
   defp crossing?(a, b),

@@ -389,6 +389,40 @@ defmodule SdmapCoreTest do
     end
   end
 
+  test "enrichments add steps to a control flow, but none that crosses another", %{tmp_dir: dir} do
+    plugins = plugins() ++ [SdmapCore.Test.Flows, SdmapCore.Test.MoreSteps]
+
+    for {nodes, layers, codes} <- [
+          {[0, 1, 2, 3], ["high", "low"], []},
+          {[1, 2], ["low", "high"], []},
+          {[2, 3], ["low"], [:crossing_step]}
+        ] do
+      sub = Path.join(dir, Enum.join(nodes))
+      File.mkdir_p!(sub)
+
+      config =
+        write_config(sub, %{
+          "analyzers" => [
+            %{"type" => "fake"},
+            %{"type" => "flows"},
+            %{"type" => "more_steps", "options" => %{"nodes" => nodes}}
+          ]
+        })
+
+      {:ok, _} = SdmapCore.acquire(config, plugins, now: now())
+      assert {:ok, report} = SdmapCore.build(config, plugins)
+
+      assert [_ | _] =
+               functions = Enum.filter(report.map["elements"], &(&1["type"] == "function"))
+
+      for %{"attributes" => %{"steps" => steps}} <- functions,
+          do: assert(Enum.map(steps, & &1["layer"]) == layers)
+
+      found = for %{code: :crossing_step} = d <- report.diagnostics, do: {d.severity, d.code}
+      assert Enum.uniq(found) == for(code <- codes, do: {:warning, code})
+    end
+  end
+
   test "the map records every analyzer with its version and status", %{tmp_dir: dir} do
     config =
       write_config(dir, %{

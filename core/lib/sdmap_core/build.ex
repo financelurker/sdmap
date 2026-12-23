@@ -32,8 +32,8 @@ defmodule SdmapCore.Build do
   3. A contribution is checked before it is merged: element ids must match
      type, source and key; sources, parents and link ends must exist; ids
      must be new. Enrichments may only name elements of earlier analyzers
-     and only add layers, new attributes and entries of `diagnostics`
-     (see `SdmapSdk.Enrichment`). Every element type, link type and
+     and only add layers, new attributes and entries of `diagnostics`,
+     `graph` and `steps` (see `SdmapSdk.Enrichment`). Every element type, link type and
      enriched attribute or layer must be one the analyzer provides
      (`c:SdmapSdk.Analyzer.provides/0`). A
      failing or crashing analyzer, or an invalid contribution, is reported
@@ -61,6 +61,7 @@ defmodule SdmapCore.Build do
   # The attributes that an enrichment may add to (see `SdmapSdk.Enrichment`).
   @appendable "diagnostics"
   @joined "graph"
+  @steps "steps"
   # How many bytes of snapshot items the analysis keeps once read.
   @read_cache_bytes 2 * 1024 * 1024 * 1024
 
@@ -79,7 +80,7 @@ defmodule SdmapCore.Build do
   }
 
   alias SdmapSdk.Analyzer.{Contribution, Input, SnapshotSource}
-  alias SdmapSdk.{Diagnostic, Element, Enrichment, Graph, Link, Ui}
+  alias SdmapSdk.{Diagnostic, Element, Enrichment, Graph, Link, Steps, Ui}
 
   @typedoc """
   What a build reports through its option `progress` as it goes, for a
@@ -801,10 +802,10 @@ defmodule SdmapCore.Build do
 
     with {:ok, contribution} <- result,
          {:ok, new_elements} <- check_contribution(contribution, state.elements, source_ids, loc),
-         {:ok, enriched} <- enrich(contribution.enrichments, state.elements, loc),
+         {:ok, enriched, left_out} <- enrich(contribution.enrichments, state.elements, loc),
          :ok <-
            check_provided(contribution, module.provides() ++ fills(module), state.elements, loc) do
-      found = Enum.map(contribution.diagnostics, &locate(&1, loc))
+      found = Enum.map(contribution.diagnostics, &locate(&1, loc)) ++ left_out
       report.({:analyzer, type, {:done, found}})
 
       %{
@@ -955,7 +956,8 @@ defmodule SdmapCore.Build do
   # Applies the enrichments to the elements of earlier analyzers and returns
   # the changed elements, or an error if one of them would change what is
   # already there. Entries of `diagnostics` are only added: they are joined
-  # with those the element has, without repeats and sorted.
+  # with those the element has, without repeats and sorted. So are steps;
+  # those that cross one that is there are left out, with a warning.
   defp enrich(enrichments, existing, loc) do
     with :ok <-
            check(
@@ -988,11 +990,10 @@ defmodule SdmapCore.Build do
          :ok <-
            check(
              Enum.all?(
-               enrichments,
-               &(not Map.has_key?(&1.attributes, @appendable) or
-                   is_list(&1.attributes[@appendable]))
+               for(e <- enrichments, key <- [@appendable, @steps], do: e.attributes[key] || []),
+               &is_list/1
              ),
-             "an enrichment's #{@appendable} are not a list",
+             "an enrichment's #{@appendable} or #{@steps} are not a list",
              loc
            ),
          :ok <-
@@ -1005,7 +1006,7 @@ defmodule SdmapCore.Build do
            for(
              e <- enrichments,
              key <- Map.keys(e.attributes),
-             key not in [@appendable, @joined],
+             key not in [@appendable, @joined, @steps],
              do: {e.element, key}
            ),
          :ok <-
@@ -1020,8 +1021,20 @@ defmodule SdmapCore.Build do
              "an enrichment sets an attribute that the element already has",
              loc
            ) do
-      {:ok, Enum.reduce(enrichments, %{}, &apply_enrichment(&1, &2, existing))}
+      {enriched, left_out} =
+        Enum.reduce(enrichments, {%{}, []}, &apply_enrichment(&1, &2, existing))
+
+      {:ok, enriched, Enum.map(left_out, &crossing(&1, loc))}
     end
+  end
+
+  defp crossing({element, step}, loc) do
+    Diagnostic.warning(
+      :crossing_step,
+      "a #{step["kind"]} step of layer #{step["layer"]} was left out: " <>
+        "it shares only some nodes with a step that is there",
+      Map.merge(loc, %{"source" => element.source, "element" => element.id})
+    )
   end
 
   defp joinable?(%{@joined => %{"kind" => kind}}, element),
@@ -1029,18 +1042,24 @@ defmodule SdmapCore.Build do
 
   defp joinable?(attributes, _element), do: not Map.has_key?(attributes, @joined)
 
-  defp apply_enrichment(enrichment, acc, existing) do
+  defp apply_enrichment(enrichment, {acc, left_out}, existing) do
     element = Map.get(acc, enrichment.element, existing[enrichment.element])
+    {new, attributes} = Map.pop(enrichment.attributes, @steps, [])
+    {steps, crossing} = Steps.join(Map.get(element.attributes, @steps, []), new)
 
-    Map.put(acc, element.id, %{
+    attributes =
+      Map.merge(element.attributes, attributes, fn
+        @appendable, old, new -> Ui.diagnostics(old ++ new)
+        @joined, old, new -> Graph.join([old, new])
+      end)
+
+    enriched = %{
       element
       | layers: (element.layers ++ enrichment.layers) |> Enum.sort() |> Enum.dedup(),
-        attributes:
-          Map.merge(element.attributes, enrichment.attributes, fn
-            @appendable, old, new -> Ui.diagnostics(old ++ new)
-            @joined, old, new -> Graph.join([old, new])
-          end)
-    })
+        attributes: if(steps == [], do: attributes, else: Map.put(attributes, @steps, steps))
+    }
+
+    {Map.put(acc, element.id, enriched), left_out ++ Enum.map(crossing, &{element, &1})}
   end
 
   defp check(true, _message, _loc), do: :ok

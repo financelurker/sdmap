@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The attribute `steps` of a method marks where it creates a Protocol
+  Buffers message with its generated builder: a step `creation` of the
+  layer `protobuf` (`SdmapGrpcJava.Messages`).
 - A class that builds stubs on a channel from a channel factory of the
   artifact (a method of another class that returns a `ManagedChannel` or
   `Channel` built with a constant target, such as `GrpcChannels.shop()`)

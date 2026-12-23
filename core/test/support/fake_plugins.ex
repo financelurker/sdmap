@@ -375,6 +375,82 @@ defmodule SdmapCore.Test.MoreNodes do
   end
 end
 
+defmodule SdmapCore.Test.Flows do
+  @moduledoc false
+  # A function under every artifact the fake analyzer found, with a control
+  # flow of five nodes and a step of the nodes 1 and 2.
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Element}
+
+  @impl true
+  def type, do: "flows"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["fake"]
+  @impl true
+  def provides, do: ["function"]
+  @impl true
+  def reads, do: ["artifact"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(input) do
+    flow = %{
+      "nodes" => List.duplicate(%{"kind" => "merge"}, 5),
+      "edges" => [],
+      "regions" => [],
+      "truncated" => false
+    }
+
+    step = %{"layer" => "low", "kind" => "mechanics", "nodes" => [1, 2]}
+
+    functions =
+      for %Element{type: "artifact"} = e <- input.elements do
+        Element.new("function", e.source, "f",
+          parent: e.id,
+          attributes: %{"control_flow" => flow, "steps" => [step]}
+        )
+      end
+
+    {:ok, %Contribution{elements: functions}}
+  end
+end
+
+defmodule SdmapCore.Test.MoreSteps do
+  @moduledoc false
+  # Adds a step of the nodes that the option "nodes" gives to the functions
+  # of the flows analyzer.
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Enrichment}
+
+  @impl true
+  def type, do: "more_steps"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["flows"]
+  @impl true
+  def provides, do: ["function.steps"]
+  @impl true
+  def reads, do: ["function"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(input) do
+    step = %{"layer" => "high", "kind" => "mechanics", "nodes" => input.options["nodes"]}
+
+    enrichments =
+      for e <- input.elements,
+          e.type == "function",
+          do: Enrichment.new(e.id, attributes: %{"steps" => [step]})
+
+    {:ok, %Contribution{enrichments: enrichments}}
+  end
+end
+
 defmodule SdmapCore.Test.Output do
   @moduledoc false
   @behaviour SdmapSdk.Output

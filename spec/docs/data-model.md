@@ -266,6 +266,7 @@ no language or library. Each step has:
 | Kind | Means | Further fields |
 |---|---|---|
 | `iteration` | a loop over elements: its head and the nodes that only walk the elements, not its body | `head`: the decision with `for_each` |
+| `creation` | an object is created, one attribute after the other: by a builder, by setters, by a constructor that stores its arguments or as a changed copy | `parts`, `type`, `result`, `copy` (see below) |
 | `mechanics` | nodes that the technology adds and the source does not say, such as the null check that `javac` puts before `owner::getName` | |
 
 For example, `for (Pet pet : pets)` with `iterator()` at node 1, a merge,
@@ -275,9 +276,38 @@ For example, `for (Pet pet : pets)` with `iterator()` at node 1, a merge,
 "steps": [{"layer": "java", "kind": "iteration", "head": 4, "nodes": [1, 2, 3, 4, 5]}]
 ```
 
-Two steps share no node, or one has all nodes of the other. They are
-sorted by `nodes`, then `layer`. A function without such steps has no
-`steps`.
+A `creation` says which attribute gets which value. `type` is the class
+of the object and `result` the class of what the step results in: the
+object, or its builder if no node of the step builds it; both are left
+out where they are not known. `copy: true` says that the object starts as
+a copy of another one. `parts` are in the order of the code, each one of:
+
+| Part | Means |
+|---|---|
+| `{"node": n, "name": a}` | node `n` gives attribute `a` its value: the argument `argument` (from `0`) of `n`, computed by the nodes `calls`. Without `argument`, `n` calls a routine that sets the attributes `name` lists. `adds: true` if it only adds elements; `chosen_by` is a decision that only chooses the value |
+| `{"call": n}` | the call `n`, whose result goes into several parts or which a decision tests |
+| `{"decision": n, "branches": […]}` | a decision whose branches, each with `guard` and `parts`, hold only parts that set or call |
+| `{"head": h, "node": n, "name": a, "body": […]}` | the loop with the head `h` adds an element to `a` with node `n` each time; `body` holds what comes before it: `{"call": c}`, and `{"decision": d, "on": g, "back": g}` for a decision that goes on in the body with the guard `on` and back to the head with `back` |
+
+For example, `Order.builder().id(id).total(prices.sum(id)).build()`:
+
+```json
+"steps": [{
+  "layer": "java", "kind": "creation", "nodes": [1, 2, 3, 4, 5],
+  "type": "com.example.Order", "result": "com.example.Order",
+  "parts": [
+    {"node": 2, "name": "id", "argument": 0},
+    {"node": 4, "name": "total", "argument": 0, "calls": [3]}
+  ]
+}]
+```
+
+Several analyzers may mark steps of the same function, each for its own
+technology. Two steps share no node, or one has all nodes of the other;
+the outer one then stands for the inner one, which is what it is made of.
+Steps are sorted by `nodes`; of steps with the same nodes, the one of the
+higher layer comes later and stands for the others. A function without
+such steps has no `steps`.
 
 ##### Data flow of calls
 

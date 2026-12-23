@@ -1,13 +1,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapUml.CreationTest do
+defmodule SdmapJavaArchive.CreationTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmapUml.Creation
-
-  doctest SdmapUml.Creation
+  alias SdmapJavaArchive.Creation
 
   # A call of `method` on `on` with arguments `from`, as the control flow
   # of the specification writes it.
@@ -34,11 +32,12 @@ defmodule SdmapUml.CreationTest do
   defp role(%{"kind" => "call", "method" => "B#build" <> _}), do: :build
   defp role(%{"kind" => "call", "method" => "B#addTag" <> _}), do: {:add, "tags"}
   defp role(%{"kind" => "call", "method" => "X#withName" <> _}), do: {:with, "name"}
-  defp role(%{"kind" => "call", "method" => "H#tags" <> _}), do: {:part, 0, ["tags"]}
+  defp role(%{"kind" => "call", "method" => "H#tags" <> _}), do: {:part, 0, ["tags"], false}
   defp role(%{"kind" => "create", "class" => "p.Rec"}), do: {:fields, ["x", "y"]}
   defp role(_node), do: nil
 
-  defp blocks({nodes, edges}), do: Creation.blocks(nodes, edges, &role/1)
+  defp blocks({nodes, edges}, steps \\ []),
+    do: Creation.of(%{"nodes" => nodes, "edges" => edges}, steps, "java", &role/1)
 
   test "a builder: each value goes to the step of the setter that takes it" do
     flow =
@@ -51,11 +50,15 @@ defmodule SdmapUml.CreationTest do
       ])
 
     assert [block] = blocks(flow)
-    assert block.nodes == [1, 2, 3, 4, 5]
-    assert block.type == "X"
-    assert block.result == "X"
-    assert block.copy == false
-    assert block.parts == [{:step, 3, 0, "id", [2], nil}, {:step, 4, 0, "name", [], nil}]
+    assert block["nodes"] == [1, 2, 3, 4, 5]
+    assert block["type"] == "X"
+    assert block["result"] == "X"
+    refute Map.has_key?(block, "copy")
+
+    assert block["parts"] == [
+             %{"node" => 3, "name" => "id", "argument" => 0, "calls" => [2]},
+             %{"node" => 4, "name" => "name", "argument" => 0}
+           ]
   end
 
   test "a call whose result goes elsewhere too stays outside and splits the block" do
@@ -73,8 +76,8 @@ defmodule SdmapUml.CreationTest do
     # Before the call only one step is left; after the log, one step and
     # the build.
     assert [block] = blocks(flow)
-    assert block.nodes == [6, 7]
-    assert block.parts == [{:step, 6, 0, "c", [], nil}]
+    assert block["nodes"] == [6, 7]
+    assert block["parts"] == [%{"node" => 6, "name" => "c", "argument" => 0}]
   end
 
   test "an effect between two lone setters leaves both outside any block" do
@@ -102,10 +105,10 @@ defmodule SdmapUml.CreationTest do
 
     assert [block] = blocks(flow)
 
-    assert block.parts == [
-             {:call, 2},
-             {:step, 3, 0, "amount", [], nil},
-             {:step, 5, 0, "discount", [4], nil}
+    assert block["parts"] == [
+             %{"call" => 2},
+             %{"node" => 3, "name" => "amount", "argument" => 0},
+             %{"node" => 5, "name" => "discount", "argument" => 0, "calls" => [4]}
            ]
   end
 
@@ -129,11 +132,11 @@ defmodule SdmapUml.CreationTest do
           do: if(g, do: %{"from" => f, "to" => t, "guard" => g}, else: %{"from" => f, "to" => t})
 
     assert [block] = blocks({nodes, edges})
-    assert block.nodes == Enum.to_list(1..7)
+    assert block["nodes"] == Enum.to_list(1..7)
 
-    assert block.parts == [
-             {:step, 2, 0, "id", [], nil},
-             {:step, 6, 0, "status", [3], "isPaid() ? … : …"}
+    assert block["parts"] == [
+             %{"node" => 2, "name" => "id", "argument" => 0},
+             %{"node" => 6, "name" => "status", "argument" => 0, "calls" => [3], "chosen_by" => 4}
            ]
   end
 
@@ -158,12 +161,23 @@ defmodule SdmapUml.CreationTest do
           do: if(g, do: %{"from" => f, "to" => t, "guard" => g}, else: %{"from" => f, "to" => t})
 
     assert [block] = blocks({nodes, edges})
-    assert block.nodes == Enum.to_list(1..7)
+    assert block["nodes"] == Enum.to_list(1..7)
 
-    assert block.parts == [
-             {:step, 2, 0, "id", [], nil},
-             {:call, 3},
-             {:guard, 4, [{"true", [{:step, 6, 0, "coupon", [5], nil}]}, {"false", []}]}
+    assert block["parts"] == [
+             %{"node" => 2, "name" => "id", "argument" => 0},
+             %{"call" => 3},
+             %{
+               "decision" => 4,
+               "branches" => [
+                 %{
+                   "guard" => "true",
+                   "parts" => [
+                     %{"node" => 6, "name" => "coupon", "argument" => 0, "calls" => [5]}
+                   ]
+                 },
+                 %{"guard" => "false", "parts" => []}
+               ]
+             }
            ]
   end
 
@@ -189,7 +203,7 @@ defmodule SdmapUml.CreationTest do
         call("B#setName(J)V", ref(1), [%{"constant" => "1"}])
       ])
 
-    assert [%{type: "p.View", nodes: [1, 2, 3]}] = blocks(flow)
+    assert [%{"type" => "p.View", "nodes" => [1, 2, 3]}] = blocks(flow)
   end
 
   test "a constructor that stores its arguments sets them, its calls following it" do
@@ -202,10 +216,10 @@ defmodule SdmapUml.CreationTest do
       ])
 
     assert [block] = blocks(flow)
-    assert block.nodes == [1, 2, 3]
-    assert block.type == "p.Rec"
+    assert block["nodes"] == [1, 2, 3]
+    assert block["type"] == "p.Rec"
 
-    # A read of a field the diagram leaves out may stand between them.
+    # A read of a field may stand between them.
     {nodes, edges} =
       row([
         %{"kind" => "create", "class" => "p.Rec", "from" => [ref(3), ref(4)]},
@@ -214,8 +228,23 @@ defmodule SdmapUml.CreationTest do
         call("S#g(J)J", nil, [param(1)])
       ])
 
-    assert [%{nodes: [1, 2, 3, 4]}] = Creation.blocks(nodes, edges, &role/1, MapSet.new([2]))
-    assert block.parts == [{:step, 1, 0, "x", [2], nil}, {:step, 1, 1, "y", [3], nil}]
+    assert [%{"nodes" => [1, 2, 3, 4]}] = blocks({nodes, edges})
+
+    # One before the block that nothing in it uses stays outside.
+    flow =
+      row([
+        %{"kind" => "read", "class" => "S", "field" => "log"},
+        call("X#builder()LB;"),
+        call("B#setA(J)LB;", ref(2), [%{"field" => "s", "of" => %{"this" => true}}]),
+        call("B#build()LX;", ref(3))
+      ])
+
+    assert [%{"nodes" => [2, 3, 4]}] = blocks(flow)
+
+    assert block["parts"] == [
+             %{"node" => 1, "name" => "x", "argument" => 0, "calls" => [2]},
+             %{"node" => 1, "name" => "y", "argument" => 1, "calls" => [3]}
+           ]
   end
 
   test "a constructor whose argument is computed after something else makes no block" do
@@ -240,8 +269,12 @@ defmodule SdmapUml.CreationTest do
       ])
 
     assert [block] = blocks(flow)
-    assert block.nodes == [1, 2, 3, 4, 5]
-    assert block.parts == [{:step, 2, 0, "tags", [], nil}, {:step, 4, nil, "tags", [3, 4], nil}]
+    assert block["nodes"] == [1, 2, 3, 4, 5]
+
+    assert block["parts"] == [
+             %{"node" => 2, "name" => "tags", "argument" => 0, "adds" => true},
+             %{"node" => 4, "name" => "tags", "calls" => [3, 4]}
+           ]
   end
 
   test "a routine that sets attributes of an object it is given names it by its setters" do
@@ -251,21 +284,23 @@ defmodule SdmapUml.CreationTest do
         call("B#addTag(Ljava/lang/String;)LB;", param(0), [%{"constant" => "…"}])
       ])
 
-    assert [%{type: "B", result: nil, copy: false}] = blocks(flow)
+    assert [%{"type" => "B"} = block] = blocks(flow)
+    refute Map.has_key?(block, "result")
+    assert Enum.all?(block["parts"], & &1["adds"])
   end
 
   test "a copy with one attribute changed is a block of its own" do
     flow = row([call("S#trim(J)J", param(1)), call("X#withName(J)LX;", param(0), [ref(1)])])
 
     assert [block] = blocks(flow)
-    assert block.copy == true
-    assert block.type == "X"
-    assert block.parts == [{:step, 2, 0, "name", [1], nil}]
+    assert block["copy"] == true
+    assert block["type"] == "X"
+    assert block["parts"] == [%{"node" => 2, "name" => "name", "argument" => 0, "calls" => [1]}]
   end
 
   # `b = X.builder().setId(id); for (String t : raw) { if (!t.isBlank())
   # { <body>; b.addTag(element); } } return b.build();`, the nodes that walk the
-  # elements sorted out (skipped) as the diagram does.
+  # elements being a step of their own.
   defp tagging(body, element \\ ref(10)) do
     nodes = [
       %{"kind" => "initial"},
@@ -304,25 +339,48 @@ defmodule SdmapUml.CreationTest do
           ],
           do: if(g, do: %{"from" => f, "to" => t, "guard" => g}, else: %{"from" => f, "to" => t})
 
-    {nodes, edges, MapSet.new([3, 4, 5, 7])}
+    walk = %{"kind" => "iteration", "head" => 6, "nodes" => [3, 4, 5, 6, 7]}
+    {{nodes, edges}, [walk]}
   end
 
   test "a loop that only adds an element to an attribute is its step, with its body" do
-    {nodes, edges, skip} = tagging(call("java.lang.String#toLowerCase()LS;", ref(7)))
+    {flow, steps} = tagging(call("java.lang.String#toLowerCase()LS;", ref(7)))
 
-    assert [block] = Creation.blocks(nodes, edges, &role/1, skip)
-    assert block.nodes == Enum.to_list(1..12)
+    assert [block] = blocks(flow, steps)
+    assert block["nodes"] == Enum.to_list(1..12)
 
-    assert block.parts == [
-             {:step, 2, 0, "id", [], nil},
-             {:loop, 6, 11, "tags", [{:call, 8}, {:test, 9, "true", "false"}, {:call, 10}]}
+    assert block["parts"] == [
+             %{"node" => 2, "name" => "id", "argument" => 0},
+             %{
+               "head" => 6,
+               "node" => 11,
+               "name" => "tags",
+               "body" => [
+                 %{"call" => 8},
+                 %{"decision" => 9, "on" => "true", "back" => "false"},
+                 %{"call" => 10}
+               ]
+             }
            ]
   end
 
-  test "a loop that does anything else splits the block" do
-    {nodes, edges, skip} = tagging(call("Log#info(Ljava/lang/String;)V", nil, [ref(7)]), ref(7))
+  test "a block in the body of a loop leaves out what walks the elements" do
+    flow =
+      row([
+        call("java.util.Iterator#next()Ljava/lang/Object;", param(0)),
+        call("X#builder()LB;"),
+        call("B#setA(J)LB;", ref(2), [param(1)]),
+        call("B#build()LX;", ref(3))
+      ])
 
-    assert [] = Creation.blocks(nodes, edges, &role/1, skip)
+    walk = %{"kind" => "iteration", "head" => 5, "nodes" => [1, 5]}
+    assert [%{"nodes" => [2, 3, 4]}] = blocks(flow, [walk])
+  end
+
+  test "a loop that does anything else splits the block" do
+    {flow, steps} = tagging(call("Log#info(Ljava/lang/String;)V", nil, [ref(7)]), ref(7))
+
+    assert [] = blocks(flow, steps)
   end
 
   # Straight flows of calls: builders, setters on them (or on what an
@@ -386,17 +444,20 @@ defmodule SdmapUml.CreationTest do
   property "nothing in a block vanishes, and no node is in two blocks" do
     check all({nodes, _} = flow <- flows()) do
       blocks = blocks(flow)
-      all = Enum.flat_map(blocks, & &1.nodes)
+      all = Enum.flat_map(blocks, & &1["nodes"])
       assert all == Enum.uniq(all)
 
       for block <- blocks do
-        shown = shown(block.parts)
+        shown = shown(block["parts"])
 
-        for i <- block.nodes, not MapSet.member?(shown, i) do
+        for i <- block["nodes"], not MapSet.member?(shown, i) do
           # What a block leaves out is the build or the start of its
           # object (what a call in it is made on).
           n = Enum.at(nodes, i)
-          on = for j <- block.nodes, n = Enum.at(nodes, j), do: [n["on"] | List.wrap(n["from"])]
+
+          on =
+            for j <- block["nodes"], n = Enum.at(nodes, j), do: [n["on"] | List.wrap(n["from"])]
+
           assert n["method"] == "B#build()LX;" or ref(i) in List.flatten(on)
         end
       end
@@ -405,7 +466,10 @@ defmodule SdmapUml.CreationTest do
 
   property "each step's value is the argument of its own setter or constructor" do
     check all({nodes, _} = flow <- flows()) do
-      for block <- blocks(flow), {:step, i, k, name, calls, _} <- block.parts, k != nil do
+      for block <- blocks(flow),
+          %{"argument" => k, "node" => i, "name" => name} = part <- block["parts"] do
+        calls = Map.get(part, "calls", [])
+
         assert {name, Enum.at(nodes, i)["method"] || Enum.at(nodes, i)["class"]} in [
                  {"a", "B#setA(J)LB;"},
                  {Enum.at(["x", "y"], k), "p.Rec"}
@@ -424,14 +488,11 @@ defmodule SdmapUml.CreationTest do
 
   defp shown(parts) do
     Enum.reduce(parts, MapSet.new(), fn
-      {:step, i, _, _, calls, _}, acc ->
-        acc |> MapSet.put(i) |> MapSet.union(MapSet.new(calls))
+      %{"node" => i} = part, acc ->
+        acc |> MapSet.put(i) |> MapSet.union(MapSet.new(Map.get(part, "calls", [])))
 
-      {:call, i}, acc ->
+      %{"call" => i}, acc ->
         MapSet.put(acc, i)
-
-      {:guard, d, branches}, acc ->
-        Enum.reduce(branches, MapSet.put(acc, d), &MapSet.union(&2, shown(elem(&1, 1))))
     end)
   end
 
