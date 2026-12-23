@@ -386,4 +386,165 @@ defmodule SdmapCore.QueryOrderTest do
       assert Query.chain(es, ls, "POST /orders", depth: 4) == chain
     end
   end
+
+  ## Random code: the methods m0 to m4 do their steps line by line: write
+  ## a table, publish an event, call a method, or call a port, which m3 or
+  ## m4 or both implement. Methods listen to the events, and code `aI` that
+  ## writes its own table may run before or after mI.
+
+  defp code do
+    some = &map(list_of(&1, &2), fn found -> Enum.uniq(found) end)
+
+    step =
+      one_of([
+        tuple({constant(:write), integer(0..2)}),
+        tuple({constant(:publish), integer(0..1)}),
+        tuple({constant(:call), integer(0..4)}),
+        tuple({constant(:port), integer(0..1)})
+      ])
+
+    fixed_map(%{
+      steps: list_of(some.(step, max_length: 4), length: 5),
+      listeners: list_of(some.(integer(0..4), max_length: 2), length: 2),
+      implementers: list_of(some.(integer(3..4), length: 2), length: 2),
+      proven: boolean(),
+      advice: list_of(member_of([nil, "before", "after"]), length: 3)
+    })
+  end
+
+  defp table(name), do: contract("dataset", "sql", name)
+  defp code_of(kind, i, calls), do: method(String.upcase(kind), "#{kind}#{i}", calls)
+
+  defp target({:write, t}), do: table("t#{t}")
+  defp target({:publish, e}), do: contract("channel", "spring_event", "e#{e}")
+  defp target({:call, i}), do: code_of("m", i, nil)
+  defp target({:port, p}), do: code_of("p", p, nil)
+
+  defp type(step), do: Map.get(%{write: "writes", publish: "publishes"}, elem(step, 0), "calls")
+
+  defp step_attributes({:port, p}, line, code) do
+    ids = for j <- Enum.at(code.implementers, p), do: target({:call, j}).id
+    reaches = if code.proven, do: %{"sdmap.reaches" => Enum.sort(ids)}, else: %{}
+    Map.merge(reaches, %{"dispatch" => true, "lines" => [line]})
+  end
+
+  defp step_attributes(_step, line, _code), do: %{"lines" => [line]}
+
+  defp code_map(code) do
+    start = contract("operation", "http", "GET /start")
+    lines = for steps <- code.steps, do: Enum.with_index(steps, 1)
+
+    methods =
+      for {steps, i} <- Enum.with_index(lines),
+          do: code_of("m", i, for({step, line} <- steps, do: call(target(step).key, line)))
+
+    steps =
+      for {steps, m} <- Enum.zip(lines, methods),
+          {step, line} <- steps,
+          do: Link.new(type(step), m.id, target(step).id, step_attributes(step, line, code))
+
+    implements =
+      for {js, p} <- Enum.with_index(code.implementers),
+          j <- js,
+          do: Link.new("implements", target({:call, j}).id, target({:port, p}).id)
+
+    listens =
+      for {js, e} <- Enum.with_index(code.listeners), j <- js do
+        attributes = %{"synchronous" => rem(j, 2) == 0}
+        Link.new("listens", target({:call, j}).id, target({:publish, e}).id, attributes)
+      end
+
+    advice =
+      for {phase, i} <- Enum.with_index(code.advice), phase != nil do
+        {code, own} = {code_of("a", i, []), table("ta#{i}")}
+        runs = Link.new("intercepts", code.id, target({:call, i}).id, %{"phase" => phase})
+        {[code, own], [runs, Link.new("writes", code.id, own.id)]}
+      end
+
+    targets =
+      for({kind, last} <- [write: 2, publish: 1, port: 1], i <- 0..last, do: target({kind, i}))
+
+    {[el("unit", "o.M", name: "M"), start | methods] ++
+       targets ++ Enum.flat_map(advice, &elem(&1, 0)),
+     [Link.new("exposes", hd(methods).id, start.id) | steps] ++
+       implements ++ listens ++ Enum.flat_map(advice, &elem(&1, 1))}
+  end
+
+  # Every effect as often as a way without a loop leads to it, in the
+  # order of the code: `{effect, method, at}`. `around`: the same for the
+  # code that runs before or after the method.
+  defp ways(code, i, way, at, around \\ nil) do
+    if Enum.at(code.advice, i) == "after",
+      do: own(code, i, way, at) ++ advice(code, i, around || at),
+      else: advice(code, i, around || at) ++ own(code, i, way, at)
+  end
+
+  defp own(code, i, way, at) do
+    steps = if i in way, do: [], else: Enum.at(code.steps, i)
+    Enum.flat_map(steps, &along(&1, code, i, [i | way], at))
+  end
+
+  defp advice(code, i, at),
+    do: if(Enum.at(code.advice, i), do: [{"writes ta#{i}", "a#{i}", at}], else: [])
+
+  defp along({:write, t}, _code, i, _way, at), do: [{"writes t#{t}", "m#{i}", at}]
+  defp along({:call, j}, code, _i, way, at), do: ways(code, j, way, at)
+
+  defp along({:port, p}, code, _i, way, at) do
+    js = code.implementers |> Enum.at(p) |> Enum.sort()
+    at = %{at | sure: at.sure and code.proven and length(js) == 1}
+    Enum.flat_map(js, &ways(code, &1, way, at))
+  end
+
+  defp along({:publish, e}, code, i, way, at) do
+    event = "e#{e}"
+    listeners = if event in way, do: [], else: code.listeners |> Enum.at(e) |> Enum.sort()
+    behind = %{at | depth: at.depth + 1, behind: event, later: nil}
+
+    heard =
+      for j <- listeners do
+        later = if rem(j, 2) == 1, do: "asynchronous"
+        ways(code, j, [event | way], %{behind | later: later}, behind)
+      end
+
+    [{"publishes #{event}", "m#{i}", at} | List.flatten(heard)]
+  end
+
+  property "impact gives each effect as a search of every way does" do
+    check all(code <- code(), unit? <- boolean(), max_runs: 300) do
+      {elements, links} = code_map(code)
+      question = if unit?, do: "unit:o.M", else: "GET /start"
+      {:ok, r} = Query.impact(elements, Enum.shuffle(links), question, [])
+      at = %{depth: 0, behind: nil, later: nil, sure: true}
+
+      # The code that runs around the methods of a unit comes last.
+      all =
+        if unit?,
+          do:
+            Enum.flat_map(
+              [&own(code, &1, [], at), &advice(code, &1, at)],
+              &Enum.flat_map(0..4, &1)
+            ),
+          else: ways(code, 0, [], at)
+
+      expected =
+        for {effect, ways} <- Enum.group_by(all, &elem(&1, 0)) do
+          {_, _, nearest} = Enum.min_by(ways, &elem(&1, 2).depth)
+          place = Enum.find_index(all, &match?({^effect, _, ^nearest}, &1))
+          via = ways |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+          sure = Enum.any?(ways, &elem(&1, 2).sure)
+          {place, {effect, via, nearest.behind, nearest.later, not sure}}
+        end
+
+      assert for(
+               e <- r.downstream,
+               do:
+                 {"#{e.link.type} #{e.element.name}", Enum.map(e.via, & &1.name),
+                  e.through && e.through.name, e.later, e.possible}
+             ) == expected |> Enum.sort() |> Enum.map(&elem(&1, 1))
+
+      # The methods are those of the map, with their control flow.
+      assert Enum.all?(r.downstream, &(&1.via -- elements == []))
+    end
+  end
 end
