@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Data types of JSON schemas are a package "JSON schemas" and draw as
+  classes with the stereotype `object` or `enumeration`; in a structure,
+  a field whose `ref` names another data type is an association to it,
+  `0..*` if `repeated`, `1` if `required`, `0..1` otherwise. A data
+  type's fields come from the attribute named like its layer, no longer
+  only from `grpc`.
+
 - The public API of BEAM code (`beam` contracts) is not drawn as an
   interface of the component, like the Java API: the modules show their
   functions.

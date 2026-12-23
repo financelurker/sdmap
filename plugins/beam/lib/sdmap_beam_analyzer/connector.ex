@@ -12,11 +12,14 @@ defmodule SdmapBeamAnalyzer.Connector do
     * `releases/start_erl.data` and `releases/<version>/<name>.rel`
     * `lib/<application>-<version>/ebin/<application>.app`
     * `lib/<application>-<version>/ebin/<module>.beam`
+    * `lib/<application>-<version>/priv/**/*.json`, such as the JSON
+      schemas an application ships, up to #{16} folders deep
 
-  Everything else, such as the Erlang runtime, native code and `priv/`, is
-  not read. A symbolic link among these files or folders is an error, so
-  that nothing outside the release is read. At most #{10_000} files of at
-  most #{div(64 * 1024 * 1024, 1024 * 1024)} MiB each are read.
+  Everything else, such as the Erlang runtime, native code and the other
+  files of `priv/`, is not read. A symbolic link among these files or
+  folders is an error, so that nothing outside the release is read; in
+  `priv/`, a symbolic link is skipped. At most #{10_000} files of at most
+  #{div(64 * 1024 * 1024, 1024 * 1024)} MiB each are read.
 
   ## Options
 
@@ -34,6 +37,7 @@ defmodule SdmapBeamAnalyzer.Connector do
 
   @max_files 10_000
   @max_file_size 64 * 1024 * 1024
+  @max_priv_depth 16
 
   @impl true
   def type, do: "otp_release"
@@ -118,15 +122,37 @@ defmodule SdmapBeamAnalyzer.Connector do
     end
   end
 
-  # The .app and .beam files in lib/*/ebin.
+  # The .app and .beam files in lib/*/ebin, and the JSON files in lib/*/priv.
   defp libs(root, loc) do
     with {:ok, entries} <- entries(root, "lib", loc) do
-      ebins =
-        for {name, :directory} <- entries,
-            File.exists?(Path.join([root, "lib", name, "ebin"])),
-            do: "lib/#{name}/ebin"
+      apps = for {name, :directory} <- entries, do: "lib/" <> name
+      ebins = for dir <- apps, File.exists?(Path.join([root, dir, "ebin"])), do: dir <> "/ebin"
 
-      flat_map_ok(ebins, &matching(root, &1, [".app", ".beam"], loc))
+      with {:ok, code} <- flat_map_ok(ebins, &matching(root, &1, [".app", ".beam"], loc)) do
+        {:ok, code ++ Enum.flat_map(apps, &priv_json(root, &1 <> "/priv", @max_priv_depth))}
+      end
+    end
+  end
+
+  # The JSON files of a folder in priv/ and its subfolders, sorted. Only
+  # folders and regular files count: a symbolic link, and anything that
+  # cannot be read, is skipped.
+  defp priv_json(_root, _dir, 0), do: []
+
+  defp priv_json(root, dir, depth) do
+    with {:ok, %File.Stat{type: :directory}} <- File.lstat(Path.join(root, dir)),
+         {:ok, names} <- File.ls(Path.join(root, dir)) do
+      Enum.flat_map(Enum.sort(names), &priv_entry(root, dir <> "/" <> &1, depth))
+    else
+      _ -> []
+    end
+  end
+
+  defp priv_entry(root, key, depth) do
+    case File.lstat(Path.join(root, key)) do
+      {:ok, %File.Stat{type: :directory}} -> priv_json(root, key, depth - 1)
+      {:ok, %File.Stat{type: :regular}} -> if Path.extname(key) == ".json", do: [key], else: []
+      _ -> []
     end
   end
 

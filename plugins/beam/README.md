@@ -29,6 +29,7 @@ The elements follow the spec's
 | `unit` | Each module, with its `kind` (module, struct, exception, protocol, implementation, behaviour), behaviours and source file; a struct or exception with its `fields` in the order of `defstruct`, each public and without a type (a release keeps no typespecs) |
 | `function` | Each function and macro, exported (`access: ["public"]`) or not (`["private"]`), and the body of each anonymous function (`kind: "anonymous"`, `access: ["private", "synthetic"]` as a Java lambda body, named such as `fn 0 in run/2`), with its first line; and each callback of a behaviour (`kind: "callback"`, no code), unless the behaviour has a function of that name and arity |
 | `component` (layer `otp`) | Each module with a behaviour of an OTP process or application (`gen_server`, `gen_statem`, `gen_event`, `supervisor`, `application`, and Elixir's `GenServer`, `Supervisor`, `DynamicSupervisor`, `Application`) or a behaviour that the release defines, keyed and named by the module. It `represents` the module, as a Spring bean its class, and its `stereotypes` name the behaviours: `gen_server`, `supervisor`, `application`, or for a behaviour of the release the last part of its name, such as `analyzer` for `SdmapSdk.Analyzer` |
+| `data_type` (layer `json_schema`) | Each JSON schema that an application ships in `priv/` (a JSON object whose `$schema` names a draft of json-schema.org), each of its definitions in `$defs` that is an object or an enum, and each enum of their properties, under the application's library; attribute `json_schema` with the `file`, the `kind` (`object` or `enum`), the `fields` (`name`, `type`, `label`: `required`, `optional` or `repeated`, and `ref` to another data type) or the `values`. Conditions, patterns and bounds are left out |
 
 The public API of each application is its contracts of the technology
 [`beam`](../../spec/docs/technologies/beam.md): an `operation` under the
@@ -82,10 +83,16 @@ configuration file:
 {"sources": [{"type": "otp_release", "path": "_build/prod/rel/my_app"}]}
 ```
 
-It reads only `releases/start_erl.data`, `releases/*/*.rel` and
-`lib/*/ebin/*.app|*.beam`, never the runtime or `priv/`. A symbolic link
-among them is an error. The analyzer starts on its own for every
-`otp_release` source; its only option is `control_flow` (see above).
+It reads only `releases/start_erl.data`, `releases/*/*.rel`,
+`lib/*/ebin/*.app|*.beam` and `lib/*/priv/**/*.json` (up to 16 folders
+deep), never the runtime or the other files of `priv/`. A symbolic link
+among them is an error; in `priv/`, one is skipped. The analyzer starts
+on its own for every `otp_release` source; its only option is
+`control_flow` (see above).
+
+A schema does not say which files follow it. Which files of the release
+carry a schema's data type is the option `schemas` of the analyzer
+[`beam_io`](../beam_io/), which makes the files.
 
 ## Test fixture
 

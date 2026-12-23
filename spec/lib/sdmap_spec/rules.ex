@@ -48,8 +48,9 @@ defmodule SdmapSpec.Rules do
     * The `clients` of a `requests` or `publishes` link, if given, are
       sorted, each once.
     * A `carries` link leads from an `operation` to a `data_type`, with a
-      `role`, or from an `interaction` to a `unit` or `data_type`, with
-      `input` or `output` (sorted field paths) and no `role`.
+      `role`, from a `dataset` to a `data_type`, without attributes, or
+      from an `interaction` to a `unit` or `data_type`, with `input` or
+      `output` (sorted field paths) and no `role`.
     * A `matches` link leads from a contract to a contract with a greater
       id, of the same technology and namespace, and of the same concept or
       one `data` and one `trigger`; the two do not have the same contract

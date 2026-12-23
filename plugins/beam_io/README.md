@@ -39,6 +39,7 @@ or with a function that calls one of these:
 | `requires` | The calling function → the variable, `heuristic: true`, and `optional: true` if every read has a default |
 | Warning `unresolved_file_path` | A path without any segment free of wildcards, such as one only passed in from outside |
 | Warning `file_path_limit` | A function with more than 64 paths, or a path of more than 1000 bytes: the first 64 are kept, long ones left out |
+| `carries` | A file → the `data_type` of the JSON schema that the option `schemas` names for its address (see below) |
 
 The path is what the code builds, read from the data flow of the
 function's control flow with its strings (`SdmapBeam.Texts`): strings
@@ -96,6 +97,23 @@ of each function on the command's paths from there are the link's
 `calls`, so that sequence diagrams and the web map show only the
 command's branch of each. Where no such place is found, each function
 that compares the command's last word exposes it, without `calls`.
+
+## Schemas of files
+
+A JSON schema does not say which files follow it, so the option
+`schemas` says so, as an editor's `fileMatch` does: for the address of a
+file of the release, as the map has it, the `$id` of the schema whose
+data type the `beam` analyzer found in `priv/`.
+
+```json
+{"analyzers": [{"type": "beam_io", "options": {"schemas": {
+  "config.json": "https://example.com/schemas/config.schema.json",
+  "{}/state.json": "https://example.com/schemas/state.schema.json"}}}]}
+```
+
+Each file with such an address `carries` the data type. An address that
+no file of the release has (warning `unknown_file`) or a schema that the
+map does not hold (warning `unknown_schema`) gives no link.
 
 ## License
 

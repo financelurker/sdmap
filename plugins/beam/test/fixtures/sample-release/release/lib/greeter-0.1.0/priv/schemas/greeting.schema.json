@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/greeting.schema.json",
+  "title": "Greeting",
+  "type": "object",
+  "required": ["name"],
+  "properties": {
+    "version": {"const": "1.0"},
+    "name": {"type": "string"},
+    "tone": {"enum": ["warm", "formal"]},
+    "lines": {"type": "array", "items": {"$ref": "#/$defs/line"}}
+  },
+  "$defs": {
+    "line": {"type": "object", "properties": {"text": {"type": "string"}}}
+  }
+}

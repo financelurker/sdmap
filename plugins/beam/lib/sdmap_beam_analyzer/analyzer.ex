@@ -53,6 +53,9 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     * Each function with code has its `control_flow`
       (`SdmapBeam.ControlFlow`), its calls naming the keys of the
       functions they call, unless the option `control_flow` is `false`.
+    * The JSON schemas an application ships in `priv/` give `data_type`s
+      of the layer `json_schema` under its library, with their fields or
+      values (`SdmapBeamAnalyzer.Schemas`).
 
   A file that cannot be read is reported as a warning and left out; the
   rest of the release is still analyzed. A module whose code cannot be
@@ -62,6 +65,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapBeam.{Atoms, Chunks, Code, Module, Term, TermText}
+  alias SdmapBeamAnalyzer.Schemas
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
 
@@ -90,6 +94,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       "unit",
       "function",
       "component",
+      "data_type",
       "depends_on",
       "calls",
       "implements",
@@ -161,6 +166,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     {release, release_diags} = release_attributes(keys, ctx)
     {apps, app_diags} = applications(keys, ctx)
     {modules, module_diags} = modules(keys, apps, ctx)
+    {schemas, schema_diags} = Schemas.data_types(keys, apps, ctx.source, ctx.read)
 
     ctx = Map.put(ctx, :callbacks, callbacks(modules))
 
@@ -185,13 +191,14 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       elements:
         [artifact] ++
           Enum.map(apps, & &1.element) ++
-          namespaces ++ code ++ Enum.map(components, &elem(&1, 0)) ++ api,
+          namespaces ++ code ++ Enum.map(components, &elem(&1, 0)) ++ api ++ schemas,
       links:
         depends_on(apps) ++
           calls(units, code, ctx) ++
           implements(units, code) ++
           references(units) ++ Enum.map(components, &elem(&1, 1)) ++ exposes,
-      diagnostics: release_diags ++ app_diags ++ module_diags ++ no_applications(apps, ctx)
+      diagnostics:
+        release_diags ++ app_diags ++ module_diags ++ schema_diags ++ no_applications(apps, ctx)
     }
   end
 

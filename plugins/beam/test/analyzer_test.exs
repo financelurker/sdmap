@@ -397,6 +397,99 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
     refute by_key(c, "library", "path:lib/counter-0.2.0")
   end
 
+  test "turns the JSON schemas that applications ship in priv/ into data types" do
+    schema = ~S"""
+    {"$schema": "https://json-schema.org/draft/2020-12/schema",
+     "$id": "https://example.com/order.schema.json",
+     "title": "Order",
+     "type": "object",
+     "required": ["id", "lines"],
+     "properties": {
+       "version": {"const": "1.0"},
+       "id": {"$ref": "#/$defs/id"},
+       "lines": {"type": "array", "items": {"$ref": "#/$defs/line"}},
+       "state": {"enum": ["open", "paid"]},
+       "note": {"type": ["string", "null"]},
+       "extra": {"oneOf": [{"type": "integer"}, {"$ref": "#/$defs/id"}]},
+       "any": {}
+     },
+     "$defs": {
+       "id": {"type": "string", "pattern": "^[a-z]+$"},
+       "line": {"type": "object", "properties": {
+         "sku": {"type": "string"},
+         "tags": {"type": "array", "items": {"enum": ["gift", "fragile"]}}}},
+       "currency": {"enum": ["EUR", "USD", 1]}
+     }}
+    """
+
+    files =
+      files(release())
+      |> Map.put("lib/greeter-0.1.0/priv/schemas/order.schema.json", schema)
+      |> Map.put("lib/greeter-0.1.0/priv/data.json", ~s({"$schema": "http://example.com/x"}))
+      |> Map.put("lib/greeter-0.1.0/priv/plain.json", ~s({"a": 1}))
+      |> Map.put("lib/greeter-0.1.0/priv/broken.json", ~s({"$schema": ))
+      |> Map.put("lib/kernel-11.0.5/priv/otp.json", schema)
+
+    {:ok, c} = Analyzer.analyze(input(files))
+    base = "json_schema https://example.com/order.schema.json"
+    types = for e <- c.elements, e.type == "data_type", String.starts_with?(e.key, base), do: e
+
+    assert for(t <- types, do: {t.key, t.name}) == [
+             {base, "Order"},
+             {base <> "#/properties/state", "state"},
+             {base <> "#/$defs/line", "line"},
+             {base <> "#/$defs/line/properties/tags/items", "tags"},
+             {base <> "#/$defs/currency", "currency"}
+           ]
+
+    greeter = by_key(c, "library", "path:lib/greeter-0.1.0")
+    assert Enum.all?(types, &(&1.parent == greeter.id and &1.layers == ["json_schema"]))
+
+    [order | _] = types
+
+    assert order.attributes["json_schema"] == %{
+             "file" => "priv/schemas/order.schema.json",
+             "kind" => "object",
+             "fields" => [
+               %{"name" => "version", "type" => ~s("1.0"), "label" => "optional"},
+               %{"name" => "id", "type" => "id", "label" => "required"},
+               %{
+                 "name" => "lines",
+                 "type" => "line",
+                 "label" => "repeated",
+                 "ref" => "https://example.com/order.schema.json#/$defs/line"
+               },
+               %{
+                 "name" => "state",
+                 "type" => "state",
+                 "label" => "optional",
+                 "ref" => "https://example.com/order.schema.json#/properties/state"
+               },
+               %{"name" => "note", "type" => "string | null", "label" => "optional"},
+               %{"name" => "extra", "type" => "integer | id", "label" => "optional"},
+               %{"name" => "any", "type" => "any", "label" => "optional"}
+             ]
+           }
+
+    assert by_key(c, "data_type", base <> "#/$defs/currency").attributes["json_schema"][
+             "values"
+           ] == [%{"name" => "EUR"}, %{"name" => "USD"}, %{"name" => "1"}]
+
+    assert for(d <- c.diagnostics, d.code == :unreadable_schema, do: d.location["item"]) == [
+             "lib/greeter-0.1.0/priv/broken.json"
+           ]
+  end
+
+  test "names a schema without $id by its file, and a schema without title too" do
+    schema = ~s({"$schema": "http://json-schema.org/draft-07/schema#", "type": "object",
+                 "properties": {"a": {"type": "string"}}})
+
+    files = Map.put(files(release()), "lib/greeter-0.1.0/priv/a.json", schema)
+    {:ok, c} = Analyzer.analyze(input(files))
+
+    assert %{name: "a.json"} = by_key(c, "data_type", "json_schema greeter/priv/a.json")
+  end
+
   test "reports a release without applications" do
     assert {:ok, c} = Analyzer.analyze(input(%{"releases/start_erl.data" => "17.1.3 0.1.0\n"}))
     assert [%{code: :no_applications}] = c.diagnostics

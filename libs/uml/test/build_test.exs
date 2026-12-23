@@ -1704,6 +1704,36 @@ defmodule SdmapUml.BuildTest do
     assert Enum.map(held.attributes, & &1.type) == ["a.v1.Status", "b.v1.Status", "Line"]
   end
 
+  test "the data types of JSON schemas are a package of their own" do
+    a = element("artifact", "a.jar")
+
+    order =
+      element("data_type", "json_schema https://example.com/o.json",
+        parent: a.id,
+        name: "Order",
+        layers: ["json_schema"],
+        attributes: %{
+          "json_schema" => %{
+            "kind" => "object",
+            "fields" => [
+              %{"name" => "lines", "type" => "line", "label" => "repeated", "ref" => "x"}
+            ]
+          }
+        }
+      )
+
+    lib = element("library", "path:lib/shop-1.0", parent: a.id, name: "shop 1.0")
+    shipped = %{order | id: "shipped", parent: lib.id}
+
+    [root] = Build.build([a, order, lib, shipped], [])
+    [box] = find(root, "JSON schemas").children
+    assert box.stereotypes == ["object"]
+    assert [%{name: "lines", type: "repeated line"}] = box.attributes
+
+    library = root |> find("Libraries") |> find("shop 1.0")
+    assert [%{element: "shipped"}] = find(library, "JSON schemas").children
+  end
+
   test "data types are packed by the file that defines them, then by name" do
     a = element("artifact", "a.jar")
 

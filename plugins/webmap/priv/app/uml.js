@@ -5092,7 +5092,9 @@
       }
       if (v.enum) return v.enum.split(".").pop() + "." + v.constant;
       if (v["class"]) return v["class"] + ".class";
-      if (v.name && v.type) return v.name + ": " + v.type.replace(/[\w$]+\./g, "");
+      // A qualified name by its last part (`OrderStatus` for
+      // `shop.v1.OrderStatus`); a constant such as `"1.0"` stays whole.
+      if (v.name && v.type) return v.name + ": " + v.type.replace(/[A-Za-z_$][\w$]*\./g, "");
       // A field without a type, such as one of an Elixir struct: its name.
       if (typeof v.name === "string" && Array.isArray(v.access) && v.type === undefined) return v.name;
       return Object.keys(v).sort().map(function (k) { return k + ": " + value(v[k]); }).join("; ");

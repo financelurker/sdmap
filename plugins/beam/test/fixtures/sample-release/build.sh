@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 #
 # Builds release/, the part of an OTP release that the otp_release connector
-# reads: two applications of src/ (greeter in Elixir, counter in Erlang),
+# reads: two applications of src/ (greeter in Elixir with a JSON schema in
+# priv/, counter in Erlang),
 # the resource files of three applications that Erlang/OTP and Elixir ship,
 # and the release files. The BEAM files keep only the chunks that
 # mix release keeps.
@@ -29,6 +30,7 @@ done
 cp src/release/start_erl.data "$OUT/releases/"
 cp src/release/sample.rel "$OUT/releases/0.1.0/"
 cp src/greeter/greeter.app "$OUT/lib/greeter-0.1.0/ebin/"
+cp -R src/greeter/priv "$OUT/lib/greeter-0.1.0/"
 cp src/counter/counter.app "$OUT/lib/counter-0.2.0/ebin/"
 
 (cd src/greeter && ERL_COMPILER_OPTIONS=deterministic elixirc --no-docs --no-debug-info \

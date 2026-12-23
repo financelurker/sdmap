@@ -320,6 +320,47 @@ defmodule SdmapSpec.ContractTest do
                )
     end
 
+    test "a dataset carries the data type of its schema, without attributes" do
+      map = with_grpc_parts(example())
+      artifact = Enum.find(map["elements"], &(&1["type"] == "artifact"))
+      message = Enum.find(map["elements"], &(&1["type"] == "data_type"))
+      key = "file - config.json"
+
+      dataset = %{
+        "id" => SdmapSpec.Id.element_id("dataset", artifact["source"], key),
+        "type" => "dataset",
+        "key" => key,
+        "name" => "config.json",
+        "source" => artifact["source"],
+        "parent" => artifact["id"],
+        "layers" => ["files"],
+        "attributes" => %{
+          "contract" => SdmapSpec.Contract.attribute("data", "file", nil, "config.json"),
+          "file" => %{"path" => "config.json"}
+        }
+      }
+
+      carries = %{
+        "type" => "carries",
+        "from" => dataset["id"],
+        "to" => message["id"],
+        "attributes" => %{}
+      }
+
+      map =
+        %{map | "elements" => Enum.sort_by(map["elements"] ++ [dataset], & &1["id"])}
+        |> Map.update!("links", &(&1 ++ [carries]))
+        |> resort()
+
+      assert SdmapSpec.validate(:map, map) == :ok
+
+      j = Enum.find_index(map["links"], &(&1["from"] == dataset["id"]))
+      role = put_in(map, ["links", Access.at(j), "attributes"], %{"role" => "request"})
+
+      assert SdmapSpec.validate(:map, role) ==
+               {:error, [{"/links/#{j}/attributes", "must be empty from a dataset"}]}
+    end
+
     test "report carries and intercepts links between the wrong element types" do
       map = with_grpc_parts(example())
       j = Enum.find_index(map["links"], &(&1["type"] == "exposes"))
@@ -332,7 +373,7 @@ defmodule SdmapSpec.ContractTest do
       assert {:error, errors} = SdmapSpec.validate(:map, carries)
 
       assert {"/links/#{j}",
-              "must lead from an operation to a data_type, or from an interaction to a unit or a data_type"} in errors
+              "must lead from an operation or a dataset to a data_type, or from an interaction to a unit or a data_type"} in errors
 
       intercepts = put_in(map, ["links", Access.at(j), "type"], "intercepts")
       assert {:error, errors} = SdmapSpec.validate(:map, intercepts)

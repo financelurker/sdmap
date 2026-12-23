@@ -76,33 +76,40 @@ defmodule SdmapSpec.Rules.Ui do
     ends ++ fields
   end
 
-  defp link_error(%{"type" => "carries", "attributes" => attributes}, from, to, path) do
-    role? = Map.has_key?(attributes, "role")
+  defp link_error(%{"type" => "carries", "attributes" => attributes}, from, to, path),
+    do: carries_error(from["type"], to["type"], attributes, path)
 
-    case {from["type"], to["type"]} do
-      {"operation", "data_type"} when role? ->
-        []
+  defp link_error(_link, _from, _to, _path), do: []
 
-      {"operation", "data_type"} ->
-        [{path <> "/attributes", "must have a role, not input or output, from an operation"}]
+  defp carries_error("operation", "data_type", attributes, path) do
+    if Map.has_key?(attributes, "role"),
+      do: [],
+      else: [{path <> "/attributes", "must have a role, not input or output, from an operation"}]
+  end
 
-      {"interaction", to_type} when to_type in @data_holders and not role? ->
-        if Map.has_key?(attributes, "input") or Map.has_key?(attributes, "output"),
-          do: [],
-          else: [{path <> "/attributes", "must have input or output"}]
+  defp carries_error("dataset", "data_type", attributes, path) do
+    if attributes == %{}, do: [], else: [{path <> "/attributes", "must be empty from a dataset"}]
+  end
 
-      {"interaction", to_type} when to_type in @data_holders ->
+  defp carries_error("interaction", to_type, attributes, path) when to_type in @data_holders do
+    cond do
+      Map.has_key?(attributes, "role") ->
         [{path <> "/attributes", "must have input or output, not a role, from an interaction"}]
 
-      _ ->
-        [
-          {path,
-           "must lead from an operation to a data_type, or from an interaction to a unit or a data_type"}
-        ]
+      Map.has_key?(attributes, "input") or Map.has_key?(attributes, "output") ->
+        []
+
+      true ->
+        [{path <> "/attributes", "must have input or output"}]
     end
   end
 
-  defp link_error(_link, _from, _to, _path), do: []
+  defp carries_error(_from_type, _to_type, _attributes, path) do
+    [
+      {path,
+       "must lead from an operation or a dataset to a data_type, or from an interaction to a unit or a data_type"}
+    ]
+  end
 
   # At least one of the lists names a field, or the errors of the
   # object as a whole are shown.

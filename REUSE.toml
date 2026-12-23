@@ -19,7 +19,7 @@ SPDX-License-Identifier = "AGPL-3.0-only"
 
 # Data files of the test fixtures, which cannot carry a header.
 [[annotations]]
-path = ["plugins/jar/test/fixtures/file-app/app/resources/**/*.csv", "plugins/jar/test/fixtures/file-app/app/resources/**/*.txt", "plugins/jar/test/fixtures/file-app/app/resources/*.txt"]
+path = ["plugins/jar/test/fixtures/file-app/app/resources/**/*.csv", "plugins/jar/test/fixtures/file-app/app/resources/**/*.txt", "plugins/jar/test/fixtures/file-app/app/resources/*.txt", "plugins/beam/test/fixtures/sample-release/src/greeter/priv/**/*.json", "plugins/beam/test/fixtures/sample-release/release/lib/greeter-0.1.0/priv/**/*.json"]
 SPDX-FileCopyrightText = "2026 financelurker"
 SPDX-License-Identifier = "AGPL-3.0-only"
 

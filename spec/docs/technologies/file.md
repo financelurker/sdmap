@@ -71,6 +71,10 @@ as one built only from a parameter, has no contract.
 patterns of a folder, in the same syntax, sorted, without repeats, such
 as `["{}.csv"]`. A folder without `patterns` stands for any file in it.
 
+**Content:** a `data` contract `carries` the `data_type` of the JSON
+schema that its content follows, if the configuration says which one
+(see [Data types of JSON schemas](../data-model.md#data-types-of-json-schemas)).
+
 **Wildcards:** in matching, `{}` stands for a value of at least one
 character within one segment (a value in a path rarely holds a `/`; an
 analyzer that knows it does writes `**`), `*` for any text within one

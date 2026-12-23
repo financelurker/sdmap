@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The details of a data type of a JSON schema (attribute `json_schema`):
+  its file, kind and fields with their types. A field's type keeps a
+  constant such as `"1.0"` whole; only qualified names are shortened.
+
 - The details of a unit show fields without a type, such as those of an
   Elixir struct, by their names (`id, type, key`).
 
