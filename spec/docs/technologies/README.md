@@ -32,6 +32,7 @@ concrete ones, and when two of them
 | [`sql`](sql.md) | `data`, `call` | `dataset`, `operation` |
 | [`neo4j`](neo4j.md) | `data`, `call` | `dataset`, `operation` |
 | [`schedule`](schedule.md) | `trigger` | `trigger` |
+| [`startup`](startup.md) | `trigger` | `trigger` |
 | [`env`](env.md) | `configuration` | `config_source` |
 | [`jvm_property`](jvm_property.md) | `configuration` | `config_source` |
 | [`argument`](argument.md) | `configuration` | `config_source` |

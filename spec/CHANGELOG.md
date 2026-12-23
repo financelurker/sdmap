@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Technology `startup`: the start of an application as a `trigger`, one
+  per application, in the application's namespace and with the address
+  `start`. The code that runs because the application starts `handles`
+  it, so that what this code does has an entry to be found from.
 - A component that represents several classes runs the methods of each
   of them where a dispatched call is narrowed, and the bean of a Spring
   Data repository represents the classes with the code of its fragments

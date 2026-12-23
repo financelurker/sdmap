@@ -84,7 +84,7 @@ leads in a circle.
 | `operation` | A [contract](#interaction-concepts-and-contracts) of the concept `call`: something code calls and gets an answer from, such as an HTTP method and path, served or requested by the artifact | `artifact` |
 | `channel` | A contract of the concept `message`: a channel of a messaging system, such as a Kafka topic or a JMS queue | `artifact` |
 | `dataset` | A contract of the concept `data`: stored data, such as a database table, the nodes or relationships of a kind in a graph database, a file or a folder of files | `artifact` |
-| `trigger` | A contract of the concept `trigger`: something outside the code that starts it, such as a schedule or a file arriving in a folder | `artifact` |
+| `trigger` | A contract of the concept `trigger`: something outside the code that starts it, such as a schedule, a file arriving in a folder or the start of the application | `artifact` |
 | `db_routine` | A function or procedure stored in a database, as code: it `exposes` the `operation` through which it is called and `reads` and `writes` the tables its body uses | `artifact` |
 | `config_source` | A contract of the concept `configuration`: a way in which the environment gives the artifact a configuration value, such as an environment variable or a file | `artifact` |
 | `data_type` | A data structure that an interface description defines, such as a Protocol Buffers message or enum (later also an OpenAPI or JSON schema); it [represents](#representation-and-views) the code generated for it, and contracts [carry](#links) it | `artifact` |
@@ -639,6 +639,7 @@ the attributes naming files give the full path inside the artifact.
 | `dataset` (technology `sql`) | see [contract keys](#contract-elements) | `contract`; `sql`: `schema_files` (every schema file that creates the table, sorted), and from the first of them `schema_file`, `schema`, `columns` (each with `name` and `type`), `primary_key`, `references` (names of referenced tables) |
 | `template` | the file's path below the classpath root, such as `templates/owners/details.html`; for a file of a web application outside the classpath, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp` | `path`, `size`, `sha256`, `media_type`, `view_name` |
 | `trigger` (technology `schedule`) | see [contract keys](#contract-elements) | `contract`; `schedule`: `cron`, `zone`, `fixed_delay`, `fixed_rate`, `initial_delay`, `time_unit` |
+| `trigger` (technology [`startup`](technologies/startup.md)) | see [contract keys](#contract-elements) | `contract`; one per application, handled by the methods of beans that Spring calls while the application starts |
 | `resource_file` | the file's path, as for `template` | `path`, `size`, `sha256`, `media_type` |
 | `component` | the class name of the bean | `framework` (`spring`), `stereotypes` (as on the class, see below); it `represents` its class, and the bean of a Spring Data repository also the classes with the code of its fragments (see below) |
 | `channel` (technology `kafka`, `amqp` or `jms`) | see [contract keys](#contract-elements) | `contract`; `kafka`: `topic`; `amqp`: `queue`; `jms`: `destination` (as written in the code; a `${…}` placeholder stays as text) |
