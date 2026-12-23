@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Analyzer `java_cli` (`SdmapJavaIo.Cli`): the commands of command line
+  programs written with picocli or Spring Shell (2 and 3) are
+  `operation`s of the technology `cli`, with their options as `argument`
+  contracts that the code running the command `requires`. A command
+  whose class inherits `call()` from a base class is exposed by the
+  methods of the class that override what it calls, such as `doCall()`,
+  so that each command keeps its own code. It reads only what the `jar`
+  analyzer adds, so the order of the other analyzers stays.
+
 - Files arriving as triggers: a folder registered with a `WatchService`
   for `ENTRY_CREATE` or `ENTRY_MODIFY`, and a folder that a scheduled
   method (with the `spring` analyzer's schedule trigger) lists, are

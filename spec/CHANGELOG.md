@@ -389,6 +389,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Technology `cli`: the description of picocli and Spring Shell is exact
+  about which classes and methods are commands (only those without
+  subcommands, also command methods), where options come from
+  (superclasses, mixins, all parameters of a Spring Shell method), which
+  method exposes a command whose class inherits `call()` (the methods of
+  the class that override what it calls, `heuristic: true`), the
+  program's name of a Spring Shell application, and that the exposing
+  code `requires` the options. No change to the schema.
 - `spring.model`: an entry with `source: parameter` is `heuristic` only
   where the analyzer cannot tell whether Spring binds the parameter; the
   name derived from its declared type is certain. No change to the schema.

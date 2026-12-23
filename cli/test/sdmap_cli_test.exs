@@ -175,6 +175,7 @@ defmodule SdmapCliTest do
              {"grpc_spring", "not_applicable"},
              {"html", "ran"},
              {"jar", "ran"},
+             {"java_cli", "not_applicable"},
              {"java_io", "not_applicable"},
              {"jpa", "not_applicable"},
              {"js", "not_applicable"},

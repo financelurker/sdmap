@@ -17,8 +17,9 @@ applications.
 | Plugin | Type | Does |
 |---|---|---|
 | `SdmapJavaIo.Analyzer` | analyzer `java_io` (requires `jar`) | Links methods to the files and folders they read and write |
+| `SdmapJavaIo.Cli` | analyzer `java_cli` (requires `jar`) | Finds the commands of command line programs and their options, see [Command lines](#command-lines) |
 
-It applies to an artifact with a method that calls one of these:
+`java_io` applies to an artifact with a method that calls one of these:
 
 | API | Reads | Writes |
 |---|---|---|
@@ -35,6 +36,7 @@ Only an argument whose declared type can name a file (`String`, `File`,
 Options of a channel count where the code names them at the call; an
 option set built elsewhere is not seen, and the channel then counts as
 read.
+
 
 | Element or link | From |
 |---|---|
@@ -63,6 +65,30 @@ contract, and a classpath name into resource files, is shared with the
 
 Files that one system writes and another one reads meet by their
 patterns: the build joins such contracts with `matches` links.
+
+## Command lines
+
+The command line is an input of a program too. The commands of programs
+written with [picocli](https://picocli.info) or Spring Shell are read from
+the annotations that the `jar` analyzer found, as the technology
+[`cli`](../../spec/docs/technologies/cli.md) describes them, by the
+analyzer `java_cli` (`SdmapJavaIo.Cli`). It applies to an artifact with
+classes or methods annotated by picocli or Spring Shell, and reads only
+what the `jar` analyzer adds, so that the analyzers reading commands
+(`spring`, `ui`) run after it.
+
+| Element or link | From |
+|---|---|
+| `operation` (technology `cli`) | A command: the program's name and the command's words, such as `jbang app install`. picocli: the classes in `subcommands` and the methods annotated with `@Command`, down to those without any; Spring Shell 2: the first `key` of `@ShellMethod`, else the method's name in kebab case; Spring Shell 3: the `command` of `@Command` on the class and the method. Attribute `cli`: `program`, `command`, `options` |
+| `config_source` (technology `argument`) | An option, by its longest name without dashes. picocli: `@Option` fields of the class, its superclasses and its `@Mixin` and `@ArgGroup` fields, or `@Option` and `@Mixin` parameters of a command method; Spring Shell: every parameter, by its `@ShellOption` or `@Option` names, else its name |
+| `exposes` | The code that runs a command → the command: a command method, the class's own `call()` or `run()`, or, where the class inherits it, the methods of the class that override what the inherited one calls (such as `doCall()`), `heuristic: true` |
+| `requires` | The code that runs a command → each of its options, `heuristic: true` |
+
+Both have the application's name (`spring.application.name`) as their
+namespace, or none. A picocli program's name is the `name` of its top
+command; a Spring Shell program's name is the application's name, else
+the artifact's Maven `artifactId`, else its file name without the
+version.
 
 ## License
 

@@ -202,8 +202,15 @@ defmodule SdmapJavaIo.Analyzer do
   defp broken(reason, loc),
     do: Diagnostic.error(:invalid_jar, "cannot read the JAR: #{inspect(reason)}", loc)
 
-  # The artifact's own classes by key, each with its methods by key.
-  defp own_classes(elements, artifact) do
+  @doc """
+  The artifact's own classes (not those of its dependencies) among the
+  `jar` analyzer's elements: the key of each class to the class and its
+  methods by key.
+  """
+  @spec own_classes([Element.t()], Element.t()) :: %{
+          String.t() => %{class: Element.t(), methods: %{String.t() => Element.t()}}
+        }
+  def own_classes(elements, artifact) do
     classes =
       for e <- elements,
           e.type == "unit",
@@ -232,7 +239,12 @@ defmodule SdmapJavaIo.Analyzer do
         do: l.from
   end
 
-  defp classpath_root(artifact) do
+  @doc """
+  Where the artifact's own classes and resources start: `""`, the folder
+  of a Spring Boot JAR or a WAR, or `nil` for an EAR.
+  """
+  @spec classpath_root(Element.t()) :: String.t() | nil
+  def classpath_root(artifact) do
     case artifact.attributes["layout"] do
       "spring-boot" -> "BOOT-INF/classes/"
       "war" -> "WEB-INF/classes/"
@@ -241,7 +253,14 @@ defmodule SdmapJavaIo.Analyzer do
     end
   end
 
-  defp config_files(bytes, entries, prefix) do
+  @doc """
+  The configuration files of a Spring application in the classpath, as
+  `SdmapSpringConfig.Values.read/1` takes them.
+  """
+  @spec config_files(binary(), [Zip.entry()], String.t()) :: [
+          %{path: String.t(), entry: String.t(), content: binary()}
+        ]
+  def config_files(bytes, entries, prefix) do
     for e <- entries,
         String.starts_with?(e.name, prefix),
         path = String.replace_prefix(e.name, prefix, ""),

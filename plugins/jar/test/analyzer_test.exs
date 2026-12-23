@@ -18,6 +18,8 @@ defmodule SdmapJar.AnalyzerTest do
   @events Path.expand("fixtures/events-app/events-app.jar", __DIR__)
   @files_golden Path.expand("golden/file-app.jsonl", __DIR__)
   @files Path.expand("fixtures/file-app/file-app.jar", __DIR__)
+  @cli_golden Path.expand("golden/cli-app.jsonl", __DIR__)
+  @cli Path.expand("fixtures/cli-app/cli-app.jar", __DIR__)
   @grpc_golden Path.expand("golden/grpc-app.jsonl", __DIR__)
   @grpc Path.expand("fixtures/grpc-app/grpc-app.jar", __DIR__)
   @spring_grpc_golden Path.expand("golden/spring-grpc-app.jsonl", __DIR__)
@@ -245,6 +247,16 @@ defmodule SdmapJar.AnalyzerTest do
     if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@files_golden, actual)
 
     assert actual == File.read!(@files_golden),
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the command line app" do
+    {:ok, contribution} = Analyzer.analyze(input(File.read!(@cli)))
+    actual = canonical(contribution)
+
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@cli_golden, actual)
+
+    assert actual == File.read!(@cli_golden),
            "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
