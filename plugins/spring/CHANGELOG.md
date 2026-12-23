@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The bean of a Spring Data repository also `represents` the classes with
+  the code of its fragments (`SdmapSpring.Fragments`), found by Spring
+  Data's rule: the name of the fragment's interface or of the repository
+  and the postfix `Impl`, or the one that
+  `@EnableJpaRepositories(repositoryImplementationPostfix = …)` sets. A
+  method of such a class that replaces a method of another interface of
+  the repository `implements` it, `via` the repository. A call on the
+  repository now leads into that code: the web map opens it instead of
+  ending with "no code in the map", and `query impact` names its effects
+  for sure and the entries that set off a fragment's method.
 - The classes and beans of all `jar` sources of a map count for each of
   them: an `injects` link leads to a class of another source, its `points`
   name the beans of any source that arrive there, and super types and

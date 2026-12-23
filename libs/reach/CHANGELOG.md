@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Dispatch` lets a bean that represents several classes run
+  the methods of each of them: where a call may be made on one of them
+  (a bean of the injection point, the receiver or a class below it), the
+  others count too. A call on the bean of a Spring Data repository so
+  reaches the code of its fragments, which do not implement the
+  repository interface.
 - `SdmapReach.Dispatch` follows two more objects: a reference to a method
   of the object it is called on (`Port::run`) runs on what the call that
   gets the reference is made on, and a parameter of a lambda's body is a

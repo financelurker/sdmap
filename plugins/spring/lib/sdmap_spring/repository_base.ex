@@ -90,7 +90,12 @@ defmodule SdmapSpring.RepositoryBase do
   defp serves?("", _repository), do: true
   defp serves?(package, repository), do: String.starts_with?(repository, package <> ".")
 
-  defp packages(annotation, class) do
+  @doc """
+  The package prefixes that an `@EnableJpaRepositories` annotation on
+  `class` holds for, sorted: those it names, else the package of the class.
+  """
+  @spec packages(map(), Element.t()) :: [String.t()]
+  def packages(annotation, class) do
     named =
       Enum.filter(
         Java.values(annotation, "basePackages") ++ Java.values(annotation, "value"),

@@ -33,7 +33,11 @@ defmodule SdmapReach.Dispatch do
       A point without `beans` narrows nothing. Without a point, if the
       class gets the field's type injected, the field holds beans: only
       classes that a `component` represents, and no lambdas. A narrowing
-      that leaves no target does not apply.
+      that leaves no target does not apply. A bean that represents several
+      classes, as the bean of a Spring Data repository represents its
+      interface and the classes with the code of its fragments, runs the
+      methods of each of them: those classes count wherever the interface
+      does.
     * **Type arguments.** If the field's generic type gives the receiver
       type arguments (`Converter<String, Integer>`), a class that
       implements or extends the receiver with other ones is left out.
@@ -66,6 +70,7 @@ defmodule SdmapReach.Dispatch do
           classes: %{String.t() => Element.t()},
           children: %{String.t() => [String.t()]},
           beans: MapSet.t(String.t()),
+          together: %{String.t() => [String.t()]},
           injects: MapSet.t({String.t(), String.t()}),
           points: %{{String.t(), String.t(), String.t()} => [String.t()] | nil},
           functions: %{String.t() => Element.t()},
@@ -97,13 +102,22 @@ defmodule SdmapReach.Dispatch do
 
     children = children(classes, by_id, links)
 
-    beans =
+    represented =
       for l <- links,
           l.type == "represents",
           match?(%Element{type: "component"}, by_id[l.from]),
           match?(%Element{type: "unit"}, by_id[l.to]),
-          into: MapSet.new(),
-          do: l.to
+          do: {l.from, l.to}
+
+    beans = MapSet.new(represented, &elem(&1, 1))
+
+    # The other classes that the bean of each class represents, sorted.
+    together =
+      for {_bean, [_, _ | _] = ids} <- Enum.group_by(represented, &elem(&1, 0), &elem(&1, 1)),
+          keys = ids |> Enum.map(&by_id[&1].key) |> Enum.sort(),
+          key <- keys,
+          into: %{},
+          do: {key, keys -- [key]}
 
     injects = for l <- links, l.type == "injects", into: MapSet.new(), do: {l.from, l.to}
 
@@ -120,6 +134,7 @@ defmodule SdmapReach.Dispatch do
       classes: classes,
       children: children,
       beans: beans,
+      together: together,
       injects: injects,
       points: points,
       functions: for(%Element{type: "function"} = m <- elements, into: %{}, do: {m.key, m}),
@@ -220,12 +235,17 @@ defmodule SdmapReach.Dispatch do
 
   defp exact(index, key, owners, lambdas) do
     case index.classes[key] do
-      %Element{} = class ->
-        with %Element{} = m <- nearest(index, key, owners), do: {class, m}
+      %Element{} ->
+        Enum.find_value(with_together(index, [key]), &run(index, &1, owners))
 
       nil ->
         if MapSet.member?(lambdas, key), do: {nil, index.functions[key]}
     end
+  end
+
+  # A class with the method among `owners` that its objects run, if any.
+  defp run(index, key, owners) do
+    with %Element{} = m <- nearest(index, key, owners), do: {index.classes[key], m}
   end
 
   # The class of the object of a call on `this`: `this`, else the
@@ -284,7 +304,7 @@ defmodule SdmapReach.Dispatch do
     owners = for m <- methods, code?(m), into: %{}, do: {owner_key(index, m), m}
 
     found =
-      for key <- Enum.uniq([receiver | descendants(index, receiver)]),
+      for key <- with_together(index, [receiver | descendants(index, receiver)]),
           class = index.classes[key],
           possible?(index, class, beans?, receiver, args),
           m = nearest(index, class.key, owners),
@@ -298,6 +318,11 @@ defmodule SdmapReach.Dispatch do
       {if(c, do: c.key, else: owner_key(index, m)), m.key}
     end)
   end
+
+  # The classes and those that their beans represent besides them, each
+  # once.
+  defp with_together(index, keys),
+    do: Enum.uniq(keys ++ Enum.flat_map(keys, &Map.get(index.together, &1, [])))
 
   # ---- Calls of a method ----
 

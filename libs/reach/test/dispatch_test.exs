@@ -137,6 +137,46 @@ defmodule SdmapReach.DispatchTest do
     assert length(targets(m, [points(m, [%{"field" => "other", "beans" => ["x.Mail"]}])])) == 2
   end
 
+  test "a bean that represents an interface and a class runs the methods of the class" do
+    m = map()
+
+    # A repository whose bean also represents the class with the code of
+    # its fragment; the class does not implement the repository.
+    repository = class("x.Repository", %{"kind" => "interface", "interfaces" => ["x.Notifier"]})
+    code = class("x.RepositoryImpl")
+    send = method(code, "send")
+    bean = Element.new("component", "s", "x.Repository", name: "Repository")
+    represents = for c <- [repository, code], do: Link.new("represents", bean.id, c.id)
+
+    m = %{
+      m
+      | elements: [repository, code, send, bean | m.elements],
+        links: represents ++ m.links,
+        implementations: Map.update!(m.implementations, m.send.id, &[send | &1])
+    }
+
+    target = {"x.RepositoryImpl", "x.RepositoryImpl#send()V"}
+
+    # At an injection point, which names the bean by its interface.
+    point = [%{"field" => "notifier", "beans" => ["x.Repository"]}]
+    assert targets(m, [points(m, point)]) == [target]
+
+    # Below a receiver, and where the field holds beans.
+    assert targets(m, [], Map.put(call_node(), "receiver", "x.Repository")) == [target]
+
+    assert targets(m, [Link.new("injects", m.svc.id, m.notifier.id)]) == [
+             {"x.Mail", "x.Mail#send()V"},
+             target,
+             {"x.Sms", "x.Sms#send()V"}
+           ]
+
+    # Without the second link, the bean has no code: the point narrows
+    # nothing, and the class is not among the targets.
+    m = %{m | links: m.links -- [List.last(represents)]}
+    assert target not in targets(m, [points(m, point)])
+    assert targets(m, [], Map.put(call_node(), "receiver", "x.Repository")) == []
+  end
+
   test "a method of a super class takes the points of the classes below it" do
     m = map()
     sub = class("x.SubSvc", %{"super" => "x.Svc"})
