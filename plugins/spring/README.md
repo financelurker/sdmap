@@ -66,9 +66,12 @@ bundled libraries of the artifact's own Maven group.
 
 Mappings are inherited from the artifact's own interfaces and super
 classes, as Spring does it, for example from interfaces generated from an
-OpenAPI description. If such an interface or base class lives in a module
-JAR whose map is bundled with `sdmap` (`"include": "bundle"`), the
-analyzer finds it there too, and also injections of the module's beans.
+OpenAPI description. If such an interface or base class lives in another
+`jar` source of the map, or in a module JAR whose map is bundled with
+`sdmap` (`"include": "bundle"`), the analyzer finds it there too. The
+beans of all `jar` sources of the map count where a class gets a bean
+injected: an `injects` link leads to the class of another source, and its
+`points` name the beans of any source that arrive there.
 
 In a WAR without Spring Boot, the analyzer reads `WEB-INF/web.xml`: the
 URL pattern of the only `DispatcherServlet` mapping (such as `/app/*`)

@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The classes and beans of all `jar` sources of a map count for each of
+  them: an `injects` link leads to a class of another source, its `points`
+  name the beans of any source that arrive there, and super types and
+  annotation classes are found in another source too. Before, a class that
+  got a bean of another module injected had no link to it.
 - `reads`, `writes` and `requests` links to tables, graph data and
   routines carry `lines` where the access is made at a call in the code:
   `JdbcTemplate`, `NamedParameterJdbcTemplate`, `JdbcClient`,

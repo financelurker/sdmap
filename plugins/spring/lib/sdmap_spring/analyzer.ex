@@ -372,7 +372,7 @@ defmodule SdmapSpring.Analyzer do
       SdmapSdk.Analyzer.map_nested(input, sources, "sources", & &1.id, fn source, input ->
         step = &input.progress.(&1, @steps, "steps")
         step.(0)
-        java = Java.index(artifacts[source.id], input.elements)
+        java = Java.index(artifacts[source.id], input.elements, Enum.map(sources, & &1.id))
         analyze_artifact(java, input.read, limits, input.links, input.elements, step)
       end)
 

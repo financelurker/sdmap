@@ -39,6 +39,25 @@ defmodule SdmapJar.TestHelper do
     }
   end
 
+  @doc "An analyzer input with a jar source for each `{id, bytes}`."
+  def inputs(sources) do
+    %{
+      input(<<>>)
+      | sources:
+          for {id, bytes} <- sources do
+            sha = SdmapSpec.Id.digest(bytes)
+
+            %SdmapSdk.Analyzer.SnapshotSource{
+              id: id,
+              type: "jar",
+              mode: :pinned,
+              items: [%{key: "artifact", sha256: sha, size: byte_size(bytes), revision: sha}]
+            }
+          end,
+        read: fn id, "artifact" -> {:ok, Map.new(sources)[id]} end
+    }
+  end
+
   @doc "Builds a ZIP in memory from `{name, content}` pairs with :zip."
   def zip(files) do
     {:ok, {_, bytes}} =

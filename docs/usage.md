@@ -203,6 +203,11 @@ their `map.json` as sources of type `sdmap`: the bundled libraries then
 refer to the modules' maps, or contain their elements. See
 [`plugins/map_references`](../plugins/map_references/).
 
+To follow an entry of the product into its modules, down to the tables
+and services they use, list the module JARs as `jar` sources of one map
+instead, or name the Maven project: calls and injections then lead from
+one module to the other.
+
 ## Cache
 
 The build keeps what it found in a cache, `sdmap/cache` (set another folder

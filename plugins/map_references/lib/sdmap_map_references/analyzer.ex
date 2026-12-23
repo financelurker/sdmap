@@ -48,12 +48,17 @@ defmodule SdmapMapReferences.Analyzer do
   @impl true
   def provides,
     do: [
+      "calls",
       "unit",
+      "copies",
       "exposes:java",
+      "implements",
       "library.map",
       "function",
       "operation:java",
-      "namespace"
+      "overrides",
+      "namespace",
+      "references"
     ]
 
   @impl true

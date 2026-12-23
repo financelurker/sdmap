@@ -36,3 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `include` `bundle` bundles the referenced map's elements below the
   library.
 - The analyzer applies when there is a source of type `sdmap`.
+
+### Fixed
+
+- A map bundled with `"include": "bundle"` whose code has `calls`,
+  `copies`, `implements`, `overrides` or `references` links no longer
+  stops the analyzer with `invalid_contribution`: it provides these links.

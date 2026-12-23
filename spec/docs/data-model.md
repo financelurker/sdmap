@@ -1140,6 +1140,14 @@ implement it link to it. If another source of the map holds the type as
 a class of its own, with every one of these methods, the links lead to
 those methods instead, and the type is not repeated.
 
+The sources that hold the code of one application, such as the JARs of
+its modules, are one code base for these links: a call that names a class
+of another source leads to the method there, a method that a class
+inherits from a class of another source is the method declared there and
+no inherited method, and a method overrides or implements a method of
+another source. A class that several sources hold counts for the first
+source by id.
+
 A lambda or method reference implements the method of a functional
 interface without being declared in a class that implements it, as in
 `Greeting g = () -> "hi"` or `Greeting g = this::name`. Its link is

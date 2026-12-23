@@ -167,6 +167,29 @@ defmodule SdmapMapReferences.AnalyzerTest do
              )
   end
 
+  test "provides every type of link that bundled Java code has" do
+    map = module_map()
+    [%{"from" => impl} | _] = map["links"]
+    api = Enum.find(map["elements"], &(&1["key"] == "org.example.api.OwnerApi"))["id"]
+    key = &"org.example.api.Impl##{&1}()V"
+    [a, b] = for name <- ["a", "b"], do: Element.new("function", "jar", key.(name), parent: impl)
+    copied = %{"fields" => [%{"from" => "id", "to" => "id"}], "methods" => []}
+
+    links = [
+      Link.new("copies", impl, api, copied)
+      | for(type <- ~w(calls implements overrides references), do: Link.new(type, a.id, b.id))
+    ]
+
+    elements = Enum.sort_by(map["elements"] ++ Enum.map([a, b], &Element.to_json/1), & &1["id"])
+    map = %{map | "elements" => elements, "links" => Enum.map(links, &Link.to_json/1)}
+    c = analyze(product(), [source("module", map, "bundle")])
+    types = c.links |> Enum.map(& &1.type) |> Enum.sort()
+
+    assert c.diagnostics == []
+    assert types == ~w(calls copies implements overrides references)
+    assert types -- Analyzer.provides() == []
+  end
+
   test "a map whose elements would get the same id is only referenced" do
     map = module_map()
     [artifact | _] = for e <- map["elements"], e["type"] == "artifact", do: e

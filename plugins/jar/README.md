@@ -40,6 +40,25 @@ conditions where they can be named, loops, exception regions; see the
 [data model](../../spec/docs/data-model.md#control-flow)). It makes the map
 larger; the option `"control_flow": false` leaves it out.
 
+## An application of several modules
+
+List every module JAR as a `jar` source of one map; the
+[`maven`](../maven/) connector does so for the built modules of a Maven
+project. Each source is analyzed on its own; then the analyzer joins them
+over the classes of all sources (`SdmapJar.Across`):
+
+- A call that names a class of another source gets its `calls` link to
+  the method there, resolved as the JVM resolves it and with `dispatch`
+  as inside one JAR. That includes the getters and setters of the model
+  classes of another module.
+- A method that a class inherits from a class of another source is the
+  method declared there, not an inherited method without code.
+- A method that overrides or implements a method of another source gets
+  its `overrides` or `implements` link.
+
+A class that several sources hold counts for the first source by id. A
+map with one `jar` source is analyzed as before.
+
 ## Test fixture
 
 `test/fixtures/sample-app/` holds a small Spring-style app, a bundled

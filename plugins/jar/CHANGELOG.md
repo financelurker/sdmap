@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `jar` sources of one map are joined: a call that names a class of
+  another source gets its `calls` link to the method there, with
+  `dispatch` and, in the control flow, the method and `receiver` as inside
+  one JAR; a method inherited from a class of another source is the method
+  declared there; and a method that overrides or implements a method of
+  another source gets its link. Entries of one module then lead to what
+  another module does. A class that several sources hold counts for the
+  first source by id.
 - Control flows name the object each call is made on and what each
   parameter is given (`on` and `from`), so that outputs can tell which
   value goes into which object.

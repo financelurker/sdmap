@@ -612,24 +612,7 @@ defmodule SdmapJar.AnalyzerTest do
 
   test "leads calls of a library's interface to another source that holds it" do
     sources = [{"api", File.read!(@external_api)}, {"app", File.read!(@external_app)}]
-
-    input = %{
-      input(<<>>)
-      | sources:
-          for {id, bytes} <- sources do
-            sha = SdmapSpec.Id.digest(bytes)
-
-            %SdmapSdk.Analyzer.SnapshotSource{
-              id: id,
-              type: "jar",
-              mode: :pinned,
-              items: [%{key: "artifact", sha256: sha, size: byte_size(bytes), revision: sha}]
-            }
-          end,
-        read: fn id, "artifact" -> {:ok, Map.new(sources)[id]} end
-    }
-
-    {:ok, c} = Analyzer.analyze(input)
+    {:ok, c} = Analyzer.analyze(inputs(sources))
     by_id = Map.new(c.elements, &{&1.id, &1})
 
     assert [%{source: "api"} = gateway] =
@@ -647,6 +630,101 @@ defmodule SdmapJar.AnalyzerTest do
 
     assert 2 == Enum.count(c.links, &(&1.type == "implements" and &1.to == charge.id))
     assert Enum.all?(c.links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
+  end
+
+  @core {"core", File.read!(Path.expand("fixtures/modules/modules-core.jar", __DIR__))}
+  @web {"web", File.read!(Path.expand("fixtures/modules/modules-web.jar", __DIR__))}
+  @modules_golden Path.expand("golden/modules.jsonl", __DIR__)
+  @show "io.sdmap.modules.web.NoticeController#show(Ljava/lang/String;)Ljava/lang/String;"
+  @find "io.sdmap.modules.core.Notices#find(Ljava/lang/String;)Lio/sdmap/modules/core/Notice;"
+  @title "io.sdmap.modules.core.Notice#getTitle()Ljava/lang/String;"
+  @stamp "io.sdmap.modules.core.Base#stamp(Ljava/lang/String;)Ljava/lang/String;"
+  @page "io.sdmap.modules.core.Base#page(Ljava/lang/String;)Ljava/lang/String;"
+  @seen "#seen(Ljava/lang/String;)V"
+
+  # The links of a type, as the source and key of both ends.
+  defp ends(contribution, type) do
+    by_id = Map.new(contribution.elements, &{&1.id, {&1.source, &1.key}})
+    for %Link{type: ^type} = l <- contribution.links, do: {by_id[l.from], by_id[l.to]}
+  end
+
+  test "matches the golden file for the two modules" do
+    {:ok, contribution} = Analyzer.analyze(inputs([@core, @web]))
+    actual = canonical(contribution)
+
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@modules_golden, actual)
+
+    assert actual == File.read!(@modules_golden),
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "links calls to the methods of another source, in the order of the code" do
+    {:ok, c} = Analyzer.analyze(inputs([@core, @web]))
+
+    assert c |> calls_by_key() |> Enum.filter(&(elem(&1, 0) == @show)) |> Enum.sort() == [
+             {@show, @page, %{"order" => 3, "dispatch" => true}},
+             {@show, @stamp, %{"order" => 2}},
+             {@show, @title, %{"order" => 1, "dispatch" => true}},
+             {@show, @find, %{"order" => 0, "dispatch" => true}}
+           ]
+
+    assert {{"web", @show}, {"core", @find}} in ends(c, "calls")
+    show = Enum.find(c.elements, &(&1.key == @show))
+
+    assert for(
+             %{"kind" => "call"} = node <- show.attributes["control_flow"]["nodes"],
+             do: Map.take(node, ["method", "dispatch", "receiver"])
+           ) == [
+             %{"method" => @find, "dispatch" => true},
+             %{"method" => @title, "dispatch" => true},
+             %{"method" => @stamp},
+             %{
+               "method" => @page,
+               "dispatch" => true,
+               "receiver" => "io.sdmap.modules.web.NoticeController"
+             }
+           ]
+  end
+
+  test "leaves out an inherited method that another source declares" do
+    {:ok, alone} = Analyzer.analyze(inputs([@web]))
+    {:ok, c} = Analyzer.analyze(inputs([@core, @web]))
+    inherited = String.replace(@page, "core.Base", "web.NoticeController")
+
+    assert Enum.any?(alone.elements, &(&1.key == inherited))
+    refute Enum.any?(c.elements, &is_map_key(&1.attributes, "inherited"))
+    assert Enum.all?(c.links, &(&1.from != &1.to))
+  end
+
+  test "links a method to the method of another source that it implements" do
+    {:ok, c} = Analyzer.analyze(inputs([@core, @web]))
+
+    assert {{"web", "io.sdmap.modules.web.LogAudit" <> @seen},
+            {"core", "io.sdmap.modules.core.Audit" <> @seen}} in ends(c, "implements")
+  end
+
+  test "a class that several sources hold counts for the first source by id" do
+    {_, core} = @core
+    {:ok, c} = Analyzer.analyze(inputs([@web, {"b", core}, {"a", core}]))
+
+    sources =
+      for {{"web", _}, {source, _}} <- ends(c, "calls") ++ ends(c, "implements"),
+          uniq: true,
+          do: source
+
+    assert sources == ["a"]
+  end
+
+  test "the result does not depend on the order of the sources" do
+    sources = [@core, @web, {"copy", elem(@core, 1)}]
+
+    [first | others] =
+      for a <- sources, b <- sources -- [a], c <- sources -- [a, b] do
+        {:ok, contribution} = Analyzer.analyze(inputs([a, b, c]))
+        canonical(contribution)
+      end
+
+    assert Enum.all?(others, &(&1 == first))
   end
 
   test "names the class bodies of enum constants after the constants" do

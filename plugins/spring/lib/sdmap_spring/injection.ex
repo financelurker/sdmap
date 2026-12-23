@@ -101,28 +101,45 @@ defmodule SdmapSpring.Injection do
   @spec injects(Java.t(), [Element.t()]) :: [Link.t()]
   def injects(java, classes) do
     beans = Enum.filter(classes, &(Beans.stereotypes(java, &1) != []))
-    index = index(java, beans)
     bean_ids = MapSet.new(beans, & &1.id)
 
-    for class <- classes,
-        {type, points} <- injected(java, index, class, MapSet.member?(bean_ids, class.id)),
+    injected =
+      for class <- classes,
+          {points, others} = places(java, class, MapSet.member?(bean_ids, class.id)),
+          points != [] or others != [],
+          do: {class, points, others}
+
+    # The beans of the other sources are looked at only where a class of
+    # this one gets something injected.
+    index =
+      if injected == [],
+        do: %{},
+        else: index(java, beans ++ Enum.filter(java.others, &(Beans.stereotypes(java, &1) != [])))
+
+    for {class, points, others} <- injected,
+        {type, points} <- injected(index, class, points, others),
         target = java.types[type],
         target != nil and target.id != class.id,
         attributes = if(points == [], do: %{}, else: %{"points" => points}),
         do: Link.new("injects", class.id, target.id, attributes)
   end
 
-  # The types a class gets injected, sorted, each with the points of the
-  # link.
-  defp injected(java, index, class, bean?) do
+  # Where a class gets beans injected: its points, and for a bean the
+  # types it gets without holding them in a field.
+  defp places(java, class, true), do: {points(java, class, true), other_types(java, class)}
+  defp places(java, class, false), do: {points(java, class, false), []}
+
+  # The types a class gets injected at its points and otherwise, sorted,
+  # each with the points of the link.
+  defp injected(index, class, points, others) do
     at_points =
-      for point <- points(java, class, bean?),
+      for point <- points,
           {generic, mode} = wanted(generic(point)),
           {type, arguments} = Java.type_arguments(generic),
           typed = fitting(Map.get(index, type, []), class, type, arguments),
           do: {type, entry(point, arriving(typed, point, mode))}
 
-    others = if bean?, do: for(type <- other_types(java, class), do: {type, nil}), else: []
+    others = for type <- others, do: {type, nil}
 
     (at_points ++ others)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))

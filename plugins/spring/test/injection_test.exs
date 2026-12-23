@@ -77,6 +77,29 @@ defmodule SdmapSpring.InjectionTest do
     assert points[{"MapperDecorator", "Mapper"}] == %{"delegate" => ["MapperImpl_"]}
   end
 
+  test "the beans of the other jar sources arrive at the points of a class" do
+    input = modules()
+    {:ok, c} = Analyzer.analyze(input)
+    where = Map.new(input.elements, &{&1.id, {&1.source, String.replace(&1.key, ~r/^.*\./, "")}})
+
+    assert for(
+             %Link{type: "injects"} = l <- c.links,
+             do: {where[l.from], where[l.to], l.attributes}
+           )
+           |> Enum.sort() == [
+             {{"core", "StoredNotices"}, {"core", "Audit"},
+              %{
+                "points" => [%{"field" => "audit", "beans" => ["io.sdmap.modules.web.LogAudit"]}]
+              }},
+             {{"web", "NoticeController"}, {"core", "Notices"},
+              %{
+                "points" => [
+                  %{"field" => "notices", "beans" => ["io.sdmap.modules.core.StoredNotices"]}
+                ]
+              }}
+           ]
+  end
+
   test "a bean that code makes has the class the code returns" do
     points = points()
 
