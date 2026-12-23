@@ -50,7 +50,12 @@ defmodule SdmapGrpcJava.Messages do
   defp steps(_attributes, _builders, _lookup), do: []
 
   defp walking(attributes),
-    do: for(%{"kind" => kind} = s <- attributes["steps"] || [], kind != "creation", do: s)
+    do:
+      for(
+        %{"kind" => kind} = s <- attributes["steps"] || [],
+        kind in ["iteration", "mechanics"],
+        do: s
+      )
 
   # What a method of a message's builder does: `setName` sets `name`.
   defp field(key, builders) when is_binary(key) do

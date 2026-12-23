@@ -283,6 +283,56 @@ defmodule SdmapSpecTest do
       end
     end
 
+    test "check the operators of a chain" do
+      map = example(:map)
+      [element | rest] = map["elements"]
+
+      flow = %{
+        "nodes" => List.duplicate(%{"kind" => "merge"}, 6),
+        "edges" => [],
+        "regions" => [],
+        "truncated" => false
+      }
+
+      check = fn more ->
+        step = %{"layer" => "java", "kind" => "chain", "nodes" => [1, 2, 3]}
+        added = %{"control_flow" => flow, "steps" => [Map.merge(step, more)]}
+        element = update_in(element, ["attributes"], &Map.merge(&1, added))
+        SdmapSpec.validate(:map, %{map | "elements" => [element | rest]})
+      end
+
+      operator = %{
+        "node" => 3,
+        "nodes" => [2],
+        "does" => "call_and_wait_at_once",
+        "limit" => 4,
+        "receives" => "one",
+        "elements" => "many",
+        "type" => "p.Price"
+      }
+
+      failing = %{"node" => 3, "does" => "on_error_return", "error" => "Late", "fails" => true}
+      chain = %{"elements" => "optional", "later" => true, "type" => "p.Order"}
+
+      assert check.(Map.put(chain, "operators", [operator, failing, %{"node" => 3}])) == :ok
+
+      for broken <- [
+            %{operator | "does" => "flatMap"},
+            %{operator | "limit" => -1},
+            %{operator | "receives" => "none"},
+            Map.delete(operator, "node")
+          ],
+          do: assert({:error, [_ | _]} = check.(Map.put(chain, "operators", [broken])))
+
+      assert {:error, [_ | _]} = check.(chain)
+      assert {:error, [_ | _]} = check.(%{"operators" => [operator]})
+
+      for outside <- [%{operator | "node" => 4}, %{operator | "nodes" => [0]}] do
+        assert {:error, [{"/elements/0/attributes/steps/0/operators/0", _}]} =
+                 check.(Map.put(chain, "operators", [outside]))
+      end
+    end
+
     test "report unsorted elements, unknown references and circles" do
       map = example(:map)
       [a, b | rest] = map["elements"]

@@ -341,12 +341,19 @@
         "additionalProperties": false,
         "properties": {
           "layer": {"$ref": "#/$defs/name"},
-          "kind": {"enum": ["creation", "iteration", "mechanics"]},
+          "kind": {"enum": ["chain", "creation", "iteration", "mechanics"]},
           "nodes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/flow_index"}},
           "head": {"$ref": "#/$defs/flow_index"},
           "type": {"$ref": "#/$defs/text"},
           "result": {"$ref": "#/$defs/text"},
           "copy": {"const": true},
+          "elements": {"enum": ["many", "optional", "one"]},
+          "later": {"const": true},
+          "operators": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"$ref": "#/$defs/chain_operator"}
+          },
           "parts": {
             "type": "array",
             "minItems": 1,
@@ -423,8 +430,39 @@
           {
             "if": {"properties": {"kind": {"const": "creation"}}},
             "then": {"required": ["parts"]}
+          },
+          {
+            "if": {"properties": {"kind": {"const": "chain"}}},
+            "then": {"required": ["elements", "operators"]}
           }
         ]
+      }
+    },
+    "chain_operator": {
+      "type": "object",
+      "required": ["node"],
+      "additionalProperties": false,
+      "properties": {
+        "node": {"$ref": "#/$defs/flow_index"},
+        "nodes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/flow_index"}},
+        "does": {
+          "enum": [
+            "also_each", "also_on_error", "also_when_done", "batch", "call_and_wait",
+            "call_and_wait_at_once", "call_and_wait_for_many", "call_and_wait_in_order",
+            "check_all", "check_any", "check_none", "collect", "collect_list", "collect_map",
+            "collect_set", "combine", "count", "drop_duplicates", "expand", "for_each",
+            "give_up_after", "group_by", "if_none", "if_none_instead", "join_text", "keep_if",
+            "on_error_instead", "on_error_return", "on_error_turn_into", "remove_if", "retry",
+            "skip_first", "sort", "sort_by", "start", "start_and_wait", "take_any", "take_first",
+            "take_largest", "take_smallest", "transform", "when_done", "when_done_return"
+          ]
+        },
+        "limit": {"type": "integer", "minimum": 0},
+        "error": {"$ref": "#/$defs/text"},
+        "fails": {"const": true},
+        "receives": {"enum": ["many", "one"]},
+        "elements": {"enum": ["many", "none", "one", "optional"]},
+        "type": {"$ref": "#/$defs/text"}
       }
     },
     "creation_set": {

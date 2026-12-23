@@ -293,87 +293,135 @@ defmodule SdmapWebmap.ActivityTest do
     end
   end
 
-  test "collections that run a lambda for each element, and bound method references, are blocks" do
-    {e, body} = with_lambda(env(), "lambda$m$0", 2)
-    stream = "java.util.stream.Stream#"
-    repo = e.by_key["com.x.Repo"]
+  # The step `chain` of a language that nobody knows.
+  defp chain(nodes, operators, more \\ %{}) do
+    %{"layer" => "x", "kind" => "chain", "nodes" => nodes, "elements" => "many"}
+    |> Map.put("operators", operators)
+    |> Map.merge(more)
+  end
 
-    save =
-      Element.new("function", "s", "com.x.Repo#save(Lcom/x/Item;)Lcom/x/Item;",
-        name: "save(Item)",
-        parent: repo.id
+  test "a chain of operators is one pipeline, whatever language wrote it" do
+    {e, body} = with_lambda(env(), "lambda$m$0", 2)
+
+    flow =
+      straight([
+        call("lang/list#each/1", 1),
+        %{"kind" => "read", "class" => "com.x.Svc", "field" => "limit", "line" => 1},
+        ref(body.key, 2),
+        call("lang/list#only/2", 2),
+        %{"kind" => "call", "method" => "lang/list#x/2", "arguments" => ["7", nil], "line" => 3},
+        call("lang/list#all/1", 3)
+      ])
+
+    item = %{"elements" => "many", "type" => "com.x.Item"}
+
+    steps =
+      chain(
+        [1, 2, 3, 4, 5, 6],
+        [
+          Map.merge(item, %{"node" => 4, "nodes" => [2, 3], "does" => "keep_if"}),
+          %{"node" => 5},
+          %{"node" => 6, "does" => "collect_list", "type" => "a.List<com.x.Item$Id>"}
+        ],
+        %{"type" => "com.x.Item", "later" => true}
       )
 
-    e = %{e | by_key: Map.put(e.by_key, save.key, save), by_id: Map.put(e.by_id, save.id, save)}
-
-    flow =
-      straight([
-        # new TreeMap(); items.removeIf(i -> …)
-        %{"kind" => "create", "class" => "java.util.TreeMap", "line" => 1},
-        ref(body.key, 2),
-        call("java.util.List#removeIf(Ljava/util/function/Predicate;)Z", 2),
-        # items.stream().map(repo::save).toList()
-        call("java.util.List#stream()Ljava/util/stream/Stream;", 3),
-        %{"kind" => "read", "class" => "com.x.Svc", "field" => "repo", "line" => 3},
-        call("java.util.Objects#requireNonNull(Ljava/lang/Object;)Ljava/lang/Object;", 3),
-        ref(save.key, 3),
-        call(stream <> "map(Ljava/util/function/Function;)Ljava/util/stream/Stream;", 3),
-        call(stream <> "toList()Ljava/util/List;", 3)
-      ])
-
+    inner = %{chain([4], [%{"node" => 4}]) | "layer" => "w"}
     lambda_key = Activity.key(body, e)
 
-    # The creation stays outside; removeIf ends its block; repo::save
-    # does not split the stream.
-    assert [
-             _,
-             ["internal", 1, nil, nil, [], [], [["new TreeMap()"], [], _, []]],
-             [
-               "pipeline",
-               2,
-               "↻ for each element",
-               nil,
-               [],
-               [],
-               ["…", [["remove if", [["lam", "λ:2"]], _, "boolean", nil, ^lambda_key | _]], [], _]
-             ],
-             [
-               "pipeline",
-               3,
-               "↻ for each Item",
-               nil,
-               [],
-               [],
-               [
-                 "Item [*]",
-                 [
-                   ["transform with", [["ref", "save()"]], "RepoBean.save(Item)", "Item [*]" | _],
-                   ["collect into a list", [], "", "List<Item>" | _]
-                 ],
-                 [],
-                 "stream"
-               ]
-             ],
-             _
-           ] = Activity.build(method(flow, mechanics(6)), e, 10)["nodes"]
+    # The inner chain is part of the outer one.
+    assert [_, node, _] =
+             Activity.build(method(flow, %{"steps" => [steps, inner]}), e, 10)["nodes"]
 
+    assert ["pipeline", 1, "↻ for each Item, as it arrives", nil, ["limit"], [], data] = node
+
+    assert [
+             "Item [*]",
+             [
+               ["keep if", [["lam", "λ:2"]], _, "Item [*]", nil, ^lambda_key, nil, _],
+               ["x/2", [["const", "7"]], "", "…", "code", nil, nil, _],
+               ["collect into a list", [], "", "List<Item.Id>", nil, nil, nil, _]
+             ],
+             _effects
+           ] = data
+  end
+
+  test "a pipeline names the limits and errors of its operators and what they receive" do
+    flow = straight([%{"kind" => "create", "class" => "a.Gone", "line" => 1}, call("l#a", 1)])
+    price = %{"type" => "a.Price"}
+
+    shown = fn operator, more ->
+      steps = [chain([1, 2], [Map.merge(%{"node" => 2, "nodes" => [1]}, operator)], more)]
+      nodes = Activity.build(method(flow, %{"steps" => steps}), env(), 10)["nodes"]
+      assert [_, ["pipeline", 1, header, nil, [], [], [into, [step], []]], _] = nodes
+      {header, into, Enum.take(step, 5) ++ [Enum.at(step, 6)]}
+    end
+
+    assert shown.(
+             %{"does" => "if_none_instead", "fails" => true, "elements" => "one"},
+             Map.merge(price, %{"elements" => "optional", "later" => true})
+           ) ==
+             {"one Price or none, later", "Price [0..1]",
+              ["if none, fail with", [["err", "Gone"]], "", "…", "err", nil]}
+
+    wait = %{"does" => "call_and_wait_at_once", "limit" => 4, "receives" => "many"}
+
+    assert {_, "…",
+            ["call and wait, up to 4 at once", _, _, "Price [*]", nil, "receive Price [*]"]} =
+             shown.(wait |> Map.merge(price) |> Map.put("elements", "many"), %{})
+
+    for {operator, label} <- [
+          {%{"does" => "batch", "limit" => 100}, "group into batches of 100"},
+          {%{"does" => "take_first", "limit" => 3}, "take the first 3"},
+          {%{"does" => "on_error_return", "error" => "Late"}, "on Late, return"},
+          {%{"does" => "on_error_instead"}, "on error, instead"}
+        ] do
+      assert {"one element", _, [^label | _]} = shown.(operator, %{"elements" => "one"})
+    end
+
+    assert {_, _, [_, _, _, "no result" | _]} =
+             shown.(%{"does" => "for_each", "elements" => "none"}, %{})
+  end
+
+  test "a call of another bean among the arguments splits a chain" do
     flow =
       straight([
-        # items.stream().collect(groupingBy(Item::getCategory))
-        call("java.util.List#stream()Ljava/util/stream/Stream;", 4),
-        ref("com.x.Item#getCategory()Ljava/lang/String;", 4),
-        call(
-          "java.util.stream.Collectors#groupingBy(Ljava/util/function/Function;)Ljava/util/stream/Collector;",
-          4
-        ),
-        call(stream <> "collect(Ljava/util/stream/Collector;)Ljava/lang/Object;", 4)
+        call("l#source", 1),
+        call("l#first", 1),
+        call("com.x.Repo#save()V", 2),
+        call("l#second", 3)
       ])
 
-    # A pipeline that starts with collect takes its type from the key.
-    assert [_, ["pipeline", 4, "↻ for each Item", nil, [], [], ["Item [*]", [group], [], _]], _] =
-             Activity.build(method(flow), e, 10)["nodes"]
+    order = %{"elements" => "optional", "type" => "a.Order"}
 
-    assert ["group by", [["ref", "getCategory()"]], "", "Map<String, …>" | _] = group
+    steps = [
+      chain([1, 2, 3, 4], [
+        Map.merge(order, %{"node" => 2, "does" => "transform"}),
+        %{"node" => 4, "nodes" => [3], "does" => "if_none"}
+      ])
+    ]
+
+    assert [
+             _,
+             ["pipeline", 1, "↻ for each element", _, _, _, ["…", [["transform with" | _]], _]],
+             ["action", 2 | _],
+             ["pipeline", 3, "one Order or none", _, _, _, ["Order [0..1]", [last], _]],
+             _
+           ] = Activity.build(method(flow, %{"steps" => steps}), env(), 10)["nodes"]
+
+    assert ["if none, use", [] | _] = last
+  end
+
+  test "a call of the application among the arguments of an operator is named and opens" do
+    {e, helper} = with_lambda(env(), "fallback", 2)
+    flow = straight([call(helper.key, 1), call("l#other", 1)])
+    steps = [chain([1, 2], [%{"node" => 2, "nodes" => [1], "does" => "if_none_instead"}])]
+
+    assert [_, ["pipeline", 1, _, _, _, _, [_, [step], _]], _] =
+             Activity.build(method(flow, %{"steps" => steps}), e, 10)["nodes"]
+
+    opens = Activity.key(helper, e)
+    assert ["if none, use instead", [["ref", "fallback()"]], _, "…", nil, ^opens | _] = step
   end
 
   test "creating an anonymous class of the application opens the methods it declares" do
@@ -686,10 +734,18 @@ defmodule SdmapWebmap.ActivityTest do
 
     assert label == "Executor.execute(Api::run)"
 
-    # As the step of a pipeline.
+    # As an argument in a pipeline.
     for_each = call("java.util.List#forEach(Ljava/util/function/Consumer;)V", 7)
 
-    assert [_, ["pipeline", 7, _, nil, [], [], [_, [step], [], "stream"]], _] = nodes.(for_each)
+    steps = [
+      chain([1, 2], [%{"node" => 2, "nodes" => [1], "does" => "for_each", "elements" => "none"}])
+    ]
+
+    flow = straight([reference, for_each])
+
+    assert [_, ["pipeline", 7, _, nil, [], [], [_, [step], []]], _] =
+             Activity.build(method(flow, %{"steps" => steps}), env, 10)["nodes"]
+
     assert ["for each, do", [["ref", "run()"]], "Repo.save()", _, nil, ^opens, nil, []] = step
   end
 

@@ -166,16 +166,17 @@ its tables with their columns, types and primary keys.
   makes a request stays a node of its own, named after it
   (`λ: Pricing/GetQuote → PricingEndpoint.getQuote(…)`), right after the
   call it is handed to. Creating an anonymous class of the application is
-  a step that opens the methods it declares (`new Runnable { run() }`). A
-  collection's `forEach` and `removeIf` are a block like a stream. A
-  chain of operators of a Java stream or a Reactor Mono or Flux is one
+  a step that opens the methods it declares (`new Runnable { run() }`).
+  Elements that go through a chain of operators (a step `chain` of the
+  attribute `steps`, such as a Java stream) are one
   node, a tube of steps one below the other joined by object flow: each
   object node names the element type and how many there are (`Order [*]`,
-  `Price [0..1]`), each step says what it does in fixed words by its
-  operator (see the table in `SdmapWebmap.Activity.Pipeline`), with the
-  constants it is given ("group into batches of 100"), its lambda or
-  method reference as a chip, what a step that calls and waits receives
-  as an accept event, and failing steps in red. The tube keeps one
+  `Price [0..1]`), each step says what it does in fixed words for what the
+  analyzer marked (see the table in `SdmapWebmap.Activity.Pipeline`), with the
+  constants it is given ("group into batches of 100"), its lambda,
+  method reference or call of the application as a chip, what a step that
+  calls and waits receives as an accept event, and failing steps in red. A
+  call of another bean among the arguments splits the tube. The tube keeps one
   geometry at every zoom level. Calls that only prepare a
   message with its generated builder (`newBuilder()`, setters, `build()`
   of a gRPC message that the map knows as a data type) make such a step

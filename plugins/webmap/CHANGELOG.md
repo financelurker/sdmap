@@ -294,6 +294,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   analyzer marks, in any language. It no longer ends where the code reads
   a field between two setters, and an attribute whose value is a lambda
   is a step of it too.
+- A pipeline is drawn from the step `chain` that the analyzer marks, in any
+  language. It holds only the operators of one chain and their arguments:
+  two chains in a row are two pipelines, and a call before a chain, or one
+  whose lambda makes its elements (`Mono.fromSupplier(…)`), stays a step
+  before it. More pipelines name the type of their elements, and a call of
+  the application that makes an argument is a chip that opens it.
 - A dispatched call on a field that holds injected beans branches only
   to the beans that Spring puts there, as the `injects` link names them
   (`points`): the primary or qualified one instead of every

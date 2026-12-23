@@ -744,18 +744,20 @@ defmodule SdmapSpec.Rules do
         else: [{path <> "/head", "must be one of the nodes"}]
 
     parts =
-      for {part, i} <- Enum.with_index(step["parts"] || []),
+      for key <- ["parts", "operators"],
+          {part, i} <- Enum.with_index(step[key] || []),
           not Enum.all?(part_numbers(part), &MapSet.member?(set, &1)),
-          do: {"#{path}/parts/#{i}", "must name only nodes of the step"}
+          do: {"#{path}/#{key}/#{i}", "must name only nodes of the step"}
 
     nodes ++ head ++ parts
   end
 
-  # The numbers of the nodes that a part of a creation stands for.
+  # The numbers of the nodes that a part of a creation or an operator of a
+  # chain stands for.
   defp part_numbers(part) do
     own = for key <- ["node", "call", "head", "decision"], n = part[key], do: n
     inner = Enum.flat_map(part["branches"] || [], & &1["parts"]) ++ (part["body"] || [])
-    own ++ (part["calls"] || []) ++ Enum.flat_map(inner, &part_numbers/1)
+    own ++ (part["calls"] || []) ++ (part["nodes"] || []) ++ Enum.flat_map(inner, &part_numbers/1)
   end
 
   defp crossing?(a, b),

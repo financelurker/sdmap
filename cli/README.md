@@ -565,6 +565,7 @@ error: the JAR does not match the pinned revision (it is sha256:…) [revision_m
 | Analyzer | `spring` | [`sdmap_spring`](../plugins/spring/) |
 | Analyzer | `flyway` | [`sdmap_flyway`](../plugins/flyway/) |
 | Analyzer | `jpa` | [`sdmap_jpa`](../plugins/jpa/) |
+| Analyzer | `reactor` | [`sdmap_reactor`](../plugins/reactor/) |
 | Analyzer | `grpc_java` | [`sdmap_grpc_java`](../plugins/grpc_java/) |
 | Analyzer | `grpc_spring` | [`sdmap_grpc_spring`](../plugins/grpc_spring/) |
 | Analyzer | `lognet_grpc` | [`sdmap_lognet_grpc`](../plugins/lognet_grpc/) |

@@ -267,6 +267,7 @@ no language or library. Each step has:
 |---|---|---|
 | `iteration` | a loop over elements: its head and the nodes that only walk the elements, not its body | `head`: the decision with `for_each` |
 | `creation` | an object is created, one attribute after the other: by a builder, by setters, by a constructor that stores its arguments or as a changed copy | `parts`, `type`, `result`, `copy` (see below) |
+| `chain` | elements go through a chain of operators, one after the other, such as a stream | `elements`, `later`, `type`, `operators` (see below) |
 | `mechanics` | nodes that the technology adds and the source does not say, such as the null check that `javac` puts before `owner::getName` | |
 
 For example, `for (Pet pet : pets)` with `iterator()` at node 1, a merge,
@@ -298,6 +299,57 @@ For example, `Order.builder().id(id).total(prices.sum(id)).build()`:
   "parts": [
     {"node": 2, "name": "id", "argument": 0},
     {"node": 4, "name": "total", "argument": 0, "calls": [3]}
+  ]
+}]
+```
+
+A `chain` says what happens to the elements on their way. `elements` is
+how many go in: `many`, `optional` (one or none) or `one`; `later: true`
+says that they come after the function has returned. `type` is their type
+as far as it is known. The flow goes straight through the nodes of a
+chain. Those that belong to no operator make its elements, such as
+`orders.stream()`. Each of the `operators`, in the order of the code, has:
+
+- `node`: the call of the operator, and `nodes`: those that make its
+  arguments, such as lambdas, sorted;
+- `does`: what it does, in the same words for every technology (see
+  below); left out where these have none for it;
+- `limit`: the number it is given, of elements, or of calls at once;
+- `error`: the only kind of error it handles, by its simple name;
+- `fails: true`: its argument is an error, which goes on in the chain;
+- `elements` and `type`: how many elements of which type go on after it;
+  `elements` is `none` if the chain ends without a result. Without
+  `elements`, `type` is that of the chain's result. In a type, `…` stands
+  for a part that is not known;
+- `receives`: whether the call it waits for gives `one` or `many`
+  elements of `type`.
+
+| `does` | The operator |
+|---|---|
+| `keep_if`, `remove_if` | keeps or removes the elements that meet a condition |
+| `transform`, `expand` | makes one element, or many, of each |
+| `sort`, `sort_by`, `drop_duplicates` | puts them in their own order or a given one, drops equal ones |
+| `take_first`, `skip_first`, `take_any`, `take_smallest`, `take_largest` | goes on with some of them |
+| `batch`, `group_by`, `combine`, `count`, `join_text` | puts elements together: into lists, by a key, into one value, their number, one text |
+| `collect`, `collect_list`, `collect_set`, `collect_map` | gathers all of them |
+| `check_any`, `check_all`, `check_none` | whether they meet a condition |
+| `for_each`, `also_each`, `also_on_error`, `also_when_done` | does something with each element at the end of the chain, or on the side for each, on an error, or when the chain is done |
+| `call_and_wait`, `call_and_wait_at_once`, `call_and_wait_in_order`, `call_and_wait_for_many` | starts another chain for an element and goes on with what it gives: for one element, for several at once, for one after the other, or with many elements for one |
+| `if_none`, `if_none_instead` | goes on with a value, or another chain, if there are no elements |
+| `on_error_return`, `on_error_instead`, `on_error_turn_into`, `retry`, `give_up_after` | goes on after an error with a value or another chain, turns it into another error, tries again, or fails after a time |
+| `when_done`, `when_done_return` | waits for the end and goes on without elements, or with a value |
+| `start`, `start_and_wait` | makes the elements flow, and waits for the result |
+
+For example, `orders.stream().filter(Order::isOpen).limit(10).toList()`:
+
+```json
+"steps": [{
+  "layer": "java", "kind": "chain", "nodes": [1, 2, 3, 4, 5],
+  "elements": "many", "type": "com.example.Order",
+  "operators": [
+    {"node": 3, "nodes": [2], "does": "keep_if", "elements": "many", "type": "com.example.Order"},
+    {"node": 4, "does": "take_first", "limit": 10, "elements": "many", "type": "com.example.Order"},
+    {"node": 5, "does": "collect_list", "type": "java.util.List<com.example.Order>"}
   ]
 }]
 ```

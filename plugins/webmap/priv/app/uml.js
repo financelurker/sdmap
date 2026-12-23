@@ -3560,10 +3560,10 @@
 
   // ---- Pipelines ----
 
-  // A pipeline (a Java stream, a Reactor Mono or Flux) is a tube with its
+  // A pipeline (elements that go through a chain of operators) is a tube with its
   // steps one below the other, each a filter, and the data between them
   // as object nodes on an object flow: [header, ins, outs, [in type,
-  // steps, effects, family]], each step [label, chips, note, out type,
+  // steps, effects]], each step [label, chips, note, out type,
   // style, ref, receive, effects, end]. Its geometry depends on the node alone and
   // is the same at every zoom level: zooming in only fills in what is
   // too small to read before (grey bars), and a lambda's body opens in
