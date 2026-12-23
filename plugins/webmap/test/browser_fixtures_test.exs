@@ -59,7 +59,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
   @pipeline_goldens [
     Path.expand("../../jar/test/golden/pipeline-app.jsonl", __DIR__),
-    Path.expand("../../spring/test/golden/pipeline-app.jsonl", __DIR__)
+    Path.expand("../../spring/test/golden/pipeline-app.jsonl", __DIR__),
+    Path.expand("../../reactor/test/golden/pipeline-app.jsonl", __DIR__)
   ]
 
   @release_goldens [Path.expand("../../beam/test/golden/sample-release.jsonl", __DIR__)]
@@ -224,7 +225,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     end
   end
 
-  # The golden files of both plugins, with the Spring enrichments applied
+  # The golden files of the plugins, with their enrichments applied
   # as the core does.
   defp sample_app(goldens \\ @goldens) do
     lines =

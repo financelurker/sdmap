@@ -49,6 +49,7 @@ defmodule SdmapCli.MixProject do
       {:sdmap_jpa, sdmap_dep("plugins/jpa", "~> 0.0.0-dev")},
       {:sdmap_java_io, sdmap_dep("plugins/java_io", "~> 0.0.0-dev")},
       {:sdmap_neo4j, sdmap_dep("plugins/neo4j", "~> 0.0.0-dev")},
+      {:sdmap_reactor, sdmap_dep("plugins/reactor", "~> 0.0.0-dev")},
       {:sdmap_grpc_java, sdmap_dep("plugins/grpc_java", "~> 0.0.0-dev")},
       {:sdmap_grpc_spring, sdmap_dep("plugins/grpc_spring", "~> 0.0.0-dev")},
       {:sdmap_lognet_grpc, sdmap_dep("plugins/lognet_grpc", "~> 0.0.0-dev")},

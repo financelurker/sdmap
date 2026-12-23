@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wherever other code comes between two steps.
   `SdmapJavaArchive.Creation.Roles` tells what each called method does
   to the object.
+- `SdmapJavaArchive.Chains`: the steps `chain`, where elements go through
+  a chain of operators, from the `on` and `from` of the calls, with the
+  types of the elements. A technology says by a behaviour which calls
+  start a chain and what each operator does;
+  `SdmapJavaArchive.Chains.Collectors` does for the JDK's collectors.
 - `SdmapJavaArchive.ControlFlow`: `"indirect": true` on calls by
   reflection.
 - `SdmapJavaArchive.DataFlow`: an array that is filled and handed on at

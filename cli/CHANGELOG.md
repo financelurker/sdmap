@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The CLI bundles the analyzer `reactor`, which marks the chains of
+  operators that Java code writes with Reactor's `Mono` and `Flux`.
 - The CLI bundles the analyzer `java_cli`, which finds the commands of
   Java command line programs written with picocli or Spring Shell.
 - `sdmap query entries --technology beam` lists the public API of the

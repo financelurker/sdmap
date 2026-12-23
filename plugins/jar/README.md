@@ -41,9 +41,11 @@ conditions where they can be named, loops, exception regions; see the
 larger; the option `"control_flow": false` leaves it out. The attribute
 `steps` marks what Java writes as several nodes: the calls that walk the
 elements of a loop (`iteration`), the null check that `javac` adds
-before a method reference (`mechanics`), and the calls that create an
+before a method reference (`mechanics`), the calls that create an
 object one attribute after the other (`creation`): a builder, setters on
-a new object, a constructor that stores its arguments, or a copy.
+a new object, a constructor that stores its arguments, or a copy; and the
+operators of a stream, `forEach` and `removeIf` of a collection
+(`chain`).
 
 ## Calls that the bytecode does not name
 

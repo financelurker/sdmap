@@ -232,6 +232,7 @@ lockfile, license and changelog, and is released on its own.
 | [`plugins/jpa/`](plugins/jpa/) | `sdmap_jpa` | Analyzer for JPA entities and the tables they map | AGPL-3.0-only |
 | [`plugins/java_io/`](plugins/java_io/) | `sdmap_java_io` | Analyzer for the files and classpath resources that Java code reads and writes (`java.io`, `java.nio.file`, `Class.getResource`) | AGPL-3.0-only |
 | [`plugins/neo4j/`](plugins/neo4j/) | `sdmap_neo4j` | Analyzer for the nodes, relationships and procedures of Neo4j that Java code uses through the Neo4j Java driver and Neo4j-OGM | AGPL-3.0-only |
+| [`plugins/reactor/`](plugins/reactor/) | `sdmap_reactor` | Analyzer for the chains of operators that Java code writes with Reactor's `Mono` and `Flux` | AGPL-3.0-only |
 | [`plugins/grpc_java/`](plugins/grpc_java/) | `sdmap_grpc_java` | Analyzer for gRPC services and clients in Java code (grpc-java) | AGPL-3.0-only |
 | [`plugins/grpc_spring/`](plugins/grpc_spring/) | `sdmap_grpc_spring` | Analyzer for gRPC services and clients of grpc-spring (`net.devh`) | AGPL-3.0-only |
 | [`plugins/lognet_grpc/`](plugins/lognet_grpc/) | `sdmap_lognet_grpc` | Analyzer for gRPC services of LogNet's grpc-spring-boot-starter | AGPL-3.0-only |

@@ -31,8 +31,9 @@ technology gets activities for its code by providing three things:
    without code (abstract, native, generated at run time) has no
    `control_flow`.
    Where the technology writes one step as several nodes (a loop with
-   its iterator, an object created one attribute after the other) or adds nodes that the source does not say, mark them
-   in the attribute
+   its iterator, an object created one attribute after the other, elements
+   that go through a chain of operators) or adds nodes that the source
+   does not say, mark them in the attribute
    [`steps`](../spec/docs/data-model.md#steps-of-a-control-flow): the web
    map draws a marked step as one and has no rules of its own for your
    language.

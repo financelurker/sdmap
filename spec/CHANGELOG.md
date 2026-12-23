@@ -42,8 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it, so that viewers need no rules for a language. The first kinds are
   `iteration` (a loop over elements with the calls that walk them),
   `creation` (an object created one attribute after the other, and which
-  value goes into which attribute) and `mechanics` (nodes that the source
-  does not say).
+  value goes into which attribute), `chain` (elements that go through a
+  chain of operators, and what each does in words that hold for every
+  technology) and `mechanics` (nodes that the source does not say).
 - `indirect: true` on a `call` node that runs code chosen only at run
   time, such as by reflection.
 - The attribute `calls` of `exposes`, `listens` and `handles` links: for

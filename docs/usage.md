@@ -99,6 +99,7 @@ Analyzers start on their own when they apply: `jar` for a JAR source, then
 `java_io` if its code reads or writes files through `java.io` or `java.nio.file` or reads resources in the classpath,
 `java_cli` if it is a command line program written with picocli or Spring Shell (its commands and their options),
 `neo4j` if it uses the Neo4j Java driver or Neo4j-OGM,
+`reactor` if it uses Reactor's `Mono` or `Flux`,
 `grpc_java` if it uses grpc-java, `grpc_spring` if it uses grpc-spring
 (`net.devh`), `lognet_grpc` if it uses LogNet's starter, `grpc_fallback`
 after them if code calls gRPC stubs whose channel none of them resolves
