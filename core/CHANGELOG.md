@@ -244,6 +244,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query impact` is faster where it visits much of a map: its searches
+  read methods without their control flow and pass methods they have
+  visited before reading them, and the query index holds the links of
+  each method in the order of its code (`SdmapCore.Query.Index.steps/2`),
+  which was worked out for each question. The answers are the same. The
+  format of the query index is 6, so an older index is rebuilt.
+
 - Queries list what a method does in the order of its code
   (`SdmapCore.Query.Flow.in_order/3`): `impact`, `chain` (with and
   without abstractions) and `path` place its calls at their `call` nodes

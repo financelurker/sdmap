@@ -17,17 +17,18 @@ defmodule SdmapCore.Query.Index do
   give the same answers, in whatever order they come.
   """
 
-  alias SdmapCore.Query.Dispatched
+  alias SdmapCore.Query.{Dispatched, Flow}
   alias SdmapCore.Query.Index.Files
   alias SdmapSdk.Aspect.Index, as: Resolver
   alias SdmapSdk.{Element, Link}
 
   @enforce_keys [:table, :ids, :search]
-  defstruct @enforce_keys ++ [cache: nil]
+  defstruct @enforce_keys ++ [cache: nil, brief: false]
 
   @typedoc """
     * `table`: the ETS table with the rows:
-      * `{{:e, id}, element}`,
+      * `{{:e, id}, element}`, and for one with a control flow
+        `{{:brief, id}, element}` with an empty one (see `brief/1`),
       * `{{:out, id}, links}` and `{{:in, id}, links}`: links from and to
         the element, sorted by `from`, `type` and `to`,
       * `{{:ref, kind, value}, ids}` for `kind` `:type_key` (`TYPE:KEY`),
@@ -36,6 +37,9 @@ defmodule SdmapCore.Query.Index do
         order `SdmapCore.Query.chain/4` follows them,
       * `{{:uses, id}, links}`: realization links with role `out` from the
         element, by type, key of the contract and its id,
+      * `{{:steps, id}, links}`: the links along which
+        `SdmapCore.Query.impact/4` goes on from code, in the order of the
+        code (see `steps/2`),
       * `{{:offered, id}, links}`: realization links with role `in` to the
         contract, sorted as `out`,
       * `{{:overriders, id}, ids}`: the methods with an `overrides` or
@@ -55,7 +59,8 @@ defmodule SdmapCore.Query.Index do
       * `{:intercepts, boolean}`: whether the map has `intercepts` links,
       * `{:entries, entries}`: every entry of `SdmapCore.Query.entries/5`
         as `{id, method ids, type, technology, exported}`, sorted, so that
-        entries can be chosen without reading their elements;
+        entries can be chosen without reading their elements, and
+        `{{:exposed, id}, true}` for each that it lists by default;
     * `ids`: all ids, sorted, for prefix lookups;
     * `search`: the lowercase keys and names of all elements in one binary,
       the offset where each element's part starts, and for each element
@@ -64,13 +69,14 @@ defmodule SdmapCore.Query.Index do
 
   In an index in files, all three are the open `SdmapCore.Query.Index.Files`;
   `cache` is then an ETS table that keeps the rows read (see `cached/2`),
-  or nil.
+  or nil. `brief`: whether `element/2` gives the brief rows (see `brief/1`).
   """
   @type t :: %__MODULE__{
           table: :ets.tid() | Files.t(),
           ids: tuple() | Files.t(),
           search: {binary(), tuple(), tuple()} | Files.t(),
-          cache: :ets.tid() | nil
+          cache: :ets.tid() | nil,
+          brief: boolean()
         }
 
   @realization SdmapSpec.Contract.realization_links()
@@ -128,15 +134,23 @@ defmodule SdmapCore.Query.Index do
     links = sorted(links, &{&1.from, &1.type, &1.to})
     by_id = Map.new(elements, &{&1.id, &1})
     known = Enum.filter(links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
+    entries = entries(elements, known, by_id)
 
     rows = [
       for(e <- elements, do: {{:e, e.id}, e}),
+      for(%Element{attributes: %{"control_flow" => %{}} = a} = e <- elements) do
+        {{:brief, e.id}, %{e | attributes: %{a | "control_flow" => %{}}}}
+      end,
       groups(:out, Enum.group_by(known, & &1.from)),
       groups(:in, Enum.group_by(known, & &1.to)),
       refs(elements),
       chain(elements, known, by_id),
       reach_rows(reaches, for({{:shadow, id}, shown} <- extra, into: %{}, do: {id, shown})),
-      {:entries, entries(elements, known, by_id)},
+      {:entries, entries},
+      for(
+        {id, _, _, _, _} <- SdmapSpec.Contract.exposed(entries, &elem(&1, 3)),
+        do: {{:exposed, id}, true}
+      ),
       place_rows(known, by_id),
       aspect_rows(known),
       {:entry_links, Enum.filter(known, &(&1.type in ["exposes", "listens", "handles"]))}
@@ -173,22 +187,14 @@ defmodule SdmapCore.Query.Index do
 
   defp chain(elements, known, by_id) do
     key = fn id -> by_id[id].key end
+    calls = from(known, &(&1.type == "calls"), &call_rank(&1, key))
+    uses = from(known, &(role(&1) == :out), &{&1.type, key.(&1.to), &1.to})
+    reads = from(known, &(&1.type == "reads"), &{key.(&1.to), &1.to})
 
     [
-      groups(
-        :calls,
-        known
-        |> Enum.filter(&(&1.type == "calls"))
-        |> Enum.group_by(& &1.from)
-        |> Map.new(fn {from, ls} -> {from, Enum.sort_by(ls, &call_rank(&1, key))} end)
-      ),
-      groups(
-        :uses,
-        known
-        |> Enum.filter(&(role(&1) == :out))
-        |> Enum.group_by(& &1.from)
-        |> Map.new(fn {from, ls} -> {from, Enum.sort_by(ls, &{&1.type, key.(&1.to), &1.to})} end)
-      ),
+      groups(:calls, calls),
+      groups(:uses, uses),
+      groups(:steps, steps(elements, calls, uses, reads, key)),
       groups(
         :offered,
         known |> Enum.filter(&(role(&1) == :in)) |> Enum.group_by(& &1.to)
@@ -205,6 +211,26 @@ defmodule SdmapCore.Query.Index do
         |> Enum.group_by(&contract_id/1, & &1.id)
       )
     ]
+  end
+
+  # The links that `keep?` keeps, by the element they come from, sorted.
+  defp from(links, keep?, rank) do
+    links
+    |> Enum.filter(keep?)
+    |> Enum.group_by(& &1.from)
+    |> Map.new(fn {from, ls} -> {from, Enum.sort_by(ls, rank)} end)
+  end
+
+  # The links of `steps/2`, by the code they come from.
+  defp steps(elements, calls, uses, reads, key) do
+    for e <- elements,
+        SdmapSpec.Contract.concept(e.type) == nil,
+        [own, used, read] = Enum.map([calls, uses, reads], &Map.get(&1, e.id, [])),
+        links = Enum.reject(own ++ used, &Map.has_key?(&1.attributes, "entities")) ++ read,
+        links != [] do
+      steps = links |> Enum.map(&{&1}) |> Flow.in_order(e.attributes["control_flow"], key)
+      {e.id, Enum.map(steps, &elem(&1, 0))}
+    end
   end
 
   defp groups(kind, groups), do: for({id, list} <- groups, do: {{kind, id}, list})
@@ -363,8 +389,19 @@ defmodule SdmapCore.Query.Index do
   @spec intercepts?(t()) :: boolean()
   def intercepts?(index), do: lookup(index, :intercepts, true) != false
 
-  @doc "The element with this id, or `nil`."
+  @doc """
+  The index with elements whose control flow is empty (`%{}`, where they
+  have one). The control flows are most of a map, so a search that visits
+  much of it reads and keeps only a fraction this way.
+  """
+  @spec brief(t()) :: t()
+  def brief(index), do: %{index | brief: true}
+
+  @doc "The element with this id, or `nil`; see `brief/1`."
   @spec element(t(), String.t()) :: Element.t() | nil
+  def element(%__MODULE__{brief: true} = index, id),
+    do: lookup(index, {:brief, id}, nil) || lookup(index, {:e, id}, nil)
+
   def element(index, id), do: lookup(index, {:e, id}, nil)
 
   @doc "The elements with these ids, in their order; unknown ids are left out."
@@ -392,6 +429,19 @@ defmodule SdmapCore.Query.Index do
   """
   @spec links(t(), :out | :in | :calls | :uses | :offered, String.t()) :: [Link.t()]
   def links(index, kind, id), do: lookup(index, {kind, id}, [])
+
+  @doc """
+  The links along which a question goes on from the code `id`, in the
+  order of its code (`SdmapCore.Query.Flow.in_order/3`): its `calls`, its
+  realization links with role `out` without those for some `entities`
+  alone, and its `reads`.
+  """
+  @spec steps(t(), String.t()) :: [Link.t()]
+  def steps(index, id), do: lookup(index, {:steps, id}, [])
+
+  @doc "Whether `SdmapCore.Query.entries/5` lists the element `id` by default."
+  @spec exposed?(t(), String.t()) :: boolean()
+  def exposed?(index, id), do: lookup(index, {:exposed, id}, false)
 
   @doc """
   The ids of the methods, contracts and classes (for callbacks) where the

@@ -389,10 +389,10 @@ defmodule SdmapCore.Query do
   # The steps from an element with the code that intercepts them (rule 7)
   # and the callbacks of their data (rule 8), in the order of its code,
   # together with `reads`: for each read its step with what belongs to it.
-  defp steps(element, index, reads \\ [], aspects \\ nil) do
+  defp steps(element, index, reads \\ []) do
     element
     |> next(index)
-    |> Aspects.woven(element, aspects || Index.aspect_access(index), &scoped(&1, index), reads)
+    |> Aspects.woven(element, Index.aspect_access(index), &scoped(&1, index), reads)
   end
 
   # The steps of code along `reads` and `writes` links with `entities`.
@@ -457,19 +457,28 @@ defmodule SdmapCore.Query do
   # `dispatch: true` to the methods it may reach instead (see
   # `SdmapReach.Dispatch.followed/4`): those overriding the called method,
   # directly or further down, and of those with code only the ones that
-  # the places of the call reach, where the index knows them.
-  defp followed(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, index) do
+  # the places of the call reach, where the index knows them. Methods that
+  # are `known?` (by id) are left out before they are read.
+  defp followed(link, index, known? \\ fn _id -> false end)
+
+  defp followed(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, index, known?) do
     reached = Index.reaches(index, link.from, link.to)
+    below = Index.memo(index, {:below, link.to}, fn -> below(link.to, index) end)
     code? = &code?(Index.element(index, &1))
 
     link
-    |> SdmapReach.Dispatch.followed(reached, below(link.to, index), code?)
+    |> SdmapReach.Dispatch.followed(reached, Enum.reject(below, known?), code?)
+    |> Enum.reject(known?)
     |> Enum.flat_map(&List.wrap(Index.element(index, &1)))
     |> Enum.sort_by(&{&1.id != link.to, &1.key, &1.id})
     |> Enum.map(&{link, &1, &1.id != link.to})
   end
 
-  defp followed(link, index), do: [{link, Index.element(index, link.to), false}]
+  defp followed(link, index, known?) do
+    if link.type == "calls" and known?.(link.to),
+      do: [],
+      else: [{link, Index.element(index, link.to), false}]
+  end
 
   defp code?(%Element{attributes: attributes}), do: is_map(attributes["control_flow"])
   defp code?(nil), do: false
@@ -523,9 +532,13 @@ defmodule SdmapCore.Query do
   defp impact_in(index, ref) do
     with {:ok, element} <- resolve(index, ref),
          {:ok, starts} <- starts(index, element) do
-      access = impact_access(index)
-      up = Impact.triggers(starts, access)
-      down = Impact.effects(starts ++ advice(starts, index), access)
+      brief = Index.brief(index)
+      access = impact_access(brief)
+      targets = Index.elements(brief, Enum.map(starts, & &1.id))
+      up = Impact.triggers(targets, access)
+      down = Impact.effects(targets ++ advice(targets, brief), access)
+      # The methods of the answer, with the control flow the searches leave out.
+      whole = fn found -> %{found | via: Index.elements(index, Enum.map(found.via, & &1.id))} end
 
       information =
         Information.of(element, %{
@@ -537,8 +550,8 @@ defmodule SdmapCore.Query do
        %{
          element: element,
          starts: starts,
-         upstream: up.triggers,
-         downstream: down.effects,
+         upstream: Enum.map(up.triggers, whole),
+         downstream: Enum.map(down.effects, whole),
          information: information,
          cut: up.cut or down.cut
        }}
@@ -723,20 +736,10 @@ defmodule SdmapCore.Query do
   defp impact_access(index) do
     reach = reach(index)
     aspects = memoized_aspects(index)
-    exposed = exposed_entries(index)
 
     %{
       element: &Index.element(index, &1),
-      outgoing: fn method ->
-        reads =
-          for step <- reads(method, index),
-              do: Aspects.lifecycle([step], aspects, &scoped(&1, index))
-
-        for {l, t, dispatch} <- steps(method, index, reads, aspects),
-            l.type in ["calls", "intercepts"] or l.type in @effect_links,
-            t != nil,
-            do: {l, t, (dispatch and not only?(index, l, t)) or l.attributes["handed"] == true}
-      end,
+      outgoing: &outgoing(&1, index, aspects, &2),
       receivers: &receivers(&1, reach, aspects),
       ends?: &Reach.ends?(&1, reach),
       callers: &callers(&1, index),
@@ -755,8 +758,38 @@ defmodule SdmapCore.Query do
             c != nil,
             do: c
       end,
-      entry?: &MapSet.member?(exposed, &1.id)
+      entry?: &Index.exposed?(index, &1.id)
     }
+  end
+
+  # The steps out of a method as `steps/3` gives them, each with whether it
+  # is only possible, read in the order the index holds. What intercepts a
+  # method depends on its caller, so only a method that nothing intercepts
+  # is left out where it is `known?`.
+  defp outgoing(method, index, aspects, known?) do
+    known? = &(known?.(&1) and aspects.resolve.(&1) == [])
+
+    for link <- Index.steps(index, method.id),
+        only = only(index, link),
+        {l, t, dispatch} <- onward(link, method, index, aspects, known?),
+        l.type in ["calls", "intercepts"] or l.type in @effect_links,
+        t != nil,
+        do: {l, t, (dispatch and only != [t.id]) or l.attributes["handed"] == true}
+  end
+
+  # What a method does along one of its links: the step, or for a
+  # dispatched call the steps, with the code that intercepts them (rule 7)
+  # and the callbacks of their data (rule 8).
+  defp onward(%Link{type: "reads"} = link, _method, index, aspects, _known?) do
+    [{link, Index.element(index, link.to), false}]
+    |> Aspects.lifecycle(aspects, &scoped(&1, index))
+  end
+
+  defp onward(link, method, index, aspects, known?) do
+    link
+    |> followed(index, known?)
+    |> Aspects.around(method, aspects)
+    |> Aspects.lifecycle(aspects, &scoped(&1, index))
   end
 
   # The methods that receive a contract, each with the code that
@@ -815,12 +848,12 @@ defmodule SdmapCore.Query do
     |> Enum.sort()
   end
 
-  # Whether the map proves that a dispatched call reaches this method
-  # and no other: its places reach it alone.
-  defp only?(index, %Link{type: "calls"} = link, target),
-    do: Index.reaches(index, link.from, link.to) == [target.id]
+  # The methods that a dispatched call reaches, as far as the map proves
+  # it: where it is one alone, the call reaches it for sure.
+  defp only(index, %Link{type: "calls", attributes: %{"dispatch" => true}} = link),
+    do: Index.reaches(index, link.from, link.to) || []
 
-  defp only?(_index, _link, _target), do: false
+  defp only(_index, _link), do: []
 
   # Whether the dispatched call of the link may reach every method that
   # overrides or implements the called one: the index does not name those
@@ -836,12 +869,6 @@ defmodule SdmapCore.Query do
         do: seen,
         else: overridden(l.to, index, MapSet.put(seen, l.to))
     end)
-  end
-
-  # The ids of the entries that `entries/5` lists by default.
-  defp exposed_entries(index) do
-    {chosen, _fallback} = index |> Index.entry_heads() |> chosen([], false)
-    MapSet.new(chosen, & &1.id)
   end
 
   @doc """

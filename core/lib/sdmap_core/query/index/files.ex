@@ -311,10 +311,10 @@ defmodule SdmapCore.Query.Index.Files do
     do: raise(Invalid, message: "the query index in the cache is damaged: #{why}")
 
   # The form of the value of each kind of row (see SdmapCore.Query.Index).
-  defp valid?({:e, _id}, value), do: element?(value)
+  defp valid?({kind, _id}, value) when kind in [:e, :brief], do: element?(value)
 
   defp valid?({kind, _id}, value)
-       when kind in [:out, :in, :calls, :uses, :offered, :intercepted],
+       when kind in [:out, :in, :calls, :uses, :steps, :offered, :intercepted],
        do: is_list(value) and Enum.all?(value, &link?/1)
 
   defp valid?({:ref, _kind, _value}, value), do: ids?(value)
@@ -325,6 +325,7 @@ defmodule SdmapCore.Query.Index.Files do
        do: ids?(value)
 
   defp valid?(:intercepts, value), do: is_boolean(value)
+  defp valid?({:exposed, _id}, value), do: is_boolean(value)
   defp valid?({:shadow, _id}, value), do: is_binary(value)
   defp valid?(:entry_links, value), do: is_list(value) and Enum.all?(value, &link?/1)
 

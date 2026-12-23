@@ -46,10 +46,15 @@ defmodule SdmapCore.Query.Impact do
   @max_visits 100_000
   @receiving ["requests", "publishes", "writes"]
 
-  @typedoc "What the trees need of the map."
+  @typedoc """
+  What the trees need of the map. `outgoing` gives the steps out of a
+  method in the order of its code; it may leave out those to methods for
+  whose ids the function says that they are known already.
+  """
   @type access :: %{
           element: (String.t() -> Element.t() | nil),
-          outgoing: (Element.t() -> [{Link.t(), Element.t(), boolean()}]),
+          outgoing: (Element.t(), (String.t() -> boolean()) ->
+                       [{Link.t(), Element.t(), boolean()}]),
           receivers: (Element.t() -> [{Link.t(), Element.t(), boolean()}]),
           ends?: (Element.t() -> boolean()),
           callers: (Element.t() -> [String.t()]),
@@ -256,7 +261,10 @@ defmodule SdmapCore.Query.Impact do
 
       seen ->
         state = %{state | seen: Map.put(seen, id, level.depth), visits: state.visits + 1}
-        walk(steps(element, level, access, possible) ++ rest, access, possible, state)
+        # Visited with as few contracts between: the search passes them.
+        # (A number sorts before nil.)
+        known? = &(state.seen[&1] <= level.depth)
+        walk(steps(element, level, access, possible, known?) ++ rest, access, possible, state)
     end
   end
 
@@ -266,10 +274,10 @@ defmodule SdmapCore.Query.Impact do
 
   defp received?(_link, _contract, _access), do: true
 
-  defp steps(element, level, access, possible) do
+  defp steps(element, level, access, possible, known?) do
     cond do
       not contract?(element) ->
-        for {link, target, dispatch} <- access.outgoing.(element),
+        for {link, target, dispatch} <- access.outgoing.(element, known?),
             possible or not dispatch,
             do: step(link, target, element, level)
 
@@ -379,7 +387,7 @@ defmodule SdmapCore.Query.Impact do
 
     cond do
       left <= 0 ->
-        if access.outgoing.(method) == [],
+        if access.outgoing.(method, &none/1) == [],
           do: {[], ctx},
           else: {[cut(:depth)], grow(ctx, 1)}
 
@@ -425,7 +433,7 @@ defmodule SdmapCore.Query.Impact do
 
     {events, ctx} =
       method
-      |> access.outgoing.()
+      |> access.outgoing.(&none/1)
       |> Enum.with_index()
       |> Enum.reduce({[], ctx}, fn {step, rank}, {acc, ctx} ->
         case event(here, step, rank, ctx) do
@@ -453,6 +461,9 @@ defmodule SdmapCore.Query.Impact do
         {a, %{ctx | analyses: Map.put(ctx.analyses, method.id, a)}}
     end
   end
+
+  # A tree shows every step, however often it leads to a method.
+  defp none(_id), do: false
 
   # One step out of a method, with where it happens in the method
   # (`dependence`, `pos`) and its order among the steps (`rank`).
