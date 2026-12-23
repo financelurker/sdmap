@@ -32,6 +32,9 @@ defmodule SdmapGrpcJava.Analyzer do
       those calls (`lines`, if the method has a control flow)
     * bundled libraries that hold generated classes: attribute `grpc`
       with their `services`
+    * methods that create a message with its builder: attribute `steps`
+      with a step `creation` of the layer `protobuf`
+      (`SdmapGrpcJava.Messages`)
 
   Links, where plain grpc-java code sets up the server or the channel
   itself (heuristic, `heuristic: true`), each to an `operation` with
@@ -132,7 +135,7 @@ defmodule SdmapGrpcJava.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapGrpcJava.{Code, Descriptors, Generated}
+  alias SdmapGrpcJava.{Code, Descriptors, Generated, Messages}
   alias SdmapJavaArchive.{ClassFile, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
   alias SdmapSpec.Contract
@@ -163,6 +166,7 @@ defmodule SdmapGrpcJava.Analyzer do
       "intercepts",
       "library.grpc",
       "function.grpc",
+      "function.steps",
       "operation:grpc",
       "represents",
       "requests:grpc"
@@ -228,15 +232,22 @@ defmodule SdmapGrpcJava.Analyzer do
           artifact != nil,
           do: analyze_artifact(artifact, input, limits)
 
+    elements = results |> Enum.flat_map(& &1.elements) |> Enum.sort_by(& &1.id)
+    messages = for %{type: "data_type"} = e <- elements, do: e.attributes["java"]["class"]
+
     {:ok,
      %Contribution{
-       elements: results |> Enum.flat_map(& &1.elements) |> Enum.sort_by(& &1.id),
+       elements: elements,
        links:
          results
          |> Enum.flat_map(& &1.links)
          |> Enum.uniq_by(&Link.sort_key/1)
          |> Enum.sort_by(&Link.sort_key/1),
-       enrichments: results |> Enum.flat_map(& &1.enrichments) |> Enum.sort_by(& &1.element),
+       enrichments:
+         results
+         |> Enum.flat_map(& &1.enrichments)
+         |> Kernel.++(Messages.enrichments(input.elements, messages))
+         |> Enum.sort_by(& &1.element),
        diagnostics: Enum.flat_map(results, & &1.diagnostics)
      }}
   end

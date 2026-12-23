@@ -181,10 +181,10 @@ its tables with their columns, types and primary keys.
   of a gRPC message that the map knows as a data type) make such a step
   "Prepare <message>", in blue, with the message as its output (or its
   builder, if no call builds it); in a sequence they are one step
-  "Prepare <message>" on the caller's lifeline. Where the data flow of
-  the control flow proves which value goes into which attribute,
-  creating an object is a block "✎ Create <type>" instead (see
-  `SdmapUml.Creation`): a
+  "Prepare <message>" on the caller's lifeline. Where the analyzer
+  marks that the code creates an object one attribute after the other (a
+  step `creation` of the attribute `steps`), that is a block "✎ Create
+  <type>" instead. For Java it is a
   builder (`builder()`, a setter per attribute, `build()`, Lombok's
   among them), setters on a new object, a constructor that stores each
   argument in a field (a record), or a copy (`toBuilder()`, a `with`

@@ -109,7 +109,7 @@ defmodule SdmapJar.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapJar.{Across, Handed}
-  alias SdmapJavaArchive.{ClassFile, Descriptor, Hierarchy, Properties, Zip}
+  alias SdmapJavaArchive.{ClassFile, Creation, Descriptor, Hierarchy, Properties, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
 
@@ -217,10 +217,28 @@ defmodule SdmapJar.Analyzer do
 
     {:ok,
      %Contribution{
-       elements: elements,
+       elements: with_creations(elements),
        links: links,
        diagnostics: Enum.flat_map(results, & &1.diagnostics)
      }}
+  end
+
+  # Adds to `steps` where a method creates an object, which takes the
+  # methods of every source: a setter may be a class's of another one.
+  defp with_creations(elements) do
+    by_key = for %Element{type: "function"} = e <- elements, into: %{}, do: {e.key, e.attributes}
+    role = &Creation.Roles.role(&1, fn key -> by_key[key] end)
+
+    for e <- elements do
+      with %Element{type: "function", attributes: %{"control_flow" => flow} = attributes} <- e,
+           steps = Map.get(attributes, "steps", []),
+           [_ | _] = found <- Creation.of(flow, steps, "java", role) do
+        {steps, _none} = SdmapSdk.Steps.join(steps, found)
+        %{e | attributes: Map.put(attributes, "steps", steps)}
+      else
+        _ -> e
+      end
+    end
   end
 
   # An external type of one source (a class in a library, see

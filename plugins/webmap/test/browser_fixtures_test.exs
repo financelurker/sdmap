@@ -627,11 +627,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
             [{"id", "J"}, {"name", "Ljava/lang/String;"}, {"amount", "J"}] ++
               [{"discount", "J"}, {"status", "Ljava/lang/String;"}],
           into: %{},
-          do:
-            {f,
-             fun.(builder, "#{f}(#{t})Lcom/clinic/Summary$Builder;", "#{f}()", %{
-               "fluent" => %{"name" => f}
-             })}
+          do: {f, fun.(builder, "#{f}(#{t})Lcom/clinic/Summary$Builder;", "#{f}()", %{})}
 
     start = fun.(summary, "builder()Lcom/clinic/Summary$Builder;", "builder()", %{})
     build = fun.(builder, "build()Lcom/clinic/Summary;", "build()", %{})
@@ -682,9 +678,30 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       "truncated" => false
     }
 
+    set = fn node, name, more ->
+      Map.merge(%{"node" => node, "name" => name, "argument" => 0}, more)
+    end
+
+    creation = %{
+      "layer" => "java",
+      "kind" => "creation",
+      "nodes" => Enum.to_list(1..14),
+      "type" => summary.key,
+      "result" => summary.key,
+      "parts" => [
+        set.(3, "id", %{"calls" => [2]}),
+        set.(6, "name", %{"calls" => [4, 5]}),
+        %{"call" => 7},
+        set.(8, "amount", %{}),
+        set.(9, "discount", %{}),
+        set.(13, "status", %{"calls" => [10], "chosen_by" => 11})
+      ]
+    }
+
     summarize =
       fun.(service, "summarize(Lcom/clinic/Order;)Lcom/clinic/Summary;", "summarize(Order)", %{
         "control_flow" => flow,
+        "steps" => [creation],
         "parameters" => ["com.clinic.Order"],
         "parameter_names" => ["order"],
         "returns" => "com.clinic.Summary"

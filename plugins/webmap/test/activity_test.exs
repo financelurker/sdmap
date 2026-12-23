@@ -1523,35 +1523,34 @@ defmodule SdmapWebmap.ActivityTest do
            ] = all["5"]["nodes"]
   end
 
-  test "a builder set from calls is one creation block, its calls as anywhere else" do
-    e = env()
-    builder = "com.x.Item$Builder"
+  # A step `creation` as an analyzer marks it.
+  defp creation(nodes, parts, more \\ %{}) do
+    Map.merge(
+      %{"layer" => "x", "kind" => "creation", "nodes" => nodes, "parts" => parts},
+      more
+    )
+  end
 
-    setter = fn name, type ->
-      Element.new(
-        "function",
-        "s",
-        "#{builder}##{name}(#{type})L#{String.replace(builder, ".", "/")};",
-        name: name,
-        attributes: %{"fluent" => %{"name" => name}}
-      )
-    end
-
-    id = setter.("id", "J")
-    label = setter.("label", "Ljava/lang/String;")
-    e = %{e | by_key: Map.merge(e.by_key, %{id.key => id, label.key => label})}
-    on = fn node, i -> Map.put(node, "on", %{"node" => i}) end
-
+  # Any language: only the marked step says what the calls do.
+  test "a marked creation is one block, its calls as anywhere else" do
     flow =
       straight([
-        call("com.x.Item#builder()Lcom/x/Item$Builder;", 1),
-        call("com.x.Repo#save()V", 2) |> Map.put("on", %{"parameter" => 0}),
-        call(id.key, 2) |> on.(1) |> Map.put("from", [%{"node" => 2}]),
-        call(label.key, 3) |> on.(3) |> Map.put("from", [%{"parameter" => 0}]),
-        call("com.x.Item$Builder#build()Lcom/x/Item;", 4) |> on.(4)
+        call("item:new/0", 1),
+        call("com.x.Repo#save()V", 2),
+        call("item:id/2", 2) |> Map.put("from", [%{"node" => 1}, %{"node" => 2}]),
+        call("item:label/2", 3) |> Map.put("from", [%{"node" => 3}, %{"parameter" => 0}]),
+        call("item:done/1", 4)
       ])
 
-    a = Activity.build(method(flow, %{"parameter_names" => ["name"]}), e, 10)
+    parts = [
+      %{"node" => 3, "name" => "id", "argument" => 1, "calls" => [2]},
+      %{"node" => 4, "name" => "label", "argument" => 1}
+    ]
+
+    step = creation([1, 2, 3, 4, 5], parts, %{"type" => "Item", "result" => "Item"})
+
+    a =
+      Activity.build(method(flow, %{"parameter_names" => ["name"], "steps" => [step]}), env(), 10)
 
     assert [
              ["initial", nil, nil, nil, [], [], nil],
@@ -1581,17 +1580,61 @@ defmodule SdmapWebmap.ActivityTest do
     assert a["edges"] == [[0, 1, nil], [1, 2, nil]]
   end
 
+  test "a creation has the fields it reads as inputs, and a lambda as a step" do
+    this = %{"this" => true}
+
+    flow =
+      straight([
+        call("item:new/0", 1),
+        %{"kind" => "read", "class" => "com.x.Svc", "field" => "source", "line" => 1},
+        call("source:next/1", 1) |> Map.put("on", %{"field" => "source", "of" => this}),
+        call("item:id/1", 2) |> Map.put("from", [%{"node" => 3}]),
+        %{"kind" => "read", "class" => "com.x.Svc", "field" => "label", "line" => 3},
+        call("item:label/1", 3) |> Map.put("from", [%{"field" => "label", "of" => this}]),
+        call("com.x.Svc#lambda$run$0()V", 4) |> Map.put("lambda", true),
+        call("item:then/1", 4) |> Map.put("from", [%{"node" => 7}])
+      ])
+
+    parts = [
+      %{"node" => 4, "name" => "id", "argument" => 0, "calls" => [3]},
+      %{"node" => 6, "name" => "label", "argument" => 0},
+      %{"node" => 8, "name" => "then", "argument" => 0, "calls" => [7]}
+    ]
+
+    step = creation(Enum.to_list(1..8), parts)
+    a = Activity.build(method(flow, %{"steps" => [step]}), env(), 10)
+
+    assert [_, ["creation", 1, "Create object", nil, [source], [], steps], _] = a["nodes"]
+    assert source =~ "source"
+
+    assert [
+             ["step", "id", nil, [["internal" | _]], nil, [], "←"],
+             ["step", "label", "label", [], nil, [], "←"],
+             ["step", "then", nil, [_lambda], nil, [], "←"]
+           ] = steps
+  end
+
+  test "of nested creations the outer one stands for the inner, of equal ones the later" do
+    flow = straight([call("a:a/1", 1), call("a:b/1", 2), call("a:c/1", 3)])
+    part = fn i, name -> %{"node" => i, "name" => name} end
+
+    names = fn steps ->
+      a = Activity.build(method(flow, %{"steps" => steps}), env(), 10)
+      for ["creation", _, _, _, _, _, parts] <- a["nodes"], do: Enum.map(parts, &Enum.at(&1, 1))
+    end
+
+    inner = creation([1, 2], [part.(1, "inner")])
+    outer = creation([1, 2, 3], [part.(1, "outer")])
+    higher = creation([1, 2, 3], [part.(1, "higher")])
+    assert names.([inner, outer]) == [["outer"]]
+    assert names.([outer, higher]) == [["higher"]]
+  end
+
   test "a loop that only adds an element to an attribute is the step of that attribute, its adder last" do
     e = env()
     builder = "com.x.Item$Builder"
     tag = "#{builder}#tag(Ljava/lang/String;)Lcom/x/Item$Builder;"
-
-    adder =
-      Element.new("function", "s", tag,
-        name: "tag",
-        attributes: %{"fluent" => %{"name" => "tags", "adds" => true}}
-      )
-
+    adder = Element.new("function", "s", tag, name: "tag")
     e = %{e | by_key: Map.put(e.by_key, tag, adder)}
     each = %{"element" => "java.lang.String", "variable" => "t", "over" => "raw"}
     on = fn node, i -> Map.put(node, "on", %{"node" => i}) end
@@ -1632,8 +1675,16 @@ defmodule SdmapWebmap.ActivityTest do
 
     flow = %{"nodes" => nodes, "edges" => edges, "regions" => [], "truncated" => false}
 
+    loop = %{
+      "head" => 5,
+      "node" => 9,
+      "name" => "tags",
+      "body" => [%{"call" => 7}, %{"decision" => 8, "on" => "true", "back" => "false"}]
+    }
+
     steps = %{
       "steps" => [
+        creation(Enum.to_list(1..10), [loop], %{"type" => "com.x.Item", "result" => "com.x.Item"}),
         %{"layer" => "java", "kind" => "iteration", "head" => 5, "nodes" => [2, 3, 4, 5, 6]}
       ]
     }

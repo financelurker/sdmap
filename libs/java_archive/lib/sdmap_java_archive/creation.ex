@@ -1,15 +1,16 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapUml.Creation do
+defmodule SdmapJavaArchive.Creation do
   @moduledoc """
   Where a method creates an object, step by step: a builder (`builder()`,
   then a setter per attribute, then `build()`), setters on a new object,
   a constructor that stores its arguments (a record), or a copy
   (`toBuilder()`, a `with` method that changes one attribute). A routine
-  that sets attributes of an object it is given is one step. Diagrams
-  show such a part of a method's control flow as one block "Create <type>"
-  with a step per attribute.
+  that sets attributes of an object it is given is one step. Each such
+  part of a method's control flow is a step `creation` of the attribute
+  `steps` of the specification, whose `parts` say which attribute gets
+  which value.
 
   The block rests only on the data flow of the control flow (`on` and
   `from` of its calls and creations, see the specification): a call
@@ -35,7 +36,7 @@ defmodule SdmapUml.Creation do
   least two steps, or one step and the call that builds the object.
 
   Everything is a pure function of the control flow and the roles of the
-  methods it calls, sorted by node number.
+  methods it calls (see `SdmapJavaArchive.Creation.Roles`).
   """
 
   @typedoc """
@@ -47,76 +48,80 @@ defmodule SdmapUml.Creation do
       the attribute changed;
     * `{:fields, attributes}`: a creation whose constructor stores each
       argument in the attribute at its position;
-    * `{:part, slot, attributes}`: a call of a routine that sets these
-      attributes of the object it is given as argument `slot`;
+    * `{:part, slot, attributes, adds?}`: a call of a routine that sets
+      these attributes of the object it is given as argument `slot`, or
+      only adds elements to them;
     * `:build`: the call that builds the object;
     * `nil`: none of these.
   """
   @type role ::
           {:set | :add | :with, String.t()}
           | {:fields, [String.t()]}
-          | {:part, non_neg_integer(), [String.t()]}
+          | {:part, non_neg_integer(), [String.t()], boolean()}
           | :build
           | nil
-
-  @typedoc """
-  A part of a block, in the order of the code:
-
-    * `{:step, node, slot, attribute, calls, tail}`: the attribute is
-      given the value of argument `slot` of `node`; `calls` are the nodes
-      of the calls that compute it, in order, and `tail` a condition that
-      chooses it (or `nil`). For a routine that sets attributes, `slot`
-      is `nil`, `attribute` names them all and `calls` holds the call of
-      the routine last;
-    * `{:loop, decision, node, attribute, items}`: a loop over elements
-      (its head `decision`) that adds an element to the attribute with
-      `node` each time; `items` are its body in order: `{:call, node}`
-      for a call, `{:test, decision, on, back}` for a condition that goes
-      on in the body with guard `on` and back to the head with `back`;
-    * `{:call, node}`: a call whose result goes into several steps;
-    * `{:guard, decision, branches}`: a condition with a list of parts
-      for each branch, as `{guard, parts}`.
-  """
-  @type part ::
-          {:step, non_neg_integer(), non_neg_integer() | nil, String.t(), [non_neg_integer()],
-           String.t() | nil}
-          | {:call, non_neg_integer()}
-          | {:loop, non_neg_integer(), non_neg_integer(), String.t(), [item()]}
-          | {:guard, non_neg_integer(), [{String.t() | nil, [part()]}]}
-
-  @typedoc "An item of the body of a loop (see `t:part/0`)."
-  @type item ::
-          {:call, non_neg_integer()}
-          | {:test, non_neg_integer(), String.t() | nil, String.t() | nil}
-
-  @typedoc """
-  A block: its `parts`, all `nodes` of the control flow it stands for
-  (sorted), the class of the object it creates (`type`, if known), the
-  class of what it results in (`result`: the object, or its builder if
-  no call in the block builds it) and whether it creates a copy of another
-  object.
-  """
-  @type block :: %{
-          parts: [part()],
-          nodes: [non_neg_integer()],
-          type: String.t() | nil,
-          result: String.t() | nil,
-          copy: boolean()
-        }
 
   @max_depth 64
 
   @doc """
-  The blocks in a control flow's `nodes` and `edges` (as the
-  specification writes them). `role` gives the role of a node (see
-  `t:role/0`); nodes in `skip` (sorted out by the diagram anyway) may
-  lie in a block without belonging to it.
+  The steps `creation` of a control flow, of layer `layer`, sorted by
+  their nodes; no two share a node. `role` gives the role of a node (see
+  `t:role/0`); `steps` are those of the control flow that are known (see
+  `SdmapJavaArchive.Steps`), whose nodes may lie in a creation without
+  belonging to it.
   """
-  @spec blocks([map()], [map()], (map() -> role()), MapSet.t()) :: [block()]
-  def blocks(nodes, edges, role, skip \\ MapSet.new()) do
+  @spec of(map(), [map()], String.t(), (map() -> role())) :: [map()]
+  def of(%{"nodes" => nodes, "edges" => edges}, steps, layer, role) do
+    roles = nodes |> Enum.with_index() |> Map.new(fn {n, i} -> {i, role.(n)} end)
+
+    if Enum.any?(roles, fn {_, role} -> step?(role) end),
+      do:
+        nodes
+        |> blocks(edges, roles, skip(nodes, steps))
+        |> Enum.flat_map(&step(&1, layer, steps, List.to_tuple(nodes))),
+      else: []
+  end
+
+  # What only walks elements or is mechanics, and reads of fields, whose
+  # values the data flow has.
+  defp skip(nodes, steps) do
+    reads = for {%{"kind" => "read"}, i} <- Enum.with_index(nodes), do: i
+    MapSet.new(reads ++ Enum.flat_map(steps, & &1["nodes"]))
+  end
+
+  # A block as a step of the specification. A known step that is not
+  # wholly in it, such as the loop whose body it stands in, keeps its
+  # nodes; a block that needs one of them for a value is none. A read at
+  # either end of a field that no node of the block uses stays outside,
+  # such as that of the object which a call after the block is made on.
+  defp step(block, layer, steps, raw) do
+    around = for s <- steps, s["nodes"] -- block.nodes != [], i <- s["nodes"], do: i
+    nodes = trim(block.nodes -- around, raw)
+    step = %{"layer" => layer, "kind" => "creation", "nodes" => nodes, "parts" => block.parts}
+
+    more =
+      for {key, value} <- [{"type", block.type}, {"result", block.result}, {"copy", block.copy}],
+          value not in [nil, false],
+          into: %{},
+          do: {key, value}
+
+    if called(block.parts) -- nodes == [], do: [Map.merge(step, more)], else: []
+  end
+
+  defp trim(nodes, raw) do
+    used = for i <- nodes, v <- values(elem(raw, i)), f <- fields(v), do: f
+    unused? = &(elem(raw, &1)["kind"] == "read" and elem(raw, &1)["field"] not in used)
+
+    nodes
+    |> Enum.drop_while(unused?)
+    |> Enum.reverse()
+    |> Enum.drop_while(unused?)
+    |> Enum.reverse()
+  end
+
+  defp blocks(nodes, edges, roles, skip) do
     raw = List.to_tuple(nodes)
     count = tuple_size(raw)
-    roles = Map.new(0..(count - 1)//1, &{&1, role.(elem(raw, &1))})
     succs = Enum.group_by(edges, & &1["from"], &{&1["to"], &1["guard"]})
     preds = Enum.group_by(edges, & &1["to"], & &1["from"])
     ctx = %{raw: raw, roles: roles, succs: succs, preds: preds, skip: skip}
@@ -164,7 +169,7 @@ defmodule SdmapUml.Creation do
   end
 
   # The value a node with a role works on.
-  defp target({:part, slot, _}, n), do: n |> Map.get("from") |> List.wrap() |> Enum.at(slot)
+  defp target({:part, slot, _, _}, n), do: n |> Map.get("from") |> List.wrap() |> Enum.at(slot)
   defp target(_role, n), do: n["on"]
 
   # The object a value is: the node that made it, past fluent setters.
@@ -219,16 +224,7 @@ defmodule SdmapUml.Creation do
     end
   end
 
-  @doc """
-  The nodes whose results a value (as `on` and `from` write it) is made
-  of.
-
-      iex> SdmapUml.Creation.refs(%{"computed" => [%{"node" => 3}, %{"field" => "f", "of" => %{"node" => 1}}]})
-      [3, 1]
-  """
-  @spec refs(map() | nil) :: [non_neg_integer()]
-  def refs(value), do: refs(value, 0)
-
+  # The nodes whose results a value is made of.
   defp refs(_value, depth) when depth > @max_depth, do: []
   defp refs(%{"node" => j}, _depth) when is_integer(j), do: [j]
   defp refs(%{"of" => v}, depth), do: refs(v, depth + 1)
@@ -257,8 +253,8 @@ defmodule SdmapUml.Creation do
     case {ctx.roles[u], slot} do
       {{kind, _}, k} when kind in [:set, :add, :with] and is_integer(k) -> {:step, {u, :all}}
       {{:fields, _}, k} when is_integer(k) -> {:step, {u, k}}
-      {{:part, k, _}, k} -> nil
-      {{:part, _, _}, k} when is_integer(k) -> {:step, {u, :all}}
+      {{:part, k, _, _}, k} -> nil
+      {{:part, _, _, _}, k} when is_integer(k) -> {:step, {u, :all}}
       {role, :on} when role != nil -> nil
       _ -> Map.get(owners, u)
     end
@@ -306,7 +302,7 @@ defmodule SdmapUml.Creation do
 
   defp step?({kind, _}) when kind in [:set, :add, :with], do: true
   defp step?({:fields, [_ | _]}), do: true
-  defp step?({:part, _, _}), do: true
+  defp step?({:part, _, _, _}), do: true
   defp step?(_role), do: false
 
   defp built?(role), do: role == :build or match?({:with, _}, role)
@@ -417,9 +413,9 @@ defmodule SdmapUml.Creation do
   # The calls the steps of parts hold.
   defp called(parts) do
     Enum.flat_map(parts, fn
-      {:step, _, _, _, calls, _} -> calls
-      {:loop, _, _, _, items} -> for {:call, c} <- items, do: c
-      {:guard, _, branches} -> Enum.flat_map(branches, &called(elem(&1, 1)))
+      %{"calls" => calls} -> calls
+      %{"body" => items} -> for %{"call" => c} <- items, do: c
+      %{"branches" => branches} -> Enum.flat_map(branches, &called(&1["parts"]))
       _ -> []
     end)
   end
@@ -432,9 +428,8 @@ defmodule SdmapUml.Creation do
 
   defp count_steps(parts) do
     Enum.reduce(parts, 0, fn
-      {:step, _, _, _, _, _}, n -> n + 1
-      {:loop, _, _, _, _}, n -> n + 1
-      {:guard, _, branches}, n -> n + Enum.sum(for {_, ps} <- branches, do: count_steps(ps))
+      %{"name" => _}, n -> n + 1
+      %{"branches" => branches}, n -> n + Enum.sum(for b <- branches, do: count_steps(b["parts"]))
       _, n -> n
     end)
   end
@@ -458,7 +453,14 @@ defmodule SdmapUml.Creation do
       {more, left} =
         range |> Enum.drop_while(&MapSet.member?(loop.nodes, &1)) |> parts(set, info, ctx)
 
-      {[{:loop, loop.decision, loop.step, loop.attribute, loop.items} | more], left}
+      part = %{
+        "head" => loop.decision,
+        "node" => loop.step,
+        "name" => loop.attribute,
+        "body" => loop.items
+      }
+
+      {[part | more], left}
     else
       {[], range}
     end
@@ -479,8 +481,8 @@ defmodule SdmapUml.Creation do
     part =
       cond do
         MapSet.member?(info.steps, i) -> steps_of(i, info, ctx)
-        Map.get(info.owners, i) == :shared -> [{:call, i}]
-        condition_call?(i, info, ctx) and not ternary?(i, ctx, 0) -> [{:call, i}]
+        Map.get(info.owners, i) == :shared -> [%{"call" => i}]
+        condition_call?(i, info, ctx) and not ternary?(i, ctx, 0) -> [%{"call" => i}]
         true -> []
       end
 
@@ -496,31 +498,41 @@ defmodule SdmapUml.Creation do
     case ctx.roles[i] do
       {:fields, names} ->
         for {name, k} <- Enum.with_index(names),
-            do: {:step, i, k, name, feeders(i, k, info), nil}
+            do: set(i, name, k, feeders(i, k, info), %{})
 
-      {:part, _, names} ->
-        [{:step, i, nil, Enum.join(names, ", "), feeders(i, :all, info) ++ [i], nil}]
+      {:part, _, names, adds?} ->
+        [set(i, Enum.join(names, ", "), nil, feeders(i, :all, info) ++ [i], adds(adds?))]
 
-      {_, name} ->
-        {tested, tail} = tested_before(i, ctx)
+      {kind, name} ->
+        {tested, chosen_by} = tested_before(i, ctx)
         slot = max(length(List.wrap(elem(ctx.raw, i)["from"])) - 1, 0)
-        [{:step, i, slot, name, Enum.sort(feeders(i, :all, info) ++ tested), tail}]
+        calls = Enum.sort(feeders(i, :all, info) ++ tested)
+        [set(i, name, slot, calls, Map.merge(adds(kind == :add), chosen_by))]
     end
   end
+
+  defp set(i, name, slot, calls, more) do
+    part = Map.merge(%{"node" => i, "name" => name}, more)
+    part = if slot, do: Map.put(part, "argument", slot), else: part
+    if calls == [], do: part, else: Map.put(part, "calls", calls)
+  end
+
+  defp adds(true), do: %{"adds" => true}
+  defp adds(false), do: %{}
 
   # The calls that feed argument `slot` of node `i` (`:all` for any).
   defp feeders(i, slot, info),
     do: for({c, {:step, {^i, ^slot}}} <- info.owners, do: c) |> Enum.sort()
 
-  # The calls a ternary right before step `i` tests, and its condition.
+  # The calls a ternary right before step `i` tests, and its decision.
   defp tested_before(i, ctx) do
     with [m] <- Map.get(ctx.preds, i),
          "merge" <- elem(ctx.raw, m)["kind"],
          [d] <- m |> then(&Map.get(ctx.preds, &1, [])) |> Enum.uniq(),
-         %{"kind" => "decision"} = decision <- elem(ctx.raw, d) do
-      {condition_calls(d, ctx, []), (decision["condition"] || "…") <> " ? … : …"}
+         %{"kind" => "decision"} <- elem(ctx.raw, d) do
+      {condition_calls(d, ctx, []), %{"chosen_by" => d}}
     else
-      _ -> {[], nil}
+      _ -> {[], %{}}
     end
   end
 
@@ -538,7 +550,16 @@ defmodule SdmapUml.Creation do
 
   defp condition?(p, ctx), do: not Enum.any?(ctx.raw |> Tuple.to_list(), &(p in refs_of(&1)))
 
-  defp refs_of(n), do: Enum.flat_map([n["on"] | List.wrap(n["from"])], &refs(&1, 0))
+  defp refs_of(n), do: n |> values() |> Enum.flat_map(&refs(&1, 0))
+
+  defp values(n), do: [n["on"] | List.wrap(n["from"])]
+
+  # The fields that a value is read from.
+  defp fields(%{"field" => f, "of" => v}), do: [f | fields(v)]
+  defp fields(%{"static" => f}), do: [f |> String.split("#") |> List.last()]
+  defp fields(%{"computed" => vs}), do: Enum.flat_map(vs, &fields/1)
+  defp fields(%{"one_of" => vs}), do: Enum.flat_map(vs, &fields/1)
+  defp fields(_value), do: []
 
   # A condition: both branches up to the merge where they meet. A ternary
   # (both branches empty) leaves its condition to the step after it.
@@ -547,14 +568,14 @@ defmodule SdmapUml.Creation do
     merge = Enum.find(rest, &(elem(ctx.raw, &1)["kind"] == "merge"))
 
     if merge != nil and length(branches) == 2 and
-         Enum.all?(branches, &MapSet.member?(set, elem(&1, 0))) do
+         Enum.all?(branches, fn {i, guard} -> guard != nil and MapSet.member?(set, i) end) do
       inside = Enum.take_while(rest, &(&1 != merge))
       after_merge = Enum.drop_while(rest, &(&1 != merge)) |> tl()
       {more, left} = parts(after_merge, set, info, ctx)
 
       case branch_parts(branches, inside, merge, set, info, ctx) do
         :ternary -> {more, left}
-        {:ok, parts} -> {[{:guard, d, parts} | more], left}
+        {:ok, parts} -> {[%{"decision" => d, "branches" => parts} | more], left}
         :error -> {[], [d | rest]}
       end
     else
@@ -586,7 +607,7 @@ defmodule SdmapUml.Creation do
   # The parts of each branch, if each fits whole.
   defp whole(branches) do
     if Enum.all?(branches, fn {_, {_, left}} -> left == [] end),
-      do: {:ok, for({g, {ps, _}} <- branches, do: {g, ps})},
+      do: {:ok, for({g, {ps, _}} <- branches, do: %{"guard" => g, "parts" => ps})},
       else: :error
   end
 
@@ -650,7 +671,7 @@ defmodule SdmapUml.Creation do
         body(next(succs), d, info, ctx, acc)
 
       match?([_], succs) and n["kind"] == "call" ->
-        body(next(succs), d, info, ctx, [{:call, i} | acc])
+        body(next(succs), d, info, ctx, [%{"call" => i} | acc])
 
       true ->
         :error
@@ -666,8 +687,11 @@ defmodule SdmapUml.Creation do
   # with the other.
   defp test(i, succs, d, info, ctx, acc) do
     case Enum.split_with(succs, &(elem(&1, 0) < d)) do
-      {[{_, back}], [{j, on}]} -> body(j, d, info, ctx, [{:test, i, on, back} | acc])
-      _ -> :error
+      {[{_, back}], [{j, on}]} when is_binary(back) and is_binary(on) ->
+        body(j, d, info, ctx, [%{"decision" => i, "on" => on, "back" => back} | acc])
+
+      _ ->
+        :error
     end
   end
 
@@ -691,8 +715,8 @@ defmodule SdmapUml.Creation do
     cond do
       k in [loop.merge, loop.decision, loop.step] -> true
       MapSet.member?(ctx.skip, k) -> true
-      {:call, k} in loop.items -> body_call?(k, loop.step, info, ctx)
-      true -> Enum.any?(loop.items, &match?({:test, ^k, _, _}, &1)) and back?(k, loop, ctx)
+      %{"call" => k} in loop.items -> body_call?(k, loop.step, info, ctx)
+      true -> Enum.any?(loop.items, &match?(%{"decision" => ^k}, &1)) and back?(k, loop, ctx)
     end
   end
 

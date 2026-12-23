@@ -15,8 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The attribute `steps` of a method marks the calls that walk the
-  elements of a loop and the null check that `javac` adds before a method
-  reference; a call by reflection has `indirect: true`.
+  elements of a loop, the null check that `javac` adds before a method
+  reference, and where the method creates an object one attribute after
+  the other (`creation`); a call by reflection has `indirect: true`.
 - Calls that the bytecode does not name: a method that hands an object of
   one of its classes to code outside the source (`executor.execute(new
   Task())`, `new Mailer().start()` for a `Thread`, `this` given to a

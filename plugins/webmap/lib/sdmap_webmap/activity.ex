@@ -45,15 +45,12 @@ defmodule SdmapWebmap.Activity do
       a step with such calls is a `prepare` step instead, labelled
       "Prepare <message>", with what it results in (the message, or its
       builder if no call builds it) as outputs.
-    * Where the control flow creates an object (see `SdmapUml.Creation`:
-      a builder, setters on a new object, a copy), the nodes that do it
-      are one `creation` node "Create <type>", with the type as its output and its
+    * Where the control flow creates an object (a step `creation` of the
+      specification: a builder, setters on a new object, a copy), the
+      nodes that do it are one `creation` node "Create <type>", with the type as its output and its
       parts: a step per attribute with its value and the calls that
       compute it (each as the node it is anywhere else, a plain getter
-      too), calls that feed several steps, and conditions. The setters
-      of a fluent builder are those with `fluent` (see the
-      specification), the setters of a message's builder those of
-      `builders`.
+      too), calls that feed several steps, and conditions.
     * A call that makes a request or publishes (see `SdmapUml.Requests`)
       is an action of its own, never part of an internal or prepare step:
       "contract → handler" (a gRPC method without its package), which
@@ -1070,7 +1067,7 @@ defmodule SdmapWebmap.Activity do
       |> callbacks(raw_nodes, env, own)
       |> handed(raw_nodes, env, own)
       |> loops(raw_nodes, attributes)
-      |> creations(ins, raw_nodes, flow, attributes, env, own)
+      |> creations(ins, raw_nodes, attributes, env, own)
 
     edges =
       for %{"from" => f, "to" => t} = e <- flow["edges"],
@@ -1933,280 +1930,108 @@ defmodule SdmapWebmap.Activity do
 
   # ---- Creating objects ----
 
-  # Replaces each part of the flow that creates an object (see
-  # `SdmapUml.Creation`) by one `creation` node at its first node: a step per
-  # attribute, holding the calls that compute its value as the nodes they
-  # are anywhere else, so that they open the same way. The other nodes
-  # become returns, and their inputs those of the block. The objects are
-  # those of the JVM: an Erlang or Elixir function has no such blocks.
-  defp creations(nodes, ins, raw_nodes, flow, attributes, env, own) do
-    if BeamText.language(Map.get(env, :caller)),
-      do: {nodes, ins},
-      else: object_creations(nodes, ins, raw_nodes, flow, attributes, env, own)
-  end
-
-  defp object_creations(nodes, ins, raw_nodes, flow, attributes, env, own) do
-    skip = for {i, {:skip}} <- nodes, into: MapSet.new(), do: i
+  # Replaces each part of the flow that creates an object (the steps
+  # `creation` of the specification) by one `creation` node at its first
+  # node: a step per attribute, holding the calls that compute its value as
+  # the nodes they are anywhere else, so that they open the same way. The
+  # other nodes become returns, and their inputs those of the block. An
+  # outer step stands for the ones in it, unless it cannot be drawn.
+  defp creations(nodes, ins, raw_nodes, attributes, env, own) do
     names = Map.get(attributes, "parameter_names", [])
-    role = &creation_role(&1, env)
+    raw = List.to_tuple(raw_nodes)
 
-    raw_nodes
-    |> SdmapUml.Creation.blocks(Map.get(flow, "edges", []), role, skip)
-    |> Enum.reduce({nodes, ins}, fn block, {nodes, ins} ->
-      case creation_node(block, nodes, raw_nodes, names, env, own) do
-        nil -> {nodes, ins}
-        node -> put_creation(node, block.nodes, nodes, ins)
+    attributes
+    |> steps("creation")
+    |> Enum.reverse()
+    |> Enum.sort_by(&(-length(&1["nodes"])))
+    |> Enum.reduce({nodes, ins, []}, fn step, {nodes, ins, drawn} ->
+      with [] <- drawn -- (drawn -- step["nodes"]),
+           node when node != nil <- creation_node(step, nodes, raw, names, env, own) do
+        ins = read_inputs(step, raw, nodes, ins)
+        {nodes, ins} = put_creation(node, step["nodes"], nodes, ins)
+        {nodes, ins, step["nodes"] ++ drawn}
+      else
+        _ -> {nodes, ins, drawn}
       end
     end)
+    |> then(fn {nodes, ins, _drawn} -> {nodes, ins} end)
   end
+
+  # A field that a block reads is an input of it, unless it is the value of
+  # an attribute, which names it.
+  defp read_inputs(step, raw, nodes, ins) do
+    given =
+      for %{"node" => i, "argument" => k} <- all_parts(step["parts"]),
+          %{"field" => field} <- [raw |> elem(i) |> Map.get("from", []) |> Enum.at(k)],
+          do: field
+
+    for i <- step["nodes"],
+        {:object, :in, text} <- [nodes[i]],
+        %{"kind" => "read", "field" => field} <- [elem(raw, i)],
+        field not in given,
+        reduce: ins do
+      ins -> Map.update(ins, i, [text], &(&1 ++ [text]))
+    end
+  end
+
+  defp all_parts(parts),
+    do: parts ++ for(%{"branches" => bs} <- parts, b <- bs, part <- b["parts"], do: part)
 
   # The block at its first node, the others returns, their inputs its.
   defp put_creation(node, [first | rest] = all, nodes, ins) do
     moved = Enum.flat_map(all, &Map.get(ins, &1, []))
-    nodes = Enum.reduce(rest, Map.put(nodes, first, node), &Map.put(&2, &1, {:skip}))
+    nodes = nodes |> Map.put(first, node) |> skipped(rest)
     ins = Map.drop(ins, all)
     {nodes, if(moved == [], do: ins, else: Map.put(ins, first, moved))}
   end
 
-  # What a node does to an object (see `SdmapUml.Creation`): a fluent or
-  # plain setter, one that adds an element, a setter of a message's
-  # builder, the call that builds, a `with` copy, a routine that sets
-  # attributes of an object it is given, or a creation whose constructor stores its
-  # arguments.
-  defp creation_role(%{"kind" => "create", "method" => key, "from" => [_ | _] = from}, env)
-       when is_binary(key) do
-    case stored(key, length(from), env) do
-      nil -> nil
-      names -> {:fields, names}
-    end
-  end
-
-  defp creation_role(%{"kind" => "call", "method" => key} = node, env) when is_binary(key) do
-    case creation_role_of(key, env) do
-      nil -> routine_role(node, key, env)
-      role -> role
-    end
-  end
-
-  defp creation_role(_node, _env), do: nil
-
-  # The fields a constructor stores its `count` arguments in, by position,
-  # if it stores each one in one field of its own.
-  defp stored(key, count, env) do
-    stores = (env.by_key[key] || %{attributes: %{}}).attributes["stores"] || []
-
-    names =
-      for k <- 0..(count - 1)//1, do: for(%{"parameter" => ^k, "name" => n} <- stores, do: n)
-
-    if Enum.all?(names, &match?([n] when is_binary(n), &1)) and
-         not Enum.any?(names, &String.contains?(hd(&1), "$")),
-       do: Enum.map(names, &hd/1)
-  end
-
-  # A call's role by the called method alone.
-  defp creation_role_of(key, env) do
-    attributes = (env.by_key[key] || %{attributes: %{}}).attributes
-    method = Pipeline.name(key)
-
-    cond do
-      match?(%{"name" => f, "adds" => true} when is_binary(f), attributes["fluent"]) ->
-        {:add, attributes["fluent"]["name"]}
-
-      match?(%{"name" => f} when is_binary(f), attributes["fluent"]) ->
-        {:set, attributes["fluent"]["name"]}
-
-      match?(%{"access" => "write", "name" => f} when is_binary(f), attributes["property"]) ->
-        {:set, attributes["property"]["name"]}
-
-      method in ["build", "buildPartial"] ->
-        :build
-
-      SdmapUml.Prepare.step(key, Map.get(env, :builders, %{})) != nil ->
-        message_field(method)
-
-      true ->
-        nil
-    end
-  end
-
-  # A role that the called method's own control flow proves: a copy with
-  # one attribute changed, or a routine that sets attributes of an object
-  # it is given.
-  defp routine_role(node, key, env) do
-    case env.by_key[key] do
-      %{attributes: %{"control_flow" => %{"nodes" => nodes, "truncated" => false}} = a} ->
-        with_role(key, a, nodes, env) || part_role(node, nodes, env)
-
-      _ ->
-        nil
-    end
-  end
-
-  # `withX(value)`: returns `this` or a new object of its own class whose
-  # constructor gets each field of `this` as it is, but `value` for one.
-  defp with_role(key, attributes, nodes, env) do
-    class = key |> String.split("#") |> hd()
-    raw = List.to_tuple(nodes)
-
-    with [_] <- attributes["parameters"],
-         [_ | _] = values <- for(%{"kind" => "return"} = n <- nodes, do: n["value"]),
-         creates = values |> Enum.flat_map(&returned/1) |> Enum.uniq(),
-         false <- :error in creates,
-         [c] <- creates,
-         %{"kind" => "create", "class" => ^class, "method" => init, "from" => from} <-
-           elem(raw, c),
-         names when names != nil <- stored(init, length(from), env),
-         [name] <- changed(from, names) do
-      {:with, name}
-    else
-      _ -> nil
-    end
-  end
-
-  defp returned(%{"this" => true}), do: []
-  defp returned(%{"node" => c}), do: [c]
-  defp returned(%{"one_of" => vs}), do: Enum.flat_map(vs, &returned/1)
-  defp returned(_value), do: [:error]
-
-  # The attribute a constructor's arguments change: each is the field of
-  # `this` it is stored in, but one, the parameter.
-  defp changed(from, names) do
-    Enum.zip(from, names)
-    |> Enum.reduce_while([], fn
-      {%{"field" => n, "of" => %{"this" => true}}, n}, acc -> {:cont, acc}
-      {%{"parameter" => 0}, n}, acc -> {:cont, [n | acc]}
-      _, _ -> {:halt, :error}
-    end)
-  end
-
-  # A routine whose control flow uses a parameter only to call setters on
-  # it (or on what they return): the attributes it sets of the object the
-  # call gives it there.
-  defp part_role(node, nodes, env) do
-    raw = List.to_tuple(nodes)
-    count = node |> Map.get("from") |> List.wrap() |> length()
-
-    Enum.find_value(0..(count - 1)//1, fn p ->
-      case set_by(raw, p, env) do
-        [_ | _] = roles -> {:part, p, roles |> Enum.map(&elem(&1, 1)) |> Enum.uniq()}
-        _ -> nil
-      end
-    end)
-  end
-
-  # The roles of the calls a routine makes on its parameter `p`, if it
-  # uses it for nothing else.
-  defp set_by(raw, p, env) do
-    nodes = Tuple.to_list(raw)
-
-    Enum.reduce_while(nodes, [], fn n, acc ->
-      on? = of_parameter?(n["on"], p, raw, env, 0)
-      role = if n["kind"] == "call" and on?, do: creation_role_of(n["method"], env)
-
-      cond do
-        Enum.any?(n |> Map.get("from") |> List.wrap(), &of_parameter?(&1, p, raw, env, 0)) ->
-          {:halt, :error}
-
-        on? and match?({kind, _} when kind in [:set, :add], role) ->
-          {:cont, acc ++ [role]}
-
-        on? ->
-          {:halt, :error}
-
-        true ->
-          {:cont, acc}
-      end
-    end)
-  end
-
-  defp of_parameter?(_value, _p, _raw, _env, depth) when depth > 64, do: false
-  defp of_parameter?(%{"parameter" => p}, p, _raw, _env, _depth), do: true
-
-  defp of_parameter?(%{"node" => j}, p, raw, env, depth) when is_integer(j) do
-    n = elem(raw, j)
-
-    n["kind"] == "call" and is_binary(n["method"]) and
-      match?({kind, _} when kind in [:set, :add], creation_role_of(n["method"], env)) and
-      of_parameter?(n["on"], p, raw, env, depth + 1)
-  end
-
-  defp of_parameter?(%{"one_of" => vs}, p, raw, env, depth),
-    do: Enum.any?(vs, &of_parameter?(&1, p, raw, env, depth + 1))
-
-  defp of_parameter?(%{"computed" => vs}, p, raw, env, depth),
-    do: Enum.any?(vs, &of_parameter?(&1, p, raw, env, depth + 1))
-
-  defp of_parameter?(_value, _p, _raw, _env, _depth), do: false
-
-  # How a step gives its attribute a value: "+=" if it only adds elements.
-  defp creation_op(n, env) do
-    case creation_role(n, env) do
-      {:add, _} -> "+="
-      {:part, p, _} -> if adds_only?(n, p, env), do: "+=", else: "←"
-      _ -> "←"
-    end
-  end
-
-  defp adds_only?(%{"method" => key}, p, env) do
-    nodes = env.by_key[key].attributes["control_flow"]["nodes"]
-    nodes |> List.to_tuple() |> set_by(p, env) |> Enum.all?(&match?({:add, _}, &1))
-  end
-
-  # The field a method of a message's builder sets: `setName` sets `name`.
-  defp message_field(method) do
-    case Regex.run(~r/^(?:set|add|put|addAll|putAll)([A-Z]\w*)$/, method) do
-      [_, name] -> {:set, String.downcase(String.first(name)) <> String.slice(name, 1..-1//1)}
-      _ -> nil
-    end
-  end
-
-  defp creation_node(block, nodes, raw_nodes, names, env, own) do
-    raw = List.to_tuple(raw_nodes)
-    ctx = %{nodes: nodes, raw: raw, names: names, env: env, own: own, shared: shared(block.parts)}
-    parts = creation_parts(block.parts, ctx)
-    heads = for {:loop, d, _, _, _} <- block.parts, do: d
-
-    taken? =
-      Enum.any?(block.nodes -- heads, &(elem(nodes[&1], 0) in [:pipeline, :request, :loop]))
+  defp creation_node(%{"nodes" => all, "parts" => parts} = step, nodes, raw, names, env, own) do
+    shared = for(%{"call" => i} <- parts, do: i) |> Enum.with_index() |> Map.new()
+    ctx = %{nodes: nodes, raw: raw, names: names, env: env, own: own, shared: shared}
+    heads = for %{"head" => d} <- parts, do: d
+    taken? = Enum.any?(all -- heads, &(elem(nodes[&1], 0) in [:pipeline, :request, :loop]))
+    parts = creation_parts(parts, ctx)
 
     if not taken? and Enum.all?(creation_children(parts), &(&1 != nil)) do
-      line = Enum.find_value(block.nodes, &line(elem(raw, &1)))
-
-      {:creation, line, {block.type && simple(block.type), block.result && simple(block.result)},
-       block.copy, parts}
+      line = Enum.find_value(all, &line(elem(raw, &1)))
+      title = {step["type"] && simple(step["type"]), step["result"] && simple(step["result"])}
+      {:creation, line, title, step["copy"] == true, parts}
     end
   end
-
-  defp shared(parts), do: for({:call, i} <- parts, do: i) |> Enum.with_index() |> Map.new()
 
   defp creation_parts(parts, ctx) do
     Enum.map(parts, fn
-      {:step, i, nil, name, calls, tail} ->
-        {:step, {name, creation_op(elem(ctx.raw, i), ctx.env)}, nil,
-         Enum.map(calls, &creation_child(&1, ctx)), tail, creation_uses(calls, ctx)}
-
-      {:step, i, k, name, calls, tail} ->
-        value = elem(ctx.raw, i) |> Map.get("from", []) |> List.wrap() |> Enum.at(k)
-
-        {:step, {name, creation_op(elem(ctx.raw, i), ctx.env)}, creation_value(value, calls, ctx),
-         Enum.map(calls, &creation_child(&1, ctx)), tail,
-         creation_uses(calls, ctx) ++ creation_computed(value, ctx)}
-
-      {:call, i} ->
-        {:call, creation_child(i, ctx)}
-
-      {:loop, d, i, name, items} ->
-        {:loop, {name, creation_op(elem(ctx.raw, i), ctx.env)},
-         loop_header(elem(ctx.raw, d)["for_each"]),
+      %{"head" => d, "node" => i, "name" => name, "body" => items} ->
+        {:loop, {name, "+="}, loop_header(elem(ctx.raw, d)["for_each"]),
          Enum.map(items, fn
-           {:call, c} -> {:call, creation_child(c, ctx)}
-           {:test, t, on, back} -> {:test, elem(ctx.raw, t)["condition"], on, back}
+           %{"call" => c} -> {:call, creation_child(c, ctx)}
+           %{"decision" => t} = test -> {:test, condition(t, ctx), test["on"], test["back"]}
          end) ++ adder(i, ctx)}
 
-      {:guard, d, branches} ->
-        {:guard, elem(ctx.raw, d)["condition"],
-         for({g, ps} <- branches, do: {g, creation_parts(ps, ctx)})}
+      %{"node" => i, "name" => name} = set ->
+        calls = Map.get(set, "calls", [])
+        children = Enum.map(calls, &creation_child(&1, ctx))
+        op = if set["adds"], do: "+=", else: "←"
+        tail = if d = set["chosen_by"], do: (condition(d, ctx) || "…") <> " ? … : …"
+        {value, computed} = creation_argument(elem(ctx.raw, i), set["argument"], calls, ctx)
+        {:step, {name, op}, value, children, tail, creation_uses(calls, ctx) ++ computed}
+
+      %{"call" => i} ->
+        {:call, creation_child(i, ctx)}
+
+      %{"decision" => d, "branches" => branches} ->
+        {:guard, condition(d, ctx),
+         for(%{"guard" => g, "parts" => ps} <- branches, do: {g, creation_parts(ps, ctx)})}
     end)
+  end
+
+  defp condition(d, ctx), do: elem(ctx.raw, d)["condition"]
+
+  defp creation_argument(_node, nil, _calls, _ctx), do: {nil, []}
+
+  defp creation_argument(node, k, calls, ctx) do
+    value = node |> Map.get("from", []) |> List.wrap() |> Enum.at(k)
+    {creation_value(value, calls, ctx), creation_computed(value, ctx)}
   end
 
   # The call that adds the element, last in the body of a loop, where it
@@ -2243,6 +2068,10 @@ defmodule SdmapWebmap.Activity do
             ctx.env,
             ctx.own
           )
+
+        # A lambda that `callbacks/4` hung on the setter that gets it.
+        {:skip} when is_map_key(n, "lambda") ->
+          classify(n, ctx.env, ctx.own)
 
         node ->
           node
@@ -2294,8 +2123,15 @@ defmodule SdmapWebmap.Activity do
   defp creation_computed(%{"node" => _}, _ctx), do: []
 
   defp creation_computed(value, ctx) do
-    for j <- SdmapUml.Creation.refs(value), k = ctx.shared[j], k != nil, uniq: true, do: [-1, k]
+    for j <- refs(value), k = ctx.shared[j], k != nil, uniq: true, do: [-1, k]
   end
+
+  # The nodes whose results a value is made of.
+  defp refs(%{"node" => j}), do: [j]
+  defp refs(%{"of" => value}), do: refs(value)
+  defp refs(%{"computed" => values}), do: Enum.flat_map(values, &refs/1)
+  defp refs(%{"one_of" => values}), do: Enum.flat_map(values, &refs/1)
+  defp refs(_value), do: []
 
   defp creation_shared(j, ctx) do
     case Map.fetch(ctx.shared, j) do

@@ -43,6 +43,7 @@ grpc-java 1.14 (without `@RpcMethod`) is not recognized.
 | Layer `grpc`, attribute `grpc` (`implements`) | Classes that extend `…ImplBase` or implement `AsyncService`, directly or through other classes |
 | Layer `grpc`, attribute `grpc` (`role: "implementation"`, `address`, `streaming`) | Their methods that override a method of the service base |
 | Attribute `grpc` (`requests`: `address`, `streaming`, `stub`) | Methods that call stub methods |
+| Attribute `steps` (a step `creation` of the layer `protobuf`) | Methods that create a message of the artifact's `.proto` files with its generated builder (`newBuilder()`, setters, `build()`) |
 | Attribute `grpc` (`services`) | Bundled libraries that hold generated classes |
 | `operation` (technology `grpc`, namespace `null`), `exposes` (heuristic) | Implementations in a class whose constructor is called before `addService` on a server builder in the same method, or in a super class of one |
 | `component` (`framework: "grpc"`, stereotype `grpc_service`, key `grpc <class>`), `represents` | Each class with exposing methods: a gRPC service that represents the class (see the spec's [gRPC abstractions](../../spec/docs/technologies/grpc.md#abstractions)) |

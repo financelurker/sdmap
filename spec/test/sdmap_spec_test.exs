@@ -236,6 +236,51 @@ defmodule SdmapSpecTest do
       assert path == at <> "/1/nodes"
       assert {:error, [{path, _}]} = check.([inner, loop])
       assert path == at <> "/1"
+
+      # Of the same nodes, the higher layer comes later.
+      assert check.([%{inner | "layer" => "spring"}, inner]) == :ok
+    end
+
+    test "check the parts of a creation" do
+      map = example(:map)
+      [element | rest] = map["elements"]
+
+      flow = %{
+        "nodes" => List.duplicate(%{"kind" => "merge"}, 9),
+        "edges" => [],
+        "regions" => [],
+        "truncated" => false
+      }
+
+      check = fn parts, more ->
+        step = %{"layer" => "java", "kind" => "creation", "nodes" => Enum.to_list(1..7)}
+        step = step |> Map.merge(more) |> Map.merge(if parts, do: %{"parts" => parts}, else: %{})
+        added = %{"control_flow" => flow, "steps" => [step]}
+        element = update_in(element, ["attributes"], &Map.merge(&1, added))
+        SdmapSpec.validate(:map, %{map | "elements" => [element | rest]})
+      end
+
+      set = %{"node" => 2, "name" => "id", "argument" => 0, "calls" => [3], "chosen_by" => 0}
+      branch = %{"guard" => "true", "parts" => [set, %{"call" => 4}]}
+      choice = %{"decision" => 1, "branches" => [branch, %{"guard" => "false", "parts" => []}]}
+      test = %{"decision" => 6, "on" => "true", "back" => "false"}
+      loop = %{"head" => 5, "node" => 7, "name" => "tags", "body" => [test, %{"call" => 6}]}
+      more = %{"type" => "p.Order", "result" => "p.Order", "copy" => true}
+
+      assert check.([choice, loop, %{"node" => 7, "name" => "tags", "adds" => true}], more) == :ok
+
+      for broken <- [nil, [], [%{"node" => 1}], [Map.put(set, "more", 1)], [branch]],
+          do: assert({:error, [_ | _]} = check.(broken, more))
+
+      for outside <- [
+            %{set | "node" => 8},
+            %{set | "calls" => [8]},
+            put_in(choice, ["branches", Access.at(0), "parts", Access.at(1), "call"], 8),
+            put_in(loop, ["body", Access.at(0), "decision"], 8)
+          ] do
+        assert {:error, [{"/elements/0/attributes/steps/0/parts/0", _}]} =
+                 check.([outside], %{})
+      end
     end
 
     test "report unsorted elements, unknown references and circles" do
