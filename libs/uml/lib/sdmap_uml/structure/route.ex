@@ -117,17 +117,24 @@ defmodule SdmapUml.Structure.Route do
   # in a few rounds, since a line that moves makes room for others.
   defp ease(routes, boxes, avoid, wanted, spacing) do
     keys = routes |> Map.keys() |> Enum.sort()
+    fixed = Enum.flat_map(avoid, &parts/1)
+    parts = Map.new(routes, fn {key, points} -> {key, parts(points)} end)
 
-    for _ <- 1..3, key <- keys, reduce: routes do
-      routes ->
-        others = Enum.flat_map(avoid ++ Map.values(Map.delete(routes, key)), &parts/1)
+    {routes, _parts} =
+      for _ <- 1..3, key <- keys, reduce: {routes, parts} do
+        {routes, parts} ->
+          others = parts |> Map.delete(key) |> Map.values() |> Enum.concat() |> Enum.concat(fixed)
+          before = routes[key]
 
-        Map.update!(routes, key, fn points ->
-          1..(length(points) - 3)//1
-          |> Enum.reduce(points, &ease_part(&2, &1, boxes, others, wanted, spacing))
-          |> simplify()
-        end)
-    end
+          points =
+            1..(length(before) - 3)//1
+            |> Enum.reduce(before, &ease_part(&2, &1, boxes, others, wanted, spacing))
+            |> simplify()
+
+          {Map.put(routes, key, points), Map.put(parts, key, parts(points))}
+      end
+
+    routes
   end
 
   # The part from point k on goes to the nearest place that is `wanted`
@@ -137,15 +144,28 @@ defmodule SdmapUml.Structure.Route do
   defp ease_part(points, k, boxes, others, wanted, spacing) do
     {axis, at, lo, hi} = points |> Enum.slice(k, 2) |> parts() |> hd()
     {box_lo, box_hi} = room(axis, at, lo, hi, boxes, div(wanted, 2))
-    beside = for {^axis, a, l, h} <- others, l < hi and h > lo, do: a
     margin = min(wanted, div(box_hi - box_lo, 2))
     {low, high} = {box_lo + margin, box_hi - margin}
-    before = crossings(points, others)
+
+    # Only the part and its two neighbours change, within this window.
+    around = Enum.slice(points, k - 1, 4)
+    near = near(others, around, axis, low - spacing, high + spacing)
+    beside = for {^axis, a, l, h} <- near, l < hi and h > lo, do: a
+
+    free? = fn to ->
+      to >= low and to <= high and Enum.all?(beside, &(abs(&1 - to) >= spacing))
+    end
+
+    if free?.(at) and not into_box?(points, boxes),
+      do: points,
+      else: move_part(points, k, {axis, at, low, high}, boxes, near, beside, free?, spacing)
+  end
+
+  defp move_part(points, k, {axis, at, low, high}, boxes, near, beside, free?, spacing) do
+    before = crossings(Enum.slice(points, k - 1, 4), near)
 
     [at |> max(low) |> min(high) | Enum.flat_map(beside, &[&1 - spacing, &1 + spacing])]
-    |> Enum.filter(fn to ->
-      to in low..high//1 and Enum.all?(beside, &(abs(&1 - to) >= spacing))
-    end)
+    |> Enum.filter(free?)
     |> Enum.sort_by(&{abs(&1 - at), &1})
     |> Enum.find_value(points, fn to ->
       move = {axis, to - at}
@@ -153,7 +173,22 @@ defmodule SdmapUml.Structure.Route do
       moved =
         points |> List.update_at(k, &shift(&1, move)) |> List.update_at(k + 1, &shift(&1, move))
 
-      if not into_box?(moved, boxes) and crossings(moved, others) <= before, do: moved
+      if crossings(Enum.slice(moved, k - 1, 4), near) <= before and not into_box?(moved, boxes),
+        do: moved
+    end)
+  end
+
+  # The parts of other lines that touch the box around `points`, stretched
+  # to `low` and `high` across the axis.
+  defp near(others, points, axis, low, high) do
+    {xs, ys} = Enum.unzip(points)
+    {xs, ys} = if axis == :v, do: {[low, high | xs], ys}, else: {xs, [low, high | ys]}
+    {x1, x2} = Enum.min_max(xs)
+    {y1, y2} = Enum.min_max(ys)
+
+    Enum.filter(others, fn
+      {:v, x, lo, hi} -> x >= x1 and x <= x2 and lo <= y2 and hi >= y1
+      {:h, y, lo, hi} -> y >= y1 and y <= y2 and lo <= x2 and hi >= x1
     end)
   end
 
@@ -336,16 +371,17 @@ defmodule SdmapUml.Structure.Route do
     # others and the search spreads out to find a way around) is done
     # again, greedier.
     Enum.find_value(@tries, fn {weight, limit} ->
-      open = :gb_sets.singleton({weight * h.(si, sj), 0, si, sj, dir_rank(sdir), sdir})
+      open = {{weight * h.(si, sj), 0, si, sj, dir_rank(sdir), sdir}, []}
       astar(open, %{start => 0}, %{}, Map.merge(ctx, %{weight: weight, limit: limit}), 0)
     end)
   end
 
   defp astar(open, best, came, ctx, steps) do
-    if :gb_sets.is_empty(open) or steps > ctx.limit do
+    if open == nil or steps > ctx.limit do
       nil
     else
-      {{_f, g, i, j, _r, dir}, open} = :gb_sets.take_smallest(open)
+      {{_f, g, i, j, _r, dir}, rest} = open
+      open = meld_all(rest)
       state = {i, j, dir}
 
       cond do
@@ -368,6 +404,16 @@ defmodule SdmapUml.Structure.Route do
     end
   end
 
+  # The open states are a pairing heap: `{smallest, heaps}`, or nil.
+  defp meld(a, nil), do: a
+  defp meld(nil, b), do: b
+  defp meld({x, as}, {y, _} = b) when x < y, do: {x, [b | as]}
+  defp meld(a, {y, bs}), do: {y, [a | bs]}
+
+  defp meld_all([]), do: nil
+  defp meld_all([a]), do: a
+  defp meld_all([a, b | rest]), do: meld(meld(a, b), meld_all(rest))
+
   # Records a step to a neighbour if it reaches it cheaper than before.
   defp relax({ni, nj, nd, cost}, {open, best, came}, g, state, ctx) do
     ng = g + cost
@@ -376,7 +422,7 @@ defmodule SdmapUml.Structure.Route do
     if ng < Map.get(best, next, :infinity) do
       f = ng + ctx.weight * ctx.h.(ni, nj)
 
-      {:gb_sets.insert({f, ng, ni, nj, dir_rank(nd), nd}, open), Map.put(best, next, ng),
+      {meld({{f, ng, ni, nj, dir_rank(nd), nd}, []}, open), Map.put(best, next, ng),
        Map.put(came, next, state)}
     else
       {open, best, came}

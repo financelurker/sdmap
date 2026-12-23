@@ -155,6 +155,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Class diagrams and data models with many lines are laid out in about
+  half the time, with the same result.
+
 - `SdmapUml.Dispatch` and `SdmapUml.Sequence.implementations/2` moved to
   `sdmap_reach` (`SdmapReach.Dispatch`), unchanged, so that the core's
   queries can use them.
