@@ -134,7 +134,7 @@ defmodule SdmapCli.Help do
            {"links ELEMENT", "Elements linked to `ELEMENT`"},
            {"entries",
             "Entry points: endpoints, jobs, channels, remote endpoints; a library's public " <>
-              "Java API if the map has none of these"},
+              "API (Java, BEAM) if the map has none of these"},
            {"chain ELEMENT",
             "What happens from `ELEMENT` on: calls, and across contracts to the code on " <>
               "the other side; in a view with abstractions, from contract to contract, with " <>
@@ -176,8 +176,8 @@ defmodule SdmapCli.Help do
          "`find`, `entries`: only elements of type `T`; `links`: only links of type `T`. " <>
            "Repeatable"},
         {"--technology T",
-         "`entries`: only contracts of technology `T`, such as `http`; `java` for the public " <>
-           "Java API. Repeatable"},
+         "`entries`: only contracts of technology `T`, such as `http`; `java` or `beam` for " <>
+           "the public API of Java or BEAM code. Repeatable"},
         {"--exported", "`entries`: only Java API in packages that the module exports"},
         {"--limit N", "At most `N` results, 1 to 1000 (default: 50); not for `show`"},
         {"--direction in|out|both", "`links`: which links to follow (default: out)"},

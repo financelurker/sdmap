@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The public API of each application of the release as `operation`
+  contracts of the technology `beam`: each exported function and macro
+  and each callback of a behaviour, without those the compiler generates
+  (such as `__struct__/0`), in the namespace of the application, such as
+  `beam sdmap_sdk SdmapSdk.Element#new/3`. The function `exposes` its
+  contract.
+
 - The control flow of a function has its data flow: each call where its
   arguments come from (`from`), a call on a module known only at run
   time its module (`on`), and each return what it returns (`value`).

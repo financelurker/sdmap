@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The CLI bundles the analyzer `java_cli`, which finds the commands of
   Java command line programs written with picocli or Spring Shell.
+- `sdmap query entries --technology beam` lists the public API of the
+  applications of an OTP release; a release that exposes nothing else
+  lists it on its own, as a Java library lists its Java API.
 - `sdmap diagram sequence` of a command of a command line starts at the
   code that runs it and shows only its branch: `sdmap build` shows
   `SdmapCli.command/2` with the build, no longer the parsing of all

@@ -30,6 +30,16 @@ The elements follow the spec's
 | `function` | Each function and macro, exported (`access: ["public"]`) or not (`["private"]`), and the body of each anonymous function (`kind: "anonymous"`, `access: ["private", "synthetic"]` as a Java lambda body, named such as `fn 0 in run/2`), with its first line; and each callback of a behaviour (`kind: "callback"`, no code), unless the behaviour has a function of that name and arity |
 | `component` (layer `otp`) | Each module with a behaviour of an OTP process or application (`gen_server`, `gen_statem`, `gen_event`, `supervisor`, `application`, and Elixir's `GenServer`, `Supervisor`, `DynamicSupervisor`, `Application`) or a behaviour that the release defines, keyed and named by the module. It `represents` the module, as a Spring bean its class, and its `stereotypes` name the behaviours: `gen_server`, `supervisor`, `application`, or for a behaviour of the release the last part of its name, such as `analyzer` for `SdmapSdk.Analyzer` |
 
+The public API of each application is its contracts of the technology
+[`beam`](../../spec/docs/technologies/beam.md): an `operation` under the
+artifact for each exported function and macro and each callback of a
+behaviour, in the namespace of the application, such as
+`beam sdmap_sdk SdmapSdk.Element#new/3`, which the function `exposes`.
+Functions that the compiler generates, such as `__struct__/0`, are left
+out. Functions with `@doc false` count: `mix release` strips the
+documentation from the modules, so they cannot be told apart.
+`sdmap query entries --technology beam` lists the API.
+
 Each application gets a `depends_on` link to every application it needs
 that the release holds. Each function `calls` the functions of the map
 that its code calls by name and the anonymous functions it creates, in

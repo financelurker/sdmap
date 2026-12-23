@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Technology `beam`: the public API of code on the BEAM (Erlang, Elixir),
+  the exported functions and macros and the callbacks of behaviours of an
+  OTP application, as `operation` contracts in the namespace of the
+  application, addressed by module, function and arity
+  (`SdmapSdk.Element#new/3`). Like `java`, it is a map's exposed entry
+  point only if the map has no other one (`SdmapSpec.Contract.exposed/2`,
+  `SdmapSpec.Contract.api?/1`, `SdmapSpec.Contract.beam_address/3`).
 - The attribute `calls` of `exposes`, `listens` and `handles` links: for
   each method that serves several entries in branches of its own, such as
   a function with a clause for each command of a command line, the

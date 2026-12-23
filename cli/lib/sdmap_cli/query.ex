@@ -384,7 +384,7 @@ defmodule SdmapCli.Query do
   end
 
   defp answer_with(query, found) do
-    # Asked for a view without abstractions, entries list the Java API too;
+    # Asked for a view without abstractions, entries list the API of code too;
     # without --view, a map without abstractions (a library) keeps the
     # fallback and its note.
     code = query.view != nil and found.view.abstractions == []
@@ -622,14 +622,14 @@ defmodule SdmapCli.Query do
         ~s|configuration ("inferencers": [{"type": "similarity"}]) to estimate | <>
         "similar structures [no_inferencers]\n"
 
-  # The note when entries fall back to the Java API (see
+  # The note when entries fall back to the API of code (see
   # SdmapCore.Query.entries/5).
   defp fallback_note(false), do: []
 
   defp fallback_note(true),
     do:
-      "note: the map exposes no endpoints, channels or triggers; listing its public Java " <>
-        "API, as of a library (--technology selects contracts) [java_api]\n"
+      "note: the map exposes no endpoints, channels or triggers; listing its public API " <>
+        "(Java, BEAM), as of a library (--technology selects contracts) [java_api]\n"
 
   ## JSON
 

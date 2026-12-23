@@ -908,6 +908,37 @@ defmodule SdmapCore.QueryTest do
              ["java g:a com.x.Foo#run()V"]
   end
 
+  test "entries of a BEAM library fall back to its API, a command line comes first" do
+    art = el("artifact", "release")
+    new = el("function", "SdmapSdk.Element#new/3", name: "new/3", parent: art.id)
+    main = el("function", "SdmapCli#main/1", name: "main/1", parent: art.id)
+
+    api =
+      el("operation", "beam sdmap_sdk SdmapSdk.Element#new/3",
+        name: "SdmapSdk.Element.new/3",
+        attributes: %{"contract" => %{"technology" => "beam"}}
+      )
+
+    cli =
+      el("operation", "cli sdmap sdmap build",
+        name: "sdmap build",
+        attributes: %{"contract" => %{"technology" => "cli"}}
+      )
+
+    library = Query.entries([art, new, api], [Link.new("exposes", new.id, api.id)], [], 50)
+    assert entry_keys(library) == ["beam sdmap_sdk SdmapSdk.Element#new/3"]
+    assert library.fallback
+
+    links = [Link.new("exposes", new.id, api.id), Link.new("exposes", main.id, cli.id)]
+    program = Query.entries([art, new, main, api, cli], links, [], 50)
+    assert entry_keys(program) == ["cli sdmap sdmap build"]
+    refute program.fallback
+
+    assert entry_keys(
+             Query.entries([art, new, main, api, cli], links, [], 50, technologies: ["beam"])
+           ) == ["beam sdmap_sdk SdmapSdk.Element#new/3"]
+  end
+
   property "results do not depend on the order of elements and links" do
     {elements, links} = map()
 

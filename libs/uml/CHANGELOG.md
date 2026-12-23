@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The public API of BEAM code (`beam` contracts) is not drawn as an
+  interface of the component, like the Java API: the modules show their
+  functions.
 - An entry whose link names the calls that serve it (attribute `calls`,
   such as a command of a command line run by one clause of a function)
   shows only these calls of each method it names in its sequence

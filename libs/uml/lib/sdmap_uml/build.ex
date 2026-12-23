@@ -12,8 +12,9 @@ defmodule SdmapUml.Build do
       component's provided interface; served operations of other
       technologies get an interface each beside it (**gRPC API**, **CLI**
       with the commands of a command line by their words, else
-      "<technology> API"); the public Java API (`java`
-      contracts) is not drawn, since the classes show their public methods
+      "<technology> API"); the public API of code (`java` and `beam`
+      contracts) is not drawn, since the classes and modules show their
+      public methods and functions
     * **Code**: a package diagram of the Java packages, nested by name,
       each a diagram of its classes (fields as attributes, methods as
       operations) and the packages below it; a path that holds nothing but
@@ -210,9 +211,9 @@ defmodule SdmapUml.Build do
     kids = Map.get(children, artifact.id, [])
     of = fn type -> kids |> Enum.filter(&(&1.type == type)) |> Enum.sort_by(&{&1.key, &1.id}) end
     base = artifact.id
-    {java_api, operations} = Enum.split_with(of.("operation"), &java?/1)
+    {code_api, operations} = Enum.split_with(of.("operation"), &api?/1)
     api = Enum.filter(operations, &MapSet.member?(served, &1.id))
-    api_ids = MapSet.new(api ++ java_api, & &1.id)
+    api_ids = MapSet.new(api ++ code_api, & &1.id)
     {files, datasets} = Enum.split_with(of.("dataset"), &file?/1)
     {file_triggers, triggers} = Enum.split_with(of.("trigger"), &file?/1)
 
@@ -263,7 +264,8 @@ defmodule SdmapUml.Build do
     }
   end
 
-  defp java?(e), do: get_in(e.attributes, ["contract", "technology"]) == "java"
+  # A contract of the API of code (`java`, `beam`), which the functions show.
+  defp api?(e), do: SdmapSpec.Contract.api?(get_in(e.attributes, ["contract", "technology"]))
 
   defp file?(e), do: get_in(e.attributes, ["contract", "technology"]) == "file"
 
@@ -529,7 +531,7 @@ defmodule SdmapUml.Build do
         l <- links,
         l.type == type,
         Map.has_key?(by_id, l.from) and Map.has_key?(by_id, l.to),
-        not java?(by_id[l.to]),
+        not api?(by_id[l.to]),
         do: {l.from, {type, l.to}}
       )
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -541,13 +543,13 @@ defmodule SdmapUml.Build do
     # Contracts realized by each method: operations it serves or requests,
     # channels it listens on or sends to, triggers that start it. Every
     # realization link leads from the method to the contract. The public
-    # Java API is not among them: the public operations show it.
+    # API of code is not among them: the public operations show it.
     realized_by = fn types ->
       types
       |> Enum.sort()
       |> Enum.flat_map(pairs)
       |> Enum.filter(fn {m, c} ->
-        Map.has_key?(by_id, m) and Map.has_key?(by_id, c) and not java?(by_id[c])
+        Map.has_key?(by_id, m) and Map.has_key?(by_id, c) and not api?(by_id[c])
       end)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     end

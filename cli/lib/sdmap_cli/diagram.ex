@@ -337,26 +337,26 @@ defmodule SdmapCli.Diagram do
   end
 
   # Whether an entry element is exposed (SdmapSpec.Contract.exposed/2 over the
-  # elements at entry links): a `java` one only if no element of another
-  # technology is at an entry link.
+  # elements at entry links): one of the API of code (`java`, `beam`) only if
+  # no element of another technology is at an entry link.
   defp exposed(_index, []), do: fn _ -> false end
 
   defp exposed(index, named) do
-    java? = &(get_in(&1.attributes, ["contract", "technology"]) == "java")
+    api? = &SdmapSpec.Contract.api?(get_in(&1.attributes, ["contract", "technology"]))
 
-    if Enum.any?(named, java?) do
+    if Enum.any?(named, api?) do
       others? =
         index
         |> Index.entry_heads()
         |> Enum.any?(fn head ->
-          head.technology != "java" and
+          not SdmapSpec.Contract.api?(head.technology) and
             Enum.any?(
               Index.links(index, :in, head.id) ++ Index.links(index, :out, head.id),
               &(&1.type in @entry_links)
             )
         end)
 
-      &(not (others? and java?.(&1)))
+      &(not (others? and api?.(&1)))
     else
       fn _ -> true end
     end

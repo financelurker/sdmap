@@ -215,6 +215,21 @@ defmodule SdmapSpec.Contract do
       do: String.replace(class, "/", ".") <> "#" <> method <> descriptor
 
   @doc """
+  The canonical address of a function in the API of code on the BEAM
+  (technology `beam`): the module as written in Elixir source, `#`, the
+  function name, `/` and the arity.
+
+      iex> SdmapSpec.Contract.beam_address("SdmapSdk.Element", "new", 3)
+      "SdmapSdk.Element#new/3"
+      iex> SdmapSpec.Contract.beam_address("lists", "map", 2)
+      "lists#map/2"
+  """
+  @spec beam_address(String.t(), String.t(), non_neg_integer()) :: String.t()
+  def beam_address(module, function, arity)
+      when is_binary(module) and is_binary(function) and is_integer(arity) and arity >= 0,
+      do: module <> "#" <> function <> "/" <> Integer.to_string(arity)
+
+  @doc """
   The canonical address of a gRPC method (technology `grpc`): the full
   name of the service (its proto package, a dot and the service name), `/`
   and the method name, as the `.proto` file writes them.
@@ -339,19 +354,33 @@ defmodule SdmapSpec.Contract do
   defp without_port(_parts, address), do: address
 
   @doc """
+  Whether a technology is the API of code (`java`, `beam`): its contracts
+  are a map's exposed entry points only if the map has no others.
+
+      iex> SdmapSpec.Contract.api?("beam")
+      true
+      iex> SdmapSpec.Contract.api?("http")
+      false
+  """
+  @spec api?(String.t() | nil) :: boolean()
+  def api?(technology), do: technology in ["beam", "java"]
+
+  @doc """
   The exposed ones of a map's entry contracts (`operation`, `channel`,
   `trigger`), as the technology `java` defines them: those of technologies
-  other than `java`, or, if there are none, the `java` ones. The order is
-  kept. `technology` gives the technology of an item.
+  other than the APIs of code (`api?/1`), or, if there are none, those.
+  The order is kept. `technology` gives the technology of an item.
 
       iex> SdmapSpec.Contract.exposed(["java", "http"], & &1)
       ["http"]
-      iex> SdmapSpec.Contract.exposed(["java"], & &1)
-      ["java"]
+      iex> SdmapSpec.Contract.exposed(["beam", "cli"], & &1)
+      ["cli"]
+      iex> SdmapSpec.Contract.exposed(["java", "beam"], & &1)
+      ["java", "beam"]
   """
   @spec exposed([item], (item -> String.t() | nil)) :: [item] when item: term()
   def exposed(items, technology) do
-    case Enum.reject(items, &(technology.(&1) == "java")) do
+    case Enum.reject(items, &api?(technology.(&1))) do
       [] -> items
       others -> others
     end

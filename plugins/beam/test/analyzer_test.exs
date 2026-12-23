@@ -72,7 +72,42 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
   test "provides every type of element and link it contributes" do
     {:ok, c} = Analyzer.analyze(input())
     types = MapSet.new(c.elements ++ c.links, & &1.type)
-    assert MapSet.subset?(types, MapSet.new(Analyzer.provides()))
+    provided = MapSet.new(Analyzer.provides(), &(&1 |> String.split(":") |> hd()))
+    assert MapSet.subset?(types, provided)
+  end
+
+  test "the public API is the exported functions and macros and the callbacks" do
+    {:ok, c} = Analyzer.analyze(input())
+    by_id = Map.new(c.elements, &{&1.id, &1})
+
+    api =
+      for l <- c.links,
+          l.type == "exposes",
+          op = by_id[l.to],
+          do: {by_id[l.from].key, op.key, op.name, op.attributes["beam"]}
+
+    keys = for {from, _, _, _} <- api, do: from
+
+    # Not the functions that the compiler generates, nor private ones.
+    refute "Greeter.Failure#__struct__/0" in keys
+    refute "Greeter.Size#__protocol__/1" in keys
+    refute Enum.any?(keys, &String.contains?(&1, "-fun-"))
+    refute "counter_server#bump/1" in keys
+
+    assert {"counter_server#start_link/0", "beam counter counter_server#start_link/0",
+            "counter_server:start_link/0",
+            %{"module" => "counter_server", "function" => "start_link", "arity" => 0}} in api
+
+    assert {"Greeter#greet/1", "beam greeter Greeter#greet/1", "Greeter.greet/1",
+            %{"module" => "Greeter", "function" => "greet", "arity" => 1, "callback" => true}} in api
+
+    assert {"Greeter.Hello#shout/1", "beam greeter Greeter.Hello#shout/1",
+            "Greeter.Hello.shout/1",
+            %{"module" => "Greeter.Hello", "function" => "shout", "arity" => 1, "macro" => true}} in api
+
+    # Each function exposes the contract of its own address, in its
+    # application's namespace.
+    assert Enum.all?(api, fn {from, key, _, _} -> String.ends_with?(key, " " <> from) end)
   end
 
   test "links the calls between functions of the map and to anonymous functions" do
