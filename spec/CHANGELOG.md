@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Technology `java`: code may `request` the contract of a method that it
+  reaches only through a framework, such as a bean that Spring Security
+  calls for a login, with `heuristic: true` where the framework's setup
+  is not read.
 - Technology `startup`: the start of an application as a `trigger`, one
   per application, in the application's namespace and with the address
   `start`. The code that runs because the application starts `handles`

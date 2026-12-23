@@ -30,6 +30,13 @@ implementation is `SdmapSpec.Contract.java_address/3`.
 The code that offers the API `exposes` its contract: a link from the
 method to the operation.
 
+Code `requests` the contract of a method that it calls in another
+artifact. An analyzer that knows a framework MAY also link code that
+reaches a method only through the framework, such as a login that lets
+Spring Security call the application's `UserDetailsService`: a `requests`
+link to the method's contract, with `heuristic: true` where the
+framework's setup is not read.
+
 **Attribute `java`:**
 
 | Member | Meaning |
