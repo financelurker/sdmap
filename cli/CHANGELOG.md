@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `beam_io` finds the commands of a command line and their options: in
+  SDMap's own map, its 27 commands, such as `sdmap query entries`, are the
+  interface "CLI", each with the options it takes.
+
 - The CLI bundles the analyzer `beam_io`, which finds the files that
   Elixir and Erlang code of an OTP release reads and writes and the
   environment variables it reads.

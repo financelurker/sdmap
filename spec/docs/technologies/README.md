@@ -23,6 +23,7 @@ concrete ones, and when two of them
 | [`http`](http.md) | `call` | `operation` |
 | [`grpc`](grpc.md) | `call` | `operation` |
 | [`java`](java.md) | `call` | `operation` |
+| [`cli`](cli.md) | `call` | `operation` |
 | [`kafka`](kafka.md) | `message` | `channel` |
 | [`amqp`](amqp.md) | `message` | `channel` |
 | [`jms`](jms.md) | `message` | `channel` |

@@ -329,6 +329,47 @@ defmodule SdmapBeam.Code do
 
   def instructions(_chunks, _atoms, _function), do: {:error, {:missing_chunk, "Code"}}
 
+  @typedoc """
+  The code of a module as `program/2` reads it: the instructions of each
+  function after its `func_info`, by name and arity, the function that
+  each label belongs to, the imported functions as `{module, name,
+  arity}`, the atoms and the literals, still encoded.
+  """
+  @type program :: %{
+          functions: %{{String.t(), arity()} => [{pos_integer(), [Compact.operand()]}]},
+          labels: %{non_neg_integer() => {String.t(), arity()} | nil},
+          imports: tuple(),
+          atoms: tuple(),
+          literals: Literals.t()
+        }
+
+  @doc """
+  The instructions of all functions of a BEAM file, with the tables
+  needed to follow them (see `t:program/0`), for an analyzer that
+  interprets them, such as `SdmapBeam.Words`.
+  """
+  @spec program(%{String.t() => binary()}, SdmapBeam.Atoms.t()) ::
+          {:ok, program()} | {:error, reason()}
+  def program(%{"Code" => code} = chunks, atoms) do
+    atoms = List.to_tuple(atoms)
+
+    with {:ok, instructions} <- instructions(code, true),
+         {:ok, imports} <- imports(chunks, atoms),
+         {:ok, lines} <- Lines.items(chunks),
+         {:ok, functions, labels} <- functions(instructions, atoms, List.to_tuple(lines)) do
+      {:ok,
+       %{
+         functions: Map.new(functions, &{{&1.name, &1.arity}, &1.code}),
+         labels: labels,
+         imports: imports,
+         atoms: atoms,
+         literals: literals(chunks)
+       }}
+    end
+  end
+
+  def program(_chunks, _atoms), do: {:error, {:missing_chunk, "Code"}}
+
   defp flows(functions, _tables, nil),
     do: {:ok, Enum.map(functions, &Map.drop(&1, [:code, :clause]))}
 

@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapBeam.Words` reads which words of a command line a function tells
+  apart: it follows the list of arguments through the instructions
+  (`SdmapBeam.Code.program/2`, new) path by path, without running them,
+  and finds the words the code compares with constant texts, in patterns
+  on strings (also as a decision tree over their first bytes),
+  comparisons and lists, with the options given to `OptionParser`.
+
 - For analyzers that need the texts the code works with, such as the
   path of a file: `SdmapBeam.Code.read/3` with `texts: true` gives a data
   flow with strings (`text`) and the parts of binaries and lists the code

@@ -8,7 +8,7 @@ defmodule SdmapBeamIo.AnalyzerTest do
 
   alias SdmapBeamIo.Analyzer
   alias SdmapSdk.{Element, Link}
-  alias SdmapSpec.CanonicalJson
+  alias SdmapSpec.{CanonicalJson, Contract}
 
   @golden Path.expand("golden/sample-release.jsonl", __DIR__)
 
@@ -182,6 +182,83 @@ defmodule SdmapBeamIo.AnalyzerTest do
     assert Enum.any?(c.diagnostics, &(&1.message =~ "Defaults#find/1"))
   end
 
+  test "the commands of main/1 are cli operations, their options argument contracts", %{
+    input: input
+  } do
+    input =
+      with_module(input, "Tool", """
+      defmodule Tool do
+        def main(args), do: run(args)
+        def run(["version"]), do: :ok
+        def run(["remote" | rest]), do: remote(rest)
+
+        def run(args) do
+          case OptionParser.parse(args, strict: [config: :string, dry_run: :boolean]) do
+            {_opts, ["sync"], []} -> :sync
+            _ -> :error
+          end
+        end
+
+        def remote(["add"]), do: :add
+        def remote(["list"]), do: :list
+        def remote(_), do: :error
+      end
+      """)
+
+    c = analyze(input)
+    u = uses(input, c)
+    operations = for e <- c.elements, e.type == "operation", into: %{}, do: {e.name, e}
+
+    assert operations |> Map.keys() |> Enum.sort() ==
+             ["sample remote add", "sample remote list", "sample sync", "sample version"]
+
+    sync = operations["sample sync"]
+    assert sync.key == "cli sample sample sync"
+    assert sync.layers == ["cli"]
+
+    assert sync.attributes["contract"] ==
+             Contract.attribute("call", "cli", "sample", "sample sync")
+
+    assert sync.attributes["cli"] == %{
+             "program" => "sample",
+             "command" => ["sync"],
+             "options" => ["--config", "--dry-run"]
+           }
+
+    assert {"Tool#run/1", "exposes", "cli sample sample sync"} in u
+    assert {"Tool#run/1", "exposes", "cli sample sample version"} in u
+    assert {"Tool#remote/1", "exposes", "cli sample sample remote add"} in u
+    assert {"Tool#run/1", "requires", "argument sample dry-run"} in u
+
+    dry_run = Enum.find(c.elements, &(&1.key == "argument sample dry-run"))
+    assert dry_run.type == "config_source"
+    assert dry_run.attributes["argument"] == %{"name" => "dry-run"}
+
+    cli =
+      for l <- c.links,
+          l.type in ["exposes", "requires"],
+          l.to in Enum.map(c.elements, & &1.id),
+          do: l
+
+    assert cli != [] and Enum.all?(cli, &(&1.attributes["heuristic"] == true))
+  end
+
+  test "a main/1 of Erlang/OTP or Elixir starts no program", %{input: input} do
+    input = with_module(input, "OtpTool", "defmodule OtpTool, do: def(main([\"x\"]), do: :ok)")
+
+    otp =
+      Enum.map(input.elements, fn
+        %Element{type: "library", key: "path:lib/limits-1.0.0"} = l ->
+          put_in(l.attributes["otp"], true)
+
+        e ->
+          e
+      end)
+
+    assert Enum.any?(analyze(input).elements, &(&1.type == "operation"))
+    refute Enum.any?(analyze(%{input | elements: otp}).elements, &(&1.type == "operation"))
+  end
+
   test "a BEAM file that cannot be read is left out", %{input: input} do
     broken = with_module(input, "Broken", nil)
     assert canonical(analyze(broken)) == canonical(analyze(input))
@@ -197,8 +274,20 @@ defmodule SdmapBeamIo.AnalyzerTest do
     assert canonical(analyze(shuffled)) == canonical(c)
   end
 
-  test "applies only where a function uses a file or the environment", %{input: input} do
+  test "applies only where a function uses a file or the environment or starts a program", %{
+    input: input
+  } do
     assert Analyzer.applies?(input)
+    main = with_module(input, "MainTool", "defmodule MainTool, do: def(main(_), do: :ok)")
+
+    only_main =
+      for e <- main.elements, e.type != "function" or e.key == "MainTool#main/1" do
+        if e.type == "function",
+          do: update_in(e.attributes, &Map.delete(&1, "control_flow")),
+          else: e
+      end
+
+    assert Analyzer.applies?(%{main | elements: only_main})
 
     refute Analyzer.applies?(%{
              input
@@ -246,7 +335,13 @@ defmodule SdmapBeamIo.AnalyzerTest do
         Element.new("function", "app", "#{name}##{f}/#{a}",
           parent: unit.id,
           layers: ["elixir"],
-          attributes: %{"kind" => "function", "name" => f, "arity" => a, "control_flow" => flow}
+          attributes: %{
+            "kind" => "function",
+            "name" => f,
+            "arity" => a,
+            "access" => ["public"],
+            "control_flow" => flow
+          }
         )
       end
 

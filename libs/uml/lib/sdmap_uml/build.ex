@@ -10,7 +10,8 @@ defmodule SdmapUml.Build do
     * **HTTP API**: an «interface» with the HTTP operations the artifact
       serves (`operation` elements with an `exposes` link) as operations, the
       component's provided interface; served operations of other
-      technologies get an interface each beside it (**gRPC API**, else
+      technologies get an interface each beside it (**gRPC API**, **CLI**
+      with the commands of a command line by their words, else
       "<technology> API"); the public Java API (`java`
       contracts) is not drawn, since the classes show their public methods
     * **Code**: a package diagram of the Java packages, nested by name,
@@ -289,8 +290,9 @@ defmodule SdmapUml.Build do
   ## APIs
 
   # One provided interface per technology of the served operations: "HTTP
-  # API" first, then the others by name ("gRPC API" and "<technology> API").
-  @api_names %{"http" => "HTTP API", "grpc" => "gRPC API"}
+  # API" first, then the others by name ("gRPC API", "CLI" and
+  # "<technology> API").
+  @api_names %{"http" => "HTTP API", "grpc" => "gRPC API", "cli" => "CLI"}
 
   defp apis(base, operations) do
     operations
@@ -637,15 +639,23 @@ defmodule SdmapUml.Build do
   defp contract_name(%{type: "config_source"} = c), do: source_name(c)
 
   defp contract_name(%{type: "operation", name: name} = c) do
-    with "grpc" <- get_in(c.attributes, ["contract", "technology"]),
-         [qualified, method] <- String.split(name, "/", parts: 2) do
-      simple_name(qualified) <> "/" <> method
-    else
+    case {get_in(c.attributes, ["contract", "technology"]), String.split(name, "/", parts: 2)} do
+      {"grpc", [qualified, method]} -> simple_name(qualified) <> "/" <> method
+      {"cli", _} -> command_name(c)
       _ -> name
     end
   end
 
   defp contract_name(c), do: c.name
+
+  # A command by its words without the program's name, which the
+  # interface's name says: "query entries" for "sdmap query entries".
+  defp command_name(c) do
+    case get_in(c.attributes, ["cli", "command"]) do
+      [_ | _] = words -> Enum.join(words, " ")
+      _ -> c.name
+    end
+  end
 
   # A contract's name with its technology as a stereotype where the short
   # name leaves it out: «kafka» orders, «file» /exchange/invoices/ *.xml.

@@ -18,6 +18,8 @@ describes it.
 | `SdmapBeam.Exports.read/2` | The exported functions (`ExpT`) |
 | `SdmapBeam.Code.read/3` | The functions of a module, their first lines and the calls in their code, from the `Code`, `ImpT`, `FunT` and `Line` chunks; with `control_flow:`, also their control flow |
 | `SdmapBeam.Code.instructions/3` | The instructions of one function |
+| `SdmapBeam.Code.program/2` | The instructions of all functions, with the tables to follow them |
+| `SdmapBeam.Words.walk/4` | Which words of a command line a function compares with constant texts, and the options it gives `OptionParser`, by following its instructions without running them |
 | `SdmapBeam.Callbacks.read/2` | The callbacks of a behaviour, optional ones and macros, from the code of `behaviour_info/1` and the literals it returns |
 | `SdmapBeam.Literals.read/1` | The literal table (`LitT`), uncompressed or inflated with zlib up to the size it states, at most 64 MiB |
 | `SdmapBeam.ControlFlow.build/2` | The control flow of a function as a graph in the terms of a UML activity, with the data flow of its calls and returns, as the specification's `control_flow` |

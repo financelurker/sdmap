@@ -109,8 +109,9 @@ an OTP release, read by the connector `otp_release` from the folder that
 and functions with their calls, and as components the modules with the
 behaviour of an OTP process (such as `GenServer`) or one the release
 defines; `beam_io` after it if that code reads or writes files through
-`File` or `file` or reads environment variables through `System.get_env`
-or `os:getenv`. The map lists every analyzer
+`File` or `file`, reads environment variables through `System.get_env`
+or `os:getenv`, or has a public `main/1`, whose commands of the command
+line and their options it finds. The map lists every analyzer
 with its version and whether it ran. To keep one from running, or to give it
 options, add it to `analyzers`:
 

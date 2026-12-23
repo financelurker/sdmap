@@ -36,12 +36,16 @@ defmodule SdmapBeamIo.Analyzer do
   (`SdmapSpec.ConfigValue.secret_key?/1`). Only the name is read, never a
   value. The function `requires` it, with `heuristic: true`, and
   `optional: true` if every read of it has a default.
+
+  The commands of a program that a public `main/1` starts are `operation`s
+  of the technology `cli`, and their options `config_source`s of the
+  technology `argument` (`SdmapBeamIo.Cli`).
   """
 
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapBeam.{Atoms, Chunks, Code, Module, Texts}
-  alias SdmapBeamIo.Apis
+  alias SdmapBeamIo.{Apis, Cli}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.{ConfigValue, Contract}
 
@@ -59,14 +63,27 @@ defmodule SdmapBeamIo.Analyzer do
 
   @impl true
   def provides,
-    do: ["config_source:env", "dataset:file", "reads:file", "requires:env", "writes:file"]
+    do: [
+      "config_source:argument",
+      "config_source:env",
+      "dataset:file",
+      "exposes:cli",
+      "operation:cli",
+      "reads:file",
+      "requires:argument",
+      "requires:env",
+      "writes:file"
+    ]
 
   @impl true
   def reads, do: ["artifact", "calls", "function", "library", "namespace", "unit"]
 
-  @doc "Applies if a function of the map reads or writes a file or reads the environment."
+  @doc """
+  Applies if a function of the map reads or writes a file or reads the
+  environment, or may start a program (`SdmapBeamIo.Cli.entry?/1`).
+  """
   @impl true
-  def applies?(input), do: Enum.any?(input.elements, &(targets(&1) != []))
+  def applies?(input), do: Enum.any?(input.elements, &(targets(&1) != [] or Cli.entry?(&1)))
 
   @impl true
   def validate_options(options) do
@@ -108,7 +125,15 @@ defmodule SdmapBeamIo.Analyzer do
           read: input.read
         }
 
-        analyze_release(functions, ctx)
+        release = analyze_release(functions, ctx)
+        cli = Cli.contribution(artifact, input.elements, by_id, input.read)
+
+        %{
+          release
+          | elements:
+              release.elements ++ Enum.reject(cli.elements, &MapSet.member?(known, &1.id)),
+            links: release.links ++ cli.links
+        }
       end
 
     {:ok,
@@ -316,17 +341,9 @@ defmodule SdmapBeamIo.Analyzer do
     with %Element{type: "unit"} = unit <- ctx.by_id[function.parent],
          %Element{type: "namespace"} = namespace <- ctx.by_id[unit.parent],
          %Element{attributes: %{"path" => path}} <- ctx.by_id[namespace.parent] do
-      "#{path}/ebin/#{atom_name(unit)}.beam"
+      "#{path}/ebin/#{Cli.atom_name(unit)}.beam"
     else
       _ -> nil
-    end
-  end
-
-  defp atom_name(%Element{key: key, layers: layers}) do
-    cond do
-      "elixir" in layers -> "Elixir." <> key
-      String.starts_with?(key, ":") -> String.trim_leading(key, ":")
-      true -> key
     end
   end
 

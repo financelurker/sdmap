@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The commands of a command line that an artifact serves (technology
+  `cli`) are its interface "CLI", each by its words without the
+  program's name, such as `query entries`.
+
 - Libraries that an artifact needs but does not bundle are a group of
   their own, "Not bundled".
 - Components with `behaviours`, which represent modules of an OTP
