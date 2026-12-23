@@ -125,28 +125,35 @@ defmodule SdmapCore.Matches do
 
   # Each contract against those after it, on all schedulers: the links
   # are sorted afterwards, so the result does not depend on scheduling.
+  # Each task takes every n-th contract, so that the group is copied once
+  # for each task, and only what the overlap needs of it.
   defp group_links(technology, group) do
-    sorted = Enum.sort_by(group, & &1.id)
+    attributes = Map.new(group, &{&1.id, &1.attributes})
+    rows = group |> Enum.sort_by(& &1.id) |> Enum.map(&{&1.id, &1.contract_id, &1.paths})
+    tasks = min(4 * System.schedulers_online(), length(rows))
 
-    sorted
-    |> tails()
-    |> Task.async_stream(fn [a | rest] -> row_links(technology, a, rest) end,
+    0..(tasks - 1)//1
+    |> Task.async_stream(&overlaps(technology, Enum.drop(rows, &1), tasks),
       ordered: true,
       timeout: :infinity
     )
-    |> Enum.flat_map(fn {:ok, links} -> links end)
+    |> Enum.flat_map(fn {:ok, found} -> found end)
+    |> Enum.filter(fn {a, b, _} -> Pattern.variables_fit?(attributes[a], attributes[b]) end)
+    |> Enum.map(fn {a, b, basis} ->
+      Link.new("matches", a, b, %{"heuristic" => true, "basis" => Atom.to_string(basis)})
+    end)
   end
 
-  defp tails([]), do: []
-  defp tails([_ | rest] = list), do: [list | tails(rest)]
+  # The first contract and every `step`-th after it, against those after each.
+  defp overlaps(_technology, [], _step), do: []
 
-  defp row_links(technology, a, rest) do
-    for b <- rest,
-        a.contract_id != b.contract_id,
-        basis = Pattern.best_overlap(technology, a.paths, b.paths),
-        basis != nil,
-        Pattern.variables_fit?(a.attributes, b.attributes) do
-      Link.new("matches", a.id, b.id, %{"heuristic" => true, "basis" => Atom.to_string(basis)})
-    end
+  defp overlaps(technology, [{id, contract_id, paths} | rest] = rows, step) do
+    found =
+      for {other, other_contract, other_paths} <- rest,
+          contract_id != other_contract,
+          basis = Pattern.best_overlap(technology, paths, other_paths),
+          do: {id, other, basis}
+
+    found ++ overlaps(technology, Enum.drop(rows, step), step)
   end
 end

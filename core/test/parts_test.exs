@@ -72,6 +72,31 @@ defmodule SdmapCore.PartsTest do
     assert tree(Path.join(dir, "out")) == out
   end
 
+  test "analyzers share the map of several sources, and nothing of it stays", %{tmp_dir: dir} do
+    config = config(dir, %{"parts" => @parts})
+    {:ok, _} = acquire(config)
+    test = self()
+    shared = fn -> :persistent_term.get({SdmapCore.Build, :view, test}, nil) end
+
+    seen = fn
+      {:analyzer, "fake", :started} -> send(test, {:shared, shared.()})
+      _ -> :ok
+    end
+
+    {:ok, _} = SdmapCore.build(config, plugins() ++ @plugins, progress: seen, cache: false)
+    assert_received {:shared, %{elements: _, links: _}}
+    assert shared.() == nil
+
+    abort = fn
+      {:analyzer, "fake", :started} -> throw(:abort)
+      _ -> :ok
+    end
+
+    options = [progress: abort, cache: false]
+    assert catch_throw(SdmapCore.build(config, plugins() ++ @plugins, options)) == :abort
+    assert shared.() == nil
+  end
+
   test "a source keeps or replaces its parts together", %{tmp_dir: dir} do
     {:ok, _} = acquire(config(dir, %{"parts" => @parts}))
     before = entries(dir)

@@ -354,6 +354,7 @@ defmodule SdmapCore.Build do
       try do
         analyze(config, plugins, sources, read, progress)
       after
+        :persistent_term.erase(shared_view())
         :ets.delete(read_cache)
       end
 
@@ -495,6 +496,9 @@ defmodule SdmapCore.Build do
 
     progress.({:analyzers, length(candidates)})
 
+    share? = match?([_, _ | _], sources)
+    if share?, do: load_modules()
+
     initial = %{
       dialects: dialects(config, plugins),
       analyzers: Enum.map(candidates, & &1.type),
@@ -504,6 +508,7 @@ defmodule SdmapCore.Build do
       done: MapSet.new(),
       status: Map.new(disabled, &{&1.type, :excluded}),
       progress: progress,
+      share?: share?,
       view: nil
     }
 
@@ -662,16 +667,40 @@ defmodule SdmapCore.Build do
 
   # The elements and links found so far, sorted as in a map. They are
   # sorted once after each change and kept for the steps that follow.
+  # With several sources they are read from a persistent term if they fit:
+  # analyzers start a process for each source, and each would copy them.
   defp view(%{view: nil} = state) do
     view = %{
       elements: state.elements |> Map.values() |> Enum.sort_by(& &1.id),
       links: sorted_links(state)
     }
 
+    view = if state.share? and shareable?(view), do: share_view(view), else: view
     {%{state | view: view}, view}
   end
 
   defp view(state), do: {state, state.view}
+
+  defp share_view(view) do
+    :persistent_term.put(shared_view(), view)
+    :persistent_term.get(shared_view())
+  end
+
+  # Loads the modules of the loaded applications before anything is shared.
+  # A module loaded later puts its literals into the literal area next to
+  # the shared view, and the VM frees the memory of an erased view only if
+  # nothing else is in it.
+  defp load_modules do
+    modules =
+      for {app, _, _} <- Application.loaded_applications(),
+          module <- Application.spec(app, :modules),
+          do: module
+
+    :code.ensure_modules_loaded(modules)
+  end
+
+  # The key of the shared view, which `analyze_snapshot/5` erases.
+  defp shared_view, do: {__MODULE__, :view, self()}
 
   defp input(state, view, sources, read, options) do
     %Input{

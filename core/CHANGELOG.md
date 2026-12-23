@@ -33,6 +33,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `build` analyzes maps of many sources faster and with less memory, with
+  the same result (42 sources, 44,540 elements: 43 s instead of 155 s).
+  Analyzers read the map found so far from a persistent term, if it fits,
+  instead of copying it for each source, and the search for `matches`
+  links copies only what it compares.
+
 - `Query.impact/4` on a class of a large map no longer takes minutes (on
   a map of 163,003 elements: 22 s instead of over 25 minutes from the
   query index, 14 s instead of 170 s from the map server), with the same
