@@ -13,6 +13,8 @@ defmodule SdmapJavaIo.TestHelper do
   @app Path.expand("../../jar/test/fixtures/file-app/file-app.jar", __DIR__)
   @golden Path.expand("../../jar/test/golden/file-app.jsonl", __DIR__)
   @spring_golden Path.expand("../../spring/test/golden/file-app.jsonl", __DIR__)
+  @cli_app Path.expand("../../jar/test/fixtures/cli-app/cli-app.jar", __DIR__)
+  @cli_golden Path.expand("../../jar/test/golden/cli-app.jsonl", __DIR__)
 
   @doc "The file app: reads and writes files through java.io and java.nio.file."
   def app, do: File.read!(@app)
@@ -22,9 +24,9 @@ defmodule SdmapJavaIo.TestHelper do
   analyzer adds (its resource files and datasets): their elements and
   links.
   """
-  def jar_result do
+  def jar_result(paths \\ [@golden, @spring_golden]) do
     lines =
-      for path <- [@golden, @spring_golden],
+      for path <- paths,
           line <- String.split(File.read!(path), "\n", trim: true),
           do: JSON.decode!(line)
 
@@ -50,10 +52,17 @@ defmodule SdmapJavaIo.TestHelper do
     {elements, links}
   end
 
-  @doc "An analyzer input with the file app as jar source `app`."
-  def input(options \\ %{}) do
-    bytes = app()
-    {elements, links} = jar_result()
+  @doc """
+  An analyzer input with the file app as jar source `app`, or with the
+  command line app (`:cli`), which only the jar analyzer has read.
+  """
+  def input(options \\ %{}, app \\ :files) do
+    {bytes, {elements, links}} =
+      case app do
+        :files -> {app(), jar_result()}
+        :cli -> {File.read!(@cli_app), jar_result([@cli_golden])}
+      end
+
     sha = SdmapSpec.Id.digest(bytes)
 
     source = %SdmapSdk.Analyzer.SnapshotSource{

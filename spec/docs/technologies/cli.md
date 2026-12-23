@@ -44,12 +44,27 @@ Where the commands of a program come from:
   on the command's paths from there, the functions it calls on them.
   Where no place does, the function that compares the last word when
   reading it exposes the command.
-- Java with picocli: a class annotated with `@Command` is a command; its
-  `name` is the program's name or, for a class in the `subcommands` of
-  another, its word; its `@Option` fields are its options, by their
-  longest name. Its method `call()` or `run()` `exposes` it.
-- Java with Spring Shell: a method annotated with `@ShellMethod` (its
-  `key`, else the method's name with words split at capital letters and
-  joined by `-`) or `@Command` (its `command`) is a command; its
-  parameters with `@ShellOption` or `@Option` are its options. The
-  program's name is the application's. The method `exposes` it.
+- Java with picocli (analyzer `java_cli`): a class annotated with
+  `@Command` that no other class names in its `subcommands` is a program,
+  with its `name` as the program's name. The words of a command follow
+  the classes in `subcommands` and the methods annotated with `@Command`,
+  by their `name`, down to those that have none. A command's options are
+  the `@Option` fields of its class, of the class's superclasses and of
+  the classes of its `@Mixin` and `@ArgGroup` fields (of a method, its
+  `@Option` and `@Mixin` parameters), by their longest name. A command
+  method `exposes` its command, and so does a class's own `call()` or
+  `run()`. Where the class inherits that method, the methods of the class
+  that override a method it calls (such as an abstract `doCall()`, also
+  through a superclass in between that overrides one) expose the command,
+  with `heuristic: true`.
+- Java with Spring Shell (analyzer `java_cli`): a method annotated with
+  `@ShellMethod` (its first `key`, the others being aliases, else the
+  method's name with words split at capital letters and joined by `-`)
+  or with Spring Shell 3's `@Command` (the `command` of its class's
+  `@Command`, then its own) is a command. All its parameters are its
+  options, by the longest name of their `@ShellOption`, or of the
+  `longNames` of their `@Option`, else by their name. The program's name
+  is the application's (`spring.application.name`), else the artifact's
+  Maven `artifactId`. The method `exposes` the command.
+- In Java, the code that exposes a command `requires` its options, with
+  `heuristic: true`.
