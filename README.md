@@ -236,7 +236,7 @@ lockfile, license and changelog, and is released on its own.
 | [`plugins/grpc_spring/`](plugins/grpc_spring/) | `sdmap_grpc_spring` | Analyzer for gRPC services and clients of grpc-spring (`net.devh`) | AGPL-3.0-only |
 | [`plugins/lognet_grpc/`](plugins/lognet_grpc/) | `sdmap_lognet_grpc` | Analyzer for gRPC services of LogNet's grpc-spring-boot-starter | AGPL-3.0-only |
 | [`plugins/beam/`](plugins/beam/) | `sdmap_beam_analyzer` | Connector and analyzer for OTP releases (Elixir and Erlang) | AGPL-3.0-only |
-| [`plugins/beam_io/`](plugins/beam_io/) | `sdmap_beam_io` | Analyzer for the files that Elixir and Erlang code reads and writes and the environment variables it reads | AGPL-3.0-only |
+| [`plugins/beam_io/`](plugins/beam_io/) | `sdmap_beam_io` | Analyzer for the files that Elixir and Erlang code reads and writes, the environment variables it reads, and the commands and options of its command line | AGPL-3.0-only |
 | [`plugins/maven/`](plugins/maven/) | `sdmap_maven_analyzer` | Connector and analyzer for Maven projects: the built artifact of every module, its dependencies with their licenses, and the profiles | AGPL-3.0-only |
 | [`plugins/webmap/`](plugins/webmap/) | `sdmap_webmap` | Offline web map output | AGPL-3.0-only |
 | [`plugins/mermaid/`](plugins/mermaid/) | `sdmap_mermaid` | UML diagrams and user interfaces as Mermaid text and Markdown | AGPL-3.0-only |

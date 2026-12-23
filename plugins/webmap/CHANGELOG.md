@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The details of a command of a command line show its program, words and
+  options.
+
 - The details of a library show its licenses.
 - The links in the details show the scope of a dependency, whether it is
   optional and the Maven profiles it needs.

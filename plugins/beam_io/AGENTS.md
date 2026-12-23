@@ -9,7 +9,11 @@ Finds the files and folders that Elixir and Erlang code reads and writes,
 as `dataset` contracts of the technology
 [`file`](../../spec/docs/technologies/file.md), and the environment
 variables it reads, as `config_source` contracts of the technology
-[`env`](../../spec/docs/technologies/env.md). It builds on the `beam`
+[`env`](../../spec/docs/technologies/env.md), and the commands of a
+command line that a public `main/1` tells apart, as `operation` contracts
+of the technology [`cli`](../../spec/docs/technologies/cli.md) with their
+options as [`argument`](../../spec/docs/technologies/argument.md)
+contracts. It builds on the `beam`
 analyzer and reads the BEAM files again through
 [`sdmap_beam`](../../libs/beam/), with the texts of their data flow, which
 never go into the map. Nothing is loaded or executed, and no atom is

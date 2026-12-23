@@ -9,15 +9,20 @@ Finds the files and folders that Elixir and Erlang code reads and writes,
 as `dataset` contracts of the technology
 [`file`](../../spec/docs/technologies/file.md), and the environment
 variables it reads, as `config_source` contracts of the technology
-[`env`](../../spec/docs/technologies/env.md). It builds on the `beam`
+[`env`](../../spec/docs/technologies/env.md), and the commands of a
+command line that a program tells apart, as `operation` contracts of the
+technology [`cli`](../../spec/docs/technologies/cli.md), with their
+options as `config_source` contracts of the technology
+[`argument`](../../spec/docs/technologies/argument.md). It builds on the `beam`
 analyzer and reads the BEAM files of the release's own applications
 through [`sdmap_beam`](../../libs/beam/). Nothing is loaded or executed.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmapBeamIo.Analyzer` | analyzer `beam_io` (requires `beam`) | Links functions to the files and folders they read and write and to the environment variables they read |
+| `SdmapBeamIo.Analyzer` | analyzer `beam_io` (requires `beam`) | Links functions to the files and folders they read and write, to the environment variables they read, and to the commands and options of the command line they tell apart |
 
-It applies to a release with a function that calls one of these:
+It applies to a release with a public `main/1` (see [Commands](#commands))
+or with a function that calls one of these:
 
 | API | Reads | Writes |
 |---|---|---|
@@ -46,6 +51,44 @@ and a value computed at run time becomes `{}`. A path that a function gets as a 
 its callers, up to three levels. Turning a path into a contract is shared
 with the Java analyzers through [`sdmap_files`](../../libs/files/), so
 that the same path gives the same contract.
+
+## Commands
+
+A program starts at a public `main/1` of an application of the release
+that is not part of Erlang/OTP or Elixir, as an escript does; its argument
+is the list of words of the command line. `SdmapBeam.Words` follows that
+list through `main/1` and the functions of the same application it is
+passed to, up to eight calls deep, and reads, without running anything,
+which words the code compares with constant texts:
+
+```elixir
+def main(args), do: run(args)
+defp run(["remote" | rest]), do: remote(rest)       # sample remote add, sample remote list
+defp run(args) do
+  case OptionParser.parse(args, strict: [config: :string]) do
+    {_opts, ["sync"], []} -> :sync                   # sample sync, option --config
+    {_opts, [c], []} when c in ["start", "stop"] -> c # sample start, sample stop
+  end
+end
+defp remote(["add"]), do: :add
+defp remote(["list"]), do: :list
+```
+
+Patterns on strings, `==`, `in` and `Enum.member?/2` count; so do the
+words that `OptionParser.parse/2` leaves after the options, and a list
+that a function returns for constant arguments, such as `strict:
+options("sync")`. Erlang's lists of characters are not read.
+
+| Element or link | From |
+|---|---|
+| `operation` (technology `cli`) | A command: the words that no longer command extends, after the release's name, such as `sample remote add`; the namespace is the release's name. Attribute `cli`: `program`, `command` (the words), `options` |
+| `exposes` | Each function that compares the last word of a command → the command, `heuristic: true` |
+| `config_source` (technology `argument`) | An option given to `OptionParser`, by its name without dashes (`dry-run` for `dry_run`) |
+| `requires` | The function that calls `OptionParser.parse/2` → the option, `heuristic: true` |
+
+A program that reads all words first and runs the command afterwards,
+as SDMap's own command line does, exposes its commands from the function
+that reads them, not from the one that runs them.
 
 ## License
 

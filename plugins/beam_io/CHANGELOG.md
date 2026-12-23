@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Commands of a command line: the words of the list of arguments of a
+  public `main/1` that the code compares with constant texts, followed
+  through the functions of the same application, are `operation`
+  contracts of the technology `cli` (`sample remote add`), which the
+  comparing function `exposes`; the options it gives `OptionParser` are
+  `config_source` contracts of the technology `argument`, which the
+  parsing function `requires`. The analyzer also applies to a release
+  that only has such a `main/1`.
+
 - Analyzer `beam_io`: the files and folders that the Elixir and Erlang
   functions of an OTP release read and write through `File`,
   `Path.wildcard`, `file` and `filelib` are `dataset` contracts of the

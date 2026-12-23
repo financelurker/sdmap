@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   spread over several, and a method inherited from a class of another
   source is the method declared there. A class that several sources hold
   counts for the first source by id.
+- The technology `cli`: a command of a program started from a command
+  line, such as `sdmap query entries`, is an `operation` of the concept
+  `call`, addressed by the program's name and the words of the command,
+  with its options as `argument` contracts. For OTP releases, the
+  commands that a public `main/1` tells apart; for Java, picocli and
+  Spring Shell are described.
 - "The order within a method": following a chain, a reader lists what a
   method calls and uses in the order of its code, from the `call` nodes
   of its `control_flow` and the `lines` of its links; the body of a

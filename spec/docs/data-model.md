@@ -520,6 +520,17 @@ function `requires` it with `heuristic: true`, and `optional: true` if it
 gives a default (see [Requirements on the
 environment](#requirements-on-the-environment)).
 
+The commands of a program that a public `main/1` of the release's own
+applications starts are `operation`s of the technology
+[`cli`](technologies/cli.md), namespaced by the release's name: the words
+of the list of arguments that the code compares with constant texts, in
+`main/1` and the functions of its application that get them. The
+function that compares the last word of a command `exposes` it with
+`heuristic: true`. The options the code gives `OptionParser.parse/2` are
+`config_source`s of the technology
+[`argument`](technologies/argument.md) that the function `requires` with
+`heuristic: true`.
+
 [`examples/otp-release-map.json`](../examples/otp-release-map.json) is a
 small map of an OTP release.
 

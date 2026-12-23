@@ -1412,6 +1412,35 @@ defmodule SdmapUml.BuildTest do
       refute Enum.any?(find(root, "HTTP API").operations, &(&1.element == grpc_op.id))
     end
 
+    test "the commands of a command line are the interface CLI, by their words", ctx do
+      artifact = ctx.ids.bean.parent
+      list = Enum.find(ctx.elements, &(&1.key == ctx.ids.owners.key <> "#list()"))
+
+      commands =
+        for words <- [["query", "entries"], ["build"]] do
+          address = Enum.join(["app" | words], " ")
+
+          element("operation", "cli app " <> address,
+            parent: artifact,
+            name: address,
+            attributes: %{
+              "contract" => %{"technology" => "cli", "address" => address},
+              "cli" => %{"program" => "app", "command" => words, "options" => []}
+            }
+          )
+        end
+
+      elements = ctx.elements ++ commands
+      links = ctx.links ++ for(c <- commands, do: Link.new("exposes", list.id, c.id))
+
+      [root] = Build.build(elements, links)
+      names = for c <- root.children, c.kind == :interface, c.port == :provided, do: c.name
+      assert names == ["HTTP API", "CLI"]
+
+      cli = Enum.find(root.children, &(&1.name == "CLI"))
+      assert Enum.map(cli.operations, & &1.name) == ["build", "query entries"]
+    end
+
     test "a gRPC method in several namespaces is one entry of the interface, with one port",
          ctx do
       artifact = ctx.ids.bean.parent
