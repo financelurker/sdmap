@@ -247,9 +247,19 @@ defmodule SdmapGrpcJava.Analyzer do
          results
          |> Enum.flat_map(& &1.enrichments)
          |> Kernel.++(Messages.enrichments(input.elements, messages))
-         |> Enum.sort_by(& &1.element),
+         |> Enum.group_by(& &1.element)
+         |> Enum.sort()
+         |> Enum.map(fn {_id, parts} -> Enum.reduce(parts, &joined/2) end),
        diagnostics: Enum.flat_map(results, & &1.diagnostics)
      }}
+  end
+
+  # A method gets all that is found about it in one enrichment.
+  defp joined(more, enrichment) do
+    Enrichment.new(enrichment.element,
+      layers: enrichment.layers ++ more.layers,
+      attributes: Map.merge(enrichment.attributes, more.attributes)
+    )
   end
 
   @empty %{elements: [], links: [], enrichments: [], diagnostics: []}
