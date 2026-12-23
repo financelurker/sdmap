@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The chain with abstractions (`SdmapCore.Query.chain/4`, option
+  `abstract`) goes from each method that an entry's link names in its
+  attribute `calls` only through the calls named for it.
+
 - `query impact` and `query chain` follow a call to a method of an object
   that the code hands to code outside the map (a `calls` link with
   `handed: true`, such as `Task.run()` behind `executor.execute(new

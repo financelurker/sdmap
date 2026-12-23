@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdmap diagram sequence` of a command of a command line starts at the
+  code that runs it and shows only its branch: `sdmap build` shows
+  `SdmapCli.command/2` with the build, no longer the parsing of all
+  options.
+
 - `beam_io` finds the commands of a command line and their options: in
   SDMap's own map, its 27 commands, such as `sdmap query entries`, are the
   interface "CLI", each with the options it takes.

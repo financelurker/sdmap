@@ -9,30 +9,30 @@ defmodule SdmapBeamIo.Cli do
   A program starts at a public `main/1` of an application of the release
   that is not part of Erlang/OTP or Elixir, the convention of escripts.
   Its argument is the list of words of the command line;
-  `SdmapBeam.Words` follows it through that function and the functions of
-  the same application it is passed to, up to #{8} calls deep and #{500}
-  functions, and finds the words the code compares with constant texts.
-  A value the code computes by calling a function with constant
-  arguments, such as the options for `OptionParser.parse/2`, is the
-  constant that function returns, up to #{3} calls deep.
+  `SdmapBeam.Words` follows it, and the values that carry its words,
+  through that function and the functions of the same application they
+  are passed to (see there for the limits), and finds the words the code
+  compares with constant texts and where the code dispatches each
+  command.
 
   A command is the list of words that no other command extends: the
   program's name and its words are the address of an `operation` of the
-  technology `cli` with the release's name as its namespace, which each
-  function that compares its last word `exposes`. Its options are those
-  parsed from the words it is found in, and from those after it; each is
-  a `config_source` of the technology `argument` (its name without
-  dashes), which the function that parses it `requires`. Links have
-  `heuristic: true`.
+  technology `cli` with the release's name as its namespace. The
+  function the command runs from `exposes` it, with `calls`: for each
+  function the walk followed from there on the command's paths, the ids
+  of the functions it calls on them (sorted), the branch of each that
+  serves the command. A walk that stopped early gives no `calls`. Where
+  the walk finds no place that dispatches the command, each function
+  that compares its last word exposes it, without `calls`. Its
+  options are those parsed from the words it is found in, and from those
+  after it; each is a `config_source` of the technology `argument` (its
+  name without dashes), which the function that parses it `requires`.
+  Links have `heuristic: true`.
   """
 
   alias SdmapBeam.{Atoms, Chunks, Code, Words}
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.Contract
-
-  @max_depth 8
-  @max_walks 500
-  @max_evaluate 3
 
   @doc "Whether an element is a function that may start a program."
   @spec entry?(Element.t()) :: boolean()
@@ -95,65 +95,9 @@ defmodule SdmapBeamIo.Cli do
 
   defp walk(entry, modules, read, source, by_id) do
     unit = by_id[entry.parent]
-    loader = fn module -> load(modules, module, read, source) end
-    start = {atom_name(unit), {"main", 1}, [Words.argv()], 0}
-    go([start], %{}, %{}, loader, %{commands: [], parsers: [], walks: 0})
-  end
-
-  defp go([], _seen, _programs, _loader, acc), do: acc
-
-  defp go([{module, function, args, depth} = item | queue], seen, programs, loader, acc) do
-    if Map.has_key?(seen, item) or depth > @max_depth or acc.walks >= @max_walks do
-      go(queue, seen, programs, loader, acc)
-    else
-      programs = Map.put_new_lazy(programs, module, fn -> loader.(module) end)
-      evaluate = evaluate(module, programs, loader, 0)
-      result = programs[module] && Words.walk(programs[module], function, args, evaluate)
-      {next, acc} = walked(result, item, acc)
-      go(queue ++ next, Map.put(seen, item, true), programs, loader, acc)
-    end
-  end
-
-  # What one walk adds: its commands and parsers, and the calls to follow.
-  defp walked(nil, _item, acc), do: {[], acc}
-
-  defp walked(result, {module, function, _args, depth}, acc) do
-    at = {module, function}
-
-    acc = %{
-      acc
-      | commands: acc.commands ++ Enum.map(result.commands, &Map.put(&1, :at, at)),
-        parsers: acc.parsers ++ Enum.map(result.parsers, &Map.put(&1, :at, at)),
-        walks: acc.walks + 1
-    }
-
-    next =
-      for %{call: call, arguments: arguments} <- result.calls,
-          {callee, fun} = target(call, module),
-          do: {callee, fun, arguments, depth + 1}
-
-    {next, acc}
-  end
-
-  defp target({:local, name, arity}, module), do: {module, {name, arity}}
-  defp target({:remote, module, name, arity}, _module), do: {module, {name, arity}}
-
-  # The constant that a call with constant arguments returns: the one
-  # value that every path of the function returns.
-  defp evaluate(module, programs, loader, depth) do
-    fn call, args -> evaluate(target(call, module), args, programs, loader, depth) end
-  end
-
-  defp evaluate({callee, function}, args, programs, loader, depth) do
-    with true <- depth < @max_evaluate,
-         %{} = program <- Map.get_lazy(programs, callee, fn -> loader.(callee) end),
-         evaluate = evaluate(callee, programs, loader, depth + 1),
-         %{returns: [value], truncated: false} <-
-           Words.walk(program, function, Enum.map(args, &Words.constant/1), evaluate) do
-      Words.constant_of(value)
-    else
-      _ -> :error
-    end
+    program = load(modules, atom_name(unit), read, source)
+    load = fn module -> load(modules, module, read, source) end
+    program && Words.walk(program, {"main", 1}, [Words.argv()], load)
   end
 
   # The code of a module of the library; nil for any other module or one
@@ -172,15 +116,15 @@ defmodule SdmapBeamIo.Cli do
 
   ## Elements and links
 
-  defp found(_artifact, _program, [], _elements), do: %{elements: [], links: []}
-
   defp found(artifact, program, results, elements) do
     namespace = Contract.namespace(program)
     functions = for %Element{type: "function"} = f <- elements, into: %{}, do: {f.key, f.id}
     id = fn {module, {name, arity}} -> functions["#{module_name(module)}##{name}/#{arity}"] end
-
+    results = Enum.reject(results, &is_nil/1)
     commands = Enum.flat_map(results, & &1.commands)
     parsers = Enum.flat_map(results, & &1.parsers)
+    runs = results |> Enum.flat_map(& &1.runs) |> Enum.group_by(& &1.words)
+    branches? = not Enum.any?(results, & &1.truncated)
     all = commands |> Enum.map(& &1.words) |> MapSet.new()
 
     leaves =
@@ -199,7 +143,7 @@ defmodule SdmapBeamIo.Cli do
           |> Enum.sort()
 
         {operation(artifact, namespace, program, words, options),
-         found |> Enum.map(&id.(&1.at)) |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.sort()}
+         exposing(Map.get(runs, words, []), found, id, branches?)}
       end
 
     arguments =
@@ -222,8 +166,8 @@ defmodule SdmapBeamIo.Cli do
       links:
         for(
           {operation, functions} <- operations,
-          f <- functions,
-          do: Link.new("exposes", f, operation.id, %{"heuristic" => true})
+          {f, calls} <- functions,
+          do: Link.new("exposes", f, operation.id, exposes(calls))
         ) ++
           for(
             {name, f} <- Enum.sort(arguments),
@@ -231,6 +175,33 @@ defmodule SdmapBeamIo.Cli do
           )
     }
   end
+
+  # The functions that expose a command, each with the calls of each
+  # function on the command's paths (nil when the walk stopped early):
+  # the one it runs from, or else each that compares its last word.
+  defp exposing(runs, found, id, branches?) do
+    with [run | _] <- runs, function when function != nil <- id.(run.at) do
+      calls =
+        for {f, called} <- run.calls,
+            f = id.(f),
+            f != nil,
+            into: %{},
+            do:
+              {f, called |> Enum.map(id) |> Enum.reject(&is_nil/1) |> Enum.uniq() |> Enum.sort()}
+
+      [{function, if(branches?, do: Map.put_new(calls, function, []))}]
+    else
+      _ ->
+        found
+        |> Enum.map(&{id.(&1.at), nil})
+        |> Enum.reject(&is_nil(elem(&1, 0)))
+        |> Enum.uniq()
+        |> Enum.sort()
+    end
+  end
+
+  defp exposes(nil), do: %{"heuristic" => true}
+  defp exposes(calls), do: %{"heuristic" => true, "calls" => calls}
 
   defp extends?(longer, words),
     do: length(longer) > length(words) and List.starts_with?(longer, words)

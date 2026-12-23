@@ -243,6 +243,48 @@ defmodule SdmapBeamIo.AnalyzerTest do
     assert cli != [] and Enum.all?(cli, &(&1.attributes["heuristic"] == true))
   end
 
+  test "a command is exposed by the clause that runs it, with the calls of its branch", %{
+    input: input
+  } do
+    input =
+      with_module(input, "Dispatcher", """
+      defmodule Dispatcher do
+        def main(args) do
+          case parse(args) do
+            {:ok, command} -> command(command)
+            :error -> 2
+          end
+        end
+
+        def parse([c]) when c in ["build", "clean"], do: {:ok, c}
+        def parse(_), do: :error
+
+        def command("build"), do: build()
+        def command("clean"), do: clean()
+
+        def build, do: :built
+        def clean, do: :cleaned
+      end
+      """)
+
+    c = analyze(input)
+    keys = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
+
+    exposes =
+      for l <- c.links,
+          l.type == "exposes",
+          do:
+            {keys[l.from], keys[l.to],
+             Map.new(l.attributes["calls"], fn {f, cs} -> {keys[f], Enum.map(cs, &keys[&1])} end)}
+
+    assert Enum.sort(exposes) == [
+             {"Dispatcher#command/1", "cli sample sample build",
+              %{"Dispatcher#command/1" => ["Dispatcher#build/0"]}},
+             {"Dispatcher#command/1", "cli sample sample clean",
+              %{"Dispatcher#command/1" => ["Dispatcher#clean/0"]}}
+           ]
+  end
+
   test "a main/1 of Erlang/OTP or Elixir starts no program", %{input: input} do
     input = with_module(input, "OtpTool", "defmodule OtpTool, do: def(main([\"x\"]), do: :ok)")
 

@@ -330,7 +330,7 @@ defmodule SdmapCli.Diagram do
         link.type in @entry_links,
         method = Index.element(index, link.from),
         method != nil and method.type == "function" do
-      %{element: element, method: method}
+      %{element: element, method: method, calls: Map.get(link.attributes, "calls")}
     end
     |> Enum.uniq_by(&{&1.element.id, &1.method.id})
     |> Enum.sort_by(&{&1.element.name, &1.element.id, &1.method.id})

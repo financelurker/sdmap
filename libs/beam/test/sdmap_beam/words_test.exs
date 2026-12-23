@@ -41,53 +41,70 @@ defmodule SdmapBeam.WordsTest do
   end
   '''
 
+  @tool ~S'''
+  defmodule SdmapBeamWordsTest.Tool do
+    def main(args) do
+      case parse(args) do
+        {:ok, command, opts} -> command(command, opts)
+        {:ok, {"query", query}} -> answer(query)
+        :error -> 2
+      end
+    end
+
+    defp parse(["sync" | _]), do: {:ok, "sync", []}
+
+    defp parse(["query", c]) when c in ["find", "show"],
+      do: {:ok, {"query", %{command: c, limit: 5}}}
+
+    defp parse(args) do
+      case OptionParser.parse(args, strict: [dry_run: :boolean]) do
+        {opts, [c], []} when c in ["build", "clean"] -> {:ok, c, opts}
+        _ -> :error
+      end
+    end
+
+    defp command("build", opts), do: steps(opts, fn -> build(opts) end)
+    defp command("clean", _opts), do: clean()
+    defp command("sync", _opts), do: IO.puts("sync")
+
+    defp answer(query), do: query |> Map.merge(%{view: nil}) |> respond() |> render(query)
+
+    defp respond(%{command: "find"}), do: find()
+    defp respond(%{command: "show"} = query), do: show(query)
+
+    defp render(result, %{command: "show"}), do: IO.inspect(result)
+    defp render(result, _query), do: result
+
+    defp steps(_opts, fun), do: fun.()
+    defp build(_opts), do: :built
+    defp clean, do: :cleaned
+    defp find, do: :found
+    defp show(_query), do: :shown
+  end
+  '''
+
   setup_all do
-    [{_, binary}] = Elixir.Code.compile_string(@source, "lib/cli.ex")
+    %{program: program(@source), tool: program(@tool)}
+  end
+
+  defp program(source) do
+    [{_, binary}] = Elixir.Code.compile_string(source, "lib/cli.ex")
     {:ok, chunks} = Chunks.read(binary)
     {:ok, atoms} = Atoms.read(chunks)
     {:ok, program} = Code.program(chunks, atoms)
-    %{program: program}
+    program
   end
 
-  # Walks main/1 and every function it passes words to, as an analyzer
-  # does; the commands and parsers of all of them.
+  @none &__MODULE__.none/1
+
+  def none(_module), do: nil
+
+  # Walks main/1 and every function it passes words to; the commands and
+  # parsers of all of them.
   defp follow(program) do
-    follow(program, [{{"main", 1}, [Words.argv()]}], MapSet.new(), [], [])
-  end
-
-  defp follow(_program, [], _seen, commands, parsers),
-    do: {Enum.sort(commands), Enum.sort(parsers)}
-
-  defp follow(program, [{function, args} = item | queue], seen, commands, parsers) do
-    if MapSet.member?(seen, item) do
-      follow(program, queue, seen, commands, parsers)
-    else
-      r = Words.walk(program, function, args, evaluate(program))
-      next = for %{call: {:local, n, a}, arguments: args} <- r.calls, do: {{n, a}, args}
-
-      follow(
-        program,
-        queue ++ next,
-        MapSet.put(seen, item),
-        commands ++ r.commands,
-        parsers ++ r.parsers
-      )
-    end
-  end
-
-  defp evaluate(program) do
-    fn
-      {:local, name, arity}, args ->
-        consts = Enum.map(args, &Words.constant/1)
-
-        case Words.walk(program, {name, arity}, consts, evaluate(program)) do
-          %{returns: [value]} -> Words.constant_of(value)
-          _ -> :error
-        end
-
-      _call, _args ->
-        :error
-    end
+    r = Words.walk(program, {"main", 1}, [Words.argv()], @none)
+    strip = &Map.delete(&1, :at)
+    {r.commands |> Enum.map(strip) |> Enum.uniq(), r.parsers |> Enum.map(strip) |> Enum.uniq()}
   end
 
   test "commands are the words compared with texts, in patterns, comparisons and lists", %{
@@ -127,12 +144,46 @@ defmodule SdmapBeam.WordsTest do
     refute Enum.any?(commands, &(&1.words in [["--help"], ["exec", "x"]]))
   end
 
-  test "a call with constant arguments returns its constant", %{program: program} do
-    walked = Words.walk(program, {"options", 1}, [Words.constant("build")], fn _, _ -> :error end)
-    assert {:ok, [_, _]} = walked.returns |> List.first() |> Words.constant_of()
+  test "a call with constant arguments gives the options it returns", %{program: program} do
+    %{parsers: [parser]} = Words.walk(program, {"parse", 1}, [Words.argv()], @none)
+    assert parser.options == ["--config", "--no-cache"]
+    assert parser.at == {"Elixir.SdmapBeamWordsTest.Cli", {"parse", 1}}
+  end
 
-    assert %{returns: [_]} =
-             Words.walk(program, {"commands", 0}, [], fn _, _ -> :error end)
+  test "a command word followed through results, tuples, maps and funs to where it runs", %{
+    tool: tool
+  } do
+    r = Words.walk(tool, {"main", 1}, [Words.argv()], @none)
+
+    name = fn {_module, {name, arity}} -> "#{name}/#{arity}" end
+
+    runs =
+      for run <- r.runs,
+          do:
+            {Enum.join(run.words, " "), name.(run.at),
+             Map.new(run.calls, fn {f, calls} -> {name.(f), Enum.map(calls, name)} end)}
+
+    assert {"build", "command/2",
+            %{
+              "command/2" => ["-command/2-fun-0-/1", "steps/2"],
+              "steps/2" => ["-command/2-fun-0-/1"],
+              "-command/2-fun-0-/1" => ["build/1"]
+            }} in runs
+
+    assert {"clean", "command/2", %{"command/2" => ["clean/0"]}} in runs
+    assert {"sync", "command/2", %{"command/2" => ["puts/1"]}} in runs
+    assert {"query find", "respond/1", %{"respond/1" => ["find/0"]}} in runs
+
+    # Dispatched in two functions: runs from the one that calls both, and
+    # each takes its branch for the command.
+    assert {"query show", "answer/1",
+            %{
+              "answer/1" => ["render/2", "respond/1"],
+              "render/2" => ["inspect/1"],
+              "respond/1" => ["show/1"]
+            }} in runs
+
+    refute r.truncated
   end
 
   test "odd operands and huge sizes in a file give no command and do not raise" do
@@ -155,15 +206,16 @@ defmodule SdmapBeam.WordsTest do
       functions: %{{"main", 1} => code},
       labels: %{1 => {"main", 1}},
       imports: {},
-      atoms: {"=:="},
+      funs: {},
+      atoms: {"odd", "=:="},
       literals: {}
     }
 
-    assert %{commands: [], truncated: false} =
-             Words.walk(program, {"main", 1}, [Words.argv()], fn _, _ -> :error end)
+    assert %{commands: [], runs: [], truncated: false} =
+             Words.walk(program, {"main", 1}, [Words.argv()], @none)
   end
 
   test "a function the module does not have gives nil", %{program: program} do
-    assert Words.walk(program, {"nothing", 0}, [], fn _, _ -> :error end) == nil
+    assert Words.walk(program, {"nothing", 0}, [], @none) == nil
   end
 end

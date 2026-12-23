@@ -637,6 +637,48 @@ defmodule SdmapCore.QueryTest do
     assert Query.chain(index, [], endpoint.id, abstract: owner) == {:ok, endpoint, page}
   end
 
+  test "methods that serve an entry in a branch go on only through the calls of the branch" do
+    {elements, links, owner} = beans()
+    [place, ship, save] = for k <- ~w(Orders#place Client#ship Repo#save), do: by_key(elements, k)
+    endpoint = Enum.find(elements, &(&1.key == "http ns POST /orders"))
+    id = endpoint.id
+
+    chain = fn calls ->
+      links =
+        Enum.map([Link.new("calls", ship.id, save.id, %{"order" => 0}) | links], fn
+          %{type: "exposes", to: ^id} = l -> Link.new("exposes", l.from, id, %{"calls" => calls})
+          l -> l
+        end)
+
+      {:ok, _, page} = Query.chain(elements, links, "http ns POST /orders", abstract: owner)
+      index = Index.new(elements, links)
+      assert Query.chain(index, [], id, abstract: owner) == {:ok, endpoint, page}
+      Enum.map(page.items, &{&1.depth, &1.link.type, &1.shown.key, &1.after})
+    end
+
+    assert chain.(%{place.id => [save.id]}) == [
+             {1, "exposes", "shop.Orders", []},
+             {2, "publishes", "kafka ns orders", []},
+             {2, "writes", "sql ns orders", []}
+           ]
+
+    uses = &for({2, type, key, _} <- chain.(&1), do: {type, key})
+
+    assert uses.(%{place.id => [ship.id]}) == [
+             {"writes", "sql ns orders"},
+             {"requests", "http ns POST /ship"},
+             {"publishes", "kafka ns orders"}
+           ]
+
+    assert uses.(%{place.id => [ship.id], ship.id => []}) == [
+             {"requests", "http ns POST /ship"},
+             {"publishes", "kafka ns orders"}
+           ]
+  end
+
+  defp by_key(elements, prefix),
+    do: Enum.find(elements, &String.starts_with?(&1.key, "shop." <> prefix))
+
   test "label names the methods in the abstract chain, from the map and from the index" do
     {elements, links, owner} = beans()
     label = &String.upcase(&1.name)

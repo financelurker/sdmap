@@ -77,6 +77,36 @@ defmodule SdmapWebmap.LineageTest do
     for i <- items, do: {i.link, names[i.entry], Enum.map(i.chain, &names[&1])}
   end
 
+  test "an entry whose link names its calls reaches only through them" do
+    [build, clean] = Enum.map(["sdmap build", "sdmap clean"], &contract("operation", &1, "cli"))
+    owners = contract("dataset", "owners", "sql")
+    [command, store, write, wipe] = Enum.map(~w(command store write wipe), &method/1)
+
+    links = [
+      Link.new("exposes", command.id, build.id, %{
+        "calls" => %{command.id => [store.id], store.id => [write.id]}
+      }),
+      Link.new("exposes", store.id, clean.id, %{"calls" => %{store.id => [wipe.id]}}),
+      Link.new("calls", command.id, store.id),
+      Link.new("calls", store.id, write.id),
+      Link.new("calls", store.id, wipe.id),
+      Link.new("writes", write.id, owners.id),
+      Link.new("writes", wipe.id, owners.id)
+    ]
+
+    elements = [build, clean, owners, command, store, write, wipe]
+    ids = Map.new(elements, &{&1.key, &1.id})
+    flows = Lineage.flows(elements, links, %{})
+
+    assert items(flows[build.id].consumed, ids) == [{"exposes", "sdmap build", ["command"]}]
+    assert items(flows[clean.id].consumed, ids) == [{"exposes", "sdmap clean", ["store"]}]
+
+    assert items(flows[owners.id].produced, ids) == [
+             {"writes", "sdmap build", ["command", "store", "write"]},
+             {"writes", "sdmap clean", ["store", "wipe"]}
+           ]
+  end
+
   test "a dataset is written and read, each by its entries" do
     {elements, links, ids} = world()
     flows = Lineage.flows(elements, links, %{})

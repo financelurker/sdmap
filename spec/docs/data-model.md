@@ -530,8 +530,13 @@ applications starts are `operation`s of the technology
 [`cli`](technologies/cli.md), namespaced by the release's name: the words
 of the list of arguments that the code compares with constant texts, in
 `main/1` and the functions of its application that get them. The
-function that compares the last word of a command `exposes` it with
-`heuristic: true`. The options the code gives `OptionParser.parse/2` are
+function that a command runs from `exposes` it with `heuristic: true`.
+That is the last function shared by the call stacks of all places that
+compare the command's last word, known from reading the command line,
+with the same text again. The link's `calls` hold the calls of each
+function on the command's paths from there. Where no place does, the
+function that compares the last word when reading it exposes the
+command. The options the code gives `OptionParser.parse/2` are
 `config_source`s of the technology
 [`argument`](technologies/argument.md) that the function `requires` with
 `heuristic: true`.
@@ -1043,6 +1048,17 @@ A `listens` link may carry attributes that say when the listener runs:
   (`@TransactionalEventListener`).
 - `condition`: the condition under which the listener runs, as written in
   the code (such as a SpEL expression); it is not evaluated.
+
+An `exposes`, `listens` or `handles` link may carry the attribute
+`calls`: an object that maps the id of a method to the ids of the methods
+it calls for this entry, sorted (the list may be empty). It is for
+methods that serve several entries, each in a branch of their own, such
+as an Elixir function with a clause for each command of a command line,
+or one that gets the parsed command and passes it on. For a method it
+lists, a viewer follows only the listed calls for the entry, and an
+entry of another branch does not reach the listed methods through it; a
+method it does not list serves the entry with all its calls. Without the
+attribute, all calls of all methods serve the entry.
 
 An `injects` link may carry the attribute `points`: the places where the
 unit holds what it gets injected of the other unit, sorted, each an object

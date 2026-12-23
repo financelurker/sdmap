@@ -500,6 +500,21 @@
           }
         },
         {
+          "if": {"properties": {"type": {"enum": ["exposes", "listens", "handles"]}}},
+          "then": {
+            "properties": {
+              "attributes": {
+                "properties": {
+                  "calls": {
+                    "type": "object",
+                    "additionalProperties": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/id"}}
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
           "if": {"properties": {"type": {"enum": ["requests", "publishes", "reads", "writes", "reads_resource"]}}},
           "then": {
             "properties": {

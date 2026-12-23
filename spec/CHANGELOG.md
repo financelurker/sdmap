@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The attribute `calls` of `exposes`, `listens` and `handles` links: for
+  each method that serves several entries in branches of its own, such as
+  a function with a clause for each command of a command line, the
+  methods it calls for this entry. A `cli` command is exposed by the
+  function that runs it, with these calls, instead of the one that reads
+  its words.
 - Objects handed to code outside the map: a `calls` link may carry
   `handed: true` where a method does not call the linked method itself but
   hands an object that has it to code outside the map (`executor.execute(new

@@ -36,8 +36,14 @@ Where the commands of a program come from:
   its list of arguments that the code compares with constant texts, through
   the functions of the same application that it passes them to, and the
   options it gives `OptionParser.parse/2`. A word after a known word is a
-  word of the same command. The code that compares the last word of a
-  command `exposes` it, with `heuristic: true`.
+  word of the same command. The code that runs a command `exposes` it,
+  with `heuristic: true`. That is the last function shared by the call
+  stacks of all places that, after reading the command line, compare the
+  command's last word with the same text again (such as a clause
+  `command("build", opts)`). The link's `calls` list, for each function
+  on the command's paths from there, the functions it calls on them.
+  Where no place does, the function that compares the last word when
+  reading it exposes the command.
 - Java with picocli: a class annotated with `@Command` is a command; its
   `name` is the program's name or, for a class in the `subcommands` of
   another, its word; its `@Option` fields are its options, by their

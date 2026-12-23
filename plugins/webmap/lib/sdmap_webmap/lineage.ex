@@ -25,6 +25,12 @@ defmodule SdmapWebmap.Lineage do
   each as `Entity.path` with the entity's simple name), or both (link
   attribute `named`).
 
+  An entry whose link names the calls that serve it, by method (attribute
+  `calls`, for methods that serve several entries in branches of their
+  own), reaches down from each method it names only through the calls it
+  names, and is not listed as served by a method it names for another
+  entry element of that method.
+
   The chains follow `calls` links backwards, also from a method to the
   methods that implement it (dispatch, see
   `SdmapReach.Dispatch.implementations/2`): a breadth first search, callers
@@ -38,6 +44,7 @@ defmodule SdmapWebmap.Lineage do
 
   @max_depth 12
   @max_entries 50
+  @entry_links ["exposes", "listens", "handles"]
 
   @typedoc """
   One producer or consumer: the link that makes it one, the method, the
@@ -104,7 +111,7 @@ defmodule SdmapWebmap.Lineage do
 
     pairs
     |> Enum.group_by(&elem(&1, 0))
-    |> Map.new(fn {id, list} -> {id, flow(list, reached, by_id)} end)
+    |> Map.new(fn {id, list} -> {id, flow(id, list, reached, entries, by_id)} end)
   end
 
   defp response?(%Link{attributes: %{"role" => "response"}}), do: true
@@ -123,10 +130,13 @@ defmodule SdmapWebmap.Lineage do
 
   defp simple_name(class), do: class |> String.split(".") |> List.last()
 
-  defp flow(list, reached, by_id) do
+  defp flow(id, list, reached, {_by_method, only}, by_id) do
     items =
       for {_id, produce, type, method, access} <- list,
           {entry, chain} <- elem(reached[method], 0),
+          # Another branch of the method serves another entry.
+          not (type in @entry_links and entry != id and
+                 Map.has_key?(Map.get(only, {entry, hd(chain)}, %{}), method)),
           do: {produce, %{link: type, method: method, entry: entry, chain: chain, access: access}}
 
     side = fn p ->
@@ -159,12 +169,38 @@ defmodule SdmapWebmap.Lineage do
     |> Map.new(fn {id, fs} -> {id, fs |> Enum.uniq() |> Enum.sort()} end)
   end
 
-  # The entry elements of each method that serves one, sorted by id.
+  # The entry elements of each method that serves one, sorted by id, and
+  # the calls that serve an entry where its link names them (by method), by
+  # entry and its method.
   defp entries(elements, links) do
-    elements
-    |> SdmapUml.Sequence.entry_points(links)
-    |> Enum.group_by(& &1.method.id, & &1.element.id)
-    |> Map.new(fn {m, es} -> {m, es |> Enum.uniq() |> Enum.sort()} end)
+    points = SdmapUml.Sequence.entry_points(elements, links)
+
+    by_method =
+      points
+      |> Enum.group_by(& &1.method.id, & &1.element.id)
+      |> Map.new(fn {m, es} -> {m, es |> Enum.uniq() |> Enum.sort()} end)
+
+    only =
+      for %{calls: calls} = p <- points,
+          is_map(calls),
+          into: %{},
+          do: {{p.element.id, p.method.id}, Map.new(calls, fn {m, cs} -> {m, MapSet.new(cs)} end)}
+
+    {by_method, only}
+  end
+
+  # Whether an entry of method `m` reaches down `chain`: from each method
+  # its link names, through a call it names.
+  defp serves?(only, entry, m, chain) do
+    case only[{entry, m}] do
+      nil ->
+        true
+
+      calls ->
+        chain
+        |> Enum.chunk_every(2, 1, :discard)
+        |> Enum.all?(fn [a, b] -> not Map.has_key?(calls, a) or MapSet.member?(calls[a], b) end)
+    end
   end
 
   # The entries that reach `method`, each by a shortest chain of calls
@@ -181,11 +217,14 @@ defmodule SdmapWebmap.Lineage do
 
   defp search([], _parent, _depth, _callers, _entries, found), do: {Enum.reverse(found), false}
 
-  defp search(level, parent, depth, callers, entries, found) do
+  defp search(level, parent, depth, callers, {by_method, only} = entries, found) do
     found =
-      for m <- level, e <- Map.get(entries, m, []), reduce: found do
-        acc -> [{e, chain(m, parent)} | acc]
-      end
+      for m <- level,
+          e <- Map.get(by_method, m, []),
+          chain = chain(m, parent),
+          serves?(only, e, m, chain),
+          reduce: found,
+          do: (acc -> [{e, chain} | acc])
 
     next =
       for m <- level,
