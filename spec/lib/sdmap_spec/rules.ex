@@ -31,7 +31,8 @@ defmodule SdmapSpec.Rules do
       `reads`, `writes`, `handles`, `requires`, `provides`) leads from an
       element that is not a contract to a contract of the link's concept.
     * A `binds` link leads from a `config_property` to a `config_source`.
-    * A `depends_on` link leads from a `library` to a `library`.
+    * A `depends_on` link leads from an `artifact` or a `library` to an
+      `artifact` or a `library`.
     * A `maps` link leads from a `unit` to a `dataset`; its `fields`, if
       given, are sorted by `field`, then `column`.
     * A `copies` link leads from a `unit` to a `unit`; its `fields` are
@@ -149,7 +150,7 @@ defmodule SdmapSpec.Rules do
       contract_errors(elements) ++
       realization_errors(elements, links) ++
       typed_errors(elements, links, "binds", "config_property", "config_source") ++
-      typed_errors(elements, links, "depends_on", "library", "library") ++
+      depends_on_errors(elements, links) ++
       typed_errors(elements, links, "maps", "unit", "dataset") ++
       typed_errors(elements, links, "reads_resource", "function", "resource_file") ++
       typed_errors(elements, links, "copies", "unit", "unit") ++
@@ -485,6 +486,17 @@ defmodule SdmapSpec.Rules do
         from != nil and to != nil,
         from != from_type or to != to_type,
         do: {"/links/#{index}", "must lead from #{article(from_type)} to #{article(to_type)}"}
+  end
+
+  defp depends_on_errors(elements, links) do
+    types = Map.new(elements, &{&1["id"], &1["type"]})
+
+    for {%{"type" => "depends_on"} = link, index} <- Enum.with_index(links),
+        ends = Enum.reject([types[link["from"]], types[link["to"]]], &is_nil/1),
+        Enum.any?(ends, &(&1 not in ["artifact", "library"])),
+        do:
+          {"/links/#{index}",
+           "must lead from an artifact or a library to an artifact or a library"}
   end
 
   @intercepts_from ~w(function component)

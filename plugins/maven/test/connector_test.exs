@@ -116,12 +116,62 @@ defmodule SdmapMavenAnalyzer.ConnectorTest do
     assert Connector.validate_options(%{"path" => ".", "profiles" => ["dev"]}) == :ok
     assert Connector.validate_options(%{}) == {:error, [{"", "is missing the member path"}]}
 
-    assert Connector.validate_options(%{"path" => "../x", "profiles" => [""], "x" => 1}) ==
+    assert Connector.validate_options(%{
+             "path" => "../x",
+             "profiles" => [""],
+             "repository" => "",
+             "x" => 1
+           }) ==
              {:error,
               [
                 {"/path", "must be a relative path without .. segments"},
                 {"/profiles", "must be a list of non-empty strings"},
+                {"/repository", "must be a non-empty string"},
                 {"/x", "is not an option of the maven connector"}
               ]}
+  end
+
+  describe "the local repository" do
+    setup %{tmp_dir: dir} do
+      parent = "<parent><groupId>org.x</groupId><artifactId>base</artifactId>"
+      pom = Path.join(dir, "shop/pom.xml")
+      parent = parent <> "<version>2</version></parent>"
+      File.write!(pom, String.replace(File.read!(pom), "<project>", "<project>" <> parent))
+      :ok
+    end
+
+    test "delivers the parents outside the project", %{tmp_dir: dir} do
+      write_repository(dir, "org.x", "base", "2", "<packaging>pom</packaging>")
+      assert {:ok, acquisition} = Connector.acquire(source(dir))
+      assert acquisition.diagnostics == []
+      item = Enum.find(acquisition.items, &(&1.key == "repository:org.x:base:2"))
+      assert item.origin == "m2/org/x/base/2/base-2.pom"
+
+      pinned = source(dir, %{}, mode: :pinned, revision: Connector.revision(acquisition))
+      write_repository(dir, "org.x", "base", "2", "<packaging>pom</packaging><name>b</name>")
+      assert {:error, %{code: :revision_mismatch}} = Connector.acquire(pinned)
+    end
+
+    test "a POM that is missing is a warning", %{tmp_dir: dir} do
+      assert {:ok, acquisition} = Connector.acquire(source(dir))
+      assert length(acquisition.parts) == 4
+      assert [%{code: :missing_pom, message: message}] = acquisition.diagnostics
+      assert message =~ "org.x:base:2 is not in the local repository m2"
+    end
+
+    test "is not left, by coordinates or symbolic links", %{tmp_dir: dir} do
+      write_repository(dir, "org.x", "base", "2", "<packaging>pom</packaging>")
+      File.rename!(Path.join(dir, "m2/org"), Path.join(dir, "elsewhere"))
+      File.ln_s!(Path.join(dir, "elsewhere"), Path.join(dir, "m2/org"))
+      assert {:ok, acquisition} = Connector.acquire(source(dir))
+      assert [%{code: :unreadable_pom}] = acquisition.diagnostics
+      refute Enum.any?(acquisition.items, &(&1.key =~ "repository:"))
+
+      pom = Path.join(dir, "shop/pom.xml")
+      File.write!(pom, String.replace(File.read!(pom), "org.x", "../../elsewhere/x"))
+      assert {:ok, acquisition} = Connector.acquire(source(dir))
+      assert [%{code: :unreadable_pom}] = acquisition.diagnostics
+      refute Enum.any?(acquisition.items, &(&1.key =~ "repository:"))
+    end
   end
 end

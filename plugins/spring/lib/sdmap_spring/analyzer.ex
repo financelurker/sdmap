@@ -752,6 +752,7 @@ defmodule SdmapSpring.Analyzer do
     for e <- Map.values(java.by_id),
         e.type == "library",
         e.parent == java.artifact.id,
+        e.attributes["bundled"] != false,
         spring_library?(e),
         do: e
   end
@@ -813,6 +814,7 @@ defmodule SdmapSpring.Analyzer do
         for e <- Map.values(java.by_id),
             e.type == "library",
             e.parent == java.artifact.id,
+            e.attributes["bundled"] != false,
             e.attributes["group"] == group,
             do: e
     end

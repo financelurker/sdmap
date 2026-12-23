@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Dependencies of artifacts: a `depends_on` link may also lead from and to
+  an `artifact`, and has the `scope`, `optional` and `profiles` of a Maven
+  dependency. A `library` with `bundled: false` is one that the artifact
+  needs but does not contain.
 - Maven modules: the artifact of a module of a Maven project has the
   attribute `maven`, with the module's POM and packaging, whether it was
   built, and the Maven profiles it can be built with.

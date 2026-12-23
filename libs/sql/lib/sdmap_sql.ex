@@ -94,6 +94,7 @@ defmodule SdmapSql do
     artifacts = for %{type: "artifact"} = a <- elements, into: %{}, do: {a.id, a}
 
     for %{type: "library", parent: parent, attributes: attributes} <- elements,
+        attributes["bundled"] != false,
         {^group, ^name, v} <- [coordinates(attributes)],
         v == nil or version == nil or v == version,
         home = artifacts[parent],

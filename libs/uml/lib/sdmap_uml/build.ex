@@ -1778,8 +1778,10 @@ defmodule SdmapUml.Build do
   # A library with namespaces of its own, such as an application of an
   # OTP release, holds its code, nested by the names of its namespaces
   # (their keys start with the library's name). The libraries that the
-  # platform ships (`otp: true`) are a group of their own.
+  # platform ships (`otp: true`) are a group of their own, and so are
+  # those that the artifact needs but does not bundle.
   defp libraries(base, libs, children) do
+    {needed, libs} = Enum.split_with(libs, &(&1.attributes["bundled"] == false))
     {platform, own} = Enum.split_with(libs, &(&1.attributes["otp"] == true))
 
     nodes =
@@ -1790,6 +1792,15 @@ defmodule SdmapUml.Build do
             "Erlang/OTP and Elixir",
             :package,
             Enum.map(platform, &library(&1, children)),
+            []
+          )
+        ) ++
+        List.wrap(
+          group(
+            base <> "/libraries/needed",
+            "Not bundled",
+            :package,
+            Enum.map(needed, &library(&1, children)),
             []
           )
         )

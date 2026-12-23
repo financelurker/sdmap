@@ -48,6 +48,24 @@ defmodule SdmapMavenAnalyzer.TestHelper do
     File.write!(file, content)
   end
 
+  @doc "Puts a POM into the local Maven repository `dir`/m2."
+  def write_repository(dir, group, artifact, version, content) do
+    folder = Path.join([dir, "m2", String.replace(group, ".", "/"), artifact, version])
+    File.mkdir_p!(folder)
+
+    File.write!(
+      Path.join(folder, "#{artifact}-#{version}.pom"),
+      "<project><groupId>#{group}</groupId><artifactId>#{artifact}</artifactId>" <>
+        "<version>#{version}</version>#{content}</project>"
+    )
+  end
+
+  @doc "The XML of a dependency."
+  def dependency(group, artifact, version \\ nil, more \\ "") do
+    "<dependency><groupId>#{group}</groupId><artifactId>#{artifact}</artifactId>" <>
+      if(version, do: "<version>#{version}</version>", else: "") <> more <> "</dependency>"
+  end
+
   @doc "A JAR whose pom.properties name the module `g:<artifact>:<version>`."
   def jar(artifact, version \\ "1") do
     entry = ~c"META-INF/maven/g/#{artifact}/pom.properties"
@@ -64,7 +82,7 @@ defmodule SdmapMavenAnalyzer.TestHelper do
         mode: :refreshed,
         base_dir: dir,
         revision: nil,
-        options: Map.merge(%{"path" => "shop"}, options)
+        options: Map.merge(%{"path" => "shop", "repository" => "m2"}, options)
       },
       more
     )

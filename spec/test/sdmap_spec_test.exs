@@ -38,7 +38,7 @@ defmodule SdmapSpecTest do
     assert SdmapSpec.CanonicalJson.encode!(doc) <> "\n" == source
   end
 
-  test "a depends_on link leads from a library to a library" do
+  test "a depends_on link leads from an artifact or a library to one of them" do
     map = @examples |> Path.join("otp-release-map.json") |> File.read!() |> JSON.decode!()
     types = Map.new(map["elements"], &{&1["id"], &1["type"]})
     # A calls link that is the only link from its element, so that the
@@ -49,8 +49,8 @@ defmodule SdmapSpecTest do
 
     assert Enum.any?(map["links"], &(&1["type"] == "depends_on" and types[&1["to"]] == "library"))
 
-    assert {:error, [{"/links/#{j}", "must lead from a library to a library"}]} ==
-             SdmapSpec.validate(:map, depends_on)
+    message = "must lead from an artifact or a library to an artifact or a library"
+    assert {:error, [{"/links/#{j}", message}]} == SdmapSpec.validate(:map, depends_on)
   end
 
   test "the map example's source names the snapshot entry by its value id" do

@@ -2080,6 +2080,10 @@ defmodule SdmapSpring.AnalyzerTest do
     [summary] = for x <- c.enrichments, n[x.element] == "artifact", do: x
     assert summary.attributes == %{"spring" => %{"libraries" => 1, "classes" => 1}}
 
+    # A library that the artifact needs but does not bundle does not count.
+    needed = put_in(spring.attributes["bundled"], false)
+    assert analyze(input(fixture(), [needed | elements])).diagnostics == []
+
     # Without Spring libraries, nothing is said about Spring.
     c = analyze(input(fixture(), elements))
     assert c.diagnostics == []

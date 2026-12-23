@@ -214,7 +214,7 @@ lockfile, license and changelog, and is released on its own.
 | [`libs/cypher/`](libs/cypher/) | `sdmap_cypher` | Reader of Cypher queries: the labels, relationship types and procedures they use | AGPL-3.0-only |
 | [`libs/html/`](libs/html/) | `sdmap_html` | Tolerant HTML parser with source positions and limits, shared by plugins | AGPL-3.0-only |
 | [`libs/xml/`](libs/xml/) | `sdmap_xml` | Reader of untrusted XML documents into a tree (no entities, no external DTDs, limits), shared by plugins | AGPL-3.0-only |
-| [`libs/maven/`](libs/maven/) | `sdmap_maven` | Reader of Maven POMs and of the modules, parents, properties and profiles of a project (never runs Maven), shared by plugins | AGPL-3.0-only |
+| [`libs/maven/`](libs/maven/) | `sdmap_maven` | Reader of Maven POMs and of the modules, parents, properties, profiles and dependencies of a project (never runs Maven), shared by plugins | AGPL-3.0-only |
 | [`libs/spel/`](libs/spel/) | `sdmap_spel` | Parser of the Spring Expression Language with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
 | [`libs/js/`](libs/js/) | `sdmap_js` | Parser of JavaScript expressions and statement lists, as in event handler attributes, with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
 | [`libs/spring_config/`](libs/spring_config/) | `sdmap_spring_config` | Readers of Spring configuration files and values, shared by plugins | AGPL-3.0-only |
@@ -236,7 +236,7 @@ lockfile, license and changelog, and is released on its own.
 | [`plugins/grpc_spring/`](plugins/grpc_spring/) | `sdmap_grpc_spring` | Analyzer for gRPC services and clients of grpc-spring (`net.devh`) | AGPL-3.0-only |
 | [`plugins/lognet_grpc/`](plugins/lognet_grpc/) | `sdmap_lognet_grpc` | Analyzer for gRPC services of LogNet's grpc-spring-boot-starter | AGPL-3.0-only |
 | [`plugins/beam/`](plugins/beam/) | `sdmap_beam_analyzer` | Connector and analyzer for OTP releases (Elixir and Erlang) | AGPL-3.0-only |
-| [`plugins/maven/`](plugins/maven/) | `sdmap_maven_analyzer` | Connector and analyzer for Maven projects: the built artifact of every module and the profiles | AGPL-3.0-only |
+| [`plugins/maven/`](plugins/maven/) | `sdmap_maven_analyzer` | Connector and analyzer for Maven projects: the built artifact of every module, its dependencies and the profiles | AGPL-3.0-only |
 | [`plugins/webmap/`](plugins/webmap/) | `sdmap_webmap` | Offline web map output | AGPL-3.0-only |
 | [`plugins/mermaid/`](plugins/mermaid/) | `sdmap_mermaid` | UML diagrams and user interfaces as Mermaid text and Markdown | AGPL-3.0-only |
 | [`plugins/json/`](plugins/json/) | `sdmap_json` | The map as one JSON document | AGPL-3.0-only |

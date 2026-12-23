@@ -93,7 +93,12 @@ defmodule SdmapCliTest do
            "<groupId>com.example</groupId><artifactId>shop</artifactId><version>1</version>" <>
              "<packaging>pom</packaging><modules><module>app</module><module>core</module></modules>" <>
              "<profiles><profile><id>prod</id></profile></profiles>"},
-          {"app/pom.xml", parent <> "<artifactId>app</artifactId>"},
+          {"app/pom.xml",
+           parent <>
+             "<artifactId>app</artifactId><dependencies><dependency><groupId>com.example</groupId>" <>
+             "<artifactId>core</artifactId><version>1</version></dependency><dependency>" <>
+             "<groupId>org.x</groupId><artifactId>x</artifactId><version>2</version>" <>
+             "</dependency></dependencies>"},
           {"core/pom.xml", parent <> "<artifactId>core</artifactId>"}
         ] do
       file = Path.join([dir, "shop", path])
@@ -105,7 +110,10 @@ defmodule SdmapCliTest do
     File.cp!(@fixture, Path.join(dir, "shop/app/target/app-1.jar"))
 
     source = %{"type" => "maven", "mode" => "refreshed", "id" => "shop"}
-    source = Map.put(source, "options", %{"path" => "shop", "profiles" => ["prod"]})
+
+    source =
+      Map.put(source, "options", %{"path" => "shop", "profiles" => ["prod"], "repository" => "m2"})
+
     json = config |> File.read!() |> JSON.decode!() |> Map.put("sources", [source])
     File.write!(config, JSON.encode!(json))
 
@@ -119,6 +127,11 @@ defmodule SdmapCliTest do
            |> Enum.sort() == [{"shop/app", true}, {"shop/core", false}]
 
     assert Enum.any?(map["elements"], &(&1["type"] == "unit" and &1["source"] == "shop/app"))
+
+    by_id = Map.new(map["elements"], &{&1["id"], &1})
+
+    assert for(%{"type" => "depends_on"} = l <- map["links"], do: by_id[l["to"]]["name"])
+           |> Enum.sort() == ["core 1", "x 2"]
   end
 
   test "acquire and build the sample app into a web map", %{tmp_dir: dir} do

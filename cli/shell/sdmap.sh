@@ -89,6 +89,14 @@ sdmap() {
     # is relabeled.
     if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then label=":Z"; fi
     opts+=(-v "$dir:/work$label")
+    # A maven source reads parent POMs from the local Maven repository.
+    case "${1:-}" in
+      acquire | run)
+        if [ -d "$HOME/.m2/repository" ]; then
+          opts+=(-e HOME=/home/sdmap -v "$HOME/.m2/repository:/home/sdmap/.m2/repository:ro${label:+,z}")
+        fi
+        ;;
+    esac
   fi
 
   # Docker runs the container as root, rootless Podman maps root to you. This
