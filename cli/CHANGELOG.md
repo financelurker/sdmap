@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The CLI bundles the analyzer `beam_io`, which finds the files that
+  Elixir and Erlang code of an OTP release reads and writes and the
+  environment variables it reads.
 - The shell function `sdmap` of `cli/shell/sdmap.sh` mounts the local Maven
   repository read-only into the container for `acquire` and `run`.
 - The CLI bundles the connector and analyzer `maven`, which map all modules

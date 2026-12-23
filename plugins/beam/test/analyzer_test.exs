@@ -99,7 +99,10 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
              {"Greeter.Size#size/1", "Greeter.Size#impl_for!/1", 0},
              # The protocol calls `size/1` of the implementation.
              {"Greeter.Size#size/1", "Greeter.Size#size/1", 1},
-             {"counter_server#handle_cast/2", "counter_server#bump/1", 0}
+             {"Greeter.Store#load_configured/0", "Greeter.Store#load/1", 0},
+             {"Greeter.Store#load_default/0", "Greeter.Store#load/1", 0},
+             {"counter_server#handle_cast/2", "counter_server#bump/1", 0},
+             {"counter_server#save/1", "counter_server#data_dir/0", 0}
            ]
   end
 
@@ -282,6 +285,7 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
              "Greeter.Failure" => "exception",
              "Greeter.Size" => "protocol",
              "Greeter.Size.List" => "implementation",
+             "Greeter.Store" => "module",
              "counter_server" => "module"
            }
 

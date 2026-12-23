@@ -496,6 +496,24 @@ it to the `library` of that application, if the release holds it. Erlang/OTP
 and Elixir's own applications are `library` elements without
 namespaces, units and functions.
 
+Files and environment variables that functions use through the standard
+library are contracts of the release, as for Java: a file or folder that
+a function reads or writes with Elixir's `File` or Erlang's `file` (or
+lists with `Path.wildcard` or `filelib:wildcard`) is a `dataset` of the
+technology [`file`](technologies/file.md), which it `reads` or `writes`
+with `heuristic: true` and the `lines` of the calls. Its path is what the
+code builds from strings with `<>`, interpolation, `Path.join`,
+`Path.expand`, `filename:join` or `++`; an option with a default
+(`Keyword.get/3`, `Map.get/3`, `maps:get/3`, `proplists:get_value/3`) is
+its default, a part computed at run time is `{}`, and a path that the
+function gets as an argument is looked up in its callers. An environment variable that a function reads by a constant
+name (`System.get_env`, `System.fetch_env`, `System.fetch_env!`,
+`os:getenv`) is a `config_source` of the technology
+[`env`](technologies/env.md) whose namespace is the release's name; the
+function `requires` it with `heuristic: true`, and `optional: true` if it
+gives a default (see [Requirements on the
+environment](#requirements-on-the-environment)).
+
 [`examples/otp-release-map.json`](../examples/otp-release-map.json) is a
 small map of an OTP release.
 
@@ -980,7 +998,7 @@ happens. The `spring` analyzer sets it for the requests and messages it
 finds at calls in the bytecode (`RestTemplate`, `RestClient`, `WebClient`,
 `KafkaTemplate`, `ApplicationEventPublisher`), the `grpc_java`,
 `grpc_spring` and `spring` analyzers for the gRPC requests at calls of
-stub methods, the `java_io` and
+stub methods, the `java_io`, `beam_io` and
 `spring` analyzers for the files and resources code reads and writes,
 and the `spring` analyzer for the tables, graph data and routines that
 code reads, writes and calls through a template, a client, an entity

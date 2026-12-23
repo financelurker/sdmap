@@ -26,6 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an `artifact`, and has the `scope`, `optional` and `profiles` of a Maven
   dependency. A `library` with `bundled: false` is one that the artifact
   needs but does not contain.
+- Files and environment variables of OTP releases: a file that an Elixir
+  or Erlang function reads or writes through the standard library is a
+  `dataset` of the technology `file` with `reads` or `writes` links, and
+  an environment variable it reads by a constant name is a
+  `config_source` of the technology `env`, namespaced by the release's
+  name, that the function `requires`.
 - Maven modules: the artifact of a module of a Maven project has the
   attribute `maven`, with the module's POM and packaging, whether it was
   built, and the Maven profiles it can be built with.

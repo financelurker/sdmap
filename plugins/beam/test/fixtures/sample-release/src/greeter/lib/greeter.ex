@@ -49,3 +49,28 @@ end
 defimpl Greeter.Size, for: List do
   def size(list), do: length(list)
 end
+
+defmodule Greeter.Store do
+  @moduledoc "Keeps greetings in files, in a folder that the environment may name."
+
+  @doc "Reads the greetings of a folder."
+  def load(dir), do: File.read(Path.join(dir, "greetings.txt"))
+
+  @doc "Reads the greetings of the default folder."
+  def load_default, do: load("/var/greeter")
+
+  @doc "Reads the greetings of the folder that the environment names."
+  def load_configured, do: load(System.get_env("GREETER_HOME", "/var/greeter"))
+
+  @doc "Writes the greeting of a name."
+  def save(name, text), do: File.write!("/var/greeter/out/#{name}.txt", text)
+
+  @doc "The names with a greeting."
+  def names, do: File.ls!("/var/greeter/out")
+
+  @doc "The token of the greeting service."
+  def token, do: System.fetch_env!("GREETER_API_TOKEN")
+
+  @doc "Reads a file that only the caller knows."
+  def read(path), do: File.read(path)
+end
