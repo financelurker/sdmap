@@ -68,6 +68,15 @@ defmodule SdmapJavaArchive.StepsTest do
     assert Steps.of(straight([checked, call("R#save()V", %{"on" => on})])) == []
   end
 
+  test "reads that lead back to themselves end the search for next()" do
+    read = %{"kind" => "read", "class" => "S", "field" => "repo"}
+    nodes = [%{"kind" => "merge"}, head(), read, read]
+
+    assert Steps.of(flow(nodes, [{0, 1}, {1, 2}, {2, 3}, {3, 2}])) == [
+             %{"layer" => "java", "kind" => "iteration", "head" => 1, "nodes" => [0, 1]}
+           ]
+  end
+
   test "a method without code has no steps" do
     assert Steps.of(nil) == []
   end

@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- BEAM units: the `fields` of a struct or exception, in the order of
+  `defstruct`, each public and without a type, and `references` links to
+  every unit of the map whose module a module's code or literals name.
 - Technology `beam`: the public API of code on the BEAM (Erlang, Elixir),
   the exported functions and macros and the callbacks of behaviours of an
   OTP application, as `operation` contracts in the namespace of the

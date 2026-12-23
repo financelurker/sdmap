@@ -2517,3 +2517,18 @@ test.describe("shop data model", () => {
     expect(errors).toEqual([]);
   });
 });
+
+test.describe("otp-release", () => {
+  test.skip(!maps.includes("otp-release"), "no otp-release map");
+
+  test("shows the fields of a struct by their names", async ({ page }) => {
+    const errors = await open(page, "otp-release");
+    await page.fill("#uml-search", "Greeter.Point");
+    await page.locator("#uml-results li").first().click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("Point");
+    await expect(page.locator("#uml-panel dt").first()).toHaveText("fields");
+    await expect(page.locator("#uml-panel dd").first()).toHaveText("x, y");
+    expect(errors).toEqual([]);
+  });
+});

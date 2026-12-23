@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The details of a unit show fields without a type, such as those of an
+  Elixir struct, by their names (`id, type, key`).
+
 - "Served by" of a contract follows an entry whose link names the calls
   that serve it (attribute `calls`) only through these calls from each
   method it names: in SDMap's own map, `sdmap build` is served by `sdmap

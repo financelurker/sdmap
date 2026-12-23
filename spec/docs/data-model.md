@@ -453,7 +453,7 @@ with an upper case letter is written with a leading `:`, such as
 | `artifact` | `artifact` | `layout: "otp-release"`, `release` (its name) and `version` (from `releases/<version>/<name>.rel`), `erts_version` (from `releases/start_erl.data`); `sha256` and `size` if it is read from an archive |
 | `library` | `path:` and the path of the application's folder in the release, such as `path:lib/sdmap_core-0.1.0` | `path`, `application`, `version`, `description` (from the `.app` file), `applications` (the applications it needs, from `applications` and `included_applications`, sorted), `otp: true` for an application that Erlang/OTP or Elixir ships, such as `kernel` or `logger`; layer `libraries` |
 | `namespace` | the application, `/`, and the module name up to its last `.`, such as `sdmap_core/SdmapCore.Query`; `(default namespace)` after the `/` for a module name without `.` | none |
-| `unit` | the module name, such as `SdmapCore.Build` | `kind` (see below), `behaviours` (the modules named by its `behaviour` attributes, sorted), `source_file` (the path of the source file that the `Line` chunk records, left out if it is absolute) |
+| `unit` | the module name, such as `SdmapCore.Build` | `kind` (see below), `behaviours` (the modules named by its `behaviour` attributes, sorted), `fields` (of a `struct` or `exception`, see below), `source_file` (the path of the source file that the `Line` chunk records, left out if it is absolute) |
 | `function` | module name, `#`, function name, `/` and arity, such as `SdmapCore.Build#run/2` | `kind` (`function`, `macro`, `anonymous` or `callback`), `name`, `arity`, `access` (`["public"]` if the module exports it, else `["private"]`; `["private", "synthetic"]` for the body of an anonymous function, as for the body of a Java lambda), `line` (its first line, from the `Line` and `Code` chunks); for a callback `optional: true` if the behaviour declares it optional and `macro: true` for a macro callback |
 | `component` | the module name, as for its unit | `framework: "beam"`, `stereotypes` and `behaviours` (see below); layer `otp`; its `parent` is the artifact, and it `represents` the module's unit |
 
@@ -468,6 +468,21 @@ in this order: `protocol` if it exports `__protocol__/1`;
 `behaviour_info/1`; `exception` if it exports `__struct__/0` and
 `exception/1`; `struct` if it exports `__struct__/0`; otherwise
 `module`.
+
+The `fields` of a `struct` or `exception` are those of its default
+value, the literal map that `__struct__/0` returns, each with its `name`
+and `access: ["public"]` (any code may read them), in the order of
+`defstruct` as the literal list of `__info__(:struct)` records it (Elixir
+1.14 and later), else sorted by name. Fields whose names begin with
+`__`, such as `__exception__`, are left out. Fields have no `type`,
+since a release keeps no typespecs, and their default values are never
+recorded, since they may hold secrets. Erlang records leave no trace in
+a release and have no fields.
+
+A unit `references` every other unit of the map whose module its code
+(the atom table) or its literals name, such as the module of a struct it
+builds or matches, a module it calls, or a module in a list of modules,
+as a Java class references every class it names.
 
 A macro is exported as a function named `MACRO-` and its name, with one
 more argument; its element has the name and arity as written in the

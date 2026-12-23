@@ -26,7 +26,7 @@ The elements follow the spec's
 | `artifact` (layout `otp-release`) | The release: name and version from `releases/<version>/<name>.rel` for the version in `releases/start_erl.data`, and its ERTS version |
 | `library` | Each application with an `.app` file, with its version, description and the applications it needs. Applications that Erlang/OTP or Elixir ship get `otp: true` and no further elements |
 | `namespace` | The module name prefixes of an application's modules |
-| `unit` | Each module, with its `kind` (module, struct, exception, protocol, implementation, behaviour), behaviours and source file |
+| `unit` | Each module, with its `kind` (module, struct, exception, protocol, implementation, behaviour), behaviours and source file; a struct or exception with its `fields` in the order of `defstruct`, each public and without a type (a release keeps no typespecs) |
 | `function` | Each function and macro, exported (`access: ["public"]`) or not (`["private"]`), and the body of each anonymous function (`kind: "anonymous"`, `access: ["private", "synthetic"]` as a Java lambda body, named such as `fn 0 in run/2`), with its first line; and each callback of a behaviour (`kind: "callback"`, no code), unless the behaviour has a function of that name and arity |
 | `component` (layer `otp`) | Each module with a behaviour of an OTP process or application (`gen_server`, `gen_statem`, `gen_event`, `supervisor`, `application`, and Elixir's `GenServer`, `Supervisor`, `DynamicSupervisor`, `Application`) or a behaviour that the release defines, keyed and named by the module. It `represents` the module, as a Spring bean its class, and its `stereotypes` name the behaviours: `gen_server`, `supervisor`, `application`, or for a behaviour of the release the last part of its name, such as `analyzer` for `SdmapSdk.Analyzer` |
 
@@ -41,7 +41,10 @@ documentation from the modules, so they cannot be told apart.
 `sdmap query entries --technology beam` lists the API.
 
 Each application gets a `depends_on` link to every application it needs
-that the release holds. Each function `calls` the functions of the map
+that the release holds. Each unit `references` every other unit of the
+map whose module its code or its literals name, such as the module of a
+struct it builds or matches, as a Java class references every class it
+names. Each function `calls` the functions of the map
 that its code calls by name and the anonymous functions it creates, in
 the order of the code; the calls in other functions that the compiler
 generates count for the function that calls them. Each exported
