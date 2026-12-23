@@ -174,6 +174,7 @@ defmodule SdmapSpring.Analyzer do
   alias SdmapSpec.Contract
 
   @path_variable "org.springframework.web.bind.annotation.PathVariable"
+  @import_resource "org.springframework.context.annotation.ImportResource"
   @integers ~w(byte short int long java.lang.Byte java.lang.Short java.lang.Integer
                java.lang.Long java.math.BigInteger)
   @numbers ~w(float double java.lang.Float java.lang.Double java.math.BigDecimal)
@@ -382,12 +383,19 @@ defmodule SdmapSpring.Analyzer do
     ids = Enum.map(sources, & &1.id)
     index = &Java.index(artifacts[&1], input.elements, ids)
     switches = bundling_switches(ids, artifacts, index, input, limits)
+    imported = imported_beans(ids, index, input, limits)
 
     results =
       SdmapSdk.Analyzer.map_nested(input, sources, "sources", & &1.id, fn source, input ->
         step = &input.progress.(&1, @steps, "steps")
         step.(0)
-        java = %{index.(source.id) | switches: Map.get(switches, source.id, %{})}
+        {own, others} = Enum.split_with(imported, &(elem(&1, 0) == source.id))
+
+        java =
+          %{index.(source.id) | switches: Map.get(switches, source.id, %{})}
+          |> with_xml_beans(Enum.flat_map(own, &elem(&1, 1).beans))
+          |> with_xml_beans(Enum.flat_map(others, &elem(&1, 1).beans))
+
         analyze_artifact(java, input.read, limits, input.links, input.elements, step)
       end)
 
@@ -398,7 +406,11 @@ defmodule SdmapSpring.Analyzer do
        elements: elements,
        links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
        enrichments: Enum.flat_map(results, & &1.enrichments) ++ additions,
-       diagnostics: Enum.flat_map(results, & &1.diagnostics)
+       diagnostics:
+         Enum.uniq(
+           Enum.flat_map(results, & &1.diagnostics) ++
+             Enum.flat_map(imported, &elem(&1, 1).diagnostics)
+         )
      }}
   end
 
@@ -426,6 +438,63 @@ defmodule SdmapSpring.Analyzer do
     |> Map.new(fn {id, all} ->
       {id, Enum.reduce(all, &Map.merge(&2, &1, fn _switch, first, later -> first || later end))}
     end)
+  end
+
+  # The beans of the Spring XML files that the classes of each source name
+  # with `@ImportResource` (`War.imported/5`), by the id of the source and
+  # sorted by it. No source is read unless a class of the map has the
+  # annotation.
+  defp imported_beans(ids, index, input, limits) do
+    if Enum.any?(input.elements, &imports_resource?/1) do
+      for id <- Enum.sort(ids),
+          found = imported(index.(id), input.read, limits),
+          found != nil,
+          do: {id, found}
+    else
+      []
+    end
+  end
+
+  defp imports_resource?(%Element{type: "unit", attributes: %{"annotations" => annotations}})
+       when is_list(annotations),
+       do: Enum.any?(annotations, &(&1["type"] == @import_resource))
+
+  defp imports_resource?(_element), do: false
+
+  defp imported(java, read, limits) do
+    loc = %{"source" => java.artifact.source, "item" => "artifact"}
+
+    locations =
+      for class <- Java.classes(java),
+          a <- Java.find(java, Java.annotations(class), @import_resource),
+          location <- Java.values(a, "value") ++ Java.values(a, "locations"),
+          is_binary(location),
+          uniq: true,
+          do: String.trim(location)
+
+    with [_ | _] <- locations,
+         root when is_binary(root) <- classpath_root(java.artifact),
+         {:ok, bytes} <- read.(java.artifact.source, "artifact"),
+         {:ok, entries, _problems} <- zip_entries(bytes, limits, loc) do
+      War.imported(bytes, entries, loc, locations, root)
+    else
+      _ -> nil
+    end
+  end
+
+  # `java` with `beans` of Spring XML files behind those it has: by class,
+  # and by id and name the class of the first bean by file and class.
+  defp with_xml_beans(java, beans) do
+    ids =
+      for b <- Enum.sort_by(beans, &{&1.file, &1.class}),
+          name <- List.wrap(b.id) ++ b.names,
+          reduce: java.xml_ids do
+        acc -> Map.put_new(acc, name, b.class)
+      end
+
+    by_class = Enum.group_by(beans, & &1.class)
+    xml_beans = Map.merge(java.xml_beans, by_class, fn _class, a, b -> Enum.uniq(a ++ b) end)
+    %{java | xml_beans: xml_beans, xml_ids: ids}
   end
 
   # The switches of an application by its own classes and configuration.
@@ -788,20 +857,20 @@ defmodule SdmapSpring.Analyzer do
   end
 
   # A WAR's servlet prefix and XML beans, from web.xml and the Spring XML
-  # files it names.
+  # files it names, in front of the beans that `java` has.
   defp with_war(java, %{prefix: "WEB-INF/classes/"} = archive) do
     war = War.read(archive.bytes, archive.entries, archive.loc)
-    beans = Enum.group_by(war.beans, & &1.class)
 
-    ids =
-      for b <- Enum.sort_by(war.beans, &{&1.file, &1.class}),
-          name <- List.wrap(b.id) ++ b.names,
-          reduce: %{} do
-        acc -> Map.put_new(acc, name, b.class)
-      end
+    own = with_xml_beans(%{java | xml_beans: %{}, xml_ids: %{}}, war.beans)
 
-    {%{java | xml_beans: beans, xml_ids: ids, prefix: war.prefix}, war.views, war.filters,
-     war.diagnostics}
+    java = %{
+      java
+      | xml_beans: Map.merge(own.xml_beans, java.xml_beans, fn _c, a, b -> Enum.uniq(a ++ b) end),
+        xml_ids: Map.merge(java.xml_ids, own.xml_ids),
+        prefix: war.prefix
+    }
+
+    {java, war.views, war.filters, war.diagnostics}
   end
 
   defp with_war(java, _archive), do: {java, [], [], []}

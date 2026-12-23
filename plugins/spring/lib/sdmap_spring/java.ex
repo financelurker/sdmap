@@ -78,7 +78,8 @@ defmodule SdmapSpring.Java do
   * `methods_of`: the methods of all of them, by class id
   * `by_id`: the artifact's own elements
   * `xml_beans`: beans declared in Spring XML files (`SdmapSpring.War`), by
-    class name, and `xml_ids`: their classes by bean id and name
+    class name, and `xml_ids`: their classes by bean id and name; those of
+    the artifact and, behind them, those of the other `jar` sources
   * `prefix`: the servlet path that `web.xml` maps Spring MVC to, or `""`
   * `switches`: what the applications that bundle the artifact switch on
     (see `SdmapSpring.Aspects.switches/3`)
