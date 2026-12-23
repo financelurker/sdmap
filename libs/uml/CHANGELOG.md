@@ -285,6 +285,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A sequence diagram shows the body of a lambda that a dispatched call may
+  reach as one alternative, labelled as `SdmapUml.Sequence.alternative/2`
+  says (`Client λ:12`), with the calls it makes. Each of its calls was an
+  alternative of its own, a body without calls was missing, and
+  `SdmapUml.Sequence.mermaid/8` raised a `KeyError` where the body made a
+  dispatched call itself.
 - A line of a class diagram or data model no longer runs diagonally where
   a part of it shrank to nothing before the line moved away from boxes.
 - The layout of a class that refers to itself by several fields no longer

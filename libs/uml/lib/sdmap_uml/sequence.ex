@@ -59,7 +59,9 @@ defmodule SdmapUml.Sequence do
 
   **Lambda bodies.** A call to a synthetic method (such as the body of a
   lambda, `lambda$welcome$0`) is not shown as a message: the calls it makes
-  appear in its place, as if the caller made them.
+  appear in its place, as if the caller made them. As a method that a
+  dispatched call may reach, it is one alternative, which holds the calls
+  it makes and is empty if it makes none.
 
   **Preparing messages.** A run of consecutive calls that only prepare
   a message (the calls of its builder, see `SdmapUml.Prepare`) is one step
@@ -125,7 +127,9 @@ defmodule SdmapUml.Sequence do
 
   @typedoc """
   A call: the called method and the calls shown below it; or a message to
-  a contract, passed on to the methods that offer it.
+  a contract, passed on to the methods that offer it; or a dispatched call
+  with its alternatives, of which the body of a lambda is a `body` with
+  the calls it makes.
   """
   @type call ::
           %{
@@ -147,6 +151,7 @@ defmodule SdmapUml.Sequence do
               required(:called) => SdmapSdk.Element.t(),
               optional(:frames) => [frame()]
             }
+          | %{body: SdmapSdk.Element.t(), calls: [call()]}
           | %{prepare: [SdmapUml.Prepare.prepared()]}
 
   @typedoc """
@@ -608,11 +613,18 @@ defmodule SdmapUml.Sequence do
 
   defp prepare(prepared, acc, count), do: {[%{prepare: [prepared]} | acc], count + 1}
 
-  # One call each to the methods a dispatched call may reach.
+  # One alternative for each method a dispatched call may reach: a call
+  # of it, or the calls that the body of a lambda makes, which are not
+  # alternatives of their own.
   defp alternatives(methods, depth, path, by_id, graph, count) do
     {acc, count} =
       Enum.reduce(methods, {[], count}, fn method, {acc, count} ->
-        call(method.id, depth, path, by_id, graph, acc, count)
+        if synthetic?(method) and method.id not in path and count < @max_messages do
+          {calls, count} = expand(method.id, depth, [method.id | path], by_id, graph, count)
+          {[%{body: method, calls: calls} | acc], count}
+        else
+          call(method.id, depth, path, by_id, graph, acc, count)
+        end
       end)
 
     {Enum.reverse(acc), count}
@@ -775,6 +787,7 @@ defmodule SdmapUml.Sequence do
   def size(tree) do
     Enum.reduce(tree, 0, fn
       %{alternatives: calls} = alt, acc -> acc + 1 + size(calls) + framed_size(alt)
+      %{body: _, calls: calls}, acc -> acc + size(calls)
       %{prepare: _}, acc -> acc + 1
       call, acc -> acc + 1 + size(call.calls) + framed_size(call)
     end)
@@ -905,6 +918,9 @@ defmodule SdmapUml.Sequence do
         Enum.flat_map(frames, &called(&1.before)) ++
           called(calls) ++ Enum.flat_map(Enum.reverse(frames), &called(&1.after))
 
+      %{body: _, calls: calls} ->
+        called(calls)
+
       %{prepare: _} ->
         []
 
@@ -1000,14 +1016,21 @@ defmodule SdmapUml.Sequence do
     calls
     |> Enum.with_index()
     |> Enum.flat_map(fn {call, i} ->
-      class = alternative(call.method, name_of(class_of(call.method, by_id), by_id))
+      # The calls of the body of a lambda are the caller's.
+      {method, calls} =
+        case call do
+          %{body: body, calls: calls} -> {body, calls}
+          call -> {call.method, [call]}
+        end
+
+      class = alternative(method, name_of(class_of(method, by_id), by_id))
 
       head =
         if i == 0,
           do: "  alt #{label(called_name(called, by_id) <> ": " <> class)}",
           else: "  else #{label(class)}"
 
-      [head | messages([call], from, ids, by_id, arrow)]
+      [head | messages(calls, from, ids, by_id, arrow)]
     end)
     |> Kernel.++(["  end"])
   end
@@ -1055,6 +1078,9 @@ defmodule SdmapUml.Sequence do
 
         Enum.flat_map(frames, &classes(&1.before, by_id)) ++
           classes(calls, by_id) ++ Enum.flat_map(Enum.reverse(frames), &classes(&1.after, by_id))
+
+      %{body: _, calls: calls} ->
+        classes(calls, by_id)
 
       %{prepare: _} ->
         []

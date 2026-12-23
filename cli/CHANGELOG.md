@@ -223,6 +223,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sdmap diagram sequence` no longer fails with a `KeyError` where a lambda
+  implements an interface method of the map and makes a dispatched call
+  itself. It shows such a lambda as one alternative of the call
+  (`Client λ:12`) with the calls it makes (see `sdmap_uml`).
 - `sdmap query chain` follows a call of an interface method in a lambda
   on to its implementations: the call keeps `dispatch`.
 - Built with Erlang/OTP 26, as on Fedora 44, the CLI shows colors and the

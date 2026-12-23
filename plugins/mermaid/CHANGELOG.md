@@ -68,6 +68,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `/api/owners/` are one), and the edge to the Jobs class leads from
   the code that handles a schedule (`handle`).
 
+### Fixed
+
+- The output no longer fails (`output_crashed`, "key :method not found")
+  on a map in which a lambda implements an interface method of the
+  application and calls another one. A sequence diagram shows such a
+  lambda as one alternative of the call, with the calls it makes (see
+  `sdmap_uml`).
+
 ### Added
 
 - A sequence diagram per public Java API method only for a map that
