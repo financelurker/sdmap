@@ -31,6 +31,7 @@ defmodule SdmapMavenTest do
 
   defp module(project, pom), do: Enum.find(project.modules, &(&1.pom == pom))
 
+  defp profiles(content), do: "<profiles>#{content}</profiles>"
   defp profile(id, content), do: "<profile><id>#{id}</id>#{content}</profile>"
 
   test "a module inherits from the parents in the project and replaces properties" do
@@ -273,7 +274,8 @@ defmodule SdmapMavenTest do
       }
 
       project = with_repository(files, %{"parent" => parent, "bom" => bom})
-      assert project.problems == []
+      # The POMs of the dependencies themselves are not there.
+      assert project.problems == [{"x:a:8", :missing}, {"x:b:9", :missing}]
       assert project.repository == [{"x", "bom", "1"}, {"x", "parent", "1"}]
       [app] = project.modules
 
@@ -288,7 +290,7 @@ defmodule SdmapMavenTest do
                [{"a", "8"}, {"b", "9"}]
 
       project = with_repository(files, %{"parent" => parent})
-      assert project.problems == [{"x:bom:1", :missing}]
+      assert {"x:bom:1", :missing} in project.problems
       assert %{version: nil} = Enum.find(hd(project.modules).dependencies, &(&1.artifact == "b"))
     end
 
@@ -328,6 +330,146 @@ defmodule SdmapMavenTest do
         with_repository(files, %{"one" => bom.("one", "two"), "two" => bom.("two", "one")})
 
       assert [%{dependencies: [], managed: []}] = project.modules
+    end
+  end
+
+  describe "what dependencies need in turn" do
+    # `libraries` maps `artifact:version` to the content of its POM.
+    defp resolved(content, libraries) do
+      pom =
+        "<project><groupId>x</groupId><artifactId>app</artifactId><version>1</version>#{content}</project>"
+
+      repository = fn {group, artifact, version} ->
+        case libraries["#{artifact}:#{version}"] do
+          nil ->
+            {:error, :missing}
+
+          content ->
+            {:ok,
+             "<project><groupId>#{group}</groupId><artifactId>#{artifact}</artifactId>" <>
+               "<version>#{version}</version>#{content}</project>"}
+        end
+      end
+
+      [app] = load(%{"pom.xml" => pom}, repository: repository).modules
+      app.resolved
+    end
+
+    defp needs(list), do: "<dependencies>#{list}</dependencies>"
+
+    defp dep(artifact, version, more \\ ""),
+      do: dependency(artifact, "<version>#{version}</version>#{more}")
+
+    defp short(nodes), do: for(n <- nodes, do: {elem(n.key, 1), n.version, n.scope})
+
+    test "takes the nearest version, and of the equally near the first" do
+      libraries = %{
+        "a:1" => needs(dep("deep", 1)),
+        "b:1" => needs(dep("deep", 2) <> dep("c", 2) <> dep("only-b", 1)),
+        "c:1" => "",
+        "c:2" => needs(dep("only-c2", 1)),
+        "deep:1" => "",
+        "deep:2" => needs(dep("only-deep2", 1)),
+        "only-b:1" => needs(dep("a", 9))
+      }
+
+      nodes = resolved(needs(dep("b", 1) <> dep("a", 1) <> dep("c", 1)), libraries)
+
+      assert short(nodes) == [
+               {"a", "1", "compile"},
+               {"b", "1", "compile"},
+               {"c", "1", "compile"},
+               {"deep", "2", "compile"},
+               {"only-b", "1", "compile"},
+               {"only-deep2", "1", "compile"}
+             ]
+
+      b = Enum.find(nodes, &(elem(&1.key, 1) == "b"))
+      assert b.declared == [{"x", "b", "jar", nil}]
+
+      assert for({key, scope} <- b.needs, do: {elem(key, 1), scope}) ==
+               [{"c", "compile"}, {"deep", "compile"}, {"only-b", "compile"}]
+    end
+
+    test "leaves out what is optional, provided, for tests or excluded" do
+      exclusion = fn artifact ->
+        "<exclusions><exclusion><groupId>x</groupId><artifactId>#{artifact}</artifactId>" <>
+          "</exclusion></exclusions>"
+      end
+
+      libraries = %{
+        "a:1" =>
+          needs(
+            dep("o", 1, "<optional>true</optional>") <>
+              dep("p", 1, "<scope>provided</scope>") <>
+              dep("t", 1, "<scope>test</scope>") <> dep("b", 1)
+          ),
+        "b:1" => needs(dep("bad", 1) <> dep("good", 1))
+      }
+
+      assert short(resolved(needs(dep("a", 1, exclusion.("bad"))), libraries)) ==
+               [{"a", "1", "compile"}, {"b", "1", "compile"}, {"good", "1", "compile"}]
+
+      assert short(resolved(needs(dep("a", 1, exclusion.("*"))), libraries)) ==
+               [{"a", "1", "compile"}]
+    end
+
+    test "is managed by the module, but not by its profiles' names" do
+      libraries = %{
+        "a:1" => needs(dep("b", 1)),
+        "b:2" => profiles(profile("p", needs(dep("c", 1))))
+      }
+
+      content = managed(dep("b", 2)) <> needs(dep("a", 1)) <> profiles(profile("p", ""))
+      assert short(resolved(content, libraries)) == [{"a", "1", "compile"}, {"b", "2", "compile"}]
+    end
+
+    test "has the widest scope of all ways, but that of the module if it declares it" do
+      libraries = %{
+        "r:1" => needs(dep("both", 1) <> dep("late", 1) <> dep("own", 1)),
+        "p:1" => needs(dep("both", 1) <> dep("given", 1)),
+        "t:1" => needs(dep("late", 2) <> dep("tests", 1)),
+        "w:1" => needs(dep("inside", 1))
+      }
+
+      content =
+        needs(
+          dep("t", 1, "<scope>test</scope>") <>
+            dep("p", 1, "<scope>provided</scope>") <>
+            dep("r", 1, "<scope>runtime</scope>") <>
+            dep("own", 1, "<scope>test</scope>") <> dep("w", 1, "<type>war</type>")
+        )
+
+      # `late` has the version that the test dependency brings, being first.
+      assert short(resolved(content, libraries)) == [
+               {"both", "1", "runtime"},
+               {"given", "1", "provided"},
+               {"late", "2", "runtime"},
+               {"p", "1", "provided"},
+               {"r", "1", "runtime"},
+               {"w", "1", "compile"}
+             ]
+    end
+
+    test "follows relocations and circles, and inherits licenses" do
+      parent =
+        "<parent><groupId>x</groupId><artifactId>parent</artifactId><version>1</version></parent>"
+
+      libraries = %{
+        "old:1" =>
+          "<distributionManagement><relocation><artifactId>new</artifactId></relocation>" <>
+            "</distributionManagement>",
+        "new:1" => parent <> needs(dep("app", 1) <> dep("back", 1) <> dep("range", "[1,2)")),
+        "back:1" => needs(dep("new", 1)),
+        "parent:1" =>
+          "<licenses><license><name>MIT</name></license><license><url>u</url></license></licenses>"
+      }
+
+      assert [back, new, range] = resolved(needs(dep("old", 1)), libraries)
+      assert {new.version, new.declared} == {"1", [{"x", "old", "jar", nil}]}
+      assert new.licenses == [%{name: "MIT", url: nil}, %{name: nil, url: "u"}]
+      assert back.needs == [{new.key, "compile"}]
+      assert {range.version, range.licenses} == {nil, []}
     end
   end
 end

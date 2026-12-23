@@ -14,10 +14,13 @@ defmodule SdmapMaven.Project do
 
   ## Dependencies
 
-  The dependencies of a module are those its POM and its parents declare,
-  not those these need in turn. Versions and scopes that they leave out
-  come from the dependency management. Dependencies of the scope
-  `test` are left out: they are no part of what is built.
+  The `dependencies` of a module are those its POM and its parents declare.
+  Versions and scopes that they leave out come from the dependency
+  management. `resolved` are these, without those of a profile that is not
+  applied, and what they need in turn (see `SdmapMaven.Resolution`), as far
+  as the repository has their POMs. Dependencies of the scope `test` are
+  left out: they are no part of what is built. The version of a range such
+  as `[1.0,2.0)` is unknown, because it depends on what is published.
 
   ## Profiles
 
@@ -29,7 +32,7 @@ defmodule SdmapMaven.Project do
   too, with the names of these profiles in `only_in_profiles`.
   """
 
-  alias SdmapMaven.Pom
+  alias SdmapMaven.{Pom, Resolution}
 
   @max_poms 5_000
   @max_parents 32
@@ -52,6 +55,7 @@ defmodule SdmapMaven.Project do
           classifier: String.t() | nil,
           scope: String.t(),
           optional: boolean(),
+          exclusions: [{group :: String.t() | nil, artifact :: String.t() | nil}],
           profiles: [String.t()]
         }
 
@@ -85,6 +89,7 @@ defmodule SdmapMaven.Project do
           profiles: [profile()],
           only_in_profiles: [String.t()],
           dependencies: [dependency()],
+          resolved: [Resolution.node_()],
           managed: [Pom.dependency()]
         }
 
@@ -121,6 +126,7 @@ defmodule SdmapMaven.Project do
       poms: %{},
       parents: %{},
       managed: %{},
+      described: %{},
       listed: %{},
       problems: %{}
     }
@@ -129,6 +135,11 @@ defmodule SdmapMaven.Project do
     active = active(state.listed)
     paths = for path <- Map.keys(state.listed), match?({:ok, _}, state.poms[path]), do: path
     {modules, state} = Enum.map_reduce(Enum.sort(paths), state, &maven_module(&1, active, &2))
+
+    # The profiles asked for apply to the project, not to its libraries.
+    state = %{state | asked: [], managed: %{}}
+    in_project = Map.new(modules, &{{&1.group, &1.artifact, &1.version}, &1})
+    {modules, state} = Enum.map_reduce(modules, state, &resolve_module(&1, in_project, &2))
     read = for {key, {:ok, _}} <- state.poms, do: key
 
     %{
@@ -307,8 +318,67 @@ defmodule SdmapMaven.Project do
        profiles: profiles(path, chain, state),
        only_in_profiles: only_in_profiles(path, state.listed, active),
        dependencies: dependencies(chain, properties, managed, state.asked),
-       managed: managed |> Enum.sort() |> Enum.map(&elem(&1, 1))
+       managed: managed,
+       licenses: licenses(chain, properties)
      }, state}
+  end
+
+  defp resolve_module(module, in_project, state) do
+    root = {module.group, module.artifact, "jar", nil}
+    own = Enum.filter(module.dependencies, &(&1.profiles == []))
+
+    {resolved, state} =
+      Resolution.resolve(root, own, module.managed, &describe(&1, in_project, &2), state)
+
+    module = %{
+      module
+      | dependencies: module.dependencies |> Enum.reject(&(&1.scope == "test")) |> Enum.sort(),
+        managed: module.managed |> Enum.sort() |> Enum.map(&elem(&1, 1))
+    }
+
+    {module |> Map.delete(:licenses) |> Map.put(:resolved, resolved), state}
+  end
+
+  # What the POM of a dependency says (see `Resolution.resolve/5`).
+  defp describe(%{version: nil}, _in_project, state), do: {nil, state}
+
+  defp describe(%{group: g, artifact: a, version: v} = dependency, in_project, state) do
+    case in_project do
+      %{{^g, ^a, ^v} => module} ->
+        {%{dependencies: module.dependencies, licenses: module.licenses, relocation: nil}, state}
+
+      _ ->
+        case from_repository(dependency, state) do
+          {nil, state} -> {nil, state}
+          {key, state} -> library(key, state)
+        end
+    end
+  end
+
+  defp library(key, state) when is_map_key(state.described, key),
+    do: {state.described[key], state}
+
+  defp library(key, state) do
+    {managed, state} = managed(key, state, @max_boms)
+    chain = chain(key, state, [])
+    properties = properties(chain, [])
+    relocation = pom!(key, state).relocation
+
+    described = %{
+      dependencies: dependencies(chain, properties, managed, []),
+      licenses: licenses(chain, properties),
+      relocation: relocation && known(expand_fields(relocation, properties))
+    }
+
+    {described, put_in(state.described[key], described)}
+  end
+
+  defp known(fields), do: Map.reject(fields, fn {_, text} -> text == nil end)
+
+  # The licenses of the nearest POM that names some.
+  defp licenses(chain, properties) do
+    named = first(chain, &if(&1.licenses != [], do: &1.licenses)) || []
+    for l <- named, license = expand_fields(l, properties), known(license) != %{}, do: license
   end
 
   # The POM and its parents, the nearest first.
@@ -389,12 +459,20 @@ defmodule SdmapMaven.Project do
     end
   end
 
+  # In the order in which Maven has them: those of a POM before those of its
+  # profiles, and before those of its parent.
   defp dependencies(chain, properties, managed, asked) do
     own =
       chain
       |> declared(:dependencies, asked)
       |> Enum.map(&expand_dependency(&1, properties))
       |> by_key()
+
+    order =
+      for {_, pom} <- chain,
+          from <- [pom | applied_profiles(pom, asked)],
+          d <- expand_all(from.dependencies, properties),
+          do: management_key(d)
 
     in_profiles =
       for {_, pom} <- chain,
@@ -413,35 +491,59 @@ defmodule SdmapMaven.Project do
           end)
       end)
 
-    for {{group, artifact, _, _}, dependency} <- Enum.sort(all),
-        group != nil and artifact != nil and dependency.scope != "test",
-        do: dependency
+    for {group, artifact, _, _} = key <- Enum.uniq(order ++ Enum.sort(Map.keys(all))),
+        group != nil and artifact != nil,
+        do: all[key]
   end
 
   defp expand_all(dependencies, properties),
     do: Enum.map(dependencies, &expand_dependency(&1, properties))
 
-  defp expand_dependency(dependency, properties),
-    do: Map.new(dependency, fn {field, text} -> {field, expand(text, properties)} end)
+  defp expand_dependency(%{exclusions: exclusions} = dependency, properties) do
+    dependency
+    |> Map.delete(:exclusions)
+    |> expand_fields(properties)
+    |> Map.put(
+      :exclusions,
+      for({g, a} <- exclusions, do: {expand(g, properties), expand(a, properties)})
+    )
+  end
+
+  defp expand_fields(fields, properties),
+    do: Map.new(fields, fn {field, text} -> {field, expand(text, properties)} end)
+
+  defp management_key(d), do: {d.group, d.artifact, d.type, d.classifier}
 
   # The first of each.
   defp by_key(dependencies) do
     for d <- dependencies, reduce: %{} do
-      acc -> Map.put_new(acc, {d.group, d.artifact, d.type, d.classifier}, d)
+      acc -> Map.put_new(acc, management_key(d), %{d | version: exact(d.version)})
     end
   end
 
   defp complete(dependency, managed) do
-    key = {dependency.group, dependency.artifact, dependency.type, dependency.classifier}
-    from = Map.get(managed, key, %{version: nil, scope: nil})
+    from =
+      Map.get(managed, management_key(dependency), %{version: nil, scope: nil, exclusions: []})
 
     %{
       dependency
       | version: dependency.version || from.version,
         scope: dependency.scope || from.scope || "compile",
-        optional: dependency.optional == "true"
+        optional: dependency.optional == "true",
+        exclusions:
+          if(dependency.exclusions == [], do: from.exclusions, else: dependency.exclusions)
     }
     |> Map.put(:profiles, [])
+  end
+
+  # nil for a range of versions; `[1.0]` is only one.
+  defp exact(nil), do: nil
+
+  defp exact(version) do
+    case Regex.run(~r/\A(?:\[([^\[\](),]+)\]|([^\[\](),]+))\z/, version, capture: :all_but_first) do
+      nil -> nil
+      found -> List.last(found)
+    end
   end
 
   # Maven takes the POM at the relative path only if it is the parent named.

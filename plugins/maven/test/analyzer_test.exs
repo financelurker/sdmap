@@ -176,6 +176,73 @@ defmodule SdmapMavenAnalyzer.AnalyzerTest do
     end
   end
 
+  describe "what libraries need" do
+    setup %{tmp_dir: dir} do
+      needs = fn list -> "<dependencies>#{list}</dependencies>" end
+      license = "<licenses><license><name>MIT</name><url>https://mit</url></license></licenses>"
+      write_repository(dir, "org.x", "a", "1", license <> needs.(dependency("org.x", "b", "1")))
+      write_repository(dir, "org.x", "b", "1", needs.(dependency("org.x", "c", "1")))
+      write_repository(dir, "org.x", "c", "1", license)
+      write(dir, "core/pom.xml", module_pom("core", needs.(dependency("org.x", "a", "1"))))
+
+      write(
+        dir,
+        "web/pom.xml",
+        module_pom("web", """
+        <packaging>war</packaging><build><finalName>ROOT</finalName></build>
+        #{needs.(dependency("g", "core", "1"))}
+        """)
+      )
+
+      {:ok, acquisition} = Connector.acquire(source(dir))
+      %{acquisition: acquisition, web: Element.new("artifact", "shop/web", "artifact")}
+    end
+
+    defp bundled(web, file, attributes \\ %{}) do
+      path = "WEB-INF/lib/" <> file
+      attributes = Map.put(attributes, "path", path)
+      Element.new("library", web.source, "path:" <> path, parent: web.id, attributes: attributes)
+    end
+
+    test "is linked at the module that brings it", %{acquisition: acquisition, web: web} do
+      {:ok, contribution} = Analyzer.analyze(input(acquisition, [web]))
+      libraries = for %{type: "library"} = e <- contribution.elements, into: %{}, do: {e.name, e}
+      assert %{"a 1" => a, "b 1" => b, "c 1" => c} = libraries
+      assert map_size(libraries) == 3
+      assert Enum.uniq(for e <- [a, b, c], do: e.source) == ["shop/core"]
+      assert a.attributes["licenses"] == [%{"name" => "MIT", "url" => "https://mit"}]
+      refute Map.has_key?(b.attributes, "licenses")
+
+      links = MapSet.new(contribution.links, &{&1.from, &1.to})
+      assert MapSet.subset?(MapSet.new([{a.id, b.id}, {b.id, c.id}]), links)
+      assert MapSet.size(links) == 4
+    end
+
+    test "is linked between the bundled libraries, with a warning for other versions", context do
+      %{acquisition: acquisition, web: web} = context
+      coordinates = %{"group" => "org.x", "artifact" => "c", "version" => "2"}
+
+      [core, a, c] =
+        bundled =
+        [bundled(web, "core-1.jar"), bundled(web, "a-1.jar"), bundled(web, "c.jar", coordinates)]
+
+      {:ok, contribution} = Analyzer.analyze(input(acquisition, [web | bundled]))
+      [b] = for %{type: "library", source: "shop/web"} = e <- contribution.elements, do: e
+      assert %{name: "b 1", attributes: %{"bundled" => false}} = b
+
+      in_web = for l <- contribution.links, l.from in [core.id, a.id, b.id], do: {l.from, l.to}
+      assert Enum.sort(in_web) == Enum.sort([{core.id, a.id}, {a.id, b.id}, {b.id, c.id}])
+
+      licensed = for e <- contribution.enrichments, e.attributes["licenses"], do: e.element
+      assert licensed == [a.id]
+
+      assert [message] =
+               for(%{code: :other_version} = w <- contribution.diagnostics, do: w.message)
+
+      assert message =~ ~r/web\/pom.xml .*: org.x:c 2 instead of 1$/
+    end
+  end
+
   test "has no options and needs a maven source", %{input: input} do
     assert Analyzer.validate_options(%{}) == :ok
 

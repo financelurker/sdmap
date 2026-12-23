@@ -40,8 +40,9 @@ the build folders and never runs Maven:
 
 Each module becomes a source of its own in the map, such as
 `shop/shop-core`. A module that is not built is shown without its code,
-with a warning. The map also shows what each module depends on; for that,
-SDMap reads parent POMs and BOMs from your local Maven repository
+with a warning. The map also shows what each module depends on, directly or through
+others, and the licenses of these libraries; for that, SDMap reads POMs
+from your local Maven repository
 (`~/.m2/repository`), without the network. The map names the Maven profiles of each module and those
 that are active by default; add `"profiles": ["prod"]` to the options if
 you built the project with `-P prod`. See the

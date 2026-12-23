@@ -56,6 +56,7 @@ defmodule SdmapMavenAnalyzer.Connector do
   @modules "modules.json"
   @max_pom_size 4 * 1024 * 1024
   @max_candidates 50
+  @named_poms 5
   @repository "~/.m2/repository"
   @coordinate ~r/\A[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}\z/
   @other_artifacts ~r/-(sources|javadoc|tests|test-sources|test-javadoc)\.[a-z]+\z/
@@ -152,19 +153,26 @@ defmodule SdmapMavenAnalyzer.Connector do
   end
 
   defp problems(project, repository, loc) do
-    for {pom, reason} <- project.problems do
-      case reason do
-        :not_in_repository ->
-          message =
-            "the POM #{pom} is not in the local repository #{repository}, so what it sets, " <>
-              "such as versions, is unknown; building the project with Maven puts it there"
+    {missing, unreadable} =
+      Enum.split_with(project.problems, &(elem(&1, 1) == :not_in_repository))
 
-          Diagnostic.warning(:missing_pom, message, loc)
+    for({pom, reason} <- unreadable) do
+      Diagnostic.warning(:unreadable_pom, "#{pom} is left out: #{reason(reason)}", loc)
+    end ++ missing(Enum.map(missing, &elem(&1, 0)), repository, loc)
+  end
 
-        _ ->
-          Diagnostic.warning(:unreadable_pom, "#{pom} is left out: #{reason(reason)}", loc)
-      end
-    end
+  defp missing([], _repository, _loc), do: []
+
+  defp missing(poms, repository, loc) do
+    {named, more} = Enum.split(poms, @named_poms)
+    more = if more == [], do: "", else: " and #{length(more)} more"
+
+    message =
+      "the local repository #{repository} does not have the POMs #{Enum.join(named, ", ")}#{more}; what " <>
+        "they say, such as versions and further dependencies, is unknown. Building the project " <>
+        "with Maven puts them there"
+
+    [Diagnostic.warning(:missing_pom, message, loc)]
   end
 
   defp unknown_profiles(project, asked, loc) do

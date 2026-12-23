@@ -28,6 +28,9 @@ those that were left out and why.
 - Dependencies get their version and scope from the dependency management,
   imported BOMs included, as in Maven. Test dependencies are left out, and
   version ranges are not resolved.
+- What the dependencies need in turn is resolved from the POMs in the
+  repository, by Maven's rules (`SdmapMaven.Resolution`), with the licenses
+  that the POMs name.
 - A profile applies if it is asked for, or if it is active by default and
   no other of its POM is asked for. Conditions such as the JDK are
   reported, never evaluated.

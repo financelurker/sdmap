@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Libraries are linked to what they need in turn and have the licenses that
+  their POMs name. A bundled library in another version than the POMs give
+  is the warning `other_version`.
 - Dependencies: each module is linked to what its POM declares or
   inherits, and bundled libraries without Maven coordinates get them from
   the POMs. Parents and BOMs come from the local Maven repository (option

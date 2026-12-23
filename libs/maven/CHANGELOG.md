@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapMaven.Resolution`: what the dependencies of a module need in turn,
+  as Maven resolves it, with their licenses. A version range is an unknown
+  version.
 - `SdmapMaven.Project` returns the dependencies of each module, and reads
   parents and BOMs outside the project with the option `repository`.
 - `SdmapMaven.Pom` reads a POM, and `SdmapMaven.Project` finds the modules
