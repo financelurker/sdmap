@@ -164,6 +164,22 @@ defmodule SdmapSpring.AspectsTest do
              Enum.map(~w(AccountService CatalogService OrderService ReportService), &(@a <> &1))
   end
 
+  test "the application that bundles a module switches its transactions on" do
+    {libraries, others} =
+      Enum.split_with(without_switch(aspects_app_elements()), &(&1.type == "library"))
+
+    artifact = Enum.find(others, &(&1.type == "artifact"))
+    module = aspects_app(others ++ without_spring_tx(libraries))
+    input = in_application(module, [artifact | libraries])
+    {:ok, c} = Analyzer.analyze(input)
+    names = Map.new(input.elements ++ c.elements, &{&1.id, label(&1)})
+    {alone, n} = analyze(others ++ libraries)
+
+    assert intercepts(c, names) == intercepts(alone, n)
+    assert map_size(intercepts(c, names)) == 9
+    assert warnings(c, names) |> Enum.filter(&(elem(&1, 1) == "@Transactional")) == []
+  end
+
   test "a switch on a configuration class with a profile makes the links heuristic" do
     elements =
       Enum.map(aspects_app_elements(), fn
