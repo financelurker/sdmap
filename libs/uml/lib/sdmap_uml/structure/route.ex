@@ -124,18 +124,26 @@ defmodule SdmapUml.Structure.Route do
       for _ <- 1..3, key <- keys, reduce: {routes, parts} do
         {routes, parts} ->
           others = parts |> Map.delete(key) |> Map.values() |> Enum.concat() |> Enum.concat(fixed)
-          before = routes[key]
-
-          points =
-            1..(length(before) - 3)//1
-            |> Enum.reduce(before, &ease_part(&2, &1, boxes, others, wanted, spacing))
-            |> simplify()
-
+          points = ease_line(routes[key], boxes, others, wanted, spacing)
           {Map.put(routes, key, points), Map.put(parts, key, parts(points))}
       end
 
     routes
   end
+
+  # A part of length zero runs along no axis; moving it would tilt the line.
+  defp ease_line([_, _, _, _ | _] = points, boxes, others, wanted, spacing) do
+    1..(length(points) - 3)//1
+    |> Enum.reduce(points, fn k, points ->
+      if Enum.at(points, k) == Enum.at(points, k + 1),
+        do: points,
+        else: ease_part(points, k, boxes, others, wanted, spacing)
+    end)
+    |> simplify()
+  end
+
+  # A line without inner parts stays, even one whose ports coincide.
+  defp ease_line(points, _boxes, _others, _wanted, _spacing), do: points
 
   # The part from point k on goes to the nearest place that is `wanted`
   # away from the boxes, or the middle between them, and the spacing away

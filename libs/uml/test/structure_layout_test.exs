@@ -191,31 +191,47 @@ defmodule SdmapUml.Structure.LayoutTest do
                 max_length: 24
               )
           ) do
-      classes =
-        for i <- 0..(n - 1) do
-          fields =
-            for {{a, b}, k} <- Enum.with_index(refs), a == i, b < n, do: field("f#{k}", "a.C#{b}")
+      assert_drawn_well(n, refs)
+    end
+  end
 
-          class("a.C#{i}", "class", [field("x", "int") | fields])
-        end
+  # One line of this structure has a part of length zero when it is eased.
+  test "a line stays orthogonal where a part of it shrinks to nothing" do
+    from = [4, 8, 7, 10, 6, 7, 6, 10, 1, 0, 8, 10, 8, 8, 1]
+    to = [6, 10, 8, 4, 5, 9, 1, 6, 4, 6, 9, 1, 0, 5, 7]
+    assert_drawn_well(11, Enum.zip(from, to))
+  end
 
-      l = classes |> hd() |> Structure.of(Structure.resolver(classes, [])) |> Layout.layout()
-      by_id = Map.new(l.boxes, &{&1.id, &1})
+  test "a class with two fields of its own type is laid out" do
+    assert_drawn_well(10, [{9, 4}, {4, 4}, {3, 9}, {0, 3}, {4, 4}, {4, 0}])
+  end
 
-      for a <- l.boxes, b <- l.boxes, a.id < b.id, do: refute(overlap?(a, b))
+  # `n` classes, the first one the root, with a field for each `{from, to}`.
+  defp assert_drawn_well(n, refs) do
+    classes =
+      for i <- 0..(n - 1) do
+        fields =
+          for {{a, b}, k} <- Enum.with_index(refs), a == i, b < n, do: field("f#{k}", "a.C#{b}")
 
-      for e <- l.edges do
-        for [{x1, y1}, {x2, y2}] <- Enum.chunk_every(e.points, 2, 1, :discard),
-            do: assert(x1 == x2 or y1 == y2)
-
-        assert on_border?(by_id[e.from], elem(hd(e.points), 0), elem(hd(e.points), 1))
-        assert on_border?(by_id[e.to], elem(List.last(e.points), 0), elem(List.last(e.points), 1))
-
-        for b <- l.boxes,
-            b.id not in [e.from, e.to],
-            [p, q] <- Enum.chunk_every(e.points, 2, 1, :discard),
-            do: refute(crosses?(b, p, q), "#{inspect(e)} crosses #{b.id}")
+        class("a.C#{i}", "class", [field("x", "int") | fields])
       end
+
+    l = classes |> hd() |> Structure.of(Structure.resolver(classes, [])) |> Layout.layout()
+    by_id = Map.new(l.boxes, &{&1.id, &1})
+
+    for a <- l.boxes, b <- l.boxes, a.id < b.id, do: refute(overlap?(a, b))
+
+    for e <- l.edges do
+      for [{x1, y1}, {x2, y2}] <- Enum.chunk_every(e.points, 2, 1, :discard),
+          do: assert(x1 == x2 or y1 == y2)
+
+      assert on_border?(by_id[e.from], elem(hd(e.points), 0), elem(hd(e.points), 1))
+      assert on_border?(by_id[e.to], elem(List.last(e.points), 0), elem(List.last(e.points), 1))
+
+      for b <- l.boxes,
+          b.id not in [e.from, e.to],
+          [p, q] <- Enum.chunk_every(e.points, 2, 1, :discard),
+          do: refute(crosses?(b, p, q), "#{inspect(e)} crosses #{b.id}")
     end
   end
 

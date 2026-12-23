@@ -276,6 +276,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A line of a class diagram or data model no longer runs diagonally where
+  a part of it shrank to nothing before the line moved away from boxes.
+- The layout of a class that refers to itself by several fields no longer
+  fails where both ends of a line fall on one point.
 - Of several elements that represent one element (the fragments of a
   file), the one with the smallest id shadows it in views, whatever the
   order of the links.
