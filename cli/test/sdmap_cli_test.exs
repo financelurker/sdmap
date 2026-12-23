@@ -273,6 +273,30 @@ defmodule SdmapCliTest do
     end
   end
 
+  test "an entry of one module leads to what another module does", %{tmp_dir: dir} do
+    modules = Path.expand("../../plugins/jar/test/fixtures/modules", __DIR__)
+
+    sources =
+      for id <- ["core", "web"] do
+        File.cp!(Path.join(modules, "modules-#{id}.jar"), Path.join(dir, "#{id}.jar"))
+
+        %{
+          "id" => id,
+          "type" => "jar",
+          "mode" => "refreshed",
+          "options" => %{"path" => "#{id}.jar"}
+        }
+      end
+
+    config = Path.join(dir, "sdmap.json")
+    analyzers = [%{"type" => "jar"}, %{"type" => "spring"}]
+    File.write!(config, JSON.encode!(project_config("Modules", sources, analyzers)))
+
+    assert {0, "", _} = run(["run", "--config", config])
+    assert {0, impact, _} = run(["query", "impact", "POST /notices", "--config", config])
+    assert impact =~ "read «sql» notice"
+  end
+
   defp project_config(name, sources, analyzers) do
     %{
       "config_version" => "0.1.0",

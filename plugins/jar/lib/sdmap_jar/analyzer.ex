@@ -77,6 +77,11 @@ defmodule SdmapJar.Analyzer do
   If another `jar` source of the map holds the type as an own class with
   every such method, the links lead there and the type is left out.
 
+  The `jar` sources of one map are joined after each was analyzed: calls
+  that name a class of another source, methods inherited from one and
+  methods that override or implement one of its methods are resolved over
+  the classes of all sources (see `SdmapJar.Across`).
+
   Nested classes are named after their outer class's part of the name;
   the class body of an enum constant (`Op$1`) after the constant (`ADD`),
   as the enum's static initializer creates them.
@@ -103,6 +108,7 @@ defmodule SdmapJar.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
+  alias SdmapJar.Across
   alias SdmapJavaArchive.{ClassFile, Descriptor, Hierarchy, Properties, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
@@ -179,12 +185,17 @@ defmodule SdmapJar.Analyzer do
         end)
       )
 
-    opts = Keyword.put(opts, :control_flow, Map.get(input.options, "control_flow", true))
+    sources = Enum.filter(input.sources, &(&1.type == "jar"))
+
+    opts =
+      opts
+      |> Keyword.put(:control_flow, Map.get(input.options, "control_flow", true))
+      |> Keyword.put(:across, match?([_, _ | _], sources))
 
     results =
       SdmapSdk.Analyzer.map_nested(
         input,
-        Enum.filter(input.sources, &(&1.type == "jar")),
+        sources,
         "sources",
         & &1.id,
         fn source, input ->
@@ -197,6 +208,12 @@ defmodule SdmapJar.Analyzer do
         Enum.flat_map(results, & &1.elements),
         Enum.flat_map(results, & &1.links)
       )
+
+    {elements, links} =
+      case for(%{across: %{} = across} <- results, do: across) do
+        [_, _ | _] = across -> Across.join(elements, links, across)
+        _ -> {elements, links}
+      end
 
     {:ok,
      %Contribution{
@@ -339,7 +356,7 @@ defmodule SdmapJar.Analyzer do
     {classes, package_infos, class_warnings} =
       classes(jar, class_entries, opts, &report.(length(lib_entries) + &1))
 
-    {java_elements, links, call_warnings} =
+    {java_elements, links, call_warnings, resolved} =
       java(jar.source.id, artifact, classes, package_infos, bundled, jar.loc)
 
     {api_elements, api_links} =
@@ -349,8 +366,33 @@ defmodule SdmapJar.Analyzer do
       elements: [artifact | libraries] ++ java_elements ++ api_elements,
       links: links ++ api_links,
       diagnostics:
-        coord_warnings ++ module_warnings ++ lib_warnings ++ class_warnings ++ call_warnings
+        coord_warnings ++ module_warnings ++ lib_warnings ++ class_warnings ++ call_warnings,
+      across: if(opts[:across], do: across(jar.source.id, classes, resolved))
     }
+  end
+
+  # What SdmapJar.Across reads of a source: its classes as the hierarchy
+  # needs them, and the calls of each method that it could not resolve.
+  defp across(source, classes, resolved) do
+    slim =
+      for class <- classes do
+        methods = Enum.map(class.methods, &Map.take(&1, [:name, :descriptor, :access]))
+
+        class
+        |> Map.take([:name, :kind, :access, :super, :interfaces])
+        |> Map.put(:methods, methods)
+      end
+
+    open =
+      for class <- classes,
+          method <- class.methods,
+          own = {class.name, method.name, method.descriptor},
+          refs = open_calls(own, method, resolved),
+          refs != [],
+          into: %{},
+          do: {method_key(own), refs}
+
+    %{id: source, classes: slim, open: open}
   end
 
   defp layout(entries) do
@@ -769,7 +811,9 @@ defmodule SdmapJar.Analyzer do
     copies = copies_links(classes, hierarchy, class_elements)
 
     elements = Map.values(packages) ++ Map.values(class_elements) ++ Map.values(method_elements)
-    {elements, Enum.uniq(calls ++ overrides ++ lambdas ++ references ++ copies), warnings}
+
+    {elements, Enum.uniq(calls ++ overrides ++ lambdas ++ references ++ copies), warnings,
+     resolved}
   end
 
   # A `copies` link from each own class to each other own class that code
@@ -1032,6 +1076,31 @@ defmodule SdmapJar.Analyzer do
       {target, virtual? and Hierarchy.overridable?(hierarchy, target)}
     end)
     |> Enum.with_index()
+  end
+
+  # The calls of a method that stay unresolved, in the order of first
+  # occurrence: each with whether a call of it is virtual and the number of
+  # resolved calls before it, its place among the caller's calls links (see
+  # SdmapJar.Across).
+  defp open_calls(self, method, resolved) do
+    {open, _resolved} =
+      Enum.reduce(method.invocations, {[], MapSet.new()}, fn {ref, kind}, {open, seen} ->
+        case resolved[ref] do
+          {:ok, target} when target != self ->
+            {open, MapSet.put(seen, target)}
+
+          :unresolved ->
+            {[{ref, kind in [:virtual, :interface], MapSet.size(seen)} | open], seen}
+
+          _ ->
+            {open, seen}
+        end
+      end)
+
+    virtual = for {ref, true, _before} <- open, into: MapSet.new(), do: ref
+
+    for {ref, _virtual?, before} <- open |> Enum.reverse() |> Enum.uniq_by(&elem(&1, 0)),
+        do: {ref, MapSet.member?(virtual, ref), before}
   end
 
   # The control flow with each call naming the method it resolves to, as

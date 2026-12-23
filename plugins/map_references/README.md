@@ -49,7 +49,12 @@ A matched library gets the attribute `map` with the referenced map's name,
 specification version, purl and SHA-256, the `include` option and the
 `path` as configured. With `bundle`, the elements below the module's
 artifact become children of the library, with the source's id, the
-attribute `origin` (the referenced map's name and the element's id there).
+attribute `origin` (the referenced map's name and the element's id there),
+and with the links between them that the `jar` analyzer finds (`calls`,
+`copies`, `implements`, `overrides`, `references`). What the module does
+(its `reads`, `writes` and other effects) is not bundled; to follow an
+entry of the product into a module, list the module JARs as `jar` sources
+of one map instead (see the [`jar` plugin](../jar/README.md)).
 
 A referenced map is untrusted input: it is validated against the map schema
 and only read. A map that is missing, too large (over 256 MiB), invalid or

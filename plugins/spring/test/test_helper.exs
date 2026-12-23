@@ -143,6 +143,27 @@ defmodule SdmapSpring.TestHelper do
   @doc "What the jar analyzer finds in the injection app."
   def injection_app_elements, do: golden_elements(@injection_golden)
 
+  @modules Path.expand("../../jar/test/fixtures/modules", __DIR__)
+  @modules_golden Path.expand("../../jar/test/golden/modules.jsonl", __DIR__)
+
+  @doc """
+  Two modules of one application as the jar sources `core` and `web`,
+  with the jar analyzer's elements and links.
+  """
+  def modules do
+    jars =
+      for id <- ["core", "web"], into: %{}, do: {id, File.read!("#{@modules}/modules-#{id}.jar")}
+
+    input = input(<<>>, golden_elements(@modules_golden))
+
+    %{
+      input
+      | sources: for({id, _bytes} <- jars, do: %{hd(input.sources) | id: id}),
+        read: fn id, "artifact" -> {:ok, jars[id]} end,
+        links: golden_links(@modules_golden)
+    }
+  end
+
   @web_aspects_app Path.expand(
                      "../../jar/test/fixtures/web-aspects-app/web-aspects-app.jar",
                      __DIR__

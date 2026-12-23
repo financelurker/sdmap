@@ -7,9 +7,10 @@ defmodule SdmapSpring.Java do
   found them, with helpers to read their annotations.
 
   Classes that the `sdmap` analyzer bundled from the maps of the
-  artifact's modules serve as super types, annotation classes and injected
-  types, so that a controller can inherit mappings from an interface in a
-  module; endpoints and beans still come from the artifact's own classes.
+  artifact's modules, and the classes of the other `jar` sources of the
+  map, serve as super types, annotation classes and injected types, so
+  that a controller can inherit mappings from an interface in a module;
+  endpoints and components still come from the artifact's own classes.
 
   Annotations are matched by their class name. An annotation class of the
   artifact itself (or of a bundled module) that is annotated with a Spring
@@ -58,6 +59,7 @@ defmodule SdmapSpring.Java do
     :types,
     :methods_of,
     :by_id,
+    others: [],
     xml_beans: %{},
     xml_ids: %{},
     prefix: ""
@@ -65,10 +67,14 @@ defmodule SdmapSpring.Java do
 
   @typedoc """
   * `classes`: the artifact's own classes, by name
-  * `types`: those and the classes bundled from referenced maps of its
-    modules (own classes win on equal names), by name, for looking up
-    super types, annotation classes and injected types
-  * `methods_of`: the methods of both, by class id
+  * `types`: those, the classes bundled from referenced maps of its
+    modules and the classes of the other `jar` sources of the map (own
+    classes win on equal names, then bundled ones, then the first source
+    by id), by name, for looking up super types, annotation classes and
+    injected types
+  * `others`: the classes of the other `jar` sources among them, sorted
+    by name
+  * `methods_of`: the methods of all of them, by class id
   * `by_id`: the artifact's own elements
   * `xml_beans`: beans declared in Spring XML files (`SdmapSpring.War`), by
     class name, and `xml_ids`: their classes by bean id and name
@@ -78,6 +84,7 @@ defmodule SdmapSpring.Java do
           artifact: Element.t(),
           classes: %{String.t() => Element.t()},
           types: %{String.t() => Element.t()},
+          others: [Element.t()],
           methods_of: %{SdmapSpec.Id.t() => [Element.t()]},
           by_id: %{SdmapSpec.Id.t() => Element.t()},
           xml_beans: %{String.t() => [SdmapSpring.War.bean()]},
@@ -87,18 +94,34 @@ defmodule SdmapSpring.Java do
 
   @doc """
   Indexes the elements below `artifact`, from the elements of the map: its
-  own, and those that the `sdmap` analyzer bundled below its libraries
-  from the maps of its modules.
+  own, those that the `sdmap` analyzer bundled below its libraries from
+  the maps of its modules, and those of the other `jar` sources of the
+  map, given by the ids of `sources`.
   """
-  @spec index(Element.t(), [Element.t()]) :: t()
-  def index(artifact, elements) do
-    own = for e <- elements, e.source == artifact.source, do: e
+  @spec index(Element.t(), [Element.t()], [String.t()]) :: t()
+  def index(artifact, elements, sources \\ []) do
+    by_source = Enum.group_by(elements, & &1.source)
+    own = Map.get(by_source, artifact.source, [])
     bundled = bundled(artifact, elements)
+
+    # The elements of the other `jar` sources, first source by id first.
+    others =
+      for id <- Enum.sort(sources),
+          id != artifact.source,
+          e <- Map.get(by_source, id, []),
+          do: e
+
     classes = for e <- own, e.type == "unit", into: %{}, do: {e.key, e}
     bundled_classes = for e <- bundled, e.type == "unit", into: %{}, do: {e.key, e}
+    known = Map.merge(bundled_classes, classes)
+
+    other_classes =
+      for e <- others, e.type == "unit", not is_map_key(known, e.key), reduce: %{} do
+        acc -> Map.put_new(acc, e.key, e)
+      end
 
     methods_of =
-      (own ++ bundled)
+      (own ++ bundled ++ others)
       |> Enum.filter(&(&1.type == "function"))
       |> Enum.group_by(& &1.parent)
       |> Map.new(fn {parent, methods} -> {parent, Enum.sort_by(methods, & &1.key)} end)
@@ -106,7 +129,8 @@ defmodule SdmapSpring.Java do
     %__MODULE__{
       artifact: artifact,
       classes: classes,
-      types: Map.merge(bundled_classes, classes),
+      types: Map.merge(other_classes, known),
+      others: other_classes |> Map.values() |> Enum.sort_by(& &1.key),
       methods_of: methods_of,
       by_id: Map.new(own, &{&1.id, &1})
     }

@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Code in several sources: `calls`, `overrides` and `implements` links
+  lead from one source to another where the code of one application is
+  spread over several, and a method inherited from a class of another
+  source is the method declared there. A class that several sources hold
+  counts for the first source by id.
 - "The order within a method": following a chain, a reader lists what a
   method calls and uses in the order of its code, from the `call` nodes
   of its `control_flow` and the `lines` of its links; the body of a
