@@ -95,14 +95,21 @@ defmodule SdmapJavaArchive.Steps do
   defp merge_at(_raw, nil), do: nil
   defp merge_at(raw, j), do: if(elem(raw, j)["kind"] == "merge", do: j)
 
-  # The first call from node `j` on, past reads of fields.
-  defp first_call(nil, _raw, _succ), do: nil
+  # The first call from node `j` on, past reads of fields; none if the
+  # reads lead back to one of them.
+  defp first_call(j, raw, succ, seen \\ [])
+  defp first_call(nil, _raw, _succ, _seen), do: nil
 
-  defp first_call(j, raw, succ) do
+  defp first_call(j, raw, succ, seen) do
     case elem(raw, j) do
-      %{"kind" => "read"} -> first_call(only(succ, j), raw, succ)
-      %{"kind" => "call"} -> j
-      _ -> nil
+      %{"kind" => "read"} ->
+        if j in seen, do: nil, else: first_call(only(succ, j), raw, succ, [j | seen])
+
+      %{"kind" => "call"} ->
+        j
+
+      _ ->
+        nil
     end
   end
 
