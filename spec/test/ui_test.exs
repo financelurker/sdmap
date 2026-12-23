@@ -380,11 +380,11 @@ defmodule SdmapSpec.UiTest do
 
       assert errors(add_link(:find_owners, "carries", :details, %{"input" => ["lastName"]})) ==
                [
-                 "must lead from an operation to a data_type, or from an interaction to a unit or a data_type"
+                 "must lead from an operation or a dataset to a data_type, or from an interaction to a unit or a data_type"
                ]
 
       assert errors(add_link(:operation, "carries", :owner, %{"input" => ["lastName"]})) == [
-               "must lead from an operation to a data_type, or from an interaction to a unit or a data_type"
+               "must lead from an operation or a dataset to a data_type, or from an interaction to a unit or a data_type"
              ]
     end
 

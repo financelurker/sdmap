@@ -2531,4 +2531,16 @@ test.describe("otp-release", () => {
     await expect(page.locator("#uml-panel dd").first()).toHaveText("x, y");
     expect(errors).toEqual([]);
   });
+
+  test("shows the fields of a JSON schema with their types", async ({ page }) => {
+    const errors = await open(page, "otp-release");
+    await page.fill("#uml-search", "Greeting");
+    await page.locator("#uml-results li").first().click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("Greeting");
+    await expect(page.locator("#uml-panel dt").first()).toHaveText("json_schema");
+    await expect(page.locator("#uml-panel dd").first()).toHaveText(
+      'fields: version: "1.0", name: string, tone: tone, lines: line; file: priv/schemas/greeting.schema.json; kind: object');
+    expect(errors).toEqual([]);
+  });
 });

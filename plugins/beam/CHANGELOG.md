@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The JSON schemas that an application ships in `priv/` are `data_type`s
+  of the layer `json_schema`, as Protocol Buffers messages are for Java:
+  each schema, each object or enum among its `$defs`, and each enum of
+  their properties, with their fields (type, `required`, `optional` or
+  `repeated`) or values. The connector `otp_release` now also delivers
+  the JSON files of `priv/`.
+
 - The unit of a struct or exception has its `fields`, in the order of
   `defstruct`, each public and without a type, since a release keeps no
   typespecs. A unit `references` every other unit of the map whose

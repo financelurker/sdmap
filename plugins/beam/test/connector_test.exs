@@ -23,12 +23,16 @@ defmodule SdmapBeamAnalyzer.ConnectorTest do
     File.cp_r!(SdmapBeamAnalyzer.TestHelper.release(), Path.join(dir, "rel"))
     File.mkdir_p!(Path.join(dir, "rel/erts-17.1.3/bin"))
     File.write!(Path.join(dir, "rel/erts-17.1.3/bin/beam.smp"), "runtime")
-    File.mkdir_p!(Path.join(dir, "rel/lib/greeter-0.1.0/priv"))
+    File.mkdir_p!(Path.join(dir, "rel/lib/greeter-0.1.0/priv/schemas/v1"))
     File.write!(Path.join(dir, "rel/lib/greeter-0.1.0/priv/data.txt"), "data")
+    File.write!(Path.join(dir, "rel/lib/greeter-0.1.0/priv/schemas/v1/greeting.json"), "{}")
+    File.ln_s!("/etc/hostname", Path.join(dir, "rel/lib/greeter-0.1.0/priv/link.json"))
     :ok
   end
 
-  test "delivers the release files, the runtime and priv/ left out", %{tmp_dir: dir} do
+  test "delivers the release files and the JSON files of priv/, the runtime left out", %{
+    tmp_dir: dir
+  } do
     assert {:ok, items} = Connector.acquire(source(dir))
     keys = Enum.map(items, & &1.key)
     assert keys == Enum.sort(keys)
@@ -36,7 +40,12 @@ defmodule SdmapBeamAnalyzer.ConnectorTest do
     assert "releases/0.1.0/sample.rel" in keys
     assert "lib/greeter-0.1.0/ebin/greeter.app" in keys
     assert "lib/counter-0.2.0/ebin/counter_server.beam" in keys
-    refute Enum.any?(keys, &(String.contains?(&1, "erts-") or String.contains?(&1, "priv")))
+    refute Enum.any?(keys, &String.contains?(&1, "erts-"))
+
+    assert for(k <- keys, String.contains?(k, "/priv/"), do: k) == [
+             "lib/greeter-0.1.0/priv/schemas/greeting.schema.json",
+             "lib/greeter-0.1.0/priv/schemas/v1/greeting.json"
+           ]
 
     item = Enum.find(items, &(&1.key == "releases/start_erl.data"))
 

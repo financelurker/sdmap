@@ -337,9 +337,52 @@ defmodule SdmapBeamIo.AnalyzerTest do
            })
   end
 
-  test "has no options" do
+  test "a file carries the JSON schema that the option schemas names for its address", %{
+    input: input
+  } do
+    library = Enum.find(input.elements, &(&1.type == "library"))
+
+    type =
+      Element.new("data_type", "app", "json_schema https://example.com/count.schema.json",
+        name: "Count",
+        parent: library.id,
+        layers: ["json_schema"],
+        attributes: %{"json_schema" => %{"kind" => "object", "fields" => []}}
+      )
+
+    schemas = %{
+      "/var/counter/count.txt" => "https://example.com/count.schema.json",
+      "/nowhere.json" => "https://example.com/count.schema.json",
+      "/var/greeter/out/" => "https://example.com/missing.schema.json"
+    }
+
+    c =
+      analyze(%{input | elements: input.elements ++ [type], options: %{"schemas" => schemas}})
+
+    count = Enum.find(c.elements, &(&1.key == "file - /var/counter/count.txt"))
+
+    assert for(l <- c.links, l.type == "carries", do: {l.from, l.to, l.attributes}) ==
+             [{count.id, type.id, %{}}]
+
+    assert for(
+             d <- c.diagnostics,
+             d.code in [:unknown_file, :unknown_schema],
+             do: {d.code, d.location}
+           ) ==
+             [
+               {:unknown_file, %{"option" => "/schemas/~1nowhere.json"}},
+               {:unknown_schema, %{"option" => "/schemas/~1var~1greeter~1out~1"}}
+             ]
+  end
+
+  test "has the option schemas" do
     assert Analyzer.validate_options(%{}) == :ok
+    assert Analyzer.validate_options(%{"schemas" => %{"a.json" => "https://x/a"}}) == :ok
     assert {:error, [{"/depth", _}]} = Analyzer.validate_options(%{"depth" => 3})
+    assert {:error, [{"/schemas", _}]} = Analyzer.validate_options(%{"schemas" => []})
+
+    assert {:error, [{"/schemas/a~1b.json", _}]} =
+             Analyzer.validate_options(%{"schemas" => %{"a/b.json" => ""}})
   end
 
   # Adds a module of an application of its own to the input, as the beam

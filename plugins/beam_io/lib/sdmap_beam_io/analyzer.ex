@@ -40,6 +40,15 @@ defmodule SdmapBeamIo.Analyzer do
   The commands of a program that a public `main/1` starts are `operation`s
   of the technology `cli`, and their options `config_source`s of the
   technology `argument` (`SdmapBeamIo.Cli`).
+
+  The option `schemas` says which JSON schema the content of a file
+  follows, as an editor's `fileMatch` does: an object from the address of
+  a file of the releases (such as `config.json` or `{}/manifest.json`) to
+  the `$id` of a schema whose `data_type` the map holds (layer
+  `json_schema`). Each file with such an address `carries` that data
+  type. An address that no file of the releases has, or a schema that the
+  map does not hold, is a warning. A file's content cannot tell its
+  schema, so without the option, files carry nothing.
   """
 
   @behaviour SdmapSdk.Analyzer
@@ -72,11 +81,12 @@ defmodule SdmapBeamIo.Analyzer do
       "reads:file",
       "requires:argument",
       "requires:env",
-      "writes:file"
+      "writes:file",
+      "carries:file"
     ]
 
   @impl true
-  def reads, do: ["artifact", "calls", "function", "library", "namespace", "unit"]
+  def reads, do: ["artifact", "calls", "data_type", "function", "library", "namespace", "unit"]
 
   @doc """
   Applies if a function of the map reads or writes a file or reads the
@@ -85,14 +95,33 @@ defmodule SdmapBeamIo.Analyzer do
   @impl true
   def applies?(input), do: Enum.any?(input.elements, &(targets(&1) != [] or Cli.entry?(&1)))
 
+  @doc """
+  Options: `schemas` (object): for the address of a file, the `$id` of the
+  JSON schema its content follows.
+  """
   @impl true
   def validate_options(options) do
     errors =
-      for key <- options |> Map.keys() |> Enum.sort(),
-          do: {"/" <> key, "is not an option of the beam_io analyzer"}
+      for {key, value} <- Enum.sort(options),
+          error <- option_error(key, value),
+          do: error
 
     if errors == [], do: :ok, else: {:error, errors}
   end
+
+  defp option_error("schemas", schemas) when is_map(schemas) do
+    for {address, id} <- Enum.sort(schemas),
+        address == "" or not is_binary(id) or id == "",
+        do:
+          {"/schemas/" <> escape(address), "must map a file address to the $id of a JSON schema"}
+  end
+
+  defp option_error("schemas", _schemas),
+    do: [{"/schemas", "must be an object from file addresses to the $ids of JSON schemas"}]
+
+  defp option_error(key, _value), do: [{"/" <> key, "is not an option of the beam_io analyzer"}]
+
+  defp escape(name), do: name |> String.replace("~", "~0") |> String.replace("/", "~1")
 
   @impl true
   def analyze(input) do
@@ -136,12 +165,73 @@ defmodule SdmapBeamIo.Analyzer do
         }
       end
 
+    elements = results |> Enum.flat_map(& &1.elements) |> Enum.uniq_by(& &1.id)
+    artifacts = for e <- input.elements, e.type == "artifact", e.source in releases, do: e.id
+
+    {carries, unknown} =
+      carries(Map.get(input.options, "schemas", %{}), input.elements ++ elements, artifacts)
+
     {:ok,
      %Contribution{
-       elements: results |> Enum.flat_map(& &1.elements) |> Enum.uniq_by(& &1.id),
-       links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
-       diagnostics: Enum.flat_map(results, & &1.diagnostics)
+       elements: elements,
+       links: Enum.uniq_by(Enum.flat_map(results, & &1.links) ++ carries, &Link.sort_key/1),
+       diagnostics: Enum.flat_map(results, & &1.diagnostics) ++ unknown
      }}
+  end
+
+  ## Schemas of files
+
+  # The `carries` links that the option `schemas` gives: from each file of
+  # the releases with one of its addresses to the data type of the JSON
+  # schema with that $id; a warning for an address or a schema that the
+  # map does not have.
+  defp carries(schemas, _elements, _artifacts) when map_size(schemas) == 0, do: {[], []}
+
+  defp carries(schemas, elements, artifacts) do
+    artifacts = MapSet.new(artifacts)
+
+    files =
+      elements
+      |> Enum.filter(
+        &(&1.type == "dataset" and MapSet.member?(artifacts, &1.parent) and
+            get_in(&1.attributes, ["contract", "technology"]) == "file")
+      )
+      |> Enum.uniq_by(& &1.id)
+      |> Enum.group_by(&get_in(&1.attributes, ["contract", "address"]))
+
+    types =
+      elements
+      |> Enum.filter(&(&1.type == "data_type" and String.starts_with?(&1.key, "json_schema ")))
+      |> Enum.sort_by(& &1.id)
+      |> Enum.reduce(%{}, fn e, acc ->
+        Map.put_new(acc, String.trim_leading(e.key, "json_schema "), e)
+      end)
+
+    results =
+      for {address, id} <- Enum.sort(schemas) do
+        location = %{"option" => "/schemas/" <> escape(address)}
+
+        case {Map.get(files, address, []), types[id]} do
+          {[], _} ->
+            {[],
+             [
+               Diagnostic.warning(
+                 :unknown_file,
+                 "no file of the releases has the address #{address}",
+                 location
+               )
+             ]}
+
+          {_, nil} ->
+            {[],
+             [Diagnostic.warning(:unknown_schema, "the map holds no JSON schema #{id}", location)]}
+
+          {files, type} ->
+            {for(f <- files, do: Link.new("carries", f.id, type.id, %{})), []}
+        end
+      end
+
+    {Enum.flat_map(results, &elem(&1, 0)), Enum.flat_map(results, &elem(&1, 1))}
   end
 
   ## Which functions

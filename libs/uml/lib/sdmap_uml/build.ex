@@ -1689,7 +1689,7 @@ defmodule SdmapUml.Build do
 
   ## Data types
 
-  @data_type_names %{"grpc" => "gRPC messages"}
+  @data_type_names %{"grpc" => "gRPC messages", "json_schema" => "JSON schemas"}
 
   # A package per technology (the data type's attribute that describes it,
   # named like its layer) with a class per data type: its kind as
@@ -1789,7 +1789,9 @@ defmodule SdmapUml.Build do
 
   # A library with namespaces of its own, such as an application of an
   # OTP release, holds its code, nested by the names of its namespaces
-  # (their keys start with the library's name). The libraries that the
+  # (their keys start with the library's name), after the data types it
+  # ships, such as its JSON schemas, as the artifact holds its own (see
+  # `data_types/2`). The libraries that the
   # platform ships (`otp: true`) are a group of their own, and so are
   # those that the artifact needs but does not bundle.
   defp libraries(base, libs, children) do
@@ -1821,11 +1823,14 @@ defmodule SdmapUml.Build do
   end
 
   defp library(l, children) do
-    namespaces =
+    of = fn type ->
       children
       |> Map.get(l.id, [])
-      |> Enum.filter(&(&1.type == "namespace"))
+      |> Enum.filter(&(&1.type == type))
       |> Enum.sort_by(&{&1.key, &1.id})
+    end
+
+    code = nest(code_entries(of.("namespace"), children, & &1.name), l.id <> "/code/", ".")
 
     %Node{
       id: l.id,
@@ -1834,7 +1839,7 @@ defmodule SdmapUml.Build do
       name: l.name,
       stereotypes: ["library"],
       layers: l.layers,
-      children: nest(code_entries(namespaces, children, & &1.name), l.id <> "/code/", ".")
+      children: data_types(l.id, of.("data_type")) ++ code
     }
   end
 

@@ -20,11 +20,13 @@ defmodule SdmapUml.Structure do
   synthetic, with visibility and type (with type arguments where the class
   file records them); an enum its constants. A class that a gRPC
   `data_type` represents is that data type, with the fields of its message
-  or the values of its enum. Stereotypes: `record`, `enumeration`,
+  or the values of its enum. Another `data_type`, such as one of a JSON
+  schema, shows the fields or values of the attribute named like its
+  layer (`json_schema`). Stereotypes: `record`, `enumeration`,
   `interface`, `entity` (a JPA `@Entity`, or a class whose objects Spring
   Data Neo4j or Neo4j-OGM stores as nodes), `embeddable` (a JPA
-  `@Embeddable`) and `message`; none for a plain
-  class.
+  `@Embeddable`), `message`, and a data type's `kind`, such as `object`;
+  none for a plain class.
 
   **Associations.** A field's type is unwrapped to the class it refers
   to, with a multiplicity: `List`, `Set`, `Collection`, `Iterable`,
@@ -32,6 +34,8 @@ defmodule SdmapUml.Structure do
   value type, `0..*`; `Optional` and a message field of a message give
   `0..1`; `ResponseEntity`, `HttpEntity`, `Mono`, `CompletableFuture`,
   `CompletionStage` and `Future` give their argument; anything else `1`.
+  A field of another data type refers to the data type its `ref` names,
+  with `0..*` if `repeated`, `1` if `required` and `0..1` otherwise.
   Only types of the map become boxes: library and JDK types and type
   variables stay the types of fields. A class whose super class is in the
   map gets a generalization to it.
@@ -111,7 +115,9 @@ defmodule SdmapUml.Structure do
   @typedoc """
   How a structure reads the map: `{:key, key}` gives the element with that
   key (a Java class by its binary name, a gRPC `data_type` by
-  `grpc <full name>`), `{:represented, id}` the `data_type` that
+  `grpc <full name>`, another one by its technology and the `ref` of a
+  field, such as `json_schema <$id>#/$defs/line`), `{:represented, id}`
+  the `data_type` that
   represents the class with that id; `nil` where there is none.
   """
   @type resolver :: ({:key, String.t()} | {:represented, String.t()} -> Element.t() | nil)
@@ -271,6 +277,13 @@ defmodule SdmapUml.Structure do
     end
   end
 
+  defp target({:data_type, technology, ref}, resolve) do
+    case resolve.({:key, technology <> " " <> ref}) do
+      %Element{type: "data_type"} = element -> {element, nil}
+      _ -> nil
+    end
+  end
+
   defp target({:java, text}, resolve) do
     with {:ok, type} <- parse(text),
          {name, multiplicity} <- unwrap(type, nil),
@@ -362,27 +375,14 @@ defmodule SdmapUml.Structure do
   end
 
   defp box(%Element{type: "data_type"} = e) do
-    grpc = grpc(e)
-
-    members =
-      case grpc["kind"] do
-        "enum" ->
-          for %{"name" => n} <- list(grpc["values"]),
-              is_binary(n),
-              do: %{name: n, type: nil, visibility: nil, result: false}
-
-        _ ->
-          for %{"name" => n} = f <- list(grpc["fields"]),
-              is_binary(n),
-              do: %{name: n, type: grpc_type(f), visibility: nil, result: false}
-      end
+    {technology, described} = described(e)
 
     %Node{
       id: e.id,
       name: e.name,
       element: e.id,
-      stereotype: if(grpc["kind"] == "enum", do: "enumeration", else: "message"),
-      members: members
+      stereotype: data_type_stereotype(technology, described["kind"]),
+      members: data_type_members(technology, described)
     }
   end
 
@@ -450,15 +450,8 @@ defmodule SdmapUml.Structure do
 
   # The references of a box: its fields, then its super class.
   defp refs(%Element{type: "data_type"} = e) do
-    grpc = grpc(e)
-
-    if grpc["kind"] == "enum" do
-      []
-    else
-      for %{"name" => n, "type" => t} = f <- list(grpc["fields"]),
-          is_binary(n) and is_binary(t) and t != "",
-          do: association(n, {:grpc, t}, grpc_multiplicity(f))
-    end
+    {technology, described} = described(e)
+    if described["kind"] == "enum", do: [], else: data_type_refs(technology, described["fields"])
   end
 
   defp refs(%Element{} = class) do
@@ -498,6 +491,56 @@ defmodule SdmapUml.Structure do
       _ -> %{}
     end
   end
+
+  # The attribute that describes a data type, named like its layer (such
+  # as `grpc` or `json_schema`), with that name; `grpc` without the layer.
+  defp described(e) do
+    case Enum.find(List.wrap(e.layers), &is_map(e.attributes[&1])) do
+      nil -> {"grpc", grpc(e)}
+      technology -> {technology, e.attributes[technology]}
+    end
+  end
+
+  defp data_type_members(_technology, %{"kind" => "enum", "values" => values}) do
+    for %{"name" => n} <- list(values),
+        is_binary(n),
+        do: %{name: n, type: nil, visibility: nil, result: false}
+  end
+
+  defp data_type_members(technology, described) do
+    type = if technology == "grpc", do: &grpc_type/1, else: &field_type/1
+
+    for %{"name" => n} = f <- list(described["fields"]),
+        is_binary(n),
+        do: %{name: n, type: type.(f), visibility: nil, result: false}
+  end
+
+  defp data_type_stereotype(_technology, "enum"), do: "enumeration"
+  defp data_type_stereotype(_technology, kind) when is_binary(kind), do: kind
+  defp data_type_stereotype("grpc", _kind), do: "message"
+  defp data_type_stereotype(_technology, _kind), do: nil
+
+  # The fields of a data type that refer to another one: in gRPC by the
+  # full name of its type, elsewhere by their `ref`.
+  defp data_type_refs("grpc", fields) do
+    for %{"name" => n, "type" => t} = f <- list(fields),
+        is_binary(n) and is_binary(t) and t != "",
+        do: association(n, {:grpc, t}, grpc_multiplicity(f))
+  end
+
+  defp data_type_refs(technology, fields) do
+    for %{"name" => n, "ref" => ref} = f <- list(fields),
+        is_binary(n) and is_binary(ref) and ref != "",
+        do: association(n, {:data_type, technology, ref}, multiplicity(f))
+  end
+
+  defp field_type(%{"label" => "repeated", "type" => t}) when is_binary(t), do: "repeated " <> t
+  defp field_type(%{"type" => t}) when is_binary(t), do: t
+  defp field_type(_field), do: nil
+
+  defp multiplicity(%{"label" => "repeated"}), do: "0..*"
+  defp multiplicity(%{"label" => "required"}), do: "1"
+  defp multiplicity(_field), do: "0..1"
 
   defp grpc_type(%{"label" => "map", "key_type" => k, "type" => v}),
     do: "map<#{proto_name(k)}, #{proto_name(v)}>"

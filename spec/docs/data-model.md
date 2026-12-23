@@ -87,7 +87,7 @@ leads in a circle.
 | `trigger` | A contract of the concept `trigger`: something outside the code that starts it, such as a schedule, a file arriving in a folder or the start of the application | `artifact` |
 | `db_routine` | A function or procedure stored in a database, as code: it `exposes` the `operation` through which it is called and `reads` and `writes` the tables its body uses | `artifact` |
 | `config_source` | A contract of the concept `configuration`: a way in which the environment gives the artifact a configuration value, such as an environment variable or a file | `artifact` |
-| `data_type` | A data structure that an interface description defines, such as a Protocol Buffers message or enum (later also an OpenAPI or JSON schema); it [represents](#representation-and-views) the code generated for it, and contracts [carry](#links) it | `artifact` |
+| `data_type` | A data structure that an interface description defines, such as a Protocol Buffers message or enum or a [JSON schema](#data-types-of-json-schemas) (later also OpenAPI); it [represents](#representation-and-views) the code generated for it, and contracts [carry](#links) it | `artifact` |
 | `interaction` | A contract of the concept `interaction`: something a human can do with the application, such as "save owner" or "view owner details" (see [User interfaces](#user-interfaces)) | `artifact` |
 | `screen` | A place of a user interface that a human is on, such as a web page, a window, a dialog or a terminal screen; a state of the [flow](#flow) | `artifact` |
 | `area` | A part of a screen, such as a form, a navigation bar, a menu or a wizard step; an area that several screens [include](#structure) is shared | `screen`, `area`, or `artifact` if shared |
@@ -676,6 +676,51 @@ command. The options the code gives `OptionParser.parse/2` are
 [`examples/otp-release-map.json`](../examples/otp-release-map.json) is a
 small map of an OTP release.
 
+### Data types of JSON schemas
+
+A [JSON schema](https://json-schema.org/) that an artifact ships, such as
+a file in the `priv/` folder of an application of an OTP release, gives
+`data_type`s with the layer `json_schema`, under the `library` or
+`artifact` that holds the file. A file is a schema if it is a JSON object
+whose `$schema` names a draft of json-schema.org. Its data types, in the
+order of the file, are the schema itself and each definition of its
+`$defs` (or `definitions`) that is an object with `properties` or an
+`enum` with at least two values, and each such `enum` in a property of
+these objects or in the `items` of one.
+
+The key is `json_schema <base>` for the schema and
+`json_schema <base>#<pointer>` for the others, where the base is the
+schema's `$id` (without a trailing `#`), or else
+`<application>/<path of the file>`, and the pointer is the JSON Pointer
+to the type in the file, such as
+`json_schema https://sdmap.io/spec/schemas/0.1/snapshot.schema.json#/$defs/source`.
+The name is the schema's `title` (else the file name), the name of a
+definition, or the name of the property of an enum.
+
+The attribute `json_schema` holds:
+
+| Member | Content |
+|---|---|
+| `file` | The path of the file in the application or artifact, such as `priv/schemas/config.schema.json` |
+| `kind` | `object` or `enum` |
+| `fields` | Of an object, its properties in the order of the file, each with `name`, `type`, `label` and, if its type is a data type of the map, `ref`: that data type's key without `json_schema ` |
+| `values` | Of an enum, its values, each with `name`: a string as it is, any other value as JSON |
+
+A field's `label` is `repeated` for an array of items, else `required`
+if the object lists it in `required`, else `optional`. Its `type` is that
+of the property, or of the items of an array: the name of the data type
+or definition that a `$ref` names (a `$ref` to another file as written);
+the JSON of a `const` or of an `enum` with one value; the data type of an
+`enum`; the types of `oneOf` or `anyOf` joined by ` | `; the `type`, or
+the types joined by ` | `; and `any` if the schema does not say.
+Conditions (`if`, `allOf`), patterns and bounds are left out.
+
+A schema does not say which files follow it. A `dataset` of the
+technology [`file`](technologies/file.md) whose content follows a
+schema `carries` its data type; which files these are comes from the
+configuration (for an OTP release, the option `schemas` of the analyzer
+`beam_io`).
+
 ### Attributes of Spring elements
 
 The `spring` analyzer finds the outer surface of a Spring (Boot)
@@ -1059,7 +1104,7 @@ same ids. The interceptors of gRPC are part of its [setup](#setup).
 Layers group elements and links by technical concern, so that a viewer can
 show or hide them. Layer names match `^[a-z][a-z0-9_-]{0,63}$`. Version 0.1.0
 uses: `java`, `spring`, `config`, `database`, `templates`, `jobs`,
-`resources`, `libraries`, `messaging`, `clients`, `jpa`, `grpc`, `setup`, `aspects`, `ui`, `elixir`, `erlang` and `otp`. Other names MAY be used by plugins.
+`resources`, `libraries`, `messaging`, `clients`, `jpa`, `grpc`, `json_schema`, `setup`, `aspects`, `ui`, `elixir`, `erlang` and `otp`. Other names MAY be used by plugins.
 
 ### Bundled elements
 
@@ -1143,7 +1188,7 @@ follow the code otherwise leave it out.
 | `copies` | `unit` → `unit` that code copies field values into (see [Copies between classes](#copies-between-classes)) |
 | `derives` | `unit` → `unit` it is derived from, such as a Spring Data projection → its entity (UML: abstraction «derive»); attribute `fields`: each derived property (`field`) and the path of fields it comes from (`path`, such as `customer.name`); a property computed from fields rather than copied has an entry for each path it reads, each with the `expression` as written in the source (such as `concat(o.number, c.name)` or `#{target.firstName + ' ' + target.lastName}`), read but never evaluated; sorted by `field`, `path`, then `expression`; `heuristic: true` where paired by name |
 | `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
-| `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); `interaction` → `unit` or `data_type` that it takes or gives, with the attributes `input` and `output` instead of `role` (see [Information](#information)); structural, not a realization |
+| `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); `interaction` → `unit` or `data_type` that it takes or gives, with the attributes `input` and `output` instead of `role` (see [Information](#information)); `dataset` → `data_type` whose schema its content follows, without attributes (see [Data types of JSON schemas](#data-types-of-json-schemas)); structural, not a realization |
 | `presents` | `screen`, `area` or `ui_element` → `unit` or `data_type` whose fields it shows or edits, with the attributes `shows`, `edits` and `errors` (see [Information](#information)); structural, not a realization |
 | `matches` | contract → contract whose address pattern meets its own (see [Matching contracts](#matching-contracts)); structural, not a realization; always `heuristic: true`, with the attribute `basis` (`pattern`, `suffix` or `namespace`) |
 | `intercepts` | the code that runs (a `function`, or else the interceptor's `component`) → the place where it runs: a `function`; an `artifact`, `library`, `namespace`, `unit` or `component` for all the functions within it that the mechanism reaches; a contract other than a `config_source` (with `side`); or a `component` of the setup, such as a client or a gRPC service; see [Cross-cutting behaviour](#cross-cutting-behaviour) |

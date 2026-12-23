@@ -284,6 +284,70 @@ defmodule SdmapUml.StructureTest do
            ]
   end
 
+  test "a data type of a JSON schema shows its fields and refers to the data types they name" do
+    base = "https://example.com/order.schema.json"
+
+    type = fn pointer, name, described ->
+      %Element{
+        id: "dt " <> name,
+        type: "data_type",
+        key: "json_schema " <> base <> pointer,
+        name: name,
+        source: "s",
+        layers: ["json_schema"],
+        attributes: %{"json_schema" => described}
+      }
+    end
+
+    order =
+      type.("", "Order", %{
+        "kind" => "object",
+        "fields" => [
+          %{"name" => "version", "type" => ~s("1.0"), "label" => "optional"},
+          %{"name" => "id", "type" => "id", "label" => "required"},
+          %{
+            "name" => "lines",
+            "type" => "line",
+            "label" => "repeated",
+            "ref" => base <> "#/$defs/line"
+          },
+          %{
+            "name" => "state",
+            "type" => "state",
+            "label" => "required",
+            "ref" => base <> "#/properties/state"
+          },
+          %{"name" => "gone", "type" => "x", "label" => "optional", "ref" => base <> "#/$defs/x"}
+        ]
+      })
+
+    line = type.("#/$defs/line", "line", %{"kind" => "object", "fields" => []})
+
+    state =
+      type.("#/properties/state", "state", %{"kind" => "enum", "values" => [%{"name" => "open"}]})
+
+    s = Structure.of(order, Structure.resolver([order, line, state], []))
+
+    assert Enum.map(s.nodes, &{&1.name, &1.stereotype}) == [
+             {"Order", "object"},
+             {"line", "object"},
+             {"state", "enumeration"}
+           ]
+
+    assert Enum.map(hd(s.nodes).members, &{&1.name, &1.type}) == [
+             {"version", ~s("1.0")},
+             {"id", "id"},
+             {"lines", "repeated line"},
+             {"state", "state"},
+             {"gone", "x"}
+           ]
+
+    assert Enum.map(s.edges, &{&1.role, &1.to, &1.multiplicity}) == [
+             {"lines", "dt line", "0..*"},
+             {"state", "dt state", "1"}
+           ]
+  end
+
   test "at most #{Structure.max_nodes()} boxes; the rest is counted" do
     chain =
       for i <- 0..69 do

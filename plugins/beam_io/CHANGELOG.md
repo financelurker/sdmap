@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Option `schemas`: for the address of a file, the `$id` of the JSON
+  schema its content follows. The file `carries` the schema's data type;
+  an unknown address or schema is a warning.
+
 - A command of a command line is exposed by the function it runs from,
   such as `SdmapCli.command/2` for `sdmap build`, with the calls of each
   function on the command's paths as the link's `calls`. Where no such
