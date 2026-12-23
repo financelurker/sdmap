@@ -39,6 +39,11 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       release defines, is represented by a `component` in the layer `otp`,
       as a Spring bean represents its class: its stereotypes name the
       behaviours (`gen_server`, or `analyzer` for `SdmapSdk.Analyzer`).
+    * The public API of each application is its `beam` contracts (see the
+      specification's technology `beam`): an `operation` under the
+      artifact for each exported function and macro and each callback,
+      unless the compiler generated it (a name beginning with `__`), in
+      the namespace of the application, which the function `exposes`.
     * Each function with code has its `control_flow`
       (`SdmapBeam.ControlFlow`), its calls naming the keys of the
       functions they call, unless the option `control_flow` is `false`.
@@ -52,6 +57,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
   alias SdmapBeam.{Atoms, Chunks, Code, Module, Term, TermText}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
+  alias SdmapSpec.Contract
 
   # The applications that Erlang/OTP 29 and Elixir 1.20 ship.
   @otp ~w(asn1 common_test compiler crypto debugger dialyzer diameter edoc
@@ -82,7 +88,9 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       "calls",
       "implements",
       "overrides",
-      "represents"
+      "represents",
+      "exposes:beam",
+      "operation:beam"
     ]
 
   @impl true
@@ -164,16 +172,17 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       )
 
     components = components(units, ctx)
+    {api, exposes} = api(units, ctx)
 
     %{
       elements:
         [artifact] ++
           Enum.map(apps, & &1.element) ++
-          namespaces ++ code ++ Enum.map(components, &elem(&1, 0)),
+          namespaces ++ code ++ Enum.map(components, &elem(&1, 0)) ++ api,
       links:
         depends_on(apps) ++
           calls(units, code, ctx) ++
-          implements(units, code) ++ Enum.map(components, &elem(&1, 1)),
+          implements(units, code) ++ Enum.map(components, &elem(&1, 1)) ++ exposes,
       diagnostics: release_diags ++ app_diags ++ module_diags ++ no_applications(apps, ctx)
     }
   end
@@ -536,6 +545,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     %{
       namespace: namespace,
       library: app.element.id,
+      application: app.name,
       language: language,
       module: module.name,
       info: module,
@@ -808,6 +818,53 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       |> Macro.underscore()
     end)
   end
+
+  ## Public API
+
+  # The `beam` contracts of the applications' public API: an operation for
+  # each exported function and macro and each callback that the compiler
+  # did not generate, which the function exposes.
+  defp api(units, ctx) do
+    for unit <- units, %Element{type: "function"} = f <- unit.elements, api?(f) do
+      %{"name" => name, "arity" => arity, "kind" => kind} = f.attributes
+      address = Contract.beam_address(unit.module, name, arity)
+
+      operation =
+        Element.new("operation", ctx.source, Contract.key("beam", unit.application, address),
+          name: api_name(unit, name, arity),
+          parent: ctx.artifact,
+          layers: [unit.language],
+          attributes: %{
+            "contract" => Contract.attribute("call", "beam", unit.application, address),
+            "beam" =>
+              Map.reject(
+                %{
+                  "module" => unit.module,
+                  "function" => name,
+                  "arity" => arity,
+                  "macro" => kind == "macro" or f.attributes["macro"] == true,
+                  "callback" => kind == "callback"
+                },
+                fn {_k, v} -> v == false end
+              )
+          }
+        )
+
+      {operation, Link.new("exposes", f.id, operation.id)}
+    end
+    |> Enum.unzip()
+  end
+
+  defp api?(%Element{attributes: %{"access" => ["public"], "kind" => kind, "name" => name}}),
+    do: kind in ["function", "macro", "callback"] and not String.starts_with?(name, "__")
+
+  defp api?(_function), do: false
+
+  # `SdmapSdk.Element.new/3` in Elixir, `lists:map/2` in Erlang.
+  defp api_name(%{language: "erlang", module: module}, name, arity),
+    do: "#{String.trim_leading(module, ":")}:#{name}/#{arity}"
+
+  defp api_name(unit, name, arity), do: "#{unit.module}.#{name}/#{arity}"
 
   defp inline(nil, _module, _by_name, _seen, _ctx), do: []
 

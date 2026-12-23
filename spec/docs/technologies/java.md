@@ -47,8 +47,8 @@ method to the operation.
 Every artifact offers its API, also an application that no other
 artifact uses as a library. So the contracts of a map that are its
 **exposed** entry points are its `operation`, `channel` and `trigger`
-contracts of technologies other than `java`, or, if it has none, its
-`java` contracts: the map is then a library, whose entry points are its
-API. Queries and outputs list the exposed contracts unless they are asked
-for `java` contracts; the reference implementation is
-`SdmapSpec.Contract.exposed/2`.
+contracts of technologies other than the APIs of code, `java` and
+[`beam`](beam.md), or, if it has none, its contracts of those: the map is
+then a library, whose entry points are its API. Queries and outputs list
+the exposed contracts unless they are asked for `java` or `beam`
+contracts; the reference implementation is `SdmapSpec.Contract.exposed/2`.

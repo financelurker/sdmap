@@ -853,15 +853,16 @@ defmodule SdmapCore.Query do
   Entries are sorted by type, key and id. `types` keeps only these types.
 
   By default, only the map's **exposed** contracts are listed (see the
-  technology `java` and `SdmapSpec.Contract.exposed/2`): the public Java API
-  (`java` contracts) is left out unless the map has no other contracts,
-  as a library has none; the result then has `fallback: true`. Options:
+  technology `java` and `SdmapSpec.Contract.exposed/2`): the public API of
+  code (`java` and `beam` contracts) is left out unless the map has no
+  other contracts, as a library has none; the result then has
+  `fallback: true`. Options:
 
-    * `technologies`: only contracts of these technologies, `java`
-      included if named; no fallback then
+    * `technologies`: only contracts of these technologies, `java` and
+      `beam` included if named; no fallback then
     * `exported`: only `java` contracts whose package the module exports
       (attribute `exported`); other technologies are kept
-    * `all`: all contracts, the public Java API included, as a view of the
+    * `all`: all contracts, the public API of code included, as a view of the
       code without abstractions shows them; no fallback then
   """
   @spec entries(map_data(), [Link.t()], [String.t()], pos_integer(), keyword()) ::
@@ -907,12 +908,13 @@ defmodule SdmapCore.Query do
     }
   end
 
-  # The contracts to list and whether that is the fallback to the Java API.
+  # The contracts to list and whether that is the fallback to the API of
+  # code.
   defp chosen(all, [], true), do: {all, false}
 
   defp chosen(all, [], false) do
     exposed = SdmapSpec.Contract.exposed(all, & &1.technology)
-    {exposed, exposed != [] and Enum.all?(exposed, &(&1.technology == "java"))}
+    {exposed, exposed != [] and Enum.all?(exposed, &SdmapSpec.Contract.api?(&1.technology))}
   end
 
   defp chosen(all, techs, _all?), do: {Enum.filter(all, &(&1.technology in techs)), false}

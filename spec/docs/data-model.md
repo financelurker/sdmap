@@ -427,6 +427,11 @@ with an upper case letter is written with a leading `:`, such as
 | `function` | module name, `#`, function name, `/` and arity, such as `SdmapCore.Build#run/2` | `kind` (`function`, `macro`, `anonymous` or `callback`), `name`, `arity`, `access` (`["public"]` if the module exports it, else `["private"]`; `["private", "synthetic"]` for the body of an anonymous function, as for the body of a Java lambda), `line` (its first line, from the `Line` and `Code` chunks); for a callback `optional: true` if the behaviour declares it optional and `macro: true` for a macro callback |
 | `component` | the module name, as for its unit | `framework: "beam"`, `stereotypes` and `behaviours` (see below); layer `otp`; its `parent` is the artifact, and it `represents` the module's unit |
 
+The public API of each application is its contracts of the technology
+[`beam`](technologies/beam.md): an `operation` under the artifact for
+each exported function, macro and callback that the compiler did not
+generate, which the function `exposes`.
+
 The `kind` of a unit follows from the functions that the module exports,
 in this order: `protocol` if it exports `__protocol__/1`;
 `implementation` if it exports `__impl__/1`; `behaviour` if it exports

@@ -239,10 +239,11 @@ sdmap query aspects unit:org.example.OrderService
 ```
 
 `entries` lists what the map exposes: HTTP endpoints, channels, jobs. The
-public Java API (public and protected methods of public classes) is listed
-only for a map that exposes none of these, as a library, or when asked for
-with `--technology java`; `--exported` keeps the packages that the
-module descriptor exports.
+public API of code, in Java the public and protected methods of public
+classes and on the BEAM the exported functions of an application, is
+listed only for a map that exposes none of these, as a library, or when
+asked for with `--technology java` or `--technology beam`; `--exported`
+keeps the Java packages that the module descriptor exports.
 
 `impact` shows, for a method or a contract (or a class, bean or message
 type, for its methods or the operations that carry it), the entries from which it can

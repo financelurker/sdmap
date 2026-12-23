@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapCore.Query.entries/5` falls back to the public API of BEAM code
+  (`beam` contracts) as to the Java API, for a map that exposes nothing
+  else, such as a library.
 - The chain with abstractions (`SdmapCore.Query.chain/4`, option
   `abstract`) goes from each method that an entry's link names in its
   attribute `calls` only through the calls named for it.
