@@ -19,8 +19,16 @@ defmodule SdmapSpring.Neo4jTest do
   defp names(contribution),
     do: Map.new(neo4j_app_elements() ++ contribution.elements, &{&1.id, &1})
 
-  # The links of a method or class to the graph database, by name.
-  defp uses(%{contribution: c, names: names}, from) do
+  # The links of a method or class to the graph database, by name; the
+  # lines of the calls are a test of their own.
+  defp uses(context, from),
+    do:
+      for(
+        {type, to, attributes} <- lined(context, from),
+        do: {type, to, Map.delete(attributes, "lines")}
+      )
+
+  defp lined(%{contribution: c, names: names}, from) do
     for l <- c.links,
         to = names[l.to],
         match?(%{"contract" => %{"technology" => "neo4j"}}, to.attributes),
@@ -134,6 +142,14 @@ defmodule SdmapSpring.Neo4jTest do
              ])
 
     assert uses(context, "Catalog#people") == [{"reads", "(:Person)", %{}}]
+
+    # What the code does has the line of the call, a repository's method none.
+    assert [{"reads", "(:Person)", %{"lines" => [line]}}] = lined(context, "Catalog#people")
+    assert is_integer(line) and line > 0
+
+    for {_, _, attributes} <- lined(context, "MovieRepository#findTitlesByReleased"),
+        do: refute(Map.has_key?(attributes, "lines"))
+
     assert uses(context, "Catalog#cities") == [{"reads", "(:City)", %{}}]
     assert uses(context, "Catalog#removeCity") == [{"writes", "(:City)", %{}}]
   end

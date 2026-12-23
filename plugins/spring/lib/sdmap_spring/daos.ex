@@ -85,7 +85,9 @@ defmodule SdmapSpring.Daos do
         type <- types,
         table <- tables,
         uniq: true,
-        do: {type, caller, table, %{"heuristic" => true}}
+        do:
+          {type, caller, table,
+           Java.with_lines(%{"heuristic" => true}, Java.call_lines(caller, {owner, name}))}
   end
 
   defp class_of(method), do: method.key |> String.split("#", parts: 2) |> hd()

@@ -124,6 +124,43 @@ defmodule SdmapCliViewTest do
            ]
   end
 
+  test "what a private function calls and does stands at the lines of its call" do
+    {elements, links} = private_map()
+
+    flow = fn calls ->
+      nodes = for {key, line} <- calls, do: %{"kind" => "call", "method" => key, "line" => line}
+      %{"nodes" => nodes, "edges" => []}
+    end
+
+    elements =
+      Enum.map(elements, fn
+        %{key: "x.Api#run()V"} = e ->
+          put_in(e.attributes["control_flow"], flow.([{"x.Api#plan()V", 3}, {"x.Api#b()V", 4}]))
+
+        %{key: "x.Api#go()V"} = e ->
+          put_in(e.attributes["control_flow"], flow.([{"x.Api#lambda$go$0()V", 7}]))
+
+        e ->
+          e
+      end)
+
+    {_shown, shown_links} = View.project(elements, links, @code)
+    by_id = Map.new(elements, &{&1.id, &1.name})
+    lines = for l <- shown_links, do: {by_id[l.from], l.type, by_id[l.to], l.attributes["lines"]}
+
+    # run() calls plan() on line 3; its own call and its own link have no
+    # such lines. The lambda's line 7 is one of go() too, where it is made.
+    assert Enum.sort(lines) == [
+             {"x.Api#go()V", "calls", "x.Api#d()V", [7]},
+             {"x.Api#go()V", "publishes", "events", [7]},
+             {"x.Api#run()V", "calls", "x.Api#b()V", nil},
+             {"x.Api#run()V", "calls", "x.Api#c()V", [3]},
+             {"x.Api#run()V", "calls", "x.Api#d()V", [3]},
+             {"x.Api#run()V", "reads", "orders", nil},
+             {"x.Api#run()V", "writes", "orders", [3]}
+           ]
+  end
+
   # What the query index knows a dispatched call to reach travels on the
   # links (see `SdmapCore.Query.Dispatched`).
   defp reaching(link, ids),

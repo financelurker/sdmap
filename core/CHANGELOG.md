@@ -216,6 +216,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Queries list what a method does in the order of its code
+  (`SdmapCore.Query.Flow.in_order/3`): `impact`, `chain` (with and
+  without abstractions) and `path` place its calls at their `call` nodes
+  and its other links at their `lines`, so that an effect of the method
+  itself no longer comes after everything it calls, and reads are no
+  longer listed last. The body of a lambda counts where the lambda is
+  used, the body of a `finally` at its last copy; a link without a place
+  comes at the end.
+- `impact` lists an effect that is made at several places where the
+  fewest requests, messages and written data lie between: a table that
+  a method writes itself no longer stands only under an event whose
+  listener writes it too. An effect behind a dispatched call that the
+  map proves to reach one method is no longer `possible`. Effects have
+  the field `later`: the `phase` of the `listens` link of the listener
+  that makes them (such as `after_commit`), or `asynchronous` for a
+  listener that does not run in the sender's thread.
+- The chain with abstractions gets the `reads` of a method with its
+  other steps (`next`); its access has no `reads` function any more.
+
 - Queries follow a dispatched call to the methods that the places making
   it can reach, as the outputs that draw the code show them
   (`SdmapReach.Dispatch`): `chain`, `impact` (both ways), `path` and

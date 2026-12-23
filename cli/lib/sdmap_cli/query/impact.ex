@@ -155,7 +155,8 @@ defmodule SdmapCli.Query.Impact do
     note =
       [
         if(e.possible, do: "possible"),
-        if(not Map.get(e, :received, true), do: unreceived(e.link.type))
+        if(not Map.get(e, :received, true), do: unreceived(e.link.type)),
+        if(later = Map.get(e, :later), do: String.replace(later, "_", " "))
       ]
       |> Enum.reject(&is_nil/1)
 
@@ -778,7 +779,8 @@ defmodule SdmapCli.Query.Impact do
           "element" => summary(e.element),
           "via" => Enum.map(e.via, &summary/1),
           "through" => e.through && summary(e.through),
-          "possible" => e.possible
+          "possible" => e.possible,
+          "later" => Map.get(e, :later)
         }
       end
 

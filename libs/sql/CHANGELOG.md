@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSql.uses/1` counts `TRUNCATE [TABLE] name` as writing the table.
 - `SdmapSql.homes/2`: the applications whose databases an artifact's tables
   belong to: the applications that bundle it as a library (by Maven group,
   artifact and version), else the artifact itself.

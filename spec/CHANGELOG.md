@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- "The order within a method": following a chain, a reader lists what a
+  method calls and uses in the order of its code, from the `call` nodes
+  of its `control_flow` and the `lines` of its links; the body of a
+  lambda counts where the lambda is used, the body of a `finally` at its
+  last copy. A dispatched call that reaches one method by "Narrowing a
+  dispatched call" reaches it for sure.
+- `lines` on `reads`, `writes` and `requests` links also places the
+  tables, graph data and routines that code uses at a call of a
+  template, a client, an entity manager or a session.
 - Dependencies of artifacts: a `depends_on` link may also lead from and to
   an `artifact`, and has the `scope`, `optional` and `profiles` of a Maven
   dependency. A `library` with `bundled: false` is one that the artifact

@@ -996,6 +996,7 @@ defmodule SdmapCliTest do
     # The audit client runs TracingInterceptor, then AuthInterceptor; the
     # payment client only AuthInterceptor. Both are built with the
     # RestTemplateBuilder, so the customizer's TimingInterceptor runs last.
+    # The code charges first and writes the audit event after it.
     steps =
       for line <- String.split(out, "\n"),
           [type, _, key | _] <- [String.split(line, "\t")],
@@ -1003,13 +1004,13 @@ defmodule SdmapCliTest do
           do: {type, key |> String.split("#") |> hd()}
 
     assert steps == [
+             {"intercepts", "io.sdmap.clients.AuthInterceptor"},
+             {"intercepts", "io.sdmap.clients.TimingInterceptor"},
+             {"requests", "http payments POST /charges"},
              {"intercepts", "io.sdmap.clients.TracingInterceptor"},
              {"intercepts", "io.sdmap.clients.AuthInterceptor"},
              {"intercepts", "io.sdmap.clients.TimingInterceptor"},
-             {"requests", "http audit POST /events"},
-             {"intercepts", "io.sdmap.clients.AuthInterceptor"},
-             {"intercepts", "io.sdmap.clients.TimingInterceptor"},
-             {"requests", "http payments POST /charges"}
+             {"requests", "http audit POST /events"}
            ]
 
     diagram = ["diagram", "sequence", method, "--view", "code", "--config", config]

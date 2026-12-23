@@ -1176,8 +1176,14 @@ defmodule SdmapSpring.AnalyzerTest do
   end
 
   describe "Spring Data and JDBC" do
-    # Method or contract names of the links of a type, as {from, to}.
+    # Method or contract names of the links of a type, as {from, to}, with
+    # their attributes; the lines of the calls are a test of their own.
     defp data_links(c, input, type) do
+      for {from, to, attributes} <- lined_links(c, input, type),
+          do: {from, to, Map.delete(attributes, "lines")}
+    end
+
+    defp lined_links(c, input, type) do
       n =
         Map.new(input.elements ++ c.elements, fn
           %{type: t} = e when t in ["dataset", "operation"] -> {e.id, e.name}
@@ -1234,6 +1240,39 @@ defmodule SdmapSpring.AnalyzerTest do
       # The service itself reads and writes only by its own SQL (heuristic).
       assert for({"OrderService#" <> _, _, attributes} <- reads ++ writes, do: attributes)
              |> Enum.all?(&(&1 == %{"heuristic" => true}))
+    end
+
+    test "an access found at a call in the code has the line of the call" do
+      input = shop_with_tables()
+      c = analyze(input)
+
+      lines =
+        for type <- ~w(reads writes requests),
+            {from, to, attributes} <- lined_links(c, input, type),
+            into: %{},
+            do: {{type, from |> String.split("(") |> hd(), to}, attributes["lines"]}
+
+      # JdbcTemplate and SimpleJdbcCall.
+      assert lines[{"reads", "OrderService#notes", "shop.order_audit"}] == [39]
+      assert lines[{"writes", "OrderService#forget", "shop.order_audit"}] == [43]
+      assert lines[{"requests", "OrderService#placeDirect", "shop.place_order"}] == [67]
+      # EntityManager and Session: a query, an entity, a procedure.
+      assert lines[{"reads", "CatalogDao#byName", "product"}] == [19]
+      assert lines[{"writes", "CatalogDao#addNew", "tag"}] == [51]
+      assert lines[{"reads", "LegacyDao#product", "product"}] == [23]
+      assert lines[{"requests", "CatalogDao#archive", "shop.archive_orders"}] == [63]
+      # A method that the repository inherits, and one of a generic DAO.
+      assert lines[{"reads", "OrderService#require", "shop.orders"}] == [55]
+      assert lines[{"reads", "CatalogAdmin#tag", "tag"}] == [30]
+
+      # What belongs to a method as a whole has no line: a repository's
+      # method, a declarative client's.
+      assert lines[{"reads", "OrderRepository#countByStatus", "shop.orders"}] == nil
+      assert lines[{"requests", "OrderRepository#archive", "shop.archive_orders"}] == nil
+
+      for {{type, from, _to}, nil} <- lines, type != "requests" do
+        assert from =~ ~r/Repository#/, "#{type} of #{from} has no line"
+      end
     end
 
     test "JdbcTemplate SQL is a heuristic, procedures and functions are requested" do

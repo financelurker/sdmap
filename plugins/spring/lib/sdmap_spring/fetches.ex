@@ -37,7 +37,7 @@ defmodule SdmapSpring.Fetches do
       via = [%{"entity" => root, "path" => Enum.join(path, ".")}]
 
       {"reads", method, table,
-       attrs |> Map.take(["heuristic"]) |> Map.merge(extra) |> Map.put("via", via)}
+       attrs |> Map.take(["heuristic", "lines"]) |> Map.merge(extra) |> Map.put("via", via)}
     end
   end
 

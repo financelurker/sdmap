@@ -143,8 +143,9 @@ defmodule SdmapCli.Help do
             "What sets off `ELEMENT` (a method, a contract, or a class, bean or data type " <>
               "for its methods or operations) and what it sets off, as Markdown over the " <>
               "whole map: the entries it is reached from (`triggered by`) and every " <>
-              "contract it reads, writes, calls and sends to (`effects`, those behind a " <>
-              "request, message or table indented); for a class, data type or table also " <>
+              "contract it reads, writes, calls and sends to (`effects`, in the order of " <>
+              "the code, those behind a request, message or table indented); for a class, " <>
+              "data type or table also " <>
               "where its data meets a human (`shown to users`). A section shows only if it " <>
               "has items"},
            {"path FROM TO",

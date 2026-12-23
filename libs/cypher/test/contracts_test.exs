@@ -72,6 +72,11 @@ defmodule SdmapCypher.ContractsTest do
     assert reads.to == element.id
     assert %{"named" => true, "via" => [%{"path" => "a"}, %{"path" => "b"}]} = reads.attributes
     assert writes.attributes == %{}
+
+    # The lines of the calls that the accesses were found at stay, sorted.
+    lined = for lines <- [[9, 4], [4], nil], do: {"reads", method, movie, %{"lines" => lines}}
+    {_, [reads]} = Contracts.contribution([{@home, "io.sdmap:app"}], [{movie, %{}}], lined)
+    assert reads.attributes == %{"lines" => [4, 9]}
   end
 
   test "a query that is too long is an error" do

@@ -16,6 +16,7 @@ defmodule SdmapCore.Query.Aspects do
   (`SdmapSdk.Aspect.Index.passes?/3`).
   """
 
+  alias SdmapCore.Query.Flow
   alias SdmapSdk.Aspect.Index, as: Resolver
   alias SdmapSdk.{Element, Link}
 
@@ -34,6 +35,33 @@ defmodule SdmapCore.Query.Aspects do
           optional(:mapped_by) => (String.t() -> [String.t()]),
           optional(:resolve) => (String.t() -> [Link.t()])
         }
+
+  @doc """
+  The `steps` from `from` as a chain follows them: without those that
+  are scoped to entities (`unscoped/1`), each with the code that
+  intercepts it (`around/3`) and the callbacks of its data
+  (`lifecycle/3`, with `scoped`), in the order of the code of `from`
+  (`SdmapCore.Query.Flow.in_order/3`). `reads` are sorted in with them:
+  for each read of stored data, its step with what belongs to it.
+  """
+  @spec woven([step()], Element.t(), access(), (String.t() -> [step()]), [[step()]]) :: [step()]
+  def woven(steps, from, access, scoped, reads \\ []) do
+    own =
+      for step <- unscoped(steps),
+          do: {elem(step, 0), [step] |> around(from, access) |> lifecycle(access, scoped)}
+
+    # The steps carry most of the elements they lead to, so that their
+    # keys need no reading.
+    keys = for {_link, %Element{id: id, key: key}, _dispatch} <- steps, into: %{}, do: {id, key}
+
+    key = fn id ->
+      with nil <- keys[id], %Element{key: key} <- access.element.(id), do: key
+    end
+
+    (own ++ for([step | _] = read <- reads, do: {elem(step, 0), read}))
+    |> Flow.in_order(from.attributes["control_flow"], key)
+    |> Enum.flat_map(&elem(&1, 1))
+  end
 
   @doc """
   The steps from `from`, each preceded by the code that intercepts the

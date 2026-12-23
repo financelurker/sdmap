@@ -31,8 +31,9 @@ defmodule SdmapCore.Query.Abstract do
   that no method of the map offers ends it with `end: "no_provider"`.
 
   The functions passed in give the map: `next` the next steps of an
-  element as the plain chain follows them, `reads` the `reads` links of a
-  method with the contracts they lead to, `ends?` whether the chain ends
+  element as the plain chain follows them, for a method with the steps
+  along its `reads` links, in the order of its code
+  (`SdmapCore.Query.Flow.in_order/3`), `ends?` whether the chain ends
   at a contract (`SdmapReach.ends?/2`), `element` an element by id, and
   `owner` the element that shows an element in the view (a bean for the
   methods of its class), and `label` the text that names a method in
@@ -54,7 +55,6 @@ defmodule SdmapCore.Query.Abstract do
           element: (String.t() -> Element.t() | nil),
           owner: (String.t() -> Element.t() | nil),
           label: (Element.t() -> String.t()),
-          reads: (Element.t() -> [{Link.t(), Element.t()}]),
           ends?: (Element.t() -> boolean())
         }
 
@@ -182,7 +182,6 @@ defmodule SdmapCore.Query.Abstract do
 
     uses =
       items
-      |> Enum.sort_by(&{&1.pos, &1.rank})
       |> Enum.reduce({[], []}, fn item, {done, prior} ->
         {[use_of(item, internal, prior, flow) | done], [item | prior]}
       end)
@@ -214,22 +213,21 @@ defmodule SdmapCore.Query.Abstract do
   defp top(method, flow, access) do
     {uses, internal, _visited} =
       method
-      |> outgoing(access)
-      |> Enum.with_index()
+      |> access.next.()
       |> Enum.reduce({[], [], MapSet.new([method.id])}, &top_step(&1, &2, method, flow, access))
 
     {Enum.reverse(uses), internal |> Enum.reverse() |> Enum.uniq()}
   end
 
-  defp top_step({{link, target, _}, rank}, {uses, internal, visited}, method, flow, access) do
+  defp top_step({link, target, _}, {uses, internal, visited}, method, flow, access) do
     if contract?(target) do
-      {[direct_use(method, flow, link, target, :always, rank) | uses], internal, visited}
+      {[direct_use(method, flow, link, target, :always) | uses], internal, visited}
     else
       nodes = Flow.calls_to(flow, key_of(link.to, target, access))
       pos = first(nodes)
       visited = MapSet.put(visited, target.id)
       {below, visited} = walk(target, Flow.condition(flow, nodes), access, visited)
-      below = Enum.map(below, &%{&1 | pos: pos, rank: rank})
+      below = Enum.map(below, &%{&1 | pos: pos})
       # A call of a gRPC stub makes the request it stands for.
       internal =
         if below == [] and SdmapReach.stub_address(method, target.key, target) == nil,
@@ -240,7 +238,7 @@ defmodule SdmapCore.Query.Abstract do
     end
   end
 
-  defp direct_use(method, flow, link, contract, prefix, rank) do
+  defp direct_use(method, flow, link, contract, prefix) do
     nodes =
       case link.attributes["lines"] do
         lines when is_list(lines) ->
@@ -255,8 +253,7 @@ defmodule SdmapCore.Query.Abstract do
       via: method,
       contract: contract,
       condition: combine(prefix, use_condition(link, method, flow, nodes)),
-      pos: first(nodes),
-      rank: rank
+      pos: first(nodes)
     }
   end
 
@@ -282,19 +279,18 @@ defmodule SdmapCore.Query.Abstract do
     if length(names) > @max_after, do: Enum.take(names, @max_after) ++ ["…"], else: names
   end
 
-  # The uses reached from `method` under `prefix`, each with the position
-  # of the call in the top method that leads to it (`pos`), and the order
-  # in which they were found (`rank`).
+  # The uses reached from `method` under `prefix`, in the order of the
+  # code, each with the position of the call in the top method that leads
+  # to it (`pos`).
   defp walk(method, prefix, access, visited) do
     flow = method.attributes["control_flow"]
 
     method
-    |> outgoing(access)
-    |> Enum.with_index()
-    |> Enum.reduce({[], visited}, fn {{link, target, _dispatch}, rank}, {acc, visited} ->
+    |> access.next.()
+    |> Enum.reduce({[], visited}, fn {link, target, _dispatch}, {acc, visited} ->
       cond do
         contract?(target) ->
-          {[direct_use(method, flow, link, target, prefix, rank) | acc], visited}
+          {[direct_use(method, flow, link, target, prefix) | acc], visited}
 
         MapSet.member?(visited, target.id) or MapSet.size(visited) > @max_methods ->
           {acc, visited}
@@ -304,19 +300,11 @@ defmodule SdmapCore.Query.Abstract do
           inner = combine(prefix, Flow.condition(flow, nodes))
           {below, visited} = walk(target, inner, access, MapSet.put(visited, target.id))
           pos = first(nodes)
-          {Enum.map(below, &%{&1 | pos: pos, rank: rank}) ++ acc, visited}
+          {below |> Enum.map(&%{&1 | pos: pos}) |> Enum.reverse(acc), visited}
       end
     end)
     |> then(fn {acc, visited} -> {Enum.reverse(acc), visited} end)
   end
-
-  # What a method leads to: its calls and the contracts it uses, as the
-  # plain chain follows them, and the stored contracts it reads, which end
-  # the chain there.
-  defp outgoing(method, access),
-    do:
-      access.next.(method) ++
-        for({link, table} <- access.reads.(method), do: {link, table, false})
 
   # The key of the method a call node names: the called method, also when
   # the step is a method it may be dispatched to.
