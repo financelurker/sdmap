@@ -11,8 +11,8 @@ Maven never runs, and nothing of the project is executed or loaded.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmapMavenAnalyzer.Connector` | connector `maven` | Delivers the POMs, with the parents and BOMs from the local Maven repository, and, as a part of the source, the built artifact of each module |
-| `SdmapMavenAnalyzer.Analyzer` | analyzer `maven` | Says of each artifact which module it is and which profiles it has, links it to its dependencies, and shows the modules that were not built |
+| `SdmapMavenAnalyzer.Connector` | connector `maven` | Delivers the POMs, with those of parents, BOMs and libraries from the local Maven repository, and, as a part of the source, the built artifact of each module |
+| `SdmapMavenAnalyzer.Analyzer` | analyzer `maven` | Says of each artifact which module it is and which profiles it has, links it to its dependencies and these to theirs, names their licenses, and shows the modules that were not built |
 
 ## Configuration
 
@@ -52,20 +52,29 @@ modules share an `artifactId`, a digest of the module's path follows it.
   library the artifact bundles, or else to a library with
   `bundled: false`. Those that only a profile not applied adds name it.
   Test dependencies are left out.
+- **What libraries need** in turn is linked in the same way, as Maven
+  resolves it for the module: the nearest version, dependency management,
+  exclusions and scopes. What another module of the project needs is linked
+  at that module.
+- **Licenses** of the libraries are named as in their POMs or the parents
+  of these.
 - **Bundled libraries** whose JAR does not name its Maven coordinates get
   them, and so a purl, if the file name fits exactly one dependency or
-  managed dependency of the module.
+  managed dependency of the module. One in another version than the POMs
+  give is the warning `other_version`; the map shows the bundled version.
 
 Parents and BOMs outside the project, such as
-`spring-boot-starter-parent`, are copied from the local repository into
-the snapshot. Building the project with Maven puts them there. One that is
-missing is the warning `missing_pom`; versions that only it sets are then
-unknown.
+`spring-boot-starter-parent`, and the POMs of the libraries are copied from
+the local repository into the snapshot. Building the project with Maven
+puts them there. Missing ones are the warning `missing_pom`; what only they
+say, such as versions, is then unknown.
 
 ## Limits
 
-- Only the dependencies of the POMs are read, not what those depend on in
-  turn. A version range is an unknown version.
+- A version range is an unknown version, and what lies behind it is not
+  known.
+- What a library needs only under a condition, such as a profile for some
+  JDK, is not known, because it depends on the machine.
 - Outside the project folder only POMs of the local repository are read,
   and no symbolic link is followed. A POM may have at most 4 MiB.
 

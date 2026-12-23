@@ -16,7 +16,12 @@ defmodule SdmapMavenAnalyzer.Analyzer do
   parent: the artifact of another module of the project, the library it
   bundles, or else a `library` of its own with `bundled: false`. A bundled
   library that does not name its Maven coordinates gets those of the only
-  dependency, declared or managed, that its file name fits.
+  dependency, needed or managed, that its file name fits.
+
+  Libraries `depends_on` what they need in turn, as Maven resolves it for
+  the module, and have the `licenses` that their POMs name. What another
+  module of the project needs is linked at its artifact, and in addition
+  only where an artifact bundles that module.
 
   The project is read from the POMs in the snapshot, through
   `SdmapMaven.Project`.
@@ -24,7 +29,7 @@ defmodule SdmapMavenAnalyzer.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapMaven.Project
+  alias SdmapMaven.{Project, Resolution}
   alias SdmapMavenAnalyzer.Connector
   alias SdmapSdk.Analyzer.Contribution
   alias SdmapSdk.{Diagnostic, Element, Enrichment, Link}
@@ -44,7 +49,7 @@ defmodule SdmapMavenAnalyzer.Analyzer do
   @impl true
   def provides do
     ["artifact", "artifact.maven", "depends_on", "library"] ++
-      ["library.artifact", "library.group", "library.purl", "library.version"]
+      ["library.artifact", "library.group", "library.licenses", "library.purl", "library.version"]
   end
 
   @impl true
@@ -143,7 +148,9 @@ defmodule SdmapMavenAnalyzer.Analyzer do
               "group" => module.group,
               "artifact" => module.artifact,
               "version" => module.version,
-              "purl" => purl(module),
+              "purl" =>
+                module.version &&
+                  purl(coordinates({module.group, module.artifact, "jar", nil}, module.version)),
               "maven" => attribute(module, false)
             },
             fn {_, value} -> value == nil end
@@ -166,9 +173,16 @@ defmodule SdmapMavenAnalyzer.Analyzer do
 
   defp not_built(_module, _part), do: []
 
-  defp purl(%{group: g, artifact: a, version: v})
-       when is_binary(g) and is_binary(a) and is_binary(v),
-       do: "pkg:maven/#{g}/#{a}@#{v}"
+  defp purl(%{group: g, artifact: a} = c) when is_binary(g) and is_binary(a) do
+    qualifiers =
+      for {name, value} <- [{"classifier", c.classifier}, {"type", c.type}],
+          value not in [nil, "jar"],
+          do: "#{name}=#{URI.encode_www_form(value)}"
+
+    "pkg:maven/#{g}/#{a}" <>
+      if(c.version, do: "@" <> c.version, else: "") <>
+      if(qualifiers == [], do: "", else: "?" <> Enum.join(qualifiers, "&"))
+  end
 
   defp purl(_), do: nil
 
@@ -198,40 +212,115 @@ defmodule SdmapMavenAnalyzer.Analyzer do
   ## Dependencies
 
   defp dependencies(module, part, targets, bundled) do
-    from = artifact(part)
-    {named, enrichments} = name(bundled, module)
+    nodes = for n <- module.resolved, into: %{}, do: {n.key, coordinates(n.key, n.version)}
+    {named, enrichments} = name(bundled, Map.values(nodes), module)
 
-    # `at` is the element depended on, `new` the library to add for it.
-    found =
-      for d <- module.dependencies do
-        case find(d, targets, named) do
-          nil -> %{at: library(d, part, from).id, new: library(d, part, from), dependency: d}
-          id -> %{at: id, new: nil, dependency: d}
-        end
-      end
+    context = %{
+      part: part,
+      artifact: artifact(part),
+      targets: targets,
+      nodes: nodes,
+      named: named
+    }
 
-    links =
-      for {to, same} <- found |> Enum.group_by(& &1.at, & &1.dependency) |> Enum.sort(),
-          to != from,
-          do: Link.new("depends_on", from, to, link(same))
+    licenses = for n <- module.resolved, into: %{}, do: {nodes[n.key], licenses(n.licenses)}
+    found = declared(module, context) ++ behind(module, context)
 
-    new = for(%{new: %Element{} = e} <- found, uniq: true, do: e)
-    enrichments ++ new ++ links ++ without_version(module, part)
+    enrichments ++
+      libraries(found, context, licenses) ++
+      links(found) ++
+      licensed(named, licenses) ++ versions(module, part, Map.values(nodes), named)
   end
 
-  # The module of the project, or else the bundled library.
-  defp find(d, targets, named) do
-    case targets[{d.group, d.artifact}] do
-      {version, id} when d.version in [nil, version] ->
-        id
+  # What the module declares: from which element to which, the coordinates
+  # of the latter and the dependency.
+  defp declared(module, context) do
+    keys = for n <- module.resolved, as <- n.declared, into: %{}, do: {as, n.key}
 
-      _ ->
-        same = Enum.filter(named, &(&1.group == d.group and &1.artifact == d.artifact))
-        exact = Enum.find(same, &(&1.classifier == d.classifier and &1.version == d.version))
-        library = exact || Enum.find(same, &(&1.classifier == d.classifier)) || List.first(same)
-        library && library.id
+    for d <- module.dependencies do
+      key = keys[{d.group, d.artifact, d.type, d.classifier}]
+      c = context.nodes[key] || coordinates(Resolution.key(d), d.version)
+      {{context.artifact, target(c, context.targets) || library_id(c, context)}, c, d}
     end
   end
+
+  # The same for what the libraries need. What lies behind another module is
+  # linked there, unless this artifact bundles that module.
+  defp behind(module, context) do
+    nodes = Map.new(module.resolved, &{&1.key, &1})
+    keys = for n <- module.resolved, n.declared != [], library?(n.key, context), do: n.key
+
+    for {key, _} <- keys |> reached(nodes, context, %{}) |> Enum.sort(),
+        {to, scope} <- nodes[key].needs do
+      c = context.nodes[to]
+      ends = {inner_id(context.nodes[key], context), inner_id(c, context)}
+      {ends, c, %{scope: scope, optional: false, profiles: []}}
+    end
+  end
+
+  defp reached([], _nodes, _context, seen), do: seen
+
+  defp reached([key | rest], nodes, context, seen) when is_map_key(seen, key),
+    do: reached(rest, nodes, context, seen)
+
+  defp reached([key | rest], nodes, context, seen) do
+    next = for {to, _} <- nodes[key].needs, library?(to, context), do: to
+    reached(next ++ rest, nodes, context, Map.put(seen, key, true))
+  end
+
+  defp library?(key, context) do
+    c = context.nodes[key]
+    find(c, context.named) != nil or target(c, context.targets) == nil
+  end
+
+  # A library sees another module as its artifact bundles it, if it does.
+  defp inner_id(c, context) do
+    if find(c, context.named),
+      do: library_id(c, context),
+      else: target(c, context.targets) || library_id(c, context)
+  end
+
+  defp links(found) do
+    for {{from, to}, same} <-
+          found |> Enum.group_by(&elem(&1, 0), &elem(&1, 2)) |> Enum.sort(),
+        from != to,
+        do: Link.new("depends_on", from, to, link(same))
+  end
+
+  # The libraries found that no other analyzer has.
+  defp libraries(found, context, licenses) do
+    known =
+      Map.new(
+        Enum.map(context.named, &{&1.id, true}) ++
+          for({_, {_, id}} <- context.targets, do: {id, true})
+      )
+
+    for {{_, to}, c, _} <- found,
+        not is_map_key(known, to),
+        uniq: true,
+        do: library(c, context, licenses[c] || %{})
+  end
+
+  defp coordinates({group, artifact, type, classifier}, version),
+    do: %{group: group, artifact: artifact, type: type, classifier: classifier, version: version}
+
+  # The artifact of the module of the project with these coordinates.
+  defp target(c, targets) do
+    case targets[{c.group, c.artifact}] do
+      {version, id} when c.version in [nil, version] -> id
+      _ -> nil
+    end
+  end
+
+  # The bundled library, in this version or else in another.
+  defp find(c, named) do
+    same = Enum.filter(named, &(&1.group == c.group and &1.artifact == c.artifact))
+
+    Enum.find(same, &(&1.classifier == c.classifier and &1.version == c.version)) ||
+      Enum.find(same, &(&1.classifier == c.classifier)) || List.first(same)
+  end
+
+  defp library_id(c, context), do: (find(c, context.named) || library(c, context, %{})).id
 
   # One link for all the dependencies that lead to the same element, such
   # as those on a module's JAR and on its classes with a classifier.
@@ -253,42 +342,33 @@ defmodule SdmapMavenAnalyzer.Analyzer do
   end
 
   # A library that the artifact needs but does not bundle.
-  defp library(d, part, artifact) do
-    qualifiers =
-      for {name, value} <- [{"classifier", d.classifier}, {"type", d.type}],
-          value not in [nil, "jar"],
-          do: "#{name}=#{URI.encode_www_form(value)}"
-
-    purl =
-      "pkg:maven/#{d.group}/#{d.artifact}" <>
-        if(d.version, do: "@" <> d.version, else: "") <>
-        if(qualifiers == [], do: "", else: "?" <> Enum.join(qualifiers, "&"))
-
-    attributes = %{
-      "bundled" => false,
-      "purl" => purl,
-      "group" => d.group,
-      "artifact" => d.artifact
-    }
-
-    Element.new("library", part, purl,
-      name: Enum.join([d.artifact | List.wrap(d.version)], " "),
-      parent: artifact,
+  defp library(c, context, licenses) do
+    Element.new("library", context.part, purl(c),
+      name: Enum.join([c.artifact | List.wrap(c.version)], " "),
+      parent: context.artifact,
       layers: ["libraries"],
-      attributes: if(d.version, do: Map.put(attributes, "version", d.version), else: attributes)
+      attributes: c |> attributes() |> Map.put("bundled", false) |> Map.merge(licenses)
     )
+  end
+
+  defp attributes(c) do
+    attributes = %{"purl" => purl(c), "group" => c.group, "artifact" => c.artifact}
+    if c.version, do: Map.put(attributes, "version", c.version), else: attributes
   end
 
   # The bundled libraries with coordinates, and the enrichments of those
   # that get them from the POMs.
-  defp name(bundled, module) do
-    by_file =
+  defp name(bundled, nodes, module) do
+    declared =
       for d <- module.dependencies ++ module.managed,
-          is_binary(d.group) and is_binary(d.artifact) and is_binary(d.version),
+          is_binary(d.group) and is_binary(d.artifact),
+          do: coordinates(Resolution.key(d), d.version)
+
+    by_file =
+      for %{version: version, type: "jar"} = c when is_binary(version) <- nodes ++ declared,
           reduce: %{} do
         acc ->
-          file = Enum.join([d.artifact, d.version | List.wrap(d.classifier)], "-") <> ".jar"
-          c = Map.take(d, [:group, :artifact, :version, :classifier])
+          file = Enum.join([c.artifact, version | List.wrap(c.classifier)], "-") <> ".jar"
           Map.update(acc, file, [c], &Enum.uniq([c | &1]))
       end
 
@@ -298,11 +378,12 @@ defmodule SdmapMavenAnalyzer.Analyzer do
 
         case {library.attributes, by_file[file]} do
           {%{"group" => g, "artifact" => a, "version" => v}, _} ->
-            {[%{id: library.id, group: g, artifact: a, version: v, classifier: nil} | named],
-             enrichments}
+            c = coordinates({g, a, "jar", nil}, v)
+            {[Map.put(c, :id, library.id) | named], enrichments}
 
           {_, [c]} ->
-            {[Map.put(c, :id, library.id) | named], [coordinates(library, c) | enrichments]}
+            {[Map.put(c, :id, library.id) | named],
+             [Enrichment.new(library.id, attributes: attributes(c)) | enrichments]}
 
           _ ->
             {named, enrichments}
@@ -310,30 +391,49 @@ defmodule SdmapMavenAnalyzer.Analyzer do
     end
   end
 
-  defp coordinates(library, c) do
-    qualifier = if c.classifier, do: "?classifier=" <> URI.encode_www_form(c.classifier), else: ""
+  # As the POMs name them; a bundled library has them only if it is the
+  # version that the POMs give.
+  defp licenses([]), do: %{}
 
-    Enrichment.new(library.id,
-      attributes: %{
-        "purl" => "pkg:maven/#{c.group}/#{c.artifact}@#{c.version}" <> qualifier,
-        "group" => c.group,
-        "artifact" => c.artifact,
-        "version" => c.version
-      }
-    )
+  defp licenses(licenses) do
+    named =
+      for l <- licenses,
+          do: Map.reject(%{"name" => l.name, "url" => l.url}, &(elem(&1, 1) == nil))
+
+    %{"licenses" => named}
   end
 
-  defp without_version(module, part) do
-    case for d <- module.dependencies, d.version == nil, do: "#{d.group}:#{d.artifact}" do
-      [] ->
-        []
+  defp licensed(named, licenses) do
+    for library <- named,
+        %{"licenses" => _} = attributes <- [licenses[Map.delete(library, :id)]],
+        do: Enrichment.new(library.id, attributes: attributes)
+  end
 
-      names ->
-        message =
-          "#{module.pom} depends on libraries whose version the POMs in the snapshot do not " <>
-            "say: #{names |> Enum.uniq() |> Enum.join(", ")}"
+  # Warnings about versions that are unknown, or not those of the artifact.
+  defp versions(module, part, nodes, named) do
+    unknown =
+      for %{version: nil} = c <- module.dependencies ++ nodes,
+          uniq: true,
+          do: "#{c.group}:#{c.artifact}"
 
-        [Diagnostic.warning(:unknown_version, message, %{"source" => part})]
-    end
+    other =
+      for %{version: version} = c when is_binary(version) <- nodes,
+          %{version: bundled} when bundled != version <- [find(c, named)],
+          uniq: true,
+          do: "#{c.group}:#{c.artifact} #{bundled} instead of #{version}"
+
+    for {code, text, [_ | _] = list} <- [
+          {:unknown_version,
+           "depends on libraries whose version the POMs in the snapshot do not say", unknown},
+          {:other_version, "was built with other versions than its POMs give", other}
+        ],
+        do:
+          Diagnostic.warning(
+            code,
+            "#{module.pom} #{text}: #{Enum.join(Enum.sort(list), ", ")}",
+            %{
+              "source" => part
+            }
+          )
   end
 end

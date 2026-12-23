@@ -22,8 +22,12 @@ defmodule SdmapMaven.Pom do
           type: String.t(),
           classifier: String.t() | nil,
           scope: String.t() | nil,
-          optional: String.t() | nil
+          optional: String.t() | nil,
+          exclusions: [{group :: String.t() | nil, artifact :: String.t() | nil}]
         }
+
+  @typedoc "A license as the POM names it."
+  @type license :: %{name: String.t() | nil, url: String.t() | nil}
 
   @typedoc """
   A profile. `changes` names the members of the POM it sets, such as
@@ -60,6 +64,10 @@ defmodule SdmapMaven.Pom do
           managed: [dependency()],
           final_name: String.t() | nil,
           directory: String.t() | nil,
+          licenses: [license()],
+          relocation:
+            %{group: String.t() | nil, artifact: String.t() | nil, version: String.t() | nil}
+            | nil,
           profiles: [profile()]
         }
 
@@ -89,6 +97,15 @@ defmodule SdmapMaven.Pom do
       version: text(root, "version"),
       packaging: text(root, "packaging") || "jar",
       parent: root |> SdmapXml.children("parent") |> List.first() |> parent(),
+      licenses:
+        for(
+          l <- list(root, "licenses", "license"),
+          license = %{name: text(l, "name"), url: text(l, "url")},
+          license != %{name: nil, url: nil},
+          do: license
+        ),
+      relocation:
+        root |> list("distributionManagement", "relocation") |> List.first() |> relocation(),
       profiles: for(p <- list(root, "profiles", "profile"), do: profile(p))
     })
   end
@@ -132,7 +149,23 @@ defmodule SdmapMaven.Pom do
       type: text(element, "type") || "jar",
       classifier: text(element, "classifier"),
       scope: text(element, "scope"),
-      optional: text(element, "optional")
+      optional: text(element, "optional"),
+      exclusions:
+        for(
+          e <- list(element, "exclusions", "exclusion"),
+          do: {text(e, "groupId"), text(e, "artifactId")}
+        )
+    }
+  end
+
+  # Where the artifact was published instead; what is nil did not change.
+  defp relocation(nil), do: nil
+
+  defp relocation(element) do
+    %{
+      group: text(element, "groupId"),
+      artifact: text(element, "artifactId"),
+      version: text(element, "version")
     }
   end
 

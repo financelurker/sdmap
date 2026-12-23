@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lines` on `reads`, `writes` and `requests` links also places the
   tables, graph data and routines that code uses at a call of a
   template, a client, an entity manager or a session.
+- `licenses` of a `library`, and `depends_on` links from the libraries of a
+  Maven module to those they need in turn.
 - Dependencies of artifacts: a `depends_on` link may also lead from and to
   an `artifact`, and has the `scope`, `optional` and `profiles` of a Maven
   dependency. A `library` with `bundled: false` is one that the artifact

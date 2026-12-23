@@ -156,7 +156,7 @@ defmodule SdmapMavenAnalyzer.ConnectorTest do
       assert {:ok, acquisition} = Connector.acquire(source(dir))
       assert length(acquisition.parts) == 4
       assert [%{code: :missing_pom, message: message}] = acquisition.diagnostics
-      assert message =~ "org.x:base:2 is not in the local repository m2"
+      assert message =~ "repository m2 does not have the POMs org.x:base:2"
     end
 
     test "is not left, by coordinates or symbolic links", %{tmp_dir: dir} do

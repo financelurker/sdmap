@@ -57,7 +57,7 @@ defmodule SdmapWebmap.Uml do
                        returns layout purl group artifact version main_class start_class path size
                        view_name media_type defined_in profiles contract http java sql graph schedule kafka
                        amqp jms grpc spring flyway jpa required secret env jvm_property
-                       argument file maven bundled)
+                       argument file maven bundled licenses)
 
   # The steps of preparing the files, for the progress of the output;
   # making the files then reports one per file.
