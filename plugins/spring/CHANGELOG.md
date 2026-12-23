@@ -14,6 +14,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The start of the application is an entry (`SdmapSpring.Startup`): a
+  `trigger` of the new technology `startup`, one per application, that
+  the methods of beans which Spring calls while the application starts
+  `handle`: a method with `@PostConstruct`, `afterPropertiesSet()` of an
+  `InitializingBean`, the `initMethod` of a `@Bean` method, `run` of a
+  `CommandLineRunner` or an `ApplicationRunner`,
+  `afterSingletonsInstantiated()` of a `SmartInitializingSingleton`, and
+  a `@Bean` method that returns one of these interfaces (it builds the
+  runner, mostly as a lambda). A module's beans handle the start of each
+  application that bundles the module. Before, such code had no entry:
+  `query impact` on it named nothing that sets it off, and no query led
+  to what it does.
 - What an application switches on holds for the modules it bundles: an
   `@Aspect`, `@Transactional`, a caching, retry, validation or method
   security annotation in a `jar` source without the switch is linked if

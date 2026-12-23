@@ -45,6 +45,9 @@ defmodule SdmapSpring.Analyzer do
       declared in Spring XML
     * `trigger` (technology `schedule`) for each schedule of a
       `@Scheduled` annotation, with `handles` links from its methods
+    * `trigger` (technology `startup`) for the start of the application,
+      with `handles` links from the methods of beans that Spring calls
+      then (`SdmapSpring.Startup`)
     * `resource_file` for every other file; in a WAR also the files of the
       web application outside `WEB-INF/classes/`, `WEB-INF/lib/` and
       `META-INF/`, keyed by `/` and their path in the WAR
@@ -196,6 +199,7 @@ defmodule SdmapSpring.Analyzer do
     Resources,
     Routes,
     SecurityRules,
+    Startup,
     Views,
     War,
     Web,
@@ -435,16 +439,21 @@ defmodule SdmapSpring.Analyzer do
   end
 
   # Modules of one application, and the `neo4j` analyzer, may each know a
-  # part of its graph database.
+  # part of its graph database, and each module names the start of the
+  # application.
   defp elements(all, known) do
+    {starts, all} = Enum.split_with(all, &start?/1)
     {graph, others} = Enum.split_with(all, &neo4j?/1)
     known = for e <- known, neo4j?(e), into: %{}, do: {e.id, e}
     {graph, enrichments} = SdmapCypher.Contracts.split(graph, known)
-    {others ++ graph, enrichments}
+    {others ++ Enum.uniq_by(starts, & &1.id) ++ graph, enrichments}
   end
 
   defp neo4j?(%{attributes: %{"contract" => %{"technology" => "neo4j"}}}), do: true
   defp neo4j?(_element), do: false
+
+  defp start?(%{attributes: %{"contract" => %{"technology" => "startup"}}}), do: true
+  defp start?(_element), do: false
 
   defp analyze_artifact(java, read, limits, links, elements, step) do
     source = java.artifact.source
@@ -533,6 +542,7 @@ defmodule SdmapSpring.Analyzer do
     endpoints = Enum.map(served, fn {element, links, _info} -> {element, links} end)
     archive.step.(3)
     {jobs, job_links} = jobs(java, classes)
+    startup = Startup.analyze(java, classes, SdmapSql.homes(java.artifact, archive.elements))
     injects = Injection.injects(java, classes)
     archive.step.(4)
     {renders, render_warnings} = renders(java, archive, classes, templates)
@@ -707,6 +717,7 @@ defmodule SdmapSpring.Analyzer do
           tables ++
           merge_contracts(Enum.map(endpoints, &elem(&1, 0)) ++ remotes) ++
           jobs ++
+          startup.elements ++
           properties ++
           components ++
           channels ++
@@ -722,6 +733,7 @@ defmodule SdmapSpring.Analyzer do
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
           job_links ++
+          startup.links ++
           config_links ++
           injects ++
           renders ++
