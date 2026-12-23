@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- "Served by" of a contract follows an entry whose link names the calls
+  that serve it (attribute `calls`) only through these calls from each
+  method it names: in SDMap's own map, `sdmap build` is served by `sdmap
+  build` alone, not by all 14 commands that its command line function
+  reads.
+
 - The details of a command of a command line show its program, words and
   options.
 

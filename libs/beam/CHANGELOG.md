@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapBeam.Words.walk/4` follows the calls that pass the words of a
+  command line, or values holding them (tuples, maps, funs), into the
+  functions they go to, and goes on with what each returns. It finds
+  where each command runs (a known command word compared with its text
+  again, such as a clause `command("build", opts)`): the function it runs
+  from and the calls of each function on its paths. `SdmapBeam.Code.program/2` gives the funs of the
+  module for this.
+
 - `SdmapBeam.Words` reads which words of a command line a function tells
   apart: it follows the list of arguments through the instructions
   (`SdmapBeam.Code.program/2`, new) path by path, without running them,

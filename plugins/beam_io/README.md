@@ -57,9 +57,10 @@ that the same path gives the same contract.
 A program starts at a public `main/1` of an application of the release
 that is not part of Erlang/OTP or Elixir, as an escript does; its argument
 is the list of words of the command line. `SdmapBeam.Words` follows that
-list through `main/1` and the functions of the same application it is
-passed to, up to eight calls deep, and reads, without running anything,
-which words the code compares with constant texts:
+list, and the values that carry its words (returned, in tuples, maps or
+funs), through `main/1` and the functions of the same application they
+are passed to, and reads, without running anything, which words the code
+compares with constant texts and where it runs each command:
 
 ```elixir
 def main(args), do: run(args)
@@ -82,13 +83,19 @@ options("sync")`. Erlang's lists of characters are not read.
 | Element or link | From |
 |---|---|
 | `operation` (technology `cli`) | A command: the words that no longer command extends, after the release's name, such as `sample remote add`; the namespace is the release's name. Attribute `cli`: `program`, `command` (the words), `options` |
-| `exposes` | Each function that compares the last word of a command → the command, `heuristic: true` |
+| `exposes` | The function a command runs from → the command, `heuristic: true`, with `calls`: for each function on the command's paths, the functions it calls on them (see below) |
 | `config_source` (technology `argument`) | An option given to `OptionParser`, by its name without dashes (`dry-run` for `dry_run`) |
 | `requires` | The function that calls `OptionParser.parse/2` → the option, `heuristic: true` |
 
 A program that reads all words first and runs the command afterwards,
-as SDMap's own command line does, exposes its commands from the function
-that reads them, not from the one that runs them.
+as SDMap's own command line does, runs it where the code compares a word
+it already knows to be the command with the command's text again, such
+as a clause `command("build", opts)`. The last function that the call
+stacks of all such places of a command share exposes it, and the calls
+of each function on the command's paths from there are the link's
+`calls`, so that sequence diagrams and the web map show only the
+command's branch of each. Where no such place is found, each function
+that compares the command's last word exposes it, without `calls`.
 
 ## License
 

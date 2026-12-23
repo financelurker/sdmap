@@ -459,6 +459,40 @@ defmodule SdmapUml.SequenceTest do
     assert "p3->>p4: on#40;#41;" in messages(d.text)
   end
 
+  test "an entry whose link names the calls that serve it shows only these" do
+    {elements, links} = sample_app()
+    endpoint = Enum.find(elements, &(&1.name == "GET /owners/{id}"))
+
+    welcome =
+      Enum.find(elements, &(&1.type == "function" and String.starts_with?(&1.name, "welcome")))
+
+    show = Enum.find(links, &(&1.type == "exposes" and &1.to == endpoint.id)).from
+
+    with_calls = fn calls ->
+      links =
+        for l <- links do
+          if l.type == "exposes" and l.to == endpoint.id,
+            do: %{l | attributes: Map.put(l.attributes, "calls", calls)},
+            else: l
+        end
+
+      [d] =
+        for d <- SdmapUml.sequences(elements, links, 1),
+            d.path == ["Sequences", endpoint.name],
+            do: d
+
+      messages(d.text)
+    end
+
+    assert with_calls.(%{show => [welcome.id]}) == [
+             "p0->>p1: show#40;id: long#41;: String",
+             "p1->>p2: welcome#40;id: long#41;: String"
+           ]
+
+    assert with_calls.(%{show => []}) == ["p0->>p1: show#40;id: long#41;: String"]
+    assert with_calls.(%{welcome.id => []}) == with_calls.(nil)
+  end
+
   test "listeners are entry points" do
     {elements, links} = across()
 

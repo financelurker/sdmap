@@ -333,12 +333,14 @@ defmodule SdmapBeam.Code do
   The code of a module as `program/2` reads it: the instructions of each
   function after its `func_info`, by name and arity, the function that
   each label belongs to, the imported functions as `{module, name,
-  arity}`, the atoms and the literals, still encoded.
+  arity}`, the label of each fun (`FunT`, by its index), the atoms (the
+  first is the module) and the literals, still encoded.
   """
   @type program :: %{
           functions: %{{String.t(), arity()} => [{pos_integer(), [Compact.operand()]}]},
           labels: %{non_neg_integer() => {String.t(), arity()} | nil},
           imports: tuple(),
+          funs: tuple(),
           atoms: tuple(),
           literals: Literals.t()
         }
@@ -355,6 +357,7 @@ defmodule SdmapBeam.Code do
 
     with {:ok, instructions} <- instructions(code, true),
          {:ok, imports} <- imports(chunks, atoms),
+         {:ok, funs} <- funs(chunks),
          {:ok, lines} <- Lines.items(chunks),
          {:ok, functions, labels} <- functions(instructions, atoms, List.to_tuple(lines)) do
       {:ok,
@@ -362,6 +365,7 @@ defmodule SdmapBeam.Code do
          functions: Map.new(functions, &{{&1.name, &1.arity}, &1.code}),
          labels: labels,
          imports: imports,
+         funs: funs,
          atoms: atoms,
          literals: literals(chunks)
        }}

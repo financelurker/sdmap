@@ -164,6 +164,7 @@ defmodule SdmapSpec.Rules do
       typed_errors(elements, links, "implements", "function", "function") ++
       overrides_errors(links) ++
       lines_errors(links) ++
+      calls_errors(links) ++
       field_pair_errors(links) ++
       lifecycle_errors(links) ++
       entities_errors(links) ++
@@ -275,14 +276,35 @@ defmodule SdmapSpec.Rules do
 
   defp overrides_error(_link, _path), do: []
 
-  # The source lines of a contract use, in the order of the code.
+  # The source lines of a contract use, in the order of the code, and the
+  # calls of each method that serves an entry, by id.
   defp lines_errors(links) do
-    for {%{"attributes" => %{"lines" => lines}} = link, index} <- Enum.with_index(links),
-        link["type"] in ["requests", "publishes"],
-        is_list(lines),
-        lines != Enum.sort(lines),
-        do: {"/links/#{index}/attributes/lines", "must be sorted"}
+    for {link, index} <- Enum.with_index(links),
+        {path, list} <- sorted_lists(link),
+        is_list(list),
+        list != Enum.sort(list),
+        do: {"/links/#{index}/attributes/#{path}", "must be sorted"}
   end
+
+  defp sorted_lists(%{"type" => type, "attributes" => %{"lines" => lines}})
+       when type in ["requests", "publishes"],
+       do: [{"lines", lines}]
+
+  defp sorted_lists(%{"type" => type, "attributes" => %{"calls" => calls}})
+       when type in ["exposes", "listens", "handles"] and is_map(calls),
+       do: for({id, list} <- Enum.sort(calls), id?(id), do: {"calls/#{id}", list})
+
+  defp sorted_lists(_link), do: []
+
+  # The calls of an entry link are keyed by the ids of methods.
+  defp calls_errors(links) do
+    for {%{"type" => type, "attributes" => %{"calls" => calls}}, index} <- Enum.with_index(links),
+        type in ["exposes", "listens", "handles"] and is_map(calls),
+        not Enum.all?(Map.keys(calls), &id?/1),
+        do: {"/links/#{index}/attributes/calls", "must have ids as keys"}
+  end
+
+  defp id?(key), do: String.match?(key, ~r/^[0-9a-f]{64}$/)
 
   defp inference_errors(inferences, element_ids) do
     sorted(inferences, "/inferences", & &1["id"]) ++

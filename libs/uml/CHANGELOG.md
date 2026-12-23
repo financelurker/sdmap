@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An entry whose link names the calls that serve it (attribute `calls`,
+  such as a command of a command line run by one clause of a function)
+  shows only these calls of each method it names in its sequence
+  diagram.
+
 - The commands of a command line that an artifact serves (technology
   `cli`) are its interface "CLI", each by its words without the
   program's name, such as `query entries`.

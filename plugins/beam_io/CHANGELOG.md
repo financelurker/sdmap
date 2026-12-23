@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A command of a command line is exposed by the function it runs from,
+  such as `SdmapCli.command/2` for `sdmap build`, with the calls of each
+  function on the command's paths as the link's `calls`. Where no such
+  function is found, the function that compares the command's last word
+  exposes it, as before.
+
 - Commands of a command line: the words of the list of arguments of a
   public `main/1` that the code compares with constant texts, followed
   through the functions of the same application, are `operation`

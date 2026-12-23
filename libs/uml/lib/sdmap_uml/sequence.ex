@@ -92,6 +92,12 @@ defmodule SdmapUml.Sequence do
   events and the callbacks that a framework provides; the callback
   methods are messages in it like advice.
 
+  **Branches.** Methods that serve several entries, each in a branch of
+  their own (such as a function with a clause for each command of a
+  command line), have the calls of the branch named on the link to the
+  entry (attribute `calls`, by method): the entry's diagram shows only
+  these calls of the methods it names.
+
   **Size.** At most #{500} messages per diagram; a note says when more were
   left out.
 
@@ -106,8 +112,16 @@ defmodule SdmapUml.Sequence do
 
   @max_messages 500
 
-  @typedoc "An entry point: the element reached from outside and the method that serves it."
-  @type entry :: %{element: SdmapSdk.Element.t(), method: SdmapSdk.Element.t()}
+  @typedoc """
+  An entry point: the element reached from outside and the method that
+  serves it, with the ids of the calls that serve it of each method its
+  link names.
+  """
+  @type entry :: %{
+          required(:element) => SdmapSdk.Element.t(),
+          required(:method) => SdmapSdk.Element.t(),
+          optional(:calls) => %{String.t() => [String.t()]} | nil
+        }
 
   @typedoc """
   A call: the called method and the calls shown below it; or a message to
@@ -285,7 +299,7 @@ defmodule SdmapUml.Sequence do
         element = by_id[element_id],
         method = by_id[method_id],
         element != nil and method != nil and method.type == "function" do
-      %{element: element, method: method}
+      %{element: element, method: method, calls: Map.get(l.attributes, "calls")}
     end
     |> Enum.uniq_by(&{&1.element.id, &1.method.id})
     |> Enum.sort_by(&{&1.element.name, &1.element.id, &1.method.id})
@@ -786,7 +800,7 @@ defmodule SdmapUml.Sequence do
           aspects() | nil
         ) :: String.t()
   def mermaid(
-        %{element: element, method: method},
+        %{element: element, method: method} = entry,
         depth,
         by_id,
         calls,
@@ -795,7 +809,7 @@ defmodule SdmapUml.Sequence do
         builders \\ %{},
         aspects \\ nil
       ) do
-    graph = {calls, crossings, dispatches, builders, aspects}
+    graph = {entry_calls(calls, entry), crossings, dispatches, builders, aspects}
     {tree, cut?} = cut_tree(method, depth, by_id, graph)
     {entry_frames, _} = entry_frames(element, method, depth, by_id, graph)
     first = class_of(method, by_id)
@@ -846,7 +860,7 @@ defmodule SdmapUml.Sequence do
           aspects() | nil
         ) :: [SdmapSdk.Element.t()]
   def methods(
-        %{element: element, method: method},
+        %{element: element, method: method} = entry,
         depth,
         by_id,
         calls,
@@ -855,12 +869,22 @@ defmodule SdmapUml.Sequence do
         builders \\ %{},
         aspects \\ nil
       ) do
-    graph = {calls, crossings, dispatches, builders, aspects}
+    graph = {entry_calls(calls, entry), crossings, dispatches, builders, aspects}
     {tree, _cut?} = cut_tree(method, depth, by_id, graph)
     {entry_frames, _} = entry_frames(element, method, depth, by_id, graph)
     called = called([%{method: method, calls: tree, frames: entry_frames}])
     Enum.uniq_by([method | called], & &1.id)
   end
+
+  # Of an entry whose link names the calls that serve it, each method it
+  # names makes only these.
+  defp entry_calls(calls, %{calls: only}) when is_map(only) do
+    Enum.reduce(only, calls, fn {id, to}, calls ->
+      Map.update(calls, id, [], &Enum.filter(&1, fn c -> c in to end))
+    end)
+  end
+
+  defp entry_calls(calls, _entry), do: calls
 
   # The frames round the whole diagram: what intercepts the entry method
   # and the entry element (with side "in").

@@ -266,6 +266,31 @@ defmodule SdmapSpecTest do
       assert [{"/links/0/attributes/lines", _} | _] = with_lines.([])
     end
 
+    test "check the calls that serve an entry" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+      [a, b] = Enum.take(Enum.map(map["elements"], & &1["id"]), 2) |> Enum.sort()
+
+      with_calls = fn list ->
+        link = %{calls | "type" => "exposes", "attributes" => %{"calls" => list}}
+
+        case SdmapSpec.validate(:map, %{map | "links" => [link | rest]}) do
+          :ok -> []
+          {:error, errors} -> for {"/links/0/attributes/calls" <> _, _} = e <- errors, do: e
+        end
+      end
+
+      assert with_calls.(%{a => [a, b], b => []}) == []
+
+      assert [{"/links/0/attributes/calls/" <> ^a, "must be sorted"}] =
+               with_calls.(%{a => [b, a]})
+
+      assert [{"/links/0/attributes/calls/" <> _, _} | _] = with_calls.(%{a => [a, a]})
+      assert [{"/links/0/attributes/calls/" <> _, _} | _] = with_calls.(%{a => ["x"]})
+      assert [{"/links/0/attributes/calls", "must have ids as keys"}] = with_calls.(%{"x" => [a]})
+      assert [{"/links/0/attributes/calls", _} | _] = with_calls.([a])
+    end
+
     test "check the graph data of datasets" do
       map = example(:map)
       contract = SdmapSpec.Contract.attribute("data", "neo4j", "a:b", "(:Movie)")
