@@ -311,6 +311,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a lambda that is a bean. This also holds where the field is one of a
   super class, read through a getter or a variable, or taken from a
   list, map or provider.
+- A field that an activity reads is an input of the call made on it, read
+  from the data flow in any language, instead of the next call on the same
+  line whose class is the field's type. An object that code only reads a
+  value from by a getter no longer shows next to that value.
 - The activities of the methods of classes that no bean represents, such
   as all functions of an OTP release, are built on all schedulers, as
   those of beans are: the same files, faster.

@@ -1033,6 +1033,23 @@ defmodule SdmapWebmap.ActivityTest do
     assert a["truncated"] == true
   end
 
+  test "a field is an input of the call made on it, also lines later, not of the node after it" do
+    flow =
+      straight([
+        %{"kind" => "read", "class" => "com.x.Svc", "field" => "label", "line" => 1},
+        call("org.lib.Text#trim()V", 1),
+        call("com.x.Repo#save()V", 2)
+        |> Map.put("on", %{"field" => "label", "of" => %{"this" => true}})
+      ])
+
+    a = Activity.build(method(flow), env(), 10)
+
+    assert [_, ["internal", 1, _, _, [], _, _], ["action", 2, _, _, [label], _, _] | _] =
+             a["nodes"]
+
+    assert label =~ "label"
+  end
+
   test "reads are inputs of the next node, writes outputs of the one before, other ones stay nodes" do
     flow = %{
       "nodes" => [
@@ -1938,7 +1955,8 @@ defmodule SdmapWebmap.ActivityTest do
       straight([
         %{"kind" => "read", "class" => "com.x.Svc", "field" => "pricing", "line" => 2},
         call("java.lang.String#trim()Ljava/lang/String;", 2),
-        call("com.g.PricingStub#getQuote(Lshop/Basket;)Lshop/Quote;", 2),
+        call("com.g.PricingStub#getQuote(Lshop/Basket;)Lshop/Quote;", 2)
+        |> Map.put("on", %{"field" => "pricing", "of" => %{"this" => true}}),
         call("java.lang.String#strip()Ljava/lang/String;", 3),
         call("org.web.Client#reserve()Lorg/web/Client$Spec;", 4),
         call("org.web.Client$Spec#send()V", 4)
