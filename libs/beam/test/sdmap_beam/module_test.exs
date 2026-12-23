@@ -38,6 +38,17 @@ defmodule SdmapBeam.ModuleTest do
   defmodule SdmapBeamTest.Failure do
     defexception [:message]
   end
+
+  defmodule SdmapBeamTest.Order do
+    @enforce_keys [:id]
+    defstruct [:id, lines: [], customer: nil, on_change: &SdmapBeamTest.Hello.greet/1]
+  end
+
+  defmodule SdmapBeamTest.Shapes do
+    def origin, do: %SdmapBeamTest.Point{x: 0, y: 0}
+    def size(value), do: SdmapBeamTest.Size.size(value)
+    def failures, do: [SdmapBeamTest.Failure]
+  end
   """
 
   @kept ~w(Attr Line Type AtU8 Code StrT ImpT ExpT FunT LitT)c
@@ -91,8 +102,29 @@ defmodule SdmapBeam.ModuleTest do
              "SdmapBeamTest.Size" => "protocol",
              "SdmapBeamTest.Size.List" => "implementation",
              "SdmapBeamTest.Point" => "struct",
-             "SdmapBeamTest.Failure" => "exception"
+             "SdmapBeamTest.Failure" => "exception",
+             "SdmapBeamTest.Order" => "struct",
+             "SdmapBeamTest.Shapes" => "module"
            }
+  end
+
+  test "reads the fields of a struct in the order of defstruct", %{modules: m} do
+    assert read!(m, SdmapBeamTest.Point).fields == ["x", "y"]
+    assert read!(m, SdmapBeamTest.Order).fields == ["id", "lines", "customer", "on_change"]
+    assert read!(m, SdmapBeamTest.Failure).fields == ["message"]
+    assert read!(m, SdmapBeamTest.Hello).fields == []
+  end
+
+  test "lists the atoms that the code and the literals of a module name", %{modules: m} do
+    shapes = read!(m, SdmapBeamTest.Shapes).named
+
+    for name <- ~w(Elixir.SdmapBeamTest.Point Elixir.SdmapBeamTest.Size
+                   Elixir.SdmapBeamTest.Failure),
+        do: assert(name in shapes)
+
+    refute "Elixir.SdmapBeamTest.Shapes" in shapes
+    assert shapes == Enum.sort(shapes)
+    assert "Elixir.SdmapBeamTest.Hello" in read!(m, SdmapBeamTest.Order).named
   end
 
   test "reads an Erlang module with a behaviour and an upper case name" do

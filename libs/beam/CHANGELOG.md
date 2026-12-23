@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapBeam.Module` reads the fields of a struct or exception in the
+  order of `defstruct` (`fields`, from `SdmapBeam.Struct`), and the atoms
+  that the module's code and literals name (`named`), among them the
+  modules it uses. `SdmapBeam.Term` decodes external functions
+  (`&Mod.fun/arity`), which can be default values of struct fields, and
+  `SdmapBeam.Term.atoms/1` lists the atoms of a term.
+
 - `SdmapBeam.Words.walk/4` follows the calls that pass the words of a
   command line, or values holding them (tuples, maps, funs), into the
   functions they go to, and goes on with what each returns. It finds

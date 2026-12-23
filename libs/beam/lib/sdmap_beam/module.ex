@@ -6,17 +6,28 @@ defmodule SdmapBeam.Module do
   What a BEAM file says about its module, as the specification's
   "Attributes of BEAM elements" uses it: its name and language, its kind,
   its behaviours, its functions and macros, the callbacks it declares if
-  it is a behaviour, and its source file.
+  it is a behaviour, the fields of its struct, the atoms it names, and
+  its source file.
 
   Module names are written as in Elixir source: `Elixir.SdmapCore.Build`
   as `SdmapCore.Build`, an Erlang module by its name, and an Erlang
   module whose name begins with an upper case letter with a leading `:`.
   """
 
-  alias SdmapBeam.{Atoms, Callbacks, Chunks, Exports, Lines, Term}
+  alias SdmapBeam.{Atoms, Callbacks, Chunks, Exports, Lines, Literals, Struct, Term}
 
   @enforce_keys [:name, :language, :kind, :behaviours, :functions]
-  defstruct [:name, :language, :kind, :behaviours, :functions, :source_file, callbacks: []]
+  defstruct [
+    :name,
+    :language,
+    :kind,
+    :behaviours,
+    :functions,
+    :source_file,
+    callbacks: [],
+    fields: [],
+    named: []
+  ]
 
   @typedoc "A function or macro, by its name and arity as written in the source."
   @type function_info :: %{name: String.t(), arity: non_neg_integer(), kind: :function | :macro}
@@ -26,8 +37,11 @@ defmodule SdmapBeam.Module do
   `:erlang`, `kind` as the specification defines it, `behaviours` sorted,
   `functions` the exported functions and macros other than those the
   compiler generates, sorted by name, then arity, `callbacks` those of a
-  module that exports `behaviour_info/1` (`SdmapBeam.Callbacks`), and
-  `source_file` (`nil` unless the `Line` chunk records exactly one
+  module that exports `behaviour_info/1` (`SdmapBeam.Callbacks`),
+  `fields` those of a struct or exception (`SdmapBeam.Struct`), `named`
+  the atoms that its code and its literals name, other than its own,
+  sorted (among them the modules it uses, by the names of their atoms),
+  and `source_file` (`nil` unless the `Line` chunk records exactly one
   relative path).
   """
   @type t :: %__MODULE__{
@@ -37,6 +51,8 @@ defmodule SdmapBeam.Module do
           behaviours: [String.t()],
           functions: [function_info()],
           callbacks: [Callbacks.callback()],
+          fields: [String.t()],
+          named: [String.t()],
           source_file: String.t() | nil
         }
 
@@ -57,14 +73,20 @@ defmodule SdmapBeam.Module do
          {:ok, exports} <- Exports.read(chunks, atoms),
          {:ok, attributes} <- attributes(chunks),
          {:ok, files} <- Lines.files(chunks) do
+      kind = kind(exports)
+      literals = literals(chunks)
+
       {:ok,
        %__MODULE__{
          name: name(module),
          language: if(String.starts_with?(module, "Elixir."), do: :elixir, else: :erlang),
-         kind: kind(exports),
+         kind: kind,
          behaviours: behaviours(attributes),
          functions: functions(exports),
          callbacks: callbacks(chunks, atoms, exports),
+         fields:
+           if(kind in ["struct", "exception"], do: Struct.fields(literals, module), else: []),
+         named: named(atoms, literals, module),
          source_file: source_file(files)
        }}
     end
@@ -124,6 +146,24 @@ defmodule SdmapBeam.Module do
         uniq: true do
       name(module)
     end
+    |> Enum.sort()
+  end
+
+  # The literals that can be decoded; none if the table cannot be read.
+  defp literals(chunks) do
+    case Literals.read(chunks) do
+      {:ok, literals} ->
+        for encoded <- Tuple.to_list(literals), {:ok, term} <- [Term.decode(encoded)], do: term
+
+      {:error, _} ->
+        []
+    end
+  end
+
+  defp named(atoms, literals, module) do
+    (atoms ++ Enum.flat_map(literals, &Term.atoms/1))
+    |> Enum.uniq()
+    |> List.delete(module)
     |> Enum.sort()
   end
 

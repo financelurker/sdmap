@@ -110,6 +110,33 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
     assert Enum.all?(api, fn {from, key, _, _} -> String.ends_with?(key, " " <> from) end)
   end
 
+  test "a struct has its fields, and a unit references the units its module names" do
+    {:ok, c} = Analyzer.analyze(input())
+
+    assert by_key(c, "unit", "Greeter.Point").attributes["fields"] == [
+             %{"name" => "x", "access" => ["public"]},
+             %{"name" => "y", "access" => ["public"]}
+           ]
+
+    # Not the field that marks an exception.
+    assert by_key(c, "unit", "Greeter.Failure").attributes["fields"] == [
+             %{"name" => "message", "access" => ["public"]}
+           ]
+
+    refute Map.has_key?(by_key(c, "unit", "Greeter.Hello").attributes, "fields")
+
+    keys = Map.new(c.elements, &{&1.id, &1.key})
+
+    # A call of another module and the implementation that a consolidated
+    # protocol names.
+    assert Enum.sort(for l <- c.links, l.type == "references", do: {keys[l.from], keys[l.to]}) ==
+             [
+               {"Greeter.Hello", "counter_server"},
+               {"Greeter.Size", "Greeter.Size.List"},
+               {"Greeter.Size.List", "Greeter.Size"}
+             ]
+  end
+
   test "links the calls between functions of the map and to anonymous functions" do
     {:ok, c} = Analyzer.analyze(input())
     keys = Map.new(c.elements, &{&1.id, &1.key})

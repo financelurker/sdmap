@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The unit of a struct or exception has its `fields`, in the order of
+  `defstruct`, each public and without a type, since a release keeps no
+  typespecs. A unit `references` every other unit of the map whose
+  module its code or its literals name, such as the module of a struct
+  it builds or matches, as a Java class references the classes it names;
+  class diagrams show these links as «use».
+
 - The public API of each application of the release as `operation`
   contracts of the technology `beam`: each exported function and macro
   and each callback of a behaviour, without those the compiler generates

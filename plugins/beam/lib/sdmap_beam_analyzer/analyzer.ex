@@ -17,7 +17,13 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     * The modules of the other applications are `unit`s in `namespace`s of
       their library, and their functions and macros, exported or not, and
       the bodies of their anonymous functions are `function`s with their
-      first lines.
+      first lines. The unit of a struct or exception has its `fields`, in
+      the order of `defstruct`, each public and without a type, since a
+      release keeps no typespecs.
+    * A unit `references` every other unit of the map whose module its
+      code or its literals name, such as the module of a struct it builds
+      or matches, or a module it calls, as a Java class references every
+      class it names.
     * Each callback of a behaviour is a `function` with the `kind`
       `callback` and no code, unless the behaviour has a function of the
       same name and arity.
@@ -89,6 +95,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       "implements",
       "overrides",
       "represents",
+      "references",
       "exposes:beam",
       "operation:beam"
     ]
@@ -182,7 +189,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       links:
         depends_on(apps) ++
           calls(units, code, ctx) ++
-          implements(units, code) ++ Enum.map(components, &elem(&1, 1)) ++ exposes,
+          implements(units, code) ++
+          references(units) ++ Enum.map(components, &elem(&1, 1)) ++ exposes,
       diagnostics: release_diags ++ app_diags ++ module_diags ++ no_applications(apps, ctx)
     }
   end
@@ -480,6 +488,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
             %{
               "kind" => module.kind,
               "behaviours" => module.behaviours,
+              "fields" => for(f <- module.fields, do: %{"name" => f, "access" => ["public"]}),
               "source_file" => module.source_file
             },
             fn {_k, v} -> v in [nil, []] end
@@ -763,6 +772,19 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       type = if to.attributes["kind"] == "callback", do: "implements", else: "overrides"
       Link.new(type, from.id, to.id)
     end
+  end
+
+  # A link from each unit to every other unit of the map whose module its
+  # code or its literals name, in the order of the modules, then of the
+  # names.
+  defp references(units) do
+    ids = Map.new(units, fn %{info: info, elements: [unit | _]} -> {atom_name(info), unit.id} end)
+
+    for %{info: info, elements: [unit | _]} <- units,
+        name <- info.named,
+        to = ids[name],
+        to != nil,
+        do: Link.new("references", unit.id, to)
   end
 
   ## Components

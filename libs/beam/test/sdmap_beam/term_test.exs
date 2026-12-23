@@ -8,6 +8,8 @@ defmodule SdmapBeam.TermTest do
 
   alias SdmapBeam.Term
 
+  doctest SdmapBeam.Term
+
   # The representation of `SdmapBeam.Term` of an Erlang term.
   defp plain(term) when is_atom(term), do: {:atom, Atom.to_string(term)}
   defp plain(term) when is_float(term), do: {:float, term}
@@ -100,6 +102,20 @@ defmodule SdmapBeam.TermTest do
 
     assert Term.decode(<<131, 97, 1, 0>>) == {:error, :malformed}
     assert Term.decode(<<130, 97, 1>>) == {:error, :malformed}
+  end
+
+  test "decodes external functions, without creating atoms" do
+    count = :erlang.system_info(:atom_count)
+
+    assert Term.decode(:erlang.term_to_binary(%{progress: &Enum.map/2})) ==
+             {:ok, {:map, [{{:atom, "progress"}, {:export, "Elixir.Enum", "map", 2}}]}}
+
+    assert Term.decode(<<131, 113, 119, 1, "m", 119, 1, "f", 98, 300::32>>) ==
+             {:error, :malformed}
+
+    assert Term.decode(<<131, 113, 97, 1, 119, 1, "f", 97, 0>>) == {:error, :malformed}
+    assert Term.decode(:erlang.term_to_binary(fn -> :ok end)) == {:error, :unsupported}
+    assert :erlang.system_info(:atom_count) == count
   end
 
   test "text of strings" do

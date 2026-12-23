@@ -12,7 +12,7 @@ describes it.
 
 | Function | Reads |
 |---|---|
-| `SdmapBeam.Module.read/1` | What a BEAM file says about its module: its name as written in Elixir source, its language, its kind (`module`, `behaviour`, `protocol`, `implementation`, `struct`, `exception`), its behaviours, its exported functions and macros, its callbacks if it is a behaviour, and its source file |
+| `SdmapBeam.Module.read/1` | What a BEAM file says about its module: its name as written in Elixir source, its language, its kind (`module`, `behaviour`, `protocol`, `implementation`, `struct`, `exception`), its behaviours, its exported functions and macros, its callbacks if it is a behaviour, the fields of its struct, the atoms its code and literals name, and its source file |
 | `SdmapBeam.Chunks.read/1` | The chunks of a BEAM file |
 | `SdmapBeam.Atoms.read/1` | The atom table (`AtU8`, `Atom`) |
 | `SdmapBeam.Exports.read/2` | The exported functions (`ExpT`) |
@@ -21,11 +21,13 @@ describes it.
 | `SdmapBeam.Code.program/2` | The instructions of all functions, with the tables to follow them |
 | `SdmapBeam.Words.walk/4` | Which words of a command line a function compares with constant texts, the options it gives `OptionParser`, and where each command runs with the calls on its paths, by following its instructions and the functions it calls without running them |
 | `SdmapBeam.Callbacks.read/2` | The callbacks of a behaviour, optional ones and macros, from the code of `behaviour_info/1` and the literals it returns |
+| `SdmapBeam.Struct.fields/2` | The fields of a struct in the order of `defstruct`, from its default value and `__info__(:struct)` among the literals |
 | `SdmapBeam.Literals.read/1` | The literal table (`LitT`), uncompressed or inflated with zlib up to the size it states, at most 64 MiB |
 | `SdmapBeam.ControlFlow.build/2` | The control flow of a function as a graph in the terms of a UML activity, with the data flow of its calls and returns, as the specification's `control_flow` |
 | `SdmapBeam.Lines.files/1` | The source files that the `Line` chunk records |
 | `SdmapBeam.Lines.items/1` | The line numbers that the `Line` chunk records |
 | `SdmapBeam.Term.decode/1` | Erlang's external term format, as in the `Attr` chunk |
+| `SdmapBeam.Term.atoms/1` | The atoms a decoded term names |
 | `SdmapBeam.TermText.read/1` | Erlang terms written as text, as in `.app` and `.rel` files |
 
 The input is untrusted. It is only parsed: never loaded into the running

@@ -16,8 +16,11 @@ defmodule SdmapBeam.Term do
       `{:improper_list, elements, tail}`
     * a binary as a binary, a bit string as a bit string
     * a map as `{:map, pairs}`, the pairs in the order of the encoding
+    * an external function (`&Mod.fun/arity`) as
+      `{:export, module, function, arity}`, module and function by name
 
-  Compressed terms, pids, ports, references and funs are not supported.
+  Compressed terms, pids, ports, references and other funs are not
+  supported.
   Nesting deeper than #{64} levels and integers of more than #{64} bytes
   are refused.
   """
@@ -35,6 +38,7 @@ defmodule SdmapBeam.Term do
           | {:improper_list, [t()], t()}
           | bitstring()
           | {:map, [{t(), t()}]}
+          | {:export, String.t(), String.t(), non_neg_integer()}
 
   @typedoc "Why a binary cannot be decoded."
   @type reason :: :malformed | :unsupported | :too_deep
@@ -71,6 +75,27 @@ defmodule SdmapBeam.Term do
   end
 
   def text(_term), do: :error
+
+  @doc """
+  The names of the atoms in a term, in the order they appear, with
+  repeats: those of an external function are its module and function.
+
+      iex> SdmapBeam.Term.atoms({:tuple, [{:atom, "ok"}, [{:export, "Elixir.Enum", "map", 2}]]})
+      ["ok", "Elixir.Enum", "map"]
+  """
+  @spec atoms(t()) :: [String.t()]
+  def atoms(term), do: term |> atoms([]) |> Enum.reverse()
+
+  defp atoms({:atom, name}, acc), do: [name | acc]
+  defp atoms({:export, module, function, _arity}, acc), do: [function, module | acc]
+  defp atoms({:tuple, elements}, acc), do: Enum.reduce(elements, acc, &atoms/2)
+  defp atoms({:improper_list, elements, tail}, acc), do: atoms(tail, atoms(elements, acc))
+
+  defp atoms({:map, pairs}, acc),
+    do: Enum.reduce(pairs, acc, &atoms(elem(&1, 1), atoms(elem(&1, 0), &2)))
+
+  defp atoms(list, acc) when is_list(list), do: Enum.reduce(list, acc, &atoms/2)
+  defp atoms(_term, acc), do: acc
 
   defp term(_rest, depth) when depth > @max_depth, do: {:error, :too_deep}
 
@@ -132,9 +157,21 @@ defmodule SdmapBeam.Term do
     end
   end
 
-  # Compressed terms, pids, ports, references, funs, floats as text
+  # External functions: module, function and arity
+  defp term(<<113, rest::binary>>, d) do
+    with {:ok, {:atom, module}, rest} <- term(rest, d + 1),
+         {:ok, {:atom, function}, rest} <- term(rest, d + 1),
+         {:ok, arity, rest} when is_integer(arity) and arity in 0..255 <- term(rest, d + 1) do
+      {:ok, {:export, module, function, arity}, rest}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :malformed}
+    end
+  end
+
+  # Compressed terms, pids, ports, references, other funs, floats as text
   defp term(<<tag, _::binary>>, _d)
-       when tag in [80, 88, 89, 90, 99, 101, 102, 103, 112, 113, 114, 117],
+       when tag in [80, 88, 89, 90, 99, 101, 102, 103, 112, 114, 117],
        do: {:error, :unsupported}
 
   defp term(_rest, _d), do: {:error, :malformed}
