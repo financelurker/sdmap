@@ -128,12 +128,48 @@ defmodule SdmapCore.QueryAspectsTest do
              {1, "intercepts", "guard()"},
              {1, "exposes", "handle()"},
              {2, "intercepts", "Transaction"},
-             {2, "intercepts", "audit()"},
-             {3, "writes", "audit_log"},
              {2, "calls", "place()"},
              # A call within Service passes no proxy: nothing round check.
              {3, "calls", "check()"},
-             {3, "calls", "hidden()"}
+             {3, "calls", "hidden()"},
+             # The audit runs after place returns.
+             {2, "intercepts", "audit()"},
+             {3, "writes", "audit_log"}
+           ]
+  end
+
+  test "code that runs after a place comes behind what the place does" do
+    m = map()
+    filter = Enum.find(m.elements, &(&1.key == "o.Filter"))
+    log = method(filter, "log")
+    post = Enum.find(m.elements, &(&1.name == "POST /orders"))
+    orders = contract("dataset", "sql", "app", "orders")
+    access_log = contract("dataset", "sql", "app", "access_log")
+
+    links =
+      m.links ++
+        [
+          Link.new("writes", m.place.id, orders.id),
+          Link.new("writes", log.id, access_log.id),
+          Aspect.intercepts(log.id, post.id,
+            phase: "after",
+            mechanism: "pipeline",
+            side: "in",
+            stage: "transport"
+          )
+        ]
+
+    m = %{m | elements: m.elements ++ [log, orders, access_log], links: links}
+
+    {:ok, r} = both(m, &Query.impact(&1, &2, "POST /orders", []))
+    assert Enum.map(r.downstream, & &1.element.name) == ~w(orders audit_log access_log)
+
+    {:ok, _, page} = both(m, &Query.chain(&1, &2, "POST /orders", []))
+
+    assert page.items |> labels() |> Enum.filter(&(elem(&1, 0) == 1)) == [
+             {1, "intercepts", "guard()"},
+             {1, "exposes", "handle()"},
+             {1, "intercepts", "log()"}
            ]
   end
 

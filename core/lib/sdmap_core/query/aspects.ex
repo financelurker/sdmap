@@ -6,7 +6,8 @@ defmodule SdmapCore.Query.Aspects do
   Cross-cutting behaviour on the way of a chain, as rule 7 of the
   specification's "Following a chain" says: where a chain reaches a method
   or leaves code through a contract, the code that intercepts that place
-  runs first, from the outside in, and is followed like any other code.
+  runs there, from the outside in, `before` and `around` code before the
+  place and the other code after it, and is followed like any other code.
 
   What intercepts a place comes from `SdmapSdk.Aspect.Index.resolve/2`, read
   through an `t:SdmapSdk.Aspect.Index.access/0`, so that every reader
@@ -64,8 +65,10 @@ defmodule SdmapCore.Query.Aspects do
   end
 
   @doc """
-  The steps from `from`, each preceded by the code that intercepts the
-  place it reaches: for a method, the links to it (and, where the step
+  The steps from `from`, each with the code that intercepts the place it
+  reaches, `before` and `around` code in front of the step and the other
+  code (`after`, `after_returning`, `after_throwing`) behind it: for a
+  method, the links to it (and, where the step
   comes from a contract, those to the contract it offers with
   `side: "in"`); for a contract that code uses, those to the clients the
   call goes through (`clients`), then those to the contract with
@@ -76,14 +79,17 @@ defmodule SdmapCore.Query.Aspects do
   @spec around([step()], Element.t(), access()) :: [step()]
   def around(steps, from, access) do
     Enum.flat_map(steps, fn {link, target, _} = step ->
-      for(
-        l <- interceptors(link, target, from, access),
-        code = access.element.(l.from),
-        code != nil,
-        do: {l, code, false}
-      ) ++ [step]
+      {first, later} =
+        link
+        |> interceptors(target, from, access)
+        |> Enum.split_with(&((&1.attributes["phase"] || "around") in ["before", "around"]))
+
+      running(first, access) ++ [step] ++ running(later, access)
     end)
   end
+
+  defp running(links, access),
+    do: for(l <- links, code = access.element.(l.from), code != nil, do: {l, code, false})
 
   @doc """
   The `intercepts` links that run where a step along `link` from `from`

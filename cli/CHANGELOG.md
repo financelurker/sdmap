@@ -228,6 +228,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sdmap query chain` and `sdmap query impact` list what an advice does
+  that runs after a method (`after`, `after_returning`, `after_throwing`)
+  behind what the method does, no longer in front of it, and
+  `sdmap diagram sequence` of a view keeps such an advice in the frame of
+  the step it follows.
 - `sdmap diagram sequence` no longer fails with a `KeyError` where a lambda
   implements an interface method of the map and makes a dispatched call
   itself. It shows such a lambda as one alternative of the call

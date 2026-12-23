@@ -759,19 +759,18 @@ defmodule SdmapCore.Query do
     }
   end
 
-  # The methods that receive a contract, each preceded by the code that
-  # intercepts it there, which runs first (rule 7).
+  # The methods that receive a contract, each with the code that
+  # intercepts it there, in front of it or behind it (rule 7).
   defp receivers(contract, reach, aspects) do
     contract
     |> Reach.offerers(reach)
-    |> Enum.flat_map(fn {l, m, possible} = receiver ->
-      for(
-        {il, code, _} <- Aspects.around([receiver], contract, aspects),
-        il.type == "intercepts",
-        code.type == "function",
-        do: {il, code, possible}
-      ) ++ [{l, m, possible}]
-    end)
+    |> Enum.flat_map(&intercepted(&1, contract, aspects))
+  end
+
+  defp intercepted({_link, _method, possible} = receiver, contract, aspects) do
+    for {il, code, _} = step <- Aspects.around([receiver], contract, aspects),
+        step == receiver or (il.type == "intercepts" and code.type == "function"),
+        do: if(step == receiver, do: receiver, else: {il, code, possible})
   end
 
   # The methods that call a method, directly or by dispatch: through a
