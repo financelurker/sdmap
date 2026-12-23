@@ -48,6 +48,9 @@ defmodule SdmapSpring.Analyzer do
     * `trigger` (technology `startup`) for the start of the application,
       with `handles` links from the methods of beans that Spring calls
       then (`SdmapSpring.Startup`)
+    * `requests` links from a method that lets Spring Security
+      authenticate to the methods of the beans that Spring Security asks
+      (`SdmapSpring.Authentication`)
     * `resource_file` for every other file; in a WAR also the files of the
       web application outside `WEB-INF/classes/`, `WEB-INF/lib/` and
       `META-INF/`, keyed by `/` and their path in the WAR
@@ -178,6 +181,7 @@ defmodule SdmapSpring.Analyzer do
   alias SdmapSpring.{
     Aop,
     Aspects,
+    Authentication,
     Beans,
     Clients,
     CodeValues,
@@ -734,6 +738,7 @@ defmodule SdmapSpring.Analyzer do
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
           job_links ++
           startup.links ++
+          Authentication.links(java, classes, archive.elements, archive.links) ++
           config_links ++
           injects ++
           renders ++

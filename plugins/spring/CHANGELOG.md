@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Code that Spring Security calls when the application authenticates
+  someone itself is linked (`SdmapSpring.Authentication`): a method that
+  calls `authenticate` of an `AuthenticationManager`, an
+  `AuthenticationProvider` or a `ProviderManager` `requests`
+  `loadUserByUsername` of the `UserDetailsService` bean and
+  `authenticate` of the `AuthenticationProvider` bean, through the
+  `operation` that the bean's method exposes as API (technology `java`),
+  with `heuristic: true` and the `lines` of these calls. Beans of one
+  type with several such methods get no link, because the setup that
+  picks one is not read. Before, the bean's method had no entry and the
+  login named nothing it reads.
 - The start of the application is an entry (`SdmapSpring.Startup`): a
   `trigger` of the new technology `startup`, one per application, that
   the methods of beans which Spring calls while the application starts
