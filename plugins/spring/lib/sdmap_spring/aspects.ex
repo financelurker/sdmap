@@ -30,8 +30,11 @@ defmodule SdmapSpring.Aspects do
       `@EnableAutoConfiguration` excludes the auto-configuration, or
       `spring.autoconfigure.exclude` names it in every profile. A link gets
       `heuristic: true` if the switch is on a class with `@Profile` or a
-      `@Conditional…` annotation. Annotations whose switch is off get the
-      warning `aspect_not_enabled`, one per class and annotation.
+      `@Conditional…` annotation. A switch that is off in the artifact is
+      on if an application that bundles the artifact as a library switches
+      it on, by its own classes, libraries and configuration: the beans of
+      a module live in the application. Annotations whose switch is off
+      get the warning `aspect_not_enabled`, one per class and annotation.
     * **Proxy**: a class proxy reaches the public methods, and from
       Spring 6 (by the version of a bundled Spring library) every method
       that is neither private nor static; never a final method, and
@@ -200,7 +203,7 @@ defmodule SdmapSpring.Aspects do
         ]) :: result()
   def analyze(java, classes, values, extra \\ []) do
     beans = bean_classes(java, classes)
-    setups = setups(java, classes, values)
+    setups = switches(java, classes, values)
 
     found =
       Enum.flat_map(concerns(), fn concern ->
@@ -363,8 +366,16 @@ defmodule SdmapSpring.Aspects do
 
   ## Switches: is it on, and how does it reach methods?
 
-  @spec setups(Java.t(), [Element.t()], ConfigValues.t()) :: %{atom() => setup() | nil}
-  defp setups(java, classes, values) do
+  @doc """
+  What is switched on for the beans of the artifact, by switch
+  (`:transaction`, `:aop`, `:caching` …): how it reaches methods, or nil if
+  it is off. A switch that the artifact's `classes` and `values` leave off
+  is on if an application that bundles the artifact switches it on
+  (`switches` of `java`), because the beans of a module live in the
+  application.
+  """
+  @spec switches(Java.t(), [Element.t()], ConfigValues.t()) :: %{atom() => reach() | nil}
+  def switches(java, classes, values) do
     boot? = boot?(java, classes)
     version = spring_version(java)
     ctx = %{java: java, classes: classes, values: values, boot?: boot?, version: version}
@@ -410,6 +421,7 @@ defmodule SdmapSpring.Aspects do
             do: boot_switch(shared_ctx, library?(java, "aspectjweaver"), @aop_auto_config)
           )
     }
+    |> Map.merge(java.switches, fn _switch, own, bundling -> own || bundling end)
   end
 
   @typedoc """
@@ -426,7 +438,7 @@ defmodule SdmapSpring.Aspects do
   excluded); nil if neither switches it on.
   """
   @spec aop_setup(Java.t(), [Element.t()], ConfigValues.t()) :: reach() | nil
-  def aop_setup(java, classes, values), do: setups(java, classes, values).aop
+  def aop_setup(java, classes, values), do: switches(java, classes, values).aop
 
   @doc "The classes among `classes` that are beans."
   @spec beans(Java.t(), [Element.t()]) :: [Element.t()]

@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- What an application switches on holds for the modules it bundles: an
+  `@Aspect`, `@Transactional`, a caching, retry, validation or method
+  security annotation in a `jar` source without the switch is linked if
+  an application of the map that bundles that source as a library has the
+  switch (`@EnableAspectJAutoProxy`, `@EnableCaching` …, or Spring Boot's
+  auto-configuration with the library it needs). Before, such a module
+  got the warning `aspect_not_enabled` and no `intercepts` links.
 - The bean of a Spring Data repository also `represents` the classes with
   the code of its fragments (`SdmapSpring.Fragments`), found by Spring
   Data's rule: the name of the fragment's interface or of the repository

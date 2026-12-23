@@ -157,6 +157,34 @@ defmodule SdmapSpring.AopTest do
     assert length(codes(c, :aspect_not_enabled)) == 2
   end
 
+  describe "an aspect in a module, without a switch of its own," do
+    # The app without aspectjweaver, and the Spring Boot application that
+    # bundles the app's libraries and what `bundles` makes of its artifact.
+    defp as_module(bundles, properties \\ "") do
+      {libraries, others} = Enum.split_with(aop_app_elements(), &(&1.type == "library"))
+      weaver? = &(&1.attributes["artifact"] == "aspectjweaver")
+      artifact = Enum.find(others, &(&1.type == "artifact"))
+      module = aop_app(others ++ Enum.reject(libraries, weaver?))
+      input = in_application(module, bundles.(artifact) ++ libraries, properties)
+      analyze(input, input.elements)
+    end
+
+    test "is switched on by the application that bundles the module" do
+      {c, n} = as_module(&[&1])
+      {alone, names} = analyze()
+
+      assert intercepts(c, n) == intercepts(alone, names)
+      assert codes(c, :aspect_not_enabled) == []
+    end
+
+    test "stays off if the application does not bundle the module, or switches AOP off" do
+      for {c, n} <- [as_module(fn _ -> [] end), as_module(&[&1], "spring.aop.auto=false\n")] do
+        assert intercepts(c, n) == %{}
+        assert length(codes(c, :aspect_not_enabled)) == 2
+      end
+    end
+  end
+
   test "a JDK proxy reaches only the methods an interface declares" do
     elements =
       for e <- aop_app_elements() do

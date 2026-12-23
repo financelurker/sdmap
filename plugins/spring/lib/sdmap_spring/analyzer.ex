@@ -371,12 +371,15 @@ defmodule SdmapSpring.Analyzer do
       for e <- input.elements, e.type == "artifact", into: %{}, do: {e.source, e}
 
     sources = Enum.filter(input.sources, &(&1.type == "jar" and artifacts[&1.id] != nil))
+    ids = Enum.map(sources, & &1.id)
+    index = &Java.index(artifacts[&1], input.elements, ids)
+    switches = bundling_switches(ids, artifacts, index, input, limits)
 
     results =
       SdmapSdk.Analyzer.map_nested(input, sources, "sources", & &1.id, fn source, input ->
         step = &input.progress.(&1, @steps, "steps")
         step.(0)
-        java = Java.index(artifacts[source.id], input.elements, Enum.map(sources, & &1.id))
+        java = %{index.(source.id) | switches: Map.get(switches, source.id, %{})}
         analyze_artifact(java, input.read, limits, input.links, input.elements, step)
       end)
 
@@ -389,6 +392,46 @@ defmodule SdmapSpring.Analyzer do
        enrichments: Enum.flat_map(results, & &1.enrichments) ++ additions,
        diagnostics: Enum.flat_map(results, & &1.diagnostics)
      }}
+  end
+
+  # What the applications that bundle a source switch on (see
+  # `Aspects.switches/3`), by the id of the source: of several applications,
+  # the first by id that switches it on. An application bundles a source as
+  # `SdmapSql.homes/2` says.
+  defp bundling_switches(ids, artifacts, index, input, limits) do
+    packaging = Enum.filter(input.elements, &(&1.type in ["artifact", "library"]))
+
+    bundled =
+      for id <- ids,
+          {home, _namespace} <- SdmapSql.homes(artifacts[id], packaging),
+          home.source != id and home.source in ids,
+          do: {id, home.source}
+
+    found =
+      for host <- bundled |> Enum.map(&elem(&1, 1)) |> Enum.uniq(), into: %{} do
+        {host, own_switches(index.(host), input.read, limits)}
+      end
+
+    bundled
+    |> Enum.sort()
+    |> Enum.group_by(&elem(&1, 0), &found[elem(&1, 1)])
+    |> Map.new(fn {id, all} ->
+      {id, Enum.reduce(all, &Map.merge(&2, &1, fn _switch, first, later -> first || later end))}
+    end)
+  end
+
+  # The switches of an application by its own classes and configuration.
+  defp own_switches(java, read, limits) do
+    loc = %{"source" => java.artifact.source, "item" => "artifact"}
+
+    with {:ok, bytes} <- read.(java.artifact.source, "artifact"),
+         {:ok, entries, _problems} <- zip_entries(bytes, limits, loc) do
+      archive = %{bytes: bytes, entries: entries, prefix: classpath_root(java.artifact), loc: loc}
+      {files, _warnings} = files(archive)
+      Aspects.switches(java, Java.classes(java), ConfigValues.read(files))
+    else
+      {:error, %Diagnostic{}} -> %{}
+    end
   end
 
   # Modules of one application, and the `neo4j` analyzer, may each know a

@@ -62,7 +62,8 @@ defmodule SdmapSpring.Java do
     others: [],
     xml_beans: %{},
     xml_ids: %{},
-    prefix: ""
+    prefix: "",
+    switches: %{}
   ]
 
   @typedoc """
@@ -79,6 +80,8 @@ defmodule SdmapSpring.Java do
   * `xml_beans`: beans declared in Spring XML files (`SdmapSpring.War`), by
     class name, and `xml_ids`: their classes by bean id and name
   * `prefix`: the servlet path that `web.xml` maps Spring MVC to, or `""`
+  * `switches`: what the applications that bundle the artifact switch on
+    (see `SdmapSpring.Aspects.switches/3`)
   """
   @type t :: %__MODULE__{
           artifact: Element.t(),
@@ -89,7 +92,8 @@ defmodule SdmapSpring.Java do
           by_id: %{SdmapSpec.Id.t() => Element.t()},
           xml_beans: %{String.t() => [SdmapSpring.War.bean()]},
           xml_ids: %{String.t() => String.t()},
-          prefix: String.t()
+          prefix: String.t(),
+          switches: %{atom() => SdmapSpring.Aspects.reach() | nil}
         }
 
   @doc """

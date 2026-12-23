@@ -374,6 +374,42 @@ defmodule SdmapSpring.TestHelper do
     end
   end
 
+  @doc """
+  `input` with a second jar source `boot`: a Spring Boot application with
+  `properties` as its application.properties, which bundles `bundled`, the
+  artifact of a module or libraries, as its libraries.
+  """
+  def in_application(input, bundled, properties \\ "") do
+    boot =
+      SdmapSdk.Element.new("artifact", "boot", "artifact",
+        name: "boot",
+        attributes: %{"layout" => "spring-boot"}
+      )
+
+    libraries =
+      for e <- bundled do
+        SdmapSdk.Element.new("library", "boot", e.attributes["purl"],
+          name: e.name,
+          parent: boot.id,
+          attributes: Map.take(e.attributes, ~w(group artifact version))
+        )
+      end
+
+    entries = [{~c"BOOT-INF/classes/application.properties", properties}]
+    {:ok, {_name, jar}} = :zip.create(~c"boot.jar", entries, [:memory])
+    app = hd(input.sources)
+
+    %{
+      input
+      | sources: [app, %{app | id: "boot"}],
+        elements: [boot | libraries] ++ input.elements,
+        read: fn
+          "boot", "artifact" -> {:ok, jar}
+          source, item -> input.read.(source, item)
+        end
+    }
+  end
+
   @doc "An analyzer input with the sample app as jar source `app`."
   def input(bytes \\ fixture(), elements \\ jar_elements(), options \\ %{}) do
     sha = SdmapSpec.Id.digest(bytes)
