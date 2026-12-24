@@ -97,7 +97,7 @@ defmodule SdmapSpring.Events do
   """
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
-  alias SdmapSpring.{Data, EventFlow, Java}
+  alias SdmapSpring.{Data, EventFlow, Java, Libraries}
 
   @event_listener "org.springframework.context.event.EventListener"
   @transactional "org.springframework.transaction.event.TransactionalEventListener"
@@ -705,6 +705,32 @@ defmodule SdmapSpring.Events do
     case Descriptor.method("(" <> (m.key |> String.split("(", parts: 2) |> List.last())) do
       {:ok, {params, return}} -> {params, return}
       :error -> {[], "void"}
+    end
+  end
+
+  @doc """
+  Adds to the super types of published classes (`super_types/2`, by
+  class) what only the libraries show, read by `above` for the types
+  outside the map (`SdmapSpring.Libraries.above/2`). That is read only if
+  it can matter: a listener takes a type outside the map, and a published
+  class ends at one that says something.
+  """
+  @spec with_libraries(
+          %{String.t() => [String.t()]},
+          Java.t(),
+          [listener()],
+          ([String.t()] -> %{String.t() => [String.t()]})
+        ) :: %{String.t() => [String.t()]}
+  def with_libraries(supers, java, listeners, above) do
+    outside? = &(java.types[&1] == nil and Libraries.library?(&1) and &1 not in @unspecific)
+    ends = for {_event, types} <- supers, t <- types, outside?.(t), uniq: true, do: t
+
+    if ends != [] and Enum.any?(listeners, &outside?.(&1.event)) do
+      found = above.(Enum.sort(ends))
+      more = fn types -> Enum.uniq(types ++ Enum.flat_map(types, &Map.get(found, &1, []))) end
+      Map.new(supers, fn {event, types} -> {event, more.(types)} end)
+    else
+      supers
     end
   end
 

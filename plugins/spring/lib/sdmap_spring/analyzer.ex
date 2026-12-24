@@ -208,6 +208,7 @@ defmodule SdmapSpring.Analyzer do
     Injection,
     Java,
     JaxRs,
+    Libraries,
     Messaging,
     MessagingSetup,
     Resources,
@@ -695,8 +696,7 @@ defmodule SdmapSpring.Analyzer do
 
     callers = CodeValues.callers_of(archive.links)
 
-    {events, event_links, event_warnings, event_facts} =
-      events(java, classes, &class_bytes(archive, &1), callers, archive.elements)
+    {events, event_links, event_warnings, event_facts} = events(java, classes, archive, callers)
 
     archive.step.(13)
 
@@ -1534,13 +1534,18 @@ defmodule SdmapSpring.Analyzer do
   # every class above that is published as a declared type.
   # `heard_across/1` does the same between the sources, with the last part
   # of the result.
-  defp events(java, classes, read, callers, elements) do
+  defp events(java, classes, archive, callers) do
+    {read, elements} = {&class_bytes(archive, &1), archive.elements}
     {deciding, undecided} = Events.deciding_listeners(java, classes, read)
     listeners = Events.listeners(java, classes) ++ deciding
     {publishers, unresolved} = Events.publishers(java, classes, read, callers)
 
     published = publishers |> Enum.map(& &1.event) |> Enum.uniq()
-    supers = Map.new(published, &{&1, Events.super_types(java, &1)})
+
+    supers =
+      published
+      |> Map.new(&{&1, Events.super_types(java, &1)})
+      |> Events.with_libraries(java, listeners, &Libraries.above(archive, &1))
 
     listened =
       for l <- listeners,

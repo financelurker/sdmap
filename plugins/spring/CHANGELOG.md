@@ -22,6 +22,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A listener of a library's class hears the published classes of the
+  library below it. An application that publishes
+  `ContextStartedEvent` and listens to `ApplicationContextEvent` had a
+  channel without a listener, because the map does not hold the classes
+  of libraries. Where a published class, or the class above it, is
+  outside the map and a listener takes a type outside the map, the
+  super class and the interfaces are now read from the class files in
+  the libraries that the archive bundles (`BOOT-INF/lib`, `WEB-INF/lib`),
+  level by level. The files are only parsed. The libraries are searched
+  in the order of their names and the first one with the class counts;
+  classes of the JDK are never looked up, and the number of classes read
+  is bounded.
 - Events that wait in a collection until they are published. An event
   that the code takes out of a collection (the element of a loop,
   `poll()`, `remove()`, `pop()`, `get(i)`) is read as an element of it.
