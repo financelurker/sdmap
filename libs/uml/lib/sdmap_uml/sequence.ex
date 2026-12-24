@@ -1037,8 +1037,8 @@ defmodule SdmapUml.Sequence do
 
   @doc """
   The label of an alternative of a dispatched call: the name of the
-  method's class; for the body of a lambda (a synthetic method named
-  `lambda$…`, see `implementations/2`), the class, `λ` and the first line
+  method's class; for the body of a lambda (a synthetic method, but no bridge, see
+  `implementations/2`), the class, `λ` and the first line
   of its code, if its control flow has lines, such as `Client λ:12`, since
   a class may hold several lambdas.
   """
@@ -1060,7 +1060,7 @@ defmodule SdmapUml.Sequence do
   end
 
   defp lambda_body?(method),
-    do: synthetic?(method) and String.contains?(method.key, "#lambda$")
+    do: synthetic?(method) and "bridge" not in method.attributes["access"]
 
   # The called method of a dispatched call with its class, such as
   # `Greeting.greet()`.

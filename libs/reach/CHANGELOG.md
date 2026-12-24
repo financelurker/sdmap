@@ -43,5 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapReach.Dispatch` tells the body of a lambda by its `access`
+  (`synthetic`), no longer by its name in Java.
 - Renamed the Mix application `sdm_reach` to `sdmap_reach` and its modules from
   `SdmReach` to `SdmapReach`.

@@ -23,7 +23,9 @@ defmodule SdmapJavaArchive.ControlFlow do
         entry per parameter, the constant's text or `null`; and `"this":
         true` for a call on the object that runs the method (`this`) in
         an instance method that never stores to that variable, where the
-        bytecode loads it right before the call's arguments; and
+        bytecode loads it right before the call's arguments;
+        `"constructor": true` for a constructor called outside a `new`
+        (`super(…)`, `this(…)`) or referred to (`Item::new`); and
         `"indirect": true` for a call by reflection, which runs a method
         chosen at run time;
       * `"create"`: a `new` of `"class"`, with `"method"`, the constructor,
@@ -459,8 +461,10 @@ defmodule SdmapJavaArchive.ControlFlow do
   # name; arrays inherit their methods from Object.
   defp call({nil, name, descriptor}), do: call({"java.lang.Object", name, descriptor})
 
-  defp call({class, name, descriptor}),
-    do: %{"kind" => "call", "method" => class <> "#" <> name <> descriptor}
+  defp call({class, name, descriptor}) do
+    node = %{"kind" => "call", "method" => class <> "#" <> name <> descriptor}
+    if name == "<init>", do: Map.put(node, "constructor", true), else: node
+  end
 
   # The calls of the JDK that run a method chosen at run time.
   @reflection [

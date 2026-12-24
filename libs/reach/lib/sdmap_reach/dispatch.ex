@@ -129,6 +129,8 @@ defmodule SdmapReach.Dispatch do
           into: %{},
           do: {{from, kind, point[kind]}, point["beans"]}
 
+    functions = for %Element{type: "function"} = m <- elements, into: %{}, do: {m.key, m}
+
     %{
       by_id: by_id,
       classes: classes,
@@ -137,19 +139,19 @@ defmodule SdmapReach.Dispatch do
       together: together,
       injects: injects,
       points: points,
-      functions: for(%Element{type: "function"} = m <- elements, into: %{}, do: {m.key, m}),
+      functions: functions,
       implementations: implementations,
-      created: created(elements)
+      created: created(functions)
     }
   end
 
   # Where each lambda body is created: the method first by key, and the
   # position of the lambda node in its flow.
-  defp created(elements) do
-    for %Element{type: "function"} = m <- Enum.sort_by(elements, & &1.key),
+  defp created(functions) do
+    for {_key, m} <- Enum.sort_by(functions, &elem(&1, 0)),
         {%{"kind" => "call", "lambda" => true, "method" => key}, i} <-
           Enum.with_index(flow_nodes(m.attributes)),
-        is_binary(key) and String.contains?(key, "#lambda$"),
+        is_map_key(functions, key) and lambda?(functions[key]),
         reduce: %{} do
       acc -> Map.put_new(acc, key, {m, i})
     end
@@ -950,6 +952,5 @@ defmodule SdmapReach.Dispatch do
   defp code?(%Element{attributes: a}),
     do: "abstract" not in Map.get(a, "access", []) and not Map.has_key?(a, "inherited")
 
-  defp lambda?(%Element{key: key, attributes: a}),
-    do: String.contains?(key, "#lambda$") or "synthetic" in Map.get(a, "access", [])
+  defp lambda?(%Element{attributes: a}), do: "synthetic" in Map.get(a, "access", [])
 end

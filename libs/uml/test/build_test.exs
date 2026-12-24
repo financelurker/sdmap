@@ -918,7 +918,7 @@ defmodule SdmapUml.BuildTest do
       list = method(owners, "list")
       find_m = method(owners, "find")
       check = method(owners, "check", attributes: %{"access" => ["private"]})
-      init = method(owners, "<init>")
+      init = method(owners, "<init>", attributes: %{"kind" => "constructor"})
       endpoint = element("operation", "http - GET /owners", parent: a.id, name: "GET /owners")
 
       bean =

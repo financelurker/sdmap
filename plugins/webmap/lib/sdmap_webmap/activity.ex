@@ -411,7 +411,7 @@ defmodule SdmapWebmap.Activity do
     for {key, %SdmapSdk.Element{type: "function"} = m} <- by_key,
         [class, _] = String.split(key, "#", parts: 2),
         class =~ ~r/\$\d+$/,
-        not String.contains?(key, "#<init>("),
+        m.attributes["kind"] != "constructor",
         not synthetic?(m),
         reduce: %{} do
       acc -> Map.update(acc, class, [m], &[m | &1])
@@ -1377,7 +1377,7 @@ defmodule SdmapWebmap.Activity do
     key = text(n["method"])
     body = env.by_key[key]
 
-    if lambda_body?(key, body),
+    if lambda_body?(body),
       do: lambda(line(n), body, env, own),
       else: called(n, key, body, env, own)
   end
@@ -1392,7 +1392,7 @@ defmodule SdmapWebmap.Activity do
   defp called(n, key, target, env, own) do
     case SdmapUml.Prepare.step(key, Map.get(env, :builders, %{})) do
       nil -> plain_call(n, key, target, env, own)
-      prepared -> prepare(line(n), call_label(key, target, env), prepared)
+      prepared -> prepare(line(n), call_label(n, key, target, env), prepared)
     end
   end
 
@@ -1439,11 +1439,9 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  # A lambda's body is a synthetic method, named `lambda$…` by javac; a
-  # method reference names any other method.
-  defp lambda_body?(key, body) do
-    String.contains?(key, "#lambda$") or (body != nil and synthetic?(body))
-  end
+  # A lambda's body is a synthetic method; a method reference names any
+  # other method.
+  defp lambda_body?(body), do: body != nil and synthetic?(body)
 
   defp lambda(line, body, env, own) do
     helper = lambda_body(body, env, own)
@@ -1452,8 +1450,6 @@ defmodule SdmapWebmap.Activity do
   end
 
   # Why a lambda body of the application does not open.
-  defp lambda_end(nil), do: "unresolved"
-
   defp lambda_end(%SdmapSdk.Element{attributes: attributes}),
     do: if(is_map(Map.get(attributes, "control_flow")), do: "not opened", else: "no code")
 
@@ -1606,14 +1602,16 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  defp call(target, key, line, env, own) do
+  defp call(node, target, key, env, own) do
+    line = line(node)
+
     case target && env.numbers[target.id] do
       nil ->
         helper = helper(target, env, own)
 
         fold(
           line,
-          call_label(key, target, env),
+          call_label(node, key, target, env),
           [],
           helper,
           leaving(target, env),
@@ -1631,13 +1629,14 @@ defmodule SdmapWebmap.Activity do
   # an action of that bean, also where the bean inherits the method from
   # a class that is no bean: that action opens the method's activity in
   # the class's file.
-  defp call(target, key, line, env, own, class) do
+  defp call(node, target, key, env, own, class) do
+    line = line(node)
     bean = class_bean(class, env)
     n = env.numbers[target.id]
 
     cond do
       bean == nil or bean == own or n == nil ->
-        named_call(target, key, line, env, own, class)
+        named_call(node, target, key, env, own, class)
 
       match?({:class, _, _}, helper = helper(target, env, own)) ->
         {:action, line, name_of(bean, env) <> "." <> target.name, n, leaving(target, env),
@@ -1661,14 +1660,14 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  defp named_call(target, key, line, env, own, class) do
+  defp named_call(node, target, key, env, own, class) do
     name =
       case class_bean(class, env) do
         nil -> SdmapReach.Dispatch.class_name(env.dispatch, class)
         bean -> name_of(bean, env)
       end
 
-    case call(target, key, line, env, own) do
+    case call(node, target, key, env, own) do
       {:action, l, _label, n, effects} ->
         {:action, l, name <> "." <> target.name, n, effects}
 
@@ -1696,28 +1695,26 @@ defmodule SdmapWebmap.Activity do
   # call that the map knows no target of is called like any other method,
   # with its effects and where it ends.
   defp dispatch(true, n, %SdmapSdk.Element{} = target, key, env, own) do
-    line = line(n)
-
     case targets(target, n, env) do
       [] ->
-        call(target, key, line, env, own)
+        call(n, target, key, env, own)
 
       [{class, m}] when class != nil ->
         if class.id == m.parent,
-          do: call(m, m.key, line, env, own),
-          else: call(m, m.key, line, env, own, class)
+          do: call(n, m, m.key, env, own),
+          else: call(n, m, m.key, env, own, class)
 
       targets ->
         branches =
           for {class, m} <- targets,
-              do: {branch_label(class, m, env), branch_node(class, m, line, env, own)}
+              do: {branch_label(class, m, env), branch_node(n, class, m, env, own)}
 
-        {:dispatch, line, call_label(key, target, env), branches}
+        {:dispatch, line(n), call_label(n, key, target, env), branches}
     end
   end
 
   defp dispatch(_dispatch?, n, target, key, env, own) do
-    case {n, call(target, key, line(n), env, own)} do
+    case {n, call(n, target, key, env, own)} do
       {%{"indirect" => true}, {:fold, line, names, reaches, [{label, helper, effects, _}], p}} ->
         {:fold, line, names, reaches, [{label, helper, effects, "reflection"}], p}
 
@@ -1745,10 +1742,10 @@ defmodule SdmapWebmap.Activity do
   # A branch of a dispatched call: a call of the method on an object of
   # the class, or the body of a lambda that implements the called method,
   # as a lambda.
-  defp branch_node(nil, method, line, env, own), do: lambda(line, method, env, own)
+  defp branch_node(n, nil, method, env, own), do: lambda(line(n), method, env, own)
 
-  defp branch_node(class, method, line, env, own),
-    do: call(method, method.key, line, env, own, class)
+  defp branch_node(n, class, method, env, own),
+    do: call(n, method, method.key, env, own, class)
 
   defp branch_label(nil, method, env), do: class_label(method, env)
 
@@ -1797,7 +1794,7 @@ defmodule SdmapWebmap.Activity do
 
         fold(
           line,
-          call_label(target.key, target, env),
+          call_label(%{}, target.key, target, env),
           [],
           helper,
           leaving(target, env),
@@ -1817,8 +1814,9 @@ defmodule SdmapWebmap.Activity do
 
   defp name_of(number, env), do: env.by_id[env.ids[number]].name
 
-  # "Class.method()" of a call of a method that the map does not show.
-  defp call_label(key, target, env) do
+  # "Class.method()" of the call `node` of a method that the map does not
+  # show, "new Class()" of a constructor.
+  defp call_label(node, key, target, env) do
     {class, method} =
       case String.split(key, "#", parts: 2) do
         [c, m] -> {c, m |> String.split("(", parts: 2) |> hd()}
@@ -1826,16 +1824,19 @@ defmodule SdmapWebmap.Activity do
       end
 
     class = owner_key(target, env) || class
-    if target == nil and hidden?(class, env), do: @hidden, else: method_label(class, method)
-  end
 
-  defp method_label(class, method) do
-    case method do
-      "<init>" -> "new " <> simple(class) <> "()"
-      "" -> simple(class)
-      m -> simple(class) <> "." <> m <> "()"
+    cond do
+      target == nil and hidden?(class, env) -> @hidden
+      constructor?(node, target) -> "new " <> simple(class) <> "()"
+      method == "" -> simple(class)
+      true -> simple(class) <> "." <> method <> "()"
     end
   end
+
+  defp constructor?(node, target),
+    do:
+      node["constructor"] == true or
+        (target != nil and target.attributes["kind"] == "constructor")
 
   defp owner_key(%{parent: parent}, env) when is_binary(parent) do
     case env.by_id[parent] do
@@ -2311,7 +2312,7 @@ defmodule SdmapWebmap.Activity do
   defp chip(%{"method" => key} = n, env, own) do
     target = env.by_key[key]
 
-    if lambda_body?(key, target) do
+    if lambda_body?(target) do
       {:lambda, line, helper, effects, ends} = lambda(line(n), target, env, own)
       {"λ" <> if(line, do: ":#{line}", else: ""), helper, effects, ends}
     else
@@ -2412,7 +2413,7 @@ defmodule SdmapWebmap.Activity do
     body = env.by_key[key]
 
     cond do
-      n["lambda"] == true and lambda_body?(key, body) ->
+      n["lambda"] == true and lambda_body?(body) ->
         {:lambda, line, helper, effects, ends} = lambda(line(n), body, env, own)
 
         %{
@@ -2479,10 +2480,11 @@ defmodule SdmapWebmap.Activity do
   defp body_calls(%SdmapSdk.Element{attributes: %{"control_flow" => %{"nodes" => nodes}}}, env)
        when is_list(nodes) do
     nodes
-    |> Enum.filter(&(&1["kind"] == "call" and &1["lambda"] != true and is_binary(&1["method"])))
-    |> Enum.map(& &1["method"])
-    |> Enum.filter(&own_code?(&1 |> String.split("#") |> hd(), env))
-    |> Enum.map(&call_label(&1, env.by_key[&1], env))
+    |> Enum.filter(
+      &(&1["kind"] == "call" and &1["lambda"] != true and is_binary(&1["method"]) and
+          own_code?(&1["method"] |> String.split("#") |> hd(), env))
+    )
+    |> Enum.map(&call_label(&1, &1["method"], env.by_key[&1["method"]], env))
     |> Enum.uniq()
     |> Enum.take(3)
     |> Enum.join(", ")

@@ -287,6 +287,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Activities tell constructors and lambda bodies by the attributes of the
+  map, no longer by their names in Java. A map of an earlier version shows
+  a call of a constructor outside the map by its name until it is built
+  again.
 - Activities read what a language writes as several nodes from the
   attribute `steps`, and the call that gets a lambda from the data flow,
   instead of rules for Java. Lambdas in Erlang and Elixir now stand at

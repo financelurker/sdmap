@@ -214,9 +214,9 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
 - `impact ELEMENT`: what a method or a contract sets off and what sets it
   off, as Markdown over the whole map, without the decisions and without
   a depth. Each section shows only if it has items. `element` names it
-  with its stereotype (`«bean» OrderService`, `«sql» inventory`: the
-  technology of a contract, the kind of a part of the user interface, or
-  the type) and its source. `triggered by` lists the entries of the map
+  with its stereotype (`«service» OrderService`, `«sql» inventory`: the
+  technology of a contract, the kind of a part of the user interface, the
+  stereotypes of a component, or the type) and its source. `triggered by` lists the entries of the map
   (those `entries` lists) from which the element can be reached, other
   than the element itself; a message channel that no code of the map
   sends to says `(no publisher in the map)`. `effects` lists the

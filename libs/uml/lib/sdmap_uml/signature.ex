@@ -28,9 +28,9 @@ defmodule SdmapUml.Signature do
       "find(id: long): Optional<Owner>"
   """
   @spec label(SdmapSdk.Element.t()) :: String.t()
-  def label(%{type: "function", name: name, key: key, attributes: a}) when is_map(a) do
+  def label(%{type: "function", name: name, attributes: a}) when is_map(a) do
     case String.split(name, "(", parts: 2) do
-      [simple, _] -> simple <> "(" <> parameters(a) <> ")" <> result(key, a)
+      [simple, _] -> simple <> "(" <> parameters(a) <> ")" <> result(a)
       [_] -> name
     end
   end
@@ -54,11 +54,11 @@ defmodule SdmapUml.Signature do
     end)
   end
 
-  defp result(key, a) do
+  defp result(a) do
     returns = a["returns"]
 
     cond do
-      String.contains?(key, "#<init>(") -> ""
+      a["kind"] == "constructor" -> ""
       returns in [nil, "void", "?"] or not is_binary(returns) -> ""
       true -> ": " <> Build.simple_type(string(a["generic_returns"]) || returns)
     end

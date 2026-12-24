@@ -405,7 +405,10 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     helper = fixture_method(clinic, "check()", "private", %{"control_flow" => check_flow()})
 
     lambda =
-      fixture_method(clinic, "lambda$check$0()", "private", %{"control_flow" => lambda_flow()})
+      fixture_method(clinic, "lambda$check$0()", "private", %{
+        "access" => ["private", "synthetic"],
+        "control_flow" => lambda_flow()
+      })
 
     owner_methods =
       for i <- 1..30 do

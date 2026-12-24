@@ -937,7 +937,7 @@ defmodule SdmapUml.Build do
     for m <- Map.get(full.children, c.id, []),
         m.type == "function",
         "synthetic" not in Map.get(m.attributes, "access", []),
-        not String.contains?(m.key, "#<clinit>("),
+        m.attributes["kind"] != "static_initializer",
         do: m
   end
 
@@ -1064,7 +1064,7 @@ defmodule SdmapUml.Build do
       for m <- Map.get(children, c.id, []),
           m.type == "function",
           "synthetic" not in Map.get(m.attributes, "access", []),
-          not String.contains?(m.key, "#<clinit>("),
+          m.attributes["kind"] != "static_initializer",
           do: m
 
     # Plain getters and setters are the state of the class, not its
@@ -1163,7 +1163,7 @@ defmodule SdmapUml.Build do
   defp operation(m, class, package) do
     a = m.attributes
     access = Map.get(a, "access", [])
-    constructor? = String.contains?(m.key, "#<init>(")
+    constructor? = a["kind"] == "constructor"
 
     %Member{
       element: m.id,

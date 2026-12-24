@@ -132,6 +132,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap query impact` names a component by its stereotypes from the map
+  (`«service» OrderService`, `«gen_server» Cart`), no longer `«bean»`.
 - `bin/sdmap` starts the VM with a binary heap of at least 8 MiB per
   process (`+hmbs`), so that a process that keeps more binaries than the
   VM's default allows is no longer collected in full at every garbage

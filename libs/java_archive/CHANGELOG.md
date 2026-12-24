@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.ControlFlow` marks calls of and references to
+  constructors with `constructor: true`.
 - `SdmapJavaArchive.Containers`: which generic types of a table the code of
   an artifact names, for the attribute `containers` of the specification.
 - `SdmapJavaArchive.Steps`: the steps `iteration` and `mechanics` of a

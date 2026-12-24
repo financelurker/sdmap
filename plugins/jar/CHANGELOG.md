@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `constructor: true` on the nodes of a control flow that call or refer to
+  a constructor.
 - The attribute `containers` of an artifact: what the collections, maps,
   `Optional`, `Stream` and futures of the JDK that its code names hold.
 - Every file that an artifact ships besides its classes is a
