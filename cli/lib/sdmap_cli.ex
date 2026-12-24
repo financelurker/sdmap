@@ -451,7 +451,9 @@ defmodule SdmapCli do
   end
 
   defp command("acquire", opts), do: steps(opts, &acquire(&1, config_path(opts)))
-  defp command("build", opts), do: steps(opts, &build(&1, config_path(opts), opts))
+
+  defp command("build", opts),
+    do: opts |> steps(&build(&1, config_path(opts), opts)) |> replace_outdated_server(opts)
 
   defp command("run", opts) do
     steps(opts, fn steps ->
@@ -460,6 +462,7 @@ defmodule SdmapCli do
         code -> max(code, build(steps, config_path(opts), opts))
       end
     end)
+    |> replace_outdated_server(opts)
   end
 
   defp command("clean", opts) do
@@ -471,6 +474,29 @@ defmodule SdmapCli do
         do: "nothing to remove",
         else: "removed " <> Enum.join(report.removed, ", ")
     end)
+  end
+
+  # After an update of SDMap, a map server that still runs would answer from
+  # the map of the old one. Returns the exit code of the build.
+  defp replace_outdated_server(2, _opts), do: 2
+
+  defp replace_outdated_server(code, opts) do
+    case SdmapCli.MapServer.replace_outdated(config_path(opts), plugins()) do
+      :replaced ->
+        IO.puts(:stderr, "note: the map server now runs this version of SDMap")
+
+      :stopped ->
+        IO.puts(
+          :stderr,
+          "warning: the map server of another version of SDMap is no longer used, and no new " <>
+            "one could be started: sdmap map-server start [outdated_map_server]"
+        )
+
+      _current_or_asked ->
+        :ok
+    end
+
+    code
   end
 
   defp config_path(opts), do: Keyword.get(opts, :config, "sdmap.json")

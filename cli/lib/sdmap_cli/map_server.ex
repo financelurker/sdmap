@@ -9,7 +9,7 @@ defmodule SdmapCli.MapServer do
 
   **Files** in the cache directory of the configuration:
 
-      map-server.state   port=…, token=…, pid=…, config=… (mode 0600)
+      map-server.state   port=…, token=…, pid=…, config=…, code=… (mode 0600)
       map-server.log     the server's log, when started by `start`
 
   **Connection.** The server listens on `127.0.0.1` only, on a port the
@@ -30,13 +30,24 @@ defmodule SdmapCli.MapServer do
   closes, so a client in Bash can read the lines with `read` and the rest
   with `cat` (see `cli/shell/sdmap.sh`).
 
+  **Updates.** `code` in the state file is a digest of the code the server
+  runs; `idle_timeout` and `max_memory` are its options, if set. A server of
+  an older SDMap never finds the map that a newer one builds, so
+  `sdmap build` and `sdmap run` stop it and start a new one with the same
+  options (`replace_outdated/2`), one after the other, so that only one map
+  is in memory. Meanwhile commands run without a server, then wait until the
+  new one has loaded the map. With the container image, the shell function
+  does it, since a build in a container cannot. A server also stops by
+  itself once the state file is no longer its own, for one that a build
+  could not reach.
+
   Answers are the same bytes as without the server; an answer from a stale
   map (see `SdmapCore.MapServer`) says so on standard error.
   """
 
   require Logger
 
-  alias SdmapCore.{Config, MapServer}
+  alias SdmapCore.{Config, MapCache, MapServer}
   alias SdmapCore.Query.Index
 
   @protocol "SDM1"
@@ -47,6 +58,7 @@ defmodule SdmapCli.MapServer do
   @max_request 65_536
   @request_timeout 10_000
   @start_timeout 600_000
+  @check_interval 60_000
 
   @doc "The exit code that tells the client to run the command itself."
   @spec unsupported() :: pos_integer()
@@ -142,25 +154,32 @@ defmodule SdmapCli.MapServer do
 
   # Starts `serve` in the background, then waits until the map is loaded.
   defp start(config, config_path, opts) do
-    case executable() do
-      {:ok, sdmap} ->
-        File.mkdir_p!(config.cache_dir)
-        log = Path.join(config.cache_dir, @log_file)
-        args = ["map-server", "serve", "--config", config_path] ++ serve_options(opts)
-
-        {_, 0} =
-          System.cmd("sh", [
-            "-c",
-            ~s(sdmap="$1"; log="$2"; shift 2; nohup "$sdmap" "$@" >>"$log" 2>&1 </dev/null &),
-            "sh",
-            sdmap,
-            log | args
-          ])
-
+    case spawn_server(config, config_path, opts) do
+      {:ok, _pid, log} ->
         await_ready(config, config_path, log)
 
       :error ->
         error("sdmap map-server start needs the sdmap release; use sdmap map-server serve")
+    end
+  end
+
+  # Runs `sdmap map-server serve` in the background; its process id and log.
+  defp spawn_server(config, config_path, opts) do
+    with {:ok, sdmap} <- executable() do
+      File.mkdir_p!(config.cache_dir)
+      log = Path.join(config.cache_dir, @log_file)
+      args = ["map-server", "serve", "--config", config_path] ++ serve_options(opts)
+
+      {pid, 0} =
+        System.cmd("sh", [
+          "-c",
+          ~s(sdmap="$1"; log="$2"; shift 2; nohup "$sdmap" "$@" >>"$log" 2>&1 </dev/null & echo $!),
+          "sh",
+          sdmap,
+          log | args
+        ])
+
+      {:ok, String.trim(pid), log}
     end
   end
 
@@ -254,7 +273,11 @@ defmodule SdmapCli.MapServer do
       port: port
     }
 
-    write_state(config, port: port, token: token, pid: System.pid(), config: config_path)
+    write_state(
+      config,
+      [port: port, token: token, pid: System.pid(), config: config_path, code: code(plugins)] ++
+        Keyword.take(opts, [:idle_timeout, :max_memory])
+    )
 
     System.trap_signal(:sigterm, fn ->
       send(main, :stop)
@@ -264,8 +287,10 @@ defmodule SdmapCli.MapServer do
     spawn_link(fn -> accept(listen, context) end)
     Logger.info("map server listening on 127.0.0.1:#{port} for #{config_path}")
     watch_memory(server, opts[:max_memory], main)
-    code = loop(server, opts[:idle_timeout])
-    forget(config)
+    interval = Keyword.get(opts, :check_interval, @check_interval)
+    code = loop(server, opts[:idle_timeout], interval, fn -> own_state?(config, token) end)
+    # Another server may have started since.
+    if own_state?(config, token), do: forget(config)
     code
   end
 
@@ -284,18 +309,24 @@ defmodule SdmapCli.MapServer do
     end)
   end
 
-  defp loop(server, idle_timeout) do
+  defp loop(server, idle_timeout, interval, own_state?) do
     receive do
       :stop -> 0
       {:stop, code} -> code
     after
-      60_000 ->
-        if idle_timeout && idle_timeout > 0 &&
-             MapServer.status(server).idle_s >= idle_timeout * 60 do
-          Logger.info("no request for #{idle_timeout} min; stopping")
-          0
-        else
-          loop(server, idle_timeout)
+      interval ->
+        cond do
+          not own_state?.() ->
+            Logger.info("the state file is gone or of another server; stopping")
+            0
+
+          idle_timeout && idle_timeout > 0 &&
+              MapServer.status(server).idle_s >= idle_timeout * 60 ->
+            Logger.info("no request for #{idle_timeout} min; stopping")
+            0
+
+          true ->
+            loop(server, idle_timeout, interval, own_state?)
         end
     end
   end
@@ -529,21 +560,30 @@ defmodule SdmapCli.MapServer do
   end
 
   defp read_state(config) do
-    with {:ok, text} <- File.read(state_path(config)) do
-      values =
-        for line <- String.split(text, "\n", trim: true),
-            [k, v] = String.split(line, "=", parts: 2),
-            into: %{},
-            do: {k, v}
-
-      with %{"port" => port, "token" => token} <- values,
-           {port, ""} <- Integer.parse(port) do
-        {:ok, port, token}
-      else
-        _ -> :error
-      end
+    with {:ok, %{"port" => port, "token" => token}} <- read_values(config),
+         {port, ""} <- Integer.parse(port) do
+      {:ok, port, token}
+    else
+      _ -> :error
     end
   end
+
+  defp read_values(config) do
+    with {:ok, text} <- File.read(state_path(config)) do
+      {:ok,
+       for(
+         line <- String.split(text, "\n", trim: true),
+         [k, v] <- [String.split(line, "=", parts: 2)],
+         into: %{},
+         do: {k, v}
+       )}
+    end
+  end
+
+  defp own_state?(config, token), do: match?({:ok, _port, ^token}, read_state(config))
+
+  # The digest of the code of the command line tool and everything it bundles.
+  defp code(plugins), do: SdmapSpec.Id.value_id(MapCache.code_of([SdmapCli | plugins]))
 
   defp forget(config), do: _ = File.rm(state_path(config))
 
@@ -583,6 +623,72 @@ defmodule SdmapCli.MapServer do
 
     :ok
   end
+
+  @doc """
+  Replaces the map server of the configuration at `config_path` if it runs
+  other code than this SDMap, for `sdmap build` and `sdmap run`: after an
+  update it would go on answering from the map it has (see the module
+  documentation). Waits until the new server has loaded the map.
+
+  `:current`: there is none or it runs this code; `:replaced`; `:asked`:
+  the shell function, which set `SDMAP_MAP_SERVER=shell`, finds `replace=yes`
+  in the state file and does it; `:stopped`: the old one is gone, and no
+  new one could be started.
+  """
+  @spec replace_outdated(Path.t(), [module()]) :: :current | :replaced | :asked | :stopped
+  def replace_outdated(config_path, plugins) do
+    config_path = Path.expand(config_path)
+
+    with {:ok, %Config{cache_dir: dir} = config} when dir != nil <- load_config(config_path),
+         {:ok, values} <- read_values(config),
+         true <- values["code"] != code(plugins) do
+      if System.get_env("SDMAP_MAP_SERVER") == "shell" do
+        File.write!(state_path(config), "replace=yes\n", [:append])
+        :asked
+      else
+        replace(config, config_path, values)
+      end
+    else
+      _ -> :current
+    end
+  end
+
+  defp replace(config, config_path, values) do
+    opts =
+      for key <- [:idle_timeout, :max_memory],
+          {n, ""} <- [Integer.parse(values[Atom.to_string(key)] || "")],
+          do: {key, n}
+
+    running? = call(config, config_path, ["map-server", "status"]) != :unavailable
+    stop_quietly(config_path)
+    forget(config)
+
+    with true <- running?,
+         {:ok, pid, _log} <- spawn_server(config, config_path, opts),
+         true <- loaded?(config, config_path, pid) do
+      :replaced
+    else
+      _ ->
+        stop_quietly(config_path)
+        :stopped
+    end
+  end
+
+  # Waits until the server with this process id has loaded its map.
+  defp loaded?(config, config_path, pid) do
+    wait_until(fn -> state(config, config_path, pid) != "loading" end, @start_timeout)
+    state(config, config_path, pid) == "ready"
+  end
+
+  defp state(config, config_path, pid) do
+    case call(config, config_path, ["map-server", "status"]) do
+      {:ok, {0, "state     " <> state, _err}} -> state |> String.split("\n") |> hd()
+      _ -> if alive?(pid), do: "loading", else: "gone"
+    end
+  end
+
+  defp alive?(pid),
+    do: match?({_, 0}, System.cmd("sh", ["-c", ~s(kill -0 "$1" 2>/dev/null), "sh", pid]))
 
   defp call(config, config_path, argv) do
     with {:ok, port, token} <- read_state(config),

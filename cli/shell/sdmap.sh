@@ -125,9 +125,27 @@ sdmap() {
 
   if [ "$engine" = native ]; then
     _sdmap_native "$dir" "$@"
+  elif [ -f "$dir/sdmap.json" ] && _sdmap_builds "$@"; then
+    "$engine" run "${opts[@]}" -e SDMAP_MAP_SERVER=shell "$image" "$@"
+    code=$?
+    _sdmap_map_server_replace "$engine" "$image" "$dir" "${opts[@]}"
+    return "$code"
   else
     "$engine" run "${opts[@]}" "$image" "$@"
   fi
+}
+
+# Whether this command line builds the map of the sdmap.json found here, so
+# that its map server may have to be replaced.
+_sdmap_builds() {
+  local arg
+  case "${1:-}" in
+    build | run) ;;
+    *) return 1 ;;
+  esac
+  for arg in "$@"; do
+    case "$arg" in --config | --config=*) return 1 ;; esac
+  done
 }
 
 # Whether the map server may answer this command line: query, diagram and
@@ -233,6 +251,34 @@ _sdmap_map_server_start() {
   done
   printf 'sdmap map-server: the map is not loaded after 10 minutes; see: %s logs %s\n' "$engine" "$name" >&2
   return 2
+}
+
+# After a build in a container: if it found that the map server runs other
+# code (it then wrote replace=yes into the state file), restarts the server
+# with the image and the options it had. Arguments: engine, image, project
+# folder, the options of the container run.
+_sdmap_map_server_replace() {
+  local state key value
+  local -a args=()
+  state="$(_sdmap_cache_dir "$3")/map-server.state" || return 0
+  grep -qs '^replace=yes$' "$state" || return 0
+  # The state file of a server that ended without removing it.
+  if ! _sdmap_served "$3" map-server status >/dev/null 2>&1; then
+    rm -f "$state"
+    return 0
+  fi
+  while IFS='=' read -r key value; do
+    case "$key" in
+      idle_timeout) args+=(--idle-timeout "$value") ;;
+      max_memory) args+=(--max-memory "$value") ;;
+    esac
+  done <"$state"
+  if _sdmap_map_server_start "$@" -- map-server restart "${args[@]}" >/dev/null; then
+    printf 'note: the map server now runs this version of SDMap\n' >&2
+  else
+    _sdmap_served "$3" map-server stop >/dev/null 2>&1
+    printf 'warning: the map server of another version of SDMap is no longer used, and no new one could be started: sdmap map-server start [outdated_map_server]\n' >&2
+  fi
 }
 
 # Runs one step of sdmap update, named by $1, with the command that follows.

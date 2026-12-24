@@ -1668,6 +1668,137 @@ defmodule SdmapCliTest do
     refute File.exists?(Path.join(dir, "sdmap/cache/map-server.state"))
   end
 
+  # Runs `sdmap map-server serve` in a task, looking at its state file often.
+  defp serve(config) do
+    Task.async(fn ->
+      ExUnit.CaptureLog.capture_log(fn ->
+        opts = [config: config, check_interval: 20]
+        send(self(), {:code, SdmapCli.MapServer.run("serve", opts, SdmapCli.plugins())})
+      end)
+
+      receive do: ({:code, code} -> code)
+    end)
+  end
+
+  # A release whose bin/sdmap runs the command line with the code under test.
+  defp fake_release(dir) do
+    root = Path.join(dir, "release")
+    sdmap = Path.join(root, "bin/sdmap")
+    File.mkdir_p!(Path.dirname(sdmap))
+    ebin = Path.expand("../../*/ebin", Application.app_dir(:sdmap_cli, "ebin"))
+
+    File.write!(sdmap, """
+    #!/bin/sh
+    exec '#{System.find_executable("elixir")}' -pa '#{ebin}' -e 'SdmapCli.main(System.argv())' -- "$@"
+    """)
+
+    File.chmod!(sdmap, 0o755)
+    System.put_env("RELEASE_ROOT", root)
+    on_exit(fn -> System.delete_env("RELEASE_ROOT") end)
+    sdmap
+  end
+
+  defp state(path) do
+    for line <- path |> File.read!() |> String.split("\n", trim: true),
+        [k, v] = String.split(line, "=", parts: 2),
+        into: %{},
+        do: {k, v}
+  end
+
+  # Makes the running server one of other code; `code` is its new line.
+  defp other_code(state, code),
+    do: File.write!(state, String.replace(File.read!(state), ~r/^code=.*\n/m, code))
+
+  test "a build replaces a map server that runs other code", %{tmp_dir: dir} do
+    config = setup_project(dir)
+    {0, _, _} = run(["run", "--config", config])
+    query = ["query", "entries", "--config", config]
+    without = run(query)
+    state = Path.join(dir, "sdmap/cache/map-server.state")
+    level = Logger.level()
+    release = fake_release(dir)
+
+    try do
+      # The same code: the server goes on.
+      server = serve(config)
+      assert await_server(config) =~ "state     ready"
+      first = state(state)
+      assert first["code"] =~ ~r/^[0-9a-f]{64}$/
+      {0, _, err} = run(["build", "--config", config])
+      refute err =~ "map server"
+      assert state(state) == first
+
+      # Other code: a new one follows, with the options of the old one.
+      other_code(state, "code=other\nidle_timeout=7\nmax_memory=4000\n")
+      {0, _, err} = run(["build", "--config", config])
+      assert err =~ "note: the map server now runs this version of SDMap\n"
+      assert Task.await(server) == 0
+      second = state(state)
+      assert second["token"] != first["token"]
+      assert %{"idle_timeout" => "7", "max_memory" => "4000"} = second
+      assert second["code"] == first["code"]
+      assert run(query) == without
+
+      # So for a server from before the state file named the code.
+      other_code(state, "")
+      {0, _, err} = run(["run", "--config", config])
+      assert err =~ "note: the map server now runs"
+      third = state(state)
+      assert third["token"] != second["token"]
+      assert await_server(config) =~ "state     ready"
+
+      # With the container image, the shell function does it.
+      other_code(state, "code=other\n")
+      System.put_env("SDMAP_MAP_SERVER", "shell")
+      {0, _, err} = run(["build", "--config", config])
+      System.delete_env("SDMAP_MAP_SERVER")
+      refute err =~ "map server"
+      assert %{"replace" => "yes"} = state(state)
+      assert await_server(config) =~ "state     ready"
+
+      # No new one can be started: the old one goes, with a warning.
+      File.rm!(release)
+      {0, _, err} = run(["build", "--config", config])
+      assert err =~ "[outdated_map_server]"
+      refute File.exists?(state)
+      assert run(query) == without
+
+      # A server that does not answer is not replaced.
+      File.write!(state, "port=1\ntoken=x\ncode=other\n")
+      {0, _, err} = run(["build", "--config", config])
+      assert err =~ "[outdated_map_server]"
+      refute File.exists?(state)
+    after
+      System.delete_env("SDMAP_MAP_SERVER")
+      run(["map-server", "stop", "--config", config])
+      Logger.configure(level: level)
+    end
+  end
+
+  test "a map server stops when its state file is gone or of another one", %{tmp_dir: dir} do
+    config = setup_project(dir)
+    {0, _, _} = run(["run", "--config", config])
+    state = Path.join(dir, "sdmap/cache/map-server.state")
+    level = Logger.level()
+
+    try do
+      server = serve(config)
+      assert await_server(config) =~ "state     ready"
+      File.rm!(state)
+      assert Task.await(server) == 0
+
+      server = serve(config)
+      assert await_server(config) =~ "state     ready"
+      other = "port=1\ntoken=other\n"
+      File.write!(state <> ".new", other)
+      File.rename!(state <> ".new", state)
+      assert Task.await(server) == 0
+      assert File.read!(state) == other
+    after
+      Logger.configure(level: level)
+    end
+  end
+
   # Asks the map server of the project in `dir` with _sdmap_served of the
   # shell function; standard error goes through a file.
   defp shell_served(dir, args) do

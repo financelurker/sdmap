@@ -232,6 +232,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- After an update of SDMap, `sdmap build` and `sdmap run` replace a running
+  map server by one of the new version, which loads the new map. It went on
+  answering from the map it had, without a warning. A map server also stops
+  by itself once its `map-server.state` is gone or of another server.
 - The shell function `sdmap` shows the colors of `sdmap query impact` and
   `path` in a terminal while the map server runs, too: it now decides
   `--color auto` itself, as `sdmap` does without the server.

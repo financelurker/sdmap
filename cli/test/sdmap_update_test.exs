@@ -317,4 +317,58 @@ defmodule SdmapUpdateTest do
       assert served(ctx, project, args) == args
     end
   end
+
+  test "a build in a container has its outdated map server replaced", ctx do
+    project = Path.join(ctx.tmp_dir, "project")
+    state = Path.join(project, "sdmap/cache/map-server.state")
+    calls = Path.join(ctx.tmp_dir, "calls")
+    File.mkdir_p!(Path.dirname(state))
+    File.write!(Path.join(project, "sdmap.json"), "{}")
+
+    # The build asks for the new server; the old one removes its state file,
+    # the new one writes its own.
+    File.write!(Path.join(ctx.bin, "podman"), """
+    #!/bin/bash
+    echo "$*" >>'#{calls}'
+    case "$*" in
+      *"SDMAP_MAP_SERVER=shell sdmap build"*) echo "$ASKS" >>'#{state}' ;;
+      *"map-server serve"*) [ -n "$FAILS" ] && exit 1; echo token=new >'#{state}' ;;
+    esac
+    exit 0
+    """)
+
+    served = """
+    _sdmap_served() {
+      [ -z "$GONE" ] && [ -e '#{state}' ] || return 125
+      if [ "$3" = stop ]; then rm '#{state}'; else printf 'state     ready\\n'; fi
+    }
+    """
+
+    build = fn asks, env ->
+      File.write!(state, "port=1\ntoken=old\nidle_timeout=5\n")
+      File.rm(calls)
+      {_, err, 0} = bash(ctx, "#{served}\ncd '#{project}' && sdmap build", [{"ASKS", asks} | env])
+      {err, File.read!(calls)}
+    end
+
+    {"", calls} = build.("", [])
+    refute calls =~ "map-server serve"
+
+    {"note: the map server now runs this version of SDMap\n", calls} = build.("replace=yes", [])
+    assert [_build, _rm, run] = String.split(calls, "\n", trim: true)
+
+    assert run =~
+             ~r/^run -d --rm --name sdmap-map-server-\d+ --network host -v \S+:\/work sdmap map-server serve --idle-timeout 5$/
+
+    assert File.read!(state) == "token=new\n"
+
+    {err, _} = build.("replace=yes", [{"FAILS", "1"}])
+    assert err =~ "[outdated_map_server]"
+    refute File.exists?(state)
+
+    # The state file of a server that is gone.
+    {"", calls} = build.("replace=yes", [{"GONE", "1"}])
+    refute calls =~ "map-server serve"
+    refute File.exists?(state)
+  end
 end
