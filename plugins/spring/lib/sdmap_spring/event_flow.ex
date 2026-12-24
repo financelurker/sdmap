@@ -26,7 +26,14 @@ defmodule SdmapSpring.EventFlow do
       reference has the value the lambda captures, or, as the parameter
       after those, each element of what `forEach` or `ifPresent` is called
       on with it: of a collection built in place (`List.of(...)`), or of
-      one that is a parameter, by what the callers pass.
+      one that is a parameter, by what the callers pass;
+    * an object taken out of a collection (`iterator.next()`, `poll()`,
+      `remove()`, `pop()`, `get(i)`) is an element of it in the same way.
+      Of a collection that is a field of the class, it has, never for
+      sure, the classes of what the methods of the class put into the
+      field (`add`, `addAll`, `offer`, `push`), also what their callers
+      pass; of what a method of the map returns, those of the field that
+      it returns, also as a copy (`new ArrayList<>(events)`).
 
   Callers are followed five levels up. All callers of the method itself
   count; above them, the numbers of callers of the levels, multiplied,
@@ -62,6 +69,12 @@ defmodule SdmapSpring.EventFlow do
     "reactor.core.publisher.Flux#just",
     "reactor.core.publisher.Mono#just"
   ]
+
+  # Calls of the JDK that take an element out of a collection, that put
+  # one or several in, and that copy a collection.
+  @taking ~r/^java\.util\.[\w.]+#((next|poll|pop|remove)\(\)|(get|remove)\(I\))/
+  @putting ~r/^java\.util\.[\w.]+#(add|addAll|offer|push)\(/
+  @copying ~r/^java\.util\.[\w.]+#(copyOf|unmodifiable\w+|iterator)\(/
 
   @typedoc """
   What `sites/4` reads: the code, the ids of the methods that call each
@@ -175,9 +188,80 @@ defmodule SdmapSpring.EventFlow do
       {:class, class, _} -> [site(method, node, class, sure)]
       {:parameter, i} -> from_callers(ctx, method, node, i, depth, seen, &passed/6)
       {:supplied, i} -> from_callers(ctx, method, node, i, depth, seen, &supplied/6)
+      {:taken, from} -> taken(ctx, method, node, from, depth, seen)
       :unknown -> [site(method, node, nil, false)]
     end)
   end
+
+  # An object taken out of the collection `from`: an element of it. Of a
+  # field, and of what a method of the map returns, the code shows what
+  # may be in it, never for sure.
+  defp taken(ctx, method, node, from, depth, seen) do
+    case held(ctx, method, from, {depth, seen}, true) do
+      nil -> elements_placed(collection(from, method), ctx, method, node, depth, seen)
+      [] -> [site(method, node, nil, false)]
+      classes -> for class <- classes, do: site(method, node, class, false)
+    end
+  end
+
+  # The classes of the objects that the collection `origin` of `method`
+  # may hold: for a field of the class, what its methods put into it; for
+  # the result of a method of the map (one level down), what the field
+  # that it returns may hold and what it builds in place. `nil` for any
+  # other collection.
+  defp held(ctx, method, origin, limits, deeper?) do
+    case collection(origin, method) do
+      %{"field" => _, "of" => %{"this" => true}} = field -> put(ctx, method, field, limits)
+      %{"node" => n} when deeper? -> handed_out(ctx, Enum.at(nodes(method), n), limits)
+      _ -> nil
+    end
+  end
+
+  defp handed_out(ctx, %{"kind" => "call", "method" => key}, limits) do
+    with %Element{} = callee <- Java.method(ctx.java, key) do
+      fields =
+        for %{"kind" => "return", "value" => value} <- nodes(callee),
+            class <- held(ctx, callee, value, limits, false) || [],
+            do: class
+
+      Enum.uniq(fields ++ for({class, _} <- returned(ctx, callee, true), do: class))
+    end
+  end
+
+  defp handed_out(_ctx, _node, _limits), do: nil
+
+  # What the methods of the class of `method` put into its field.
+  defp put(ctx, method, field, {depth, seen}) do
+    class = ctx.java.types[hd(String.split(method.key, "#"))]
+
+    for m <- (class && Java.methods(ctx.java, class)) || [],
+        %{"kind" => "call", "method" => key, "on" => ^field, "from" => [_ | _] = from} = call <-
+          nodes(m),
+        key =~ @putting,
+        next = if(key =~ "#addAll(", do: &elements_placed/6, else: &placed/6),
+        %{class: class} <- next.(List.last(from), ctx, m, call, depth, MapSet.put(seen, m.id)),
+        class != nil,
+        uniq: true,
+        do: class
+  end
+
+  # The collection behind an iterator or a copy of it.
+  defp collection(%{"node" => n} = origin, method) do
+    case Enum.at(nodes(method), n) do
+      %{"kind" => "create", "class" => "java.util." <> _, "from" => [copied]} ->
+        collection(copied, method)
+
+      %{"kind" => "call", "method" => key} = call ->
+        if key =~ @copying,
+          do: collection(call["on"] || hd(call["from"] || [nil]), method),
+          else: origin
+
+      _ ->
+        origin
+    end
+  end
+
+  defp collection(origin, _method), do: origin
 
   # The same for an argument whose elements count (a collection that is
   # iterated): where they come from, each of them for sure.
@@ -336,7 +420,8 @@ defmodule SdmapSpring.EventFlow do
   end
 
   # What a value of a method is: classes of objects, each with whether it
-  # is sure, parameters, results of calls on parameters, or unknown.
+  # is sure, parameters, results of calls on parameters, objects taken
+  # out of a collection, or unknown.
   defp values(%{"one_of" => origins}, ctx, method, deeper?),
     do: origins |> Enum.flat_map(&values(&1, ctx, method, deeper?)) |> Enum.uniq()
 
@@ -352,11 +437,14 @@ defmodule SdmapSpring.EventFlow do
 
   defp produced(%{"kind" => "call", "method" => key} = call, ctx, deeper?)
        when not is_map_key(call, "lambda") do
-    case {Java.method(ctx.java, key), call["on"]} do
-      {nil, %{"parameter" => i}} ->
+    case {Java.method(ctx.java, key), call["on"], key =~ @taking} do
+      {nil, on, true} when on != nil ->
+        [{:taken, on}]
+
+      {nil, %{"parameter" => i}, _taking?} ->
         [{:supplied, i}]
 
-      {%Element{}, _on} when deeper? ->
+      {%Element{}, _on, _taking?} when deeper? ->
         ctx |> returned(key) |> Enum.map(&unsure(&1, call["dispatch"] == true))
 
       _ ->
