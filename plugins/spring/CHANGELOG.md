@@ -45,6 +45,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Three more ways to the class of a published event. A string constant
+  (`publishEvent("done")`) is published as `java.lang.String`. An event
+  from a method without code (abstract, or of an interface) has the
+  classes that the methods which implement it in the classes below
+  create and return, each with `heuristic: true` where they differ. An
+  event that is the result of a call which is given one class object
+  (`publishEvent(mapper.map(source, OrderPlaced.class))`) is published
+  with `heuristic: true` as the class of the map with that name, where
+  neither the code nor the declared type of the argument names a class.
+  Before, each of them gave the warning `unresolved_event_type` and no
+  `publishes` link.
 - Listeners whose event class only a `@Bean` method names. A listener
   class with a type parameter (`Adapter<E>` that implements
   `ApplicationListener<E>` or `ApplicationListener<PayloadApplicationEvent<E>>`)

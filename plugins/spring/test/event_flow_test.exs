@@ -133,6 +133,83 @@ defmodule SdmapSpring.EventFlowTest do
     assert sites(elements, outside) == [{"A#outside()V", 3, nil, false}]
   end
 
+  test "a string constant is a String" do
+    a = class("A")
+    text = method(a, "text()V", [call(@publish, [%{"constant" => "\"paid\""}], %{"line" => 4})])
+    null = method(a, "null()V", [call(@publish, [%{"constant" => "null"}], %{"line" => 5})])
+
+    assert sites([a, text], text) == [{"A#text()V", 4, "java.lang.String", true}]
+    assert sites([a, null], null) == [{"A#null()V", 5, nil, false}]
+  end
+
+  test "the result of a method without code is what the methods below it return" do
+    base = class("Base", %{"access" => ["abstract"]})
+    port = class("Port", %{"kind" => "interface", "access" => ["abstract"]})
+    make = method(base, "make()Ljava/lang/Object;", [])
+    load = method(port, "load()Ljava/lang/Object;", [])
+    one = class("One", %{"super" => base.key, "interfaces" => [port.key]})
+    two = class("Two", %{"super" => one.key})
+    a = class("A")
+    from = fn key, more -> [call(key, [], more), call(@publish, [at(0)], %{"line" => 3})] end
+    made = method(a, "made()V", from.(make.key, %{}))
+    loaded = method(a, "loaded()V", from.(load.key, %{"dispatch" => true}))
+
+    elements = [
+      base,
+      port,
+      make,
+      load,
+      one,
+      method(one, "make()Ljava/lang/Object;", [create("Placed"), returns(at(0))]),
+      method(one, "load()Ljava/lang/Object;", [create("Paid"), returns(at(0))]),
+      method(one, "make(I)Ljava/lang/Object;", [create("Other"), returns(at(0))]),
+      two,
+      a,
+      made,
+      loaded
+    ]
+
+    assert sites(elements, made) == [{"A#made()V", 3, "Placed", true}]
+    assert sites(elements, loaded) == [{"A#loaded()V", 3, "Paid", false}]
+
+    # Two classes below return different objects: each may be it.
+    more = elements ++ [method(two, "make()Ljava/lang/Object;", [create("Sent"), returns(at(0))])]
+    expected = [{"A#made()V", 3, "Placed", false}, {"A#made()V", 3, "Sent", false}]
+    assert sites(more, made) == expected
+    assert sites(Enum.reverse(more), made) == expected
+    # No class below implements it.
+    assert sites([base, make, a, made], made) == [{"A#made()V", 3, nil, false}]
+  end
+
+  test "an object made from a class object is a guess, where one class has that name" do
+    a = class("A")
+    mapper = class("Mapper")
+    map = method(mapper, "map(Ljava/lang/Class;)Ljava/lang/Object;", [returns(%{"field" => "x"})])
+    with_class = &%{"arguments" => [nil, &1 <> ".class"]}
+    from = fn key, more -> [call(key, [], more), call(@publish, [at(0)], %{"line" => 3})] end
+    inner = class("Outer$Inner")
+
+    guesses = fn name, key, more ->
+      m = method(a, "run()V", from.(key, with_class.(name)))
+      artifact = Element.new("artifact", "app", "app")
+      java = Java.index(artifact, [artifact, a, mapper, map, class("Placed"), inner, m | more])
+      [publish] = Enum.filter(m.attributes["control_flow"]["nodes"], &(&1["method"] == @publish))
+
+      for s <- EventFlow.sites(EventFlow.context(java, %{}), m, publish, 0),
+          do: {s.class, s[:guess]}
+    end
+
+    assert guesses.("Placed", map.key, []) == [{nil, @p <> "Placed"}]
+
+    assert guesses.("Outer.Inner", "org.x.Mapper#map(Ljava/lang/Class;)Ljava/lang/Object;", []) ==
+             [{nil, inner.key}]
+
+    # A class outside the map, and a name that two classes of the map have.
+    assert guesses.("String", map.key, []) == [{nil, nil}]
+    other = Element.new("unit", "app", "io.sdmap.other.Placed", attributes: %{"kind" => "class"})
+    assert guesses.("Placed", map.key, [other]) == [{nil, nil}]
+  end
+
   test "a parameter has what each caller passes, at the caller's call" do
     bus = class("Bus")
     publish = publisher(bus)

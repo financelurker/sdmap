@@ -12,11 +12,13 @@ defmodule SdmapSpring.EventFlow do
 
     * an object the method creates (`new OrderPlaced(...)`) has its class;
       a `PayloadApplicationEvent` that it creates stands for its payload;
+      a string constant is a `String`;
     * one of several values (`ok ? new A() : new B()`) has each of their
       classes, none of them for sure;
     * the result of a call of a method of the map has the classes of the
       objects that method creates and returns, for sure unless the call is
-      dispatched;
+      dispatched; of a method without code (abstract, or of an interface),
+      those that the methods which implement it in the classes below return;
     * a parameter of the method has what each caller passes. The place is
       then the caller's call, also where it names a method further up that
       the method overrides or implements (not for sure then), and in other
@@ -40,7 +42,10 @@ defmodule SdmapSpring.EventFlow do
   count; above them, the numbers of callers of the levels, multiplied,
   must stay within 2500 (two levels of 50 callers each, or more levels of
   fewer). A called method is followed one level down. Where that ends,
-  the place has no class.
+  the place has no class. A place without a class has a `guess` where the
+  object is the result of a call that is given one class object
+  (`mapper.map(source, OrderPlaced.class)`) and one class of the map has
+  that name: the caller decides whether it counts.
 
   `handed/3` finds the same for a method reference (`events::publishEvent`)
   by what it is handed. `returned/3` finds it for what a method returns,
@@ -92,9 +97,11 @@ defmodule SdmapSpring.EventFlow do
   @typedoc """
   A place where the object is passed: the method, the line of its call,
   and the class of the object with whether it is sure, or `nil` if the
-  class is not known.
+  class is not known. There, `guess` is the class that a call names which
+  makes the object from a class object (`mapper.map(source, X.class)`).
   """
   @type site :: %{
+          optional(:guess) => String.t(),
           method: Element.t(),
           line: pos_integer() | nil,
           class: String.t() | nil,
@@ -188,6 +195,7 @@ defmodule SdmapSpring.EventFlow do
 
     Enum.flat_map(values, fn
       {:class, class, _} -> [site(method, node, class, sure)]
+      {:guess, class} -> [method |> site(node, nil, false) |> Map.put(:guess, class)]
       {:parameter, i} -> from_callers(ctx, method, node, i, depth, seen, &passed/6)
       {:supplied, i} -> from_callers(ctx, method, node, i, depth, seen, &supplied/6)
       {:taken, from} -> taken(ctx, method, node, from, depth, seen)
@@ -429,6 +437,10 @@ defmodule SdmapSpring.EventFlow do
 
   defp values(%{"parameter" => i}, _ctx, _method, _deeper?), do: [{:parameter, i}]
 
+  # A string constant is a `String`.
+  defp values(%{"constant" => "\"" <> _}, _ctx, _method, _deeper?),
+    do: [{:class, "java.lang.String", true}]
+
   # An event that the code wraps itself stands for its payload:
   # `new PayloadApplicationEvent<>(source, payload)`.
   defp values(%{"node" => n}, ctx, method, deeper?) do
@@ -461,27 +473,61 @@ defmodule SdmapSpring.EventFlow do
       _ ->
         [:unknown]
     end
+    |> guessed(call, ctx)
   end
 
   defp produced(_node, _ctx, _deeper?), do: [:unknown]
+
+  # A result that the code says nothing about, of a call that is given one
+  # class object (`mapper.map(source, OrderPlaced.class)`): a guess, where
+  # one class of the map has the name that the source writes there.
+  defp guessed([:unknown], %{"arguments" => arguments}, ctx) do
+    with [name] <- for(a when is_binary(a) <- arguments, String.ends_with?(a, ".class"), do: a),
+         [class] <- for({key, _} <- ctx.java.types, simple(key) <> ".class" == name, do: key) do
+      [{:guess, class}]
+    else
+      _ -> [:unknown]
+    end
+  end
+
+  defp guessed(values, _call, _ctx), do: values
+
+  defp simple(key), do: key |> String.split(".") |> List.last() |> String.replace("$", ".")
 
   # A dispatched call may reach another method than the one it names.
   defp unsure({:class, class, _}, true), do: {:class, class, false}
   defp unsure(value, _dispatch?), do: value
 
-  # What a method of the map returns, as far as it creates it.
+  # What a method of the map returns, as far as it creates it; a method
+  # without code (abstract, or of an interface), what the methods that
+  # implement it in the classes below return.
   defp returned(ctx, key) do
     with %Element{} = method <- Java.method(ctx.java, key),
          [_ | _] = found <-
            for(
-             %{"kind" => "return", "value" => origin} <- nodes(method),
-             value <- values(origin, ctx, method, false),
+             m <- bodies(ctx.java, method),
+             %{"kind" => "return", "value" => origin} <- nodes(m),
+             value <- values(origin, ctx, m, false),
              uniq: true,
              do: if(match?({:class, _, _}, value), do: value, else: :unknown)
            ) do
       found
     else
       _ -> [:unknown]
+    end
+  end
+
+  defp bodies(java, method) do
+    [owner, signature] = String.split(method.key, "#", parts: 2)
+
+    if nodes(method) == [] do
+      for {_key, type} <- java.types,
+          Enum.any?(tl(Java.hierarchy(java, type)), &(&1.key == owner)),
+          m <- Java.methods(java, type),
+          Java.signature(m) == signature,
+          do: m
+    else
+      [method]
     end
   end
 
