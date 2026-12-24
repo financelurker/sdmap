@@ -228,6 +228,91 @@ defmodule SdmapSpring.EventListenersTest do
            ]
   end
 
+  test "a bean method that returns forPayload of a lambda makes its target the listener" do
+    config = class("Config", %{})
+    lambda = method(config, "lambda$sent$0(L#{String.replace(@p, ".", "/")}Sent;)V")
+    wrap = @application_listener <> "#forPayload(Ljava/util/function/Consumer;)L"
+    payload = "org.springframework.context.PayloadApplicationEvent<#{@p}Sent>"
+
+    wrapped = fn name, call ->
+      nodes = [%{"kind" => "call", "lambda" => true, "method" => lambda.key}, call]
+      bean = handing_out(config, name, payload, nodes)
+      returns = %{"kind" => "return", "value" => %{"node" => 1}}
+      put_in(bean.attributes["control_flow"]["nodes"], nodes ++ [returns])
+    end
+
+    elements = [
+      config,
+      lambda,
+      wrapped.("sent", %{"kind" => "call", "method" => wrap, "from" => [%{"node" => 0}]}),
+      # Another method wraps the lambda; forPayload of something else.
+      wrapped.("other", %{"kind" => "call", "method" => "x.Y#of()V", "from" => [%{"node" => 0}]}),
+      wrapped.("open", %{"kind" => "call", "method" => wrap, "from" => [%{"parameter" => 0}]})
+    ]
+
+    assert listeners(elements) == [{"Config#lambda$sent$0(Lio/sdmap/listen/Sent;)V", "Sent"}]
+  end
+
+  test "a lambda or a method reference that the code adds as a listener listens" do
+    registrar = class("Registrar", %{})
+    handler = class("Handler", %{})
+    slashed = String.replace(@p, ".", "/")
+    lambda = method(registrar, "lambda$new$0(Ljava/lang/String;L#{slashed}Placed;)V")
+    handle = method(handler, on("Paid"))
+
+    wrapped =
+      method(handler, "wrapped(Lorg/springframework/context/PayloadApplicationEvent;)V", %{
+        "generic_parameters" => ["org.springframework.context.PayloadApplicationEvent<#{@p}Sent>"]
+      })
+
+    add = &"#{&1}#addApplicationListener(L#{String.replace(@application_listener, ".", "/")};)V"
+    hand = &%{"kind" => "call", "lambda" => true, "method" => &1}
+
+    adding = fn name, nodes ->
+      method(registrar, name <> "()V", %{"control_flow" => %{"nodes" => nodes}})
+    end
+
+    context = "org.springframework.context.ConfigurableApplicationContext"
+    multicaster = "org.springframework.context.event.ApplicationEventMulticaster"
+
+    elements = [
+      registrar,
+      lambda,
+      handler,
+      handle,
+      wrapped,
+      adding.("lambda", [
+        hand.(lambda.key),
+        %{"kind" => "call", "method" => add.(context), "from" => [%{"node" => 0}]}
+      ]),
+      adding.("reference", [
+        hand.(handle.key),
+        hand.(wrapped.key),
+        %{"kind" => "call", "method" => add.(multicaster), "from" => [%{"node" => 0}]},
+        %{"kind" => "call", "method" => add.(multicaster), "from" => [%{"node" => 1}]}
+      ]),
+      # An object of a class, a target outside the map, another method.
+      adding.("object", [
+        %{"kind" => "create", "class" => @p <> "Handler"},
+        %{"kind" => "call", "method" => add.(context), "from" => [%{"node" => 0}]}
+      ]),
+      adding.("foreign", [
+        hand.("x.Y#on(Lx/Event;)V"),
+        %{"kind" => "call", "method" => add.(context), "from" => [%{"node" => 0}]}
+      ]),
+      adding.("other", [
+        hand.(handle.key),
+        %{"kind" => "call", "method" => "x.Bus#register(Lx/L;)V", "from" => [%{"node" => 0}]}
+      ])
+    ]
+
+    assert listeners(elements) == [
+             {"Handler#" <> on("Paid"), "Paid"},
+             {"Registrar#lambda$new$0(Ljava/lang/String;Lio/sdmap/listen/Placed;)V", "Placed"},
+             {"Handler#wrapped(Lorg/springframework/context/PayloadApplicationEvent;)V", "Sent"}
+           ]
+  end
+
   # An annotation of the application's own that is an event listener and
   # hands the attribute `name` on with `@AliasFor`.
   defp composed(name, alias) do
