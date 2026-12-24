@@ -2,15 +2,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 defmodule Mix.Tasks.Sdmap.Check.Neutral do
-  @shortdoc "Checks that outputs hold no package names of a technology"
+  @shortdoc "Checks that outputs hold no names of a technology"
   @moduledoc """
-  Checks that the code of outputs holds no package names of a technology,
-  such as `java.util.List`, except those that `SdmapTools.Neutral` lists.
+  Checks that the code of outputs holds no names of a technology, such as
+  `java.util.List`, `grpc` or `<init>`, except those that
+  `tools/priv/neutral.txt` lists (see `SdmapTools.Neutral`).
 
       mix sdmap.check.neutral [ROOT]
 
   `ROOT` is the repository root and defaults to `..`. Exits with an error
-  on a name that is not listed, and on a listed one that is gone.
+  on a name that is there more often than listed, and on a listed one
+  that is gone.
   """
 
   use Mix.Task
@@ -27,14 +29,15 @@ defmodule Mix.Tasks.Sdmap.Check.Neutral do
       end
 
     files
-    |> Neutral.check(Neutral.known())
+    |> Neutral.check(Neutral.words(root), Neutral.known())
     |> Enum.map(&format/1)
     |> Report.finish("technology names in outputs", length(files))
   end
 
   defp format({path, :new, name}),
-    do: "#{path}: #{name}: let an analyzer mark what this name stands for"
+    do:
+      "#{path}: #{name}: let an analyzer mark what this name stands for, in the words of the spec"
 
   defp format({path, :gone, name}),
-    do: "#{path}: #{name} is gone; remove it from SdmapTools.Neutral"
+    do: "#{path}: #{name} is there less often; lower its number in tools/priv/neutral.txt"
 end

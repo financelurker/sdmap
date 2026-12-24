@@ -16,7 +16,7 @@ defaults to `..`.
 |---|---|
 | `mix sdmap.check.spdx` | Every source file carries the SPDX license identifier of its folder, in a header or in an annotation of `REUSE.toml`. Vendored files may use any license on the allowlist. |
 | `mix sdmap.check.deps` | Projects depend on siblings only in the allowed direction, and never through Git or undeclared paths. |
-| `mix sdmap.check.neutral` | The code of outputs, `libs/uml`, `libs/reach` and the CLI holds no package names of a technology (`java.util.List`), except those that `SdmapTools.Neutral` lists. The list may only get shorter. |
+| `mix sdmap.check.neutral` | The code of outputs, `libs/uml`, `libs/reach` and the CLI the core holds no names of a technology: package names (`java.util.List`), the names of plugins and of the technologies in the specification (`grpc`), and notations of a language (`<init>`). `priv/neutral.txt` lists what is still there; its numbers may only go down. |
 | `mix sdmap.check.licenses` | Every fetched dependency comes from Hex under an allowed license, every package in a `package-lock.json` (JavaScript test tools) comes from the npm registry under an allowed license, and every vendored file declares an allowed license. Run `mix deps.get` in each project first. |
 
 `mix sdmap.affected [--base REF] [--run]` lists the projects that the
