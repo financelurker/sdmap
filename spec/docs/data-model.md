@@ -272,7 +272,7 @@ activity diagram. It holds:
   | `final` | activity final node; the last node, unless the graph is truncated | |
   | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function; `constructor: true` if the method is a constructor, called on an object that another node creates (`super(…)`, `this(…)`) or referred to (`Item::new`); `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `indirect: true` if the call runs code chosen only at run time, such as by reflection; `standard_library: true` if the method belongs to the standard library of the language, such as the packages below `java`; `plain_result: true` (see [Plain values](#plain-values)); `text`, for a reference to a named function: how the language writes it (`&Repo.save/1`) |
   | `create` | create object action | `class`; `method`: the constructor, if known; `from` (see [Data flow](#data-flow-of-calls)) |
-  | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field` |
+  | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field`; on a `write`, `value`: what it stores, if known (see [Data flow](#data-flow-of-calls)) |
   | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
   | `decision` | decision node | `condition`, or `computed: true`; `for_each` at the head of a loop over elements (see below) |
   | `merge` | merge node, where flows join, such as the head of a loop | |
@@ -1458,6 +1458,16 @@ outside the map is made on it in the same method
 (`Supplier<String> names = new Loader(); names.get()`), the call is a
 plain call of the method of the class: the link and the node lead
 there, without `handed`.
+
+A call that names a method of a type outside the map and is made on a
+field of the object, or on what calls on the field give
+(`handlers.get(key)`), reaches the lambdas and method references that
+the code of the source keeps in the field, where they implement the
+method and lead to a method of the source:
+`handlers.get(key).accept(event)` calls what
+`handlers.put(key, this::first)` puts there. One is a plain call like
+the one above. Of several, the code does not tell which one runs: each
+gets a link with `handed: true`, and the node lists them as `handed`.
 
 ### Overriding and implementing
 

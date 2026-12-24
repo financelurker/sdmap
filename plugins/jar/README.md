@@ -73,6 +73,20 @@ Whether the library calls them is not known, so readers count what lies
 behind such a link as possible. An object that reaches the library
 through a field, a parameter or the result of a call is not followed.
 
+A class may keep lambdas and method references in a field and call them
+later: `handlers.get(key).accept(event)` names `Consumer.accept`, not
+what `handlers.put(key, this::first)` puts there. Where a method calls a
+method of a library type on a field of its object, or on what calls on
+the field give, it gets `calls` links to the lambdas that the code of
+the source keeps in the field and that implement the method: written to
+the field, added to its collection (`add`, `put`, …), or passed by a
+caller for a parameter that a method of the class stores there
+(`SdmapJar.Kept`). One is a plain call; of several, each link has
+`handed: true`, since the code does not tell which one runs. A lambda
+that reaches the field another way (through a second object, a static
+field or a method that returns it) is not followed, nor is a reference
+to a method that no class of the source has.
+
 ## An application of several modules
 
 List every module JAR as a `jar` source of one map; the

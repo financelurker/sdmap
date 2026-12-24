@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A call through a library type on a field, or on what the collection in
+  the field gives (`handlers.get(key).accept(event)`), gets `calls` links
+  to the lambdas and method references that the code keeps there:
+  assigned to the field, added with `add` or `put`, or passed by a
+  caller for a parameter that the class stores. One is a plain call; of
+  several, each link has `handed: true`.
+- The `write` nodes of control flows name what they store (`value`).
 - Control flows mark calls into the Java platform (`standard_library`) and
   what holds only plain values (`plain_result`, `plain_parameters`).
 - `constructor: true` on the nodes of a control flow that call or refer to

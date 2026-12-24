@@ -112,7 +112,7 @@ defmodule SdmapJar.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJar.{Across, Files, Handed}
+  alias SdmapJar.{Across, Files, Handed, Kept}
   alias SdmapJavaArchive.{Chains, ClassFile, Creation, Descriptor, Hierarchy, Properties, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
@@ -865,6 +865,8 @@ defmodule SdmapJar.Analyzer do
   # The elements of the methods with code, their control flows resolved,
   # and the calls that methods gain (see SdmapJar.Handed) beyond their own.
   defp own_methods(source, classes, {resolved, method_calls, hierarchy}, class_elements, chains) do
+    kept = Kept.lambdas(classes, hierarchy)
+
     for class <- classes, method <- class.methods, reduce: {%{}, %{}} do
       {elements, gained} ->
         own = {class.name, method.name, method.descriptor}
@@ -873,7 +875,7 @@ defmodule SdmapJar.Analyzer do
         {flow, new} =
           method.control_flow
           |> resolve_flow(resolved, method_calls[own])
-          |> Handed.flow(own, Enum.map(calls, &method_key/1), hierarchy)
+          |> Handed.flow(own, Enum.map(calls, &method_key/1), hierarchy, kept)
 
         method = %{method | control_flow: flow}
         element = method_element(source, class, method, class_elements, chains)

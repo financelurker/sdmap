@@ -157,6 +157,20 @@ defmodule SdmapJavaArchive.DataFlowTest do
            ]
   end
 
+  test "the value a method stores in a field" do
+    stored = fn class, name ->
+      nodes = Enum.find(parsed(class).methods, &(&1.name == name)).control_flow["nodes"]
+      for %{"kind" => "write", "field" => field} = n <- nodes, do: {field, n["value"]}
+    end
+
+    assert stored.("Fills$Tagged", "<init>") == [
+             {"name", %{"parameter" => 0}},
+             {"tags", %{"parameter" => 1}}
+           ]
+
+    assert [{"tags", %{"node" => _}}] = stored.("Fills$Tagged$Builder", "tag")
+  end
+
   ## The value each setter gets, for generated code
 
   @object "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V"

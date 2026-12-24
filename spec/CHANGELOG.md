@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- A `write` node of a control flow names what it stores (`value`), as a
+  `return` does. `handed: true` also marks each of several lambdas or
+  method references kept in a field that a call on the field may reach;
+  one alone is a plain call.
 - A listener of `ApplicationEvent`, and one of `PayloadApplicationEvent`
   without a payload class, also `listens` on the `spring_event` channels
   of payloads: Spring hands them a payload wrapped in a

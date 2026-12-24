@@ -226,6 +226,7 @@ defmodule SdmapJavaArchive.Chains do
     end
   end
 
+  defp used(%{"kind" => "write"}), do: []
   defp used(n), do: refs([n["on"], n["value"] | n["from"] || []])
 
   defp feeds([], _ctx, seen), do: seen
