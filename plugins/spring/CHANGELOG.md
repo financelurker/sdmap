@@ -45,6 +45,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An event that a method reads from a field of its class
+  (`publishEvent(pending)`) has the classes of the map that the methods
+  of the class create and store there, as a heuristic; before, the call
+  was unresolved where the declared type of the field said nothing.
+- A method reference to a publishing method that is kept in a field
+  (`this.emit = events::publishEvent`) publishes what the calls on that
+  field pass (`emit.accept(new OrderPlaced())`), as a heuristic, at the
+  line of each call; before, the reference was unresolved.
 - Three more ways to the class of a published event. A string constant
   (`publishEvent("done")`) is published as `java.lang.String`. An event
   from a method without code (abstract, or of an interface) has the

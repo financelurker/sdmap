@@ -511,6 +511,52 @@ defmodule SdmapSpring.EventFlowTest do
     assert sites([size | all], size) == [{"Box#size()V", 9, nil, false}]
   end
 
+  test "an object read from a field has what the methods of the class store there, not for sure" do
+    box = class("Box")
+    pending = %{"field" => "pending", "of" => %{"this" => true}}
+
+    write = fn origin ->
+      %{"kind" => "write", "class" => box.key, "field" => "pending", "value" => origin}
+    end
+
+    prepare = method(box, "prepare()V", [create("Placed"), write.(at(0))])
+    set = method(box, "set(Ljava/lang/Object;)V", [write.(parameter())])
+
+    list =
+      method(box, "list()V", [
+        %{"kind" => "create", "class" => "java.util.ArrayList"},
+        write.(at(0))
+      ])
+
+    other = method(box, "other()V", [create("Paid"), %{write.(at(0)) | "field" => "other"}])
+    flush = method(box, "flush()V", [call(@publish, [pending], %{"line" => 9})])
+    all = [box, class("Placed"), class("Paid"), set, list, other, flush]
+
+    assert sites([prepare | all], flush) == [{"Box#flush()V", 9, "Placed", false}]
+    # Only a parameter and an object of a library class are stored there.
+    assert sites(all, flush) == [{"Box#flush()V", 9, nil, false}]
+  end
+
+  test "a method reference to publishEvent in a field is handed what the calls on the field pass" do
+    a = class("A")
+    reference = call(@publish, [], %{"lambda" => true, "on" => %{"this" => true}})
+    emit = %{"field" => "emit", "of" => %{"this" => true}}
+    stores = %{"kind" => "write", "class" => a.key, "field" => "emit", "value" => at(0)}
+    init = method(a, "<init>()V", [reference, stores])
+    accept = "java.util.function.Consumer#accept(Ljava/lang/Object;)V"
+
+    send =
+      method(a, "send()V", [create("Placed"), call(accept, [at(0)], %{"on" => emit, "line" => 4})])
+
+    other =
+      method(a, "other()V", [
+        create("Paid"),
+        call(accept, [at(0)], %{"on" => %{emit | "field" => "other"}, "line" => 5})
+      ])
+
+    assert sites([a, init, send, other], init) == [{"A#send()V", 4, "Placed", false}]
+  end
+
   test "a loop publishes the elements of what a method of the map returns, or of a parameter" do
     order = class("Order")
     place = method(order, "place()V", [create("Placed"), call(@add, [at(0)], %{"on" => @field})])

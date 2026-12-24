@@ -131,10 +131,33 @@ defmodule SdmapSpring.EventFlow do
   """
   @spec handed(context(), Element.t(), map()) :: [site()]
   def handed(ctx, method, node) do
-    case iterations(ctx, method, node, {@max_callers, nil}, MapSet.new([method.id])) do
+    case iterations(ctx, method, node, {@max_callers, nil}, MapSet.new([method.id])) ++
+           kept(ctx, method, node) do
       [] -> [site(method, node, nil, false)]
       sites -> sorted(sites)
     end
+  end
+
+  # What the calls on a field hand the method reference `lambda` that
+  # `method` stores there: their argument, where the call is made. Not
+  # for sure: the field may hold something else by then.
+  defp kept(ctx, method, lambda) do
+    nodes = nodes(method)
+
+    for {^lambda, n} <- Enum.with_index(nodes),
+        %{"kind" => "write", "field" => field, "value" => %{"node" => ^n}} <- nodes,
+        m <- siblings(ctx, method),
+        %{"kind" => "call", "on" => %{"field" => ^field, "of" => %{"this" => true}}} = call <-
+          nodes(m),
+        match?([_], call["from"]),
+        site <- sites(ctx, m, call, 0),
+        do: %{site | sure: false}
+  end
+
+  # The methods of the class of `method`.
+  defp siblings(ctx, method) do
+    class = ctx.java.types[hd(String.split(method.key, "#"))]
+    (class && Java.methods(ctx.java, class)) || []
   end
 
   defp sorted(sites) do
@@ -242,9 +265,7 @@ defmodule SdmapSpring.EventFlow do
 
   # What the methods of the class of `method` put into its field.
   defp put(ctx, method, field, {depth, seen}) do
-    class = ctx.java.types[hd(String.split(method.key, "#"))]
-
-    for m <- (class && Java.methods(ctx.java, class)) || [],
+    for m <- siblings(ctx, method),
         %{"kind" => "call", "method" => key, "on" => ^field, "from" => [_ | _] = from} = call <-
           nodes(m),
         key =~ @putting,
@@ -440,6 +461,20 @@ defmodule SdmapSpring.EventFlow do
   # A string constant is a `String`.
   defp values(%{"constant" => "\"" <> _}, _ctx, _method, _deeper?),
     do: [{:class, "java.lang.String", true}]
+
+  # A field of the object holds, as a heuristic, the objects of classes of
+  # the map that the methods of its class create and store there.
+  defp values(%{"field" => field, "of" => %{"this" => true}}, ctx, method, true) do
+    stored =
+      for m <- siblings(ctx, method),
+          %{"kind" => "write", "field" => ^field, "value" => value} <- nodes(m),
+          {:class, class, _sure} <- values(value, ctx, m, false),
+          is_map_key(ctx.java.types, class),
+          uniq: true,
+          do: {:class, class, false}
+
+    if stored == [], do: [:unknown], else: stored
+  end
 
   # An event that the code wraps itself stands for its payload:
   # `new PayloadApplicationEvent<>(source, payload)`.
