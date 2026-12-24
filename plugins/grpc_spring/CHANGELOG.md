@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `short_name` and `shown_in` on operations, `shown_in` on services, for
+  viewers.
 - `lines` on `requests` links: the source lines of the stub calls that
   `grpc_java` recorded.
 - The `requests` links of `@GrpcClient` fields name the channel they go

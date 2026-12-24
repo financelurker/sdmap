@@ -450,6 +450,7 @@ defmodule SdmapSpring.Environment do
         compact(%{
           "contract" => Contract.attribute("configuration", technology, namespace, address),
           technology => member,
+          "stereotypes" => if(technology == "jvm_property", do: ["system property"]),
           "secret" => secret || nil,
           "resolved_from" =>
             resolved_from

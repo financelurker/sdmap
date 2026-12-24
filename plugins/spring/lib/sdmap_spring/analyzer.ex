@@ -1188,6 +1188,7 @@ defmodule SdmapSpring.Analyzer do
       layers: ["database"],
       attributes: %{
         "contract" => Contract.attribute("data", "sql", ns, address),
+        "shape" => "table",
         "sql" =>
           compact(%{
             "schema_files" => defs |> Enum.map(&elem(&1, 0).entry) |> Enum.uniq() |> Enum.sort(),
@@ -1392,6 +1393,7 @@ defmodule SdmapSpring.Analyzer do
           compact(%{
             "contract" => Contract.attribute("call", "http", namespace, address),
             "resolved_from" => sorted_resolved_from(deployment.resolved_from),
+            "shown_in" => "HTTP API",
             "http" =>
               compact(%{
                 "method" => ep.http_method,
@@ -2004,6 +2006,7 @@ defmodule SdmapSpring.Analyzer do
               "streaming" => use.rpc["streaming"]
             })
         })
+        |> Map.merge(SdmapSdk.Grpc.names(address))
     )
   end
 

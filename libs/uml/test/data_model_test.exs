@@ -17,6 +17,7 @@ defmodule SdmapUml.DataModelTest do
       source: "s",
       attributes: %{
         "contract" => %{"technology" => "sql", "namespace" => "db", "address" => name},
+        "shape" => "table",
         "sql" => %{
           "columns" => for(c <- columns, do: %{"name" => c, "type" => "varchar"}),
           "primary_key" => pk,

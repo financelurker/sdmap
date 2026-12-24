@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `shape` on tables, for viewers.
 - The attribute `stored_as` of the classes whose objects JPA stores:
   `entity`, or `embedded` for an embeddable or a class that a field
   embeds, also where only XML mapping files say so.

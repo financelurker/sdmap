@@ -478,6 +478,7 @@ defmodule SdmapLognetGrpc.Analyzer do
               "streaming" => use.rpc["streaming"]
             })
         })
+        |> Map.merge(SdmapSdk.Grpc.names(address))
     )
   end
 

@@ -154,10 +154,11 @@ defmodule SdmapGrpcJava.Fallback do
       name: address,
       parent: artifact.id,
       layers: ["grpc"],
-      attributes: %{
-        "contract" => Contract.attribute("call", "grpc", nil, address),
-        "grpc" => grpc
-      }
+      attributes:
+        Map.merge(SdmapSdk.Grpc.names(address), %{
+          "contract" => Contract.attribute("call", "grpc", nil, address),
+          "grpc" => grpc
+        })
     )
   end
 end

@@ -123,33 +123,29 @@ defmodule SdmapUml.Requests do
   end
 
   @doc """
-  How diagrams name a contract: its name, a gRPC method without the
-  package of its service (`Pricing/GetQuote`).
+  How diagrams name a contract: its `short_name`, such as a gRPC method
+  without the package of its service (`Pricing/GetQuote`), else its name.
   """
   @spec contract_name(Element.t()) :: String.t()
-  def contract_name(%Element{attributes: %{"contract" => %{"technology" => "grpc"}}, name: name}) do
-    case String.split(name, "/", parts: 2) do
-      [service, method] -> (service |> String.split(".") |> List.last()) <> "/" <> method
-      _ -> name
-    end
-  end
+  def contract_name(%Element{attributes: %{"short_name" => short}}) when is_binary(short),
+    do: short
 
   def contract_name(%Element{name: name}), do: name
 
-  # Rule 1: calls of gRPC stub methods.
+  # Rule 1: calls of stub methods.
   defp exact(calls, links, method, index) do
     for {i, key, _line} <- calls,
         address = SdmapReach.stub_address(method, key, index.by_key[key]),
         address != nil,
-        ls = Enum.filter(links, &(grpc_address(&1, index) == address)),
+        ls = Enum.filter(links, &(target(&1, index) == address)),
         ls != [],
         into: %{},
         do: {i, ls}
   end
 
-  defp grpc_address(link, index) do
+  defp target(link, index) do
     case index.by_id[link.to] do
-      %Element{attributes: %{"contract" => %{"technology" => "grpc", "address" => a}}} -> a
+      %Element{attributes: %{"contract" => %{"technology" => t, "address" => a}}} -> {t, a}
       _ -> nil
     end
   end

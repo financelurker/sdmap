@@ -235,7 +235,12 @@ defmodule SdmapWebmap.UmlTest do
       Element.new("operation", "s", "http - GET /x",
         name: "GET /x",
         parent: artifact.id,
-        layers: ["spring"]
+        layers: ["spring"],
+        attributes: %{
+          "contract" => %{"technology" => "http"},
+          "http" => %{"path" => "/x"},
+          "shown_in" => "HTTP API"
+        }
       )
 
     # The API holds the operations that the map serves.
@@ -409,7 +414,10 @@ defmodule SdmapWebmap.UmlTest do
       Element.new("operation", "s", "grpc " <> address,
         name: address,
         parent: artifact.id,
-        attributes: %{"contract" => %{"technology" => "grpc", "address" => address}}
+        attributes: %{
+          "contract" => %{"technology" => "grpc", "address" => address},
+          "short_name" => "Pricing/GetQuote"
+        }
       )
 
     message = fn key, name ->
@@ -1148,7 +1156,10 @@ defmodule SdmapWebmap.UmlTest do
           name: "g.Pricing/GetQuote",
           parent: artifact.id,
           layers: ["spring"],
-          attributes: %{"contract" => %{"technology" => "grpc", "namespace" => namespace}}
+          attributes: %{
+            "contract" => %{"technology" => "grpc", "namespace" => namespace},
+            "short_name" => "Pricing/GetQuote"
+          }
         )
       end
 

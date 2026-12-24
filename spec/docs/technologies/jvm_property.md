@@ -16,3 +16,5 @@ the value of `spring.application.name`, or `null` if it is not known.
 configuration (`spring.datasource.url`).
 
 **Attribute `jvm_property`:** `name`, the address.
+
+Its `stereotypes` are `["system property"]`, as viewers call it.

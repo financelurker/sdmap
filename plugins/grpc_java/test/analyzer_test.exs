@@ -235,6 +235,7 @@ defmodule SdmapGrpcJava.AnalyzerTest do
     assert service.attributes == %{
              "framework" => "grpc",
              "stereotypes" => ["grpc_service"],
+             "shown_in" => "gRPC",
              "grpc" => %{"services" => ["io.sdmap.greeter.v1.Greeter"]}
            }
 
@@ -543,6 +544,7 @@ defmodule SdmapGrpcJava.AnalyzerTest do
       assert request.name == "PlaceOrderRequest" and request.layers == ["grpc"]
 
       assert request.attributes == %{
+               "shown_in" => "gRPC messages",
                "grpc" => %{
                  "kind" => "message",
                  "name" => "shop.orders.v1.PlaceOrderRequest",

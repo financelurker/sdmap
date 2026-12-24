@@ -73,6 +73,7 @@ layers	spring
 parents	artifact sample-app 0.1.0
 attribute	contract = {"address":"GET /api/ping","concept":"call","id":"93aad5d4fd1f188a607cc9fd75f48cffc6c5f66f97b80b2582a58013ae9568f6","namespace":null,"technology":"http"}
 attribute	http = {"method":"GET","path":"/api/ping"}
+attribute	shown_in = "HTTP API"
 links out	none
 links in	exposes 1
 

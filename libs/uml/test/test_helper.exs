@@ -147,7 +147,10 @@ defmodule SdmapUml.TestHelper do
             element("operation", "http - GET " <> text,
               name: text,
               parent: artifact.id,
-              attributes: %{"http" => %{"produces" => [text]}}
+              attributes: %{
+                "contract" => %{"technology" => "http"},
+                "http" => %{"path" => text, "produces" => [text]}
+              }
             )
 
           1 ->
@@ -161,6 +164,8 @@ defmodule SdmapUml.TestHelper do
               name: text,
               parent: artifact.id,
               attributes: %{
+                "contract" => %{"technology" => "sql"},
+                "shape" => "table",
                 "sql" => %{
                   "columns" => [%{"name" => text, "type" => text}],
                   "primary_key" => [text]

@@ -21,6 +21,21 @@ defmodule SdmapSdk.Grpc do
   def service_key(class), do: "grpc " <> class
 
   @doc """
+  How viewers name the operation with the address `address`: its
+  `short_name`, without the package of the service, and what it is
+  `shown_in`.
+
+      iex> SdmapSdk.Grpc.names("org.example.v1.Greeter/Greet")
+      %{"short_name" => "Greeter/Greet", "shown_in" => "gRPC API"}
+  """
+  @spec names(String.t()) :: %{String.t() => String.t()}
+  def names(address) do
+    [service, method] = String.split(address, "/", parts: 2)
+    short = service |> String.split(".") |> List.last()
+    %{"short_name" => short <> "/" <> method, "shown_in" => "gRPC API"}
+  end
+
+  @doc """
   The service components for the `exposes` links among `links` that lead
   to `grpc` operations, with their `represents` links.
 
@@ -71,6 +86,7 @@ defmodule SdmapSdk.Grpc do
         attributes: %{
           "framework" => "grpc",
           "stereotypes" => ["grpc_service"],
+          "shown_in" => "gRPC",
           "grpc" => %{"services" => services |> Enum.uniq() |> Enum.sort()}
         }
       )

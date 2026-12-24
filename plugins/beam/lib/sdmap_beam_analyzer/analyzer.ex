@@ -330,7 +330,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
             "version" => version,
             "description" => text_of(props["description"]),
             "applications" => Enum.sort(needs),
-            "otp" => if(otp?, do: true)
+            "otp" => if(otp?, do: true),
+            "shown_in" => if(otp?, do: "Erlang/OTP and Elixir")
           },
           fn {_k, v} -> v in [nil, []] end
         )

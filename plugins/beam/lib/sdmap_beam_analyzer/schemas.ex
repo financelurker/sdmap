@@ -112,7 +112,10 @@ defmodule SdmapBeamAnalyzer.Schemas do
             name: name,
             parent: app.element.id,
             layers: ["json_schema"],
-            attributes: %{"json_schema" => describe(schema, pointer, names, base, path)}
+            attributes: %{
+              "json_schema" => describe(schema, pointer, names, base, path),
+              "shown_in" => "JSON schemas"
+            }
           )
         end
 

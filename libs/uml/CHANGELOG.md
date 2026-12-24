@@ -175,6 +175,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Diagrams draw tables, shorten and merge operations and name interfaces,
+  packages and frames by the attributes `shape`, `short_name` and
+  `shown_in`, no longer by the technologies SQL, gRPC and others. A map of
+  an earlier version shows general names until it is built again.
 - Constructors, static initializers and lambda bodies are told by the
   attributes `kind` and `access`, no longer by their names in Java.
 - The stereotypes `entity` and `embeddable` of a structure come from the

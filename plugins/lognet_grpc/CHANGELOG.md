@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `short_name` and `shown_in` on operations, `shown_in` on services, for
+  viewers.
 - Each gRPC operation that the analyzer creates for LogNet `carries`
   its request and response message, as the `grpc_java` analyzer recorded
   them.
