@@ -735,7 +735,18 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   # the previous one, a cycle.
   defp billing_messages do
     field = fn name, type, number, label ->
-      %{"name" => name, "type" => type, "number" => number, "label" => label}
+      field = %{"name" => name, "type" => type, "number" => number, "label" => label}
+
+      cond do
+        type == "billing.v1.Invoice.Status" ->
+          Map.merge(field, %{"ref" => type, "always_set" => true})
+
+        String.contains?(type, ".") ->
+          Map.put(field, "ref", type)
+
+        true ->
+          field
+      end
     end
 
     message = fn fields ->
@@ -824,21 +835,23 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   defp graph_class(package, name, fields) do
     kind = if name == "Role", do: "RelationshipProperties", else: "Node"
     annotation = "org.springframework.data.neo4j.core.schema." <> kind
+    stored = if name == "Role", do: %{}, else: %{"stored_as" => "entity"}
 
     Element.new("unit", "app", "com.movies." <> name,
       name: name,
       parent: package.id,
       layers: ["java"],
-      attributes: %{
-        "kind" => "class",
-        "access" => ["public"],
-        "annotations" => [%{"type" => annotation, "values" => %{}}],
-        "fields" =>
-          for(
-            {n, t} <- Enum.sort(fields),
-            do: %{"name" => n, "type" => t, "access" => ["private"]}
-          )
-      }
+      attributes:
+        Map.merge(stored, %{
+          "kind" => "class",
+          "access" => ["public"],
+          "annotations" => [%{"type" => annotation, "values" => %{}}],
+          "fields" =>
+            for(
+              {n, t} <- Enum.sort(fields),
+              do: %{"name" => n, "type" => t, "access" => ["private"]}
+            )
+        })
     )
   end
 
