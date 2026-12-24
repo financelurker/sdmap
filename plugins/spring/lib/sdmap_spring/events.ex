@@ -17,13 +17,22 @@ defmodule SdmapSpring.Events do
       which runs after the commit, asynchronously;
     * `onApplicationEvent` of a class that implements `ApplicationListener`
       (not the bridge method the compiler adds) listens to the type of its
-      parameter.
+      parameter;
+    * as in Spring, the annotation may sit on the method that the listener
+      overrides or implements, in a super class or an interface: the
+      listener is the method that runs, never an abstract one. Where the
+      method above takes a type parameter of its class, the compiler adds
+      a bridge method below; the listener is the method it stands for.
 
   Listeners that decide in code (`SmartApplicationListener`,
   `GenericApplicationListener`) come from `deciding_listeners/3`.
 
   A parameter `PayloadApplicationEvent<X>` (its generic type, see the
   method attribute `generic_parameters`) listens to the payload class `X`.
+  A parameter that is a type parameter of the listener's class
+  (`Handler<T>` with `handle(T)`) listens to the classes that the concrete
+  classes below bind it to (`OrderHandler extends Handler<OrderPlaced>`),
+  or to its bound if none does.
 
   Any class can be an event type, also `Object` or `ApplicationEvent`,
   which receive every event.
@@ -122,8 +131,10 @@ defmodule SdmapSpring.Events do
   @spec listeners(Java.t(), [SdmapSdk.Element.t()]) :: [listener()]
   def listeners(java, classes) do
     for class <- classes,
+        above = annotated_above(java, class),
         m <- Java.methods(java, class),
-        listener <- annotated(java, class, m) ++ implemented(java, class, m),
+        "abstract" not in access(m),
+        listener <- annotated(java, class, m, above) ++ implemented(java, class, m),
         uniq: true do
       listener
     end
@@ -131,28 +142,71 @@ defmodule SdmapSpring.Events do
     |> Enum.sort_by(&{&1.event, &1.method.key})
   end
 
-  defp annotated(java, class, m) do
-    annotations = Java.annotations(m)
+  # The listener annotations of the methods of the types above a class,
+  # by signature; of several with one signature, that of the nearest type.
+  defp annotated_above(java, class) do
+    for type <- java |> Java.hierarchy(class) |> tl() |> Enum.reverse(),
+        m <- Java.methods(java, type),
+        found = listener_annotation(java, Java.annotations(m)),
+        into: %{},
+        do: {Java.signature(m), found}
+  end
 
-    case listener_annotation(java, annotations) do
-      nil ->
+  # A method listens by its own annotation, or by that of the method above
+  # that it overrides or implements. A bridge method only leads to the
+  # method it stands for, which has the same annotation if it has one.
+  defp annotated(java, class, m, above) do
+    own = listener_annotation(java, Java.annotations(m))
+    inherited = above[Java.signature(m)]
+    access = access(m)
+
+    cond do
+      "bridge" in access ->
+        for target <- bridged(java, class, m),
+            inherited != nil and listener_annotation(java, Java.annotations(target)) == nil,
+            listener <- annotated_listener(java, class, target, inherited),
+            do: listener
+
+      own != nil ->
+        annotated_listener(java, class, m, own)
+
+      inherited != nil and "static" not in access and "private" not in access ->
+        annotated_listener(java, class, m, inherited)
+
+      true ->
         []
-
-      {a, phase} ->
-        async? = phase != nil or async?(java, class, m)
-
-        for event <- annotation_events(a, m) do
-          %{
-            event: event,
-            method: m,
-            synchronous: not async?,
-            phase: phase,
-            condition: Java.string(a, "condition"),
-            heuristic: false
-          }
-        end
     end
   end
+
+  defp annotated_listener(java, class, m, {a, phase}) do
+    async? = phase != nil or async?(java, class, m)
+
+    for event <- annotation_events(java, class, a, m) do
+      %{
+        event: event,
+        method: m,
+        synchronous: not async?,
+        phase: phase,
+        condition: Java.string(a, "condition"),
+        heuristic: false
+      }
+    end
+  end
+
+  # The method a bridge method stands for: the only other method of the
+  # class with its name and its number of parameters.
+  defp bridged(java, class, bridge) do
+    shape = &{Java.method_name(&1), &1 |> parameters() |> elem(0) |> length()}
+
+    case for m <- Java.methods(java, class),
+             "bridge" not in access(m) and shape.(m) == shape.(bridge),
+             do: m do
+      [target] -> [target]
+      _ -> []
+    end
+  end
+
+  defp access(method), do: Map.get(method.attributes, "access", [])
 
   # The listener annotation of a method and the transaction phase it
   # implies (nil for a plain event listener).
@@ -181,7 +235,7 @@ defmodule SdmapSpring.Events do
       Java.has?(java, Java.annotations(m), @async) or
         Java.has?(java, Java.annotations(class), @async)
 
-  defp annotation_events(annotation, m) do
+  defp annotation_events(java, class, annotation, m) do
     named =
       for name <- ["classes", "value"],
           %{"class" => class} <- Java.values(annotation, name),
@@ -189,21 +243,40 @@ defmodule SdmapSpring.Events do
           do: class
 
     case named do
-      [] -> parameter_events(m)
+      [] -> parameter_events(java, class, m)
       named -> Enum.uniq(named)
     end
   end
 
-  # The event of a listener's only parameter: its type, or for a
-  # `PayloadApplicationEvent<X>`, the payload class `X`.
-  defp parameter_events(m) do
-    payload =
-      case m.attributes["generic_parameters"] do
-        [generic] when is_binary(generic) -> payload(generic)
-        _ -> nil
-      end
+  # The event of a listener's only parameter: its type; for a
+  # `PayloadApplicationEvent<X>`, the payload class `X`; for a type
+  # parameter of the listener's class, what the classes below bind it to.
+  defp parameter_events(java, class, m) do
+    with [generic] when is_binary(generic) <- m.attributes["generic_parameters"],
+         [_ | _] = events <- List.wrap(payload(generic)) ++ bound_events(java, class, generic) do
+      events
+    else
+      _ -> plain_event(m)
+    end
+  end
 
-    if payload, do: [payload], else: plain_event(m)
+  # The classes that the concrete classes below `class` give its type
+  # parameter `variable`, sorted.
+  defp bound_events(java, class, variable) do
+    if variable in Map.get(class.attributes, "type_parameters", []) do
+      for {_key, sub} <- java.types,
+          "abstract" not in access(sub),
+          {%{key: key}, bound} <- Java.lineage(java, sub.key),
+          key == class.key,
+          is_binary(bound[variable]),
+          event = class_argument(bound[variable]),
+          uniq: true do
+        event
+      end
+      |> Enum.sort()
+    else
+      []
+    end
   end
 
   defp plain_event(m) do
@@ -224,10 +297,9 @@ defmodule SdmapSpring.Events do
   defp listened?(type), do: type not in @primitives and not String.ends_with?(type, "[]")
 
   defp implemented(java, class, m) do
-    if Java.method_name(m) == "onApplicationEvent" and
-         "bridge" not in Map.get(m.attributes, "access", []) and
+    if Java.method_name(m) == "onApplicationEvent" and "bridge" not in access(m) and
          application_listener?(java, class) do
-      for event <- parameter_events(m) do
+      for event <- parameter_events(java, class, m) do
         %{
           event: event,
           method: m,
@@ -267,7 +339,7 @@ defmodule SdmapSpring.Events do
           deciding?(java, class),
           m <- Java.methods(java, class),
           Java.method_name(m) == "onApplicationEvent",
-          "bridge" not in Map.get(m.attributes, "access", []),
+          "bridge" not in access(m),
           do: {class, m, supported(java, class, read)}
 
     listeners =
