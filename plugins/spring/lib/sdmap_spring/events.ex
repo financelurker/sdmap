@@ -42,16 +42,23 @@ defmodule SdmapSpring.Events do
   `@Async`, on the method or its class. The `condition` of the annotation
   is kept as written.
 
-  Publishers (`publishers/3`):
+  Publishers (`publishers/4`):
 
     * a call of `publishEvent` on an `ApplicationEventPublisher` or an
-      application context publishes its argument. The event class comes from
-      the bytecode before the call (`SdmapJavaArchive.ClassFile`, option
-      `arguments`): exact for `publishEvent(new OrderPlaced(...))`, a
-      heuristic for the declared type of a value from a call, a field, a
-      variable or a parameter. A call whose argument has no type, or only
-      `Object`, `ApplicationEvent` or `ApplicationEvent`'s own super types,
-      is returned as unresolved, with its line;
+      application context, or of `multicastEvent` on an
+      `ApplicationEventMulticaster`, publishes its first argument. The
+      event class is the class of the object where it comes from
+      (`SdmapSpring.EventFlow`): exact for
+      `publishEvent(new OrderPlaced(...))`, a heuristic for one of several
+      classes. A method that publishes its parameter (a publisher of the
+      application's own) publishes nothing itself: each method that calls
+      it publishes what it passes, at the line of its call. Where that
+      gives no class, the event class is, as a heuristic, the declared type
+      of the argument from the bytecode before the call
+      (`SdmapJavaArchive.ClassFile`, option `arguments`), which an event of
+      a class below it may have too (`below`). A call whose argument has no
+      type, or only `Object`, `ApplicationEvent` or `ApplicationEvent`'s
+      own super types, is returned as unresolved, with its line;
     * a method with `@EventListener` (or the other listener annotations)
       that returns a value publishes it as a new event: a heuristic for the
       declared return type; for an array, or a `Collection`, `List` or
@@ -63,7 +70,7 @@ defmodule SdmapSpring.Events do
   """
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
-  alias SdmapSpring.Java
+  alias SdmapSpring.{EventFlow, Java}
 
   @event_listener "org.springframework.context.event.EventListener"
   @transactional "org.springframework.transaction.event.TransactionalEventListener"
@@ -80,7 +87,13 @@ defmodule SdmapSpring.Events do
     "org.springframework.web.context.WebApplicationContext",
     "org.springframework.web.context.ConfigurableWebApplicationContext"
   ]
-  @targets for p <- @publishers, do: {p, "publishEvent"}
+  @multicasters [
+    "org.springframework.context.event.ApplicationEventMulticaster",
+    "org.springframework.context.event.AbstractApplicationEventMulticaster",
+    "org.springframework.context.event.SimpleApplicationEventMulticaster"
+  ]
+  @targets for(p <- @publishers, do: {p, "publishEvent"}) ++
+             for(m <- @multicasters, do: {m, "multicastEvent"})
 
   # Types that say nothing about which event is published.
   @unspecific [
@@ -114,13 +127,15 @@ defmodule SdmapSpring.Events do
 
   @typedoc """
   A publisher: the event class, the publishing method, whether the class
-  was found by a heuristic, and the source line of the call (`nil` for a
-  listener's return value, or where the line is not known).
+  was found by a heuristic, whether it is a declared type, so that the
+  event may be of a class below it, and the source line of the call (`nil`
+  for a listener's return value, or where the line is not known).
   """
   @type publisher :: %{
           event: String.t(),
           method: SdmapSdk.Element.t(),
           heuristic: boolean(),
+          below: boolean(),
           line: pos_integer() | nil
         }
 
@@ -391,35 +406,39 @@ defmodule SdmapSpring.Events do
   end
 
   @doc """
-  The event publishers among the methods of `classes`, sorted, and the
-  calls of `publishEvent` whose event class is not known; `read` gives a
-  class's class file bytes.
+  The event publishers for the calls in the methods of `classes`, sorted,
+  and the calls of `publishEvent` whose event class is not known; `read`
+  gives a class's class file bytes, `callers` the ids of the methods that
+  call each method (`SdmapSpring.CodeValues.callers_of/1`).
   """
-  @spec publishers(Java.t(), [SdmapSdk.Element.t()], (SdmapSdk.Element.t() ->
-                                                        {:ok, binary()} | {:error, term()})) ::
-          {[publisher()], [unresolved()]}
-  def publishers(java, classes, read) do
+  @spec publishers(
+          Java.t(),
+          [SdmapSdk.Element.t()],
+          (SdmapSdk.Element.t() -> {:ok, binary()} | {:error, term()}),
+          %{String.t() => [String.t()]}
+        ) :: {[publisher()], [unresolved()]}
+  def publishers(java, classes, read, callers) do
     returns =
       for %{method: m} <- listeners(java, classes),
           {_params, return} <- [parameters(m)],
           event = returned(return, m.attributes["generic_returns"]),
           uniq: true,
-          do: {:ok, %{event: event, method: m, heuristic: true, line: nil}}
+          do: {:ok, %{event: event, method: m, heuristic: true, below: true, line: nil}}
 
-    calls =
+    parsed =
       for class <- classes,
           {:ok, bytes} <- [read.(class)],
-          :binary.match(bytes, "publishEvent") != :nomatch,
+          :binary.match(bytes, ["publishEvent", "multicastEvent"]) != :nomatch,
           {:ok, parsed} <- [ClassFile.parse(bytes, arguments: @targets)],
-          found <- calls(java, class, parsed),
-          do: found
+          do: {class, parsed}
 
-    found = returns ++ calls
+    flow = if parsed != [], do: EventFlow.context(java, callers)
+    found = returns ++ for({class, parsed} <- parsed, f <- calls(flow, class, parsed), do: f)
 
     publishers =
       for({:ok, p} <- found, do: p)
-      |> Enum.uniq_by(&{&1.event, &1.method.id, &1.heuristic, &1.line})
-      |> Enum.sort_by(&{&1.event, &1.method.key, &1.heuristic, &1.line || 0})
+      |> Enum.uniq_by(&{&1.event, &1.method.id, &1.heuristic, &1.below, &1.line})
+      |> Enum.sort_by(&{&1.event, &1.method.key, &1.heuristic, &1.below, &1.line || 0})
 
     unresolved =
       for({:unresolved, m, line} <- found, do: {m, line})
@@ -429,22 +448,50 @@ defmodule SdmapSpring.Events do
     {publishers, unresolved}
   end
 
-  defp calls(java, class, parsed) do
-    methods = Map.new(Java.methods(java, class), &{&1.key, &1})
+  defp calls(flow, class, parsed) do
+    methods = Map.new(Java.methods(flow.java, class), &{&1.key, &1})
 
     for m <- parsed.methods,
         element = methods["#{class.key}##{m.name}#{m.descriptor}"],
         element != nil,
-        argument <- m.arguments do
-      line = Java.call_line(element, argument)
+        argument <- m.arguments,
+        found <- published(flow, element, argument),
+        do: found
+  end
 
-      case argument.type do
-        {kind, event} when event not in @unspecific ->
-          {:ok, %{event: event, method: element, heuristic: kind != :exact, line: line}}
+  # What a call publishes: the classes of its argument where it comes from,
+  # each at the method that passes it. If that leaves a place open, also
+  # what the bytecode before the call says about the argument.
+  defp published(flow, element, argument) do
+    node = Java.call_node(element, argument)
+    sites = if node, do: EventFlow.sites(flow, element, node, 0), else: []
 
-        _ ->
-          {:unresolved, element, line}
+    followed =
+      for %{class: class} = s <- sites, class != nil and class not in @unspecific do
+        {:ok,
+         %{event: class, method: s.method, heuristic: not s.sure, below: false, line: s.line}}
       end
+
+    if followed != [] and length(followed) == length(sites),
+      do: followed,
+      else: followed ++ [declared(element, argument, sites != [])]
+  end
+
+  # The bytecode shows the type of the last argument, which is the event
+  # of a call with one parameter. It reads the instructions in order, so
+  # it is not exact where the flow of the values says otherwise.
+  defp declared(element, %{call: {_class, _name, descriptor}} = argument, flow?) do
+    line = Java.call_line(element, argument)
+
+    case {argument.type, Descriptor.method(descriptor)} do
+      {{kind, event}, {:ok, {[_], _}}} when event not in @unspecific ->
+        below = kind != :exact
+
+        {:ok,
+         %{event: event, method: element, heuristic: below or flow?, below: below, line: line}}
+
+      _ ->
+        {:unresolved, element, line}
     end
   end
 
