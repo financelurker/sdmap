@@ -1352,7 +1352,10 @@ defmodule SdmapWebmap.ActivityTest do
       for namespace <- ["shop", "shop-eu"] do
         Element.new("operation", "s", "grpc #{namespace} g.Pricing/GetQuote",
           name: "g.Pricing/GetQuote",
-          attributes: %{"contract" => %{"technology" => "grpc", "namespace" => namespace}}
+          attributes: %{
+            "contract" => %{"technology" => "grpc", "namespace" => namespace},
+            "short_name" => "Pricing/GetQuote"
+          }
         )
       end
 
@@ -1386,7 +1389,7 @@ defmodule SdmapWebmap.ActivityTest do
     table =
       Element.new("dataset", "s", "t",
         name: "owners",
-        attributes: %{"contract" => %{"technology" => "sql"}}
+        attributes: %{"contract" => %{"technology" => "sql"}, "shape" => "table"}
       )
 
     remote =
@@ -1516,7 +1519,7 @@ defmodule SdmapWebmap.ActivityTest do
   test "tables that a query only joins are joins of its root's table, where that is shown" do
     e = env()
     svc = e.by_key["com.x.Svc"]
-    sql = %{"contract" => %{"technology" => "sql"}}
+    sql = %{"contract" => %{"technology" => "sql"}, "shape" => "table"}
     table = fn name -> Element.new("dataset", "s", name, name: name, attributes: sql) end
     [product, tag, price, region] = Enum.map(~w(product tag price region), table)
     entity = Element.new("unit", "s", "com.x.Product", name: "Product")
@@ -1880,7 +1883,10 @@ defmodule SdmapWebmap.ActivityTest do
     contract = fn address ->
       Element.new("operation", "s", "grpc " <> address,
         name: "shop.v1." <> address,
-        attributes: %{"contract" => %{"technology" => "grpc", "address" => "shop.v1." <> address}}
+        attributes: %{
+          "contract" => %{"technology" => "grpc", "address" => "shop.v1." <> address},
+          "short_name" => address
+        }
       )
     end
 
@@ -2298,7 +2304,7 @@ defmodule SdmapWebmap.ActivityTest do
     t =
       Element.new("dataset", "s", "t",
         name: "t",
-        attributes: %{"contract" => %{"technology" => "sql"}}
+        attributes: %{"contract" => %{"technology" => "sql"}, "shape" => "table"}
       )
 
     impl = Element.new("function", "s", "Impl#x()V", name: "x()")
@@ -2338,7 +2344,7 @@ defmodule SdmapWebmap.ActivityTest do
     table = fn name ->
       Element.new("dataset", "s", name,
         name: name,
-        attributes: %{"contract" => %{"technology" => "sql"}}
+        attributes: %{"contract" => %{"technology" => "sql"}, "shape" => "table"}
       )
     end
 

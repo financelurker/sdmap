@@ -287,6 +287,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Activities draw tables and the messages of requests by the attributes of
+  the map, no longer by the technologies SQL, Neo4j and gRPC.
 - The details of an element show every attribute that an analyzer gives
   it, such as the stereotypes and behaviours of a GenServer, the class of
   a Spring event or the key that a topic comes from, but those that the

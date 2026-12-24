@@ -139,7 +139,7 @@ defmodule SdmapCli.Similar do
 
   def fields(%Element{type: "dataset"} = e) do
     columns =
-      for c <- List.wrap(get_in(e.attributes, ["sql", "columns"])),
+      for c <- List.wrap(own(e, "columns")),
           is_binary(c["name"]),
           do: {c["name"], c["type"]}
 
@@ -152,13 +152,21 @@ defmodule SdmapCli.Similar do
   end
 
   def fields(%Element{type: "data_type"} = e) do
-    for f <- List.wrap(get_in(e.attributes, ["grpc", "fields"])), is_binary(f["name"]) do
+    for f <- List.wrap(own(e, "fields")), is_binary(f["name"]) do
       type = short(f["type"])
       {f["name"], if(f["label"] == "repeated" and type, do: "repeated " <> type, else: type)}
     end
   end
 
   def fields(_element), do: []
+
+  # A member that a technology defines, by the attribute named after it.
+  defp own(element, member) do
+    Enum.find_value(Enum.sort(element.attributes), fn
+      {_technology, %{^member => list}} -> list
+      _ -> nil
+    end)
+  end
 
   defp short(type) when is_binary(type),
     do: type |> String.split(".") |> List.last() |> String.replace("$", ".")

@@ -120,6 +120,7 @@ defmodule SdmapSpring.Jdbc do
       layers: ["database"],
       attributes: %{
         "contract" => Contract.attribute("data", "sql", ns, address),
+        "shape" => "table",
         "sql" => Map.reject(sql, fn {_, v} -> v in [nil, []] end)
       }
     )

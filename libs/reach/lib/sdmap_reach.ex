@@ -149,28 +149,43 @@ defmodule SdmapReach do
   def contract_id(element), do: get_in(element.attributes, ["contract", "id"]) || element.id
 
   @doc """
-  The address of the gRPC method that a call of the method `key` (its
-  element `callee`, if the map has it) from `caller` makes, or `nil`: a
-  stub method (the `grpc_java` enrichment `grpc.role: "stub"`), or a
-  method of the `stub` class of one of the caller's `grpc.requests` named
-  after the gRPC method (`getQuote` for `pkg.Pricing/GetQuote`).
+  The operation, as its technology and address, that a call of the method
+  `key` (its element `callee`, if the map has it) from `caller` makes, or
+  `nil`: a stub method (`role: "stub"` in the attribute of a technology,
+  such as `grpc`), or a method of the `stub` class of one of the caller's
+  `requests` in such an attribute, named after the operation (`getQuote`
+  for `pkg.Pricing/GetQuote`).
   """
-  @spec stub_address(Element.t(), String.t(), Element.t() | nil) :: String.t() | nil
-  def stub_address(_caller, _key, %Element{
-        attributes: %{"grpc" => %{"role" => "stub", "address" => address}}
-      }),
-      do: address
+  @spec stub_address(Element.t(), String.t(), Element.t() | nil) :: {String.t(), String.t()} | nil
+  def stub_address(caller, key, callee),
+    do: stub_role(callee) || stub_request(caller, key)
 
-  def stub_address(%Element{} = caller, key, _callee) do
+  defp stub_role(nil), do: nil
+
+  defp stub_role(%Element{attributes: attributes}) do
+    Enum.find_value(Enum.sort(attributes), fn
+      {technology, %{"role" => "stub", "address" => address}} -> {technology, address}
+      _ -> nil
+    end)
+  end
+
+  defp stub_request(caller, key) do
     [class | rest] = String.split(key, "#", parts: 2)
     name = rest |> List.first("") |> String.split("(", parts: 2) |> hd()
 
-    hit =
-      Enum.find(get_in(caller.attributes, ["grpc", "requests"]) || [], fn s ->
-        s["stub"] == class and is_binary(s["address"]) and rpc_name(s["address"]) == name
-      end)
+    caller.attributes
+    |> Enum.sort()
+    |> Enum.flat_map(fn
+      {technology, %{"requests" => [_ | _] = requests}} ->
+        Enum.map(requests, &{technology, &1["stub"], &1["address"]})
 
-    hit && hit["address"]
+      _ ->
+        []
+    end)
+    |> Enum.find_value(fn {technology, stub, address} ->
+      if stub == class and is_binary(address) and rpc_name(address) == name,
+        do: {technology, address}
+    end)
   end
 
   defp rpc_name(address) do

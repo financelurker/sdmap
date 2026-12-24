@@ -293,14 +293,22 @@ defmodule SdmapUml.BuildTest do
       element("dataset", "sql - t",
         name: "t",
         parent: a.id,
-        attributes: %{"sql" => %{"schema_file" => "one.sql"}}
+        attributes: %{
+          "contract" => %{"technology" => "sql"},
+          "shape" => "table",
+          "sql" => %{"schema_file" => "one.sql"}
+        }
       )
 
     t2 =
       element("dataset", "sql - u",
         name: "u",
         parent: a.id,
-        attributes: %{"sql" => %{"schema_file" => "two.sql"}}
+        attributes: %{
+          "contract" => %{"technology" => "sql"},
+          "shape" => "table",
+          "sql" => %{"schema_file" => "two.sql"}
+        }
       )
 
     [root] = Build.build([t2, a, t1], [])
@@ -316,7 +324,11 @@ defmodule SdmapUml.BuildTest do
       element("dataset", "sql - t",
         name: "t",
         parent: a.id,
-        attributes: %{"sql" => %{"schema_file" => "one.sql"}}
+        attributes: %{
+          "contract" => %{"technology" => "sql"},
+          "shape" => "table",
+          "sql" => %{"schema_file" => "one.sql"}
+        }
       )
 
     movie =
@@ -403,7 +415,10 @@ defmodule SdmapUml.BuildTest do
       source.("argument", "server.port", %{"argument" => %{"name" => "server.port"}}),
       source.("jvm_property", "server.port", %{"jvm_property" => %{"name" => "server.port"}}),
       source.("env", "SERVER_PORT", %{"env" => %{"name" => "SERVER_PORT"}}),
-      source.("jvm_property", "user.home", %{"jvm_property" => %{"name" => "user.home"}}),
+      source.("jvm_property", "user.home", %{
+        "jvm_property" => %{"name" => "user.home"},
+        "stereotypes" => ["system property"]
+      }),
       source.("file", "/etc/app/", %{"file" => %{"path" => "/etc/app/"}}),
       source.("env", "DB_URL", %{"env" => %{"name" => "DB_URL"}})
     ]
@@ -645,7 +660,7 @@ defmodule SdmapUml.BuildTest do
         element("dataset", "sql - orders",
           name: "orders",
           parent: a.id,
-          attributes: %{"contract" => %{"technology" => "sql"}}
+          attributes: %{"contract" => %{"technology" => "sql"}, "shape" => "table"}
         )
 
       job =
@@ -822,7 +837,7 @@ defmodule SdmapUml.BuildTest do
         element("library", "path:lib/stdlib-8.0",
           name: "stdlib 8.0",
           parent: release.id,
-          attributes: %{"otp" => true}
+          attributes: %{"otp" => true, "shown_in" => "Erlang/OTP and Elixir"}
         )
 
       top = element("namespace", "app/App", name: "App", parent: app.id)
@@ -919,7 +934,17 @@ defmodule SdmapUml.BuildTest do
       find_m = method(owners, "find")
       check = method(owners, "check", attributes: %{"access" => ["private"]})
       init = method(owners, "<init>", attributes: %{"kind" => "constructor"})
-      endpoint = element("operation", "http - GET /owners", parent: a.id, name: "GET /owners")
+
+      endpoint =
+        element("operation", "http - GET /owners",
+          parent: a.id,
+          name: "GET /owners",
+          attributes: %{
+            "contract" => %{"technology" => "http"},
+            "http" => %{"path" => "/owners"},
+            "shown_in" => "HTTP API"
+          }
+        )
 
       bean =
         element("component", "owners",
@@ -995,7 +1020,7 @@ defmodule SdmapUml.BuildTest do
         element("dataset", "sql - owners",
           parent: owners.parent,
           name: "owners",
-          attributes: %{"contract" => %{"technology" => "sql"}}
+          attributes: %{"contract" => %{"technology" => "sql"}, "shape" => "table"}
         )
 
       topic =
@@ -1106,7 +1131,11 @@ defmodule SdmapUml.BuildTest do
         element("operation", "grpc - p.Owners/" <> name,
           parent: owners.parent,
           name: "p.Owners/" <> name,
-          attributes: %{"contract" => %{"technology" => "grpc"}}
+          attributes: %{
+            "contract" => %{"technology" => "grpc"},
+            "short_name" => "Owners/#{name}",
+            "shown_in" => "gRPC API"
+          }
         )
       end
 
@@ -1115,7 +1144,10 @@ defmodule SdmapUml.BuildTest do
           parent: owners.parent,
           name: name,
           layers: ["grpc"],
-          attributes: %{"grpc" => %{"kind" => "message", "fields" => fields}}
+          attributes: %{
+            "shown_in" => "gRPC messages",
+            "grpc" => %{"kind" => "message", "fields" => fields}
+          }
         )
       end
 
@@ -1203,7 +1235,11 @@ defmodule SdmapUml.BuildTest do
         element("operation", "grpc - g.v1.Greeter/SayHello",
           parent: owners.parent,
           name: "g.v1.Greeter/SayHello",
-          attributes: %{"contract" => %{"technology" => "grpc"}}
+          attributes: %{
+            "contract" => %{"technology" => "grpc"},
+            "short_name" => "Greeter/SayHello",
+            "shown_in" => "gRPC API"
+          }
         )
 
       elements = (ctx.elements -- [ctx.ids.service]) ++ [local, prod, event, env, grpc]
@@ -1244,18 +1280,23 @@ defmodule SdmapUml.BuildTest do
       %{owners: owners} = ctx.ids
       find_m = Enum.find(ctx.elements, &(&1.name == "find()"))
 
-      operation = fn technology, namespace, name ->
+      operation = fn technology, namespace, name, more ->
         element("operation", "#{technology} #{namespace} #{name}",
           parent: owners.parent,
           name: name,
-          attributes: %{"contract" => %{"technology" => technology, "namespace" => namespace}}
+          attributes:
+            Map.merge(
+              %{"contract" => %{"technology" => technology, "namespace" => namespace}},
+              more
+            )
         )
       end
 
-      shop = operation.("grpc", "shop", "g.v1.Pricing/GetQuote")
-      staging = operation.("grpc", "shop-staging", "g.v1.Pricing/GetQuote")
-      health_a = operation.("http", "a", "GET /health")
-      health_b = operation.("http", "b", "GET /health")
+      short = %{"short_name" => "Pricing/GetQuote"}
+      shop = operation.("grpc", "shop", "g.v1.Pricing/GetQuote", short)
+      staging = operation.("grpc", "shop-staging", "g.v1.Pricing/GetQuote", short)
+      health_a = operation.("http", "a", "GET /health", %{})
+      health_b = operation.("http", "b", "GET /health", %{})
       ops = [shop, staging, health_a, health_b]
       elements = (ctx.elements -- [ctx.ids.service]) ++ ops
       links = ctx.links ++ for(op <- ops, do: Link.new("requests", find_m.id, op.id))
@@ -1278,7 +1319,11 @@ defmodule SdmapUml.BuildTest do
         element("operation", "grpc - shop.v1.Orders/Place",
           parent: ctx.ids.bean.parent,
           name: "shop.v1.Orders/Place",
-          attributes: %{"contract" => %{"technology" => "grpc"}}
+          attributes: %{
+            "contract" => %{"technology" => "grpc"},
+            "short_name" => "Orders/Place",
+            "shown_in" => "gRPC API"
+          }
         )
 
       elements = (ctx.elements -- [ctx.ids.service]) ++ [op]
@@ -1322,7 +1367,11 @@ defmodule SdmapUml.BuildTest do
           element("operation", "grpc #{namespace} g.v1.Pricing/GetQuote",
             parent: ctx.ids.owners.parent,
             name: "g.v1.Pricing/GetQuote",
-            attributes: %{"contract" => %{"technology" => "grpc", "namespace" => namespace}}
+            attributes: %{
+              "contract" => %{"technology" => "grpc", "namespace" => namespace},
+              "short_name" => "Pricing/GetQuote",
+              "shown_in" => "gRPC API"
+            }
           )
         end
 
@@ -1382,7 +1431,7 @@ defmodule SdmapUml.BuildTest do
           parent: bean.parent,
           name: "Owners",
           layers: ["grpc"],
-          attributes: %{"stereotypes" => ["grpc_service"]}
+          attributes: %{"stereotypes" => ["grpc_service"], "shown_in" => "gRPC"}
         )
 
       elements = ctx.elements ++ [service]
@@ -1405,7 +1454,9 @@ defmodule SdmapUml.BuildTest do
           parent: artifact,
           name: "g.Greeter/SayHello",
           attributes: %{
-            "contract" => %{"technology" => "grpc", "address" => "g.Greeter/SayHello"}
+            "contract" => %{"technology" => "grpc", "address" => "g.Greeter/SayHello"},
+            "short_name" => "Greeter/SayHello",
+            "shown_in" => "gRPC API"
           }
         )
 
@@ -1435,7 +1486,8 @@ defmodule SdmapUml.BuildTest do
             name: address,
             attributes: %{
               "contract" => %{"technology" => "cli", "address" => address},
-              "cli" => %{"program" => "app", "command" => words, "options" => []}
+              "cli" => %{"program" => "app", "command" => words, "options" => []},
+              "shown_in" => "CLI"
             }
           )
         end
@@ -1461,7 +1513,11 @@ defmodule SdmapUml.BuildTest do
           element("operation", "grpc #{namespace} g.Greeter/SayHello",
             parent: artifact,
             name: "g.Greeter/SayHello",
-            attributes: %{"contract" => %{"technology" => "grpc", "namespace" => namespace}}
+            attributes: %{
+              "contract" => %{"technology" => "grpc", "namespace" => namespace},
+              "short_name" => "Greeter/SayHello",
+              "shown_in" => "gRPC API"
+            }
           )
         end
 
@@ -1470,7 +1526,10 @@ defmodule SdmapUml.BuildTest do
           parent: artifact,
           name: "Reply",
           layers: ["grpc"],
-          attributes: %{"grpc" => %{"kind" => "message", "name" => "g.Reply"}}
+          attributes: %{
+            "shown_in" => "gRPC messages",
+            "grpc" => %{"kind" => "message", "name" => "g.Reply"}
+          }
         )
 
       elements = ctx.elements ++ ops ++ [reply]
@@ -1610,6 +1669,7 @@ defmodule SdmapUml.BuildTest do
         name: "Request",
         layers: ["grpc"],
         attributes: %{
+          "shown_in" => "gRPC messages",
           "grpc" => %{
             "kind" => "message",
             "name" => "p.Request",
@@ -1643,6 +1703,7 @@ defmodule SdmapUml.BuildTest do
         name: "Status",
         layers: ["grpc"],
         attributes: %{
+          "shown_in" => "gRPC messages",
           "grpc" => %{"kind" => "enum", "values" => [%{"name" => "OPEN", "number" => 0}]}
         }
       )
@@ -1674,7 +1735,11 @@ defmodule SdmapUml.BuildTest do
       element("operation", "grpc - shop.v1.Orders/Place",
         parent: a.id,
         name: "shop.v1.Orders/Place",
-        attributes: %{"contract" => %{"technology" => "grpc"}}
+        attributes: %{
+          "contract" => %{"technology" => "grpc"},
+          "short_name" => "Orders/Place",
+          "shown_in" => "gRPC API"
+        }
       )
 
     [root] = Build.build([a, op], [])
@@ -1689,7 +1754,10 @@ defmodule SdmapUml.BuildTest do
         parent: a.id,
         name: full |> String.split(".") |> List.last(),
         layers: ["grpc"],
-        attributes: %{"grpc" => %{"kind" => "message", "fields" => fields}}
+        attributes: %{
+          "shown_in" => "gRPC messages",
+          "grpc" => %{"kind" => "message", "fields" => fields}
+        }
       )
     end
 
@@ -1728,7 +1796,8 @@ defmodule SdmapUml.BuildTest do
             "fields" => [
               %{"name" => "lines", "type" => "line", "label" => "repeated", "ref" => "x"}
             ]
-          }
+          },
+          "shown_in" => "JSON schemas"
         }
       )
 
@@ -1800,7 +1869,7 @@ defmodule SdmapUml.BuildTest do
           parent: a.id,
           name: name,
           layers: ["grpc"],
-          attributes: %{"grpc" => grpc}
+          attributes: %{"shown_in" => "gRPC messages", "grpc" => grpc}
         )
       end
 

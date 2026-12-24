@@ -294,36 +294,58 @@ defmodule SdmapUml.Build do
   ## APIs
 
   # One provided interface per technology of the served operations: "HTTP
-  # API" first, then the others by name ("gRPC API", "CLI" and
-  # "<technology> API").
-  @api_names %{"http" => "HTTP API", "grpc" => "gRPC API", "cli" => "CLI"}
-
+  # API" first, whose operations have a path, then the others by
+  # technology, each named by what its operations are `shown_in`.
   defp apis(base, operations) do
     operations
-    |> Enum.group_by(&(get_in(&1.attributes, ["contract", "technology"]) || "http"))
-    |> Enum.sort_by(fn {technology, _} -> {technology != "http", technology} end)
-    |> Enum.map(fn
-      {"http", ops} -> api(base, ops)
-      {technology, ops} -> technology_api(base, technology, ops)
+    |> Enum.group_by(&(contract_technology(&1) || "operation"))
+    |> Enum.sort_by(fn {technology, ops} -> {not paths?(ops), technology} end)
+    |> Enum.map(fn {technology, ops} ->
+      name = shown_in(ops) || technology <> " API"
+      if paths?(ops), do: api(base, name, ops), else: technology_api(base, technology, name, ops)
     end)
   end
 
-  defp technology_api(base, technology, ops) do
+  defp paths?(ops), do: Enum.any?(ops, &is_binary(own(&1)["path"]))
+
+  # The members that the technology of a contract defines (such as `http`
+  # of `http`), by the attribute named after it.
+  defp own(element) do
+    case element.attributes[contract_technology(element)] do
+      %{} = own -> own
+      _ -> %{}
+    end
+  end
+
+  defp contract_technology(element),
+    do: get_in(element.attributes, ["contract", "technology"])
+
+  # The name of the group that analyzers want elements shown in, if any.
+  defp shown_in(elements) do
+    elements
+    |> Enum.map(& &1.attributes["shown_in"])
+    |> Enum.filter(&is_binary/1)
+    |> Enum.min(fn -> nil end)
+  end
+
+  defp technology_api(base, technology, name, ops) do
     %Node{
       id: base <> "/api/" <> technology,
       kind: :interface,
-      name: Map.get(@api_names, technology, technology <> " API"),
+      name: name,
       stereotypes: ["interface"],
       port: :provided,
-      operations: short_members(Enum.sort_by(one_per_name(technology, ops), &{&1.name, &1.key})),
+      operations: ops |> one_per_name() |> Enum.sort_by(&{&1.name, &1.key}) |> short_members(),
       layers: layers_of(ops)
     }
   end
 
-  # The same gRPC method in several namespaces is one entry, the first of
+  # The same operation in several namespaces is one entry, the first of
   # them by id (see `same_operations/1`).
-  defp one_per_name("grpc", ops), do: ops |> Enum.sort_by(& &1.id) |> Enum.uniq_by(& &1.name)
-  defp one_per_name(_technology, ops), do: ops
+  defp one_per_name(ops) do
+    same = same_operations(ops)
+    Enum.reject(ops, &is_map_key(same, &1.id))
+  end
 
   # Operations by their short names (see `contract_name/1`): `Greeter/Chat`
   # for `io.sdmap.greeter.v1.Greeter/Chat`, unless two of them would then share
@@ -337,26 +359,26 @@ defmodule SdmapUml.Build do
     end
   end
 
-  defp api(base, endpoints) do
+  defp api(base, name, endpoints) do
     ops =
       for e <-
             Enum.sort_by(
               endpoints,
-              &{http(&1)["path"], http(&1)["method"], &1.key}
+              &{own(&1)["path"], own(&1)["method"], &1.key}
             ) do
         %Member{
           element: e.id,
           name: e.name,
           properties:
-            Enum.map(Map.get(http(e), "produces", []), &("produces " <> &1)) ++
-              Enum.map(Map.get(http(e), "consumes", []), &("consumes " <> &1))
+            Enum.map(Map.get(own(e), "produces", []), &("produces " <> &1)) ++
+              Enum.map(Map.get(own(e), "consumes", []), &("consumes " <> &1))
         }
       end
 
     %Node{
       id: base <> "/api",
       kind: :interface,
-      name: "HTTP API",
+      name: name,
       stereotypes: ["interface"],
       port: :provided,
       operations: ops,
@@ -371,10 +393,10 @@ defmodule SdmapUml.Build do
   # are those frameworks commonly use; no framework is named. Of the
   # others, a component with `behaviours` (one that represents a module of
   # an OTP release) lies in a frame of its first stereotype instead, before
-  # these frames.
+  # these frames, and one with `shown_in` (such as a gRPC service) in a
+  # frame of that name after "Web".
   @frames [
     {"web", "Web", ~w(controller rest_controller controller_advice)},
-    {"grpc", "gRPC", ~w(grpc_service)},
     {"services", "Services", ~w(service)},
     {"persistence", "Persistence", ~w(repository)},
     {"setup", "Setup", ~w(application configuration configuration_properties)},
@@ -385,7 +407,6 @@ defmodule SdmapUml.Build do
   # `SdmapUml.Node`); the others lie in the support row.
   @rows %{
     "web" => :entry,
-    "grpc" => :entry,
     "services" => :core,
     "components" => :core,
     "persistence" => :data
@@ -408,31 +429,35 @@ defmodule SdmapUml.Build do
           (words == nil or Enum.any?(stereotypes, &(&1 in words))) && key
         end)
         |> behaviour_frame(c, stereotypes)
+        |> shown_frame(c)
       end)
 
     behaviour_frames =
       for "behaviour-" <> stereotype = key <- framed |> Map.keys() |> Enum.sort(),
           do: {key, plural(stereotype), nil}
 
-    for {key, name, _} <- behaviour_frames ++ @frames,
+    shown_frames =
+      for {:shown, name} = key <- framed |> Map.keys() |> Enum.sort(), do: {key, name, nil}
+
+    [web | frames] = @frames
+
+    for {key, name, _} <- behaviour_frames ++ [web | shown_frames] ++ frames,
         members = Map.get(framed, key, []),
         extra = if(key == "setup", do: setup_frames, else: []),
         members != [] or extra != [] do
-      nodes =
-        for c <- Enum.sort_by(members, &{&1.name, &1.id}) do
-          %{
-            representer(c, full)
-            | stereotypes:
-                c.attributes
-                |> Map.get("stereotypes", [])
-                |> List.wrap()
-                |> Enum.filter(&is_binary/1)
-          }
-        end
-
-      group(base <> "/components/" <> key, name, :package, nodes ++ extra, row: @rows[key])
+      nodes = for c <- Enum.sort_by(members, &{&1.name, &1.id}), do: component(c, full)
+      {id, row} = frame_place(key)
+      group(base <> "/components/" <> id, name, :package, nodes ++ extra, row: row)
     end
   end
+
+  defp component(c, full) do
+    stereotypes = c.attributes |> Map.get("stereotypes", []) |> List.wrap()
+    %{representer(c, full) | stereotypes: Enum.filter(stereotypes, &is_binary/1)}
+  end
+
+  defp frame_place({:shown, name}), do: {String.downcase(name), :entry}
+  defp frame_place(key), do: {key, @rows[key]}
 
   # The frame of a component with `behaviours` that no frame names: the
   # one of its first stereotype, such as "Analyzers" for `analyzer`.
@@ -441,6 +466,11 @@ defmodule SdmapUml.Build do
        do: "behaviour-" <> first
 
   defp behaviour_frame(key, _component, _stereotypes), do: key
+
+  defp shown_frame(_key, %{attributes: %{"shown_in" => name}}) when is_binary(name),
+    do: {:shown, name}
+
+  defp shown_frame(key, _component), do: key
 
   # "Analyzers" for `analyzer`, "Gen servers" for `gen_server`.
   defp plural(stereotype) do
@@ -516,8 +546,6 @@ defmodule SdmapUml.Build do
       _ -> %{}
     end
   end
-
-  defp http(operation), do: Map.get(operation.attributes, "http", %{})
 
   ## Representers
 
@@ -612,21 +640,19 @@ defmodule SdmapUml.Build do
   end
 
   @doc """
-  The same gRPC method in several namespaces (such as one whose target
-  depends on the profile) is one contract of a diagram, as the first of
-  them by id, like a channel: for each of the others, the id of that one.
-  Its full name already names the service; which namespace applies where
-  is a matter of a runtime view, and the map keeps every one of them.
-  Other operations (`GET /health`) may share a name across services, so
-  they stay apart.
+  The same operation in several namespaces (such as a gRPC method whose
+  target depends on the profile) is one contract of a diagram, as the
+  first of them by id, like a channel: for each of the others, the id of
+  that one. Only operations with a `short_name` have a name that already
+  names the service; which namespace applies where is a matter of a
+  runtime view, and the map keeps every one of them. Other operations
+  (`GET /health`) may share a name across services, so they stay apart.
   """
   @spec same_operations([SdmapSdk.Element.t()]) :: %{String.t() => String.t()}
   def same_operations(elements) do
     elements
-    |> Enum.filter(
-      &(&1.type == "operation" and get_in(&1.attributes, ["contract", "technology"]) == "grpc")
-    )
-    |> Enum.group_by(& &1.name)
+    |> Enum.filter(&(&1.type == "operation" and is_binary(&1.attributes["short_name"])))
+    |> Enum.group_by(&{contract_technology(&1), &1.name})
     |> Enum.flat_map(fn {_, list} ->
       [first | rest] = Enum.sort_by(list, & &1.id)
       for e <- rest, do: {e.id, first.id}
@@ -637,17 +663,15 @@ defmodule SdmapUml.Build do
   # The name of a contract without what its technology or package already
   # says, as diagrams show it: a channel by its event class or address
   # (`OrderPlaced`, `orders`), a configuration source without its
-  # technology (`DB_HOST`), a gRPC method without its package
+  # technology (`DB_HOST`), an operation by its short name
   # (`Greeter/Chat`); others by their names. Full names are in the map.
   defp contract_name(%{type: "channel"} = c), do: event_name(c)
   defp contract_name(%{type: "config_source"} = c), do: source_name(c)
 
-  defp contract_name(%{type: "operation", name: name} = c) do
-    case {get_in(c.attributes, ["contract", "technology"]), String.split(name, "/", parts: 2)} do
-      {"grpc", [qualified, method]} -> simple_name(qualified) <> "/" <> method
-      {"cli", _} -> command_name(c)
-      _ -> name
-    end
+  defp contract_name(%{type: "operation"} = c) do
+    if contract_technology(c) == "cli",
+      do: command_name(c),
+      else: SdmapUml.Requests.contract_name(c)
   end
 
   defp contract_name(c), do: c.name
@@ -922,9 +946,14 @@ defmodule SdmapUml.Build do
   defp use_shape(%{type: "dataset"} = c, "file"),
     do: if(String.ends_with?(file_path(c), "/"), do: "folder", else: "file")
 
+  defp use_shape(%{type: "dataset", attributes: a}, technology) do
+    if a["shape"] == "table" or is_map_key(a, "graph"),
+      do: "table",
+      else: use_shape("dataset", technology)
+  end
+
   defp use_shape(%{type: type}, technology), do: use_shape(type, technology)
 
-  defp use_shape("dataset", tech) when tech in ["sql", "neo4j"], do: "table"
   defp use_shape("dataset", tech) when tech in ["folder", "directory"], do: "folder"
   defp use_shape("dataset", _tech), do: "records"
   defp use_shape("operation", _tech), do: "call"
@@ -1243,8 +1272,7 @@ defmodule SdmapUml.Build do
   defp database(_base, []), do: nil
 
   defp database(base, tables) do
-    sql = &Map.get(&1.attributes, "sql", %{})
-    by_file = Enum.group_by(tables, &(sql.(&1)["schema_file"] || ""))
+    by_file = Enum.group_by(tables, &(own(&1)["schema_file"] || ""))
 
     table_nodes = fn list ->
       list |> Enum.sort_by(&{&1.name, &1.id}) |> Enum.map(&table_node/1)
@@ -1301,11 +1329,10 @@ defmodule SdmapUml.Build do
   end
 
   defp table(t) do
-    sql = Map.get(t.attributes, "sql", %{})
-    pk = Map.get(sql, "primary_key", [])
+    pk = Map.get(own(t), "primary_key", [])
 
     {"table", t.name,
-     for(c <- Map.get(sql, "columns", []), do: {c["name"], c["type"], c["name"] in pk})}
+     for(c <- Map.get(own(t), "columns", []), do: {c["name"], c["type"], c["name"] in pk})}
   end
 
   @doc """
@@ -1383,7 +1410,7 @@ defmodule SdmapUml.Build do
           %Member{
             element: s.id,
             name: source_name(s),
-            stereotypes: source_stereotypes(source_technology(s)),
+            stereotypes: source_stereotypes(s),
             properties:
               if(file["config_tree"], do: ["config tree"], else: []) ++
                 if(s.attributes["secret"], do: ["secret"], else: [])
@@ -1403,11 +1430,11 @@ defmodule SdmapUml.Build do
         "argument" ->
           false
 
-        "jvm_property" ->
-          not MapSet.member?(arguments, get_in(s.attributes, ["jvm_property", "name"]))
+        "env" ->
+          true
 
         _ ->
-          true
+          not MapSet.member?(arguments, own(s)["name"])
       end
     end)
   end
@@ -1426,10 +1453,13 @@ defmodule SdmapUml.Build do
     end
   end
 
-  defp source_stereotypes("env"), do: []
-  defp source_stereotypes(nil), do: []
-  defp source_stereotypes("jvm_property"), do: ["system property"]
-  defp source_stereotypes(technology), do: [technology]
+  defp source_stereotypes(s) do
+    case {s.attributes["stereotypes"], source_technology(s)} do
+      {[_ | _] = stereotypes, _} -> stereotypes
+      {_, technology} when technology in ["env", nil] -> []
+      {_, technology} -> [technology]
+    end
+  end
 
   # One property for a list: "profiles dev, prod".
   defp joined(_prefix, []), do: []
@@ -1695,8 +1725,6 @@ defmodule SdmapUml.Build do
 
   ## Data types
 
-  @data_type_names %{"grpc" => "gRPC messages", "json_schema" => "JSON schemas"}
-
   # A package per technology (the data type's attribute that describes it,
   # named like its layer) with a class per data type: its kind as
   # stereotype, its fields (or an enum's values) as attributes. The classes
@@ -1717,7 +1745,7 @@ defmodule SdmapUml.Build do
 
       group(
         base <> "/data_types/" <> technology,
-        Map.get(@data_type_names, technology, technology <> " data types"),
+        shown_in(list) || technology <> " data types",
         :package,
         nodes,
         packed: true
@@ -1786,8 +1814,6 @@ defmodule SdmapUml.Build do
   # keeps its full name. Scalars (`string`) have no package.
   defp short_type(type, short_names), do: Map.get(short_names, type, type)
 
-  defp simple_name(qualified), do: qualified |> String.split(".") |> List.last()
-
   defp number(%{"number" => n}) when is_integer(n), do: ["= #{n}"]
   defp number(_), do: []
 
@@ -1797,24 +1823,24 @@ defmodule SdmapUml.Build do
   # OTP release, holds its code, nested by the names of its namespaces
   # (their keys start with the library's name), after the data types it
   # ships, such as its JSON schemas, as the artifact holds its own (see
-  # `data_types/2`). The libraries that the
-  # platform ships (`otp: true`) are a group of their own, and so are
-  # those that the artifact needs but does not bundle.
+  # `data_types/2`). The libraries that analyzers want `shown_in` a group,
+  # such as those that the platform ships, are a group of their own, and
+  # so are those that the artifact needs but does not bundle.
   defp libraries(base, libs, children) do
     {needed, libs} = Enum.split_with(libs, &(&1.attributes["bundled"] == false))
-    {platform, own} = Enum.split_with(libs, &(&1.attributes["otp"] == true))
+    {own, grouped} = Enum.split_with(libs, &(shown_in([&1]) == nil))
 
     nodes =
       Enum.map(own, &library(&1, children)) ++
-        List.wrap(
+        for {name, libs} <- grouped |> Enum.group_by(&shown_in([&1])) |> Enum.sort() do
           group(
-            base <> "/libraries/platform",
-            "Erlang/OTP and Elixir",
+            base <> "/libraries/in/" <> name,
+            name,
             :package,
-            Enum.map(platform, &library(&1, children)),
+            Enum.map(libs, &library(&1, children)),
             []
           )
-        ) ++
+        end ++
         List.wrap(
           group(
             base <> "/libraries/needed",

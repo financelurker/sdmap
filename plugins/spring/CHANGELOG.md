@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   depend on what was called on it before. Before, such an event had no
   publisher in the map, so the effects of its listeners were missing
   behind every call of `save`.
+- `shape` on tables, `short_name` and `shown_in` on gRPC operations, `shown_in`
+  on served HTTP operations and `stereotypes` on system properties, for
+  viewers.
 - Two more forms of Spring event listeners are found. A `@Bean` method
   that returns its `ApplicationListener<X>` as a lambda or a method
   reference (`return event -> ...` or `return handler::handle`) makes the

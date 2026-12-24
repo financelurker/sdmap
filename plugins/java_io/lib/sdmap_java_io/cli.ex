@@ -503,6 +503,7 @@ defmodule SdmapJavaIo.Cli do
       layers: ["cli"],
       attributes: %{
         "contract" => Contract.attribute("call", "cli", namespace, address),
+        "shown_in" => "CLI",
         "cli" => %{"program" => program, "command" => words, "options" => options}
       }
     )

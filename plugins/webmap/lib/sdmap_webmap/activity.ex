@@ -438,7 +438,7 @@ defmodule SdmapWebmap.Activity do
   datasets it `reads` (`direct`), with the messages that the contracts it
   requests or publishes to carry (`carries` links, see the
   specification): a request goes out with the call, a response comes in
-  (shape `message`), except those of gRPC contracts, which only the call
+  (shape `message`), except those of a request, which only the call
   itself shows (`by_contract`); and those of all the methods it calls,
   directly or through others, also through dispatch, to the methods that
   the places of the call reach (`reached`, see
@@ -583,7 +583,7 @@ defmodule SdmapWebmap.Activity do
     indexed = Enum.with_index(all)
 
     tables =
-      for {{_, "sql", "table", _, _, id}, i} <- indexed, reduce: %{} do
+      for {{_, _, "table", _, _, id}, i} <- indexed, reduce: %{} do
         acc -> Map.update(acc, id, [1 <<< i], &(&1 ++ [1 <<< i]))
       end
 
@@ -754,10 +754,10 @@ defmodule SdmapWebmap.Activity do
 
   defp messages(_link, _carried), do: []
 
-  # As `messages/2`, but without gRPC messages: of a gRPC call, only the
-  # request action itself and the handler's activity show them.
-  defp method_messages(link, carried),
-    do: link |> messages(carried) |> Enum.reject(&(elem(&1, 1) == "grpc"))
+  # As `messages/2`, but without those of a request: only the request
+  # action itself and the handler's activity show them.
+  defp method_messages(%{type: "requests"}, _carried), do: []
+  defp method_messages(link, carried), do: messages(link, carried)
 
   defp technology(%SdmapSdk.Element{attributes: %{"contract" => %{"technology" => tech}}})
        when is_binary(tech),
@@ -770,9 +770,12 @@ defmodule SdmapWebmap.Activity do
     if folder?(element), do: "folder", else: "file"
   end
 
+  defp shape(%{attributes: a}, "dataset", tech) do
+    if a["shape"] == "table" or is_map_key(a, "graph"), do: "table", else: shape("dataset", tech)
+  end
+
   defp shape(_element, type, tech), do: shape(type, tech)
 
-  defp shape("dataset", tech) when tech in ["sql", "neo4j"], do: "table"
   defp shape("dataset", tech) when tech in ["folder", "directory"], do: "folder"
   defp shape("dataset", _tech), do: "records"
   defp shape("operation", _tech), do: "call"
@@ -2858,9 +2861,12 @@ defmodule SdmapWebmap.Activity do
 
   defp calling_json({:request, line, label, n, effects}, ins, outs, env) do
     file = if n, do: file(n, env)
-    # A gRPC request shows its messages instead of its contract.
+    # A request that carries messages shows them instead of its contract.
+    shown = action_effects_json(effects, env)
+    messages? = Enum.any?(shown, &match?([_, _, "message" | _], &1))
+
     effects_json =
-      effects |> action_effects_json(env) |> Enum.reject(&match?([_, "grpc", "call" | _], &1))
+      if messages?, do: Enum.reject(shown, &match?([_, _, "call" | _], &1)), else: shown
 
     ["action", line, label, n, ins, outs, [file, effects_json]]
   end

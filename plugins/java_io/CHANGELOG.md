@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `shown_in` on the commands of a command line, for viewers.
 - Analyzer `java_cli` (`SdmapJavaIo.Cli`): the commands of command line
   programs written with picocli or Spring Shell (2 and 3) are
   `operation`s of the technology `cli`, with their options as `argument`

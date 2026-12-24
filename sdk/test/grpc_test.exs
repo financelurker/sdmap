@@ -48,6 +48,7 @@ defmodule SdmapSdk.GrpcTest do
 
     assert service.attributes == %{
              "framework" => "grpc",
+             "shown_in" => "gRPC",
              "stereotypes" => ["grpc_service"],
              "grpc" => %{"services" => ["g.Greeter"]}
            }

@@ -113,6 +113,23 @@ out. These are `containers`, `control_flow`, `descriptor`, `diagnostics`,
 `embedded_code`, `fluent`, `parameter_annotations`, `property`, `steps`
 and `stores` (`$defs/internal_attributes` in the schema).
 
+#### Attributes for viewers
+
+A viewer knows no technology by name. What it cannot tell from the types
+of elements and the members of a contract, analyzers say with these
+attributes. All are optional.
+
+| Attribute | On | Meaning |
+|---|---|---|
+| `shape` | `dataset` | `table`: rows with the same columns. The attribute named after the technology then has the members `columns` (each with `name` and `type`), `primary_key`, `references` (names of other tables) and `schema_file`, as far as they are known, as [`sql`](technologies/sql.md) defines them. |
+| `short_name` | `operation` | The name to show where the full one is too long, such as `Greeter/Chat` for `io.sdmap.greeter.v1.Greeter/Chat`. The full `name` then says which operation it is without the namespace: a viewer shows operations of one technology and name in several namespaces as one. |
+| `shown_in` | `operation`, `data_type`, `library`, `component` | The name of the group in which to show the element, together with the others that have the same: the interface of an operation (`gRPC API`), the package of a data type (`JSON schemas`) or a library (`Erlang/OTP and Elixir`), the frame of a component that serves a technology (`gRPC`). Without it, a viewer makes a name of the technology. |
+
+A method whose call makes a request says so in the attribute of the
+technology, as [`grpc`](technologies/grpc.md) does: `role: "stub"` with the
+`address` of the operation, or on the caller `requests`, each with `stub`
+(the class) and `address`.
+
 ### Code elements
 
 The code of a map is in three element types that do not depend on a

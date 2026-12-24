@@ -90,7 +90,7 @@ defmodule SdmapUml.DataModel do
 
     tables =
       for e <- elements,
-          sql?(e),
+          table?(e),
           into: %{},
           do: {table_key(e, e.attributes["contract"]["address"]), e.id}
 
@@ -180,15 +180,16 @@ defmodule SdmapUml.DataModel do
   @spec of(String.t(), index()) :: t() | nil
   def of(id, index) do
     case index.by_id[id] do
-      %Element{} = table -> if sql?(table) or graph?(table), do: build(table, index)
+      %Element{} = table -> if table?(table) or graph?(table), do: build(table, index)
       _ -> nil
     end
   end
 
-  defp sql?(%Element{type: "dataset", attributes: %{"contract" => %{"technology" => "sql"}}}),
-    do: true
+  defp table?(%Element{type: "dataset", attributes: %{"shape" => "table"}}), do: true
+  defp table?(_), do: false
 
-  defp sql?(_), do: false
+  # The members that the technology of a table defines (`columns`, …).
+  defp own(table), do: table.attributes[table.attributes["contract"]["technology"]] || %{}
 
   defp graph?(e), do: Build.graph(e) != nil
 
@@ -337,8 +338,8 @@ defmodule SdmapUml.DataModel do
     nodes =
       for id <- order do
         t = index.by_id[id]
-        sql = t.attributes["sql"] || %{}
-        pk = MapSet.new(sql["primary_key"] || [])
+        own = own(t)
+        pk = MapSet.new(own["primary_key"] || [])
         fk = fks[id] |> Map.values() |> List.flatten() |> MapSet.new()
 
         %Node{
@@ -347,7 +348,7 @@ defmodule SdmapUml.DataModel do
           element: id,
           stereotype: "table",
           members:
-            for(c <- List.wrap(sql["columns"]), is_binary(c["name"]), do: column(c, pk, fk))
+            for(c <- List.wrap(own["columns"]), is_binary(c["name"]), do: column(c, pk, fk))
         }
       end
 
@@ -458,7 +459,7 @@ defmodule SdmapUml.DataModel do
     t = index.by_id[id]
     ns = t.attributes["contract"]["namespace"]
 
-    for name <- List.wrap((t.attributes["sql"] || %{})["references"]),
+    for name <- List.wrap(own(t)["references"]),
         is_binary(name),
         ref = index.tables[{ns, name}] || only_named(index, ns, name),
         ref != nil,

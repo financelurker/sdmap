@@ -283,6 +283,7 @@ defmodule SdmapFlyway.Analyzer do
         layers: ["database"],
         attributes: %{
           "contract" => Contract.attribute("data", "sql", SdmapSql.namespace(artifact), key),
+          "shape" => "table",
           "sql" =>
             compact(%{
               "schema" => t.schema,

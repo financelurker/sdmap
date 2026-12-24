@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `shape` on tables, for viewers.
 - Analyzer `flyway`: applies an artifact's Flyway migrations in Flyway's
   order and adds the resulting tables (`dataset`) and stored routines
   (`db_routine` with an `operation` of the concept `call`), with

@@ -26,6 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `resource_file`. `ui.location.path` is the file's `path`.
 
 ### Added
+- Attributes for viewers, so that these need not know a technology:
+  `shape` (`table`) of a `dataset`, `short_name` of an `operation`, and
+  `shown_in`, the name of the group in which to show an `operation`, a
+  `data_type`, a `library` or a `component`. The elements of the
+  technologies `sql`, `grpc`, `cli`, `http`, `jvm_property`, of JSON schemas
+  and of the libraries of Erlang/OTP and Elixir have them.
 - Internal attributes (`$defs/internal_attributes`,
   `SdmapSpec.internal_attributes/0`): the attributes of elements that hold
   data for tools, such as `control_flow`. A viewer shows all others.

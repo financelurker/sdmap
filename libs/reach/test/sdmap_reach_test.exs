@@ -94,8 +94,8 @@ defmodule SdmapReachTest do
       )
 
     # By the enrichment of the stub method, or by the caller's requests.
-    assert SdmapReach.stub_address(plain, key, stub) == address
-    assert SdmapReach.stub_address(requesting, key, nil) == address
+    assert SdmapReach.stub_address(plain, key, stub) == {"grpc", address}
+    assert SdmapReach.stub_address(requesting, key, nil) == {"grpc", address}
     assert SdmapReach.stub_address(requesting, "com.g.PricingStub#reserve()V", nil) == nil
     assert SdmapReach.stub_address(plain, key, nil) == nil
   end

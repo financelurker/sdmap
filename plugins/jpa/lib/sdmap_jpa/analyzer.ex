@@ -1369,6 +1369,7 @@ defmodule SdmapJpa.Analyzer do
       layers: ["database"],
       attributes: %{
         "contract" => Contract.attribute("data", "sql", ns, address),
+        "shape" => "table",
         "sql" =>
           compact(%{
             "schema" => first.schema,
@@ -1389,6 +1390,7 @@ defmodule SdmapJpa.Analyzer do
       layers: ["database"],
       attributes: %{
         "contract" => Contract.attribute("data", "sql", ns, t.address),
+        "shape" => "table",
         "sql" =>
           compact(%{
             "schema" => t.schema,

@@ -334,7 +334,11 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     others =
       for {text, i} <- Enum.with_index(@nasty) do
         [
-          Element.new("operation", "app", "http - GET /#{i}", name: text, parent: artifact.id),
+          Element.new("operation", "app", "http - GET /#{i}",
+            name: text,
+            parent: artifact.id,
+            attributes: http("/#{i}")
+          ),
           Element.new("config_property", "app", "#{i}.#{text}", parent: artifact.id),
           Element.new("resource_file", "app", "static/#{i}/#{text}", parent: artifact.id)
         ]
@@ -457,7 +461,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     endpoint =
       Element.new("operation", "app", "http - POST /import",
         name: "POST /import",
-        parent: artifact.id
+        parent: artifact.id,
+        attributes: http("/import")
       )
 
     # query2() reads the table owners: the application leaves itself there.
@@ -466,7 +471,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
         name: "owners",
         parent: artifact.id,
         attributes: %{
-          "contract" => SdmapSpec.Contract.attribute("data", "sql", nil, "owners")
+          "contract" => SdmapSpec.Contract.attribute("data", "sql", nil, "owners"),
+          "shape" => "table"
         }
       )
 
@@ -477,7 +483,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
         name: "visits",
         parent: artifact.id,
         attributes: %{
-          "contract" => SdmapSpec.Contract.attribute("data", "sql", nil, "visits")
+          "contract" => SdmapSpec.Contract.attribute("data", "sql", nil, "visits"),
+          "shape" => "table"
         }
       )
 
@@ -560,10 +567,12 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       Element.new("operation", "app", "grpc - billing.v1.Billing/Charge",
         name: "billing.v1.Billing/Charge",
         parent: artifact.id,
-        attributes: %{
-          "contract" =>
+        attributes:
+          Map.put(
+            SdmapSdk.Grpc.names("billing.v1.Billing/Charge"),
+            "contract",
             SdmapSpec.Contract.attribute("call", "grpc", nil, "billing.v1.Billing/Charge")
-        }
+          )
       )
 
     [invoice, receipt | structures] =
@@ -574,7 +583,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
           layers: ["grpc"],
           attributes: %{
             "java" => %{"class" => "com.clinic." <> name},
-            "grpc" => Map.put(grpc, "name", "billing.v1." <> name)
+            "grpc" => Map.put(grpc, "name", "billing.v1." <> name),
+            "shown_in" => "gRPC messages"
           }
         )
       end
@@ -968,8 +978,17 @@ defmodule SdmapWebmap.BrowserFixturesTest do
         do:
           Element.new("operation", "app", "http - #{m} #{path}",
             name: "#{m} #{path}",
-            parent: artifact.id
+            parent: artifact.id,
+            attributes: http(path)
           )
+  end
+
+  defp http(path) do
+    %{
+      "contract" => %{"technology" => "http"},
+      "http" => %{"path" => path},
+      "shown_in" => "HTTP API"
+    }
   end
 
   defp shop_configs(artifact) do
@@ -999,6 +1018,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       layers: ["database"],
       attributes: %{
         "contract" => SdmapSpec.Contract.attribute("data", "sql", nil, name),
+        "shape" => "table",
         "sql" => %{
           "columns" => for({n, t} <- columns, do: %{"name" => n, "type" => t}),
           "primary_key" => ["id"]
@@ -1063,7 +1083,11 @@ defmodule SdmapWebmap.BrowserFixturesTest do
         name: "customers",
         parent: artifact.id,
         layers: ["database"],
-        attributes: %{"sql" => %{"columns" => [%{"name" => "id"}, %{"name" => "name"}]}}
+        attributes: %{
+          "contract" => SdmapSpec.Contract.attribute("data", "sql", "shop", "customers"),
+          "shape" => "table",
+          "sql" => %{"columns" => [%{"name" => "id"}, %{"name" => "name"}]}
+        }
       )
 
     estimate = fn a, b, value, pairs ->
@@ -1545,9 +1569,12 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       Element.new("operation", artifact.source, "grpc - audit.v1.Audit/Record",
         name: "audit.v1.Audit/Record",
         parent: artifact.id,
-        attributes: %{
-          "contract" => SdmapSpec.Contract.attribute("call", "grpc", nil, "audit.v1.Audit/Record")
-        }
+        attributes:
+          Map.put(
+            SdmapSdk.Grpc.names("audit.v1.Audit/Record"),
+            "contract",
+            SdmapSpec.Contract.attribute("call", "grpc", nil, "audit.v1.Audit/Record")
+          )
       )
 
     tracing_class =

@@ -556,7 +556,11 @@ defmodule SdmapGrpcJava.Analyzer do
           name: t.java_class |> String.split(".") |> List.last() |> String.replace("$", "."),
           parent: artifact.id,
           layers: ["grpc"],
-          attributes: %{"grpc" => grpc, "java" => %{"class" => t.java_class}}
+          attributes: %{
+            "grpc" => grpc,
+            "java" => %{"class" => t.java_class},
+            "shown_in" => "gRPC messages"
+          }
         )
       end
 
@@ -727,10 +731,11 @@ defmodule SdmapGrpcJava.Analyzer do
       name: rpc.address,
       parent: artifact.id,
       layers: ["grpc"],
-      attributes: %{
-        "contract" => Contract.attribute("call", "grpc", ns, rpc.address),
-        "grpc" => rpc_attribute(rpc, [:service, :method, :streaming])
-      }
+      attributes:
+        Map.merge(SdmapSdk.Grpc.names(rpc.address), %{
+          "contract" => Contract.attribute("call", "grpc", ns, rpc.address),
+          "grpc" => rpc_attribute(rpc, [:service, :method, :streaming])
+        })
     )
   end
 

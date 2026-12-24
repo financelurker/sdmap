@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cannot be read is the warning `unreadable_config`. The analyzer also
   applies to a release that only has a configuration.
 
+- `shown_in` on the commands of a command line, for viewers.
 - Option `schemas`: for the address of a file, the `$id` of the JSON
   schema its content follows. The file `carries` the schema's data type;
   an unknown address or schema is a warning.
