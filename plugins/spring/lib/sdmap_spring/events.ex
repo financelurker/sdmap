@@ -72,13 +72,23 @@ defmodule SdmapSpring.Events do
       declared return type; for an array, or a `Collection`, `List` or
       `Set` with a type argument (`generic_returns`), the element type, as
       Spring publishes each element. Other generic containers and `void`
-      publish nothing.
+      publish nothing;
+    * Spring Data publishes the domain events of an aggregate when it is
+      saved or deleted through its repository: the methods of the
+      repository whose name starts with `save` or is `delete`, `deleteAll`,
+      `deleteInBatch` or `deleteAllInBatch`, with one parameter (as
+      `EventPublishingRepositoryProxyPostProcessor` decides), publish the
+      classes that the aggregate class, or a class above it, hands to
+      `registerEvent` or `andEvent` (found as for `publishEvent`), and the
+      return or element type of its method with `@DomainEvents`. Always a
+      heuristic: which events an instance holds depends on what was called
+      on it before.
 
   Nothing is executed.
   """
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
-  alias SdmapSpring.{EventFlow, Java}
+  alias SdmapSpring.{Data, EventFlow, Java}
 
   @event_listener "org.springframework.context.event.EventListener"
   @transactional "org.springframework.transaction.event.TransactionalEventListener"
@@ -88,6 +98,8 @@ defmodule SdmapSpring.Events do
   @application_listener "org.springframework.context.ApplicationListener"
   @alias_for "org.springframework.core.annotation.AliasFor"
   @bean "org.springframework.context.annotation.Bean"
+  @aggregate_root "org.springframework.data.domain.AbstractAggregateRoot"
+  @domain_events "org.springframework.data.domain.DomainEvents"
 
   @publishers [
     "org.springframework.context.ApplicationEventPublisher",
@@ -495,8 +507,13 @@ defmodule SdmapSpring.Events do
           {:ok, parsed} <- [ClassFile.parse(bytes, arguments: @targets)],
           do: {class, parsed}
 
-    flow = if parsed != [], do: EventFlow.context(java, callers)
-    found = returns ++ for({class, parsed} <- parsed, f <- calls(flow, class, parsed), do: f)
+    aggregates = aggregates(java, classes)
+    flow = if parsed ++ aggregates != [], do: EventFlow.context(java, callers)
+
+    found =
+      returns ++
+        for({class, parsed} <- parsed, f <- calls(flow, class, parsed), do: f) ++
+        domain_events(flow, aggregates)
 
     publishers =
       for({:ok, p} <- found, do: p)
@@ -520,6 +537,57 @@ defmodule SdmapSpring.Events do
         argument <- m.arguments,
         found <- published(flow, element, argument),
         do: found
+  end
+
+  # The repositories of aggregates with domain events: the methods of each
+  # that publish them, and the methods of the aggregate class and of the
+  # classes above it.
+  defp aggregates(java, classes) do
+    for %{attributes: %{"kind" => "interface"}} = class <- classes,
+        {_data, entity} = Data.repository_type(java, class),
+        root = entity && java.types[entity],
+        root != nil,
+        above = Java.hierarchy(java, root),
+        methods = Enum.flat_map(above, &Java.methods(java, &1)),
+        Enum.any?(above, &(&1.attributes["super"] == @aggregate_root)) or
+          Enum.any?(methods, &Java.has?(java, Java.annotations(&1), @domain_events)),
+        saving = Enum.filter(Java.methods(java, class), &publishing?/1),
+        saving != [],
+        do: {saving, methods}
+  end
+
+  defp publishing?(m) do
+    name = Java.method_name(m)
+
+    match?({[_], _}, parameters(m)) and
+      (String.starts_with?(name, "save") or
+         name in ~w(delete deleteAll deleteInBatch deleteAllInBatch))
+  end
+
+  defp domain_events(flow, aggregates) do
+    for {saving, methods} <- aggregates,
+        {event, below} <- registered(flow, methods) ++ declared_events(flow.java, methods),
+        m <- saving,
+        do: {:ok, %{event: event, method: m, heuristic: true, below: below, line: nil}}
+  end
+
+  defp registered(flow, methods) do
+    for m <- methods,
+        %{"kind" => "call", "method" => key} = node <-
+          get_in(m.attributes, ["control_flow", "nodes"]) || [],
+        key =~ ~r/#(registerEvent|andEvent)\(Ljava\/lang\/Object;\)/,
+        %{class: class} <- EventFlow.sites(flow, m, node, 0),
+        class != nil and class not in @unspecific,
+        do: {class, false}
+  end
+
+  defp declared_events(java, methods) do
+    for m <- methods,
+        Java.has?(java, Java.annotations(m), @domain_events),
+        {_params, return} = parameters(m),
+        event = returned(return, m.attributes["generic_returns"]),
+        event != nil,
+        do: {event, true}
   end
 
   # What a call publishes: the classes of its argument where it comes from,
