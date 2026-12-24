@@ -350,6 +350,124 @@ defmodule SdmapSpring.EventFlowTest do
            ]
   end
 
+  @field %{"field" => "waiting", "of" => %{"this" => true}}
+  @add "java.util.List#add(Ljava/lang/Object;)Z"
+  @next "java.util.Iterator#next()Ljava/lang/Object;"
+  @iterator "java.util.List#iterator()Ljava/util/Iterator;"
+
+  # A method that publishes what the call `key` takes out of `from`.
+  defp taking(owner, signature, key, from, before \\ []) do
+    n = length(before)
+
+    method(
+      owner,
+      signature,
+      before ++ [call(key, [], %{"on" => from}), call(@publish, [at(n)], %{"line" => 9})]
+    )
+  end
+
+  test "an object taken out of a field has what the class puts into the field, not for sure" do
+    box = class("Box")
+    add = method(box, "add(Ljava/lang/Object;)V", [call(@add, [parameter()], %{"on" => @field})])
+    own = method(box, "own()V", [create("Placed"), call(@add, [at(0)], %{"on" => @field})])
+    a = class("A")
+    passes = passing(a, "passes()V", add, "Paid", 3)
+
+    several =
+      method(box, "several()V", [
+        create("Sent"),
+        call(@list_of, [at(0)], %{}),
+        call("java.util.List#addAll(Ljava/util/Collection;)Z", [at(1)], %{"on" => @field})
+      ])
+
+    # Another field, and a call that puts nothing in.
+    other = %{@field | "field" => "other"}
+
+    elsewhere =
+      method(box, "elsewhere()V", [create("Lost"), call(@add, [at(0)], %{"on" => other})])
+
+    reads =
+      method(box, "reads()V", [
+        create("Lost"),
+        call("java.util.List#contains(Ljava/lang/Object;)Z", [at(0)], %{"on" => @field})
+      ])
+
+    all = [box, add, own, several, elsewhere, reads, a, passes]
+
+    for key <- [
+          "java.util.Queue#poll()Ljava/lang/Object;",
+          "java.util.List#get(I)Ljava/lang/Object;"
+        ] do
+      flush = taking(box, "flush()V", key, @field)
+
+      assert sites([flush | all], flush) == [
+               {"Box#flush()V", 9, "Paid", false},
+               {"Box#flush()V", 9, "Placed", false},
+               {"Box#flush()V", 9, "Sent", false}
+             ]
+    end
+
+    # Nothing is put into the field, or the call takes nothing out.
+    empty = taking(box, "empty()V", @next, other)
+    assert sites([box, empty], empty) == [{"Box#empty()V", 9, nil, false}]
+    size = taking(box, "size()V", "java.util.List#size()I", @field)
+    assert sites([size | all], size) == [{"Box#size()V", 9, nil, false}]
+  end
+
+  test "a loop publishes the elements of what a method of the map returns, or of a parameter" do
+    order = class("Order")
+    place = method(order, "place()V", [create("Placed"), call(@add, [at(0)], %{"on" => @field})])
+    copy = %{"kind" => "create", "class" => "java.util.ArrayList", "from" => [@field]}
+    events = method(order, "events()Ljava/util/List;", [copy, returns(at(0))])
+    a = class("A")
+
+    loop = fn name, from, before ->
+      iterator = call(@iterator, [], %{"on" => from})
+      taking(a, name, @next, at(length(before)), before ++ [iterator])
+    end
+
+    pulled = loop.("pulled()V", at(0), [call(events.key, [], %{"on" => parameter()})])
+
+    assert sites([order, place, events, a, pulled], pulled) == [
+             {"A#pulled()V", 9, "Placed", false}
+           ]
+
+    # The method returns a view of the field, or a list it builds itself.
+    view =
+      call(
+        "java.util.Collections#unmodifiableList(Ljava/util/List;)Ljava/util/List;",
+        [@field],
+        %{"standard_library" => true}
+      )
+
+    viewed = method(order, "events()Ljava/util/List;", [view, returns(at(0))])
+
+    assert sites([order, place, viewed, a, pulled], pulled) == [
+             {"A#pulled()V", 9, "Placed", false}
+           ]
+
+    built =
+      method(order, "events()Ljava/util/List;", [
+        create("Paid"),
+        call(@list_of, [at(0)], %{}),
+        returns(at(1))
+      ])
+
+    assert sites([order, built, a, pulled], pulled) == [{"A#pulled()V", 9, "Paid", false}]
+
+    # A list that is a parameter: what the callers pass, as for `forEach`.
+    each = loop.("each(Ljava/util/List;)V", parameter(), [])
+
+    caller =
+      method(a, "caller()V", [
+        create("Sent"),
+        call(@list_of, [at(0)], %{}),
+        call(each.key, [at(1)], %{"line" => 4})
+      ])
+
+    assert sites([a, each, caller], each) == [{"A#caller()V", 4, "Sent", true}]
+  end
+
   # What `returned/3` finds for a method with these nodes, without the package.
   defp returned(nodes, elements?, more \\ []) do
     a = class("A")

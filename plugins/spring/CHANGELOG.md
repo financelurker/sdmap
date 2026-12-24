@@ -22,6 +22,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Events that wait in a collection until they are published. An event
+  that the code takes out of a collection (the element of a loop,
+  `poll()`, `remove()`, `pop()`, `get(i)`) is read as an element of it.
+  For a collection built in place or one that is a parameter, that is
+  what `forEach` gets. For a collection in a field of the class (an
+  outbox, the pending events of an aggregate of the application's own),
+  the publishing method gets a `publishes` link with `heuristic: true` to
+  each class that the methods of the class put into the field (`add`,
+  `addAll`, `offer`, `push`), also what their callers pass; the same for
+  a collection that a method of the map returns from its field, also as
+  a copy (`new ArrayList<>(events)`) or an unmodifiable view. The links
+  are a heuristic because what an instance holds depends on what was
+  called on it before: two callers that share an outbox both get the
+  events of both. Before, these calls were unresolved.
 - `publishEvent` as a method reference and in a lambda. A method
   reference to a publishing method (`events::publishEvent`) was not read
   as a publication at all; it now publishes each element of what
