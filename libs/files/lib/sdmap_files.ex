@@ -19,12 +19,38 @@ defmodule SdmapFiles do
       `trigger/4` the `trigger` element of files arriving there.
     * `resource_files/2` and `resources/3` find the `resource_file`
       elements a name in the classpath reads.
+    * `media_type/1` gives the `media_type` of a resource file by the
+      extension of its path.
 
   Everything here is a pure function of its arguments.
   """
 
   alias SdmapSdk.Element
   alias SdmapSpec.{Contract, Pattern}
+
+  @media_types %{
+    ".css" => "text/css",
+    ".eot" => "application/vnd.ms-fontobject",
+    ".gif" => "image/gif",
+    ".htm" => "text/html",
+    ".html" => "text/html",
+    ".ico" => "image/vnd.microsoft.icon",
+    ".jpeg" => "image/jpeg",
+    ".jpg" => "image/jpeg",
+    ".js" => "text/javascript",
+    ".json" => "application/json",
+    ".png" => "image/png",
+    ".properties" => "text/x-java-properties",
+    ".sql" => "application/sql",
+    ".svg" => "image/svg+xml",
+    ".ttf" => "font/ttf",
+    ".txt" => "text/plain",
+    ".woff" => "font/woff",
+    ".woff2" => "font/woff2",
+    ".xml" => "application/xml",
+    ".yaml" => "application/yaml",
+    ".yml" => "application/yaml"
+  }
 
   @typedoc """
   Where a location is: a file by its path, a resource in the classpath
@@ -189,6 +215,18 @@ defmodule SdmapFiles do
       attributes: attributes
     )
   end
+
+  @doc """
+  The media type of a file by the extension of its path, in any case, or
+  nil for an extension without one.
+
+      iex> SdmapFiles.media_type("app/index.HTML")
+      "text/html"
+      iex> SdmapFiles.media_type("rates/eur.csv")
+      nil
+  """
+  @spec media_type(String.t()) :: String.t() | nil
+  def media_type(path), do: @media_types[path |> Path.extname() |> String.downcase()]
 
   @doc """
   The resource files of an artifact in its classpath (those of its web

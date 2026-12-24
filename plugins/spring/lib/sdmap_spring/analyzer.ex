@@ -220,29 +220,6 @@ defmodule SdmapSpring.Analyzer do
   # one after each analysis, so that the bar moves with the work.
   @steps 29
   @schema_file ~r{(?:\A|/)schema(?:-[A-Za-z0-9_]+)?\.sql\z}
-  @media_types %{
-    ".css" => "text/css",
-    ".eot" => "application/vnd.ms-fontobject",
-    ".gif" => "image/gif",
-    ".htm" => "text/html",
-    ".html" => "text/html",
-    ".ico" => "image/vnd.microsoft.icon",
-    ".jpeg" => "image/jpeg",
-    ".jpg" => "image/jpeg",
-    ".js" => "text/javascript",
-    ".json" => "application/json",
-    ".png" => "image/png",
-    ".properties" => "text/x-java-properties",
-    ".sql" => "application/sql",
-    ".svg" => "image/svg+xml",
-    ".ttf" => "font/ttf",
-    ".txt" => "text/plain",
-    ".woff" => "font/woff",
-    ".woff2" => "font/woff2",
-    ".xml" => "application/xml",
-    ".yaml" => "application/yaml",
-    ".yml" => "application/yaml"
-  }
 
   @impl true
   def type, do: "spring"
@@ -1027,7 +1004,7 @@ defmodule SdmapSpring.Analyzer do
       "path" => f.entry,
       "size" => byte_size(f.content),
       "sha256" => SdmapSpec.Id.digest(f.content),
-      "media_type" => @media_types[f.path |> Path.extname() |> String.downcase()]
+      "media_type" => SdmapFiles.media_type(f.path)
     })
   end
 

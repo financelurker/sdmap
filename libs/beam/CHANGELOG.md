@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapBeam.Module` reads the files that Elixir's `@external_resource`
+  names (`external_resources`), such as files of `priv/` that a module
+  embeds when it is compiled.
+
 - `SdmapBeam.Module` reads the fields of a struct or exception in the
   order of `defstruct` (`fields`, from `SdmapBeam.Struct`), and the atoms
   that the module's code and literals name (`named`), among them the

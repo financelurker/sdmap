@@ -6,8 +6,8 @@ defmodule SdmapBeam.Module do
   What a BEAM file says about its module, as the specification's
   "Attributes of BEAM elements" uses it: its name and language, its kind,
   its behaviours, its functions and macros, the callbacks it declares if
-  it is a behaviour, the fields of its struct, the atoms it names, and
-  its source file.
+  it is a behaviour, the fields of its struct, the atoms it names, its
+  source file, and the files it was compiled from besides its source.
 
   Module names are written as in Elixir source: `Elixir.SdmapCore.Build`
   as `SdmapCore.Build`, an Erlang module by its name, and an Erlang
@@ -26,7 +26,8 @@ defmodule SdmapBeam.Module do
     :source_file,
     callbacks: [],
     fields: [],
-    named: []
+    named: [],
+    external_resources: []
   ]
 
   @typedoc "A function or macro, by its name and arity as written in the source."
@@ -41,8 +42,11 @@ defmodule SdmapBeam.Module do
   `fields` those of a struct or exception (`SdmapBeam.Struct`), `named`
   the atoms that its code and its literals name, other than its own,
   sorted (among them the modules it uses, by the names of their atoms),
-  and `source_file` (`nil` unless the `Line` chunk records exactly one
-  relative path).
+  `source_file` (`nil` unless the `Line` chunk records exactly one
+  relative path), and `external_resources`, the paths of the files that
+  Elixir's `@external_resource` names, as written when the module was
+  compiled (often absolute paths of the machine that built it), sorted,
+  without repeats.
   """
   @type t :: %__MODULE__{
           name: String.t(),
@@ -53,7 +57,8 @@ defmodule SdmapBeam.Module do
           callbacks: [Callbacks.callback()],
           fields: [String.t()],
           named: [String.t()],
-          source_file: String.t() | nil
+          source_file: String.t() | nil,
+          external_resources: [String.t()]
         }
 
   @typedoc "Why a module cannot be read."
@@ -87,7 +92,8 @@ defmodule SdmapBeam.Module do
          fields:
            if(kind in ["struct", "exception"], do: Struct.fields(literals, module), else: []),
          named: named(atoms, literals, module),
-         source_file: source_file(files)
+         source_file: source_file(files),
+         external_resources: external_resources(attributes)
        }}
     end
   end
@@ -147,6 +153,17 @@ defmodule SdmapBeam.Module do
       name(module)
     end
     |> Enum.sort()
+  end
+
+  defp external_resources(attributes) do
+    for {:tuple, [{:atom, "external_resource"}, paths]} <- attributes,
+        is_list(paths),
+        path <- paths,
+        {:ok, text} <- [Term.text(path)] do
+      text
+    end
+    |> Enum.sort()
+    |> Enum.dedup()
   end
 
   # The literals that can be decoded; none if the table cannot be read.

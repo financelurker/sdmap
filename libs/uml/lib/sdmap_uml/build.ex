@@ -51,7 +51,9 @@ defmodule SdmapUml.Build do
       by file and name and packed (see `SdmapUml.Node`)
     * **Libraries**: a package of «library» nodes; a library with
       namespaces of its own, such as an application of an OTP release,
-      holds its code, nested by the names of its namespaces; the libraries
+      holds its code, nested by the names of its namespaces, its data
+      types, and its resource files as **Resources**, by their names (their
+      paths in the library) below the folder that all of them share; the libraries
       that Erlang/OTP and Elixir ship (`otp: true`) are a group of their
       own, "Erlang/OTP and Elixir"
     * **Events**: the `channel` elements inside the artifact (whose
@@ -1661,12 +1663,16 @@ defmodule SdmapUml.Build do
 
   ## Templates and files, by folder
 
-  defp folders(_id, _name, [], _prefix, _kind), do: nil
+  # A package of files, nested by their paths (`path_of`, the key unless
+  # given) without `prefix`.
+  defp folders(id, name, elements, prefix, kind, path_of \\ & &1.key)
 
-  defp folders(id, name, elements, prefix, kind) do
+  defp folders(_id, _name, [], _prefix, _kind, _path_of), do: nil
+
+  defp folders(id, name, elements, prefix, kind, path_of) do
     entries =
       for e <- Enum.sort_by(elements, &{&1.key, &1.id}) do
-        path = e.key |> String.replace_prefix(prefix, "") |> String.split("/")
+        path = e |> path_of.() |> String.replace_prefix(prefix, "") |> String.split("/")
         {Enum.drop(path, -1), nil, [file_node(e, kind)]}
       end
 
@@ -1839,8 +1845,29 @@ defmodule SdmapUml.Build do
       name: l.name,
       stereotypes: ["library"],
       layers: l.layers,
-      children: data_types(l.id, of.("data_type")) ++ code
+      children:
+        data_types(l.id, of.("data_type")) ++
+          code ++ List.wrap(library_resources(l.id, of.("resource_file")))
     }
+  end
+
+  # The resource files of a library by their names, their paths in it,
+  # below the first folder that all of them share, as below the classpath
+  # root for an artifact: `priv/app/index.html` is in the folder `app`.
+  defp library_resources(id, files) do
+    root = shared_folder(Enum.map(files, & &1.name))
+    folders(id <> "/resources", "Resources", files, root, :file, & &1.name)
+  end
+
+  # The first folder of all the paths, with its "/", if they share one.
+  defp shared_folder(paths) do
+    case paths |> Enum.map(&String.split(&1, "/", parts: 2)) |> Enum.uniq_by(&hd/1) do
+      [[first, _rest]] ->
+        if Enum.all?(paths, &String.starts_with?(&1, first <> "/")), do: first <> "/", else: ""
+
+      _ ->
+        ""
+    end
   end
 
   defp other(base, elements) do

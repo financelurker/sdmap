@@ -556,7 +556,7 @@ defmodule SdmapSpec.ContractTest do
       assert path == "/elements/#{i}/attributes/aspect/concerns"
     end
 
-    test "a reads_resource link leads from a method to a resource file of the artifact" do
+    test "a reads_resource link leads from a method or a module to a resource file" do
       map = example()
       artifact = Enum.find(map["elements"], &(&1["type"] == "artifact"))
       j = Enum.find_index(map["links"], &(&1["type"] == "exposes"))
@@ -588,9 +588,27 @@ defmodule SdmapSpec.ContractTest do
 
       assert SdmapSpec.validate(:map, valid) == :ok
 
+      unit = Enum.find(map["elements"], &(&1["type"] == "unit"))
+
+      compiled = %{
+        "type" => "reads_resource",
+        "from" => unit["id"],
+        "to" => file["id"],
+        "attributes" => %{"compile_time" => true}
+      }
+
+      from_unit = %{
+        valid
+        | "links" =>
+            Enum.sort_by(valid["links"] ++ [compiled], &{&1["from"], &1["type"], &1["to"]})
+      }
+
+      assert SdmapSpec.validate(:map, from_unit) == :ok
+
       wrong = put_in(map, ["links", Access.at(j), "type"], "reads_resource")
       assert {:error, errors} = SdmapSpec.validate(:map, wrong)
-      assert {"/links/#{j}", "must lead from a function to a resource_file"} in errors
+
+      assert {"/links/#{j}", "must lead from a function or a unit to a resource_file"} in errors
     end
 
     # The example with two file datasets and a file trigger, and the

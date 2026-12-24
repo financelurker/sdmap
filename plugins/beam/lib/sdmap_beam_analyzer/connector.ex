@@ -12,14 +12,19 @@ defmodule SdmapBeamAnalyzer.Connector do
     * `releases/start_erl.data` and `releases/<version>/<name>.rel`
     * `lib/<application>-<version>/ebin/<application>.app`
     * `lib/<application>-<version>/ebin/<module>.beam`
-    * `lib/<application>-<version>/priv/**/*.json`, such as the JSON
-      schemas an application ships, up to #{16} folders deep
+    * `lib/<application>-<version>/priv/**`, the files an application
+      ships besides its code, up to #{16} folders deep, of the
+      applications that Erlang/OTP and Elixir do not ship
+      (`SdmapBeamAnalyzer.Otp`)
 
-  Everything else, such as the Erlang runtime, native code and the other
-  files of `priv/`, is not read. A symbolic link among these files or
-  folders is an error, so that nothing outside the release is read; in
-  `priv/`, a symbolic link is skipped. At most #{10_000} files of at most
-  #{div(64 * 1024 * 1024, 1024 * 1024)} MiB each are read.
+  Everything else, such as the Erlang runtime and the `priv/` of
+  Erlang/OTP, is not read. A symbolic link among the release files and
+  the code is an error, so that nothing outside the release is read; in
+  `priv/`, a symbolic link is skipped. At most #{10_000} release and code
+  files of at most #{div(64 * 1024 * 1024, 1024 * 1024)} MiB each are
+  read, and as many files of `priv/`: a larger file of `priv/` is left
+  out with the warning `large_file`, and the files beyond the first
+  #{10_000} (by key) with the warning `priv_limit`.
 
   ## Options
 
@@ -33,7 +38,8 @@ defmodule SdmapBeamAnalyzer.Connector do
 
   @behaviour SdmapSdk.Connector
 
-  alias SdmapSdk.{Diagnostic, Item}
+  alias SdmapBeamAnalyzer.Otp
+  alias SdmapSdk.{Acquisition, Diagnostic, Item}
 
   @max_files 10_000
   @max_file_size 64 * 1024 * 1024
@@ -75,16 +81,22 @@ defmodule SdmapBeamAnalyzer.Connector do
     root = Path.expand(path, source.base_dir)
     loc = %{"source" => source.id, "path" => path}
 
-    with {:ok, keys} <- files(root, loc),
-         {:ok, items} <- items(root, path, keys, loc) do
-      check_revision(source, items, loc)
+    with {:ok, keys, priv} <- files(root, loc),
+         {:ok, items} <- items(root, path, keys, loc),
+         {priv_items, warnings} = priv_items(root, path, priv, loc),
+         {:ok, all} <- check_revision(source, Enum.sort_by(items ++ priv_items, & &1.key), loc) do
+      if warnings == [],
+        do: {:ok, all},
+        else: {:ok, %Acquisition{items: all, diagnostics: warnings}}
     end
   end
 
+  # The keys of the release and code files, and those of the files of
+  # priv/.
   defp files(root, loc) do
     with :ok <- folder(root, loc),
          {:ok, releases} <- releases(root, loc),
-         {:ok, libs} <- libs(root, loc) do
+         {:ok, libs, priv} <- libs(root, loc) do
       keys = Enum.sort(releases ++ libs)
 
       if length(keys) > @max_files,
@@ -95,7 +107,7 @@ defmodule SdmapBeamAnalyzer.Connector do
              "the release has more than #{@max_files} files to read",
              loc
            )},
-        else: {:ok, keys}
+        else: {:ok, keys, priv}
     end
   end
 
@@ -122,24 +134,29 @@ defmodule SdmapBeamAnalyzer.Connector do
     end
   end
 
-  # The .app and .beam files in lib/*/ebin, and the JSON files in lib/*/priv.
+  # The .app and .beam files in lib/*/ebin, and the files in lib/*/priv of
+  # the applications that Erlang/OTP and Elixir do not ship.
   defp libs(root, loc) do
     with {:ok, entries} <- entries(root, "lib", loc) do
-      apps = for {name, :directory} <- entries, do: "lib/" <> name
-      ebins = for dir <- apps, File.exists?(Path.join([root, dir, "ebin"])), do: dir <> "/ebin"
+      apps = for {name, :directory} <- entries, do: name
+      ebins = for app <- apps, File.exists?(Path.join([root, "lib", app, "ebin"])), do: app
 
-      with {:ok, code} <- flat_map_ok(ebins, &matching(root, &1, [".app", ".beam"], loc)) do
-        {:ok, code ++ Enum.flat_map(apps, &priv_json(root, &1 <> "/priv", @max_priv_depth))}
+      own =
+        for app <- apps, not Otp.app?(Otp.application(app)), do: "lib/" <> app <> "/priv"
+
+      with {:ok, code} <-
+             flat_map_ok(ebins, &matching(root, "lib/" <> &1 <> "/ebin", [".app", ".beam"], loc)) do
+        {:ok, code, Enum.flat_map(own, &priv(root, &1, @max_priv_depth))}
       end
     end
   end
 
-  # The JSON files of a folder in priv/ and its subfolders, sorted. Only
+  # The files of a folder in priv/ and its subfolders, sorted. Only
   # folders and regular files count: a symbolic link, and anything that
   # cannot be read, is skipped.
-  defp priv_json(_root, _dir, 0), do: []
+  defp priv(_root, _dir, 0), do: []
 
-  defp priv_json(root, dir, depth) do
+  defp priv(root, dir, depth) do
     with {:ok, %File.Stat{type: :directory}} <- File.lstat(Path.join(root, dir)),
          {:ok, names} <- File.ls(Path.join(root, dir)) do
       Enum.flat_map(Enum.sort(names), &priv_entry(root, dir <> "/" <> &1, depth))
@@ -150,11 +167,49 @@ defmodule SdmapBeamAnalyzer.Connector do
 
   defp priv_entry(root, key, depth) do
     case File.lstat(Path.join(root, key)) do
-      {:ok, %File.Stat{type: :directory}} -> priv_json(root, key, depth - 1)
-      {:ok, %File.Stat{type: :regular}} -> if Path.extname(key) == ".json", do: [key], else: []
+      {:ok, %File.Stat{type: :directory}} -> priv(root, key, depth - 1)
+      {:ok, %File.Stat{type: :regular, size: size}} -> [{key, size}]
       _ -> []
     end
   end
+
+  # The items of the files of priv/, with warnings for those left out.
+  defp priv_items(root, path, files, loc) do
+    {kept, beyond} = Enum.split(files, @max_files)
+    {large, small} = Enum.split_with(kept, fn {_key, size} -> size > @max_file_size end)
+
+    read = for {key, _size} <- small, do: {key, item(root, path, key)}
+    items = for {_key, {:ok, item}} <- read, do: item
+
+    unreadable =
+      for {key, {:error, reason}} <- read,
+          do: priv_warning(:unreadable, key, "cannot be read: #{:file.format_error(reason)}", loc)
+
+    too_large =
+      for {key, _size} <- large,
+          do:
+            priv_warning(
+              :large_file,
+              key,
+              "is larger than #{div(@max_file_size, 1024 * 1024)} MiB",
+              loc
+            )
+
+    limit =
+      for {key, _size} <- Enum.take(beyond, 1),
+          do:
+            priv_warning(
+              :priv_limit,
+              key,
+              "and the #{length(beyond) - 1} files of priv/ after it are beyond the first #{@max_files}",
+              loc
+            )
+
+    {items, unreadable ++ too_large ++ limit}
+  end
+
+  defp priv_warning(code, key, message, loc),
+    do: Diagnostic.warning(code, "#{key} #{message}; it is left out", loc)
 
   defp matching(root, dir, extensions, loc) do
     with {:ok, entries} <- entries(root, dir, loc) do
@@ -216,16 +271,8 @@ defmodule SdmapBeamAnalyzer.Connector do
 
       with {:ok, %File.Stat{size: size}} <- File.stat(file),
            true <- size <= @max_file_size || :too_large,
-           {:ok, digest} <- digest(file) do
-        {:ok,
-         [
-           %Item{
-             key: key,
-             content: {:file, file},
-             origin: Path.join(path, key),
-             revision: "sha256:" <> digest
-           }
-         ]}
+           {:ok, item} <- item(root, path, key) do
+        {:ok, [item]}
       else
         :too_large ->
           {:error,
@@ -239,6 +286,18 @@ defmodule SdmapBeamAnalyzer.Connector do
           {:error, unreadable(key, reason, loc)}
       end
     end)
+  end
+
+  defp item(root, path, key) do
+    with {:ok, digest} <- digest(Path.join(root, key)) do
+      {:ok,
+       %Item{
+         key: key,
+         content: {:file, Path.join(root, key)},
+         origin: Path.join(path, key),
+         revision: "sha256:" <> digest
+       }}
+    end
   end
 
   defp check_revision(%{mode: :pinned, revision: pinned}, items, loc) do

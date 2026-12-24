@@ -50,6 +50,15 @@ defimpl Greeter.Size, for: List do
   def size(list), do: length(list)
 end
 
+defmodule Greeter.Banner do
+  @moduledoc "The banner of the greeter, from a file of priv/ that is embedded when compiled."
+  @external_resource "priv/banner.txt"
+  @banner File.read!("priv/banner.txt")
+
+  @doc "The banner."
+  def text, do: @banner
+end
+
 defmodule Greeter.Store do
   @moduledoc "Keeps greetings in files, in a folder that the environment may name."
 

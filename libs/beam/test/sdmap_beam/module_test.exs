@@ -44,6 +44,13 @@ defmodule SdmapBeam.ModuleTest do
     defstruct [:id, lines: [], customer: nil, on_change: &SdmapBeamTest.Hello.greet/1]
   end
 
+  defmodule SdmapBeamTest.Page do
+    @external_resource "priv/page.txt"
+    @external_resource "/build/app/priv/page.html"
+    @external_resource "priv/page.txt"
+    def html, do: "<p>"
+  end
+
   defmodule SdmapBeamTest.Shapes do
     def origin, do: %SdmapBeamTest.Point{x: 0, y: 0}
     def size(value), do: SdmapBeamTest.Size.size(value)
@@ -80,6 +87,13 @@ defmodule SdmapBeam.ModuleTest do
     assert hello.source_file == "lib/sdmap_beam_test.ex"
   end
 
+  test "reads the files that @external_resource names, sorted and once", %{modules: m} do
+    assert read!(m, SdmapBeamTest.Page).external_resources ==
+             ["/build/app/priv/page.html", "priv/page.txt"]
+
+    assert read!(m, SdmapBeamTest.Hello).external_resources == []
+  end
+
   test "lists exported functions and macros, not private or generated ones", %{modules: m} do
     assert read!(m, SdmapBeamTest.Hello).functions == [
              %{name: "greet", arity: 1, kind: :function},
@@ -104,6 +118,7 @@ defmodule SdmapBeam.ModuleTest do
              "SdmapBeamTest.Point" => "struct",
              "SdmapBeamTest.Failure" => "exception",
              "SdmapBeamTest.Order" => "struct",
+             "SdmapBeamTest.Page" => "module",
              "SdmapBeamTest.Shapes" => "module"
            }
   end

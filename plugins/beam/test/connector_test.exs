@@ -27,10 +27,12 @@ defmodule SdmapBeamAnalyzer.ConnectorTest do
     File.write!(Path.join(dir, "rel/lib/greeter-0.1.0/priv/data.txt"), "data")
     File.write!(Path.join(dir, "rel/lib/greeter-0.1.0/priv/schemas/v1/greeting.json"), "{}")
     File.ln_s!("/etc/hostname", Path.join(dir, "rel/lib/greeter-0.1.0/priv/link.json"))
+    File.mkdir_p!(Path.join(dir, "rel/lib/kernel-11.0.5/priv/lib"))
+    File.write!(Path.join(dir, "rel/lib/kernel-11.0.5/priv/lib/native.so"), "native")
     :ok
   end
 
-  test "delivers the release files and the JSON files of priv/, the runtime left out", %{
+  test "delivers the release files and the files of priv/, the runtime left out", %{
     tmp_dir: dir
   } do
     assert {:ok, items} = Connector.acquire(source(dir))
@@ -42,7 +44,10 @@ defmodule SdmapBeamAnalyzer.ConnectorTest do
     assert "lib/counter-0.2.0/ebin/counter_server.beam" in keys
     refute Enum.any?(keys, &String.contains?(&1, "erts-"))
 
+    # Not the symbolic link, nor the files of an application of Erlang/OTP.
     assert for(k <- keys, String.contains?(k, "/priv/"), do: k) == [
+             "lib/greeter-0.1.0/priv/banner.txt",
+             "lib/greeter-0.1.0/priv/data.txt",
              "lib/greeter-0.1.0/priv/schemas/greeting.schema.json",
              "lib/greeter-0.1.0/priv/schemas/v1/greeting.json"
            ]
@@ -56,6 +61,22 @@ defmodule SdmapBeamAnalyzer.ConnectorTest do
            } = item
 
     assert digest == SdmapSpec.Id.digest(File.read!(file))
+  end
+
+  test "leaves out a file of priv/ that is too large, with a warning", %{tmp_dir: dir} do
+    # A sparse file: larger than the limit, without writing its bytes.
+    {:ok, file} = :file.open(Path.join(dir, "rel/lib/greeter-0.1.0/priv/large.bin"), [:write])
+    {:ok, _} = :file.position(file, 64 * 1024 * 1024 + 1)
+    :ok = :file.write(file, "x")
+    :ok = :file.close(file)
+
+    assert {:ok, %SdmapSdk.Acquisition{items: items, diagnostics: [warning]}} =
+             Connector.acquire(source(dir))
+
+    assert "lib/greeter-0.1.0/priv/data.txt" in Enum.map(items, & &1.key)
+    refute "lib/greeter-0.1.0/priv/large.bin" in Enum.map(items, & &1.key)
+    assert %{severity: :warning, code: :large_file} = warning
+    assert warning.message =~ "lib/greeter-0.1.0/priv/large.bin is larger than 64 MiB"
   end
 
   test "checks the pinned revision", %{tmp_dir: dir} do

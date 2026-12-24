@@ -35,6 +35,8 @@ defmodule SdmapSpec.Rules do
       `artifact` or a `library`.
     * A `maps` link leads from a `unit` to a `dataset`; its `fields`, if
       given, are sorted by `field`, then `column`.
+    * A `reads_resource` link leads from a `function` or a `unit` to a
+      `resource_file`.
     * A `copies` link leads from a `unit` to a `unit`; its `fields` are
       sorted by `from`, `to`, then `via`, and its `methods` are sorted.
     * A `derives` link leads from a `unit` to a `unit`; its `fields` are
@@ -158,7 +160,7 @@ defmodule SdmapSpec.Rules do
       typed_errors(elements, links, "binds", "config_property", "config_source") ++
       depends_on_errors(elements, links) ++
       typed_errors(elements, links, "maps", "unit", "dataset") ++
-      typed_errors(elements, links, "reads_resource", "function", "resource_file") ++
+      typed_errors(elements, links, "reads_resource", ["function", "unit"], "resource_file") ++
       typed_errors(elements, links, "copies", "unit", "unit") ++
       typed_errors(elements, links, "derives", "unit", "unit") ++
       matches_errors(elements, links) ++
@@ -505,15 +507,19 @@ defmodule SdmapSpec.Rules do
     end
   end
 
+  # Links of `type` that lead from another type than `from_type` (one
+  # type or a list of them) or to another type than `to_type`.
   defp typed_errors(elements, links, type, from_type, to_type) do
     types = Map.new(elements, &{&1["id"], &1["type"]})
+    from_types = List.wrap(from_type)
+    froms = Enum.map_join(from_types, " or ", &article/1)
 
     for {%{"type" => ^type} = link, index} <- Enum.with_index(links),
         from = types[link["from"]],
         to = types[link["to"]],
         from != nil and to != nil,
-        from != from_type or to != to_type,
-        do: {"/links/#{index}", "must lead from #{article(from_type)} to #{article(to_type)}"}
+        from not in from_types or to != to_type,
+        do: {"/links/#{index}", "must lead from #{froms} to #{article(to_type)}"}
   end
 
   defp depends_on_errors(elements, links) do
