@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The connector `otp_release` delivers the release's configuration too,
+  `releases/<version>/sys.config` and `releases/<version>/runtime.exs`,
+  for the `beam_io` analyzer to read its configuration keys.
 - Each file that an application ships in `priv/` is a `resource_file`
   under its library, with its `path`, `size`, `sha256` and `media_type`,
   as the files of a Java archive are. A module that names such a file with

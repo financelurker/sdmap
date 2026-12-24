@@ -10,6 +10,8 @@ defmodule SdmapBeamAnalyzer.Connector do
   Each file is an item whose key is its path in the release:
 
     * `releases/start_erl.data` and `releases/<version>/<name>.rel`
+    * `releases/<version>/sys.config` and `releases/<version>/runtime.exs`,
+      the release's configuration
     * `lib/<application>-<version>/ebin/<application>.app`
     * `lib/<application>-<version>/ebin/<module>.beam`
     * `lib/<application>-<version>/priv/**`, the files an application
@@ -119,7 +121,8 @@ defmodule SdmapBeamAnalyzer.Connector do
     end
   end
 
-  # start_erl.data and the .rel files of releases/, if it exists.
+  # start_erl.data, and the .rel and configuration files of releases/, if
+  # it exists.
   defp releases(root, loc) do
     if File.exists?(Path.join(root, "releases")),
       do: release_files(root, loc),
@@ -129,7 +132,8 @@ defmodule SdmapBeamAnalyzer.Connector do
   defp release_files(root, loc) do
     with {:ok, entries} <- entries(root, "releases", loc),
          dirs = for({name, :directory} <- entries, do: "releases/" <> name),
-         {:ok, rels} <- flat_map_ok(dirs, &matching(root, &1, [".rel"], loc)) do
+         {:ok, rels} <-
+           flat_map_ok(dirs, &release_dir(root, &1, loc)) do
       {:ok, for({"start_erl.data", :regular} <- entries, do: "releases/start_erl.data") ++ rels}
     end
   end
@@ -144,8 +148,7 @@ defmodule SdmapBeamAnalyzer.Connector do
       own =
         for app <- apps, not Otp.app?(Otp.application(app)), do: "lib/" <> app <> "/priv"
 
-      with {:ok, code} <-
-             flat_map_ok(ebins, &matching(root, "lib/" <> &1 <> "/ebin", [".app", ".beam"], loc)) do
+      with {:ok, code} <- flat_map_ok(ebins, &ebin(root, &1, loc)) do
         {:ok, code, Enum.flat_map(own, &priv(root, &1, @max_priv_depth))}
       end
     end
@@ -211,12 +214,20 @@ defmodule SdmapBeamAnalyzer.Connector do
   defp priv_warning(code, key, message, loc),
     do: Diagnostic.warning(code, "#{key} #{message}; it is left out", loc)
 
-  defp matching(root, dir, extensions, loc) do
+  defp matching(root, dir, keep?, loc) do
     with {:ok, entries} <- entries(root, dir, loc) do
-      {:ok,
-       for({name, :regular} <- entries, Path.extname(name) in extensions, do: dir <> "/" <> name)}
+      {:ok, for({name, :regular} <- entries, keep?.(name), do: dir <> "/" <> name)}
     end
   end
+
+  defp release_dir(root, dir, loc), do: matching(root, dir, &release_file?/1, loc)
+
+  defp release_file?(name),
+    do: Path.extname(name) == ".rel" or name in ["sys.config", "runtime.exs"]
+
+  defp code_file?(name), do: Path.extname(name) in [".app", ".beam"]
+
+  defp ebin(root, app, loc), do: matching(root, "lib/" <> app <> "/ebin", &code_file?/1, loc)
 
   # The names in a folder with their types; a symbolic link is an error.
   defp entries(root, dir, loc) do

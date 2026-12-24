@@ -90,7 +90,9 @@ configuration file:
 {"sources": [{"type": "otp_release", "path": "_build/prod/rel/my_app"}]}
 ```
 
-It reads only `releases/start_erl.data`, `releases/*/*.rel`,
+It reads only `releases/start_erl.data`, `releases/*/*.rel`, the
+release's configuration `releases/*/sys.config` and
+`releases/*/runtime.exs` (which the `beam_io` analyzer reads),
 `lib/*/ebin/*.app|*.beam` and `lib/*/priv/**` (up to 16 folders deep) of
 the applications that Erlang/OTP and Elixir do not ship, never the
 runtime. A symbolic link among them is an error; in `priv/`, one is
