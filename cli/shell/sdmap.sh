@@ -117,7 +117,8 @@ sdmap() {
         return
         ;;
     esac
-    _sdmap_served "$dir" "$@"
+    _sdmap_color "$@"
+    _sdmap_served "$dir" "$@" "${_SDMAP_COLOR[@]}"
     code=$?
     if [ "$code" -ne 125 ]; then return "$code"; fi
   fi
@@ -143,6 +144,42 @@ _sdmap_servable() {
       --config | --config=* | --no-cache | --verbose | -h | --help) return 1 ;;
     esac
   done
+}
+
+# Sets _SDMAP_COLOR to what the map server needs besides this command line:
+# --color always or never for query impact and path, whose --color auto (the
+# default) depends on the terminal, which only this side knows. The rule is
+# that of the sdmap command (SdmapCli.Help.terminal/1). Runs in the current
+# shell, since standard output in a $(...) is never a terminal.
+_sdmap_color() {
+  local arg command="" color=auto option=""
+  _SDMAP_COLOR=()
+  if [ "${1:-}" != query ]; then return 0; fi
+  shift
+  for arg in "$@"; do
+    if [ -n "$option" ]; then
+      if [ "$option" = --color ]; then color="$arg"; fi
+      option=""
+      continue
+    fi
+    case "$arg" in
+      --) return 0 ;;
+      --color=*) color="${arg#*=}" ;;
+      -*) if [[ "$_SDMAP_VALUE_OPTIONS" == *" $arg "* ]]; then option="$arg"; fi ;;
+      *) command="${command:-$arg}" ;;
+    esac
+  done
+  # An option without its value is an error, which the server reports.
+  if [ -n "$option" ] || [ "$color" != auto ]; then return 0; fi
+  case "$command" in
+    impact | path) ;;
+    *) return 0 ;;
+  esac
+  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != dumb ]; then
+    _SDMAP_COLOR=(--color always)
+  else
+    _SDMAP_COLOR=(--color never)
+  fi
 }
 
 # _sdmap_cache_dir and _sdmap_served, the client of the map server, are in

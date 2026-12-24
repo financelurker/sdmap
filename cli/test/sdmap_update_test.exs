@@ -253,4 +253,68 @@ defmodule SdmapUpdateTest do
     {out, _, 0} = bash(ctx, "cd '#{project}' && sdmap build", [{"HOME", home}])
     refute out =~ ".m2"
   end
+
+  # The function asks the map server, here one that prints the command line.
+  @served "_sdmap_served() { shift; printf '%s\\n' \"$*\"; }"
+
+  # In a terminal, which `script` gives; `served` runs without one.
+  defp served_in_terminal(ctx, project, args, env) do
+    file = Path.join(ctx.tmp_dir, "terminal.sh")
+
+    File.write!(file, """
+    source '#{ctx.checkout}/cli/shell/sdmap.sh'
+    #{@served}
+    cd '#{project}' && sdmap #{args}
+    """)
+
+    {out, 0} =
+      System.cmd("script", ["-qec", "bash --norc --noprofile '#{file}'", "/dev/null"],
+        env: [{"TERM", "xterm"}, {"NO_COLOR", nil} | env]
+      )
+
+    out |> String.replace("\r\n", "\n") |> String.trim_trailing("\n")
+  end
+
+  defp served(ctx, project, args) do
+    {out, "", 0} = bash(ctx, "#{@served}\ncd '#{project}' && sdmap #{args}")
+    String.trim_trailing(out, "\n")
+  end
+
+  test "decides the colors of an answer of the map server", ctx do
+    project = Path.join(ctx.tmp_dir, "project")
+    File.mkdir_p!(project)
+    File.write!(Path.join(project, "sdmap.json"), "{}")
+
+    for args <- [
+          "query impact A",
+          "query path A B",
+          "query --view code impact A",
+          "query impact A --color auto",
+          "query impact A --color=auto"
+        ] do
+      assert served_in_terminal(ctx, project, args, []) == args <> " --color always"
+
+      assert served_in_terminal(ctx, project, args, [{"NO_COLOR", "1"}]) ==
+               args <> " --color never"
+
+      assert served_in_terminal(ctx, project, args, [{"TERM", "dumb"}]) ==
+               args <> " --color never"
+
+      assert served(ctx, project, args) == args <> " --color never"
+    end
+
+    # A choice of the user stays, and what has no --color gets none.
+    for args <- [
+          "query impact A --color always",
+          "query impact A --color=never",
+          "query impact A --color",
+          "query find impact",
+          "query --view impact entries",
+          "query chain A",
+          "diagram sequence A"
+        ] do
+      assert served_in_terminal(ctx, project, args, []) == args
+      assert served(ctx, project, args) == args
+    end
+  end
 end

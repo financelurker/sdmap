@@ -230,6 +230,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The shell function `sdmap` shows the colors of `sdmap query impact` and
+  `path` in a terminal while the map server runs, too: it now decides
+  `--color auto` itself, as `sdmap` does without the server.
 - `sdmap query chain` and `sdmap query impact` list what an advice does
   that runs after a method (`after`, `after_returning`, `after_throwing`)
   behind what the method does, no longer in front of it, and
