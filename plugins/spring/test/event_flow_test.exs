@@ -61,8 +61,15 @@ defmodule SdmapSpring.EventFlowTest do
 
     nodes = publisher.attributes["control_flow"]["nodes"]
     call = Enum.find(nodes, &(&1["method"] == @publish))
+    ctx = EventFlow.context(java, callers)
 
-    for s <- EventFlow.sites(EventFlow.context(java, callers), publisher, call, 0) do
+    # A method reference to `publishEvent` is asked what it is handed.
+    found =
+      if call["lambda"],
+        do: EventFlow.handed(ctx, publisher, call),
+        else: EventFlow.sites(ctx, publisher, call, 0)
+
+    for s <- found do
       {String.replace(s.method.key, @p, ""), s.line, s.class && String.replace(s.class, @p, ""),
        s.sure}
     end
@@ -251,6 +258,98 @@ defmodule SdmapSpring.EventFlowTest do
              ]
   end
 
+  @for_each "java.util.List#forEach(Ljava/util/function/Consumer;)V"
+  @list_of "java.util.List#of(Ljava/lang/Object;)Ljava/util/List;"
+
+  test "a method reference to publishEvent is handed the elements of what is iterated" do
+    a = class("A")
+    reference = call(@publish, [], %{"lambda" => true, "on" => %{"this" => true}})
+    each = fn on, line -> call(@for_each, [at(2)], %{"on" => on, "line" => line}) end
+    in_place = fn key, from -> [create("Placed"), call(key, from, %{}), reference] end
+
+    list = method(a, "list()V", in_place.(@list_of, [at(0)]) ++ [each.(at(1), 4)])
+    assert sites([a, list], list) == [{"A#list()V", 4, "Placed", true}]
+
+    present = "java.util.Optional#ifPresent(Ljava/util/function/Consumer;)V"
+    optional = "java.util.Optional#of(Ljava/lang/Object;)Ljava/util/Optional;"
+    if_present = call(present, [at(2)], %{"on" => at(1), "line" => 5})
+    maybe = method(a, "maybe()V", in_place.(optional, [at(0)]) ++ [if_present])
+    assert sites([a, maybe], maybe) == [{"A#maybe()V", 5, "Placed", true}]
+
+    # The list is a parameter: what the callers pass, here two elements as one array.
+    all = method(a, "all(Ljava/util/List;)V", [nil, nil, reference, each.(parameter(), 6)])
+    as_list = "java.util.Arrays#asList([Ljava/lang/Object;)Ljava/util/List;"
+
+    caller =
+      method(a, "caller()V", [
+        create("Placed"),
+        create("Paid"),
+        call(as_list, [%{"computed" => [at(0), at(1)]}], %{}),
+        call(all.key, [at(2)], %{"line" => 7})
+      ])
+
+    assert sites([a, all, caller], all) == [
+             {"A#caller()V", 7, "Paid", true},
+             {"A#caller()V", 7, "Placed", true}
+           ]
+
+    # At the end of a chain, or handed to another call, the class is not known.
+    stream = "java.util.List#stream()Ljava/util/stream/Stream;"
+    chain = method(a, "chain()V", in_place.(stream, []) ++ [each.(at(1), 8)])
+    assert sites([a, chain], chain) == [{"A#chain()V", 8, nil, false}]
+
+    other = call("x.Other#run(Ljava/util/function/Consumer;)V", [at(2)], %{"line" => 9})
+    kept = method(a, "kept()V", in_place.(@list_of, [at(0)]) ++ [other])
+    assert sites([a, kept], kept) == [{"A#kept()V", nil, nil, false}]
+  end
+
+  test "a lambda that publishes its parameter gets the elements, or the value it captures" do
+    a = class("A")
+    this = %{"this" => true}
+    lambda = method(a, "lambda$each$0(Ljava/lang/Object;)V", [call(@publish, [parameter()], %{})])
+    hand = fn m, from -> call(m.key, from, %{"lambda" => true}) end
+
+    each =
+      method(a, "each(Ljava/util/List;)V", [
+        hand.(lambda, [this]),
+        call(@for_each, [at(0)], %{"on" => parameter(), "line" => 3})
+      ])
+
+    caller =
+      method(a, "caller()V", [
+        create("Placed"),
+        call(@list_of, [at(0)], %{}),
+        call(each.key, [at(1)], %{"line" => 4})
+      ])
+
+    assert sites([a, lambda, each, caller], lambda) == [{"A#caller()V", 4, "Placed", true}]
+
+    # The lambda captures the parameter of the method around it.
+    later = method(a, "later(Ljava/lang/Object;)V", [hand.(lambda, [this, parameter()])])
+    passes = passing(a, "passes()V", later, "Paid", 5)
+    assert sites([a, lambda, later, passes], lambda) == [{"A#passes()V", 5, "Paid", true}]
+
+    # A method reference to a method of the map, on a list built in place.
+    publish = publisher(a)
+
+    by_reference =
+      method(a, "byReference()V", [
+        create("Sent"),
+        call(@list_of, [at(0)], %{}),
+        call(publish.key, [], %{"lambda" => true, "on" => this}),
+        call(@for_each, [at(2)], %{"on" => at(1), "line" => 6})
+      ])
+
+    assert sites([a, publish, by_reference], publish) == [{"A#byReference()V", 6, "Sent", true}]
+
+    # Handed to something that does not iterate: the lambda is the place.
+    kept = method(a, "kept()V", [hand.(lambda, [this])])
+
+    assert sites([a, lambda, kept], lambda) == [
+             {"A#lambda$each$0(Ljava/lang/Object;)V", nil, nil, false}
+           ]
+  end
+
   # What `returned/3` finds for a method with these nodes, without the package.
   defp returned(nodes, elements?, more \\ []) do
     a = class("A")
@@ -310,7 +409,7 @@ defmodule SdmapSpring.EventFlowTest do
 
     assert returned(mono, true) == [{"Paid", false}, {"Placed", false}]
 
-    other = of.("java.util.Optional#of(Ljava/lang/Object;)Ljava/util/Optional;", [at(0)])
+    other = of.("java.util.Collections#nCopies(ILjava/lang/Object;)Ljava/util/List;", [at(0)])
     assert returned(other, true) == []
   end
 end

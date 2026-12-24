@@ -22,6 +22,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `publishEvent` as a method reference and in a lambda. A method
+  reference to a publishing method (`events::publishEvent`) was not read
+  as a publication at all; it now publishes each element of what
+  `forEach` or `ifPresent` is called on with it. A lambda that publishes
+  its parameter (`all.forEach(e -> events.publishEvent(e))`) and a method
+  reference to a method of the application that does so
+  (`all.forEach(this::publish)`) get the same. The elements are those of
+  a collection built in place (`List.of`, `Set.of`, `Arrays.asList`,
+  `Stream.of`, `Optional.of`, an array filled at once), or, for a
+  collection that is a parameter, what the callers pass. A value that a
+  lambda captures (`() -> events.publishEvent(event)`) is followed like a
+  parameter. Where the class stays open, such as at the end of a chain of
+  stream operators, the build warns with `unresolved_event_type`; a
+  method reference was silent before.
 - More of what a Spring event listener returns is published. Where the
   declared return type says nothing (`Object`, `Object[]`, `List<Object>`),
   the listener publishes the classes of the objects that its code creates

@@ -155,6 +155,20 @@ defmodule SdmapSpring.EventsTest do
     assert Enum.any?(warnings, &(&1 =~ "OrderService#forward(Ljava/lang/Object;)V"))
   end
 
+  test "a method reference to publishEvent publishes the elements it is handed" do
+    {c, n} = analyze()
+    all = @o <> "OrderService#placeAll(JJ)V"
+
+    assert [{^all, to, %{"lines" => [_]}}] =
+             for({from, _, _} = l <- links(c, n, "publishes"), from == all, do: l)
+
+    assert to == channel(@o <> "OrderPlaced")
+
+    # A list that is a parameter without a caller in the map.
+    warnings = for d <- c.diagnostics, d.code == :unresolved_event_type, do: d.message
+    assert Enum.any?(warnings, &(&1 =~ "OrderService#forwardAll(Ljava/util/List;)V"))
+  end
+
   test "finds listeners with when they run" do
     {c, n} = analyze()
     listens = links(c, n, "listens")

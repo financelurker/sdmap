@@ -369,7 +369,7 @@ defmodule SdmapSpring.Java do
   """
   @spec call_node(Element.t(), SdmapJavaArchive.ClassFile.call_site()) :: map() | nil
   def call_node(method, %{call: call, occurrence: occurrence}),
-    do: method |> calls_of(call) |> Enum.at(occurrence)
+    do: method |> calls_of(call) |> Enum.reject(& &1["lambda"]) |> Enum.at(occurrence)
 
   @doc """
   The source lines of the calls of a method (class and name, with or
