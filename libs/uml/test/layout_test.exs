@@ -472,7 +472,7 @@ defmodule SdmapUml.LayoutTest do
 
   test "the sample app follows the drawing rules" do
     {elements, links} = sample_app()
-    assert check_layout(elements |> SdmapUml.diagrams(links) |> Layout.layout()) == 29
+    assert check_layout(elements |> SdmapUml.diagrams(links) |> Layout.layout()) == 28
   end
 
   property "random maps with hostile names follow the drawing rules" do

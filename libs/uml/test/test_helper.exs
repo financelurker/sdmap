@@ -27,6 +27,22 @@ defmodule SdmapUml.TestHelper do
     SdmapUml.View.project(elements, links, %{name: "code", layers: layers, abstractions: []})
   end
 
+  @doc """
+  The elements and links of the sample app in a view with the given
+  abstractions, such as `["templates"]`: the templates in place of the
+  files they stand for.
+  """
+  def sample_app_with(abstractions) do
+    {elements, links} = sample_app(:raw)
+    layers = elements |> Enum.flat_map(& &1.layers) |> Enum.uniq() |> Enum.sort()
+
+    SdmapUml.View.project(elements, links, %{
+      name: "view",
+      layers: layers,
+      abstractions: abstractions
+    })
+  end
+
   @doc "The elements and links of the sample app as the analyzers found them."
   def sample_app(:raw) do
     lines =

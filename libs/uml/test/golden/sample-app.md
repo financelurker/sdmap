@@ -14,28 +14,25 @@ Golden file of `libs/uml/test/mermaid_test.exs`.
 flowchart TB
   n0["«interface»<br/>HTTP API"]
   subgraph n1["Code"]
-    n8["io.sdmap.sample"]
+    n7["io.sdmap.sample"]
   end
   subgraph n2["Database"]
-    n9["«table»<br/>owners"]
+    n8["«table»<br/>owners"]
   end
   n3["«properties»<br/>Configuration"]
-  subgraph n4["Templates"]
-    n10["owners"]
+  n4["«scheduled»<br/>Jobs"]
+  subgraph n5["Resources"]
+    n9["static/css"]
+    n10["templates/owners"]
+    n11["«file»<br/>application.properties"]
+    n12["«file»<br/>schema.sql"]
   end
-  n5["«scheduled»<br/>Jobs"]
-  subgraph n6["Resources"]
-    n11["static/css"]
-    n12["«file»<br/>application.properties"]
-    n13["«file»<br/>schema.sql"]
-  end
-  subgraph n7["Libraries"]
-    n14["«library»<br/>greeting-lib 1.0.0"]
+  subgraph n6["Libraries"]
+    n13["«library»<br/>greeting-lib 1.0.0"]
   end
   n1 -.->|"realizes"| n0
   n1 -.->|"read"| n3
-  n1 -.->|"handle"| n5
-  n1 -.->|"render #40;heuristic#41;"| n4
+  n1 -.->|"handle"| n4
   i0(("provides HTTP API #40;4#41;")) --- n0
   i1(("requires Database #40;1#41;")) --- n2
   i2(("requires Configuration #40;3#41;")) --- n3
@@ -218,24 +215,6 @@ classDiagram
   }
 ```
 
-## sample-app 0.1.0 / Templates
-
-```mermaid
-%% Mermaid has no component or package diagrams: approximated as a flowchart.
-flowchart TB
-  subgraph n0["owners"]
-    n1["«template»<br/>details.html"]
-  end
-```
-
-## sample-app 0.1.0 / Templates / owners
-
-```mermaid
-%% Mermaid has no component or package diagrams: approximated as a flowchart.
-flowchart TB
-  n0["«template»<br/>details.html"]
-```
-
 ## sample-app 0.1.0 / Jobs
 
 ```mermaid
@@ -252,10 +231,13 @@ classDiagram
 %% Mermaid has no component or package diagrams: approximated as a flowchart.
 flowchart TB
   subgraph n0["static/css"]
-    n3["«file»<br/>sample.css"]
+    n4["«file»<br/>sample.css"]
   end
-  n1["«file»<br/>application.properties"]
-  n2["«file»<br/>schema.sql"]
+  subgraph n1["templates/owners"]
+    n5["«file»<br/>details.html"]
+  end
+  n2["«file»<br/>application.properties"]
+  n3["«file»<br/>schema.sql"]
 ```
 
 ## sample-app 0.1.0 / Resources / static/css
@@ -264,6 +246,14 @@ flowchart TB
 %% Mermaid has no component or package diagrams: approximated as a flowchart.
 flowchart TB
   n0["«file»<br/>sample.css"]
+```
+
+## sample-app 0.1.0 / Resources / templates/owners
+
+```mermaid
+%% Mermaid has no component or package diagrams: approximated as a flowchart.
+flowchart TB
+  n0["«file»<br/>details.html"]
 ```
 
 ## sample-app 0.1.0 / Libraries
