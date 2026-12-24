@@ -9,7 +9,7 @@ defmodule SdmapSpring.EventsTest do
 
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.CanonicalJson
-  alias SdmapSpring.Analyzer
+  alias SdmapSpring.{Analyzer, Events}
 
   @golden Path.expand("golden/events-app.jsonl", __DIR__)
   @o "io.sdmap.events.order."
@@ -278,6 +278,77 @@ defmodule SdmapSpring.EventsTest do
              n,
              "listens"
            )
+  end
+
+  test "a listener of every event hears payloads, one of every payload no ApplicationEvent" do
+    every = "org.springframework.context.ApplicationEvent"
+    payloads = "org.springframework.context.PayloadApplicationEvent"
+    record = [@o <> "Placed", "java.lang.Record"]
+    plain = [@o <> "Paid", @o <> "Base", "java.lang.Object"]
+    own = [@o <> "Sent", every]
+    library = ["x.Library"]
+
+    assert Events.heard?(@o <> "Base", plain)
+    refute Events.heard?(@o <> "Base", record)
+    for above <- [record, plain, own, library], do: assert(Events.heard?(every, above))
+
+    for above <- [record, plain, own, library],
+        do: assert(Events.heard?("java.lang.Object", above))
+
+    for above <- [record, plain], do: assert(Events.heard?(payloads, above))
+    for above <- [own, library], do: refute(Events.heard?(payloads, above))
+
+    assert Events.heard?({:only, every}, own)
+    for above <- [record, plain], do: refute(Events.heard?({:only, every}, above))
+    for above <- [record, plain], do: refute(Events.heard?({:only, payloads}, above))
+  end
+
+  test "a listener of a type parameter that nothing binds is no listener of every event" do
+    every = "org.springframework.context.ApplicationEvent"
+    payloads = "org.springframework.context.PayloadApplicationEvent"
+    taking = &%{event: &1, method: %{attributes: %{"generic_parameters" => &2}}}
+
+    assert Events.hearing(taking.(every, ["E"])) == {:only, every}
+    assert Events.hearing(taking.(payloads, [payloads <> "<E>"])) == {:only, payloads}
+    assert Events.hearing(taking.(payloads, [payloads <> "<?>"])) == payloads
+    assert Events.hearing(taking.(payloads, [nil])) == payloads
+    assert Events.hearing(taking.(every, nil)) == every
+    assert Events.hearing(taking.(@o <> "Placed", ["E"])) == @o <> "Placed"
+  end
+
+  test "listeners of every event and of every payload listen on the channels of payloads" do
+    elements = events_elements()
+    near = Enum.find(elements, &(&1.key == @n <> "Notifications"))
+    listener = "org.springframework.context.ApplicationListener"
+
+    catching = fn name, parameter, attributes ->
+      class =
+        Element.new("unit", near.source, @n <> name,
+          parent: near.parent,
+          attributes: %{"kind" => "class", "access" => [], "interfaces" => [listener]}
+        )
+
+      key = "#{class.key}#onApplicationEvent(L#{String.replace(parameter, ".", "/")};)V"
+      attributes = Map.merge(%{"kind" => "method", "access" => []}, attributes)
+      [class, Element.new("function", near.source, key, parent: class.id, attributes: attributes)]
+    end
+
+    every = "org.springframework.context.ApplicationEvent"
+    payloads = "org.springframework.context.PayloadApplicationEvent"
+
+    added =
+      catching.("EveryEvent", every, %{}) ++
+        catching.("EveryPayload", payloads, %{"generic_parameters" => [payloads <> "<?>"]}) ++
+        catching.("TypedPayload", payloads, %{"generic_parameters" => [payloads <> "<E>"]})
+
+    {c, n} = analyze(elements ++ added, events_links())
+    heard = fn name -> for {from, to, _} <- links(c, n, "listens"), from =~ name, do: to end
+    published = for {_from, to, _} <- links(c, n, "publishes"), uniq: true, do: to
+
+    assert published -- heard.("EveryEvent#") == []
+    assert channel(@o <> "OrderPlaced") in heard.("EveryPayload#")
+    refute channel(@o <> "OrderShipped") in heard.("EveryPayload#")
+    assert heard.("TypedPayload#") == [channel(payloads)]
   end
 
   test "gives event listeners the role listener" do

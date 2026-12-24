@@ -28,8 +28,12 @@ is the event's class or one of its super types. A listener therefore
 `listens` on the channel of its own event type and on the channel of
 every subtype of it that the map knows; a listener of a generic event
 class without an argument also listens on the channels of the class with
-an argument. By default a listener runs in the
-thread of the publisher, before publishing returns: its `listens` link
-has `synchronous: true` (see [link attributes](../data-model.md#links)).
+an argument. As a payload reaches the listeners wrapped in a
+`PayloadApplicationEvent`, a listener of `ApplicationEvent` also listens
+on the channels of payloads, and so does a listener of
+`PayloadApplicationEvent` without a payload class. By default a listener
+runs in the thread of the publisher, before publishing returns: its
+`listens` link has `synchronous: true` (see
+[link attributes](../data-model.md#links)).
 
 **Attribute `spring_event`:** `class`, the event class of the address.

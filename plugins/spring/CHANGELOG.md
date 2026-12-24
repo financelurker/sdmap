@@ -14,6 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A listener of every event hears the events that are plain objects.
+  Spring wraps an event that is no `ApplicationEvent` into a
+  `PayloadApplicationEvent` and so hands it to a listener of
+  `ApplicationEvent` (`ApplicationListener<ApplicationEvent>`, the raw
+  `ApplicationListener`, `@EventListener` with an `ApplicationEvent`
+  parameter) and to one of `PayloadApplicationEvent<?>`. Such a listener
+  now `listens` on the channels of these events too, in its source and
+  across the sources of an application; before, their channel had no
+  listener, without a warning. An `@EventListener` with an `Object`
+  parameter `listens` on every channel as well; before, only on those of
+  classes directly below `Object`. What the listener does then stands
+  behind every event, also what it does only after an `instanceof`. A
+  listener whose parameter is a type parameter that no class below binds
+  (`E`, `PayloadApplicationEvent<E>`) stays as it was: Spring hands it
+  what its bean is declared for.
 - A listener of a lifecycle event of Spring Data JDBC that names its
   aggregate (`AfterSaveEvent<Order>`) listens on the channel of the
   event with the aggregate, no longer on that of the event class alone.
