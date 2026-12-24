@@ -39,6 +39,8 @@ CLI bundles plugins and libraries. Siblings are declared with
   by stable keys, derive IDs from content, never read the clock, network or
   environment during a build.
 - Analyzed artifacts are untrusted: parse them, never execute or load them.
+- Outputs know no language or framework: an analyzer marks what code does in
+  the words of the specification. `mix sdmap.check.neutral` checks this.
 - Code, comments, docs and commits are in English.
 - Every source file starts with an SPDX header matching its folder (table
   above); files without comment syntax are annotated in `REUSE.toml`.

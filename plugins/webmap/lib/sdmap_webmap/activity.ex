@@ -1059,7 +1059,7 @@ defmodule SdmapWebmap.Activity do
       |> mechanics(attributes)
       |> returned_values(raw_nodes, attributes, Map.get(env, :caller))
 
-    {classified, ins} = used_fields(classified, raw_nodes, placement, env)
+    {classified, ins} = used_fields(classified, raw_nodes, placement)
     {classified, ins} = pipelines(classified, ins, raw_nodes, attributes, env, own)
 
     {nodes, ins} =
@@ -1190,33 +1190,40 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  # A field read that a later call on the same line is made on (a stub, a
-  # `RestTemplate`): an input of that call, not of the node after it.
-  defp used_fields(nodes, raw_nodes, placement, env) do
-    raw = Enum.with_index(raw_nodes)
-
-    for {%{"kind" => "read"} = n, i} <- raw,
+  # A field read that a later call is made on (its `on`): an input of that
+  # call, not of the node after it. The object a getter is called on does not
+  # show: what the getter reads does.
+  defp used_fields(nodes, raw_nodes, placement) do
+    for {i, j} <- field_users(raw_nodes),
         {:object, :in, text} <- [nodes[i]],
-        {_text, type} = field(n["class"], n["field"], env),
-        type != nil,
-        j = user(raw, i, line(n), type),
         j = Map.get(placement.joined, j, j),
+        nodes[j] != {:skip},
         reduce: {nodes, %{}} do
       {nodes, ins} ->
         {Map.put(nodes, i, {:skip}), Map.update(ins, j, [text], &(&1 ++ [text]))}
     end
   end
 
-  defp user(_raw, _i, nil, _type), do: nil
+  # The call that each field read is for, in the order of the reads: a call
+  # takes the last read of its field that no call before it took.
+  defp field_users(raw_nodes) do
+    raw_nodes
+    |> Enum.with_index()
+    |> Enum.reduce({%{}, []}, fn
+      {%{"kind" => "read", "field" => field}, i}, {open, users} ->
+        {Map.update(open, field, [i], &[i | &1]), users}
 
-  defp user(raw, i, line, type) do
-    Enum.find_value(raw, fn
-      {%{"kind" => "call", "method" => m, "line" => ^line}, j} when j > i and is_binary(m) ->
-        if m |> String.split("#", parts: 2) |> hd() == type, do: j
+      {%{"kind" => "call", "on" => %{"field" => field}}, j}, {open, users} ->
+        case open do
+          %{^field => [i | rest]} -> {%{open | field => rest}, [{i, j} | users]}
+          _ -> {open, users}
+        end
 
-      _ ->
-        nil
+      _, acc ->
+        acc
     end)
+    |> elem(1)
+    |> Enum.sort()
   end
 
   # A call that makes requests or publishes (`links`, see
@@ -1979,7 +1986,7 @@ defmodule SdmapWebmap.Activity do
   end
 
   # A field that a block reads is an input of it, unless it is the value of
-  # an attribute, which names it, or the object of a method reference.
+  # an attribute, which names it.
   defp read_inputs(step, raw, nodes, ins) do
     given =
       for %{"node" => i, "argument" => k} <- all_parts(Map.get(step, "parts", [])),
@@ -1990,7 +1997,6 @@ defmodule SdmapWebmap.Activity do
         {:object, :in, text} <- [nodes[i]],
         %{"kind" => "read", "field" => field} <- [elem(raw, i)],
         field not in given,
-        not bound_receiver?(nodes, raw, i),
         reduce: ins do
       ins -> Map.update(ins, i, [text], &(&1 ++ [text]))
     end
@@ -2206,14 +2212,6 @@ defmodule SdmapWebmap.Activity do
   defp loop_guard({:loop, _, _}, "true"), do: nil
   defp loop_guard({:loop, _, _}, "false"), do: "done"
   defp loop_guard(_node, guard), do: guard
-
-  # Whether node `i` reads the object of a method reference
-  # (`prices::reprice`): the code checks it (a call that left the flow, see
-  # `mechanics/2`), then makes the reference.
-  defp bound_receiver?(nodes, raw, i) do
-    i + 2 < tuple_size(raw) and elem(raw, i + 1)["kind"] == "call" and
-      nodes[i + 1] == {:skip} and elem(raw, i + 2)["lambda"] == true
-  end
 
   # ---- Callbacks ----
 

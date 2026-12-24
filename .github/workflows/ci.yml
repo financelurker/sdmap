@@ -84,6 +84,9 @@ jobs:
       - name: Project dependencies
         working-directory: tools
         run: mix sdmap.check.deps
+      - name: Technology names in outputs
+        working-directory: tools
+        run: mix sdmap.check.neutral
       - name: Dependency licenses
         working-directory: tools
         run: mix sdmap.check.licenses
