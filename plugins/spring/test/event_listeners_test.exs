@@ -289,4 +289,70 @@ defmodule SdmapSpring.EventListenersTest do
 
     assert listeners(elements) == [{"Adapter#" <> on("Order"), "Placed"}]
   end
+
+  # What a listener with this return type, generic return type and control
+  # flow publishes: {event class, heuristic, below}.
+  defp returning(return, generic, nodes) do
+    bean = class("Bean", %{})
+    create = fn name -> %{"kind" => "create", "class" => @p <> name} end
+    nodes = for node <- nodes, do: if(is_binary(node), do: create.(node), else: node)
+
+    listener =
+      method(bean, String.replace_suffix(on("Placed"), "V", return), %{
+        "annotations" => [@listener],
+        "generic_returns" => generic,
+        "control_flow" => %{"nodes" => nodes}
+      })
+
+    artifact = Element.new("artifact", "app", "app")
+    java = Java.index(artifact, [artifact, bean, listener])
+    none = fn _ -> {:error, :none} end
+    {found, []} = Events.publishers(java, Java.classes(java), none, %{})
+    for p <- found, do: {String.replace(p.event, @p, ""), p.heuristic, p.below}
+  end
+
+  defp back(origin), do: %{"kind" => "return", "value" => origin}
+
+  test "a listener publishes the objects it returns where its return type says nothing" do
+    object = "Ljava/lang/Object;"
+    list = "Ljava/util/List;"
+    of = %{"kind" => "call", "method" => "java.util.List#of(#{object})#{list}"}
+    of = Map.put(of, "from", [%{"node" => 0}])
+
+    assert returning(object, nil, ["Paid", back(%{"node" => 0})]) == [{"Paid", false, false}]
+    assert returning(object, nil, ["Paid", back(%{"parameter" => 0})]) == []
+
+    assert returning("[" <> object, nil, ["Paid", back(%{"computed" => [%{"node" => 0}]})]) ==
+             [{"Paid", false, false}]
+
+    for generic <- [nil, "java.util.List<java.lang.Object>", "java.util.List<?>"] do
+      assert returning(list, generic, ["Paid", of, back(%{"node" => 1})]) ==
+               [{"Paid", false, false}]
+    end
+
+    # The declared type names the event, as before.
+    paid = "L#{String.replace(@p, ".", "/")}Paid;"
+    assert returning(paid, nil, ["Sent", back(%{"node" => 0})]) == [{"Paid", true, true}]
+    assert returning("[" <> paid, nil, []) == [{"Paid", true, true}]
+    assert returning(list, "java.util.List<#{@p}Paid>", []) == [{"Paid", true, true}]
+    assert returning("[[" <> paid, nil, []) == []
+    assert returning("I", nil, []) == []
+  end
+
+  test "a returned future or reactive type publishes what it yields, not itself" do
+    for type <- ~w(java.util.concurrent.CompletableFuture reactor.core.publisher.Mono) do
+      return = "L#{String.replace(type, ".", "/")};"
+      just = if type =~ "Mono", do: "just", else: "completedFuture"
+      made = %{"kind" => "call", "method" => "#{type}##{just}(Ljava/lang/Object;)#{return}"}
+      made = Map.put(made, "from", [%{"node" => 0}])
+
+      assert returning(return, "#{type}<#{@p}Paid>", []) == [{"Paid", true, true}]
+      assert returning(return, "#{type}<java.lang.Void>", []) == []
+
+      assert returning(return, "#{type}<java.lang.Object>", ["Sent", made, back(%{"node" => 1})]) ==
+               [{"Sent", false, false}]
+    end
+
+    assert returning("Ljava/lang/Void;", nil, []) == []
+  end
 end

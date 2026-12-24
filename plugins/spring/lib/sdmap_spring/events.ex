@@ -71,8 +71,12 @@ defmodule SdmapSpring.Events do
       that returns a value publishes it as a new event: a heuristic for the
       declared return type; for an array, or a `Collection`, `List` or
       `Set` with a type argument (`generic_returns`), the element type, as
-      Spring publishes each element. Other generic containers and `void`
-      publish nothing;
+      Spring publishes each element; for a `CompletableFuture`, a
+      `CompletionStage`, a `Mono` or a `Flux`, what it yields. Where that
+      type says nothing (`Object`, `List<Object>`), the classes of the
+      objects, or of the elements, that the code of the method creates and
+      returns (`SdmapSpring.EventFlow.returned/3`). Other generic
+      containers, `void` and `Void` publish nothing;
     * Spring Data publishes the domain events of an aggregate when it is
       saved or deleted through its repository: the methods of the
       repository whose name starts with `save` or is `delete`, `deleteAll`,
@@ -128,8 +132,11 @@ defmodule SdmapSpring.Events do
 
   @primitives ~w(boolean byte char short int long float double void)
 
-  # Spring publishes each element of a returned array or collection.
+  # Spring publishes each element of a returned array or collection, and
+  # what a returned future or reactive type yields.
   @collections ~w(java.util.Collection java.util.List java.util.Set)
+  @yielding ~w(java.util.concurrent.CompletableFuture java.util.concurrent.CompletionStage
+               reactor.core.publisher.Flux reactor.core.publisher.Mono)
 
   @payload "org.springframework.context.PayloadApplicationEvent"
 
@@ -494,11 +501,7 @@ defmodule SdmapSpring.Events do
         ) :: {[publisher()], [unresolved()]}
   def publishers(java, classes, read, callers) do
     returns =
-      for %{method: m} <- listeners(java, classes),
-          {_params, return} <- [parameters(m)],
-          event = returned(return, m.attributes["generic_returns"]),
-          uniq: true,
-          do: {:ok, %{event: event, method: m, heuristic: true, below: true, line: nil}}
+      for %{method: m} <- listeners(java, classes), r = returned(m), uniq: true, do: {m, r}
 
     parsed =
       for class <- classes,
@@ -508,10 +511,10 @@ defmodule SdmapSpring.Events do
           do: {class, parsed}
 
     aggregates = aggregates(java, classes)
-    flow = if parsed ++ aggregates != [], do: EventFlow.context(java, callers)
+    flow = if parsed ++ aggregates ++ returns != [], do: EventFlow.context(java, callers)
 
     found =
-      returns ++
+      Enum.flat_map(returns, &returned_events(flow, &1)) ++
         for({class, parsed} <- parsed, f <- calls(flow, class, parsed), do: f) ++
         domain_events(flow, aggregates)
 
@@ -584,9 +587,7 @@ defmodule SdmapSpring.Events do
   defp declared_events(java, methods) do
     for m <- methods,
         Java.has?(java, Java.annotations(m), @domain_events),
-        {_params, return} = parameters(m),
-        event = returned(return, m.attributes["generic_returns"]),
-        event != nil,
+        {:event, event} <- [returned(m)],
         do: {event, true}
   end
 
@@ -626,29 +627,48 @@ defmodule SdmapSpring.Events do
     end
   end
 
-  # The event a listener's return value publishes: its class, or the
-  # element class of an array or of a collection with its type argument.
-  defp returned(return, generic) do
+  # What the value a method returns publishes: the event class that its
+  # declared type names (`{:event, class}`: the type itself, the element
+  # type of an array or a collection, what a future or a reactive type
+  # yields), or `{:open, elements?}` where that type says nothing and the
+  # object, or the elements of the array or collection, tell; nil for none.
+  defp returned(m) do
+    {_params, return} = parameters(m)
     type = String.replace_suffix(return, "[]", "")
 
     cond do
-      String.ends_with?(type, "[]") -> nil
-      type in @collections -> element(generic)
-      true -> reference(type)
+      String.ends_with?(type, "[]") or type in @primitives -> nil
+      type in (@collections ++ @yielding) -> named(argument(m, type), true)
+      true -> named(type, type != return)
     end
   end
 
-  defp element(generic) when is_binary(generic) do
-    case Java.type_arguments(generic) do
-      {raw, [argument]} when raw in @collections ->
-        argument |> class_argument() |> then(&(&1 && reference(&1)))
+  defp named("java.lang.Void", _elements?), do: nil
+  defp named(type, elements?) when type == nil or type in @unspecific, do: {:open, elements?}
+  defp named(type, _elements?), do: {:event, type}
 
-      _ ->
-        nil
+  # The type argument of the generic return type `raw<X>`, if it is a class.
+  defp argument(m, raw) do
+    with generic when is_binary(generic) <- m.attributes["generic_returns"],
+         {^raw, [argument]} <- Java.type_arguments(generic),
+         class when is_binary(class) <- class_argument(argument),
+         false <- String.ends_with?(class, "[]") do
+      class
+    else
+      _ -> nil
     end
   end
 
-  defp element(_generic), do: nil
+  # What a listener publishes by what it returns: its declared type as a
+  # heuristic, or the classes of the objects or elements its code returns.
+  defp returned_events(_flow, {m, {:event, event}}),
+    do: [{:ok, %{event: event, method: m, heuristic: true, below: true, line: nil}}]
+
+  defp returned_events(flow, {m, {:open, elements?}}) do
+    for {class, sure} <- EventFlow.returned(flow, m, elements?), class not in @unspecific do
+      {:ok, %{event: class, method: m, heuristic: not sure, below: false, line: nil}}
+    end
+  end
 
   # The class a type argument names: `X`, `X<...>` or `? extends X`;
   # nil for a type variable, `?` or `? super X`.
@@ -665,12 +685,6 @@ defmodule SdmapSpring.Events do
       {:ok, {params, return}} -> {params, return}
       :error -> {[], "void"}
     end
-  end
-
-  defp reference(type) do
-    if type in @primitives or String.ends_with?(type, "[]") or type in @unspecific,
-      do: nil,
-      else: type
   end
 
   @doc """
