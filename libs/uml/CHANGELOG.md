@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A library shows what none of its packages shows, such as the screen of
+  a web page that an OTP application ships, in a package "Other", as an
+  artifact does.
 - A library shows its resource files as a package "Resources", by their
   paths in the library below the folder that all of them share, such as
   `app/index.html` for the file `priv/app/index.html` of an OTP

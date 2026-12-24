@@ -1829,14 +1829,14 @@ defmodule SdmapUml.Build do
   end
 
   defp library(l, children) do
-    of = fn type ->
-      children
-      |> Map.get(l.id, [])
-      |> Enum.filter(&(&1.type == type))
-      |> Enum.sort_by(&{&1.key, &1.id})
-    end
+    kids = Map.get(children, l.id, [])
+    of = fn type -> kids |> Enum.filter(&(&1.type == type)) |> Enum.sort_by(&{&1.key, &1.id}) end
 
     code = nest(code_entries(of.("namespace"), children, & &1.name), l.id <> "/code/", ".")
+
+    # What the groups above do not show, such as the screen of a web page
+    # that the library ships, is in "Other", as for an artifact.
+    other = other(l.id, Enum.reject(kids, &(&1.type in known_types())))
 
     %Node{
       id: l.id,
@@ -1847,7 +1847,7 @@ defmodule SdmapUml.Build do
       layers: l.layers,
       children:
         data_types(l.id, of.("data_type")) ++
-          code ++ List.wrap(library_resources(l.id, of.("resource_file")))
+          code ++ List.wrap(library_resources(l.id, of.("resource_file"))) ++ List.wrap(other)
     }
   end
 

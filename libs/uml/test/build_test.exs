@@ -1768,6 +1768,21 @@ defmodule SdmapUml.BuildTest do
     assert names(resources.children) == ["priv", "x.txt"]
   end
 
+  test "a library shows what no group of it shows, such as a screen, in Other" do
+    a = element("artifact", "release")
+    lib = element("library", "path:lib/web-1.0", parent: a.id, name: "web 1.0")
+    screen = element("screen", "web/priv/app/index.html", parent: lib.id, name: "Map")
+
+    [root] = Build.build([a, lib, screen], [])
+    other = root |> find("Libraries") |> find("web 1.0") |> find("Other")
+    assert [%Node{element: id, name: "Map"}] = other.children
+    assert id == screen.id
+
+    # A library with nothing else has no Other.
+    [root] = Build.build([a, lib], [])
+    assert (root |> find("Libraries") |> find("web 1.0")).children == []
+  end
+
   test "data types are packed by the file that defines them, then by name" do
     a = element("artifact", "a.jar")
 

@@ -980,6 +980,16 @@ defmodule SdmapHtmlAnalyzer.AnalyzerTest do
       assert keys["static/deep.html > link 1"]
     end
 
+    test "the label of a field around it leaves out the field's own text" do
+      page =
+        ~s(<label>behaviours show <select id="mode"><option>activity</option>) <>
+          ~s(<option>sequence</option></select></label><label for="q">Find <input id="q"></label>)
+
+      keys = by_key(analyze(page_input(page)))
+      assert keys["templates/p.html > select mode"].attributes["ui"]["label"] == "behaviours show"
+      assert keys["templates/p.html > field q"].attributes["ui"]["label"] == "Find"
+    end
+
     test "a text with bytes that could not be decoded is no label" do
       page =
         "<html><head><meta charset=\"iso-8859-2\"><title>Lekarze \xB3\xF3d\xBF</title></head>" <>
