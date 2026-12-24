@@ -15,7 +15,7 @@ defmodule SdmapSpring.Libraries do
   The class files are only parsed; nothing is loaded or executed. The
   libraries are searched in the order of their names and the first one
   with a class counts, so the result does not depend on anything else. A
-  library is opened only if its bytes name the file of a class that is
+  library is opened only if its bytes name the folder of a class that is
   looked for. Classes of the JDK (`java.`) are never looked for, at most
   64 classes are read, and the libraries are gone through at most four
   times; what is above after that stays unknown.
@@ -43,9 +43,9 @@ defmodule SdmapSpring.Libraries do
     Map.new(names, &{&1, direct |> closure([&1], []) |> List.delete(&1) |> Enum.sort()})
   end
 
-  @doc "Whether a class may come from a library: any but those of the JDK."
+  @doc "Whether a name may be a class of a library: a class, and none of the JDK."
   @spec library?(String.t()) :: boolean()
-  def library?(name), do: not String.starts_with?(name, "java.")
+  def library?(name), do: not String.starts_with?(name, "java.") and not (name =~ "<")
 
   # Goes through the libraries for the wanted classes, then for what was
   # found above them and is not in the same library.
@@ -70,7 +70,8 @@ defmodule SdmapSpring.Libraries do
 
     with [_ | _] <- missing,
          {:ok, library} <- Zip.read(bytes, jar),
-         true <- Enum.any?(missing, &(:binary.match(library, file(&1)) != :nomatch)),
+         folders = missing |> Enum.map(&Path.dirname(file(&1))) |> Enum.uniq(),
+         true <- Enum.any?(folders, &(:binary.match(library, &1 <> "/") != :nomatch)),
          {:ok, entries, _problems} <- Zip.entries(library) do
       by_name = Map.new(entries, &{&1.name, &1})
       Enum.reduce(missing, found, &read(library, by_name, &1, &2))

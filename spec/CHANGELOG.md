@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- The address of a `spring_event` channel names a generic event class
+  with its type argument where Spring delivers the event by that
+  argument, such as
+  `org.springframework.data.relational.core.mapping.event.AfterSaveEvent<com.example.Order>`
+  for the lifecycle events of Spring Data. A listener of the class
+  without an argument also listens on these channels.
 - String constants appear in control flows as the language writes them,
   in conditions, `arguments`, the data flow and the `text` of a
   `return`, cut after 200 characters; before, they stood as `…`. A BEAM

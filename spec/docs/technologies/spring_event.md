@@ -18,12 +18,17 @@ other's listeners.
 **Address:** the fully qualified name of the event class, such as
 `com.example.OrderPlaced` (nested classes with `$`). An event that is not
 an `ApplicationEvent` (a payload, which Spring wraps in a
-`PayloadApplicationEvent`) has the address of its own class.
+`PayloadApplicationEvent`) has the address of its own class. A generic
+event that Spring delivers by its type argument, such as the lifecycle
+events of Spring Data, has the address of its class with the argument:
+`org.springframework.data.relational.core.mapping.event.AfterSaveEvent<com.example.Order>`.
 
 **Delivery:** Spring delivers an event to every listener whose event type
 is the event's class or one of its super types. A listener therefore
 `listens` on the channel of its own event type and on the channel of
-every subtype of it that the map knows. By default a listener runs in the
+every subtype of it that the map knows; a listener of a generic event
+class without an argument also listens on the channels of the class with
+an argument. By default a listener runs in the
 thread of the publisher, before publishing returns: its `listens` link
 has `synchronous: true` (see [link attributes](../data-model.md#links)).
 

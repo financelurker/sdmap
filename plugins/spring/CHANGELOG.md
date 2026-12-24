@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A listener of a lifecycle event of Spring Data JDBC that names its
+  aggregate (`AfterSaveEvent<Order>`) listens on the channel of the
+  event with the aggregate, no longer on that of the event class alone.
 - The `resource_file`s of an artifact come from the `jar` analyzer; the
   analyzer no longer records them, and each `template` `represents` the
   `resource_file` of its file. Templates are thereby an abstraction (layer
@@ -22,6 +25,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The lifecycle of Spring Data JDBC. Saving, deleting and reading an
+  aggregate through a repository publishes events and calls entity
+  callbacks; the map had the listeners on a channel that nothing
+  published on, and the callbacks not at all. The methods of a Spring
+  Data JDBC repository now publish the events of their aggregate:
+  `save…` publishes `BeforeConvertEvent`, `BeforeSaveEvent` and
+  `AfterSaveEvent`; `delete`, `deleteById`, `deleteAll(…)` and
+  `deleteAllById` publish `BeforeDeleteEvent` and `AfterDeleteEvent`; a
+  method that reads aggregates publishes `AfterConvertEvent`. The channel
+  is that of the event class with the aggregate
+  (`AfterSaveEvent<Order>`), since Spring hands such an event only to the
+  listeners of its aggregate. Listeners are `@EventListener` methods and
+  `ApplicationListener`s of such an event, and `onAfterSave` and its
+  siblings directly below `AbstractRelationalEventListener<Order>`; a
+  listener that names no aggregate (`AfterSaveEvent<?>`), or a class
+  above the events, hears those of every aggregate. The method of an
+  entity callback (`AfterSaveCallback<Order>`) listens on the channel of
+  the event of the same name; a callback of deleting has
+  `heuristic: true`, because Spring does not call it for `deleteById`.
+  The events are published only where a listener of the artifact hears
+  them, so an application without such listeners is unchanged.
 - A listener of a library's class hears the published classes of the
   library below it. An application that publishes
   `ContextStartedEvent` and listens to `ApplicationContextEvent` had a
