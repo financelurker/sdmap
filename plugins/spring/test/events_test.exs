@@ -247,6 +247,39 @@ defmodule SdmapSpring.EventsTest do
            )
   end
 
+  test "a lambda that the code adds as a listener listens on the channel of its event" do
+    elements = events_elements()
+    owner = Enum.find(elements, &(&1.key == @n <> "Notifications"))
+    lambda = owner.key <> "#lambda$register$0(Lio/sdmap/events/order/OrderShipped;)V"
+
+    add =
+      "org.springframework.context.ConfigurableApplicationContext" <>
+        "#addApplicationListener(Lorg/springframework/context/ApplicationListener;)V"
+
+    nodes = [
+      %{"kind" => "call", "lambda" => true, "method" => lambda},
+      %{"kind" => "call", "method" => add, "from" => [%{"node" => 0}]}
+    ]
+
+    function = fn key, attributes ->
+      attributes = Map.merge(%{"kind" => "method", "access" => []}, attributes)
+      Element.new("function", owner.source, key, parent: owner.id, attributes: attributes)
+    end
+
+    added = [
+      function.(lambda, %{}),
+      function.(owner.key <> "#register()V", %{"control_flow" => %{"nodes" => nodes}})
+    ]
+
+    {c, n} = analyze(elements ++ added, events_links())
+
+    assert {lambda, channel(@o <> "OrderShipped"), %{"synchronous" => true}} in links(
+             c,
+             n,
+             "listens"
+           )
+  end
+
   test "gives event listeners the role listener" do
     {c, n} = analyze()
 

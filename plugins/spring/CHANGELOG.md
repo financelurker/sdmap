@@ -25,6 +25,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Listeners that the code registers as a lambda or a method reference.
+  A lambda or a method reference handed to `addApplicationListener` of
+  an application context or of an `ApplicationEventMulticaster`
+  (`context.addApplicationListener(event -> ...)`,
+  `multicaster.addApplicationListener(this::on)`) makes the method
+  behind it a listener of the class of its last parameter; a `@Bean`
+  method that returns `ApplicationListener.forPayload(...)` of a lambda
+  or a method reference makes it a listener of the payload class of its
+  return type. Their events had no listener in the map, without a
+  warning.
 - The lifecycle of Spring Data JDBC. Saving, deleting and reading an
   aggregate through a repository publishes events and calls entity
   callbacks; the map had the listeners on a channel that nothing

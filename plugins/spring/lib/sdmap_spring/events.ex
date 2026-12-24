@@ -26,7 +26,12 @@ defmodule SdmapSpring.Events do
     * a `@Bean` method whose generic return type is `ApplicationListener<X>`
       and that returns a lambda or a method reference (the `lambda` node
       that its `control_flow` returns) makes the method behind it, the
-      body of the lambda or the referenced method, a listener of `X`;
+      body of the lambda or the referenced method, a listener of `X`; so
+      does one that returns `ApplicationListener.forPayload(...)` of a
+      lambda or a method reference;
+    * a lambda or a method reference that the code hands to
+      `addApplicationListener` (of a context or a multicaster) makes the
+      method behind it a listener of the class of its last parameter;
     * an annotation of the application's own that is composed of one of
       the listener annotations hands on the classes of its attributes
       with `@AliasFor(annotation = ..., attribute = "classes")` (or
@@ -198,7 +203,8 @@ defmodule SdmapSpring.Events do
         "abstract" not in access(m),
         listener <-
           annotated(java, class, m, above) ++
-            implemented(java, class, m) ++ handed_out(java, m) ++ relational(java, class, m),
+            implemented(java, class, m) ++
+            handed_out(java, m) ++ added(java, m) ++ relational(java, class, m),
         uniq: true do
       listener
     end
@@ -450,30 +456,70 @@ defmodule SdmapSpring.Events do
   end
 
   # A `@Bean` method that returns its `ApplicationListener<X>` as a lambda
-  # or a method reference: the method behind that listens to `X`.
+  # or a method reference, also inside `ApplicationListener.forPayload`:
+  # the method behind that listens to `X`.
   defp handed_out(java, m) do
     with true <- Java.has?(java, Java.annotations(m), @bean),
          {@application_listener, [argument]} <-
            Java.type_arguments(m.attributes["generic_returns"] || ""),
          event when is_binary(event) <- payload(argument) || class_argument(argument),
          %{"nodes" => nodes} <- m.attributes["control_flow"] do
-      for %{"kind" => "return", "value" => %{"node" => i}} <- nodes,
-          %{"lambda" => true, "method" => key} <- [Enum.at(nodes, i)],
-          target = Java.method(java, key),
-          target != nil,
-          uniq: true do
-        %{
-          event: event,
-          method: target,
-          synchronous: true,
-          phase: nil,
-          condition: nil,
-          heuristic: false
-        }
-      end
+      for %{"kind" => "return", "value" => %{"node" => i} = value} <- nodes,
+          target <- behind(java, nodes, unwrapped(Enum.at(nodes, i), value)),
+          uniq: true,
+          do: lambda_listener(event, target)
     else
       _ -> []
     end
+  end
+
+  @for_payload @application_listener <> "#forPayload("
+  @adding "#addApplicationListener(L#{String.replace(@application_listener, ".", "/")};)V"
+
+  # The values that a returned node hands on as the listener: itself, of
+  # `forPayload(x)` what it wraps.
+  defp unwrapped(%{"method" => @for_payload <> _, "from" => from}, _value), do: from
+  defp unwrapped(_node, value), do: [value]
+
+  # The methods of the map behind the lambdas among `values`.
+  defp behind(java, nodes, values) do
+    for %{"node" => i} <- values,
+        %{"lambda" => true, "method" => key} <- [Enum.at(nodes, i)],
+        target = Java.method(java, key),
+        target != nil,
+        do: target
+  end
+
+  defp lambda_listener(event, method) do
+    %{
+      event: event,
+      method: method,
+      synchronous: true,
+      phase: nil,
+      condition: nil,
+      heuristic: false
+    }
+  end
+
+  # A lambda or a method reference that the code adds as a listener
+  # (`addApplicationListener` of a context or a multicaster): the method
+  # behind it listens to the class of its last parameter. Spring hands it
+  # every event and drops those that are not of that class.
+  defp added(java, m) do
+    nodes = get_in(m.attributes, ["control_flow", "nodes"]) || []
+
+    for %{"kind" => "call", "method" => called, "from" => from} <- nodes,
+        String.ends_with?(called, @adding),
+        target <- behind(java, nodes, from),
+        event <- taken(target),
+        uniq: true,
+        do: lambda_listener(event, target)
+  end
+
+  defp taken(m) do
+    generic = List.last(m.attributes["generic_parameters"] || [])
+    event = (is_binary(generic) && payload(generic)) || List.last(elem(parameters(m), 0))
+    if event != nil and listened?(event), do: [event], else: []
   end
 
   @deciding [
