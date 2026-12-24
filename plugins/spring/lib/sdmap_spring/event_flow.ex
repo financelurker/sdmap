@@ -11,6 +11,7 @@ defmodule SdmapSpring.EventFlow do
   (`value`). `sites/4` follows that for one argument:
 
     * an object the method creates (`new OrderPlaced(...)`) has its class;
+      a `PayloadApplicationEvent` that it creates stands for its payload;
     * one of several values (`ok ? new A() : new B()`) has each of their
       classes, none of them for sure;
     * the result of a call of a method of the map has the classes of the
@@ -51,6 +52,7 @@ defmodule SdmapSpring.EventFlow do
   alias SdmapSdk.Element
   alias SdmapSpring.Java
 
+  @wrapper "org.springframework.context.PayloadApplicationEvent"
   @max_callers 5
   @max_wide 2_500
 
@@ -427,8 +429,17 @@ defmodule SdmapSpring.EventFlow do
 
   defp values(%{"parameter" => i}, _ctx, _method, _deeper?), do: [{:parameter, i}]
 
-  defp values(%{"node" => n}, ctx, method, deeper?),
-    do: method |> nodes() |> Enum.at(n) |> produced(ctx, deeper?)
+  # An event that the code wraps itself stands for its payload:
+  # `new PayloadApplicationEvent<>(source, payload)`.
+  defp values(%{"node" => n}, ctx, method, deeper?) do
+    case method |> nodes() |> Enum.at(n) do
+      %{"kind" => "create", "class" => @wrapper, "from" => [_source, payload | _]} ->
+        values(payload, ctx, method, deeper?)
+
+      node ->
+        produced(node, ctx, deeper?)
+    end
+  end
 
   defp values(_origin, _ctx, _method, _deeper?), do: [:unknown]
 

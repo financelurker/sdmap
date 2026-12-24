@@ -228,6 +228,56 @@ defmodule SdmapSpring.EventListenersTest do
            ]
   end
 
+  test "a bean method binds the type parameter of the listener class it declares" do
+    payload = "org.springframework.context.PayloadApplicationEvent"
+    listening = %{"interfaces" => [@application_listener]}
+    adapter = class("Adapter", Map.put(listening, "type_parameters", ["E"]))
+    typed = class("Typed", Map.put(listening, "type_parameters", ["S", "E"]))
+    config = class("Config", %{})
+    hears = &"onApplicationEvent(L#{String.replace(&1, ".", "/")};)V"
+
+    declaring = fn name, generic, annotations, nodes ->
+      method(config, name <> "()Ljava/lang/Object;", %{
+        "annotations" => annotations,
+        "generic_returns" => generic,
+        "control_flow" => %{"nodes" => nodes}
+      })
+    end
+
+    creating = &[%{"kind" => "create", "class" => &1.key}, back(%{"node" => 0})]
+
+    elements = [
+      adapter,
+      method(adapter, hears.(payload), %{"generic_parameters" => ["#{payload}<E>"]}),
+      typed,
+      method(typed, hears.("java.lang.Object"), %{"generic_parameters" => ["E"]}),
+      config,
+      # By the return type, by the listener type where the class is created, by a class below.
+      declaring.("placed", "#{adapter.key}<#{@p}Placed>", [@bean], []),
+      declaring.("sent", "#{typed.key}<java.lang.String, #{@p}Sent>", [@bean], []),
+      declaring.(
+        "paid",
+        "#{@application_listener}<#{payload}<#{@p}Paid>>",
+        [@bean],
+        creating.(adapter)
+      ),
+      extending("Refunds", adapter, @p <> "Refunded"),
+      # No bean, no class as the argument, another class created.
+      declaring.("plain", "#{adapter.key}<#{@p}Other>", [], []),
+      declaring.("open", "#{adapter.key}<?>", [@bean], []),
+      declaring.("other", "#{@application_listener}<#{@p}Other>", [@bean], creating.(config))
+    ]
+
+    assert Enum.sort(listeners(elements)) == [
+             {"Adapter#" <> hears.(payload), "Paid"},
+             {"Adapter#" <> hears.(payload), "Placed"},
+             {"Adapter#" <> hears.(payload), "Refunded"},
+             {"Typed#" <> hears.("java.lang.Object"), "Sent"}
+           ]
+
+    assert listeners(Enum.shuffle(elements)) == listeners(elements)
+  end
+
   test "a bean method that returns forPayload of a lambda makes its target the listener" do
     config = class("Config", %{})
     lambda = method(config, "lambda$sent$0(L#{String.replace(@p, ".", "/")}Sent;)V")
