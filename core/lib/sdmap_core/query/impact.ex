@@ -16,7 +16,9 @@ defmodule SdmapCore.Query.Impact do
   that no trigger watches and configuration end it. Each effect comes
   once, with the methods that make it, without the decisions on the way:
   where the fewest requests, messages and written data lie between the
-  start and it, and there at its first place in the code.
+  start and it, and there at its first place in the code. Where the code
+  right behind another request, message or written data makes it too, it
+  is `repeated`.
 
   **Triggers** (`triggers/2`), upstream: the entries of the map (as
   `SdmapCore.Query.entries/5` chooses them) from which the elements can be
@@ -109,6 +111,21 @@ defmodule SdmapCore.Query.Impact do
         }
 
   @typedoc """
+  An effect that the code right behind the contract `through` makes too,
+  while the list of effects holds it elsewhere: `link`, `element`, `via`
+  and `possible` as for an effect, for this place; `before`: how many of
+  the effects come before it in the order of the code.
+  """
+  @type repeated :: %{
+          link: Link.t(),
+          element: Element.t(),
+          via: [Element.t()],
+          through: Element.t(),
+          possible: boolean(),
+          before: non_neg_integer()
+        }
+
+  @typedoc """
   A trigger: an entry of the map (`entry`) and the methods that receive
   it on the way to the target (`via`), `self: true` if it is a target
   itself, and `called`: whether code of the map requests, sends or writes
@@ -126,25 +143,36 @@ defmodule SdmapCore.Query.Impact do
   and contract, in the order the code makes them: depth first, by the
   order of the steps of each method (`access.outgoing`). An effect that
   is made at several places stands where the fewest contracts lie
-  between (`through`), and there at the first one. `cut` is `true` if the
-  search stopped at its bound.
+  between (`through`), and there at the first one; `repeated` holds it
+  for each other contract right behind which the code makes it too. `cut`
+  is `true` if the search stopped at its bound.
   """
-  @spec effects([Element.t()], access()) :: %{effects: [effect()], cut: boolean()}
+  @spec effects([Element.t()], access()) ::
+          %{effects: [effect()], repeated: [repeated()], cut: boolean()}
   def effects(starts, access) do
     all = search(starts, access, true, nil)
     # The search without dispatch only tells which of these effects are
     # sure; it ends once it has found them all.
-    sure = search(starts, access, false, map_size(all.effects))
+    sure = search(starts, access, false, map_size(all.effects) + map_size(all.made))
 
     effects =
       all.effects
       |> Enum.sort_by(fn {_key, e} -> e.place end)
       |> Enum.map(fn {key, e} ->
         e = %{e | via: Enum.reverse(e.via), possible: not Map.has_key?(sure.effects, key)}
-        Map.drop(e, [:depth, :place])
+        Map.drop(e, [:depth, :place, :again])
       end)
 
-    %{effects: effects, cut: all.cut}
+    repeated =
+      for {{_behind, key} = at, m} <- Enum.sort_by(all.made, fn {_at, m} -> m.place end),
+          %{through: through} <- [all.effects[key]],
+          m.through.id != (through && through.id) do
+        before = Enum.count(all.effects, fn {_key, e} -> e.place < m.place end)
+        m = %{m | via: Enum.reverse(m.via)} |> Map.take([:link, :element, :via, :through])
+        Map.merge(m, %{possible: not Map.has_key?(sure.made, at), before: before})
+      end
+
+    %{effects: effects, repeated: repeated, cut: all.cut}
   end
 
   @doc """
@@ -202,25 +230,35 @@ defmodule SdmapCore.Query.Impact do
   # is on the stack with its level: the contract it lies behind
   # (`through`), how many lie between the start and it (`depth`) and
   # `later` (see `t:effect/0`). An element or effect found again with
-  # fewer contracts between is visited or placed again.
+  # fewer contracts between is visited or placed again. `made` holds each
+  # effect for every contract it is made right behind: there the search
+  # looks once more (`again`, `extra` visits) at what it has visited
+  # behind another contract (`behind`: the elements by contract).
   defp search(starts, access, possible, wanted) do
-    stack = Enum.map(starts, &{:node, &1, %{through: nil, depth: 0, later: nil}})
+    stack = Enum.map(starts, &{:node, &1, %{through: nil, depth: 0, later: nil, again: false}})
     state = %{seen: %{}, effects: %{}, visits: 0, cut: false, wanted: wanted}
+    state = Map.merge(state, %{made: %{}, behind: %{}, extra: 0})
 
     walk(stack, access, possible, state)
   end
 
   defp walk([], _access, _possible, state), do: state
 
-  defp walk(_stack, _access, _possible, %{wanted: wanted, effects: effects} = state)
-       when map_size(effects) == wanted,
+  defp walk(_stack, _access, _possible, %{wanted: wanted, effects: effects, made: made} = state)
+       when map_size(effects) + map_size(made) == wanted,
        do: state
 
   defp walk(_stack, _access, _possible, %{visits: v} = state) when v >= @max_visits,
     do: %{state | cut: true}
 
+  defp walk([{:effect, link, to, by, %{again: true} = level} | rest], access, possible, state) do
+    state = made(state, link, to, by, level)
+    walk(rest, access, possible, %{state | extra: state.extra + 1})
+  end
+
   defp walk([{:effect, link, contract, method, level} | rest], access, possible, state) do
     key = {link.type, contract.id}
+    state = if level.through, do: made(state, link, contract, method, level), else: state
 
     e =
       case state.effects do
@@ -245,13 +283,34 @@ defmodule SdmapCore.Query.Impact do
     # where fewer contracts lie between.
     e =
       if level.depth < e.depth,
-        do: Map.merge(e, Map.put(level, :place, state.visits)),
+        do: Map.merge(e, Map.put(level, :place, state.visits + state.extra)),
         else: e
 
     state = %{state | effects: Map.put(state.effects, key, e), visits: state.visits + 1}
-    behind = %{through: contract, depth: level.depth + 1, later: nil}
+    behind = %{through: contract, depth: level.depth + 1, later: nil, again: false}
     next = if link.type in @receiving, do: [{:node, contract, behind}], else: []
     walk(next ++ rest, access, possible, state)
+  end
+
+  # Behind a contract, the search also looks once more at what it has
+  # visited behind another one with as few contracts between (`again`),
+  # for what is made here too; these visits have a bound of their own.
+  defp walk([{:node, element, %{through: %Element{}} = level} | rest], access, possible, state) do
+    again = level.again or seen?(state.seen, element.id, level.depth)
+
+    cond do
+      again and behind?(state, element.id, level) ->
+        walk(rest, access, possible, state)
+
+      again and state.extra >= @max_visits ->
+        walk(rest, access, possible, %{state | cut: true})
+
+      true ->
+        level = %{level | again: again}
+        state = visit(state, element.id, level)
+        steps = steps(element, level, access, possible, &known?(state, &1, level))
+        walk(steps ++ rest, access, possible, state)
+    end
   end
 
   defp walk([{:node, %Element{id: id} = element, level} | rest], access, possible, state) do
@@ -266,6 +325,33 @@ defmodule SdmapCore.Query.Impact do
         known? = &(state.seen[&1] <= level.depth)
         walk(steps(element, level, access, possible, known?) ++ rest, access, possible, state)
     end
+  end
+
+  # Whether the search has been at an element behind the contract of the
+  # level, and whether it passes it there.
+  defp behind?(state, id, level), do: seen?(state.behind, {level.through.id, id}, level.depth)
+
+  defp known?(state, id, level),
+    do: behind?(state, id, level) and (level.again or seen?(state.seen, id, level.depth))
+
+  defp seen?(seen, id, depth), do: match?(%{^id => at} when at <= depth, seen)
+
+  defp visit(state, id, level) do
+    state = %{state | behind: Map.put(state.behind, {level.through.id, id}, level.depth)}
+
+    if level.again,
+      do: %{state | extra: state.extra + 1},
+      else: %{state | seen: Map.put(state.seen, id, level.depth), visits: state.visits + 1}
+  end
+
+  # What the code right behind a contract makes, by contract and effect:
+  # the methods and the place, as for an effect.
+  defp made(state, link, contract, method, level) do
+    at = {level.through.id, {link.type, contract.id}}
+    m = Map.get(state.made, at, %{link: link, element: contract, via: [], depth: nil})
+    m = %{m | via: if(method in m.via, do: m.via, else: [method | m.via])}
+    placed = Map.merge(m, Map.put(level, :place, state.visits + state.extra))
+    %{state | made: Map.put(state.made, at, if(level.depth < m.depth, do: placed, else: m))}
   end
 
   # Whether a method of the map receives a request or a message.

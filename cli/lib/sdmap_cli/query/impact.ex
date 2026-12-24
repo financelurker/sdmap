@@ -9,7 +9,9 @@ defmodule SdmapCli.Query.Impact do
   `impact` gives Markdown in up to four sections, each only if it has
   items: the `element`; what it is `triggered by`, the entries of the
   map; its `effects`, an effect that lies behind a request, a message or
-  written data indented under the effect that leads there; and, for a
+  written data indented under the effect that leads there, and one that
+  stands elsewhere as a line with `(repeated)` wherever else the code
+  right behind such an effect makes it too; and, for a
   class, a data type or a table, where it is `shown to users`: the
   interactions that carry it and the parts of the user interface that
   present it, with the fields they name. Technologies and kinds stand as
@@ -47,9 +49,10 @@ defmodule SdmapCli.Query.Impact do
   `element`, `triggered by`, `effects` and, for data, `shown to users`,
   each only if it has items, cut to `limit` items each. An effect that
   lies behind a request, a message or written data stands, indented,
-  under the effect that leads there. With `details` in the result, each
-  item adds the methods that make it (`via`), its id and its key, in
-  double quotes; `color`: whether to use ANSI colors.
+  under the effect that leads there; where the code right behind another
+  one makes it too, a line names it there (`repeated`). With `details`
+  in the result, each item adds the methods that make it (`via`), its id
+  and its key, in double quotes; `color`: whether to use ANSI colors.
   """
   @spec impact_text(map(), label(), pos_integer(), boolean()) :: [String.t()]
   def impact_text(result, label, limit, color \\ false) do
@@ -58,6 +61,7 @@ defmodule SdmapCli.Query.Impact do
       |> state(color)
       |> Map.merge(%{
         details: Map.get(result, :details, false),
+        repeated: Map.get(result, :repeated, []),
         lookup: Map.get(result, :lookup, fn _id -> nil end)
       })
 
@@ -134,19 +138,29 @@ defmodule SdmapCli.Query.Impact do
         {[], done}
       else
         done = MapSet.put(done, effect_key(e))
-        {lines, done} = nest(behind(e, all), all, depth + 1, done, st)
+        {lines, done} = nest(behind(e, all, st), all, depth + 1, done, st)
         {effect_item(e, depth, st) ++ lines, done}
       end
     end)
   end
 
-  # The effects behind `e`, if it is the first effect on its contract.
-  defp behind(e, all) do
-    if Enum.find(all, &(&1.element.id == e.element.id)) == e,
-      do: Enum.filter(all, &(&1.through != nil and &1.through.id == e.element.id)),
-      else: []
+  # The effects behind `e`, if it is the first effect on its contract,
+  # with those repeated there, in the order of the code.
+  defp behind(e, all, st) do
+    behind? = &(&1.through != nil and &1.through.id == e.element.id)
+
+    if Enum.find(all, &(&1.element.id == e.element.id)) == e do
+      placed = for {x, i} <- Enum.with_index(all), behind?.(x), do: {i, 1, x}
+      again = for r <- st.repeated, behind?.(r), do: {r.before, 0, r}
+      (placed ++ again) |> Enum.sort_by(&Tuple.delete_at(&1, 2)) |> Enum.map(&elem(&1, 2))
+    else
+      []
+    end
   end
 
+  # One that is only repeated behind a contract (it has `before`) is a
+  # line of its own there.
+  defp effect_key(%{before: _} = e), do: {e.link.type, e.element.id, e.through.id}
   defp effect_key(e), do: {e.link.type, e.element.id}
 
   defp effect_item(e, depth, st) do
@@ -156,7 +170,8 @@ defmodule SdmapCli.Query.Impact do
       [
         if(e.possible, do: "possible"),
         if(not Map.get(e, :received, true), do: unreceived(e.link.type)),
-        if(later = Map.get(e, :later), do: String.replace(later, "_", " "))
+        if(later = Map.get(e, :later), do: String.replace(later, "_", " ")),
+        if(Map.has_key?(e, :before), do: "repeated")
       ]
       |> Enum.reject(&is_nil/1)
 
@@ -772,17 +787,21 @@ defmodule SdmapCli.Query.Impact do
         }
       end
 
+    effect = fn e ->
+      %{
+        "link" => e.link.type,
+        "element" => summary(e.element),
+        "via" => Enum.map(e.via, &summary/1),
+        "through" => e.through && summary(e.through),
+        "possible" => e.possible
+      }
+    end
+
     down =
-      for e <- Enum.take(result.downstream, limit) do
-        %{
-          "link" => e.link.type,
-          "element" => summary(e.element),
-          "via" => Enum.map(e.via, &summary/1),
-          "through" => e.through && summary(e.through),
-          "possible" => e.possible,
-          "later" => Map.get(e, :later)
-        }
-      end
+      for e <- Enum.take(result.downstream, limit),
+          do: Map.put(effect.(e), "later", Map.get(e, :later))
+
+    repeated = Map.get(result, :repeated, [])
 
     entries = Map.get(result, :information, [])
 
@@ -801,11 +820,12 @@ defmodule SdmapCli.Query.Impact do
       "starts" => Enum.map(Map.get(result, :starts, [result.element]), &summary/1),
       "upstream" => up,
       "downstream" => down,
+      "repeated" => repeated |> Enum.take(limit) |> Enum.map(effect),
       "cut" => Map.get(result, :cut, false),
       "information" => information,
       "truncated" =>
         length(result.upstream) > limit or length(result.downstream) > limit or
-          length(entries) > limit
+          length(entries) > limit or length(repeated) > limit
     }
   end
 

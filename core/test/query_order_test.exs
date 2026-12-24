@@ -323,9 +323,15 @@ defmodule SdmapCore.QueryOrderTest do
     assert Enum.find(r.downstream, &(&1.element.name == "shared")).via |> Enum.map(& &1.name) ==
              ["on", "place"]
 
+    # Behind E, the listener writes `shared` too, after `late` and before `d`.
+    assert [%{through: %{name: "E"}, possible: false, before: 7} = again] = r.repeated
+    assert {again.link.type, again.element.name} == {"writes", "shared"}
+    assert Enum.map(again.via, & &1.name) == ["on"]
+
     # From the message itself, nothing waits for its listeners.
     {:ok, r} = Query.impact(elements, links, "spring_event - E", [])
     assert flat(r.downstream) == ["writes late", "writes shared", "writes d"]
+    assert r.repeated == []
   end
 
   defp steps({:ok, _start, page}),
@@ -510,6 +516,59 @@ defmodule SdmapCore.QueryOrderTest do
     [{"publishes #{event}", "m#{i}", at} | List.flatten(heard)]
   end
 
+  # What the code right behind an event makes, without the order:
+  # `{effect, method}`, with `sure` only along calls that reach one method.
+  defp behind(code, e, sure),
+    do: code.listeners |> Enum.at(e) |> reach(code, [], sure) |> Enum.uniq()
+
+  defp reach([], _code, _seen, _sure), do: []
+
+  defp reach([i | rest], code, seen, sure) do
+    steps = if i in seen, do: [], else: Enum.at(code.steps, i)
+    own = for {kind, n} <- steps, kind in [:write, :publish], do: {kind, n, "m#{i}"}
+
+    next =
+      Enum.flat_map(steps, fn
+        {:call, j} -> [j]
+        {:port, p} -> implementers(code, p, sure)
+        _effect -> []
+      end)
+
+    made = for {kind, n, m} <- own, do: {"#{type({kind, n})} #{target({kind, n}).name}", m}
+    around = for {effect, m, nil} <- advice(code, i, nil), i not in seen, do: {effect, m}
+    around ++ made ++ reach(next ++ rest, code, [i | seen], sure)
+  end
+
+  defp implementers(code, p, sure) do
+    js = Enum.at(code.implementers, p)
+    if sure and not (code.proven and length(js) == 1), do: [], else: js
+  end
+
+  test "impact: an effect is repeated behind each other contract whose code makes it too" do
+    code = %{
+      # m0 publishes e0 and e1; m1 and m3 hear e0, m2 hears e1; all three
+      # call m4, which writes t0.
+      steps: [[publish: 0, publish: 1], [call: 4], [call: 4], [call: 4], [write: 0]],
+      listeners: [[1, 3], [2]],
+      implementers: [[3], [4]],
+      proven: false,
+      advice: [nil, nil, nil]
+    }
+
+    {elements, links} = code_map(code)
+    {:ok, r} = Query.impact(elements, links, "GET /start", [])
+
+    assert flat(r.downstream) ==
+             ["publishes e0", "writes t0 behind e0 (asynchronous)", "publishes e1"]
+
+    # Not for the second listener of e0, but behind e1, where the search
+    # had been at m4 already.
+    assert [%{through: %{name: "e1"}, element: %{name: "t0"}, possible: false, before: 3} = again] =
+             r.repeated
+
+    assert Enum.map(again.via, & &1.name) == ["m4"]
+  end
+
   property "impact gives each effect as a search of every way does" do
     check all(code <- code(), unit? <- boolean(), max_runs: 300) do
       {elements, links} = code_map(code)
@@ -545,6 +604,29 @@ defmodule SdmapCore.QueryOrderTest do
 
       # The methods are those of the map, with their control flow.
       assert Enum.all?(r.downstream, &(&1.via -- elements == []))
+
+      # Repeated: what the code right behind an event makes that stands
+      # elsewhere, in the order of the code.
+      placed = Map.new(r.downstream, &{"#{&1.link.type} #{&1.element.name}", &1})
+
+      again =
+        for {"publishes e" <> e = event, %{possible: possible}} <- placed,
+            sure = behind(code, String.to_integer(e), true),
+            {effect, ms} <- Enum.group_by(behind(code, String.to_integer(e), false), &elem(&1, 0)),
+            %{through: through} <- [placed[effect]],
+            through == nil or "publishes #{through.name}" != event do
+          methods = ms |> Enum.map(&elem(&1, 1)) |> Enum.sort()
+          {effect, "e" <> e, methods, possible or not List.keymember?(sure, effect, 0)}
+        end
+
+      assert r.repeated
+             |> Enum.map(fn x ->
+               methods = x.via |> Enum.map(& &1.name) |> Enum.sort()
+               {"#{x.link.type} #{x.element.name}", x.through.name, methods, x.possible}
+             end)
+             |> Enum.sort() == Enum.sort(again)
+
+      assert Enum.map(r.repeated, & &1.before) == Enum.sort(Enum.map(r.repeated, & &1.before))
     end
   end
 end
