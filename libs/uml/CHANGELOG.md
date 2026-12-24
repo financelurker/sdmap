@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Class diagrams call only a `dataset` with the `shape` `table` a table, any
+  other one a dataset.
+
 ### Added
 
 - A library shows what none of its packages shows, such as the screen of
