@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An event that the code wraps into a `PayloadApplicationEvent` itself
+  (`publishEvent(new PayloadApplicationEvent<>(this, order))`) is
+  published as the class of its payload, as Spring delivers it; before,
+  on a channel of `PayloadApplicationEvent`, which the listeners of the
+  payload class do not hear.
 - A listener of every event hears the events that are plain objects.
   Spring wraps an event that is no `ApplicationEvent` into a
   `PayloadApplicationEvent` and so hands it to a listener of
@@ -40,6 +45,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Listeners whose event class only a `@Bean` method names. A listener
+  class with a type parameter (`Adapter<E>` that implements
+  `ApplicationListener<E>` or `ApplicationListener<PayloadApplicationEvent<E>>`)
+  listens to the class that a `@Bean` method declares it for: by the
+  return type `Adapter<OrderPlaced>`, or by the return type
+  `ApplicationListener<OrderPlaced>` where the method creates the
+  adapter. A class below that binds the parameter of a
+  `PayloadApplicationEvent<E>` counts as well. Before, such an event had
+  no listener in the map, without a warning.
 - Listeners that the code registers as a lambda or a method reference.
   A lambda or a method reference handed to `addApplicationListener` of
   an application context or of an `ApplicationEventMulticaster`

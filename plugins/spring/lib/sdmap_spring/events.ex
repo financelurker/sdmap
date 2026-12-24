@@ -43,9 +43,12 @@ defmodule SdmapSpring.Events do
   A parameter `PayloadApplicationEvent<X>` (its generic type, see the
   method attribute `generic_parameters`) listens to the payload class `X`.
   A parameter that is a type parameter of the listener's class
-  (`Handler<T>` with `handle(T)`) listens to the classes that the concrete
-  classes below bind it to (`OrderHandler extends Handler<OrderPlaced>`),
-  or to its bound if none does.
+  (`Handler<T>` with `handle(T)`, also as `PayloadApplicationEvent<T>`)
+  listens to the classes that bind it: the concrete classes below
+  (`OrderHandler extends Handler<OrderPlaced>`) and the `@Bean` methods
+  that declare the listener (by the return type `Handler<OrderPlaced>`,
+  or by `ApplicationListener<OrderPlaced>` where the method creates the
+  class); or to its bound if nothing does.
 
   Any class can be an event type, also `Object` or `ApplicationEvent`,
   which receive every event.
@@ -344,7 +347,7 @@ defmodule SdmapSpring.Events do
 
   # The event of a listener's only parameter: its type; for a
   # `PayloadApplicationEvent<X>`, the payload class `X`; for a type
-  # parameter of the listener's class, what the classes below bind it to.
+  # parameter of the listener's class, also as the payload, what binds it.
   defp parameter_events(java, class, m) do
     with [generic] when is_binary(generic) <- m.attributes["generic_parameters"],
          [_ | _] = events <- List.wrap(payload(generic)) ++ bound_events(java, class, generic) do
@@ -354,9 +357,16 @@ defmodule SdmapSpring.Events do
     end
   end
 
-  # The classes that the concrete classes below `class` give its type
-  # parameter `variable`, sorted.
-  defp bound_events(java, class, variable) do
+  # The classes that the type parameter of `class` in `generic` (`E` or
+  # `PayloadApplicationEvent<E>`) is bound to, sorted: by the concrete
+  # classes below, and by the `@Bean` methods that declare the listener.
+  defp bound_events(java, class, generic) do
+    variable =
+      case Java.type_arguments(generic) do
+        {@payload, [argument]} -> argument
+        _ -> generic
+      end
+
     if variable in Map.get(class.attributes, "type_parameters", []) do
       for {_key, sub} <- java.types,
           "abstract" not in access(sub),
@@ -367,11 +377,43 @@ defmodule SdmapSpring.Events do
           uniq: true do
         event
       end
+      |> Enum.concat(bean_events(java, class, variable))
+      |> Enum.uniq()
       |> Enum.sort()
     else
       []
     end
   end
+
+  # The events that the `@Bean` methods give a listener class with a type
+  # parameter: `Adapter<X>` as the return type binds the parameter to `X`,
+  # and a method that returns `ApplicationListener<X>` and creates the
+  # class there makes it a listener of `X`.
+  defp bean_events(java, class, variable) do
+    index = Enum.find_index(class.attributes["type_parameters"], &(&1 == variable))
+
+    for {_key, type} <- java.types,
+        m <- Java.methods(java, type),
+        Java.has?(java, Java.annotations(m), @bean),
+        event =
+          bean_event(Java.type_arguments(m.attributes["generic_returns"] || ""), class, index, m),
+        do: event
+  end
+
+  defp bean_event({raw, arguments}, %{key: raw}, index, _m),
+    do: class_argument(Enum.at(arguments, index) || "?")
+
+  defp bean_event({@application_listener, [argument]}, class, _index, m) do
+    nodes = get_in(m.attributes, ["control_flow", "nodes"]) || []
+
+    created =
+      for %{"kind" => "return", "value" => %{"node" => i}} <- nodes,
+          do: Enum.at(nodes, i)["class"]
+
+    if class.key in created, do: payload(argument) || class_argument(argument)
+  end
+
+  defp bean_event(_returned, _class, _index, _m), do: nil
 
   defp plain_event(m) do
     case parameters(m) do

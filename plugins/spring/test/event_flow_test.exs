@@ -95,6 +95,26 @@ defmodule SdmapSpring.EventFlowTest do
            ]
   end
 
+  test "a PayloadApplicationEvent that the method creates stands for its payload" do
+    a = class("A")
+    wrapper = "org.springframework.context.PayloadApplicationEvent"
+    wrap = &%{"kind" => "create", "class" => wrapper, "from" => [%{"this" => true} | &1]}
+
+    one = method(a, "one()V", [wrap.([at(1)]), create("Placed"), call(@publish, [at(0)], %{})])
+    assert sites([a, one], one) == [{"A#one()V", nil, "Placed", true}]
+
+    # With the type of the payload as a third argument; and a payload that is a parameter.
+    typed =
+      method(a, "typed()V", [wrap.([at(1), nil]), create("Paid"), call(@publish, [at(0)], %{})])
+
+    assert sites([a, typed], typed) == [{"A#typed()V", nil, "Paid", true}]
+
+    open =
+      method(a, "open(Ljava/lang/Object;)V", [wrap.([parameter()]), call(@publish, [at(0)], %{})])
+
+    assert [{"A#open(Ljava/lang/Object;)V", nil, nil, false}] = sites([a, open], open)
+  end
+
   test "the result of a method of the map has the classes that method creates and returns" do
     factory = class("Factory")
     make = method(factory, "make()L#{@p}Base;", [create("Placed"), returns(at(0))])
