@@ -52,6 +52,24 @@ defmodule SdmapSpec do
   @spec schema(kind()) :: map()
   def schema(kind) when kind in @kinds, do: JSON.decode!(schema_source(kind))
 
+  @internal_attributes [__DIR__, "..", "priv", "schemas", "map.schema.json"]
+                       |> Path.join()
+                       |> File.read!()
+                       |> JSON.decode!()
+                       |> get_in(["$defs", "internal_attributes", "enum"])
+
+  @doc """
+  The attributes of elements that hold data for tools to work with, not
+  facts for a reader. A viewer shows any other attribute.
+
+      iex> "control_flow" in SdmapSpec.internal_attributes()
+      true
+      iex> "stereotypes" in SdmapSpec.internal_attributes()
+      false
+  """
+  @spec internal_attributes() :: [String.t()]
+  def internal_attributes, do: @internal_attributes
+
   @doc """
   Validates a decoded JSON document of the given kind against its schema and
   the rules in `SdmapSpec.Rules`. Returns all errors, sorted by pointer.

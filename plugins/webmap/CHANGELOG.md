@@ -287,6 +287,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The details of an element show every attribute that an analyzer gives
+  it, such as the stereotypes and behaviours of a GenServer, the class of
+  a Spring event or the key that a topic comes from, but those that the
+  specification marks as internal. They no longer come from a fixed list.
 - Activities tell constructors and lambda bodies by the attributes of the
   map, no longer by their names in Java. A map of an earlier version shows
   a call of a constructor outside the map by its name until it is built

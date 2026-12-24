@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `resource_file`. `ui.location.path` is the file's `path`.
 
 ### Added
+- Internal attributes (`$defs/internal_attributes`,
+  `SdmapSpec.internal_attributes/0`): the attributes of elements that hold
+  data for tools, such as `control_flow`. A viewer shows all others.
 - `constructor: true` on a `call` node of a control flow that calls or
   refers to a constructor, so that viewers need not know how a language
   names it.

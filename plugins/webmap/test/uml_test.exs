@@ -17,7 +17,7 @@ defmodule SdmapWebmap.UmlTest do
           name: name,
           parent: pkg.id,
           layers: ["java"],
-          attributes: %{"kind" => "class", "strings" => ["hidden"]}
+          attributes: %{"kind" => "class", "made_up" => ["shown"], "stores" => ["hidden"]}
         )
       end
 
@@ -1219,9 +1219,10 @@ defmodule SdmapWebmap.UmlTest do
       end
     end
 
-    # Attributes not meant for display stay out.
+    # Every attribute is shown, also one that no output knows, but those
+    # that the specification marks as internal.
     a = Enum.find(Map.values(elements), &(&1["name"] == "A"))
-    assert a["attributes"] == %{"kind" => "class"}
+    assert a["attributes"] == %{"kind" => "class", "made_up" => ["shown"]}
   end
 
   test "names the structures that estimates call similar, by element number" do
