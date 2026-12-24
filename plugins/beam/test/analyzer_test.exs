@@ -328,8 +328,10 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
 
     assert Enum.sort(functions) == [
              {"Greeter.Hello#-greet_all/1-fun-0-/1", "anonymous", ["private", "synthetic"]},
+             {"Greeter.Hello#default_name/0", "function", ["public"]},
              {"Greeter.Hello#greet/1", "function", ["public"]},
              {"Greeter.Hello#greet_all/1", "function", ["public"]},
+             {"Greeter.Hello#http/0", "function", ["public"]},
              {"Greeter.Hello#secret/0", "function", ["private"]},
              {"Greeter.Hello#shout/1", "macro", ["public"]},
              {"Greeter.Hello#start_counter/0", "function", ["public"]},

@@ -697,6 +697,25 @@ function `requires` it with `heuristic: true`, and `optional: true` if it
 gives a default (see [Requirements on the
 environment](#requirements-on-the-environment)).
 
+The configuration keys of a release are `config_property` elements under
+its artifact: the application and the path to the key, joined by `.`,
+module names without `Elixir.`, such as `my_app.MyApp.Repo.username` for
+`config :my_app, MyApp.Repo, username: …`; a value that is a keyword list
+stands for one key per entry, one level deep. They are the keys that the
+release's `releases/<version>/sys.config` sets, those that its
+`runtime.exs` sets in the release's environment (the `env` that the
+configuration of Elixir's `Config.Reader` names, such as `prod`), read
+without running it, and those that a function reads with
+`Application.get_env`, `Application.fetch_env`, `Application.fetch_env!`
+or `application:get_env` with a constant application and key; such a
+function `reads_config` the key and each key below it. `defined_in` names
+the files that set a key. A key of `runtime.exs` `binds` the environment
+variables that its value reads by a constant name and `requires` them,
+and also those that a condition around it reads, with `heuristic: true`
+and `optional: true` unless the value reads the variable with
+`System.fetch_env!`; such a key lists the release's environment in
+`required`. Values are never recorded.
+
 The commands of a program that a public `main/1` of the release's own
 applications starts are `operation`s of the technology
 [`cli`](technologies/cli.md), namespaced by the release's name: the words
@@ -771,7 +790,7 @@ the attributes naming files give the full path inside the artifact.
 | Type | Key | Attributes |
 |---|---|---|
 | `operation` (technology `http`) | see [contract keys](#contract-elements) | `contract`; `http`: `method`, `path` (as written, such as `/owners/{id}`), `produces`, `consumes`, for a served endpoint `variables` (the path variables in the order of the `{}` of the address, each with `name` and `type`: `integer`, `number`, `boolean`, `uuid` or `text`), and for a requested endpoint `service` (as written in the code). The method `ANY` stands for a mapping without HTTP method |
-| `config_property` | the configuration key, such as `spring.datasource.url` | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties` and `application.yml`), `required` (the profiles in which the key is [required from the environment](#requirements-on-the-environment), sorted), `secret` (`true` for a secret key and for a key that a secret key's value delegates to). Values are never recorded (see [Configuration values](#configuration-values)). |
+| `config_property` | the configuration key, such as `spring.datasource.url`, or for an OTP release `my_app.MyApp.Repo.username` (see [Attributes of BEAM elements](#attributes-of-beam-elements)) | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties` and `application.yml`), `required` (the profiles in which the key is [required from the environment](#requirements-on-the-environment), sorted; for an OTP release, its environment), `secret` (`true` for a secret key and for a key that a secret key's value delegates to). Values are never recorded (see [Configuration values](#configuration-values)). |
 | `config_source` (technology `env`, `jvm_property`, `argument` or `file`) | see [contract keys](#contract-elements) | `contract`; `env`, `jvm_property`, `argument`: `name`; `file`: `path`, `config_tree` (`true` for a directory of files, one per key); `secret` (`true` if a secret key requires or binds it) |
 | `dataset` (technology `sql`) | see [contract keys](#contract-elements) | `contract`; `sql`: `schema_files` (every schema file that creates the table, sorted), and from the first of them `schema_file`, `schema`, `columns` (each with `name` and `type`), `primary_key`, `references` (names of referenced tables) |
 | `template` | the file's path below the classpath root, such as `templates/owners/details.html`; for a file of a web application outside the classpath, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp` | `path`, `size`, `sha256`, `media_type`, `view_name`; it `represents` the `resource_file` of the same key |

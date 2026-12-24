@@ -27,6 +27,12 @@ defmodule Greeter.Hello do
   @doc "Greets each name, in an anonymous function."
   def greet_all(names), do: Enum.map(names, fn name -> greet(name) end)
 
+  @doc "The name to greet when none is given, from the configuration."
+  def default_name, do: Application.fetch_env!(:greeter, :default_name)
+
+  @doc "The settings of the greeting service, from the configuration."
+  def http, do: Application.get_env(:greeter, :http, [])
+
   @doc "Starts a counter, an Erlang module."
   def start_counter, do: :counter_server.start_link()
 end

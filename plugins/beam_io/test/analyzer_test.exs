@@ -125,8 +125,137 @@ defmodule SdmapBeamIo.AnalyzerTest do
     refute Map.has_key?(home.attributes, "secret")
   end
 
-  test "links are heuristic", %{c: c} do
-    assert Enum.all?(c.links, &(&1.attributes["heuristic"] == true))
+  test "links found in the code are heuristic", %{c: c} do
+    found = Enum.reject(c.links, &(&1.type in ["binds", "reads_config"]))
+    assert Enum.all?(found, &(&1.attributes["heuristic"] == true))
+  end
+
+  describe "configuration" do
+    defp properties(c),
+      do: for(e <- c.elements, e.type == "config_property", into: %{}, do: {e.key, e})
+
+    test "keys come from sys.config and runtime.exs, without values", %{c: c} do
+      keys = properties(c)
+
+      # sys.config: each key, and the entries of a keyword list one level
+      # deep; runtime.exs: what it sets in the release's environment prod,
+      # not in test. Module names are without Elixir.
+      assert Enum.sort(Map.keys(keys)) == [
+               "counter.start_value",
+               "greeter.Greeter.Store.api_token",
+               "greeter.Greeter.Store.dir",
+               "greeter.default_name",
+               "greeter.http.host",
+               "greeter.http.port",
+               "logger.level"
+             ]
+
+      store = keys["greeter.Greeter.Store.dir"]
+      assert store.type == "config_property"
+      assert store.name == "greeter.Greeter.Store.dir"
+      assert store.parent == Element.new("artifact", "app", "artifact").id
+      assert store.layers == ["config"]
+
+      assert store.attributes == %{
+               "defined_in" => ["releases/0.1.0/runtime.exs", "releases/0.1.0/sys.config"]
+             }
+
+      assert keys["greeter.default_name"].attributes == %{
+               "defined_in" => ["releases/0.1.0/sys.config"]
+             }
+
+      # A token is secret, and required in prod: Env.fetch!/2 reads it
+      # with System.fetch_env!/1 there.
+      assert keys["greeter.Greeter.Store.api_token"].attributes == %{
+               "defined_in" => ["releases/0.1.0/runtime.exs", "releases/0.1.0/sys.config"],
+               "required" => ["prod"],
+               "secret" => true
+             }
+
+      text = canonical(c)
+
+      for value <- ["built-in-token", "dev-token", "world", "localhost"],
+          do: refute(text =~ value)
+    end
+
+    test "a key binds and requires the variables its value reads; a condition only requires",
+         %{c: c, uses: u} do
+      assert {"greeter.Greeter.Store.api_token", "binds", "env sample GREETER_API_TOKEN"} in u
+      assert {"greeter.Greeter.Store.api_token", "requires", "env sample GREETER_API_TOKEN"} in u
+      assert {"greeter.http.port", "binds", "env sample GREETER_PORT"} in u
+      assert {"greeter.http.port", "requires", "env sample GREETER_HTTP"} in u
+      refute {"greeter.http.port", "binds", "env sample GREETER_HTTP"} in u
+      assert {"counter.start_value", "binds", "env sample COUNTER_START"} in u
+
+      attributes = fn from, type, to ->
+        Enum.find_value(c.links, fn l ->
+          names = Map.new(c.elements, &{&1.id, &1.key})
+          if {names[l.from], l.type, names[l.to]} == {from, type, to}, do: l.attributes
+        end)
+      end
+
+      assert attributes.(
+               "greeter.Greeter.Store.api_token",
+               "requires",
+               "env sample GREETER_API_TOKEN"
+             ) ==
+               %{"heuristic" => true}
+
+      assert attributes.("greeter.http.port", "requires", "env sample GREETER_PORT") ==
+               %{"heuristic" => true, "optional" => true}
+
+      assert attributes.("greeter.http.port", "binds", "env sample GREETER_PORT") == %{}
+
+      # A variable that only runtime.exs reads is a config_source too.
+      port = Enum.find(c.elements, &(&1.key == "env sample GREETER_PORT"))
+      assert port.type == "config_source"
+    end
+
+    test "functions read the key they name and the keys below it", %{uses: u} do
+      assert {"Greeter.Hello#default_name/0", "reads_config", "greeter.default_name"} in u
+      assert {"Greeter.Hello#http/0", "reads_config", "greeter.http.host"} in u
+      assert {"Greeter.Hello#http/0", "reads_config", "greeter.http.port"} in u
+      assert {"counter_server#start_value/0", "reads_config", "counter.start_value"} in u
+    end
+
+    test "a key that only code reads is a key; a variable that a secret key binds is secret" do
+      runtime = """
+      import Config
+      config :greeter, :store, password: System.get_env("STORE_PASS")
+      """
+
+      c =
+        analyze(
+          input(%{"releases/0.1.0/runtime.exs" => runtime, "releases/0.1.0/sys.config" => "[]."})
+        )
+
+      keys = properties(c)
+
+      assert keys["greeter.default_name"].attributes == %{}
+      assert keys["greeter.store.password"].attributes["secret"] == true
+
+      pass = Enum.find(c.elements, &(&1.key == "env sample STORE_PASS"))
+      assert pass.attributes["secret"] == true
+    end
+
+    test "a configuration that cannot be read is a warning" do
+      c =
+        analyze(
+          input(%{
+            "releases/0.1.0/runtime.exs" => "config :a, (",
+            "releases/0.1.0/sys.config" => "[{a"
+          })
+        )
+
+      warnings = for d <- c.diagnostics, d.code == :unreadable_config, do: d.location["item"]
+      assert warnings == ["releases/0.1.0/sys.config", "releases/0.1.0/runtime.exs"]
+
+      assert Map.keys(properties(c)) |> Enum.sort() == [
+               "counter.start_value",
+               "greeter.default_name",
+               "greeter.http"
+             ]
+    end
   end
 
   test "more than 64 paths, or a path of more than 1000 bytes, are cut with a warning", %{
@@ -316,9 +445,9 @@ defmodule SdmapBeamIo.AnalyzerTest do
     assert canonical(analyze(shuffled)) == canonical(c)
   end
 
-  test "applies only where a function uses a file or the environment or starts a program", %{
-    input: input
-  } do
+  # Where a function uses a file, the environment or the configuration, or
+  # starts a program, or where a release has a configuration.
+  test "applies only where there is something to find", %{input: input} do
     assert Analyzer.applies?(input)
     main = with_module(input, "MainTool", "defmodule MainTool, do: def(main(_), do: :ok)")
 
@@ -331,10 +460,12 @@ defmodule SdmapBeamIo.AnalyzerTest do
 
     assert Analyzer.applies?(%{main | elements: only_main})
 
-    refute Analyzer.applies?(%{
-             input
-             | elements: Enum.reject(input.elements, &(&1.type == "function"))
-           })
+    no_code = %{input | elements: Enum.reject(input.elements, &(&1.type == "function"))}
+    assert Analyzer.applies?(no_code)
+
+    [source] = input.sources
+    items = Enum.reject(source.items, &String.ends_with?(&1.key, ["sys.config", "runtime.exs"]))
+    refute Analyzer.applies?(%{no_code | sources: [%{source | items: items}]})
   end
 
   test "a file carries the JSON schema that the option schemas names for its address", %{

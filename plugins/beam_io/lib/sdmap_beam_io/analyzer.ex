@@ -54,7 +54,7 @@ defmodule SdmapBeamIo.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapBeam.{Atoms, Chunks, Code, Module, Texts}
-  alias SdmapBeamIo.{Apis, Cli}
+  alias SdmapBeamIo.{Apis, Cli, Config}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.{ConfigValue, Contract}
 
@@ -73,12 +73,15 @@ defmodule SdmapBeamIo.Analyzer do
   @impl true
   def provides,
     do: [
+      "binds:env",
+      "config_property",
       "config_source:argument",
       "config_source:env",
       "dataset:file",
       "exposes:cli",
       "operation:cli",
       "reads:file",
+      "reads_config",
       "requires:argument",
       "requires:env",
       "writes:file",
@@ -89,11 +92,26 @@ defmodule SdmapBeamIo.Analyzer do
   def reads, do: ["artifact", "calls", "data_type", "function", "library", "namespace", "unit"]
 
   @doc """
-  Applies if a function of the map reads or writes a file or reads the
-  environment, or may start a program (`SdmapBeamIo.Cli.entry?/1`).
+  Applies if a function of the map reads or writes a file, reads the
+  environment or the configuration, or may start a program
+  (`SdmapBeamIo.Cli.entry?/1`), or if a release has a configuration
+  (`releases/<version>/sys.config` or `runtime.exs`).
   """
   @impl true
-  def applies?(input), do: Enum.any?(input.elements, &(targets(&1) != [] or Cli.entry?(&1)))
+  def applies?(input) do
+    Enum.any?(
+      input.sources,
+      &(&1.type == "otp_release" and Enum.any?(&1.items, fn i -> config_file?(i.key) end))
+    ) or
+      Enum.any?(input.elements, &(targets(&1) != [] or Config.reads?(&1) or Cli.entry?(&1)))
+  end
+
+  defp config_file?(key),
+    do:
+      match?(
+        ["releases", _, name] when name in ["sys.config", "runtime.exs"],
+        String.split(key, "/")
+      )
 
   @doc """
   Options: `schemas` (object): for the address of a file, the `$id` of the
@@ -154,14 +172,17 @@ defmodule SdmapBeamIo.Analyzer do
           read: input.read
         }
 
-        release = analyze_release(functions, ctx)
+        config = config(artifact, input, ctx)
+        release = analyze_release(functions, Map.put(ctx, :config_envs, config.envs))
         cli = Cli.contribution(artifact, input.elements, by_id, input.read)
 
         %{
           release
           | elements:
-              release.elements ++ Enum.reject(cli.elements, &MapSet.member?(known, &1.id)),
-            links: release.links ++ cli.links
+              release.elements ++
+                Enum.reject(cli.elements ++ config.elements, &MapSet.member?(known, &1.id)),
+            links: release.links ++ cli.links ++ config.links,
+            diagnostics: release.diagnostics ++ config.diagnostics
         }
       end
 
@@ -177,6 +198,23 @@ defmodule SdmapBeamIo.Analyzer do
        links: Enum.uniq_by(Enum.flat_map(results, & &1.links) ++ carries, &Link.sort_key/1),
        diagnostics: Enum.flat_map(results, & &1.diagnostics) ++ unknown
      }}
+  end
+
+  ## Configuration
+
+  defp config(artifact, input, ctx) do
+    items =
+      Enum.find_value(input.sources, [], &(&1.id == artifact.source and &1.items))
+
+    functions =
+      Enum.filter(
+        input.elements,
+        &(&1.source == artifact.source and &1.type == "function" and Config.reads?(&1))
+      )
+
+    namespace = Contract.namespace(artifact.attributes["release"])
+    env_id = &env_source(artifact, namespace, &1).id
+    Config.contribution(artifact, items, Enum.sort_by(functions, & &1.id), ctx.read, env_id)
   end
 
   ## Schemas of files
@@ -251,10 +289,8 @@ defmodule SdmapBeamIo.Analyzer do
 
   ## One release
 
-  defp analyze_release([], _ctx), do: %{elements: [], links: [], diagnostics: []}
-
   defp analyze_release(functions, ctx) do
-    flows = read_flows(Enum.map(functions, & &1.id), %{}, ctx)
+    flows = if functions == [], do: %{}, else: read_flows(Enum.map(functions, & &1.id), %{}, ctx)
     sites = sites(functions, flows, ctx)
     flows = callers_flows(sites, flows, ctx)
     callers = &callers(&1, &2, flows, ctx)
@@ -528,14 +564,28 @@ defmodule SdmapBeamIo.Analyzer do
     end)
   end
 
+  # The environment variables that the code reads, and those that the
+  # configuration reads (`ctx.config_envs`, with whether a secret key binds
+  # them), each once.
   defp env_contribution(sites, ctx) do
     namespace = Contract.namespace(ctx.artifact.attributes["release"])
+    by_name = Enum.group_by(sites, & &1.env)
 
     sources =
-      sites
-      |> Enum.group_by(& &1.env)
+      Map.keys(by_name)
+      |> Enum.concat(Map.keys(ctx.config_envs))
+      |> Enum.uniq()
       |> Enum.sort()
-      |> Enum.map(fn {name, group} -> {env_source(ctx.artifact, namespace, name), group} end)
+      |> Enum.map(fn name ->
+        source = env_source(ctx.artifact, namespace, name)
+
+        source =
+          if ctx.config_envs[name],
+            do: %{source | attributes: Map.put(source.attributes, "secret", true)},
+            else: source
+
+        {source, Map.get(by_name, name, [])}
+      end)
 
     links =
       for {element, group} <- sources,

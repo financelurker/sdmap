@@ -13,16 +13,19 @@ variables it reads, as `config_source` contracts of the technology
 command line that a program tells apart, as `operation` contracts of the
 technology [`cli`](../../spec/docs/technologies/cli.md), with their
 options as `config_source` contracts of the technology
-[`argument`](../../spec/docs/technologies/argument.md). It builds on the `beam`
+[`argument`](../../spec/docs/technologies/argument.md), and the
+release's configuration keys (see [Configuration](#configuration)). It
+builds on the `beam`
 analyzer and reads the BEAM files of the release's own applications
 through [`sdmap_beam`](../../libs/beam/). Nothing is loaded or executed.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmapBeamIo.Analyzer` | analyzer `beam_io` (requires `beam`) | Links functions to the files and folders they read and write, to the environment variables they read, and to the commands and options of the command line they tell apart |
+| `SdmapBeamIo.Analyzer` | analyzer `beam_io` (requires `beam`) | Links functions to the files and folders they read and write, to the environment variables and configuration keys they read, and to the commands and options of the command line they tell apart |
 
-It applies to a release with a public `main/1` (see [Commands](#commands))
-or with a function that calls one of these:
+It applies to a release with a configuration (see
+[Configuration](#configuration)), with a public `main/1` (see
+[Commands](#commands)) or with a function that calls one of these:
 
 | API | Reads | Writes |
 |---|---|---|
@@ -97,6 +100,40 @@ of each function on the command's paths from there are the link's
 `calls`, so that sequence diagrams and the web map show only the
 command's branch of each. Where no such place is found, each function
 that compares the command's last word exposes it, without `calls`.
+
+## Configuration
+
+The configuration keys of a release are `config_property` elements
+under it, with the layer `config`, as for Spring. A key is the
+application and the path to it, joined by `.`, module names without
+`Elixir.`: `config :my_app, MyApp.Repo, username: …` sets
+`my_app.MyApp.Repo.username`. A value that is a keyword list stands for
+one key per entry, one level deep. They come from the configuration of
+the release's version:
+
+| File | Keys |
+|---|---|
+| `releases/<version>/sys.config` | The configuration as it was built from `config.exs` and the files it imports: each key of each application. Read as Erlang terms, without creating atoms (`SdmapBeam.TermText`). `elixir.config_provider_init`, which `mix release` writes, is not a key; the `env` it names for `runtime.exs` is the release's environment, such as `prod` |
+| `releases/<version>/runtime.exs` | The configuration when the release starts: each call of `config/2` or `config/3` outside of `defmodule` with a constant application, also with a keyword list in a variable or at the head of a pipe. Parsed, never run, and without creating atoms (`SdmapBeamIo.RuntimeConfig`); at most 1 MiB and 64 levels deep. Branches on `config_env()` follow the release's environment; other conditions take all branches |
+
+```elixir
+case System.get_env("DATABASE_SOCKET_DIR") do
+  nil -> config :my_app, MyApp.Repo, username: Env.fetch!("DATABASE_USER")
+  dir -> config :my_app, MyApp.Repo, socket_dir: dir
+end
+```
+
+| Element or link | From |
+|---|---|
+| `config_property` | A key; attributes `defined_in` (the files that set it), `required` (the release's environment, if a variable it binds is read without a default) and `secret` (by the name of its last part, as for Spring). Values are never recorded |
+| `binds` | A key of `runtime.exs` → the environment variable its value reads by a constant name with `System.get_env/1,2`, `System.fetch_env/1` or `System.fetch_env!/1`: directly, through a variable bound before or a variable of a `case` pattern, or through a function that the file defines and passes the name to (`Env.fetch!/1` above, up to three levels deep) |
+| `requires` | The key → each variable it binds, and each variable that a condition around it reads (`DATABASE_SOCKET_DIR` above), `heuristic: true`; `optional: true` unless a value reads it with `System.fetch_env!/1` |
+| `config_source` (technology `env`) | Each such variable, as for the code; `secret: true` also for a variable that a secret key binds |
+| `reads_config` | A function → the key that it reads with `Application.get_env/2,3`, `Application.fetch_env/2`, `Application.fetch_env!/2` or Erlang's `application:get_env/2,3` with a constant application and key, and each key below it. A key that only code reads is a key too, without `defined_in` |
+| Warning `unreadable_config` | A `sys.config` or `runtime.exs` that cannot be read; the other keys stay |
+
+`Application.compile_env` leaves no call in the code, and configuration
+that frameworks read through their `otp_app` is not followed.
 
 ## Schemas of files
 

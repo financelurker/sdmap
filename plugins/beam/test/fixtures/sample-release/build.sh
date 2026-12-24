@@ -6,8 +6,8 @@
 # reads: two applications of src/ (greeter in Elixir with a JSON schema in
 # priv/, counter in Erlang),
 # the resource files of three applications that Erlang/OTP and Elixir ship,
-# and the release files. The BEAM files keep only the chunks that
-# mix release keeps.
+# and the release files with the release's configuration. The BEAM files
+# keep only the chunks that mix release keeps.
 #
 #   ./build.sh          rebuild release/
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes
@@ -28,7 +28,7 @@ for app in kernel-11.0.5 stdlib-8.1.3 elixir-1.20.5; do
   cp "src/release/${app%-*}.app" "$OUT/lib/$app/ebin/"
 done
 cp src/release/start_erl.data "$OUT/releases/"
-cp src/release/sample.rel "$OUT/releases/0.1.0/"
+cp src/release/sample.rel src/release/sys.config src/release/runtime.exs "$OUT/releases/0.1.0/"
 cp src/greeter/greeter.app "$OUT/lib/greeter-0.1.0/ebin/"
 cp -R src/greeter/priv "$OUT/lib/greeter-0.1.0/"
 cp src/counter/counter.app "$OUT/lib/counter-0.2.0/ebin/"

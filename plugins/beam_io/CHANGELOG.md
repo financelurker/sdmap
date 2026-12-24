@@ -14,6 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Configuration keys of an OTP release, as `config_property` elements
+  under the release, such as `my_app.MyApp.Repo.username`: those that
+  `releases/<version>/sys.config` sets, those that `runtime.exs` sets in
+  the release's environment (read without running it), and those that
+  code reads with `Application.get_env/2,3`, `Application.fetch_env/2`,
+  `Application.fetch_env!/2` or `application:get_env/2,3`, which
+  `reads_config` them. A key `binds` and `requires` the environment
+  variables that `runtime.exs` reads for its value, also through
+  variables and functions that the file defines; a variable read without
+  a default makes the key `required`. Values are never recorded; secret
+  keys, and the variables they bind, are `secret`. A configuration that
+  cannot be read is the warning `unreadable_config`. The analyzer also
+  applies to a release that only has a configuration.
+
 - Option `schemas`: for the address of a file, the `$id` of the JSON
   schema its content follows. The file `carries` the schema's data type;
   an unknown address or schema is a warning.
