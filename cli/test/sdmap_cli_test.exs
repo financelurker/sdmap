@@ -1705,9 +1705,14 @@ defmodule SdmapCliTest do
         do: {k, v}
   end
 
-  # Makes the running server one of other code; `code` is its new line.
-  defp other_code(state, code),
-    do: File.write!(state, String.replace(File.read!(state), ~r/^code=.*\n/m, code))
+  # Makes the running server one of other code; `code` is its new line. The
+  # server stops if it ever reads the file without its token, so the file is
+  # swapped as a whole.
+  defp other_code(state, code) do
+    new = state <> ".new"
+    File.write!(new, String.replace(File.read!(state), ~r/^code=.*\n/m, code))
+    File.rename!(new, state)
+  end
 
   test "a build replaces a map server that runs other code", %{tmp_dir: dir} do
     config = setup_project(dir)

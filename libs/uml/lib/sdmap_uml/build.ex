@@ -1331,7 +1331,8 @@ defmodule SdmapUml.Build do
   defp table(t) do
     pk = Map.get(own(t), "primary_key", [])
 
-    {"table", t.name,
+    # `shape` says what the data are, else the type of the element does.
+    {t.attributes["shape"] || t.type, t.name,
      for(c <- Map.get(own(t), "columns", []), do: {c["name"], c["type"], c["name"] in pk})}
   end
 
