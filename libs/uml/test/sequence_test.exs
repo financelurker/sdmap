@@ -668,7 +668,7 @@ defmodule SdmapUml.SequenceTest do
       element("data_type", "grpc x.Hello",
         name: "Hello",
         parent: artifact.id,
-        attributes: %{"java" => %{"class" => "p.Hello"}}
+        attributes: %{"java" => %{"class" => "p.Hello", "builder" => "p.Hello$Builder"}}
       )
 
     calls =

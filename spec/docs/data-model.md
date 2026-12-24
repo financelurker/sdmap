@@ -270,14 +270,14 @@ activity diagram. It holds:
   |---|---|---|
   | `initial` | initial node; always the first node | |
   | `final` | activity final node; the last node, unless the graph is truncated | |
-  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function; `constructor: true` if the method is a constructor, called on an object that another node creates (`super(…)`, `this(…)`) or referred to (`Item::new`); `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `indirect: true` if the call runs code chosen only at run time, such as by reflection |
+  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function; `constructor: true` if the method is a constructor, called on an object that another node creates (`super(…)`, `this(…)`) or referred to (`Item::new`); `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `indirect: true` if the call runs code chosen only at run time, such as by reflection; `standard_library: true` if the method belongs to the standard library of the language, such as the packages below `java`; `plain_result: true` (see [Plain values](#plain-values)); `text`, for a reference to a named function: how the language writes it (`&Repo.save/1`) |
   | `create` | create object action | `class`; `method`: the constructor, if known; `from` (see [Data flow](#data-flow-of-calls)) |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field` |
   | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
   | `decision` | decision node | `condition`, or `computed: true`; `for_each` at the head of a loop over elements (see below) |
   | `merge` | merge node, where flows join, such as the head of a loop | |
   | `throw` | raise exception action: a `throw`, or in Erlang and Elixir a `raise` or a call of `erlang:error`, `exit` or `throw` | `error`: the error that the compiler adds where no clause or pattern matches, in Elixir the exception (`FunctionClauseError`, `MatchError`, `CaseClauseError`, `WithClauseError`, …), in Erlang the reason (`function_clause`, `badmatch`, `case_clause`, `if_clause`, …) |
-  | `return` | the end of a path; its edge leads to `final` | `value`: what the method returns there, if it returns a value (see [Data flow](#data-flow-of-calls)) |
+  | `return` | the end of a path; its edge leads to `final` | `value`: what the method returns there, if it returns a value (see [Data flow](#data-flow-of-calls)); `text`: how the language writes that value, such as `{:ok, …}` |
   | `send` | send signal action: in Erlang and Elixir, a `send` of a message to a process | |
   | `receive` | accept event action: in Erlang and Elixir, a `receive` that waits for a message | |
 
@@ -300,6 +300,9 @@ activity diagram. It holds:
   `finally`.
 - `truncated`: `true` if the graph was cut after its first 500 nodes. Then
   edges and regions to the nodes left out are left out too.
+- `plain_parameters`: the parameters (from `0`, sorted) that the method
+  makes calls on or hands to calls and whose type holds only plain values,
+  if there are any (see [Plain values](#plain-values)).
 
 `arguments` lists, for a call that is given a number constant or a class
 literal, what each parameter of the called method is given, in order: the
@@ -416,6 +419,21 @@ the outer one then stands for the inner one, which is what it is made of.
 Steps are sorted by `nodes`; of steps with the same nodes, the one of the
 higher layer comes later and stands for the others. A function without
 such steps has no `steps`.
+
+A viewer that finds no `text` writes a value or reference in a general
+form, such as `getName()` or `ItemRepository::save`. The `beam` analyzer
+writes `text` wherever it can say what the value is.
+
+##### Plain values
+
+A plain value is a number, a truth value, a character, a text or a
+reference to a class: it holds no other object. An analyzer that knows the
+types of the language marks where the code handles only plain values, with
+`plain_result: true` on a call whose result another node uses, and with
+`plain_parameters`. Viewers follow the object of a call back through the
+data flow; a plain value cannot be where it comes from. For
+`handlers.get(name)`, a plain `name` tells that the handler comes from
+`handlers`.
 
 ##### Data flow of calls
 

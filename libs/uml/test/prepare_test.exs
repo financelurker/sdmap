@@ -10,8 +10,8 @@ defmodule SdmapUml.PrepareTest do
 
   doctest SdmapUml.Prepare
 
-  test "only data types with a Java class have builders, the lowest id wins" do
-    java = fn class -> %{"java" => %{"class" => class}} end
+  test "only data types that name their class and builder have builders, the lowest id wins" do
+    java = fn class -> %{"x" => %{"class" => class, "builder" => class <> "$Builder"}} end
     a = element("data_type", "grpc a.Hello", name: "Hello", attributes: java.("p.Hello"))
     b = element("data_type", "grpc b.Hello", name: "Greeting", attributes: java.("p.Hello"))
     plain = element("data_type", "grpc c.Bare", name: "Bare")

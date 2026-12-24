@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `builder` of a message, beside its `class`.
 - `short_name` and `shown_in` on operations, `shown_in` on messages and
   services, for viewers.
 - A field of a message whose type is a message or enum refers to its data

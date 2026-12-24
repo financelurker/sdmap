@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Control flows mark calls into the Java platform (`standard_library`) and
+  what holds only plain values (`plain_result`, `plain_parameters`).
 - `SdmapJavaArchive.ControlFlow` marks calls of and references to
   constructors with `constructor: true`.
 - `SdmapJavaArchive.Containers`: which generic types of a table the code of

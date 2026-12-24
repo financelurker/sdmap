@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Plain values are recognized by the marks of the control flow, no longer by
+  the names of Java types. A map of an earlier version may show more
+  possible targets of a call until it is built again.
 - `SdmapReach.stub_address/3` finds the stubs of any technology and returns
   the technology with the address (`{"grpc", "shop.v1.Pricing/GetQuote"}`).
 - `SdmapReach.Dispatch` tells the body of a lambda by its `access`

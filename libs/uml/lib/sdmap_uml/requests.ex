@@ -15,7 +15,7 @@ defmodule SdmapUml.Requests do
     2. **By `lines`:** on each line of the link's `lines`, the call into a
        client library (not code of the application, no call that prepares
        a message, no plain getter or setter), the first one outside the
-       JDK if there is one, makes it, together with the calls of the same
+       standard library of the language if there is one, makes it, together with the calls of the same
        outer class right after it (a fluent chain such as
        `post().uri().body().retrieve()`), which join it. Links on the same
        line go to the same call.
@@ -83,7 +83,7 @@ defmodule SdmapUml.Requests do
       calls =
         for {%{"kind" => "call", "method" => key} = n, i} <- Enum.with_index(nodes),
             is_binary(key) and n["lambda"] != true,
-            do: {i, key, n["line"]}
+            do: {i, key, n["line"], n["standard_library"] == true}
 
       exact = exact(calls, links, method, index)
       placed = exact |> Map.values() |> List.flatten() |> MapSet.new()
@@ -134,7 +134,7 @@ defmodule SdmapUml.Requests do
 
   # Rule 1: calls of stub methods.
   defp exact(calls, links, method, index) do
-    for {i, key, _line} <- calls,
+    for {i, key, _line, _standard} <- calls,
         address = SdmapReach.stub_address(method, key, index.by_key[key]),
         address != nil,
         ls = Enum.filter(links, &(target(&1, index) == address)),
@@ -174,26 +174,26 @@ defmodule SdmapUml.Requests do
   # fluent chain, or `[]`.
   defp chain(calls, taken, index) do
     library =
-      Enum.reject(calls, fn {i, key, _} ->
+      Enum.reject(calls, fn {i, key, _, _} ->
         MapSet.member?(taken, i) or application?(key, index)
       end)
 
     anchor =
-      Enum.find(library, fn {_, key, _} -> not String.starts_with?(key, "java.") end) ||
+      Enum.find(library, fn {_, _, _, standard} -> not standard end) ||
         List.first(library)
 
     case anchor do
       nil ->
         []
 
-      {i, key, _} ->
+      {i, key, _, _} ->
         outer = outer(key)
 
         following =
           library
-          |> Enum.drop_while(fn {j, _, _} -> j != i end)
+          |> Enum.drop_while(fn {j, _, _, _} -> j != i end)
           |> tl()
-          |> Enum.take_while(fn {_, k, _} -> outer(k) == outer end)
+          |> Enum.take_while(fn {_, k, _, _} -> outer(k) == outer end)
 
         [i | Enum.map(following, &elem(&1, 0))]
     end

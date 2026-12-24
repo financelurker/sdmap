@@ -81,13 +81,6 @@ defmodule SdmapReach.Dispatch do
   @typedoc "A target: the class of the object (nil for a lambda) and the method that runs."
   @type target :: {Element.t() | nil, Element.t()}
 
-  @object "java.lang.Object"
-
-  # Types whose values hold no object of the map.
-  @values ~w(boolean byte char short int long float double java.lang.String java.lang.Class
-             java.lang.Boolean java.lang.Byte java.lang.Character java.lang.Short
-             java.lang.Integer java.lang.Long java.lang.Float java.lang.Double)
-
   # Nodes that end the evaluation of the call's receiver, walking back.
   @boundaries ["decision", "merge", "return", "throw", "initial"]
 
@@ -550,7 +543,7 @@ defmodule SdmapReach.Dispatch do
 
   defp supers(%Element{attributes: a}) do
     [Map.get(a, "super") | Map.get(a, "interfaces", [])]
-    |> Enum.filter(&(is_binary(&1) and &1 != @object))
+    |> Enum.filter(&is_binary/1)
   end
 
   # The classes below a class, transitively, in the order found.
@@ -642,6 +635,7 @@ defmodule SdmapReach.Dispatch do
       index: index,
       nodes: flow_nodes(caller.attributes),
       parameters: Map.get(caller.attributes, "parameters", []),
+      plain: get_in(caller.attributes, ["control_flow", "plain_parameters"]) || [],
       class: class,
       related: MapSet.new(descendants(index, receiver) ++ ancestors(index, receiver)),
       lambdas?: lambdas != []
@@ -706,7 +700,11 @@ defmodule SdmapReach.Dispatch do
     do: Enum.flat_map(values, &origin(context, &1, depth + 1))
 
   defp origin(context, %{"parameter" => i}, _depth) when is_integer(i),
-    do: typed(context, Enum.at(context.parameters, i), [:unknown])
+    do:
+      if(i in context.plain,
+        do: [],
+        else: typed(context, Enum.at(context.parameters, i), [:unknown])
+      )
 
   defp origin(context, %{"node" => i}, depth) when is_integer(i) do
     case Enum.at(context.nodes, i) do
@@ -723,10 +721,12 @@ defmodule SdmapReach.Dispatch do
 
   defp origin(_context, _value, _depth), do: [:unknown]
 
-  # What a call gives. A method outside the map gives what it is made on
-  # or is given, unless it returns a plain value. A call on `this` of a
+  # What a call gives. A plain value holds no object of the map. A method
+  # outside the map gives what it is made on or is given. A call on `this` of a
   # getter gives its field, of another method the method (an injection
   # point such as a `@Lookup` method).
+  defp returned(_context, %{"plain_result" => true}, _callee, _depth), do: []
+
   defp returned(context, %{"method" => key} = call, nil, depth) do
     on = if Map.has_key?(call, "on"), do: [call["on"]], else: []
     values = Enum.flat_map(on ++ (call["from"] || []), &origin(context, &1, depth + 1))
@@ -747,24 +747,20 @@ defmodule SdmapReach.Dispatch do
   end
 
   # `origins` if a value of the type may hold the object, else none: no
-  # primitive or plain value holds it, and no class of the map that is
-  # neither above nor below the receiver.
+  # class of the map that is neither above nor below the receiver does.
   defp typed(context, type, origins) do
     type = type && erased(type)
 
-    cond do
-      type in @values -> []
-      Map.has_key?(context.index.classes, type) and type not in context.related -> []
-      true -> origins
-    end
+    if Map.has_key?(context.index.classes, type) and type not in context.related,
+      do: [],
+      else: origins
   end
 
   # The class a method returns, from the descriptor in its key; nil for
-  # a primitive, an array or no descriptor.
+  # an array or no descriptor.
   defp return_type(key) do
     case key |> String.split(")") |> List.last() do
       "L" <> class -> class |> String.trim_trailing(";") |> String.replace("/", ".")
-      plain when plain in ~w(Z B C S I J F D V) -> "int"
       _ -> nil
     end
   end

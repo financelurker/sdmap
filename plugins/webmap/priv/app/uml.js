@@ -2324,7 +2324,7 @@
       ops.forEach(function (op) {
         var oe = elementOf(op) || (elementFlows[op] ? elementFlows[op].element : null);
         if (!oe && hasFlowFile(op)) loadFlow(op);
-        var path = oe && oe.attributes && oe.attributes.http && oe.attributes.http.path;
+        var a = (oe && oe.attributes) || {}, path = a.contract && (a[a.contract.technology] || {}).path;
         var how = result ? "response body" : path && name && path.indexOf("{" + name + "}") >= 0 ? "path variable {" + name + '} <span class="heuristic">by name</span>' : "request";
         html += "<li>" + link(op) + ' <span class="type">' + how + "</span></li>";
       });

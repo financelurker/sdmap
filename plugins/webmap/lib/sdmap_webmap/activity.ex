@@ -175,7 +175,7 @@ defmodule SdmapWebmap.Activity do
       any: the request coming in, the response going out
   """
 
-  alias SdmapWebmap.Activity.{Aspects, BeamText, Closure, Pipeline}
+  alias SdmapWebmap.Activity.{Aspects, Closure, Pipeline}
 
   @type env :: %{
           optional(:files) => %{String.t() => String.t()},
@@ -1060,7 +1060,7 @@ defmodule SdmapWebmap.Activity do
       |> Enum.with_index()
       |> Map.new(fn {n, i} -> {i, place_node(n, i, placement, env, own)} end)
       |> mechanics(attributes)
-      |> returned_values(raw_nodes, attributes, Map.get(env, :caller))
+      |> returned_values(raw_nodes, attributes)
 
     {classified, ins} = used_fields(classified, raw_nodes, placement)
     {classified, ins} = pipelines(classified, ins, raw_nodes, attributes, env, own)
@@ -1123,21 +1123,19 @@ defmodule SdmapWebmap.Activity do
   # Each return is an end of its own, named by the value it returns where
   # the data flow proves it: a parameter, a call (`getName()`), a field, a
   # number or `this`; a text constant stands as `"…"`, since it may hold a
-  # secret. Erlang and Elixir functions write it in their language
-  # (`SdmapWebmap.Activity.BeamText`).
-  defp returned_values(nodes, raw_nodes, attributes, method) do
+  # secret. A return with a `text` has that instead: the value as its
+  # language writes it.
+  defp returned_values(nodes, raw_nodes, attributes) do
     names = Map.get(attributes, "parameter_names", [])
     raw = List.to_tuple(raw_nodes)
 
-    text =
-      case BeamText.language(method) do
-        nil -> &return_text(&1, raw, names)
-        language -> &BeamText.text(&1, raw, language, BeamText.module(method.key))
-      end
-
     Map.new(nodes, fn
-      {i, {:end, line, nil}} -> {i, {:end, line, text.(elem(raw, i)["value"])}}
-      other -> other
+      {i, {:end, line, nil}} ->
+        n = elem(raw, i)
+        {i, {:end, line, n["text"] || return_text(n["value"], raw, names)}}
+
+      other ->
+        other
     end)
   end
 
@@ -1161,13 +1159,17 @@ defmodule SdmapWebmap.Activity do
 
   defp return_text(%{"node" => j}, raw, _names) when is_integer(j) and j < tuple_size(raw) do
     case elem(raw, j) do
-      %{"kind" => "call", "method" => m} when is_binary(m) -> method_name(m) <> "()"
+      %{"kind" => "call", "method" => m} when is_binary(m) -> call_text(method_name(m))
       %{"kind" => "create", "class" => c} when is_binary(c) -> "new " <> simple(c) <> "()"
       _ -> nil
     end
   end
 
   defp return_text(_value, _raw, _names), do: nil
+
+  # A name with its arity (`load/1`) is no call as code writes it: only the
+  # analyzer can say how it is written (`text`).
+  defp call_text(name), do: if(String.contains?(name, "/"), do: nil, else: name <> "()")
 
   # A return ends its own path: its edge to the final node goes, and the
   # final node with it when nothing else reaches it.
@@ -2309,9 +2311,9 @@ defmodule SdmapWebmap.Activity do
   end
 
   # A lambda as `{"λ:12", body, effects, ends}`, a method reference as
-  # `{"ItemRepository::save", method, effects, ends}` (in Elixir
-  # `&Repo.save/1`, in Erlang `fun repo:save/1`), each with what
-  # opens and why the map ends there, if it does.
+  # `{"ItemRepository::save", method, effects, ends}` (or as its language
+  # writes it, the node's `text`: `&Repo.save/1`), each with what opens
+  # and why the map ends there, if it does.
   defp chip(%{"method" => key} = n, env, own) do
     target = env.by_key[key]
 
@@ -2320,19 +2322,13 @@ defmodule SdmapWebmap.Activity do
       {"λ" <> if(line, do: ":#{line}", else: ""), helper, effects, ends}
     else
       %{helper: helper, effects: effects, ends: ends} = reference(n, key, target, env, own)
-      {reference_text(key, env), helper, effects, ends}
+      {n["text"] || reference_text(key), helper, effects, ends}
     end
   end
 
-  # A reference as the caller's language writes it.
-  defp reference_text(key, env) do
-    [class, function] = String.split(key, "#", parts: 2)
-
-    case BeamText.language(Map.get(env, :caller)) do
-      nil -> simple(class) <> "::" <> method_name(key)
-      :elixir -> "&" <> simple(class) <> "." <> function
-      :erlang -> "fun " <> class <> ":" <> function
-    end
+  defp reference_text(key) do
+    [class, _function] = String.split(key, "#", parts: 2)
+    simple(class) <> "::" <> method_name(key)
   end
 
   # One step where the call opens nothing itself and gets one lambda,

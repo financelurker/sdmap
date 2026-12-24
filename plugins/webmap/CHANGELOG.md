@@ -287,6 +287,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Activities write returned values and references to functions as the map
+  says (`text`), so a new language needs no change of the web map. A map
+  of Erlang or Elixir code of an earlier version shows general texts until
+  it is built again.
 - Activities draw tables and the messages of requests by the attributes of
   the map, no longer by the technologies SQL, Neo4j and gRPC.
 - The details of an element show every attribute that an analyzer gives

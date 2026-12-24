@@ -69,7 +69,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapBeam.{Atoms, Chunks, Code, Module, Term, TermText}
-  alias SdmapBeamAnalyzer.{Otp, Resources, Schemas}
+  alias SdmapBeamAnalyzer.{Otp, Resources, Schemas, Texts}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
 
@@ -532,7 +532,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
                 "arity" => f.arity,
                 "access" => access,
                 "line" => f.line,
-                "control_flow" => control_flow(f[:control_flow], module.name, ctx)
+                "control_flow" => control_flow(f[:control_flow], module, ctx)
               },
               fn {_k, v} -> v == nil end
             )
@@ -643,7 +643,8 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   defp control_flow(nil, _module, _ctx), do: nil
 
   defp control_flow(flow, module, ctx) do
-    %{flow | "nodes" => Enum.map(flow["nodes"], &flow_node(&1, module, ctx))}
+    nodes = Enum.map(flow["nodes"], &flow_node(&1, module.name, ctx))
+    %{flow | "nodes" => Texts.put(nodes, module.language, module.name)}
   end
 
   defp flow_node(%{"call" => {:dynamic, name, arity}} = node, module, ctx) do
