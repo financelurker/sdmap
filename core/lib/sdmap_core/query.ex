@@ -777,8 +777,12 @@ defmodule SdmapCore.Query do
         {l, t, dispatch} <- onward(link, method, index, aspects, known?),
         l.type in ["calls", "intercepts"] or l.type in @effect_links,
         t != nil,
-        do: {l, t, (dispatch and only != [t.id]) or l.attributes["handed"] == true}
+        do: {l, t, (dispatch and only != [t.id]) or l.attributes["handed"] == true or failing?(l)}
   end
+
+  # Code that intercepts a place only where it fails (rule 7) may run there.
+  defp failing?(%Link{type: "intercepts", attributes: a}), do: a["phase"] == "after_throwing"
+  defp failing?(_link), do: false
 
   # What a method does along one of its links: the step, or for a
   # dispatched call the steps, with the code that intercepts them (rule 7)
@@ -806,7 +810,7 @@ defmodule SdmapCore.Query do
   defp intercepted({_link, _method, possible} = receiver, contract, aspects) do
     for {il, code, _} = step <- Aspects.around([receiver], contract, aspects),
         step == receiver or (il.type == "intercepts" and code.type == "function"),
-        do: if(step == receiver, do: receiver, else: {il, code, possible})
+        do: if(step == receiver, do: receiver, else: {il, code, possible or failing?(il)})
   end
 
   # The methods that call a method, directly or by dispatch: through a

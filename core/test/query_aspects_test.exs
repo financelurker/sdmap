@@ -173,6 +173,33 @@ defmodule SdmapCore.QueryAspectsTest do
            ]
   end
 
+  test "what code does that runs only where a place fails is a possible effect" do
+    m = map()
+    filter = Enum.find(m.elements, &(&1.key == "o.Filter"))
+    failed = method(filter, "failed")
+    post = Enum.find(m.elements, &(&1.name == "POST /orders"))
+    errors = contract("dataset", "sql", "app", "errors")
+    writes = Link.new("writes", failed.id, errors.id)
+    thrown = &Aspect.intercepts(failed.id, &1, [phase: "after_throwing"] ++ &2)
+
+    effects = fn at, start ->
+      m = %{m | elements: m.elements ++ [failed, errors], links: m.links ++ [writes, at]}
+      {:ok, r} = both(m, &Query.impact(&1, &2, start, []))
+      Enum.sort(for e <- r.downstream, do: {e.element.name, e.possible})
+    end
+
+    # At the contract that the code offers, and at a method that is called.
+    at_contract = thrown.(post.id, mechanism: "pipeline", side: "in", stage: "transport")
+    at_method = thrown.(m.place.id, mechanism: "proxy")
+    expected = [{"audit_log", false}, {"errors", true}]
+
+    assert effects.(at_contract, "POST /orders") == expected
+    assert effects.(at_method, "POST /orders") == expected
+    assert effects.(at_method, "o.Controller#handle()V") == expected
+    # The code itself writes for sure.
+    assert effects.(at_method, "o.Filter#failed()V") == [{"errors", false}]
+  end
+
   test "a call leaves code through the code that intercepts its client, then its contract" do
     m = map()
     client_class = el("unit", "o.Client", name: "Client")

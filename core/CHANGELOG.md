@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `SdmapCore.Query.impact/4` gives the effects of code that intercepts a
+  place only where it fails (an `intercepts` link with `phase:
+  after_throwing`, such as the handler of an exception) as `possible`,
+  unless the chain reaches them for sure another way. The specification
+  says that such code runs only if the place fails; before, its effects
+  stood at every place it intercepts as if they always happened.
+
 ### Added
 
 - `SdmapCore.Query.impact/4` also gives `repeated`: for each request,
