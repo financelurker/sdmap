@@ -352,10 +352,11 @@ defmodule SdmapCore.Build do
     started = System.monotonic_time(:millisecond)
     read_cache = :ets.new(:sdmap_read_cache, [:set, :public, read_concurrency: true])
     read = reader(config.snapshot_dir, manifest, read_cache)
+    readers = {read, file_reader(plugins, sources, read)}
 
     {elements, links, analyzers, diagnostics} =
       try do
-        analyze(config, plugins, sources, read, progress)
+        analyze(config, plugins, sources, readers, progress)
       after
         :persistent_term.erase(shared_view())
         :ets.delete(read_cache)
@@ -482,9 +483,24 @@ defmodule SdmapCore.Build do
 
   defp keep(_cache, _id, _error), do: :ok
 
+  # Opens the files of a source, given its id, as the source's connector
+  # stored them (`c:SdmapSdk.Connector.file_reader/1`), or else as items.
+  defp file_reader(plugins, sources, read) do
+    types = Map.new(sources, &{&1.id, &1.type})
+
+    fn source_id ->
+      read_item = &read.(source_id, &1)
+      connector = Map.get(plugins.connectors, types[source_id])
+
+      if connector != nil and function_exported?(connector, :file_reader, 1),
+        do: connector.file_reader(read_item),
+        else: {:ok, read_item}
+    end
+  end
+
   ## Analyzers
 
-  defp analyze(config, plugins, sources, read, progress) do
+  defp analyze(config, plugins, sources, readers, progress) do
     source_ids = MapSet.new(sources, & &1.id)
     {enabled, disabled} = Enum.split_with(config.analyzers, & &1.enabled)
     listed = Map.new(enabled, &{&1.type, &1})
@@ -517,7 +533,7 @@ defmodule SdmapCore.Build do
 
     {batches, cycles} = plan(candidates, plugins)
     initial = Enum.reduce(cycles, initial, &cycle/2)
-    context = {listed, plugins, sources, read, source_ids}
+    context = {listed, plugins, sources, readers, source_ids}
 
     state =
       batches
@@ -599,20 +615,20 @@ defmodule SdmapCore.Build do
   # of them see the map as it is before the batch, and run at the same
   # time; their contributions are merged in the order of the plan, as if
   # they ran one after another.
-  defp run_batch(batch, {listed, plugins, sources, read, source_ids}, state) do
+  defp run_batch(batch, {listed, plugins, sources, readers, source_ids}, state) do
     {state, view} = view(state)
 
     runs =
       for analyzer <- batch,
           module = Map.fetch!(plugins.analyzers, analyzer.type),
           Enum.all?(module.requires(), &MapSet.member?(state.done, &1)),
-          do: {analyzer, module, runs?(analyzer, module, listed, state, view, sources, read)}
+          do: {analyzer, module, runs?(analyzer, module, listed, state, view, sources, readers)}
 
     report = state.progress
 
     running =
       for {analyzer, module, true} <- runs,
-          do: {analyzer, module, input(state, view, sources, read, analyzer.options)}
+          do: {analyzer, module, input(state, view, sources, readers, analyzer.options)}
 
     results =
       case running do
@@ -635,10 +651,10 @@ defmodule SdmapCore.Build do
     end)
   end
 
-  defp runs?(analyzer, module, listed, state, view, sources, read),
+  defp runs?(analyzer, module, listed, state, view, sources, readers),
     do:
       Map.has_key?(listed, analyzer.type) or
-        applies?(module, input(state, view, sources, read, %{}))
+        applies?(module, input(state, view, sources, readers, %{}))
 
   # What becomes of a candidate that never got to run: a listed one is
   # skipped and reported, any other one did not apply.
@@ -705,10 +721,11 @@ defmodule SdmapCore.Build do
   # The key of the shared view, which `analyze_snapshot/5` erases.
   defp shared_view, do: {__MODULE__, :view, self()}
 
-  defp input(state, view, sources, read, options) do
+  defp input(state, view, sources, {read, file_reader}, options) do
     %Input{
       sources: sources,
       read: read,
+      file_reader: file_reader,
       elements: view.elements,
       links: view.links,
       options: options,

@@ -207,10 +207,33 @@ defmodule SdmapJsAnalyzer.TestHelper do
         }
       ],
       read: fn "app", "artifact" -> {:ok, bytes} end,
+      file_reader: fn "app" -> open(bytes) end,
       elements: Keyword.get(opts, :elements, elements),
       links: Keyword.get(opts, :links, links),
       options: Keyword.get(opts, :options, %{}),
       analyzers: ["html", "jar", "js"]
     }
+  end
+
+  # Opens the JAR as the `jar` connector does: its files by their names.
+  defp open(bytes) do
+    case :zip.unzip(bytes, [:memory]) do
+      {:ok, entries} ->
+        files = Map.new(entries, fn {name, data} -> {List.to_string(name), data} end)
+
+        {:ok,
+         fn path ->
+           with :error <- Map.fetch(files, path),
+                do:
+                  {:error,
+                   SdmapSdk.Diagnostic.error(:unknown_entry, "the JAR has no such file", %{
+                     "entry" => path
+                   })}
+         end}
+
+      {:error, _} ->
+        {:error,
+         SdmapSdk.Diagnostic.error(:invalid_jar, "cannot read the JAR", %{"item" => "artifact"})}
+    end
   end
 end

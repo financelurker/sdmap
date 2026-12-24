@@ -12,6 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The analyzer reads the files that embedded code names through their
+  source and knows no packaging: it no longer requires `jar` and reads
+  JARs no more itself, so the handlers in the HTML files of other
+  sources, such as an Erlang/OTP release, are read too. A file it cannot
+  read is a `skipped_entry` located by its source and path.
+
+### Removed
+
+- The options `max_entries`, `max_entry_size`, `max_total_size` and
+  `max_ratio`: a JAR is read within the limits of its connector.
+
 ### Added
 
 - The analyzer reports its progress over the sources through `progress`

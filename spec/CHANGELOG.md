@@ -12,6 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Every file that a JAR ships besides its classes is a `resource_file`
+  of the artifact (as the `jar` analyzer finds it), templates included:
+  a `template` `represents` the `resource_file` of its file. The `path`
+  of a `resource_file` or `template` is the file's path in its source,
+  by which analyzers read it.
+- HTML documents are the `template` and `resource_file` elements with
+  the media type `text/html` of any source, such as the `priv/` files of
+  an OTP application: a `screen`, and a shared `area`, is a child of the
+  element that holds its document's file (the artifact or a `library`),
+  and represents the `template` of its file, or else the
+  `resource_file`. `ui.location.path` is the file's `path`.
+
 ### Added
 - Resource files of OTP applications: each file in `priv/` of an
   application of an OTP release is a `resource_file` under its `library`

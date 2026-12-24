@@ -367,7 +367,7 @@ defmodule SdmapSpring.WarTest do
     ])
   end
 
-  test "finds the JSPs and static files of the web application" do
+  test "finds the JSPs of the web application, which represent their files" do
     c = analyze(war(web_files()))
 
     templates =
@@ -379,23 +379,14 @@ defmodule SdmapSpring.WarTest do
              {"/WEB-INF/views/orders/list.jsp", "orders/list", "orders/list"}
            ]
 
-    resources = for e <- c.elements, e.type == "resource_file", do: e.key
-
-    assert Enum.sort(resources) == [
-             "/WEB-INF/applicationContext.xml",
-             "/WEB-INF/dispatcher-servlet.xml",
-             "/WEB-INF/views.xml",
-             "/WEB-INF/web.xml",
-             "/css/site.css",
-             "/index.html",
-             "application.properties",
-             "services.xml"
-           ]
-
-    assert %{"path" => "css/site.css", "media_type" => "text/css"} =
-             Enum.find(c.elements, &(&1.key == "/css/site.css")).attributes
-
+    # The files themselves are the jar analyzer's.
+    assert for(e <- c.elements, e.type == "resource_file", do: e.key) == []
     assert c.diagnostics == []
+
+    file = SdmapSdk.Element.new("resource_file", "app", "/WEB-INF/legacy.jsp", layers: [])
+    c = analyze(war(web_files()), elements() ++ [file])
+    legacy = Enum.find(c.elements, &(&1.type == "template" and &1.key == "/WEB-INF/legacy.jsp"))
+    assert for(l <- c.links, l.type == "represents", l.to == file.id, do: l.from) == [legacy.id]
   end
 
   test "links controllers and URL handler beans to the JSPs they render" do

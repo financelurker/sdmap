@@ -31,7 +31,6 @@ defmodule SdmapJsAnalyzer.MixProject do
     [
       {:sdmap_spec, sdmap_dep("spec", "~> 0.0.0-dev")},
       {:sdmap_sdk, sdmap_dep("sdk", "~> 0.0.0-dev")},
-      {:sdmap_java_archive, sdmap_dep("libs/java_archive", "~> 0.0.0-dev")},
       {:sdmap_html, sdmap_dep("libs/html", "~> 0.0.0-dev")},
       {:sdmap_js, sdmap_dep("libs/js", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},

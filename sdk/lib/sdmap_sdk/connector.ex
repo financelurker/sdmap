@@ -9,7 +9,9 @@ defmodule SdmapSdk.Connector do
   such as files or, if the configuration allows it, the network. It returns
   the items it read; SDMap stores them in the snapshot with their provenance.
   A connector whose source has several parts, or that has warnings, returns
-  an `SdmapSdk.Acquisition`.
+  an `SdmapSdk.Acquisition`. A connector that stores files inside an item,
+  such as the entries of an archive, says how to read them
+  (`c:file_reader/1`).
 
   In mode `:pinned`, the connector MUST return an error if the source, with
   all its parts, does not match `revision`. Mode `:frozen` sources are not
@@ -32,4 +34,29 @@ defmodule SdmapSdk.Connector do
   @callback acquire(SdmapSdk.Source.t()) ::
               {:ok, [SdmapSdk.Item.t()] | SdmapSdk.Acquisition.t()}
               | {:error, SdmapSdk.Diagnostic.t()}
+
+  @typedoc "Reads an item of the source's snapshot by its key."
+  @type read_item :: (String.t() -> {:ok, binary()} | {:error, SdmapSdk.Diagnostic.t()})
+
+  @typedoc """
+  Reads a file of the source by its path, the `path` that an analyzer
+  records for a file element such as a `resource_file`.
+  """
+  @type file_reader :: (String.t() -> {:ok, binary()} | {:error, SdmapSdk.Diagnostic.t()})
+
+  @doc """
+  Opens the source's snapshot for reading its files, given a function that
+  reads an item of it: for a source whose files are inside an item, such
+  as the entries of an archive. The connector knows how it stored them;
+  analyzers then read a file through `SdmapSdk.Analyzer.file_reader/2`
+  without knowing how the source packs it.
+
+  It is a pure function of the items it reads through `read_item`: it
+  MUST NOT read files, the network or the environment. An analyzer opens
+  a source once and reads all the files it needs through the function it
+  gets. Without this callback, the file `path` is the item of that key.
+  """
+  @callback file_reader(read_item()) :: {:ok, file_reader()} | {:error, SdmapSdk.Diagnostic.t()}
+
+  @optional_callbacks file_reader: 1
 end

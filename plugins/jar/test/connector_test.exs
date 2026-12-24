@@ -55,6 +55,23 @@ defmodule SdmapJar.ConnectorTest do
              Connector.acquire(%{source(dir, :refreshed) | options: %{"path" => "build"}})
   end
 
+  test "reads the files of the JAR by their names in it" do
+    {:ok, {_, zip}} =
+      :zip.create(~c"app.jar", [{~c"BOOT-INF/classes/static/index.html", "<p>"}], [:memory])
+
+    assert {:ok, read} = Connector.file_reader(fn "artifact" -> {:ok, zip} end)
+    assert read.("BOOT-INF/classes/static/index.html") == {:ok, "<p>"}
+    assert {:error, %{code: :unknown_entry}} = read.("static/index.html")
+
+    assert {:error, %{code: :invalid_jar}} =
+             Connector.file_reader(fn "artifact" -> {:ok, "no zip"} end)
+
+    assert {:error, %{code: :unknown_item}} =
+             Connector.file_reader(fn "artifact" ->
+               {:error, SdmapSdk.Diagnostic.error(:unknown_item, "no such item")}
+             end)
+  end
+
   test "validates options" do
     assert Connector.validate_options(%{"path" => "a.jar"}) == :ok
     assert {:error, [{"", "is missing the member path"}]} = Connector.validate_options(%{})

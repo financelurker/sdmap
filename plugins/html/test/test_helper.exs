@@ -6,7 +6,7 @@ ExUnit.start()
 defmodule SdmapHtmlAnalyzer.TestHelper do
   @moduledoc false
 
-  alias SdmapSdk.{Element, Link}
+  alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpec.Contract
 
   @fixtures Path.expand("fixtures/petclinic", __DIR__)
@@ -29,8 +29,8 @@ defmodule SdmapHtmlAnalyzer.TestHelper do
 
   @doc """
   What `jar` and `spring` would find: the artifact, a template or resource
-  file for each document, and two operations a controller exposes in the
-  namespace `petclinic`.
+  file for each HTML document, and two operations a controller exposes in
+  the namespace `petclinic`.
   """
   def elements(files \\ files()) do
     artifact =
@@ -40,7 +40,7 @@ defmodule SdmapHtmlAnalyzer.TestHelper do
       )
 
     documents =
-      for {path, _} <- files do
+      for {path, _} <- files, Path.extname(path) in [".html", ".htm"] do
         type = if String.starts_with?(path, "templates/"), do: "template", else: "resource_file"
 
         Element.new(type, "app", path,
@@ -76,7 +76,10 @@ defmodule SdmapHtmlAnalyzer.TestHelper do
     input(Keyword.merge([files: files], opts))
   end
 
-  @doc "An analyzer input with the JAR as jar source `app`."
+  @doc """
+  An analyzer input with the JAR as jar source `app`, whose files are read
+  as the `jar` connector reads them: by their names in the JAR.
+  """
   def input(opts \\ []) do
     files = Keyword.get(opts, :files, files())
     bytes = Keyword.get_lazy(opts, :jar, fn -> jar(files) end)
@@ -101,11 +104,28 @@ defmodule SdmapHtmlAnalyzer.TestHelper do
     %SdmapSdk.Analyzer.Input{
       sources: [source],
       read: fn "app", "artifact" -> {:ok, bytes} end,
+      file_reader: fn "app" -> open(bytes) end,
       elements: elements,
       links: Keyword.get_lazy(opts, :links, fn -> links(elements) end),
       analyzers: Keyword.get(opts, :analyzers, []),
       options: Keyword.get(opts, :options, %{}),
       dialects: Keyword.get(opts, :dialects, [])
     }
+  end
+
+  defp open(bytes) do
+    case :zip.unzip(bytes, [:memory]) do
+      {:ok, entries} ->
+        files = Map.new(entries, fn {name, data} -> {List.to_string(name), data} end)
+
+        {:ok,
+         fn path ->
+           with :error <- Map.fetch(files, path),
+                do: {:error, Diagnostic.error(:unknown_entry, "no such file", %{"entry" => path})}
+         end}
+
+      {:error, _} ->
+        {:error, Diagnostic.error(:invalid_jar, "cannot read the JAR", %{"item" => "artifact"})}
+    end
   end
 end

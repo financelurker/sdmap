@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An enrichment may add to the attribute `containers` of an `artifact` or
   `library`, so that each analyzer says what the generic types of its own
   technology hold (`SdmapSdk.Containers`).
+- A connector may say how to read the files of its source
+  (`SdmapSdk.Connector.file_reader/1`, optional), such as the entries of
+  an archive, and an analyzer reads a file by its source and `path`
+  through `SdmapSdk.Analyzer.file_reader/2`, without knowing how the
+  source packs it. Existing connectors keep working: their files are items.
 - `SdmapSdk.Acquisition`: a connector may return, instead of its items
   alone, also the parts of its source, each with a type and items of its
   own, and warnings. Existing connectors keep working.

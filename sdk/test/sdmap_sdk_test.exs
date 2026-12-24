@@ -8,6 +8,7 @@ defmodule SdmapSdkTest do
 
   doctest SdmapSdk
   doctest SdmapSdk.Inference
+  doctest SdmapSdk.Analyzer, only: [file_reader: 2]
 
   test "compatibility follows SemVer, with equal minor versions below 1.0.0" do
     assert SdmapSdk.compatible?(SdmapSdk.version())

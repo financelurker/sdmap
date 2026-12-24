@@ -8,24 +8,27 @@ SPDX-License-Identifier: AGPL-3.0-only
 Adds the user interfaces that the HTML documents and templates of an
 artifact describe to the map, as the specification's
 [User interfaces](../../spec/docs/data-model.md#user-interfaces) defines
-them. It builds on the `jar` analyzer, runs after `spring` if that runs,
-and reads the documents inside the JAR through
-[`sdmap_java_archive`](../../libs/java_archive/) and
-[`sdmap_html`](../../libs/html/). HTML is only parsed; nothing in it is
-executed or loaded.
+them. It reads the HTML files that other analyzers report, such as `jar`
+and `spring` in a JAR or `beam` in an Erlang/OTP release, through their
+source, and parses them with [`sdmap_html`](../../libs/html/). HTML is
+only parsed; nothing in it is executed or loaded.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmapHtmlAnalyzer.Analyzer` | analyzer `html` (requires `jar`, runs after `spring`) | Screens, areas and UI elements of each document, the interactions that links, forms and buttons offer and the requests they send, embedded code and diagnostics; hosts the dialects of HTML |
+| `SdmapHtmlAnalyzer.Analyzer` | analyzer `html` (runs after the analyzers that report files) | Screens, areas and UI elements of each document, the interactions that links, forms and buttons offer and the requests they send, embedded code and diagnostics; hosts the dialects of HTML |
 
 It applies when the map has an HTML file of an artifact (a `template` or
-`resource_file` with the media type `text/html`, which `spring` records).
+`resource_file` with the media type `text/html`). It knows no way of
+packaging files: it opens each source once and reads each file by its
+`path` through it (`SdmapSdk.Analyzer.file_reader/2`), so a JAR's
+entries are read as the `jar` connector reads them, and the files of a
+directory or a release are its items.
 
 What it finds:
 
 | Element or link | From |
 |---|---|
-| `screen` (`ui.kind` `page`), `represents` its `template` or `resource_file` | each `.html` or `.htm` file below the classpath root, and the web files of a WAR, except fragment documents; label from `<title>` |
+| `screen` (`ui.kind` `page`), `represents` its `template`, or else its `resource_file` | each HTML file, except fragment documents, as a child of the element that holds the file (the artifact, or a library in it); key from the file; label from `<title>` |
 | shared `area`, `includes` | fragments that a dialect names (such as Thymeleaf's `th:fragment`), and the screens and areas that show them |
 | `area` | `form`, `nav`, `menu`, `dialog`, and the roles `navigation`, `menu`, `menubar`, `toolbar`, `dialog` |
 | `ui_element` | links (`a`, `area` with `href`), buttons, fields, `select`, checkboxes and radio buttons, and other elements with an event handler a human triggers (`onclick`, `onchange`, `onsubmit` and others; kind `element`) |
@@ -55,8 +58,9 @@ references are the nodes' `id`s (their index in document order), and
 what earlier analyzers found. What they return (offers, addresses,
 field bindings, marks, diagnostics, information, enrichments) becomes part of the
 document's elements. The configuration's `dialects` member passes them
-options. Dialects read other files of the artifact, such as a message
-bundle, only through the document's `read` function.
+options. Dialects read other files of the document's source, such as a
+message bundle, by their paths, only through the document's `read`
+function.
 
 A fragment that a dialect names is recorded once, as a shared area keyed
 by the document's key and the fragment's name, and each screen or area that shows
@@ -77,8 +81,9 @@ A dialect's address may carry hints for the offer (`event`, `target`,
 
 | Option | Default | Meaning |
 |---|---|---|
-| `exclude` | `["**/webjars/**"]` | Glob patterns of document keys (paths below the classpath root) to leave out, such as third-party resources; `*` within a segment, `**` any number of segments, `?` one character |
-| `max_entries`, `max_entry_size`, `max_total_size`, `max_ratio` | see `SdmapJavaArchive.Zip` | Limits for reading the JAR |
+| `exclude` | `["**/webjars/**"]` | Glob patterns of document keys (the keys of the files, such as paths below the classpath root) to leave out, such as third-party resources; `*` within a segment, `**` any number of segments, `?` one character |
+
+The limits for reading a JAR are those of its connector.
 
 ## License
 

@@ -8,11 +8,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 Adds the user interfaces that the HTML documents and templates of an
 artifact describe to the map, as the specification's [User
 interfaces](../../spec/docs/data-model.md#user-interfaces) defines them. It
-builds on the `jar` analyzer, runs after `spring` if that runs, and reads
-the documents inside the JAR through
-[`sdmap_java_archive`](../../libs/java_archive/) and
-[`sdmap_html`](../../libs/html/). HTML is only parsed; nothing in it is
-executed or loaded.
+reads the HTML files that other analyzers report, such as `jar` and
+`spring` in a JAR or `beam` in an Erlang/OTP release, through their
+source, and parses them with [`sdmap_html`](../../libs/html/). HTML is
+only parsed; nothing in it is executed or loaded.
 
 Details are in the [README](README.md), the rules for the whole repository
 in the [root `AGENTS.md`](../../AGENTS.md).

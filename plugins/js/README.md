@@ -7,8 +7,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 An analyzer for the JavaScript in HTML event handlers. It runs after the
 [HTML analyzer](../html/), which marks the code of `on…` attributes and
-`javascript:` URLs as `embedded_code` of the language `js`. The code is
-parsed with [`sdmap_js`](../../libs/js/) and never run.
+`javascript:` URLs as `embedded_code` of the language `js`. It reads the
+code from the file the entry names, through the file's source
+(`SdmapSdk.Analyzer.file_reader/2`), so it knows no way of packaging
+files. The code is parsed with [`sdmap_js`](../../libs/js/) and never
+run.
 
 | Plugin | Type | Does |
 |---|---|---|
@@ -38,8 +41,7 @@ controller shows.
 
 ## Options
 
-`max_entries`, `max_entry_size`, `max_total_size` and `max_ratio`
-override the limits of the archive reader.
+None. A JAR is read within the limits of its connector.
 
 ## Limits
 

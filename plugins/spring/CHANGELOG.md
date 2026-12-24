@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The `resource_file`s of an artifact come from the `jar` analyzer; the
+  analyzer no longer records them, and each `template` `represents` the
+  `resource_file` of its file.
+
 ### Added
 
 - Event listeners are found where the annotation is not on the method
