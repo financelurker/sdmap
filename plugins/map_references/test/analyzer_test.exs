@@ -123,6 +123,29 @@ defmodule SdmapMapReferences.AnalyzerTest do
            }
   end
 
+  test "a bundled library says what the module's containers hold, a referenced one does not" do
+    [_, library] = product()
+    containers = %{"java.util.List" => %{"holds" => "many"}}
+
+    map =
+      update_in(module_map(), ["elements"], fn elements ->
+        for e <- elements do
+          if e["type"] == "artifact",
+            do: put_in(e, ["attributes", "containers"], containers),
+            else: e
+        end
+      end)
+
+    found = fn include ->
+      for %{attributes: %{"containers" => c}} = e <-
+            analyze(product(), [source("module", map, include)]).enrichments,
+          do: {e.element, c}
+    end
+
+    assert found.("bundle") == [{library.id, containers}]
+    assert found.("reference") == []
+  end
+
   test "bundles the elements below the artifact, with their origin and level" do
     [_, library] = product()
     map = module_map()

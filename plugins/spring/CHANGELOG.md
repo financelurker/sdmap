@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Says that a `ResponseEntity` and an `HttpEntity` wrap one value, in the
+  attribute `containers` of the artifact.
 - Beans that Spring XML declares are found in every archive, not only in
   a WAR with `web.xml`: the analyzer reads the files that a class names
   with `@ImportResource` and the files these `<import>`, below the root

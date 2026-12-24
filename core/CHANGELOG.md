@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Enrichments may add to the attribute `containers`. Where two analyzers
+  say different things about a type, the first one's stays, with the
+  warning `conflicting_container`.
 - Enrichments may add to the attribute `steps` of a function. A step that
   shares only some of its nodes with one that is there is left out, with
   the warning `crossing_step`.

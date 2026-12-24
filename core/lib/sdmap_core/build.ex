@@ -33,8 +33,8 @@ defmodule SdmapCore.Build do
      type, source and key; sources, parents and link ends must exist; ids
      must be new. Enrichments may only name elements of earlier analyzers
      and only add layers, new attributes and entries of `diagnostics`,
-     `graph` and `steps` (see `SdmapSdk.Enrichment`). Every element type, link type and
-     enriched attribute or layer must be one the analyzer provides
+     `graph`, `steps` and `containers` (see `SdmapSdk.Enrichment`). Every element
+     type, link type and enriched attribute or layer must be one the analyzer provides
      (`c:SdmapSdk.Analyzer.provides/0`). A
      failing or crashing analyzer, or an invalid contribution, is reported
      and left out; the build goes on. Analyzers that require it are
@@ -62,6 +62,7 @@ defmodule SdmapCore.Build do
   @appendable "diagnostics"
   @joined "graph"
   @steps "steps"
+  @containers "containers"
   # How many bytes of snapshot items the analysis keeps once read.
   @read_cache_bytes 2 * 1024 * 1024 * 1024
 
@@ -80,7 +81,7 @@ defmodule SdmapCore.Build do
   }
 
   alias SdmapSdk.Analyzer.{Contribution, Input, SnapshotSource}
-  alias SdmapSdk.{Diagnostic, Element, Enrichment, Graph, Link, Steps, Ui}
+  alias SdmapSdk.{Containers, Diagnostic, Element, Enrichment, Graph, Link, Steps, Ui}
 
   @typedoc """
   What a build reports through its option `progress` as it goes, for a
@@ -957,7 +958,8 @@ defmodule SdmapCore.Build do
   # the changed elements, or an error if one of them would change what is
   # already there. Entries of `diagnostics` are only added: they are joined
   # with those the element has, without repeats and sorted. So are steps;
-  # those that cross one that is there are left out, with a warning.
+  # those that cross one that is there are left out, with a warning, as is
+  # what contradicts the `containers` that are there.
   defp enrich(enrichments, existing, loc) do
     with :ok <-
            check(
@@ -998,6 +1000,12 @@ defmodule SdmapCore.Build do
            ),
          :ok <-
            check(
+             Enum.all?(enrichments, &is_map(Map.get(&1.attributes, @containers, %{}))),
+             "an enrichment's #{@containers} are not a map",
+             loc
+           ),
+         :ok <-
+           check(
              Enum.all?(enrichments, &joinable?(&1.attributes, existing[&1.element])),
              "an enrichment's #{@joined} is not of the kind that the element has",
              loc
@@ -1006,7 +1014,7 @@ defmodule SdmapCore.Build do
            for(
              e <- enrichments,
              key <- Map.keys(e.attributes),
-             key not in [@appendable, @joined, @steps],
+             key not in [@appendable, @joined, @steps, @containers],
              do: {e.element, key}
            ),
          :ok <-
@@ -1024,11 +1032,19 @@ defmodule SdmapCore.Build do
       {enriched, left_out} =
         Enum.reduce(enrichments, {%{}, []}, &apply_enrichment(&1, &2, existing))
 
-      {:ok, enriched, Enum.map(left_out, &crossing(&1, loc))}
+      {:ok, enriched, Enum.map(left_out, &left_out(&1, loc))}
     end
   end
 
-  defp crossing({element, step}, loc) do
+  defp left_out({element, name}, loc) when is_binary(name) do
+    Diagnostic.warning(
+      :conflicting_container,
+      "what #{name} holds was left out: an analyzer before says something else",
+      Map.merge(loc, %{"source" => element.source, "element" => element.id})
+    )
+  end
+
+  defp left_out({element, step}, loc) do
     Diagnostic.warning(
       :crossing_step,
       "a #{step["kind"]} step of layer #{step["layer"]} was left out: " <>
@@ -1047,10 +1063,17 @@ defmodule SdmapCore.Build do
     {new, attributes} = Map.pop(enrichment.attributes, @steps, [])
     {steps, crossing} = Steps.join(Map.get(element.attributes, @steps, []), new)
 
+    {_, conflicts} =
+      Containers.join(
+        Map.get(element.attributes, @containers, %{}),
+        Map.get(attributes, @containers, %{})
+      )
+
     attributes =
       Map.merge(element.attributes, attributes, fn
         @appendable, old, new -> Ui.diagnostics(old ++ new)
         @joined, old, new -> Graph.join([old, new])
+        @containers, old, new -> old |> Containers.join(new) |> elem(0)
       end)
 
     enriched = %{
@@ -1059,7 +1082,8 @@ defmodule SdmapCore.Build do
         attributes: if(steps == [], do: attributes, else: Map.put(attributes, @steps, steps))
     }
 
-    {Map.put(acc, element.id, enriched), left_out ++ Enum.map(crossing, &{element, &1})}
+    {Map.put(acc, element.id, enriched),
+     left_out ++ Enum.map(crossing ++ conflicts, &{element, &1})}
   end
 
   defp check(true, _message, _loc), do: :ok

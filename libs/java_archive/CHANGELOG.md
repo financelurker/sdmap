@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Containers`: which generic types of a table the code of
+  an artifact names, for the attribute `containers` of the specification.
 - `SdmapJavaArchive.Steps`: the steps `iteration` and `mechanics` of a
   control flow, for the attribute `steps` of the specification.
 - `SdmapJavaArchive.Creation`: the steps `creation`, where a control

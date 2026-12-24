@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A library whose code comes from a referenced map gets the `containers`
+  of that map's artifact.
 - Connector `sdmap`: delivers the map of another project, named by a path
   to its `map.json` or to the directory that holds it, with the option
   `include` (`reference` or `bundle`).

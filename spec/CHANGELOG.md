@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (key `<application>/priv/<path>`). A `reads_resource` link may also lead
   from a `unit` that read the file when it was compiled (Elixir's
   `@external_resource`), with `compile_time: true`.
+- Attribute `containers` of an `artifact` (and of a `library` whose code
+  comes from a referenced map): what the generic types that the code names
+  hold (`many`, `optional` or `one`) and in which type argument.
 - Data types of JSON schemas: a schema that an artifact ships, its
   object and enum definitions and the enums of their properties are
   `data_type`s of the layer `json_schema`, with an attribute

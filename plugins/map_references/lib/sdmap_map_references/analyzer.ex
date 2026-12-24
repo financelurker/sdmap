@@ -53,6 +53,7 @@ defmodule SdmapMapReferences.Analyzer do
       "copies",
       "exposes:java",
       "implements",
+      "library.containers",
       "library.map",
       "function",
       "operation:java",
@@ -310,7 +311,16 @@ defmodule SdmapMapReferences.Analyzer do
             Map.has_key?(ids, l["from"]) and Map.has_key?(ids, l["to"]),
             do: Link.new(l["type"], ids[l["from"]], ids[l["to"]], l["attributes"])
 
-      %{acc | elements: [new_elements | acc.elements], links: [new_links | acc.links]}
+      containers =
+        for %{} = containers <- [artifact["attributes"]["containers"]],
+            do: Enrichment.new(lib.id, attributes: %{"containers" => containers})
+
+      %{
+        acc
+        | elements: [new_elements | acc.elements],
+          links: [new_links | acc.links],
+          enrichments: containers ++ acc.enrichments
+      }
     end
   end
 

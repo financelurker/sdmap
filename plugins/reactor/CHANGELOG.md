@@ -14,5 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Says that a `Mono` holds one value and a `Flux` many, in the attribute
+  `containers` of the artifact, also for code that only names these types.
 - Analyzer `reactor`: marks the chains of operators that Java code writes
   with Reactor's `Mono` and `Flux` as steps `chain` of a method.

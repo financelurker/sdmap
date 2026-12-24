@@ -325,6 +325,7 @@ defmodule SdmapCore.Query.Index.Files do
        do: ids?(value)
 
   defp valid?(:intercepts, value), do: is_boolean(value)
+  defp valid?(:containers, value), do: is_map(value)
   defp valid?({:exposed, _id}, value), do: is_boolean(value)
   defp valid?({:shadow, _id}, value), do: is_binary(value)
   defp valid?(:entry_links, value), do: is_list(value) and Enum.all?(value, &link?/1)

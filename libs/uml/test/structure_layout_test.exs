@@ -29,6 +29,20 @@ defmodule SdmapUml.Structure.LayoutTest do
   # with shared types, an optional, lists and a cycle back to the DTO.
   defp world do
     [
+      %Element{
+        id: "artifact",
+        type: "artifact",
+        key: "artifact",
+        name: "app",
+        source: "s",
+        attributes: %{
+          "containers" => %{
+            "java.util.List" => %{"holds" => "many"},
+            "java.util.Optional" => %{"holds" => "optional"},
+            "org.springframework.http.ResponseEntity" => %{"holds" => "one"}
+          }
+        }
+      },
       class("a.OwnerForm", "record", [
         field("firstName", "java.lang.String"),
         field("pets", "java.util.List", "java.util.List<a.PetForm>")

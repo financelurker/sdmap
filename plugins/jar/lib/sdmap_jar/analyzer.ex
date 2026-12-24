@@ -217,7 +217,7 @@ defmodule SdmapJar.Analyzer do
 
     {:ok,
      %Contribution{
-       elements: with_steps(elements),
+       elements: elements |> with_steps() |> with_containers(),
        links: links,
        diagnostics: Enum.flat_map(results, & &1.diagnostics)
      }}
@@ -240,6 +240,17 @@ defmodule SdmapJar.Analyzer do
         %{e | attributes: Map.put(attributes, "steps", steps)}
       else
         _ -> e
+      end
+    end
+  end
+
+  defp with_containers(elements) do
+    found = SdmapJavaArchive.Containers.by_artifact(elements, SdmapJar.Containers.table())
+
+    for e <- elements do
+      case found[e.id] do
+        nil -> e
+        containers -> %{e | attributes: Map.put(e.attributes, "containers", containers)}
       end
     end
   end

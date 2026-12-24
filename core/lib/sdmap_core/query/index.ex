@@ -57,6 +57,8 @@ defmodule SdmapCore.Query.Index do
         `from` of its `represents` links, in that order; only these of all
         links to an element are what `aspect_access/1` reads,
       * `{:intercepts, boolean}`: whether the map has `intercepts` links,
+      * `{:containers, containers}`: what the generic types hold that the
+        attributes `containers` name (see `containers/1`),
       * `{:entries, entries}`: every entry of `SdmapCore.Query.entries/5`
         as `{id, method ids, type, technology, exported}`, sorted, so that
         entries can be chosen without reading their elements, and
@@ -146,6 +148,7 @@ defmodule SdmapCore.Query.Index do
       refs(elements),
       chain(elements, known, by_id),
       reach_rows(reaches, for({{:shadow, id}, shown} <- extra, into: %{}, do: {id, shown})),
+      {:containers, SdmapSdk.Containers.all(elements)},
       {:entries, entries},
       for(
         {id, _, _, _, _} <- SdmapSpec.Contract.exposed(entries, &elem(&1, 3)),
@@ -388,6 +391,10 @@ defmodule SdmapCore.Query.Index do
   """
   @spec intercepts?(t()) :: boolean()
   def intercepts?(index), do: lookup(index, :intercepts, true) != false
+
+  @doc "What the generic types of the map hold (`SdmapSdk.Containers.all/1`)."
+  @spec containers(t()) :: SdmapSdk.Containers.t()
+  def containers(index), do: lookup(index, :containers, %{})
 
   @doc """
   The index with elements whose control flow is empty (`%{}`, where they

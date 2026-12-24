@@ -11,14 +11,23 @@ defmodule SdmapReactor.Analyzer do
   gets the attribute `steps` with a step `chain` of the layer `reactor`
   (`SdmapReactor.Operators`, `SdmapJavaArchive.Chains`).
 
+  An artifact whose code names a `Mono` or `Flux` as the type of a field, a
+  parameter or a result gets them in its attribute `containers`: a `Mono`
+  holds one value, a `Flux` many.
+
   It has no options.
   """
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.Chains
+  alias SdmapJavaArchive.{Chains, Containers}
   alias SdmapReactor.Operators
   alias SdmapSdk.{Analyzer.Contribution, Element, Enrichment}
+
+  @containers %{
+    "reactor.core.publisher.Mono" => %{"holds" => "one"},
+    "reactor.core.publisher.Flux" => %{"holds" => "many"}
+  }
 
   @impl true
   def type, do: "reactor"
@@ -30,14 +39,17 @@ defmodule SdmapReactor.Analyzer do
   def requires, do: ["jar"]
 
   @impl true
-  def provides, do: ["function.steps"]
+  def provides, do: ["artifact.containers", "function.steps"]
 
   @impl true
-  def reads, do: ["function"]
+  def reads, do: ["artifact", "function", "unit"]
 
-  @doc "Applies if code calls a method of `Mono` or `Flux`."
+  @doc "Applies if code calls a method of `Mono` or `Flux` or names one as a type."
   @impl true
-  def applies?(input), do: Enum.any?(input.elements, &uses?/1)
+  def applies?(input) do
+    Enum.any?(input.elements, &uses?/1) or
+      Containers.by_artifact(input.elements, @containers) != %{}
+  end
 
   @impl true
   def validate_options(options) do
@@ -63,7 +75,11 @@ defmodule SdmapReactor.Analyzer do
           [_ | _] = chains <- [Chains.of(flow, steps, "reactor", Operators, &by_key[&1])],
           do: Enrichment.new(e.id, attributes: %{"steps" => chains})
 
-    {:ok, %Contribution{enrichments: enrichments}}
+    containers =
+      for {id, containers} <- Enum.sort(Containers.by_artifact(input.elements, @containers)),
+          do: Enrichment.new(id, attributes: %{"containers" => containers})
+
+    {:ok, %Contribution{enrichments: enrichments ++ containers}}
   end
 
   defp uses?(%Element{type: "function", attributes: %{"control_flow" => %{"nodes" => nodes}}}),

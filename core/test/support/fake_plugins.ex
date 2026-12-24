@@ -795,3 +795,40 @@ defmodule SdmapCore.Test.OtherDialect do
   @impl true
   def analyze(_document, _context), do: {:ok, %SdmapSdk.Dialect.Result{}}
 end
+
+for {module, type, holds} <- [
+      {SdmapCore.Test.Boxes, "boxes", %{"a.Box" => "one"}},
+      {SdmapCore.Test.MoreBoxes, "more_boxes", %{"a.Box" => "many", "a.List" => "many"}}
+    ] do
+  defmodule module do
+    @moduledoc false
+    # Says what generic types hold, for each artifact.
+    @behaviour SdmapSdk.Analyzer
+    alias SdmapSdk.{Analyzer.Contribution, Enrichment}
+
+    @type_name type
+    @containers Map.new(holds, fn {name, holds} -> {name, %{"holds" => holds}} end)
+
+    @impl true
+    def type, do: @type_name
+    @impl true
+    def sdk_version, do: "0.1.0"
+    @impl true
+    def requires, do: ["fake"]
+    @impl true
+    def provides, do: ["artifact.containers"]
+    @impl true
+    def reads, do: ["artifact"]
+    @impl true
+    def validate_options(_), do: :ok
+
+    @impl true
+    def analyze(input) do
+      enrichments =
+        for %{type: "artifact"} = e <- input.elements,
+            do: Enrichment.new(e.id, attributes: %{"containers" => @containers})
+
+      {:ok, %Contribution{enrichments: enrichments}}
+    end
+  end
+end

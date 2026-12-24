@@ -409,6 +409,9 @@ defmodule SdmapCli.Diagram do
           |> Enum.map(&Index.element(index, &1.from))
           |> Enum.reject(&is_nil/1)
           |> Enum.min_by(& &1.id, fn -> nil end)
+
+        {:container, name} ->
+          Index.containers(index)[name]
       end,
       element: &Index.element(index, &1)
     }

@@ -1760,6 +1760,26 @@ defmodule SdmapSpring.AnalyzerTest do
     end
   end
 
+  test "says what a ResponseEntity holds, where the code names one" do
+    containers = fn input ->
+      for %{attributes: %{"containers" => c}} <- analyze(input).enrichments, do: c
+    end
+
+    input = input()
+    assert containers.(input) == []
+
+    type = "org.springframework.http.ResponseEntity"
+
+    elements =
+      for e <- input.elements do
+        if e.type == "function",
+          do: %{e | attributes: Map.put(e.attributes, "generic_returns", type <> "<a.Pet>")},
+          else: e
+      end
+
+    assert containers.(%{input | elements: elements}) == [%{type => %{"holds" => "one"}}]
+  end
+
   test "marks Spring classes and methods through enrichments" do
     c = analyze(input())
     n = names(c)
