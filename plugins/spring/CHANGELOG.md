@@ -22,6 +22,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- More of what a Spring event listener returns is published. Where the
+  declared return type says nothing (`Object`, `Object[]`, `List<Object>`),
+  the listener publishes the classes of the objects that its code creates
+  and returns, also as the elements of an array or of a collection built
+  in place (`List.of(…)`, `Set.of(…)`, `Arrays.asList(…)`), with
+  `heuristic: true` unless there is one such object. A listener that
+  returns a `CompletableFuture`, a `CompletionStage`, a `Mono` or a `Flux`
+  publishes the class the type yields. Before, these events had no
+  publisher, and a returned future or reactive type got a channel of its
+  own class, which nobody listens to; `Void` no longer gets one either.
+- A publisher that publishes its parameter is followed five levels of
+  callers up instead of three. Every caller of the publisher itself
+  counts as before; above that, the numbers of callers of the levels,
+  multiplied, may reach 2500 (before: 50 on each of two levels).
 - The domain events of Spring Data are published where the aggregate is
   saved. The methods of a repository that the map has and that Spring
   Data publishes for (`save…`, `delete`, `deleteAll`, `deleteInBatch`,

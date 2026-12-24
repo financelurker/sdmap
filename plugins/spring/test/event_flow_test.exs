@@ -149,46 +149,63 @@ defmodule SdmapSpring.EventFlowTest do
            ]
   end
 
-  test "callers are followed three levels up, past a method that calls itself" do
+  test "callers are followed five levels up, past a method that calls itself" do
     bus = class("Bus")
     publish = publisher(bus)
     a = class("A")
 
-    pass = fn name, callee ->
-      call(callee.key, [parameter()], %{"line" => 2}) |> then(&{name, &1})
+    relay = fn name, callee, more ->
+      method(a, name <> "(Ljava/lang/Object;)V", [
+        call(callee.key, [parameter()], %{"line" => 2}) | more
+      ])
     end
 
-    relay = fn {name, call}, more -> method(a, name <> "(Ljava/lang/Object;)V", [call | more]) end
-
-    one = relay.(pass.("one", publish), [])
+    one = relay.("one", publish, [])
     # `two` also calls itself with its parameter.
     two_key = a.key <> "#two(Ljava/lang/Object;)V"
-    two = relay.(pass.("two", one), [call(two_key, [parameter()], %{"line" => 3})])
-    three = passing(a, "three()V", two, "Paid", 4)
-    far = relay.(pass.("far", two), [])
-    four = passing(a, "four()V", far, "Placed", 5)
+    two = relay.("two", one, [call(two_key, [parameter()], %{"line" => 3})])
+    three = relay.("three", two, [])
+    four = relay.("four", three, [])
+    five = passing(a, "five()V", four, "Paid", 4)
+    far = relay.("far", four, [])
+    six = passing(a, "six()V", far, "Placed", 5)
 
-    assert sites([bus, publish, a, one, two, three, far, four], publish) == [
+    assert sites([bus, publish, a, one, two, three, four, five, far, six], publish) == [
              {"A#far(Ljava/lang/Object;)V", 2, nil, false},
-             {"A#three()V", 4, "Paid", true}
+             {"A#five()V", 4, "Paid", true}
            ]
   end
 
-  test "above the first level, a method with many callers is not followed" do
+  test "above the first level, the callers of all levels together are bounded" do
     bus = class("Bus")
     publish = publisher(bus)
 
-    relay =
-      method(bus, "relay(Ljava/lang/Object;)V", [call(publish.key, [parameter()], %{"line" => 2})])
+    relay = fn name, callee ->
+      method(bus, name <> "(Ljava/lang/Object;)V", [
+        call(callee.key, [parameter()], %{"line" => 2})
+      ])
+    end
 
+    first = relay.("first", publish)
     a = class("A")
     direct = for i <- 1..51, do: passing(a, "direct#{i}()V", publish, "Paid", i)
-    behind = for i <- 1..51, do: passing(a, "behind#{i}()V", relay, "Placed", i)
-    found = sites([bus, publish, relay, a] ++ direct ++ behind, publish)
+    # 51 methods call `first` and 50 methods call each of them: 2550 ways.
+    second = for i <- 1..51, do: relay.("second#{i}", first)
 
-    assert length(found) == 52
-    assert {"Bus#relay(Ljava/lang/Object;)V", 2, nil, false} in found
+    third =
+      for {callee, i} <- Enum.with_index(second),
+          j <- 1..50,
+          do: passing(a, "third#{i}x#{j}()V", callee, "Placed", j)
+
+    found = sites([bus, publish, first, a] ++ direct ++ second ++ third, publish)
+
+    assert length(found) == 102
     assert Enum.count(found, &match?({_, _, "Paid", true}, &1)) == 51
+    assert Enum.count(found, &match?({"Bus#second" <> _, 2, nil, false}, &1)) == 51
+
+    # With one caller of `first` less, there are 2500 ways.
+    found = sites([bus, publish, first, a] ++ direct ++ tl(second) ++ third, publish)
+    assert Enum.count(found, &match?({"A#third" <> _, _, "Placed", true}, &1)) == 2500
   end
 
   test "the result of a call on a parameter is what the lambda of the caller returns" do
@@ -232,5 +249,68 @@ defmodule SdmapSpring.EventFlowTest do
                {"A#byRelay()V", 7, "Sent", true},
                {"A#value()V", 8, nil, false}
              ]
+  end
+
+  # What `returned/3` finds for a method with these nodes, without the package.
+  defp returned(nodes, elements?, more \\ []) do
+    a = class("A")
+    m = method(a, "next()Ljava/lang/Object;", nodes)
+    artifact = Element.new("artifact", "app", "app")
+    java = Java.index(artifact, [artifact, a, m | more])
+
+    for {class, sure} <- EventFlow.returned(EventFlow.context(java, %{}), m, elements?),
+        do: {String.replace(class, @p, ""), sure}
+  end
+
+  test "a method returns the objects it creates, or gets from a method of the map" do
+    assert returned([create("Placed"), returns(at(0))], false) == [{"Placed", true}]
+    assert returned([create("Placed"), returns(at(0))], true) == []
+    assert returned([returns(parameter())], false) == []
+
+    either = [create("Placed"), create("Paid"), returns(%{"one_of" => [at(0), at(1)]})]
+    assert returned(either, false) == [{"Paid", false}, {"Placed", false}]
+
+    two = [create("Placed"), returns(at(0)), create("Paid"), returns(at(2))]
+    assert returned(two, false) == [{"Paid", false}, {"Placed", false}]
+
+    b = class("B")
+    make = method(b, "make()Ljava/lang/Object;", [create("Sent"), returns(at(0))])
+    called = [call(make.key, [], %{}), returns(at(0))]
+    assert returned(called, false, [b, make]) == [{"Sent", true}]
+  end
+
+  test "the elements of an array or of a collection built in place are returned" do
+    filled = [create("Placed"), create("Paid"), returns(%{"computed" => [at(0), at(1)]})]
+    assert returned(filled, true) == [{"Paid", true}, {"Placed", true}]
+    assert returned(filled, false) == []
+
+    of = fn key, from ->
+      [create("Placed"), create("Paid"), call(key, from, %{}), returns(at(2))]
+    end
+
+    list =
+      of.("java.util.List#of(Ljava/lang/Object;Ljava/lang/Object;)Ljava/util/List;", [
+        at(0),
+        at(1)
+      ])
+
+    assert returned(list, true) == [{"Paid", true}, {"Placed", true}]
+
+    many =
+      of.("java.util.Arrays#asList([Ljava/lang/Object;)Ljava/util/List;", [
+        %{"computed" => [at(0), at(1)]}
+      ])
+
+    assert returned(many, true) == [{"Paid", true}, {"Placed", true}]
+
+    mono =
+      of.("reactor.core.publisher.Mono#just(Ljava/lang/Object;)Lreactor/core/publisher/Mono;", [
+        %{"one_of" => [at(0), at(1)]}
+      ])
+
+    assert returned(mono, true) == [{"Paid", false}, {"Placed", false}]
+
+    other = of.("java.util.Optional#of(Ljava/lang/Object;)Ljava/util/Optional;", [at(0)])
+    assert returned(other, true) == []
   end
 end
