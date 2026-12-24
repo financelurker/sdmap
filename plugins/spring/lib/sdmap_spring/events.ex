@@ -893,6 +893,49 @@ defmodule SdmapSpring.Events do
     end
   end
 
+  @application_event "org.springframework.context.ApplicationEvent"
+  @every [@application_event, "java.lang.Object"]
+  @roots ~w(java.lang.Object java.lang.Record java.lang.Enum)
+
+  @doc """
+  Whether a listener of the class `listener` hears an event with the
+  super types `above` (`super_types/2`): an event of its class or of a
+  class below it. Spring wraps an event that is no `ApplicationEvent` (a
+  payload) into a `PayloadApplicationEvent`, so a listener of
+  `ApplicationEvent` hears every event, as one of `Object` does, and a
+  listener of `PayloadApplicationEvent` without a payload class hears
+  every payload: a class whose super types the map knows up to `Object`,
+  with no `ApplicationEvent` among them. `listener` is what `hearing/1`
+  gives; one that is `{:only, class}` hears its class and those below.
+  """
+  @spec heard?(String.t() | {:only, String.t()}, [String.t()]) :: boolean()
+  def heard?({:only, class}, above), do: class in above
+
+  def heard?(listener, above) do
+    listener in above or listener in @every or
+      (listener == @payload and @application_event not in above and
+         Enum.any?(above, &(&1 in @roots)))
+  end
+
+  @doc """
+  What a listener hears by (`heard?/2`): its event class. Where that
+  class is only what is left of a type parameter (`E` or
+  `PayloadApplicationEvent<E>` that no class below binds), Spring hands
+  the listener what its bean is declared for, which the map does not
+  know: `{:only, class}`, so that it is no listener of every event.
+  """
+  @spec hearing(map()) :: String.t() | {:only, String.t()}
+  def hearing(%{event: event, method: m}) when event in [@application_event, @payload] do
+    {raw, arguments} =
+      Java.type_arguments(List.last(m.attributes["generic_parameters"] || []) || "")
+
+    if Enum.any?([raw | arguments], &variable?/1), do: {:only, event}, else: event
+  end
+
+  def hearing(l), do: l.event
+
+  defp variable?(type), do: type != "" and not String.contains?(type, ".") and type != "?"
+
   @doc """
   The super types of an event class as far as the map knows them: the
   class itself, the classes and interfaces of the map above it, and the

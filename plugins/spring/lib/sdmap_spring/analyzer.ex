@@ -90,7 +90,9 @@ defmodule SdmapSpring.Analyzer do
       where the class is a declared type or one of several, and the source
       `lines`) and `listens` links (`synchronous`, `phase`, `condition`);
       a listener also listens on the channels of the published subtypes of
-      its event class, and with `heuristic: true` on the channel of each
+      its event class (one of `ApplicationEvent` or of `Object` on every
+      channel, one of `PayloadApplicationEvent` without a payload class on
+      those of the payloads), and with `heuristic: true` on the channel of each
       class above it that is published as a declared type, also where
       another `jar` source of its application publishes. Warning
       `unresolved_event_type` for a `publishEvent` whose event class is
@@ -545,8 +547,9 @@ defmodule SdmapSpring.Analyzer do
         {namespace, channel, event, supers, open?} <- t.published,
         namespace in s.namespaces,
         {method, class, attributes, above} <- s.listeners,
-        class in supers or (open? and event in above) do
-      heuristic = if class in supers, do: %{}, else: %{"heuristic" => true}
+        sure <- [Events.heard?(class, supers)],
+        sure or (open? and event in above) do
+      heuristic = if sure, do: %{}, else: %{"heuristic" => true}
       Link.new("listens", method, channel, Map.merge(attributes, heuristic))
     end
   end
@@ -1530,7 +1533,8 @@ defmodule SdmapSpring.Analyzer do
   # artifact belongs to (`SdmapSql.homes/2`), as an element of that
   # application: a module and the application that bundles it meet there.
   # A listener listens on the channel of its event class and of every
-  # published event class below it, and as a heuristic on the channel of
+  # published event class below it (`Events.heard?/2`: one of every event
+  # also on those of payloads), and as a heuristic on the channel of
   # every class above that is published as a declared type.
   # `heard_across/1` does the same between the sources, with the last part
   # of the result.
@@ -1550,8 +1554,9 @@ defmodule SdmapSpring.Analyzer do
 
     listened =
       for l <- listeners,
+          by <- [Events.hearing(l)],
           event <- [
-            l.event | for(e <- published, l.event in Map.fetch!(supers, e), do: e)
+            l.event | for(e <- published, Events.heard?(by, Map.fetch!(supers, e)), do: e)
           ],
           uniq: true,
           do: {event, l}
@@ -1646,7 +1651,8 @@ defmodule SdmapSpring.Analyzer do
       namespaces: for({{namespace, _event}, _channel} <- channels, uniq: true, do: namespace),
       listeners:
         for l <- listeners do
-          {l.method.id, l.event, listen_attributes(l), Events.super_types(java, l.event)}
+          {l.method.id, Events.hearing(l), listen_attributes(l),
+           Events.super_types(java, l.event)}
         end,
       published:
         for {{namespace, event}, %{id: id}} <- Enum.sort(channels), id in reached do

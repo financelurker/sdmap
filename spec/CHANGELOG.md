@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- A listener of `ApplicationEvent`, and one of `PayloadApplicationEvent`
+  without a payload class, also `listens` on the `spring_event` channels
+  of payloads: Spring hands them a payload wrapped in a
+  `PayloadApplicationEvent`.
 - The address of a `spring_event` channel names a generic event class
   with its type argument where Spring delivers the event by that
   argument, such as
