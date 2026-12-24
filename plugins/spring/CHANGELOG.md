@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Event listeners are found where the annotation is not on the method
+  that runs. A method that overrides or implements a method with
+  `@EventListener` (or `@TransactionalEventListener`,
+  `@ApplicationModuleListener`) of a super class or an interface listens,
+  as in Spring; before, the `listens` link was on the annotated method,
+  and the effects of the bean's own method were missing. A listener
+  whose parameter is a type parameter of its class (`Handler<T>` with
+  `handle(T)`, also `ApplicationListener<E>` through a generic base
+  class) listens to the classes that the concrete classes below bind it
+  to; before, it listened to `Object` or `ApplicationEvent`, so it was
+  missing at its own events and possible at many others. An abstract
+  method, and the bridge method that the compiler adds below a generic
+  method (it carries the annotations of the real one), no longer listen.
 - The `@Node` classes of Spring Data Neo4j are entities (`stored_as`).
 - Says that a `ResponseEntity` and an `HttpEntity` wrap one value, in the
   attribute `containers` of the artifact.

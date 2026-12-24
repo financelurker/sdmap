@@ -119,11 +119,12 @@ defmodule SdmapSpring.Daos do
   # of the generic class itself, and by the type of a field of the
   # caller's class.
   defp bindings(java, caller, owner, implementers) do
-    own = for {base, _} = pair <- lineage(java, class_of(caller)), base.key == owner, do: pair
+    own =
+      for {base, _} = pair <- Java.lineage(java, class_of(caller)), base.key == owner, do: pair
 
     for(
       receiver <- [owner | Map.get(implementers, owner, [])],
-      pair <- lineage(java, receiver),
+      pair <- Java.lineage(java, receiver),
       do: pair
     ) ++
       own ++ field_bindings(java, caller, owner, implementers)
@@ -174,31 +175,6 @@ defmodule SdmapSpring.Daos do
     do: Map.new(Enum.zip(params, args))
 
   defp zip_params(_params, _args), do: %{}
-
-  # The super classes of a class that the map knows, each with its type
-  # parameters bound to the arguments the class below gives them.
-  defp lineage(java, key), do: lineage(java, java.types[key], %{}, 0)
-
-  defp lineage(_java, nil, _bound, _depth), do: []
-  defp lineage(_java, _class, _bound, depth) when depth > @max_depth, do: []
-
-  defp lineage(java, class, bound, depth) do
-    super = class.attributes["generic_super"] || class.attributes["super"]
-
-    case super && java.types[raw(super)] do
-      nil ->
-        []
-
-      base ->
-        {_raw, args} = Java.type_arguments(super)
-        args = Enum.map(args, &Map.get(bound, &1, &1))
-        params = base.attributes["type_parameters"] || []
-        bound = Map.new(params, &{&1, nil}) |> Map.merge(Map.new(Enum.zip(params, args)))
-        [{base, bound} | lineage(java, base, bound, depth + 1)]
-    end
-  end
-
-  defp raw(type), do: type |> Java.type_arguments() |> elem(0)
 
   # The tables of the first type argument of the base that is an entity.
   defp entity_tables(entities, base, bound) do
