@@ -77,6 +77,43 @@ defmodule SdmapSpring.EventsTest do
     refute Enum.any?(publishes, fn {from, _, _} -> String.contains?(from, "#forward(") end)
   end
 
+  test "a listens link names the beans that inherit its listener method" do
+    annotation = &%{"type" => "org.springframework." <> &1, "values" => %{}}
+
+    unit = fn name, attributes ->
+      defaults = %{"kind" => "class", "access" => [], "annotations" => [], "interfaces" => []}
+      Element.new("unit", "app", @n <> name, attributes: Map.merge(defaults, attributes))
+    end
+
+    base = unit.("Base", %{"access" => ["abstract"]})
+    bean = %{"super" => base.key, "annotations" => [annotation.("stereotype.Component")]}
+
+    on =
+      Element.new("function", "app", base.key <> "#on(Lio/sdmap/events/order/OrderPlaced;)V",
+        parent: base.id,
+        attributes: %{
+          "kind" => "method",
+          "access" => [],
+          "annotations" => [annotation.("context.event.EventListener")]
+        }
+      )
+
+    more = [base, on, unit.("First", bean), unit.("Second", bean)]
+    {c, n} = analyze(events_elements() ++ more)
+
+    assert {on.key, channel(@o <> "OrderPlaced"),
+            %{"synchronous" => true, "beans" => [@n <> "First", @n <> "Second"]}} in links(
+             c,
+             n,
+             "listens"
+           )
+
+    # A listener of its own class alone names none.
+    refute Enum.any?(links(c, n, "listens"), fn {from, _to, attributes} ->
+             from != on.key and is_map_key(attributes, "beans")
+           end)
+  end
+
   test "a method that publishes its parameter leaves the event to its callers" do
     {c, n} = analyze()
     publishes = links(c, n, "publishes")

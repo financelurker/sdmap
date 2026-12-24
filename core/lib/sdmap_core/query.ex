@@ -773,11 +773,12 @@ defmodule SdmapCore.Query do
     known? = &(known?.(&1) and aspects.resolve.(&1) == [])
 
     for link <- Index.steps(index, method.id),
-        only = only(index, link),
+        sure = sure(index, link),
         {l, t, dispatch} <- onward(link, method, index, aspects, known?),
         l.type in ["calls", "intercepts"] or l.type in @effect_links,
         t != nil,
-        do: {l, t, (dispatch and only != [t.id]) or l.attributes["handed"] == true or failing?(l)}
+        do:
+          {l, t, (dispatch and t.id not in sure) or l.attributes["handed"] == true or failing?(l)}
   end
 
   # Code that intercepts a place only where it fails (rule 7) may run there.
@@ -855,12 +856,17 @@ defmodule SdmapCore.Query do
     |> Enum.sort()
   end
 
-  # The methods that a dispatched call reaches, as far as the map proves
-  # it: where it is one alone, the call reaches it for sure.
-  defp only(index, %Link{type: "calls", attributes: %{"dispatch" => true}} = link),
-    do: Index.reaches(index, link.from, link.to) || []
+  # The methods that a dispatched call reaches for sure, as far as the map
+  # proves it: the one it reaches alone, or those it runs for each bean
+  # that its method is entered on.
+  defp sure(index, %Link{type: "calls", attributes: %{"dispatch" => true}} = link) do
+    case Index.reaches(index, link.from, link.to) do
+      [one] -> [one]
+      _ -> Index.certain(index, link.from, link.to)
+    end
+  end
 
-  defp only(_index, _link), do: []
+  defp sure(_index, _link), do: []
 
   # Whether the dispatched call of the link may reach every method that
   # overrides or implements the called one: the index does not name those

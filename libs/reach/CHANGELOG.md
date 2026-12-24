@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Dispatch.certain/2`: the methods that the calls on `this`
+  of a method reach for sure, where each `exposes`, `listens` and
+  `handles` link of the method names the `beans` it is called on and no
+  call of the map leads to it. The method then runs once for each bean,
+  and a call on `this` runs the method of each of their classes.
 - `SdmapReach.Dispatch` lets a bean that represents several classes run
   the methods of each of them: where a call may be made on one of them
   (a bean of the injection point, the receiver or a class below it), the

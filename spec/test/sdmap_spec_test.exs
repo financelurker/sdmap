@@ -470,6 +470,30 @@ defmodule SdmapSpecTest do
       assert [{"/links/0/attributes/calls", _} | _] = with_calls.([a])
     end
 
+    test "check the beans that an entry is called on" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+
+      with_beans = fn type, beans ->
+        link = %{calls | "type" => type, "attributes" => %{"beans" => beans}}
+
+        case SdmapSpec.validate(:map, %{map | "links" => [link | rest]}) do
+          :ok -> []
+          {:error, errors} -> for {"/links/0/attributes/beans" <> _, _} = e <- errors, do: e
+        end
+      end
+
+      assert with_beans.("listens", ["com.example.First", "com.example.Second"]) == []
+
+      assert [{"/links/0/attributes/beans", "must be sorted"}] =
+               with_beans.("listens", ["com.example.Second", "com.example.First"])
+
+      assert [{"/links/0/attributes/beans", _} | _] = with_beans.("exposes", ["a.B", "a.B"])
+      assert [{"/links/0/attributes/beans", _} | _] = with_beans.("handles", [])
+      assert [{"/links/0/attributes/beans", _} | _] = with_beans.("listens", "a.B")
+      assert with_beans.("calls", ["b", "a"]) == []
+    end
+
     test "check the graph data of datasets" do
       map = example(:map)
       contract = SdmapSpec.Contract.attribute("data", "neo4j", "a:b", "(:Movie)")

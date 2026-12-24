@@ -48,6 +48,8 @@ defmodule SdmapCore.Query.Index do
         call of `to` in the method `from` may reach, where that is known
         (see `SdmapCore.Query.Dispatched`), and `{{:reaching, id}, ids}`:
         the methods with such a call that may reach the method,
+      * `{{:certain, from, to}, ids}`: the methods that such a call
+        reaches for sure, where the method is entered on several beans,
       * `{{:contract, contract_id}, ids}`: contracts of the contract id,
         sorted by id,
       * `{{:places, id}, ids}`: where the code `id` intercepts (see
@@ -132,6 +134,7 @@ defmodule SdmapCore.Query.Index do
   # The rows, the sorted ids and the search of an index.
   defp rows(elements, links, extra) do
     elements = sorted(elements, & &1.id)
+    certain = Dispatched.certain(links)
     {links, reaches} = Dispatched.split(links)
     links = sorted(links, &{&1.from, &1.type, &1.to})
     by_id = Map.new(elements, &{&1.id, &1})
@@ -147,7 +150,7 @@ defmodule SdmapCore.Query.Index do
       groups(:in, Enum.group_by(known, & &1.to)),
       refs(elements),
       chain(elements, known, by_id),
-      reach_rows(reaches, for({{:shadow, id}, shown} <- extra, into: %{}, do: {id, shown})),
+      reach_rows(reaches, certain, for({{:shadow, id}, s} <- extra, into: %{}, do: {id, s})),
       {:containers, SdmapSdk.Containers.all(elements)},
       {:entries, entries},
       for(
@@ -165,11 +168,9 @@ defmodule SdmapCore.Query.Index do
 
   # What the dispatched calls reach, as the index shows the methods (the
   # element that shadows each), and the other way round.
-  defp reach_rows(reaches, shadows) do
-    forward =
-      for {{from, to}, ids} <- reaches,
-          do:
-            {{from, to}, ids |> Enum.map(&Map.get(shadows, &1, &1)) |> Enum.uniq() |> Enum.sort()}
+  defp reach_rows(reaches, certain, shadows) do
+    shown = fn ids -> ids |> Enum.map(&Map.get(shadows, &1, &1)) |> Enum.uniq() |> Enum.sort() end
+    forward = for {{from, to}, ids} <- reaches, do: {{from, to}, shown.(ids)}
 
     backward =
       for({{from, _to}, ids} <- forward, id <- ids, do: {id, from})
@@ -177,6 +178,7 @@ defmodule SdmapCore.Query.Index do
 
     [
       for({{from, to}, ids} <- forward, do: {{:reaches, from, to}, ids}),
+      for({{from, to}, ids} <- certain, do: {{:certain, from, to}, shown.(ids)}),
       for({id, froms} <- backward, do: {{:reaching, id}, froms |> Enum.uniq() |> Enum.sort()})
     ]
   end
@@ -487,6 +489,13 @@ defmodule SdmapCore.Query.Index do
   """
   @spec reaches(t(), String.t(), String.t()) :: [String.t()] | nil
   def reaches(index, from, to), do: lookup(index, {:reaches, from, to}, nil)
+
+  @doc """
+  The ids of the methods that the dispatched call of the method `to` in
+  the method `from` reaches for sure, as the index shows them, sorted.
+  """
+  @spec certain(t(), String.t(), String.t()) :: [String.t()]
+  def certain(index, from, to), do: lookup(index, {:certain, from, to}, [])
 
   @doc """
   The ids of the methods with a dispatched call that `reaches/3` says may

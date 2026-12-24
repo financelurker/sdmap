@@ -81,6 +81,9 @@ defmodule SdmapReach.Dispatch do
   @typedoc "A target: the class of the object (nil for a lambda) and the method that runs."
   @type target :: {Element.t() | nil, Element.t()}
 
+  # The links along which code is entered from outside.
+  @entries ["exposes", "listens", "handles"]
+
   # Nodes that end the evaluation of the call's receiver, walking back.
   @boundaries ["decision", "merge", "return", "throw", "initial"]
 
@@ -355,6 +358,48 @@ defmodule SdmapReach.Dispatch do
       {target.id, targets(index, target, node, caller)}
     end
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  @doc """
+  The methods that the dispatched calls on `this` of a method reach for
+  sure, by the ids of the calling and the called method, sorted. Where
+  each `exposes`, `listens` and `handles` link of a method names the
+  `beans` it is called on and no `calls` link leads to the method
+  (directly, or dispatched to a method it overrides or implements), it
+  runs once on an object of each class that all these links name. A call
+  on `this` then runs the method of each of them, though one object runs
+  one alone.
+  """
+  @spec certain(t(), [SdmapSdk.Link.t()]) :: %{{String.t(), String.t()} => [String.t()]}
+  def certain(index, links) do
+    entered =
+      links
+      |> Enum.filter(&(&1.type in @entries))
+      |> Enum.group_by(& &1.from, & &1.attributes["beans"])
+      |> Enum.filter(fn {_id, lists} -> Enum.all?(lists, &is_list/1) end)
+
+    called = if entered == [], do: nil, else: called(index, links)
+
+    for {id, [first | rest]} <- entered,
+        not MapSet.member?(called, id),
+        %Element{} = caller <- [index.by_id[id]],
+        beans = Enum.filter(first, fn key -> Enum.all?(rest, &(key in &1)) end),
+        {target, _node} <- this_calls(caller, index.functions),
+        methods = Enum.reject(Map.get(index.implementations, target.id, [target]), &lambda?/1),
+        [_ | _] = found <- [exactly(index, beans, impls([], methods))],
+        into: %{} do
+      {{id, target.id}, found |> Enum.map(&elem(&1, 1).id) |> Enum.uniq() |> Enum.sort()}
+    end
+  end
+
+  # The ids of the methods that a `calls` link leads to, with those that
+  # a dispatched one may run instead.
+  defp called(index, links) do
+    for %{type: "calls", to: to, attributes: a} <- links,
+        below = if(a["dispatch"] == true, do: Map.get(index.implementations, to, []), else: []),
+        id <- [to | Enum.map(below, & &1.id)],
+        into: MapSet.new(),
+        do: id
   end
 
   @doc """

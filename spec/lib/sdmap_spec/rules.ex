@@ -49,6 +49,8 @@ defmodule SdmapSpec.Rules do
       each once.
     * The `clients` of a `requests` or `publishes` link, if given, are
       sorted, each once.
+    * The `beans` of an `exposes`, `listens` or `handles` link, if given,
+      are sorted, each once.
     * A `carries` link leads from an `operation` to a `data_type`, with a
       `role`, from a `dataset` to a `data_type`, without attributes, or
       from an `interaction` to a `unit` or `data_type`, with `input` or
@@ -288,7 +290,7 @@ defmodule SdmapSpec.Rules do
   # calls of each method that serves an entry, by id.
   defp lines_errors(links) do
     for {link, index} <- Enum.with_index(links),
-        {path, list} <- sorted_lists(link),
+        {path, list} <- sorted_lists(link) ++ beans(link),
         is_list(list),
         list != Enum.sort(list),
         do: {"/links/#{index}/attributes/#{path}", "must be sorted"}
@@ -303,6 +305,13 @@ defmodule SdmapSpec.Rules do
        do: for({id, list} <- Enum.sort(calls), id?(id), do: {"calls/#{id}", list})
 
   defp sorted_lists(_link), do: []
+
+  # The classes of the objects an entry is called on.
+  defp beans(%{"type" => type, "attributes" => %{"beans" => beans}})
+       when type in ["exposes", "listens", "handles"],
+       do: [{"beans", beans}]
+
+  defp beans(_link), do: []
 
   # The calls of an entry link are keyed by the ids of methods.
   defp calls_errors(links) do

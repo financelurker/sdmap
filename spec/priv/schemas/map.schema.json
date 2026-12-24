@@ -694,7 +694,8 @@
                   "calls": {
                     "type": "object",
                     "additionalProperties": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/id"}}
-                  }
+                  },
+                  "beans": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}}
                 }
               }
             }

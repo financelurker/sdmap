@@ -1702,7 +1702,8 @@ defmodule SdmapSpring.Analyzer do
       "synchronous" => if(listener.synchronous, do: true),
       "phase" => listener.phase,
       "condition" => listener.condition,
-      "heuristic" => if(listener.heuristic, do: true)
+      "heuristic" => if(listener.heuristic, do: true),
+      "beans" => listener[:beans]
     })
   end
 
