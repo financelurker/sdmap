@@ -52,4 +52,17 @@ public class OrderService {
     public void forwardAll(java.util.List<Object> events) {
         events.forEach(publisher::publishEvent);
     }
+
+    /** An event made from its class object; nothing else names its class. */
+    public void restore() {
+        publisher.publishEvent(make(OrderShipped.class));
+    }
+
+    private static <T> T make(Class<T> type) {
+        try {
+            return type.getDeclaredConstructor().newInstance();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 }

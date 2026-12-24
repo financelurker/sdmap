@@ -771,7 +771,8 @@ defmodule SdmapSpring.Events do
 
   # What a call publishes: the classes of its argument where it comes from,
   # each at the method that passes it. If that leaves a place open, also
-  # what the bytecode before the call says about the argument.
+  # what the bytecode before the call says about the argument; and if that
+  # says nothing either, the classes that the open places guess.
   defp published(flow, element, argument) do
     node = Java.call_node(element, argument)
     sites = if node, do: EventFlow.sites(flow, element, node, 0), else: []
@@ -779,8 +780,16 @@ defmodule SdmapSpring.Events do
 
     if followed != [] and length(followed) == length(sites),
       do: followed,
-      else: followed ++ [declared(element, argument, sites != [])]
+      else: followed ++ guessed(declared(element, argument, sites != []), sites)
   end
+
+  defp guessed({:unresolved, _method, _line} = open, sites) do
+    blank = Enum.filter(sites, &(&1.class == nil))
+    found = followed(for %{guess: class} = s <- blank, do: %{s | class: class})
+    if found != [] and length(found) == length(blank), do: found, else: found ++ [open]
+  end
+
+  defp guessed(found, _sites), do: [found]
 
   # The bytecode shows the type of the last argument, which is the event
   # of a call with one parameter. It reads the instructions in order, so
