@@ -6,6 +6,9 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
 
   import SdmapBeamAnalyzer.TestHelper
 
+  doctest SdmapBeamAnalyzer.Otp
+  doctest SdmapBeamAnalyzer.Resources
+
   alias SdmapBeamAnalyzer.Analyzer
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.CanonicalJson
@@ -342,6 +345,7 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
 
     assert kinds == %{
              "Greeter" => "behaviour",
+             "Greeter.Banner" => "module",
              "Greeter.Hello" => "module",
              "Greeter.Point" => "struct",
              "Greeter.Failure" => "exception",
@@ -488,6 +492,65 @@ defmodule SdmapBeamAnalyzer.AnalyzerTest do
     {:ok, c} = Analyzer.analyze(input(files))
 
     assert %{name: "a.json"} = by_key(c, "data_type", "json_schema greeter/priv/a.json")
+  end
+
+  test "turns the files of priv/ into resource files, which the modules that embed them read" do
+    files = Map.put(files(release()), "lib/kernel-11.0.5/priv/lib/native.so", "native")
+    {:ok, c} = Analyzer.analyze(input(files))
+    greeter = by_key(c, "library", "path:lib/greeter-0.1.0")
+
+    assert for(e <- c.elements, e.type == "resource_file", do: {e.key, e.name, e.parent}) == [
+             {"greeter/priv/banner.txt", "priv/banner.txt", greeter.id},
+             {"greeter/priv/schemas/greeting.schema.json", "priv/schemas/greeting.schema.json",
+              greeter.id}
+           ]
+
+    banner = by_key(c, "resource_file", "greeter/priv/banner.txt")
+    bytes = files["lib/greeter-0.1.0/priv/banner.txt"]
+    assert banner.layers == ["resources"]
+
+    assert banner.attributes == %{
+             "path" => "lib/greeter-0.1.0/priv/banner.txt",
+             "size" => byte_size(bytes),
+             "sha256" => SdmapSpec.Id.digest(bytes),
+             "media_type" => "text/plain"
+           }
+
+    assert for(l <- c.links, l.type == "reads_resource", do: {l.from, l.to, l.attributes}) == [
+             {by_key(c, "unit", "Greeter.Banner").id, banner.id, %{"compile_time" => true}}
+           ]
+  end
+
+  test "links only the files below priv/ of the module's own application" do
+    banner = Element.new("resource_file", "app", "greeter/priv/banner.txt")
+    counter = %{name: "counter"}
+    greeter = %{name: "greeter"}
+
+    module = fn name, paths ->
+      %SdmapBeam.Module{
+        name: name,
+        language: :elixir,
+        kind: "module",
+        behaviours: [],
+        functions: [],
+        external_resources: paths
+      }
+    end
+
+    modules = [
+      {greeter,
+       module.("A", [
+         "/build/greeter/lib/../priv/banner.txt",
+         "/build/greeter/lib/a.ex",
+         "priv/missing.txt"
+       ])},
+      {counter, module.("B", ["/build/greeter/priv/banner.txt"])}
+    ]
+
+    assert [%Link{type: "reads_resource", to: to, attributes: %{"compile_time" => true}}] =
+             SdmapBeamAnalyzer.Resources.links(modules, [banner], "app")
+
+    assert to == banner.id
   end
 
   test "reports a release without applications" do

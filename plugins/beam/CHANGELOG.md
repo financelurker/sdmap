@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Each file that an application ships in `priv/` is a `resource_file`
+  under its library, with its `path`, `size`, `sha256` and `media_type`,
+  as the files of a Java archive are. A module that names such a file with
+  Elixir's `@external_resource` `reads_resource` it with
+  `compile_time: true`. The connector `otp_release` now delivers every
+  file of `priv/` of the applications that Erlang/OTP and Elixir do not
+  ship, and leaves out a file larger than 64 MiB with a warning instead of
+  failing.
+
 - The JSON schemas that an application ships in `priv/` are `data_type`s
   of the layer `json_schema`, as Protocol Buffers messages are for Java:
   each schema, each object or enum among its `$defs`, and each enum of

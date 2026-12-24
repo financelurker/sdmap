@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapFiles.media_type/1`: the media type of a resource file by its
+  extension, the table the `spring` analyzer used until now, so that the
+  `beam` analyzer gives the same types.
+
 - `SdmapFiles.trigger/4`: the `trigger` element of files arriving at a
   folder, with the same address and attributes as a dataset.
 

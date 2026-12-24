@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Resource files of OTP applications: each file in `priv/` of an
+  application of an OTP release is a `resource_file` under its `library`
+  (key `<application>/priv/<path>`). A `reads_resource` link may also lead
+  from a `unit` that read the file when it was compiled (Elixir's
+  `@external_resource`), with `compile_time: true`.
 - Data types of JSON schemas: a schema that an artifact ships, its
   object and enum definitions and the enums of their properties are
   `data_type`s of the layer `json_schema`, with an attribute

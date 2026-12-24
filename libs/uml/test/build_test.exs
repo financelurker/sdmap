@@ -1734,6 +1734,30 @@ defmodule SdmapUml.BuildTest do
     assert [%{element: "shipped"}] = find(library, "JSON schemas").children
   end
 
+  test "a library shows its resource files below the folder that all of them share" do
+    a = element("artifact", "release")
+    lib = element("library", "path:lib/web-1.0", parent: a.id, name: "web 1.0")
+
+    files =
+      for path <- ["priv/app/index.html", "priv/app/js/map.js", "priv/banner.txt"] do
+        element("resource_file", "web/" <> path, parent: lib.id, name: path)
+      end
+
+    [root] = Build.build([a, lib | files], [])
+    resources = root |> find("Libraries") |> find("web 1.0") |> find("Resources")
+    assert names(resources.children) == ["app", "banner.txt"]
+    app = find(resources, "app")
+    assert names(app.children) == ["js", "index.html"]
+    assert [%{stereotypes: ["file"], element: element}] = find(app, "js").children
+    assert element == Enum.at(files, 1).id
+
+    # Without a folder that all share, the names are the paths.
+    one = element("resource_file", "web/x.txt", parent: lib.id, name: "x.txt")
+    [root] = Build.build([a, lib, one | files], [])
+    resources = root |> find("Libraries") |> find("web 1.0") |> find("Resources")
+    assert names(resources.children) == ["priv", "x.txt"]
+  end
+
   test "data types are packed by the file that defines them, then by name" do
     a = element("artifact", "a.jar")
 

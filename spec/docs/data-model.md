@@ -79,7 +79,7 @@ leads in a circle.
 | `function` | Something code can call, such as a Java method or constructor; its `kind` says which | `unit` |
 | `config_property` | A configuration key the artifact defines or reads | `artifact` |
 | `template` | A view template contained in the artifact | `artifact` |
-| `resource_file` | Any other file contained in the artifact | `artifact` |
+| `resource_file` | Any other file contained in the artifact, such as a file in the `priv/` folder of an OTP application | `artifact`, or the `library` that holds it |
 | `component` | A unit of the application that a framework manages, such as a Spring bean; it [represents](#representation-and-views) the code it is made of | `artifact` |
 | `operation` | A [contract](#interaction-concepts-and-contracts) of the concept `call`: something code calls and gets an answer from, such as an HTTP method and path, served or requested by the artifact | `artifact` |
 | `channel` | A contract of the concept `message`: a channel of a messaging system, such as a Kafka topic or a JMS queue | `artifact` |
@@ -538,11 +538,20 @@ with an upper case letter is written with a leading `:`, such as
 | `unit` | the module name, such as `SdmapCore.Build` | `kind` (see below), `behaviours` (the modules named by its `behaviour` attributes, sorted), `fields` (of a `struct` or `exception`, see below), `source_file` (the path of the source file that the `Line` chunk records, left out if it is absolute) |
 | `function` | module name, `#`, function name, `/` and arity, such as `SdmapCore.Build#run/2` | `kind` (`function`, `macro`, `anonymous` or `callback`), `name`, `arity`, `access` (`["public"]` if the module exports it, else `["private"]`; `["private", "synthetic"]` for the body of an anonymous function, as for the body of a Java lambda), `line` (its first line, from the `Line` and `Code` chunks); for a callback `optional: true` if the behaviour declares it optional and `macro: true` for a macro callback |
 | `component` | the module name, as for its unit | `framework: "beam"`, `stereotypes` and `behaviours` (see below); layer `otp`; its `parent` is the artifact, and it `represents` the module's unit |
+| `resource_file` | the application, `/`, and the file's path in the application's folder, such as `sdmap_webmap/priv/app/index.html`, for each file in `priv/` of an application that Erlang/OTP or Elixir does not ship | `path` (the file's path in the release, such as `lib/sdmap_webmap-0.1.0/priv/app/index.html`), `size`, `sha256`, `media_type` (by its extension, as for Java resources); layer `resources`; its `parent` is the application's library |
 
 The public API of each application is its contracts of the technology
 [`beam`](technologies/beam.md): an `operation` under the artifact for
 each exported function, macro and callback that the compiler did not
 generate, which the function `exposes`.
+
+A module whose BEAM file names a file of `priv/` of its own application
+in its `external_resource` attribute (Elixir's `@external_resource`)
+`reads_resource` that file with `compile_time: true`: it read the file
+when it was compiled, such as to embed its content. The attribute holds
+the path on the machine that compiled the module; only its part from a
+folder `priv/` on is compared with the files of the application, and the
+rest does not reach the map.
 
 The `kind` of a unit follows from the functions that the module exports,
 in this order: `protocol` if it exports `__protocol__/1`;
@@ -1131,7 +1140,7 @@ these.
 | `references` | unit → unit it uses |
 | `injects` | unit → unit injected into it by a framework |
 | `reads_config` | unit or function → `config_property` |
-| `reads_resource` | function → `resource_file` of its artifact that it reads from the classpath, such as through `getResourceAsStream` or a `classpath:` location (structural, not a realization: the file is part of the artifact, not an interface to another system) |
+| `reads_resource` | function → `resource_file` of its artifact that it reads from the classpath, such as through `getResourceAsStream` or a `classpath:` location; unit → `resource_file` that its code was compiled from, such as a file that an Elixir module names with `@external_resource`, with `compile_time: true` (structural, not a realization: the file is part of the artifact, not an interface to another system) |
 | `renders` | function → `template` |
 | `exposes` | function or `db_routine` → `operation` it serves (realization, role `in`) |
 | `requests` | function → `operation` it calls (realization, role `out`); also a `ui_element` or `screen` → the `operation` that the browser or toolkit calls for it, such as the HTTP request of a form or a link |

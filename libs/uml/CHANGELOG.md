@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A library shows its resource files as a package "Resources", by their
+  paths in the library below the folder that all of them share, such as
+  `app/index.html` for the file `priv/app/index.html` of an OTP
+  application.
+
 - Data types of JSON schemas are a package "JSON schemas" and draw as
   classes with the stereotype `object` or `enumeration`; in a structure,
   a field whose `ref` names another data type is an association to it,

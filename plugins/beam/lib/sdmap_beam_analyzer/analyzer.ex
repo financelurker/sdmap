@@ -56,6 +56,10 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     * The JSON schemas an application ships in `priv/` give `data_type`s
       of the layer `json_schema` under its library, with their fields or
       values (`SdmapBeamAnalyzer.Schemas`).
+    * Each file an application ships in `priv/` is a `resource_file`
+      under its library, and a module that names it with
+      `@external_resource` `reads_resource` it, with `compile_time: true`
+      (`SdmapBeamAnalyzer.Resources`).
 
   A file that cannot be read is reported as a warning and left out; the
   rest of the release is still analyzed. A module whose code cannot be
@@ -65,16 +69,9 @@ defmodule SdmapBeamAnalyzer.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapBeam.{Atoms, Chunks, Code, Module, Term, TermText}
-  alias SdmapBeamAnalyzer.Schemas
+  alias SdmapBeamAnalyzer.{Otp, Resources, Schemas}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
-
-  # The applications that Erlang/OTP 29 and Elixir 1.20 ship.
-  @otp ~w(asn1 common_test compiler crypto debugger dialyzer diameter edoc
-          eex eldap elixir erl_interface erts et eunit ex_unit ftp iex inets
-          jinterface kernel logger megaco mix mnesia observer odbc os_mon
-          parsetools public_key reltool runtime_tools sasl snmp ssh ssl
-          stdlib syntax_tools tftp tools wx xmerl)
 
   @impl true
   def type, do: "beam"
@@ -95,12 +92,14 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       "function",
       "component",
       "data_type",
+      "resource_file",
       "depends_on",
       "calls",
       "implements",
       "overrides",
       "represents",
       "references",
+      "reads_resource",
       "exposes:beam",
       "operation:beam"
     ]
@@ -167,6 +166,10 @@ defmodule SdmapBeamAnalyzer.Analyzer do
     {apps, app_diags} = applications(keys, ctx)
     {modules, module_diags} = modules(keys, apps, ctx)
     {schemas, schema_diags} = Schemas.data_types(keys, apps, ctx.source, ctx.read)
+    resources = Resources.files(Enum.sort_by(source.items, & &1.key), apps, ctx.source)
+
+    reads_resource =
+      Resources.links(for({app, module, _} <- modules, do: {app, module}), resources, ctx.source)
 
     ctx = Map.put(ctx, :callbacks, callbacks(modules))
 
@@ -191,12 +194,13 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       elements:
         [artifact] ++
           Enum.map(apps, & &1.element) ++
-          namespaces ++ code ++ Enum.map(components, &elem(&1, 0)) ++ api ++ schemas,
+          namespaces ++
+          code ++ Enum.map(components, &elem(&1, 0)) ++ api ++ schemas ++ resources,
       links:
         depends_on(apps) ++
           calls(units, code, ctx) ++
           implements(units, code) ++
-          references(units) ++ Enum.map(components, &elem(&1, 1)) ++ exposes,
+          references(units) ++ Enum.map(components, &elem(&1, 1)) ++ exposes ++ reads_resource,
       diagnostics:
         release_diags ++ app_diags ++ module_diags ++ schema_diags ++ no_applications(apps, ctx)
     }
@@ -316,7 +320,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
       needs =
         Enum.uniq(atoms_of(props["applications"]) ++ atoms_of(props["included_applications"]))
 
-      otp? = name in @otp
+      otp? = Otp.app?(name)
 
       attributes =
         Map.reject(

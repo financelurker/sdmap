@@ -30,6 +30,7 @@ The elements follow the spec's
 | `function` | Each function and macro, exported (`access: ["public"]`) or not (`["private"]`), and the body of each anonymous function (`kind: "anonymous"`, `access: ["private", "synthetic"]` as a Java lambda body, named such as `fn 0 in run/2`), with its first line; and each callback of a behaviour (`kind: "callback"`, no code), unless the behaviour has a function of that name and arity |
 | `component` (layer `otp`) | Each module with a behaviour of an OTP process or application (`gen_server`, `gen_statem`, `gen_event`, `supervisor`, `application`, and Elixir's `GenServer`, `Supervisor`, `DynamicSupervisor`, `Application`) or a behaviour that the release defines, keyed and named by the module. It `represents` the module, as a Spring bean its class, and its `stereotypes` name the behaviours: `gen_server`, `supervisor`, `application`, or for a behaviour of the release the last part of its name, such as `analyzer` for `SdmapSdk.Analyzer` |
 | `data_type` (layer `json_schema`) | Each JSON schema that an application ships in `priv/` (a JSON object whose `$schema` names a draft of json-schema.org), each of its definitions in `$defs` that is an object or an enum, and each enum of their properties, under the application's library; attribute `json_schema` with the `file`, the `kind` (`object` or `enum`), the `fields` (`name`, `type`, `label`: `required`, `optional` or `repeated`, and `ref` to another data type) or the `values`. Conditions, patterns and bounds are left out |
+| `resource_file` (layer `resources`) | Each file that an application ships in `priv/`, keyed by the application and the file's path in it, such as `my_app/priv/static/app.js`, under the application's library, with its `path` in the release, `size`, `sha256` and `media_type` |
 
 The public API of each application is its contracts of the technology
 [`beam`](../../spec/docs/technologies/beam.md): an `operation` under the
@@ -40,6 +41,12 @@ Functions that the compiler generates, such as `__struct__/0`, are left
 out. Functions with `@doc false` count: `mix release` strips the
 documentation from the modules, so they cannot be told apart.
 `sdmap query entries --technology beam` lists the API.
+
+A module that names a file of `priv/` of its application with Elixir's
+`@external_resource`, as it does to embed the file when it is compiled,
+`reads_resource` that file with `compile_time: true`. Only the part of the
+recorded path from a folder `priv/` on is compared, so that the paths of
+the machine that built the release never reach the map.
 
 Each application gets a `depends_on` link to every application it needs
 that the release holds. Each unit `references` every other unit of the
@@ -84,9 +91,10 @@ configuration file:
 ```
 
 It reads only `releases/start_erl.data`, `releases/*/*.rel`,
-`lib/*/ebin/*.app|*.beam` and `lib/*/priv/**/*.json` (up to 16 folders
-deep), never the runtime or the other files of `priv/`. A symbolic link
-among them is an error; in `priv/`, one is skipped. The analyzer starts
+`lib/*/ebin/*.app|*.beam` and `lib/*/priv/**` (up to 16 folders deep) of
+the applications that Erlang/OTP and Elixir do not ship, never the
+runtime. A symbolic link among them is an error; in `priv/`, one is
+skipped, and a file larger than 64 MiB is left out with a warning. The analyzer starts
 on its own for every `otp_release` source; its only option is
 `control_flow` (see above).
 
