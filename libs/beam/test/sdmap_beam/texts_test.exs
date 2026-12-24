@@ -70,9 +70,11 @@ defmodule SdmapBeam.TextsTest do
     assert [[%{"text" => "COLUMNS"}, %{"text" => "80"}]] = calls(flows["env/0"], "get_env")
   end
 
-  test "without texts, strings stay …", %{elixir: binary} do
+  test "without texts, strings are constants as the language writes them", %{elixir: binary} do
     flows = read(binary, :elixir, [])
-    assert [[%{"constant" => "…"}, %{"constant" => "…"}]] = calls(flows["env/0"], "get_env")
+
+    assert [[%{"constant" => ~S("COLUMNS")}, %{"constant" => ~S("80")}]] =
+             calls(flows["env/0"], "get_env")
   end
 
   test "Erlang strings are texts", %{erlang: binary} do

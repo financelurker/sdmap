@@ -45,11 +45,11 @@ defmodule SdmapBeam.Compact do
 
   @typedoc """
   An operand of an instruction: a tagged value (`:big` for an integer of
-  more than #{8 * 8} bits, whose value is not needed), or an operand with
-  the extended tag.
+  more than #{8 * 8} bits, whose value is not needed; an integer, tag
+  `1`, may be negative), or an operand with the extended tag.
   """
   @type operand ::
-          {tag(), non_neg_integer() | :big}
+          {tag(), integer() | :big}
           | {:list, [operand()]}
           | {:fpreg, non_neg_integer()}
           | {:alloc, [{non_neg_integer(), non_neg_integer()}]}
@@ -72,12 +72,23 @@ defmodule SdmapBeam.Compact do
     end
   end
 
-  def operand(binary) do
+  def operand(<<byte, _::binary>> = binary) do
     case read(binary) do
+      {:ok, 1, value, rest} -> {:ok, {1, signed(byte, value)}, rest}
       {:ok, tag, value, rest} -> {:ok, {tag, value}, rest}
       error -> error
     end
   end
+
+  def operand(_binary), do: {:error, :malformed}
+
+  # An integer (tag i) of two or more bytes is in two's complement.
+  defp signed(byte, value) when Bitwise.band(byte, 0x18) == 0x18 do
+    bits = 8 * (Bitwise.bsr(byte, 5) + 2)
+    if value >= Bitwise.bsl(1, bits - 1), do: value - Bitwise.bsl(1, bits), else: value
+  end
+
+  defp signed(_byte, value), do: value
 
   defp extended(1, rest) do
     with {:ok, count, rest} <- read_unsigned(rest),

@@ -45,7 +45,10 @@ defmodule SdmapJavaArchive.DataFlowTest do
     assert total["on"] == %{"node" => id_at}
     assert total["from"] == [%{"node" => helper}]
     assert status["on"] == %{"node" => total_at}
-    assert status["from"] == [%{"constant" => "…"}]
+
+    assert status["from"] == [
+             %{"one_of" => [%{"constant" => ~S("new")}, %{"constant" => ~S("old")}]}
+           ]
   end
 
   test "two objects filled in turn get their own values" do

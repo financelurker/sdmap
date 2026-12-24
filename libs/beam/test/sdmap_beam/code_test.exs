@@ -148,6 +148,13 @@ defmodule SdmapBeam.CodeTest do
       assert Compact.operand(<<0x37, 0x10, 0x00, 0x30>>) == {:ok, {:alloc, [{0, 3}]}, ""}
     end
 
+    test "read an integer of two or more bytes as two's complement" do
+      assert Compact.operand(<<25, 255, 255>>) == {:ok, {1, -1}, ""}
+      assert Compact.operand(<<57, 0, 156, 64>>) == {:ok, {1, 40_000}, ""}
+      assert Compact.operand(<<57, 255, 99, 192>>) == {:ok, {1, -40_000}, ""}
+      assert Compact.operand(<<105, 232>>) == {:ok, {1, 1000}, ""}
+    end
+
     test "skip an integer of more than eight bytes" do
       big = <<0xF9, 0x00>> <> :binary.copy(<<1>>, 9) <> "rest"
       assert Compact.operand(big) == {:ok, {1, :big}, "rest"}

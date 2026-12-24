@@ -30,7 +30,9 @@ defmodule SdmapBeam.ControlFlow do
         (`FunctionClauseError`, `MatchError`, … in Elixir; the reason,
         such as `function_clause`, in Erlang);
       * `"return"`: the end of a path; a call in the last place (a tail
-        call) is a call and a return.
+        call) is a call and a return. A return has the `"text"` of what
+        it returns where a condition could write it (`:ok`, `read(…)`,
+        `arg1.color == "always"`, `div(arg1 + arg2, 2)`).
 
       Calls, sends and throws have the source `"line"` where the file
       records one for them; the file records none for tests and returns,
@@ -57,22 +59,29 @@ defmodule SdmapBeam.ControlFlow do
 
   A BEAM file has no names of variables. A condition is written in the
   notation of the module's language where a value is compared with a
-  constant or another value, or tested for a type or a pattern. It names
-  the value where the code shows where it comes from: an argument of the
-  function as it came in (`arg1`, Erlang `Arg1`), the message of a
-  `receive` (`message`), the result of a call (`MapServer.status(…)`), a
-  part of a named value (`arg1.id`, `elem(arg1, 0)`, `hd(arg1)`) or a
-  built-in operation on named values (`arg2 * 60`), followed through
-  loops; otherwise without it (`== :ok`, `is_map`, `{:ok, _}`). Any other
-  condition is `computed`. A condition has at most #{200} characters.
+  constant or another value, or tested for a type or a pattern. Constants
+  are written as the language writes them, strings included (`"always"`,
+  `%{a: 1}`, `1.5`, Erlang `<<"always">>`); a pattern is a tuple, a list,
+  a map with keys of any constants (`%{"kind" => _}`) or the bytes at the
+  start of a binary (`"--" <> _`, `<<_, "-", _::binary>>`, Erlang
+  `<<"--", _/binary>>`). It names the value where the code shows where it
+  comes from: an argument of the function as it came in (`arg1`, Erlang
+  `Arg1`), the message of a `receive` (`message`), the result of a call
+  (`MapServer.status(…)`), a part of a named value (`arg1.id`,
+  `arg1["kind"]`, `elem(arg1, 0)`, `hd(arg1)`) or a built-in operation on
+  named values (`arg2 * 60`), followed through loops; otherwise without it
+  (`== :ok`, `is_map`, `{:ok, _}`). Tests in a row keep the parts that
+  have a text and write `…` for the others (`match?({:ok, _}, arg1) and
+  …`). Any other condition is `computed`. A condition has at most #{200}
+  characters; a longer one is cut and ends in `…`.
 
   Calls have `"from"`, what each argument is, a call on a module known
   only at run time `"on"`, its module, and returns `"value"`, what they
   return, as the values that the registers hold there: an argument of the
   function (`%{"parameter" => 0}`), the result of a call or anonymous
-  function (`%{"node" => 3}`), a constant (`%{"constant" => ":ok"}`, also
-  a literal of atoms and integers in tuples and lists, `"…"` for a string
-  or any other literal), a field (`%{"field" => "id", "of" => …}`), a
+  function (`%{"node" => 3}`), a constant as a condition writes it
+  (`%{"constant" => ":ok"}`, `"\"always\""`, `"[1, 2]"`, `"…"` for a
+  literal too large to read), a field (`%{"field" => "id", "of" => …}`), a
   tuple the code builds (`%{"tuple" => […]}`, its values in order), any
   other value built or computed from others (`%{"computed" => […]}`), one
   of several by the way taken (`%{"one_of" => […]}`), or `nil`. At most
@@ -89,8 +98,6 @@ defmodule SdmapBeam.ControlFlow do
   The code is only read. A jump to a label that the function does not
   have gives `{:error, :malformed}`.
   """
-
-  import Bitwise, only: [<<<: 2]
 
   @max_nodes 500
   @max_text 200
@@ -138,6 +145,16 @@ defmodule SdmapBeam.ControlFlow do
   @put_map_assoc 154
   @put_map_exact 155
   @bs_create_bin 177
+  @bs_start_match3 166
+  @bs_start_match4 170
+  @bs_match 182
+  @bs_match_string 132
+  @bs_get_position 167
+  @bs_set_position 168
+  @bs_get_integer2 117
+  @bs_get_binary2 119
+  @bs_skip_bits2 120
+  @bs_test_tail2 121
   @swap 169
 
   # Calls by label, by import; the tail calls among them.
@@ -212,6 +229,7 @@ defmodule SdmapBeam.ControlFlow do
   """
   @type context :: %{
           optional(:literals) => tuple(),
+          optional(:strings) => binary(),
           optional(:texts) => binary(),
           atoms: tuple(),
           imports: tuple(),
@@ -527,15 +545,19 @@ defmodule SdmapBeam.ControlFlow do
   defp exit({@wait_timeout, [{5, label} | _]}, line, next, at, _regs, _ctx),
     do: {:test, line, nil, next, target(at, label)}
 
+  # A switch on a part of a binary tests the binary: its cases are
+  # patterns, such as `"/" <> _`.
   defp exit({op, [subject, {5, fail}, {:list, list}]}, line, _next, at, regs, ctx)
        when op in [@select_val, @select_tuple_arity] do
+    {case_text, named} = select(op, subject, regs, ctx)
+
     cases =
       list
       |> pairs()
-      |> Enum.map(fn {value, label} -> {case_text(op, value, ctx), target(at, label)} end)
+      |> Enum.map(fn {value, label} -> {case_text.(value), target(at, label)} end)
 
     condition =
-      case value(subject, regs, ctx) do
+      case named do
         {:named, text} -> {:subject, top(text)}
         _ -> nil
       end
@@ -553,6 +575,20 @@ defmodule SdmapBeam.ControlFlow do
       label -> {:test, line, condition(instruction, regs, ctx), next, target(at, label)}
     end
   end
+
+  # How a switch writes its cases, and the value it tests.
+  defp select(@select_val, subject, regs, ctx) do
+    case held(subject, regs) do
+      {:segment, src, before, bits} ->
+        named = if src, do: src |> render(ctx) |> named(), else: :unknown
+        {&(segment_case(before, &1, bits, ctx) || "…"), named}
+
+      _ ->
+        {&case_text(@select_val, &1, ctx), value(subject, regs, ctx)}
+    end
+  end
+
+  defp select(op, subject, regs, ctx), do: {&case_text(op, &1, ctx), value(subject, regs, ctx)}
 
   defp pairs([value, {5, label} | rest]), do: [{value, label} | pairs(rest)]
   defp pairs([]), do: []
@@ -749,9 +785,8 @@ defmodule SdmapBeam.ControlFlow do
       _ ->
         node =
           case condition do
-            {_, text} when byte_size(text) > @max_text * 4 -> %{"computed" => true}
-            {:subject, text} -> long(text, %{"condition" => text})
-            {:bare, text} -> long(text, %{"condition" => text, "bare" => true})
+            {:subject, text} -> %{"condition" => shorten(text)}
+            {:bare, text} -> %{"condition" => shorten(text), "bare" => true}
             nil -> %{"computed" => true}
           end
 
@@ -759,13 +794,6 @@ defmodule SdmapBeam.ControlFlow do
         %{b | nodes: b.nodes ++ [{b.last, line, node}], succs: ways, exit: {:decision, ways}}
     end
   end
-
-  defp long(text, node),
-    do:
-      if(String.length(text) > @max_text,
-        do: %{"kind" => "decision", "computed" => true},
-        else: node
-      )
 
   # Tests in a row that fail to the same place are one decision: a block
   # that only tests, reached only by the way `true` of the decision
@@ -805,28 +833,56 @@ defmodule SdmapBeam.ControlFlow do
   defp join(b, _i, _blocks, _ctx), do: b
 
   # Two conditions on values join; a type test before a pattern of that
-  # type is left out, also where the value is not named.
-  defp both(%{"condition" => a} = x, %{"condition" => b} = y, ctx) do
-    case both_text(a, b, x["bare"], y["bare"], ctx) do
-      nil -> %{"kind" => "decision", "computed" => true}
-      text -> long(text, Map.merge(x, %{"kind" => "decision", "condition" => text}))
+  # type is left out, also where the value is not named. A part without a
+  # name or computed is `…` beside a part with a name; only two such parts
+  # are computed together.
+  defp both(x, y, ctx) do
+    case {part(x), part(y)} do
+      {{:subject, a}, {:subject, b}} -> joined_node(joined(a, b, ctx), nil)
+      {{:bare, a}, {:bare, b}} -> if pattern_of?(a, b), do: joined_node(b, true), else: computed()
+      {{:subject, a}, _} -> joined_node(a <> conjunction(ctx) <> "…", nil)
+      {_, {:subject, b}} -> joined_node("…" <> conjunction(ctx) <> b, nil)
+      _ -> computed()
     end
   end
 
-  defp both(_a, _b, _ctx), do: %{"kind" => "decision", "computed" => true}
+  defp part(%{"condition" => c, "bare" => true}), do: {:bare, c}
+  defp part(%{"condition" => c}), do: {:subject, c}
+  defp part(_node), do: nil
 
-  defp both_text(a, b, nil, nil, ctx), do: joined(a, b, ctx)
-  defp both_text(a, b, true, true, _ctx), do: if(pattern_of?(a, b), do: b)
-  defp both_text(_a, _b, _bare_a, _bare_b, _ctx), do: nil
+  defp joined_node(text, bare) do
+    node = %{"kind" => "decision", "condition" => shorten(text)}
+    if bare, do: Map.put(node, "bare", true), else: node
+  end
+
+  defp computed, do: %{"kind" => "decision", "computed" => true}
 
   defp pattern_of?(type, pattern) do
     {type, String.first(pattern)} in [{"is_tuple", "{"}, {"is_list", "["}, {"is_map", "%"}]
   end
 
-  @patterns [{"is_tuple(", "match?({"}, {"is_list(", "match?(["}, {"is_map(", "match?(%{"}]
+  @patterns [
+    {"is_tuple(", "match?({"},
+    {"is_list(", "match?(["},
+    {"is_map(", "match?(%{"},
+    {"is_bitstring(", "match?(\""},
+    {"is_bitstring(", "match?(<<"}
+  ]
+
+  # Erlang writes a match as `Pattern = Value`.
+  @erlang_patterns [
+    {"is_tuple(", "{"},
+    {"is_list(", "["},
+    {"is_map(", "\#{"},
+    {"is_bitstring(", "<<"}
+  ]
+
+  defp joined(a, a, _ctx), do: a
 
   defp joined(a, b, ctx) do
-    if Enum.any?(@patterns, fn {t, p} ->
+    patterns = if ctx.language == :erlang, do: @erlang_patterns, else: @patterns
+
+    if Enum.any?(patterns, fn {t, p} ->
          String.starts_with?(a, t) and String.starts_with?(b, p)
        end),
        do: b,
@@ -835,6 +891,221 @@ defmodule SdmapBeam.ControlFlow do
 
   defp conjunction(%{language: :erlang}), do: " andalso "
   defp conjunction(_ctx), do: " and "
+
+  ## Binaries
+
+  # A match context: the value it reads (nil if not known) and the parts
+  # matched so far, each `{:lit, bytes}`, `{:int, value, bits}`, an
+  # integer `{:any, bits}`, a binary `{:bytes, n}` or `:unknown` (a size
+  # known only at run time).
+  defp start_match({:match, _, _} = context), do: context
+  defp start_match(value), do: {:match, value, []}
+
+  # What a binary instruction matches: the value read, the parts matched
+  # after it, whether the binary may go on (`:binary`) or ends (`:none`)
+  # and what the registers it writes hold.
+  defp matched({@bs_match, [_fail, context, {:list, commands}]}, regs, ctx) do
+    with {:match, src, parts} <- held(context, regs),
+         {:ok, commands} <- bs_commands(commands, ctx, []) do
+      {parts, tail, dsts} =
+        Enum.reduce(commands, {parts, :binary, []}, fn command, acc ->
+          bs_command(command, src, acc)
+        end)
+
+      bounded_match(src, parts, tail, dsts)
+    else
+      _ -> nil
+    end
+  end
+
+  defp matched({@bs_match_string, [_fail, context, {_, bits}, {_, offset}]}, regs, ctx) do
+    strings = Map.get(ctx, :strings, "")
+
+    part =
+      if is_integer(bits) and is_integer(offset) and rem(bits, 8) == 0 and
+           offset + div(bits, 8) <= byte_size(strings) and div(bits, 8) <= @max_text_bytes,
+         do: {:lit, binary_part(strings, offset, div(bits, 8))},
+         else: :unknown
+
+    extended(context, regs, &bounded_match(&1, &2 ++ [part], :binary, []))
+  end
+
+  defp matched({op, [_fail, context, _live, size, unit, _flags, dst]}, regs, _ctx)
+       when op in [@bs_get_integer2, @bs_get_binary2] do
+    extended(context, regs, fn src, parts ->
+      bits = bits(size, unit)
+
+      {part, value} =
+        if op == @bs_get_integer2,
+          do: {any(bits), bits && {:segment, src, parts, bits}},
+          else: {bytes(bits), nil}
+
+      bounded_match(src, parts ++ [part], :binary, [{dst, value}])
+    end)
+  end
+
+  defp matched({@bs_skip_bits2, [_fail, context, size, unit, _flags]}, regs, _ctx),
+    do: extended(context, regs, &bounded_match(&1, &2 ++ [any(bits(size, unit))], :binary, []))
+
+  defp matched({@bs_test_tail2, [_fail, context, {_, bits}]}, regs, _ctx) when is_integer(bits) do
+    extended(context, regs, fn src, parts ->
+      parts = if bits == 0, do: parts, else: parts ++ [any(bits)]
+      bounded_match(src, parts, :none, [])
+    end)
+  end
+
+  defp matched(_instruction, _regs, _ctx), do: nil
+
+  # What `fun` makes of the value and parts of the match context that
+  # `context` holds, or nil if it holds none.
+  defp extended(context, regs, fun) do
+    case held(context, regs) do
+      {:match, src, parts} -> fun.(src, parts)
+      _ -> nil
+    end
+  end
+
+  defp bounded_match(src, parts, tail, dsts) do
+    if length(parts) <= @max_parts, do: {:ok, {src, parts, tail, dsts}}
+  end
+
+  # The commands of a `bs_match`: a name and its operands each.
+  defp bs_commands([], _ctx, acc), do: {:ok, Enum.reverse(acc)}
+
+  defp bs_commands([{2, i} | rest], ctx, acc) when i > 0 do
+    case {atom(ctx, i), rest} do
+      {"ensure_at_least", [size, unit | rest]} ->
+        bs_commands(rest, ctx, [{:ensure, size, unit} | acc])
+
+      {"ensure_exactly", [size | rest]} ->
+        bs_commands(rest, ctx, [{:exactly, size} | acc])
+
+      {"integer", [_live, _flags, size, unit, dst | rest]} ->
+        bs_commands(rest, ctx, [{:integer, bits(size, unit), dst} | acc])
+
+      {"binary", [_live, _flags, size, unit, dst | rest]} ->
+        bs_commands(rest, ctx, [{:binary, bits(size, unit), dst} | acc])
+
+      {"skip", [size | rest]} ->
+        bs_commands(rest, ctx, [{:skip, bits(size, {0, 1})} | acc])
+
+      {"get_tail", [_live, _unit, dst | rest]} ->
+        bs_commands(rest, ctx, [{:tail, dst} | acc])
+
+      {"=:=", [_live, size, value | rest]} ->
+        bs_commands(rest, ctx, [{:equal, bits(size, {0, 1}), value} | acc])
+
+      _ ->
+        :error
+    end
+  end
+
+  defp bs_commands(_commands, _ctx, _acc), do: :error
+
+  defp bs_command({:ensure, _size, _unit}, _src, acc), do: acc
+
+  defp bs_command({:exactly, _size}, _src, {parts, _tail, dsts}), do: {parts, :none, dsts}
+
+  defp bs_command({:integer, bits, dst}, src, {parts, tail, dsts}),
+    do: {parts ++ [any(bits)], tail, dsts ++ [{dst, bits && {:segment, src, parts, bits}}]}
+
+  defp bs_command({:binary, bits, dst}, _src, {parts, tail, dsts}),
+    do: {parts ++ [bytes(bits)], tail, dsts ++ [{dst, nil}]}
+
+  defp bs_command({:skip, bits}, _src, {parts, tail, dsts}),
+    do: {parts ++ [any(bits)], tail, dsts}
+
+  defp bs_command({:tail, dst}, _src, {parts, _tail, dsts}),
+    do: {parts, :binary, dsts ++ [{dst, nil}]}
+
+  defp bs_command({:equal, bits, {tag, v}}, _src, {parts, tail, dsts})
+       when tag in [0, 1] and is_integer(bits) and is_integer(v),
+       do: {parts ++ [literal_part(v, bits)], tail, dsts}
+
+  defp bs_command({:equal, _bits, _value}, _src, {parts, tail, dsts}),
+    do: {parts ++ [:unknown], tail, dsts}
+
+  defp bits({_, size}, {_, unit}) when is_integer(size) and is_integer(unit) and size >= 0,
+    do: size * unit
+
+  defp bits(_size, _unit), do: nil
+
+  defp any(nil), do: :unknown
+  defp any(bits), do: {:any, bits}
+
+  defp bytes(bits) when is_integer(bits) and rem(bits, 8) == 0, do: {:bytes, div(bits, 8)}
+  defp bytes(bits), do: any(bits)
+
+  defp literal_part(v, bits) when v >= 0 and rem(bits, 8) == 0 and bits <= 8 * @max_text_bytes,
+    do: {:lit, <<v::size(bits)>>}
+
+  defp literal_part(v, bits), do: {:int, v, bits}
+
+  # The test of a part of a binary against a value: a pattern of the
+  # binary.
+  defp segment_test(op, src, before, v, bits, ctx) do
+    case binary_pattern(before ++ [literal_part(v, bits)], :binary, src, ctx) do
+      {:subject, text} when op in [42, 44] -> {:subject, "not " <> text}
+      {:bare, _} when op in [42, 44] -> nil
+      condition -> condition
+    end
+  end
+
+  defp segment_case(before, {1, v}, bits, ctx) when is_integer(v),
+    do: pattern_text(before ++ [literal_part(v, bits)], :binary, ctx)
+
+  defp segment_case(_before, _value, _bits, _ctx), do: nil
+
+  defp binary_pattern(parts, tail, src, ctx) do
+    named = if src, do: src |> render(ctx) |> named(), else: :unknown
+    pattern(pattern_text(parts, tail, ctx), named, ctx)
+  end
+
+  # A pattern of a binary as the language writes it: `"ab" <> _` or
+  # `<<_, "b", _::binary>>`, in Erlang `<<"ab", _/binary>>`.
+  defp pattern_text(parts, tail, ctx) do
+    parts = merged(parts)
+
+    case {parts, tail, ctx.language} do
+      {[{:lit, bytes}], tail, :elixir} when is_binary(bytes) ->
+        case {quoted(bytes, ctx), tail} do
+          {nil, _} -> segments_text(parts, tail, ctx)
+          {text, :binary} -> text <> " <> _"
+          {text, :none} -> text
+        end
+
+      _ ->
+        segments_text(parts, tail, ctx)
+    end
+  end
+
+  defp segments_text(parts, tail, ctx),
+    do: "<<" <> Enum.map_join(parts ++ tail_part(tail), ", ", &segment_text(&1, ctx)) <> ">>"
+
+  defp merged([{:lit, a}, {:lit, b} | rest]), do: merged([{:lit, a <> b} | rest])
+  defp merged([part | rest]), do: [part | merged(rest)]
+  defp merged([]), do: []
+
+  defp tail_part(:none), do: []
+  defp tail_part(tail), do: [{:tail, tail}]
+
+  defp segment_text({:lit, bytes}, ctx) do
+    case quoted(bytes, ctx) do
+      nil -> Enum.map_join(:binary.bin_to_list(bytes), ", ", &Integer.to_string/1)
+      text -> text
+    end
+  end
+
+  defp segment_text({:int, v, bits}, %{language: :erlang}), do: "#{v}:#{bits}"
+  defp segment_text({:int, v, bits}, _ctx), do: "#{v}::size(#{bits})"
+  defp segment_text({:any, 8}, _ctx), do: "_"
+  defp segment_text({:any, bits}, %{language: :erlang}), do: "_:#{bits}"
+  defp segment_text({:any, bits}, _ctx), do: "_::size(#{bits})"
+  defp segment_text({:bytes, n}, %{language: :erlang}), do: "_:#{n}/binary"
+  defp segment_text({:bytes, n}, _ctx), do: "_::binary-size(#{n})"
+  defp segment_text(:unknown, _ctx), do: "…"
+  defp segment_text({:tail, :binary}, %{language: :erlang}), do: "_/binary"
+  defp segment_text({:tail, :binary}, _ctx), do: "_::binary"
 
   ## Resolving blocks without nodes
 
@@ -1015,10 +1286,18 @@ defmodule SdmapBeam.ControlFlow do
     end
   end
 
+  # A return also has the text of its value where the code shows how it is
+  # computed from named values, such as `arg1.color == "always"`.
   defp flow_node(%{"kind" => "return"} = node, %{returns: value}, index, ctx) do
-    case flow(value, index, ctx, 0) do
-      nil -> node
-      v -> Map.put(node, "value", v)
+    node =
+      case flow(value, index, ctx, 0) do
+        nil -> node
+        v -> Map.put(node, "value", v)
+      end
+
+    case value && render(value, ctx) do
+      text when is_binary(text) -> Map.put(node, "text", shorten(top(text)))
+      _ -> node
     end
   end
 
@@ -1106,22 +1385,27 @@ defmodule SdmapBeam.ControlFlow do
     end
   end
 
-  # A literal of atoms, integers, tuples and lists as the language writes
-  # it, or nil: a string, a list of integers (which may be one) and any
-  # other term have no text.
+  # A literal as the language writes it, cut after #{@max_text}
+  # characters, or nil for one that is too large or has no text.
   defp literal_text(i, ctx) do
     literals = Map.get(ctx, :literals, {})
 
     with true <- i < tuple_size(literals),
          encoded = elem(literals, i),
-         true <- byte_size(encoded) <= @max_text * 4,
+         true <- byte_size(encoded) <= @max_text_bytes * 4,
          {:ok, term} <- SdmapBeam.Term.decode(encoded),
-         text when is_binary(text) <- term_text(term, ctx),
-         true <- String.length(text) <= @max_text do
-      text
+         text when is_binary(text) <- term_text(term, ctx) do
+      shorten(text)
     else
       _ -> nil
     end
+  end
+
+  # A text of at most #{@max_text} characters, ending in `…` where it is cut.
+  defp shorten(text) do
+    if String.length(text) > @max_text,
+      do: String.slice(text, 0, @max_text - 1) <> "…",
+      else: text
   end
 
   # The items of a list the code builds, with texts: those of a literal
@@ -1192,10 +1476,20 @@ defmodule SdmapBeam.ControlFlow do
 
   defp term_text({:atom, name}, ctx), do: atom_text(name, ctx)
   defp term_text(n, _ctx) when is_integer(n), do: Integer.to_string(n)
+  defp term_text({:float, f}, _ctx) when is_float(f), do: :erlang.float_to_binary(f, [:short])
   defp term_text({:tuple, items}, ctx), do: terms_text("{", items, "}", ctx)
+  defp term_text({:map, pairs}, ctx), do: map_literal(pairs, ctx)
+  defp term_text(binary, ctx) when is_binary(binary), do: binary_text(binary, ctx)
+  defp term_text([], _ctx), do: "[]"
 
-  defp term_text(items, ctx) when is_list(items),
-    do: if(Enum.any?(items, &is_integer/1), do: nil, else: terms_text("[", items, "]", ctx))
+  defp term_text(items, ctx) when is_list(items) do
+    cond do
+      not proper?(items) -> nil
+      chars?(items) -> chars_text(items, ctx)
+      ctx.language == :elixir and keywords?(items) -> keywords_text(items, ctx)
+      true -> terms_text("[", items, "]", ctx)
+    end
+  end
 
   defp term_text(_term, _ctx), do: nil
 
@@ -1203,6 +1497,97 @@ defmodule SdmapBeam.ControlFlow do
     texts = Enum.map(items, &term_text(&1, ctx))
     if nil in texts, do: nil, else: open <> Enum.join(texts, ", ") <> close
   end
+
+  defp proper?([_ | tail]), do: proper?(tail)
+  defp proper?(tail), do: tail == []
+
+  # A list of printable characters is a string in Erlang (`"abc"`) and a
+  # charlist in Elixir (`~c"abc"`).
+  defp chars?(items),
+    do: Enum.all?(items, &(is_integer(&1) and (&1 in 32..126 or &1 in 160..0x10FFFF)))
+
+  defp chars_text(chars, ctx) do
+    with text when is_binary(text) <- :unicode.characters_to_binary(chars),
+         quoted when is_binary(quoted) <- quoted(text, ctx) do
+      if ctx.language == :erlang, do: quoted, else: "~c" <> quoted
+    else
+      _ -> terms_text("[", chars, "]", ctx)
+    end
+  end
+
+  defp keywords?(items) do
+    Enum.all?(items, fn
+      {:tuple, [{:atom, key}, _value]} -> identifier?(key, true)
+      _ -> false
+    end)
+  end
+
+  defp keywords_text(items, ctx) do
+    texts = for {:tuple, [{:atom, key}, value]} <- items, do: {key, term_text(value, ctx)}
+
+    if Enum.any?(texts, &(elem(&1, 1) == nil)),
+      do: nil,
+      else: "[" <> Enum.map_join(texts, ", ", fn {k, v} -> "#{k}: #{v}" end) <> "]"
+  end
+
+  defp map_literal(pairs, ctx) do
+    texts = for {k, v} <- pairs, do: {k, term_text(k, ctx), term_text(v, ctx)}
+
+    cond do
+      Enum.any?(texts, fn {_, k, v} -> k == nil or v == nil end) ->
+        nil
+
+      ctx.language == :erlang ->
+        "\#{" <> Enum.map_join(texts, ", ", fn {_, k, v} -> "#{k} => #{v}" end) <> "}"
+
+      Enum.all?(texts, fn {k, _, _} -> match?({:atom, n} when is_binary(n), k) end) and
+          Enum.all?(texts, fn {{:atom, n}, _, _} -> identifier?(n, true) end) ->
+        "%{" <> Enum.map_join(texts, ", ", fn {{:atom, n}, _, v} -> "#{n}: #{v}" end) <> "}"
+
+      true ->
+        "%{" <> Enum.map_join(texts, ", ", fn {_, k, v} -> "#{k} => #{v}" end) <> "}"
+    end
+  end
+
+  # A binary of printable text as a string (`"abc"`, in Erlang
+  # `<<"abc">>`), any other one not.
+  defp binary_text(binary, ctx) do
+    case quoted(binary, ctx) do
+      nil -> nil
+      text when ctx.language == :erlang -> "<<" <> text <> ">>"
+      text -> text
+    end
+  end
+
+  # A text between double quotes, with backslash and quote escaped and
+  # `\n`, `\t` and `\r` as such; nil for one that is no valid UTF-8 or
+  # holds other characters that are not printable.
+  defp quoted(text, ctx) do
+    with true <- String.valid?(text),
+         codepoints = String.codepoints(text),
+         true <- Enum.all?(codepoints, &printable?/1) do
+      escaped =
+        Enum.map_join(codepoints, fn
+          "\\" -> "\\\\"
+          "\"" -> "\\\""
+          "\n" -> "\\n"
+          "\t" -> "\\t"
+          "\r" -> "\\r"
+          c -> c
+        end)
+
+      escaped =
+        if ctx.language == :erlang, do: escaped, else: String.replace(escaped, "\#{", "\\\#{")
+
+      "\"" <> escaped <> "\""
+    else
+      _ -> nil
+    end
+  end
+
+  defp printable?(c) when c in ["\n", "\t", "\r"], do: true
+  defp printable?(<<cp::utf8>> = c), do: cp >= 0x20 and cp != 0x7F and String.printable?(c)
+  defp printable?(_c), do: false
 
   # After truncation, a value that names a node left out is not known.
   defp cut_flow(node) do
@@ -1560,9 +1945,43 @@ defmodule SdmapBeam.ControlFlow do
     |> Enum.chunk_every(2)
     |> Enum.reduce(regs, fn
       [{2, i}, dst], acc when i > 0 -> put(acc, register(dst), derived(:field, src, i, regs))
-      [_key, dst], acc -> put(acc, register(dst), nil)
+      [key, dst], acc -> put(acc, register(dst), derived(:key, src, key, regs))
       _, acc -> acc
     end)
+  end
+
+  defp transfer({op, [_fail, src, _live, dst]}, regs, _ctx) when op == @bs_start_match3,
+    do: regs |> forget([dst]) |> put(register(dst), start_match(held(src, regs)))
+
+  defp transfer({@bs_start_match4, [_fail, _live, src, dst]}, regs, _ctx),
+    do: regs |> forget([dst]) |> put(register(dst), start_match(held(src, regs)))
+
+  defp transfer({@bs_get_position, [context, dst, _live]}, regs, _ctx),
+    do: put(regs, register(dst), held(context, regs))
+
+  defp transfer({@bs_set_position, [context, position]}, regs, _ctx),
+    do: put(regs, register(context), held(position, regs))
+
+  defp transfer({op, operands} = instruction, regs, ctx)
+       when op in [
+              @bs_match,
+              @bs_match_string,
+              @bs_get_integer2,
+              @bs_get_binary2,
+              @bs_skip_bits2,
+              @bs_test_tail2
+            ] do
+    case matched(instruction, regs, ctx) do
+      {:ok, {src, parts, _tail, dsts}} ->
+        regs = put(regs, register(Enum.at(operands, 1)), {:match, src, parts})
+
+        Enum.reduce(dsts, regs, fn {dst, value}, acc ->
+          acc |> forget([dst]) |> put(register(dst), value)
+        end)
+
+      nil ->
+        forget(regs, operands)
+    end
   end
 
   defp transfer({op, _}, regs, _ctx)
@@ -1640,6 +2059,7 @@ defmodule SdmapBeam.ControlFlow do
   defp depth({:hd, v, _}, d), do: depth(v, d + 1)
   defp depth({:tl, v, _}, d), do: depth(v, d + 1)
   defp depth({:field, v, _}, d), do: depth(v, d + 1)
+  defp depth({:key, v, _}, d), do: depth(v, d + 1)
   defp depth({:bif, _, vs}, d), do: vs |> Enum.map(&depth(&1, d + 1)) |> Enum.max(fn -> d end)
 
   defp depth({kind, vs}, d) when kind in [:computed, :tuple, :concat, :list],
@@ -1702,7 +2122,7 @@ defmodule SdmapBeam.ControlFlow do
     call_text(module, name, arity, ctx)
   end
 
-  defp render({kind, v, x}, ctx) when kind in [:elem, :hd, :tl, :field] do
+  defp render({kind, v, x}, ctx) when kind in [:elem, :hd, :tl, :field, :key] do
     case render(v, ctx) do
       nil -> nil
       text -> part_text(kind, text, x, ctx)
@@ -1731,6 +2151,14 @@ defmodule SdmapBeam.ControlFlow do
   defp part_text(:elem, text, n, %{language: :erlang}), do: "element(#{n + 1}, #{top(text)})"
   defp part_text(:elem, text, n, _ctx), do: "elem(#{top(text)}, #{n})"
   defp part_text(kind, text, _x, _ctx) when kind in [:hd, :tl], do: "#{kind}(#{top(text)})"
+
+  defp part_text(:key, text, key, ctx) do
+    case {constant(key, ctx), ctx.language} do
+      {nil, _} -> nil
+      {key, :erlang} -> "maps:get(#{key}, #{top(text)})"
+      {key, _} -> "#{text}[#{key}]"
+    end
+  end
 
   defp part_text(:field, text, i, ctx) do
     key = atom(ctx, i)
@@ -1774,8 +2202,8 @@ defmodule SdmapBeam.ControlFlow do
     "=<" => "<=",
     "==" => "==",
     "/=" => "!=",
-    "=:=" => "===",
-    "=/=" => "!==",
+    "=:=" => "==",
+    "=/=" => "!=",
     "and" => "and",
     "or" => "or"
   }
@@ -1862,10 +2290,10 @@ defmodule SdmapBeam.ControlFlow do
   defp argument(n, %{language: :erlang}), do: "Arg#{n}"
   defp argument(n, _ctx), do: "arg#{n}"
 
-  # Integers up to 15 bits are written in a form that cannot be negative.
   defp constant({2, 0}, _ctx), do: "[]"
   defp constant({2, i}, ctx), do: atom_text(atom(ctx, i), ctx)
-  defp constant({1, v}, _ctx) when is_integer(v) and v < 1 <<< 15, do: Integer.to_string(v)
+  defp constant({1, v}, _ctx) when is_integer(v), do: Integer.to_string(v)
+  defp constant({:literal, i}, ctx) when is_integer(i), do: literal_text(i, ctx)
   defp constant(_operand, _ctx), do: nil
 
   defp atom(ctx, i) when i >= 1 and i <= tuple_size(ctx.atoms), do: elem(ctx.atoms, i - 1)
@@ -1947,7 +2375,20 @@ defmodule SdmapBeam.ControlFlow do
 
   # The condition of a test: `{:subject, text}` where it names the value
   # it tests, `{:bare, text}` where it does not, or nil if it is computed.
-  defp condition({op, [_fail, a, b]}, regs, ctx) when op in 39..44 do
+  defp condition({op, [_fail, a, b]}, regs, ctx) when op in 41..44 do
+    case {held(a, regs), held(b, regs)} do
+      {{:segment, src, before, bits}, {:const, {1, v}}} ->
+        segment_test(op, src, before, v, bits, ctx)
+
+      {{:const, {1, v}}, {:segment, src, before, bits}} ->
+        segment_test(op, src, before, v, bits, ctx)
+
+      _ ->
+        compare(op, value(a, regs, ctx), value(b, regs, ctx), ctx)
+    end
+  end
+
+  defp condition({op, [_fail, a, b]}, regs, ctx) when op in [39, 40] do
     compare(op, value(a, regs, ctx), value(b, regs, ctx), ctx)
   end
 
@@ -1978,6 +2419,27 @@ defmodule SdmapBeam.ControlFlow do
   defp condition({158, [_fail, a, {:list, list}]}, regs, ctx) do
     keys = list |> Enum.chunk_every(2) |> Enum.map(&hd/1)
     map_pattern(keys, a, regs, ctx)
+  end
+
+  defp condition({@bs_start_match3, [_fail, src, _live, _dst]}, regs, ctx),
+    do: type_test("is_bitstring", value(src, regs, ctx))
+
+  defp condition({@bs_start_match4, [_fail, _live, src, _dst]}, regs, ctx),
+    do: type_test("is_bitstring", value(src, regs, ctx))
+
+  defp condition({op, _} = instruction, regs, ctx)
+       when op in [
+              @bs_match,
+              @bs_match_string,
+              @bs_get_integer2,
+              @bs_get_binary2,
+              @bs_skip_bits2,
+              @bs_test_tail2
+            ] do
+    case matched(instruction, regs, ctx) do
+      {:ok, {src, parts, tail, _dsts}} -> binary_pattern(parts, tail, src, ctx)
+      nil -> nil
+    end
   end
 
   defp condition(_instruction, _regs, _ctx), do: nil
@@ -2043,19 +2505,27 @@ defmodule SdmapBeam.ControlFlow do
   defp pattern(_p, _value, _ctx), do: nil
 
   defp map_pattern(keys, a, regs, ctx) do
-    names = for {2, i} <- keys, i > 0, do: atom(ctx, i)
+    texts = Enum.map(keys, &key_text(&1, ctx))
 
-    if length(names) == length(keys) and keys != [] and length(keys) <= @max_pattern,
-      do: pattern(map_text(names, ctx), value(a, regs, ctx), ctx),
+    if keys != [] and length(keys) <= @max_pattern and nil not in texts,
+      do: pattern(map_text(texts, ctx), value(a, regs, ctx), ctx),
       else: nil
   end
 
-  defp map_text(names, %{language: :erlang} = ctx),
-    do: "\#{" <> Enum.map_join(names, ", ", &"#{atom_text(&1, ctx)} := _") <> "}"
+  # A key of a map: an atom by its name, any other constant by its text.
+  defp key_text({2, i}, ctx) when i > 0, do: {:atom, atom(ctx, i)}
+  defp key_text(key, ctx), do: constant(key, ctx)
 
-  defp map_text(names, ctx) do
-    if Enum.all?(names, &identifier?(&1, true)),
-      do: "%{" <> Enum.map_join(names, ", ", &"#{&1}: _") <> "}",
-      else: "%{" <> Enum.map_join(names, ", ", &"#{atom_text(&1, ctx)} => _") <> "}"
+  defp map_text(keys, %{language: :erlang} = ctx),
+    do: "\#{" <> Enum.map_join(keys, ", ", &"#{key_name(&1, ctx)} := _") <> "}"
+
+  defp map_text(keys, ctx) do
+    if Enum.all?(keys, &match?({:atom, name} when is_binary(name), &1)) and
+         Enum.all?(keys, fn {:atom, name} -> identifier?(name, true) end),
+       do: "%{" <> Enum.map_join(keys, ", ", fn {:atom, name} -> "#{name}: _" end) <> "}",
+       else: "%{" <> Enum.map_join(keys, ", ", &"#{key_name(&1, ctx)} => _") <> "}"
   end
+
+  defp key_name({:atom, name}, ctx), do: atom_text(name, ctx)
+  defp key_name(text, _ctx), do: text
 end

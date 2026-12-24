@@ -19,9 +19,10 @@ defmodule SdmapJavaArchive.DataFlow do
 
     * `{:parameter, i}` (from 0) or `:this`;
     * `{:result, pc}`: what the call, `new` or lambda at `pc` gives;
-    * `{:constant, text}`: an `int` number, `null`, or `"…"` for a string,
-      whose text may hold a secret, and for any other constant; `{:static, class, name}`: a static field,
-      such as an enum constant;
+    * `{:constant, text}`: an `int` number, `null`, a string as Java
+      writes it (`"open"`, cut after 200 characters), or `…` for any other
+      constant; `{:static, class, name}`: a static field, such as an enum
+      constant;
     * `{:field, name, of}`: a field read from the value `of`;
     * `{:computed, inputs}`: computed from the values `inputs` (sorted),
       such as an array the code fills with them and hands on at once
@@ -181,7 +182,9 @@ defmodule SdmapJavaArchive.DataFlow do
     {%{s | locals: Map.put(s.locals, slot, v)}, u}
   end
 
-  defp step({:string, _text}, _pc, s, u), do: {push(s, {:constant, "…"}), u}
+  defp step({:string, text}, _pc, s, u),
+    do: {push(s, {:constant, SdmapJavaArchive.ClassFile.string_literal(text)}), u}
+
   defp step({:int, n}, _pc, s, u), do: {push(s, {:constant, Integer.to_string(n)}), u}
   defp step(:null, _pc, s, u), do: {push(s, {:constant, "null"}), u}
   # Another constant (long, float, double, a class literal), not read.

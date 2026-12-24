@@ -277,7 +277,7 @@ activity diagram. It holds:
   | `decision` | decision node | `condition`, or `computed: true`; `for_each` at the head of a loop over elements (see below) |
   | `merge` | merge node, where flows join, such as the head of a loop | |
   | `throw` | raise exception action: a `throw`, or in Erlang and Elixir a `raise` or a call of `erlang:error`, `exit` or `throw` | `error`: the error that the compiler adds where no clause or pattern matches, in Elixir the exception (`FunctionClauseError`, `MatchError`, `CaseClauseError`, `WithClauseError`, …), in Erlang the reason (`function_clause`, `badmatch`, `case_clause`, `if_clause`, …) |
-  | `return` | the end of a path; its edge leads to `final` | `value`: what the method returns there, if it returns a value (see [Data flow](#data-flow-of-calls)); `text`: how the language writes that value, such as `{:ok, …}` |
+  | `return` | the end of a path; its edge leads to `final` | `value`: what the method returns there, if it returns a value (see [Data flow](#data-flow-of-calls)); `text`: how the language writes that value, such as `{:ok, …}`, also where the method computes it from values with a text (`arg1.color == "always"`, `div(arg1 + arg2, 2)`) |
   | `send` | send signal action: in Erlang and Elixir, a `send` of a message to a process | |
   | `receive` | accept event action: in Erlang and Elixir, a `receive` that waits for a message | |
 
@@ -304,11 +304,15 @@ activity diagram. It holds:
   makes calls on or hands to calls and whose type holds only plain values,
   if there are any (see [Plain values](#plain-values)).
 
-`arguments` lists, for a call that is given a number constant or a class
-literal, what each parameter of the called method is given, in order: the
-constant (`100`, `TimeoutException.class`, a class by its simple name) or
-`null` for any other value. A call without such constants has no
-`arguments`. String constants never appear, since they may hold secrets.
+`arguments` lists, for a call that is given a number constant, a string
+constant or a class literal, what each parameter of the called method is
+given, in order: the constant (`100`, `"open"`, `TimeoutException.class`,
+a class by its simple name) or `null` for any other value. A call without
+such constants has no `arguments`. A string constant is written as the
+language writes it, cut after 200 characters with `…` at the end, and is
+`"…"` where it is no valid UTF-8 or holds characters that are not
+printable (other than line feed, tab and carriage return, which are
+escaped).
 
 ##### Steps of a control flow
 
@@ -450,7 +454,7 @@ fields of an object a builder fills. Each is a value:
 | `{"node": n}` | the result of node `n` (a `call` or `create`) |
 | `{"parameter": i}` | the method's parameter `i`, from `0` |
 | `{"this": true}` | the object that runs the method |
-| `{"constant": c}` | a constant: an `int` number or `null`; `…` for a string, which may hold a secret, and for any other constant |
+| `{"constant": c}` | a constant: an `int` number, a string as the language writes it (`"open"`, written as in `arguments` above), or `null`; `…` for any other constant |
 | `{"static": f}` | the static field `f` (class name, `#`, field name), such as an enum constant |
 | `{"field": f, "of": v}` | the field `f` read from the value `v` |
 | `{"computed": [v, …]}` | a value computed from these values, such as by arithmetic or string concatenation, or a list or array the code fills with them and hands on; a cast keeps the value as it is |
@@ -477,12 +481,17 @@ value is an argument of the function as it came in (`parameter`, from
 `{:ok, value}`), a value the code builds or computes from others
 (`computed`: a list, map or binary, such as a string interpolation, an
 operator, or a part of a value, such as `elem(tuple, 0)`), or `one_of`.
-A constant is written as the module's language writes it: an integer,
-an atom (`42`, `:ok`, `SdmapCore.Config`; `ok` in Erlang), or a literal
-of them in tuples and lists (`{:error, :enoent}`); a string, a list of
-integers (which may be one) and any other literal are `…`. Only a call
-on a module known only at run time (`module.run(x)`) has `on`: the
-module. A tail call returns the result of its call.
+A constant is written as the module's language writes it: an integer, a
+float, an atom (`42`, `1.5`, `:ok`, `SdmapCore.Config`; `ok` in Erlang),
+a string (`"open"`; `<<"open">>` in Erlang), a list of printable
+characters (`~c"open"`; `"open"` in Erlang), or a literal of them in
+tuples, lists, keyword lists and maps (`{:error, :enoent}`,
+`[strict: [verbose: :boolean]]`, `%{"kind" => "decision"}`). A constant
+is cut after 200 characters with `…` at the end; a binary that is no
+printable text (see `arguments` above) and a constant too large to read
+are `…`. Only a call on a module known only at run time
+(`module.run(x)`) has `on`: the module. A tail call returns the result
+of its call.
 
 A call of a plain getter or setter stays a `call`; viewers can show it as
 data flow through the called method's `property`. Arithmetic, local
@@ -500,10 +509,11 @@ guard `true`, written as the source most likely states it, such as
 after a switch the value switched on. It is named only where the values
 compared come straight from calls (written `name()`, or `name(…)` with
 arguments), fields, named local variables, the length of an array
-(written `counts.length`) or number constants. Where the
+(written `counts.length`), or number or string constants (written as in
+`arguments` above). Where the
 code computes the condition in another way, the decision has
-`computed: true` instead, and its `line` shows where to look. String
-constants never appear in a condition.
+`computed: true` instead, and its `line` shows where to look. A
+condition is cut after 200 characters with `…` at the end.
 
 `for_each` marks a decision as the head of a loop over the elements of a
 collection, an iterator or an array (a for-each loop, or a loop written
@@ -528,10 +538,19 @@ arguments (`MapServer.status(…)`, the last part of an Elixir alias;
 `map_server:status(…)`); a part of such a value (`arg1.id`,
 `elem(arg1, 0)`, `hd(arg1)`; `maps:get(id, Arg1)`, `element(1, Arg1)`);
 or a built-in operation on such values (`arg2 * 60`, `length(arg1)`).
-Examples: `arg1 == :ok`, `is_map(arg1)`, `match?({:ok, _}, arg1)`,
-`MapServer.status(…).idle_s >= (arg2 * 60)`. Where the value is another
-one, it is left out (`== :ok`, `{:ok, _}`). Any other condition is
-`computed`.
+Constants are written as in the data flow above. A pattern is a tuple, a
+list, a map with keys of any constants (`%{"kind" => _}`, read with
+`arg1["kind"]`; `maps:get(<<"kind">>, Arg1)` in Erlang) or the bytes at
+the start of a binary (`"--" <> _`, `<<_, "-", _::binary>>`,
+`<<0, _::binary>>`; `<<"--", _/binary>> = Arg1` in Erlang). After a test
+of one part of a binary against several values, the edges have the
+patterns (`case "/" <> _, "~" <> _`).
+Examples: `arg1 == :ok`, `arg1 == "always"`, `is_map(arg1)`,
+`match?({:ok, _}, arg1)`, `MapServer.status(…).idle_s >= (arg2 * 60)`.
+Where the value is another one, it is left out (`== :ok`, `{:ok, _}`).
+Tests in a row keep the parts that have a text and write `…` for the
+others (`match?({:ok, _}, arg1) and …`). Any other condition is
+`computed`. A condition is cut after 200 characters with `…` at the end.
 
 Static analysis gives every path through a method, not the path taken at
 run time. It cannot tell which implementation a call through an interface

@@ -380,7 +380,9 @@ defmodule SdmapBeam.Code do
   defp flows(functions, tables, language) do
     {chunks, tables} = Map.pop(tables, :chunks)
     {only, tables} = Map.pop(tables, :only)
-    tables = Map.put(tables, :literals, literals(chunks))
+
+    tables =
+      Map.merge(tables, %{literals: literals(chunks), strings: Map.get(chunks, "StrT", "")})
 
     Enum.reduce_while(functions, {:ok, []}, fn
       f, {:ok, acc} when is_map(only) and not is_map_key(only, {f.name, f.arity}) ->

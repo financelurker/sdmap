@@ -100,3 +100,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   applications as `library` elements linked by `depends_on`, and the
   modules and exported functions of the applications that Erlang/OTP and
   Elixir do not ship as `namespace`, `unit` and `function` elements.
+
+### Changed
+
+- Control flows write string constants as Erlang and Elixir write them
+  and name more conditions (see `sdmap_beam`); a return keeps the `text`
+  that `SdmapBeam.ControlFlow` gives a computed value
+  (`arg1.color == "always"`).
