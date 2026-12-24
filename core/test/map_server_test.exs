@@ -82,16 +82,114 @@ defmodule SdmapCore.MapServerTest do
 
     # The old map still answers, marked stale.
     assert {:ok, %{stale: true, map: ^old}} = MapServer.current(server)
-    assert %{stale: true, reloading: false, key: key} = MapServer.status(server)
+    assert %{stale: true, key: key} = MapServer.status(server)
     assert key == old.key
 
-    # After the build, the server loads the new map in the background.
+    # After the build, the next question gets the new map, and the tables of
+    # the old one are gone.
     {:ok, built} = SdmapCore.build(path, plugins())
-    new = await_fresh(server).map
+    assert {:ok, %{stale: false, map: new}} = MapServer.current(server)
+    assert :ets.info(old.index.table) == :undefined
     assert new.key != old.key
     assert new.elements == length(built.map["elements"])
     assert new.elements > old.elements
     assert %{stale: false, state: :ready} = MapServer.status(server)
+  end
+
+  test "lets go of the loaded map before it loads the new one", %{tmp_dir: dir} do
+    path = acquired(dir)
+    {:ok, _} = SdmapCore.build(path, plugins())
+    test = self()
+
+    # The projection runs while the server loads.
+    project = fn elements, links, _view ->
+      send(test, {:loading, self()})
+
+      receive do
+        :go -> {elements, links}
+        :fail -> raise "no"
+      end
+    end
+
+    server = start_supervised!({MapServer, config: path, plugins: plugins(), project: project})
+    ask = fn -> Task.async(fn -> MapServer.current(server) end) end
+
+    release = fn message ->
+      assert_receive {:loading, pid}, 5_000
+      send(pid, message)
+    end
+
+    question = ask.()
+    release.(:go)
+    assert {:ok, %{map: old}} = Task.await(question)
+    old_tables = [old.index.table | Enum.map(old.views, & &1.index.table)]
+
+    File.write!(path, JSON.encode!(more_items(dir)))
+    {:ok, _} = SdmapCore.acquire(path, plugins(), now: now())
+    {:ok, _} = SdmapCore.build(path, plugins())
+
+    # The build has cached the map, but not yet written its query index.
+    assert {:ok, %{stale: true, map: ^old}} = MapServer.current(server)
+    keep = fn elements, links, _view -> {elements, links} end
+    {:ok, _} = SdmapCore.build(path, plugins(), project: keep)
+    # A damaged index makes the server load the map cache, and so project it.
+    [meta] = Path.wildcard(Path.join(dir, "sdmap/cache/index-*/meta.bin"))
+    File.write!(meta, "")
+
+    # Questions wait while the new map loads; the old one is gone by then.
+    questions = [ask.(), ask.()]
+    assert_receive {:loading, loader}, 5_000
+    assert Enum.all?(old_tables, &(:ets.info(&1) == :undefined))
+    assert :persistent_term.get({MapServer, server}, nil) == nil
+    assert %{state: :loading, stale: false, key: nil} = MapServer.status(server)
+    assert Enum.all?(questions, &(Task.yield(&1, 50) == nil))
+    send(loader, :go)
+
+    for {:ok, %{stale: false, map: new}} <- Task.await_many(questions),
+        do: assert(new.key != old.key)
+
+    # A load that fails is an error, and the next question tries again.
+    config = path |> File.read!() |> JSON.decode!() |> Map.put("views", [%{"name" => "other"}])
+    File.write!(path, JSON.encode!(config))
+    question = ask.()
+    release.(:fail)
+    assert {:error, [%{code: :map_server}]} = Task.await(question)
+    question = ask.()
+    release.(:go)
+
+    assert {:ok, %{stale: false, map: %{views: [%{view: %{name: "other"}}]}}} =
+             Task.await(question)
+  end
+
+  test "frees the content of the index before it loads the new one", %{tmp_dir: dir} do
+    path = acquired(dir)
+    keep = fn elements, links, _view -> {elements, links} end
+    {:ok, _} = SdmapCore.build(path, plugins(), project: keep)
+    test = self()
+
+    project = fn elements, links, _view ->
+      send(test, {:loading, self()})
+      receive do: (:go -> {elements, links})
+    end
+
+    server = start_supervised!({MapServer, config: path, plugins: plugins(), project: project})
+    assert {:ok, %{map: %{from: :query_index} = old}} = MapServer.current(server)
+    size = byte_size(old.index.table.fds.hash)
+    holds = fn -> server |> Process.info(:binary) |> elem(1) |> List.keymember?(size, 1) end
+
+    File.write!(path, JSON.encode!(more_items(dir)))
+    {:ok, _} = SdmapCore.acquire(path, plugins(), now: now())
+    old_index = Path.wildcard(Path.join(dir, "sdmap/cache/index-*/meta.bin"))
+    {:ok, _} = SdmapCore.build(path, plugins(), project: keep)
+    # A damaged index makes the server load the map cache, and so project it.
+    for meta <- Path.wildcard(Path.join(dir, "sdmap/cache/index-*/meta.bin")) -- old_index,
+        do: File.write!(meta, "")
+
+    question = Task.async(fn -> MapServer.current(server) end)
+    assert_receive {:loading, loader}, 5_000
+    refute holds.()
+    send(loader, :go)
+    assert {:ok, %{stale: false}} = Task.await(question)
   end
 
   test "with a projection, it keeps an index per view and reloads when the views change", %{

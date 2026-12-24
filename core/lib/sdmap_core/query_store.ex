@@ -103,6 +103,11 @@ defmodule SdmapCore.QueryStore do
     end
   end
 
+  @doc "Whether the store of the map `key` with the configuration's views is in the cache."
+  @spec written?(Config.t(), String.t()) :: boolean()
+  def written?(config, key),
+    do: File.exists?(Path.join([config.cache_dir, dir_name(config, key), "manifest.json"]))
+
   defp failed(tmp, config, reason) do
     File.rm_rf(tmp)
 
