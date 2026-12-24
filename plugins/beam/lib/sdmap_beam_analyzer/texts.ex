@@ -9,13 +9,14 @@ defmodule SdmapBeamAnalyzer.Texts do
 
   A return has the text of its value, in the notation of the conditions
   that `SdmapBeam.ControlFlow` writes: the function's argument as it came
-  in (`arg1`, Erlang `Arg1`), a constant (`:ok`, `42`, `…` for a literal
-  that may hold a secret), a field (`arg1.name`, Erlang
+  in (`arg1`, Erlang `Arg1`), a constant as the language writes it
+  (`:ok`, `42`, `"always"`), a field (`arg1.name`, Erlang
   `maps:get(name, Arg1)`), a tuple (`{:ok, …}`, with `…` for a value
   without text), or the result of a call, without its arguments: `read(…)`
   for a function of the same module, `Path.expand(…)` for one of another
   (the last part of an alias), `:lists.reverse(…)` for an Erlang module,
-  and in Erlang `lists:reverse(…)`. Any other value has no text.
+  and in Erlang `lists:reverse(…)`. Any other value keeps the text that
+  `SdmapBeam.ControlFlow` gives it (`arg1.color == "always"`), if any.
 
   A reference to a named function has it as the function is captured:
   `&Repo.save/1`, in Erlang `fun repo:save/1`.

@@ -108,8 +108,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `.rel` files (`SdmapBeam.TermText`). They create no atoms and limit
   sizes and nesting.
 
+### Changed
+
+- `SdmapBeam.ControlFlow` writes literals as the module's language
+  writes them, strings, floats, maps and keyword lists included
+  (`"always"`, `%{"kind" => "decision"}`), in conditions, the edges of a
+  `case` and the data flow; before, they stood as `…`. Conditions name
+  maps with keys of any constants (`arg1["kind"]`) and the bytes at the
+  start of a binary (`match?("--" <> _, arg1)`, Erlang
+  `<<"--", _/binary>> = Arg1`), keep the parts they can write of tests
+  in a row (`match?({:ok, _}, arg1) and …`) and are cut after 200
+  characters instead of being `computed`. A return has the `text` of a
+  value computed from named values (`arg1.color == "always"`).
+
 ### Fixed
 
+- `SdmapBeam.Compact.operand/1` reads an integer of two or more bytes as
+  two's complement, so that negative integers and those of 32768 and
+  more are right.
 - `SdmapBeam.ControlFlow` follows the registers through `trim`, which
   moves the y registers down and keeps the x registers; it took all
   values after it as unknown. It also keeps the registers that a tuple,

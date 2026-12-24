@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- String constants appear in control flows as the language writes them,
+  in conditions, `arguments`, the data flow and the `text` of a
+  `return`, cut after 200 characters; before, they stood as `…`. A BEAM
+  condition also names maps with keys of any constants, the bytes at the
+  start of a binary, integers of any size, and the parts it can write of
+  tests in a row (`match?({:ok, _}, arg1) and …`); a longer condition is
+  cut instead of being `computed`. A `return` also has the `text` of a
+  value the function computes from values with a text.
 - Every file that a JAR ships besides its classes is a `resource_file`
   of the artifact (as the `jar` analyzer finds it), templates included:
   a `template` `represents` the `resource_file` of its file. The `path`

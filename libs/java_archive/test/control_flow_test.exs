@@ -90,22 +90,31 @@ defmodule SdmapJavaArchive.ControlFlowTest do
     assert decision.("count")["condition"] == "i < limit"
     assert decision.("check")["condition"] == "value instanceof Owner"
     assert decision.("kind")["condition"] == "code"
-    # A text argument stands as "…": its text may be a secret.
     assert decision.("counted")["condition"] == "count(…) > 0"
-    refute inspect(flows["counted"], limit: :infinity) =~ "secret-status"
+    # A text appears as Java writes it.
+    count = Enum.find(flows["counted"]["nodes"], &((&1["method"] || "") =~ "#count("))
+    assert count["arguments"] == [~S("secret-status")]
+    assert count["from"] == [%{"constant" => ~S("secret-status")}]
     assert %{"computed" => true, "line" => line} = decision.("computed")
     assert is_integer(line)
     refute Map.has_key?(decision.("computed"), "condition")
   end
 
-  test "gives the number constants and class literals of a call, never a text" do
+  test "gives the number, string and class constants of a call" do
     calls = for %{"kind" => "call"} = n <- flows()["constants"]["nodes"], do: n
 
-    assert [[nil, "4"], ["Owner.class", nil], ["Owner.class", nil], ["1", "2"]] =
+    assert [[nil, "4"], ["Owner.class", nil], [~S("constant")], ["Owner.class", nil], ["1", "2"]] =
              for(%{"arguments" => a} <- calls, do: a)
+  end
 
-    log = Enum.find(calls, &(&1["method"] =~ "#log("))
-    refute Map.has_key?(log, "arguments")
+  test "writes a string constant as Java does, cut after 200 characters; not printable is …" do
+    assert ClassFile.string_literal(~s(say "hi"\n\ttab\\)) == ~S("say \"hi\"\n\ttab\\")
+    assert ClassFile.string_literal(<<0x01>>) == ~S("…")
+    assert ClassFile.string_literal(<<0xFF>>) == ~S("…")
+
+    long = ClassFile.string_literal(String.duplicate("a", 300))
+    assert String.length(long) == 202
+    assert String.ends_with?(long, "a…\"")
   end
 
   test "marks the heads of loops over elements with what they go over" do

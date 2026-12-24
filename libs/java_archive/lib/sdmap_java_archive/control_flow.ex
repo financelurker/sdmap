@@ -72,10 +72,9 @@ defmodule SdmapJavaArchive.ControlFlow do
   `isNew()`, `count > 0`, `i < counts.length`, `x instanceof Owner`). Conditions are written as the source most likely
   states them: javac jumps over the `then` part when the condition fails,
   so the condition is the negation of the jump's, and the flow that falls
-  through has the guard `"true"`. A string constant never appears with its
-  text, since it may hold a secret: it stands as `"…"`, so that a
-  condition on a call with a text argument is still named
-  (`countByStatus(…) > 0`).
+  through has the guard `"true"`. A string constant appears as Java writes
+  it (`"open"`), cut after 200 characters (`"…"` where it holds characters
+  that are not printable), and a condition is cut in the same way.
 
   The bytecode is only read. Jump targets and exception ranges that do not
   fall on instructions throw `{:class_file, :invalid_bytecode}`, which
@@ -498,8 +497,7 @@ defmodule SdmapJavaArchive.ControlFlow do
   end
 
   # The constant arguments of a call, if it has any: for each parameter
-  # in order, the number or class literal it is given, or nil. Strings
-  # never appear, since they may hold secrets.
+  # in order, the number, string or class literal it is given, or nil.
   defp with_arguments(node, {_class, _name, descriptor}, before, locals) do
     with {:ok, {[_ | _] = params, _}} <- SdmapJavaArchive.Descriptor.method(descriptor),
          args = constants(before, length(params), locals, []),
@@ -516,7 +514,7 @@ defmodule SdmapJavaArchive.ControlFlow do
   defp constants(_before, 0, _locals, acc), do: acc
 
   defp constants([{_, {:const, text, type}} | rest], n, locals, acc)
-       when type not in ["Ljava/lang/String;", "null"],
+       when type != "null",
        do: constants(rest, n - 1, locals, [text | acc])
 
   # A lambda or method reference, made from the values it captures.
@@ -538,8 +536,14 @@ defmodule SdmapJavaArchive.ControlFlow do
   defp put_constructor({pc, node}, {class, name, descriptor}),
     do: {pc, Map.put(node, "method", class <> "#" <> name <> descriptor)}
 
-  defp decision(text) when is_binary(text) and byte_size(text) <= @max_text,
-    do: %{"kind" => "decision", "condition" => text}
+  defp decision(text) when is_binary(text) do
+    text =
+      if String.length(text) > @max_text,
+        do: String.slice(text, 0, @max_text - 1) <> "…",
+        else: text
+
+    %{"kind" => "decision", "condition" => text}
+  end
 
   defp decision(_), do: %{"kind" => "decision", "computed" => true}
 

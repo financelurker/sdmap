@@ -95,6 +95,26 @@ defmodule SdmapBeam.ControlFlowTest do
     def constants(x), do: (a(42); b(:ok); c("secret"); a(x.a.b); b(x.a.b.c.d.e))
     def literals, do: (a({:error, [:enoent]}); b([1, 2]); c({:k, "s"}))
 
+    def text(x), do: if(x == "always", do: a(), else: b())
+    def among(%{command: c}) when c in ["similar", "family"], do: a()
+    def among(_), do: b()
+    def prefix("--" <> rest), do: c(rest)
+    def prefix(<<ch, _::binary>>) when ch in [?/, ?~], do: a()
+    def prefix(_), do: b()
+    def keyed(%{"kind" => "decision"}), do: a()
+    def keyed(_), do: b()
+    def wide(x) when x >= 42_192, do: a()
+    def wide(_), do: b()
+    def long(x) when x == "#{String.duplicate("a", 250)}", do: a()
+    def long(_), do: b()
+    def mixed(x, f), do: if(match?({:ok, _}, x) and f.(x) == 1, do: a(), else: b())
+    def color?(q), do: q.color == "always"
+    def ceil_div(a, b), do: div(a + b - 1, b)
+    def options, do: [strict: [config: :string, verbose: :boolean], aliases: [v: :verbose]]
+    def written, do: (a(1.5); b(%{a: 1}); c(%{"k" => [1]}); a(<<1, 255>>); b(~c"abc"); c("x\\n\\\#{y}"); a("\\a"))
+    def zero(<<0, rest::binary>>), do: c(rest)
+    def zero(_), do: b()
+
     defp a(_ \\\\ 1), do: 1
     defp b(_ \\\\ 1), do: 2
     defp c(_), do: 3
@@ -104,12 +124,18 @@ defmodule SdmapBeam.ControlFlowTest do
 
   @erlang """
   -module(sdmap_beam_flow_test).
-  -export([kind/1, dispatch/1]).
+  -export([kind/1, dispatch/1, prefix/1, wide/1, written/0]).
   kind(ok) -> one();
   kind(X) when X > 3 -> two();
   kind(_) -> nil.
   dispatch(M) -> M:start(), M:stop(1).
+  written() -> one(1.5), one(\#{a => <<"b">>}), one("abc"), one(<<1, 255>>).
+  prefix(<<"--", Rest/binary>>) -> Rest;
+  prefix(_) -> nil.
+  wide(X) when X >= 42192 -> one();
+  wide(_) -> two().
   one() -> 1.
+  one(_) -> 1.
   two() -> 2.
   """
 
@@ -396,12 +422,12 @@ defmodule SdmapBeam.ControlFlowTest do
     assert returns(flows(binary, :elixir)["walk/1"]) == [%{"node" => 3}, %{"constant" => ":done"}]
   end
 
-  test "constants are numbers and atoms, never strings; deep values are not known",
+  test "constants are written as the language writes them; deep values are not known",
        %{elixir: binary} do
     assert [
              [%{"constant" => "42"}],
              [%{"constant" => ":ok"}],
-             [%{"constant" => "…"}],
+             [%{"constant" => ~S("secret")}],
              [field],
              [nil]
            ] =
@@ -409,12 +435,132 @@ defmodule SdmapBeam.ControlFlowTest do
 
     assert field == %{"field" => "b", "of" => %{"field" => "a", "of" => %{"parameter" => 0}}}
 
-    # A list of integers may be a string.
-    assert [["{:error, [:enoent]}"], ["…"], ["…"]] =
+    assert [["{:error, [:enoent]}"], ["[1, 2]"], [~S({:k, "s"})]] =
              for(
                n <- calls(flows(binary, :elixir)["literals/0"]),
                do: for(v <- n["from"], do: v["constant"])
              )
+  end
+
+  test "conditions write strings, keys and integers as the language writes them",
+       %{elixir: binary} do
+    flows = flows(binary, :elixir)
+    condition = fn name -> Enum.map(decisions(flows[name]), & &1["condition"]) end
+
+    assert condition.("text/1") == [~S(arg1 == "always")]
+
+    assert condition.("among/1") ==
+             [
+               "match?(%{command: _}, arg1)",
+               ~S(arg1.command != "similar"),
+               ~S(arg1.command == "family")
+             ]
+
+    assert condition.("keyed/1") ==
+             [~S'match?(%{"kind" => _}, arg1) and arg1["kind"] == "decision"']
+
+    assert condition.("wide/1") == ["arg1 >= 42192"]
+  end
+
+  test "a binary pattern names the bytes it tests", %{elixir: elixir, erlang: erlang} do
+    flow = flows(elixir, :elixir)["prefix/1"]
+
+    assert [
+             "match?(<<_, _::binary>>, arg1)",
+             ~S[match?("-" <> _, arg1) and match?(<<_, "-", _::binary>>, arg1)],
+             "match?(<<_, _::binary>>, arg1)",
+             "arg1"
+           ] = Enum.map(decisions(flow), & &1["condition"])
+
+    assert ~S(case "/" <> _, "~" <> _) in guards(flow)
+
+    assert ["match?(<<0, _::binary>>, arg1)"] =
+             Enum.map(decisions(flows(elixir, :elixir)["zero/1"]), & &1["condition"])
+
+    assert [~S(<<"--", _/binary>> = Arg1)] =
+             Enum.map(decisions(flows(erlang, :erlang)["prefix/1"]), & &1["condition"])
+  end
+
+  test "a long condition is cut after 200 characters; a part not known stays …",
+       %{elixir: binary} do
+    flows = flows(binary, :elixir)
+    [long] = Enum.map(decisions(flows["long/1"]), & &1["condition"])
+
+    assert String.length(long) == 200
+    assert String.starts_with?(long, ~S(arg1 == "aaa))
+    assert String.ends_with?(long, "a…")
+
+    assert Enum.map(decisions(flows["mixed/2"]), & &1["condition"]) ==
+             ["match?({:ok, _}, arg1) and …"]
+  end
+
+  test "a return has the text of what it returns", %{elixir: binary} do
+    flows = flows(binary, :elixir)
+    texts = fn name -> for %{"kind" => "return"} = n <- flows[name]["nodes"], do: n["text"] end
+
+    assert texts.("color?/1") == [~S(arg1.color == "always")]
+    assert texts.("ceil_div/2") == ["div((arg1 + arg2) - 1, arg2)"]
+    assert texts.("text/1") == ["a()", "b()"]
+
+    assert texts.("options/0") ==
+             ["[strict: [config: :string, verbose: :boolean], aliases: [v: :verbose]]"]
+  end
+
+  test "a broken binary match is not known and does not stop the flow" do
+    ctx = %{
+      atoms: {"integer", "=:="},
+      imports: {},
+      funs: {},
+      labels: %{},
+      lines: {},
+      clause: nil,
+      line: nil,
+      arity: 1,
+      language: :elixir
+    }
+
+    start = {170, [{5, 2}, {0, 1}, {3, 0}, {3, 0}]}
+    huge = {1, 1_000_000_000_000}
+
+    for commands <- [
+          [{2, 1}],
+          [{2, 1}, {0, 1}],
+          [{0, 1}],
+          [{2, 2}, {0, 1}, huge, {1, 7}],
+          [{2, 1}, {0, 1}, {0, 0}, huge, {0, 1}, {3, 1}]
+        ] do
+      instructions = [
+        {1, [{0, 1}]},
+        start,
+        {182, [{5, 2}, {3, 0}, {:list, commands}]},
+        {19, []},
+        {1, [{0, 2}]},
+        {19, []}
+      ]
+
+      assert {:ok, %{"truncated" => false} = flow} = ControlFlow.build(instructions, ctx)
+      assert [%{"condition" => condition}] = decisions(flow)
+
+      assert condition in [
+               "is_bitstring(arg1) and …",
+               "match?(<<7::size(1000000000000), _::binary>>, arg1)",
+               "match?(<<_::size(1000000000000), _::binary>>, arg1)"
+             ]
+    end
+
+    # An atom the module does not have is a broken module.
+    instructions = [{1, [{0, 1}]}, start, {182, [{5, 2}, {3, 0}, {:list, [{2, 3}]}]}, {19, []}]
+    assert ControlFlow.build(instructions, ctx) == {:error, :malformed}
+  end
+
+  test "literals are written as the language writes them", %{elixir: elixir, erlang: erlang} do
+    constants = fn flow -> for n <- calls(flow), v <- n["from"], do: v["constant"] end
+
+    assert constants.(flows(elixir, :elixir)["written/0"]) ==
+             ["1.5", "%{a: 1}", ~S(%{"k" => [1]}), "…", ~S(~c"abc"), ~S("x\n\#{y}"), "…"]
+
+    assert constants.(flows(erlang, :erlang)["written/0"]) ==
+             ["1.5", ~S(#{a => <<"b">>}), ~S("abc"), "…"]
   end
 
   test "a call on a module known only at run time has the module as on",

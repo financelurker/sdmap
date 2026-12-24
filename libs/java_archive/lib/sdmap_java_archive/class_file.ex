@@ -1989,18 +1989,53 @@ defmodule SdmapJavaArchive.ClassFile do
 
   defp instruction(_here, _pc, _pool, _bootstrap), do: :other
 
-  # Number constants with their value; a string constant only as `"…"`,
-  # since its text may be a secret, so that a condition on a call with a
-  # text argument still has a name.
+  # Number and string constants with their value, a string as Java writes
+  # it (`"text"`), cut after 200 characters.
   defp number_constant(pool, i) do
     case Map.get(pool, i) do
       {:int, v} -> {:const, Integer.to_string(v), "I"}
       {:long, v} -> {:const, Integer.to_string(v), "J"}
-      {:string, _} -> {:const, "\"…\"", "Ljava/lang/String;"}
+      {:string, n} -> {:const, string_entry(Map.get(pool, n)), "Ljava/lang/String;"}
       {:class, n} -> class_literal(utf8(pool, n))
       _ -> :other
     end
   end
+
+  defp string_entry({:utf8, text}) when is_binary(text), do: string_literal(text)
+  defp string_entry(_entry), do: "\"…\""
+
+  @max_string 200
+
+  @doc false
+  # A string as Java writes it (`"text"`), cut after #{@max_string}
+  # characters; `"…"` for one that is no valid UTF-8 or holds characters
+  # that are not printable.
+  @spec string_literal(String.t()) :: String.t()
+  def string_literal(text) do
+    codepoints = if String.valid?(text), do: String.codepoints(text), else: [nil]
+
+    if Enum.all?(codepoints, &printable?/1) do
+      {shown, cut} =
+        if length(codepoints) > @max_string,
+          do: {Enum.take(codepoints, @max_string - 1), "…"},
+          else: {codepoints, ""}
+
+      "\"" <> Enum.map_join(shown, &escape_char/1) <> cut <> "\""
+    else
+      "\"…\""
+    end
+  end
+
+  defp printable?(c) when c in ["\n", "\t", "\r"], do: true
+  defp printable?(<<cp::utf8>> = c), do: cp >= 0x20 and cp != 0x7F and String.printable?(c)
+  defp printable?(_c), do: false
+
+  defp escape_char("\\"), do: "\\\\"
+  defp escape_char("\""), do: "\\\""
+  defp escape_char("\n"), do: "\\n"
+  defp escape_char("\t"), do: "\\t"
+  defp escape_char("\r"), do: "\\r"
+  defp escape_char(char), do: char
 
   # How many values an invokedynamic takes from the stack: the parameters
   # of its call site (the values a lambda captures), or nil if unknown.

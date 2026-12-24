@@ -110,6 +110,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- String constants appear as Java writes them (`"open"`, cut after 200
+  characters) in conditions, in the data flow and in the `arguments` of a
+  call; before, they stood as `"…"`. A condition longer than 200
+  characters is cut instead of being `computed`.
 - `SdmapJavaArchive.Descriptor.classes/1` scans the descriptor without a
   regular expression, which is several times faster; its result does not
   change.
