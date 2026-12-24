@@ -56,6 +56,7 @@ defmodule SdmapUml.SignatureTest do
   test "a constructor and a static initializer show no result" do
     init =
       method("a.Owner#<init>(J)V", "Owner(long)", %{
+        "kind" => "constructor",
         "parameters" => ["long"],
         "parameter_names" => ["id"],
         "returns" => "void"

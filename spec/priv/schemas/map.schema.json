@@ -545,6 +545,7 @@
         "class": {"$ref": "#/$defs/text"},
         "field": {"$ref": "#/$defs/text"},
         "lambda": {"const": true},
+        "constructor": {"const": true},
         "dispatch": {"const": true},
         "heuristic": {"const": true},
         "dynamic": {"$ref": "#/$defs/text"},

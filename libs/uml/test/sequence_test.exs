@@ -289,8 +289,11 @@ defmodule SdmapUml.SequenceTest do
     assert Sequence.alternative(m.("p.A#lambda$go$0()", Map.delete(lambda, "control_flow")), "A") ==
              "A λ"
 
-    # A synthetic method that is no lambda body, such as a bridge.
-    assert Sequence.alternative(m.("p.A#run(Object)", %{"access" => ["synthetic"]}), "A") == "A"
+    # A bridge is synthetic too, but no lambda body.
+    assert Sequence.alternative(
+             m.("p.A#run(Object)", %{"access" => ["bridge", "synthetic"]}),
+             "A"
+           ) == "A"
   end
 
   # The alt fragment of Api.run() in dispatching/1, with the body of a

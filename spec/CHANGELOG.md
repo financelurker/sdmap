@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `resource_file`. `ui.location.path` is the file's `path`.
 
 ### Added
+- `constructor: true` on a `call` node of a control flow that calls or
+  refers to a constructor, so that viewers need not know how a language
+  names it.
 - Resource files of OTP applications: each file in `priv/` of an
   application of an OTP release is a `resource_file` under its `library`
   (key `<application>/priv/<path>`). A `reads_resource` link may also lead

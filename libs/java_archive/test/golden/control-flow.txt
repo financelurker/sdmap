@@ -1,6 +1,6 @@
 <init> truncated=false
   0 initial
-  1 call line=10 method=java.lang.Object#<init>()V
+  1 call constructor=true line=10 method=java.lang.Object#<init>()V
   2 return line=10
   3 final
   0 -> 1

@@ -175,6 +175,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Constructors, static initializers and lambda bodies are told by the
+  attributes `kind` and `access`, no longer by their names in Java.
 - The stereotypes `entity` and `embeddable` of a structure come from the
   attribute `stored_as` that the analyzers write, no longer from names of
   JPA and Neo4j annotations, so classes that XML mapping files map and

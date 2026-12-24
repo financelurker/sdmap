@@ -264,13 +264,13 @@ defmodule SdmapCli.Query.Impact do
   end
 
   # The technology of a contract, the kind of a part of the user
-  # interface, `bean` for a component, the kind of a unit or function in
-  # its language (such as `method`), or else the type.
+  # interface, the stereotypes of a component, the kind of a unit or
+  # function in its language (such as `method`), or else the type.
   defp stereotype(element) do
-    case {element.attributes["contract"], get_in(element.attributes, ["ui", "kind"])} do
-      {%{"technology" => t}, _} when is_binary(t) -> Query.text(t)
-      {_, kind} when is_binary(kind) -> Query.text(kind)
-      _ when element.type == "component" -> "bean"
+    case element.attributes do
+      %{"contract" => %{"technology" => t}} when is_binary(t) -> Query.text(t)
+      %{"ui" => %{"kind" => kind}} when is_binary(kind) -> Query.text(kind)
+      %{"stereotypes" => [_ | _] = names} -> Enum.map_join(names, ", ", &Query.text/1)
       _ -> code_kind(element) || element.type
     end
   end

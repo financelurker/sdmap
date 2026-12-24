@@ -229,7 +229,7 @@ path	http POST /orders → http POST /orders
 $ sdmap query impact component:io.sdmap.orders.inventory.Stock
 ## element
 
-- «bean» Stock
+- «repository» Stock
 - source: app
 
 ## triggered by

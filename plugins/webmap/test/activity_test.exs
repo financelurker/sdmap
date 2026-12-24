@@ -91,7 +91,7 @@ defmodule SdmapWebmap.ActivityTest do
         call("com.x.Repo#save()V", 1),
         call("com.x.Svc#helper()V", 2),
         call("java.util.List#add(Ljava/lang/Object;)Z", 3),
-        call("java.util.HashMap#<init>()V", 4),
+        call("java.util.HashMap#<init>()V", 4) |> Map.put("constructor", true),
         call("com.x.Svc#run()V", 5),
         call("com.x.Item#size()I", 6)
       ])
@@ -440,7 +440,12 @@ defmodule SdmapWebmap.ActivityTest do
         attributes: %{"control_flow" => straight([call("com.x.Repo#save()V", 2)])}
       )
 
-    init = Element.new("function", "s", "com.x.Svc$1#<init>(Lcom/x/Svc;)V", parent: anon.id)
+    init =
+      Element.new("function", "s", "com.x.Svc$1#<init>(Lcom/x/Svc;)V",
+        parent: anon.id,
+        attributes: %{"kind" => "constructor"}
+      )
+
     new = [anon, run, init]
 
     e =
@@ -610,10 +615,13 @@ defmodule SdmapWebmap.ActivityTest do
     assert [["Method.invoke()", nil, [], "reflection"]] =
              steps.(env, [Map.put(call(invoke, 1), "indirect", true)])
 
-    # A lambda body that the map does not hold.
-    lambda = %{"kind" => "call", "method" => "com.x.Svc#lambda$m$0()V", "lambda" => true}
+    # A lambda body without its code.
+    {env, body} = with_lambda(env, "lambda$m$0", 1)
+    body = %{body | attributes: Map.delete(body.attributes, "control_flow")}
+    env = %{env | by_key: Map.put(env.by_key, body.key, body)}
+    lambda = %{"kind" => "call", "method" => body.key, "lambda" => true}
     a = Activity.build(method(straight([lambda])), env, 10)
-    assert ["lambda", nil, nil, nil, [], [], [nil, [], "unresolved"]] = Enum.at(a["nodes"], 1)
+    assert ["lambda", nil, nil, nil, [], [], [nil, [], "no code"]] = Enum.at(a["nodes"], 1)
   end
 
   # The env with a class Task that is no bean, whose run() calls Repo.save().
@@ -1095,12 +1103,14 @@ defmodule SdmapWebmap.ActivityTest do
   end
 
   test "regions name the nodes they became, lambdas and creations are their own nodes" do
+    {env, body} = with_lambda(env(), "lambda$m$0", 3)
+
     flow = %{
       "nodes" => [
         %{"kind" => "initial"},
         call("java.util.List#size()I", 1),
         call("java.util.List#clear()V", 2),
-        %{"kind" => "call", "method" => "com.x.Svc#lambda$m$0()V", "lambda" => true, "line" => 3},
+        ref(body.key, 3),
         %{"kind" => "create", "class" => "com.x.Item", "line" => 4},
         %{"kind" => "create", "class" => "java.lang.StringBuilder", "line" => 5},
         %{"kind" => "throw", "line" => 6},
@@ -1121,7 +1131,7 @@ defmodule SdmapWebmap.ActivityTest do
     a =
       Activity.build(
         method(flow, %{"parameters" => ["java.util.Map$Entry", "int"], "returns" => "com.x.Item"}),
-        env(),
+        env,
         10
       )
 
@@ -1208,7 +1218,7 @@ defmodule SdmapWebmap.ActivityTest do
       Element.new("function", "s", "com.x.Svc#lambda$run$0()V",
         name: "lambda$run$0()",
         parent: svc.id,
-        attributes: flow.([call("com.x.Repo#save()V", 30)])
+        attributes: Map.put(flow.([call("com.x.Repo#save()V", 30)]), "access", ["synthetic"])
       )
 
     helper = %{

@@ -934,7 +934,7 @@ defmodule SdmapWebmap.Uml do
 
   defp operation?(%{type: "function"} = m) do
     "synthetic" not in Map.get(m.attributes, "access", []) and
-      not String.contains?(m.key, "#<clinit>(") and
+      m.attributes["kind"] != "static_initializer" and
       not match?(%{"name" => _, "access" => _}, m.attributes["property"])
   end
 
