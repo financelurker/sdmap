@@ -100,6 +100,14 @@ defmodule SdmapSpring.Neo4jTest do
            ]
   end
 
+  test "the classes stored as nodes are entities, those of relationships are not", context do
+    stored =
+      for %{attributes: %{"stored_as" => as}} = e <- context.contribution.enrichments,
+          do: {short(context.names[e.element].key), as}
+
+    assert Enum.sort(stored) == for(n <- ~w(City Movie Person Work), do: {n, "entity"})
+  end
+
   test "finding and saving an entity go along its relationships", context do
     expected = fn type ->
       [

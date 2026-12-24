@@ -823,6 +823,7 @@ defmodule SdmapWebmap.UmlTest do
       Element.new("data_type", "s", "grpc x.Req",
         name: "Req",
         parent: artifact.id,
+        layers: ["grpc"],
         attributes: %{
           "grpc" => %{
             "kind" => "message",

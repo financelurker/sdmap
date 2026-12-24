@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An enrichment may set the attribute `stored_as` of a `unit` that has it
+  already, since several databases may hold the objects of a class.
 - An enrichment may add to the attribute `containers` of an `artifact` or
   `library`, so that each analyzer says what the generic types of its own
   technology hold (`SdmapSdk.Containers`).

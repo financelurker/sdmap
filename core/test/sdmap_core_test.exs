@@ -389,7 +389,9 @@ defmodule SdmapCoreTest do
     end
   end
 
-  test "enrichments add containers; what contradicts them is left out", %{tmp_dir: dir} do
+  test "enrichments add containers; what contradicts them is left out; an entity stays one", %{
+    tmp_dir: dir
+  } do
     plugins = plugins() ++ [SdmapCore.Test.Boxes, SdmapCore.Test.MoreBoxes]
 
     config =
@@ -407,6 +409,11 @@ defmodule SdmapCoreTest do
     assert Enum.uniq(found) == [
              %{"a.Box" => %{"holds" => "one"}, "a.List" => %{"holds" => "many"}}
            ]
+
+    assert ["entity"] =
+             Enum.uniq(
+               for %{"attributes" => %{"stored_as" => s}} <- report.map["elements"], do: s
+             )
 
     warnings = for %{code: :conflicting_container} = d <- report.diagnostics, do: d
     assert length(warnings) == length(found)

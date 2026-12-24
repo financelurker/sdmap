@@ -132,7 +132,7 @@ strings, as are integers beyond the range of attribute values.
 | `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version` (from its `pom.properties`, or else from Spring Boot's `META-INF/build-info.properties`), `main_class`, `start_class`, `spring_boot_version` (from the manifest), `containers` |
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `bundled: false`, without `path`, `sha256` and `size`, if the artifact needs the library but does not contain it; `licenses`, as its POM names them, each with a `name`, a `url` or both; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `namespace` | the package name, or `(default package)` | `annotations` (from `package-info`) |
-| `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`) |
+| `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`), `stored_as` |
 | `function` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `kind` (`method`, `constructor`, `static_initializer`), `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `steps`, `inherited` |
 
 `access` lists the Java modifiers that apply, sorted, such as
@@ -192,6 +192,14 @@ that is held; without it, it is the first. Each analyzer adds the types of
 its own technology that the code uses. A type that is not listed is
 no container that an analyzer knows. A `library` whose code is in the map
 from a referenced map has the `containers` of that map's artifact.
+
+`stored_as` of a `unit` says that a database holds its objects: `entity`
+if each is stored on its own, with an identity (a JPA entity, a node of a
+graph database), `embedded` if it is stored only as a part of others (a
+JPA embeddable). It is set by the analyzer of the technology that stores
+them, whether annotations or mapping files say so. A class that is both,
+in different databases, is an `entity`. Classes that hold the properties
+of a graph's relationships are neither.
 
 `parameter_names` are the names of a method's parameters, in the order of
 `parameters`, where the class file names every one of them: compiled

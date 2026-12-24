@@ -568,7 +568,10 @@ defmodule SdmapGrpcJava.AnalyzerTest do
              ]
 
       assert types["grpc shop.orders.v1.PlaceOrderReply"].attributes["grpc"]["fields"]
-             |> Enum.map(& &1["type"]) == ["string", "shop.orders.v1.OrderStatus"]
+             |> Enum.map(&{&1["type"], &1["ref"], &1["always_set"]}) == [
+               {"string", nil, nil},
+               {"shop.orders.v1.OrderStatus", "shop.orders.v1.OrderStatus", true}
+             ]
     end
 
     test "a data_type represents the message class, its builder and its OrBuilder" do

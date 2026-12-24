@@ -796,17 +796,18 @@ defmodule SdmapCore.Test.OtherDialect do
   def analyze(_document, _context), do: {:ok, %SdmapSdk.Dialect.Result{}}
 end
 
-for {module, type, holds} <- [
-      {SdmapCore.Test.Boxes, "boxes", %{"a.Box" => "one"}},
-      {SdmapCore.Test.MoreBoxes, "more_boxes", %{"a.Box" => "many", "a.List" => "many"}}
+for {module, type, holds, stored_as} <- [
+      {SdmapCore.Test.Boxes, "boxes", %{"a.Box" => "one"}, "embedded"},
+      {SdmapCore.Test.MoreBoxes, "more_boxes", %{"a.Box" => "many", "a.List" => "many"}, "entity"}
     ] do
   defmodule module do
     @moduledoc false
-    # Says what generic types hold, for each artifact.
+    # Says what generic types hold and what it is stored as, for each artifact.
     @behaviour SdmapSdk.Analyzer
     alias SdmapSdk.{Analyzer.Contribution, Enrichment}
 
     @type_name type
+    @stored_as stored_as
     @containers Map.new(holds, fn {name, holds} -> {name, %{"holds" => holds}} end)
 
     @impl true
@@ -816,7 +817,7 @@ for {module, type, holds} <- [
     @impl true
     def requires, do: ["fake"]
     @impl true
-    def provides, do: ["artifact.containers"]
+    def provides, do: ["artifact.containers", "artifact.stored_as"]
     @impl true
     def reads, do: ["artifact"]
     @impl true
@@ -826,7 +827,10 @@ for {module, type, holds} <- [
     def analyze(input) do
       enrichments =
         for %{type: "artifact"} = e <- input.elements,
-            do: Enrichment.new(e.id, attributes: %{"containers" => @containers})
+            do:
+              Enrichment.new(e.id,
+                attributes: %{"containers" => @containers, "stored_as" => @stored_as}
+              )
 
       {:ok, %Contribution{enrichments: enrichments}}
     end

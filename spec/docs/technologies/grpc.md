@@ -97,7 +97,11 @@ with layer `grpc` and the key `grpc <full name>`, such as
 and, for a message, `fields`, each with `name`, `number`, `type` (a scalar
 type such as `string`, or the full name of a message or enum), `label`
 (`optional`, `repeated` or `map`, and `required` in proto2) and, for a
-map, `key_type`; for an enum,
+map, `key_type`. A field whose type is a message or enum (for a map, that
+of its values) has `ref`, the key of that data type without `grpc `; the
+map need not hold it (`google.protobuf.Timestamp`). `always_set: true`
+marks a field with label `optional` whose type is an enum: reading it
+gives a value also when the message holds none. For an enum,
 `values`, each with `name` and `number`. Fields and values keep the order
 of the `.proto` file. The `data_type` represents the classes generated for
 it (in Java the message class with its builder, and its `…OrBuilder`

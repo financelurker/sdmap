@@ -20,12 +20,16 @@ defmodule SdmapProtobufWire.FileDescriptor do
   100,000) the fields of each message of the descriptor.
   """
 
-  @typedoc "A field of a message."
+  @typedoc """
+  A field of a message. `kind` says what its `type` (of a map, that of
+  its values) is: a scalar, or the full name of a message or enum.
+  """
   @type field :: %{
           name: String.t(),
           number: non_neg_integer(),
           label: String.t(),
           type: String.t(),
+          kind: :scalar | :message | :enum,
           key_type: String.t() | nil
         }
 
@@ -88,7 +92,7 @@ defmodule SdmapProtobufWire.FileDescriptor do
       iex> {:ok, file} = SdmapProtobufWire.FileDescriptor.decode(bytes)
       iex> {file.name, file.syntax, file.messages}
       {"a.proto", "proto2",
-       [%{name: "p.M", fields: [%{name: "x", number: 1, label: "optional", type: "string", key_type: nil}]}]}
+       [%{name: "p.M", fields: [%{name: "x", number: 1, label: "optional", type: "string", kind: :scalar, key_type: nil}]}]}
   """
   @spec decode(binary(), keyword()) :: {:ok, t()} | {:error, SdmapProtobufWire.reason()}
   def decode(bytes, opts \\ []) when is_binary(bytes) do
@@ -187,10 +191,15 @@ defmodule SdmapProtobufWire.FileDescriptor do
          number: varint(fields, 3) || 0,
          label: Map.get(@labels, varint(fields, 4), "optional"),
          type: Map.get(@scalars, type) || strip(type_name) || "",
+         kind: kind(type),
          key_type: nil
        }}
     end
   end
+
+  defp kind(14), do: :enum
+  defp kind(type) when is_map_key(@scalars, type), do: :scalar
+  defp kind(_type), do: :message
 
   # Messages in the order of the file, parents before their nested types,
   # without map entries; their map fields resolved.
@@ -213,7 +222,14 @@ defmodule SdmapProtobufWire.FileDescriptor do
       %{fields: entry} ->
         key = Enum.find(entry, &(&1.number == 1))
         value = Enum.find(entry, &(&1.number == 2))
-        %{field | label: "map", key_type: key && key.type, type: (value && value.type) || ""}
+
+        %{
+          field
+          | label: "map",
+            key_type: key && key.type,
+            type: (value && value.type) || "",
+            kind: (value && value.kind) || :scalar
+        }
 
       nil ->
         field

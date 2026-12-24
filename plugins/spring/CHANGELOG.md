@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The `@Node` classes of Spring Data Neo4j are entities (`stored_as`).
 - Says that a `ResponseEntity` and an `HttpEntity` wrap one value, in the
   attribute `containers` of the artifact.
 - Beans that Spring XML declares are found in every archive, not only in

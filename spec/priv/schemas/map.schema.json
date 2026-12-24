@@ -263,6 +263,7 @@
         "control_flow": {"$ref": "#/$defs/control_flow"},
         "steps": {"$ref": "#/$defs/steps"},
         "containers": {"$ref": "#/$defs/containers"},
+        "stored_as": {"enum": ["entity", "embedded"]},
         "ui": {"$ref": "#/$defs/ui"},
         "embedded_code": {"$ref": "#/$defs/embedded_code"},
         "diagnostics": {"$ref": "#/$defs/diagnostics"},

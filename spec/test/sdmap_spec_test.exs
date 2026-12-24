@@ -210,6 +210,20 @@ defmodule SdmapSpecTest do
           do: assert({:error, [_ | _]} = check.(wrong))
     end
 
+    test "check what a class is stored as" do
+      map = example(:map)
+      [element | rest] = map["elements"]
+
+      check = fn stored_as ->
+        element = put_in(element, ["attributes", "stored_as"], stored_as)
+        SdmapSpec.validate(:map, %{map | "elements" => [element | rest]})
+      end
+
+      assert check.("entity") == :ok
+      assert check.("embedded") == :ok
+      assert {:error, [_ | _]} = check.("table")
+    end
+
     test "check the steps of a control flow" do
       map = example(:map)
       [element | rest] = map["elements"]

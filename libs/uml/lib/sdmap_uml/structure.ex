@@ -18,24 +18,22 @@ defmodule SdmapUml.Structure do
 
   **Boxes.** A Java class shows its fields that are neither static nor
   synthetic, with visibility and type (with type arguments where the class
-  file records them); an enum its constants. A class that a gRPC
-  `data_type` represents is that data type, with the fields of its message
-  or the values of its enum. Another `data_type`, such as one of a JSON
-  schema, shows the fields or values of the attribute named like its
-  layer (`json_schema`). Stereotypes: `record`, `enumeration`,
-  `interface`, `entity` (a JPA `@Entity`, or a class whose objects Spring
-  Data Neo4j or Neo4j-OGM stores as nodes), `embeddable` (a JPA
-  `@Embeddable`), `message`, and a data type's `kind`, such as `object`;
-  none for a plain class.
+  file records them); an enum its constants. A class that a `data_type`
+  represents is that data type. A `data_type` shows the fields or values
+  of the attribute named like its layer (such as `grpc` or
+  `json_schema`). Stereotypes: `record`, `enumeration`, `interface`,
+  `entity` and `embeddable` (a class whose attribute `stored_as` is
+  `entity` or `embedded`), and a data type's `kind`, such as `message` or
+  `object`; none for a plain class.
 
   **Associations.** A field's type is unwrapped to the class it refers
   to, with a multiplicity. What a generic type holds is in the attribute
   `containers` of the artifacts and libraries of the map: `many`, as a
   list, gives `0..*`, `optional` `0..1`, and `one`, as a wrapper, its
-  argument as it is. Arrays and `repeated` give `0..*`, a message field of
-  a message `0..1`, anything else `1`.
-  A field of another data type refers to the data type its `ref` names,
-  with `0..*` if `repeated`, `1` if `required` and `0..1` otherwise.
+  argument as it is. An array gives `0..*`, anything else `1`.
+  A field of a data type refers to the data type its `ref` names, with
+  `0..*` if `repeated` or a `map`, `1` if `required` or `always_set` and
+  `0..1` otherwise.
   Only types of the map become boxes: library and JDK types and type
   variables stay the types of fields. A class whose super class is in the
   map gets a generalization to it.
@@ -50,9 +48,6 @@ defmodule SdmapUml.Structure do
   alias SdmapSdk.Element
   alias SdmapUml.{Build, Signature}
 
-  @entities ~w(jakarta.persistence.Entity javax.persistence.Entity
-               org.springframework.data.neo4j.core.schema.Node
-               org.neo4j.ogm.annotation.NodeEntity)
   @max_nodes 60
   @max_type_length 4_000
   @max_type_depth 32
@@ -114,11 +109,10 @@ defmodule SdmapUml.Structure do
 
   @typedoc """
   How a structure reads the map: `{:key, key}` gives the element with that
-  key (a Java class by its binary name, a gRPC `data_type` by
-  `grpc <full name>`, another one by its technology and the `ref` of a
-  field, such as `json_schema <$id>#/$defs/line`), `{:represented, id}`
-  the `data_type` that
-  represents the class with that id, `{:container, name}` what the generic
+  key (a Java class by its binary name, a `data_type` by its technology
+  and the `ref` of a field, such as `grpc <full name>` or
+  `json_schema <$id>#/$defs/line`), `{:represented, id}` the `data_type`
+  that represents the class with that id, `{:container, name}` what the generic
   type `name` holds, an entry of an attribute `containers`; `nil` where
   there is none.
   """
@@ -220,7 +214,7 @@ defmodule SdmapUml.Structure do
     Enum.reduce(refs, state, fn ref, state ->
       case target(ref.type, resolve) do
         nil -> state
-        {element, multiplicity} -> edge(state, from, element, scalar(ref, element), multiplicity)
+        {element, multiplicity} -> edge(state, from, element, ref, multiplicity)
       end
     end)
   end
@@ -250,13 +244,6 @@ defmodule SdmapUml.Structure do
     end
   end
 
-  # A single enum field of a message always has a value.
-  defp scalar(%{type: {:grpc, _}, multiplicity: "0..1"} = ref, element) do
-    if grpc(element)["kind"] == "enum", do: %{ref | multiplicity: "1"}, else: ref
-  end
-
-  defp scalar(ref, _element), do: ref
-
   # Adds the element's box if there is room; whether it is (now) a box.
   defp visit(state, element) do
     cond do
@@ -278,13 +265,6 @@ defmodule SdmapUml.Structure do
 
   # The element a type refers to, shown as the data type that represents
   # it, with the multiplicity of the containers around it.
-  defp target({:grpc, name}, resolve) do
-    case resolve.({:key, SdmapSdk.Grpc.data_type_key(name)}) do
-      nil -> nil
-      element -> {element, nil}
-    end
-  end
-
   defp target({:data_type, technology, ref}, resolve) do
     case resolve.({:key, technology <> " " <> ref}) do
       %Element{type: "data_type"} = element -> {element, nil}
@@ -375,7 +355,7 @@ defmodule SdmapUml.Structure do
     returns = a["returns"]
 
     cond do
-      String.contains?(method.key, "#<init>(") -> nil
+      a["kind"] == "constructor" -> nil
       not is_binary(returns) or returns in ["void", "?"] -> nil
       is_binary(a["generic_returns"]) -> a["generic_returns"]
       true -> returns
@@ -383,14 +363,14 @@ defmodule SdmapUml.Structure do
   end
 
   defp box(%Element{type: "data_type"} = e) do
-    {technology, described} = described(e)
+    {_technology, described} = described(e)
 
     %Node{
       id: e.id,
       name: e.name,
       element: e.id,
-      stereotype: data_type_stereotype(technology, described["kind"]),
-      members: data_type_members(technology, described)
+      stereotype: data_type_stereotype(described["kind"]),
+      members: data_type_members(described)
     }
   end
 
@@ -428,24 +408,9 @@ defmodule SdmapUml.Structure do
   defp stereotype("enum", _a), do: "enumeration"
   defp stereotype("interface", _a), do: "interface"
 
-  defp stereotype(_kind, a) do
-    types =
-      for %{"type" => t} <- a |> Map.get("annotations", []) |> list(), is_binary(t), do: t
-
-    cond do
-      Enum.any?(types, &(&1 in @entities)) ->
-        "entity"
-
-      Enum.any?(
-        types,
-        &(&1 in ["jakarta.persistence.Embeddable", "javax.persistence.Embeddable"])
-      ) ->
-        "embeddable"
-
-      true ->
-        nil
-    end
-  end
+  defp stereotype(_kind, %{"stored_as" => "entity"}), do: "entity"
+  defp stereotype(_kind, %{"stored_as" => "embedded"}), do: "embeddable"
+  defp stereotype(_kind, _a), do: nil
 
   defp visibility(access) do
     cond do
@@ -478,7 +443,6 @@ defmodule SdmapUml.Structure do
     super =
       case string(class.attributes["super"]) do
         nil -> []
-        "java.lang.Object" -> []
         super -> [%{kind: :generalization, role: nil, type: {:key, super}, multiplicity: nil}]
       end
 
@@ -493,74 +457,57 @@ defmodule SdmapUml.Structure do
 
   defp access(field), do: strings(field["access"])
 
-  defp grpc(e) do
-    case e.attributes["grpc"] do
-      %{} = grpc -> grpc
-      _ -> %{}
-    end
-  end
-
   # The attribute that describes a data type, named like its layer (such
-  # as `grpc` or `json_schema`), with that name; `grpc` without the layer.
+  # as `grpc` or `json_schema`), with that name.
   defp described(e) do
     case Enum.find(List.wrap(e.layers), &is_map(e.attributes[&1])) do
-      nil -> {"grpc", grpc(e)}
+      nil -> {nil, %{}}
       technology -> {technology, e.attributes[technology]}
     end
   end
 
-  defp data_type_members(_technology, %{"kind" => "enum", "values" => values}) do
+  defp data_type_members(%{"kind" => "enum", "values" => values}) do
     for %{"name" => n} <- list(values),
         is_binary(n),
         do: %{name: n, type: nil, visibility: nil, result: false}
   end
 
-  defp data_type_members(technology, described) do
-    type = if technology == "grpc", do: &grpc_type/1, else: &field_type/1
-
+  defp data_type_members(described) do
     for %{"name" => n} = f <- list(described["fields"]),
         is_binary(n),
-        do: %{name: n, type: type.(f), visibility: nil, result: false}
+        do: %{name: n, type: field_type(f), visibility: nil, result: false}
   end
 
-  defp data_type_stereotype(_technology, "enum"), do: "enumeration"
-  defp data_type_stereotype(_technology, kind) when is_binary(kind), do: kind
-  defp data_type_stereotype("grpc", _kind), do: "message"
-  defp data_type_stereotype(_technology, _kind), do: nil
+  defp data_type_stereotype("enum"), do: "enumeration"
+  defp data_type_stereotype(kind), do: string(kind)
 
-  # The fields of a data type that refer to another one: in gRPC by the
-  # full name of its type, elsewhere by their `ref`.
-  defp data_type_refs("grpc", fields) do
-    for %{"name" => n, "type" => t} = f <- list(fields),
-        is_binary(n) and is_binary(t) and t != "",
-        do: association(n, {:grpc, t}, grpc_multiplicity(f))
-  end
-
+  # The fields of a data type that refer to another one, by their `ref`.
   defp data_type_refs(technology, fields) do
     for %{"name" => n, "ref" => ref} = f <- list(fields),
         is_binary(n) and is_binary(ref) and ref != "",
         do: association(n, {:data_type, technology, ref}, multiplicity(f))
   end
 
-  defp field_type(%{"label" => "repeated", "type" => t}) when is_binary(t), do: "repeated " <> t
-  defp field_type(%{"type" => t}) when is_binary(t), do: t
-  defp field_type(_field), do: nil
+  defp field_type(f) do
+    case {single_type(f), f} do
+      {nil, _} -> nil
+      {type, %{"label" => "map", "key_type" => k}} when is_binary(k) -> "map<#{k}, #{type}>"
+      {type, %{"label" => "repeated"}} -> "repeated " <> type
+      {type, _} -> type
+    end
+  end
 
-  defp multiplicity(%{"label" => "repeated"}), do: "0..*"
+  # A type that is the full name of a data type, by its last part.
+  defp single_type(%{"type" => t, "ref" => t}) when is_binary(t),
+    do: t |> String.split(".") |> List.last()
+
+  defp single_type(%{"type" => t}) when is_binary(t), do: t
+  defp single_type(_field), do: nil
+
+  defp multiplicity(%{"label" => label}) when label in ["repeated", "map"], do: "0..*"
   defp multiplicity(%{"label" => "required"}), do: "1"
+  defp multiplicity(%{"always_set" => true}), do: "1"
   defp multiplicity(_field), do: "0..1"
-
-  defp grpc_type(%{"label" => "map", "key_type" => k, "type" => v}),
-    do: "map<#{proto_name(k)}, #{proto_name(v)}>"
-
-  defp grpc_type(%{"label" => "repeated", "type" => t}), do: "repeated " <> proto_name(t)
-  defp grpc_type(%{"type" => t}), do: proto_name(t)
-
-  defp proto_name(name) when is_binary(name), do: name |> String.split(".") |> List.last()
-  defp proto_name(_name), do: "?"
-
-  defp grpc_multiplicity(%{"label" => label}) when label in ["repeated", "map"], do: "0..*"
-  defp grpc_multiplicity(_field), do: "0..1"
 
   ## Types
 

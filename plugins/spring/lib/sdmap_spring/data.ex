@@ -93,7 +93,7 @@ defmodule SdmapSpring.Data do
   """
 
   alias SdmapJavaArchive.{Addresses, ClassFile}
-  alias SdmapSdk.{Diagnostic, Element, Link}
+  alias SdmapSdk.{Diagnostic, Element, Enrichment, Link}
   alias SdmapSpec.Contract
   alias SdmapSpring.{CodeValues, Daos, EntityManager, Java, Lifecycle, RepositoryBase}
 
@@ -144,6 +144,7 @@ defmodule SdmapSpring.Data do
   @type result :: %{
           elements: [Element.t()],
           links: [Link.t()],
+          enrichments: [Enrichment.t()],
           diagnostics: [Diagnostic.t()]
         }
 
@@ -250,6 +251,7 @@ defmodule SdmapSpring.Data do
         (Enum.flat_map(results, & &1.links) ++ graph.links ++ aggregates.links ++ projections)
         |> Enum.uniq_by(&Link.sort_key/1)
         |> Enum.sort_by(&Link.sort_key/1),
+      enrichments: graph.enrichments,
       diagnostics: diagnostics
     }
   end

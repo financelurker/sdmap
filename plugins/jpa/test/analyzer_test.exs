@@ -477,6 +477,54 @@ defmodule SdmapJpa.AnalyzerTest do
     refute Enum.any?(found, &(&1["field"] in ["lazy", "notes"]))
   end
 
+  test "classes are entities or embedded, as annotations, fields and XML files say" do
+    embeddable = "io.sdmap.shop.order.OrderAudit"
+    held = "io.sdmap.shop.order.OrderHistory"
+
+    elements =
+      Enum.map(shop_elements(), fn
+        %{key: ^embeddable, type: "unit"} = e ->
+          put_in(e.attributes["annotations"], [jpa("Embeddable")])
+
+        %{key: @order, type: "unit"} = e ->
+          field = %{"name" => "h", "type" => held, "annotations" => [jpa("Embedded")]}
+          put_in(e.attributes["fields"], [field | e.attributes["fields"]])
+
+        %{key: ^held, type: "unit"} = e ->
+          put_in(e.attributes["annotations"], [])
+
+        e ->
+          e
+      end)
+
+    keys = Map.new(elements, &{&1.id, &1.key})
+
+    stored =
+      for %{attributes: %{"stored_as" => as}} = e <-
+            analyze(input(shop(), elements)).enrichments,
+          into: %{},
+          do: {keys[e.element], as}
+
+    assert stored[@order] == "entity"
+    assert stored[embeddable] == "embedded"
+    assert stored[held] == "embedded"
+    # Only orm.xml and a Hibernate file say what these are.
+    assert Enum.any?(stored, fn {key, as} -> key =~ ~r/\.Parcel\z/ and as == "entity" end)
+    assert Enum.any?(stored, fn {key, as} -> key =~ ~r/\.Shipment\z/ and as == "entity" end)
+  end
+
+  test "applies to an artifact that has only embeddables" do
+    [unit | _] = for %{type: "unit"} = e <- shop_elements(), do: e
+    unit = put_in(unit.attributes["annotations"], [jpa("Embeddable")])
+    assert Analyzer.applies?(input(shop(), [unit]))
+
+    [artifact | _] = for %{type: "artifact"} = e <- shop_elements(), do: e
+    unit = %{unit | attributes: %{"annotations" => [jpa("Embeddable")]}}
+
+    assert [%{attributes: %{"stored_as" => "embedded"}}] =
+             analyze(input(shop(), [artifact, unit])).enrichments
+  end
+
   test "an association annotated on the getter cascades" do
     carrier = "io.sdmap.shop.shipping.Carrier"
     unit = Enum.find(shop_elements(), &(&1.type == "unit" and &1.key == carrier))

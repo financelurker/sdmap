@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (key `<application>/priv/<path>`). A `reads_resource` link may also lead
   from a `unit` that read the file when it was compiled (Elixir's
   `@external_resource`), with `compile_time: true`.
+- Attribute `stored_as` of a `unit`: whether a database holds its objects,
+  as an `entity` of their own or `embedded` in others.
+- Technology `grpc`: a field of a message whose type is a message or enum
+  has `ref`, as in JSON schemas; a single field of an enum type is marked
+  `always_set`.
 - Attribute `containers` of an `artifact` (and of a `library` whose code
   comes from a referenced map): what the generic types that the code names
   hold (`many`, `optional` or `one`) and in which type argument.

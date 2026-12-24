@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A field of a message whose type is a message or enum refers to its data
+  type (`ref`); a single field of an enum type is marked `always_set`.
 - The attribute `steps` of a method marks where it creates a Protocol
   Buffers message with its generated builder: a step `creation` of the
   layer `protobuf` (`SdmapGrpcJava.Messages`).
