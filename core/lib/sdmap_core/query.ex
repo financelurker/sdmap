@@ -501,7 +501,8 @@ defmodule SdmapCore.Query do
   `SdmapCore.Query.Impact` describes: `upstream`, the entries from which it
   can be reached (`SdmapCore.Query.Impact.triggers/2`); `downstream`, the
   contracts it reads, writes, requests and sends to, directly or further
-  on (`SdmapCore.Query.Impact.effects/2`). Both cover the whole map, without
+  on (`SdmapCore.Query.Impact.effects/2`), with `repeated`: where else on
+  the way such an effect is made too. Both cover the whole map, without
   a depth; `cut` is `true` if a search stopped at its bound. On a list of
   elements, the query indexes them first, so both give the same result.
 
@@ -518,6 +519,7 @@ defmodule SdmapCore.Query do
              starts: [Element.t()],
              upstream: [Impact.trigger()],
              downstream: [Impact.effect()],
+             repeated: [Impact.repeated()],
              information: [Information.entry()],
              cut: boolean()
            }}
@@ -552,6 +554,7 @@ defmodule SdmapCore.Query do
          starts: starts,
          upstream: Enum.map(up.triggers, whole),
          downstream: Enum.map(down.effects, whole),
+         repeated: Enum.map(down.repeated, whole),
          information: information,
          cut: up.cut or down.cut
        }}

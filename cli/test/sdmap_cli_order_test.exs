@@ -66,6 +66,8 @@ defmodule SdmapCliOrderTest do
     ["impact", "POST /clear"],
     ["impact", "POST /ship"],
     ["impact", "POST /returns"],
+    ["impact", "POST /returns", "--details"],
+    ["impact", "POST /returns", "--format", "json"],
     ["impact", "POST /ship", "--format", "json"],
     ["chain", "POST /ship"],
     ["chain", @ship, "--view", "code", "--depth", "2"],

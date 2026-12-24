@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapCore.Query.impact/4` also gives `repeated`: for each request,
+  message or written data on the way, the effects that the code right
+  behind it makes too while `downstream` holds them elsewhere, each with
+  the methods that make it there, whether it is only possible, and its
+  place among the effects in the order of the code. `downstream` is
+  unchanged. The search looks at a method once more behind each other
+  contract it is reached from; these visits have a bound of 100,000 of
+  their own, and `cut` says when it is reached.
 - Several analyzers may set the attribute `stored_as` of a class; `entity`
   wins over `embedded`.
 - Enrichments may add to the attribute `containers`. Where two analyzers

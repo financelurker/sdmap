@@ -230,7 +230,12 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   where it is used), and where it is made at several places, at the one
   with the fewest requests and messages between, so that a table a
   method writes itself stands on its level even if a listener of its
-  event writes it too. An effect has `(possible)` if only a call by
+  event writes it too. Where the code right behind another request,
+  message or watched data makes such an effect too, a line names it there
+  with `(repeated)`, without what lies behind it (`write «sql» stock
+  (repeated)` under the event whose listener writes the table as well; in
+  JSON, the list `repeated` next to `downstream`, each with the contract
+  it is behind as `through`). An effect has `(possible)` if only a call by
   dispatch that may reach several methods, a method of an object that
   the code hands to a library (`executor.execute(new Task())`) or a
   `matches` link leads to it, `(after commit)` or `(asynchronous)` if its listener runs after

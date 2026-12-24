@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdmap query impact` says where else on the way an effect is made.
+  Each effect still stands once, with what lies behind it. Under a
+  request, a message or written data whose code makes it too, a line now
+  names it with `(repeated)`, without what lies behind it, in the order
+  of the code: `write «sql» stock (repeated)` under the event whose
+  listener writes the table that the publisher writes itself. Two
+  listeners of one event that make the same effect are one place, so
+  there is no second line. The JSON answer (`sdmap-query/1`) has a new
+  list `repeated` next to `downstream`, each entry with `link`,
+  `element`, `via`, `possible` and the contract it is behind as
+  `through`; `downstream` is unchanged.
 - The CLI bundles the analyzer `reactor`, which marks the chains of
   operators that Java code writes with Reactor's `Mono` and `Flux`.
 - The CLI bundles the analyzer `java_cli`, which finds the commands of
