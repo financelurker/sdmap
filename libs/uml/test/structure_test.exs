@@ -86,7 +86,7 @@ defmodule SdmapUml.StructureTest do
 
     animal =
       class("a.Animal", "class", [field("name", "java.lang.String", ["protected"])], %{
-        "annotations" => [%{"type" => "jakarta.persistence.Entity"}]
+        "stored_as" => "entity"
       })
 
     find =
@@ -271,20 +271,49 @@ defmodule SdmapUml.StructureTest do
       key: "grpc p.Order",
       name: "Order",
       source: "s",
+      layers: ["grpc"],
       attributes: %{
         "grpc" => %{
           "kind" => "message",
           "name" => "p.Order",
           "fields" => [
             %{"name" => "id", "number" => 1, "type" => "string", "label" => "optional"},
-            %{"name" => "lines", "number" => 2, "type" => "p.Order.Line", "label" => "repeated"},
-            %{"name" => "state", "number" => 3, "type" => "p.State", "label" => "optional"},
+            %{
+              "name" => "lines",
+              "number" => 2,
+              "type" => "p.Order.Line",
+              "label" => "repeated",
+              "ref" => "p.Order.Line"
+            },
+            %{
+              "name" => "state",
+              "number" => 3,
+              "type" => "p.State",
+              "label" => "optional",
+              "ref" => "p.State",
+              "always_set" => true
+            },
             %{
               "name" => "tags",
               "number" => 4,
               "type" => "p.Order.Line",
               "label" => "map",
-              "key_type" => "string"
+              "key_type" => "string",
+              "ref" => "p.Order.Line"
+            },
+            %{
+              "name" => "first",
+              "number" => 5,
+              "type" => "p.Order.Line",
+              "label" => "optional",
+              "ref" => "p.Order.Line"
+            },
+            %{
+              "name" => "at",
+              "number" => 6,
+              "type" => "google.protobuf.Timestamp",
+              "label" => "optional",
+              "ref" => "google.protobuf.Timestamp"
             }
           ]
         },
@@ -298,6 +327,7 @@ defmodule SdmapUml.StructureTest do
       key: "grpc p.Order.Line",
       name: "Order.Line",
       source: "s",
+      layers: ["grpc"],
       attributes: %{"grpc" => %{"kind" => "message", "fields" => []}}
     }
 
@@ -307,6 +337,7 @@ defmodule SdmapUml.StructureTest do
       key: "grpc p.State",
       name: "State",
       source: "s",
+      layers: ["grpc"],
       attributes: %{
         "grpc" => %{"kind" => "enum", "values" => [%{"name" => "NEW", "number" => 0}]}
       }
@@ -331,14 +362,24 @@ defmodule SdmapUml.StructureTest do
              "string",
              "repeated Line",
              "State",
-             "map<string, Line>"
+             "map<string, Line>",
+             "Line",
+             "Timestamp"
            ]
 
     assert Enum.map(s.edges, &{&1.role, &1.to, &1.multiplicity}) == [
              {"lines", "dt line", "0..*"},
              {"state", "dt state", "1"},
-             {"tags", "dt line", "0..*"}
+             {"tags", "dt line", "0..*"},
+             {"first", "dt line", "0..1"}
            ]
+  end
+
+  test "a class shows what it is stored as, whatever says so" do
+    for {stored_as, stereotype} <- [{"entity", "entity"}, {"embedded", "embeddable"}, {nil, nil}] do
+      class = class("Zoo.Pet", "struct", [], %{"stored_as" => stored_as})
+      assert [%{stereotype: ^stereotype}] = Structure.of(class, Structure.resolver([], [])).nodes
+    end
   end
 
   test "a data type of a JSON schema shows its fields and refers to the data types they name" do

@@ -16,8 +16,8 @@ defmodule SdmapNeo4j.Analyzer do
   not hold, or that cannot be read, gives the warning `unresolved_cypher`,
   without its text. Nothing is executed.
 
-  The classes of Neo4j-OGM have `maps` links to what they are stored as. A
-  method that loads, saves or deletes their objects reads or writes that
+  The classes of Neo4j-OGM have `maps` links to what they are stored as, and
+  those stored as nodes are entities (`stored_as`). A method that loads, saves or deletes their objects reads or writes that
   and what the relationships reach, with the path in `via`. A saved or
   deleted object whose class the code does not show gives the warning
   `unresolved_entity`.
@@ -32,7 +32,7 @@ defmodule SdmapNeo4j.Analyzer do
   alias SdmapCypher.{Contracts, Model}
   alias SdmapJavaArchive.{Addresses, ClassFile, Zip}
   alias SdmapNeo4j.{Driver, Ogm}
-  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
+  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
 
   @targets Driver.targets() ++ Ogm.targets()
   @prefixes for {class, name} <- @targets, do: "#{class}##{name}("
@@ -60,6 +60,7 @@ defmodule SdmapNeo4j.Analyzer do
       "operation:neo4j",
       "reads:neo4j",
       "requests:neo4j",
+      "unit.stored_as",
       "writes:neo4j"
     ]
 
@@ -107,7 +108,7 @@ defmodule SdmapNeo4j.Analyzer do
     {:ok,
      %Contribution{
        elements: elements,
-       enrichments: enrichments,
+       enrichments: Enum.flat_map(results, & &1.stored) ++ enrichments,
        links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
        diagnostics: Enum.flat_map(results, & &1.diagnostics)
      }}
@@ -124,6 +125,11 @@ defmodule SdmapNeo4j.Analyzer do
     own = for u <- index.units, u.source == artifact.source, into: %{}, do: {u.key, u}
     model = index.units |> Map.new(&{&1.key, &1}) |> Map.merge(own) |> Ogm.read()
     entities = for {name, _} <- Enum.sort(model), is_map_key(own, name), do: name
+
+    stored =
+      for name <- entities,
+          Model.node?(model, name),
+          do: Enrichment.new(own[name].id, attributes: %{"stored_as" => "entity"})
 
     with true <- methods != [] or entities != [],
          prefix when is_binary(prefix) <- classpath_root(artifact),
@@ -151,10 +157,13 @@ defmodule SdmapNeo4j.Analyzer do
       {elements, links} =
         artifact |> SdmapSql.homes(input.elements) |> Contracts.contribution(facts, links)
 
-      %{elements: elements, links: links, diagnostics: warnings(artifact, found)}
+      %{elements: elements, links: links, stored: stored, diagnostics: warnings(artifact, found)}
     else
-      {:error, reason} -> %{elements: [], links: [], diagnostics: [broken(artifact, reason)]}
-      _nothing -> %{elements: [], links: [], diagnostics: []}
+      {:error, reason} ->
+        %{elements: [], links: [], stored: stored, diagnostics: [broken(artifact, reason)]}
+
+      _nothing ->
+        %{elements: [], links: [], stored: stored, diagnostics: []}
     end
   end
 

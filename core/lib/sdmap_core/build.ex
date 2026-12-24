@@ -33,7 +33,7 @@ defmodule SdmapCore.Build do
      type, source and key; sources, parents and link ends must exist; ids
      must be new. Enrichments may only name elements of earlier analyzers
      and only add layers, new attributes and entries of `diagnostics`,
-     `graph`, `steps` and `containers` (see `SdmapSdk.Enrichment`). Every element
+     `graph`, `steps`, `containers` and `stored_as` (see `SdmapSdk.Enrichment`). Every element
      type, link type and enriched attribute or layer must be one the analyzer provides
      (`c:SdmapSdk.Analyzer.provides/0`). A
      failing or crashing analyzer, or an invalid contribution, is reported
@@ -63,6 +63,7 @@ defmodule SdmapCore.Build do
   @joined "graph"
   @steps "steps"
   @containers "containers"
+  @stored_as "stored_as"
   # How many bytes of snapshot items the analysis keeps once read.
   @read_cache_bytes 2 * 1024 * 1024 * 1024
 
@@ -959,7 +960,8 @@ defmodule SdmapCore.Build do
   # already there. Entries of `diagnostics` are only added: they are joined
   # with those the element has, without repeats and sorted. So are steps;
   # those that cross one that is there are left out, with a warning, as is
-  # what contradicts the `containers` that are there.
+  # what contradicts the `containers` that are there. A class that one
+  # analyzer calls an entity stays one (`stored_as`).
   defp enrich(enrichments, existing, loc) do
     with :ok <-
            check(
@@ -1014,7 +1016,7 @@ defmodule SdmapCore.Build do
            for(
              e <- enrichments,
              key <- Map.keys(e.attributes),
-             key not in [@appendable, @joined, @steps, @containers],
+             key not in [@appendable, @joined, @steps, @containers, @stored_as],
              do: {e.element, key}
            ),
          :ok <-
@@ -1074,6 +1076,7 @@ defmodule SdmapCore.Build do
         @appendable, old, new -> Ui.diagnostics(old ++ new)
         @joined, old, new -> Graph.join([old, new])
         @containers, old, new -> old |> Containers.join(new) |> elem(0)
+        @stored_as, old, new -> if "entity" in [old, new], do: "entity", else: old
       end)
 
     enriched = %{

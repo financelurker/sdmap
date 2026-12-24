@@ -77,7 +77,7 @@ defmodule SdmapNeo4j.AnalyzerTest do
     refute Enum.any?(again.elements, &(&1.name in ["[:RATED]", "(:Studio)"]))
 
     assert [%{attributes: %{"graph" => %{"properties" => [%{"name" => "stars"}]}}}] =
-             again.enrichments
+             Enum.reject(again.enrichments, &Map.has_key?(&1.attributes, "stored_as"))
   end
 
   test "Cypher the code does not hold gives a warning without its text", context do
@@ -172,6 +172,16 @@ defmodule SdmapNeo4j.AnalyzerTest do
              {"[:OWNED_BY]", true},
              {"[:SCREENED_IN]", true}
            ]
+  end
+
+  test "Neo4j-OGM: its nodes are entities, also below an annotated class", context do
+    stored =
+      for %{attributes: %{"stored_as" => as}} = e <- context.contribution.enrichments,
+          do: {context.names[e.element].name, as}
+
+    assert {"OpenAirCinema", "entity"} in stored
+    assert {"Cinema", "entity"} in stored
+    refute List.keymember?(stored, "Screening", 0)
   end
 
   test "a broken JAR is reported" do

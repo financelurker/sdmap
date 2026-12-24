@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The attribute `stored_as` of the classes whose objects JPA stores:
+  `entity`, or `embedded` for an embeddable or a class that a field
+  embeds, also where only XML mapping files say so.
+
 - The analyzer reports its progress over the artifacts through `progress`
   in its input, and over the entities of each through `nested`, for the
   progress bars of `sdmap run`; its result does not depend on it.

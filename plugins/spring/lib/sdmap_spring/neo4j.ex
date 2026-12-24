@@ -8,7 +8,8 @@ defmodule SdmapSpring.Neo4j do
   `SdmapCypher.Contracts`), and the methods that read and write them:
 
     * `maps` links from the `@Node` and `@RelationshipProperties` classes
-      (`SdmapSpring.Neo4jModel`).
+      (`SdmapSpring.Neo4jModel`). The `@Node` classes are entities
+      (`stored_as`).
     * A repository's `@Query` uses what its Cypher names
       (`SdmapCypher.uses/1`); `\#{#staticLabels}` in it stands for the
       labels of the entity, other expressions are not known.
@@ -29,7 +30,7 @@ defmodule SdmapSpring.Neo4j do
 
   alias SdmapCypher.{Contracts, Model}
   alias SdmapJavaArchive.{Addresses, ClassFile}
-  alias SdmapSdk.{Diagnostic, Element}
+  alias SdmapSdk.{Diagnostic, Element, Enrichment}
   alias SdmapSpring.{CodeValues, Data, DerivedQueries, EntityManager, Java, Lifecycle, Neo4jModel}
 
   @query "org.springframework.data.neo4j.repository.query.Query"
@@ -70,7 +71,18 @@ defmodule SdmapSpring.Neo4j do
 
     links = mappings(ctx, own) ++ for {:access, access} <- found, do: access
     {elements, links} = Contracts.contribution(homes, facts(ctx, own, repos, found), links)
-    %{elements: elements, links: links, diagnostics: warnings(ctx, repos, found)}
+
+    %{
+      elements: elements,
+      links: links,
+      enrichments:
+        for(
+          c <- classes,
+          c.key in own,
+          do: Enrichment.new(c.id, attributes: %{"stored_as" => "entity"})
+        ),
+      diagnostics: warnings(ctx, repos, found)
+    }
   end
 
   # What the queries say, and the classes that the artifact has or uses.

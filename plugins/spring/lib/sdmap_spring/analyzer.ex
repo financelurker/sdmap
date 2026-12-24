@@ -244,6 +244,7 @@ defmodule SdmapSpring.Analyzer do
       "carries",
       "channel",
       "unit.spring",
+      "unit.stored_as",
       "component",
       "config_property",
       "config_source",
@@ -816,7 +817,8 @@ defmodule SdmapSpring.Analyzer do
           file_triggers.links ++ aspects.links ++ aop.links ++ web_aspects.links,
       enrichments:
         enrichments(java, classes, endpoints, requests, listens ++ event_links, archive) ++
-          summary_enrichment(java, classes) ++ Enum.map(known_tables, &table_enrichment/1),
+          summary_enrichment(java, classes) ++
+          Enum.map(known_tables, &table_enrichment/1) ++ data.enrichments,
       diagnostics:
         file_warnings ++
           table_warnings ++

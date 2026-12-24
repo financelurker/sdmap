@@ -59,23 +59,46 @@ defmodule SdmapProtobufWire.FileDescriptorTest do
     [order | _] = file.messages
 
     assert order.fields == [
-             %{name: "id", number: 1, label: "optional", type: "string", key_type: nil},
+             %{
+               name: "id",
+               number: 1,
+               label: "optional",
+               type: "string",
+               kind: :scalar,
+               key_type: nil
+             },
              %{
                name: "lines",
                number: 2,
                label: "repeated",
                type: "shop.v1.Order.Line",
+               kind: :message,
                key_type: nil
              },
-             %{name: "quantities", number: 3, label: "map", type: "int32", key_type: "string"},
+             %{
+               name: "quantities",
+               number: 3,
+               label: "map",
+               type: "int32",
+               kind: :scalar,
+               key_type: "string"
+             },
              %{
                name: "status",
                number: 4,
                label: "optional",
                type: "shop.v1.Status",
+               kind: :enum,
                key_type: nil
              },
-             %{name: "note", number: 5, label: "optional", type: "string", key_type: nil}
+             %{
+               name: "note",
+               number: 5,
+               label: "optional",
+               type: "string",
+               kind: :scalar,
+               key_type: nil
+             }
            ]
   end
 

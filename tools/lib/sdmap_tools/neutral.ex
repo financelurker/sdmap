@@ -32,12 +32,7 @@ defmodule SdmapTools.Neutral do
       java.lang.Float java.lang.Integer java.lang.Long java.lang.Object java.lang.Short
       java.lang.String
     ),
-    "libs/uml/lib/sdmap_uml/requests.ex" => ~w(java.),
-    "libs/uml/lib/sdmap_uml/structure.ex" => ~w(
-      jakarta.persistence.Embeddable jakarta.persistence.Entity java.lang.Object
-      javax.persistence.Embeddable javax.persistence.Entity org.neo4j.ogm.annotation.NodeEntity
-      org.springframework.data.neo4j.core.schema.Node
-    )
+    "libs/uml/lib/sdmap_uml/requests.ex" => ~w(java.)
   }
 
   @doc "The folders whose code is checked, relative to the repository root."

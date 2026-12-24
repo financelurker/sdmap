@@ -172,6 +172,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The stereotypes `entity` and `embeddable` of a structure come from the
+  attribute `stored_as` that the analyzers write, no longer from names of
+  JPA and Neo4j annotations, so classes that XML mapping files map and
+  nodes without an annotation of their own have them too. The fields of
+  gRPC messages refer to each other by `ref`, as those of JSON schemas. A
+  map built before shows neither until it is built again.
 - The classes that a structure reaches through a list, a map or a wrapper
   come from the attribute `containers` that the analyzers write, no longer
   from names of Java, Spring and Reactor types. A map built before it has

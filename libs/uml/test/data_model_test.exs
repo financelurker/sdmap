@@ -26,19 +26,19 @@ defmodule SdmapUml.DataModelTest do
     }
   end
 
-  defp class(key, kind, fields, annotations \\ []),
+  defp class(key, kind, fields, extra \\ %{}),
     do: %Element{
       id: "class " <> key,
       type: "unit",
       key: key,
       name: key |> String.split(".") |> List.last(),
       source: "s",
-      attributes: %{
-        "kind" => kind,
-        "fields" =>
-          for({n, t} <- fields, do: %{"name" => n, "type" => t, "access" => ["private"]}),
-        "annotations" => for(a <- annotations, do: %{"type" => a})
-      }
+      attributes:
+        Map.merge(extra, %{
+          "kind" => kind,
+          "fields" =>
+            for({n, t} <- fields, do: %{"name" => n, "type" => t, "access" => ["private"]})
+        })
     }
 
   defp world do
@@ -50,11 +50,11 @@ defmodule SdmapUml.DataModelTest do
         "a.Order",
         "class",
         [{"id", "long"}, {"number", "java.lang.String"}, {"customer", "a.Customer"}],
-        ["jakarta.persistence.Entity"]
+        %{"stored_as" => "entity"}
       ),
-      class("a.Customer", "class", [{"id", "long"}, {"name", "java.lang.String"}], [
-        "jakarta.persistence.Entity"
-      ]),
+      class("a.Customer", "class", [{"id", "long"}, {"name", "java.lang.String"}], %{
+        "stored_as" => "entity"
+      }),
       class("a.OrderSummary", "interface", [])
     ]
 
@@ -225,14 +225,12 @@ defmodule SdmapUml.DataModelTest do
   # in z_card, the inherited ones in the root's table payment.
   defp joined do
     payment =
-      class("a.Payment", "class", [{"id", "long"}, {"status", "java.lang.String"}], [
-        "jakarta.persistence.Entity"
-      ])
+      class("a.Payment", "class", [{"id", "long"}, {"status", "java.lang.String"}], %{
+        "stored_as" => "entity"
+      })
 
     card =
-      class("a.CardPayment", "class", [{"last4", "java.lang.String"}], [
-        "jakarta.persistence.Entity"
-      ])
+      class("a.CardPayment", "class", [{"last4", "java.lang.String"}], %{"stored_as" => "entity"})
 
     card = %{card | attributes: Map.put(card.attributes, "super", "a.Payment")}
 
@@ -323,7 +321,7 @@ defmodule SdmapUml.DataModelTest do
           {"description", "java.lang.String"},
           {"actors", "a.Role"}
         ],
-        ["org.springframework.data.neo4j.core.schema.Node"]
+        %{"stored_as" => "entity"}
       ),
       class("a.Role", "class", [{"roles", "java.lang.String"}])
     ]

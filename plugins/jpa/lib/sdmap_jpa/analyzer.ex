@@ -140,6 +140,7 @@ defmodule SdmapJpa.Analyzer do
     do: [
       "artifact.jpa",
       "unit.jpa",
+      "unit.stored_as",
       "component",
       "dataset:sql",
       "intercepts",
@@ -151,9 +152,10 @@ defmodule SdmapJpa.Analyzer do
   @impl true
   def reads, do: ["artifact", "unit", "dataset:sql", "library", "function"]
 
-  @doc "Applies if a class is annotated with `@Entity` (Jakarta or `javax`)."
+  @doc "Applies if a class is annotated with `@Entity` or `@Embeddable` (Jakarta or `javax`)."
   @impl true
-  def applies?(input), do: Enum.any?(input.elements, &(entity?(&1) or jpa_library?(&1)))
+  def applies?(input),
+    do: Enum.any?(input.elements, &(entity?(&1) or embeddable?(&1) or jpa_library?(&1)))
 
   # A bundled JPA API or provider: its XML mapping files may map classes
   # without annotations.
@@ -254,6 +256,8 @@ defmodule SdmapJpa.Analyzer do
     classes = classes |> Access.apply(methods) |> OrmMapping.attributes(mapping)
     unknown = hbm_diagnostics ++ OrmMapping.unknown(mapping, classes, location(artifact))
 
+    embedded = embedded(classes)
+
     case for({key, e} <- classes, entity?(e), into: %{}, do: {key, e}) do
       entities when entities == %{} ->
         %{
@@ -261,7 +265,7 @@ defmodule SdmapJpa.Analyzer do
           audit_tables: [],
           elements: [],
           links: [],
-          enrichments: [],
+          enrichments: embedded,
           diagnostics: unknown
         }
 
@@ -269,8 +273,27 @@ defmodule SdmapJpa.Analyzer do
         found =
           analyze_entities(artifact, input, classes, entities, {archive, files, mapping, methods})
 
-        %{found | diagnostics: found.diagnostics ++ unknown}
+        %{
+          found
+          | enrichments: embedded ++ found.enrichments,
+            diagnostics: found.diagnostics ++ unknown
+        }
     end
+  end
+
+  # The classes that are stored within others: embeddables, and classes
+  # that a field embeds.
+  defp embedded(classes) do
+    held =
+      for {_key, e} <- classes,
+          f <- List.wrap(e.attributes["fields"]),
+          embedded?(f),
+          into: MapSet.new(),
+          do: f["type"]
+
+    for {key, e} <- Enum.sort(classes),
+        not entity?(e) and (embeddable?(e) or key in held),
+        do: Enrichment.new(e.id, attributes: %{"stored_as" => "embedded"})
   end
 
   defp location(artifact), do: %{"source" => artifact.source, "item" => "artifact"}
@@ -348,6 +371,7 @@ defmodule SdmapJpa.Analyzer do
           Enrichment.new(class.id,
             layers: ["jpa"],
             attributes: %{
+              "stored_as" => "entity",
               "jpa" =>
                 compact(%{
                   "entity" => entity_name(class),

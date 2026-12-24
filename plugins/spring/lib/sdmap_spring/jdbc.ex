@@ -71,6 +71,7 @@ defmodule SdmapSpring.Jdbc do
     %{
       elements: Enum.flat_map(results, &elem(&1, 0)),
       links: Enum.flat_map(results, &elem(&1, 1)),
+      enrichments: [],
       diagnostics: []
     }
   end

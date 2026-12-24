@@ -122,7 +122,12 @@ defmodule SdmapGrpcJava.Descriptors do
 
   defp field(f) do
     base = %{"name" => f.name, "number" => f.number, "type" => f.type, "label" => f.label}
-    if f.key_type, do: Map.put(base, "key_type", f.key_type), else: base
+    base = if f.key_type, do: Map.put(base, "key_type", f.key_type), else: base
+    base = if f.kind != :scalar and f.type != "", do: Map.put(base, "ref", f.type), else: base
+
+    if f.kind == :enum and f.label == "optional",
+      do: Map.put(base, "always_set", true),
+      else: base
   end
 
   @doc """
