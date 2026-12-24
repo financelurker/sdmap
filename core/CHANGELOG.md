@@ -253,6 +253,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapCore.MapServer` lets go of the loaded map before it loads a new one,
+  instead of keeping both in memory. Questions wait for the new map. If it
+  cannot be loaded, they get the error, no longer answers from the old one.
+  `status/1` no longer has `reloading`.
 - `query impact` is faster where it visits much of a map: its searches
   read methods without their control flow and pass methods they have
   visited before reading them, and the query index holds the links of

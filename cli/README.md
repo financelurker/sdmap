@@ -459,8 +459,9 @@ the command runs as before. The server reads the map only from the cache.
 If it finds the query index damaged while answering, the command answers
 without it and warns. When `sdmap.json` or the snapshot changes, it keeps answering from
 the loaded map and marks each answer stale (a `[stale_map]` warning, and
-`"stale": true` in JSON) until `build` or `run` has cached the new map,
-which it then loads in the background. A new name alone, or a source
+`"stale": true` in JSON) until `build` or `run` has cached the new map.
+It then lets go of the loaded map and loads the new one, so that only one is
+in memory; the next question waits for it. A new name alone, or a source
 acquired again without changes, is taken over at once.
 
 The server listens on `127.0.0.1` only, on a random port, and accepts only

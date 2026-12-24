@@ -518,8 +518,7 @@ defmodule SdmapCli.MapServer do
 
     lines = [
       {"state", Atom.to_string(status.state)},
-      {"stale",
-       yes_no(status.stale) <> if(status.reloading, do: " (loading the new map)", else: "")},
+      {"stale", yes_no(status.stale)},
       {"map", map},
       {"key", status.key || "none"},
       {"config", status.config},

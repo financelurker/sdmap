@@ -58,6 +58,13 @@ fi
 # so up to 22 times in a row. A minimum allowance of 8 MiB (1048576 words)
 # per process ends that. A `+hmbs` in ELIXIR_ERL_OPTIONS comes later and wins.
 ELIXIR_ERL_OPTIONS="+hmbs 1048576${ELIXIR_ERL_OPTIONS:+ $ELIXIR_ERL_OPTIONS}"
+
+# The VM keeps large blocks of memory it has freed for a few seconds, to use
+# them again. The map server lets go of its map before it loads a new one;
+# without `+MMmcs 0`, much of the old map would still count as used then.
+case "${1-} ${2-}" in
+  "map-server serve") ELIXIR_ERL_OPTIONS="+MMmcs 0 $ELIXIR_ERL_OPTIONS" ;;
+esac
 export ELIXIR_ERL_OPTIONS
 
 run() {

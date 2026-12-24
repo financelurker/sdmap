@@ -21,9 +21,10 @@ defmodule SdmapCore.MapServer do
   configuration file and the snapshot manifest with what it saw last. If they changed, it computes the cache key again (the code
   part of the key is computed once, since the code of a running SDMap does
   not change). If the key differs from the loaded one, the map is
-  **stale**: the server keeps answering from the loaded map, marks the
-  answer stale, and loads the new map in the background as soon as the
-  cache has it.
+  **stale**: the server keeps answering from the loaded map and marks the
+  answer stale until the cache has the new map. Then it lets go of the
+  loaded map before it loads the new one, so that only one of them is in
+  memory; questions wait for the new one.
 
   The loaded map is kept in `:persistent_term`, so that the processes that
   answer questions read it without copying it; the rows of the index are
@@ -95,25 +96,27 @@ defmodule SdmapCore.MapServer do
           {:ok, answer()} | {:error, [SdmapSdk.Diagnostic.t()]}
   def current(server, timeout \\ :infinity) do
     with {:ok, stale, holder, fresh} <- GenServer.call(server, :current, timeout) do
-      loaded = :persistent_term.get({__MODULE__, holder})
-
-      loaded =
-        if fresh,
-          do: %{loaded | map: Map.merge(loaded.map, fresh.head), config: fresh.config},
-          else: loaded
-
-      {:ok, %{map: loaded, stale: stale}}
+      case :persistent_term.get({__MODULE__, holder}, nil) do
+        # Let go of since the reply, for a new map: wait for that one.
+        nil -> current(server, timeout)
+        loaded -> {:ok, %{map: refreshed(loaded, fresh), stale: stale}}
+      end
     end
   end
 
+  defp refreshed(loaded, nil), do: loaded
+
+  defp refreshed(loaded, fresh),
+    do: %{loaded | map: Map.merge(loaded.map, fresh.head), config: fresh.config}
+
   @doc """
   What the server is doing, for `sdmap map-server status`: `state`
-  (`:loading`, `:ready` or `:failed`), `stale`, `reloading`, the loaded
+  (`:loading`, `:ready` or `:failed`), `stale`, the loaded
   map's `key`, `name`, `elements`, `links` and where it came `from`
   (`:query_index` or `:map_cache`), `memory` (bytes of the whole
   VM), the `config` path, `load_ms` (the last load), `uptime_s`,
   `requests`, `idle_s` (since the last question) and `errors` (why the
-  first load failed). Run metadata, never part of an answer.
+  last load failed). Run metadata, never part of an answer.
   """
   @spec status(GenServer.server()) :: map()
   def status(server), do: GenServer.call(server, :status)
@@ -158,7 +161,7 @@ defmodule SdmapCore.MapServer do
     case state.state do
       :loading -> {:noreply, %{state | waiting: [from | state.waiting]}}
       :failed -> retry(from, state)
-      :ready -> reply_current(state)
+      :ready -> state |> check() |> reply_or_wait(from)
     end
   end
 
@@ -168,7 +171,6 @@ defmodule SdmapCore.MapServer do
     status = %{
       state: state.state,
       stale: state.loaded != nil and state.wanted_key != nil and outdated?(state),
-      reloading: state.loader != nil and state.loaded != nil,
       key: loaded && loaded.key,
       name: loaded && loaded.map["name"],
       elements: loaded && loaded.elements,
@@ -193,8 +195,6 @@ defmodule SdmapCore.MapServer do
 
     case result do
       {:ok, loaded, stamps} ->
-        old = state.loaded
-
         Logger.info(
           "map loaded: #{loaded.elements} elements, #{loaded.links} links in #{state.load_ms} ms"
         )
@@ -211,20 +211,13 @@ defmodule SdmapCore.MapServer do
         }
 
         :persistent_term.put({__MODULE__, self()}, loaded)
-        # Questions that started with the old map may still read it.
-        if old, do: Process.send_after(self(), {:drop, indexes(old)}, 60_000)
         reply_waiting(state)
 
-      {:error, errors} when state.loaded == nil ->
+      {:error, errors} ->
         Logger.error("map not loaded: #{Enum.map_join(errors, "; ", & &1.message)}")
         state = %{state | state: :failed, errors: errors, stamps: stamps(state.config_path)}
         Enum.each(state.waiting, &GenServer.reply(&1, {:error, errors}))
         {:noreply, %{state | waiting: []}}
-
-      {:error, errors} ->
-        # A failed reload keeps the loaded map; the answers stay stale.
-        Logger.warning("map not reloaded: #{Enum.map_join(errors, "; ", & &1.message)}")
-        {:noreply, state}
     end
   end
 
@@ -235,9 +228,9 @@ defmodule SdmapCore.MapServer do
     handle_info({ref, {:error, [error]}}, state)
   end
 
-  def handle_info({:drop, indexes}, state) do
-    Enum.each(indexes, &Index.delete/1)
-    {:noreply, state}
+  def handle_info(:load, state) do
+    :erlang.garbage_collect()
+    {:noreply, start_load(state)}
   end
 
   def handle_info(_message, state), do: {:noreply, state}
@@ -248,7 +241,7 @@ defmodule SdmapCore.MapServer do
     :ok
   end
 
-  # After a failed first load, a question loads again once the cache has
+  # After a failed load, a question loads again once the cache has
   # the map of the current configuration and snapshot (for example after a
   # build); checking costs a few milliseconds.
   defp retry(from, state) do
@@ -263,20 +256,23 @@ defmodule SdmapCore.MapServer do
     end
   end
 
+  # The questions that waited for a load; if yet another map is there by
+  # now, they wait for that one.
   defp reply_waiting(state) do
-    {reply, state} =
-      case reply_current(state) do
-        {:reply, reply, state} -> {reply, state}
-      end
-
-    Enum.each(state.waiting, &GenServer.reply(&1, reply))
-    {:noreply, %{state | waiting: []}}
-  end
-
-  defp reply_current(state) do
     state = check(state)
-    {:reply, {:ok, outdated?(state), self(), state.fresh}, state}
+
+    if state.state == :ready do
+      Enum.each(state.waiting, &GenServer.reply(&1, answer(state)))
+      {:noreply, %{state | waiting: []}}
+    else
+      {:noreply, state}
+    end
   end
+
+  defp reply_or_wait(%{state: :ready} = state, _from), do: {:reply, answer(state), state}
+  defp reply_or_wait(state, from), do: {:noreply, %{state | waiting: [from | state.waiting]}}
+
+  defp answer(state), do: {:ok, outdated?(state), self(), state.fresh}
 
   # Whether the loaded map is not the wanted one: another map, or the same
   # map with other views.
@@ -288,8 +284,8 @@ defmodule SdmapCore.MapServer do
 
   # Compares the files the map depends on with what was seen last; on a
   # change, computes the key again. While the wanted map is not the loaded
-  # one, loads it as soon as the cache has it (for example after a build,
-  # which changes neither file).
+  # one, loads it in its place as soon as the cache has it (for example
+  # after a build, which changes neither file).
   defp check(state) do
     stamps = stamps(state.config_path)
 
@@ -313,10 +309,30 @@ defmodule SdmapCore.MapServer do
         end
       end
 
-    if outdated?(state) and state.loader == nil and
-         cached?(state.wanted_config, state.wanted_key),
-       do: start_load(state),
-       else: state
+    if outdated?(state) and state.loader == nil and built?(state),
+      do: unload(state),
+      else: state
+  end
+
+  # Whether the cache has the wanted map. A build writes the query index after
+  # the map; loading the map without it would take far more memory and time,
+  # so the server waits for it, but for a map that only has other views.
+  defp built?(%{wanted_config: config, wanted_key: key} = state) do
+    cached?(config, key) and
+      (state.project == nil or key == state.loaded.key or QueryStore.written?(config, key))
+  end
+
+  # Lets go of the loaded map, so that the new one is not loaded next to it.
+  # The load starts with a message of its own: until a callback returns, the
+  # process still holds the state it was called with, and so the old map.
+  # A question that still reads it keeps what it reads from files until it
+  # is done; one that reads the tables of a map from the map cache fails,
+  # and the client then answers it without the server.
+  defp unload(state) do
+    :persistent_term.erase({__MODULE__, self()})
+    Enum.each(indexes(state.loaded), &Index.delete/1)
+    send(self(), :load)
+    %{state | state: :loading, loaded: nil, fresh: nil}
   end
 
   defp wanted(state) do
