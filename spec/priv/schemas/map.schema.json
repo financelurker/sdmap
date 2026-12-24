@@ -256,6 +256,10 @@
         }
       }
     },
+    "internal_attributes": {
+      "description": "The attributes of elements that hold data for tools to work with, not facts for a reader.",
+      "enum": ["containers", "control_flow", "descriptor", "diagnostics", "embedded_code", "fluent", "parameter_annotations", "property", "steps", "stores"]
+    },
     "element_attributes": {
       "type": "object",
       "additionalProperties": {"$ref": "#/$defs/value"},

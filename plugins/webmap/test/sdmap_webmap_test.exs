@@ -19,7 +19,7 @@ defmodule SdmapWebmapTest do
         name: "A",
         parent: pkg.id,
         layers: ["java"],
-        attributes: %{"kind" => "class", "strings" => ["hidden"]}
+        attributes: %{"kind" => "class", "stores" => ["hidden"]}
       )
 
     m =
@@ -66,11 +66,11 @@ defmodule SdmapWebmapTest do
                for(done <- 0..made, do: {done, made, "files"})
   end
 
-  test "passes on only attributes meant for display" do
+  test "leaves out the attributes that the specification marks as internal" do
     {:ok, files} = SdmapWebmap.render(input(), %{})
     text = Enum.map_join(files, fn {_, c} -> IO.iodata_to_binary(c) end)
     assert text =~ ~s("kind":"class")
-    refute text =~ ~s("strings")
+    refute text =~ ~s("stores")
   end
 
   test "rendering twice gives the same bytes" do

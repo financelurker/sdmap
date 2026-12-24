@@ -384,8 +384,9 @@ follows these rules:
 | `assets/uml-lod.js`, `assets/uml-draw.js`, `assets/uml.js`, `assets/map.css` | The page's scripts and style: what shows at which zoom, the pieces it is drawn of, the diagrams |
 
 Data files are scripts rather than JSON, because browsers do not let pages
-opened from disk fetch files. Only attributes meant for display reach the
-page.
+opened from disk fetch files. The page shows every
+attribute of an element but those that the specification marks as
+internal (`SdmapSpec.internal_attributes/0`), which stay out of its files.
 
 ## Tests
 

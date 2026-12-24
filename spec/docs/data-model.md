@@ -105,6 +105,14 @@ or remove a layer or an attribute value that is already there. The
 attribute tables in this specification name, for each attribute, the
 analyzer that adds it when it is not the one that finds the element.
 
+Attributes are facts for a reader, and a viewer that shows the details of
+an element SHOULD show all of them, also those it does not know, so that a
+new analyzer needs no new viewer. A few are **internal**: they hold data
+for tools to work with, which a viewer draws in a way of its own or leaves
+out. These are `containers`, `control_flow`, `descriptor`, `diagnostics`,
+`embedded_code`, `fluent`, `parameter_annotations`, `property`, `steps`
+and `stores` (`$defs/internal_attributes` in the schema).
+
 ### Code elements
 
 The code of a map is in three element types that do not depend on a

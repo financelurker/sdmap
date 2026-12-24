@@ -51,14 +51,6 @@ defmodule SdmapWebmap.Uml do
   alias SdmapUml.Layout.{Box, Line, Path}
   alias SdmapWebmap.Activity
 
-  # The element attributes that the page shows; any other attribute an
-  # analyzer recorded stays out of the page.
-  @shown_attributes ~w(kind access super interfaces annotations source_file fields parameters
-                       returns layout purl group artifact version main_class start_class path size
-                       view_name media_type defined_in profiles contract http java sql graph schedule kafka
-                       amqp jms grpc json_schema spring flyway jpa required secret env
-                       jvm_property argument file maven bundled licenses cli)
-
   # The steps of preparing the files, for the progress of the output;
   # making the files then reports one per file.
   @steps 7
@@ -208,7 +200,6 @@ defmodule SdmapWebmap.Uml do
           numbers,
           SdmapUml.Build.same_operations(full_elements)
         ),
-      shown: @shown_attributes,
       mermaid: mermaid,
       ids: Map.new(numbers, fn {id, n} -> {n, id} end),
       calls: calls,
@@ -1894,7 +1885,7 @@ defmodule SdmapWebmap.Uml do
       "name" => e.name,
       "key" => e.key,
       "layers" => e.layers,
-      "attributes" => Map.take(e.attributes, ctx.shown),
+      "attributes" => Map.drop(e.attributes, SdmapSpec.internal_attributes()),
       "links" => Map.get(ctx.links, n, [])
     }
     |> with_calls(Map.get(ctx.calls, id, []), class_number(e, ctx.numbers))
