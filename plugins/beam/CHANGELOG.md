@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The connector `otp_release` delivers the release's configuration too,
   `releases/<version>/sys.config` and `releases/<version>/runtime.exs`,
   for the `beam_io` analyzer to read its configuration keys.
+- Control flows say how Erlang and Elixir write a returned value and a
+  reference to a function (`text`), such as `{:ok, …}` and `&Repo.save/1`.
 - `shown_in` on the libraries of Erlang/OTP and Elixir and on the data types
   of JSON schemas, for viewers.
 - Each file that an application ships in `priv/` is a `resource_file`

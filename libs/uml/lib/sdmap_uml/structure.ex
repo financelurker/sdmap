@@ -272,7 +272,7 @@ defmodule SdmapUml.Structure do
     end
   end
 
-  defp target({:java, text}, resolve) do
+  defp target({:text, text}, resolve) do
     with {:ok, type} <- parse(text),
          {name, multiplicity} <- unwrap(type, nil, resolve),
          %Element{type: "unit"} = class <- resolve.({:key, name}) do
@@ -327,11 +327,11 @@ defmodule SdmapUml.Structure do
   defp method_refs(method) do
     params =
       for {name, type} <- parameters(method),
-          do: association(name, {:java, type}, nil)
+          do: association(name, {:text, type}, nil)
 
     case result(method) do
       nil -> params
-      type -> params ++ [association("result", {:java, type}, nil)]
+      type -> params ++ [association("result", {:text, type}, nil)]
     end
   end
 
@@ -437,7 +437,7 @@ defmodule SdmapUml.Structure do
             "static" not in access and "synthetic" not in access,
             type = string(f["generic_type"]) || string(f["type"]),
             type != nil,
-            do: association(f["name"], {:java, type}, nil)
+            do: association(f["name"], {:text, type}, nil)
       end
 
     super =

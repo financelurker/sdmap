@@ -355,7 +355,7 @@ defmodule SdmapWebmap.UmlTest do
       Element.new("data_type", "s", "grpc x.B",
         name: "Hello",
         parent: artifact.id,
-        attributes: %{"java" => %{"class" => "com.x.B"}}
+        attributes: %{"java" => %{"class" => "com.x.B", "builder" => "com.x.B$Builder"}}
       )
 
     links =

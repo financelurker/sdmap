@@ -106,9 +106,9 @@ gives a value also when the message holds none. For an enum,
 of the `.proto` file. The `data_type` represents the classes generated for
 it (in Java the message class with its builder, and its `…OrBuilder`
 interface when that is a class of its own); in Java, its attribute
-`java` names the generated `class`, so that outputs find it also when
-the map does not hold the class (such as generated code in a bundled
-library). Each gRPC `operation` has a
+`java` names the generated `class` and, for a message, its `builder`, the
+class that creates its objects, so that outputs find them also when the
+map does not hold them (such as generated code in a bundled library). Each gRPC `operation` has a
 `carries` link to its request message (`role: "request"`) and to its
 response message (`role: "response"`). The names come from the descriptor
 that the generated code holds, never from class names.

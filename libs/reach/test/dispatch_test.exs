@@ -224,15 +224,13 @@ defmodule SdmapReach.DispatchTest do
       ])
     ]
 
-    keys = fn nodes, parameters ->
+    keys = fn nodes, parameters, plain ->
       run = %{
         m.run
         | attributes:
-            Map.put(
-              flow(nodes ++ [%{call_node() | "on" => %{"node" => 0}}]),
-              "parameters",
-              parameters
-            )
+            flow(nodes ++ [%{call_node() | "on" => %{"node" => 0}}])
+            |> Map.put("parameters", parameters)
+            |> put_in(["control_flow", "plain_parameters"], plain)
       }
 
       index = Dispatch.index([getter, lookup | m.elements], m.links ++ links, m.implementations)
@@ -247,21 +245,22 @@ defmodule SdmapReach.DispatchTest do
           do: c && c.key
     end
 
-    assert keys.([on_this.(getter.key)], []) == ["x.Mail"]
-    assert keys.([on_this.(lookup.key)], []) == ["x.Sms"]
+    assert keys.([on_this.(getter.key)], [], []) == ["x.Mail"]
+    assert keys.([on_this.(lookup.key)], [], []) == ["x.Sms"]
     # all.get(key): a key that holds no Notifier does not count ...
-    assert keys.([outside.(on_field("notifier"), [%{"parameter" => 0}])], ["java.lang.String"]) ==
-             ["x.Mail"]
-
-    assert keys.([outside.(on_field("notifier"), [%{"constant" => "…"}])], []) == ["x.Mail"]
+    get = outside.(on_field("notifier"), [%{"parameter" => 0}])
+    assert keys.([get], ["java.lang.String"], [0]) == ["x.Mail"]
+    assert keys.([outside.(on_field("notifier"), [%{"constant" => "…"}])], [], []) == ["x.Mail"]
     # ... one that may hold one leaves the object open.
-    assert length(
-             keys.([outside.(on_field("notifier"), [%{"parameter" => 0}])], ["java.lang.Object"])
-           ) == 5
-
-    assert length(keys.([outside.(on_field("notifier"), [%{"parameter" => 0}])], ["x.Sms"])) == 5
+    assert length(keys.([get], ["java.lang.Object"], [])) == 5
+    assert length(keys.([get], ["x.Sms"], [])) == 5
+    # The same for a key that a call gives.
+    name = on_this.("java.lang.Object#toString()Ljava/lang/String;")
+    get = outside.(on_field("notifier"), [%{"node" => 1}])
+    assert keys.([get, Map.put(name, "plain_result", true)], [], []) == ["x.Mail"]
+    assert length(keys.([get, Map.put(name, "from", [%{"parameter" => 0}])], [], [])) == 5
     # A call into the map that returns a Notifier is not followed.
-    assert length(keys.([Map.delete(on_this.(getter.key), "this")], [])) == 5
+    assert length(keys.([Map.delete(on_this.(getter.key), "this")], [], [])) == 5
   end
 
   test "one of several values counts only if all of them are known" do

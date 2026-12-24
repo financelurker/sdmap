@@ -582,7 +582,10 @@ defmodule SdmapWebmap.BrowserFixturesTest do
           parent: artifact.id,
           layers: ["grpc"],
           attributes: %{
-            "java" => %{"class" => "com.clinic." <> name},
+            "java" => %{
+              "class" => "com.clinic." <> name,
+              "builder" => "com.clinic." <> name <> "$Builder"
+            },
             "grpc" => Map.put(grpc, "name", "billing.v1." <> name),
             "shown_in" => "gRPC messages"
           }

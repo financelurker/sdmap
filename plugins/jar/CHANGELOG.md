@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Control flows mark calls into the Java platform (`standard_library`) and
+  what holds only plain values (`plain_result`, `plain_parameters`).
 - `constructor: true` on the nodes of a control flow that call or refer to
   a constructor.
 - The attribute `containers` of an artifact: what the collections, maps,

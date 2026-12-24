@@ -531,6 +531,12 @@ defmodule SdmapGrpcJava.Analyzer do
     %{table | methods: methods}
   end
 
+  # The class generated for a message or enum, and the message's builder.
+  defp java(%{kind: "message", java_class: class}),
+    do: %{"class" => class, "builder" => class <> "$Builder"}
+
+  defp java(%{java_class: class}), do: %{"class" => class}
+
   # A data_type for each message and enum, representing the classes
   # generated for it that the artifact holds and nothing represents yet:
   # the class, its builder and anonymous nested classes (parsers), and its
@@ -558,7 +564,7 @@ defmodule SdmapGrpcJava.Analyzer do
           layers: ["grpc"],
           attributes: %{
             "grpc" => grpc,
-            "java" => %{"class" => t.java_class},
+            "java" => java(t),
             "shown_in" => "gRPC messages"
           }
         )

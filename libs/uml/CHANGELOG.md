@@ -175,6 +175,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Calls that prepare a message and calls into a client library are recognized
+  by the attributes of the map (`builder`, `standard_library`), no longer
+  by Java names.
 - Diagrams draw tables, shorten and merge operations and name interfaces,
   packages and frames by the attributes `shape`, `short_name` and
   `shown_in`, no longer by the technologies SQL, gRPC and others. A map of

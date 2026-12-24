@@ -17,7 +17,11 @@ defmodule SdmapJavaArchive.ControlFlow do
       * `"call"`: a call of the method `"method"` (its map key), with
         `"lambda": true` for the body of a lambda or method reference
         (with the values a lambda captures as `"from"`, and the object a
-        method reference is bound to as `"on"`), and
+        method reference is bound to as `"on"`),
+        `"standard_library": true` for a method of the Java platform (a
+        package below `java`), `"plain_result": true` where another node
+        uses a result that is a primitive value, its wrapper, a `String`
+        or a `Class`, and
         `"arguments"` when it is given number constants or class literals
         (`buffer(100)`, `onErrorResume(TimeoutException.class, …)`): one
         entry per parameter, the constant's text or `null`; and `"this":
@@ -57,6 +61,9 @@ defmodule SdmapJavaArchive.ControlFlow do
       node where the handler starts, and the `"exception"` it catches
       (`"any"` for `finally`).
     * `"truncated"`: whether the graph was cut at #{500} nodes.
+    * `"plain_parameters"`: the parameters (from `0`) of a primitive type,
+      its wrapper, `String` or `Class` that the method hands to calls or
+      makes calls on, if any.
 
   Arithmetic, local variables, constants and static fields are no nodes:
   blocks of only those are passed through, but for the updates above. A decision's condition is named
@@ -74,6 +81,11 @@ defmodule SdmapJavaArchive.ControlFlow do
   fall on instructions throw `{:class_file, :invalid_bytecode}`, which
   `SdmapJavaArchive.ClassFile.parse/2` turns into an error.
   """
+
+  # The types whose values hold no other object.
+  @plain ~w(boolean byte char short int long float double java.lang.Boolean java.lang.Byte
+            java.lang.Character java.lang.Short java.lang.Integer java.lang.Long
+            java.lang.Float java.lang.Double java.lang.String java.lang.Class)
 
   @max_nodes 500
   @max_text 200
@@ -166,6 +178,7 @@ defmodule SdmapJavaArchive.ControlFlow do
     }
     |> graph(handlers)
     |> truncate()
+    |> plain_parameters(flow)
   end
 
   # How many flows reach each real block: from the start and from the
@@ -463,6 +476,12 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   defp call({class, name, descriptor}) do
     node = %{"kind" => "call", "method" => class <> "#" <> name <> descriptor}
+
+    node =
+      if String.starts_with?(class, "java."),
+        do: Map.put(node, "standard_library", true),
+        else: node
+
     if name == "<init>", do: Map.put(node, "constructor", true), else: node
   end
 
@@ -680,7 +699,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       end)
 
     nodes = Enum.reverse([{nil, %{"kind" => "final"}} | nodes])
-    nodes = with_uses(nodes, ctx.uses)
+    nodes = nodes |> with_uses(ctx.uses) |> plain_results()
     ctx = Map.merge(ctx, %{ids: ids, per_block: per_block, final: length(nodes) - 1})
 
     edges =
@@ -733,6 +752,59 @@ defmodule SdmapJavaArchive.ControlFlow do
       end)
 
     Enum.map(nodes, fn {pc, n} -> {pc, with_use(n, Map.get(uses, pc), index)} end)
+  end
+
+  # Marks the calls that return a plain value (`plain_result`) where
+  # another node uses their result.
+  defp plain_results(nodes) do
+    used =
+      for {_, n} <- nodes,
+          i <- used([n["on"], n["from"], n["value"]], "node"),
+          into: MapSet.new(),
+          do: i
+
+    nodes
+    |> Enum.with_index()
+    |> Enum.map(fn
+      {{pc, %{"kind" => "call", "method" => key} = n}, i} when not is_map_key(n, "lambda") ->
+        if MapSet.member?(used, i) and plain?(key),
+          do: {pc, Map.put(n, "plain_result", true)},
+          else: {pc, n}
+
+      {node, _i} ->
+        node
+    end)
+  end
+
+  # The numbers that values name: of nodes or of parameters.
+  defp used(%{} = value, kind) when is_map_key(value, kind), do: [value[kind]]
+  defp used(%{} = value, kind), do: value |> Map.values() |> used(kind)
+  defp used(values, kind) when is_list(values), do: Enum.flat_map(values, &used(&1, kind))
+  defp used(_value, _kind), do: []
+
+  defp plain?(key) do
+    [_class, descriptor] = String.split(key, "(", parts: 2)
+
+    match?(
+      {:ok, {_, type}} when type in @plain,
+      SdmapJavaArchive.Descriptor.method("(" <> descriptor)
+    )
+  end
+
+  # The parameters of a plain type that calls are made on or given.
+  defp plain_parameters(graph, nil), do: graph
+
+  defp plain_parameters(graph, flow) do
+    given =
+      for n <- graph["nodes"], i <- used([n["on"], n["from"]], "parameter"), uniq: true, do: i
+
+    with [_ | _] <- given,
+         {:ok, {types, _}} <- SdmapJavaArchive.Descriptor.method(flow.descriptor),
+         [_ | _] = plain <- Enum.filter(given, &(Enum.at(types, &1) in @plain)) do
+      Map.put(graph, "plain_parameters", Enum.sort(plain))
+    else
+      _ -> graph
+    end
   end
 
   defp with_use(%{"kind" => kind} = n, %{on: on, from: from}, index)

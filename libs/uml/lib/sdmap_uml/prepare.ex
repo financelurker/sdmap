@@ -6,10 +6,10 @@ defmodule SdmapUml.Prepare do
   Calls that only prepare a message, which diagrams show as one step
   "Prepare <message>" instead of each call.
 
-  A `data_type` element whose `java` attribute names its generated
-  `class` (as `grpc_java` writes it for a protobuf message, see the
-  specification's gRPC technology) has a builder, the nested class
-  `<class>$Builder`, as protobuf's Java code generates it. A call
+  A `data_type` element may name the `class` that the code uses for it and
+  the `builder` that creates its objects, in the attribute of the language
+  (as `grpc_java` writes it for a protobuf message, see the
+  specification's gRPC technology). A call
   prepares the message if it is
 
     * a call of any method of the builder (`setName`, `addTags`,
@@ -45,7 +45,7 @@ defmodule SdmapUml.Prepare do
   one with the lowest id counts.
 
       iex> dt = %SdmapSdk.Element{id: "d", type: "data_type", key: "grpc a.Hello", name: "Hello",
-      ...>   source: "s", attributes: %{"java" => %{"class" => "org.a.Hello"}}}
+      ...>   source: "s", attributes: %{"java" => %{"class" => "org.a.Hello", "builder" => "org.a.Hello$Builder"}}}
       iex> SdmapUml.Prepare.builders([dt])
       %{"org.a.Hello" => {"Hello", :message}, "org.a.Hello$Builder" => {"Hello", :builder}}
   """
@@ -55,14 +55,13 @@ defmodule SdmapUml.Prepare do
     |> Enum.filter(&(&1.type == "data_type"))
     |> Enum.sort_by(& &1.id, :desc)
     |> Enum.reduce(%{}, fn element, acc ->
-      case Map.get(element.attributes, "java") do
-        %{"class" => class} when is_binary(class) and class != "" ->
+      for {_language, %{"class" => class, "builder" => builder}} <- element.attributes,
+          is_binary(class) and is_binary(builder),
+          reduce: acc do
+        acc ->
           acc
           |> Map.put(class, {element.name, :message})
-          |> Map.put(class <> "$Builder", {element.name, :builder})
-
-        _ ->
-          acc
+          |> Map.put(builder, {element.name, :builder})
       end
     end)
   end

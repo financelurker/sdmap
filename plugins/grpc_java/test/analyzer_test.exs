@@ -561,7 +561,10 @@ defmodule SdmapGrpcJava.AnalyzerTest do
                    }
                  ]
                },
-               "java" => %{"class" => "com.example.orders.api.PlaceOrderRequest"}
+               "java" => %{
+                 "class" => "com.example.orders.api.PlaceOrderRequest",
+                 "builder" => "com.example.orders.api.PlaceOrderRequest$Builder"
+               }
              }
 
       assert types["grpc shop.orders.v1.OrderStatus"].attributes["grpc"]["values"] == [

@@ -270,27 +270,19 @@ defmodule SdmapWebmap.ActivityTest do
            ] = Activity.build(method(flow, mechanics(4)), e, 10)["nodes"]
   end
 
-  test "a function handed to a call is written in the language of its caller" do
-    function = fn layer, module ->
-      Element.new("function", "s", module <> "#m/1",
-        name: "m/1",
-        layers: ["beam", layer],
-        attributes: %{
-          "control_flow" =>
-            straight([ref(module <> "#row/1", 3), from(call("Enum#map/2", 3), [1])])
-        }
-      )
+  test "a function handed to a call is written as its language does, else in a general form" do
+    label = fn node ->
+      flow = straight([node, from(call("Enum#map/2", 3), [1])])
+
+      [_, ["internal", 3, _, _, _, _, [[text] | _]], _] =
+        Activity.build(method(flow), env(), 10)["nodes"]
+
+      text
     end
 
-    for {layer, module, text} <- [
-          {"elixir", "My.Rows", "Enum.map/2(&Rows.row/1)"},
-          {"erlang", "my_rows", "Enum.map/2(fun my_rows:row/1)"}
-        ] do
-      m = function.(layer, module)
-
-      assert [_, ["internal", 3, _, _, _, _, [[^text] | _]], _] =
-               Activity.build(m, Map.put(env(), :caller, m), 10)["nodes"]
-    end
+    reference = ref("My.Rows#row/1", 3)
+    assert label.(Map.put(reference, "text", "&Rows.row/1")) == "Enum.map/2(&Rows.row/1)"
+    assert label.(ref("My.Rows#row()V", 3)) == "Enum.map/2(Rows::row)"
   end
 
   # The step `chain` of a language that nobody knows.
@@ -953,44 +945,26 @@ defmodule SdmapWebmap.ActivityTest do
     assert [["Analyzer.analyze/1() (heuristic)" | _], ["?.type/0()" | _]] = steps
   end
 
-  test "a return of an Erlang or Elixir function says what it returns in its language" do
-    returned = fn key, layer, value ->
+  test "a return says what it returns as its language writes it, else in a general form" do
+    returned = fn node ->
       flow =
         straight([
-          call("SdmapCore.Config#read/2", 1),
-          call("Path#expand/1", 2),
-          call("lists#reverse/1", 3),
-          %{"kind" => "return", "value" => value}
+          call("a.Config#read()V", 1),
+          call("Config#read/2", 2),
+          Map.put(node, "kind", "return")
         ])
 
-      f =
-        Element.new("function", "s", key,
-          name: "f",
-          layers: [layer],
-          attributes: %{"control_flow" => flow}
-        )
-
-      [["return", nil, text | _]] =
-        for ["return" | _] = n <- Activity.build(f, env(), 10)["nodes"], do: n
+      [text] =
+        for ["return", nil, text | _] <- Activity.build(method(flow), env(), 10)["nodes"],
+            do: text
 
       text
     end
 
-    elixir = &returned.("SdmapCore.Config#load/1", "elixir", &1)
-    erlang = &returned.("SdmapCore.Config#load/1", "erlang", &1)
-
-    assert elixir.(%{"node" => 1}) == "read(…)"
-    assert elixir.(%{"node" => 2}) == "Path.expand(…)"
-    assert elixir.(%{"node" => 3}) == ":lists.reverse(…)"
-    assert elixir.(%{"parameter" => 0}) == "arg1"
-    assert elixir.(%{"constant" => ":ok"}) == ":ok"
-    assert elixir.(%{"constant" => "…"}) == "…"
-    assert elixir.(%{"field" => "name", "of" => %{"parameter" => 1}}) == "arg2.name"
-    assert elixir.(%{"computed" => [%{"parameter" => 0}, %{"node" => 1}]}) == nil
-    assert elixir.(%{"tuple" => [%{"constant" => ":ok"}, %{"node" => 1}]}) == "{:ok, read(…)}"
-    assert elixir.(%{"tuple" => [%{"constant" => ":error"}, nil]}) == "{:error, …}"
-    assert erlang.(%{"node" => 3}) == "lists:reverse(…)"
-    assert erlang.(%{"field" => "name", "of" => %{"parameter" => 0}}) == "maps:get(name, Arg1)"
+    assert returned.(%{"value" => %{"node" => 2}, "text" => "read(…)"}) == "read(…)"
+    assert returned.(%{"value" => %{"node" => 1}}) == "read()"
+    # A name with its arity is no call that a reader would write.
+    assert returned.(%{"value" => %{"node" => 2}}) == nil
   end
 
   test "a branch keeps internal steps apart" do

@@ -79,18 +79,18 @@ defmodule SdmapUml.RequestsTest do
     assert placed(Requests.place(m, index)) == %{0 => [op.id]}
   end
 
-  test "by lines: the library call outside the JDK, with its fluent chain" do
+  test "by lines: the call outside the standard library, with its fluent chain" do
     op = operation("http", "orders", "POST /orders")
     pkg = element("namespace", "app")
 
     m =
       method("app.Placer#place()V", [
-        call("java.lang.String#trim()Ljava/lang/String;", 5),
+        Map.put(call("java.lang.String#trim()Ljava/lang/String;", 5), "standard_library", true),
         call("app.Placer#body()Ljava/lang/String;", 5),
         call("org.web.RestClient#post()Lorg/web/RestClient$Spec;", 5),
         call("org.web.RestClient$Spec#uri(Ljava/lang/String;)Lorg/web/RestClient$Spec;", 5),
         call("org.web.RestClient$Spec#retrieve()Lorg/web/RestClient$Response;", 5),
-        call("java.util.List#of()Ljava/util/List;", 5),
+        Map.put(call("java.util.List#of()Ljava/util/List;", 5), "standard_library", true),
         call("org.web.RestClient#post()Lorg/web/RestClient$Spec;", 6)
       ])
 
