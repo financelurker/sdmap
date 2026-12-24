@@ -83,8 +83,18 @@ declare beans. XML is read with OTP's `xmerl_sax_parser`; a file that
 declares entities is skipped with a warning, and external DTDs are never
 loaded.
 
+In every archive, the analyzer reads the Spring XML files that a class
+names with `@ImportResource`, and the files these `<import>`: a
+`classpath:` location, or one without a prefix, below the root of the
+archive's classpath (`BOOT-INF/classes/` with Spring Boot,
+`WEB-INF/classes/` in a WAR, where a location without a prefix is a path
+of the WAR). The beans they declare count in every `jar` source of the
+map, as the beans of classes do: a class of a module that only the XML
+of another module declares is a bean with the stereotype `xml_bean`.
+
 Not covered yet: beans created only at runtime (auto-configuration,
-conditions), and files outside the classpath root of a WAR.
+conditions), files outside the classpath root of a WAR, and an imported
+XML file that lies in another archive than the class that names it.
 
 The analyzer starts on its own after `jar` when the JAR shows Spring: a
 Spring Boot version in its manifest, a bundled Spring library, or a class

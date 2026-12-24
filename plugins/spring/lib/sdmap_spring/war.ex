@@ -5,7 +5,8 @@ defmodule SdmapSpring.War do
   @moduledoc """
   What a WAR without Spring Boot declares in XML: the path its
   `DispatcherServlet` is mapped to in `WEB-INF/web.xml`, and the beans of
-  the Spring XML files its contexts load.
+  the Spring XML files its contexts load. `imported/5` reads the beans of
+  the files that an `@ImportResource` names, in an archive of any layout.
 
   ## Servlet prefix
 
@@ -59,6 +60,7 @@ defmodule SdmapSpring.War do
     "org.springframework.web.servlet.view.UrlBasedViewResolver"
   ]
   @max_files 100
+  @classes "WEB-INF/classes/"
 
   @typedoc "A bean declared in XML."
   @type bean :: %{
@@ -161,6 +163,48 @@ defmodule SdmapSpring.War do
 
   defp warning(code, message, loc, entry),
     do: SdmapSdk.Diagnostic.warning(code, message, Map.put(loc, "entry", entry))
+
+  @doc """
+  The beans of the Spring XML files at `locations`, as an
+  `@ImportResource` names them, and of the files these `<import>`. `root`
+  is where the classpath of the archive starts: `""` in a plain JAR,
+  `BOOT-INF/classes/` with Spring Boot, `WEB-INF/classes/` in a WAR.
+
+  A `classpath:` location is looked up below `root`, and so is one without
+  a prefix, except in a WAR, where it is a path of the WAR. A location
+  with another prefix (`file:`, a URL) is not read. A file that is not in
+  the archive is left out without a warning: the classpath goes on in
+  other archives.
+  """
+  @spec imported(binary(), [Zip.entry()], map(), [String.t()], String.t()) ::
+          %{beans: [bean()], diagnostics: [SdmapSdk.Diagnostic.t()]}
+  def imported(bytes, entries, loc, locations, root) do
+    by_name = Map.new(entries, &{&1.name, &1})
+
+    names =
+      for location <- locations,
+          location = on_classpath(location, root),
+          name <- resolve(location, "", by_name, root),
+          Map.has_key?(by_name, name),
+          uniq: true,
+          do: name
+
+    {files, warnings} = follow(names, bytes, by_name, loc, %{}, [], [], root)
+
+    %{
+      beans: for({file, xml} <- files, bean <- beans(xml, file), do: bean),
+      diagnostics: Enum.reject(warnings, &(&1.code == :missing_context_file))
+    }
+  end
+
+  defp on_classpath(location, root) do
+    cond do
+      String.starts_with?(location, ["classpath:", "classpath*:"]) -> location
+      String.contains?(location, ":") -> nil
+      root == @classes -> location
+      true -> "classpath:" <> location
+    end
+  end
 
   ## Filters
 
@@ -274,10 +318,10 @@ defmodule SdmapSpring.War do
 
     names =
       (root_locations ++ servlet_locations)
-      |> Enum.flat_map(&resolve(&1, "WEB-INF/", by_name))
+      |> Enum.flat_map(&resolve(&1, "WEB-INF/", by_name, @classes))
       |> Enum.uniq()
 
-    follow(names, bytes, by_name, loc, %{}, [], [])
+    follow(names, bytes, by_name, loc, %{}, [], [], @classes)
   end
 
   defp loader?(web),
@@ -296,55 +340,55 @@ defmodule SdmapSpring.War do
   defp split(value), do: String.split(value, [",", ";", " ", "\n", "\t", "\r"], trim: true)
 
   # Reads the files in order and the files they import, each once, up to
-  # @max_files.
-  defp follow([], _bytes, _by_name, _loc, _seen, files, warnings),
+  # @max_files. `root` is where the classpath starts.
+  defp follow([], _bytes, _by_name, _loc, _seen, files, warnings, _root),
     do: {Enum.reverse(files), Enum.reverse(warnings)}
 
-  defp follow([name | rest], bytes, by_name, loc, seen, files, warnings) do
+  defp follow([name | rest], bytes, by_name, loc, seen, files, warnings, root) do
     cond do
       Map.has_key?(seen, name) ->
-        follow(rest, bytes, by_name, loc, seen, files, warnings)
+        follow(rest, bytes, by_name, loc, seen, files, warnings, root)
 
       map_size(seen) >= @max_files ->
-        follow([], bytes, by_name, loc, seen, files, warnings)
+        follow([], bytes, by_name, loc, seen, files, warnings, root)
 
       true ->
         seen = Map.put(seen, name, true)
 
         case load(bytes, by_name, name, loc) do
-          {:ok, root} ->
-            imports = imports(root, name, by_name)
-            follow(imports ++ rest, bytes, by_name, loc, seen, [{name, root} | files], warnings)
+          {:ok, xml} ->
+            next = imports(xml, name, by_name, root) ++ rest
+            follow(next, bytes, by_name, loc, seen, [{name, xml} | files], warnings, root)
 
           :missing ->
             d = warning(:missing_context_file, "a Spring context file is missing", loc, name)
-            follow(rest, bytes, by_name, loc, seen, files, [d | warnings])
+            follow(rest, bytes, by_name, loc, seen, files, [d | warnings], root)
 
           {:error, d} ->
-            follow(rest, bytes, by_name, loc, seen, files, [d | warnings])
+            follow(rest, bytes, by_name, loc, seen, files, [d | warnings], root)
         end
     end
   end
 
-  defp imports(root, name, by_name) do
-    for i <- descendants(root, "import"),
+  defp imports(xml, name, by_name, root) do
+    for i <- descendants(xml, "import"),
         resource = i.attrs["resource"],
         is_binary(resource),
-        found <- resolve(resource, Path.dirname(name) <> "/", by_name),
+        found <- resolve(resource, Path.dirname(name) <> "/", by_name, root),
         do: found
   end
 
-  # The entry names a location stands for: `classpath:` below
-  # WEB-INF/classes/, an absolute path from the WAR's root, anything else
-  # relative to `base`; with `*` and `**`, every matching entry, sorted.
-  defp resolve(location, base, by_name) do
+  # The entry names a location stands for: `classpath:` below `root`, an
+  # absolute path from the archive's root, anything else relative to
+  # `base`; with `*` and `**`, every matching entry, sorted.
+  defp resolve(location, base, by_name, root) do
     path =
       cond do
         String.starts_with?(location, "classpath*:") ->
-          "WEB-INF/classes/" <> trim_slash(String.replace_prefix(location, "classpath*:", ""))
+          root <> trim_slash(String.replace_prefix(location, "classpath*:", ""))
 
         String.starts_with?(location, "classpath:") ->
-          "WEB-INF/classes/" <> trim_slash(String.replace_prefix(location, "classpath:", ""))
+          root <> trim_slash(String.replace_prefix(location, "classpath:", ""))
 
         String.starts_with?(location, "/") ->
           trim_slash(location)

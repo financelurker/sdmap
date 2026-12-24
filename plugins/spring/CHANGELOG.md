@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Beans that Spring XML declares are found in every archive, not only in
+  a WAR with `web.xml`: the analyzer reads the files that a class names
+  with `@ImportResource` and the files these `<import>`, below the root
+  of the archive's classpath. Their beans count in every `jar` source of
+  the map: the class is a `component` with the stereotype `xml_bean`,
+  gets its beans injected and arrives at the points of other classes,
+  aspects and transactions run round it, and its methods handle the
+  start of the application. Before, a class of a module that only XML
+  declares was no bean, and a point of its type named none. A file in
+  another archive than the class that names it is not read.
 - Code that Spring Security calls when the application authenticates
   someone itself is linked (`SdmapSpring.Authentication`): a method that
   calls `authenticate` of an `AuthenticationManager`, an
