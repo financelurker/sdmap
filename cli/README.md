@@ -468,7 +468,13 @@ requests with the token from `map-server.state` in the map cache folder
 (readable only by its owner); it logs to `map-server.log` there. It runs
 until it is stopped; `--idle-timeout MIN` stops it after that many minutes
 without a request, and `--max-memory MB` stops it if the loaded map takes
-more. `sdmap clean` stops it. The shell function `sdmap` (`shell/sdmap.sh`)
+more. `sdmap clean` stops it. After an update of SDMap, the next
+`sdmap build` or `sdmap run` stops it and starts one of the new version with
+the same options, one after the other, so that only one map is in memory.
+Commands in between run without a server or wait until the new one has loaded
+the map. If no new one can be started, a warning says so
+(`[outdated_map_server]`). A server also stops, within a minute, when its
+`map-server.state` is gone or of another server. The shell function `sdmap` (`shell/sdmap.sh`)
 talks to the server itself, without starting a container or a BEAM, and
 starts it as a detached container on the host's network (as a process with
 `SDMAP_ENGINE=native`).
