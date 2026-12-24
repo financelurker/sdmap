@@ -76,8 +76,10 @@ defmodule SdmapSpring.Analyzer do
       topic is its cluster, from `spring.kafka.bootstrap-servers`
     * `channel` (technology `spring_event`) for each Spring application
       event class that a method publishes (`publishEvent`,
-      `multicastEvent`, or the return value of an event listener; a method
-      that publishes its parameter leaves that to its callers) or listens
+      `multicastEvent`, the return value of an event listener, or the
+      domain events of the aggregate that a Spring Data repository method
+      saves or deletes; a method that publishes its parameter leaves that
+      to its callers) or listens
       to (`@EventListener`, `@TransactionalEventListener`,
       `@ApplicationModuleListener`, `ApplicationListener`, also as a
       lambda or a method reference that a `@Bean` method returns, and

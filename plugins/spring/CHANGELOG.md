@@ -22,6 +22,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The domain events of Spring Data are published where the aggregate is
+  saved. The methods of a repository that the map has and that Spring
+  Data publishes for (`save…`, `delete`, `deleteAll`, `deleteInBatch`,
+  `deleteAllInBatch`, with one parameter) get a `publishes` link to the
+  channel of each event class that the aggregate class, or a class above
+  it, hands to `registerEvent` or `andEvent` of `AbstractAggregateRoot`,
+  and of the return or element type of its method with `@DomainEvents`.
+  The links carry `heuristic: true`, as the events an instance holds
+  depend on what was called on it before. Before, such an event had no
+  publisher in the map, so the effects of its listeners were missing
+  behind every call of `save`.
 - Two more forms of Spring event listeners are found. A `@Bean` method
   that returns its `ApplicationListener<X>` as a lambda or a method
   reference (`return event -> ...` or `return handler::handle`) makes the
