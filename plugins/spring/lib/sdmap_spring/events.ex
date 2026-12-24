@@ -22,7 +22,15 @@ defmodule SdmapSpring.Events do
       overrides or implements, in a super class or an interface: the
       listener is the method that runs, never an abstract one. Where the
       method above takes a type parameter of its class, the compiler adds
-      a bridge method below; the listener is the method it stands for.
+      a bridge method below; the listener is the method it stands for;
+    * a `@Bean` method whose generic return type is `ApplicationListener<X>`
+      and that returns a lambda or a method reference (the `lambda` node
+      that its `control_flow` returns) makes the method behind it, the
+      body of the lambda or the referenced method, a listener of `X`;
+    * an annotation of the application's own that is composed of one of
+      the listener annotations hands on the classes of its attributes
+      with `@AliasFor(annotation = ..., attribute = "classes")` (or
+      `value`; without `attribute`, the attribute's own name counts).
 
   Listeners that decide in code (`SmartApplicationListener`,
   `GenericApplicationListener`) come from `deciding_listeners/3`.
@@ -75,8 +83,11 @@ defmodule SdmapSpring.Events do
   @event_listener "org.springframework.context.event.EventListener"
   @transactional "org.springframework.transaction.event.TransactionalEventListener"
   @module_listener "org.springframework.modulith.events.ApplicationModuleListener"
+  @listener_annotations [@event_listener, @transactional, @module_listener]
   @async "org.springframework.scheduling.annotation.Async"
   @application_listener "org.springframework.context.ApplicationListener"
+  @alias_for "org.springframework.core.annotation.AliasFor"
+  @bean "org.springframework.context.annotation.Bean"
 
   @publishers [
     "org.springframework.context.ApplicationEventPublisher",
@@ -149,7 +160,8 @@ defmodule SdmapSpring.Events do
         above = annotated_above(java, class),
         m <- Java.methods(java, class),
         "abstract" not in access(m),
-        listener <- annotated(java, class, m, above) ++ implemented(java, class, m),
+        listener <-
+          annotated(java, class, m, above) ++ implemented(java, class, m) ++ handed_out(java, m),
         uniq: true do
       listener
     end
@@ -230,12 +242,36 @@ defmodule SdmapSpring.Events do
     transactional = Java.find(java, annotations, @transactional)
     plain = Java.find(java, annotations, @event_listener)
 
-    cond do
-      module != [] -> {hd(module), "after_commit"}
-      transactional != [] -> {hd(transactional), phase(hd(transactional))}
-      plain != [] -> {hd(plain), nil}
-      true -> nil
+    found =
+      cond do
+        module != [] -> {hd(module), "after_commit"}
+        transactional != [] -> {hd(transactional), phase(hd(transactional))}
+        plain != [] -> {hd(plain), nil}
+        true -> nil
+      end
+
+    with {a, phase} <- found, [_ | _] = classes <- aliased(java, annotations) do
+      {Map.put(a, "values", Map.put(a["values"] || %{}, "classes", classes)), phase}
+    else
+      _ -> found
     end
+  end
+
+  # The event classes that an annotation of the application's own hands to
+  # the listener annotation it is composed of: the values of its
+  # attributes with `@AliasFor` to `classes` or `value` of that one.
+  defp aliased(java, annotations) do
+    for a <- annotations,
+        type = java.types[a["type"]],
+        attribute <- Java.methods(java, type),
+        %{"type" => @alias_for} = to <- Java.annotations(attribute),
+        get_in(to, ["values", "annotation", "class"]) in @listener_annotations,
+        (Java.string(to, "attribute") || Java.string(to, "value") || Java.method_name(attribute)) in [
+          "classes",
+          "value"
+        ],
+        value <- Java.values(a, Java.method_name(attribute)),
+        do: value
   end
 
   defp phase(annotation) do
@@ -326,6 +362,33 @@ defmodule SdmapSpring.Events do
       end
     else
       []
+    end
+  end
+
+  # A `@Bean` method that returns its `ApplicationListener<X>` as a lambda
+  # or a method reference: the method behind that listens to `X`.
+  defp handed_out(java, m) do
+    with true <- Java.has?(java, Java.annotations(m), @bean),
+         {@application_listener, [argument]} <-
+           Java.type_arguments(m.attributes["generic_returns"] || ""),
+         event when is_binary(event) <- payload(argument) || class_argument(argument),
+         %{"nodes" => nodes} <- m.attributes["control_flow"] do
+      for %{"kind" => "return", "value" => %{"node" => i}} <- nodes,
+          %{"lambda" => true, "method" => key} <- [Enum.at(nodes, i)],
+          target = Java.method(java, key),
+          target != nil,
+          uniq: true do
+        %{
+          event: event,
+          method: target,
+          synchronous: true,
+          phase: nil,
+          condition: nil,
+          heuristic: false
+        }
+      end
+    else
+      _ -> []
     end
   end
 

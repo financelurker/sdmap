@@ -181,4 +181,112 @@ defmodule SdmapSpring.EventListenersTest do
     assert listeners(bridged([@listener], [@listener])) == [real]
     assert listeners(bridged([], [])) == []
   end
+
+  @bean %{"type" => "org.springframework.context.annotation.Bean", "values" => %{}}
+
+  # A method that returns node 0 of `nodes`, as an `ApplicationListener`
+  # of `event`.
+  defp handing_out(owner, name, event, nodes, annotations \\ [@bean]) do
+    method(owner, name <> "()L#{String.replace(@application_listener, ".", "/")};", %{
+      "annotations" => annotations,
+      "generic_returns" => "#{@application_listener}<#{event}>",
+      "control_flow" => %{"nodes" => nodes ++ [%{"kind" => "return", "value" => %{"node" => 0}}]}
+    })
+  end
+
+  test "a bean method that returns a lambda or a method reference makes its target the listener" do
+    config = class("Config", %{})
+    handler = class("Handler", %{})
+    lambda = method(config, "lambda$placed$0(L#{String.replace(@p, ".", "/")}Placed;)V")
+    handle = method(handler, on("Paid"))
+    hand = &%{"kind" => "call", "lambda" => true, "method" => &1.key}
+
+    elements = [
+      config,
+      lambda,
+      handler,
+      handle,
+      handing_out(config, "placed", @p <> "Placed", [hand.(lambda)]),
+      handing_out(config, "paid", "? extends #{@p}Paid", [hand.(handle)]),
+      handing_out(
+        config,
+        "wrapped",
+        "org.springframework.context.PayloadApplicationEvent<#{@p}Sent>",
+        [hand.(handle)]
+      ),
+      # Not a bean, a type variable, a target outside the map, no lambda.
+      handing_out(config, "plain", @p <> "Other", [hand.(handle)], []),
+      handing_out(config, "open", "E", [hand.(handle)]),
+      handing_out(config, "foreign", @p <> "Other", [hand.(%{key: "x.Y#on()V"})]),
+      handing_out(config, "called", @p <> "Other", [%{"kind" => "call", "method" => handle.key}])
+    ]
+
+    assert listeners(elements) == [
+             {"Handler#" <> on("Paid"), "Paid"},
+             {"Config#lambda$placed$0(Lio/sdmap/listen/Placed;)V", "Placed"},
+             {"Handler#" <> on("Paid"), "Sent"}
+           ]
+  end
+
+  # An annotation of the application's own that is an event listener and
+  # hands the attribute `name` on with `@AliasFor`.
+  defp composed(name, alias) do
+    type = class("On", %{"kind" => "annotation", "annotations" => [@listener]})
+    to = %{"type" => "org.springframework.core.annotation.AliasFor", "values" => alias}
+
+    [type, method(type, name <> "()[Ljava/lang/Class;", %{"annotations" => [to]})]
+  end
+
+  defp used(name, classes),
+    do: %{
+      "type" => @p <> "On",
+      "values" => %{name => for(c <- classes, do: %{"class" => @p <> c})}
+    }
+
+  test "an attribute with @AliasFor hands its classes to the listener annotation" do
+    to = %{"class" => "org.springframework.context.event.EventListener"}
+    bean = class("Bean", %{})
+
+    listening = fn name, alias, values ->
+      listeners(
+        composed(name, alias) ++
+          [bean, method(bean, "on()V", %{"annotations" => [used(name, values)]})]
+      )
+    end
+
+    both = [{"Bean#on()V", "Paid"}, {"Bean#on()V", "Placed"}]
+
+    assert listening.("value", %{"annotation" => to, "attribute" => "classes"}, ~w(Placed Paid)) ==
+             both
+
+    assert listening.("events", %{"annotation" => to, "value" => "value"}, ~w(Placed Paid)) ==
+             both
+
+    assert listening.("classes", %{"annotation" => to}, ["Paid"]) == [{"Bean#on()V", "Paid"}]
+
+    # Another attribute, another annotation, no alias.
+    assert listening.("value", %{"annotation" => to, "attribute" => "condition"}, ["Paid"]) == []
+    assert listening.("value", %{"annotation" => %{"class" => "x.Other"}}, ["Paid"]) == []
+    assert listening.("value", %{}, ["Paid"]) == []
+  end
+
+  test "the classes of an alias win over the parameter, also on the method above" do
+    port = class("Port", %{"kind" => "interface", "access" => ["abstract"]})
+    adapter = class("Adapter", %{"interfaces" => [port.key]})
+    to = %{"class" => "org.springframework.context.event.EventListener"}
+
+    elements =
+      composed("value", %{"annotation" => to, "attribute" => "classes"}) ++
+        [
+          port,
+          method(port, on("Order"), %{
+            "access" => ["abstract"],
+            "annotations" => [used("value", ["Placed"])]
+          }),
+          adapter,
+          method(adapter, on("Order"))
+        ]
+
+    assert listeners(elements) == [{"Adapter#" <> on("Order"), "Placed"}]
+  end
 end

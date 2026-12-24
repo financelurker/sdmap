@@ -331,6 +331,17 @@ defmodule SdmapSpring.Java do
     [current | parts] |> Enum.reverse() |> Enum.map(&String.trim/1)
   end
 
+  @doc "The method with the key `Class#name(descriptor)`, or `nil` if the map has none."
+  @spec method(t(), String.t()) :: Element.t() | nil
+  def method(java, key) do
+    with [class_key, _] <- String.split(key, "#", parts: 2),
+         %Element{} = class <- java.types[class_key] do
+      Enum.find(methods(java, class), &(&1.key == key))
+    else
+      _ -> nil
+    end
+  end
+
   @doc "The method's name, from its key `Class#name(descriptor)`."
   @spec method_name(Element.t()) :: String.t()
   def method_name(method) do

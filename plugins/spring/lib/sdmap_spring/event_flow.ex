@@ -199,7 +199,7 @@ defmodule SdmapSpring.EventFlow do
 
   defp produced(%{"kind" => "call", "method" => key} = call, ctx, deeper?)
        when not is_map_key(call, "lambda") do
-    case {method_of(ctx.java, key), call["on"]} do
+    case {Java.method(ctx.java, key), call["on"]} do
       {nil, %{"parameter" => i}} ->
         [{:supplied, i}]
 
@@ -219,7 +219,7 @@ defmodule SdmapSpring.EventFlow do
 
   # What a method of the map returns, as far as it creates it.
   defp returned(ctx, key) do
-    with %Element{} = method <- method_of(ctx.java, key),
+    with %Element{} = method <- Java.method(ctx.java, key),
          [_ | _] = found <-
            for(
              %{"kind" => "return", "value" => origin} <- nodes(method),
@@ -230,15 +230,6 @@ defmodule SdmapSpring.EventFlow do
       found
     else
       _ -> [:unknown]
-    end
-  end
-
-  defp method_of(java, key) do
-    with [class_key, _] <- String.split(key, "#", parts: 2),
-         %Element{} = class <- java.types[class_key] do
-      Enum.find(Java.methods(java, class), &(&1.key == key))
-    else
-      _ -> nil
     end
   end
 

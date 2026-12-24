@@ -79,7 +79,8 @@ defmodule SdmapSpring.Analyzer do
       `multicastEvent`, or the return value of an event listener; a method
       that publishes its parameter leaves that to its callers) or listens
       to (`@EventListener`, `@TransactionalEventListener`,
-      `@ApplicationModuleListener`, `ApplicationListener`, and
+      `@ApplicationModuleListener`, `ApplicationListener`, also as a
+      lambda or a method reference that a `@Bean` method returns, and
       heuristically `SmartApplicationListener` and
       `GenericApplicationListener`), as an element of the application in
       its namespace, for a module of each application that bundles it
