@@ -1539,8 +1539,9 @@ defmodule SdmapSpring.Analyzer do
     {deciding, undecided} = Events.deciding_listeners(java, classes, read)
     listeners = Events.listeners(java, classes) ++ deciding
     {publishers, unresolved} = Events.publishers(java, classes, read, callers)
+    lifecycle = Events.lifecycle(java, classes, listeners)
 
-    published = publishers |> Enum.map(& &1.event) |> Enum.uniq()
+    published = (publishers ++ lifecycle) |> Enum.map(& &1.event) |> Enum.uniq()
 
     supers =
       published
@@ -1559,6 +1560,8 @@ defmodule SdmapSpring.Analyzer do
       Enum.uniq_by(listened ++ below(java, listeners, publishers), fn {event, l} ->
         {event, l.method.id}
       end)
+
+    publishers = publishers ++ Enum.filter(lifecycle, &List.keymember?(listened, &1.event, 0))
 
     {channels, listens, publishes} = event_links(java, listened, publishers, elements)
 

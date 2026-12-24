@@ -91,7 +91,13 @@ defmodule SdmapSpring.Events do
       `registerEvent` or `andEvent` (found as for `publishEvent`), and the
       return or element type of its method with `@DomainEvents`. Always a
       heuristic: which events an instance holds depends on what was called
-      on it before.
+      on it before;
+    * Spring Data JDBC publishes the lifecycle events of an aggregate when
+      a repository saves, deletes or reads it (`lifecycle/3`), each with
+      the aggregate, `AfterSaveEvent<X>`. A listener that names the
+      aggregate, also below `AbstractRelationalEventListener<X>`, listens
+      to that event, and so does the method of an entity callback of the
+      same name (`AfterSaveCallback<X>`).
 
   Nothing is executed.
   """
@@ -144,20 +150,26 @@ defmodule SdmapSpring.Events do
                reactor.core.publisher.Flux reactor.core.publisher.Mono)
 
   @payload "org.springframework.context.PayloadApplicationEvent"
+  @relational "org.springframework.data.relational.core.mapping.event."
+  @relational_listener @relational <> "AbstractRelationalEventListener"
+  @jdbc_query "org.springframework.data.jdbc.repository.query.Query"
+  @deleting ~w(delete deleteById deleteAll deleteAllById)
 
   @typedoc """
   A listener: the event class it listens to, the method, whether it runs
   in the publisher's thread before publishing returns, the transaction
   phase it runs in (lower case, such as `after_commit`) and the condition
-  as written.
+  as written. `callback` marks an entity callback of Spring Data, which
+  hears an event but publishes nothing that it returns.
   """
   @type listener :: %{
-          event: String.t(),
-          method: SdmapSdk.Element.t(),
-          synchronous: boolean(),
-          phase: String.t() | nil,
-          condition: String.t() | nil,
-          heuristic: boolean()
+          required(:event) => String.t(),
+          required(:method) => SdmapSdk.Element.t(),
+          required(:synchronous) => boolean(),
+          required(:phase) => String.t() | nil,
+          required(:condition) => String.t() | nil,
+          required(:heuristic) => boolean(),
+          optional(:callback) => true
         }
 
   @typedoc """
@@ -185,7 +197,8 @@ defmodule SdmapSpring.Events do
         m <- Java.methods(java, class),
         "abstract" not in access(m),
         listener <-
-          annotated(java, class, m, above) ++ implemented(java, class, m) ++ handed_out(java, m),
+          annotated(java, class, m, above) ++
+            implemented(java, class, m) ++ handed_out(java, m) ++ relational(java, class, m),
         uniq: true do
       listener
     end
@@ -364,8 +377,55 @@ defmodule SdmapSpring.Events do
   defp payload(generic) do
     case Java.type_arguments(generic) do
       {@payload, [argument]} -> class_argument(argument)
+      {@relational <> _ = event, [argument]} -> of(event, class_argument(argument))
       _ -> nil
     end
+  end
+
+  # A lifecycle event of Spring Data JDBC with its aggregate:
+  # `AfterSaveEvent<X>`. Spring hands it to the listeners of that aggregate.
+  defp of(_event, nil), do: nil
+  defp of(event, aggregate), do: "#{event}<#{aggregate}>"
+
+  # The methods that Spring Data JDBC calls in a class for the lifecycle
+  # of an aggregate: `onAfterSave(X)` of an entity callback
+  # (`AfterSaveCallback<X>`), which hears the event of the same name, and
+  # `onAfterSave(AfterSaveEvent<X>)` of a class directly below
+  # `AbstractRelationalEventListener<X>`. A callback of deleting is not
+  # called where only the id is at hand (`deleteById`): a heuristic.
+  defp relational(java, class, m) do
+    with "on" <> kind <- Java.method_name(m),
+         {[first | _], _return} <- parameters(m),
+         false <- "bridge" in access(m) or first == "java.lang.Object" do
+      relational(java, class, m, {kind, first})
+    else
+      _ -> []
+    end
+  end
+
+  defp relational(java, class, m, {kind, first}) do
+    cond do
+      (@relational <> kind <> "Callback") in Map.get(class.attributes, "interfaces", []) ->
+        event = of(@relational <> kind <> "Event", first)
+        [m |> called(event, kind =~ "Delete") |> Map.put(:callback, true)]
+
+      class.attributes["super"] == @relational_listener and first =~ @relational ->
+        Enum.map(parameter_events(java, class, m), &called(m, &1, false))
+
+      true ->
+        []
+    end
+  end
+
+  defp called(m, event, heuristic) do
+    %{
+      event: event,
+      method: m,
+      synchronous: true,
+      phase: nil,
+      condition: nil,
+      heuristic: heuristic
+    }
   end
 
   # Any class can be listened to, also `Object` (every event).
@@ -506,7 +566,11 @@ defmodule SdmapSpring.Events do
         ) :: {[publisher()], [unresolved()]}
   def publishers(java, classes, read, callers) do
     returns =
-      for %{method: m} <- listeners(java, classes), r = returned(m), uniq: true, do: {m, r}
+      for %{method: m} = l <- listeners(java, classes),
+          not is_map_key(l, :callback),
+          r = returned(m),
+          uniq: true,
+          do: {m, r}
 
     parsed =
       for class <- classes,
@@ -709,6 +773,55 @@ defmodule SdmapSpring.Events do
   end
 
   @doc """
+  The lifecycle events of Spring Data JDBC as publishers: each method of
+  a repository of the store publishes the events of its aggregate that
+  the store sets off for it, `AfterSaveEvent<X>` for `save`. None unless
+  a listener takes one of these events; the caller keeps those that a
+  listener hears.
+  """
+  @spec lifecycle(Java.t(), [SdmapSdk.Element.t()], [listener()]) :: [publisher()]
+  def lifecycle(java, classes, listeners) do
+    if Enum.any?(listeners, &String.starts_with?(&1.event, @relational)) do
+      for %{entity: entity, methods: methods} <-
+            Data.store_repositories(java, classes, "Spring Data JDBC"),
+          m <- methods,
+          kind <- set_off(java, m, entity) do
+        event = of(@relational <> kind <> "Event", entity)
+        %{event: event, method: m, heuristic: false, below: false, line: nil}
+      end
+      |> Enum.sort_by(&{&1.event, &1.method.key})
+    else
+      []
+    end
+  end
+
+  # The events that Spring Data JDBC sets off for a method of a
+  # repository (`JdbcAggregateTemplate`): three for saving, two for
+  # deleting an aggregate or by its id, one for each aggregate read; none
+  # for `deleteAll()`, a derived delete, a count or a modifying query.
+  defp set_off(java, m, entity) do
+    {params, return} = parameters(m)
+    name = Java.method_name(m)
+
+    cond do
+      length(params) == 1 and name =~ ~r/^save/ -> ~w(BeforeConvert BeforeSave AfterSave)
+      length(params) == 1 and name in @deleting -> ~w(BeforeDelete AfterDelete)
+      reads?(java, m, entity, {name, return}) -> ~w(AfterConvert)
+      true -> []
+    end
+  end
+
+  # A derived query reads aggregates, whatever it returns them as; a query
+  # with its own SQL does where it returns the aggregate.
+  defp reads?(java, m, entity, {name, return}) do
+    typed = [return | List.wrap(m.attributes["generic_returns"])]
+    own_sql? = Java.has?(java, Java.annotations(m), @jdbc_query)
+
+    return not in @primitives and not (name =~ ~r/^(count|delete|exists|remove)/) and
+      (not own_sql? or Enum.any?(typed, &String.contains?(&1, entity)))
+  end
+
+  @doc """
   Adds to the super types of published classes (`super_types/2`, by
   class) what only the libraries show, read by `above` for the types
   outside the map (`SdmapSpring.Libraries.above/2`). That is read only if
@@ -737,15 +850,19 @@ defmodule SdmapSpring.Events do
   @doc """
   The super types of an event class as far as the map knows them: the
   class itself, the classes and interfaces of the map above it, and the
-  super types they name, also from outside the map.
+  super types they name, also from outside the map. An event with its
+  aggregate (`AfterSaveEvent<X>`) has its class above it.
   """
   @spec super_types(Java.t(), String.t()) :: [String.t()]
   def super_types(java, event) do
-    case java.types[event] do
-      nil ->
+    case {java.types[event], String.split(event, "<", parts: 2)} do
+      {nil, [raw, _aggregate]} ->
+        [event | super_types(java, raw)]
+
+      {nil, _plain} ->
         [event]
 
-      class ->
+      {class, _} ->
         for c <- Java.hierarchy(java, class),
             name <- [
               c.key | List.wrap(c.attributes["super"]) ++ Map.get(c.attributes, "interfaces", [])
