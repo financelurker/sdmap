@@ -110,6 +110,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A `write` node of a control flow names what the code stores in the
+  field (`value`), as a `return` names what it returns.
 - String constants appear as Java writes them (`"open"`, cut after 200
   characters) in conditions, in the data flow and in the `arguments` of a
   call; before, they stood as `"…"`. A condition longer than 200

@@ -144,10 +144,10 @@ guarded truncated=false
   0 initial
   1 call line=63 method=io.sdmap.flow.Owner#getName()Ljava/lang/String; on=p0 plain_result=true
   2 call from=#1 line=63 method=io.sdmap.flow.Flows#log(Ljava/lang/String;)V on=this this=true
-  3 write class=io.sdmap.flow.Flows field=current line=67
+  3 write class=io.sdmap.flow.Flows field=current line=67 value=null
   4 call arguments="failed" from="failed" line=65 method=io.sdmap.flow.Flows#log(Ljava/lang/String;)V on=_ this=true
-  5 write class=io.sdmap.flow.Flows field=current line=67
-  6 write class=io.sdmap.flow.Flows field=current line=67
+  5 write class=io.sdmap.flow.Flows field=current line=67 value=null
+  6 write class=io.sdmap.flow.Flows field=current line=67 value=null
   7 throw line=68
   8 merge
   9 return line=69
@@ -208,7 +208,7 @@ log truncated=false
   0 initial
   1 read class=io.sdmap.flow.Flows field=limit line=158
   2 call line=158 method=java.lang.String#length()I on=p0 standard_library=true
-  3 write class=io.sdmap.flow.Flows field=limit line=158
+  3 write class=io.sdmap.flow.Flows field=limit line=158 value=computed(#2 this.limit)
   4 return line=159
   5 final
   0 -> 1
@@ -229,7 +229,7 @@ own truncated=false
 pick truncated=false
   0 initial
   1 read class=io.sdmap.flow.Flows field=limit line=184
-  2 write class=io.sdmap.flow.Flows field=limit line=184
+  2 write class=io.sdmap.flow.Flows field=limit line=184 value=computed(p1 this.limit)
   3 return line=185
   4 final
   0 -> 1
@@ -240,7 +240,7 @@ pick truncated=false
 straight truncated=false
   0 initial
   1 call arguments="x" from="x" line=16 method=io.sdmap.flow.Owner#setName(Ljava/lang/String;)V on=p0
-  2 write class=io.sdmap.flow.Flows field=current line=17
+  2 write class=io.sdmap.flow.Flows field=current line=17 value=p0
   3 call line=18 method=io.sdmap.flow.Owner#getName()Ljava/lang/String; on=p0 plain_result=true
   4 call from=#3 line=18 method=io.sdmap.flow.Flows#log(Ljava/lang/String;)V on=this this=true
   5 return line=19
@@ -264,7 +264,7 @@ unbound truncated=false
 with truncated=false
   0 initial
   1 read class=io.sdmap.flow.Flows field=limit line=180
-  2 write class=io.sdmap.flow.Flows field=limit line=180
+  2 write class=io.sdmap.flow.Flows field=limit line=180 value=computed(1 this.limit)
   3 return line=181
   4 final
   0 -> 1

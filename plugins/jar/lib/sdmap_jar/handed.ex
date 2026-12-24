@@ -32,10 +32,20 @@ defmodule SdmapJar.Handed do
       `Loader.get()`. The method gets a plain `calls` link, and the node
       names the method of the class.
 
-  Where an object comes from a field, a parameter or a call, it is not
-  followed: only what one method shows counts.
+    * **Kept in a field.** A call that names a method of a library type
+      and is made on a field of `this`, or on what calls on the field
+      give, where the code of the source keeps lambdas or method
+      references that implement the method (see `SdmapJar.Kept`):
+      `handlers.get(key).accept(event)` calls what
+      `handlers.put(key, this::first)` puts there. With one, the method
+      gets a plain `calls` link and the node names its code; with
+      several, which one runs is not known, so each gets a link with
+      `handed: true` and the node names them as `handed`.
+
+  Where an object comes from a parameter or a call, it is not followed.
   """
 
+  alias SdmapJar.Kept
   alias SdmapJavaArchive.{Descriptor, Hierarchy}
 
   @typedoc """
@@ -48,21 +58,23 @@ defmodule SdmapJar.Handed do
   @doc """
   The control flow of a method of `class` with what the rules add to its
   nodes, and the calls the method gains, in the order of the code. `calls`
-  are the keys of the methods that its own calls resolve to.
+  are the keys of the methods that its own calls resolve to, `kept` the
+  lambdas that the source keeps in fields.
   """
-  @spec flow(map() | nil, Hierarchy.ref(), [String.t()], Hierarchy.t()) ::
+  @spec flow(map() | nil, Hierarchy.ref(), [String.t()], Hierarchy.t(), Kept.t()) ::
           {map() | nil, [gained()]}
-  def flow(%{"nodes" => nodes} = flow, self, calls, hierarchy) do
+  def flow(%{"nodes" => nodes} = flow, self, calls, hierarchy, kept) do
     ctx = %{
       nodes: List.to_tuple(nodes),
       self: self,
       calls: MapSet.new(calls),
-      hierarchy: hierarchy
+      hierarchy: hierarchy,
+      kept: kept
     }
 
     {nodes, {gained, _seen}} =
       Enum.map_reduce(nodes, {[], MapSet.new()}, fn node, {gained, seen} ->
-        {node, new} = step(node, ctx)
+        {node, new} = with {node, []} <- step(node, ctx), do: kept(node, ctx)
         new = for {target, how} <- new, target != self, do: {target, how, MapSet.size(seen)}
         {node, {gained ++ new, seen(seen, node, ctx.calls)}}
       end)
@@ -70,7 +82,7 @@ defmodule SdmapJar.Handed do
     {%{flow | "nodes" => nodes}, Enum.uniq_by(gained, &elem(&1, 0))}
   end
 
-  def flow(flow, _self, _calls, _hierarchy), do: {flow, []}
+  def flow(flow, _self, _calls, _hierarchy, _kept), do: {flow, []}
 
   defp seen(seen, %{"method" => key}, calls) when is_binary(key),
     do: if(MapSet.member?(calls, key), do: MapSet.put(seen, key), else: seen)
@@ -135,6 +147,29 @@ defmodule SdmapJar.Handed do
       _ -> {Map.put(node, "handed", gained |> Enum.map(&key(elem(&1, 0))) |> Enum.sort()), gained}
     end
   end
+
+  # A call through a library type on what the class keeps in a field.
+  defp kept(%{"kind" => "call", "method" => key, "on" => on} = node, ctx)
+       when is_binary(key) and not is_map_key(node, "lambda") do
+    with [_ | _] = all <- Kept.called(ctx.kept, elem(ctx.self, 0), on, key, ctx.nodes),
+         {_class, _name, _descriptor} = ref <- ref(key),
+         true <- outside?(ctx.hierarchy, ref) do
+      reached(node, all)
+    else
+      _ -> {node, []}
+    end
+  end
+
+  defp kept(node, _ctx), do: {node, []}
+
+  # One kept lambda is the one called; of several, each may be.
+  defp reached(node, [{class, _, _} = to]) do
+    platform = if String.starts_with?(class, "java."), do: [], else: ["standard_library"]
+    {node |> Map.drop(platform) |> Map.put("method", key(to)), [{to, :called}]}
+  end
+
+  defp reached(node, all),
+    do: {Map.put(node, "handed", Enum.map(all, &key/1)), Enum.map(all, &{&1, :handed})}
 
   # A method that reads or sets a property, by the convention of its name.
   defp accessor?("set" <> _, [_], descriptor), do: String.ends_with?(descriptor, ")V")

@@ -35,7 +35,8 @@ defmodule SdmapJavaArchive.ControlFlow do
       * `"create"`: a `new` of `"class"`, with `"method"`, the constructor,
         when the call of the constructor follows in the same block;
       * `"read"` and `"write"`: a `getfield` or `putfield` of the field
-        `"field"` of `"class"`;
+        `"field"` of `"class"`; a write has the `"value"` it stores, as a
+        return has;
       * `"decision"`: a branch, with the `"condition"` that the edge with
         the guard `"true"` stands for, or `"computed": true` when the
         bytecode computes it in a way that is not named here, and
@@ -759,10 +760,11 @@ defmodule SdmapJavaArchive.ControlFlow do
   end
 
   # Marks the calls that return a plain value (`plain_result`) where
-  # another node uses their result.
+  # another node uses their result; a store to a field is not such a use.
   defp plain_results(nodes) do
     used =
       for {_, n} <- nodes,
+          n["kind"] != "write",
           i <- used([n["on"], n["from"], n["value"]], "node"),
           into: MapSet.new(),
           do: i
@@ -834,7 +836,8 @@ defmodule SdmapJavaArchive.ControlFlow do
     end
   end
 
-  defp with_use(%{"kind" => "return"} = n, %{returns: value}, index) do
+  defp with_use(%{"kind" => kind} = n, %{returns: value}, index)
+       when kind in ["return", "write"] do
     case value(value, index) do
       nil -> n
       v -> Map.put(n, "value", v)

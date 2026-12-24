@@ -53,7 +53,8 @@ defmodule SdmapJavaArchive.DataFlow do
 
   @typedoc """
   What a call is given: its object (nil for a static call) and its
-  arguments; or, for a return of a value, the value it returns.
+  arguments; or, for a return of a value, the value it returns, and for
+  a store to a field of an object, the value it stores.
   """
   @type use :: %{on: value() | nil, from: [value()]} | %{returns: value()}
 
@@ -67,7 +68,7 @@ defmodule SdmapJavaArchive.DataFlow do
   The uses of the calls in `blocks` by the pc of the call; a constructor's
   is filed under the pc of its `new`, the values that a lambda or method
   reference captures under its pc as arguments, and what a return of a
-  value returns under the pc of the return. `code` maps each pc to its
+  value returns or a `putfield` stores under its pc. `code` maps each pc to its
   instruction, `handlers` start blocks whose stack holds an exception, and
   `descriptor` and `static?` give the parameters' slots.
   """
@@ -199,7 +200,12 @@ defmodule SdmapJavaArchive.DataFlow do
   end
 
   defp step({:put, _, :static}, _pc, s, u), do: {elem(pop(s), 1), u}
-  defp step({:put, _, :instance}, _pc, s, u), do: {s |> pop() |> elem(1) |> pop() |> elem(1), u}
+
+  # A store to a field of an object, filed like a return of the value.
+  defp step({:put, _, :instance}, pc, s, u) do
+    {value, s} = pop(s)
+    {elem(pop(s), 1), Map.put(u, pc, %{returns: given(value)})}
+  end
 
   defp step({:invoke, {_, name, descriptor}, kind}, pc, s, u) do
     {args, s} = pop_many(s, params(descriptor))

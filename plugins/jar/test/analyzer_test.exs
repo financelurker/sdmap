@@ -1163,6 +1163,37 @@ defmodule SdmapJar.AnalyzerTest do
       assert %{"on" => %{"node" => _}} = node_of(c, @jobs <> "direct()Ljava/lang/String;", get)
     end
 
+    test "a call on a field calls the lambda that the code keeps there" do
+      c = handed_app()
+      registry = "io.sdmap.handed.Registry#"
+      first = {registry <> "first(Ljava/lang/String;)V", %{"order" => 0}}
+      text = {registry <> "text()Ljava/lang/String;", %{"order" => 0}}
+
+      # Put into the map in the field, written to the field, and stored by
+      # the constructor for its caller.
+      assert calls_of(c, registry <> "named(Ljava/lang/String;)V") == [first]
+      assert calls_of(c, registry <> "direct(Ljava/lang/String;)V") == [first]
+      assert calls_of(c, registry <> "passed()Ljava/lang/String;") == [text]
+
+      node = node_of(c, registry <> "named(Ljava/lang/String;)V", elem(first, 0))
+      assert %{"on" => %{"node" => _}} = node
+      refute Map.has_key?(node, "standard_library")
+    end
+
+    test "each of several lambdas that a field keeps may be the one called" do
+      c = handed_app()
+      all = "io.sdmap.handed.Registry#all()V"
+      step = "io.sdmap.handed.Registry#lambda$create$0(Lio/sdmap/handed/Store;)V"
+      second = "io.sdmap.handed.Registry#second()V"
+
+      assert calls_of(c, all) == [
+               {step, %{"order" => 0, "handed" => true}},
+               {second, %{"order" => 1, "handed" => true}}
+             ]
+
+      assert node_of(c, all, "java.lang.Runnable#run()V")["handed"] == [step, second]
+    end
+
     test "a call that another source of the map resolves hands nothing over" do
       function = fn source, key, nodes ->
         Element.new("function", source, key,
