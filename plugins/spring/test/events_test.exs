@@ -15,8 +15,8 @@ defmodule SdmapSpring.EventsTest do
   @o "io.sdmap.events.order."
   @n "io.sdmap.events.notify."
 
-  defp analyze(elements \\ events_elements()) do
-    {:ok, c} = Analyzer.analyze(input(events(), elements))
+  defp analyze(elements \\ events_elements(), links \\ events_links()) do
+    {:ok, c} = Analyzer.analyze(%{input(events(), elements) | links: links})
     names = Map.new(elements ++ c.elements, &{&1.id, label(&1)})
     {c, names}
   end
@@ -64,8 +64,8 @@ defmodule SdmapSpring.EventsTest do
 
     assert {@o <> "OrderService#place(J)V", channel(@o <> "OrderPlaced"), %{}} in publishes
 
-    assert {@o <> "OrderService#cancel(J)V", channel(@o <> "OrderCancelled"),
-            %{"heuristic" => true}} in publishes
+    # From a factory method of the map: the class of what that one creates.
+    assert {@o <> "OrderService#cancel(J)V", channel(@o <> "OrderCancelled"), %{}} in publishes
 
     assert {@o <> "OrderService#ship(Lio/sdmap/events/order/OrderShipped;)V",
             channel(@o <> "OrderShipped"), %{"heuristic" => true}} in publishes
@@ -75,6 +75,66 @@ defmodule SdmapSpring.EventsTest do
             channel(@o <> "OrderShipped"), %{"heuristic" => true}} in publishes
 
     refute Enum.any?(publishes, fn {from, _, _} -> String.contains?(from, "#forward(") end)
+  end
+
+  test "a method that publishes its parameter leaves the event to its callers" do
+    {c, n} = analyze()
+    publishes = links(c, n, "publishes")
+    placed = channel(@o <> "OrderPlaced")
+    cancelled = channel(@o <> "OrderCancelled")
+
+    assert {@o <> "Checkout#pay(J)V", placed, %{"lines" => [19]}} in publishes
+
+    # One of two classes: both, neither for sure.
+    for event <- [placed, cancelled] do
+      assert {@o <> "Checkout#close(JZ)V", event, %{"heuristic" => true, "lines" => [24]}} in publishes
+    end
+
+    # A lambda handed to the bus: what it creates.
+    assert {@o <> "Checkout#refund(J)V", cancelled, %{"lines" => [29]}} in publishes
+
+    refute Enum.any?(publishes, fn {from, _, _} -> from =~ "OrderBus#publish" end)
+    refute Enum.any?(c.diagnostics, &(&1.message =~ "OrderBus#publishLater"))
+  end
+
+  test "without the calls of the map, the publisher keeps the declared type of its parameter" do
+    {c, n} = analyze(events_elements(), [])
+    publishes = links(c, n, "publishes")
+
+    assert {@o <> "OrderBus#publish(Lio/sdmap/events/order/OrderEvent;)V",
+            channel(@o <> "OrderEvent"), %{"heuristic" => true, "lines" => [25]}} in publishes
+
+    refute Enum.any?(publishes, fn {from, _, _} -> from =~ "Checkout#" end)
+    assert Enum.any?(c.diagnostics, &(&1.message =~ "OrderBus#publishLater"))
+  end
+
+  test "multicastEvent publishes like publishEvent" do
+    {c, n} = analyze()
+
+    assert {@o <> "OrderBus#multicast(Ljava/lang/Object;)V", channel(@o <> "OrderShipped"),
+            %{"lines" => [42]}} in links(c, n, "publishes")
+  end
+
+  test "listeners of the classes below hear an event published as a declared type" do
+    {c, n} = analyze()
+    base = channel(@o <> "OrderEvent")
+
+    assert {@o <> "OrderBus#flush(Ljava/util/List;)V", base,
+            %{"heuristic" => true, "lines" => [36]}} in links(c, n, "publishes")
+
+    below =
+      for {from, ^base, %{"heuristic" => true}} <- links(c, n, "listens"),
+          do:
+            from |> String.replace_prefix(@n <> "Notifications#", "") |> String.split("(") |> hd()
+
+    assert Enum.sort(below) ==
+             ~w(cancelled inModule payload placed rolledBack shipAll shipOnPlace)
+
+    # A listener of a class that is published exactly hears nothing more.
+    shipping = @n <> "ShippingListener#onApplicationEvent(Lio/sdmap/events/order/OrderShipped;)V"
+
+    assert [channel(@o <> "OrderShipped")] ==
+             for({^shipping, to, _} <- links(c, n, "listens"), do: to)
   end
 
   test "gives the line of each publishEvent call" do
@@ -150,7 +210,7 @@ defmodule SdmapSpring.EventsTest do
              "publishes"
            )
 
-    assert for({^payload, to, _} <- links(c, n, "listens"), do: to) == [
+    assert for({^payload, to, a} <- links(c, n, "listens"), a["heuristic"] != true, do: to) == [
              channel(@o <> "OrderPlaced")
            ]
   end
@@ -212,7 +272,7 @@ defmodule SdmapSpring.EventsTest do
            "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 
-  property "does not depend on the order of the classes" do
+  property "does not depend on the order of the classes and of the calls" do
     elements = events_elements()
     {expected, _} = analyze(elements)
 
@@ -220,7 +280,7 @@ defmodule SdmapSpring.EventsTest do
             shuffled <- StreamData.constant(elements) |> StreamData.map(&Enum.shuffle/1),
             max_runs: 5
           ) do
-      {c, _} = analyze(shuffled)
+      {c, _} = analyze(shuffled, Enum.shuffle(events_links()))
       assert canonical(c) == canonical(expected)
     end
   end

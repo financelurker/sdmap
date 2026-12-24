@@ -22,6 +22,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The class of a published event is found where the event comes from,
+  from the `control_flow` of the `jar` analyzer. A method that publishes
+  its parameter (a publisher of the application's own, such as an event
+  bus) no longer publishes the declared type of that parameter: each
+  method that calls it publishes the class of what it passes, at the line
+  of its call, up to three levels up, also where the call names an
+  interface, in another `jar` source, or hands over a lambda or a method
+  reference for a `Supplier`. Before, such an event reached only the
+  listeners of the declared type, or none with `Object`. The result of a
+  method of the map (a factory) has the classes that method creates, and
+  one of two values (`ok ? new A() : new B()`) has both classes with
+  `heuristic: true`; before, it was the last one in the bytecode, as
+  exact. Where only a declared type is known, the listeners of the
+  classes below it listen on its channel with `heuristic: true`; before,
+  they were missing without a warning. `multicastEvent` on an
+  `ApplicationEventMulticaster` publishes like `publishEvent`. Without
+  `control_flow`, and where it gives no class, the result is as before.
 - Event listeners are found where the annotation is not on the method
   that runs. A method that overrides or implements a method with
   `@EventListener` (or `@TransactionalEventListener`,

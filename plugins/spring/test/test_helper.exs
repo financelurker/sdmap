@@ -32,6 +32,9 @@ defmodule SdmapSpring.TestHelper do
   @doc "What the jar analyzer finds in the events app."
   def events_elements, do: golden_elements(@events_golden)
 
+  @doc "The links the jar analyzer finds in the events app, such as `calls`."
+  def events_links, do: golden_links(@events_golden)
+
   @files Path.expand("../../jar/test/fixtures/file-app/file-app.jar", __DIR__)
   @files_golden Path.expand("../../jar/test/golden/file-app.jsonl", __DIR__)
 

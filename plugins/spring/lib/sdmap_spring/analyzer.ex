@@ -75,17 +75,21 @@ defmodule SdmapSpring.Analyzer do
       channel names are resolved per profile; the namespace of a Kafka
       topic is its cluster, from `spring.kafka.bootstrap-servers`
     * `channel` (technology `spring_event`) for each Spring application
-      event class that a method publishes (`publishEvent`, or the return
-      value of an event listener) or listens to (`@EventListener`,
-      `@TransactionalEventListener`, `@ApplicationModuleListener`,
-      `ApplicationListener`, and heuristically `SmartApplicationListener` and
+      event class that a method publishes (`publishEvent`,
+      `multicastEvent`, or the return value of an event listener; a method
+      that publishes its parameter leaves that to its callers) or listens
+      to (`@EventListener`, `@TransactionalEventListener`,
+      `@ApplicationModuleListener`, `ApplicationListener`, and
+      heuristically `SmartApplicationListener` and
       `GenericApplicationListener`), in the namespace of the application
       (`SdmapSql.namespace/1`), with `publishes` links (`heuristic: true`
-      where the class is a declared type, and the source `lines`) and
-      `listens` links (`synchronous`, `phase`, `condition`); a listener
-      also listens on the channels of the published subtypes of its event
-      class. Warning `unresolved_event_type` for a `publishEvent` whose
-      event class is not known (see `SdmapSpring.Events`)
+      where the class is a declared type or one of several, and the source
+      `lines`) and `listens` links (`synchronous`, `phase`, `condition`);
+      a listener also listens on the channels of the published subtypes of
+      its event class, and with `heuristic: true` on the channel of each
+      class above it that is published as a declared type. Warning
+      `unresolved_event_type` for a `publishEvent` whose event class is
+      not known (see `SdmapSpring.Events`)
     * `operation` (technology `http`) for each service, HTTP method and
       path that a Feign client requests (see `SdmapSpring.Clients`), with
       `requests` links from the client's methods; its namespace is the
@@ -662,7 +666,11 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(12)
 
-    {events, event_links, event_warnings} = events(java, classes, &class_bytes(archive, &1))
+    callers = CodeValues.callers_of(archive.links)
+
+    {events, event_links, event_warnings} =
+      events(java, classes, &class_bytes(archive, &1), callers)
+
     archive.step.(13)
 
     {clients, client_problems, unresolved_urls} = taken(clients_task)
@@ -683,11 +691,7 @@ defmodule SdmapSpring.Analyzer do
 
     clients = Enum.map(clients, &with_clients(&1, java, http_clients))
 
-    code = %{
-      java: java,
-      read: &class_bytes(archive, &1),
-      callers: CodeValues.callers_of(archive.links)
-    }
+    code = %{java: java, read: &class_bytes(archive, &1), callers: callers}
 
     file_access = Resources.analyze(java, classes, code, resources, values)
     archive.step.(17)
@@ -1494,11 +1498,12 @@ defmodule SdmapSpring.Analyzer do
   # A channel (technology `spring_event`) per event class that a method
   # publishes or listens to, in the namespace of the application. A
   # listener listens on the channel of its event class and of every
-  # published event class below it.
-  defp events(java, classes, read) do
+  # published event class below it, and as a heuristic on the channel of
+  # every class above that is published as a declared type.
+  defp events(java, classes, read, callers) do
     {deciding, undecided} = Events.deciding_listeners(java, classes, read)
     listeners = Events.listeners(java, classes) ++ deciding
-    {publishers, unresolved} = Events.publishers(java, classes, read)
+    {publishers, unresolved} = Events.publishers(java, classes, read, callers)
 
     namespace =
       SdmapSql.namespace(%{source: java.artifact.source, attributes: java.artifact.attributes})
@@ -1514,6 +1519,7 @@ defmodule SdmapSpring.Analyzer do
           uniq: true,
           do: {event, l}
 
+    listened = listened ++ below(java, listeners, publishers)
     events = Enum.uniq(published ++ Enum.map(listened, &elem(&1, 0)))
     elements = Map.new(events, &{&1, event_channel(java, namespace, &1)})
 
@@ -1545,6 +1551,19 @@ defmodule SdmapSpring.Analyzer do
         end
 
     {elements |> Map.values() |> Enum.sort_by(& &1.key), listens ++ publishes, warnings}
+  end
+
+  # The listeners of the classes below a class that is published as a
+  # declared type, each with that class: they may hear such an event.
+  defp below(java, listeners, publishers) do
+    open = for %{below: true, event: e} <- publishers, uniq: true, do: e
+
+    for l <- listeners,
+        open != [],
+        above = Events.super_types(java, l.event),
+        event <- open,
+        event != l.event and event in above,
+        do: {event, %{l | heuristic: true}}
   end
 
   defp undecided_warning(java, m) do
