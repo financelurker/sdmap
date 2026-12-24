@@ -22,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Two more forms of Spring event listeners are found. A `@Bean` method
+  that returns its `ApplicationListener<X>` as a lambda or a method
+  reference (`return event -> ...` or `return handler::handle`) makes the
+  body of the lambda or the referenced method the listener of `X`. And an
+  annotation of the application's own that is composed of
+  `@EventListener` (or `@TransactionalEventListener`,
+  `@ApplicationModuleListener`) hands on the event classes of an
+  attribute with `@AliasFor` to `classes` or `value` of that annotation
+  (`@OnEvent(OrderPlaced.class)`). Before, both had no `listens` link, so
+  the event had no listener in the map, without a warning.
 - Spring events cross the border between a module and the application
   that bundles it. The channel of an event class is an element of the
   application, in its namespace, as tables and the start of the
