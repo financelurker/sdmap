@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `sdmap query impact` marks what the handler of a failure does as
+  `(possible)`. The effects of code that runs only where a place fails
+  (an `intercepts` link with `phase: after_throwing`, such as the
+  handler of an exception of a web controller) stood under every
+  endpoint that the code intercepts as if they always happened. They now have `(possible)`, in
+  JSON `"possible": true`, unless the endpoint makes them for sure
+  another way. The map itself does not change.
+
 ### Added
 
 - `sdmap query impact` says where else on the way an effect is made.
