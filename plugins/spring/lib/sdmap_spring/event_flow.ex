@@ -21,7 +21,12 @@ defmodule SdmapSpring.EventFlow do
       the method overrides or implements (not for sure then), and in other
       `jar` sources;
     * the result of a call on a parameter (`supplier.get()`) has what the
-      lambda or the method reference that a caller passes returns.
+      lambda or the method reference that a caller passes returns;
+    * a parameter of a method that is handed out as a lambda or a method
+      reference has the value the lambda captures, or, as the parameter
+      after those, each element of what `forEach` or `ifPresent` is called
+      on with it: of a collection built in place (`List.of(...)`), or of
+      one that is a parameter, by what the callers pass.
 
   Callers are followed five levels up. All callers of the method itself
   count; above them, the numbers of callers of the levels, multiplied,
@@ -29,9 +34,11 @@ defmodule SdmapSpring.EventFlow do
   fewer). A called method is followed one level down. Where that ends,
   the place has no class.
 
-  `returned/3` finds the same for what a method returns, without its
-  callers: the class of the object, or of the elements of an array or a
-  collection that the method builds in place. Nothing is executed.
+  `handed/3` finds the same for a method reference (`events::publishEvent`)
+  by what it is handed. `returned/3` finds it for what a method returns,
+  without its callers: the class of the object, or of the elements of an
+  array or a collection that the method builds in place. Nothing is
+  executed.
   """
 
   alias SdmapSdk.Element
@@ -47,8 +54,11 @@ defmodule SdmapSpring.EventFlow do
     "java.util.Collections#singleton",
     "java.util.Collections#singletonList",
     "java.util.List#of",
+    "java.util.Optional#of",
+    "java.util.Optional#ofNullable",
     "java.util.Set#of",
     "java.util.concurrent.CompletableFuture#completedFuture",
+    "java.util.stream.Stream#of",
     "reactor.core.publisher.Flux#just",
     "reactor.core.publisher.Mono#just"
   ]
@@ -88,9 +98,25 @@ defmodule SdmapSpring.EventFlow do
   node of the `control_flow` of `method`) gets its object, sorted.
   """
   @spec sites(context(), Element.t(), map(), non_neg_integer()) :: [site()]
-  def sites(ctx, method, node, index) do
-    ctx
-    |> passed(method, node, index, {@max_callers, nil}, MapSet.new([method.id]))
+  def sites(ctx, method, node, index),
+    do:
+      ctx |> passed(method, node, index, {@max_callers, nil}, MapSet.new([method.id])) |> sorted()
+
+  @doc """
+  The places where the objects come from that the method reference `node`
+  (a `call` node with `lambda` of `method`) is handed as its parameter:
+  the elements of what `forEach` or `ifPresent` is called on with it.
+  """
+  @spec handed(context(), Element.t(), map()) :: [site()]
+  def handed(ctx, method, node) do
+    case iterations(ctx, method, node, {@max_callers, nil}, MapSet.new([method.id])) do
+      [] -> [site(method, node, nil, false)]
+      sites -> sorted(sites)
+    end
+  end
+
+  defp sorted(sites) do
+    sites
     |> Enum.uniq()
     |> Enum.sort_by(&{&1.method.key, &1.line || 0, &1.class || "", &1.sure})
   end
@@ -138,8 +164,11 @@ defmodule SdmapSpring.EventFlow do
 
   defp elements(_origin, _method), do: []
 
-  defp passed(ctx, method, node, index, depth, seen) do
-    values = node |> origin(index) |> values(ctx, method, true)
+  defp passed(ctx, method, node, index, depth, seen),
+    do: node |> origin(index) |> placed(ctx, method, node, depth, seen)
+
+  defp placed(origin, ctx, method, node, depth, seen) do
+    values = values(origin, ctx, method, true)
     sure = match?([{:class, _, true}], values)
 
     Enum.flat_map(values, fn
@@ -148,6 +177,55 @@ defmodule SdmapSpring.EventFlow do
       {:supplied, i} -> from_callers(ctx, method, node, i, depth, seen, &supplied/6)
       :unknown -> [site(method, node, nil, false)]
     end)
+  end
+
+  # The same for an argument whose elements count (a collection that is
+  # iterated): where they come from, each of them for sure.
+  defp contained(ctx, method, node, index, depth, seen),
+    do: node |> origin(index) |> elements_placed(ctx, method, node, depth, seen)
+
+  defp elements_placed(%{"parameter" => i}, ctx, method, node, depth, seen),
+    do: from_callers(ctx, method, node, i, depth, seen, &contained/6)
+
+  defp elements_placed(%{"one_of" => origins}, ctx, method, node, depth, seen) do
+    origins
+    |> Enum.flat_map(&elements_placed(&1, ctx, method, node, depth, seen))
+    |> Enum.map(&%{&1 | sure: false})
+  end
+
+  defp elements_placed(origin, ctx, method, node, depth, seen) do
+    case elements(origin, method) do
+      [] -> [site(method, node, nil, false)]
+      origins -> Enum.flat_map(origins, &placed(&1, ctx, method, node, depth, seen))
+    end
+  end
+
+  # What the lambda or method reference `lambda` of `method` is handed by
+  # the calls that iterate with it: the elements of what they are called on.
+  defp iterations(ctx, method, lambda, depth, seen) do
+    nodes = nodes(method)
+    ats = for {^lambda, n} <- Enum.with_index(nodes), do: %{"node" => n}
+
+    for %{"kind" => "call", "method" => key, "from" => [at], "on" => on} = call <- nodes,
+        at in ats and key =~ ~r/#(forEach|ifPresent)\(/,
+        site <- elements_placed(on, ctx, method, call, depth, seen),
+        do: site
+  end
+
+  # What the parameter `index` of a method gets where `caller` hands the
+  # method out as `lambda`: a value the lambda captures (the first
+  # parameters; `this` is none of them), or, as the parameter after those,
+  # what the lambda is handed.
+  defp behind(ctx, caller, lambda, {method, index}, depth, seen, next) do
+    static? = "static" in Map.get(method.attributes, "access", [])
+    this = if is_map_key(lambda, "on") or static?, do: 0, else: 1
+    captured = length(Map.get(lambda, "from", [])) - this
+
+    cond do
+      index < captured -> next.(ctx, caller, lambda, index + this, depth, seen)
+      index == captured -> iterations(ctx, caller, lambda, depth, seen)
+      true -> []
+    end
   end
 
   # The same for an argument that is called (`supplier.get()`): what the
@@ -191,23 +269,33 @@ defmodule SdmapSpring.EventFlow do
     if calls == [] or left == 0 do
       open
     else
-      Enum.flat_map(calls, fn
-        {_caller, nil, _sure?} ->
-          open
-
-        {caller, call, sure?} ->
-          ctx
-          |> next.(caller, call, index, {levels - 1, left}, MapSet.put(seen, caller.id))
-          |> Enum.map(&%{&1 | sure: &1.sure and sure?})
-      end)
+      at = {method, index, open}
+      Enum.flat_map(calls, &from_caller(ctx, &1, at, {levels - 1, left}, seen, next))
     end
+  end
+
+  # What one caller passes at one call: found by `next`, or, where the
+  # caller hands the method out as a lambda or a method reference, by what
+  # that is handed. The method stays the place where that finds nothing.
+  defp from_caller(_ctx, {_caller, nil, _sure?}, {_method, _index, open}, _depth, _seen, _next),
+    do: open
+
+  defp from_caller(ctx, {caller, call, sure?}, {method, index, open}, depth, seen, next) do
+    seen = MapSet.put(seen, caller.id)
+
+    found =
+      if call["lambda"],
+        do: behind(ctx, caller, call, {method, index}, depth, seen, next),
+        else: next.(ctx, caller, call, index, depth, seen)
+
+    if found == [], do: open, else: Enum.map(found, &%{&1 | sure: &1.sure and sure?})
   end
 
   # The calls of the targets by the methods that the map has as their
   # callers: the calling method, its call node and whether the call surely
   # reaches the method (it names the method itself, or no other is above).
-  # The node is `nil` where the caller's control flow shows no plain call:
-  # a method reference, a call behind its cut, or no code.
+  # The node is `nil` where the caller's control flow shows no call: a
+  # call behind its cut, or no code.
   defp calls_of(ctx, targets, seen) do
     own = Map.new(targets, fn {m, own?} -> {m.key, own? or tl(targets) == []} end)
     ids = Enum.flat_map(targets, fn {m, _} -> Map.get(ctx.callers, m.id, []) end)
@@ -223,7 +311,7 @@ defmodule SdmapSpring.EventFlow do
     found =
       for %{"kind" => "call", "method" => key} = call <- nodes(caller),
           is_map_key(keys, key),
-          do: if(is_map_key(call, "lambda"), do: nil, else: call)
+          do: call
 
     if found == [], do: [nil], else: found
   end

@@ -42,4 +42,14 @@ public class OrderService {
     private static OrderCancelled cancelled(long id) {
         return new OrderCancelled(id);
     }
+
+    /** Events published by a method reference, one for each element of a list built in place. */
+    public void placeAll(long first, long second) {
+        java.util.List.of(new OrderPlaced(first), new OrderPlaced(second)).forEach(publisher::publishEvent);
+    }
+
+    /** A method reference whose events the code does not show. */
+    public void forwardAll(java.util.List<Object> events) {
+        events.forEach(publisher::publishEvent);
+    }
 }

@@ -60,7 +60,10 @@ defmodule SdmapSpring.Events do
       `publishEvent(new OrderPlaced(...))`, a heuristic for one of several
       classes. A method that publishes its parameter (a publisher of the
       application's own) publishes nothing itself: each method that calls
-      it publishes what it passes, at the line of its call. Where that
+      it publishes what it passes, at the line of its call. A method
+      reference to a publishing method (`events::publishEvent`) publishes
+      what it is handed: the elements of what `forEach` or `ifPresent` is
+      called on with it (`SdmapSpring.EventFlow.handed/3`). Where that
       gives no class, the event class is, as a heuristic, the declared type
       of the argument from the bytecode before the call
       (`SdmapJavaArchive.ClassFile`, option `arguments`), which an event of
@@ -537,9 +540,30 @@ defmodule SdmapSpring.Events do
     for m <- parsed.methods,
         element = methods["#{class.key}##{m.name}#{m.descriptor}"],
         element != nil,
-        argument <- m.arguments,
-        found <- published(flow, element, argument),
+        found <-
+          Enum.flat_map(m.arguments, &published(flow, element, &1)) ++ referenced(flow, element),
         do: found
+  end
+
+  # A method reference to a publishing method (`events::publishEvent`)
+  # publishes what it is handed. Where that is not known, it is unresolved.
+  defp referenced(flow, element) do
+    for %{"kind" => "call", "lambda" => true, "method" => key} = node <-
+          get_in(element.attributes, ["control_flow", "nodes"]) || [],
+        [owner, rest] = String.split(key, "#", parts: 2),
+        {node["receiver"] || owner, hd(String.split(rest, "("))} in @targets,
+        sites = EventFlow.handed(flow, element, node),
+        found <- handed(element, sites, followed(sites)),
+        do: found
+  end
+
+  defp handed(_element, sites, followed) when length(followed) == length(sites), do: followed
+  defp handed(element, sites, followed), do: followed ++ [{:unresolved, element, hd(sites).line}]
+
+  defp followed(sites) do
+    for %{class: class} = s <- sites, class != nil and class not in @unspecific do
+      {:ok, %{event: class, method: s.method, heuristic: not s.sure, below: false, line: s.line}}
+    end
   end
 
   # The repositories of aggregates with domain events: the methods of each
@@ -597,12 +621,7 @@ defmodule SdmapSpring.Events do
   defp published(flow, element, argument) do
     node = Java.call_node(element, argument)
     sites = if node, do: EventFlow.sites(flow, element, node, 0), else: []
-
-    followed =
-      for %{class: class} = s <- sites, class != nil and class not in @unspecific do
-        {:ok,
-         %{event: class, method: s.method, heuristic: not s.sure, below: false, line: s.line}}
-      end
+    followed = followed(sites)
 
     if followed != [] and length(followed) == length(sites),
       do: followed,

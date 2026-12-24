@@ -41,6 +41,7 @@
 {"attributes":{"heuristic":true,"synchronous":true},"from":"81dacc49ca14ba7ae7d834f721cdf17641baca526d31aa9f83d4dd9b84807b6f","to":"4edb5ee7a9245b4b5287ad44a3931737a0047ff5f30be6ce282f2f2d7a8ff744","type":"listens"}
 {"attributes":{"phase":"after_rollback"},"from":"8cec02e6ffcd6c3c6ca918c842aab9c38a83734d5668af145aea937b5db3c00b","to":"5f29df735cc8f6c69d61f5c3d955b5081e6d4b3f764d753c7a8bc567489b1a2d","type":"listens"}
 {"attributes":{"heuristic":true,"phase":"after_rollback"},"from":"8cec02e6ffcd6c3c6ca918c842aab9c38a83734d5668af145aea937b5db3c00b","to":"87988107810c684806c2b30111cdb6017e79a8e0d5960c1bc5b9fa1c2a192b51","type":"listens"}
+{"attributes":{"lines":[48]},"from":"96f94181cf5a73484b4b7cdf7a9a6d728c96dc4bacfca57706238ce33cc96e44","to":"5f29df735cc8f6c69d61f5c3d955b5081e6d4b3f764d753c7a8bc567489b1a2d","type":"publishes"}
 {"attributes":{},"from":"b4da66b6f4e8fa307936b0ff35aa24f83d3001ab05aa1d6c41e86cf24b8f9cbf","to":"90bb97d39b50441120b5553f4b5aa1df9a26dd990c8b9a41da5835ffb8a2a8cb","type":"represents"}
 {"attributes":{"points":[{"beans":["io.sdmap.events.order.OrderBus"],"field":"bus"}]},"from":"c054932b62a2c9e945ce8268f0f305cf0c9d01440720570941a266217bf5ed2e","to":"bbf4784d2195dc4510cd009092d55294b2998b4642f710ffaedabd2a764ee5db","type":"injects"}
 {"attributes":{},"from":"d1208a27f6f88b2c0024e25d7706059682f08a84bad61767cb2df0083a5fbce8","to":"299b1f2093abf167678eabc515a3bf83b0541cec93d43d70ab12902bb4d42d1a","type":"represents"}
@@ -56,4 +57,5 @@
 {"attributes":{"lines":[23]},"from":"ed50cb150c4e5e4aff283d1b3196e0024515f1aca32c36cec4372e2bf41ba877","to":"5f29df735cc8f6c69d61f5c3d955b5081e6d4b3f764d753c7a8bc567489b1a2d","type":"publishes"}
 {"code":"unresolved_event_type","message":"io.sdmap.events.notify.OpaqueListener#onApplicationEvent(Lorg/springframework/context/ApplicationEvent;)V: listens to events that supportsEventType decides in code, naming no event class"}
 {"code":"unresolved_event_type","message":"io.sdmap.events.order.OrderService#forward(Ljava/lang/Object;)V: publishes an event whose class is not known (line 39)"}
+{"code":"unresolved_event_type","message":"io.sdmap.events.order.OrderService#forwardAll(Ljava/util/List;)V: publishes an event whose class is not known (line 53)"}
 {"code":"aspect_not_enabled","message":"io.sdmap.events.notify.Notifications: @Async has no effect: asynchronous execution is not switched on (@EnableAsync)"}
