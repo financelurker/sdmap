@@ -54,6 +54,34 @@ defmodule SdmapSdk.Analyzer do
   def no_nested(_name), do: &no_progress/3
 
   @doc """
+  Opens the files of the source `source_id`: returns a function that reads
+  a file by its `path` in the source, the `path` of a file element such as
+  a `resource_file`, however the source stores it (the input's
+  `file_reader`, see `c:SdmapSdk.Connector.file_reader/1`). Without one,
+  a file is the item of that key. Open a source once and read all the
+  files you need through the function.
+
+      iex> input = %SdmapSdk.Analyzer.Input{
+      ...>   sources: [],
+      ...>   read: fn "app", "priv/a.txt" -> {:ok, "a"} end,
+      ...>   elements: [],
+      ...>   links: [],
+      ...>   options: %{}
+      ...> }
+      iex> {:ok, read} = SdmapSdk.Analyzer.file_reader(input, "app")
+      iex> read.("priv/a.txt")
+      {:ok, "a"}
+      iex> zip = %{input | file_reader: fn "app" -> {:ok, &{:ok, "entry " <> &1}} end}
+      iex> {:ok, read} = SdmapSdk.Analyzer.file_reader(zip, "app")
+      iex> read.("x")
+      {:ok, "entry x"}
+  """
+  @spec file_reader(SdmapSdk.Analyzer.Input.t(), String.t()) ::
+          {:ok, SdmapSdk.Connector.file_reader()} | {:error, SdmapSdk.Diagnostic.t()}
+  def file_reader(%{file_reader: nil, read: read}, source_id), do: {:ok, &read.(source_id, &1)}
+  def file_reader(%{file_reader: open}, source_id), do: open.(source_id)
+
+  @doc """
   Maps `fun` over `items`, such as the sources (artifacts) an analyzer
   works on, and reports them to the input's `progress` in `unit` as they
   are done, in order. `fun` gets each item and the input with `progress`
@@ -194,6 +222,9 @@ defmodule SdmapSdk.Analyzer do
 
     * `sources`: the snapshot's sources, sorted by id
     * `read`: reads an item's bytes, given source id and item key
+    * `file_reader`: opens the files of a source, given its id (see
+      `c:SdmapSdk.Connector.file_reader/1`); use it through
+      `file_reader/2`. Without it (`nil`), a file is the item of that key
     * `elements`, `links`: what earlier analyzers found, in map order
     * `options`: the analyzer's options from the configuration
     * `dialects`: the dialects (`SdmapSdk.Dialect`) with their options, for
@@ -225,6 +256,7 @@ defmodule SdmapSdk.Analyzer do
       :elements,
       :links,
       :options,
+      file_reader: nil,
       dialects: [],
       analyzers: [],
       progress: &SdmapSdk.Analyzer.no_progress/3,
@@ -237,6 +269,10 @@ defmodule SdmapSdk.Analyzer do
             elements: [SdmapSdk.Element.t()],
             links: [SdmapSdk.Link.t()],
             options: map(),
+            file_reader:
+              (String.t() ->
+                 {:ok, SdmapSdk.Connector.file_reader()} | {:error, SdmapSdk.Diagnostic.t()})
+              | nil,
             dialects: [SdmapSdk.Dialect.entry()],
             analyzers: [String.t()],
             progress: SdmapSdk.Analyzer.progress(),

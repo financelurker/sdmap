@@ -43,6 +43,10 @@ defmodule SdmapJar.Analyzer do
       copy them (`methods`); getters and setters count where they are plain
       accessors (`property`), constructors where they store the parameter
       in a field
+    * a `resource_file` for each file it ships besides its classes, such
+      as a configuration file, a template or a page (`SdmapJar.Files`),
+      which other analyzers read through the source
+      (`SdmapJar.Connector.file_reader/1`)
     * its public API, as the technology `java` of the specification defines
       it: an `operation` for each `public` or `protected` method and
       constructor of a public class, with an `exposes` link from the
@@ -108,7 +112,7 @@ defmodule SdmapJar.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJar.{Across, Handed}
+  alias SdmapJar.{Across, Files, Handed}
   alias SdmapJavaArchive.{Chains, ClassFile, Creation, Descriptor, Hierarchy, Properties, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
@@ -138,7 +142,8 @@ defmodule SdmapJar.Analyzer do
       "operation:java",
       "overrides",
       "namespace",
-      "references"
+      "references",
+      "resource_file"
     ]
 
   @impl true
@@ -394,11 +399,16 @@ defmodule SdmapJar.Analyzer do
     {api_elements, api_links} =
       api(jar.source.id, artifact, classes, java_elements, api_namespace(coordinates), module)
 
+    {resources, resource_warnings} =
+      Files.resources(jar.bytes, jar.entries, classes_prefix, artifact, jar.loc)
+
     %{
-      elements: [artifact | libraries] ++ java_elements ++ api_elements,
+      elements: [artifact | libraries] ++ java_elements ++ api_elements ++ resources,
       links: links ++ api_links,
       diagnostics:
-        coord_warnings ++ module_warnings ++ lib_warnings ++ class_warnings ++ call_warnings,
+        coord_warnings ++
+          module_warnings ++
+          lib_warnings ++ class_warnings ++ call_warnings ++ resource_warnings,
       across: if(opts[:across], do: across(jar.source.id, classes, resolved))
     }
   end

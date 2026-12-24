@@ -12,6 +12,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The analyzer reads the HTML files that any analyzer reports (`template`
+  and `resource_file` with the media type `text/html`) through their
+  source, and knows no packaging: it no longer requires `jar` and reads
+  JARs no more itself, so the HTML files of other sources, such as the
+  `priv/` files of an Erlang/OTP release, become screens too. A screen
+  is a child of the element that holds its file (the artifact or a
+  library) and represents its template, or else its resource file. The
+  location of `dialect_failed` names the file's path as its item.
+
+### Removed
+
+- The options `max_entries`, `max_entry_size`, `max_total_size` and
+  `max_ratio`: a JAR is read within the limits of its connector.
+
 ### Added
 
 - The analyzer reports its progress over the sources through `progress`

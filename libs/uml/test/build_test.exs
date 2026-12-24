@@ -67,7 +67,6 @@ defmodule SdmapUml.BuildTest do
                  "Code",
                  "Database",
                  "Configuration",
-                 "Templates",
                  "Jobs",
                  "Resources",
                  "Libraries"
@@ -137,12 +136,21 @@ defmodule SdmapUml.BuildTest do
     test "draws links between groups in the component diagram", %{roots: [app]} do
       code = find(app, "Code").id
       api = find(app, "HTTP API").id
-      templates = find(app, "Templates").id
 
       assert %Edge{kind: :realization} = Enum.find(app.edges, &(&1.from == code and &1.to == api))
+    end
+
+    test "shows templates in place of their files where the view selects them" do
+      {elements, links} = sample_app_with(["templates"])
+      [app] = Build.build(elements, links)
+      code = find(app, "Code").id
+      templates = find(app, "Templates").id
 
       assert %Edge{labels: ["render"], heuristic: true} =
                Enum.find(app.edges, &(&1.from == code and &1.to == templates))
+
+      assert names(find(find(app, "Templates"), "owners").children) == ["details.html"]
+      refute "templates/owners" in names(find(app, "Resources").children)
     end
 
     test "shows tables, configuration keys, jobs and folders", %{roots: [app]} do
@@ -156,13 +164,15 @@ defmodule SdmapUml.BuildTest do
 
       assert [%{properties: ["cron = 0 0 3 * * *"]}] = find(app, "Jobs").operations
 
+      # Without the abstraction `templates`, a template is the file it is.
       assert names(find(app, "Resources").children) == [
                "static/css",
+               "templates/owners",
                "application.properties",
                "schema.sql"
              ]
 
-      assert names(find(find(app, "Templates"), "owners").children) == ["details.html"]
+      refute "Templates" in names(app.children)
     end
 
     test "gives grouping nodes the layers of their contents", %{roots: [app]} do

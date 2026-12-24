@@ -78,8 +78,8 @@ leads in a circle.
 | `unit` | A unit of code, such as a Java class, interface, enum, record or annotation type; its `kind` says which | `namespace` |
 | `function` | Something code can call, such as a Java method or constructor; its `kind` says which | `unit` |
 | `config_property` | A configuration key the artifact defines or reads | `artifact` |
-| `template` | A view template contained in the artifact | `artifact` |
-| `resource_file` | Any other file contained in the artifact, such as a file in the `priv/` folder of an OTP application | `artifact`, or the `library` that holds it |
+| `template` | A view template contained in the artifact; it [represents](#representation-and-views) the `resource_file` of its file | `artifact` |
+| `resource_file` | A file contained in the artifact, such as a file in the classpath of a JAR or in the `priv/` folder of an OTP application; its attribute `path` is the file's path in its source, by which analyzers read it | `artifact`, or the `library` that holds it |
 | `component` | A unit of the application that a framework manages, such as a Spring bean; it [represents](#representation-and-views) the code it is made of | `artifact` |
 | `operation` | A [contract](#interaction-concepts-and-contracts) of the concept `call`: something code calls and gets an answer from, such as an HTTP method and path, served or requested by the artifact | `artifact` |
 | `channel` | A contract of the concept `message`: a channel of a messaging system, such as a Kafka topic or a JMS queue | `artifact` |
@@ -89,8 +89,8 @@ leads in a circle.
 | `config_source` | A contract of the concept `configuration`: a way in which the environment gives the artifact a configuration value, such as an environment variable or a file | `artifact` |
 | `data_type` | A data structure that an interface description defines, such as a Protocol Buffers message or enum or a [JSON schema](#data-types-of-json-schemas) (later also OpenAPI); it [represents](#representation-and-views) the code generated for it, and contracts [carry](#links) it | `artifact` |
 | `interaction` | A contract of the concept `interaction`: something a human can do with the application, such as "save owner" or "view owner details" (see [User interfaces](#user-interfaces)) | `artifact` |
-| `screen` | A place of a user interface that a human is on, such as a web page, a window, a dialog or a terminal screen; a state of the [flow](#flow) | `artifact` |
-| `area` | A part of a screen, such as a form, a navigation bar, a menu or a wizard step; an area that several screens [include](#structure) is shared | `screen`, `area`, or `artifact` if shared |
+| `screen` | A place of a user interface that a human is on, such as a web page, a window, a dialog or a terminal screen; a state of the [flow](#flow) | `artifact`, or the `library` that holds its document |
+| `area` | A part of a screen, such as a form, a navigation bar, a menu or a wizard step; an area that several screens [include](#structure) is shared | `screen`, `area`, or, if shared, `artifact` or the `library` that holds its document |
 | `ui_element` | An element of a screen or area, such as a button, a link, an input field or a key binding | `screen` or `area` |
 
 The attributes of each type are specified together with the first analyzer
@@ -134,6 +134,7 @@ strings, as are integers beyond the range of attribute values.
 | `namespace` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`), `stored_as` |
 | `function` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `kind` (`method`, `constructor`, `static_initializer`), `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `steps`, `inherited` |
+| `resource_file` | the file's path below the classpath root (`BOOT-INF/classes/`, `WEB-INF/classes/` or the root of a plain JAR), such as `templates/owners/details.html`; for a file of a web application outside `WEB-INF/classes/`, `WEB-INF/lib/` and `META-INF/`, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp`. Every file but class files, `META-INF/maven/` and the manifest; none in an EAR, whose files are in its modules | `path` (the full path in the JAR), `size`, `sha256`, `media_type`; layer `resources` |
 
 `access` lists the Java modifiers that apply, sorted, such as
 `["final", "public"]`. A nested class's parent is its outer class. Its
@@ -773,10 +774,9 @@ the attributes naming files give the full path inside the artifact.
 | `config_property` | the configuration key, such as `spring.datasource.url` | `defined_in` (files defining it, sorted), `profiles` (`default` for `application.properties` and `application.yml`), `required` (the profiles in which the key is [required from the environment](#requirements-on-the-environment), sorted), `secret` (`true` for a secret key and for a key that a secret key's value delegates to). Values are never recorded (see [Configuration values](#configuration-values)). |
 | `config_source` (technology `env`, `jvm_property`, `argument` or `file`) | see [contract keys](#contract-elements) | `contract`; `env`, `jvm_property`, `argument`: `name`; `file`: `path`, `config_tree` (`true` for a directory of files, one per key); `secret` (`true` if a secret key requires or binds it) |
 | `dataset` (technology `sql`) | see [contract keys](#contract-elements) | `contract`; `sql`: `schema_files` (every schema file that creates the table, sorted), and from the first of them `schema_file`, `schema`, `columns` (each with `name` and `type`), `primary_key`, `references` (names of referenced tables) |
-| `template` | the file's path below the classpath root, such as `templates/owners/details.html`; for a file of a web application outside the classpath, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp` | `path`, `size`, `sha256`, `media_type`, `view_name` |
+| `template` | the file's path below the classpath root, such as `templates/owners/details.html`; for a file of a web application outside the classpath, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp` | `path`, `size`, `sha256`, `media_type`, `view_name`; it `represents` the `resource_file` of the same key |
 | `trigger` (technology `schedule`) | see [contract keys](#contract-elements) | `contract`; `schedule`: `cron`, `zone`, `fixed_delay`, `fixed_rate`, `initial_delay`, `time_unit` |
 | `trigger` (technology [`startup`](technologies/startup.md)) | see [contract keys](#contract-elements) | `contract`; one per application, handled by the methods of beans that Spring calls while the application starts |
-| `resource_file` | the file's path, as for `template` | `path`, `size`, `sha256`, `media_type` |
 | `component` | the class name of the bean | `framework` (`spring`), `stereotypes` (as on the class, see below); it `represents` its class, and the bean of a Spring Data repository also the classes with the code of its fragments (see below) |
 | `channel` (technology `kafka`, `amqp` or `jms`) | see [contract keys](#contract-elements) | `contract`; `kafka`: `topic`; `amqp`: `queue`; `jms`: `destination` (as written in the code; a `${…}` placeholder stays as text) |
 | `channel` (technology `spring_event`) | see [contract keys](#contract-elements) | `contract`; `spring_event`: `class` |
@@ -872,10 +872,14 @@ says.
 ### Attributes of HTML elements
 
 The `html` analyzer reads the HTML documents and templates of an artifact
-(files ending in `.html` or `.htm` below its classpath root, and the web
-files of a WAR) and records their [user interfaces](#user-interfaces).
-Each document is a `screen` whose key is the document's key as for
-`template`; it `represents` the `template` or `resource_file` of that key.
+and records their [user interfaces](#user-interfaces). Its documents are
+the `template` and `resource_file` elements with the media type
+`text/html`, whichever analyzer found them, such as the files of a JAR's
+classpath and the web files of a WAR, or the `priv/` files of an OTP
+application; it reads each by its `path` through its source. Each
+document is a `screen` whose key is the file's key, a child of the
+element that holds the file (the artifact, or a library in it); it
+`represents` the `template` of that key, or else the `resource_file`.
 
 | Type | `ui.kind` | From |
 |---|---|---|
@@ -1977,8 +1981,8 @@ later be recorded as an estimate.
 
 | Element | Key | Parent |
 |---|---|---|
-| `screen` | defined by the analyzer that finds it; for a screen that one document of the artifact describes, the document's path as for `template`, such as `templates/owners/ownerDetails.html` | the artifact |
-| `area` | the key of its screen or area, ` > ` and its local name; for a shared area, the path of the file that defines it, ` > ` and its name, such as `templates/fragments/layout.html > nav` | its screen or area; the artifact for a shared area |
+| `screen` | defined by the analyzer that finds it; for a screen that one document of the artifact describes, the key of the document's file, such as `templates/owners/ownerDetails.html` | the artifact, or the library in it that holds the document |
+| `area` | the key of its screen or area, ` > ` and its local name; for a shared area, the key of the file that defines it, ` > ` and its name, such as `templates/fragments/layout.html > nav` | its screen or area; for a shared area, the artifact or the library in it that holds the file |
 | `ui_element` | the key of its screen or area, ` > ` and its local name | its screen or area |
 
 A **local name** is the most stable name the technology gives: an id, a
@@ -2002,7 +2006,7 @@ Screens, areas and UI elements have the attribute `ui`:
 | `label` | Its label, only where it is a constant text. Secret detection runs on it; a label it flags is left out |
 | `label_key` | The message key of its label, such as `owner.lastName` |
 | `source_order` | Its rank among the children of its parent in the source, from `0`, without gaps or repeats. It is the order of the source, not the order on screen |
-| `location` | Where it is declared: `path` (in the artifact), `line` and `column` (from 1) |
+| `location` | Where it is declared: `path` (the file's path in its source, as its attribute `path`), `line` and `column` (from 1) |
 | `conditional` | `true` if it is shown only under a condition, such as `th:if` |
 | `repeated` | `true` if it is repeated for the items of a list, such as `th:each`; it is recorded once |
 

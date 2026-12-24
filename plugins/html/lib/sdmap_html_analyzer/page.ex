@@ -31,6 +31,7 @@ defmodule SdmapHtmlAnalyzer.Page do
   @enforce_keys [:artifact, :key, :path, :bytes, :tree]
   defstruct [
     :artifact,
+    :holder,
     :key,
     :path,
     :bytes,
@@ -45,9 +46,13 @@ defmodule SdmapHtmlAnalyzer.Page do
   @typedoc """
   A page to build:
 
-    * `artifact`: the artifact element the document belongs to
+    * `artifact`: the artifact element the document belongs to, the
+      parent of the contracts it offers and requests
+    * `holder`: the element that holds the document's file, the parent of
+      its screen and shared areas: the artifact or a library (by default
+      the artifact)
     * `key`: the document's key, such as `templates/owners/edit.html`
-    * `path`: its full path in the artifact
+    * `path`: its path in its source, such as the full path in the JAR
     * `bytes`: its bytes, for the positions of attribute values
     * `tree`: the parsed document
     * `results`: what the dialects recognized, `{type, result}` in their
@@ -64,6 +69,7 @@ defmodule SdmapHtmlAnalyzer.Page do
   """
   @type t :: %__MODULE__{
           artifact: SdmapSdk.Element.t(),
+          holder: SdmapSdk.Element.t() | nil,
           key: String.t(),
           path: String.t(),
           bytes: binary(),
@@ -108,10 +114,10 @@ defmodule SdmapHtmlAnalyzer.Page do
   @doc """
   A screen with only diagnostics, for a document that could not be
   parsed (such as one over the size limit), with the code of the problem
-  as its detail.
+  as its detail; a child of `holder`, the element that holds its file.
   """
   @spec unparsed(SdmapSdk.Element.t(), String.t(), String.t(), atom()) :: built()
-  def unparsed(artifact, key, path, code) do
+  def unparsed(holder, key, path, code) do
     diagnostic =
       Ui.diagnostic(diagnostic_code(code), @analyzer,
         path: path,
@@ -121,7 +127,7 @@ defmodule SdmapHtmlAnalyzer.Page do
       )
 
     screen =
-      Ui.screen(artifact, key, %{kind: "page", location: Ui.location(path, 1, 1)},
+      Ui.screen(holder, key, %{kind: "page", location: Ui.location(path, 1, 1)},
         attributes: %{"diagnostics" => [diagnostic]}
       )
 
@@ -472,7 +478,7 @@ defmodule SdmapHtmlAnalyzer.Page do
 
     screen =
       Ui.screen(
-        page.artifact,
+        page.holder || page.artifact,
         page.key,
         %{kind: "page", label: title(page.tree), location: Ui.location(page.path, 1, 1)},
         attributes:
@@ -541,7 +547,7 @@ defmodule SdmapHtmlAnalyzer.Page do
 
     name = ctx.dialect.fragments[id]
 
-    Ui.shared_area(ctx.page.artifact, ctx.page.key, name, ui,
+    Ui.shared_area(ctx.page.holder || ctx.page.artifact, ctx.page.key, name, ui,
       name: ui.label || name,
       attributes: attributes
     )

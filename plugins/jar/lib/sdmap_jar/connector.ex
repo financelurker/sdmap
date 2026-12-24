@@ -11,10 +11,16 @@ defmodule SdmapJar.Connector do
 
   The revision of the item is `sha256:<digest of the file>`. In mode
   `pinned`, the source's `revision` must be exactly that.
+
+  The files of the source are the entries of the JAR: `file_reader/1`
+  reads one by its full name in the archive (the `path` of a
+  `resource_file`), within the limits of `SdmapJavaArchive.Zip`, so that
+  analyzers of a file's content need not know how a JAR is built.
   """
 
   @behaviour SdmapSdk.Connector
 
+  alias SdmapJavaArchive.Zip
   alias SdmapSdk.{Diagnostic, Item}
 
   @impl true
@@ -74,6 +80,50 @@ defmodule SdmapJar.Connector do
       {:error, reason} ->
         {:error,
          Diagnostic.error(:unreadable, "cannot read the JAR: #{:file.format_error(reason)}", loc)}
+    end
+  end
+
+  @doc """
+  Opens the JAR of the item `artifact` and returns a function that reads
+  an entry by its full name, such as `BOOT-INF/classes/static/index.html`.
+  """
+  @impl true
+  def file_reader(read_item) do
+    loc = %{"item" => "artifact"}
+
+    with {:ok, bytes} <- read_item.("artifact"),
+         {:ok, entries, _problems} <- entries(bytes, loc) do
+      by_name = Map.new(entries, &{&1.name, &1})
+      {:ok, &read_entry(bytes, by_name, &1, loc)}
+    end
+  end
+
+  defp entries(bytes, loc) do
+    case Zip.entries(bytes) do
+      {:ok, entries, problems} ->
+        {:ok, entries, problems}
+
+      {:error, reason} ->
+        {:error, Diagnostic.error(:invalid_jar, "cannot read the JAR: #{reason}", loc)}
+    end
+  end
+
+  defp read_entry(bytes, by_name, name, loc) do
+    with {:ok, entry} <- Map.fetch(by_name, name),
+         {:ok, content} <- Zip.read(bytes, entry) do
+      {:ok, content}
+    else
+      :error ->
+        {:error,
+         Diagnostic.error(:unknown_entry, "the JAR has no such file", Map.put(loc, "entry", name))}
+
+      {:error, reason} ->
+        {:error,
+         Diagnostic.warning(
+           :skipped_entry,
+           "skipped an entry: #{reason}",
+           Map.put(loc, "entry", name)
+         )}
     end
   end
 

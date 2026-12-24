@@ -51,9 +51,9 @@ defmodule SdmapSpring.Analyzer do
     * `requests` links from a method that lets Spring Security
       authenticate to the methods of the beans that Spring Security asks
       (`SdmapSpring.Authentication`)
-    * `resource_file` for every other file; in a WAR also the files of the
-      web application outside `WEB-INF/classes/`, `WEB-INF/lib/` and
-      `META-INF/`, keyed by `/` and their path in the WAR
+    * a `represents` link from each template to the `resource_file` of
+      its file, which the `jar` analyzer records for every file of the
+      artifact (`SdmapJar.Files`)
     * `reads_resource` links from methods to the resource files they read through
       Spring's `Resource` (`classpath:` locations, `ClassPathResource`,
       `getResources("classpath*:…")`), and `dataset` elements of the
@@ -270,7 +270,6 @@ defmodule SdmapSpring.Analyzer do
       "represents",
       "requests",
       "requires",
-      "resource_file",
       "template",
       "trigger",
       "writes"
@@ -300,7 +299,8 @@ defmodule SdmapSpring.Analyzer do
       "function.grpc",
       "operation",
       "namespace",
-      "requests:grpc"
+      "requests:grpc",
+      "resource_file"
     ]
 
   @doc """
@@ -572,7 +572,11 @@ defmodule SdmapSpring.Analyzer do
     values = ConfigValues.read(files)
     views = views ++ thymeleaf_views(values)
     templates = for f <- files, template?(f, views), do: template(java, f, views)
+    # The `jar` analyzer records every file as a resource file; a template
+    # represents its file. The resource files here only name those that
+    # code reads.
     resources = for f <- files, not template?(f, views), do: resource(java, f)
+    template_files = template_files(java, templates)
     archive.step.(1)
 
     {tables, table_warnings} = tables(java, files)
@@ -777,7 +781,6 @@ defmodule SdmapSpring.Analyzer do
     result = %{
       elements:
         templates ++
-          resources ++
           tables ++
           merge_contracts(Enum.map(endpoints, &elem(&1, 0)) ++ remotes) ++
           jobs ++
@@ -803,6 +806,7 @@ defmodule SdmapSpring.Analyzer do
           injects ++
           renders ++
           represents ++
+          template_files ++
           Fragments.links(java, components, archive.links) ++
           listens ++
           event_links ++
@@ -1083,6 +1087,15 @@ defmodule SdmapSpring.Analyzer do
         byte_size(path) - byte_size(prefix) - byte_size(suffix)
       )
     end
+  end
+
+  # Each template represents the resource file it is read from, which the
+  # `jar` analyzer recorded with the same key.
+  defp template_files(java, templates) do
+    for t <- templates,
+        file = Element.new("resource_file", t.source, t.key).id,
+        Map.has_key?(java.by_id, file),
+        do: Link.new("represents", t.id, file)
   end
 
   defp resource(java, f) do

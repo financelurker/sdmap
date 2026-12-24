@@ -13,8 +13,8 @@ is only parsed.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmapJar.Connector` | connector `jar` | Delivers the file at `options.path` as item `artifact`, with revision `sha256:<digest>` |
-| `SdmapJar.Analyzer` | analyzer `jar` | Finds the artifact, bundled libraries, packages, classes, methods, `calls` (ranked by `order`) and `references` |
+| `SdmapJar.Connector` | connector `jar` | Delivers the file at `options.path` as item `artifact`, with revision `sha256:<digest>`; analyzers read the files in it by their names in the JAR (`file_reader/1`) |
+| `SdmapJar.Analyzer` | analyzer `jar` | Finds the artifact, bundled libraries, packages, classes, methods, `calls` (ranked by `order`), `references` and the other files the artifact ships (`resource_file`) |
 
 Example source in a project configuration; the analyzer `jar` starts on
 its own when there is a source of type `jar`:
@@ -32,6 +32,16 @@ The analyzer accepts the options `max_entries`, `max_entry_size`,
 `max_total_size` and `max_ratio`, which tighten or relax the limits that
 protect against oversized archives and decompression bombs (see
 `SdmapJavaArchive.Zip` in `libs/java_archive`).
+
+Every file of the artifact besides its classes is a `resource_file`, keyed
+by its path below the classpath root (`BOOT-INF/classes/`,
+`WEB-INF/classes/` or the root of a plain JAR); in a WAR also the files
+outside `WEB-INF/classes/`, `WEB-INF/lib/` and `META-INF/`, keyed by `/`
+and their path in the WAR. Its `path` is the entry's name in the JAR, by
+which analyzers of file contents, such as `html`, read it through the
+connector, so they need to know nothing about JARs. Maven metadata, the
+manifest and the files of bundled libraries are left out, and an EAR has
+none.
 
 Each method with code gets the attribute `control_flow`: its control flow
 read from the bytecode, as a graph in the terms of a UML activity (calls,

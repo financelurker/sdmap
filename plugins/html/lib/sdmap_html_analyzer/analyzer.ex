@@ -5,27 +5,30 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
   @moduledoc """
   Analyzer `html`: adds the user interfaces that the HTML documents and
   templates of each artifact describe, as the specification's "User
-  interfaces" defines them (`spec/docs/data-model.md`), to the map of each
-  artifact the `jar` analyzer found. It runs after `spring`, if that runs,
-  so that the dialects it hosts can read what `spring` found.
+  interfaces" defines them (`spec/docs/data-model.md`). It runs after
+  the analyzers that report files, such as `jar` and `spring`, so that the
+  dialects it hosts can read what they found.
 
   ## Documents
 
-  It reads every file ending in `.html` or `.htm` below the artifact's
-  classpath root (`BOOT-INF/classes/`, `WEB-INF/classes/`, or the JAR's
-  root) and, in a WAR, the files of the web application outside
-  `WEB-INF/` and `META-INF/`. An EAR has none; libraries bundled in the
-  artifact (such as WebJars in `BOOT-INF/lib/`) are not opened. A
-  document's key is its path below the classpath root, or `/` and its path
-  in the WAR, as for the `spring` analyzer's `template`. Files whose key
-  matches a pattern of the option `exclude` are left out. Each document
-  is parsed with `SdmapHtml`; nothing is executed or loaded.
+  Its documents are the map's `template` and `resource_file` elements
+  with the media type `text/html` that belong to an artifact, whichever
+  analyzer reported them; a file that is both is one document. It knows
+  no way of packaging files: it opens each source once and reads a file by
+  its `path` through the source (`SdmapSdk.Analyzer.file_reader/2`), so
+  a JAR's entries are read as the `jar` connector reads them, and the
+  files of a directory or release are its items. A document's key is the
+  file's key. Files whose key matches a pattern of the option `exclude`
+  are left out. Each document is parsed with `SdmapHtml`; nothing is
+  executed or loaded.
 
   ## What it adds
 
     * a `screen` for each document (`ui.kind` `page`, `label` from its
-      `<title>`), which `represents` the `template` or `resource_file`
-      of the same key if the map has one; a text with bytes that could
+      `<title>`), a child of the element that holds the file (the
+      artifact, or a library in it), which `represents` the `template` of
+      the same key if the map has one, or else its `resource_file`; a
+      text with bytes that could
       not be decoded (U+FFFD) gives no label, of any element;
     * an `area` for each `form` (`form`), `nav` (`navigation`), `menu`,
       `dialog`, and element with the role `navigation`, `menu`,
@@ -96,31 +99,29 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
   its template engine does (`SdmapSdk.Dialect.expand/3`), such as by
   copying in a fragment that is called with constant arguments; every
   dialect then reads the new tree, and what was copied in is located in
-  the file it comes from (`SdmapHtml.Element` `origin`). Dialects read other files of the artifact
-  through the document's `read` function. An attribute with a prefix of a
+  the file it comes from (`SdmapHtml.Element` `origin`). Dialects read other files of the
+  document's source by their paths through the document's `read`
+  function. An attribute with a prefix of a
   dialect that recognized nothing in the document (it did not apply or
   failed) is reported as `unknown_dialect_attribute`.
 
-  Warnings: `skipped_entry` for a file that cannot be read,
-  `invalid_jar`, those of the dialects and `SdmapSdk.Ui.contribute/4`.
+  Diagnostics: the one a source gives if it cannot be opened (such as
+  `invalid_jar`), the warning `skipped_entry` for a file that cannot be
+  read, and the warnings of the dialects and `SdmapSdk.Ui.contribute/4`.
 
   ## Options
 
     * `exclude`: glob patterns (`SdmapHtmlAnalyzer.Glob`) of document keys
       to leave out, such as third-party resources (default
       `["**/webjars/**"]`; a list given here replaces it)
-    * `max_entries`, `max_entry_size`, `max_total_size` and `max_ratio`
-      override the limits of `SdmapJavaArchive.Zip`
   """
 
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapHtmlAnalyzer.{Glob, Page}
-  alias SdmapJavaArchive.Zip
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Ui}
   alias SdmapSdk.Dialect.{Context, Document, Result}
 
-  @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
   @default_exclude ["**/webjars/**"]
 
   @impl true
@@ -130,7 +131,7 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
   def sdk_version, do: "0.1.0"
 
   @impl true
-  def requires, do: ["jar"]
+  def requires, do: []
 
   @impl true
   def provides,
@@ -148,7 +149,7 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
       "ui_element"
     ]
 
-  @doc "Reads the templates and resource files that a framework found, and what its code exposes."
+  @doc "Reads the templates and resource files that others found, and what the code exposes."
   @impl true
   def reads,
     do: [
@@ -185,10 +186,6 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
     if errors == [], do: :ok, else: {:error, errors}
   end
 
-  defp option_error(key, value) when key in @limit_keys do
-    if is_integer(value) and value > 0, do: [], else: [{"/" <> key, "must be a positive integer"}]
-  end
-
   defp option_error("exclude", value) when is_list(value) do
     for {pattern, i} <- Enum.with_index(value),
         not Glob.valid?(pattern),
@@ -204,44 +201,33 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
 
   @impl true
   def analyze(input) do
-    {exclude, limit_options} = Map.pop(input.options, "exclude", @default_exclude)
-
-    limits =
-      Map.merge(
-        Zip.default_limits(),
-        Map.new(limit_options, fn {k, v} -> {String.to_existing_atom(k), v} end)
-      )
-
+    exclude = Map.get(input.options, "exclude", @default_exclude)
     by_id = Map.new(input.elements, &{&1.id, &1})
     {dialects, dialect_warnings} = SdmapSdk.Dialect.order(input.dialects)
     dialects = Enum.filter(dialects, fn {m, _} -> m.language() == "html" end)
     context = Context.new(input.elements, input.links)
     namespaces = namespaces(input)
 
-    artifacts =
-      for e <- input.elements, e.type == "artifact", into: %{}, do: {e.source, e}
+    documents = documents(input.elements, exclude, by_id)
 
     run = %{
-      exclude: exclude,
-      limits: limits,
       dialects: dialects,
       context: context,
-      read: input.read,
+      by_id: by_id,
       analyzers: input.analyzers,
       progress: input.progress
     }
 
-    sources =
-      Enum.filter(input.sources, fn source ->
-        artifact = artifacts[source.id]
-        source.type == "jar" and artifact != nil and artifact.attributes["layout"] != "ear"
-      end)
+    sources = Enum.filter(input.sources, &Map.has_key?(documents, &1.id))
 
     results =
       SdmapSdk.Analyzer.map_nested(input, sources, "sources", & &1.id, fn source, input ->
-        artifact = artifacts[source.id]
-        namespaces = Map.get(namespaces, artifact.source, [nil])
-        analyze_artifact(artifact, namespaces, %{run | progress: input.progress})
+        analyze_source(
+          Map.fetch!(documents, source.id),
+          SdmapSdk.Analyzer.file_reader(input, source.id),
+          Map.get(namespaces, source.id, [nil]),
+          %{run | progress: input.progress}
+        )
       end)
 
     pages = Enum.flat_map(results, & &1.pages)
@@ -326,10 +312,10 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
   defp represented(element, by_id) do
     key = if element.type == "screen", do: element.key, else: shared_document(element.key)
 
-    for type <- ["template", "resource_file"],
-        id = Element.new(type, element.source, key).id,
-        Map.has_key?(by_id, id),
-        do: id
+    ["template", "resource_file"]
+    |> Enum.map(&Element.new(&1, element.source, key).id)
+    |> Enum.filter(&Map.has_key?(by_id, &1))
+    |> Enum.take(1)
   end
 
   # The key of the document that defines a shared area.
@@ -378,87 +364,60 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
     end
   end
 
-  defp analyze_artifact(artifact, namespaces, run) do
-    loc = %{"source" => artifact.source, "item" => "artifact"}
-
-    with {:ok, bytes} <- run.read.(artifact.source, "artifact"),
-         {:ok, entries, _problems} <- Zip.entries(bytes, run.limits) do
-      run = Map.put(run, :read_file, reader(bytes, entries))
-
-      documents =
-        for e <- entries,
-            key = key(artifact, e.name),
-            key != nil,
-            html?(e.name),
-            not Enum.any?(run.exclude, &Glob.match?(&1, String.trim_leading(key, "/"))),
-            do: {key, e}
-
-      total = length(documents)
-
-      {pages, problems} =
-        documents
-        |> Enum.sort()
-        |> Enum.with_index(1)
-        |> Enum.map(fn {{key, entry}, done} ->
-          page = page(artifact, key, entry, bytes, namespaces, run, loc)
-          run.progress.(done, total, "templates")
-          page
-        end)
-        |> Enum.split_with(&is_map/1)
-
-      %{pages: pages, diagnostics: Enum.map(problems, fn {:error, d} -> d end)}
-    else
-      {:error, reason} when is_atom(reason) ->
-        %{
-          pages: [],
-          diagnostics: [Diagnostic.error(:invalid_jar, "cannot read the JAR: #{reason}", loc)]
-        }
-
-      {:error, %Diagnostic{} = d} ->
-        %{pages: [], diagnostics: [d]}
+  # The HTML documents of the map, by source: its templates and resource
+  # files with the media type `text/html` that belong to an artifact,
+  # whatever analyzer found them and however their source stores them,
+  # except those `exclude` matches, each with that artifact. A file that
+  # is both a template and a resource file is one document.
+  defp documents(elements, exclude, by_id) do
+    for e <- elements,
+        e.type in ["template", "resource_file"],
+        e.attributes["media_type"] == "text/html",
+        is_binary(e.attributes["path"]),
+        not Enum.any?(exclude, &Glob.match?(&1, String.trim_leading(e.key, "/"))),
+        artifact = artifact(e, by_id, 0),
+        artifact != nil do
+      {e, artifact}
     end
+    |> Enum.sort_by(fn {e, _} -> {e.source, e.key, e.type != "template"} end)
+    |> Enum.uniq_by(fn {e, _} -> {e.source, e.key} end)
+    |> Enum.group_by(fn {e, _} -> e.source end)
   end
 
-  # Reads another file of the artifact, for dialects, within the limits
-  # that `entries` were read with.
-  defp reader(bytes, entries) do
-    by_name = Map.new(entries, &{&1.name, &1})
+  # The artifact above an element, such as the one that holds a library.
+  defp artifact(_element, _by_id, 64), do: nil
+  defp artifact(nil, _by_id, _depth), do: nil
+  defp artifact(%Element{type: "artifact"} = e, _by_id, _depth), do: e
+  defp artifact(e, by_id, depth), do: artifact(by_id[e.parent], by_id, depth + 1)
 
-    fn name ->
-      case Map.fetch(by_name, name) do
-        {:ok, entry} -> Zip.read(bytes, entry)
-        :error -> {:error, :not_found}
-      end
-    end
+  defp analyze_source(files, {:ok, read}, namespaces, run) do
+    run = Map.put(run, :read_file, read)
+    total = length(files)
+
+    {pages, problems} =
+      files
+      |> Enum.with_index(1)
+      |> Enum.map(fn {{file, artifact}, done} ->
+        page = page(artifact, file, namespaces, run)
+        run.progress.(done, total, "templates")
+        page
+      end)
+      |> Enum.split_with(&is_map/1)
+
+    %{pages: pages, diagnostics: Enum.map(problems, fn {:error, d} -> d end)}
   end
 
-  defp html?(name), do: String.downcase(Path.extname(name)) in [".html", ".htm"]
+  defp analyze_source(_files, {:error, %Diagnostic{} = d}, _namespaces, _run),
+    do: %{pages: [], diagnostics: [d]}
 
-  # A document's key, as for the spring analyzer's templates, or `nil`
-  # for a file that is no document of the artifact's own.
-  defp key(artifact, name) do
-    case artifact.attributes["layout"] do
-      "spring-boot" ->
-        below(name, "BOOT-INF/classes/")
+  # A page of `file`: its screen is a child of the element that holds the
+  # file, such as the artifact or a library in it.
+  defp page(artifact, file, namespaces, run) do
+    key = file.key
+    path = file.attributes["path"]
+    holder = Map.get(run.by_id, file.parent, artifact)
 
-      "war" ->
-        cond do
-          String.starts_with?(name, "WEB-INF/classes/") -> below(name, "WEB-INF/classes/")
-          String.starts_with?(name, ["WEB-INF/", "META-INF/"]) -> nil
-          true -> "/" <> name
-        end
-
-      _ ->
-        name
-    end
-  end
-
-  defp below(name, root) do
-    if String.starts_with?(name, root), do: String.replace_prefix(name, root, "")
-  end
-
-  defp page(artifact, key, entry, bytes, namespaces, run, loc) do
-    case Zip.read(bytes, entry) do
+    case run.read_file.(path) do
       {:ok, content} ->
         # A template engine may read `/>` as closing every element.
         closing =
@@ -471,8 +430,8 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
             document = %Document{
               language: "html",
               source: artifact.source,
-              item: "artifact",
-              path: entry.name,
+              item: path,
+              path: path,
               key: key,
               artifact: artifact,
               tree: tree,
@@ -487,8 +446,9 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
             built =
               Page.build(%Page{
                 artifact: artifact,
+                holder: holder,
                 key: key,
-                path: entry.name,
+                path: path,
                 bytes: content,
                 tree: document.tree,
                 results: with_expanded(results, expanded),
@@ -501,15 +461,15 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
             %{built | warnings: expand_warnings ++ warnings ++ built.warnings}
 
           {:error, d} ->
-            Page.unparsed(artifact, key, entry.name, d.code)
+            Page.unparsed(holder, key, path, d.code)
         end
 
-      {:error, reason} ->
+      {:error, %Diagnostic{} = d} ->
         {:error,
          Diagnostic.warning(
            :skipped_entry,
-           "skipped an entry: #{reason}",
-           Map.put(loc, "entry", entry.name)
+           "skipped a document: #{d.message}",
+           %{"source" => artifact.source, "path" => path}
          )}
     end
   end

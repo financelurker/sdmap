@@ -1243,8 +1243,7 @@ defmodule SdmapHtmlAnalyzer.AnalyzerTest do
     end
 
     test "are validated with pointers" do
-      assert Analyzer.validate_options(%{"exclude" => ["**/vendor/**"], "max_entries" => 5}) ==
-               :ok
+      assert Analyzer.validate_options(%{"exclude" => ["**/vendor/**"]}) == :ok
 
       assert {:error, errors} =
                Analyzer.validate_options(%{
@@ -1269,25 +1268,68 @@ defmodule SdmapHtmlAnalyzer.AnalyzerTest do
     refute Analyzer.applies?(input(elements: Enum.take(input().elements, 2)))
   end
 
-  test "reports a JAR it cannot read" do
+  test "reports a source it cannot open" do
     c = analyze(input(jar: "not a zip"))
     assert [%{code: :invalid_jar}] = c.diagnostics
     assert c.elements == []
   end
 
-  test "reads the web application of a WAR, keyed like templates" do
-    entries = [
-      {~c"index.html", "<a href=\"/x\">X</a>"},
-      {~c"WEB-INF/views/a.html", "<a href=\"/y\">Y</a>"},
-      {~c"WEB-INF/classes/templates/b.html", "<a href=\"/z\">Z</a>"}
-    ]
+  test "reports a document its source does not have" do
+    [artifact | _] = elements = input().elements
 
-    {:ok, {_, bytes}} = :zip.create(~c"app.war", entries, [:memory])
-    [artifact | _] = input().elements
-    artifact = %{artifact | attributes: %{"layout" => "war"}}
-    c = analyze(input(jar: bytes, elements: [artifact], links: []))
-    screens = for e <- c.elements, e.type == "screen", do: e.key
-    assert Enum.sort(screens) == ["/index.html", "templates/b.html"]
+    missing =
+      Element.new("resource_file", "app", "gone.html",
+        parent: artifact.id,
+        attributes: %{"path" => "BOOT-INF/classes/gone.html", "media_type" => "text/html"}
+      )
+
+    c = analyze(input(elements: [missing | elements]))
+    assert [d] = for(d <- c.diagnostics, d.code == :skipped_entry, do: d)
+    assert d.location == %{"source" => "app", "path" => "BOOT-INF/classes/gone.html"}
+    refute by_key(c)["gone.html"]
+  end
+
+  test "reads the HTML files of any source; a screen is a child of what holds its file" do
+    release = Element.new("artifact", "rel", "artifact", name: "rel")
+    lib = Element.new("library", "rel", "path:lib/web-1.0", parent: release.id)
+
+    template =
+      Element.new("template", "rel", "web/priv/a.html",
+        parent: lib.id,
+        attributes: %{"path" => "lib/web-1.0/priv/a.html", "media_type" => "text/html"}
+      )
+
+    file =
+      Element.new("resource_file", "rel", "web/priv/a.html",
+        parent: lib.id,
+        attributes: %{"path" => "lib/web-1.0/priv/a.html", "media_type" => "text/html"}
+      )
+
+    source = %SdmapSdk.Analyzer.SnapshotSource{
+      id: "rel",
+      type: "otp_release",
+      mode: :pinned,
+      items: []
+    }
+
+    input = %SdmapSdk.Analyzer.Input{
+      sources: [source],
+      read: fn "rel", "lib/web-1.0/priv/a.html" ->
+        {:ok, "<title>A</title><a href=\"/x\">X</a>"}
+      end,
+      elements: [release, lib, file, template],
+      links: [Link.new("represents", template.id, file.id)],
+      options: %{}
+    }
+
+    c = analyze(input)
+    assert [screen] = for(e <- c.elements, e.type == "screen", do: e)
+    assert screen.key == "web/priv/a.html" and screen.parent == lib.id
+    assert screen.attributes["ui"]["label"] == "A"
+    assert for(l <- c.links, l.type == "represents", do: l.to) == [template.id]
+
+    assert [interaction] = for(e <- c.elements, e.type == "interaction", do: e)
+    assert interaction.parent == release.id
   end
 
   property "the result does not depend on the order of files, elements, links or dialects" do

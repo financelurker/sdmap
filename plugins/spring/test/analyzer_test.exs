@@ -1153,8 +1153,13 @@ defmodule SdmapSpring.AnalyzerTest do
     assert [%{attributes: %{"sql" => %{"schema_files" => ["BOOT-INF/classes/schema.sql"]}}}] =
              Enum.filter(c.elements, &(&1.type == "dataset"))
 
-    assert by_type(c, "resource_file") |> Enum.sort() ==
-             ["application.properties", "schema.sql", "static/css/sample.css"]
+    # Files are the jar analyzer's; a template represents its file.
+    assert by_type(c, "resource_file") == []
+
+    assert {"templates/owners/details.html", "templates/owners/details.html"} in links(
+             c,
+             "represents"
+           )
 
     assert {"io.sdmap.sample.owner.OwnerController#show(J)Ljava/lang/String;",
             "templates/owners/details.html"} in links(c, "renders")
@@ -1881,7 +1886,14 @@ defmodule SdmapSpring.AnalyzerTest do
              attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
            } = components["io.sdmap.sample.owner.OwnerService"]
 
-    represents = for l <- c.links, l.type == "represents", do: {n[l.from], n[l.to]}
+    beans = MapSet.new(Map.values(components), & &1.id)
+
+    represents =
+      for l <- c.links,
+          l.type == "represents",
+          MapSet.member?(beans, l.from),
+          do: {n[l.from], n[l.to]}
+
     assert length(represents) == map_size(components)
 
     assert {"io.sdmap.sample.owner.OwnerService", "io.sdmap.sample.owner.OwnerService"} in represents

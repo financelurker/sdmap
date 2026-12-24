@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The attribute `containers` of an artifact: what the collections, maps,
   `Optional`, `Stream` and futures of the JDK that its code names hold.
+- Every file that an artifact ships besides its classes is a
+  `resource_file` of the layer `resources` (key, `path`, `size`, `sha256`,
+  `media_type`), as `spring` found them before, also in JARs without
+  Spring.
+- The connector opens a JAR once for an analyzer, which then reads its
+  files by their names (`file_reader/1`); analyzers of file contents,
+  such as `html` and `js`, no longer read JARs themselves.
 - The attribute `steps` of a method marks the calls that walk the
   elements of a loop, the null check that `javac` adds before a method
   reference, and where the method creates an object one attribute after

@@ -11,6 +11,8 @@ defmodule SdmapJar.AnalyzerTest do
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.CanonicalJson
 
+  doctest SdmapJar.Files
+
   @golden Path.expand("golden/sample-app.jsonl", __DIR__)
   @shop_golden Path.expand("golden/shop-app.jsonl", __DIR__)
   @shop Path.expand("fixtures/shop-app/shop-app.jar", __DIR__)

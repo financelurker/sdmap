@@ -223,23 +223,29 @@ defmodule SdmapJsAnalyzer.AnalyzerTest do
     refute Analyzer.applies?(%{input() | elements: [artifact()]})
   end
 
-  test "options are the limits of the archive" do
-    assert Analyzer.validate_options(%{"max_entries" => 10}) == :ok
+  test "has no options" do
+    assert Analyzer.validate_options(%{}) == :ok
 
     assert {:error, [{"/max_entries", _}, {"/x", _}]} =
-             Analyzer.validate_options(%{"max_entries" => 0, "x" => 1})
+             Analyzer.validate_options(%{"max_entries" => 10, "x" => 1})
   end
 
-  test "reports a JAR it cannot read" do
+  test "reports a source it cannot open" do
     c = analyze(input(jar: "not a zip"))
     assert [%{code: :invalid_jar}] = c.diagnostics
     assert c.elements == []
   end
 
-  test "a file that the artifact does not have is skipped" do
+  test "a file that the source does not have is skipped" do
     {elements, links} = map()
     c = analyze(input(jar: jar([{"other.txt", "x"}]), elements: elements, links: links))
-    assert [%{code: :skipped_entry}] = c.diagnostics
+    assert [%{code: :skipped_entry} = d] = c.diagnostics
+
+    assert d.location == %{
+             "source" => "app",
+             "path" => "BOOT-INF/classes/templates/owners/ownerDetails.html"
+           }
+
     assert offers(c) == []
     assert length(diagnostics(c)) == 15
   end

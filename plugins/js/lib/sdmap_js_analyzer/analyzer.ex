@@ -13,7 +13,9 @@ defmodule SdmapJsAnalyzer.Analyzer do
   In this version, the code of event handlers (`handler`: an `on…`
   attribute or the `href` of a `javascript:` URL), as a list of
   statements (`SdmapJsAnalyzer.Handler`). The code is read from the file
-  of the artifact that the entry names, at its offset: in an HTML
+  that the entry names, at its offset, through the file's source
+  (`SdmapSdk.Analyzer.file_reader/2`), so it knows no way of packaging
+  files: in an HTML
   document, as the value of the attribute there, with character
   references decoded (`SdmapHtml`), and without the `javascript:` scheme.
   It is parsed with `SdmapJs`, never run.
@@ -36,7 +38,7 @@ defmodule SdmapJsAnalyzer.Analyzer do
       file), the address names the file that declares it,
       `script confirmDelete in templates/owners/ownerDetails.html`
       (`SdmapSdk.Ui.script_address/2`): the key of the map's `template` or
-      `resource_file` with that `path`, else the path in the artifact.
+      `resource_file` with that `path`, else the path in its source.
       Where several scripts declare it, the last wins, with the scripts
       in the order of their holders' keys. Not if the element, or one inside it, already
       offers an interaction (the markup's link or submit, which the
@@ -61,25 +63,20 @@ defmodule SdmapJsAnalyzer.Analyzer do
   Diagnostics are added to the nearest screen or area of the element
   (`SdmapSdk.Ui.contribute/4`).
 
-  Warnings: `invalid_jar` and `skipped_entry` for files it cannot read,
-  and those of `SdmapSdk.Ui.contribute/4`.
-
-  ## Options
-
-    * `max_entries`, `max_entry_size`, `max_total_size` and `max_ratio`
-      override the limits of `SdmapJavaArchive.Zip`
+  Diagnostics: the one a source gives if it cannot be opened (such as
+  `invalid_jar`), the warning `skipped_entry` for a file that cannot be
+  read, and the warnings of `SdmapSdk.Ui.contribute/4`. It has no
+  options.
   """
 
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapHtml.Url
-  alias SdmapJavaArchive.Zip
   alias SdmapJsAnalyzer.Handler
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link, Ui}
   alias SdmapSpec.Contract
 
   @analyzer "js"
-  @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
   @states ~w(screen area)
 
   @impl true
@@ -89,7 +86,7 @@ defmodule SdmapJsAnalyzer.Analyzer do
   def sdk_version, do: "0.1.0"
 
   @impl true
-  def requires, do: ["jar"]
+  def requires, do: []
 
   @impl true
   def provides,
@@ -115,6 +112,7 @@ defmodule SdmapJsAnalyzer.Analyzer do
       "interaction:web",
       "offers:web",
       "operation:http",
+      "resource_file",
       "screen",
       "template",
       "ui_element"
@@ -134,20 +132,10 @@ defmodule SdmapJsAnalyzer.Analyzer do
     if errors == [], do: :ok, else: {:error, errors}
   end
 
-  defp option_error(key, value) when key in @limit_keys do
-    if is_integer(value) and value > 0, do: [], else: [{"/" <> key, "must be a positive integer"}]
-  end
-
   defp option_error(key, _value), do: [{"/" <> key, "is not an option of the js analyzer"}]
 
   @impl true
   def analyze(input) do
-    limits =
-      Map.merge(
-        Zip.default_limits(),
-        Map.new(input.options, fn {k, v} -> {String.to_existing_atom(k), v} end)
-      )
-
     by_id = Map.new(input.elements, &{&1.id, &1})
 
     ctx = %{
@@ -173,8 +161,7 @@ defmodule SdmapJsAnalyzer.Analyzer do
         analyze_source(
           artifacts[source.id],
           Map.fetch!(holders, source.id),
-          input.read,
-          limits,
+          SdmapSdk.Analyzer.file_reader(input, source.id),
           Map.put(ctx, :progress, input.progress)
         )
       end)
@@ -252,78 +239,59 @@ defmodule SdmapJsAnalyzer.Analyzer do
 
   ## One artifact
 
-  defp analyze_source(artifact, holders, read, limits, ctx) do
-    loc = %{"source" => artifact.source, "item" => "artifact"}
+  defp analyze_source(artifact, holders, {:ok, read}, ctx) do
+    paths = for h <- holders, e <- js_code(h), uniq: true, do: e["path"]
 
-    with {:ok, bytes} <- read.(artifact.source, "artifact"),
-         {:ok, entries, _problems} <- Zip.entries(bytes, limits) do
-      by_name = Map.new(entries, &{&1.name, &1})
-      paths = for h <- holders, e <- js_code(h), uniq: true, do: e["path"]
+    {files, warnings} =
+      paths
+      |> Enum.sort()
+      |> Enum.map(&file(&1, read, artifact.source))
+      |> Enum.unzip()
 
-      {files, warnings} =
-        paths
-        |> Enum.sort()
-        |> Enum.map(&file(&1, by_name, bytes, loc))
-        |> Enum.unzip()
+    files = Map.new(files)
+    namespaces = Map.get(ctx.namespaces, artifact.source, [nil])
 
-      files = Map.new(files)
-      namespaces = Map.get(ctx.namespaces, artifact.source, [nil])
+    ctx = Map.put(ctx, :declared, declared(holders, artifact, files, ctx))
 
-      ctx = Map.put(ctx, :declared, declared(holders, artifact, files, ctx))
+    scripts =
+      for holder <- Enum.sort_by(holders, & &1.id),
+          entry <- js_code(holder),
+          do: {holder, entry}
 
-      scripts =
-        for holder <- Enum.sort_by(holders, & &1.id),
-            entry <- js_code(holder),
-            do: {holder, entry}
+    total = length(scripts)
 
-      total = length(scripts)
+    found =
+      for {{holder, entry}, done} <- Enum.with_index(scripts, 1),
+          item <- script(entry, holder, artifact, files, namespaces, ctx, {done, total}),
+          do: item
 
-      found =
-        for {{holder, entry}, done} <- Enum.with_index(scripts, 1),
-            item <- script(entry, holder, artifact, files, namespaces, ctx, {done, total}),
-            do: item
+    %{found: found, warnings: Enum.reject(warnings, &is_nil/1)}
+  end
 
-      %{found: found, warnings: Enum.reject(warnings, &is_nil/1)}
-    else
-      {:error, reason} when is_atom(reason) ->
-        %{
-          found: [],
-          warnings: [Diagnostic.error(:invalid_jar, "cannot read the JAR: #{reason}", loc)]
-        }
+  defp analyze_source(_artifact, _holders, {:error, %Diagnostic{} = d}, _ctx),
+    do: %{found: [], warnings: [d]}
+
+  # The bytes of a file of the source, read by its path, and, for an HTML
+  # document, its parsed tree.
+  defp file(path, read, source) do
+    case read.(path) do
+      {:ok, content} ->
+        tree =
+          case SdmapHtml.parse(content) do
+            {:ok, tree} -> tree
+            {:error, _} -> nil
+          end
+
+        {{path, {content, tree}}, nil}
 
       {:error, %Diagnostic{} = d} ->
-        %{found: [], warnings: [d]}
+        {{path, nil},
+         Diagnostic.warning(:skipped_entry, "skipped a file: #{d.message}", %{
+           "source" => source,
+           "path" => path
+         })}
     end
   end
-
-  # The bytes of a file of the artifact and, for an HTML document, its
-  # parsed tree.
-  defp file(path, by_name, bytes, loc) do
-    with {:ok, entry} <- Map.fetch(by_name, path),
-         {:ok, content} <- Zip.read(bytes, entry) do
-      tree =
-        case SdmapHtml.parse(content) do
-          {:ok, tree} -> tree
-          {:error, _} -> nil
-        end
-
-      {{path, {content, tree}}, nil}
-    else
-      :error ->
-        {{path, nil}, skipped(path, "the file is not in the artifact", loc)}
-
-      {:error, reason} ->
-        {{path, nil}, skipped(path, to_string(reason), loc)}
-    end
-  end
-
-  defp skipped(path, reason, loc),
-    do:
-      Diagnostic.warning(
-        :skipped_entry,
-        "skipped an entry: #{reason}",
-        Map.put(loc, "entry", path)
-      )
 
   # The functions that the page's own scripts declare, by the id of the
   # topmost screen or area above each script: the key of the file that

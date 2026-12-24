@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enrichments may add to the attribute `containers`. Where two analyzers
   say different things about a type, the first one's stays, with the
   warning `conflicting_container`.
+- Analyzers open the files of a source through its connector
+  (`SdmapSdk.Analyzer.file_reader/2`): a connector with
+  `SdmapSdk.Connector.file_reader/1` reads them from inside its items, such
+  as the entries of a JAR; for any other source a file is an item.
 - Enrichments may add to the attribute `steps` of a function. A step that
   shares only some of its nodes with one that is there is left out, with
   the warning `crossing_step`.
