@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The label of a field from a `<label>` around it leaves out the field's
+  own text: a `select` inside its label is no longer named by its
+  options too.
 - A text with bytes that could not be decoded (U+FFFD), such as that of a
   page in an encoding SDMap does not read, is no label or title: the
   element keeps its neutral name instead of a garbled one, and the

@@ -673,24 +673,34 @@ defmodule SdmapHtmlAnalyzer.Page do
 
   defp shown(_node, _ctx), do: ""
 
-  # `<label for="id">`, or else a `<label>` around the field.
+  # `<label for="id">`, or else a `<label>` around the field; the field's
+  # own text, such as the options of a `select`, is not part of it.
   defp field_label(el, ctx) do
     id = Tree.attribute(el, "id")
 
     by_for =
       id &&
         Enum.find_value(Tree.elements(ctx.page.tree, "label"), fn l ->
-          if Tree.attribute(l, "for") == id, do: normalize(Tree.text(l))
+          if Tree.attribute(l, "for") == id, do: normalize(text_without(l, el.id))
         end)
 
     by_for ||
       Enum.find_value(ancestors(el.id, ctx.parents), fn a ->
         case ctx.index[a] do
-          %Element{name: "label"} = l -> normalize(Tree.text(l))
+          %Element{name: "label"} = l -> normalize(text_without(l, el.id))
           _ -> nil
         end
       end)
   end
+
+  # The text of a node without that of the element `id` inside it.
+  defp text_without(%Element{id: id}, id), do: ""
+
+  defp text_without(%Element{children: children}, id),
+    do: Enum.map_join(children, &text_without(&1, id))
+
+  defp text_without(%Text{text: text}, _id), do: text
+  defp text_without(_node, _id), do: ""
 
   # A text with U+FFFD, which stands for bytes that could not be decoded
   # (the page's diagnostics tell), is no label: rather none than a garbled
