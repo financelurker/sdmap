@@ -81,13 +81,15 @@ defmodule SdmapSpring.Analyzer do
       to (`@EventListener`, `@TransactionalEventListener`,
       `@ApplicationModuleListener`, `ApplicationListener`, and
       heuristically `SmartApplicationListener` and
-      `GenericApplicationListener`), in the namespace of the application
-      (`SdmapSql.namespace/1`), with `publishes` links (`heuristic: true`
+      `GenericApplicationListener`), as an element of the application in
+      its namespace, for a module of each application that bundles it
+      (`SdmapSql.homes/2`), with `publishes` links (`heuristic: true`
       where the class is a declared type or one of several, and the source
       `lines`) and `listens` links (`synchronous`, `phase`, `condition`);
       a listener also listens on the channels of the published subtypes of
       its event class, and with `heuristic: true` on the channel of each
-      class above it that is published as a declared type. Warning
+      class above it that is published as a declared type, also where
+      another `jar` source of its application publishes. Warning
       `unresolved_event_type` for a `publishEvent` whose event class is
       not known (see `SdmapSpring.Events`)
     * `operation` (technology `http`) for each service, HTTP method and
@@ -392,7 +394,9 @@ defmodule SdmapSpring.Analyzer do
     {:ok,
      %Contribution{
        elements: elements,
-       links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
+       links:
+         (Enum.flat_map(results, & &1.links) ++ heard_across(results))
+         |> Enum.uniq_by(&Link.sort_key/1),
        enrichments:
          Enum.flat_map(results, & &1.enrichments) ++
            additions ++ containers(input.elements),
@@ -508,9 +512,9 @@ defmodule SdmapSpring.Analyzer do
 
   # Modules of one application, and the `neo4j` analyzer, may each know a
   # part of its graph database, and each module names the start of the
-  # application.
+  # application and the channels of its events.
   defp elements(all, known) do
-    {starts, all} = Enum.split_with(all, &start?/1)
+    {starts, all} = Enum.split_with(all, &shared?/1)
     {graph, others} = Enum.split_with(all, &neo4j?/1)
     known = for e <- known, neo4j?(e), into: %{}, do: {e.id, e}
     {graph, enrichments} = SdmapCypher.Contracts.split(graph, known)
@@ -520,8 +524,28 @@ defmodule SdmapSpring.Analyzer do
   defp neo4j?(%{attributes: %{"contract" => %{"technology" => "neo4j"}}}), do: true
   defp neo4j?(_element), do: false
 
-  defp start?(%{attributes: %{"contract" => %{"technology" => "startup"}}}), do: true
-  defp start?(_element), do: false
+  defp shared?(%{attributes: %{"contract" => %{"technology" => technology}}}),
+    do: technology in ["startup", "spring_event"]
+
+  defp shared?(_element), do: false
+
+  # The listeners of one source hear what another source of their
+  # application publishes: an event of their class or of a class below it,
+  # and as a heuristic one published as a declared type above it.
+  defp heard_across(results) do
+    facts = for %{events: %{} = facts} <- results, do: facts
+
+    for t <- facts,
+        s <- facts,
+        s.source != t.source,
+        {namespace, channel, event, supers, open?} <- t.published,
+        namespace in s.namespaces,
+        {method, class, attributes, above} <- s.listeners,
+        class in supers or (open? and event in above) do
+      heuristic = if class in supers, do: %{}, else: %{"heuristic" => true}
+      Link.new("listens", method, channel, Map.merge(attributes, heuristic))
+    end
+  end
 
   defp analyze_artifact(java, read, limits, links, elements, step) do
     source = java.artifact.source
@@ -668,8 +692,8 @@ defmodule SdmapSpring.Analyzer do
 
     callers = CodeValues.callers_of(archive.links)
 
-    {events, event_links, event_warnings} =
-      events(java, classes, &class_bytes(archive, &1), callers)
+    {events, event_links, event_warnings, event_facts} =
+      events(java, classes, &class_bytes(archive, &1), callers, archive.elements)
 
     archive.step.(13)
 
@@ -783,6 +807,7 @@ defmodule SdmapSpring.Analyzer do
     archive.step.(28)
 
     result = %{
+      events: event_facts,
       elements:
         templates ++
           tables ++
@@ -1496,17 +1521,18 @@ defmodule SdmapSpring.Analyzer do
   ## Application events
 
   # A channel (technology `spring_event`) per event class that a method
-  # publishes or listens to, in the namespace of the application. A
-  # listener listens on the channel of its event class and of every
+  # publishes or listens to, in the namespace of each application that the
+  # artifact belongs to (`SdmapSql.homes/2`), as an element of that
+  # application: a module and the application that bundles it meet there.
+  # A listener listens on the channel of its event class and of every
   # published event class below it, and as a heuristic on the channel of
   # every class above that is published as a declared type.
-  defp events(java, classes, read, callers) do
+  # `heard_across/1` does the same between the sources, with the last part
+  # of the result.
+  defp events(java, classes, read, callers, elements) do
     {deciding, undecided} = Events.deciding_listeners(java, classes, read)
     listeners = Events.listeners(java, classes) ++ deciding
     {publishers, unresolved} = Events.publishers(java, classes, read, callers)
-
-    namespace =
-      SdmapSql.namespace(%{source: java.artifact.source, attributes: java.artifact.attributes})
 
     published = publishers |> Enum.map(& &1.event) |> Enum.uniq()
     supers = Map.new(published, &{&1, Events.super_types(java, &1)})
@@ -1519,24 +1545,12 @@ defmodule SdmapSpring.Analyzer do
           uniq: true,
           do: {event, l}
 
-    listened = listened ++ below(java, listeners, publishers)
-    events = Enum.uniq(published ++ Enum.map(listened, &elem(&1, 0)))
-    elements = Map.new(events, &{&1, event_channel(java, namespace, &1)})
-
-    listens =
-      listened
-      |> Enum.uniq_by(fn {event, l} -> {event, l.method.id} end)
-      |> Enum.map(fn {event, l} ->
-        Link.new("listens", l.method.id, elements[event].id, listen_attributes(l))
+    listened =
+      Enum.uniq_by(listened ++ below(java, listeners, publishers), fn {event, l} ->
+        {event, l.method.id}
       end)
 
-    publishes =
-      for {event, group} <- Enum.group_by(publishers, & &1.event),
-          {type, m, heuristic, lines} <-
-            group
-            |> Enum.map(&{"publishes", &1.method, &1.heuristic, &1.line})
-            |> merge_heuristic(),
-          do: Link.new(type, m.id, elements[event].id, use_attributes(heuristic, lines))
+    {channels, listens, publishes} = event_links(java, listened, publishers, elements)
 
     warnings =
       for(m <- undecided, do: undecided_warning(java, m)) ++
@@ -1550,7 +1564,82 @@ defmodule SdmapSpring.Analyzer do
           )
         end
 
-    {elements |> Map.values() |> Enum.sort_by(& &1.key), listens ++ publishes, warnings}
+    used = MapSet.new(listens ++ publishes, & &1.to)
+    elements = for {_key, channel} <- channels, channel.id in used, do: channel
+    facts = event_facts(java, channels, publishes, listeners, publishers, supers)
+    {Enum.sort_by(elements, & &1.key), listens ++ publishes, warnings, facts}
+  end
+
+  # The channels of the events by namespace and event class, and the
+  # links to them. A method of another source that passes its event to a
+  # publisher here (`SdmapSpring.EventFlow`) publishes in the applications
+  # that it shares with the artifact, if it shares one.
+  defp event_links(java, listened, publishers, elements) do
+    homes = SdmapSql.homes(java.artifact, elements)
+    own = Enum.map(homes, &elem(&1, 1))
+    artifacts = for %{type: "artifact"} = a <- elements, into: %{}, do: {a.source, a}
+
+    reach =
+      for source <- publishers |> Enum.map(& &1.method.source) |> Enum.uniq(), into: %{} do
+        theirs = SdmapSql.homes(Map.get(artifacts, source, java.artifact), elements)
+        shared = Enum.filter(own, &List.keymember?(theirs, &1, 1))
+        {source, if(shared == [], do: own, else: shared)}
+      end
+
+    channels =
+      for {home, namespace} <- homes,
+          event <- Enum.map(publishers, & &1.event) ++ Enum.map(listened, &elem(&1, 0)),
+          into: %{},
+          do: {{namespace, event}, event_channel(home, namespace, event)}
+
+    listens =
+      for namespace <- own, {event, l} <- listened do
+        Link.new("listens", l.method.id, channels[{namespace, event}].id, listen_attributes(l))
+      end
+
+    publishes =
+      for namespace <- own,
+          {event, group} <- Enum.group_by(publishers, & &1.event),
+          {type, m, heuristic, lines} <-
+            group
+            |> Enum.filter(&(namespace in reach[&1.method.source]))
+            |> Enum.map(&{"publishes", &1.method, &1.heuristic, &1.line})
+            |> merge_heuristic(),
+          do:
+            Link.new(
+              type,
+              m.id,
+              channels[{namespace, event}].id,
+              use_attributes(heuristic, lines)
+            )
+
+    {channels, listens, publishes}
+  end
+
+  # What the other sources need to know of the events of this one: its
+  # namespaces, its listeners with the classes above their event class,
+  # and the channels it publishes on, each with its event class, the
+  # classes above that and whether it is a declared type. Nothing in a map
+  # with one `jar` source.
+  defp event_facts(%{others: []}, _channels, _publishes, _listeners, _publishers, _supers),
+    do: nil
+
+  defp event_facts(java, channels, publishes, listeners, publishers, supers) do
+    open = for %{below: true, event: e} <- publishers, do: e
+    reached = MapSet.new(publishes, & &1.to)
+
+    %{
+      source: java.artifact.source,
+      namespaces: for({{namespace, _event}, _channel} <- channels, uniq: true, do: namespace),
+      listeners:
+        for l <- listeners do
+          {l.method.id, l.event, listen_attributes(l), Events.super_types(java, l.event)}
+        end,
+      published:
+        for {{namespace, event}, %{id: id}} <- Enum.sort(channels), id in reached do
+          {namespace, id, event, Map.fetch!(supers, event), event in open}
+        end
+    }
   end
 
   # The listeners of the classes below a class that is published as a
@@ -1574,13 +1663,13 @@ defmodule SdmapSpring.Analyzer do
     )
   end
 
-  defp event_channel(java, namespace, event) do
+  defp event_channel(home, namespace, event) do
     Element.new(
       "channel",
-      java.artifact.source,
+      home.source,
       Contract.key("spring_event", namespace, event),
       name: "spring_event " <> event,
-      parent: java.artifact.id,
+      parent: home.id,
       layers: ["messaging"],
       attributes: %{
         "contract" => Contract.attribute("message", "spring_event", namespace, event),

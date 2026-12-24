@@ -22,6 +22,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Spring events cross the border between a module and the application
+  that bundles it. The channel of an event class is an element of the
+  application, in its namespace, as tables and the start of the
+  application are; a module that several applications bundle has one in
+  each. Before, each `jar` source had its own channel for the same event
+  class, so an event that a module published did not reach the listeners
+  of the application, and the other way. A listener also hears a subclass
+  that another source of its application publishes, and as a heuristic a
+  declared type above its event class. A method that passes its event to a
+  publisher of another source publishes in its own applications only.
+  **Changed keys:** in a map with several `jar` sources, the event
+  channels of a module move to the application, and their keys carry its
+  namespace. A map with one `jar` source stays the same.
 - The class of a published event is found where the event comes from,
   from the `control_flow` of the `jar` analyzer. A method that publishes
   its parameter (a publisher of the application's own, such as an event
