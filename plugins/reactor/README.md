@@ -12,9 +12,10 @@ builds on what the `jar` analyzer found. Nothing is executed.
 
 | Plugin | Type | Does |
 |---|---|---|
-| `SdmapReactor.Analyzer` | analyzer `reactor` (requires `jar`) | Marks each chain in the attribute `steps` of the method |
+| `SdmapReactor.Analyzer` | analyzer `reactor` (requires `jar`) | Marks each chain in the attribute `steps` of the method, and says what `Mono` and `Flux` hold in the attribute `containers` of the artifact |
 
-It applies to code that calls a method of `Mono` or `Flux`. Each chain is a
+It applies to code that calls a method of `Mono` or `Flux` or names one as a
+type. Each chain is a
 step `chain` of the layer `reactor` (see the
 [data model](../../spec/docs/data-model.md#steps-of-a-control-flow)):
 

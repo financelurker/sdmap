@@ -169,7 +169,7 @@ defmodule SdmapSpring.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{ClassFile, Properties, Zip}
+  alias SdmapJavaArchive.{ClassFile, Containers, Properties, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
   alias SdmapSpec.Contract
 
@@ -219,6 +219,11 @@ defmodule SdmapSpring.Analyzer do
   # The steps of building one artifact, for the progress of the analyzer:
   # one after each analysis, so that the bar moves with the work.
   @steps 29
+
+  @containers %{
+    "org.springframework.http.ResponseEntity" => %{"holds" => "one"},
+    "org.springframework.http.HttpEntity" => %{"holds" => "one"}
+  }
   @schema_file ~r{(?:\A|/)schema(?:-[A-Za-z0-9_]+)?\.sql\z}
 
   @impl true
@@ -233,6 +238,7 @@ defmodule SdmapSpring.Analyzer do
   @impl true
   def provides,
     do: [
+      "artifact.containers",
       "artifact.spring",
       "binds",
       "carries",
@@ -382,13 +388,20 @@ defmodule SdmapSpring.Analyzer do
      %Contribution{
        elements: elements,
        links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
-       enrichments: Enum.flat_map(results, & &1.enrichments) ++ additions,
+       enrichments:
+         Enum.flat_map(results, & &1.enrichments) ++
+           additions ++ containers(input.elements),
        diagnostics:
          Enum.uniq(
            Enum.flat_map(results, & &1.diagnostics) ++
              Enum.flat_map(imported, &elem(&1, 1).diagnostics)
          )
      }}
+  end
+
+  defp containers(elements) do
+    for {id, containers} <- Enum.sort(Containers.by_artifact(elements, @containers)),
+        do: Enrichment.new(id, attributes: %{"containers" => containers})
   end
 
   # What the applications that bundle a source switch on (see

@@ -262,6 +262,7 @@
       "properties": {
         "control_flow": {"$ref": "#/$defs/control_flow"},
         "steps": {"$ref": "#/$defs/steps"},
+        "containers": {"$ref": "#/$defs/containers"},
         "ui": {"$ref": "#/$defs/ui"},
         "embedded_code": {"$ref": "#/$defs/embedded_code"},
         "diagnostics": {"$ref": "#/$defs/diagnostics"},
@@ -330,6 +331,18 @@
       },
       "if": {"properties": {"kind": {"const": "node"}}},
       "then": {"properties": {"ends": false}}
+    },
+    "containers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["holds"],
+        "additionalProperties": false,
+        "properties": {
+          "holds": {"enum": ["many", "optional", "one"]},
+          "argument": {"type": "integer", "minimum": 1, "maximum": 255}
+        }
+      }
     },
     "steps": {
       "type": "array",

@@ -129,7 +129,7 @@ strings, as are integers beyond the range of attribute values.
 
 | Type | Key | Attributes |
 |---|---|---|
-| `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version` (from its `pom.properties`, or else from Spring Boot's `META-INF/build-info.properties`), `main_class`, `start_class`, `spring_boot_version` (from the manifest) |
+| `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version` (from its `pom.properties`, or else from Spring Boot's `META-INF/build-info.properties`), `main_class`, `start_class`, `spring_boot_version` (from the manifest), `containers` |
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `bundled: false`, without `path`, `sha256` and `size`, if the artifact needs the library but does not contain it; `licenses`, as its POM names them, each with a `name`, a `url` or both; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `namespace` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`) |
@@ -170,6 +170,28 @@ all parameters, in the order of `parameters`, and is left out where the
 signature does not name every parameter (javac leaves out the parameters
 it adds to the constructor of an inner class or enum). These are the
 declared types; which types a call passes is not part of them.
+
+`containers` of an `artifact` says what the generic types that its code
+names in these attributes hold, by the name of the type, so that viewers
+can tell that a `java.util.List<com.example.Pet>` refers to many `Pet`s
+and need to know no type of a language or library:
+
+```json
+"containers": {
+  "java.util.List": {"holds": "many"},
+  "java.util.Map": {"holds": "many", "argument": 1},
+  "java.util.Optional": {"holds": "optional"},
+  "java.util.concurrent.Future": {"holds": "one"}
+}
+```
+
+`holds` is `many` (any number of values), `optional` (at most one) or
+`one`: the type only wraps a value, now or later, and says nothing about
+how many there are. `argument` is the number, from 0, of the type argument
+that is held; without it, it is the first. Each analyzer adds the types of
+its own technology that the code uses. A type that is not listed is
+no container that an analyzer knows. A `library` whose code is in the map
+from a referenced map has the `containers` of that map's artifact.
 
 `parameter_names` are the names of a method's parameters, in the order of
 `parameters`, where the class file names every one of them: compiled

@@ -36,6 +36,27 @@ defmodule SdmapUml.StructureTest do
       attributes: attributes
     }
 
+  # The artifact, with what the generic types that the code names hold.
+  defp artifact(containers) do
+    %Element{
+      id: "artifact",
+      type: "artifact",
+      key: "artifact",
+      name: "app",
+      source: "s",
+      attributes: %{"containers" => containers}
+    }
+  end
+
+  defp java do
+    artifact(%{
+      "java.util.List" => %{"holds" => "many"},
+      "java.util.Map" => %{"holds" => "many", "argument" => 1},
+      "java.util.Optional" => %{"holds" => "optional"},
+      "org.springframework.http.ResponseEntity" => %{"holds" => "one"}
+    })
+  end
+
   defp owner_world do
     owner =
       class(
@@ -76,7 +97,7 @@ defmodule SdmapUml.StructureTest do
         "generic_returns" => "java.util.Optional<a.Owner>"
       })
 
-    {[owner, status, pet, animal, find], find}
+    {[java(), owner, status, pet, animal, find], find}
   end
 
   test "a method: parameters box, every reachable class once, associations with multiplicities" do
@@ -191,7 +212,7 @@ defmodule SdmapUml.StructureTest do
         field("variable", "java.lang.Object", ["private"], "T")
       ])
 
-    s = Structure.of(holder, Structure.resolver([pet, holder], []))
+    s = Structure.of(holder, Structure.resolver([java(), pet, holder], []))
 
     assert Enum.map(s.edges, &{&1.role, &1.multiplicity}) == [
              {"byName", "0..*"},
@@ -202,6 +223,42 @@ defmodule SdmapUml.StructureTest do
            ]
 
     assert length(s.nodes) == 2
+  end
+
+  test "containers of any language unwrap; a type that none describes does not" do
+    pet = class("Zoo.Pet", "struct", [])
+
+    holder =
+      class("Zoo.Cage", "struct", [
+        field("pets", "Zoo.Herd<Zoo.Pet>"),
+        field("by_age", "Zoo.Index<Zoo.Age, Zoo.Pet>"),
+        field("guest", "Zoo.Maybe<Zoo.Pet>"),
+        field("later", "Zoo.Promise<Zoo.Pet>"),
+        field("short", "Zoo.Index<Zoo.Pet>"),
+        field("unknown", "Zoo.Rule<Zoo.Pet>")
+      ])
+
+    zoo =
+      artifact(%{
+        "Zoo.Herd" => %{"holds" => "many"},
+        "Zoo.Index" => %{"holds" => "many", "argument" => 1},
+        "Zoo.Maybe" => %{"holds" => "optional"},
+        "Zoo.Promise" => %{"holds" => "one"}
+      })
+
+    edges = fn elements ->
+      s = Structure.of(holder, Structure.resolver(elements, []))
+      Enum.map(s.edges, &{&1.role, &1.multiplicity})
+    end
+
+    assert edges.([zoo, pet, holder]) == [
+             {"pets", "0..*"},
+             {"by_age", "0..*"},
+             {"guest", "0..1"},
+             {"later", "1"}
+           ]
+
+    assert edges.([pet, holder]) == []
   end
 
   test "a class that a gRPC data type represents is shown as the message" do

@@ -189,6 +189,27 @@ defmodule SdmapSpecTest do
              )
     end
 
+    test "check what containers hold" do
+      map = example(:map)
+      [element | rest] = map["elements"]
+
+      check = fn containers ->
+        element = put_in(element, ["attributes", "containers"], containers)
+        SdmapSpec.validate(:map, %{map | "elements" => [element | rest]})
+      end
+
+      assert check.(%{"a.Map" => %{"holds" => "many", "argument" => 1}}) == :ok
+      assert check.(%{"a.Box" => %{"holds" => "one"}}) == :ok
+
+      for wrong <- [
+            %{"a.Box" => %{}},
+            %{"a.Box" => %{"holds" => "some"}},
+            %{"a.Box" => %{"holds" => "one", "argument" => -1}},
+            %{"a.Box" => %{"holds" => "one", "more" => 1}}
+          ],
+          do: assert({:error, [_ | _]} = check.(wrong))
+    end
+
     test "check the steps of a control flow" do
       map = example(:map)
       [element | rest] = map["elements"]

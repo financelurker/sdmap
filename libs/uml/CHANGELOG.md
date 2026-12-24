@@ -172,6 +172,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The classes that a structure reaches through a list, a map or a wrapper
+  come from the attribute `containers` that the analyzers write, no longer
+  from names of Java, Spring and Reactor types. A map built before it has
+  the attribute shows no associations through such types until it is built
+  again.
 - Class diagrams and data models with many lines are laid out in about
   half the time, with the same result.
 

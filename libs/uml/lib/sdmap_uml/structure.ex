@@ -29,11 +29,11 @@ defmodule SdmapUml.Structure do
   none for a plain class.
 
   **Associations.** A field's type is unwrapped to the class it refers
-  to, with a multiplicity: `List`, `Set`, `Collection`, `Iterable`,
-  `Stream`, `Flux`, arrays and `repeated` give `0..*`; a `Map` gives its
-  value type, `0..*`; `Optional` and a message field of a message give
-  `0..1`; `ResponseEntity`, `HttpEntity`, `Mono`, `CompletableFuture`,
-  `CompletionStage` and `Future` give their argument; anything else `1`.
+  to, with a multiplicity. What a generic type holds is in the attribute
+  `containers` of the artifacts and libraries of the map: `many`, as a
+  list, gives `0..*`, `optional` `0..1`, and `one`, as a wrapper, its
+  argument as it is. Arrays and `repeated` give `0..*`, a message field of
+  a message `0..1`, anything else `1`.
   A field of another data type refers to the data type its `ref` names,
   with `0..*` if `repeated`, `1` if `required` and `0..1` otherwise.
   Only types of the map become boxes: library and JDK types and type
@@ -118,9 +118,13 @@ defmodule SdmapUml.Structure do
   `grpc <full name>`, another one by its technology and the `ref` of a
   field, such as `json_schema <$id>#/$defs/line`), `{:represented, id}`
   the `data_type` that
-  represents the class with that id; `nil` where there is none.
+  represents the class with that id, `{:container, name}` what the generic
+  type `name` holds, an entry of an attribute `containers`; `nil` where
+  there is none.
   """
-  @type resolver :: ({:key, String.t()} | {:represented, String.t()} -> Element.t() | nil)
+  @type resolver ::
+          ({:key, String.t()} | {:represented, String.t()} | {:container, String.t()} ->
+             Element.t() | map() | nil)
 
   @doc "The most boxes of a structure."
   @spec max_nodes() :: pos_integer()
@@ -128,7 +132,8 @@ defmodule SdmapUml.Structure do
 
   @doc """
   A resolver over all elements and links of a map: for a key, the element
-  of type `class` or `data_type` with that key and the smallest id.
+  of type `class` or `data_type` with that key and the smallest id; for a
+  generic type, what the element with the smallest id says it holds.
   """
   @spec resolver([Element.t()], [SdmapSdk.Link.t()]) :: resolver()
   def resolver(elements, links) do
@@ -146,8 +151,11 @@ defmodule SdmapUml.Structure do
       |> Enum.sort_by(&{&1.to, &1.from})
       |> Enum.reduce(%{}, fn l, acc -> Map.put_new(acc, l.to, by_id[l.from]) end)
 
+    containers = SdmapSdk.Containers.all(elements)
+
     fn
       {:key, key} -> by_key[key]
+      {:container, name} -> containers[name]
       {:represented, id} -> represented[id]
     end
   end
@@ -286,7 +294,7 @@ defmodule SdmapUml.Structure do
 
   defp target({:java, text}, resolve) do
     with {:ok, type} <- parse(text),
-         {name, multiplicity} <- unwrap(type, nil),
+         {name, multiplicity} <- unwrap(type, nil, resolve),
          %Element{type: "unit"} = class <- resolve.({:key, name}) do
       {shown(class, resolve), multiplicity}
     else
@@ -556,37 +564,27 @@ defmodule SdmapUml.Structure do
 
   ## Types
 
-  @many ~w(java.util.List java.util.ArrayList java.util.LinkedList java.util.Set
-           java.util.HashSet java.util.LinkedHashSet java.util.TreeSet java.util.SortedSet
-           java.util.NavigableSet java.util.Collection java.util.Queue java.util.Deque
-           java.lang.Iterable java.util.Iterator java.util.stream.Stream
-           reactor.core.publisher.Flux)
-  @maps ~w(java.util.Map java.util.HashMap java.util.LinkedHashMap java.util.TreeMap
-           java.util.SortedMap java.util.NavigableMap java.util.concurrent.ConcurrentMap
-           java.util.concurrent.ConcurrentHashMap)
-  @optional ~w(java.util.Optional)
-  @wrappers ~w(org.springframework.http.ResponseEntity org.springframework.http.HttpEntity
-               reactor.core.publisher.Mono java.util.concurrent.CompletableFuture
-               java.util.concurrent.CompletionStage java.util.concurrent.Future)
-
   # The class a type refers to, with the multiplicity of the containers
   # around it.
-  defp unwrap({:type, name, args, dims}, mult) when dims > 0,
-    do: unwrap({:type, name, args, 0}, combine(mult, "0..*"))
+  defp unwrap({:type, name, args, dims}, mult, resolve) when dims > 0,
+    do: unwrap({:type, name, args, 0}, combine(mult, "0..*"), resolve)
 
-  defp unwrap({:type, name, [arg], 0}, mult) when name in @many,
-    do: unwrap(arg, combine(mult, "0..*"))
+  defp unwrap({:type, name, args, 0}, mult, resolve) do
+    with [_ | _] <- args,
+         %{"holds" => holds} = container <- resolve.({:container, name}),
+         arg when arg != nil <- Enum.at(args, container["argument"] || 0) do
+      unwrap(arg, held(holds, mult), resolve)
+    else
+      _ -> {name, mult}
+    end
+  end
 
-  defp unwrap({:type, name, [_key, value], 0}, mult) when name in @maps,
-    do: unwrap(value, combine(mult, "0..*"))
+  defp unwrap({:wildcard, :extends, type}, mult, resolve), do: unwrap(type, mult, resolve)
+  defp unwrap(_type, _mult, _resolve), do: nil
 
-  defp unwrap({:type, name, [arg], 0}, mult) when name in @optional,
-    do: unwrap(arg, combine(mult, "0..1"))
-
-  defp unwrap({:type, name, [arg], 0}, mult) when name in @wrappers, do: unwrap(arg, mult)
-  defp unwrap({:type, name, _args, 0}, mult), do: {name, mult}
-  defp unwrap({:wildcard, :extends, type}, mult), do: unwrap(type, mult)
-  defp unwrap(_type, _mult), do: nil
+  defp held("many", mult), do: combine(mult, "0..*")
+  defp held("optional", mult), do: combine(mult, "0..1")
+  defp held(_one, mult), do: mult
 
   # Multiplicities of containers inside each other: many wins, then
   # optional; none is exactly one.

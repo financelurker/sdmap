@@ -233,7 +233,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       |> Enum.flat_map(&(&1 |> File.read!() |> String.split("\n", trim: true)))
       |> Enum.map(&JSON.decode!/1)
 
-    enrichments = for l <- lines, Map.has_key?(l, "enrich"), into: %{}, do: {l["enrich"], l}
+    enrichments =
+      lines |> Enum.filter(&Map.has_key?(&1, "enrich")) |> Enum.group_by(& &1["enrich"])
 
     elements =
       for l <- lines, Map.has_key?(l, "id") do
@@ -248,15 +249,16 @@ defmodule SdmapWebmap.BrowserFixturesTest do
           attributes: l["attributes"]
         }
 
-        case enrichments[e.id] do
-          nil ->
-            e
-
-          en ->
+        for en <- Map.get(enrichments, e.id, []), reduce: e do
+          e ->
             %{
               e
               | layers: Enum.sort(Enum.uniq(e.layers ++ en["layers"])),
-                attributes: Map.merge(e.attributes, en["attributes"])
+                attributes:
+                  Map.merge(e.attributes, en["attributes"], fn
+                    "containers", old, new -> Map.merge(new, old)
+                    _key, _old, new -> new
+                  end)
             }
         end
       end

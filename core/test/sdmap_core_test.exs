@@ -389,6 +389,30 @@ defmodule SdmapCoreTest do
     end
   end
 
+  test "enrichments add containers; what contradicts them is left out", %{tmp_dir: dir} do
+    plugins = plugins() ++ [SdmapCore.Test.Boxes, SdmapCore.Test.MoreBoxes]
+
+    config =
+      write_config(dir, %{
+        "analyzers" => for(type <- ~w(fake boxes more_boxes), do: %{"type" => type})
+      })
+
+    {:ok, _} = SdmapCore.acquire(config, plugins, now: now())
+    assert {:ok, report} = SdmapCore.build(config, plugins)
+
+    assert [_ | _] =
+             found =
+             for(%{"attributes" => %{"containers" => c}} <- report.map["elements"], do: c)
+
+    assert Enum.uniq(found) == [
+             %{"a.Box" => %{"holds" => "one"}, "a.List" => %{"holds" => "many"}}
+           ]
+
+    warnings = for %{code: :conflicting_container} = d <- report.diagnostics, do: d
+    assert length(warnings) == length(found)
+    assert Enum.all?(warnings, &(&1.severity == :warning and &1.message =~ "a.Box"))
+  end
+
   test "enrichments add steps to a control flow, but none that crosses another", %{tmp_dir: dir} do
     plugins = plugins() ++ [SdmapCore.Test.Flows, SdmapCore.Test.MoreSteps]
 

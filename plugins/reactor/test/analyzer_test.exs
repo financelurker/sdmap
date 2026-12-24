@@ -15,7 +15,9 @@ defmodule SdmapReactor.AnalyzerTest do
   defp chains(input) do
     {:ok, contribution} = Analyzer.analyze(input)
     names = Map.new(input.elements, &{&1.id, &1.name})
-    for e <- contribution.enrichments, do: {names[e.element], e.attributes["steps"]}
+
+    for %{attributes: %{"steps" => steps}} = e <- contribution.enrichments,
+        do: {names[e.element], steps}
   end
 
   test "marks each chain of a Mono or Flux" do
@@ -97,12 +99,31 @@ defmodule SdmapReactor.AnalyzerTest do
              Analyzer.analyze(%{input | elements: Enum.reverse(input.elements)})
   end
 
-  test "applies only to code that calls Mono or Flux" do
+  test "applies only to code that calls Mono or Flux or names one as a type" do
     input = input()
     assert Analyzer.applies?(input)
     others = Enum.reject(input.elements, &(&1.name in ["importAll(Flux)", "pricedOrder(long)"]))
-    refute Analyzer.applies?(%{input | elements: others})
+    assert Analyzer.applies?(%{input | elements: others})
     assert chains(%{input | elements: others}) == []
+
+    neither = Enum.reject(others, &(inspect(&1.attributes) =~ "reactor.core"))
+    refute Analyzer.applies?(%{input | elements: neither})
+  end
+
+  test "says what a Mono and a Flux hold, where the code names them" do
+    input = input()
+
+    containers = fn input ->
+      {:ok, contribution} = Analyzer.analyze(input)
+      for %{attributes: %{"containers" => c}} <- contribution.enrichments, do: c
+    end
+
+    mono = %{"reactor.core.publisher.Mono" => %{"holds" => "one"}}
+    flux = %{"reactor.core.publisher.Flux" => %{"holds" => "many"}}
+    assert containers.(input) == [Map.merge(mono, flux)]
+
+    only_mono = Enum.reject(input.elements, &(inspect(&1.attributes) =~ "Flux<"))
+    assert containers.(%{input | elements: only_mono}) == [mono]
   end
 
   test "has no options" do

@@ -34,19 +34,9 @@ defmodule SdmapTools.Neutral do
     ),
     "libs/uml/lib/sdmap_uml/requests.ex" => ~w(java.),
     "libs/uml/lib/sdmap_uml/structure.ex" => ~w(
-      jakarta.persistence.Embeddable jakarta.persistence.Entity java.lang.Iterable
-      java.lang.Object java.util.ArrayList java.util.Collection java.util.Deque
-      java.util.HashMap java.util.HashSet java.util.Iterator java.util.LinkedHashMap
-      java.util.LinkedHashSet java.util.LinkedList java.util.List java.util.Map
-      java.util.NavigableMap java.util.NavigableSet java.util.Optional java.util.Queue
-      java.util.Set java.util.SortedMap java.util.SortedSet java.util.TreeMap java.util.TreeSet
-      java.util.concurrent.CompletableFuture java.util.concurrent.CompletionStage
-      java.util.concurrent.ConcurrentHashMap java.util.concurrent.ConcurrentMap
-      java.util.concurrent.Future java.util.stream.Stream javax.persistence.Embeddable
-      javax.persistence.Entity org.neo4j.ogm.annotation.NodeEntity
-      org.springframework.data.neo4j.core.schema.Node org.springframework.http.HttpEntity
-      org.springframework.http.ResponseEntity reactor.core.publisher.Flux
-      reactor.core.publisher.Mono
+      jakarta.persistence.Embeddable jakarta.persistence.Entity java.lang.Object
+      javax.persistence.Embeddable javax.persistence.Entity org.neo4j.ogm.annotation.NodeEntity
+      org.springframework.data.neo4j.core.schema.Node
     )
   }
 
