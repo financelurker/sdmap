@@ -278,7 +278,7 @@ defmodule SdmapFlyway.Analyzer do
         "dataset",
         artifact.source,
         Contract.key("sql", SdmapSql.namespace(artifact), key),
-        name: qualified(t),
+        name: t.name,
         parent: artifact.id,
         layers: ["database"],
         attributes: %{
@@ -305,7 +305,7 @@ defmodule SdmapFlyway.Analyzer do
 
   defp routine(artifact, key, r) do
     Element.new("db_routine", artifact.source, key,
-      name: qualified(r),
+      name: r.name,
       parent: artifact.id,
       layers: ["database"],
       attributes: %{
@@ -320,7 +320,7 @@ defmodule SdmapFlyway.Analyzer do
       "operation",
       artifact.source,
       Contract.key("sql", SdmapSql.namespace(artifact), key),
-      name: qualified(r),
+      name: r.name,
       parent: artifact.id,
       layers: ["database"],
       attributes: %{
@@ -350,9 +350,6 @@ defmodule SdmapFlyway.Analyzer do
         id != nil,
         do: Link.new(type, routine.id, id)
   end
-
-  defp qualified(%{schema: nil, name: name}), do: name
-  defp qualified(%{schema: schema, name: name}), do: schema <> "." <> name
 
   defp compact(map), do: map |> Enum.reject(fn {_, v} -> v in [nil, []] end) |> Map.new()
 end

@@ -69,16 +69,16 @@ defmodule SdmapCliImpactTest do
   @queries [
     ["impact", @service],
     ["impact", "POST /orders"],
-    ["impact", "kafka orders.placed", "--view", "code"],
+    ["impact", "orders.placed", "--view", "code"],
     ["impact", "shipments", "--format", "json"],
     ["impact", @service, "--limit", "2"],
     ["impact", "POST /orders", "--color", "always"],
     ["impact", @service, "--details"],
-    ["path", "POST /orders", "kafka orders.placed", "--color", "always"],
-    ["path", "POST /orders", "kafka orders.placed", "--depth", "2"],
-    ["path", "POST /orders", "kafka orders.placed"],
-    ["path", "kafka cart.checked-out", "shipments", "--format", "json"],
-    ["path", "kafka orders.placed", "POST /orders"],
+    ["path", "POST /orders", "orders.placed", "--color", "always"],
+    ["path", "POST /orders", "orders.placed", "--depth", "2"],
+    ["path", "POST /orders", "orders.placed"],
+    ["path", "cart.checked-out", "shipments", "--format", "json"],
+    ["path", "orders.placed", "POST /orders"],
     ["path", "POST /orders", "POST /orders"],
     ["impact", "component:io.sdmap.orders.inventory.Stock"],
     [
@@ -153,7 +153,7 @@ defmodule SdmapCliImpactTest do
     end
 
     assert Enum.map(result["upstream"], & &1["entry"]["name"]) == [
-             "kafka cart.checked-out",
+             "cart.checked-out",
              "POST /orders"
            ]
 
@@ -185,7 +185,7 @@ defmodule SdmapCliImpactTest do
     "impact",
     "path",
     "POST /orders",
-    "kafka orders.placed",
+    "orders.placed",
     "shipments",
     @service,
     "nope",

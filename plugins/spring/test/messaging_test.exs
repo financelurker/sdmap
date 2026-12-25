@@ -111,22 +111,20 @@ defmodule SdmapSpring.MessagingTest do
           do: {e.name, Map.delete(e.attributes, "contract"), e.layers}
 
     assert channels == [
-             {"amqp audit", %{"amqp" => %{"queue" => "audit"}}, ["messaging"]},
-             {"jms shipments", %{"jms" => %{"destination" => "shipments"}}, ["messaging"]},
-             {"jms shipments.dlq", %{"jms" => %{"destination" => "shipments.dlq"}},
+             {"audit", %{"amqp" => %{"queue" => "audit"}}, ["messaging"]},
+             {"shipments", %{"jms" => %{"destination" => "shipments"}}, ["messaging"]},
+             {"shipments.dlq", %{"jms" => %{"destination" => "shipments.dlq"}}, ["messaging"]},
+             {"${topics.returns}", %{"kafka" => %{"topic" => "${topics.returns}"}},
               ["messaging"]},
-             {"kafka ${topics.returns}", %{"kafka" => %{"topic" => "${topics.returns}"}},
-              ["messaging"]},
-             {"kafka orders", %{"kafka" => %{"topic" => "orders"}}, ["messaging"]}
+             {"orders", %{"kafka" => %{"topic" => "orders"}}, ["messaging"]}
            ]
 
     assert Enum.sort(links(c, n, "listens")) == [
-             {"org.example.AuditHandlers#audit(Ljava/lang/String;)V", "amqp audit"},
-             {"org.example.OrderListeners#created(Ljava/lang/String;)V",
-              "kafka ${topics.returns}"},
-             {"org.example.OrderListeners#created(Ljava/lang/String;)V", "kafka orders"},
-             {"org.example.OrderListeners#shipped(Ljava/lang/String;)V", "jms shipments"},
-             {"org.example.OrderListeners#shipped(Ljava/lang/String;)V", "jms shipments.dlq"}
+             {"org.example.AuditHandlers#audit(Ljava/lang/String;)V", "audit"},
+             {"org.example.OrderListeners#created(Ljava/lang/String;)V", "${topics.returns}"},
+             {"org.example.OrderListeners#created(Ljava/lang/String;)V", "orders"},
+             {"org.example.OrderListeners#shipped(Ljava/lang/String;)V", "shipments"},
+             {"org.example.OrderListeners#shipped(Ljava/lang/String;)V", "shipments.dlq"}
            ]
 
     assert roles(c, n)["org.example.OrderListeners#created(Ljava/lang/String;)V"] == ["listener"]

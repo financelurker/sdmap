@@ -181,7 +181,7 @@ defmodule SdmapSpring.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJavaArchive.{ClassFile, Containers, Properties, Zip}
+  alias SdmapJavaArchive.{ClassFile, Containers, Descriptor, Properties, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
   alias SdmapSpec.Contract
 
@@ -1222,9 +1222,9 @@ defmodule SdmapSpring.Analyzer do
     {elements, Enum.uniq(warnings)}
   end
 
-  defp table({home, ns}, address, [{f, q, t} | _] = defs) do
+  defp table({home, ns}, address, [{f, _q, t} | _] = defs) do
     Element.new("dataset", home.source, Contract.key("sql", ns, address),
-      name: q,
+      name: t.name,
       parent: home.id,
       layers: ["database"],
       attributes: %{
@@ -1538,7 +1538,7 @@ defmodule SdmapSpring.Analyzer do
            "channel",
            java.artifact.source,
            Contract.key(technology, namespace, address),
-           name: technology <> " " <> address,
+           name: address,
            parent: java.artifact.id,
            layers: ["messaging"],
            attributes:
@@ -1729,7 +1729,7 @@ defmodule SdmapSpring.Analyzer do
       "channel",
       home.source,
       Contract.key("spring_event", namespace, event),
-      name: "spring_event " <> event,
+      name: Descriptor.simple_name(event),
       parent: home.id,
       layers: ["messaging"],
       attributes: %{

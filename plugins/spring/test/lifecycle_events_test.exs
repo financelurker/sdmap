@@ -156,6 +156,21 @@ defmodule SdmapSpring.LifecycleEventsTest do
              ]
     end
 
+    test "a channel is named after the event and its aggregate, without their packages" do
+      audit = class("Audit")
+
+      saved =
+        taking(audit, "saved", "AfterSaveEvent", @p <> "Order", %{"annotations" => [@listener]})
+
+      {:ok, c} = Analyzer.analyze(jdbc_app(jdbc_app_elements() ++ [audit, saved]))
+      event = "#{@r}AfterSaveEvent<#{@p}Order>"
+
+      assert [%{name: "AfterSaveEvent<Order>", key: key}] =
+               Enum.filter(c.elements, &(&1.attributes["spring_event"]["class"] == event))
+
+      assert String.ends_with?(key, event)
+    end
+
     test "without a listener of a lifecycle event there is no channel" do
       audit = class("Audit")
       placed = method(audit, "on(#{@order})V", %{"annotations" => [@listener]})

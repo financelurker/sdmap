@@ -235,7 +235,7 @@ sdmap query find Owner
 sdmap query links "GET /owners/{id}" --direction in --depth 2
 sdmap query similar Owner
 sdmap query impact "POST /orders"
-sdmap query path "POST /orders" "kafka orders.placed"
+sdmap query path "POST /orders" orders.placed
 sdmap query aspects unit:org.example.OrderService
 ```
 

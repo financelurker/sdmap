@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Contracts have short names, as the specification asks: an event channel
+  is named after its class without the package (`OrderPlaced`,
+  `AfterSaveEvent<Order>` instead of `spring_event org.example.OrderPlaced`),
+  a messaging channel after its topic or queue without the technology
+  (`orders` instead of `kafka orders`), a table and a stored routine
+  without the schema. Keys, ids, links and the attribute `contract` are
+  unchanged.
 - A URL, a table, a resource or a part of a Cypher query belongs to the
   method that decides it: if a method takes it as a parameter, the link
   and its line are those of the caller that passes it, so that two callers

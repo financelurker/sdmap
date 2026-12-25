@@ -1219,7 +1219,7 @@ defmodule SdmapSpring.Data do
     schema = address |> String.split(".") |> Enum.drop(-1)
 
     Element.new("operation", home.source, Contract.key("sql", ns, address),
-      name: address,
+      name: address |> String.split(".") |> List.last(),
       parent: home.id,
       layers: ["database"],
       attributes: %{

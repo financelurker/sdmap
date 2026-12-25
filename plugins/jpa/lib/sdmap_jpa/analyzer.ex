@@ -1364,7 +1364,7 @@ defmodule SdmapJpa.Analyzer do
     primary_key = Enum.find_value(list, [], &if(&1.primary_key != [], do: &1.primary_key))
 
     Element.new("dataset", home.source, Contract.key("sql", ns, address),
-      name: if(first.schema, do: first.schema <> "." <> first.name, else: first.name),
+      name: first.name,
       parent: home.id,
       layers: ["database"],
       attributes: %{
@@ -1385,7 +1385,7 @@ defmodule SdmapJpa.Analyzer do
 
   defp audit_dataset(home, ns, t) do
     Element.new("dataset", home.source, Contract.key("sql", ns, t.address),
-      name: if(t.schema, do: t.schema <> "." <> t.name, else: t.name),
+      name: t.name,
       parent: home.id,
       layers: ["database"],
       attributes: %{

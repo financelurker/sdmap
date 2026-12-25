@@ -115,7 +115,7 @@ defmodule SdmapSpring.Jdbc do
     sql = %{"schema" => schema, "columns" => columns, "primary_key" => ids}
 
     Element.new("dataset", home.source, Contract.key("sql", ns, address),
-      name: Enum.join(path({schema, name}), "."),
+      name: name,
       parent: home.id,
       layers: ["database"],
       attributes: %{
