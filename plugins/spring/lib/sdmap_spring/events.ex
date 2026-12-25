@@ -738,24 +738,9 @@ defmodule SdmapSpring.Events do
         element = methods["#{class.key}##{m.name}#{m.descriptor}"],
         element != nil,
         found <-
-          Enum.flat_map(m.arguments, &published(flow, element, &1)) ++ referenced(flow, element),
+          Enum.flat_map(m.arguments, &published(flow, element, &1)),
         do: found
   end
-
-  # A method reference to a publishing method (`events::publishEvent`)
-  # publishes what it is handed. Where that is not known, it is unresolved.
-  defp referenced(flow, element) do
-    for %{"kind" => "call", "lambda" => true, "method" => key} = node <-
-          get_in(element.attributes, ["control_flow", "nodes"]) || [],
-        [owner, rest] = String.split(key, "#", parts: 2),
-        {node["receiver"] || owner, hd(String.split(rest, "("))} in @targets,
-        sites = SdmapJavaFlow.handed(flow, element, node),
-        found <- handed(element, sites, followed(sites)),
-        do: found
-  end
-
-  defp handed(_element, sites, followed) when length(followed) == length(sites), do: followed
-  defp handed(element, sites, followed), do: followed ++ [{:unresolved, element, hd(sites).line}]
 
   defp followed(sites) do
     for %{class: class} = s <- sites, class != nil and class not in @unspecific do
@@ -818,7 +803,7 @@ defmodule SdmapSpring.Events do
   # says nothing either, the classes that the open places guess.
   defp published(flow, element, argument) do
     node = Java.call_node(element, argument)
-    sites = if node, do: SdmapJavaFlow.sites(flow, element, node, 0), else: []
+    sites = if node, do: SdmapJavaFlow.given(flow, element, node), else: []
     followed = followed(sites)
 
     if followed != [] and length(followed) == length(sites),

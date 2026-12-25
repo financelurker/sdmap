@@ -128,11 +128,14 @@ defmodule SdmapJavaArchive.ClassFile do
   parameter), or `nil`. The instructions are read in order, without
   following jumps, so it is a heuristic. `occurrence` counts the calls of
   the same method before this one in the method (from 0), as in
-  `call_site/0`.
+  `call_site/0`. A method reference (`em::persist`) counts as a call with
+  `lambda: true`, `occurrence` then counts the references to the method,
+  and the type is that of the objects it is handed.
   """
   @type argument :: %{
           call: {String.t(), String.t(), String.t()},
           occurrence: non_neg_integer(),
+          lambda: boolean(),
           type: {:exact | :declared, String.t()} | nil
         }
 
@@ -659,7 +662,7 @@ defmodule SdmapJavaArchive.ClassFile do
 
     arguments =
       case Map.fetch(m.attrs, "Code") do
-        {:ok, code} -> arguments(code, pool, class, m.descriptor, "static" in access, targets)
+        {:ok, code} -> arguments(code, {pool, bootstrap}, class, m, "static" in access, targets)
         :error -> []
       end
 
@@ -1150,6 +1153,7 @@ defmodule SdmapJavaArchive.ClassFile do
         {%{
            targets: targets,
            sam: sam_descriptor(pool, ref, args),
+           handed: method_type(pool, Enum.at(args, 2)),
            concat: concat(pool, ref, args)
          }, rest}
       end)
@@ -1163,15 +1167,21 @@ defmodule SdmapJavaArchive.ClassFile do
   defp sam_descriptor(pool, bsm, [first | _]) do
     with {:ok, {:method_handle, 6, ref}} <- Map.fetch(pool, bsm),
          {"java.lang.invoke.LambdaMetafactory", name, _} when name in @metafactories <-
-           member_ref(pool, ref),
-         {:ok, {:method_type, d}} <- Map.fetch(pool, first) do
-      utf8(pool, d)
+           member_ref(pool, ref) do
+      method_type(pool, first)
     else
       _ -> nil
     end
   end
 
   defp sam_descriptor(_pool, _bsm, []), do: nil
+
+  defp method_type(pool, i) do
+    case Map.fetch(pool, i) do
+      {:ok, {:method_type, d}} -> utf8(pool, d)
+      _ -> nil
+    end
+  end
 
   # For StringConcatFactory: `{recipe, constants}`, the recipe nil for
   # `makeConcat` (every argument in order); nil for other bootstrap methods.
@@ -1302,16 +1312,16 @@ defmodule SdmapJavaArchive.ClassFile do
   # attribute (see `t:argument/0`). One pass over the instructions holds
   # the type that the previous instruction pushed (`top`) and the types
   # stored in local variables; jumps are not followed.
-  defp arguments(code, pool, class, descriptor, static?, targets) do
+  defp arguments(code, constants, class, m, static?, targets) do
     if MapSet.size(targets) == 0,
       do: [],
-      else: scan_arguments(code, pool, class, descriptor, static?, targets)
+      else: scan_arguments(code, constants, class, m.descriptor, static?, targets)
   end
 
   defp scan_arguments(
          <<_stack::16, _locals::16, len::32, code::binary-size(len), n::16,
            _table::binary-size(n * 8), acount::16, rest::binary>>,
-         pool,
+         {pool, bootstrap},
          class,
          descriptor,
          static?,
@@ -1321,6 +1331,7 @@ defmodule SdmapJavaArchive.ClassFile do
 
     ctx = %{
       pool: pool,
+      bootstrap: bootstrap,
       targets: targets,
       params: parameter_slots(class, descriptor, static?),
       variables: local_variables(Map.get(attrs, "LocalVariableTable"), pool)
@@ -1330,7 +1341,7 @@ defmodule SdmapJavaArchive.ClassFile do
     argument_scan(code, 0, ctx, state).found |> Enum.reverse()
   end
 
-  defp scan_arguments(_code, _pool, _class, _descriptor, _static?, _targets),
+  defp scan_arguments(_code, _constants, _class, _descriptor, _static?, _targets),
     do: fail(:invalid_bytecode)
 
   # The declared types of the parameters by slot (`this` in slot 0 of an
@@ -1433,8 +1444,26 @@ defmodule SdmapJavaArchive.ClassFile do
       <<op, i::16, _::binary>> when op in 0xB6..0xB9 ->
         invoke(ctx, state, member_ref(ctx.pool, i))
 
+      <<0xBA, i::16, _::binary>> ->
+        state |> refer(ctx, i) |> push(nil)
+
       _ ->
         push(state, nil)
+    end
+  end
+
+  # A method reference to one of the targets, with the type of what it is
+  # handed: the last parameter of the interface method, with its type
+  # arguments in place (the third argument of LambdaMetafactory).
+  defp refer(state, ctx, i) do
+    case lambda_targets(ctx.pool, i, ctx.bootstrap) do
+      [{call, _kind}] ->
+        {:ok, {:invokedynamic, bsm, _nt}} = Map.fetch(ctx.pool, i)
+        handed = parameter_descriptors(ctx.bootstrap[bsm].handed || "")
+        found(state, ctx, call, true, handed |> List.last("") |> reference_type() |> declared())
+
+      _ ->
+        state
     end
   end
 
@@ -1470,16 +1499,18 @@ defmodule SdmapJavaArchive.ClassFile do
   end
 
   defp invoke(ctx, state, {class, name, descriptor} = call) do
-    n = Map.get(state.seen, call, 0)
-    state = %{state | seen: Map.put(state.seen, call, n + 1)}
-
-    state =
-      if MapSet.member?(ctx.targets, {class, name}),
-        do: %{state | found: [%{call: call, occurrence: n, type: state.top} | state.found]},
-        else: state
-
     top = if name == "<init>", do: {:exact, class}, else: declared(return_type(descriptor))
-    push(state, top)
+    state |> found(ctx, call, false, state.top) |> push(top)
+  end
+
+  defp found(state, ctx, {class, name, _} = call, lambda?, type) do
+    n = Map.get(state.seen, {call, lambda?}, 0)
+    state = %{state | seen: Map.put(state.seen, {call, lambda?}, n + 1)}
+    argument = %{call: call, occurrence: n, lambda: lambda?, type: type}
+
+    if MapSet.member?(ctx.targets, {class, name}),
+      do: %{state | found: [argument | state.found]},
+      else: state
   end
 
   ## Copies
@@ -2131,7 +2162,8 @@ defmodule SdmapJavaArchive.ClassFile do
   # site's descriptor; [] otherwise.
   defp lambda_implementation(pool, i, bootstrap) do
     with {:ok, {:invokedynamic, bsm, nt}} <- Map.fetch(pool, i),
-         %{targets: [{target, _kind} | _], sam: sam} when is_binary(sam) <- bootstrap[bsm],
+         %{sam: sam} when is_binary(sam) <- bootstrap[bsm],
+         [{target, _kind} | _] <- lambda_targets(pool, i, bootstrap),
          {:ok, {:name_and_type, n, d}} <- Map.fetch(pool, nt),
          {:ok, {_params, interface}} <- Descriptor.method(utf8(pool, d)) do
       [{target, {interface, utf8(pool, n), sam}}]
@@ -2142,13 +2174,29 @@ defmodule SdmapJavaArchive.ClassFile do
 
   defp lambda_targets(pool, i, bootstrap) do
     case Map.fetch(pool, i) do
-      {:ok, {:invokedynamic, bsm, _nt}} ->
-        bootstrap |> Map.get(bsm, %{targets: []}) |> Map.get(:targets)
+      {:ok, {:invokedynamic, bsm, nt}} ->
+        targets = bootstrap |> Map.get(bsm, %{targets: []}) |> Map.get(:targets)
+        Enum.map(targets, &on_receiver(&1, pool, nt))
 
       _ ->
         fail(:invalid_constant_reference)
     end
   end
+
+  # A method reference on an object (`repository::save`) names the class of
+  # the object, the first captured value, as a call on it does. Compilers
+  # before Java 23 name the class that declares the method instead.
+  defp on_receiver({{_class, name, descriptor}, kind} = target, pool, nt)
+       when kind in [:virtual, :interface] do
+    with {:ok, {:name_and_type, _n, d}} <- Map.fetch(pool, nt),
+         ["L" <> _ = receiver | _] <- parameter_descriptors(utf8(pool, d)) do
+      {{reference_type(receiver), name, descriptor}, kind}
+    else
+      _ -> target
+    end
+  end
+
+  defp on_receiver(target, _pool, _nt), do: target
 
   # The class constants of the sequence, in code order, once each.
   defp class_constants(sequence), do: for({:class, name} <- sequence, uniq: true, do: name)

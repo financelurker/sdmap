@@ -43,4 +43,12 @@ public class Purchases {
     public void clear() {
         template.deleteAll(Order.class);
     }
+
+    public void open() {
+        put(new Order());
+    }
+
+    private void put(Object aggregate) {
+        template.insert(aggregate);
+    }
 }

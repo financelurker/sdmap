@@ -42,6 +42,19 @@ defmodule SdmapJavaArchive.ArgumentsTest do
            ]
   end
 
+  test "a method reference is a call that gets what it is handed, on the class of its object" do
+    owners = "io.sdmap.flow.Arguments$Owners"
+    {:ok, c} = ClassFile.parse(class("Arguments"), arguments: [@sink, {owners, "add"}])
+    method = fn name -> Enum.find(c.methods, &(&1.name == name)) end
+
+    assert [%{occurrence: 0, lambda: true, type: {:declared, "io.sdmap.flow.Owner"}}] =
+             method.("references").arguments
+
+    # Compilers before Java 23 name java.util.List, which declares `add`.
+    assert [%{call: {^owners, "add", _}, lambda: true}] = method.("inherited").arguments
+    assert [{{^owners, "add", _}, _}] = method.("inherited").lambdas
+  end
+
   test "names the call" do
     {:ok, c} = ClassFile.parse(class("Arguments"), arguments: [@sink])
     m = Enum.find(c.methods, &(&1.name == "variables"))

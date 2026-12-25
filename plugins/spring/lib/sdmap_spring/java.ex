@@ -327,7 +327,10 @@ defmodule SdmapSpring.Java do
   `control_flow`, as recorded by the `jar` analyzer, or `nil` if the
   method has no control flow, it was cut short, or it holds no line.
   """
-  @spec call_line(Element.t(), SdmapJavaArchive.ClassFile.call_site()) :: pos_integer() | nil
+  @spec call_line(
+          Element.t(),
+          SdmapJavaArchive.ClassFile.call_site() | SdmapJavaArchive.ClassFile.argument()
+        ) :: pos_integer() | nil
   def call_line(method, site) do
     case call_node(method, site) do
       %{"line" => line} when is_integer(line) and line > 0 -> line
@@ -337,11 +340,21 @@ defmodule SdmapSpring.Java do
 
   @doc """
   The `call` node of the method's `control_flow` that stands for a call
-  site, or `nil` (see `call_line/2`).
+  site, or an argument of `t:SdmapJavaArchive.ClassFile.argument/0`, or
+  `nil` (see `call_line/2`).
   """
-  @spec call_node(Element.t(), SdmapJavaArchive.ClassFile.call_site()) :: map() | nil
-  def call_node(method, %{call: call, occurrence: occurrence}),
-    do: method |> calls_of(call) |> Enum.reject(& &1["lambda"]) |> Enum.at(occurrence)
+  @spec call_node(
+          Element.t(),
+          SdmapJavaArchive.ClassFile.call_site() | SdmapJavaArchive.ClassFile.argument()
+        ) :: map() | nil
+  def call_node(method, %{call: call, occurrence: occurrence} = site) do
+    lambda? = Map.get(site, :lambda, false)
+
+    method
+    |> calls_of(call)
+    |> Enum.filter(&(Map.get(&1, "lambda", false) == lambda?))
+    |> Enum.at(occurrence)
+  end
 
   @doc """
   The source lines of the calls of a method (class and name, with or

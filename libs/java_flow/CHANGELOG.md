@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   branches, lambdas, results, fields, collections, interfaces and callers.
 - `SdmapJavaFlow.Texts.placed/5`: what the texts of a call say, each with
   the method that decides it and the line there.
+- `SdmapJavaFlow.objects/5`: the objects that a call or a method reference
+  is given, of the classes that an analyzer asks for, with the types that
+  the code declares where it does not create them.
 - `SdmapJavaFlow`: the classes of the objects that code passes to a call or
   returns. Moved from the Spring analyzer, which used it for the events of
   `publishEvent` only, so that every analyzer of Java code can use it.

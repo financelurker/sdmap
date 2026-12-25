@@ -76,6 +76,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A method reference on an object (`repository::save`) calls the method on
+  the class of the object, as a call on it does. Compilers before Java 23
+  name the class that declares the method, so the repository was missing.
 - Control flows show string constants as Java writes them (`"open"`, cut
   after 200 characters) in conditions, the data flow and the `arguments`
   of a call; before, they stood as `"…"`.

@@ -42,4 +42,17 @@ public class Arguments {
   public boolean supports(Class<?> type) {
     return Owner.class.isAssignableFrom(type) || type == NotFound.class || type == int.class;
   }
+
+  /** A method reference, handed owners; its object is a field. */
+  public void references(java.util.List<Owner> owners) {
+    owners.forEach(sink::accept);
+  }
+
+  /** A method that the interface of the object inherits. */
+  public void inherited(java.util.List<Owner> owners, Owners known) {
+    owners.forEach(known::add);
+  }
+
+  /** Inherits its methods. */
+  public interface Owners extends java.util.List<Owner> {}
 }

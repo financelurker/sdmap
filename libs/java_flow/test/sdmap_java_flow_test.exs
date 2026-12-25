@@ -411,6 +411,39 @@ defmodule SdmapJavaFlowTest do
     assert sites([a, kept], kept) == [{"A#kept()V", nil, nil, false}]
   end
 
+  test "objects of the classes that count, by what the code creates or declares" do
+    a = class("A")
+    store = publisher(a, "store(Ljava/lang/Object;)V")
+    first = passing(a, "first()V", store, "Placed", 3)
+    other = passing(a, "other()V", store, "Other", 4)
+
+    typed = method(a, "typed(Lio/sdmap/flow/Paid;)V", [call(store.key, [parameter()], %{})])
+    typed = put_in(typed.attributes["parameters"], [@p <> "Paid"])
+
+    objects = fn elements, type ->
+      java = index(elements)
+      callers = %{store.id => for(%{type: "function"} = m <- elements, m != store, do: m.id)}
+      [node] = store.attributes["control_flow"]["nodes"]
+      known? = &(&1 in [@p <> "Placed", @p <> "Paid"])
+
+      {found, all?} =
+        java
+        |> SdmapJavaFlow.context(callers)
+        |> SdmapJavaFlow.objects(store, node, type, known?)
+
+      {for(s <- found, do: {s.method, s.class, s.sure}), all?}
+    end
+
+    placed = {first, @p <> "Placed", true}
+    paid = {typed, @p <> "Paid", false}
+    assert objects.([a, store, first, typed], nil) == {[placed, paid], true}
+    assert objects.([a, store, first, other], nil) == {[placed], false}
+
+    # Where the code before the call shows such a class, callers do not add to it.
+    assert objects.([a, store, first], {:declared, @p <> "Paid"}) ==
+             {[{store, @p <> "Paid", false}], true}
+  end
+
   test "a lambda that publishes its parameter gets the elements, or the value it captures" do
     a = class("A")
     this = %{"this" => true}

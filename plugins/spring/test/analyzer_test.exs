@@ -1349,7 +1349,42 @@ defmodule SdmapSpring.AnalyzerTest do
 
       # The service itself reads and writes only by its own SQL (heuristic).
       assert for({"OrderService#" <> _, _, attributes} <- reads ++ writes, do: attributes)
-             |> Enum.all?(&(&1 == %{"heuristic" => true}))
+             |> Enum.all?(&(&1["heuristic"] == true))
+    end
+
+    test "method references, and objects that other methods pass, write their entity's table" do
+      input = shop_with_tables()
+      writes = input |> analyze() |> data_links(input, "writes")
+
+      persisted = lifecycle(["io.sdmap.shop.catalog.Tag"], ["persist"])
+      list = "(Ljava/util/List;)V"
+
+      assert for(
+               {"TagImport#" <> method, table, attributes} <- writes,
+               do: {method, table, attributes}
+             )
+             |> Enum.sort() == [
+               {"each" <> list, "tag", Map.put(persisted, "heuristic", true)},
+               {"either(Z)V", "product",
+                Map.put(
+                  lifecycle(["io.sdmap.shop.catalog.Gadget"], ["persist"]),
+                  "heuristic",
+                  true
+                )},
+               # With the tables of the product's collections.
+               {"either(Z)V", "product_images", %{"heuristic" => true}},
+               {"either(Z)V", "product_tag", %{"heuristic" => true}},
+               {"either(Z)V", "tag", persisted},
+               {"first()V", "tag", persisted},
+               {"persistAll" <> list, "tag", Map.put(persisted, "heuristic", true)}
+             ]
+
+      # `given.forEach(tags::save)` calls the repository's method.
+      calls = for l <- input.links, l.type == "calls", do: {l.from, l.to}
+      by_key = Map.new(input.elements, &{&1.key, &1.id})
+      save = "io.sdmap.shop.catalog.TagRepository#save(Ljava/lang/Object;)Ljava/lang/Object;"
+      assert {by_key["io.sdmap.shop.catalog.TagImport#saveAll" <> list], by_key[save]} in calls
+      assert Enum.any?(writes, &match?({"TagRepository#save(" <> _, "tag", _}, &1))
     end
 
     test "an access found at a call in the code has the line of the call" do
@@ -1776,7 +1811,9 @@ defmodule SdmapSpring.AnalyzerTest do
 
       # @EnableJpaRepositories(repositoryBaseClass = OrderRepositoryBase.class):
       # em.refresh(entity), an assembled update and its own findById.
-      assert {service <> "reload(Lio/sdmap/shop/order/PurchaseOrder;)V", "shop.orders", h} in reads
+      loaded = Map.put(lifecycle(@order, ["load"]), "heuristic", true)
+
+      assert {service <> "reload(Lio/sdmap/shop/order/PurchaseOrder;)V", "shop.orders", loaded} in reads
       assert {service <> "archiveAll()I", "shop.orders", h} in writes
 
       assert {service <> "require(J)Lio/sdmap/shop/order/PurchaseOrder;", "shop.orders", h} in reads
@@ -1805,9 +1842,14 @@ defmodule SdmapSpring.AnalyzerTest do
       h = %{"heuristic" => true}
       facade = "CatalogFacade#"
 
-      # GenericDao<T>: em.find(type, id) and em.persist(entity); TagDao binds Tag.
+      # GenericDao<T>: em.find(type, id) and em.persist(entity); TagDao binds
+      # Tag, which is also what the caller passes.
       assert {facade <> "tag(Ljava/lang/Long;)Lio/sdmap/shop/catalog/Tag;", "tag", h} in reads
-      assert {facade <> "keepTag(Lio/sdmap/shop/catalog/Tag;)V", "tag", h} in writes
+
+      persisted =
+        Map.put(lifecycle(["io.sdmap.shop.catalog.Tag"], ["persist"]), "heuristic", true)
+
+      assert {facade <> "keepTag(Lio/sdmap/shop/catalog/Tag;)V", "tag", persisted} in writes
 
       # EntityService<K, E> over a JpaRepository<E, K>, called through an
       # interface that its subclass, bound to Product, implements.
