@@ -61,6 +61,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A file belongs to the method that decides its path: if a method takes
+  the path as a parameter, the link and its line are those of the caller
+  that passes it, so that two callers of one helper no longer share their
+  files. What the method says itself stays with it.
 - Renamed the Mix application `sdm_java_io` to `sdmap_java_io` and its modules from
   `SdmJavaIo` to `SdmapJavaIo`.
 

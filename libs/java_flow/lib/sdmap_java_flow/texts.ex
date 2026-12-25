@@ -108,12 +108,111 @@ defmodule SdmapJavaFlow.Texts do
   def trace(ctx, method, value) do
     at = %{method: method, arguments: nil, levels: @max_levels, room: nil, seen: [method.id]}
 
-    ctx
-    |> expand(value, at)
-    |> Enum.map(&plain/1)
-    |> Enum.uniq()
-    |> Enum.sort()
+    texts(ctx, value, at)
   end
+
+  defp texts(ctx, value, at),
+    do: ctx |> expand(value, at) |> Enum.map(&plain/1) |> Enum.uniq() |> Enum.sort()
+
+  @doc """
+  What the texts of `value` say, each with the method that decides it and
+  the line there: `read` gives what an analyzer makes of a text, such as
+  the table of a statement, and `line` is that of the call that takes the
+  value.
+
+      List<String> read(String file) { return Files.readAllLines(Path.of(file)); }
+      List<String> orders() { return read("orders.csv"); }
+
+  `orders` decides the file here, so it belongs to its call of `read`.
+  What a method says whatever its callers pass stays with it, and so does
+  what no caller decides. A lambda stands for the code that it is part of.
+  """
+  @spec placed(
+          context(),
+          Element.t(),
+          pos_integer() | nil,
+          TextFlow.value(),
+          ([Addresses.part()] -> [fact])
+        ) :: [{Element.t(), pos_integer() | nil, fact}]
+        when fact: term()
+  def placed(ctx, method, line, value, read) do
+    at = %{method: method, arguments: nil, levels: @max_levels, room: nil, seen: [method.id]}
+    found = places(ctx, value, at, {method, line}, [])
+    texts = for {text, places} <- found, t <- [text | Enum.flat_map(places, &elem(&1, 1))], do: t
+    facts = texts |> Enum.uniq() |> Map.new(&{&1, read.(&1)})
+
+    for {text, [{own, _} | _] = places} <- found, fact <- facts[text], uniq: true do
+      # The places from the call up; the first whose own texts say it.
+      {{place, line}, _} =
+        Enum.find(places, {own, []}, fn {_, texts} -> Enum.any?(texts, &(fact in facts[&1])) end)
+
+      {place, line, fact}
+    end
+    |> Enum.sort_by(fn {place, line, fact} -> {place.id, line || 0, fact} end)
+  end
+
+  # Each text with the places that it came through, from the call up, each
+  # with the texts that it gives without its callers. The last one gives
+  # the text.
+  defp places(ctx, value, at, place, below) do
+    for value <- alternatives(value), found <- place(ctx, value, at, place, below), do: found
+  end
+
+  defp place(ctx, value, at, place, below) do
+    # What it says here is followed as far as from the call itself.
+    here = %{at | levels: @max_levels, room: nil, seen: [at.method.id]}
+    own = texts(ctx, value, %{here | arguments: fn _ -> nil end})
+    path = [{place, own} | below]
+    calls = if takes?(value), do: calls(ctx, at.method), else: []
+    room = room(at, calls)
+
+    above =
+      for {caller, arguments, line} <- calls,
+          room > 0,
+          inside = enter(at, caller, caller.id),
+          inside != nil,
+          place = if(lambda?(at.method), do: place, else: {caller, line}),
+          passed = substitute(value, arguments),
+          found <- places(ctx, passed, %{inside | room: room}, place, path),
+          do: found
+
+    if above == [], do: for(text <- own, do: {text, Enum.reverse(path)}), else: above
+  end
+
+  # The values of the branches, so that one that no caller passes is told
+  # apart from one that they do.
+  defp alternatives(value) do
+    Enum.reduce(value, [[]], fn part, done ->
+      options = with {:one_of, values} <- part, do: Enum.flat_map(values, &alternatives/1)
+      options = if is_list(options), do: options, else: [[part]]
+      for {d, v} <- pairs(done, options), uniq: true, do: Addresses.join(d, v)
+    end)
+  end
+
+  defp lambda?(method), do: String.contains?(method.key, "#lambda$")
+
+  # Whether a value has a parameter of the method somewhere in it.
+  defp takes?({:parameter, _}), do: true
+  defp takes?(part) when is_tuple(part), do: part |> Tuple.to_list() |> takes?()
+  defp takes?(parts) when is_list(parts), do: Enum.any?(parts, &takes?/1)
+  defp takes?(_other), do: false
+
+  # The value with what a call passes in place of the parameters.
+  defp substitute(nil, _arguments), do: nil
+
+  defp substitute(value, arguments) do
+    value
+    |> Enum.flat_map(fn
+      {:parameter, i} -> Enum.at(arguments, i) || [:unknown]
+      {kind, values} when kind in [:one_of, :list] -> [{kind, each(values, arguments)}]
+      {kind, value} when kind in [:element, :called] -> [{kind, substitute(value, arguments)}]
+      {kind, member, passed} -> [{kind, member, each(passed, arguments)}]
+      part -> [part]
+    end)
+    |> then(&Addresses.join([], &1))
+  end
+
+  defp each(values, arguments), do: Enum.map(values, &substitute(&1, arguments))
 
   # A collection or a lambda is no text.
   defp plain(value) do
@@ -246,11 +345,13 @@ defmodule SdmapJavaFlow.Texts do
   ## Callers
 
   defp passed(ctx, index, at) do
-    all = cached(ctx, {:calls, at.method.id}, fn -> calls(ctx, at.method) end)
-    calls = for {caller, arguments} <- all, value = Enum.at(arguments, index), do: {caller, value}
-    # What is left of `@max_wide` for the levels above these callers; the
-    # callers of the method itself (no `room` yet) do not count.
-    room = if at.room, do: div(at.room, max(length(calls), 1)), else: @max_wide
+    calls =
+      for {caller, arguments, _line} <- calls(ctx, at.method),
+          value = Enum.at(arguments, index),
+          uniq: true,
+          do: {caller, value}
+
+    room = room(at, calls)
 
     values =
       for {caller, value} <- calls,
@@ -264,20 +365,48 @@ defmodule SdmapJavaFlow.Texts do
     found(values)
   end
 
-  # The arguments of each call of the method, or of one further up that it
-  # overrides, by the methods that the map has as their callers.
-  defp calls(ctx, method) do
+  # What is left of `@max_wide` for the levels above these callers; the
+  # callers of the method itself (no `room` yet) do not count.
+  defp room(%{room: nil}, _calls), do: @max_wide
+  defp room(at, calls), do: div(at.room, max(length(calls), 1))
+
+  # The arguments and line of each call of the method, or of one further up
+  # that it overrides, by the methods that the map has as their callers.
+  defp calls(ctx, method),
+    do: cached(ctx, {:calls, method.id}, fn -> find_calls(ctx, method) end)
+
+  defp find_calls(ctx, method) do
     methods = [method | Classes.overridden(ctx.java, method)]
     ids = for m <- methods, id <- Map.get(ctx.callers, m.id, []), uniq: true, do: id
 
     for id <- Enum.sort(ids),
         %Element{type: "function"} = caller <- [ctx.by_id[id]],
         %{calls: calls, lambdas: lambdas} <- [flow(ctx, caller)],
-        %{call: call, arguments: arguments} <- calls ++ lambdas,
+        %{call: call, arguments: arguments} = site <- calls ++ lambdas,
         Enum.any?(methods, &names?(ctx, call, &1)),
         uniq: true,
-        do: {caller, arguments}
+        do: {caller, arguments, line(caller, call, site[:occurrence])}
   end
+
+  # The line of a call, or of a lambda (no `occurrence`), as the control
+  # flow of the method has it. A node names the method where it is
+  # declared, and as `receiver` the class that it is called on.
+  defp line(method, {class, name, descriptor}, occurrence) do
+    nodes =
+      for %{"kind" => "call", "method" => key} = node <- nodes(method.attributes["control_flow"]),
+          [owner, signature] = String.split(key, "#", parts: 2),
+          signature == name <> descriptor and (node["receiver"] || owner) == class,
+          node["lambda"] != nil == (occurrence == nil),
+          do: node
+
+    case Enum.at(nodes, occurrence || 0) do
+      %{"line" => line} when is_integer(line) and line > 0 -> line
+      _ -> nil
+    end
+  end
+
+  defp nodes(%{"nodes" => nodes}) when is_list(nodes), do: nodes
+  defp nodes(_none), do: []
 
   # Whether a call names the method: in its class, or in one below that
   # inherits it.

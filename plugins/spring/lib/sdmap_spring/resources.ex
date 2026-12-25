@@ -89,14 +89,14 @@ defmodule SdmapSpring.Resources do
           site <- CodeValues.followed(context, method, m).addresses,
           {access, value} <- access(site),
           value != nil,
-          traced <- CodeValues.trace(context, method, value),
-          text = Addresses.render(traced, &CodeValues.field_text(context, &1)),
-          {resolved, sources} <- resolve(values, text),
-          target <- target(resolved, index),
+          line = Java.call_line(method, site),
+          read = &targets_of(&1, context, values, index),
+          {place, line, {target, sources}} <-
+            CodeValues.placed(context, method, line, value, read),
           do: %{
-            method: method,
+            method: place,
             access: access,
-            line: Java.call_line(method, site),
+            line: line,
             target: target,
             sources: sources
           }
@@ -123,6 +123,13 @@ defmodule SdmapSpring.Resources do
     do: [{:write, receiver}]
 
   defp access(_site), do: []
+
+  defp targets_of(traced, context, values, index) do
+    for {resolved, sources} <-
+          resolve(values, Addresses.render(traced, &CodeValues.field_text(context, &1))),
+        target <- target(resolved, index),
+        do: {target, sources}
+  end
 
   defp resolve(values, text) do
     case ConfigValues.resolve(values, text) do

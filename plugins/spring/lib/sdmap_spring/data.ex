@@ -791,12 +791,15 @@ defmodule SdmapSpring.Data do
   # method has it.
   defp at(access, site) do
     method = elem(access, 1)
+    at_line(access, is_map(method) and Java.call_line(method, site))
+  end
 
-    case {access, is_map(method) and Java.call_line(method, site)} do
-      {{type, _, table, attrs}, line} when is_map(attrs) and is_integer(line) ->
+  defp at_line(access, line) do
+    case {access, line} do
+      {{type, method, table, attrs}, line} when is_map(attrs) and is_integer(line) ->
         {type, method, table, Map.put(attrs, "lines", [line])}
 
-      {{:requests, _, routine, kind, lines}, line} when is_integer(line) ->
+      {{:requests, method, routine, kind, lines}, line} when is_integer(line) ->
         {:requests, method, routine, kind, [line | lines]}
 
       _ ->
@@ -888,16 +891,18 @@ defmodule SdmapSpring.Data do
   defp jdbc_targets,
     do: for(t <- @jdbc_templates, n <- @jdbc_methods, do: {t, n}) ++ [{@jdbc_client, "sql"}]
 
-  # The texts of a query that the code assembles, with its parameters
-  # followed through the code (`SdmapSpring.CodeValues.trace/3`) and
-  # unknown parts as `{}`; none without a constant part.
-  defp assembled_texts(ctx, element, value) do
-    ctx.values
-    |> CodeValues.trace(element, value)
-    |> Enum.filter(&Addresses.anchored?/1)
-    |> Enum.map(&Addresses.render(&1, fn _ -> nil end))
-    |> Enum.uniq()
+  # What `read` finds in the texts of a query that the code assembles, with
+  # the method that decides it and the line there
+  # (`SdmapSpring.CodeValues.placed/5`). Unknown parts are `{}`; a text
+  # without a constant part says nothing.
+  defp assembled(ctx, element, site, value, read) do
+    line = Java.call_line(element, site)
+    CodeValues.placed(ctx.values, element, line, value, &query_facts(&1, read))
   end
+
+  defp query_facts(text, read),
+    do:
+      if(Addresses.anchored?(text), do: read.(Addresses.render(text, fn _ -> nil end)), else: [])
 
   # Calls of a repository's methods that it does not declare itself: by
   # what the method of a custom base class does (`SdmapSpring.RepositoryBase`,
@@ -953,25 +958,26 @@ defmodule SdmapSpring.Data do
 
   defp jdbc_queries(ctx, m, element) do
     for site <- ClassFile.call_sites(m, jdbc_targets()),
-        sql <- jdbc_texts(ctx, m, element, site),
-        uses = SdmapSql.uses(sql),
-        {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
-        path <- paths,
-        table = table(ctx.datasets, path),
-        table != nil,
+        value = jdbc_text(EntityManager.assembled(m, site), site.strings),
+        {place, line, {type, table}} <-
+          assembled(ctx, element, site, value, &jdbc_tables(ctx, &1)),
         uniq: true,
-        do: at({type, element, table, %{"heuristic" => true}}, site)
+        do: at_line({type, place, table, %{"heuristic" => true}}, line)
   end
 
   # The SQL of a JDBC call: what the code assembles, else a constant of
   # the statement.
-  defp jdbc_texts(ctx, m, element, site) do
-    case {EntityManager.assembled(m, site), site.strings} do
-      {[{:text, sql}], _} -> [sql]
-      {[_ | _] = value, _} -> assembled_texts(ctx, element, value)
-      {_, [sql | _]} -> [sql]
-      _ -> []
-    end
+  defp jdbc_text([_ | _] = value, _strings), do: value
+  defp jdbc_text(_value, strings), do: for(sql <- Enum.take(strings, 1), do: {:text, sql})
+
+  defp jdbc_tables(ctx, sql) do
+    uses = SdmapSql.uses(sql)
+
+    for {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
+        path <- paths,
+        table = table(ctx.datasets, path),
+        table != nil,
+        do: {type, table}
   end
 
   # Access, access whose entity the class does not know, calls, and the
@@ -1037,10 +1043,23 @@ defmodule SdmapSpring.Data do
   defp jpa_access(true, ctx, m, element) do
     m
     |> EntityManager.uses()
-    |> Enum.flat_map(fn {use, site} ->
-      ctx |> jpa_use(element, use, site.call) |> Enum.uniq() |> Enum.map(&at(&1, site))
+    |> Enum.flat_map(fn
+      {{:assembled, value, native?}, site} -> assembled_query(ctx, element, site, value, native?)
+      {use, site} -> ctx |> jpa_use(element, use, site.call) |> Enum.map(&at(&1, site))
     end)
     |> Enum.uniq()
+  end
+
+  # An assembled query is no source of projections: its selection may be
+  # one of its unknown parts.
+  defp assembled_query(ctx, element, site, value, native?) do
+    read = fn text ->
+      for {type, _, table, attrs} <- jpa_use(ctx, element, {:query, text, native?}),
+          do: {type, table, attrs}
+    end
+
+    for {place, line, {type, table, attrs}} <- assembled(ctx, element, site, value, read),
+        do: at_line({type, place, table, attrs}, line)
   end
 
   defp jpa_use(ctx, element, {:query, text, native?}) do
@@ -1055,15 +1074,6 @@ defmodule SdmapSpring.Data do
         for table <- resolve(ctx, uses.writes, native?), do: {"writes", element, table, h}
 
     if native?, do: access, else: [{:projection, {:query, text}} | access]
-  end
-
-  # An assembled query is no source of projections: its selection may be
-  # one of its unknown parts.
-  defp jpa_use(ctx, element, {:assembled, value, native?}) do
-    for text <- assembled_texts(ctx, element, value),
-        use <- jpa_use(ctx, element, {:query, text, native?}),
-        not match?({:projection, _}, use),
-        do: use
   end
 
   defp jpa_use(ctx, element, {:named, name}) do

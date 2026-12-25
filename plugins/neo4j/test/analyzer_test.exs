@@ -42,16 +42,19 @@ defmodule SdmapNeo4j.AnalyzerTest do
              {"writes", "[:RATED]", %{}}
            ]
 
-    assert uses(context, "clean") == [{"requests", "db.awaitIndexes", %{}}]
+    assert {"requests", "db.awaitIndexes", %{}} in uses(context, "clean")
   end
 
-  test "a label from a caller is found, as a heuristic", context do
+  test "a label from a caller is found there, as a heuristic", context do
     heuristic = %{"heuristic" => true}
 
-    assert Enum.sort(uses(context, "delete")) == [
+    assert Enum.sort(uses(context, "clean")) == [
              {"reads", "(:Studio)", heuristic},
+             {"requests", "db.awaitIndexes", %{}},
              {"writes", "(:Studio)", heuristic}
            ]
+
+    assert uses(context, "delete") == []
   end
 
   test "contracts belong to the application, with what the Cypher says", context do

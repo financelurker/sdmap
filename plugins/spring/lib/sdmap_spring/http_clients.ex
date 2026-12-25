@@ -95,7 +95,9 @@ defmodule SdmapSpring.HttpClients do
   heuristic, and the configuration values used (`part`, `key`, `file`,
   `profile`). A request found in the code also has the `receiver`: the
   client it is made on, as `SdmapJavaArchive.Addresses` reads it (such as
-  `[{:field, member}]` for a field of the class), or `nil`.
+  `[{:field, member}]` for a field of the class), or `nil`, and the
+  `class` that makes the call: `method` is the one that decides the URL,
+  which may be a caller (`SdmapJavaFlow.Texts.placed/5`).
   """
   @type request :: %{
           required(:http_method) => String.t(),
@@ -104,6 +106,7 @@ defmodule SdmapSpring.HttpClients do
           required(:method) => SdmapSdk.Element.t(),
           required(:heuristic) => boolean(),
           required(:resolved_from) => [map()],
+          optional(:class) => SdmapSdk.Element.t(),
           optional(:receiver) => SdmapJavaArchive.Addresses.value() | nil
         }
 
@@ -203,9 +206,11 @@ defmodule SdmapSpring.HttpClients do
         {http, site, on} <- template_calls(m) ++ fluent_calls(m),
         line = Java.call_line(element, site),
         receiver = receiver(m, on),
-        url <- urls(context, class, m, element, site),
-        result <- url_requests(http, url, base_texts, values, class, element, line),
-        do: with_receiver(result, receiver)
+        value = context |> CodeValues.followed(element, m) |> EntityManager.assembled(site),
+        value != nil,
+        read = &url_requests(http, url_text(context, &1), base_texts, values, class),
+        {place, line, result} <- CodeValues.placed(context, element, line, value, read),
+        do: request(result, place, line, class, receiver)
   end
 
   # The client a call is made on: the receiver of the call itself, or of
@@ -216,35 +221,29 @@ defmodule SdmapSpring.HttpClients do
     end)
   end
 
-  defp with_receiver(%{} = request, receiver), do: Map.put(request, :receiver, receiver)
-  defp with_receiver(other, _receiver), do: other
-
-  defp url_requests(_http, :unresolved, _bases, _values, _class, element, line),
-    do: [{:unresolved_url, %{method: element, line: line}}]
-
-  defp url_requests(http, url, base_texts, values, class, element, line) do
-    for result <- resolve(http, url, base_texts, values, class) do
-      with %{} = r <- result, do: Map.merge(r, %{method: element, heuristic: true, line: line})
-    end
+  # A request belongs to the method that decides its URL; its client is
+  # found in the class that makes the call.
+  defp request(%{} = request, method, line, class, receiver) do
+    Map.merge(request, %{
+      method: method,
+      heuristic: true,
+      line: line,
+      class: class,
+      receiver: receiver
+    })
   end
 
-  # The URLs that a call requests: what the code assembles as its first
-  # argument, followed through the code; :unresolved for one
-  # without a constant part.
-  defp urls(context, class, m, element, site) do
-    case context |> CodeValues.followed(element, m) |> EntityManager.assembled(site) do
-      nil ->
-        []
+  defp request(:unresolved, method, line, _class, _receiver),
+    do: {:unresolved_url, %{method: method, line: line}}
 
-      value ->
-        context
-        |> CodeValues.trace(element, value)
-        |> Enum.map(&url_text(context, class, &1))
-        |> Enum.uniq()
-    end
-  end
+  defp request(problem, _method, _line, _class, _receiver), do: problem
 
-  defp url_text(context, _class, value) do
+  # The requests to what the code assembles as the first argument of a
+  # call; :unresolved for one without a constant part.
+  defp url_requests(_http, :unresolved, _bases, _values, _class), do: [:unresolved]
+  defp url_requests(http, url, bases, values, class), do: resolve(http, url, bases, values, class)
+
+  defp url_text(context, value) do
     if Addresses.anchored?(value),
       do: Addresses.render(value, &CodeValues.field_text(context, &1)),
       else: :unresolved

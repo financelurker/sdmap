@@ -136,9 +136,10 @@ defmodule SdmapJavaIo.AnalyzerTest do
            ]
   end
 
-  test "a path passed as a parameter is looked up in the callers", %{uses: u} do
+  test "a path passed as a parameter belongs to the caller that passes it", %{uses: u} do
     # archive(file) is called from archiveAll(name) with /data/export/orders/<name>.
-    assert {"OrderExport#archive", "writes", "file - /data/export/orders/"} in u
+    assert {"OrderExport#archiveAll", "writes", "file - /data/export/orders/"} in u
+    refute {"OrderExport#archive", "writes", "file - /data/export/orders/"} in u
     assert {"OrderExport#archive", "writes", "file - /data/archive/"} in u
   end
 

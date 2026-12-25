@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A URL, a table, a resource or a part of a Cypher query belongs to the
+  method that decides it: if a method takes it as a parameter, the link
+  and its line are those of the caller that passes it, so that two callers
+  of one helper no longer share their effects. What the method says itself
+  stays with it.
 - The tables that the schema files of a module create (`schema.sql`,
   `schema-<platform>.sql` in a JAR that an application bundles) belong to
   the database of that application, as the tables of its entities do: a

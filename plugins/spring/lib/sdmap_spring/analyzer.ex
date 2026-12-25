@@ -2204,7 +2204,7 @@ defmodule SdmapSpring.Analyzer do
 
   # The ids of the setup components of the clients a request is made on.
   defp with_clients(request, java, http_clients) do
-    class = java.by_id[request.method.parent]
+    class = request[:class] || java.by_id[request.method.parent]
 
     case HttpClientSetup.clients_of(java, http_clients, class, Map.get(request, :receiver)) do
       [] -> request

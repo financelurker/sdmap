@@ -1566,9 +1566,9 @@ defmodule SdmapSpring.AnalyzerTest do
       assert {dao <> "close()V", "close_invoice"} in requests
       assert {dao <> "archive()V", "shop.archive_orders"} in requests
 
-      # A query in a parameter is followed into the callers that pass it.
-      assert {dao <> "anything(Ljava/lang/String;)Ljava/util/List;", "tag", h} in reads
-      assert Enum.count(reads ++ writes, fn {from, _, _} -> from =~ "anything" end) == 1
+      # A query in a parameter belongs to the caller that passes it.
+      assert {dao <> "allTags()Ljava/util/List;", "tag", h} in reads
+      refute Enum.any?(reads ++ writes, fn {from, _, _} -> from =~ "anything(" end)
 
       # Assembled queries: concatenation and a StringBuilder (HQL's delete
       # without from); an unknown part is no table.
