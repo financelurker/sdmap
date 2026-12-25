@@ -231,12 +231,15 @@ defmodule SdmapWebmap.Activity do
   requests or publishes to, the bit set of its effect and the messages it
   carries (`by_contract`). `joined` is the bit set of the
   joined tables (see `t:joined/0`), `roots` the bits of the effects of
-  each one's root tables, in order.
+  each one's root tables, in order. `elsewhere` is, for each application
+  that shares code with others, the bit set of the effects that a chain
+  in it does not have (see `effects/4`).
   """
   @type effects :: %{
           all: tuple(),
           by_method: %{String.t() => {non_neg_integer(), pos_integer()}},
           by_contract: %{String.t() => pos_integer()},
+          elsewhere: %{String.t() => pos_integer()},
           joined: non_neg_integer(),
           roots: %{non_neg_integer() => [pos_integer()]}
         }
@@ -460,6 +463,14 @@ defmodule SdmapWebmap.Activity do
   its strongly connected components, each computed once, in the order
   in which Tarjan's algorithm finds them, so that a component comes after
   the components it calls. That is linear in the calls.
+
+  Code that several applications share is in the map once and has the
+  effects of each of them. A chain is in one application (rule 9 of
+  following a chain in the specification): `elsewhere` holds, for each of
+  these applications, the effects on the contracts that shared code uses
+  for the others instead (`SdmapReach.others/2`), without those that a
+  contract of its own has too, such as a message both carry. The activity
+  of a method of that application leaves them out.
   """
   @spec effects(
           [SdmapSdk.Link.t()],
@@ -485,7 +496,7 @@ defmodule SdmapWebmap.Activity do
             | method_messages(l, carried)
           ],
           from <- accessing(l, runs),
-          do: {from, e}
+          do: {from, e, l}
 
     request_messages =
       for l <- links, l.type in ["requests", "publishes"], e <- messages(l, carried), do: e
@@ -498,7 +509,7 @@ defmodule SdmapWebmap.Activity do
     bit = all |> Enum.with_index() |> Map.new(fn {e, i} -> {e, 1 <<< i} end)
 
     direct =
-      Enum.reduce(found, %{}, fn {from, e}, acc ->
+      Enum.reduce(found, %{}, fn {from, e, _link}, acc ->
         Map.update(acc, from, bit[e], &(&1 ||| bit[e]))
       end)
 
@@ -542,10 +553,40 @@ defmodule SdmapWebmap.Activity do
       all: List.to_tuple(all),
       by_method: Map.new(reached, fn {id, mask} -> {id, {Map.get(direct, id, 0), mask}} end),
       by_contract: by_contract,
+      elsewhere: elsewhere(found, links, by_id, bit),
       joined: joined,
       roots: roots
     }
   end
+
+  # The effects that a chain in each application that shares code does
+  # not have (see `effects/4`), as bit sets.
+  defp elsewhere(found, links, by_id, bit) do
+    case SdmapReach.homes(links, &by_id[&1]) do
+      [] -> %{}
+      homes -> elsewhere(found, links, by_id, bit, homes)
+    end
+  end
+
+  defp elsewhere(found, links, by_id, bit, homes) do
+    steps =
+      for(l <- links, target = by_id[l.to], do: {l, target})
+      |> Enum.group_by(fn {l, _target} -> l.from end)
+
+    {there, here} =
+      for {_from, e, l} <- found,
+          %SdmapSdk.Element{source: source} = contract <- [by_id[l.to]],
+          source in homes,
+          reduce: {%{}, %{}} do
+        {there, here} ->
+          others = SdmapReach.others(steps[l.from], contract)
+          {Enum.reduce(others, there, &with_bit(&2, &1, bit[e])), with_bit(here, source, bit[e])}
+      end
+
+    Map.new(there, fn {home, mask} -> {home, mask &&& bnot(Map.get(here, home, 0))} end)
+  end
+
+  defp with_bit(masks, home, bit), do: Map.update(masks, home, bit, &(&1 ||| bit))
 
   # Effects in the order of their names, a joined table after the same
   # table read directly.
@@ -814,15 +855,27 @@ defmodule SdmapWebmap.Activity do
   end
 
   # The effects of a call of `target`: its direct ones and all it
-  # reaches, as bit sets (see `effects/3`).
+  # reaches, as bit sets (see `effects/4`), without those that a chain in
+  # the application of the calling method does not have.
   defp leaving(nil, _env), do: {0, 0}
 
   defp leaving(%SdmapSdk.Element{id: id}, env) do
-    case env |> Map.get(:effects, %{by_method: %{}}) |> Map.fetch!(:by_method) |> Map.get(id) do
-      nil -> {0, 0}
-      masks -> masks
+    effects = Map.get(env, :effects, %{by_method: %{}})
+
+    case {Map.get(effects.by_method, id), foreign(effects, env)} do
+      {nil, _there} -> {0, 0}
+      {masks, 0} -> masks
+      {{direct, all}, there} -> {direct &&& bnot(there), all &&& bnot(there)}
     end
   end
+
+  # The effects that a chain in the application of the method whose
+  # activity is built does not have (see `effects/4`), as a bit set: none
+  # in a map without shared code, and none for shared code itself.
+  defp foreign(%{elsewhere: by_home}, %{caller: %SdmapSdk.Element{source: source}}),
+    do: Map.get(by_home, source, 0)
+
+  defp foreign(_effects, _env), do: 0
 
   # The effects of an action as JSON: as `effects_json/2`, but a message
   # from the action's side: what it sends goes in, what it receives comes
