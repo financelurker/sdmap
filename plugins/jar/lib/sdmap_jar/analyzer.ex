@@ -875,6 +875,7 @@ defmodule SdmapJar.Analyzer do
         {flow, new} =
           method.control_flow
           |> resolve_flow(resolved, method_calls[own])
+          |> without_static_writes()
           |> Handed.flow(own, Enum.map(calls, &method_key/1), hierarchy, kept)
 
         method = %{method | control_flow: flow}
@@ -1201,6 +1202,10 @@ defmodule SdmapJar.Analyzer do
   end
 
   defp resolve_flow(flow, _resolved, _calls), do: flow
+
+  # They are for `SdmapJar.Kept` only: the map has no nodes for them.
+  defp without_static_writes(nil), do: nil
+  defp without_static_writes(flow), do: Map.delete(flow, "static_writes")
 
   defp resolve_node(%{"kind" => "call", "method" => key} = node, resolved, dispatched) do
     target =

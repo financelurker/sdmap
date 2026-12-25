@@ -427,6 +427,7 @@ defmodule SdmapJavaArchive.TextFlow do
 
   # A value as parts; objects it does not follow are unknown.
   defp parts(_s, {:value, parts}), do: parts
+  defp parts(_s, {:class, class}), do: [{:class, class}]
   defp parts(_s, {:int, n}), do: [{:text, Integer.to_string(n)}]
 
   defp parts(s, {:ref, ref}) do

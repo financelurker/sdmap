@@ -173,6 +173,30 @@ class Texts extends Base {
         send(port.name());
     }
 
+    void referred() {
+        List.of("printed-a", "printed-b").forEach(System.out::println);
+    }
+
+    void typed() {
+        find(Texts.class);
+        findAll(Base.class);
+    }
+
+    private void findAll(Class<?> type) {
+        find(type);
+    }
+
+    static void find(Class<?> type) {
+    }
+
+    void ownType() {
+        find(type());
+    }
+
+    Class<?> type() {
+        return Port.class;
+    }
+
     void recursive() {
         send(again("x"));
     }

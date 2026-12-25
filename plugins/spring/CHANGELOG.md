@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The SQL that a method reference gets
+  (`List.of("delete from a").forEach(jdbc::execute)`) and the entity whose
+  class a caller passes (`load(Order.class)` with
+  `<T> T load(Class<T> c) { return em.find(c, 1L); }`), for JPA, Hibernate,
+  Spring Data JDBC and Neo4j. Before, these effects were missing, as was
+  that of `orders.forEach(this::store)` with `store(Object o)`.
 - An injection point of a super class names the bean that arrives there in
   the class: a constructor parameter that goes on with `super(service)` has
   the field of the super class that keeps it, and `Service<T> service` of

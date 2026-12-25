@@ -305,7 +305,7 @@ defmodule SdmapJavaIo.Analyzer do
         method = methods["#{key}##{m.name}#{m.descriptor}"],
         method != nil,
         fields = call_fields(m),
-        site <- Texts.sites(archive.texts, method, m.addresses),
+        site <- Texts.sites(archive.texts, method, m),
         use <- site_uses(site, fields),
         value = value_of(site, use.where),
         value != nil,
@@ -357,13 +357,17 @@ defmodule SdmapJavaIo.Analyzer do
   defp value_of(site, {:arg, i}), do: Enum.at(site.arguments, i)
   defp value_of(site, :receiver), do: site.receiver
 
-  defp call_line(method, %{call: {class, name, descriptor}, occurrence: occurrence}) do
+  defp call_line(method, %{call: {class, name, descriptor}, occurrence: occurrence} = site) do
     key = "#{class}##{name}#{descriptor}"
+
+    same? =
+      &(&1["kind"] in @call_kinds and &1["method"] == key and
+          is_map_key(&1, "lambda") == is_map_key(site, :lambda))
 
     case method.attributes["control_flow"] do
       %{"nodes" => nodes} when is_list(nodes) ->
         nodes
-        |> Enum.filter(&match?(%{"kind" => kind, "method" => ^key} when kind in @call_kinds, &1))
+        |> Enum.filter(same?)
         |> Enum.at(occurrence)
         |> case do
           %{"line" => line} when is_integer(line) and line > 0 -> line

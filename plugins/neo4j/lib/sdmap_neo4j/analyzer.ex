@@ -220,7 +220,7 @@ defmodule SdmapNeo4j.Analyzer do
         method != nil,
         types =
           for(a <- m.arguments, not a.lambda, into: %{}, do: {{a.call, a.occurrence}, a.type}),
-        site <- Texts.sites(code.texts, method, m.addresses),
+        site <- Texts.sites(code.texts, method, m),
         found <- queried(code, method, site) ++ accessed(code, method, site, types),
         do: found
   end
@@ -296,10 +296,12 @@ defmodule SdmapNeo4j.Analyzer do
     end
   end
 
-  defp line(method, %{call: {class, name, descriptor}, occurrence: occurrence}) do
+  defp line(method, %{call: {class, name, descriptor}, occurrence: occurrence} = site) do
     key = "#{class}##{name}#{descriptor}"
 
-    case method |> call_nodes() |> Enum.filter(&(&1["method"] == key)) |> Enum.at(occurrence) do
+    same? = &(&1["method"] == key and is_map_key(&1, "lambda") == is_map_key(site, :lambda))
+
+    case method |> call_nodes() |> Enum.filter(same?) |> Enum.at(occurrence) do
       %{"line" => line} -> line
       _ -> nil
     end

@@ -1364,6 +1364,8 @@ defmodule SdmapSpring.AnalyzerTest do
                do: {method, table, attributes}
              )
              |> Enum.sort() == [
+               {"clean()V", "product_tag", %{"heuristic" => true}},
+               {"clean()V", "tag", %{"heuristic" => true}},
                {"each" <> list, "tag", Map.put(persisted, "heuristic", true)},
                {"either(Z)V", "product",
                 Map.put(
@@ -1376,8 +1378,19 @@ defmodule SdmapSpring.AnalyzerTest do
                {"either(Z)V", "product_tag", %{"heuristic" => true}},
                {"either(Z)V", "tag", persisted},
                {"first()V", "tag", persisted},
-               {"persistAll" <> list, "tag", Map.put(persisted, "heuristic", true)}
+               {"persistAll" <> list, "tag", Map.put(persisted, "heuristic", true)},
+               # `given.forEach(this::write)`: the elements that the list declares.
+               {"writeAll" <> list, "tag", Map.put(persisted, "heuristic", true)}
              ]
+
+      # The caller names the class that `load` finds.
+      assert [{"TagImport#loadTag" <> _, "tag", loaded}] =
+               for(
+                 {"TagImport#" <> _, _, _} = read <- data_links(analyze(input), input, "reads"),
+                 do: read
+               )
+
+      assert loaded == lifecycle(["io.sdmap.shop.catalog.Tag"], ["load"])
 
       # `given.forEach(tags::save)` calls the repository's method.
       calls = for l <- input.links, l.type == "calls", do: {l.from, l.to}

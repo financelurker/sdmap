@@ -51,4 +51,12 @@ public class Purchases {
     private void put(Object aggregate) {
         template.insert(aggregate);
     }
+
+    public Order loadTyped(Long id) {
+        return typed(id, Order.class);
+    }
+
+    private <T> T typed(Long id, Class<T> type) {
+        return template.findById(id, type);
+    }
 }

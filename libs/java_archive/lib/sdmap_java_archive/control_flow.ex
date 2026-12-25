@@ -57,6 +57,8 @@ defmodule SdmapJavaArchive.ControlFlow do
     * `"edges"`: the control flow, `"from"` and `"to"` node numbers, with a
       `"guard"` on the edges out of a decision: `"true"` and `"false"`, or
       `"case 1, 2"` and `"default"` for a switch.
+    * `"static_writes"`, if any: the stores to static fields, which are no
+      nodes, each with its `"class"`, `"field"` and `"value"`;
     * `"regions"`: the protected ranges of the exception table, as UML
       interruptible regions: the `"nodes"` in the range, the `"handler"`
       node where the handler starts, and the `"exception"` it catches
@@ -719,6 +721,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       "regions" => regions(handlers, Enum.map(nodes, &elem(&1, 0)), ctx),
       "truncated" => false
     }
+    |> with_static(ctx.uses, node_index(nodes))
   end
 
   ## Data flow
@@ -749,14 +752,26 @@ defmodule SdmapJavaArchive.ControlFlow do
   defp with_uses(nodes, uses) when uses == %{}, do: nodes
 
   defp with_uses(nodes, uses) do
-    index =
-      nodes
-      |> Enum.with_index()
-      |> Enum.reduce(%{}, fn {{pc, n}, i}, acc ->
-        if n["kind"] in ["call", "create"], do: Map.put_new(acc, pc, i), else: acc
-      end)
-
+    index = node_index(nodes)
     Enum.map(nodes, fn {pc, n} -> {pc, with_use(n, Map.get(uses, pc), index)} end)
+  end
+
+  # The number of the node that gives the result of the call at each pc.
+  defp node_index(nodes) do
+    for {{pc, %{"kind" => kind}}, i} <- Enum.with_index(nodes),
+        kind in ["call", "create"],
+        reduce: %{},
+        do: (acc -> Map.put_new(acc, pc, i))
+  end
+
+  # The stores to static fields whose value the data flow knows.
+  defp with_static(graph, uses, index) do
+    static =
+      for {_pc, %{static: {class, name}, returns: value}} <- Enum.sort_by(uses, &elem(&1, 0)),
+          value = value(value, index),
+          do: %{"class" => class, "field" => name, "value" => value}
+
+    if static == [], do: graph, else: Map.put(graph, "static_writes", static)
   end
 
   # Marks the calls that return a plain value (`plain_result`) where

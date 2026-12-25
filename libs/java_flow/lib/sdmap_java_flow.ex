@@ -353,7 +353,10 @@ defmodule SdmapJavaFlow do
     do: node |> origin(index) |> elements_placed(ctx, method, node, depth, seen)
 
   defp elements_placed(%{"parameter" => i}, ctx, method, node, depth, seen),
-    do: from_callers(ctx, method, node, i, depth, seen, &contained/6)
+    do:
+      ctx
+      |> from_callers(method, node, i, depth, seen, &contained/6)
+      |> declared(element_type(%{"parameter" => i}, ctx, method))
 
   defp elements_placed(%{"one_of" => origins}, ctx, method, node, depth, seen) do
     origins
@@ -363,7 +366,7 @@ defmodule SdmapJavaFlow do
 
   defp elements_placed(origin, ctx, method, node, depth, seen) do
     case elements(origin, method) do
-      [] -> [site(method, node, nil, false)]
+      [] -> declared([site(method, node, nil, false)], element_type(origin, ctx, method))
       origins -> Enum.flat_map(origins, &placed(&1, ctx, method, node, depth, seen))
     end
   end
@@ -613,6 +616,33 @@ defmodule SdmapJavaFlow do
   end
 
   defp declared_type(_origin, _method), do: nil
+
+  # The type of the elements that the code declares for a collection: the
+  # one argument of its generic type (`List<Order>`).
+  defp element_type(origin, ctx, method) do
+    with type when is_binary(type) <- generic_type(origin, ctx, method),
+         [_, element] <- Regex.run(~r/<(?:\? extends )?([\w.$]+)(?:<.*>)?>$/, type),
+         do: element,
+         else: (_ -> nil)
+  end
+
+  defp generic_type(%{"parameter" => i}, _ctx, method),
+    do: Enum.at(method.attributes["generic_parameters"] || [], i)
+
+  defp generic_type(%{"field" => name, "of" => %{"this" => true}}, ctx, method) do
+    class = ctx.java.types[hd(String.split(method.key, "#"))]
+    fields = (class && class.attributes["fields"]) || []
+    Enum.find_value(fields, &if(&1["name"] == name, do: &1["generic_type"]))
+  end
+
+  defp generic_type(%{"node" => n}, ctx, method) do
+    with %{"kind" => "call", "method" => key} <- Enum.at(nodes(method), n),
+         %Element{} = callee <- Classes.method(ctx.java, key),
+         do: callee.attributes["generic_returns"],
+         else: (_ -> nil)
+  end
+
+  defp generic_type(_origin, _ctx, _method), do: nil
 
   defp returns(key) do
     with [_, descriptor] <- String.split(key, ")", parts: 2),

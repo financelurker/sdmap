@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A call on what a static field keeps
+  (`static final Map<String, Runnable> JOBS`, `JOBS.get(key).run()`) gets
+  `calls` links to the lambdas and objects there, like one on a field of an
+  object.
 - A call through a library type on a field, or on what the collection in
   the field gives (`handlers.get(key).accept(event)`), gets `calls` links
   to the lambdas and method references that the code keeps there:

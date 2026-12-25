@@ -881,7 +881,7 @@ defmodule SdmapSpring.Data do
   # the values the code assembles.
   defp parse_options(jpa?, jdbc?) do
     addresses =
-      if(jpa?, do: EntityManager.query_targets(), else: []) ++
+      if(jpa?, do: EntityManager.query_targets() ++ EntityManager.class_targets(), else: []) ++
         if jdbc?, do: jdbc_targets(), else: []
 
     if(jpa?, do: [arguments: EntityManager.argument_targets()], else: []) ++
@@ -958,7 +958,14 @@ defmodule SdmapSpring.Data do
   end
 
   defp jdbc_queries(ctx, m, element) do
-    for site <- ClassFile.call_sites(m, jdbc_targets()),
+    targets = jdbc_targets()
+
+    references =
+      for %{lambda: true, call: {c, n, _}} = site <- m.addresses,
+          {c, n} in targets,
+          do: Map.put(site, :strings, [])
+
+    for site <- ClassFile.call_sites(m, targets) ++ references,
         value = jdbc_text(EntityManager.assembled(m, site), site.strings),
         {place, line, {type, table}} <-
           assembled(ctx, element, site, value, &jdbc_tables(ctx, &1)),
@@ -1051,6 +1058,9 @@ defmodule SdmapSpring.Data do
       {{:entity, type, _, _}, %{type: _} = argument} ->
         by_argument(ctx, element, type, argument)
 
+      {{:entity, type, [], _}, site} ->
+        by_class(ctx, m, element, type, site)
+
       {use, site} ->
         ctx |> jpa_use(element, use, site.call) |> Enum.map(&at(&1, site))
     end)
@@ -1067,6 +1077,17 @@ defmodule SdmapSpring.Data do
       access <- jpa_use(ctx, o.method, {:entity, type, [o.class], not o.sure}, call),
       do: at_line(access, o.line)
     ) ++ if all?, do: [], else: [{:unresolved, element, type}]
+  end
+
+  # The entity whose class the callers give, where they do.
+  defp by_class(ctx, m, element, type, site) do
+    found =
+      for {place, line, class} <- CodeValues.classes(ctx.values, element, m, site),
+          is_map_key(ctx.entities, class),
+          access <- jpa_use(ctx, place, {:entity, type, [class], false}, site.call),
+          do: at_line(access, line)
+
+    if found == [], do: [{:unresolved, element, type}], else: found
   end
 
   # An assembled query is no source of projections: its selection may be

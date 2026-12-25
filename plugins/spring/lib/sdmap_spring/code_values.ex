@@ -19,7 +19,7 @@ defmodule SdmapSpring.CodeValues do
   each method by its id (from the `calls` links, `callers_of/1`).
   """
 
-  alias SdmapJavaArchive.ClassFile
+  alias SdmapJavaArchive.{ClassFile, Descriptor}
   alias SdmapJavaFlow.Texts
   alias SdmapSpring.{Beans, Java}
 
@@ -59,11 +59,50 @@ defmodule SdmapSpring.CodeValues do
 
   @doc """
   A parsed method with the values of its `addresses` as `trace/3` follows
-  them through the code (`SdmapJavaFlow.Texts.sites/3`).
+  them through the code, and with its method references among them
+  (`SdmapJavaFlow.Texts.sites/3`).
   """
   @spec followed(context(), SdmapSdk.Element.t(), map()) :: map()
   def followed(context, method, m),
-    do: Map.update!(m, :addresses, &Texts.sites(context.texts, method, &1))
+    do: Map.merge(m, %{addresses: Texts.sites(context.texts, method, m), address_references: []})
+
+  @doc """
+  The class of the entity that a call site asks for: the last class
+  constant of its statement, else what the callers give (`classes/4`).
+  """
+  @spec entity_classes(context(), SdmapSdk.Element.t(), map(), ClassFile.call_site()) ::
+          [{SdmapSdk.Element.t(), pos_integer() | nil, String.t()}]
+  def entity_classes(context, method, m, %{classes: classes} = site) do
+    case List.last(classes) do
+      nil -> classes(context, method, m, site)
+      class -> [{method, Java.call_line(method, site), class}]
+    end
+  end
+
+  @doc """
+  The classes that a call site of `method`, parsed as `m` with that call in
+  its `followed/3` addresses, gets as its `Class` parameter from the callers
+  of `method`, each with the method that names the class and the line there.
+
+      <T> T load(Class<T> type) { return em.find(type, 1L); }
+      Order order() { return load(Order.class); }
+  """
+  @spec classes(context(), SdmapSdk.Element.t(), map(), map()) ::
+          [{SdmapSdk.Element.t(), pos_integer() | nil, String.t()}]
+  def classes(context, method, m, %{call: {_, _, descriptor} = call} = site) do
+    with {:ok, {types, _}} <- Descriptor.method(descriptor),
+         index when index != nil <- Enum.find_index(types, &(&1 == "java.lang.Class")),
+         %{arguments: arguments} <-
+           Enum.find(m.addresses, &(&1.call == call and &1.occurrence == site.occurrence)),
+         [_ | _] = value <- Enum.at(arguments, index) do
+      placed(context, method, Java.call_line(method, site), value, fn
+        [{:class, class}] -> [class]
+        _ -> []
+      end)
+    else
+      _ -> []
+    end
+  end
 
   @doc "The texts that a value of `method` stands for, see `SdmapJavaFlow.Texts.trace/3`."
   @spec trace(context(), SdmapSdk.Element.t(), SdmapJavaArchive.TextFlow.value()) ::

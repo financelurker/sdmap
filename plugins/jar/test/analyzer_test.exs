@@ -1227,6 +1227,23 @@ defmodule SdmapJar.AnalyzerTest do
       # What a method returns, and what one that is given an object calls.
       assert reached.("returned()V") == [{@task_run, false}]
       assert reached.("passed()V") == [{@task_run, true}]
+
+      # What a static field keeps, put there by an initializer or a method.
+      assert reached.("staticMap()V") == [{@task_run, false}]
+
+      assert [{"io.sdmap.handed.Loader#get()Ljava/lang/Object;", false}] =
+               reached.("staticGetter()Ljava/lang/String;")
+
+      assert {plans <> "lambda$static$0()V", %{"order" => 0}} in calls_of(
+               c,
+               plans <> "staticLambda()V"
+             )
+
+      # The map has the nodes of a control flow only.
+      refute Enum.any?(
+               c.elements,
+               &is_map_key(&1.attributes["control_flow"] || %{}, "static_writes")
+             )
     end
 
     test "a call that another source of the map resolves hands nothing over" do

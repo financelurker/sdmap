@@ -138,6 +138,10 @@ defmodule SdmapSpring.JdbcTest do
     # `open` gives a new one to `put`, which takes any object.
     assert Enum.sort(uses(context, "Purchases#open")) == aggregate("writes")
     assert uses(context, "Purchases#put") == []
+
+    # So does a class that a caller names.
+    assert Enum.sort(uses(context, "Purchases#loadTyped")) == aggregate("reads")
+    assert uses(context, "Purchases#typed") == []
     assert uses(context, "Purchases#customers") == [{"reads", "customer", %{}}]
 
     assert Enum.sort(uses(context, "Purchases#insert")) ==

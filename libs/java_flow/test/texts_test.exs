@@ -14,7 +14,7 @@ defmodule SdmapJavaFlow.TextsTest do
   # Classes built by javac from test/fixtures/texts (build.sh).
   @jar Path.expand("fixtures/texts/texts.jar", __DIR__)
   @texts "io.sdmap.texts.Texts"
-  @targets [{@texts, "send"}, {"java.io.PrintStream", "println"}]
+  @targets [{@texts, "send"}, {@texts, "find"}, {"java.io.PrintStream", "println"}]
 
   setup_all do
     bytes = File.read!(@jar)
@@ -81,7 +81,7 @@ defmodule SdmapJavaFlow.TextsTest do
   defp sent({ctx, methods}, name) do
     for {m, element} <- methods,
         String.contains?(element.key, "##{name}("),
-        site <- Texts.sites(ctx, element, m.addresses),
+        site <- Texts.sites(ctx, element, m),
         text <- Texts.trace(ctx, element, hd(site.arguments)),
         do: Addresses.render(text, fn {_, name, _} -> "${#{name}}" end)
   end
@@ -118,7 +118,7 @@ defmodule SdmapJavaFlow.TextsTest do
   # The texts that `send` prints, each with the method that decides it.
   defp printed({ctx, methods}, line \\ 1) do
     [{m, send}] = for {_, e} = found <- methods, e.key =~ "#{@texts}#send(", do: found
-    [%{arguments: [value]}] = Texts.sites(ctx, send, m.addresses)
+    [%{arguments: [value]}] = Texts.sites(ctx, send, m)
     render = &[Addresses.render(&1, fn {_, name, _} -> "${#{name}}" end)]
 
     for {place, line, text} <- Texts.placed(ctx, send, line, value, render) do
@@ -166,6 +166,36 @@ defmodule SdmapJavaFlow.TextsTest do
   test "a method reference has the elements it is handed", %{classes: classes} do
     texts = sent(context(classes), "send")
     assert "each-a" in texts and "each-b" in texts
+  end
+
+  test "a reference to a library method is a call with each element", %{classes: classes} do
+    {ctx, methods} = context(classes)
+    [{m, element}] = for {_, e} = found <- methods, e.key =~ "#referred(", do: found
+
+    assert m.addresses == []
+    assert [%{call: {_, "println", _}, occurrence: 0} = site] = Texts.sites(ctx, element, m)
+    assert site.lambda
+
+    assert Texts.trace(ctx, element, hd(site.arguments)) == [
+             [{:text, "printed-a"}],
+             [{:text, "printed-b"}]
+           ]
+  end
+
+  test "a class constant comes through parameters, not from a method", %{classes: classes} do
+    {ctx, methods} = context(classes)
+
+    found =
+      for {m, element} <- methods,
+          %{call: {_, "find", _}, arguments: [value]} <- Texts.sites(ctx, element, m),
+          [_, name] = Regex.run(~r/#(\w+)\(/, element.key),
+          into: %{},
+          do: {name, Texts.trace(ctx, element, value)}
+
+    assert %{"typed" => [[{:class, @texts}]]} = found
+    assert found["findAll"] == [[{:class, "io.sdmap.texts.Base"}]]
+    assert [[part]] = found["ownType"]
+    refute match?({:class, _}, part)
   end
 
   test "a method that calls itself comes to an end", %{classes: classes} do
