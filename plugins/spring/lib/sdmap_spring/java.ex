@@ -27,6 +27,7 @@ defmodule SdmapSpring.Java do
   services.
   """
 
+  alias SdmapJavaFlow.Classes
   alias SdmapSdk.Element
 
   @configuration %{
@@ -166,31 +167,21 @@ defmodule SdmapSpring.Java do
   @spec classes(t()) :: [Element.t()]
   def classes(java), do: java.classes |> Map.values() |> Enum.sort_by(& &1.key)
 
-  @doc """
-  The class and its super types that belong to the artifact or to a
-  bundled module, each once: the class, then its interfaces (each followed
-  by its own super types), then its super class (followed by its own).
-  Other types are left out, and so are their super types.
-  """
+  @doc "See `SdmapJavaFlow.Classes.hierarchy/2`."
   @spec hierarchy(t(), Element.t()) :: [Element.t()]
-  def hierarchy(java, class) do
-    {list, _seen} = visit(java, class, {[], %{}})
-    Enum.reverse(list)
-  end
+  defdelegate hierarchy(java, class), to: Classes
 
-  defp visit(java, class, {acc, seen}) do
-    if Map.has_key?(seen, class.key) do
-      {acc, seen}
-    else
-      parents =
-        Map.get(class.attributes, "interfaces", []) ++ List.wrap(class.attributes["super"])
+  @doc "See `SdmapJavaFlow.Classes.methods/2`."
+  @spec methods(t(), Element.t()) :: [Element.t()]
+  defdelegate methods(java, class), to: Classes
 
-      parents
-      |> Enum.map(&java.types[&1])
-      |> Enum.reject(&is_nil/1)
-      |> Enum.reduce({[class | acc], Map.put(seen, class.key, true)}, &visit(java, &1, &2))
-    end
-  end
+  @doc "See `SdmapJavaFlow.Classes.method/2`."
+  @spec method(t(), String.t()) :: Element.t() | nil
+  defdelegate method(java, key), to: Classes
+
+  @doc "See `SdmapJavaFlow.Classes.signature/1`."
+  @spec signature(Element.t()) :: String.t()
+  defdelegate signature(method), to: Classes
 
   @doc "The class and its super classes that belong to the artifact, nearest first."
   @spec super_classes(t(), Element.t()) :: [Element.t()]
@@ -285,14 +276,6 @@ defmodule SdmapSpring.Java do
     end
   end
 
-  @doc "The method's name and descriptor, which identify it within its class hierarchy."
-  @spec signature(Element.t()) :: String.t()
-  def signature(method), do: method.key |> String.split("#", parts: 2) |> List.last()
-
-  @doc "The methods of a class, sorted by key."
-  @spec methods(t(), Element.t()) :: [Element.t()]
-  def methods(java, class), do: Map.get(java.methods_of, class.id, [])
-
   @doc """
   A generic type as written in the map (`generic_interfaces`,
   `generic_type` …), `Raw<A, B<C>>`, as its raw class and its type
@@ -329,17 +312,6 @@ defmodule SdmapSpring.Java do
       end)
 
     [current | parts] |> Enum.reverse() |> Enum.map(&String.trim/1)
-  end
-
-  @doc "The method with the key `Class#name(descriptor)`, or `nil` if the map has none."
-  @spec method(t(), String.t()) :: Element.t() | nil
-  def method(java, key) do
-    with [class_key, _] <- String.split(key, "#", parts: 2),
-         %Element{} = class <- java.types[class_key] do
-      Enum.find(methods(java, class), &(&1.key == key))
-    else
-      _ -> nil
-    end
   end
 
   @doc "The method's name, from its key `Class#name(descriptor)`."

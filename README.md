@@ -206,6 +206,7 @@ lockfile, license and changelog, and is released on its own.
 | [`core/`](core/) | `sdmap_core` | Builds the map from a snapshot | AGPL-3.0-only |
 | [`cli/`](cli/) | `sdmap_cli` | Command line interface | AGPL-3.0-only |
 | [`libs/java_archive/`](libs/java_archive/) | `sdmap_java_archive` | Readers for JARs and class files, shared by plugins | AGPL-3.0-only |
+| [`libs/java_flow/`](libs/java_flow/) | `sdmap_java_flow` | Where a value in Java code comes from: fields, collections, lambdas and callers, shared by plugins | AGPL-3.0-only |
 | [`libs/files/`](libs/files/) | `sdmap_files` | Files and classpath resources as contracts, shared by plugins | AGPL-3.0-only |
 | [`libs/protobuf_wire/`](libs/protobuf_wire/) | `sdmap_protobuf_wire` | Reader of the Protocol Buffers wire format and of file descriptors, shared by plugins | AGPL-3.0-only |
 | [`libs/beam/`](libs/beam/) | `sdmap_beam` | Reader of BEAM files and of Erlang terms written as text, shared by plugins | AGPL-3.0-only |

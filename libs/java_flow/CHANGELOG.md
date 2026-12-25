@@ -1,0 +1,20 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Changelog
+
+All notable changes to `sdmap_java_flow` are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- `SdmapJavaFlow`: the classes of the objects that code passes to a call or
+  returns. Moved from the Spring analyzer, which used it for the events of
+  `publishEvent` only, so that every analyzer of Java code can use it.
+- `SdmapJavaFlow.Classes`: classes with their super types and methods.

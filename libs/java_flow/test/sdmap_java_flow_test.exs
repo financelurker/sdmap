@@ -1,15 +1,28 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapSpring.EventFlowTest do
+defmodule SdmapJavaFlowTest do
   use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  import StreamData, only: [shuffle: 1]
 
   alias SdmapSdk.Element
-  alias SdmapSpring.{EventFlow, Java}
 
   @p "io.sdmap.flow."
   @publish "org.springframework.context.ApplicationEventPublisher#publishEvent(Ljava/lang/Object;)V"
+  @wrapper "org.springframework.context.PayloadApplicationEvent"
   @get "java.util.function.Supplier#get()Ljava/lang/Object;"
+
+  # The classes and methods among the elements, as an analyzer indexes them.
+  defp index(elements) do
+    methods = for %{type: "function"} = m <- elements, do: m
+
+    %{
+      types: for(%{type: "unit"} = c <- elements, into: %{}, do: {c.key, c}),
+      methods_of: methods |> Enum.sort_by(& &1.key) |> Enum.group_by(& &1.parent)
+    }
+  end
 
   defp class(name, attributes \\ %{}, source \\ "app") do
     defaults = %{"kind" => "class", "access" => [], "annotations" => [], "interfaces" => []}
@@ -45,9 +58,8 @@ defmodule SdmapSpring.EventFlowTest do
     do: method(owner, signature, [create(event), call(callee.key, [at(0)], %{"line" => line})])
 
   # The places as {method, line, class, sure}, without the package.
-  defp sites(elements, publisher, sources \\ ["app"]) do
-    artifact = Element.new("artifact", "app", "app")
-    java = Java.index(artifact, [artifact | elements], sources)
+  defp sites(elements, publisher) do
+    java = index(elements)
     by_key = Map.new(elements, &{&1.key, &1})
 
     callers =
@@ -61,13 +73,13 @@ defmodule SdmapSpring.EventFlowTest do
 
     nodes = publisher.attributes["control_flow"]["nodes"]
     call = Enum.find(nodes, &(&1["method"] == @publish))
-    ctx = EventFlow.context(java, callers)
+    ctx = SdmapJavaFlow.context(java, callers, %{@wrapper => 1})
 
     # A method reference to `publishEvent` is asked what it is handed.
     found =
       if call["lambda"],
-        do: EventFlow.handed(ctx, publisher, call),
-        else: EventFlow.sites(ctx, publisher, call, 0)
+        do: SdmapJavaFlow.handed(ctx, publisher, call),
+        else: SdmapJavaFlow.sites(ctx, publisher, call, 0)
 
     for s <- found do
       {String.replace(s.method.key, @p, ""), s.line, s.class && String.replace(s.class, @p, ""),
@@ -97,7 +109,7 @@ defmodule SdmapSpring.EventFlowTest do
 
   test "a PayloadApplicationEvent that the method creates stands for its payload" do
     a = class("A")
-    wrapper = "org.springframework.context.PayloadApplicationEvent"
+    wrapper = @wrapper
     wrap = &%{"kind" => "create", "class" => wrapper, "from" => [%{"this" => true} | &1]}
 
     one = method(a, "one()V", [wrap.([at(1)]), create("Placed"), call(@publish, [at(0)], %{})])
@@ -191,11 +203,10 @@ defmodule SdmapSpring.EventFlowTest do
 
     guesses = fn name, key, more ->
       m = method(a, "run()V", from.(key, with_class.(name)))
-      artifact = Element.new("artifact", "app", "app")
-      java = Java.index(artifact, [artifact, a, mapper, map, class("Placed"), inner, m | more])
+      java = index([a, mapper, map, class("Placed"), inner, m | more])
       [publish] = Enum.filter(m.attributes["control_flow"]["nodes"], &(&1["method"] == @publish))
 
-      for s <- EventFlow.sites(EventFlow.context(java, %{}), m, publish, 0),
+      for s <- SdmapJavaFlow.sites(SdmapJavaFlow.context(java, %{}), m, publish, 0),
           do: {s.class, s[:guess]}
     end
 
@@ -232,8 +243,8 @@ defmodule SdmapSpring.EventFlowTest do
       {"Lib#place()V", 12, "Placed", true}
     ]
 
-    assert sites(elements, publish, ["app", "lib"]) == expected
-    assert sites(Enum.reverse(elements), publish, ["lib", "app"]) == expected
+    assert sites(elements, publish) == expected
+    assert sites(Enum.reverse(elements), publish) == expected
     # Without a caller in the map, the method itself is the place.
     assert sites([bus, publish], publish) == [{"Bus#publish(Ljava/lang/Object;)V", 1, nil, false}]
   end
@@ -615,10 +626,9 @@ defmodule SdmapSpring.EventFlowTest do
   defp returned(nodes, elements?, more \\ []) do
     a = class("A")
     m = method(a, "next()Ljava/lang/Object;", nodes)
-    artifact = Element.new("artifact", "app", "app")
-    java = Java.index(artifact, [artifact, a, m | more])
+    java = index([a, m | more])
 
-    for {class, sure} <- EventFlow.returned(EventFlow.context(java, %{}), m, elements?),
+    for {class, sure} <- SdmapJavaFlow.returned(SdmapJavaFlow.context(java, %{}), m, elements?),
         do: {String.replace(class, @p, ""), sure}
   end
 
@@ -672,5 +682,25 @@ defmodule SdmapSpring.EventFlowTest do
 
     other = of.("java.util.Collections#nCopies(ILjava/lang/Object;)Ljava/util/List;", [at(0)])
     assert returned(other, true) == []
+  end
+
+  test "the order of the classes, methods and callers does not matter" do
+    port = class("Port")
+    go = method(port, "go(Ljava/lang/Object;)V", [])
+    a = class("A", %{"interfaces" => [port.key]})
+    own = method(a, "go(Ljava/lang/Object;)V", [call(@publish, [parameter()], %{"line" => 1})])
+    b = class("B")
+
+    callers =
+      for {event, line} <- [{"Placed", 3}, {"Paid", 4}, {"Sent", 5}],
+          do: passing(b, "m#{line}()V", if(line == 4, do: go, else: own), event, line)
+
+    elements = [port, go, a, own, b | callers]
+    found = sites(elements, own)
+    assert length(found) == 3
+
+    check all(shuffled <- shuffle(elements), max_runs: 25) do
+      assert sites(shuffled, own) == found
+    end
   end
 end

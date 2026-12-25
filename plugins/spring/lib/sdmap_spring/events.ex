@@ -64,7 +64,7 @@ defmodule SdmapSpring.Events do
       application context, or of `multicastEvent` on an
       `ApplicationEventMulticaster`, publishes its first argument. The
       event class is the class of the object where it comes from
-      (`SdmapSpring.EventFlow`): exact for
+      (`SdmapJavaFlow`): exact for
       `publishEvent(new OrderPlaced(...))`, a heuristic for one of several
       classes. A method that publishes its parameter (a publisher of the
       application's own) publishes nothing itself: each method that calls
@@ -73,7 +73,7 @@ defmodule SdmapSpring.Events do
       what it is handed: the elements of what `forEach` or `ifPresent` is
       called on with it, or, where the method stores it in a field of
       its class, as a heuristic what the calls on that field pass
-      (`SdmapSpring.EventFlow.handed/3`). An event
+      (`SdmapJavaFlow.handed/3`). An event
       taken out of a collection in a field has, as a heuristic, the
       classes of what the class puts into the field, and an event read
       from a field the classes of the map that the methods of the class
@@ -92,7 +92,7 @@ defmodule SdmapSpring.Events do
       `CompletionStage`, a `Mono` or a `Flux`, what it yields. Where that
       type says nothing (`Object`, `List<Object>`), the classes of the
       objects, or of the elements, that the code of the method creates and
-      returns (`SdmapSpring.EventFlow.returned/3`). Other generic
+      returns (`SdmapJavaFlow.returned/3`). Other generic
       containers, `void` and `Void` publish nothing;
     * Spring Data publishes the domain events of an aggregate when it is
       saved or deleted through its repository: the methods of the
@@ -115,7 +115,7 @@ defmodule SdmapSpring.Events do
   """
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
-  alias SdmapSpring.{Beans, Data, EventFlow, Java, Libraries}
+  alias SdmapSpring.{Beans, Data, Java, Libraries}
 
   @event_listener "org.springframework.context.event.EventListener"
   @transactional "org.springframework.transaction.event.TransactionalEventListener"
@@ -162,6 +162,9 @@ defmodule SdmapSpring.Events do
                reactor.core.publisher.Flux reactor.core.publisher.Mono)
 
   @payload "org.springframework.context.PayloadApplicationEvent"
+  # An event that the code wraps itself stands for its payload:
+  # `new PayloadApplicationEvent<>(source, payload)`.
+  @wrappers %{@payload => 1}
   @relational "org.springframework.data.relational.core.mapping.event."
   @relational_listener @relational <> "AbstractRelationalEventListener"
   @jdbc_query "org.springframework.data.jdbc.repository.query.Query"
@@ -705,7 +708,10 @@ defmodule SdmapSpring.Events do
           do: {class, parsed}
 
     aggregates = aggregates(java, classes)
-    flow = if parsed ++ aggregates ++ returns != [], do: EventFlow.context(java, callers)
+
+    flow =
+      if parsed ++ aggregates ++ returns != [],
+        do: SdmapJavaFlow.context(java, callers, @wrappers)
 
     found =
       Enum.flat_map(returns, &returned_events(flow, &1)) ++
@@ -743,7 +749,7 @@ defmodule SdmapSpring.Events do
           get_in(element.attributes, ["control_flow", "nodes"]) || [],
         [owner, rest] = String.split(key, "#", parts: 2),
         {node["receiver"] || owner, hd(String.split(rest, "("))} in @targets,
-        sites = EventFlow.handed(flow, element, node),
+        sites = SdmapJavaFlow.handed(flow, element, node),
         found <- handed(element, sites, followed(sites)),
         do: found
   end
@@ -794,7 +800,7 @@ defmodule SdmapSpring.Events do
         %{"kind" => "call", "method" => key} = node <-
           get_in(m.attributes, ["control_flow", "nodes"]) || [],
         key =~ ~r/#(registerEvent|andEvent)\(Ljava\/lang\/Object;\)/,
-        %{class: class} <- EventFlow.sites(flow, m, node, 0),
+        %{class: class} <- SdmapJavaFlow.sites(flow, m, node, 0),
         class != nil and class not in @unspecific,
         do: {class, false}
   end
@@ -812,7 +818,7 @@ defmodule SdmapSpring.Events do
   # says nothing either, the classes that the open places guess.
   defp published(flow, element, argument) do
     node = Java.call_node(element, argument)
-    sites = if node, do: EventFlow.sites(flow, element, node, 0), else: []
+    sites = if node, do: SdmapJavaFlow.sites(flow, element, node, 0), else: []
     followed = followed(sites)
 
     if followed != [] and length(followed) == length(sites),
@@ -884,7 +890,7 @@ defmodule SdmapSpring.Events do
     do: [{:ok, %{event: event, method: m, heuristic: true, below: true, line: nil}}]
 
   defp returned_events(flow, {m, {:open, elements?}}) do
-    for {class, sure} <- EventFlow.returned(flow, m, elements?), class not in @unspecific do
+    for {class, sure} <- SdmapJavaFlow.returned(flow, m, elements?), class not in @unspecific do
       {:ok, %{event: class, method: m, heuristic: not sure, below: false, line: nil}}
     end
   end
