@@ -113,6 +113,7 @@ defmodule SdmapJavaArchive.ClassFile do
           copies: [Copies.copy()],
           parameter_fields: [Copies.parameter_field()],
           addresses: [Addresses.site()],
+          address_references: [Addresses.member()],
           paths: Paths.t() | nil,
           text_flow: TextFlow.t() | nil,
           signature: Signature.method_signature() | nil,
@@ -269,7 +270,8 @@ defmodule SdmapJavaArchive.ClassFile do
   `arguments`; each method with code gets, in `addresses`, the calls of
   them with the texts, paths and URIs its code passes, as far as it can
   follow how they are assembled (see `SdmapJavaArchive.Addresses`). Without
-  it, `addresses` is empty.
+  it, `addresses` is empty. `address_references` has the methods asked for
+  that the method refers to (`jdbc::execute`), for `SdmapJavaFlow.Texts`.
 
   The option `paths` names methods as class and method name, like
   `arguments`; each method with code gets, in `paths`, what it returns on
@@ -366,7 +368,9 @@ defmodule SdmapJavaArchive.ClassFile do
   """
   @boxes ~w(Boolean Byte Character Short Integer Long Float Double)
 
-  @spec call_sites(%{sequence: [sequence_entry()]}, [{String.t(), String.t()}]) ::
+  @spec call_sites(%{:sequence => [sequence_entry()], optional(atom()) => term()}, [
+          {String.t(), String.t()}
+        ]) ::
           [call_site()]
   def call_sites(%{sequence: sequence}, targets) do
     targets = MapSet.new(targets)
@@ -708,12 +712,16 @@ defmodule SdmapJavaArchive.ClassFile do
       copies: copies,
       parameter_fields: parameter_fields,
       addresses: addresses,
+      address_references: address_references(lambdas, address_targets),
       paths: nil,
       text_flow: text_flow(text_flow?, m, pool, bootstrap),
       signature: member_signature(m.attrs, pool, &Signature.method/1),
       parameter_names: parameter_names(m, access, pool)
     }
   end
+
+  defp address_references(lambdas, targets),
+    do: for({{c, n, _} = ref, _} <- lambdas, {c, n} in targets, uniq: true, do: ref)
 
   defp addresses(m, pool, bootstrap, targets, static?) do
     case Map.fetch(m.attrs, "Code") do

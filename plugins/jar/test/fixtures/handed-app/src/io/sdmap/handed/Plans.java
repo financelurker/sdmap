@@ -4,6 +4,7 @@
 package io.sdmap.handed;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -44,6 +45,14 @@ public class Plans {
     public boolean isEmpty() {
       return false;
     }
+  }
+
+  private static final Runnable NOTHING = () -> {};
+  private static final Map<String, Runnable> SHARED = new HashMap<>();
+  private static Supplier<String> last;
+
+  static {
+    SHARED.put("task", new Task(null));
   }
 
   private final Store store;
@@ -101,5 +110,25 @@ public class Plans {
 
   public void passed() {
     run(new Task(store));
+  }
+
+  public void staticLambda() {
+    NOTHING.run();
+  }
+
+  public void staticMap() {
+    SHARED.get("task").run();
+  }
+
+  private static Supplier<String> last() {
+    return last;
+  }
+
+  public static void remember(Store store) {
+    last = new Loader(store);
+  }
+
+  public String staticGetter() {
+    return last().get();
   }
 }

@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Texts.sites/3` takes a parsed method and also gives the
+  references to a method that are handed the elements of a collection
+  (`List.of("a", "b").forEach(jdbc::execute)`), and follows a class that
+  callers pass (`load(Order.class)`).
+- `SdmapJavaFlow`: an element of a collection has the type that the code
+  declares for it (`List<Order>`), also where a method reference gets it
+  (`orders.forEach(this::store)`).
 - `SdmapJavaFlow.Classes.stored/3`: the fields that a constructor stores a
   parameter in, also through `this(…)` and `super(…)`.
 - `SdmapJavaFlow.Texts`: the texts that code passes to a call, through

@@ -174,7 +174,8 @@ defmodule SdmapSpring.Neo4j do
     with true <- class.attributes["kind"] != "interface",
          {:ok, bytes} <- ctx.values.read.(class),
          true <- :binary.match(bytes, @marker) != :nomatch,
-         {:ok, parsed} <- ClassFile.parse(bytes, arguments: object_calls(), addresses: queries()) do
+         {:ok, parsed} <-
+           ClassFile.parse(bytes, arguments: object_calls(), addresses: queries() ++ by_class()) do
       methods = Map.new(Java.methods(ctx.java, class), &{&1.key, &1})
 
       for m <- parsed.methods,
@@ -189,14 +190,14 @@ defmodule SdmapSpring.Neo4j do
 
   defp object_calls, do: for(t <- @templates, n <- @by_object, do: {t, n})
 
+  defp by_class, do: for(t <- @templates, n <- ["save" | @by_class], do: {t, n})
+
   defp queries,
     do: for(c <- @clients, do: {c, "query"}) ++ for(t <- @templates, n <- @by_query, do: {t, n})
 
   defp calls(ctx, m, element) do
-    by_class = for t <- @templates, n <- ["save" | @by_class], do: {t, n}
-
     for(
-      site <- ClassFile.call_sites(m, queries() ++ by_class),
+      site <- ClassFile.call_sites(m, queries() ++ by_class()),
       found <- site(ctx, m, element, site),
       do: at(found, element, site)
     ) ++
@@ -224,10 +225,12 @@ defmodule SdmapSpring.Neo4j do
     if owner in @clients or String.starts_with?(descriptor, "(Ljava/lang/String;") do
       texts(ctx, m, element, site)
     else
-      for class <- Enum.take(Enum.reverse(site.classes), 1),
+      m = CodeValues.followed(ctx.values, element, m)
+
+      for {place, line, class} <- CodeValues.entity_classes(ctx.values, element, m, site),
           Model.node?(ctx.model, class),
-          found <- entity(ctx, element, class, how(name), %{}),
-          do: found
+          found <- entity(ctx, place, class, how(name), %{}),
+          do: found(found, place, line)
     end
   end
 

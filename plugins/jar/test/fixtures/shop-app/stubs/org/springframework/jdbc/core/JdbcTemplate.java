@@ -15,4 +15,7 @@ public class JdbcTemplate {
     public int update(String sql, Object... args) {
         return 0;
     }
+
+    public void execute(String sql) {
+    }
 }

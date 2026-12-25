@@ -77,13 +77,22 @@ defmodule SdmapJavaFlow.Texts do
   end
 
   @doc """
-  The call sites of `method` (`t:SdmapJavaArchive.Addresses.site/0`) with
-  the values of their arguments and receivers as `trace/3` follows them.
-  """
-  @spec sites(context(), Element.t(), [Addresses.site()]) :: [map()]
-  def sites(_ctx, _method, []), do: []
+  The call sites that `method`, parsed as `m`, has in its `addresses`
+  (`t:SdmapJavaArchive.Addresses.site/0`), with the values of their
+  arguments and receivers as `trace/3` follows them.
 
-  def sites(ctx, method, sites) do
+  A method reference that is handed the elements of a collection is a call
+  with each of them, with `lambda: true`:
+
+      List.of("delete from a", "delete from b").forEach(jdbc::execute);
+  """
+  @spec sites(context(), Element.t(), map()) :: [map()]
+  def sites(ctx, method, %{addresses: sites} = m),
+    do: called(ctx, method, sites) ++ referred(ctx, method, Map.get(m, :address_references, []))
+
+  defp called(_ctx, _method, []), do: []
+
+  defp called(ctx, method, sites) do
     calls =
       with %{calls: calls} <- flow(ctx, method),
            do: Map.new(calls, &{{&1.call, &1.occurrence}, &1})
@@ -97,6 +106,30 @@ defmodule SdmapJavaFlow.Texts do
           arguments = Enum.zip_with(site.arguments, call.arguments, &(&1 && &2))
           %{site | arguments: arguments, receiver: site.receiver && call.receiver}
       end
+    end
+  end
+
+  # A reference is in the flow where the code makes it, without the
+  # argument, and again, with it, where a call hands it out.
+  defp referred(ctx, method, references) do
+    for {class, name, descriptor} = call <- references,
+        %{lambdas: lambdas} <- [flow(ctx, method)],
+        arity = length(Addresses.types(descriptor)),
+        made = Enum.filter(lambdas, &(&1.call == call)),
+        {%{arguments: arguments}, i} <- Enum.with_index(made),
+        length(arguments) == arity and arity > 0,
+        nones = Enum.map(arguments, fn _ -> nil end) do
+      before = made |> Enum.take(i) |> Enum.count(&(length(&1.arguments) < arity))
+
+      %{
+        call: {class, name, descriptor},
+        lambda: true,
+        occurrence: max(before - 1, 0),
+        arguments: arguments,
+        receiver: nil,
+        details: nones,
+        elements: nones
+      }
     end
   end
 
@@ -214,10 +247,14 @@ defmodule SdmapJavaFlow.Texts do
 
   defp each(values, arguments), do: Enum.map(values, &substitute(&1, arguments))
 
-  # A collection or a lambda is no text.
+  # A collection or a lambda is no text, nor is a class but by itself.
+  defp plain([{:class, _}] = value), do: value
+
   defp plain(value) do
     value
-    |> Enum.map(&if(is_tuple(&1) and elem(&1, 0) in [:list, :lambda], do: :unknown, else: &1))
+    |> Enum.map(
+      &if(is_tuple(&1) and elem(&1, 0) in [:list, :lambda, :class], do: :unknown, else: &1)
+    )
     |> then(&Addresses.join([], &1))
   end
 
@@ -298,6 +335,7 @@ defmodule SdmapJavaFlow.Texts do
           inside != nil,
           %{returns: returns} <- [flow(ctx, body)],
           value <- all(ctx, returns, %{inside | arguments: arguments}),
+          not match?([{:class, _}], value),
           uniq: true,
           do: value
 
@@ -337,8 +375,10 @@ defmodule SdmapJavaFlow.Texts do
   end
 
   # Whether a part says something: not what the code or the configuration
-  # does not tell.
+  # does not tell. A class that a field holds or a method returns often
+  # differs by subclass (`super(Order.class)`), so it says nothing.
   defp says?(_ctx, :unknown), do: false
+  defp says?(_ctx, {:class, _}), do: false
   defp says?(ctx, {kind, member}) when kind in [:field, :property], do: configured?(ctx, member)
   defp says?(_ctx, _part), do: true
 

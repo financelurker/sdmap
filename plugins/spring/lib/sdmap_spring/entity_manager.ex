@@ -117,6 +117,16 @@ defmodule SdmapSpring.EntityManager do
   end
 
   @doc """
+  The calls that take the class of an entity, whose `Class` argument a
+  caller may give (`SdmapSpring.CodeValues.classes/4`), for the same option.
+  """
+  @spec class_targets() :: [{String.t(), String.t()}]
+  def class_targets do
+    for(o <- @entity_managers ++ @sessions ++ @templates, n <- @class_reads, do: {o, n}) ++
+      for(o <- @builders, n <- @class_writes, do: {o, n}) ++ for(o <- @criteria, do: {o, "from"})
+  end
+
+  @doc """
   What the calls of a parsed method (`SdmapJavaArchive.ClassFile`) use, with
   the call site or argument each comes from (its `call` and `occurrence`),
   in bytecode order.
@@ -180,7 +190,9 @@ defmodule SdmapSpring.EntityManager do
   @spec assembled(map(), map()) :: SdmapJavaArchive.Addresses.value() | nil
   def assembled(m, site) do
     Enum.find_value(Map.get(m, :addresses, []), fn a ->
-      if a.call == site.call and a.occurrence == site.occurrence, do: List.first(a.arguments)
+      if a.call == site.call and a.occurrence == site.occurrence and
+           is_map_key(a, :lambda) == is_map_key(site, :lambda),
+         do: List.first(a.arguments)
     end)
   end
 

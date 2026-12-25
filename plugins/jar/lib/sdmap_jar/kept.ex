@@ -10,8 +10,8 @@ defmodule SdmapJar.Kept do
   `handlers.get(key).accept(event)` names `Consumer.accept`, not the
   lambda that `handlers.put(key, this::first)` puts there, nor the
   `accept` of the `new Audit()` that `handlers.put(key, new Audit())`
-  does. The control flows of the methods tell what a field of an object
-  gets:
+  does. The control flows of the methods tell what a field of an object, or
+  a static one, gets:
 
     * a write of the field stores it, or
     * a call that adds to the collection in the field (`add`, `put`, …)
@@ -25,7 +25,7 @@ defmodule SdmapJar.Kept do
   `iterator().next()`), reaches what is there and implements the method it
   names, and so does one on the result of a method that returns the field
   or an object that it creates (`called/3`). What comes to the field
-  another way (through a second object, a static field) is not followed.
+  another way (through a second object) is not followed.
 
   The parameters that a method calls (`parameter_calls/3`) tell what a
   caller runs that passes an object there.
@@ -140,6 +140,9 @@ defmodule SdmapJar.Kept do
   defp entries(%{"field" => field, "of" => %{"this" => true}}, place, how, _depth),
     do: held(place.kept, {elem(place.self, 0), field}, how)
 
+  defp entries(%{"static" => field}, place, how, _depth),
+    do: held(place.kept, static(field), how)
+
   # A field of another object: its read names the class.
   defp entries(%{"field" => field}, place, how, _depth) do
     for %{"kind" => "read", "field" => ^field, "class" => class} <- Tuple.to_list(place.nodes),
@@ -177,7 +180,7 @@ defmodule SdmapJar.Kept do
   # What the nodes of a method tell: what a field keeps, a parameter that
   # the method stores in a field, what it passes to a method, what it
   # returns, and what it calls on a parameter.
-  defp facts(class, %{control_flow: %{"nodes" => nodes}} = method, hierarchy) do
+  defp facts(class, %{control_flow: %{"nodes" => nodes} = flow} = method, hierarchy) do
     lambdas =
       for {{c, n, d} = code, {_, name, descriptor}} <- method.lambdas,
           {:ok, target} <- [Hierarchy.resolve(hierarchy, code)],
@@ -185,7 +188,8 @@ defmodule SdmapJar.Kept do
 
     own = "#{class}##{method.name}#{method.descriptor}"
     ctx = %{nodes: List.to_tuple(nodes), class: class, own: own, lambdas: lambdas}
-    Enum.flat_map(nodes, &fact(&1, ctx))
+    static = for w <- flow["static_writes"] || [], do: Map.put(w, "kind", "write")
+    Enum.flat_map(nodes ++ static, &fact(&1, ctx))
   end
 
   defp facts(_class, _method, _hierarchy), do: []
@@ -195,18 +199,15 @@ defmodule SdmapJar.Kept do
 
   # A lambda that a method returns runs, for the map, where it is made.
   defp fact(%{"kind" => "return", "value" => value}, ctx) do
-    for(
-      %{"field" => field, "of" => %{"this" => true}} <- [value],
-      do: {:returns, ctx.own, {:field, {ctx.class, field}}}
-    ) ++
+    for(field when field != nil <- [field(value, ctx)], do: {:returns, ctx.own, {:field, field}}) ++
       for {:object, _, _} = entry <- made(value, ctx, @max_depth), do: {:returns, ctx.own, entry}
   end
 
   defp fact(%{"method" => key, "from" => from} = node, ctx)
        when is_binary(key) and is_list(from) and not is_map_key(node, "lambda") do
-    with %{"field" => field, "of" => %{"this" => true}} <- node["on"],
+    with {_, _} = field <- field(node["on"], ctx),
          [_class, name | _] when name in @adders <- String.split(key, ["#", "("]) do
-      for fact <- Enum.flat_map(from, &stored(&1, {ctx.class, field}, ctx)), do: added(fact)
+      for fact <- Enum.flat_map(from, &stored(&1, field, ctx)), do: added(fact)
     else
       _ ->
         for {value, n} <- Enum.with_index(from),
@@ -216,6 +217,13 @@ defmodule SdmapJar.Kept do
   end
 
   defp fact(_node, _ctx), do: []
+
+  # The field that a value is: one of `this`, or a static one.
+  defp field(%{"field" => field, "of" => %{"this" => true}}, ctx), do: {ctx.class, field}
+  defp field(%{"static" => field}, _ctx), do: static(field)
+  defp field(_value, _ctx), do: nil
+
+  defp static(field), do: field |> String.split("#", parts: 2) |> List.to_tuple()
 
   # What a method calls on its parameters. A call through a type of the
   # source is a call of its method already.

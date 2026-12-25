@@ -274,27 +274,27 @@ defmodule SdmapSpring.Jdbc do
     with true <- class.attributes["kind"] != "interface",
          {:ok, bytes} <- ctx.values.read.(class),
          true <- :binary.match(bytes, @marker) != :nomatch,
-         {:ok, parsed} <- ClassFile.parse(bytes, arguments: objects) do
+         {:ok, parsed} <- ClassFile.parse(bytes, arguments: objects, addresses: by_class()) do
       methods = Map.new(Java.methods(ctx.java, class), &{&1.key, &1})
 
       for m <- parsed.methods,
           element = methods["#{class.key}##{m.name}#{m.descriptor}"],
           element != nil,
-          found <- calls(ctx, m, element),
+          found <- calls(ctx, CodeValues.followed(ctx.values, element, m), element),
           do: found
     else
       _ -> []
     end
   end
 
-  defp calls(ctx, m, element) do
-    by_class = for t <- @templates, n <- @by_class, do: {t, n}
+  defp by_class, do: for(t <- @templates, n <- @by_class, do: {t, n})
 
+  defp calls(ctx, m, element) do
     by_constant =
-      for %{call: {_, name, _}, classes: classes} = site <- ClassFile.call_sites(m, by_class),
-          class <- Enum.take(Enum.reverse(classes), 1),
-          found <- template_access(ctx, element, class, name),
-          do: at(found, element, site)
+      for %{call: {_, name, _}} = site <- ClassFile.call_sites(m, by_class()),
+          {place, line, class} <- CodeValues.entity_classes(ctx.values, element, m, site),
+          found <- template_access(ctx, place, class, name),
+          do: at_line(found, line)
 
     by_constant ++
       for %{call: {_, _, "(Ljava/lang/Object;" <> _}} = argument <- m.arguments,
@@ -308,8 +308,6 @@ defmodule SdmapSpring.Jdbc do
 
   # An access with the line of the call that makes it, if the control
   # flow of the method has it.
-  defp at(found, element, site), do: at_line(found, Java.call_line(element, site))
-
   defp at_line({:access, {type, method, path, attrs}}, line),
     do: {:access, {type, method, path, Java.with_lines(attrs, List.wrap(line))}}
 

@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Control flows name what the code stores in static fields
+  (`static_writes`), a parsed method the calls asked for that it refers to
+  (`address_references`), and `SdmapJavaArchive.TextFlow` follows class
+  constants (`Order.class`).
 - `SdmapJavaArchive.Descriptor.simple_name/1`: a type without the packages
   of its class and of its type arguments, for display names.
 - `SdmapJavaArchive.TextFlow` (option `text_flow` of `ClassFile.parse/2`):

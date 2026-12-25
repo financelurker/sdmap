@@ -189,7 +189,7 @@ defmodule SdmapGrpcJava.Code do
     texts = if calls != [], do: texts.()
 
     for {{_, m} = located, element} <- calls,
-        %{arguments: [[_ | _] = value | _]} <- Texts.sites(texts, element, m.addresses),
+        %{arguments: [[_ | _] = value | _]} <- Texts.sites(texts, element, m),
         {place, _line, target} <- Texts.placed(texts, element, nil, value, &constant/1),
         [class, method] = String.split(place.key, "#", parts: 2),
         uniq: true,
