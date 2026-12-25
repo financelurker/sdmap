@@ -1,18 +1,20 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapSpring.EventFlow do
+defmodule SdmapJavaFlow do
   @moduledoc """
-  Finds the class of an object that code passes to a call, such as the
-  event of `publishEvent`, where it is not created right at the call.
+  Finds the class of an object that Java code passes to a call, such as
+  the event of Spring's `publishEvent`, where it is not created right at
+  the call. It knows plain Java only: what a call does with the object is
+  up to the analyzer that asks.
 
   The `jar` analyzer keeps, in the `control_flow` of each method, where
   the arguments of its calls come from (`from`) and what it returns
   (`value`). `sites/4` follows that for one argument:
 
     * an object the method creates (`new OrderPlaced(...)`) has its class;
-      a `PayloadApplicationEvent` that it creates stands for its payload;
-      a string constant is a `String`;
+      a string constant is a `String`; an object of one of the `wrappers`
+      of the context stands for what its constructor is given;
     * one of several values (`ok ? new A() : new B()`) has each of their
       classes, none of them for sure;
     * the result of a call of a method of the map has the classes of the
@@ -54,10 +56,9 @@ defmodule SdmapSpring.EventFlow do
   executed.
   """
 
+  alias SdmapJavaFlow.Classes
   alias SdmapSdk.Element
-  alias SdmapSpring.Java
 
-  @wrapper "org.springframework.context.PayloadApplicationEvent"
   @max_callers 5
   @max_wide 2_500
 
@@ -84,14 +85,16 @@ defmodule SdmapSpring.EventFlow do
   @copying ~r/^java\.util\.[\w.]+#(copyOf|unmodifiable\w+|iterator)\(/
 
   @typedoc """
-  What `sites/4` reads: the code, the ids of the methods that call each
-  method (`SdmapSpring.CodeValues.callers_of/1`) and the methods of all
-  `jar` sources by id.
+  What `sites/4` reads: the classes and their methods, the ids of the
+  methods that call each method, the methods of all `jar` sources by id,
+  and the `wrappers`: classes whose objects stand for the argument of
+  their constructor at the given position (from 0).
   """
   @type context :: %{
-          java: Java.t(),
+          java: Classes.t(),
           callers: %{String.t() => [String.t()]},
-          methods: %{String.t() => Element.t()}
+          methods: %{String.t() => Element.t()},
+          wrappers: %{String.t() => non_neg_integer()}
         }
 
   @typedoc """
@@ -109,10 +112,11 @@ defmodule SdmapSpring.EventFlow do
         }
 
   @doc "The context of `sites/4`."
-  @spec context(Java.t(), %{String.t() => [String.t()]}) :: context()
-  def context(java, callers) do
+  @spec context(Classes.t(), %{String.t() => [String.t()]}, %{String.t() => non_neg_integer()}) ::
+          context()
+  def context(java, callers, wrappers \\ %{}) do
     methods = for {_class, methods} <- java.methods_of, m <- methods, into: %{}, do: {m.id, m}
-    %{java: java, callers: callers, methods: methods}
+    %{java: java, callers: callers, methods: methods, wrappers: wrappers}
   end
 
   @doc """
@@ -157,7 +161,7 @@ defmodule SdmapSpring.EventFlow do
   # The methods of the class of `method`.
   defp siblings(ctx, method) do
     class = ctx.java.types[hd(String.split(method.key, "#"))]
-    (class && Java.methods(ctx.java, class)) || []
+    (class && Classes.methods(ctx.java, class)) || []
   end
 
   defp sorted(sites) do
@@ -251,7 +255,7 @@ defmodule SdmapSpring.EventFlow do
   end
 
   defp handed_out(ctx, %{"kind" => "call", "method" => key}, limits) do
-    with %Element{} = callee <- Java.method(ctx.java, key) do
+    with %Element{} = callee <- Classes.method(ctx.java, key) do
       fields =
         for %{"kind" => "return", "value" => value} <- nodes(callee),
             class <- held(ctx, callee, value, limits, false) || [],
@@ -441,9 +445,9 @@ defmodule SdmapSpring.EventFlow do
       if class == nil or String.starts_with?(signature, "<init>") do
         []
       else
-        for type <- tl(Java.hierarchy(java, class)),
-            m <- Java.methods(java, type),
-            Java.signature(m) == signature,
+        for type <- tl(Classes.hierarchy(java, class)),
+            m <- Classes.methods(java, type),
+            Classes.signature(m) == signature,
             do: {m, false}
       end
 
@@ -476,15 +480,16 @@ defmodule SdmapSpring.EventFlow do
     if stored == [], do: [:unknown], else: stored
   end
 
-  # An event that the code wraps itself stands for its payload:
-  # `new PayloadApplicationEvent<>(source, payload)`.
+  # An object of a wrapper stands for what its constructor is given.
   defp values(%{"node" => n}, ctx, method, deeper?) do
-    case method |> nodes() |> Enum.at(n) do
-      %{"kind" => "create", "class" => @wrapper, "from" => [_source, payload | _]} ->
-        values(payload, ctx, method, deeper?)
+    node = method |> nodes() |> Enum.at(n)
 
-      node ->
-        produced(node, ctx, deeper?)
+    with %{"kind" => "create", "class" => class, "from" => from} <- node,
+         {:ok, index} <- Map.fetch(ctx.wrappers, class),
+         {:ok, wrapped} <- Enum.fetch(from, index) do
+      values(wrapped, ctx, method, deeper?)
+    else
+      _ -> produced(node, ctx, deeper?)
     end
   end
 
@@ -495,7 +500,7 @@ defmodule SdmapSpring.EventFlow do
 
   defp produced(%{"kind" => "call", "method" => key} = call, ctx, deeper?)
        when not is_map_key(call, "lambda") do
-    case {Java.method(ctx.java, key), call["on"], key =~ @taking} do
+    case {Classes.method(ctx.java, key), call["on"], key =~ @taking} do
       {nil, on, true} when on != nil ->
         [{:taken, on}]
 
@@ -537,7 +542,7 @@ defmodule SdmapSpring.EventFlow do
   # without code (abstract, or of an interface), what the methods that
   # implement it in the classes below return.
   defp returned(ctx, key) do
-    with %Element{} = method <- Java.method(ctx.java, key),
+    with %Element{} = method <- Classes.method(ctx.java, key),
          [_ | _] = found <-
            for(
              m <- bodies(ctx.java, method),
@@ -557,9 +562,9 @@ defmodule SdmapSpring.EventFlow do
 
     if nodes(method) == [] do
       for {_key, type} <- java.types,
-          Enum.any?(tl(Java.hierarchy(java, type)), &(&1.key == owner)),
-          m <- Java.methods(java, type),
-          Java.signature(m) == signature,
+          Enum.any?(tl(Classes.hierarchy(java, type)), &(&1.key == owner)),
+          m <- Classes.methods(java, type),
+          Classes.signature(m) == signature,
           do: m
     else
       [method]

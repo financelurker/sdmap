@@ -1,0 +1,31 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Java flow library (`sdmap_java_flow`)
+
+Tells where a value in Java code comes from, for the Software
+Documentation Map analyzers of technologies used from Java. An analyzer
+names a call and one of its arguments; the library follows that argument
+back through the code:
+
+- objects created in the method, also one of several (`ok ? a : b`);
+- what a called method returns;
+- fields, and collections in fields;
+- lambdas and method references, with the values they capture;
+- parameters, to the methods that pass them: five levels up, also through
+  an interface or a super class and in other JARs of the map.
+
+It reads what the [`jar` analyzer](../../plugins/jar/) recorded in the
+`control_flow` of the methods. Nothing is executed.
+
+```elixir
+flow = SdmapJavaFlow.context(classes, callers)
+SdmapJavaFlow.sites(flow, method, call, 0)
+#=> [%{method: place, line: 42, class: "com.x.OrderPlaced", sure: true}]
+```
+
+Each site is a place where the object is passed: the method, the line of
+its call, the class of the object (`nil` if the code does not tell) and
+whether that is sure.

@@ -1626,7 +1626,7 @@ defmodule SdmapSpring.Analyzer do
 
   # The channels of the events by namespace and event class, and the
   # links to them. A method of another source that passes its event to a
-  # publisher here (`SdmapSpring.EventFlow`) publishes in the applications
+  # publisher here (`SdmapJavaFlow`) publishes in the applications
   # that it shares with the artifact, if it shares one.
   defp event_links(java, listened, publishers, elements) do
     homes = SdmapSql.homes(java.artifact, elements)
