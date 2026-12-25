@@ -63,10 +63,11 @@ defmodule SdmapSql do
   `{application, namespace}`: a module (a library JAR with entities or
   repositories) is used through the applications that bundle it, so its
   tables are theirs. An application bundles the artifact if one of its
-  `library` elements has the artifact's Maven group and artifact id (and
-  its version, if both have one). Without such an application, the
-  artifact is its own, with `namespace/1`. Sorted by namespace, then
-  source.
+  `library` elements has the artifact's content (`sha256`), as a JAR that
+  a build without Maven coordinates puts into the application has, or
+  its Maven group and artifact id (and its version, if both have one).
+  Without such an application, the artifact is its own, with
+  `namespace/1`. Sorted by namespace, then source.
 
       iex> lib = %{type: "library", parent: "boot", attributes: %{"group" => "g", "artifact" => "core"}}
       iex> boot = %{id: "boot", type: "artifact", source: "boot", attributes: %{"group" => "g", "artifact" => "app"}}
@@ -75,32 +76,47 @@ defmodule SdmapSql do
       [{"boot", "g:app"}]
       iex> SdmapSql.homes(boot, [boot, core, lib]) |> Enum.map(fn {a, ns} -> {a.id, ns} end)
       [{"boot", "g:app"}]
+
+      iex> lib = %{type: "library", parent: "boot", attributes: %{"sha256" => "1f"}}
+      iex> boot = %{id: "boot", type: "artifact", source: "boot", attributes: %{"sha256" => "9c"}}
+      iex> core = %{id: "core", type: "artifact", source: "core", attributes: %{"sha256" => "1f"}}
+      iex> SdmapSql.homes(core, [boot, core, lib]) |> Enum.map(fn {a, ns} -> {a.id, ns} end)
+      [{"boot", "boot"}]
   """
   @spec homes(map(), [map()]) :: [{map(), String.t()}]
   def homes(artifact, elements) do
-    homes =
-      case coordinates(artifact.attributes) do
-        nil -> []
-        coordinates -> bundling(artifact, coordinates, elements)
-      end
+    homes = bundling(artifact, elements)
 
     if homes == [],
       do: [{artifact, namespace(artifact)}],
       else: Enum.sort_by(homes, fn {home, ns} -> {ns, home.source} end)
   end
 
-  # The other artifacts with a library of these coordinates.
-  defp bundling(artifact, {group, name, version}, elements) do
+  # The other artifacts with a library that is the artifact.
+  defp bundling(artifact, elements) do
     artifacts = for %{type: "artifact"} = a <- elements, into: %{}, do: {a.id, a}
+    coordinates = coordinates(artifact.attributes)
+    digest = artifact.attributes["sha256"]
 
     for %{type: "library", parent: parent, attributes: attributes} <- elements,
         attributes["bundled"] != false,
-        {^group, ^name, v} <- [coordinates(attributes)],
-        v == nil or version == nil or v == version,
+        same?(attributes, digest, coordinates),
         home = artifacts[parent],
         home != nil and home.id != artifact.id,
         uniq: true,
         do: {home, namespace(home)}
+  end
+
+  # Whether a library is the artifact with this content and these
+  # coordinates: by its content, or else by its coordinates.
+  defp same?(%{"sha256" => digest}, digest, _coordinates) when is_binary(digest), do: true
+  defp same?(_library, _digest, nil), do: false
+
+  defp same?(library, _digest, {group, name, version}) do
+    case coordinates(library) do
+      {^group, ^name, v} -> v == nil or version == nil or v == version
+      _other -> false
+    end
   end
 
   defp coordinates(%{"group" => g, "artifact" => a} = attributes)

@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `SdmapSql.homes/2` also finds the application that bundles an artifact
+  by its content: a `library` with the artifact's `sha256`. A JAR that a
+  build without Maven coordinates (such as Gradle) puts into an
+  application has no group and artifact id to go by, so it was taken for
+  an application of its own, and what it shares with the application that
+  holds it (its database, the events of its Spring context) was kept
+  apart.
+
 ### Added
 
 - `SdmapSql.uses/1` counts `TRUNCATE [TABLE] name` as writing the table.

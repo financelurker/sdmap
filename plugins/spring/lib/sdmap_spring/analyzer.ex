@@ -35,9 +35,10 @@ defmodule SdmapSpring.Analyzer do
       `binds` links (see `SdmapSpring.Environment`)
     * `dataset` (technology `sql`) for each table created by a schema
       file (`schema.sql` or `schema-<platform>.sql`, in any folder),
-      in the namespace of the application (`SdmapSql.namespace/1`); a
-      table that the `flyway` or `jpa` analyzer found gets the attribute `spring`
-      with its `schema_files` instead
+      in the namespace of the application: for a module, of each
+      application that bundles it (`SdmapSql.homes/2`), as a child of that
+      application. A table that the `flyway` or `jpa` analyzer found gets
+      the attribute `spring` with its `schema_files` instead
     * `template` for each file below `templates/`, each file below the
       folder of `spring.thymeleaf.prefix` (in any profile) with its
       `suffix`, and, in a WAR, each JSP of the web application (`.jsp`,
@@ -404,7 +405,7 @@ defmodule SdmapSpring.Analyzer do
          (Enum.flat_map(results, & &1.links) ++ heard_across(results))
          |> Enum.uniq_by(&Link.sort_key/1),
        enrichments:
-         Enum.flat_map(results, & &1.enrichments) ++
+         one_per_known_table(Enum.flat_map(results, & &1.enrichments)) ++
            additions ++ containers(input.elements),
        diagnostics:
          Enum.uniq(
@@ -518,14 +519,49 @@ defmodule SdmapSpring.Analyzer do
 
   # Modules of one application, and the `neo4j` analyzer, may each know a
   # part of its graph database, and each module names the start of the
-  # application and the channels of its events.
+  # application, the channels of its events and the tables that its schema
+  # files create.
   defp elements(all, known) do
     {starts, all} = Enum.split_with(all, &shared?/1)
     {graph, others} = Enum.split_with(all, &neo4j?/1)
     known = for e <- known, neo4j?(e), into: %{}, do: {e.id, e}
     {graph, enrichments} = SdmapCypher.Contracts.split(graph, known)
+    others = one_per_table(others)
     {others ++ Enum.uniq_by(starts, & &1.id) ++ graph, enrichments}
   end
+
+  # The schema files of several artifacts of one application may create
+  # the same table: one dataset stays for it, that of the first schema
+  # file, with the schema files of all.
+  defp one_per_table(elements) do
+    {tables, others} = Enum.split_with(elements, &schema_files?(&1, "sql"))
+
+    merged =
+      for {_id, same} <- tables |> Enum.group_by(& &1.id) |> Enum.sort() do
+        [first | _] = Enum.sort_by(same, &{&1.attributes["sql"]["schema_file"], &1.attributes})
+        put_in(first.attributes["sql"]["schema_files"], schema_files(same, "sql"))
+      end
+
+    others ++ merged
+  end
+
+  # And one enrichment for a table that another analyzer found.
+  defp one_per_known_table(enrichments) do
+    {tables, others} = Enum.split_with(enrichments, &schema_files?(&1, "spring"))
+
+    merged =
+      for {id, same} <- tables |> Enum.group_by(& &1.element) |> Enum.sort() do
+        files = %{"schema_files" => schema_files(same, "spring")}
+        Enrichment.new(id, attributes: %{"spring" => files})
+      end
+
+    others ++ merged
+  end
+
+  defp schema_files?(item, key), do: match?(%{"schema_files" => _}, item.attributes[key])
+
+  defp schema_files(items, key),
+    do: items |> Enum.flat_map(& &1.attributes[key]["schema_files"]) |> Enum.uniq() |> Enum.sort()
 
   defp neo4j?(%{attributes: %{"contract" => %{"technology" => "neo4j"}}}), do: true
   defp neo4j?(_element), do: false
@@ -614,8 +650,10 @@ defmodule SdmapSpring.Analyzer do
     template_files = template_files(java, templates)
     archive.step.(1)
 
-    {tables, table_warnings} = tables(java, files)
-    {known_tables, tables} = Enum.split_with(tables, &Map.has_key?(java.by_id, &1.id))
+    homes = SdmapSql.homes(java.artifact, archive.elements)
+    {tables, table_warnings} = tables(java, files, homes)
+    found = for e <- archive.elements, e.type == "dataset", into: MapSet.new(), do: e.id
+    {known_tables, tables} = Enum.split_with(tables, &MapSet.member?(found, &1.id))
     archive.step.(2)
 
     classes = Java.classes(java)
@@ -645,7 +683,7 @@ defmodule SdmapSpring.Analyzer do
     endpoints = Enum.map(served, fn {element, links, _info} -> {element, links} end)
     archive.step.(3)
     {jobs, job_links} = jobs(java, classes)
-    startup = Startup.analyze(java, classes, SdmapSql.homes(java.artifact, archive.elements))
+    startup = Startup.analyze(java, classes, homes)
     injects = Injection.injects(java, classes)
     archive.step.(4)
     {renders, render_warnings} = renders(java, archive, classes, templates)
@@ -1144,7 +1182,9 @@ defmodule SdmapSpring.Analyzer do
 
   ## Database tables
 
-  defp tables(java, files) do
+  # The tables of a module belong to the applications that bundle it
+  # (`SdmapSql.homes/2`), as the tables of its entities do.
+  defp tables(java, files, homes) do
     found =
       for f <- files, Regex.match?(@schema_file, f.path), table <- SdmapSql.tables(f.content) do
         qualified = if table.schema, do: table.schema <> "." <> table.name, else: table.name
@@ -1172,22 +1212,18 @@ defmodule SdmapSpring.Analyzer do
     # (`schema-h2.sql`, `schema-mysql.sql`) create the same table, and the
     # first of them by path describes it.
     elements =
-      unique
-      |> Enum.group_by(fn {_f, q, _t} -> String.downcase(q) end)
-      |> Enum.sort()
-      |> Enum.map(fn {address, defs} ->
-        table(java, address, Enum.sort_by(defs, &elem(&1, 0).path))
-      end)
+      for {address, defs} <-
+            unique |> Enum.group_by(fn {_f, q, _t} -> String.downcase(q) end) |> Enum.sort(),
+          home <- homes,
+          do: table(home, address, Enum.sort_by(defs, &elem(&1, 0).path))
 
     {elements, Enum.uniq(warnings)}
   end
 
-  defp table(java, address, [{f, q, t} | _] = defs) do
-    ns = SdmapSql.namespace(java.artifact)
-
-    Element.new("dataset", java.artifact.source, Contract.key("sql", ns, address),
+  defp table({home, ns}, address, [{f, q, t} | _] = defs) do
+    Element.new("dataset", home.source, Contract.key("sql", ns, address),
       name: q,
-      parent: java.artifact.id,
+      parent: home.id,
       layers: ["database"],
       attributes: %{
         "contract" => Contract.attribute("data", "sql", ns, address),

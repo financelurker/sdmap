@@ -151,6 +151,59 @@ defmodule SdmapSqlTest do
     end
   end
 
+  describe "homes/2" do
+    defp artifact(id, attributes),
+      do: %{id: id, type: "artifact", source: id, attributes: attributes}
+
+    defp library(parent, attributes),
+      do: %{type: "library", parent: parent, attributes: attributes}
+
+    defp homes(artifact, elements),
+      do: for({home, ns} <- SdmapSql.homes(artifact, elements), do: {home.id, ns})
+
+    test "a JAR without coordinates belongs to the application that holds its content" do
+      app = artifact("app", %{"sha256" => "aa"})
+      jar = artifact("jar", %{"sha256" => "1f"})
+      inside = library("app", %{"path" => "BOOT-INF/lib/jar-1.0.jar", "sha256" => "1f"})
+
+      assert homes(jar, [app, jar, inside]) == [{"app", "app"}]
+      assert homes(app, [app, jar, inside]) == [{"app", "app"}]
+
+      # Another file of that name is another JAR.
+      other = library("app", %{"path" => "BOOT-INF/lib/jar-1.0.jar", "sha256" => "2e"})
+      assert homes(jar, [app, jar, other]) == [{"jar", "jar"}]
+
+      # Without a digest on either side, nothing is the same.
+      assert homes(artifact("jar", %{}), [app, library("app", %{})]) == [{"jar", "jar"}]
+    end
+
+    test "content and coordinates each tell, in every application, whatever the order" do
+      one = artifact("one", %{"group" => "g", "artifact" => "one", "sha256" => "aa"})
+      two = artifact("two", %{"sha256" => "bb"})
+
+      jar =
+        artifact("jar", %{"group" => "g", "artifact" => "jar", "version" => "1", "sha256" => "1f"})
+
+      elements = [
+        one,
+        two,
+        jar,
+        # Rebuilt, so of other content, but of the same coordinates.
+        library("one", %{"group" => "g", "artifact" => "jar", "version" => "1", "sha256" => "3d"}),
+        library("two", %{"sha256" => "1f"}),
+        # Needed, not contained.
+        library("two", %{"group" => "g", "artifact" => "jar", "bundled" => false})
+      ]
+
+      assert homes(jar, elements) == [{"one", "g:one"}, {"two", "two"}]
+      assert homes(jar, Enum.reverse(elements)) == homes(jar, elements)
+
+      # Another version of the same coordinates and content is not it.
+      newer = %{jar | attributes: %{jar.attributes | "version" => "2", "sha256" => "4c"}}
+      assert homes(newer, elements) == [{"jar", "g:jar"}]
+    end
+  end
+
   property "never raises on arbitrary input" do
     check all(bin <- one_of([binary(), string(:printable)])) do
       assert is_list(SdmapSql.tables(bin))

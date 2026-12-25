@@ -48,8 +48,9 @@ nothing:
 | `@ElementCollection` | the table of `@CollectionTable`, else the owner's table and the field (`snake`) or the entity and the field (`standard`), with the owner's id and the values (the field's column, or the fields of an embeddable) |
 
 The tables of a module, an artifact that other artifacts of the map bundle
-as a library (same Maven group, artifact and version, such as a JAR of
-entities in `BOOT-INF/lib` of a Spring Boot application), belong to the
+as a library (the same content, or the same Maven group, artifact and
+version, such as a JAR of entities in `BOOT-INF/lib` of a Spring Boot
+application), belong to the
 applications that bundle it: they are created below each application's
 artifact, in its namespace, and the module's entities map to them. A
 module that no artifact of the map bundles keeps its own tables.
