@@ -617,6 +617,9 @@ defmodule SdmapReach.DispatchTest do
     assert made(%{"one_of" => [@made_a, %{"constant" => "null"}]}, []) == ["x.A"]
     assert made(%{"one_of" => [@made_a, @made_b]}, []) == ["x.A", "x.B"]
     assert made(%{"one_of" => [@made_a, %{"parameter" => 0}]}, []) == ["x.A", "x.B"]
+    # `flag ? new A() : all[0]`
+    element = %{"computed" => [%{"constant" => "0"}, %{"parameter" => 0}]}
+    assert made(%{"one_of" => [@made_a, element]}, []) == ["x.A", "x.B"]
   end
 
   test "a call on what a method returns runs for the classes it makes" do
@@ -639,6 +642,78 @@ defmodule SdmapReach.DispatchTest do
     assert made(on, written: @made_a, access: ["protected"]) == both
     assert made(on, written: @made_a, annotations: ["x.Inject"]) == both
     assert made(on, written: @made_a, cut: "go") == both
+  end
+
+  # Classes A and B implement Port.run(); `method` of App, with `options`
+  # as its attributes, calls run() on `on`; App.go() has `nodes`, where node
+  # 1 makes an A and node 2 a B.
+  defp handed(method, on, options, nodes) do
+    port = class("x.Port", %{"kind" => "interface"})
+    [a, b] = for n <- ["A", "B"], do: class("x." <> n, %{"interfaces" => ["x.Port"]})
+    run = method(port, "run", %{"access" => ["public", "abstract"]})
+    impls = for c <- [a, b], do: method(c, "run")
+    field = %{"name" => "port", "type" => "x.Port", "access" => ["private"], "annotations" => []}
+    app = class("x.App", %{"fields" => [field]})
+    write = %{"kind" => "write", "class" => "x.App", "field" => "port"}
+    call = %{"kind" => "call", "method" => run.key, "dispatch" => true, "on" => on}
+
+    code = &flow([%{"kind" => "initial"} | &1])
+    body = code.([Map.put(write, "value", %{"parameter" => 0}), call])
+    callee = method(app, method, Map.merge(body, Map.new(options)))
+    callee = %{callee | key: "x.App##{method}(Lx/Port;)V"}
+    creates = for c <- [a, b], do: %{"kind" => "create", "class" => c.key}
+    go = method(app, "go", code.(creates ++ nodes.(callee.key) ++ [call]))
+    elements = [port, a, b, app, run, callee, go | impls]
+    bean = Element.new("component", "app", "app")
+    beans = if options[:bean], do: [Link.new("represents", bean.id, app.id)], else: []
+    links = [Link.new("calls", go.id, callee.id) | beans]
+    index = Dispatch.index([bean | elements], links, %{run.id => impls})
+    caller = if method == "go", do: go, else: callee
+
+    for {class, _method} <- Dispatch.targets(index, run, call, caller), do: class.key
+  end
+
+  defp pass(key, value), do: %{"kind" => "call", "method" => key, "from" => [value]}
+
+  test "a parameter of a private method is what all its callers pass" do
+    on = %{"parameter" => 0}
+    private = [{"access", ["private"]}]
+    both = ["x.A", "x.B"]
+    first = &[pass(&1, @made_a)]
+
+    assert handed("take", on, private, first) == ["x.A"]
+    assert handed("take", on, private, &[pass(&1, @made_a), pass(&1, @made_b)]) == both
+    assert handed("take", on, private, &[pass(&1, @made_a), pass(&1, nil)]) == both
+    # Others may call it, a framework or what the method is handed to.
+    assert handed("take", on, [], first) == both
+    assert handed("take", on, [{"annotations", ["x.Hook"]} | private], first) == both
+
+    reference = &%{"kind" => "call", "lambda" => true, "method" => &1}
+    assert handed("take", on, private, &[pass(&1, @made_a), reference.(&1)]) == both
+    # A caller whose flow does not show the call.
+    assert handed("take", on, private, fn _ -> [] end) == both
+  end
+
+  test "a field that a constructor fills is what the code creates the object with" do
+    on = on_field("port")
+    constructor = [{"kind", "constructor"}]
+    create = &[%{"kind" => "create", "class" => "x.App", "method" => &1, "from" => [@made_b]}]
+
+    assert handed("<init>", on, constructor, create) == ["x.B"]
+    # A framework creates a bean, and may pass it something else.
+    assert handed("<init>", on, [{:bean, true} | constructor], create) == ["x.A", "x.B"]
+  end
+
+  test "what a call takes out of a collection is the object that the analyzer names" do
+    taken = fn objects ->
+      call = Map.merge(%{"kind" => "call", "method" => "x.Other#next()Lx/Port;"}, objects)
+      handed("go", %{"node" => 3}, [], fn _ -> [call] end)
+    end
+
+    assert taken.(%{"objects" => [@made_a]}) == ["x.A"]
+    assert taken.(%{"objects" => [@made_a, @made_b]}) == ["x.A", "x.B"]
+    assert taken.(%{"objects" => [@made_a, %{"parameter" => 0}]}) == ["x.A", "x.B"]
+    assert taken.(%{}) == ["x.A", "x.B"]
   end
 
   test "a call that the map knows no code for has no targets" do

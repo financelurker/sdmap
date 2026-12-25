@@ -157,6 +157,36 @@ defmodule SdmapJavaArchive.DataFlowTest do
            ]
   end
 
+  test "the objects in a collection that nothing changes" do
+    results =
+      for %{name: name, control_flow: %{"nodes" => nodes}} <- parsed("Taken").methods,
+          %{"objects" => values, "method" => "java.util." <> key} <- nodes do
+        [call, _] = String.split(key, "(", parts: 2)
+        {name, call, for(%{"node" => i} <- values, do: Enum.at(nodes, i)["class"])}
+      end
+
+    [owner, _] = both = ["io.sdmap.flow.Owner", "io.sdmap.flow.NotFound"]
+    one = [owner]
+
+    # Not: a list that may change, an unknown element, an array from
+    # elsewhere, a `map` that returns something else, constants.
+    assert results == [
+             {"loop", "List#of", both},
+             {"loop", "List#iterator", both},
+             {"loop", "Iterator#next", both},
+             {"first", "Set#of", one},
+             {"first", "Set#iterator", one},
+             {"first", "Iterator#next", one},
+             {"cast", "Optional#of", one},
+             {"cast", "Optional#map", one},
+             {"cast", "Optional#get", one},
+             {"orThrow", "Optional#ofNullable", one},
+             {"orThrow", "Optional#orElseThrow", one},
+             {"changeable", "List#of", one},
+             {"changed", "Optional#of", one}
+           ]
+  end
+
   test "the value a method stores in a field" do
     stored = fn class, name ->
       nodes = Enum.find(parsed(class).methods, &(&1.name == name)).control_flow["nodes"]
