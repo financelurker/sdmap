@@ -99,7 +99,8 @@ defmodule SdmapCore.Query.Impact do
   received it tells: the `phase` of the sender's transaction after which the listener
   runs (such as `after_commit`), or else `asynchronous` for a listener
   that does not run in the sender's thread (no `synchronous: true`); nil
-  otherwise.
+  otherwise, and so for an effect that a method running while the sender
+  waits makes too.
   """
   @type effect :: %{
           link: Link.t(),
@@ -378,13 +379,17 @@ defmodule SdmapCore.Query.Impact do
     end
   end
 
-  # When a listener runs, if not while the sender waits (see `t:effect/0`).
-  defp later(%Link{type: "listens", attributes: %{"phase" => phase}}) when is_binary(phase),
+  @doc """
+  When the listener of a `listens` link runs, if not while the sender
+  waits (see `t:effect/0`); nil for any other link.
+  """
+  @spec later(Link.t()) :: String.t() | nil
+  def later(%Link{type: "listens", attributes: %{"phase" => phase}}) when is_binary(phase),
     do: phase
 
-  defp later(%Link{type: "listens", attributes: %{"synchronous" => true}}), do: nil
-  defp later(%Link{type: "listens"}), do: "asynchronous"
-  defp later(_link), do: nil
+  def later(%Link{type: "listens", attributes: %{"synchronous" => true}}), do: nil
+  def later(%Link{type: "listens"}), do: "asynchronous"
+  def later(_link), do: nil
 
   @doc """
   The paths from `from` (a method or a contract) to `to` (a method or a

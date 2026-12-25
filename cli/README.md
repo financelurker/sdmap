@@ -243,7 +243,9 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   that runs only where a place fails (such as the handler of an
   exception) or a `matches` link leads to it, `(after commit)` or `(asynchronous)` if its listener runs after
   the sender's transaction or outside the sender's thread (it may then
-  happen later than what follows it in the list; in JSON, `later`), and
+  happen later than what follows it in the list; in JSON, `later`; not
+  if a listener that runs while the sender waits makes it too: those
+  come first), and
   `(no listener in the map)` or `(no provider in the map)` if no code of
   the map receives the message or the request. The search visits every
   method and contract it can reach, so the lists are complete; it stops
