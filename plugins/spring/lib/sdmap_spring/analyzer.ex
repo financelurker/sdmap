@@ -759,7 +759,7 @@ defmodule SdmapSpring.Analyzer do
 
     clients = Enum.map(clients, &with_clients(&1, java, http_clients))
 
-    code = %{java: java, read: &class_bytes(archive, &1), callers: callers}
+    code = CodeValues.context(java, &class_bytes(archive, &1), callers)
 
     file_access = Resources.analyze(java, classes, code, resources, values)
     archive.step.(17)
@@ -1819,7 +1819,7 @@ defmodule SdmapSpring.Analyzer do
     read = &class_bytes(archive, &1)
 
     {channel_beans, bean_uses} =
-      GrpcBeans.beans(java, classes, read, CodeValues.callers_of(archive.links))
+      GrpcBeans.beans(java, classes, read)
 
     uses = Grpc.uses(java, classes, read, archive.links, grpc_bean_uses(java, bean_uses))
     servers = if uses == [], do: [], else: grpc_servers(values)

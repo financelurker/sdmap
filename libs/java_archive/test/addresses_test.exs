@@ -473,30 +473,4 @@ defmodule SdmapJavaArchive.AddressesTest do
       assert Addresses.render(value, text) == "${export.dir}/{}.csv"
     end
   end
-
-  describe "trace/4" do
-    test "stops at the depth and turns what is left into unknown" do
-      callers = fn
-        :a, 0 -> [{:b, [{:text, "/x/"}, {:parameter, 0}]}]
-        :b, 0 -> [{:c, [{:text, "y"}]}]
-      end
-
-      assert Addresses.trace(:a, [{:parameter, 0}], callers, 2) == [[{:text, "/x/y"}]]
-      assert Addresses.trace(:a, [{:parameter, 0}], callers, 1) == [[{:text, "/x/"}, :unknown]]
-      assert Addresses.trace(:a, [{:parameter, 0}], callers, 0) == [[:unknown]]
-    end
-
-    test "gives one value per caller, sorted, and stops at cycles" do
-      callers = fn
-        :a, 0 -> [{:b, [{:text, "/b"}]}, {:c, [{:text, "/a"}]}, {:a, [{:parameter, 0}]}]
-      end
-
-      assert Addresses.trace(:a, [{:parameter, 0}, {:text, "/z"}], callers) ==
-               [[{:text, "/a/z"}], [{:text, "/b/z"}]]
-    end
-
-    test "the default depth is 3" do
-      assert Addresses.default_trace_depth() == 3
-    end
-  end
 end

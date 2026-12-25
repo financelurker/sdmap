@@ -60,7 +60,7 @@ defmodule SdmapSpring.Data do
     * The SQL or query of a call is what the code assembles
       (`SdmapJavaArchive.Addresses`: concatenation, `StringBuilder`,
       `String.format`), with unknown parts as `{}` and parameters
-      followed into the callers that pass them, else the statement's
+      followed through the code (`SdmapJavaFlow.Texts`), else the statement's
       string constant; a text without a constant part is not read.
     * A call of a method of a custom repository base class
       (`@EnableJpaRepositories(repositoryBaseClass = …)`) on a
@@ -179,7 +179,7 @@ defmodule SdmapSpring.Data do
 
     entity_java = with_all_classes(java, class_by_id)
     projection_ctx = projection_context(entity_java, class_by_id, links)
-    values = %{java: java, read: read, callers: CodeValues.callers_of(links)}
+    values = CodeValues.context(java, read, CodeValues.callers_of(links))
     bases = RepositoryBase.bases(java, read)
     lifecycles = Lifecycle.entities(entity_keys(class_by_id, links), class_by_id)
 
@@ -861,6 +861,7 @@ defmodule SdmapSpring.Data do
       for m <- parsed.methods,
           element = methods["#{class.key}##{m.name}#{m.descriptor}"],
           element != nil,
+          m = CodeValues.followed(ctx.values, element, m),
           access <-
             inherited_calls(ctx, m, element, by_name) ++
               jdbc_calls(m, element) ++
@@ -888,11 +889,11 @@ defmodule SdmapSpring.Data do
     do: for(t <- @jdbc_templates, n <- @jdbc_methods, do: {t, n}) ++ [{@jdbc_client, "sql"}]
 
   # The texts of a query that the code assembles, with its parameters
-  # followed into the callers (`SdmapJavaArchive.Addresses.trace/4`) and
+  # followed through the code (`SdmapSpring.CodeValues.trace/3`) and
   # unknown parts as `{}`; none without a constant part.
   defp assembled_texts(ctx, element, value) do
-    element
-    |> Addresses.trace(value, CodeValues.callers(ctx.values))
+    ctx.values
+    |> CodeValues.trace(element, value)
     |> Enum.filter(&Addresses.anchored?/1)
     |> Enum.map(&Addresses.render(&1, fn _ -> nil end))
     |> Enum.uniq()
@@ -1037,7 +1038,7 @@ defmodule SdmapSpring.Data do
     m
     |> EntityManager.uses()
     |> Enum.flat_map(fn {use, site} ->
-      ctx |> jpa_use(element, use, site.call) |> Enum.map(&at(&1, site))
+      ctx |> jpa_use(element, use, site.call) |> Enum.uniq() |> Enum.map(&at(&1, site))
     end)
     |> Enum.uniq()
   end

@@ -9,8 +9,8 @@ defmodule SdmapNeo4j.Analyzer do
   driver (`SdmapNeo4j.Driver`) and Neo4j-OGM (`SdmapNeo4j.Ogm`).
 
   The Cypher of a call is what the code assembles
-  (`SdmapJavaArchive.Addresses`), with parameters followed into the callers
-  (the `jar` analyzer's `calls` links); assembled Cypher gives links with
+  (`SdmapJavaArchive.Addresses`), followed through branches, other methods,
+  fields and collections (`SdmapJavaFlow.Texts`); assembled Cypher gives links with
   `heuristic: true`. The method that holds the call reads, writes and calls
   what the Cypher names (`SdmapCypher.uses/1`). Cypher that the code does
   not hold, or that cannot be read, gives the warning `unresolved_cypher`,
@@ -31,6 +31,7 @@ defmodule SdmapNeo4j.Analyzer do
 
   alias SdmapCypher.{Contracts, Model}
   alias SdmapJavaArchive.{Addresses, ClassFile, Zip}
+  alias SdmapJavaFlow.{Classes, Texts}
   alias SdmapNeo4j.{Driver, Ogm}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
 
@@ -143,6 +144,8 @@ defmodule SdmapNeo4j.Analyzer do
           entries: Map.new(entries, &{&1.name, &1})
         })
 
+      code = Map.put(code, :texts, texts(code, input.elements, own))
+
       found =
         methods |> Enum.group_by(& &1.parent) |> Enum.sort() |> Enum.flat_map(&uses(code, &1))
 
@@ -165,6 +168,16 @@ defmodule SdmapNeo4j.Analyzer do
       _nothing ->
         %{elements: [], links: [], stored: stored, diagnostics: []}
     end
+  end
+
+  # What follows the queries through the methods of the artifact.
+  defp texts(code, elements, own) do
+    functions = for %{type: "function"} = m <- elements, do: m
+
+    own
+    |> Map.values()
+    |> Classes.index(functions)
+    |> Texts.context(code.by_id, code.callers, &class_bytes(code, &1))
   end
 
   defp mappings(model, entities, own) do
@@ -206,7 +219,7 @@ defmodule SdmapNeo4j.Analyzer do
         method = by_key["#{class.key}##{m.name}#{m.descriptor}"],
         method != nil,
         types = Map.new(m.arguments, &{{&1.call, &1.occurrence}, &1.type}),
-        site <- m.addresses,
+        site <- Texts.sites(code.texts, method, m.addresses),
         found <- queried(code, method, site) ++ accessed(code, method, site, types),
         do: found
   end
@@ -221,7 +234,7 @@ defmodule SdmapNeo4j.Analyzer do
   defp queried(code, method, line, argument) do
     attrs = if(match?([{:text, _}], argument), do: %{}, else: %{"heuristic" => true})
 
-    for value <- Addresses.trace(method, argument, &callers(code, &1, &2)),
+    for value <- Texts.trace(code.texts, method, argument),
         found <- cypher(method, line, value, attrs),
         do: found
   end
@@ -249,14 +262,18 @@ defmodule SdmapNeo4j.Analyzer do
   end
 
   defp parsed_methods(code, class, options) do
-    entry = code.entries[code.prefix <> String.replace(class.key, ".", "/") <> ".class"]
-
-    with %{} <- entry,
-         {:ok, bytes} <- Zip.read(code.bytes, entry),
+    with {:ok, bytes} <- class_bytes(code, class),
          {:ok, parsed} <- ClassFile.parse(bytes, options) do
       parsed.methods
     else
       _ -> []
+    end
+  end
+
+  defp class_bytes(code, class) do
+    case code.entries[code.prefix <> String.replace(class.key, ".", "/") <> ".class"] do
+      nil -> :error
+      entry -> Zip.read(code.bytes, entry)
     end
   end
 
@@ -271,24 +288,6 @@ defmodule SdmapNeo4j.Analyzer do
     else
       _ -> [{:unresolved_cypher, method, line}]
     end
-  end
-
-  # For Addresses.trace/4: each method calling `method` with the value it
-  # passes as the parameter at `index`.
-  defp callers(code, method, index) do
-    [class_key, signature] = String.split(method.key, "#", parts: 2)
-    [name, rest] = String.split(signature, "(", parts: 2)
-    descriptor = "(" <> rest
-
-    for caller_id <- code.callers |> Map.get(method.id, []) |> Enum.uniq() |> Enum.sort(),
-        %{type: "function"} = caller <- [code.by_id[caller_id]],
-        %{} = class <- [code.by_id[caller.parent]],
-        m <- parsed_methods(code, class, addresses: [{class_key, name}]),
-        "#{class.key}##{m.name}#{m.descriptor}" == caller.key,
-        %{call: {_, ^name, ^descriptor}, arguments: args} <- m.addresses,
-        value = Enum.at(args, index),
-        value != nil,
-        do: {caller, value}
   end
 
   defp line(method, %{call: {class, name, descriptor}, occurrence: occurrence}) do

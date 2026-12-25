@@ -53,7 +53,7 @@ defmodule SdmapJavaFlow do
   by what it is handed. `returned/3` finds it for what a method returns,
   without its callers: the class of the object, or of the elements of an
   array or a collection that the method builds in place. Nothing is
-  executed.
+  executed. `SdmapJavaFlow.Texts` does the same for texts.
   """
 
   alias SdmapJavaFlow.Classes
@@ -378,7 +378,8 @@ defmodule SdmapJavaFlow do
   # What the callers of `method` pass as its parameter `index`, found by
   # `next`. Without a caller in the map, the method is the place.
   defp from_callers(ctx, method, node, index, {levels, room}, seen, next) do
-    targets = targets(ctx.java, method)
+    # The method, and those further up, which a call may name instead.
+    targets = [{method, true} | Enum.map(Classes.overridden(ctx.java, method), &{&1, false})]
     calls = if levels > 0, do: calls_of(ctx, targets, seen), else: []
     open = [site(method, node, nil, false)]
     # What is left of `@max_wide` for the levels above these callers; the
@@ -433,25 +434,6 @@ defmodule SdmapJavaFlow do
           do: call
 
     if found == [], do: [nil], else: found
-  end
-
-  # The method, and the methods further up that it overrides or
-  # implements, which a call may name instead.
-  defp targets(java, method) do
-    [class_key, signature] = String.split(method.key, "#", parts: 2)
-    class = java.types[class_key]
-
-    above =
-      if class == nil or String.starts_with?(signature, "<init>") do
-        []
-      else
-        for type <- tl(Classes.hierarchy(java, class)),
-            m <- Classes.methods(java, type),
-            Classes.signature(m) == signature,
-            do: {m, false}
-      end
-
-    [{method, true} | above]
   end
 
   # What a value of a method is: classes of objects, each with whether it
@@ -545,7 +527,7 @@ defmodule SdmapJavaFlow do
     with %Element{} = method <- Classes.method(ctx.java, key),
          [_ | _] = found <-
            for(
-             m <- bodies(ctx.java, method),
+             m <- Classes.bodies(ctx.java, method),
              %{"kind" => "return", "value" => origin} <- nodes(m),
              value <- values(origin, ctx, m, false),
              uniq: true,
@@ -554,20 +536,6 @@ defmodule SdmapJavaFlow do
       found
     else
       _ -> [:unknown]
-    end
-  end
-
-  defp bodies(java, method) do
-    [owner, signature] = String.split(method.key, "#", parts: 2)
-
-    if nodes(method) == [] do
-      for {_key, type} <- java.types,
-          Enum.any?(tl(Classes.hierarchy(java, type)), &(&1.key == owner)),
-          m <- Classes.methods(java, type),
-          Classes.signature(m) == signature,
-          do: m
-    else
-      [method]
     end
   end
 

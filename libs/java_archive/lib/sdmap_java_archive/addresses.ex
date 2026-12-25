@@ -50,14 +50,12 @@ defmodule SdmapJavaArchive.Addresses do
       `dir()` are both `dir`), unless that class belongs to the Java
       platform (`java.*`, `javax.*`, `jakarta.*` and the like).
 
-  A value is a list of parts (`t:part/0`). A part that is a parameter of
-  the method can be traced to the callers of the method with `trace/4`, up
-  to `default_trace_depth/0` levels.
+  A value is a list of parts (`t:part/0`). `SdmapJavaFlow.Texts` follows
+  those that other methods decide, such as a parameter, through the map.
   """
 
   alias SdmapJavaArchive.Descriptor
 
-  @default_trace_depth 3
   @primitives ~w(boolean byte char short int long float double)
   @max_sites 1_000
 
@@ -151,14 +149,6 @@ defmodule SdmapJavaArchive.Addresses do
           | {:put, member()}
           | :other
 
-  @doc """
-  How many levels of callers `trace/4` follows by default: a parameter is
-  looked up in the callers of the method, their parameters in their
-  callers, and so on. Callers may pass their own depth instead.
-  """
-  @spec default_trace_depth() :: pos_integer()
-  def default_trace_depth, do: @default_trace_depth
-
   @builders ~w(java.lang.StringBuilder java.lang.StringBuffer)
   @uri_builder "org.springframework.web.util.UriComponentsBuilder"
   @uri_components "org.springframework.web.util.UriComponents"
@@ -197,19 +187,16 @@ defmodule SdmapJavaArchive.Addresses do
   @spec scan([instruction()], MapSet.t({String.t(), String.t()}), String.t(), boolean()) ::
           [site()]
   def scan(instructions, targets, descriptor, static?) do
-    state = %{
-      stack: [],
-      locals: parameters(descriptor, static?),
-      heap: %{},
-      next: 0,
-      seen: %{},
-      targets: targets,
-      sites: []
-    }
-
+    state = Map.merge(start(descriptor, static?), %{targets: targets, sites: []})
     state = Enum.reduce(instructions, state, &step/2)
     state.sites |> Enum.reverse() |> Enum.take(@max_sites)
   end
+
+  # The state before the first instruction. This and the functions below
+  # without documentation are for `SdmapJavaArchive.TextFlow`.
+  @doc false
+  def start(descriptor, static?),
+    do: %{stack: [], locals: parameters(descriptor, static?), heap: %{}, next: 0, seen: %{}}
 
   # `this` in slot 0 of an instance method, then each parameter by index;
   # `long` and `double` take two slots.
@@ -218,7 +205,7 @@ defmodule SdmapJavaArchive.Addresses do
     start = if static?, do: 0, else: 1
 
     descriptor
-    |> parameter_types()
+    |> types()
     |> Enum.with_index()
     |> Enum.reduce({first, start}, &parameter_slot/2)
     |> elem(0)
@@ -231,50 +218,51 @@ defmodule SdmapJavaArchive.Addresses do
 
   ## The scan
 
-  defp step({:load, slot}, state), do: push(state, Map.get(state.locals, slot, :unknown))
+  @doc false
+  def step({:load, slot}, state), do: push(state, Map.get(state.locals, slot, :unknown))
 
-  defp step({:store, slot}, state) do
+  def step({:store, slot}, state) do
     {value, state} = pop(state)
     %{state | locals: Map.put(state.locals, slot, value)}
   end
 
-  defp step({:string, text}, state), do: push(state, {:value, [{:text, text}]})
-  defp step({:int, n}, state), do: push(state, {:int, n})
-  defp step(:push, state), do: push(state, :unknown)
-  defp step({:class, name}, state), do: push(state, {:class, name})
+  def step({:string, text}, state), do: push(state, {:value, [{:text, text}]})
+  def step({:int, n}, state), do: push(state, {:int, n})
+  def step(:push, state), do: push(state, :unknown)
+  def step({:class, name}, state), do: push(state, {:class, name})
 
-  defp step({:get, field, :static}, state), do: push(state, {:value, [{:field, field}]})
+  def step({:get, field, :static}, state), do: push(state, {:value, [{:field, field}]})
 
-  defp step({:get, field, :instance}, state) do
+  def step({:get, field, :instance}, state) do
     {_object, state} = pop(state)
     push(state, {:value, [{:field, field}]})
   end
 
-  defp step({:concat, recipe, constants, descriptor}, state) do
+  def step({:concat, recipe, constants, descriptor}, state) do
     {args, state} = pop_n(state, arity(descriptor))
     push(state, {:value, concat_recipe(recipe, constants, Enum.map(args, &text_of(state, &1)))})
   end
 
-  defp step({:indy, descriptor}, state) do
+  def step({:indy, descriptor}, state) do
     {_args, state} = pop_n(state, arity(descriptor))
     push_result(state, descriptor)
   end
 
-  defp step({:new, class}, state) when class in @objects or class == @uri_builder,
+  def step({:new, class}, state) when class in @objects or class == @uri_builder,
     do: allocate(state, {:value, []})
 
-  defp step({:new, class}, state), do: allocate(state, {:object, class})
+  def step({:new, class}, state), do: allocate(state, {:object, class})
 
-  defp step(:dup, %{stack: [top | _]} = state), do: push(state, top)
-  defp step(:dup, state), do: forget(state)
-  defp step(:cast, state), do: state
+  def step(:dup, %{stack: [top | _]} = state), do: push(state, top)
+  def step(:dup, state), do: forget(state)
+  def step(:cast, state), do: state
 
-  defp step(:new_array, state) do
+  def step(:new_array, state) do
     {_size, state} = pop(state)
     allocate(state, {:array, %{}})
   end
 
-  defp step(:array_store, %{stack: [value, {:int, index}, {:ref, ref} | rest]} = state) do
+  def step(:array_store, %{stack: [value, {:int, index}, {:ref, ref} | rest]} = state) do
     case state.heap[ref] do
       {:array, items} ->
         %{
@@ -288,19 +276,19 @@ defmodule SdmapJavaArchive.Addresses do
     end
   end
 
-  defp step(:array_store, state), do: forget(state)
+  def step(:array_store, state), do: forget(state)
 
-  defp step(:pop, state), do: state |> pop() |> elem(1)
+  def step(:pop, state), do: state |> pop() |> elem(1)
 
-  defp step({:invoke, {_class, _name, descriptor} = member, kind}, state) do
+  def step({:invoke, {_class, _name, descriptor} = member, kind}, state) do
     {args, state} = pop_n(state, arity(descriptor))
     {receiver, state} = if kind == :static, do: {nil, state}, else: pop(state)
     state = record(state, member, receiver, args)
     invoke(state, member, receiver, args)
   end
 
-  defp step({:put, _field}, state), do: state |> pop() |> elem(1) |> pop() |> elem(1)
-  defp step(:other, state), do: forget(state)
+  def step({:put, _field}, state), do: state |> pop() |> elem(1) |> pop() |> elem(1)
+  def step(:other, state), do: forget(state)
 
   ## Calls
 
@@ -309,7 +297,7 @@ defmodule SdmapJavaArchive.Addresses do
     state = %{state | seen: Map.put(state.seen, member, n + 1)}
 
     if MapSet.member?(state.targets, {class, name}) do
-      types = parameter_types(elem(member, 2))
+      types = types(elem(member, 2))
 
       arguments =
         args |> Enum.zip(types) |> Enum.map(fn {arg, type} -> argument(state, arg, type) end)
@@ -335,13 +323,14 @@ defmodule SdmapJavaArchive.Addresses do
   end
 
   # The name of a class constant is a text.
-  defp invoke(state, {"java.lang.Class", name, _}, {:class, class}, [])
-       when name in ["getName", "getTypeName", "getCanonicalName"],
-       do: push(state, {:value, [{:text, class}]})
+  @doc false
+  def invoke(state, {"java.lang.Class", name, _}, {:class, class}, [])
+      when name in ["getName", "getTypeName", "getCanonicalName"],
+      do: push(state, {:value, [{:text, class}]})
 
   # Constructors of the objects it follows: the text they are made of.
-  defp invoke(state, {class, "<init>", _}, {:ref, ref}, args)
-       when class in @objects do
+  def invoke(state, {class, "<init>", _}, {:ref, ref}, args)
+      when class in @objects do
     texts = Enum.map(args, &text_of(state, &1))
 
     value =
@@ -358,23 +347,23 @@ defmodule SdmapJavaArchive.Addresses do
     %{state | heap: Map.put(state.heap, ref, {:value, value})}
   end
 
-  defp invoke(state, {class, "append", _} = member, {:ref, ref} = receiver, [arg])
-       when class in @builders do
+  def invoke(state, {class, "append", _} = member, {:ref, ref} = receiver, [arg])
+      when class in @builders do
     appended = text_of(state, arg, member)
     state |> update(ref, &join(&1, appended)) |> push(receiver)
   end
 
-  defp invoke(state, {@uri_builder, name, _}, nil, [arg | _])
-       when name in ~w(fromUriString fromPath fromHttpUrl) do
+  def invoke(state, {@uri_builder, name, _}, nil, [arg | _])
+      when name in ~w(fromUriString fromPath fromHttpUrl) do
     allocate(state, {:value, text_of(state, arg)})
   end
 
-  defp invoke(state, {@uri_builder, "path", _}, {:ref, ref} = receiver, [arg]) do
+  def invoke(state, {@uri_builder, "path", _}, {:ref, ref} = receiver, [arg]) do
     appended = text_of(state, arg)
     state |> update(ref, &join(&1, appended)) |> push(receiver)
   end
 
-  defp invoke(state, {@uri_builder, "pathSegment", _}, {:ref, ref} = receiver, [arg]) do
+  def invoke(state, {@uri_builder, "pathSegment", _}, {:ref, ref} = receiver, [arg]) do
     segments = array_texts(state, arg)
 
     state
@@ -382,66 +371,66 @@ defmodule SdmapJavaArchive.Addresses do
     |> push(receiver)
   end
 
-  defp invoke(state, {class, name, descriptor}, {:ref, _} = receiver, _args)
-       when class in [@uri_builder, @uri_components] and name not in @identity and
-              name not in ["build", "buildAndExpand"] do
+  def invoke(state, {class, name, descriptor}, {:ref, _} = receiver, _args)
+      when class in [@uri_builder, @uri_components] and name not in @identity and
+             name not in ["build", "buildAndExpand"] do
     if String.ends_with?(descriptor, "L" <> internal(@uri_builder) <> ";"),
       do: push(state, receiver),
       else: push_result(state, descriptor)
   end
 
-  defp invoke(state, {"java.lang.String", "format", _}, nil, [format, _args]),
+  def invoke(state, {"java.lang.String", "format", _}, nil, [format, _args]),
     do: push(state, {:value, format(text_of(state, format)) || [:unknown]})
 
-  defp invoke(state, {"java.lang.String", "formatted", _}, format, [_args]),
+  def invoke(state, {"java.lang.String", "formatted", _}, format, [_args]),
     do: push(state, {:value, format(text_of(state, format)) || [:unknown]})
 
-  defp invoke(state, {"java.lang.String", "concat", _}, receiver, [arg]),
+  def invoke(state, {"java.lang.String", "concat", _}, receiver, [arg]),
     do: push(state, {:value, join(text_of(state, receiver), text_of(state, arg))})
 
-  defp invoke(state, {"java.lang.String", "valueOf", "(Ljava/lang/Object;)" <> _}, nil, [arg]),
+  def invoke(state, {"java.lang.String", "valueOf", "(Ljava/lang/Object;)" <> _}, nil, [arg]),
     do: push(state, {:value, text_of(state, arg)})
 
-  defp invoke(state, {"java.net.URI", "create", _}, nil, [arg]),
+  def invoke(state, {"java.net.URI", "create", _}, nil, [arg]),
     do: push(state, {:value, text_of(state, arg)})
 
-  defp invoke(state, {class, name, _}, nil, [first, more])
-       when {class, name} in [{"java.nio.file.Path", "of"}, {"java.nio.file.Paths", "get"}] do
+  def invoke(state, {class, name, _}, nil, [first, more])
+      when {class, name} in [{"java.nio.file.Path", "of"}, {"java.nio.file.Paths", "get"}] do
     texts = [text_of(state, first) | array_texts(state, more)]
     push(state, {:value, Enum.reduce(tl(texts), hd(texts), &join_path(&2, &1))})
   end
 
-  defp invoke(state, {@file_utils, "getFile", _}, nil, [parts]),
+  def invoke(state, {@file_utils, "getFile", _}, nil, [parts]),
     do: push(state, {:value, join_parts(array_texts(state, parts))})
 
-  defp invoke(state, {@file_utils, "getFile", _}, nil, [directory, parts]),
+  def invoke(state, {@file_utils, "getFile", _}, nil, [directory, parts]),
     do: push(state, {:value, join_parts([text_of(state, directory) | array_texts(state, parts)])})
 
-  defp invoke(state, {"java.nio.file.Path", "resolve", _}, receiver, [arg]),
+  def invoke(state, {"java.nio.file.Path", "resolve", _}, receiver, [arg]),
     do: push(state, {:value, join_path(text_of(state, receiver), text_of(state, arg))})
 
   # A ResourceLoader's location, as written.
-  defp invoke(
-         state,
-         {_class, "getResource", "(Ljava/lang/String;)Lorg/springframework/core/io/Resource;"},
-         receiver,
-         [arg]
-       )
-       when receiver != nil,
-       do: push(state, {:value, text_of(state, arg)})
+  def invoke(
+        state,
+        {_class, "getResource", "(Ljava/lang/String;)Lorg/springframework/core/io/Resource;"},
+        receiver,
+        [arg]
+      )
+      when receiver != nil,
+      do: push(state, {:value, text_of(state, arg)})
 
-  defp invoke(state, {@resource_utils, name, "(Ljava/lang/String;)" <> _}, nil, [arg])
-       when name in ~w(getFile getURL),
-       do: push(state, {:value, text_of(state, arg)})
+  def invoke(state, {@resource_utils, name, "(Ljava/lang/String;)" <> _}, nil, [arg])
+      when name in ~w(getFile getURL),
+      do: push(state, {:value, text_of(state, arg)})
 
-  defp invoke(state, {_class, name, descriptor}, receiver, [])
-       when name in @identity and receiver != nil do
+  def invoke(state, {_class, name, descriptor}, receiver, [])
+      when name in @identity and receiver != nil do
     if String.ends_with?(descriptor, ")V"),
       do: state,
       else: push(state, {:value, text_of(state, receiver)})
   end
 
-  defp invoke(state, {_class, "build", descriptor}, {:ref, ref} = receiver, _args) do
+  def invoke(state, {_class, "build", descriptor}, {:ref, ref} = receiver, _args) do
     cond do
       String.ends_with?(descriptor, ")V") -> state
       match?({:object, _}, state.heap[ref]) -> push(state, :unknown)
@@ -449,32 +438,39 @@ defmodule SdmapJavaArchive.Addresses do
     end
   end
 
-  defp invoke(state, {_class, "buildAndExpand", descriptor}, {:ref, ref} = receiver, _args) do
+  def invoke(state, {_class, "buildAndExpand", descriptor}, {:ref, ref} = receiver, _args) do
     if match?({:object, _}, state.heap[ref]),
       do: push_result(state, descriptor),
       else: push(state, receiver)
   end
 
-  defp invoke(state, {class, name, descriptor}, nil, args) when {class, name} in @lists do
+  def invoke(state, {class, name, descriptor}, nil, args) when {class, name} in @lists do
     case {descriptor, args} do
       {"([" <> _, [array]} -> push(state, array)
       _ -> allocate(state, {:array, args |> Enum.with_index(&{&2, &1}) |> Map.new()})
     end
   end
 
-  defp invoke(state, {class, name, "()" <> returns}, receiver, [])
-       when receiver != nil and returns in @property_types and name != "<init>" do
-    if String.starts_with?(class, @platform),
+  def invoke(state, {class, name, "()" <> returns}, receiver, [])
+      when receiver != nil and returns in @property_types and name != "<init>" do
+    if platform?(class),
       do: push(state, :unknown),
       else: push(state, {:value, [{:property, {class, property_name(name), "()" <> returns}}]})
   end
 
-  defp invoke(state, {_class, _name, descriptor}, _receiver, _args),
+  def invoke(state, {_class, _name, descriptor}, _receiver, _args),
     do: push_result(state, descriptor)
 
-  # `getDir` is the property `dir`, `getCSVPath` the property `CSVPath` (as
-  # `java.beans.Introspector.decapitalize` does); other names stay.
-  defp property_name("get" <> <<c::utf8, rest::binary>> = name) do
+  @doc false
+  def platform?(class), do: String.starts_with?(class, @platform)
+
+  @doc """
+  The property a getter gives: `getDir` is `dir`, `getCSVPath` is
+  `CSVPath` (as `java.beans.Introspector.decapitalize` does); other names
+  stay.
+  """
+  @spec property_name(String.t()) :: String.t()
+  def property_name("get" <> <<c::utf8, rest::binary>> = name) do
     cond do
       c not in ?A..?Z -> name
       match?(<<d::utf8, _::binary>> when d in ?A..?Z, rest) -> <<c::utf8>> <> rest
@@ -482,7 +478,7 @@ defmodule SdmapJavaArchive.Addresses do
     end
   end
 
-  defp property_name(name), do: name
+  def property_name(name), do: name
 
   defp join_parts([]), do: [:unknown]
   defp join_parts([first | rest]), do: Enum.reduce(rest, first, &join_path(&2, &1))
@@ -535,7 +531,8 @@ defmodule SdmapJavaArchive.Addresses do
     if type in @primitives or String.ends_with?(type, "[]"), do: nil, else: [:unknown]
   end
 
-  defp parameter_types(descriptor) do
+  @doc false
+  def types(descriptor) do
     case Descriptor.method(descriptor) do
       {:ok, {params, _}} -> params
       :error -> []
@@ -665,58 +662,7 @@ defmodule SdmapJavaArchive.Addresses do
   defp starts_with_slash?([{:text, "/" <> _} | _]), do: true
   defp starts_with_slash?(_parts), do: false
 
-  ## Tracing
-
-  @doc """
-  Replaces the parameters in `value` by what the callers of `method`
-  pass, up to `depth` levels of callers: one value per way through the
-  callers, without repeats, sorted. A parameter that no caller passes, or
-  that is still a parameter after `depth` levels, becomes `:unknown`.
-
-  `callers` gives, for a method and a parameter index, each calling method
-  with the value it passes there (whose parameters are its own).
-
-      iex> callers = fn
-      ...>   :fetch, 0 -> [{:history, [{:text, "/orders/"}, {:parameter, 0}, {:text, "/history"}]}]
-      ...>   :history, 0 -> [{:main, [:unknown]}]
-      ...> end
-      iex> SdmapJavaArchive.Addresses.trace(:fetch, [{:parameter, 0}], callers, 3)
-      [[{:text, "/orders/"}, :unknown, {:text, "/history"}]]
-  """
-  @spec trace(m, value(), (m, non_neg_integer() -> [{m, value()}]), non_neg_integer()) ::
-          [value()]
-        when m: term()
-  def trace(method, value, callers, depth \\ @default_trace_depth) do
-    value
-    |> expand(method, callers, depth, MapSet.new([method]))
-    |> Enum.uniq()
-    |> Enum.sort()
-  end
-
-  defp expand(value, method, callers, depth, path) do
-    Enum.reduce(value, [[]], fn
-      {:parameter, i}, acc ->
-        options =
-          if depth == 0,
-            do: [[:unknown]],
-            else: caller_values(method, i, callers, depth, path)
-
-        for done <- acc, option <- options, do: join(done, option)
-
-      part, acc ->
-        for done <- acc, do: join(done, [part])
-    end)
-  end
-
-  defp caller_values(method, index, callers, depth, path) do
-    found =
-      for {caller, passed} <- callers.(method, index),
-          not MapSet.member?(path, caller),
-          expanded <- expand(passed, caller, callers, depth - 1, MapSet.put(path, caller)),
-          do: expanded
-
-    if found == [], do: [[:unknown]], else: Enum.uniq(found)
-  end
+  ## Rendering
 
   @doc """
   Writes a value as text: texts as they are, `{}` for unknown parts and
@@ -765,17 +711,21 @@ defmodule SdmapJavaArchive.Addresses do
 
   ## Stack
 
-  defp push(state, value), do: %{state | stack: [value | state.stack]}
+  @doc false
+  def push(state, value), do: %{state | stack: [value | state.stack]}
 
-  defp push_result(state, descriptor) do
+  @doc false
+  def push_result(state, descriptor) do
     if String.ends_with?(descriptor, ")V"), do: state, else: push(state, :unknown)
   end
 
-  defp pop(%{stack: [top | rest]} = state), do: {top, %{state | stack: rest}}
-  defp pop(state), do: {:unknown, state}
+  @doc false
+  def pop(%{stack: [top | rest]} = state), do: {top, %{state | stack: rest}}
+  def pop(state), do: {:unknown, state}
 
   # The last n values, first argument first.
-  defp pop_n(state, n) do
+  @doc false
+  def pop_n(state, n) do
     {values, state} =
       Enum.reduce(1..n//1, {[], state}, fn _, {acc, s} ->
         {v, s} = pop(s)
@@ -787,7 +737,8 @@ defmodule SdmapJavaArchive.Addresses do
 
   defp forget(state), do: %{state | stack: []}
 
-  defp allocate(state, object) do
+  @doc false
+  def allocate(state, object) do
     ref = state.next
     %{state | heap: Map.put(state.heap, ref, object), next: ref + 1} |> push({:ref, ref})
   end
@@ -799,7 +750,8 @@ defmodule SdmapJavaArchive.Addresses do
     end
   end
 
-  defp arity(descriptor) do
+  @doc false
+  def arity(descriptor) do
     case Descriptor.method(descriptor) do
       {:ok, {params, _}} -> length(params)
       :error -> 0

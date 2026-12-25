@@ -3,11 +3,10 @@
 
 defmodule SdmapSpring.CodeValues do
   @moduledoc """
-  What `SdmapJavaArchive.Addresses` needs to read a text, such as a URL or
-  a resource location, that the code assembles: the callers of a method
-  with the values they pass (`callers/1`, for `Addresses.trace/4`), and
-  what a field or property stands for (`field_text/2`, for
-  `Addresses.render/2`):
+  What a text stands for that the code assembles, such as a URL or a
+  resource location: where its parts come from in other methods
+  (`trace/3`, by `SdmapJavaFlow.Texts`), and what a field or property
+  stands for (`field_text/2`, for `SdmapJavaArchive.Addresses.render/2`):
 
     * a field with `@Value`, or one that a constructor stores a `@Value`
       parameter in, is the annotation's expression;
@@ -16,21 +15,21 @@ defmodule SdmapSpring.CodeValues do
       as `${app.export-dir}` for `getExportDir()` under the prefix `app`.
 
   The context holds the artifact's code (`SdmapSpring.Java`), a function
-  that reads a class file, and the callers of each method by its id (from
-  the `calls` links, `callers_of/1`).
+  that reads a class file, and, for `SdmapJavaFlow.Texts`, the callers of
+  each method by its id (from the `calls` links, `callers_of/1`).
   """
 
   alias SdmapJavaArchive.ClassFile
+  alias SdmapJavaFlow.Texts
   alias SdmapSpring.{Beans, Java}
 
   @value "org.springframework.beans.factory.annotation.Value"
 
-  @typedoc "The code, a reader of class files, and the callers of each method."
-  @type context :: %{
-          java: Java.t(),
-          read: (SdmapSdk.Element.t() -> {:ok, binary()} | {:error, term()}),
-          callers: %{String.t() => [String.t()]}
-        }
+  @typedoc "Reads the class file of a class."
+  @type read :: (SdmapSdk.Element.t() -> {:ok, binary()} | {:error, term()})
+
+  @typedoc "The code, a reader of class files, and what follows texts through the methods."
+  @type context :: %{java: Java.t(), read: read(), texts: Texts.context()}
 
   @doc "The ids of the methods that call each method, by its id, from the `calls` links."
   @spec callers_of([SdmapSdk.Link.t()]) :: %{String.t() => [String.t()]}
@@ -40,48 +39,34 @@ defmodule SdmapSpring.CodeValues do
     |> Enum.group_by(& &1.to, & &1.from)
   end
 
+  @doc "The context for the artifact's code, a reader of class files, and the callers of each method."
+  @spec context(Java.t(), read(), %{String.t() => [String.t()]}) :: context()
+  def context(java, read, callers) do
+    known? = &(field_text(%{java: java, read: read}, &1) != nil)
+    %{java: java, read: read, texts: Texts.context(java, java.by_id, callers, read, known?)}
+  end
+
   @doc """
-  For `SdmapJavaArchive.Addresses.trace/4`: each method that calls
-  `method`, with the value it passes as the parameter at `index`.
+  A parsed method with the values of its `addresses` as `trace/3` follows
+  them through the code (`SdmapJavaFlow.Texts.sites/3`).
   """
-  @spec callers(context()) ::
-          (SdmapSdk.Element.t(), non_neg_integer() ->
-             [{SdmapSdk.Element.t(), SdmapJavaArchive.Addresses.value()}])
-  def callers(context) do
-    fn method, index ->
-      {callee_name, callee_descriptor} = name_and_descriptor(method)
+  @spec followed(context(), SdmapSdk.Element.t(), map()) :: map()
+  def followed(context, method, m),
+    do: Map.update!(m, :addresses, &Texts.sites(context.texts, method, &1))
 
-      for caller_id <- context.callers |> Map.get(method.id, []) |> Enum.uniq() |> Enum.sort(),
-          caller = context.java.by_id[caller_id],
-          caller != nil and caller.type == "function",
-          class = context.java.by_id[caller.parent],
-          class != nil,
-          {:ok, bytes} <- [context.read.(class)],
-          {:ok, parsed} <- [
-            ClassFile.parse(bytes, addresses: [{call_class(method), callee_name}])
-          ],
-          m <- parsed.methods,
-          "#{class.key}##{m.name}#{m.descriptor}" == caller.key,
-          %{call: {_, ^callee_name, ^callee_descriptor}, arguments: args} <- m.addresses,
-          value = Enum.at(args, index),
-          value != nil,
-          do: {caller, value}
-    end
-  end
-
-  defp name_and_descriptor(method) do
-    signature = Java.signature(method)
-    [name, rest] = String.split(signature, "(", parts: 2)
-    {name, "(" <> rest}
-  end
-
-  defp call_class(method), do: method.key |> String.split("#", parts: 2) |> hd()
+  @doc "The texts that a value of `method` stands for, see `SdmapJavaFlow.Texts.trace/3`."
+  @spec trace(context(), SdmapSdk.Element.t(), SdmapJavaArchive.TextFlow.value()) ::
+          [SdmapJavaArchive.Addresses.value()]
+  def trace(context, method, value), do: Texts.trace(context.texts, method, value)
 
   @doc """
   What a field or property of the artifact's classes stands for, or nil
   if it is not known.
   """
-  @spec field_text(context(), SdmapJavaArchive.Addresses.member()) :: String.t() | nil
+  @spec field_text(
+          %{:java => Java.t(), :read => read(), optional(:texts) => Texts.context()},
+          SdmapJavaArchive.Addresses.member()
+        ) :: String.t() | nil
   def field_text(context, {owner, name, _descriptor}) do
     with %{} = class <- context.java.classes[owner] do
       field_value(context.java, class, name) || parameter_value(context, class, name) ||

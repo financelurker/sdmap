@@ -17,7 +17,7 @@ back through the code:
 - parameters, to the methods that pass them: five levels up, also through
   an interface or a super class and in other JARs of the map.
 
-It reads what the [`jar` analyzer](../../plugins/jar/) recorded in the
+`SdmapJavaFlow` reads what the [`jar` analyzer](../../plugins/jar/) recorded in the
 `control_flow` of the methods. Nothing is executed.
 
 ```elixir
@@ -29,3 +29,8 @@ SdmapJavaFlow.sites(flow, method, call, 0)
 Each site is a place where the object is passed: the method, the line of
 its call, the class of the object (`nil` if the code does not tell) and
 whether that is sure.
+
+`SdmapJavaFlow.Texts` follows texts in the same ways, such as a URL, a
+statement or a path, and puts together the parts that other methods
+decide. It reads them from the class files, since the map keeps no long
+constants.

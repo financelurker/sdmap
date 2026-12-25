@@ -60,6 +60,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The URL of an HTTP client, the statement of a JDBC, JPA or Neo4j call and
+  the location of a resource or an inbound file adapter of a branch (`eu ? a : b`),
+  a lambda, a method's result, a field, a collection or a call through an
+  interface or an inherited method is found as well, not only one that is
+  given as a constant or by the callers.
 - A `listens` link of a Spring event names the `beans` that its listener
   method runs on, where components below the class of the method inherit
   it: Spring calls the method once on each of them. Readers then count

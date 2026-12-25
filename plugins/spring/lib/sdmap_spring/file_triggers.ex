@@ -141,10 +141,10 @@ defmodule SdmapSpring.FileTriggers do
         m <- parsed.methods,
         method = methods["#{class.key}##{m.name}#{m.descriptor}"],
         method != nil,
-        directories = directories(m),
+        directories = directories(CodeValues.followed(code, method, m)),
         directories != [],
         value <- directories,
-        traced <- Addresses.trace(method, value, CodeValues.callers(code)),
+        traced <- CodeValues.trace(code, method, value),
         do: %{
           directory: Addresses.render(traced, &CodeValues.field_text(code, &1)),
           patterns: patterns(m),

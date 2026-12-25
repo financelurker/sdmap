@@ -57,7 +57,7 @@ as `${catalog.export-dir}` for `getExportDir()`; their
 placeholders are resolved with the application's configuration, one
 contract per distinct value over the profiles, and stay as written where
 they cannot be resolved. A path that a method gets as a parameter is
-looked up in its callers, up to three levels. A path with the prefix
+followed through the code (`SdmapJavaFlow.Texts`). A path with the prefix
 `file:` is a file, one with `classpath:` a resource in the classpath, and
 one with another scheme (`https:`) is left out. Turning a path into a
 contract, and a classpath name into resource files, is shared with the

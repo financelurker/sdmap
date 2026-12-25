@@ -11,10 +11,9 @@ defmodule SdmapJavaIo.Analyzer do
   is read from the bytecode with `SdmapJavaArchive.Addresses`: constant
   parts stay, a value the code computes at run time becomes `{}`, a field
   stands for its `@Value` expression (or that of the constructor parameter
-  stored in it), and a path that the method gets as a parameter is looked
-  up in its callers (the `jar` analyzer's `calls` links), up to
-  `SdmapJavaArchive.Addresses.default_trace_depth/0` levels, one path per
-  caller. Placeholders `${…}` are resolved with the application's
+  stored in it), and a path that comes from a branch, another method, a
+  field or a collection is followed there (`SdmapJavaFlow.Texts`), one
+  path per way. Placeholders `${…}` are resolved with the application's
   configuration (`SdmapSpringConfig.Values`), one path per distinct value
   over the profiles, recorded in `resolved_from`; a placeholder that
   cannot be resolved stays as written. Nothing is executed.
@@ -65,6 +64,7 @@ defmodule SdmapJavaIo.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapJavaArchive.{Addresses, ClassFile, Zip}
+  alias SdmapJavaFlow.{Classes, Texts}
   alias SdmapJavaIo.Apis
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpringConfig.Values
@@ -180,7 +180,6 @@ defmodule SdmapJavaIo.Analyzer do
         prefix: prefix,
         artifact: artifact,
         by_id: by_id,
-        callers: callers,
         values: Values.read(config_files(bytes, entries, prefix)),
         classes: own_classes(input.elements, artifact),
         resources: SdmapFiles.resource_files(input.elements, artifact),
@@ -189,12 +188,29 @@ defmodule SdmapJavaIo.Analyzer do
       }
 
       archive
+      |> Map.put(:texts, texts(archive, callers))
       |> uses()
       |> contribution(archive, loc)
     else
       nil -> empty()
       {:error, reason} -> %{empty() | diagnostics: [broken(reason, loc)]}
     end
+  end
+
+  # What follows the paths through the methods of the artifact.
+  defp texts(archive, callers) do
+    classes = Map.values(archive.classes)
+    methods = Enum.flat_map(classes, &Map.values(&1.methods))
+
+    classes
+    |> Enum.map(& &1.class)
+    |> Classes.index(methods)
+    |> Texts.context(
+      archive.by_id,
+      callers,
+      &class_bytes(archive, &1.key),
+      &(field_text(archive, nil, &1) != nil)
+    )
   end
 
   defp empty, do: %{elements: [], links: [], diagnostics: []}
@@ -289,11 +305,11 @@ defmodule SdmapJavaIo.Analyzer do
         method = methods["#{key}##{m.name}#{m.descriptor}"],
         method != nil,
         fields = call_fields(m),
-        site <- m.addresses,
+        site <- Texts.sites(archive.texts, method, m.addresses),
         use <- site_uses(site, fields),
         value = value_of(site, use.where),
         value != nil,
-        traced <- Addresses.trace(method, value, &callers(archive, &1, &2)),
+        traced <- Texts.trace(archive.texts, method, value),
         access <- accesses(archive, method, use),
         do: %{
           method: method,
@@ -423,29 +439,7 @@ defmodule SdmapJavaIo.Analyzer do
     end
   end
 
-  ## Callers and fields
-
-  # For Addresses.trace/4: each method calling `method` with the value it
-  # passes as the parameter at `index`.
-  defp callers(archive, method, index) do
-    [class_key, signature] = String.split(method.key, "#", parts: 2)
-    [name, rest] = String.split(signature, "(", parts: 2)
-    descriptor = "(" <> rest
-
-    for caller_id <- archive.callers |> Map.get(method.id, []) |> Enum.uniq() |> Enum.sort(),
-        caller = archive.by_id[caller_id],
-        caller != nil and caller.type == "function",
-        class = archive.by_id[caller.parent],
-        class != nil,
-        {:ok, bytes} <- [class_bytes(archive, class.key)],
-        {:ok, parsed} <- [ClassFile.parse(bytes, addresses: [{class_key, name}])],
-        m <- parsed.methods,
-        "#{class.key}##{m.name}#{m.descriptor}" == caller.key,
-        %{call: {_, ^name, ^descriptor}, arguments: args} <- m.addresses,
-        value = Enum.at(args, index),
-        value != nil,
-        do: {caller, value}
-  end
+  ## Fields
 
   # A field or property as text: the `@Value` expression on it, or on the
   # constructor parameter that is stored in it, or its key in a

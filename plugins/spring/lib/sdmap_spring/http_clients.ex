@@ -22,10 +22,9 @@ defmodule SdmapSpring.HttpClients do
       `UriComponentsBuilder`; a value the code computes at run time
       becomes `{}`. A field stands for its `@Value` expression, or that of
       the constructor parameter stored in it, and a field or getter of a
-      `@ConfigurationProperties` class for its key (`SdmapSpring.CodeValues`). A URL that is a parameter of
-      the method is looked up in the callers of the method, up to
-      `SdmapJavaArchive.Addresses.default_trace_depth/0` levels, one request
-      per caller. A URL without any constant part (such as one only passed
+      `@ConfigurationProperties` class for its key (`SdmapSpring.CodeValues`). A URL that
+      comes from a branch, another method, a field or a collection is
+      followed there (`SdmapJavaFlow.Texts`), one request per way. A URL without any constant part (such as one only passed
       in from outside) gives no request but an `unresolved_url` problem.
       These requests are heuristic.
 
@@ -47,7 +46,7 @@ defmodule SdmapSpring.HttpClients do
 
   alias SdmapJavaArchive.{Addresses, ClassFile}
   alias SdmapSpec.ConfigValue
-  alias SdmapSpring.{CodeValues, Java, Web}
+  alias SdmapSpring.{CodeValues, EntityManager, Java, Web}
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   @rest_client "org.springframework.web.client.RestClient"
@@ -133,7 +132,7 @@ defmodule SdmapSpring.HttpClients do
           {:ok, c} <- [ClassFile.parse(bytes, addresses: url_targets())],
           do: {class, c}
 
-    context = %{java: java, read: read, callers: CodeValues.callers_of(links)}
+    context = CodeValues.context(java, read, CodeValues.callers_of(links))
 
     bases = Map.new(parsed, fn {class, c} -> {class.id, base_texts(java, class, c)} end)
     shared = bases |> Map.values() |> List.flatten() |> Enum.uniq()
@@ -230,21 +229,16 @@ defmodule SdmapSpring.HttpClients do
   end
 
   # The URLs that a call requests: what the code assembles as its first
-  # argument, with parameters looked up in the callers; :unresolved for one
+  # argument, followed through the code; :unresolved for one
   # without a constant part.
   defp urls(context, class, m, element, site) do
-    value =
-      Enum.find_value(m.addresses, fn a ->
-        if a.call == site.call and a.occurrence == site.occurrence, do: List.first(a.arguments)
-      end)
-
-    case value do
+    case context |> CodeValues.followed(element, m) |> EntityManager.assembled(site) do
       nil ->
         []
 
       value ->
-        element
-        |> Addresses.trace(value, CodeValues.callers(context))
+        context
+        |> CodeValues.trace(element, value)
         |> Enum.map(&url_text(context, class, &1))
         |> Enum.uniq()
     end

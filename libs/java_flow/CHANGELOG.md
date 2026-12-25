@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Texts`: the texts that code passes to a call, through
+  branches, lambdas, results, fields, collections, interfaces and callers.
 - `SdmapJavaFlow`: the classes of the objects that code passes to a call or
   returns. Moved from the Spring analyzer, which used it for the events of
   `publishEvent` only, so that every analyzer of Java code can use it.

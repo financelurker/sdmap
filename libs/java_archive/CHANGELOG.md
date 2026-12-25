@@ -12,8 +12,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- `SdmapJavaArchive.Addresses.trace/4` and `default_trace_depth/0`:
+  `SdmapJavaFlow.Texts` follows values through the map.
+
 ### Added
 
+- `SdmapJavaArchive.TextFlow` (option `text_flow` of `ClassFile.parse/2`):
+  the texts that a method passes to calls, returns and stores, joined
+  where branches meet, with the results, elements and lambdas they come
+  from.
 - Control flows mark calls into the Java platform (`standard_library`) and
   what holds only plain values (`plain_result`, `plain_parameters`).
 - `SdmapJavaArchive.ControlFlow` marks calls of and references to

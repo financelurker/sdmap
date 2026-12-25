@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Cypher of a call of a branch (`eu ? a : b`),
+  a lambda, a method's result, a field, a collection or a call through an
+  interface or an inherited method is found as well, not only one that is
+  given as a constant or by the callers.
 - The classes that Neo4j-OGM stores as nodes are entities (`stored_as`),
   also those below an annotated class.
 - Analyzer `neo4j`: the nodes, relationships and procedures of a Neo4j
