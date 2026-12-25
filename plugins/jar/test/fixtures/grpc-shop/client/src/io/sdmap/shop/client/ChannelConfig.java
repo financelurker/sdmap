@@ -31,6 +31,15 @@ public class ChannelConfig {
     }
 
     @Bean
+    public ManagedChannel reportChannel() {
+        return ManagedChannelBuilder.forTarget(reportTarget()).usePlaintext().build();
+    }
+
+    private String reportTarget() {
+        return "dns:///reports:9090";
+    }
+
+    @Bean
     public WarehouseGrpc.WarehouseBlockingStub warehouseStub(ManagedChannel shopChannel) {
         return WarehouseGrpc.newBlockingStub(shopChannel);
     }

@@ -48,7 +48,7 @@ defmodule SdmapGrpcJava.Analyzer do
       stubs their class builds with a stub factory (`newBlockingStub(channel)`)
       on a channel with a constant target that it builds itself
       (`forTarget("dns:///orders:443")`) or gets from a channel factory
-      of the artifact (`SdmapGrpcJava.Code.targets/1`); the namespace is the host of the
+      of the artifact (`SdmapGrpcJava.Code.targets/2`); the namespace is the host of the
       target (`SdmapSpec.Contract.grpc_namespace/1`), and `lines` holds the
       source lines of the stub calls, and `clients` the channels to that
       host that the class builds. Several hosts give several links.
@@ -137,6 +137,7 @@ defmodule SdmapGrpcJava.Analyzer do
 
   alias SdmapGrpcJava.{Code, Descriptors, Generated, Messages}
   alias SdmapJavaArchive.{ClassFile, Zip}
+  alias SdmapJavaFlow.{Classes, Texts}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
   alias SdmapSpec.Contract
 
@@ -333,20 +334,24 @@ defmodule SdmapGrpcJava.Analyzer do
     implementations = Code.implementations(code, types, table)
     calls = Code.calls(code, table)
 
+    channels =
+      Code.channels(code, by_key, fn -> texts(own_classes, elements, archive, existing) end)
+
+    facts = %{
+      implementations: implementations,
+      calls: calls,
+      registered: Code.registered(code),
+      factories: Code.stub_factories(code, table),
+      targets: Code.targets(code, channels),
+      types: types,
+      by_key: by_key
+    }
+
     {data_types, type_links} =
       data_types(artifact, Descriptors.data_types(files), by_key, existing)
 
     {operations, links} =
-      links(artifact, %{
-        implementations: implementations,
-        calls: calls,
-        registered: Code.registered(code),
-        factories: Code.stub_factories(code, table),
-        targets: Code.targets(code),
-        types: types,
-        by_key: by_key,
-        data_types: Map.new(data_types, &{&1.id, &1})
-      })
+      links(artifact, Map.put(facts, :data_types, Map.new(data_types, &{&1.id, &1})))
 
     enrichments =
       enrichments(%{
@@ -370,14 +375,14 @@ defmodule SdmapGrpcJava.Analyzer do
     {setup, builds} =
       SdmapSdk.Grpc.setup(
         artifact,
-        setup_things(code, table, by_key) ++
+        setup_things(code, own_channels(channels, facts), table, by_key) ++
           interceptor_things(interceptions, by_key) ++
           descriptor_things(own_protos, own_generated, by_key),
         Map.merge(by_id, Map.new(services, &{&1.id, &1})),
         existing ++ represents ++ type_links
       )
 
-    intercepts = intercepts(artifact, interceptions, code, services, by_key, by_id)
+    intercepts = intercepts(artifact, interceptions, channels, services, by_key, by_id)
 
     %{
       elements: operations ++ data_types ++ services ++ setup,
@@ -406,8 +411,27 @@ defmodule SdmapGrpcJava.Analyzer do
         entry != nil,
         {:ok, bytes} <- [Zip.read(archive.bytes, entry)],
         :binary.match(bytes, @markers) != :nomatch,
-        {:ok, parsed} <- [ClassFile.parse(bytes)],
+        {:ok, parsed} <- [ClassFile.parse(bytes, addresses: Code.channel_targets())],
         do: parsed
+  end
+
+  # What follows the targets of channels through the artifact's methods.
+  defp texts(classes, elements, archive, links) do
+    entries = Map.new(archive.entries, &{&1.name, &1})
+    calls = Enum.filter(links, &(&1.type == "calls"))
+
+    classes
+    |> Classes.index(Enum.filter(elements, &(&1.type == "function")))
+    |> Texts.context(
+      Map.new(elements, &{&1.id, &1}),
+      Enum.group_by(calls, & &1.to, & &1.from),
+      &read_class(archive, entries, &1)
+    )
+  end
+
+  defp read_class(archive, entries, class) do
+    with %{} = entry <- entries[archive.prefix <> class_path(class.key) <> ".class"],
+         do: Zip.read(archive.bytes, entry)
   end
 
   defp class_path(name), do: String.replace(name, ".", "/")
@@ -753,12 +777,20 @@ defmodule SdmapGrpcJava.Analyzer do
 
   ## Setup
 
+  # The channels of the setup: those with a constant target, and those that
+  # a request goes through. Another one, such as a channel bean, is left to
+  # the framework's analyzer.
+  defp own_channels(channels, facts) do
+    used = for {_, _, _, _, keys} <- requested(facts), key <- keys, into: MapSet.new(), do: key
+    Enum.filter(channels, &(&1.constant? or channel_key(&1.target) in used))
+  end
+
   # What plain grpc-java code builds itself: one server (the methods that
-  # register services with a server builder), one channel per constant
+  # register services with a server builder), one channel per known
   # target, and one stub per stub class built with a stub factory. In
   # this order, so that a method that builds a channel and a stub on it is
   # represented by the channel.
-  defp setup_things(code, table, by_key) do
+  defp setup_things(code, channels, table, by_key) do
     elements = fn located ->
       for l <- located, e = by_key[method_key(l)], e != nil, do: e
     end
@@ -770,7 +802,8 @@ defmodule SdmapGrpcJava.Analyzer do
       end
 
     channels =
-      for {target, located} <- group(Code.channels(code)) do
+      for {target, located} <-
+            channels |> Enum.map(&{&1.built, &1.target}) |> Enum.uniq() |> group() do
         members = SdmapSdk.Grpc.channel_members(nil, target)
         name = members["target"] || target
 
@@ -803,9 +836,9 @@ defmodule SdmapGrpcJava.Analyzer do
   # The intercepts links: to the services constructed with the interceptor,
   # to every service of the code's server, or to the channels that the
   # applying method builds.
-  defp intercepts(artifact, interceptions, code, services, by_key, by_id) do
+  defp intercepts(artifact, interceptions, channels, services, by_key, by_id) do
     service_keys = MapSet.new(services, & &1.key)
-    targets = Enum.group_by(Code.channels(code), &method_key(elem(&1, 0)), &elem(&1, 1))
+    targets = Enum.group_by(channels, &method_key(&1.built), & &1.target)
 
     for i <- interceptions,
         {to_key, global} <- intercepted_keys(i, service_keys, targets),

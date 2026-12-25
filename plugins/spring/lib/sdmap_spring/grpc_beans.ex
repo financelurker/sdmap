@@ -75,16 +75,11 @@ defmodule SdmapSpring.GrpcBeans do
 
   @doc """
   The channel beans among `classes`, sorted by bean name, and the uses of
-  them. `read` gives a class's class file bytes.
+  them.
   """
-  @spec beans(
-          Java.t(),
-          [SdmapSdk.Element.t()],
-          (SdmapSdk.Element.t() -> {:ok, binary()} | {:error, term()})
-        ) :: {[channel()], [use()]}
-  def beans(java, classes, read) do
-    context = %{java: java, read: read}
-    parsed = for c <- classes, {:ok, p} <- [parse(read, c)], into: %{}, do: {c.key, p}
+  @spec beans(Java.t(), [SdmapSdk.Element.t()], CodeValues.context()) :: {[channel()], [use()]}
+  def beans(java, classes, context) do
+    parsed = for c <- classes, {:ok, p} <- [parse(context.read, c)], into: %{}, do: {c.key, p}
 
     channels =
       for class <- classes,
@@ -137,7 +132,21 @@ defmodule SdmapSpring.GrpcBeans do
 
   defp target(context, method, code) do
     case code.addresses do
-      [%{arguments: [value | _]} | _] when is_list(value) -> text(context, method, value)
+      [%{arguments: [value | _]} | _] when is_list(value) ->
+        text(context, method, value) || followed(context, method, code)
+
+      _ ->
+        nil
+    end
+  end
+
+  # The only text that other code gives, such as the method that
+  # returns the target.
+  defp followed(context, method, code) do
+    [%{arguments: [value | _]} | _] = CodeValues.followed(context, method, code).addresses
+
+    case context |> CodeValues.trace(method, value) |> Enum.map(&text(context, method, &1)) do
+      [only] -> only
       _ -> nil
     end
   end

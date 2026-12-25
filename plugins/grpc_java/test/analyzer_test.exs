@@ -93,7 +93,7 @@ defmodule SdmapGrpcJava.AnalyzerTest do
   end
 
   test "matches the golden file for the shop's checkout client" do
-    actual = canonical(analyze(input(checkout_app(), checkout_elements())))
+    actual = canonical(analyze(checkout_input()))
     if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@checkout_golden, actual)
 
     assert actual == File.read!(@checkout_golden),
@@ -182,22 +182,23 @@ defmodule SdmapGrpcJava.AnalyzerTest do
            ]
   end
 
-  test "a channel from a factory method of another class counts, if its target is a constant" do
-    c = analyze(input(checkout_app(), checkout_elements()))
+  test "a channel from a factory method of another class counts, if the code says its target" do
+    c = analyze(checkout_input())
     keys = Map.new(checkout_elements() ++ c.elements, &{&1.id, &1.key})
 
-    # AuditClient's channel comes from GrpcChannels.shop(); StockCheck's
+    # AuditClient's channel comes from GrpcChannels.shop(); BackupClient's
+    # from GrpcChannels.to(target), with a target that it says; StockCheck's
     # from GrpcChannels.audit(), whose target is an environment variable;
     # the Spring clients' channels are injected.
     assert for(l <- c.links, l.type == "requests", do: {keys[l.from], keys[l.to]}) == [
+             {"io.sdmap.shop.client.BackupClient#reserve(Lio/sdmap/shop/api/Basket;)Ljava/lang/String;",
+              "grpc backup shop.v1.Warehouse/Reserve"},
              {"io.sdmap.shop.client.AuditClient#price(Ljava/lang/String;Ljava/lang/String;)J",
               "grpc shop shop.v1.Pricing/GetQuote"}
            ]
 
     assert for(e <- c.elements, get_in(e.attributes, ["setup", "kind"]) == "channel", do: e.key) ==
-             [
-               "grpc_java channel dns:///shop:9090"
-             ]
+             for(host <- ~w(backup shop), do: "grpc_java channel dns:///#{host}:9090")
   end
 
   test "a stub on a channel from elsewhere gets no link, only the mark of its call" do
