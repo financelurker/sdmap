@@ -25,7 +25,8 @@ defmodule SdmapSpring.EntityManager do
       `remove`, `save`, `update`, `saveOrUpdate`, `delete`, `insert`,
       `upsert` (writes) and `refresh` (reads): `{:entity, type, [class],
       heuristic}`, heuristic unless the object is created right there
-      (`new X()`); no class if the type is not known. The type comes from `SdmapJavaArchive.ClassFile.parse/2`
+      (`new X()`); no class if the type is not known. `SdmapSpring.Data`
+      follows objects of other methods from there. The type comes from `SdmapJavaArchive.ClassFile.parse/2`
       with the option `arguments: argument_targets()`.
 
   Querydsl's queries name the entity by the static field of its query

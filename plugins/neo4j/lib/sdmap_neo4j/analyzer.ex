@@ -218,7 +218,8 @@ defmodule SdmapNeo4j.Analyzer do
     for m <- parsed_methods(code, class, addresses: @targets, arguments: Ogm.targets()),
         method = by_key["#{class.key}##{m.name}#{m.descriptor}"],
         method != nil,
-        types = Map.new(m.arguments, &{{&1.call, &1.occurrence}, &1.type}),
+        types =
+          for(a <- m.arguments, not a.lambda, into: %{}, do: {{a.call, a.occurrence}, a.type}),
         site <- Texts.sites(code.texts, method, m.addresses),
         found <- queried(code, method, site) ++ accessed(code, method, site, types),
         do: found

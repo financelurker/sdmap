@@ -908,7 +908,8 @@ defmodule SdmapSpring.Data do
   # what the method of a custom base class does (`SdmapSpring.RepositoryBase`,
   # heuristic), else, unless a fragment has it, by the name.
   defp inherited_calls(ctx, m, element, repos) do
-    for {:call, {owner, name, _} = call} <- m.sequence,
+    for {kind, {owner, name, _} = call} <- m.sequence,
+        kind in [:call, :lambda],
         repo = repos[owner],
         repo != nil,
         not Enum.any?(repo.methods, &(method_name(&1) == name)),
@@ -1044,10 +1045,28 @@ defmodule SdmapSpring.Data do
     m
     |> EntityManager.uses()
     |> Enum.flat_map(fn
-      {{:assembled, value, native?}, site} -> assembled_query(ctx, element, site, value, native?)
-      {use, site} -> ctx |> jpa_use(element, use, site.call) |> Enum.map(&at(&1, site))
+      {{:assembled, value, native?}, site} ->
+        assembled_query(ctx, element, site, value, native?)
+
+      {{:entity, type, _, _}, %{type: _} = argument} ->
+        by_argument(ctx, element, type, argument)
+
+      {use, site} ->
+        ctx |> jpa_use(element, use, site.call) |> Enum.map(&at(&1, site))
     end)
     |> Enum.uniq()
+  end
+
+  # The entity of the object that a call or a method reference is given, at
+  # the method that decides it.
+  defp by_argument(ctx, element, type, %{call: call} = argument) do
+    {objects, all?} = CodeValues.objects(ctx.values, element, argument, &ctx.entities[&1])
+
+    for(
+      o <- objects,
+      access <- jpa_use(ctx, o.method, {:entity, type, [o.class], not o.sure}, call),
+      do: at_line(access, o.line)
+    ) ++ if all?, do: [], else: [{:unresolved, element, type}]
   end
 
   # An assembled query is no source of projections: its selection may be

@@ -297,21 +297,23 @@ defmodule SdmapSpring.Jdbc do
           do: at(found, element, site)
 
     by_constant ++
-      for %{call: {_, _, "(Ljava/lang/Object;" <> _}, type: {kind, class}} = argument <-
-            m.arguments,
-          attrs = if(kind == :exact, do: %{}, else: %{"heuristic" => true}),
-          found <- aggregate(ctx, element, class, "writes", attrs),
-          do: at(found, element, argument)
+      for %{call: {_, _, "(Ljava/lang/Object;" <> _}} = argument <- m.arguments,
+          {objects, _all?} =
+            CodeValues.objects(ctx.values, element, argument, &JdbcModel.table(ctx.model, &1)),
+          o <- objects,
+          attrs = if(o.sure, do: %{}, else: %{"heuristic" => true}),
+          found <- aggregate(ctx, o.method, o.class, "writes", attrs),
+          do: at_line(found, o.line)
   end
 
   # An access with the line of the call that makes it, if the control
   # flow of the method has it.
-  defp at({:access, {type, method, path, attrs}}, element, site) do
-    lines = List.wrap(Java.call_line(element, site))
-    {:access, {type, method, path, Java.with_lines(attrs, lines)}}
-  end
+  defp at(found, element, site), do: at_line(found, Java.call_line(element, site))
 
-  defp at(found, _element, _site), do: found
+  defp at_line({:access, {type, method, path, attrs}}, line),
+    do: {:access, {type, method, path, Java.with_lines(attrs, List.wrap(line))}}
+
+  defp at_line(found, _line), do: found
 
   defp template_access(ctx, element, class, "delete" <> _),
     do: aggregate(ctx, element, class, "writes", %{})

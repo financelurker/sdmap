@@ -39,4 +39,12 @@ public class Catalog {
   public List<City> inhabited() {
     return template.findAll("MATCH (c:City)<-[:LIVES_IN]-() RETURN c", City.class);
   }
+
+  public void found() {
+    put(new City());
+  }
+
+  private void put(Object node) {
+    template.save(node);
+  }
 }

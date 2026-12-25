@@ -28,8 +28,13 @@ defmodule SdmapSpring.CodeValues do
   @typedoc "Reads the class file of a class."
   @type read :: (SdmapSdk.Element.t() -> {:ok, binary()} | {:error, term()})
 
-  @typedoc "The code, a reader of class files, and what follows texts through the methods."
-  @type context :: %{java: Java.t(), read: read(), texts: Texts.context()}
+  @typedoc "The code, a reader of class files, the callers of each method, and what follows texts."
+  @type context :: %{
+          java: Java.t(),
+          read: read(),
+          callers: %{String.t() => [String.t()]},
+          texts: Texts.context()
+        }
 
   @doc "The ids of the methods that call each method, by its id, from the `calls` links."
   @spec callers_of([SdmapSdk.Link.t()]) :: %{String.t() => [String.t()]}
@@ -43,7 +48,13 @@ defmodule SdmapSpring.CodeValues do
   @spec context(Java.t(), read(), %{String.t() => [String.t()]}) :: context()
   def context(java, read, callers) do
     known? = &(field_text(%{java: java, read: read}, &1) != nil)
-    %{java: java, read: read, texts: Texts.context(java, java.by_id, callers, read, known?)}
+
+    %{
+      java: java,
+      read: read,
+      callers: callers,
+      texts: Texts.context(java, java.by_id, callers, read, known?)
+    }
   end
 
   @doc """
@@ -72,11 +83,39 @@ defmodule SdmapSpring.CodeValues do
     do: Texts.placed(context.texts, method, line, value, read)
 
   @doc """
+  The objects of the classes that count (`known?`) which a call or method
+  reference in `method` is given, each at the method that decides it, and
+  whether these are all, see `SdmapJavaFlow.objects/5`.
+  """
+  @spec objects(
+          context(),
+          SdmapSdk.Element.t(),
+          ClassFile.argument(),
+          (String.t() -> as_boolean(term()))
+        ) :: {[SdmapJavaFlow.site()], boolean()}
+  def objects(context, method, argument, known?) do
+    node = Java.call_node(method, argument)
+    SdmapJavaFlow.objects(flow(context), method, node, argument.type, known?)
+  end
+
+  # Made where the first call asks for it, once per context and process:
+  # most artifacts have none.
+  defp flow(%{texts: %{cache: ref}} = context) do
+    key = {__MODULE__, :flow, ref}
+
+    with nil <- Process.get(key) do
+      flow = SdmapJavaFlow.context(context.java, context.callers)
+      Process.put(key, flow)
+      flow
+    end
+  end
+
+  @doc """
   What a field or property of the artifact's classes stands for, or nil
   if it is not known.
   """
   @spec field_text(
-          %{:java => Java.t(), :read => read(), optional(:texts) => Texts.context()},
+          %{:java => Java.t(), :read => read(), optional(atom()) => term()},
           SdmapJavaArchive.Addresses.member()
         ) :: String.t() | nil
   def field_text(context, {owner, name, _descriptor}) do

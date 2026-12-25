@@ -200,11 +200,12 @@ defmodule SdmapSpring.Neo4j do
       found <- site(ctx, m, element, site),
       do: at(found, element, site)
     ) ++
-      for %{call: {_, _, "(Ljava/lang/Object;" <> _}, type: {kind, class}} = argument <-
-            m.arguments,
-          Model.node?(ctx.model, class),
-          found <- entity(ctx, element, class, :save, heuristic(kind != :exact)),
-          do: at(found, element, argument)
+      for %{call: {_, _, "(Ljava/lang/Object;" <> _}} = argument <- m.arguments,
+          {objects, _all?} =
+            CodeValues.objects(ctx.values, element, argument, &Model.node?(ctx.model, &1)),
+          o <- objects,
+          found <- entity(ctx, o.method, o.class, :save, heuristic(not o.sure)),
+          do: found(found, o.method, o.line)
   end
 
   # An access with the line of the call that makes it, if the control

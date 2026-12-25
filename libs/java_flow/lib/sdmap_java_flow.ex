@@ -56,6 +56,7 @@ defmodule SdmapJavaFlow do
   executed. `SdmapJavaFlow.Texts` does the same for texts.
   """
 
+  alias SdmapJavaArchive.Descriptor
   alias SdmapJavaFlow.Classes
   alias SdmapSdk.Element
 
@@ -101,10 +102,13 @@ defmodule SdmapJavaFlow do
   A place where the object is passed: the method, the line of its call,
   and the class of the object with whether it is sure, or `nil` if the
   class is not known. There, `guess` is the class that a call names which
-  makes the object from a class object (`mapper.map(source, X.class)`).
+  makes the object from a class object (`mapper.map(source, X.class)`), and
+  `declared` the types that the parameters, results and loop variables it
+  goes through declare, from there to the call.
   """
   @type site :: %{
           optional(:guess) => String.t(),
+          optional(:declared) => [String.t()],
           method: Element.t(),
           line: pos_integer() | nil,
           class: String.t() | nil,
@@ -127,6 +131,50 @@ defmodule SdmapJavaFlow do
   def sites(ctx, method, node, index),
     do:
       ctx |> passed(method, node, index, {@max_callers, nil}, MapSet.new([method.id])) |> sorted()
+
+  @doc """
+  The places where the call or method reference `node` of `method` gets the
+  object that it takes as its first parameter: `sites/4` or `handed/3`.
+  """
+  @spec given(context(), Element.t(), map()) :: [site()]
+  def given(ctx, method, %{"lambda" => true} = node), do: handed(ctx, method, node)
+  def given(ctx, method, node), do: sites(ctx, method, node, 0)
+
+  @doc """
+  The objects that the call or method reference `node` of `method` is given
+  (`given/3`), of the classes that count (`known?`), each at the place that
+  decides it; and whether these are all.
+
+      void store(Object o) { em.persist(o); }
+      void order() { store(new Order()); }
+
+  `type` is what the code before the call shows (`t:SdmapJavaArchive.ClassFile.argument/0`).
+  If its class counts, the method decides it, and callers do not add to it.
+  Else a place without a class has the first that counts of the types that
+  the code declares.
+  """
+  @spec objects(
+          context(),
+          Element.t(),
+          map() | nil,
+          {:exact | :declared, String.t()} | nil,
+          (String.t() -> as_boolean(term()))
+        ) :: {[site()], boolean()}
+  def objects(ctx, method, node, type, known?) do
+    own =
+      for {kind, class} <- [type], known?.(class), do: site(method, node, class, kind == :exact)
+
+    given = if node, do: given(ctx, method, node), else: []
+
+    found =
+      for s <- given,
+          own == [] or s.method.id == method.id,
+          class = Enum.find([s.class | s[:declared] || []], &(&1 && known?.(&1))),
+          do: %{s | class: class}
+
+    all? = own != [] or (found != [] and length(found) == length(given))
+    {Enum.uniq_by(own ++ found, &{&1.method.id, &1.line, &1.class}), all?}
+  end
 
   @doc """
   The places where the objects come from that the method reference `node`
@@ -228,6 +276,7 @@ defmodule SdmapJavaFlow do
       {:taken, from} -> taken(ctx, method, node, from, depth, seen)
       :unknown -> [site(method, node, nil, false)]
     end)
+    |> declared(declared_type(origin, method))
   end
 
   # An object taken out of the collection `from`: an element of it. Of a
@@ -537,6 +586,39 @@ defmodule SdmapJavaFlow do
     else
       _ -> [:unknown]
     end
+  end
+
+  # The places without a class, with one more type that the code declares
+  # for what is passed.
+  defp declared(sites, nil), do: sites
+
+  defp declared(sites, type) do
+    for s <- sites do
+      if s.class, do: s, else: Map.update(s, :declared, [type], &Enum.uniq(&1 ++ [type]))
+    end
+  end
+
+  defp declared_type(%{"parameter" => i}, method),
+    do: Enum.at(method.attributes["parameters"] || [], i)
+
+  defp declared_type(%{"node" => n}, method) do
+    nodes = nodes(method)
+
+    case {Enum.at(nodes, n), n > 0 && Enum.at(nodes, n - 1)} do
+      # `for (Order o : orders)`: the loop, then the `next()` of its iterator.
+      {_next, %{"for_each" => %{"element" => type}}} -> type
+      {%{"kind" => "call", "method" => key}, _} -> returns(key)
+      _ -> nil
+    end
+  end
+
+  defp declared_type(_origin, _method), do: nil
+
+  defp returns(key) do
+    with [_, descriptor] <- String.split(key, ")", parts: 2),
+         [class] <- Descriptor.classes(descriptor),
+         do: class,
+         else: (_ -> nil)
   end
 
   defp origin(node, index), do: node |> Map.get("from", []) |> Enum.at(index)

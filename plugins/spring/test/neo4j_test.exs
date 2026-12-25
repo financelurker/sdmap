@@ -159,6 +159,9 @@ defmodule SdmapSpring.Neo4jTest do
         do: refute(Map.has_key?(attributes, "lines"))
 
     assert uses(context, "Catalog#cities") == [{"reads", "(:City)", %{}}]
+    # `found` gives a new one to `put`, which takes any object.
+    assert uses(context, "Catalog#found") == [{"writes", "(:City)", %{}}]
+    assert uses(context, "Catalog#put") == []
     assert uses(context, "Catalog#removeCity") == [{"writes", "(:City)", %{}}]
   end
 
