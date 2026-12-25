@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- "Objects handed to code outside the map" says that a call also reaches
+  the objects, not only the lambdas, that code keeps in a field, returns
+  or passes on behind a type outside the map. The model and the schemas do
+  not change.
 - The `name` of a contract is short: an event or message without the
   package of its class, a table or stored routine without its schema, a
   channel without its technology. The key and the attribute `contract`

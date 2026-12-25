@@ -73,19 +73,23 @@ Whether the library calls them is not known, so readers count what lies
 behind such a link as possible. An object that reaches the library
 through a field, a parameter or the result of a call is not followed.
 
-A class may keep lambdas and method references in a field and call them
-later: `handlers.get(key).accept(event)` names `Consumer.accept`, not
-what `handlers.put(key, this::first)` puts there. Where a method calls a
-method of a library type on a field of its object, or on what calls on
-the field give, it gets `calls` links to the lambdas that the code of
-the source keeps in the field and that implement the method: written to
-the field, added to its collection (`add`, `put`, …), or passed by a
-caller for a parameter that a method of the class stores there
-(`SdmapJar.Kept`). One is a plain call; of several, each link has
-`handed: true`, since the code does not tell which one runs. A lambda
-that reaches the field another way (through a second object, a static
-field or a method that returns it) is not followed, nor is a reference
-to a method that no class of the source has.
+A class may keep lambdas, method references and objects of the source in
+a field and call them later: `handlers.get(key).accept(event)` names
+`Consumer.accept`, not what `handlers.put(key, this::first)` or
+`handlers.put(key, new Audit())` puts there. Where a method calls a
+method of a library type on a field, also of another object such as the
+constant of an enum, on what calls on the field give, or on what a method
+of the source returns, it gets `calls` links to what the code of the
+source keeps there and implements the method: written to the field, added
+to its collection (`add`, `put`, …), in a collection built in place
+(`Map.of(…)`), or passed by a caller for a parameter that a method of the
+class stores there (`SdmapJar.Kept`). One is a plain call; of several,
+each link has `handed: true`, since the code does not tell which one
+runs. So has a link to what a method hands to a lambda
+(`tasks.forEach(t -> t.run())`), or passes to a method of the source that
+calls it (`run(new Task())`). What reaches the field another way (through
+a second object or a static field) is not followed, nor is a reference to
+a method that no class of the source has.
 
 ## An application of several modules
 
