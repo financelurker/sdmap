@@ -1006,7 +1006,8 @@ defmodule SdmapWebmap.Activity do
 
   defp with_helpers(%SdmapSdk.Element{attributes: attributes} = method, env, own) do
     case Map.get(attributes, "control_flow") do
-      %{"nodes" => [_ | _] = nodes, "edges" => edges} = flow when is_list(edges) ->
+      %{"nodes" => [_ | _], "edges" => edges} = flow when is_list(edges) ->
+        %{"nodes" => nodes} = flow = SdmapUml.Cleanups.once(flow)
         placement = placement(method, env)
 
         {activity, helpers, requests} =

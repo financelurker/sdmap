@@ -53,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapUml.Cleanups`: a control flow as a diagram draws it, with code that
+  the compiler copied to each way out of a `try` only once.
 - A library shows what none of its packages shows, such as the screen of
   a web page that an OTP application ships, in a package "Other", as an
   artifact does.

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Control flows name the copies that javac makes of a `finally` block and
+  of the `close()` of `try (…)` (`cleanups`).
 - Control flows show a switch as the source has it: `case "one"`,
   `case RED` and `case Circle` instead of `hashCode()`, `equals()`,
   `ordinal()` and `case 0`, without the default that javac adds for

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An activity shows a `finally` block, and the `close()` of `try (…)`, once,
+  with a way on for each way in: `next`, `return` and `exception`.
+
 - The details of a data type of a JSON schema (attribute `json_schema`):
   its file, kind and fields with their types. A field's type keeps a
   constant such as `"1.0"` whole; only qualified names are shortened.

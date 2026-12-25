@@ -307,8 +307,15 @@ activity diagram. It holds:
   the `nodes` in the range (sorted), the node `handler` where its exception
   handler starts, and the `exception` class it catches, or `any` for a
   `finally`.
+- `cleanups`, if any: code that the source has once and the compiler
+  copied to each way out of a protected range, such as a `finally` block
+  or the `close()` of `try (…)` in Java. Each has its `copies`, at least
+  two, in the order of the code: the nodes of each copy (sorted), one of
+  them with a `handler` where the range throws. A viewer may draw one of
+  them, with a way in and a way out for each.
 - `truncated`: `true` if the graph was cut after its first 500 nodes. Then
-  edges and regions to the nodes left out are left out too.
+  edges and regions to the nodes left out are left out too, and there are
+  no `cleanups`.
 - `plain_parameters`: the parameters (from `0`, sorted) that the method
   makes calls on or hands to calls and whose type holds only plain values,
   if there are any (see [Plain values](#plain-values)).
