@@ -234,9 +234,9 @@ defmodule SdmapNeo4j.Analyzer do
   defp queried(code, method, line, argument) do
     attrs = if(match?([{:text, _}], argument), do: %{}, else: %{"heuristic" => true})
 
-    for value <- Texts.trace(code.texts, method, argument),
-        found <- cypher(method, line, value, attrs),
-        do: found
+    for {place, line, found} <-
+          Texts.placed(code.texts, method, line, argument, &cypher(&1, attrs)),
+        do: found(found, place, line)
   end
 
   # Neo4j-OGM also takes the class of the results before the query.
@@ -277,16 +277,21 @@ defmodule SdmapNeo4j.Analyzer do
     end
   end
 
-  defp cypher(method, line, value, attrs) do
+  # What a query says, at the method that decides it.
+  defp found({:link, {type, ref, attrs}}, method, _line), do: {:link, {type, method, ref, attrs}}
+  defp found(:unresolved_cypher, method, line), do: {:unresolved_cypher, method, line}
+  defp found(fact, _method, _line), do: fact
+
+  defp cypher(value, attrs) do
     text = Addresses.render(value, fn _ -> nil end)
 
     with true <- Addresses.anchored?(value),
          {:ok, uses} <- Contracts.query(text) do
       for {{ref, _} = fact, types} <- uses,
-          found <- [{:fact, fact} | for(t <- types, do: {:link, {t, method, ref, attrs}})],
+          found <- [{:fact, fact} | for(t <- types, do: {:link, {t, ref, attrs}})],
           do: found
     else
-      _ -> [{:unresolved_cypher, method, line}]
+      _ -> [:unresolved_cypher]
     end
   end
 

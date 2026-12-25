@@ -208,7 +208,10 @@ defmodule SdmapSpring.Neo4j do
   end
 
   # An access with the line of the call that makes it, if the control
-  # flow of the method has it.
+  # flow of the method has it. One that a caller decides has its line.
+  defp at({:access, {_, %{id: caller}, _, _}} = found, %{id: id}, _site) when caller != id,
+    do: found
+
   defp at({:access, {type, method, ref, attrs}}, element, site) do
     lines = List.wrap(Java.call_line(element, site))
     {:access, {type, method, ref, Java.with_lines(attrs, lines)}}
@@ -241,9 +244,9 @@ defmodule SdmapSpring.Neo4j do
         cypher(element, line, text, %{})
 
       {[_ | _] = value, _} ->
-        ctx.values
-        |> CodeValues.trace(element, value)
-        |> Enum.flat_map(&assembled(element, line, &1))
+        for {place, line, found} <-
+              CodeValues.placed(ctx.values, element, line, value, &assembled/1),
+            do: found(found, place, line)
 
       {_, [text | _]} ->
         cypher(element, line, text, %{})
@@ -256,11 +259,18 @@ defmodule SdmapSpring.Neo4j do
   defp assembled_argument(ctx, m, element, site),
     do: ctx.values |> CodeValues.followed(element, m) |> EntityManager.assembled(site)
 
-  defp assembled(element, line, value) do
+  defp assembled(value) do
     if Addresses.anchored?(value),
-      do: cypher(element, line, Addresses.render(value, fn _ -> nil end), heuristic(true)),
-      else: [{:unresolved, element, line}]
+      do: cypher(nil, nil, Addresses.render(value, fn _ -> nil end), heuristic(true)),
+      else: [{:unresolved, nil, nil}]
   end
+
+  # What an assembled query says, at the method that decides it.
+  defp found({:access, {type, _, ref, attrs}}, method, line),
+    do: {:access, {type, method, ref, Java.with_lines(attrs, List.wrap(line))}}
+
+  defp found({:unresolved, _, _}, method, line), do: {:unresolved, method, line}
+  defp found(fact, _method, _line), do: fact
 
   defp heuristic(true), do: %{"heuristic" => true}
   defp heuristic(false), do: %{}

@@ -309,14 +309,11 @@ defmodule SdmapJavaIo.Analyzer do
         use <- site_uses(site, fields),
         value = value_of(site, use.where),
         value != nil,
-        traced <- Texts.trace(archive.texts, method, value),
-        access <- accesses(archive, method, use),
-        do: %{
-          method: method,
-          line: call_line(method, site),
-          access: access,
-          paths: paths(archive, key, traced, use.form, site)
-        }
+        read = &paths(archive, key, &1, use.form, site),
+        {place, line, path} <-
+          Texts.placed(archive.texts, method, call_line(method, site), value, read),
+        access <- accesses(archive, place, use),
+        do: %{method: place, line: line, access: access, paths: [path]}
   end
 
   # A folder that a scheduled method lists is also where files arrive that

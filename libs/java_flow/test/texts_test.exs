@@ -115,6 +115,47 @@ defmodule SdmapJavaFlow.TextsTest do
         do: assert({name, sent(code, name)} == {name, texts})
   end
 
+  # The texts that `send` prints, each with the method that decides it.
+  defp printed({ctx, methods}, line \\ 1) do
+    [{m, send}] = for {_, e} = found <- methods, e.key =~ "#{@texts}#send(", do: found
+    [%{arguments: [value]}] = Texts.sites(ctx, send, m.addresses)
+    render = &[Addresses.render(&1, fn {_, name, _} -> "${#{name}}" end)]
+
+    for {place, line, text} <- Texts.placed(ctx, send, line, value, render) do
+      {place.key |> String.split(["#", "("]) |> Enum.at(1), text, line}
+    end
+  end
+
+  test "a text belongs to the method that decides it, at its call", %{classes: classes} do
+    printed = printed(context(classes))
+    places = for {name, text, _} <- printed, do: {name, text}
+
+    for place <- [
+          {"direct", "direct"},
+          {"helper", "helper"},
+          {"branch", "branch a!"},
+          {"branch", "branch b!"},
+          {"listed", "listed-a"},
+          {"dispatched", "port"},
+          {"dispatched", "port name"},
+          {"lambda$captured$0", "captured"},
+          {"inherited", "host/x"},
+          {"unknown", "unknown {}"}
+        ],
+        do: assert(place in places)
+
+    refute Enum.any?(places, fn {name, _} -> name in ~w(help sendAll go) end)
+    assert Enum.count(places, &match?({_, "helper"}, &1)) == 1
+    lines = for {_, _, line} <- printed, do: line
+    assert Enum.all?(lines, &(is_integer(&1) and &1 > 0))
+  end
+
+  test "what no caller decides stays with the call", %{classes: classes} do
+    {ctx, methods} = context(classes)
+    assert {"send", "{}", 7} in printed({ctx, methods}, 7)
+    assert printed({%{ctx | callers: %{}, cache: make_ref()}, methods}, 7) == [{"send", "{}", 7}]
+  end
+
   test "a lambda has what it captures", %{classes: classes} do
     code = context(classes)
     lambdas = for n <- 0..1, name <- ~w(captured inLambda), do: sent(code, "lambda$#{name}$#{n}")
@@ -141,6 +182,7 @@ defmodule SdmapJavaFlow.TextsTest do
   property "the order of the methods and callers does not matter", %{classes: classes} do
     names = ~w(help sendAll collected field dispatched go)
     expected = for name <- names, do: sent(context(classes), name)
+    places = printed(context(classes))
 
     check all(seed <- shuffle(Enum.to_list(1..50)), max_runs: 10) do
       order = fn list ->
@@ -151,6 +193,7 @@ defmodule SdmapJavaFlow.TextsTest do
       end
 
       assert for(name <- names, do: sent(context(classes, order), name)) == expected
+      assert printed(context(classes, order)) == places
     end
   end
 end

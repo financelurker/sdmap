@@ -59,6 +59,18 @@ defmodule SdmapSpring.CodeValues do
           [SdmapJavaArchive.Addresses.value()]
   def trace(context, method, value), do: Texts.trace(context.texts, method, value)
 
+  @doc "What the texts of a value say, by the method that decides it, see `SdmapJavaFlow.Texts.placed/5`."
+  @spec placed(
+          context(),
+          SdmapSdk.Element.t(),
+          pos_integer() | nil,
+          SdmapJavaArchive.TextFlow.value(),
+          (SdmapJavaArchive.Addresses.value() -> [fact])
+        ) :: [{SdmapSdk.Element.t(), pos_integer() | nil, fact}]
+        when fact: term()
+  def placed(context, method, line, value, read),
+    do: Texts.placed(context.texts, method, line, value, read)
+
   @doc """
   What a field or property of the artifact's classes stands for, or nil
   if it is not known.

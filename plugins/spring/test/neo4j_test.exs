@@ -179,11 +179,13 @@ defmodule SdmapSpring.Neo4jTest do
     assert uses(context, "Statistics#rank") == [{"requests", "gds.pageRank.stream", %{}}]
   end
 
-  test "assembled Cypher follows its parameters into the callers", context do
+  test "what a caller passes to assembled Cypher belongs to the caller", context do
     h = %{"heuristic" => true}
 
-    assert Enum.sort(uses(context, "Statistics#remove")) == [
-             {"reads", "(:User)", h},
+    # The method names the label itself, its caller the relationship.
+    assert uses(context, "Statistics#remove") == [{"reads", "(:User)", h}]
+
+    assert Enum.sort(uses(context, "Statistics#clear")) == [
              {"reads", "[:RATED]", h},
              {"writes", "[:RATED]", h}
            ]
