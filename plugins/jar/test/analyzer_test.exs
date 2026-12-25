@@ -42,6 +42,7 @@ defmodule SdmapJar.AnalyzerTest do
   @neo4j Path.expand("fixtures/neo4j-app/neo4j-app.jar", __DIR__)
   @jdbc_golden Path.expand("golden/jdbc-app.jsonl", __DIR__)
   @jdbc Path.expand("fixtures/jdbc-app/jdbc-app.jar", __DIR__)
+  @handed Path.expand("fixtures/handed-app/handed-app.jar", __DIR__)
   @dispatch Path.expand("fixtures/dispatch/dispatch.jar", __DIR__)
   @aspects Path.expand("fixtures/aspects-app/aspects-app.jar", __DIR__)
   @aspects_golden Path.expand("golden/aspects-app.jsonl", __DIR__)
@@ -574,8 +575,9 @@ defmodule SdmapJar.AnalyzerTest do
     assert {"io.sdmap.dispatch.Greeting#shout()Ljava/lang/String;", true} in flow_calls
     assert {"io.sdmap.dispatch.LabelBase#label()Ljava/lang/String;", true} in flow_calls
     assert {"io.sdmap.dispatch.Fixed#value()Ljava/lang/String;", nil} in flow_calls
-    assert {"java.util.function.Supplier#get()Ljava/lang/Object;", nil} in flow_calls
-    # A method reference stands for a call of the method it names.
+    # A method reference stands for a call of the method it names, and so
+    # does the call of `Supplier.get()` that runs it.
+    refute {"java.util.function.Supplier#get()Ljava/lang/Object;", nil} in flow_calls
     assert {"io.sdmap.dispatch.Polite#text()Ljava/lang/String;", true} in flow_calls
 
     # The class the call names, where the method it resolves to is declared
@@ -772,7 +774,8 @@ defmodule SdmapJar.AnalyzerTest do
 
     assert {"io.sdmap.dispatch.Handler#handle(Ljava/lang/Object;)V", nil, true} in flow_calls
 
-    assert [{_body, true, nil}] =
+    # The lambda where it is made, and the call that runs it.
+    assert [{body, true, nil}, {body, nil, nil}] =
              Enum.filter(flow_calls, fn {m, _, _} -> String.contains?(m, "#lambda$") end)
 
     # The bridge of TextHandler implements Handler.handle(Object) and calls
@@ -1080,8 +1083,69 @@ defmodule SdmapJar.AnalyzerTest do
              "pkg:maven/io.sdmap/greeting-lib@1.0.0"
   end
 
+  describe "lambdas" do
+    @lambdas "io.sdmap.handed.Lambdas#"
+    @work @lambdas <> "work()V"
+
+    # The nodes of a method of Lambdas, and whether each of its lambdas is
+    # only possible, by its node and by its link.
+    defp lambdas_of(name) do
+      {:ok, c} = Analyzer.analyze(input(File.read!(@handed)))
+      from = Enum.find(c.elements, &String.starts_with?(&1.key, @lambdas <> name <> "("))
+      nodes = from.attributes["control_flow"]["nodes"]
+      made = for %{"lambda" => true} = node <- nodes, do: node
+
+      links =
+        for {key, to, a} <- calls_by_key(c), key == from.key, into: %{}, do: {to, a["handed"]}
+
+      assert for(n <- made, do: links[n["method"]]) == for(n <- made, do: n["kept"])
+      {nodes, for(n <- made, do: n["kept"] == true)}
+    end
+
+    test "a call on a lambda names its code, with what it captured" do
+      {nodes, [false]} = lambdas_of("calledLater")
+      assert [%{"lambda" => true}, _other, run] = for(%{"kind" => "call"} = n <- nodes, do: n)
+      assert %{"method" => @work, "dispatch" => true} = run
+      refute run["lambda"]
+
+      {nodes, [false]} = lambdas_of("capturing")
+      [made, run] = for %{"kind" => "call"} = n <- nodes, do: n
+      assert run["method"] == made["method"]
+      assert run["from"] == [%{"parameter" => 0}, %{"constant" => "\"a\""}]
+
+      {nodes, [false, false]} = lambdas_of("either")
+      made = for %{"lambda" => true, "method" => key} <- nodes, do: key
+      assert [^made] = for(%{"handed" => keys} <- nodes, do: keys)
+    end
+
+    test "a lambda that the method only keeps is only possible" do
+      assert {_nodes, [false, true]} = lambdas_of("folded")
+      assert {_nodes, [true, true]} = lambdas_of("stored")
+      assert {_nodes, [true]} = lambdas_of("keptInBox")
+      assert {_nodes, [true]} = lambdas_of("neverRun")
+      assert {_nodes, [true]} = lambdas_of("lazyAndNeverRead")
+    end
+
+    test "a lambda counts as run where the method goes on with it, or in doubt" do
+      assert {_nodes, [false, false]} = lambdas_of("storedAndRun")
+      assert {_nodes, [false]} = lambdas_of("boxed")
+      assert {_nodes, [false, false]} = lambdas_of("inArray")
+    end
+
+    test "a lambda of a stream runs at the call that ends the stream" do
+      {nodes, [false, false]} = lambdas_of("lazy")
+
+      at = fn name ->
+        Enum.find_index(nodes, &(is_binary(&1["method"]) and &1["method"] =~ "#" <> name <> "("))
+      end
+
+      assert [runs, nil] = for(%{"lambda" => true} = n <- nodes, do: n["runs"])
+      assert runs == at.("forEach")
+      assert at.("map") < at.("other")
+    end
+  end
+
   describe "objects handed to code outside the source" do
-    @handed Path.expand("fixtures/handed-app/handed-app.jar", __DIR__)
     @jobs "io.sdmap.handed.Jobs#"
     @task_run "io.sdmap.handed.Task#run()V"
     @task_submit "io.sdmap.handed.Task#submit(Ljava/util/concurrent/Executor;)V"

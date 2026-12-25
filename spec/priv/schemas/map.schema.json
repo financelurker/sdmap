@@ -583,6 +583,8 @@
         "dynamic": {"$ref": "#/$defs/text"},
         "indirect": {"const": true},
         "receiver": {"$ref": "#/$defs/text"},
+        "runs": {"type": "integer", "minimum": 0},
+        "kept": {"const": true},
         "handed": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
         "this": {"const": true},
         "on": {"$ref": "#/$defs/flow_value"},

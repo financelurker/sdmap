@@ -221,6 +221,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An activity shows a lambda where the method calls it, not where the code
+  makes it, and one that nothing in the method is known to run as
+  "(possible)". The operators of a stream stand where the stream is read.
 - Where several applications of a map have an event of one class, each
   shows its own: the event has a page, the search finds both, its details
   list its own publishers and listeners, and its effect in an activity

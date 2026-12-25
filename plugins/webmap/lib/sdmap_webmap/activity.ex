@@ -1007,7 +1007,10 @@ defmodule SdmapWebmap.Activity do
   defp with_helpers(%SdmapSdk.Element{attributes: attributes} = method, env, own) do
     case Map.get(attributes, "control_flow") do
       %{"nodes" => [_ | _], "edges" => edges} = flow when is_list(edges) ->
-        %{"nodes" => nodes} = flow = SdmapUml.Cleanups.once(flow)
+        %{"nodes" => nodes} =
+          flow =
+          flow |> SdmapUml.Lambdas.at_runs(steps(attributes, "chain")) |> SdmapUml.Cleanups.once()
+
         placement = placement(method, env)
 
         {activity, helpers, requests} =
@@ -1131,6 +1134,7 @@ defmodule SdmapWebmap.Activity do
 
     {nodes, ins} =
       classified
+      |> called_lambdas(raw_nodes, env, own)
       |> callbacks(raw_nodes, env, own)
       |> handed(raw_nodes, env, own)
       |> loops(raw_nodes, attributes)
@@ -2287,6 +2291,39 @@ defmodule SdmapWebmap.Activity do
 
   # ---- Callbacks ----
 
+  # A lambda that the method itself calls (`r.run()`, see
+  # `SdmapUml.Lambdas.calls/1`) stands at the call, by its line, and leaves
+  # the place where the code makes it. One that nothing is known to run
+  # (`kept`) and that no step of a call gets is a step marked as possible.
+  defp called_lambdas(nodes, raw_nodes, env, own) do
+    calls = SdmapUml.Lambdas.calls(raw_nodes)
+    got = calls |> Map.values() |> List.flatten()
+    raw = List.to_tuple(raw_nodes)
+
+    called =
+      for {j, [i]} <- calls,
+          lambda = elem(raw, i),
+          elem(raw, j)["method"] == lambda["method"],
+          lambda_body?(env.by_key[lambda["method"]]),
+          into: nodes do
+        {j, step(line(elem(raw, j)), chip(lambda, env, own))}
+      end
+
+    receivers = SdmapUml.Lambdas.receivers(raw_nodes)
+
+    for {%{"kept" => true} = n, i} <- Enum.with_index(raw_nodes),
+        nodes[i] != {:skip} and not match?({:fold, _, _, _, [_], []}, nodes[receivers[i]]),
+        into: called do
+      {i, step(line(n), n |> chip(env, own) |> possible())}
+    end
+    |> skipped(got)
+  end
+
+  defp step(line, {label, _, _, _} = step), do: {:fold, line, [label], [], [step], []}
+
+  defp possible({text, helper, effects, ends}),
+    do: {text <> " (possible)", helper, effects, ends}
+
   # A lambda or method reference passed to a call the map does not show
   # (`tx.execute(λ)`, `retry(λ)`, `future.thenApply(repo::save)`, see
   # `SdmapUml.Lambdas.receivers/1`) becomes a chip on that call, so that
@@ -2314,8 +2351,11 @@ defmodule SdmapWebmap.Activity do
   defp attach(nodes, j, lambdas, raw, env, own) do
     case nodes[j] do
       {:fold, line, _calls, reaches, [{label, helper, effects, ends}], []} ->
-        chips = for i <- Enum.sort(lambdas), do: chip(elem(raw, i), env, own)
+        made = lambdas |> Enum.sort() |> Enum.map(&elem(raw, &1))
+        chips = Enum.map(made, &chip(&1, env, own))
         label = callback_label(label, Enum.map(chips, &elem(&1, 0)))
+        chips = Enum.zip_with(made, chips, &if(&1["kept"], do: possible(&2), else: &2))
+
         steps = callback_steps({label, helper, effects, ends}, chips)
 
         nodes
@@ -2338,12 +2378,19 @@ defmodule SdmapWebmap.Activity do
       nodes ->
         chips =
           for key <- keys, target = env.by_key[key], target != nil do
-            {text, helper, effects, ends} = chip(%{"method" => key}, env, own)
-            {text <> " (possible)", helper, effects, ends}
+            handed_chip(key, raw_nodes, env, own)
           end
 
         Map.put(nodes, j, {:fold, line, names, reaches, steps ++ chips, prepared})
     end
+  end
+
+  # One of several lambdas of the method that the call may run (without
+  # `kept`) counts like a branch of the code.
+  defp handed_chip(key, raw_nodes, env, own) do
+    made = Enum.find(raw_nodes, &(&1["lambda"] == true and &1["method"] == key))
+    chip = chip(made || %{"method" => key}, env, own)
+    if made != nil and made["kept"] != true, do: chip, else: possible(chip)
   end
 
   # A lambda that stays a node (its body makes a request) moves behind
@@ -2399,8 +2446,12 @@ defmodule SdmapWebmap.Activity do
 
   # One step where the call opens nothing itself and gets one lambda,
   # else the call and then a step for each lambda.
-  defp callback_steps({label, nil, {fd, fa}, nil}, [{_text, helper, {d, a}, ends}]),
-    do: [{label, helper, {fd ||| d, fa ||| a}, ends}]
+  # A lambda that is only possible stays apart.
+  defp callback_steps({label, nil, {fd, fa}, nil} = step, [{text, helper, {d, a}, ends} = chip]) do
+    if String.ends_with?(text, " (possible)"),
+      do: [step, chip],
+      else: [{label, helper, {fd ||| d, fa ||| a}, ends}]
+  end
 
   defp callback_steps(step, chips),
     do: [step | for({text, helper, effects, ends} <- chips, do: {text, helper, effects, ends})]
@@ -2483,7 +2534,8 @@ defmodule SdmapWebmap.Activity do
 
         %{
           chip: {"lam", "λ" <> if(line, do: ":#{line}", else: "")},
-          note: body_calls(body, env),
+          note:
+            if(n["kept"], do: "#{body_calls(body, env)} (possible)", else: body_calls(body, env)),
           helper: helper,
           ends: ends,
           effects: effects

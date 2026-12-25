@@ -176,7 +176,9 @@ defmodule SdmapSpecTest do
 
       # The rules: numbers of nodes and order.
       broken = %{
-        Map.put(flow, "cleanups", [%{"copies" => [[2], [9]]}])
+        (flow
+         |> Map.put("cleanups", [%{"copies" => [[2], [9]]}])
+         |> Map.put("nodes", List.update_at(flow["nodes"], 2, &Map.put(&1, "runs", 9))))
         | "edges" => [%{"from" => 0, "to" => 9} | Enum.reverse(flow["edges"])],
           "regions" => [%{"nodes" => [2, 2], "handler" => 7, "exception" => "any"}]
       }
@@ -186,6 +188,7 @@ defmodule SdmapSpecTest do
       assert "/elements/0/attributes/control_flow/edges/0/to" in paths
       assert "/elements/0/attributes/control_flow/regions/0/handler" in paths
       assert "/elements/0/attributes/control_flow/regions/0/nodes" in paths
+      assert "/elements/0/attributes/control_flow/nodes/2/runs" in paths
 
       assert Enum.any?(
                paths,

@@ -46,6 +46,23 @@ defmodule SdmapReach.OrderTest do
              ]
     end
 
+    test "a lambda stands at the node where it runs, if it names one" do
+      map = call("map", 10, %{"from" => [%{"node" => 1}]})
+
+      flow =
+        flow([
+          call("a", 10, %{"lambda" => true, "runs" => 4}),
+          map,
+          call("b", 11),
+          call("end", 12)
+        ])
+
+      links = [link("calls", "a", %{"order" => 0}), link("calls", "b", %{"order" => 1})]
+
+      assert ordered(links, flow) == [{"calls", "b"}, {"calls", "a"}]
+      assert Order.calls_to(flow, "a") == [4]
+    end
+
     test "a call that no node makes stands at its lines, or else behind the call before it" do
       flow = flow([call("a", 10), call("jdbc", 11), call("helper", 12), call("jdbc", 13)])
 

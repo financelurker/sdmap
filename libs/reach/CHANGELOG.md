@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Order` places a lambda at the node it names as `runs`.
 - `SdmapReach.Order`: where a step of a method stands in its code, as the
   specification's "The order within a method" says (`in_order/3`,
   `calls_to/2`), for every reader that lists what a method does. It was

@@ -99,7 +99,8 @@ defmodule SdmapSpec.Rules do
       the `nodes` and `handler` of each region are numbers of its nodes;
       edges are sorted by `from`, `to` and `guard` without duplicates, and
       a region's `nodes` are sorted without duplicates, and so are the
-      nodes of each copy in `cleanups`.
+      nodes of each copy in `cleanups`. The `runs` of a node is the number
+      of one too.
     * An element with a `steps` attribute has a `control_flow`; the `nodes`
       of each step are numbers of its nodes, sorted without duplicates, and
       a `head` and the numbers in `parts`, but for `chosen_by`, are among
@@ -804,9 +805,15 @@ defmodule SdmapSpec.Rules do
           error <- node_list_errors(nodes, "#{path}/cleanups/#{i}", node?),
           do: error
 
+    runs =
+      for {%{"runs" => at}, i} <- Enum.with_index(flow["nodes"]),
+          not node?.(at),
+          do: {"#{path}/nodes/#{i}/runs", "must be the number of a node"}
+
     edges ++
       regions ++
       cleanups ++
+      runs ++
       sorted(flow["edges"], path <> "/edges", &{&1["from"], &1["to"], &1["guard"] || ""})
   end
 

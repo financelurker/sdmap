@@ -15,8 +15,8 @@ defmodule SdmapReach.Order do
   The nodes of `control_flow` that call the method with key `key`,
   in the order of the code. The body of a lambda (a node with
   `lambda: true`) counts where the lambda is used, not where it is
-  written: at the first node that is called on it or is given it as an
-  argument, if there is one. A node that hands the method to code outside
+  written: at the node it names as `runs`, or else at the first node that
+  is called on it or is given it as an argument, if there is one. A node that hands the method to code outside
   the map (as one of its `handed`) counts as a call of it.
   """
   @spec calls_to(map() | nil, String.t()) :: [non_neg_integer()]
@@ -58,6 +58,7 @@ defmodule SdmapReach.Order do
   defp one_of(%{"one_of" => values}) when is_list(values), do: values
   defp one_of(value), do: [value]
 
+  defp at(%{"lambda" => true, "runs" => at}, _i, _used), do: at
   defp at(%{"lambda" => true}, i, used), do: Map.get(used, i, i)
   defp at(_node, i, _used), do: i
 
