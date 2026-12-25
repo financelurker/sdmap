@@ -130,6 +130,65 @@ defmodule SdmapSpring.Beans do
   def bean_method?(java, method), do: Java.has?(java, Java.annotations(method), @bean)
 
   @doc """
+  The classes at or below each class, by its key, each as the list of the
+  class and its super classes, with whether it is a bean: `nil` where a
+  `@Bean` method that returns a type above it may make one.
+  """
+  @spec below(Java.t()) :: %{String.t() => [{[SdmapSdk.Element.t()], boolean() | nil}]}
+  def below(java) do
+    classes = Java.classes(java)
+
+    made =
+      for c <- classes, m <- Java.methods(java, c), bean_method?(java, m), into: MapSet.new() do
+        m.attributes["returns"]
+      end
+
+    chains =
+      for class <- classes do
+        above = java |> Java.hierarchy(class) |> Enum.map(& &1.key)
+
+        bean? =
+          cond do
+            stereotypes(java, class) != [] or class.key in made -> true
+            is_map_key(java.xml_beans, class.key) -> true
+            Enum.any?(above, &(&1 in made)) -> nil
+            true -> false
+          end
+
+        {Java.super_classes(java, class), bean?}
+      end
+
+    for({chain, _} = at <- chains, base <- chain, do: {base.key, at})
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  @doc """
+  The keys of the classes of the beans that a method runs on, sorted, where
+  they are not just its own class: the beans at or below its class that
+  inherit it (`below` as `below/1` gives it); nil where they are, or where
+  the code does not tell.
+  """
+  @spec running(Java.t(), %{String.t() => list()}, SdmapSdk.Element.t()) :: [String.t()] | nil
+  def running(java, below, m) do
+    [own, signature] = String.split(m.key, "#", parts: 2)
+    declares? = fn c -> Enum.any?(Java.methods(java, c), &(Java.signature(&1) == signature)) end
+    access = fn e -> Map.get(e.attributes, "access", []) end
+
+    found =
+      for {[class | _] = above, bean?} <- Map.get(below, own, []),
+          bean? != false,
+          match?(%{key: ^own}, Enum.find(above, declares?)),
+          "abstract" not in access.(class),
+          do: {class.key, bean?}
+
+    keys = Enum.map(found, &elem(&1, 0))
+
+    if keys not in [[], [own]] and Enum.all?(found, &elem(&1, 1)) and
+         "private" not in access.(m) and "static" not in access.(m),
+       do: Enum.sort(keys)
+  end
+
+  @doc """
   The configuration keys an element reads through `@Value`: on a class,
   its fields; on a method, the method and its parameters.
   """

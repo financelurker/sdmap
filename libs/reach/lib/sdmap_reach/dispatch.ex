@@ -446,6 +446,93 @@ defmodule SdmapReach.Dispatch do
     end
   end
 
+  @doc """
+  The links, each `exposes`, `listens` and `handles` link that names the
+  `beans` its method is called on with the attribute `calls` (see the
+  specification): for each method that runs on such an object and makes a
+  dispatched call which reaches less there than it does otherwise, the
+  methods that it calls for the entry. A link that has `calls` keeps it.
+  """
+  @spec entries([Element.t()], [SdmapSdk.Link.t()]) :: [SdmapSdk.Link.t()]
+  def entries(elements, links) do
+    if Enum.any?(links, &entered?/1) do
+      index = index(elements, links, implementations(elements, links))
+      calls = links |> Enum.filter(&(&1.type == "calls")) |> Enum.group_by(& &1.from)
+      Enum.map(links, &if(entered?(&1), do: entry(&1, index, calls), else: &1))
+    else
+      links
+    end
+  end
+
+  defp entered?(%{type: type, attributes: %{"beans" => [_ | _]} = a}) when type in @entries,
+    do: not is_map_key(a, "calls")
+
+  defp entered?(_link), do: false
+
+  defp entry(%{attributes: a} = link, index, calls) do
+    runs =
+      for key <- a["beans"], bean = index.classes[key], m = index.by_id[link.from], reduce: %{} do
+        acc -> run_on(m, bean, index, acc)
+      end
+
+    ran = for {{id, _bean}, _others} <- runs, into: MapSet.new(), do: id
+    others = for {_at, others} <- runs, id <- others, into: MapSet.new(), do: id
+
+    lists =
+      for {id, at} <- Enum.group_by(Map.keys(runs), &elem(&1, 0), &index.classes[elem(&1, 1)]),
+          links = Map.get(calls, id, []),
+          here = Enum.flat_map(links, &reached_on(&1, at, index)),
+          MapSet.new(here) != MapSet.new(Enum.flat_map(links, &reached_on(&1, [nil], index))),
+          into: %{},
+          do: {id, here |> Enum.uniq() |> Enum.sort()}
+
+    # One of the methods runs on another object, too: no list says which.
+    if lists == %{} or not MapSet.disjoint?(ran, others),
+      do: link,
+      else: %{link | attributes: Map.put(a, "calls", lists)}
+  end
+
+  # The methods that run on the object of the class `bean` once `m` does,
+  # as {id, key of the class}, each with those it calls on other objects.
+  defp run_on(m, bean, _index, runs) when is_map_key(runs, {m.id, bean.key}), do: runs
+
+  defp run_on(m, bean, index, runs) do
+    called =
+      for %{"kind" => "call", "method" => key} = node <- flow_nodes(m.attributes),
+          %Element{} = target <- [index.functions[key]],
+          method <- run_by(node, target, m, bean, index),
+          do: {node["this"] == true or lambda?(target), method}
+
+    {own, others} = Enum.split_with(called, &elem(&1, 0))
+    runs = Map.put(runs, {m.id, bean.key}, for({_, o} <- others, do: o.id))
+    Enum.reduce(own, runs, fn {_, method}, runs -> run_on(method, bean, index, runs) end)
+  end
+
+  defp run_by(%{"dispatch" => true} = node, target, m, bean, index),
+    do: for({_class, method} <- targets(index, target, node, m, bean), do: method)
+
+  defp run_by(_node, target, _m, _bean, _index), do: [target]
+
+  # What a `calls` link reaches where its method runs on objects of the
+  # classes (nil for any).
+  defp reached_on(%{attributes: %{"dispatch" => true}} = link, beans, index) do
+    caller = index.by_id[link.from]
+    target = index.by_id[link.to]
+    impls = Map.get(index.implementations, target.id, [target])
+
+    found =
+      for %{"kind" => "call", "dispatch" => true, "method" => key} = node <-
+            flow_nodes(caller.attributes),
+          key == target.key,
+          bean <- beans,
+          do: for({_class, m} <- targets(index, target, node, caller, bean), do: m.id)
+
+    here = if found == [] or [] in found, do: Enum.map(impls, & &1.id), else: Enum.concat(found)
+    if flow_nodes(target.attributes) == [], do: [link.to | here], else: here
+  end
+
+  defp reached_on(link, _beans, _index), do: [link.to]
+
   # The ids of the methods that a `calls` link leads to, with those that
   # a dispatched one may run instead.
   defp called(index, links) do

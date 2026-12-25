@@ -192,6 +192,23 @@ defmodule SdmapUml.SequenceTest do
     refute d.text =~ "as Api"
   end
 
+  test "an entry that names a method of a dispatched call shows it alone" do
+    {elements, links} = dispatching()
+    two = Enum.find(elements, &(&1.key == "p.Two#run()"))
+    call = Enum.find(links, &(&1.type == "calls" and &1.attributes["dispatch"] == true))
+
+    links =
+      for l <- links do
+        if l.type == "exposes",
+          do: %{l | attributes: %{"calls" => %{call.from => [two.id]}}},
+          else: l
+      end
+
+    [d] = SdmapUml.sequences(elements, links, 3)
+    assert d.text =~ "alt Api.run#40;#41;: Two"
+    refute d.text =~ "One"
+  end
+
   test "a dispatched call with one implementation is an alt of one; without dispatch a call" do
     {elements, links} = dispatching()
     one = Enum.find(elements, &(&1.key == "p.One#run()"))

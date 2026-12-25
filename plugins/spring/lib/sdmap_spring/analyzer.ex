@@ -873,8 +873,7 @@ defmodule SdmapSpring.Analyzer do
           file_triggers.elements ++ aspects.elements,
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
-          job_links ++
-          startup.links ++
+          with_beans(job_links ++ startup.links ++ listens ++ file_triggers.links, java) ++
           Authentication.links(java, classes, archive.elements, archive.links) ++
           config_links ++
           injects ++
@@ -882,7 +881,6 @@ defmodule SdmapSpring.Analyzer do
           represents ++
           template_files ++
           Fragments.links(java, components, archive.links) ++
-          listens ++
           event_links ++
           requests ++
           source_links ++
@@ -892,7 +890,7 @@ defmodule SdmapSpring.Analyzer do
           kafka_links ++
           amqp_links ++
           file_access.links ++
-          file_triggers.links ++ aspects.links ++ aop.links ++ web_aspects.links,
+          aspects.links ++ aop.links ++ web_aspects.links,
       enrichments:
         enrichments(java, classes, endpoints, requests, listens ++ event_links, archive) ++
           summary_enrichment(java, classes) ++
@@ -1267,7 +1265,7 @@ defmodule SdmapSpring.Analyzer do
 
     mapped =
       for ep <- Web.endpoints(java, classes), into: %{} do
-        {{ep.http_method, ep.path}, {ep, Enum.map(ep.handlers, &{&1, %{}})}}
+        {{ep.http_method, ep.path}, {ep, Enum.map(ep.handlers, &{&1, on_beans(ep.beans[&1.id])})}}
       end
 
     # Spring Data REST's endpoints, served by Spring MVC.
@@ -2795,6 +2793,24 @@ defmodule SdmapSpring.Analyzer do
     end)
     |> Enum.unzip()
   end
+
+  # Entry links with the beans that each method runs on, where they are not
+  # just of its own class.
+  defp with_beans(links, java) do
+    below = Beans.below(java)
+
+    for %{attributes: a} = l <- links do
+      if l.type in ["listens", "handles"] and not is_map_key(a, "beans"),
+        do: %{
+          l
+          | attributes: Map.merge(a, on_beans(Beans.running(java, below, java.by_id[l.from])))
+        },
+        else: l
+    end
+  end
+
+  defp on_beans(nil), do: %{}
+  defp on_beans(keys), do: %{"beans" => keys}
 
   ## Enrichments
 

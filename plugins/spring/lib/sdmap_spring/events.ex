@@ -209,7 +209,7 @@ defmodule SdmapSpring.Events do
   @doc "The event listeners among the methods of `classes`, sorted by event class and method key."
   @spec listeners(Java.t(), [SdmapSdk.Element.t()]) :: [listener()]
   def listeners(java, classes) do
-    below = below(java)
+    below = Beans.below(java)
 
     for class <- classes,
         above = annotated_above(java, class),
@@ -227,32 +227,13 @@ defmodule SdmapSpring.Events do
     |> Enum.map(&Map.put(&1, :beans, beans(java, below, &1.method)))
   end
 
-  # The classes at or below each class, by its key, each as the list of the
-  # class and its super classes.
-  defp below(java) do
-    chains = for class <- Java.classes(java), do: Java.super_classes(java, class)
-
-    for(chain <- chains, base <- chain, do: {base.key, chain})
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-  end
-
-  # The keys of the classes of the beans that a listener method runs on,
-  # sorted, where they are not just its own class: the classes with a
-  # stereotype at or below its class that inherit the method. None for a
-  # class with type parameters, whose beans may each hear another event.
+  # None for a class with type parameters, whose beans may each hear another
+  # event.
   defp beans(java, below, m) do
-    [own, signature] = String.split(m.key, "#", parts: 2)
-    declares? = fn c -> Enum.any?(Java.methods(java, c), &(Java.signature(&1) == signature)) end
+    class = java.by_id[m.parent]
 
-    keys =
-      for [class | _] = above <- Map.get(below, own, []),
-          base = Enum.find(above, &(&1.key == own)),
-          Map.get(base.attributes, "type_parameters", []) == [],
-          match?(%{key: ^own}, Enum.find(above, declares?)),
-          "abstract" not in access(class) and Beans.stereotypes(java, class) != [],
-          do: class.key
-
-    if keys in [[], [own]] or "private" in access(m) or "static" in access(m), do: nil, else: keys
+    if Map.get(class.attributes, "type_parameters", []) == [],
+      do: Beans.running(java, below, m)
   end
 
   # The listener annotations of the methods of the types above a class,

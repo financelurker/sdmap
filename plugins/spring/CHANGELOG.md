@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Every entry that runs an inherited method names the classes of its beans
+  (`beans`), not only an event listener: HTTP endpoints of Spring MVC and
+  JAX-RS, scheduled jobs, startup methods, message listeners and file
+  triggers. Beans of `@Bean` methods and of Spring XML count too.
+- An endpoint may be a default method of an interface that the controller
+  implements (`@GetMapping default ...`). Before, it was missing.
+
 - Contracts have short names, as the specification asks: an event channel
   is named after its class without the package (`OrderPlaced`,
   `AfterSaveEvent<Order>` instead of `spring_event org.example.OrderPlaced`),

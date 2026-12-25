@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The sequence diagram of an entry shows of a dispatched call only the
+  methods that the entry's link names (attribute `calls`).
+
 ### Fixed
 
 - The sequence diagram of the code view names the lifeline of a contract

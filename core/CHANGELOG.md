@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A build adds the attribute `calls` to the links of entries whose method
+  a framework runs on objects of known classes (`beans`), and
+  `SdmapCore.Query.impact/4`, `path/5` and `chain/4` go on from an entry
+  only through the calls that serve it, forwards and backwards. Before,
+  only the chain with abstractions did, and `GET /orders/list` and
+  `GET /invoices/list`, served by one method of a common super class, each
+  had the effects of both.
+
 - `SdmapCore.Query.impact/4`, `path/5` and `chain/4` follow the code of
   an artifact that several applications contain only in the application
   the chain is in (rule 9 of the specification's "Following a chain",

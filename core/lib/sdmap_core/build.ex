@@ -554,7 +554,9 @@ defmodule SdmapCore.Build do
         %{type: type, version: version(Map.fetch!(plugins.analyzers, type)), status: status}
       end
 
-    {elements, sorted_links(state), analyzers, state.diagnostics}
+    # What each entry runs is known once every analyzer has found its links.
+    links = SdmapReach.Dispatch.entries(elements, sorted_links(state))
+    {elements, links, analyzers, state.diagnostics}
   end
 
   # The steps in their order (`SdmapCore.Order`): the candidates, which are

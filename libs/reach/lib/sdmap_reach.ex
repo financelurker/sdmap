@@ -145,10 +145,20 @@ defmodule SdmapReach do
   end
 
   @typedoc """
-  The application a chain is in, as the source of its contracts; `nil`
-  where that is not known or makes no difference (`homes/2`).
+  Where a chain is: the application, as the source of its contracts; `nil`
+  where that is not known or makes no difference (`homes/2`). In code
+  behind an entry whose link names the calls that serve it (attribute
+  `calls`), with these.
   """
-  @type home :: String.t() | nil
+  @type home :: application() | {application(), %{String.t() => [String.t()]}}
+
+  @typedoc "The source of an application's contracts, or nil."
+  @type application :: String.t() | nil
+
+  @doc "The application of a chain, without the calls that serve its entry."
+  @spec application(home()) :: application()
+  def application({application, _calls}), do: application
+  def application(application), do: application
 
   @doc """
   The sources of the applications that share code, sorted. An artifact
@@ -174,20 +184,23 @@ defmodule SdmapReach do
   The application a chain is in once it has come to `contract`: its
   source, if that is one of `homes`.
   """
-  @spec home(Element.t() | nil, [String.t()]) :: home()
+  @spec home(Element.t() | nil, [String.t()]) :: application()
   def home(%Element{source: source}, homes), do: if(source in homes, do: source)
   def home(nil, _homes), do: nil
 
   @doc """
   The application a chain is in at the code that `link` leads to from a
   contract: that of the contract the code offers (`home/2`; `element`
-  gives an element by its id). Code that intercepts there runs where the
-  chain is (`home`).
+  gives an element by its id), with the `calls` of the link. Code that
+  intercepts there runs in the application the chain is in (`home`).
   """
   @spec behind(Link.t(), home(), (String.t() -> Element.t() | nil), [String.t()]) :: home()
-  def behind(_link, _home, _element, []), do: nil
-  def behind(%Link{type: "intercepts"}, home, _element, _homes), do: home
-  def behind(%Link{to: to}, _home, element, homes), do: home(element.(to), homes)
+  def behind(%Link{type: "intercepts"}, home, _element, _homes), do: application(home)
+
+  def behind(%Link{to: to, attributes: a}, _home, element, homes) do
+    application = if homes != [], do: home(element.(to), homes)
+    if is_map(a["calls"]), do: {application, a["calls"]}, else: application
+  end
 
   @doc """
   The `steps` of code that a chain in the application `home` follows
@@ -197,6 +210,8 @@ defmodule SdmapReach do
   """
   @spec own([step], home(), (step -> {Link.t(), Element.t() | nil})) :: [step] when step: var
   def own(steps, nil, _step), do: steps
+
+  def own(steps, {application, _calls}, step), do: own(steps, application, step)
 
   def own(steps, home, step) do
     keyed = for s <- steps, {link, target} = step.(s), do: {s, copy(link, target), target}
@@ -208,6 +223,24 @@ defmodule SdmapReach do
         key == nil or target.source == home or not MapSet.member?(here, key),
         do: s
   end
+
+  @doc """
+  The `steps` along one link of code (each the link, the element and
+  whether it is reached by dispatch) that a chain in `home` follows: of a
+  method that its entry names (attribute `calls`), only the calls that
+  serve the entry, and of a dispatched call the methods named, or all if
+  the names say nothing about methods with code.
+  """
+  @spec serving([step], home()) :: [step] when step: {Link.t(), Element.t(), boolean()}
+  def serving([{%Link{type: "calls", from: from}, _, _} | _] = steps, {_, calls})
+      when is_map_key(calls, from) do
+    named = for {_, m, _} = step <- steps, m.id in calls[from], do: step
+    if Enum.any?(named, fn {_, m, _} -> code?(m) end) or named == [], do: named, else: steps
+  end
+
+  def serving(steps, _home), do: steps
+
+  defp code?(method), do: is_map(method.attributes["control_flow"])
 
   @doc """
   The applications that a chain is not in if code follows one of `steps`

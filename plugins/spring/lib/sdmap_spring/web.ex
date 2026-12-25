@@ -46,13 +46,17 @@ defmodule SdmapSpring.Web do
   }
   @response_body @web <> "ResponseBody"
 
-  @typedoc "An endpoint: HTTP method, path, media types and the handler methods."
+  @typedoc """
+  An endpoint: HTTP method, path, media types and the handler methods, with
+  the classes of the controllers that each inherited one runs on, by its id.
+  """
   @type endpoint :: %{
           http_method: String.t(),
           path: String.t(),
           produces: [String.t()],
           consumes: [String.t()],
-          handlers: [SdmapSdk.Element.t()]
+          handlers: [SdmapSdk.Element.t()],
+          beans: %{String.t() => [String.t()]}
         }
 
   @doc "Whether the class is a controller."
@@ -90,22 +94,29 @@ defmodule SdmapSpring.Web do
           base = class_mapping(java, class),
           {method, annotations} <- handlers(java, class, &mapped?(java, &1)),
           {http, path, produces, consumes} <- method_endpoints(java, annotations, base),
-          do: {{http, path}, produces, consumes, method}
+          do: {{http, path}, produces, consumes, {method, class}}
 
     spring =
-      for {{http, path}, produces, consumes, method} <- found ++ url_handlers(java, classes),
-          do: {{http, join(java.prefix, path)}, produces, consumes, method}
+      for {{http, path}, produces, consumes, handler} <- found ++ url_handlers(java, classes),
+          do: {{http, join(java.prefix, path)}, produces, consumes, handler}
 
     (spring ++ JaxRs.endpoints(java, classes))
     |> Enum.group_by(&elem(&1, 0))
     |> Enum.map(fn {{http, path}, group} ->
+      handlers = Enum.map(group, &elem(&1, 3))
+
+      inherited =
+        for {method, class} <- handlers, method.parent != class.id, do: {method.id, class.key}
+
       %{
         http_method: http,
         path: path,
         produces: group |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort(),
         consumes: group |> Enum.flat_map(&elem(&1, 2)) |> Enum.uniq() |> Enum.sort(),
         handlers:
-          group |> Enum.map(&elem(&1, 3)) |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.key)
+          handlers |> Enum.map(&elem(&1, 0)) |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.key),
+        beans:
+          inherited |> Enum.uniq() |> Enum.sort() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       }
     end)
     |> Enum.sort_by(&{&1.path, &1.http_method})
@@ -123,7 +134,7 @@ defmodule SdmapSpring.Web do
         name <- bean.names,
         String.starts_with?(name, "/"),
         method <- url_handler_methods(java, class),
-        do: {{"ANY", name}, [], [], method}
+        do: {{"ANY", name}, [], [], {method, class}}
   end
 
   defp url_handler_methods(java, class) do
@@ -141,14 +152,15 @@ defmodule SdmapSpring.Web do
   The handler methods of a class, each with the annotations that map it:
   those of the nearest method with the same signature in the class's
   hierarchy for which `mapped?` holds. The handler itself is the class's
-  own method or the nearest inherited one that is not abstract.
+  own method or the nearest inherited one that is not abstract, of a
+  super class before a default method of an interface.
   """
   @spec handlers(Java.t(), SdmapSdk.Element.t(), (SdmapSdk.Element.t() -> boolean())) :: [
           {SdmapSdk.Element.t(), [map()]}
         ]
   def handlers(java, class, mapped?) do
     hierarchy = Java.hierarchy(java, class)
-    concrete = Java.super_classes(java, class)
+    concrete = Enum.uniq(Java.super_classes(java, class) ++ hierarchy)
 
     signatures =
       for type <- hierarchy,
