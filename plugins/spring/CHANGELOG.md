@@ -14,6 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The tables that the schema files of a module create (`schema.sql`,
+  `schema-<platform>.sql` in a JAR that an application bundles) belong to
+  the database of that application, as the tables of its entities do: a
+  `dataset` in the namespace of each application that bundles the module
+  (`SdmapSql.homes/2`), as a child of that application. Before, they
+  stood in a namespace of the module's own, where no access of the
+  module's code looks for them, so what the module reads and writes
+  there by JDBC was missing. A table that the application's own schema
+  files create too is one dataset, with the schema files of both.
+- A JAR that an application holds without Maven coordinates, as a Gradle
+  build makes it, is taken as a module of that application
+  (`SdmapSql.homes/2` goes by the content of the JAR too). The events,
+  the start and the database of the application are those of the module
+  then: a listener of the application hears what the module publishes,
+  and the other way. Before, both were kept apart.
 - An event that the code wraps into a `PayloadApplicationEvent` itself
   (`publishEvent(new PayloadApplicationEvent<>(this, order))`) is
   published as the class of its payload, as Spring delivers it; before,

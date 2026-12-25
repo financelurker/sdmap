@@ -1180,6 +1180,89 @@ defmodule SdmapSpring.AnalyzerTest do
              Enum.find(c.enrichments, &(&1.element == owners.id))
   end
 
+  describe "the tables of a module's schema files" do
+    # The sample app as a module of the application `boot`, whose own
+    # schema file creates what `sql` says.
+    defp as_module(sql \\ "") do
+      module = Enum.find(jar_elements(), &(&1.type == "artifact"))
+      input = in_application(input(), [module])
+
+      {:ok, {_name, jar}} =
+        :zip.create(~c"b.jar", [{~c"BOOT-INF/classes/db/schema.sql", sql}], [:memory])
+
+      read = fn
+        "boot", "artifact" -> {:ok, jar}
+        source, item -> input.read.(source, item)
+      end
+
+      boot = Enum.find(input.elements, &(&1.source == "boot" and &1.type == "artifact"))
+      {%{input | read: read}, boot, module}
+    end
+
+    defp datasets(c), do: c.elements |> Enum.filter(&(&1.type == "dataset")) |> Enum.sort()
+
+    test "belong to the application that bundles the module" do
+      {input, boot, _module} = as_module()
+
+      assert [owners] = datasets(analyze(input))
+      assert {owners.source, owners.parent, owners.key} == {"boot", boot.id, "sql boot owners"}
+      assert owners.attributes["sql"]["schema_files"] == ["BOOT-INF/classes/schema.sql"]
+    end
+
+    test "are there once for each application, also for one that holds the module by content" do
+      {input, boot, module} = as_module()
+
+      shop =
+        Element.new("artifact", "shop", "artifact", name: "shop", attributes: boot.attributes)
+
+      held =
+        Element.new("library", "shop", "path:BOOT-INF/lib/sample-app.jar",
+          parent: shop.id,
+          attributes: Map.take(module.attributes, ["sha256"])
+        )
+
+      input = %{
+        input
+        | sources: input.sources ++ [%{hd(input.sources) | id: "shop"}],
+          elements: [shop, held | input.elements],
+          read: fn
+            "shop", item -> input.read.("boot", item)
+            source, item -> input.read.(source, item)
+          end
+      }
+
+      assert for(e <- datasets(analyze(input)), do: {e.source, e.parent, e.key}) ==
+               Enum.sort([
+                 {"boot", boot.id, "sql boot owners"},
+                 {"shop", shop.id, "sql shop owners"}
+               ])
+    end
+
+    test "are one table with what the application creates itself, whatever the order" do
+      {input, _boot, _module} = as_module("CREATE TABLE owners (id INT, note INT);")
+      c = analyze(input)
+
+      # The first schema file by path describes the table, and it names both.
+      assert [owners] = datasets(c)
+      assert Enum.map(owners.attributes["sql"]["columns"], & &1["name"]) == ~w(id note)
+
+      assert owners.attributes["sql"]["schema_files"] ==
+               ["BOOT-INF/classes/db/schema.sql", "BOOT-INF/classes/schema.sql"]
+
+      assert datasets(analyze(%{input | sources: Enum.reverse(input.sources)})) == [owners]
+
+      # A table that another analyzer found gets one enrichment with both.
+      found = %{owners | attributes: %{"flyway" => %{}}}
+      c = analyze(%{input | elements: input.elements ++ [found]})
+      assert datasets(c) == []
+
+      assert [%{attributes: %{"spring" => %{"schema_files" => files}}}] =
+               Enum.filter(c.enrichments, &(&1.element == owners.id))
+
+      assert files == ["BOOT-INF/classes/db/schema.sql", "BOOT-INF/classes/schema.sql"]
+    end
+  end
+
   describe "Spring Data and JDBC" do
     # Method or contract names of the links of a type, as {from, to}, with
     # their attributes; the lines of the calls are a test of their own.

@@ -128,6 +128,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A JAR of entities that an application holds without Maven coordinates,
+  as a Gradle build makes it, is a module of that application: its tables
+  are tables of the application (`SdmapSql.homes/2` goes by the content
+  of the JAR too). Before, they stood in a namespace of the module's own.
 - Renamed the Mix application `sdm_jpa` to `sdmap_jpa` and its modules from
   `SdmJpa` to `SdmapJpa`.
 
