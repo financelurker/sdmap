@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.homes/2`, `home/2`, `behind/4`, `own/3` and `others/2`:
+  rule 9 of the specification's "Following a chain" for the readers that
+  follow one. An artifact that several applications contain has a link
+  to the contract of each where it uses what each has for itself;
+  `homes/2` gives these applications, `home/2` and `behind/4` the one a
+  chain is in at its start and behind a contract, `own/3` the steps of
+  code that a chain in an application follows, and `others/2` the
+  applications a chain backwards is not in.
 - `SdmapReach.Dispatch.certain/2`: the methods that the calls on `this`
   of a method reach for sure, where each `exposes`, `listens` and
   `handles` link of the method names the `beans` it is called on and no

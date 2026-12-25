@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapCore.Query.impact/4`, `path/5` and `chain/4` follow the code of
+  an artifact that several applications contain only in the application
+  the chain is in (rule 9 of the specification's "Following a chain",
+  `SdmapReach`). Such code has a link to the event or table of each
+  application; before, a chain from an endpoint of one application went
+  on to the listeners and tables of the others, and what triggers a
+  table of one application named the entries of the others. A chain that
+  starts in the shared code still covers every application, each behind
+  its own contract. The query index holds the applications that share
+  code in a row `:homes` (`SdmapCore.Query.Index.homes/1`); a map in
+  which no artifact is shared this way answers as before. The access of
+  `SdmapCore.Query.Abstract.chain/3` has `home` and `behind`, and its
+  `next` takes the application.
 - `SdmapCore.Query.impact/4` and `path/5` go through the methods that
   receive a request or a message as they run: those that run while the
   sender waits before the listeners that run later (after a phase of the

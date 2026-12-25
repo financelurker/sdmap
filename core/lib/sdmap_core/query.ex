@@ -297,7 +297,10 @@ defmodule SdmapCore.Query do
   A `configuration` contract ends the chain; so does a `data` contract,
   unless a `trigger` stands for data arriving there, and then the chain
   goes on to the code that handles it (`SdmapReach`). Each element is expanded once; a later step to it is marked
-  `seen`. Steps deeper than `depth` (default 8) are left out.
+  `seen`. Steps deeper than `depth` (default 8) are left out. Code of an
+  artifact that several applications contain is followed in the
+  application the chain is in (rule 9, `SdmapReach.own/3`), and expanded
+  once for each.
 
   With the option `abstract`, a function that gives the element showing an
   element in a view with abstractions (or `nil`), the chain goes from
@@ -315,15 +318,19 @@ defmodule SdmapCore.Query do
   def chain(%Index{} = index, _links, ref, opts) do
     with {:ok, start} <- resolve(index, ref) do
       max = Keyword.get(opts, :depth, 8)
+      homes = Index.homes(index)
+      home = Reach.home(start, homes)
 
       steps =
         case Keyword.get(opts, :abstract) do
           nil ->
-            index |> then(&expand(start, 1, max, &1, MapSet.new([start.id]))) |> elem(0)
+            start |> expand(home, 1, max, index, MapSet.new([{home, start.id}])) |> elem(0)
 
           owner ->
             access = %{
-              next: &steps(&1, index, for(step <- reads(&1, index), do: [step])),
+              next: &steps(&1, &2, index, for(step <- reads(&1, &2, index), do: [step])),
+              home: home,
+              behind: &Reach.behind(&1, &2, fn id -> Index.element(index, id) end, homes),
               element: &Index.element(index, &1),
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
@@ -337,10 +344,10 @@ defmodule SdmapCore.Query do
     end
   end
 
-  # The steps along the reads links of a method, by the key of the
-  # contract.
-  defp reads(method, index) do
-    for l <- Index.links(index, :out, method.id),
+  # The steps along the reads links of a method that a chain in the
+  # application `home` follows, by the key of the contract.
+  defp reads(method, home, index) do
+    for l <- own(Index.links(index, :out, method.id), home, index),
         l.type == "reads",
         table = Index.element(index, l.to),
         table != nil do
@@ -349,17 +356,21 @@ defmodule SdmapCore.Query do
     |> Enum.sort_by(fn {_, t, _} -> {t.key, t.id} end)
   end
 
-  # The steps below an element, and the elements expanded so far.
-  defp expand(_element, depth, max, _index, expanded) when depth > max, do: {[], expanded}
+  # The steps below an element for a chain in the application `home`
+  # (rule 9), and the elements expanded so far, each with the application.
+  defp expand(_element, _home, depth, max, _index, expanded) when depth > max,
+    do: {[], expanded}
 
-  defp expand(element, depth, max, index, expanded) do
+  defp expand(element, home, depth, max, index, expanded) do
     element
-    |> steps(index)
+    |> steps(home, index)
     |> Enum.reduce({[], expanded}, fn {link, target, dispatch}, {acc, expanded} ->
       ends =
         SdmapSpec.Contract.concept(target.type) != nil and Reach.ends?(target, reach(index))
 
-      seen = MapSet.member?(expanded, target.id)
+      home = behind(element, link, home, index)
+      at = {home, target.id}
+      seen = MapSet.member?(expanded, at)
 
       step = %{
         depth: depth,
@@ -374,7 +385,7 @@ defmodule SdmapCore.Query do
       if seen or ends do
         {[step | acc], expanded}
       else
-        {below, expanded} = expand(target, depth + 1, max, index, MapSet.put(expanded, target.id))
+        {below, expanded} = expand(target, home, depth + 1, max, index, MapSet.put(expanded, at))
         {Enum.reverse(below, [step | acc]), expanded}
       end
     end)
@@ -389,9 +400,9 @@ defmodule SdmapCore.Query do
   # The steps from an element with the code that intercepts them (rule 7)
   # and the callbacks of their data (rule 8), in the order of its code,
   # together with `reads`: for each read its step with what belongs to it.
-  defp steps(element, index, reads \\ []) do
+  defp steps(element, home, index, reads \\ []) do
     element
-    |> next(index)
+    |> next(home, index)
     |> Aspects.woven(element, Index.aspect_access(index), &scoped(&1, index), reads)
   end
 
@@ -402,11 +413,10 @@ defmodule SdmapCore.Query do
         do: {l, Index.element(index, l.to), false}
   end
 
-  defp next(element, index) do
+  defp next(element, home, index) do
     if SdmapSpec.Contract.concept(element.type) == nil do
-      for l <- Index.links(index, :calls, element.id) ++ Index.links(index, :uses, element.id),
-          step <- followed(l, index),
-          do: step
+      links = Index.links(index, :calls, element.id) ++ Index.links(index, :uses, element.id)
+      for l <- own(links, home, index), step <- followed(l, index), do: step
     else
       {_ends, contracts} = Reach.from(element, reach(index))
 
@@ -420,6 +430,14 @@ defmodule SdmapCore.Query do
       |> Enum.sort_by(fn {l, m, _} -> {l.type, m.key, m.id} end)
       |> Kernel.++(carried(element, index))
     end
+  end
+
+  # The application a chain is in at what a step leads to: behind a
+  # contract, that of the code that receives it (rule 9).
+  defp behind(element, link, home, index) do
+    if SdmapSpec.Contract.concept(element.type) == nil,
+      do: home,
+      else: Reach.behind(link, home, &Index.element(index, &1), Index.homes(index))
   end
 
   # The `carries` links of an interaction to the information it takes in
@@ -739,10 +757,14 @@ defmodule SdmapCore.Query do
   defp impact_access(index) do
     reach = reach(index)
     aspects = memoized_aspects(index)
+    homes = Index.homes(index)
 
     %{
       element: &Index.element(index, &1),
-      outgoing: &outgoing(&1, index, aspects, &2),
+      home: &Reach.home(&1, homes),
+      behind: &Reach.behind(&1, &2, fn id -> Index.element(index, id) end, homes),
+      others: &others(&1, &2, index, homes),
+      outgoing: &outgoing(&1, index, aspects, &2, &3),
       receivers: &receivers(&1, reach, aspects),
       ends?: &Reach.ends?(&1, reach),
       callers: &callers(&1, index),
@@ -765,14 +787,28 @@ defmodule SdmapCore.Query do
     }
   end
 
+  # The links of code that a chain in the application `home` follows
+  # (rule 9).
+  defp own(links, nil, _index), do: links
+  defp own(links, home, index), do: Reach.own(links, home, &{&1, Index.element(index, &1.to)})
+
+  # The applications a chain is not in if a method uses a contract (rule
+  # 9); only a map in which applications share code has any.
+  defp others(_method, _contract, _index, []), do: []
+
+  defp others(method, contract, index, _homes) do
+    steps = for l <- Index.links(index, :out, method.id), do: {l, Index.element(index, l.to)}
+    Reach.others(steps, contract)
+  end
+
   # The steps out of a method as `steps/3` gives them, each with whether it
   # is only possible, read in the order the index holds. What intercepts a
   # method depends on its caller, so only a method that nothing intercepts
   # is left out where it is `known?`.
-  defp outgoing(method, index, aspects, known?) do
+  defp outgoing(method, index, aspects, known?, home) do
     known? = &(known?.(&1) and aspects.resolve.(&1) == [])
 
-    for link <- Index.steps(index, method.id),
+    for link <- own(Index.steps(index, method.id), home, index),
         sure = sure(index, link),
         {l, t, dispatch} <- onward(link, method, index, aspects, known?),
         l.type in ["calls", "intercepts"] or l.type in @effect_links,

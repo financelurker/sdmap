@@ -17,6 +17,10 @@ defmodule SdmapReach do
       address, or one that a `matches` link joins with it. Then the chain
       goes on to those triggers (and to the code that handles them)
       instead.
+
+  And which contracts the code of an artifact uses that several
+  applications contain, as rule 9 says (`homes/2`, `home/2`, `behind/4`,
+  `own/3`, `others/2`).
   """
 
   alias SdmapSdk.{Element, Link}
@@ -139,6 +143,107 @@ defmodule SdmapReach do
       offers: &Map.get(offers, &1.id, [])
     }
   end
+
+  @typedoc """
+  The application a chain is in, as the source of its contracts; `nil`
+  where that is not known or makes no difference (`homes/2`).
+  """
+  @type home :: String.t() | nil
+
+  @doc """
+  The sources of the applications that share code, sorted. An artifact
+  that several applications contain is in the map once, though it runs in
+  each of them: where it uses what each application has for itself (its
+  events, its tables), it has a realization link of one type to the
+  contract of each, of one technology and address. `element` gives an
+  element by its id.
+  """
+  @spec homes([Link.t()], (String.t() -> Element.t() | nil)) :: [String.t()]
+  def homes(links, element) do
+    for(l <- links, c = element.(l.to), key = copy(l, c), do: {{l.from, key}, c.source})
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.flat_map(fn {_use, sources} -> several(Enum.uniq(sources)) end)
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp several([_one]), do: []
+  defp several(sources), do: sources
+
+  @doc """
+  The application a chain is in once it has come to `contract`: its
+  source, if that is one of `homes`.
+  """
+  @spec home(Element.t() | nil, [String.t()]) :: home()
+  def home(%Element{source: source}, homes), do: if(source in homes, do: source)
+  def home(nil, _homes), do: nil
+
+  @doc """
+  The application a chain is in at the code that `link` leads to from a
+  contract: that of the contract the code offers (`home/2`; `element`
+  gives an element by its id). Code that intercepts there runs where the
+  chain is (`home`).
+  """
+  @spec behind(Link.t(), home(), (String.t() -> Element.t() | nil), [String.t()]) :: home()
+  def behind(_link, _home, _element, []), do: nil
+  def behind(%Link{type: "intercepts"}, home, _element, _homes), do: home
+  def behind(%Link{to: to}, _home, element, homes), do: home(element.(to), homes)
+
+  @doc """
+  The `steps` of code that a chain in the application `home` follows
+  (rule 9): of steps of one link type to the contract of several
+  applications, only the one to the contract of `home`, if there is one.
+  `step` gives the link and the target of a step.
+  """
+  @spec own([step], home(), (step -> {Link.t(), Element.t() | nil})) :: [step] when step: var
+  def own(steps, nil, _step), do: steps
+
+  def own(steps, home, step) do
+    keyed = for s <- steps, {link, target} = step.(s), do: {s, copy(link, target), target}
+
+    here =
+      for {_s, key, %Element{source: ^home}} <- keyed, key != nil, into: MapSet.new(), do: key
+
+    for {s, key, target} <- keyed,
+        key == nil or target.source == home or not MapSet.member?(here, key),
+        do: s
+  end
+
+  @doc """
+  The applications that a chain is not in if code follows one of `steps`
+  (each a link and its target) to `contract`: the sources of the other
+  contracts that the code uses in the same way, one for each application,
+  sorted.
+  """
+  @spec others([{Link.t(), Element.t() | nil}], Element.t()) :: [String.t()]
+  def others(steps, contract) do
+    id = contract_id(contract)
+
+    to =
+      for {l, %Element{} = t} <- steps,
+          contract_id(t) == id,
+          key = copy(l, t),
+          do: {key, t.source}
+
+    keys = Enum.map(to, &elem(&1, 0))
+    own = Enum.map(to, &elem(&1, 1))
+
+    for({l, %Element{source: s} = t} <- steps, s not in own, copy(l, t) in keys, do: s)
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  # What tells the contracts apart that code uses in the same way, one
+  # for each application: the link type, and the type, technology and
+  # address of the contract.
+  defp copy(%Link{type: type}, %Element{type: kind, attributes: %{"contract" => contract}}) do
+    with true <- is_map_key(Contract.realization_links(), type),
+         %{"technology" => technology, "address" => address} <- contract,
+         do: {type, kind, technology, address},
+         else: (_ -> nil)
+  end
+
+  defp copy(_link, _target), do: nil
 
   @doc "Whether the chain ends at `contract`; see `from/2`."
   @spec ends?(Element.t(), access()) :: boolean()

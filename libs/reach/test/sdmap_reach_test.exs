@@ -99,4 +99,55 @@ defmodule SdmapReachTest do
     assert SdmapReach.stub_address(requesting, "com.g.PricingStub#reserve()V", nil) == nil
     assert SdmapReach.stub_address(plain, key, nil) == nil
   end
+
+  # A library that two applications contain calls its own code and
+  # requests the operation of the application it runs in (rule 9).
+  defp shared do
+    [mine, theirs] =
+      for s <- ~w(lab worker), do: contract(s, Contract.id("operation", "grpc", s, "a"))
+
+    other = Element.new("function", "lib", "Lib#other()")
+
+    steps = [
+      {Link.new("calls", "lib", other.id), other},
+      {Link.new("requests", "lib", mine.id), mine},
+      {Link.new("requests", "lib", theirs.id), theirs}
+    ]
+
+    {steps, mine, theirs}
+  end
+
+  test "the applications that share code each have a contract of their own for one use" do
+    {steps, mine, theirs} = shared()
+    links = Enum.map(steps, &elem(&1, 0))
+    element = fn id -> Enum.find([mine, theirs], &(&1.id == id)) end
+
+    assert SdmapReach.homes(Enum.reverse(links), element) == ["lab", "worker"]
+    assert SdmapReach.homes(Enum.take(links, 2), element) == []
+    assert SdmapReach.home(mine, ["lab", "worker"]) == "lab"
+    assert SdmapReach.home(mine, []) == nil
+  end
+
+  test "a chain in an application follows shared code to the contract of that application" do
+    {[call, own, other] = steps, mine, _theirs} = shared()
+
+    assert SdmapReach.own(steps, "lab", & &1) == [call, own]
+    assert SdmapReach.own(steps, "worker", & &1) == [call, other]
+    # In no application, or in one without a contract of its own: to all.
+    assert SdmapReach.own(steps, nil, & &1) == steps
+    assert SdmapReach.own(steps, "third", & &1) == steps
+    assert SdmapReach.others(steps, mine) == ["worker"]
+    assert SdmapReach.others([call, own], mine) == []
+  end
+
+  test "behind a contract a chain is in the application of the contract" do
+    {_steps, mine, _theirs} = shared()
+    element = fn id -> if id == mine.id, do: mine end
+    homes = ["lab", "worker"]
+    offer = Link.new("exposes", "m", mine.id)
+
+    assert SdmapReach.behind(offer, nil, element, homes) == "lab"
+    assert SdmapReach.behind(%{offer | type: "intercepts"}, "worker", element, homes) == "worker"
+    assert SdmapReach.behind(offer, "lab", element, []) == nil
+  end
 end

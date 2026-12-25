@@ -191,6 +191,12 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   chain goes on to the code that handles it. Each element is followed once; a later step to it is marked
   `(shown above)`. Text output indents each step by its depth.
 
+  A JAR that several applications of the map contain is in the map once
+  and uses the events and tables of each of them. `chain`, `impact` and
+  `path` follow it in the application the chain is in: from an endpoint
+  of one application, to that application's listeners and tables only.
+  From a method of the JAR itself they show every application.
+
   In a view with abstractions (the default `augmented`), the chain goes
   from contract to contract instead, as the web map shows it: a method
   that offers a contract appears as its bean (with the method's name in

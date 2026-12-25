@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap query impact`, `query path`, `query chain` and the sequence
+  diagram of a view with abstractions follow a JAR that several
+  applications of one map contain only in the application the question
+  is about. The JAR's code is in the map once and publishes the event of
+  each application; an endpoint of one application therefore showed the
+  event twice, with the listeners and tables of the other application,
+  and `triggered by` of a table of one application named the endpoints
+  of the other. A question about a method of the JAR itself still shows
+  every application, each event with its own listeners. A map of one
+  application answers as before.
 - `sdmap query impact` no longer marks an effect as `(asynchronous)` or
   `(after commit)` if a listener that runs while the sender waits makes
   it too. Of two listeners of one event that do the same, one of them

@@ -1851,6 +1851,22 @@ A chain of interactions is followed like this:
    followed like any other, except that a `reads` or `writes` link of it
    with `entities` is followed only if they include an entity that the
    access names, and never where the code is reached otherwise.
+9. An artifact that several applications contain is in the map once,
+   though its code runs in each of them. Where that code uses or offers
+   what each application has for itself (an event inside its process, a
+   table of its database), it has a realization link of one type to the
+   contract of each: contracts of one type, technology and address, each
+   with the `source` of its application. A chain is in one of these
+   applications if the element it starts at has that `source`, and
+   behind a contract (rule 3) if the contract that the code there offers
+   has it; otherwise it is in none of them. Of such links of a method, a
+   chain in an application follows only the one to the contract of that
+   application; it follows all of them if there is none, or if the chain
+   is in no application, as one that starts in the shared artifact is.
+   Code that intercepts a place (rule 7) runs in the application of the
+   chain that passes it. A reader that goes backwards, from a contract
+   to what sets it off, leaves out accordingly what the shared code
+   receives in another application, and the code of that application.
 
 ### Narrowing a dispatched call
 
