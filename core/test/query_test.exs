@@ -58,13 +58,18 @@ defmodule SdmapCore.QueryTest do
     assert keys(Query.find(elements, "foo", ["operation"], 50)) == ["http - GET /foo"]
   end
 
-  test "references: id, id prefix, TYPE:KEY, key, name; ambiguous and unknown" do
+  test "references: id, id prefix, TYPE:KEY, TYPE:NAME, key, name; ambiguous and unknown" do
     {elements, _} = map()
     [_, _, foo, bean | _] = elements
 
     assert Query.resolve(elements, foo.id) == {:ok, foo}
     assert Query.resolve(elements, binary_part(foo.id, 0, 10)) == {:ok, foo}
     assert Query.resolve(elements, "component:com.x.Foo") == {:ok, bean}
+    # A class and its bean share their name; the type tells them apart.
+    assert {:error, {:ambiguous, "Foo", [_, _]}} = Query.resolve(elements, "Foo")
+    assert Query.resolve(elements, "component:Foo") == {:ok, bean}
+    assert Query.resolve(elements, "unit:Foo") == {:ok, foo}
+    assert {:error, {:not_found, "function:Foo"}} = Query.resolve(elements, "function:Foo")
     assert {:ok, %{key: "http - GET /foo"}} = Query.resolve(elements, "GET /foo")
     assert {:ok, %{key: "com.x.Foo#run()V"}} = Query.resolve(elements, "run()")
     assert {:error, {:ambiguous, "com.x.Foo", [_, _]}} = Query.resolve(elements, "com.x.Foo")
@@ -963,7 +968,10 @@ defmodule SdmapCore.QueryTest do
   @tag :tmp_dir
   property "an index answers every command like the lists, in any order", %{tmp_dir: tmp} do
     for {elements, links} <- [map(), services(), dispatching(), with_api(true), with_api(false)] do
-      refs = Enum.map(elements, & &1.id) ++ ["run()", "go()", "com.x.Foo", "nope", "GET /stock"]
+      refs =
+        Enum.map(elements, & &1.id) ++
+          ["run()", "go()", "com.x.Foo", "unit:Foo", "nope", "GET /stock"]
+
       types = [[], ["operation"], ["function", "unit"]]
 
       check all(

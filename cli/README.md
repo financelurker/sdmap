@@ -351,7 +351,8 @@ the endpoints, channels and triggers. An unknown name lists the views
 there are.
 
 `ELEMENT` is an id, a unique id prefix of at least 8 digits, `TYPE:KEY`
-(`unit:com.example.Foo`), a key or a name. A Spring bean and its class
+(`unit:com.example.Foo`), `TYPE:NAME` (`channel:OrderPlaced`, where a class
+and its event share the name), a key or a name. A Spring bean and its class
 share their key, but each view has only one of them. A reference that
 names several elements is ambiguous and the candidates are listed
 (`[ambiguous_element]`, exit code 2). `--type` (repeatable) keeps

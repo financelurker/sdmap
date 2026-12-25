@@ -23,6 +23,13 @@ defmodule SdmapUml.BuildTest do
 
   defp edges(nodes), do: nodes |> all_nodes() |> Enum.flat_map(& &1.edges)
 
+  # The name an analyzer gives a channel: its event class without the
+  # package, else its address.
+  defp channel_name(%{"class" => class}, _address),
+    do: class |> String.split(".") |> List.last() |> String.replace("$", ".")
+
+  defp channel_name(_member, address), do: address
+
   defp class(package, name, opts \\ []) do
     {attrs, opts} = Keyword.pop(opts, :attributes, %{})
     {parent, opts} = Keyword.pop(opts, :parent, package)
@@ -469,7 +476,7 @@ defmodule SdmapUml.BuildTest do
 
       channel = fn technology, namespace, address, member ->
         element("channel", technology <> " " <> namespace <> " " <> address,
-          name: technology <> " " <> address,
+          name: channel_name(member, address),
           parent: a.id,
           layers: ["messaging"],
           attributes: %{
@@ -539,7 +546,7 @@ defmodule SdmapUml.BuildTest do
       # artifact's source.
       placed =
         element("channel", "spring_event test p.Placed",
-          name: "spring_event p.Placed",
+          name: "Placed",
           parent: a.id,
           attributes: %{
             "contract" => %{"technology" => "spring_event", "namespace" => "test"},
@@ -552,6 +559,34 @@ defmodule SdmapUml.BuildTest do
       # Published, it shows as a contract of its publisher, not as a box
       # in Events nor as an entry of Emitted events.
       refute Enum.any?(root.children, &(&1.name in ["Events", "Emitted events"]))
+    end
+
+    test "are named as the map names them, and two of the same name stay two" do
+      a = element("artifact", "a.jar")
+
+      event = fn class, name ->
+        element("channel", "spring_event test " <> class,
+          name: name,
+          parent: a.id,
+          attributes: %{
+            "contract" => %{
+              "technology" => "spring_event",
+              "namespace" => "test",
+              "address" => class
+            },
+            "spring_event" => %{"class" => class}
+          }
+        )
+      end
+
+      # The class with its type argument, and the same class name in two packages.
+      generic = event.("org.x.AfterSaveEvent<p.Order>", "AfterSaveEvent<Order>")
+
+      [root] =
+        Build.build([a, generic, event.("p.Placed", "Placed"), event.("q.Placed", "Placed")], [])
+
+      assert Enum.map(find(root, "Events").children, & &1.name) ==
+               ["AfterSaveEvent<Order>", "Placed", "Placed"]
     end
 
     test "to other systems are the required Emitted events and the provided Consumed events",
@@ -1105,7 +1140,7 @@ defmodule SdmapUml.BuildTest do
       event =
         element("channel", "spring_event p.Placed",
           parent: owners.parent,
-          name: "spring_event p.Placed",
+          name: "Placed",
           attributes: %{
             "contract" => %{"technology" => "spring_event"},
             "spring_event" => %{"class" => placed.key}
@@ -1203,16 +1238,21 @@ defmodule SdmapUml.BuildTest do
       assert q.operation == get.id and r.operation == get.id
     end
 
-    test "name the contracts they use short, and a channel on several brokers once", ctx do
+    test "name the contracts they use short, a channel on several brokers once, two events of one name twice",
+         ctx do
       %{owners: owners} = ctx.ids
       [list, find_m] = for n <- ["list()", "find()"], do: Enum.find(ctx.elements, &(&1.name == n))
 
       channel = fn technology, namespace, address, member ->
         element("channel", "#{technology} #{namespace} #{address}",
           parent: owners.parent,
-          name: technology <> " " <> address,
+          name: channel_name(member, address),
           attributes: %{
-            "contract" => %{"technology" => technology, "namespace" => namespace},
+            "contract" => %{
+              "technology" => technology,
+              "namespace" => namespace,
+              "address" => address
+            },
             technology => member
           }
         )
@@ -1223,6 +1263,10 @@ defmodule SdmapUml.BuildTest do
 
       event =
         channel.("spring_event", "g:a", "p.Owners$Archived", %{"class" => "p.Owners$Archived"})
+
+      # Another event whose class has the same name, in another package.
+      other =
+        channel.("spring_event", "g:a", "q.Owners$Archived", %{"class" => "q.Owners$Archived"})
 
       env =
         element("config_source", "env - HOME",
@@ -1242,7 +1286,7 @@ defmodule SdmapUml.BuildTest do
           }
         )
 
-      elements = (ctx.elements -- [ctx.ids.service]) ++ [local, prod, event, env, grpc]
+      elements = (ctx.elements -- [ctx.ids.service]) ++ [local, prod, event, other, env, grpc]
 
       links =
         ctx.links ++
@@ -1250,6 +1294,7 @@ defmodule SdmapUml.BuildTest do
             Link.new("publishes", list.id, local.id),
             Link.new("publishes", list.id, prod.id),
             Link.new("publishes", list.id, event.id),
+            Link.new("publishes", list.id, other.id),
             Link.new("requires", list.id, env.id),
             Link.new("requests", find_m.id, grpc.id),
             Link.new("listens", find_m.id, prod.id)
@@ -1262,6 +1307,7 @@ defmodule SdmapUml.BuildTest do
       assert Enum.map(list_b.uses, &{&1.side, &1.name}) == [
                {:in, "GET /owners"},
                {:out, "HOME"},
+               {:out, "Owners.Archived"},
                {:out, "Owners.Archived"},
                {:out, "orders"}
              ]

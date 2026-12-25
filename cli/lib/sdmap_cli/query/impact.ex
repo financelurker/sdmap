@@ -296,10 +296,14 @@ defmodule SdmapCli.Query.Impact do
 
   defp code_kind(_element), do: nil
 
-  # The name without the technology and the namespace that the stereotype
-  # and the key give, and a gRPC method without the package of its
-  # service, as diagrams name it.
-  defp display(element) do
+  @doc """
+  The name of an element as `impact`, `path` and the sequence diagram show
+  it: the name of the map, for a contract without the technology and the
+  namespace that the stereotype and the key give, and a gRPC method
+  without the package of its service, as diagrams name it.
+  """
+  @spec display(Element.t()) :: String.t()
+  def display(element) do
     name =
       case element.attributes["contract"] do
         %{"technology" => t} = c when is_binary(t) ->
@@ -758,15 +762,12 @@ defmodule SdmapCli.Query.Impact do
     end
   end
 
-  @doc "The text of a contract: its technology and address, such as `http POST /orders`."
+  @doc "The text of a contract: its technology and name, such as `http POST /orders`."
   @spec contract(Element.t()) :: String.t()
   def contract(element) do
     case element.attributes["contract"] do
-      %{"technology" => t, "address" => a} when is_binary(t) and is_binary(a) ->
-        Query.text("#{t} #{a}")
-
-      _ ->
-        Query.text(element.name)
+      %{"technology" => t} when is_binary(t) -> Query.text(t) <> " " <> display(element)
+      _ -> Query.text(element.name)
     end
   end
 

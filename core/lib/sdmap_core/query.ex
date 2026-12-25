@@ -14,8 +14,9 @@ defmodule SdmapCore.Query do
   to a limit; the result says how many there were in total.
 
   An element is named by a **reference**: its id, a unique prefix of its id
-  of at least 8 digits, `TYPE:KEY` (such as `class:com.example.Foo`), its
-  key, or its name, tried in that order. A reference that matches several
+  of at least 8 digits, `TYPE:KEY` (such as `class:com.example.Foo`),
+  `TYPE:NAME` (such as `channel:OrderPlaced`), its key, or its name, tried
+  in that order. A reference that matches several
   elements is ambiguous (a Spring bean and its class share their key, for
   example); the candidates are returned.
   """
@@ -152,6 +153,7 @@ defmodule SdmapCore.Query do
       fn -> index |> Index.element(ref) |> List.wrap() end,
       fn -> if byte_size(ref) >= 8, do: Index.with_id_prefix(index, ref), else: [] end,
       fn -> Index.refs(index, :type_key, ref) end,
+      fn -> typed(index, ref) end,
       fn -> Index.refs(index, :key, ref) end,
       fn -> Index.refs(index, :name, ref) end
     ]
@@ -163,6 +165,14 @@ defmodule SdmapCore.Query do
         many -> {:error, {:ambiguous, ref, Enum.take(many, @max_candidates)}}
       end
     end)
+  end
+
+  # `TYPE:NAME`, from the names the index holds.
+  defp typed(index, ref) do
+    case String.split(ref, ":", parts: 2) do
+      [type, name] -> index |> Index.refs(:name, name) |> Enum.filter(&(&1.type == type))
+      _ -> []
+    end
   end
 
   @doc """
