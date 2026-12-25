@@ -43,6 +43,11 @@ defmodule SdmapReach.Dispatch do
       implements or extends the receiver with other ones is left out.
       Type variables and wildcards narrow nothing.
 
+  Where the map shows every place that may make the object (`new PortA()`,
+  a lambda, also through a branch, a method that returns it, or a private
+  or final field without annotations), the call runs for those classes
+  and lambdas alone, before the facts above.
+
   In the body of a lambda, a call whose object the map does not place is
   narrowed by the field read on the line that creates the lambda, before
   it (`strategies.get(key)` in
@@ -75,7 +80,9 @@ defmodule SdmapReach.Dispatch do
           points: %{{String.t(), String.t(), String.t()} => [String.t()] | nil},
           functions: %{String.t() => Element.t()},
           implementations: %{String.t() => [Element.t()]},
-          created: %{String.t() => {Element.t(), non_neg_integer()}}
+          created: %{String.t() => {Element.t(), non_neg_integer()}},
+          written: %{{String.t(), String.t()} => [{String.t(), map() | nil}]},
+          cut: MapSet.t(String.t())
         }
 
   @typedoc "A target: the class of the object (nil for a lambda) and the method that runs."
@@ -137,16 +144,37 @@ defmodule SdmapReach.Dispatch do
       points: points,
       functions: functions,
       implementations: implementations,
-      created: created(functions)
+      created: created(functions),
+      written: written(functions),
+      cut: cut(functions)
     }
   end
+
+  # What the code writes to each field: the key of the method, and the value.
+  defp written(functions) do
+    for {key, m} <- functions,
+        %{"kind" => "write", "class" => class, "field" => name} = n <- flow_nodes(m.attributes) do
+      {{class, name}, {key, n["value"]}}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  # The outermost classes with a method whose flow is not whole.
+  defp cut(functions) do
+    for {key, %Element{attributes: %{"control_flow" => %{"truncated" => true}}}} <- functions,
+        into: MapSet.new(),
+        do: key |> String.split("#") |> hd() |> outermost()
+  end
+
+  defp outermost(class), do: class |> String.split("$") |> hd()
 
   # Where each lambda body is created: the method first by key, and the
   # position of the lambda node in its flow.
   defp created(functions) do
     for {_key, m} <- Enum.sort_by(functions, &elem(&1, 0)),
-        {%{"kind" => "call", "lambda" => true, "method" => key}, i} <-
-          Enum.with_index(flow_nodes(m.attributes)),
+        nodes = flow_nodes(m.attributes),
+        Enum.any?(nodes, &is_map_key(&1, "lambda")),
+        {%{"kind" => "call", "lambda" => true, "method" => key}, i} <- Enum.with_index(nodes),
         is_map_key(functions, key) and lambda?(functions[key]),
         reduce: %{} do
       acc -> Map.put_new(acc, key, {m, i})
@@ -172,6 +200,12 @@ defmodule SdmapReach.Dispatch do
   defp by_receiver(index, target, node, caller, this, {lambdas, methods}) do
     receiver = node["receiver"] || owner_key(index, target)
     class = this_class(index, %{"this" => true}, caller, this)
+
+    with [] <- made_targets(index, node, caller, {lambdas, methods}),
+         do: by_origin(index, node, caller, {class, receiver}, {lambdas, methods})
+  end
+
+  defp by_origin(index, node, caller, {class, receiver}, {lambdas, methods}) do
     refs = origins(index, node, caller, class, receiver, lambdas)
     points = for ref <- List.wrap(refs), ref != :unknown, do: point(index, class, ref)
     field = origin_field(index, refs, {class, caller}, receiver)
@@ -181,6 +215,26 @@ defmodule SdmapReach.Dispatch do
     with [] <- narrowed(index, points, {caller, field, receiver}, {lambdas, methods}, all),
          [] <- local(lambdas, node, caller, refs, field) do
       all.(false)
+    end
+  end
+
+  # The targets for the classes and lambdas that the object of the call can
+  # be, where the map shows each place that makes it and knows what each
+  # runs; else none.
+  defp made_targets(_index, _node, nil, _impls), do: []
+  # One method with code runs whatever the object is.
+  defp made_targets(_index, _node, _caller, {[], [_]}), do: []
+
+  defp made_targets(index, node, caller, {lambdas, methods}) do
+    {caller, value} = object(index, node, caller)
+
+    with [_ | _] = keys <- made(index, caller, value, 0),
+         keys = Enum.uniq(keys),
+         found = exactly(index, keys, impls(lambdas, methods)),
+         true <- length(found) == length(keys) do
+      found
+    else
+      _ -> []
     end
   end
 
@@ -766,6 +820,76 @@ defmodule SdmapReach.Dispatch do
 
   defp origin(_context, _value, _depth), do: [:unknown]
 
+  # The keys of the classes and lambdas whose objects a value in the flow of
+  # method `m` can be, or `:unknown` unless the map shows all of them.
+  defp made(_index, _m, _value, depth) when depth > 16, do: :unknown
+  defp made(_index, _m, %{"constant" => _}, _depth), do: []
+  defp made(_index, _m, %{"computed" => _}, _depth), do: []
+
+  defp made(index, m, %{"one_of" => values}, depth) when is_list(values),
+    do: all_made(index, for(v <- values, do: {m, v}), depth)
+
+  defp made(index, m, %{"field" => name, "of" => %{"this" => true}}, depth),
+    do: made_in_field(index, owner_key(index, m), name, depth)
+
+  defp made(index, m, %{"node" => i}, depth) when is_integer(i),
+    do: made_by(index, Enum.at(flow_nodes(m.attributes), i), depth)
+
+  defp made(_index, _m, _value, _depth), do: :unknown
+
+  defp all_made(index, values, depth) do
+    Enum.reduce_while(values, [], fn {m, value}, acc ->
+      case made(index, m, value, depth + 1) do
+        :unknown -> {:halt, :unknown}
+        keys -> {:cont, keys ++ acc}
+      end
+    end)
+  end
+
+  defp made_by(index, %{"kind" => "create", "class" => class}, _depth),
+    do: if(Map.has_key?(index.classes, class), do: [class], else: :unknown)
+
+  defp made_by(_index, %{"kind" => "call", "lambda" => true, "method" => key}, _depth),
+    do: [key]
+
+  defp made_by(
+         %{functions: functions} = index,
+         %{"kind" => "call", "method" => key} = call,
+         depth
+       )
+       when is_map_key(functions, key) do
+    callee = functions[key]
+
+    methods =
+      if call["dispatch"] == true,
+        do: Map.get(index.implementations, callee.id, [callee]),
+        else: [callee]
+
+    returned =
+      for m <- methods, %{"kind" => "return"} = n <- flow_nodes(m.attributes), do: {m, n["value"]}
+
+    if methods != [] and Enum.all?(methods, &whole?/1),
+      do: all_made(index, returned, depth),
+      else: :unknown
+  end
+
+  defp made_by(_index, _node, _depth), do: :unknown
+
+  defp whole?(%Element{attributes: a}),
+    do: is_map(a["control_flow"]) and a["control_flow"]["truncated"] != true
+
+  # What the code writes to a field that nothing else writes.
+  defp made_in_field(index, class, name, depth) do
+    with %{"in" => class, "annotations" => [], "access" => access} <- field(index, class, name, 0),
+         true <- "private" in access or "final" in access,
+         false <- MapSet.member?(index.cut, outermost(class)),
+         [_ | _] = values <- index.written[{class, name}] do
+      all_made(index, for({key, value} <- values, do: {index.functions[key], value}), depth)
+    else
+      _ -> :unknown
+    end
+  end
+
   # What a call gives. A plain value holds no object of the map. A method
   # outside the map gives what it is made on or is given. A call on `this` of a
   # getter gives its field, of another method the method (an injection
@@ -852,14 +976,17 @@ defmodule SdmapReach.Dispatch do
     end
   end
 
-  # The field `name` of a class or of its super classes, as recorded.
+  # The field `name` of a class or of its super classes, as recorded, with
+  # the class that declares it (`in`).
   defp field(_index, _class, _name, depth) when depth > 64, do: nil
 
   defp field(index, class, name, depth) do
     case index.classes[class] do
       %Element{attributes: a} ->
-        Enum.find(Map.get(a, "fields", []), &(is_map(&1) and &1["name"] == name)) ||
-          field(index, a["super"], name, depth + 1)
+        case Enum.find(Map.get(a, "fields", []), &(is_map(&1) and &1["name"] == name)) do
+          nil -> field(index, a["super"], name, depth + 1)
+          field -> Map.put(field, "in", class)
+        end
 
       nil ->
         nil

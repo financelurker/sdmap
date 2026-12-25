@@ -570,6 +570,76 @@ defmodule SdmapReach.DispatchTest do
     assert [{%{key: "x.Impl"}, %{key: "x.Impl#run()V"}}] = Dispatch.targets(index, run, call, nil)
   end
 
+  # Classes A and B implement Port.run(); App.make() returns `returned`,
+  # its private field `port` is written `written`, and App.go() calls run()
+  # on `on`. Node 1 of each flow makes an A, node 2 a B.
+  defp made(on, options) do
+    port = class("x.Port", %{"kind" => "interface"})
+    [a, b] = for n <- ["A", "B"], do: class("x." <> n, %{"interfaces" => ["x.Port"]})
+    run = method(port, "run", %{"access" => ["public", "abstract"]})
+    impls = for c <- [a, b], do: method(c, "run")
+
+    field = %{
+      "name" => "port",
+      "type" => "x.Port",
+      "access" => options[:access] || ["private"],
+      "annotations" => options[:annotations] || []
+    }
+
+    app = class("x.App", %{"fields" => [field]})
+    creates = for c <- [a, b], do: %{"kind" => "create", "class" => c.key}
+
+    code = fn name, nodes ->
+      attributes = flow([%{"kind" => "initial"} | creates] ++ nodes)
+      method(app, name, put_in(attributes["control_flow"]["truncated"], name == options[:cut]))
+    end
+
+    writes =
+      for value <- List.wrap(options[:written]),
+          do: %{"kind" => "write", "class" => "x.App", "field" => "port", "value" => value}
+
+    make = code.("make", [%{"kind" => "return", "value" => options[:returned]}])
+    call = %{"kind" => "call", "method" => run.key, "dispatch" => true, "on" => on}
+    go = code.("go", [%{"kind" => "call", "method" => make.key}, call])
+    elements = [port, a, b, app, run, make, code.("<init>", writes), go | impls]
+    index = Dispatch.index(elements, [], %{run.id => impls})
+
+    for {class, _method} <- Dispatch.targets(index, run, call, go), do: class.key
+  end
+
+  @made_a %{"node" => 1}
+  @made_b %{"node" => 2}
+  @result %{"node" => 3}
+
+  test "a call on an object made in sight runs the method of its class" do
+    assert made(@made_a, []) == ["x.A"]
+    assert made(%{"one_of" => [@made_a, %{"constant" => "null"}]}, []) == ["x.A"]
+    assert made(%{"one_of" => [@made_a, @made_b]}, []) == ["x.A", "x.B"]
+    assert made(%{"one_of" => [@made_a, %{"parameter" => 0}]}, []) == ["x.A", "x.B"]
+  end
+
+  test "a call on what a method returns runs for the classes it makes" do
+    assert made(@result, returned: @made_b) == ["x.B"]
+    assert made(@result, returned: %{"parameter" => 0}) == ["x.A", "x.B"]
+    assert made(@result, returned: @made_b, cut: "make") == ["x.A", "x.B"]
+    # A method that returns only what it returns itself.
+    assert made(@result, returned: @result) == ["x.A", "x.B"]
+  end
+
+  test "a call on a field runs for the classes that the code writes to it" do
+    on = on_field("port")
+    both = ["x.A", "x.B"]
+    assert made(on, written: @made_a) == ["x.A"]
+    assert made(on, written: @made_a, access: ["final"]) == ["x.A"]
+    assert made(on, written: [@made_a, @made_b]) == both
+    assert made(on, written: [@made_a, %{"parameter" => 0}]) == both
+    assert made(on, []) == both
+    # Code outside the map, a framework or code that is not shown may write.
+    assert made(on, written: @made_a, access: ["protected"]) == both
+    assert made(on, written: @made_a, annotations: ["x.Inject"]) == both
+    assert made(on, written: @made_a, cut: "go") == both
+  end
+
   test "a call that the map knows no code for has no targets" do
     m = map()
     index = Dispatch.index(m.elements, [], %{})

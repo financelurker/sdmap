@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- "Narrowing a dispatched call" also narrows a call on an object that the
+  code makes in sight (`new PortA()`, by a factory method, or in a private
+  or final field) to its class. The model and the schemas do not change.
 - "Objects handed to code outside the map" says that a call also reaches
   the objects, not only the lambdas, that code keeps in a field, returns
   or passes on behind a type outside the map. The model and the schemas do
