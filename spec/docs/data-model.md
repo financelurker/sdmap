@@ -270,7 +270,7 @@ activity diagram. It holds:
   |---|---|---|
   | `initial` | initial node; always the first node | |
   | `final` | activity final node; the last node, unless the graph is truncated | |
-  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function, and then `runs`, the number of the node where it runs, if that is not the first that uses it, or `kept: true` if nothing in the method is known to run it (see [Lambdas](#lambdas)); `constructor: true` if the method is a constructor, called on an object that another node creates (`super(…)`, `this(…)`) or referred to (`Item::new`); `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `indirect: true` if the call runs code chosen only at run time, such as by reflection; `standard_library: true` if the method belongs to the standard library of the language, such as the packages below `java`; `plain_result: true` (see [Plain values](#plain-values)); `objects` (see [Data flow](#data-flow-of-calls)); `text`, for a reference to a named function: how the language writes it (`&Repo.save/1`) |
+  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function, and then `runs`, the number of the node where it runs, if that is not the first that uses it, or `kept: true` if nothing in the method is known to run it (see [Lambdas](#lambdas)); `constructor: true` if the method is a constructor, called on an object that another node creates (`super(…)`, `this(…)`) or referred to (`Item::new`); `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `indirect: true` if the call runs code chosen only at run time, such as by reflection, unless the code names it plainly (see [Calls by reflection](#calls-by-reflection)); `standard_library: true` if the method belongs to the standard library of the language, such as the packages below `java`; `plain_result: true` (see [Plain values](#plain-values)); `objects` (see [Data flow](#data-flow-of-calls)); `text`, for a reference to a named function: how the language writes it (`&Repo.save/1`) |
   | `create` | create object action | `class`; `method`: the constructor, if known; `from` (see [Data flow](#data-flow-of-calls)) |
   | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field`; on a `write`, `value`: what it stores, if known (see [Data flow](#data-flow-of-calls)) |
   | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
@@ -493,7 +493,11 @@ that its result holds or is one of, where this method makes a collection
 or another container that nothing changes later: in
 `for (Port port : List.of(new PortA(), new PortB()))`, the calls of
 `List.of`, `List.iterator()` and `Iterator.next()` name the two nodes. It
-is left out unless every object in the container is known.
+is left out unless every object in the container is known. An object that
+the method gets from code outside the map, but whose class is known, is a
+value with the key of this class as `class`: in
+`for (Port port : ServiceLoader.load(Port.class))`, of a class that
+`META-INF/services` names.
 
 The `beam` analyzer gives them for Erlang and Elixir functions too,
 following the values through the registers of the BEAM code. There a
@@ -1476,6 +1480,27 @@ Some code runs a lambda later than the call that gets it: `map` of a
 stream runs nothing before a call such as `toList` reads the stream. If the
 method makes other calls in between, the lambda's node names the node that
 runs it as `runs`. The `jar` analyzer sets both.
+
+#### Calls by reflection
+
+Where the code of an artifact names what a call by reflection runs, the
+`jar` analyzer treats it as a call of that code: the node names the method
+and the link is a plain `calls` link. The class is a constant
+(`Order.class`), a constant name (`Class.forName("a.Order")`), the class
+of an object that the method creates, or what all callers in the map pass
+for a parameter.
+
+- `type.getMethod("save").invoke(order)`, and a `MethodHandle` found by
+  name: a call of the method. Of several with the name, and of the
+  methods with an annotation that a loop over the methods of a class asks
+  for, each link has `handed: true`.
+- `type.getDeclaredConstructor().newInstance()`: a `create` node.
+- A call on what `Proxy.newProxyInstance` gives: a call of `invoke` of its
+  handler, and not of the classes that implement the interface.
+- `server.registerMBean(bean, name)`: links with `handed: true` to the
+  operations that the management interface of the bean declares.
+
+Any other call by reflection keeps `indirect: true` and has no link.
 
 #### Objects handed to code outside the map
 

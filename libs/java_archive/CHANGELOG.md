@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Reflection`: what calls by reflection run, where the
+  code names it. Control flows name the class of a class constant
+  (`"class"`), for this module.
 - `SdmapJavaArchive.Hierarchy.handed/3` knows what `Runnable`, `Callable`,
   `Comparator` and some other common types of the JDK declare, and gives
   only these methods of a class. `protected?/2` tells whether a method is

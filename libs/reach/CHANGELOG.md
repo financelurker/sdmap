@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A dispatched call on an object of a known class that the method does not
+  create itself (`class` of a value in `objects`) runs the method of that
+  class.
 - `SdmapReach.Order` places a lambda at the node it names as `runs`.
 - `SdmapReach.Order`: where a step of a method stands in its code, as the
   specification's "The order within a method" says (`in_order/3`,

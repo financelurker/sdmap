@@ -194,13 +194,15 @@ defmodule SdmapSpring.EventsTest do
     assert Enum.any?(warnings, &(&1 =~ "OrderService#forward(Ljava/lang/Object;)V"))
   end
 
-  test "an event made from its class object is published as that class, as a guess" do
+  test "an event made from its class object is published as that class" do
     {c, n} = analyze()
     restore = @o <> "OrderService#restore()V"
 
-    assert [{^restore, to, %{"heuristic" => true, "lines" => [_]}}] =
+    # Its class is the one that the only caller passes: no guess.
+    assert [{^restore, to, %{"lines" => [_]} = attributes}] =
              for({from, _, _} = l <- links(c, n, "publishes"), from == restore, do: l)
 
+    refute Map.has_key?(attributes, "heuristic")
     assert to == channel(@o <> "OrderShipped")
     warnings = for d <- c.diagnostics, d.code == :unresolved_event_type, do: d.message
     refute Enum.any?(warnings, &(&1 =~ "OrderService#restore"))

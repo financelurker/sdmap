@@ -1665,7 +1665,7 @@ defmodule SdmapJavaArchive.ClassFile do
 
   defp address_instruction(here, pool, _bootstrap), do: copy_instruction(here, pool)
 
-  # A class constant (`X.class`) for the address scan, else as `ldc/2`.
+  # A class constant (`X.class`), else as `ldc/2`.
   defp address_ldc(pool, i) do
     with {:ok, {:class, n}} <- Map.fetch(pool, i),
          name when is_binary(name) <- Descriptor.class_name(utf8(pool, n)) do
@@ -1800,8 +1800,10 @@ defmodule SdmapJavaArchive.ClassFile do
 
   defp path_instruction(<<0x10, v::8-signed, _::binary>>, _pc, _pool, _bootstrap), do: {:int, v}
   defp path_instruction(<<0x11, v::16-signed, _::binary>>, _pc, _pool, _bootstrap), do: {:int, v}
-  defp path_instruction(<<0x12, i, _::binary>>, _pc, pool, _bootstrap), do: ldc(pool, i)
-  defp path_instruction(<<0x13, i::16, _::binary>>, _pc, pool, _bootstrap), do: ldc(pool, i)
+  defp path_instruction(<<0x12, i, _::binary>>, _pc, pool, _bootstrap), do: address_ldc(pool, i)
+
+  defp path_instruction(<<0x13, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: address_ldc(pool, i)
 
   defp path_instruction(<<op, _::binary>>, _pc, _pool, _bootstrap)
        when op in 0x00..0x00 or op in 0x09..0x0F or op == 0x14,

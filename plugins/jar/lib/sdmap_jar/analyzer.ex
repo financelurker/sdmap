@@ -114,7 +114,7 @@ defmodule SdmapJar.Analyzer do
 
   alias SdmapJar.{Across, Files, Handed, Kept, Lambdas}
   alias SdmapJavaArchive.{Chains, ClassFile, Creation, Descriptor, Endings, Hierarchy}
-  alias SdmapJavaArchive.{Properties, Switches, Zip}
+  alias SdmapJavaArchive.{Properties, Reflection, Switches, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
 
@@ -394,8 +394,11 @@ defmodule SdmapJar.Analyzer do
     {classes, package_infos, class_warnings} =
       classes(jar, class_entries, opts, &report.(length(lib_entries) + &1))
 
+    # Another source of the map may have more providers.
+    services = if opts[:across], do: %{}, else: services(jar, classes_prefix, classes)
+
     {java_elements, links, call_warnings, resolved} =
-      java(jar.source.id, artifact, classes, package_infos, bundled, jar.loc)
+      java(jar.source.id, artifact, {classes, services}, package_infos, bundled, jar.loc)
 
     {api_elements, api_links} =
       api(jar.source.id, artifact, classes, java_elements, api_namespace(coordinates), module)
@@ -565,6 +568,20 @@ defmodule SdmapJar.Analyzer do
   defp coordinates(_props), do: %{}
 
   defp compact(map), do: map |> Enum.reject(fn {_, v} -> is_nil(v) end) |> Map.new()
+
+  # The providers that `META-INF/services` names for interfaces of the
+  # artifact: the lines of a file without their comments.
+  defp services(jar, prefix, classes) do
+    for %{name: interface, kind: "interface"} <- classes,
+        {:ok, bytes} <- [
+          read_entry(jar.bytes, jar.entries, prefix <> "META-INF/services/" <> interface)
+        ],
+        String.valid?(bytes),
+        into: %{} do
+      lines = for line <- String.split(bytes, ["\r", "\n"]), do: line |> String.split("#") |> hd()
+      {interface, for(line <- lines, name = String.trim(line), name != "", uniq: true, do: name)}
+    end
+  end
 
   defp read_entry(bytes, entries, name) do
     case Enum.find(entries, &(&1.name == name)) do
@@ -778,7 +795,7 @@ defmodule SdmapJar.Analyzer do
 
   ## Java elements and links
 
-  defp java(source, artifact, classes, package_infos, bundled, loc) do
+  defp java(source, artifact, {classes, services}, package_infos, bundled, loc) do
     by_name = Map.new(classes, &{&1.name, &1})
     hierarchy = Hierarchy.new(classes, Map.keys(bundled))
 
@@ -802,7 +819,7 @@ defmodule SdmapJar.Analyzer do
     class_elements =
       Map.new(classes, &{&1.name, class_element(source, &1, by_name, packages, constants)})
 
-    {classes, resolved, method_calls, hierarchy} = resolve_calls(classes, hierarchy)
+    {classes, resolved, method_calls, hierarchy} = resolve_calls(classes, hierarchy, services)
 
     class_elements =
       Map.merge(class_elements, external_elements(source, resolved, hierarchy, bundled))
@@ -1129,7 +1146,7 @@ defmodule SdmapJar.Analyzer do
   # Only a virtual call can reach a method of a library type that the
   # artifact overrides; any other call of one stays unresolved. An
   # inherited method then resolves to itself.
-  defp resolve_calls(classes, hierarchy) do
+  defp resolve_calls(classes, hierarchy, services) do
     invocations =
       for class <- classes,
           method <- class.methods,
@@ -1151,16 +1168,33 @@ defmodule SdmapJar.Analyzer do
       end)
 
     hierarchy = Hierarchy.inherit(hierarchy, inherited)
-    classes = classes |> Switches.name() |> Endings.apply(resolved, hierarchy)
+
+    classes =
+      classes
+      |> Switches.name()
+      |> Endings.apply(resolved, hierarchy)
+      |> Reflection.resolve(services)
 
     method_calls =
       for class <- classes, method <- class.methods, into: %{} do
         {{class.name, method.name, method.descriptor},
-         method_calls(class.name, method, resolved, hierarchy)}
+         class.name
+         |> method_calls(method, resolved, hierarchy)
+         |> without_replaced(method.control_flow, resolved)}
       end
 
     {classes, resolved, method_calls, hierarchy}
   end
+
+  # The calls without those that a proxy takes (see
+  # `SdmapJavaArchive.Reflection`), unless another node still makes them.
+  defp without_replaced(calls, %{"replaced" => keys, "truncated" => false} = flow, resolved) do
+    left = for %{"method" => key} <- flow["nodes"], do: resolved_key(key, resolved)
+    gone = Enum.map(keys, &resolved_key(&1, resolved)) -- left
+    Enum.reject(calls, fn {{target, _dispatch?}, _rank} -> method_key(target) in gone end)
+  end
+
+  defp without_replaced(calls, _flow, _resolved), do: calls
 
   # The methods a method calls, resolved, each with whether the call may be
   # dispatched to an overriding method, in the order of first occurrence.
@@ -1222,18 +1256,10 @@ defmodule SdmapJar.Analyzer do
   # They are for `SdmapJar.Kept` and `SdmapJavaArchive.Endings` only: the
   # map does not have them.
   defp without_helpers(nil), do: nil
-  defp without_helpers(flow), do: Map.drop(flow, ["static_writes", "thrown"])
+  defp without_helpers(flow), do: Map.drop(flow, ["replaced", "static_writes", "thrown"])
 
   defp resolve_node(%{"kind" => "call", "method" => key} = node, resolved, dispatched) do
-    target =
-      with [class, rest] <- String.split(key, "#", parts: 2),
-           [name, args] <- String.split(rest, "(", parts: 2),
-           {:ok, target} <- Map.get(resolved, {class, name, "(" <> args}) do
-        method_key(target)
-      else
-        _ -> key
-      end
-
+    target = resolved_key(key, resolved)
     node = Map.put(node, "method", target)
 
     if MapSet.member?(dispatched, target),
@@ -1242,6 +1268,16 @@ defmodule SdmapJar.Analyzer do
   end
 
   defp resolve_node(node, _resolved, _dispatched), do: node
+
+  defp resolved_key(key, resolved) do
+    with [class, rest] <- String.split(key, "#", parts: 2),
+         [name, args] <- String.split(rest, "(", parts: 2),
+         {:ok, target} <- Map.get(resolved, {class, name, "(" <> args}) do
+      method_key(target)
+    else
+      _ -> key
+    end
+  end
 
   # A dispatched call names the class of the object it is made on, its
   # `receiver`, where that is not the class of the method it resolves to:

@@ -1337,6 +1337,55 @@ defmodule SdmapJar.AnalyzerTest do
       assert reached.("idle()Z") == []
     end
 
+    test "a call by reflection runs what the code names" do
+      c = handed_app()
+      named = "io.sdmap.handed.Named"
+
+      reached = fn method ->
+        for {to, a} <- calls_of(c, named <> "#" <> method),
+            to = to |> String.replace_prefix(named, "") |> String.replace(~r/\(.*/, ""),
+            not (to =~ "<init>"),
+            do: {to, a["handed"] == true}
+      end
+
+      assert reached.("method()V") == [{"$PortA#go", false}]
+      assert reached.("handle()V") == [{"$PortA#go", false}]
+      assert reached.("annotated()V") == [{"$PortB#go", true}]
+      # The operation of the interface, not its getter or another method.
+      assert reached.("managed()V") == [{"$Cache#clear", true}]
+      # The handler instead of the classes that implement the interface.
+      assert reached.("proxied()V") == [{"$Handler#invoke", false}]
+      assert reached.("unknown(Ljava/lang/String;)V") == []
+
+      # Making the proxy runs nothing.
+      refute node_of(
+               c,
+               named <> "#proxy()Lio/sdmap/handed/Named$Port;",
+               "java.lang.reflect.Proxy#newProxyInstance(Ljava/lang/ClassLoader;[Ljava/lang/Class;" <>
+                 "Ljava/lang/reflect/InvocationHandler;)Ljava/lang/Object;"
+             )["indirect"]
+
+      invoke =
+        "java.lang.reflect.Method#invoke(Ljava/lang/Object;[Ljava/lang/Object;)" <>
+          "Ljava/lang/Object;"
+
+      assert %{"indirect" => true} = node_of(c, named <> "#unknown(Ljava/lang/String;)V", invoke)
+
+      # An object made by the name of its class, or that a caller passes.
+      init = named <> "$PortA#<init>()V"
+      make = named <> "#make(Ljava/lang/Class;)Lio/sdmap/handed/Named$Port;"
+
+      for method <- [named <> "#created()V", make] do
+        node = node_of(c, method, init)
+        assert {node["kind"], node["class"]} == {"create", named <> "$PortA"}
+      end
+
+      assert %{"objects" => [%{"class" => named <> "$PortB"}]} ==
+               c
+               |> node_of(named <> "#service()V", "java.util.Iterator#next()Ljava/lang/Object;")
+               |> Map.take(["objects"])
+    end
+
     defp work?(c, class, method),
       do: Enum.any?(calls_of(c, "#{class}##{method}()V"), &(elem(&1, 0) == class <> "#work()V"))
 

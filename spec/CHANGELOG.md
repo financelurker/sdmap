@@ -656,6 +656,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A value of a data flow may be an object of a known `class` that the
+  method does not create itself, in `objects`. "Calls by reflection" tells
+  which code such calls run.
 - `http` operations may carry `http.variables`: the path variables in
   the order of the `{}` of the address, with `name` and `type`
   (`integer`, `number`, `boolean`, `uuid`, `text`).
