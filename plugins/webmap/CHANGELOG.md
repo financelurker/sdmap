@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An activity names the code that a collection keeps and
+  `tasks.forEach(Runnable::run)` may run, with what it causes, at the step
+  of the loop: `Task::run (possible)`.
+
 - An activity shows a `finally` block, and the `close()` of `try (…)`, once,
   with a way on for each way in: `next`, `return` and `exception`.
 

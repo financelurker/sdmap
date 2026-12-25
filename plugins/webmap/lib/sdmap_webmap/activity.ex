@@ -2477,7 +2477,13 @@ defmodule SdmapWebmap.Activity do
   defp pipeline_step(%{"node" => i} = operator, raw, env, own) do
     node = elem(raw, i)
     nodes = operator |> Map.get("nodes", []) |> Enum.map(&elem(raw, &1))
-    parts = Enum.map(nodes, &pipeline_arg(&1, operator["fails"] == true, env, own))
+
+    {nodes, parts} =
+      nodes
+      |> Enum.map(&{&1, pipeline_arg(&1, operator["fails"] == true, env, own)})
+      |> Kernel.++(handed_parts(node, nodes, Tuple.to_list(raw), env, own))
+      |> Enum.unzip()
+
     # A step opens a function it is given rather than a call before it.
     opens =
       for {n, %{helper: h, ends: e} = p} <- Enum.zip(nodes, parts),
@@ -2504,6 +2510,32 @@ defmodule SdmapWebmap.Activity do
       receive: receive_text(operator["receives"], type),
       out: Pipeline.data(operator, type)
     }
+  end
+
+  # The code that the call of a step may run beyond what it gets, such as
+  # what the list of `tasks.forEach(Runnable::run)` keeps (the node's
+  # `handed`): named as possible like behind any other call, at most three. A
+  # single one opens.
+  defp handed_parts(node, given, raw_nodes, env, own) do
+    chips =
+      for key <- node["handed"] || [],
+          env.by_key[key] != nil,
+          not Enum.any?(given, &(&1["method"] == key)),
+          do: handed_chip(key, raw_nodes, env, own)
+
+    single? = match?([_], chips)
+
+    for {{text, helper, effects, ends}, i} <- Enum.with_index(chips) do
+      note = Enum.at([text, text, text, "…"], i)
+
+      {%{},
+       %{
+         note: note,
+         helper: if(single?, do: helper),
+         effects: effects,
+         ends: if(single?, do: ends)
+       }}
+    end
   end
 
   # What a step that calls and waits receives.

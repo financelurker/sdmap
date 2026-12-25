@@ -809,6 +809,23 @@ defmodule SdmapWebmap.ActivityTest do
              Activity.build(method(flow, %{"steps" => steps}), env, 10)["nodes"]
 
     assert ["for each, do", [["ref", "run()"]], "Repo.save()", _, nil, ^opens, nil, []] = step
+
+    # What the list keeps and the call may run: one opens, several do not.
+    run = call("java.lang.Runnable#run()V", 7) |> Map.put("lambda", true)
+    save = "com.x.Repo#save()V"
+
+    kept = fn handed ->
+      flow = straight([run, Map.put(for_each, "handed", handed)])
+
+      assert [_, ["pipeline", 7, _, nil, [], [], [_, [step], _]], _] =
+               Activity.build(method(flow, %{"steps" => steps}), env, 10)["nodes"]
+
+      {Enum.at(step, 2), Enum.at(step, 5)}
+    end
+
+    assert kept.([flowing.key]) == {"Item::run (possible)", opens}
+    assert kept.([flowing.key, save]) == {"Item::run (possible); Repo::save (possible)", nil}
+    assert kept.(["com.x.Gone#run()V"]) == {"", nil}
   end
 
   test "a lambda that implements the called method is a lambda branch" do
