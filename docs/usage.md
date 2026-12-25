@@ -323,6 +323,13 @@ reach the audit tables of other entities. Sequence diagrams and the activities a
 the web map frame such a call with "Callbacks · Order · persist,
 update": the callbacks before it, then those after it.
 
+A map may hold several applications that contain the same JAR. The JAR's
+code is in the map once and uses the events and tables of each
+application. `chain`, `impact` and `path` follow it in the application
+the chain is in: from an endpoint of one application they show that
+application's listeners and tables, not those of the others. From a
+method of the JAR itself they show every application.
+
 Each call reads the map from the cache, which takes seconds for a large
 map. For many questions in a row, start the map server once; while it
 runs, `sdmap query` and `sdmap diagram` answer in milliseconds, with

@@ -13,6 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- "Following a chain" has a rule 9 for an artifact that several
+  applications contain. Its code is in the map once and has a
+  realization link to the contract of each application where it uses
+  what each has for itself, such as an event inside the process or a
+  table. A chain is in the application of the element it starts at, and
+  behind a contract in that of the contract; it follows only the link to
+  the contract of that application. Before, the rules did not say so,
+  and a reader that followed all of these links gave an endpoint of one
+  application the listeners and tables of the others. The model and the
+  schemas do not change.
 - A `write` node of a control flow names what it stores (`value`), as a
   `return` does. `handed: true` also marks each of several lambdas or
   method references kept in a field that a call on the field may reach;

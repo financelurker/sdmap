@@ -51,9 +51,16 @@ defmodule SdmapCore.Query.Abstract do
   @max_methods 400
   @whole_method ["reads", "writes", "requires"]
 
-  @typedoc "What the chain needs of the map; see the module documentation."
+  @typedoc """
+  What the chain needs of the map; see the module documentation. `home`
+  is the application the chain is in at its start (rule 9), `next` gives
+  the steps for a chain in an application, and `behind` the application
+  at the code a link leads to from a contract (`SdmapReach.behind/4`).
+  """
   @type map_access :: %{
-          next: (Element.t() -> [{Link.t(), Element.t(), boolean()}]),
+          next: (Element.t(), SdmapReach.home() -> [{Link.t(), Element.t(), boolean()}]),
+          home: SdmapReach.home(),
+          behind: (Link.t(), SdmapReach.home() -> SdmapReach.home()),
           element: (String.t() -> Element.t() | nil),
           owner: (String.t() -> Element.t() | nil),
           label: (Element.t() -> String.t()),
@@ -68,7 +75,7 @@ defmodule SdmapCore.Query.Abstract do
   """
   @spec chain(Element.t(), map_access(), pos_integer()) :: [map()]
   def chain(start, access, max) do
-    expanded = MapSet.new([start.id])
+    expanded = MapSet.new([{access.home, start.id}])
 
     if contract?(start) do
       offerers(start, 1, max, access, expanded) |> elem(0)
@@ -77,17 +84,21 @@ defmodule SdmapCore.Query.Abstract do
     end
   end
 
-  # The methods that offer a contract, each followed by its uses.
+  # The methods that offer a contract, each followed by its uses in the
+  # application it runs in there (`access.home` below it).
   defp offerers(_contract, depth, max, _access, expanded) when depth > max, do: {[], expanded}
 
   defp offerers(contract, depth, max, access, expanded) do
-    access.next.(contract)
+    access.next.(contract, access.home)
     |> Enum.reduce({[], expanded}, fn {link, method, _dispatch}, {acc, expanded} ->
-      if MapSet.member?(expanded, method.id) do
+      access = %{access | home: access.behind.(link, access.home)}
+      at = {access.home, method.id}
+
+      if MapSet.member?(expanded, at) do
         {[step(depth, link, contract, method, access, %{seen: true}) | acc], expanded}
       else
         {below, expanded, calls} =
-          uses(method, only(link), depth + 1, max, access, MapSet.put(expanded, method.id))
+          uses(method, only(link), depth + 1, max, access, MapSet.put(expanded, at))
 
         step = step(depth, link, contract, method, access, %{calls: calls})
         {Enum.reverse(below, [step | acc]), expanded}
@@ -116,7 +127,8 @@ defmodule SdmapCore.Query.Abstract do
     collected
     |> Enum.reduce({[], expanded}, fn use, {acc, expanded} ->
       contract = use.contract
-      seen = MapSet.member?(expanded, contract.id)
+      at = {access.home, contract.id}
+      seen = MapSet.member?(expanded, at)
       data = stops?(use, contract, access)
       ends = ending(use, seen, data, access)
 
@@ -133,7 +145,7 @@ defmodule SdmapCore.Query.Abstract do
       if seen or ends != nil do
         {[step | acc], expanded}
       else
-        expanded = MapSet.put(expanded, contract.id)
+        expanded = MapSet.put(expanded, at)
         {below, expanded} = offerers(contract, depth + 1, max, access, expanded)
         {Enum.reverse(below, [step | acc]), expanded}
       end
@@ -158,7 +170,7 @@ defmodule SdmapCore.Query.Abstract do
 
   defp ending(%{link: %Link{type: type}} = use, false, false, access)
        when type in ["requests", "publishes"],
-       do: if(access.next.(use.contract) == [], do: "no_provider")
+       do: if(access.next.(use.contract, access.home) == [], do: "no_provider")
 
   defp ending(_use, _seen, _data, _access), do: nil
 
@@ -324,8 +336,8 @@ defmodule SdmapCore.Query.Abstract do
   # `only` names, only the calls it names.
   defp next(method, only, access) do
     case only && only[method.id] do
-      nil -> access.next.(method)
-      to -> Enum.filter(access.next.(method), fn {l, t, _} -> contract?(t) or l.to in to end)
+      nil -> access.next.(method, access.home)
+      to -> Enum.filter(next(method, nil, access), fn {l, t, _} -> contract?(t) or l.to in to end)
     end
   end
 

@@ -52,6 +52,8 @@ defmodule SdmapCore.Query.Index do
         reaches for sure, where the method is entered on several beans,
       * `{{:contract, contract_id}, ids}`: contracts of the contract id,
         sorted by id,
+      * `{:homes, sources}`: the applications that share code (see
+        `homes/1`),
       * `{{:places, id}, ids}`: where the code `id` intercepts (see
         `places/2`),
       * `{{:intercepted, id}, links}`: the `intercepts` links to the
@@ -152,6 +154,7 @@ defmodule SdmapCore.Query.Index do
       chain(elements, known, by_id),
       reach_rows(reaches, certain, for({{:shadow, id}, s} <- extra, into: %{}, do: {id, s})),
       {:containers, SdmapSdk.Containers.all(elements)},
+      {:homes, SdmapReach.homes(known, &by_id[&1])},
       {:entries, entries},
       for(
         {id, _, _, _, _} <- SdmapSpec.Contract.exposed(entries, &elem(&1, 3)),
@@ -397,6 +400,10 @@ defmodule SdmapCore.Query.Index do
   @doc "What the generic types of the map hold (`SdmapSdk.Containers.all/1`)."
   @spec containers(t()) :: SdmapSdk.Containers.t()
   def containers(index), do: lookup(index, :containers, %{})
+
+  @doc "The sources of the applications that share code (`SdmapReach.homes/2`)."
+  @spec homes(t()) :: [String.t()]
+  def homes(index), do: lookup(index, :homes, [])
 
   @doc """
   The index with elements whose control flow is empty (`%{}`, where they

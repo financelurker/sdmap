@@ -284,15 +284,18 @@ defmodule SdmapCore.Query.Scan do
     with {:ok, start} <- resolve(elements, ref) do
       graph = chain_graph(elements, links)
       max = Keyword.get(opts, :depth, 8)
+      home = Reach.home(start, graph.homes)
 
       steps =
         case Keyword.get(opts, :abstract) do
           nil ->
-            graph |> then(&expand(start, 1, max, &1, MapSet.new([start.id]))) |> elem(0)
+            start |> expand(home, 1, max, graph, MapSet.new([{home, start.id}])) |> elem(0)
 
           owner ->
             access = %{
-              next: &steps(&1, graph, for(step <- Map.get(graph.reads, &1.id, []), do: [step])),
+              next: &steps(&1, &2, graph, for(step <- reads(&1, &2, graph), do: [step])),
+              home: home,
+              behind: &Reach.behind(&1, &2, fn id -> graph.by_id[id] end, graph.homes),
               element: &graph.by_id[&1],
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
@@ -351,6 +354,7 @@ defmodule SdmapCore.Query.Scan do
         |> Enum.group_by(& &1.to, & &1.from),
       reaches: reaches,
       contracts: contracts,
+      homes: Reach.homes(present, &by_id[&1]),
       intercepts: present |> Enum.filter(&(&1.type == "intercepts")) |> Enum.group_by(& &1.to),
       mapped_by:
         present |> Enum.filter(&(&1.type == "maps")) |> Enum.group_by(& &1.to, & &1.from),
@@ -369,9 +373,9 @@ defmodule SdmapCore.Query.Scan do
   # The steps from an element with the code that intercepts them (rule 7)
   # and the callbacks of their data (rule 8), in the order of its code,
   # together with `reads`: for each read its step with what belongs to it.
-  defp steps(element, graph, reads \\ []) do
+  defp steps(element, home, graph, reads \\ []) do
     element
-    |> next(graph)
+    |> next(home, graph)
     |> Aspects.woven(element, aspect_access(graph), &scoped(&1, graph), reads)
   end
 
@@ -409,17 +413,30 @@ defmodule SdmapCore.Query.Scan do
     end
   end
 
-  # The steps below an element, and the elements expanded so far.
-  defp expand(_element, depth, max, _graph, expanded) when depth > max, do: {[], expanded}
+  # The steps of code along its reads links that a chain in the
+  # application `home` follows (rule 9).
+  defp reads(method, home, graph),
+    do: graph.reads |> Map.get(method.id, []) |> Reach.own(home, fn {l, t, _} -> {l, t} end)
 
-  defp expand(element, depth, max, graph, expanded) do
+  # The steps below an element for a chain in the application `home`
+  # (rule 9), and the elements expanded so far, each with the application.
+  defp expand(_element, _home, depth, max, _graph, expanded) when depth > max,
+    do: {[], expanded}
+
+  defp expand(element, home, depth, max, graph, expanded) do
     element
-    |> steps(graph)
+    |> steps(home, graph)
     |> Enum.reduce({[], expanded}, fn {link, target, dispatch}, {acc, expanded} ->
       ends =
         SdmapSpec.Contract.concept(target.type) != nil and Reach.ends?(target, reach(graph))
 
-      seen = MapSet.member?(expanded, target.id)
+      home =
+        if SdmapSpec.Contract.concept(element.type) == nil,
+          do: home,
+          else: Reach.behind(link, home, &graph.by_id[&1], graph.homes)
+
+      at = {home, target.id}
+      seen = MapSet.member?(expanded, at)
 
       step = %{
         depth: depth,
@@ -434,7 +451,7 @@ defmodule SdmapCore.Query.Scan do
       if seen or ends do
         {[step | acc], expanded}
       else
-        {below, expanded} = expand(target, depth + 1, max, graph, MapSet.put(expanded, target.id))
+        {below, expanded} = expand(target, home, depth + 1, max, graph, MapSet.put(expanded, at))
         {Enum.reverse(below, [step | acc]), expanded}
       end
     end)
@@ -446,11 +463,11 @@ defmodule SdmapCore.Query.Scan do
   # dispatched to) and the contracts it uses; for a contract, the code that
   # offers a contract of the same id, and for an interaction then the
   # information it carries.
-  defp next(element, graph) do
+  defp next(element, home, graph) do
     if SdmapSpec.Contract.concept(element.type) == nil do
-      for l <- Map.get(graph.calls, element.id, []) ++ Map.get(graph.out, element.id, []),
-          step <- followed(l, graph),
-          do: step
+      (Map.get(graph.calls, element.id, []) ++ Map.get(graph.out, element.id, []))
+      |> Reach.own(home, &{&1, graph.by_id[&1.to]})
+      |> Enum.flat_map(&followed(&1, graph))
     else
       {_ends, contracts} = Reach.from(element, reach(graph))
 
