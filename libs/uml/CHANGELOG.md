@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The sequence diagram of the code view names the lifeline of a contract
+  with its technology behind the name, `OrderPlaced (spring_event)`, as
+  the view with abstractions does, also the contract the diagram starts
+  at (`GET /orders (http)`). Since contracts have short names, a class and
+  the event of its name were two lifelines of one name.
 - Diagrams name an event as the map does. The rule of their own, which cut
   the class at its last dot, made `Order>` of an event with a type
   argument (`AfterSaveEvent<Order>`).

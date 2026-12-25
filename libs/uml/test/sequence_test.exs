@@ -515,12 +515,58 @@ defmodule SdmapUml.SequenceTest do
        ]}
   end
 
+  test "a contract shows its technology, so that a class and the event of its name differ" do
+    artifact = element("artifact", "app.jar", name: "app")
+
+    contract = fn type, concept, tech, address ->
+      element(type, SdmapSpec.Contract.key(tech, "ns", address),
+        name: address,
+        attributes: %{"contract" => SdmapSpec.Contract.attribute(concept, tech, "ns", address)}
+      )
+    end
+
+    class = fn name ->
+      element("unit", "p." <> name, name: name, attributes: %{"kind" => "class"})
+    end
+
+    method = fn class, name ->
+      element("function", "#{class.key}##{name}", name: name, parent: class.id)
+    end
+
+    [a, placed, l] = Enum.map(~w(A Placed L), class)
+    [go, new, on] = [method.(a, "go()"), method.(placed, "Placed()"), method.(l, "on()")]
+    endpoint = contract.("operation", "call", "http", "GET /a")
+    event = contract.("channel", "message", "bus", "Placed")
+
+    links = [
+      Link.new("exposes", go.id, endpoint.id),
+      Link.new("calls", go.id, new.id, %{"order" => 0}),
+      Link.new("publishes", go.id, event.id),
+      Link.new("listens", on.id, event.id)
+    ]
+
+    elements = [artifact, a, placed, l, go, new, on, endpoint, event]
+    [d, heard] = SdmapUml.sequences(elements, links, 5)
+
+    assert d.text =~
+             "  participant p0 as GET /a #40;http#41;\n  participant p1 as A\n" <>
+               "  participant p2 as Placed\n  participant p3 as Placed #40;bus#41;\n" <>
+               "  participant p4 as L\n"
+
+    # The message keeps the name alone.
+    assert d.text =~ "  p1-)p3: Placed\n"
+
+    # The lifeline that the diagram of the listener starts at has it too.
+    assert heard.text =~ "  participant p0 as Placed #40;bus#41;\n  participant p1 as L\n"
+  end
+
   test "crosses contracts to the methods on the other side" do
     {elements, links} = across()
     [d | _] = SdmapUml.sequences(elements, links, 5)
 
     assert d.text =~
-             "participant p3 as orders\n  participant p4 as S\n  participant p5 as GET /stock\n"
+             "participant p3 as orders #40;kafka#41;\n  participant p4 as S\n" <>
+               "  participant p5 as GET /stock #40;http#41;\n"
 
     assert messages(d.text) == [
              "p0->>p1: a#40;#41;",

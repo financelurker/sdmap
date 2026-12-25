@@ -47,7 +47,7 @@ flowchart TB
 ```mermaid
 sequenceDiagram
   %% Calls in the order of the code: branches and loops are not shown.
-  participant p0 as POST /owners/1/edit
+  participant p0 as POST /owners/1/edit #40;http#41;
   participant p1 as org.app.OwnerController
   p0->>p1: save#40;#41;
 ```
