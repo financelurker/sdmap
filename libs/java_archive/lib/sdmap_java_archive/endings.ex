@@ -325,8 +325,26 @@ defmodule SdmapJavaArchive.Endings do
         "regions" => regions
     }
     |> Map.delete("thrown")
+    |> cleanups(at)
     |> static_writes(at)
   end
+
+  # The copies of cleanups with the new merges and throws in them.
+  defp cleanups(%{"cleanups" => cleanups} = flow, at) do
+    cleanups =
+      for %{"copies" => copies} <- cleanups do
+        %{
+          "copies" =>
+            for copy <- copies do
+              for i <- copy, n <- [at[{:merge, i}], at[i], at[{:throw, i}]], n != nil, do: n
+            end
+        }
+      end
+
+    %{flow | "cleanups" => cleanups}
+  end
+
+  defp cleanups(flow, _at), do: flow
 
   # The handlers that need a merge before them.
   defp joins(handlers, edges) do

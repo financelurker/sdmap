@@ -67,6 +67,9 @@ defmodule SdmapJavaArchive.ControlFlow do
       interruptible regions: the `"nodes"` in the range, the `"handler"`
       node where the handler starts, and the `"exception"` it catches
       (`"any"` for `finally`).
+    * `"cleanups"`, if any: the code that javac copied to each way out of a
+      `try` (see `SdmapJavaArchive.Cleanups`), each with the nodes of its
+      `"copies"`. A graph that was cut has none;
     * `"truncated"`: whether the graph was cut at #{500} nodes.
     * `"plain_parameters"`: the parameters (from `0`) of a primitive type,
       its wrapper, `String` or `Class` that the method hands to calls or
@@ -88,7 +91,7 @@ defmodule SdmapJavaArchive.ControlFlow do
   `SdmapJavaArchive.ClassFile.parse/2` turns into an error.
   """
 
-  alias SdmapJavaArchive.Switches
+  alias SdmapJavaArchive.{Cleanups, Switches}
 
   # The types whose values hold no other object.
   @plain ~w(boolean byte char short int long float double java.lang.Boolean java.lang.Byte
@@ -183,6 +186,7 @@ defmodule SdmapJavaArchive.ControlFlow do
   def build(instructions, code_size, handlers, lines, locals, this? \\ false, flow \\ nil) do
     pcs = MapSet.new(instructions, &elem(&1, 0))
     validate(instructions, code_size, handlers, pcs)
+    cleanups = Cleanups.find(instructions, handlers)
     {instructions, handlers} = Switches.read({instructions, handlers}, flow[:class], locals)
 
     blocks = blocks(instructions, handlers)
@@ -208,7 +212,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       lines: lines,
       uses: uses
     }
-    |> graph(handlers)
+    |> graph(handlers, cleanups)
     |> truncate()
     |> plain_parameters(flow)
   end
@@ -836,7 +840,7 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   ## The graph
 
-  defp graph(ctx, handlers) do
+  defp graph(ctx, handlers, cleanups) do
     # Node lists per real block, a merge first where flows join.
     per_block =
       Map.new(ctx.real, fn i ->
@@ -871,6 +875,20 @@ defmodule SdmapJavaArchive.ControlFlow do
     }
     |> with_static(ctx.uses, node_index(nodes))
     |> with_thrown(nodes, ctx.uses)
+    |> with_cleanups(nodes, cleanups)
+  end
+
+  # The nodes of the copies of each cleanup, where at least two have any.
+  defp with_cleanups(graph, nodes, cleanups) do
+    numbered = for {{pc, _}, n} <- Enum.with_index(nodes), pc != nil, do: {pc, n}
+
+    cleanups =
+      for ranges <- cleanups,
+          copies = for(range <- ranges, [_ | _] = c <- [covered(numbered, [range])], do: c),
+          match?([_, _ | _], copies),
+          do: %{"copies" => copies}
+
+    if cleanups == [], do: graph, else: Map.put(graph, "cleanups", Enum.sort(cleanups))
   end
 
   ## Data flow

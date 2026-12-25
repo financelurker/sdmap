@@ -170,9 +170,13 @@ defmodule SdmapSpecTest do
       assert {:error, [{"/elements/0/attributes/control_flow/nodes/2/error", _}]} =
                SdmapSpec.validate(:map, with_flow.(update.(%{"kind" => "throw", "error" => ""})))
 
+      cleanups = &with_flow.(Map.put(flow, "cleanups", [%{"copies" => &1}]))
+      assert SdmapSpec.validate(:map, cleanups.([[1], [2]])) == :ok
+      assert {:error, _} = SdmapSpec.validate(:map, cleanups.([[1]]))
+
       # The rules: numbers of nodes and order.
       broken = %{
-        flow
+        Map.put(flow, "cleanups", [%{"copies" => [[2], [9]]}])
         | "edges" => [%{"from" => 0, "to" => 9} | Enum.reverse(flow["edges"])],
           "regions" => [%{"nodes" => [2, 2], "handler" => 7, "exception" => "any"}]
       }
@@ -182,6 +186,11 @@ defmodule SdmapSpecTest do
       assert "/elements/0/attributes/control_flow/edges/0/to" in paths
       assert "/elements/0/attributes/control_flow/regions/0/handler" in paths
       assert "/elements/0/attributes/control_flow/regions/0/nodes" in paths
+
+      assert Enum.any?(
+               paths,
+               &String.starts_with?(&1, "/elements/0/attributes/control_flow/cleanups/0")
+             )
 
       assert Enum.any?(
                paths,

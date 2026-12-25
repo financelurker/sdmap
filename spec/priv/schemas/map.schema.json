@@ -537,6 +537,22 @@
             }
           }
         },
+        "cleanups": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["copies"],
+            "additionalProperties": false,
+            "properties": {
+              "copies": {
+                "type": "array",
+                "minItems": 2,
+                "items": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/flow_index"}}
+              }
+            }
+          }
+        },
         "truncated": {"type": "boolean"},
         "plain_parameters": {
           "type": "array",

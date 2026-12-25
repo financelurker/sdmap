@@ -537,6 +537,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A `control_flow` may say which nodes are copies of the same code in the
+  source (`cleanups`), such as a `finally` block. An optional field: maps
+  without it stay valid.
 - In a `control_flow`, the cases of a Java switch on texts, enums and types
   are named as in the source. The model and the schemas do not change.
 - In a `control_flow`, a `throw` has an edge to each handler that may catch

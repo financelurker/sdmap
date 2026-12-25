@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Cleanups`: finds the copies that javac makes of a
+  `finally` block and of the `close()` of `try (…)`.
 - `SdmapJavaArchive.Switches`: puts the switches on texts, enums and types
   together again that javac takes apart. `name/1` puts in the constants of
   enums, once all classes are read.

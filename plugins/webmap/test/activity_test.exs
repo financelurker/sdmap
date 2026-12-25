@@ -510,6 +510,35 @@ defmodule SdmapWebmap.ActivityTest do
     Map.put(env, :dispatch, index)
   end
 
+  # try { a(); } finally { b(); }
+  test "a finally block shows once, with a way on for each way in" do
+    [a, b] = for {name, line} <- [{"a", 1}, {"b", 2}], do: call("com.y.Z##{name}()V", line)
+    ends = for kind <- ["return", "throw", "final"], do: %{"kind" => kind}
+    [return, throw, final] = ends
+
+    flow = %{
+      "nodes" => [%{"kind" => "initial"}, a, b, return, b, throw, final],
+      "edges" =>
+        for({f, t} <- [{0, 1}, {1, 2}, {2, 3}, {3, 6}, {4, 5}], do: %{"from" => f, "to" => t}),
+      "regions" => [%{"nodes" => [1], "handler" => 4, "exception" => "any"}],
+      "cleanups" => [%{"copies" => [[2], [4]]}],
+      "truncated" => false
+    }
+
+    shown = fn flow ->
+      nodes = Activity.build(method(flow), dispatch_env(), 10)["nodes"]
+      Enum.count(nodes, &(inspect(&1) =~ "\"Z.b()\", nil"))
+    end
+
+    assert shown.(Map.delete(flow, "cleanups")) == 2
+    assert shown.(flow) == 1
+
+    guards =
+      for [_, _, guard] <- Activity.build(method(flow), dispatch_env(), 10)["edges"], do: guard
+
+    assert "exception" in guards
+  end
+
   test "a dispatched call is a decision with a branch per implementation" do
     dispatched = Map.put(call("com.x.Api#run()V", 7), "dispatch", true)
     flow = straight([dispatched, call("java.util.List#clear()V", 8)])
