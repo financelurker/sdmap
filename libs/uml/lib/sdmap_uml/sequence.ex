@@ -859,7 +859,7 @@ defmodule SdmapUml.Sequence do
       [
         "sequenceDiagram",
         "  %% Calls in the order of the code: branches and loops are not shown.",
-        "  participant p0 as #{label(element.name)}"
+        "  participant p0 as #{label(lifeline(element))}"
       ] ++
         Enum.map(lifelines, &"  participant #{ids[&1]} as #{label(name_of(&1, by_id))}") ++
         frame_lines(
@@ -1138,7 +1138,16 @@ defmodule SdmapUml.Sequence do
     end
   end
 
-  defp name_of(id, by_id), do: by_id[id].name
+  defp name_of(id, by_id), do: lifeline(by_id[id])
+
+  # The name of a lifeline: that of its element, and behind that of a
+  # contract its technology, as the view with abstractions writes it, so
+  # that a class and the event of its name differ.
+  defp lifeline(%{name: name, attributes: %{"contract" => %{"technology" => technology}}})
+       when is_binary(technology),
+       do: "#{name} (#{technology})"
+
+  defp lifeline(%{name: name}), do: name
 
   defp label(""), do: " "
   defp label(text), do: Mermaid.escape(text)

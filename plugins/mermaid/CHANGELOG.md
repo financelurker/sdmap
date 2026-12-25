@@ -41,6 +41,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A sequence diagram names the lifeline of a contract with its technology
+  behind the name, such as `GET /api/owners (http)` and
+  `OrderPlaced (spring_event)`, so that a class and the event of its name
+  differ.
 - Renamed the Mix application `sdm_mermaid` to `sdmap_mermaid` and its modules from
   `SdmMermaid` to `SdmapMermaid`.
 
