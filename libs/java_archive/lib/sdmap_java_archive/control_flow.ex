@@ -57,6 +57,7 @@ defmodule SdmapJavaArchive.ControlFlow do
     * `"edges"`: the control flow, `"from"` and `"to"` node numbers, with a
       `"guard"` on the edges out of a decision: `"true"` and `"false"`, or
       `"case 1, 2"` and `"default"` for a switch.
+    * `"text"` of a return: the condition, where that is what it returns;
     * `"static_writes"`, if any: the stores to static fields, which are no
       nodes, each with its `"class"`, `"field"` and `"value"`;
     * `"thrown"`, if any: the `"value"` that each `throw` (its number is
@@ -87,6 +88,8 @@ defmodule SdmapJavaArchive.ControlFlow do
   `SdmapJavaArchive.ClassFile.parse/2` turns into an error.
   """
 
+  alias SdmapJavaArchive.Switches
+
   # The types whose values hold no other object.
   @plain ~w(boolean byte char short int long float double java.lang.Boolean java.lang.Byte
             java.lang.Character java.lang.Short java.lang.Integer java.lang.Long
@@ -102,6 +105,20 @@ defmodule SdmapJavaArchive.ControlFlow do
   @typedoc "How two values are compared by a conditional jump."
   @type relation :: :eq | :ne | :lt | :ge | :gt | :le
 
+  @typedoc """
+  A switch: where `default` leads (nil if there is none), and each case,
+  with its label if that is not the number (see
+  `SdmapJavaArchive.Switches`). Then, where the switch is not on the value
+  right before it, the instructions that end with the value, last first,
+  and for an enum its class and the class that numbers its constants.
+  """
+  @type switch ::
+          {:switch, non_neg_integer() | nil, [{case_label(), non_neg_integer()}]}
+          | {:switch, non_neg_integer() | nil, [{case_label(), non_neg_integer()}], list()}
+          | {:switch, non_neg_integer() | nil, [{case_label(), non_neg_integer()}], list(),
+             {String.t(), String.t() | nil}}
+  @type case_label :: integer() | {integer(), String.t()}
+
   @typedoc "A decoded instruction, reduced to what the control flow needs."
   @type instruction ::
           {:call, ref(), :static | :instance}
@@ -114,7 +131,10 @@ defmodule SdmapJavaArchive.ControlFlow do
           | :return
           | {:if, :zero | :null | :compare, relation(), non_neg_integer()}
           | {:goto, non_neg_integer()}
-          | {:switch, non_neg_integer(), [{integer(), non_neg_integer()}]}
+          | switch()
+          | {:type_switch, [String.t() | nil]}
+          | {:binary, String.t()}
+          | :nothing
           | :ret
           | {:const, String.t(), String.t()}
           | {:load, non_neg_integer()}
@@ -128,9 +148,14 @@ defmodule SdmapJavaArchive.ControlFlow do
   @typedoc """
   What `SdmapJavaArchive.DataFlow` needs to tell where the values of calls
   come from: the instructions by pc as `SdmapJavaArchive.Paths` reads them,
-  the method's descriptor and whether it is static.
+  the method's descriptor and whether it is static; and the method's class.
   """
-  @type flow :: %{code: map(), descriptor: String.t(), static: boolean()}
+  @type flow :: %{
+          required(:code) => map(),
+          required(:descriptor) => String.t(),
+          required(:static) => boolean(),
+          optional(:class) => String.t()
+        }
 
   @typedoc "An entry of the exception table: start, end, handler, caught class or nil."
   @type handler ::
@@ -158,17 +183,19 @@ defmodule SdmapJavaArchive.ControlFlow do
   def build(instructions, code_size, handlers, lines, locals, this? \\ false, flow \\ nil) do
     pcs = MapSet.new(instructions, &elem(&1, 0))
     validate(instructions, code_size, handlers, pcs)
+    {instructions, handlers} = Switches.read({instructions, handlers}, flow[:class], locals)
 
     blocks = blocks(instructions, handlers)
     block_at = Map.new(Enum.with_index(blocks), fn {b, i} -> {b.start, i} end)
     this? = this? and not Enum.any?(instructions, &match?({_, {:store, 0}}, &1))
     blocks = blocks |> Enum.map(&with_nodes(&1, locals, this?)) |> loops(instructions, locals)
     succs = Enum.map(Enum.with_index(blocks), fn {b, i} -> successors(b, i, blocks, block_at) end)
-    blocks = updates(blocks, succs, locals)
+    ways = succs
+    {blocks, succs} = blocks |> updates(succs, locals) |> without_values(succs, number?(flow))
 
     {real, resolved} = resolve(blocks, succs)
     entry = Map.get(resolved, 0)
-    uses = data_flow(flow, blocks, succs, handlers, block_at)
+    uses = data_flow(flow, blocks, ways, handlers, block_at)
 
     %{
       blocks: List.to_tuple(blocks),
@@ -216,10 +243,15 @@ defmodule SdmapJavaArchive.ControlFlow do
     :ok
   end
 
-  defp targets({:if, _, _, t}), do: [t]
-  defp targets({:goto, t}), do: [t]
-  defp targets({:switch, default, cases}), do: [default | Enum.map(cases, &elem(&1, 1))]
-  defp targets(_), do: []
+  @doc "Where an instruction jumps to."
+  @spec targets(instruction()) :: [non_neg_integer()]
+  def targets({:if, _, _, t}), do: [t]
+  def targets({:goto, t}), do: [t]
+
+  def targets(switch) when is_tuple(switch) and elem(switch, 0) == :switch,
+    do: List.wrap(elem(switch, 1)) ++ Enum.map(elem(switch, 2), &elem(&1, 1))
+
+  def targets(_), do: []
 
   defp fail, do: throw({:class_file, :invalid_bytecode})
 
@@ -255,7 +287,7 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   defp ends_block?({:if, _, _, _}), do: true
   defp ends_block?({:goto, _}), do: true
-  defp ends_block?({:switch, _, _}), do: true
+  defp ends_block?(i) when is_tuple(i) and elem(i, 0) == :switch, do: true
   defp ends_block?(i) when i in [:throw, :return, :ret], do: true
   defp ends_block?(_), do: false
 
@@ -318,15 +350,14 @@ defmodule SdmapJavaArchive.ControlFlow do
   defp node({:if, _, _, _} = jump, pc, before, nodes, pending, locals),
     do: {[{pc, decision(condition(jump, before, locals))} | nodes], pending}
 
-  defp node({:switch, _, _}, pc, before, nodes, pending, locals) do
-    text =
-      case operand(before, locals, 0) do
-        {:ok, text, _type, _rest} -> text
-        :error -> nil
-      end
+  defp node({:switch, _, _}, pc, before, nodes, pending, locals),
+    do: {[{pc, decision(receiver(before, locals))} | nodes], pending}
 
-    {[{pc, decision(text)} | nodes], pending}
-  end
+  defp node({:switch, _, _, on}, pc, _before, nodes, pending, locals),
+    do: {[{pc, decision(receiver(on, locals))} | nodes], pending}
+
+  defp node({:switch, _, _, on, enum}, pc, _before, nodes, pending, locals),
+    do: {[{pc, on |> receiver(locals) |> decision() |> Map.put("enum", enum)} | nodes], pending}
 
   defp node(_instr, _pc, _before, nodes, pending, _locals), do: {nodes, pending}
 
@@ -621,22 +652,136 @@ defmodule SdmapJavaArchive.ControlFlow do
     case last do
       {:if, _, _, t} -> [{next, "true"}, {block_at[t], "false"}]
       {:goto, t} -> [{block_at[t], nil}]
-      {:switch, default, cases} -> switch_edges(default, cases, block_at)
+      i when is_tuple(i) and elem(i, 0) == :switch -> switch_edges(i, block_at)
       i when i in [:throw, :return, :ret] -> []
       _ -> [{next, nil}]
     end
     |> Enum.reject(fn {t, _} -> is_nil(t) end)
   end
 
-  defp switch_edges(default, cases, block_at) do
+  defp switch_edges(switch, block_at) do
+    default = elem(switch, 1)
+
     by_target =
-      cases
+      switch
+      |> elem(2)
       |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
-      |> Enum.map(fn {t, values} ->
-        {block_at[t], "case " <> Enum.map_join(Enum.sort(values), ", ", &Integer.to_string/1)}
+      |> Enum.map(fn {t, labels} ->
+        {block_at[t],
+         "case " <> (labels |> Enum.sort_by(&number/1) |> Enum.map_join(", ", &label/1))}
       end)
 
-    [{block_at[default], "default"} | by_target]
+    if default, do: [{block_at[default], "default"} | by_target], else: by_target
+  end
+
+  defp number({number, _label}), do: number
+  defp number(number), do: number
+
+  defp label({_number, label}), do: label
+  defp label(number), do: Integer.to_string(number)
+
+  # A condition whose ways only put `true` or `false` on the stack and
+  # join again is no decision: the code computes a value (`x = a() && b()`),
+  # it does not branch. A return of just that value has it as its text.
+  defp without_values(blocks, succs, number?) do
+    {_real, resolved} = resolve(blocks, succs)
+
+    ctx = %{
+      blocks: List.to_tuple(blocks),
+      succs: List.to_tuple(succs),
+      resolved: resolved,
+      number?: number?
+    }
+
+    values = for {b, i} <- Enum.with_index(blocks), value?(b, i, ctx), into: %{}, do: {i, true}
+
+    if values == %{} do
+      {blocks, succs}
+    else
+      texts = Map.new(values, fn {i, true} -> returned(i, ctx) end)
+
+      {blocks, succs} =
+        blocks
+        |> Enum.zip(succs)
+        |> Enum.with_index(&if(values[&2], do: joined(&1), else: with_text(&1, texts[&2])))
+        |> Enum.unzip()
+
+      without_values(blocks, succs, number?)
+    end
+  end
+
+  # Whether the method returns another value than `true` or `false`, so that
+  # a return of 1 or 0 is one of numbers.
+  defp number?(%{descriptor: descriptor}), do: not String.ends_with?(descriptor, ")Z")
+  defp number?(nil), do: false
+
+  defp joined({block, [{to, _guard} | _]}),
+    do: {%{block | nodes: Enum.drop(block.nodes, -1)}, [{to, nil}]}
+
+  defp with_text({%{nodes: [{pc, return}]} = block, ways}, text) when is_binary(text),
+    do: {%{block | nodes: [{pc, Map.put(return, "text", text)}]}, ways}
+
+  defp with_text(block, _text), do: block
+
+  # The return block that only the two ways of the condition lead to, with
+  # the condition.
+  defp returned(i, ctx) do
+    with {_, %{"condition" => condition}} <- List.last(elem(ctx.blocks, i).nodes),
+         [{yes, "true"}, {no, "false"}] <- elem(ctx.succs, i),
+         [{_, {:const, "1", _}} | _] <- elem(ctx.blocks, yes).instrs,
+         [{to, nil}] <- elem(ctx.succs, yes),
+         [{^to, nil}] <- elem(ctx.succs, no),
+         %{nodes: [{_, %{"kind" => "return"}}]} <- elem(ctx.blocks, to),
+         [{^i, ^yes}, {^i, ^no}, {^yes, ^to}, {^no, ^to}] <- into([yes, no, to], ctx.succs) do
+      {to, condition}
+    else
+      _ -> {nil, nil}
+    end
+  end
+
+  # The ways into some blocks, sorted.
+  defp into(blocks, succs) do
+    for {ways, i} <- succs |> Tuple.to_list() |> Enum.with_index(),
+        {t, _guard} <- ways,
+        t in blocks,
+        do: {i, t}
+  end
+
+  defp value?(%{nodes: [_ | _]} = block, i, ctx) do
+    with {_, {:if, _, _, _}} <- List.last(block.instrs),
+         [{t, _}, {f, _}] <- elem(ctx.succs, i),
+         to when to != nil and to != i <- ctx.resolved[t],
+         ^to <- ctx.resolved[f],
+         false <-
+           ctx.number? and match?(%{nodes: [{_, %{"kind" => "return"}}]}, elem(ctx.blocks, to)) do
+      {yes, no} = {passed(t, to, ctx.succs), passed(f, to, ctx.succs)}
+      truth?(yes -- no, ctx.blocks) and truth?(no -- yes, ctx.blocks)
+    else
+      _ -> false
+    end
+  end
+
+  defp value?(_block, _i, _ctx), do: false
+
+  # The blocks without nodes from `i` to the real one.
+  defp passed(to, to, _succs), do: []
+
+  defp passed(i, to, succs) do
+    [{next, _}] = elem(succs, i)
+    [i | passed(next, to, succs)]
+  end
+
+  # Whether blocks end with one that only pushes `true` or `false`.
+  defp truth?([], _blocks), do: false
+
+  defp truth?(passed, blocks) do
+    case elem(blocks, List.last(passed)).instrs do
+      [{_, {:const, value, "I"}} | rest] when value in ["0", "1"] ->
+        match?([], rest) or match?([{_, {:goto, _}}], rest)
+
+      _ ->
+        false
+    end
   end
 
   # Blocks without nodes pass their only successor through. `real` holds
@@ -738,7 +883,7 @@ defmodule SdmapJavaArchive.ControlFlow do
     blocks
     |> Enum.zip(succs)
     |> Enum.map(fn {b, ways} ->
-      pcs = Enum.map(b.instrs, &elem(&1, 0))
+      pcs = for {pc, i} <- b.instrs, i != :nothing, do: pc
 
       caught =
         for {start, stop, h, _} <- handlers,
@@ -1029,7 +1174,7 @@ defmodule SdmapJavaArchive.ControlFlow do
   defp condition({:if, :zero, rel, _}, before, locals) do
     case operand(before, locals, 0) do
       {:ok, a, "Z", _} when rel == :eq -> a
-      {:ok, a, "Z", _} when rel == :ne -> "!" <> a
+      {:ok, a, "Z", _} when rel == :ne -> "!" <> grouped(a)
       {:ok, a, _, _} -> compare(a, rel, "0")
       :error -> nil
     end
@@ -1058,6 +1203,19 @@ defmodule SdmapJavaArchive.ControlFlow do
   defp operand(before, locals, depth, named? \\ true)
 
   defp operand(_before, _locals, depth, _named?) when depth > @max_operand_depth, do: :error
+
+  defp operand([{_, :nothing} | rest], locals, depth, named?),
+    do: operand(rest, locals, depth, named?)
+
+  defp operand([{_, {:binary, sign}} | rest], locals, depth, named?) do
+    with {:ok, b, _, rest} <- operand(rest, locals, depth + 1, named?),
+         {:ok, a, type, rest} <- operand(rest, locals, depth + 1, named?) do
+      text = grouped(a) <> " " <> sign <> " " <> grouped(b)
+      # Java compares before it combines bits.
+      bits? = sign in ["&", "|", "^"] and type != "Z"
+      {:ok, if(bits?, do: "(" <> text <> ")", else: text), type, rest}
+    end
+  end
 
   defp operand([{_, {:const, text, type}} | rest], _locals, _depth, _named?),
     do: {:ok, text, type, rest}
@@ -1109,11 +1267,20 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   defp return_type(descriptor), do: descriptor |> String.split(")") |> List.last()
 
-  defp local(locals, slot, pc) do
+  # A computed value inside another one, in parentheses.
+  defp grouped(text) do
+    if String.contains?(text, " ") and not Regex.match?(~r/^\([^()]*\)$/, text),
+      do: "(" <> text <> ")",
+      else: text
+  end
+
+  @doc "The name and type of the variable in a slot at an instruction, if known."
+  @spec local([local()], non_neg_integer(), non_neg_integer()) :: {String.t(), String.t()} | nil
+  def local(locals, slot, pc) do
     Enum.find_value(locals, fn {start, len, name, type, s} ->
       if s == slot and pc >= start and pc <= start + len, do: {name, type}
     end)
   end
 
-  defp simple(class), do: class |> String.split(".") |> List.last()
+  defp simple(class), do: class |> String.split([".", "$"]) |> List.last()
 end

@@ -90,14 +90,15 @@ defmodule SdmapJavaArchive.ControlFlowTest do
     assert decision.("count")["condition"] == "i < limit"
     assert decision.("check")["condition"] == "value instanceof Owner"
     assert decision.("kind")["condition"] == "code"
+    assert decision.("computed")["condition"] == "((a * b) + 3) % 7 == 0"
     assert decision.("counted")["condition"] == "count(…) > 0"
     # A text appears as Java writes it.
     count = Enum.find(flows["counted"]["nodes"], &((&1["method"] || "") =~ "#count("))
     assert count["arguments"] == [~S("secret-status")]
     assert count["from"] == [%{"constant" => ~S("secret-status")}]
-    assert %{"computed" => true, "line" => line} = decision.("computed")
+    assert %{"computed" => true, "line" => line} = decision.("arrays")
     assert is_integer(line)
-    refute Map.has_key?(decision.("computed"), "condition")
+    refute Map.has_key?(decision.("arrays"), "condition")
   end
 
   test "gives the number, string and class constants of a call" do

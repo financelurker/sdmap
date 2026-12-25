@@ -677,7 +677,7 @@ defmodule SdmapJavaArchive.ClassFile do
     control_flow =
       case Map.fetch(m.attrs, "Code") do
         {:ok, code} when control_flow? ->
-          control_flow(code, pool, bootstrap, m.descriptor, "static" in access)
+          control_flow(code, pool, bootstrap, {class, m.descriptor, "static" in access})
 
         _ ->
           nil
@@ -1166,7 +1166,8 @@ defmodule SdmapJavaArchive.ClassFile do
            targets: targets,
            sam: sam_descriptor(pool, ref, args),
            handed: method_type(pool, Enum.at(args, 2)),
-           concat: concat(pool, ref, args)
+           concat: concat(pool, ref, args),
+           cases: type_cases(pool, ref, args)
          }, rest}
       end)
 
@@ -1214,6 +1215,28 @@ defmodule SdmapJavaArchive.ClassFile do
       _ -> nil
     end
   end
+
+  # For the switches of SwitchBootstraps on types and enums, the label of
+  # each case: the type as the source names it, a text, a number or a
+  # constant of the enum, nil where it is another one; else nil.
+  defp type_cases(pool, bsm, args) do
+    with {:ok, {:method_handle, 6, ref}} <- Map.fetch(pool, bsm),
+         {"java.lang.runtime.SwitchBootstraps", name, _} <- member_ref(pool, ref) do
+      Enum.map(args, &type_case(pool, pool[&1], &1, name))
+    else
+      _ -> nil
+    end
+  end
+
+  defp type_case(pool, {:class, _}, i, _name),
+    do: pool |> class_ref(i) |> Descriptor.class_name() |> String.split([".", "$"]) |> List.last()
+
+  defp type_case(pool, {:string, s}, _i, "enumSwitch"), do: utf8(pool, s)
+
+  defp type_case(pool, {kind, _}, i, _name) when kind in [:string, :int],
+    do: pool |> number_constant(i) |> elem(1)
+
+  defp type_case(_pool, _constant, _i, _name), do: nil
 
   defp string_value(pool, i) do
     case Map.fetch(pool, i) do
@@ -1911,8 +1934,7 @@ defmodule SdmapJavaArchive.ClassFile do
            table::binary-size(n * 8), acount::16, rest::binary>>,
          pool,
          bootstrap,
-         descriptor,
-         static?
+         {class, descriptor, static?}
        ) do
     {attrs, _} = attributes(rest, acount, pool, [])
 
@@ -1927,13 +1949,14 @@ defmodule SdmapJavaArchive.ClassFile do
     flow = %{
       code: path_decode(code, 0, pool, bootstrap, %{}),
       descriptor: descriptor,
-      static: static?
+      static: static?,
+      class: class
     }
 
     ControlFlow.build(instructions, len, handlers, lines, locals, not static?, flow)
   end
 
-  defp control_flow(_code, _pool, _bootstrap, _descriptor, _static?), do: fail(:invalid_bytecode)
+  defp control_flow(_code, _pool, _bootstrap, _method), do: fail(:invalid_bytecode)
 
   defp catch_type(_pool, 0), do: nil
   defp catch_type(pool, i), do: Descriptor.class_name(class_ref(pool, i))
@@ -1968,8 +1991,22 @@ defmodule SdmapJavaArchive.ClassFile do
   defp instruction(<<op, i::16, _::binary>>, _pc, pool, _bootstrap) when op in 0xB6..0xB9,
     do: {:call, member_ref(pool, i), if(op == 0xB8, do: :static, else: :instance)}
 
-  defp instruction(<<0xBA, i::16, _::binary>>, _pc, pool, bootstrap),
-    do: {:lambda, Enum.map(lambda_targets(pool, i, bootstrap), &elem(&1, 0)), captured(pool, i)}
+  defp instruction(<<0xBA, i::16, _::binary>>, _pc, pool, bootstrap) do
+    with {:invokedynamic, bsm, _} <- pool[i],
+         %{cases: [_ | _] = cases} <- bootstrap[bsm] do
+      {:type_switch, cases}
+    else
+      _ ->
+        {:lambda, Enum.map(lambda_targets(pool, i, bootstrap), &elem(&1, 0)), captured(pool, i)}
+    end
+  end
+
+  # The operations on numbers, in the order of the opcodes, four types each.
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x60..0x73,
+    do: {:binary, Enum.at(["+", "-", "*", "/", "%"], div(op - 0x60, 4))}
+
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x7E..0x83,
+    do: {:binary, Enum.at(["&", "|", "^"], div(op - 0x7E, 2))}
 
   defp instruction(<<0xBB, i::16, _::binary>>, _pc, pool, _bootstrap),
     do: {:new, Descriptor.class_name(class_ref(pool, i))}

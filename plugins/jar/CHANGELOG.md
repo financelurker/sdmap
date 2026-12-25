@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Control flows show a switch as the source has it: `case "one"`,
+  `case RED` and `case Circle` instead of `hashCode()`, `equals()`,
+  `ordinal()` and `case 0`, without the default that javac adds for
+  complete cases. Conditions name `&`, `|`, `^` and arithmetic
+  (`i % 2 == 0`). A condition that only computes `true` or `false` is no
+  decision any more; a return of one has it as its `text`.
 - Control flows go on from a `throw` in the `catch` of the same method, and
   end at `System.exit` and at calls of methods that always throw. Code that
   nothing reaches behind such a call gets no edges and no `calls` links.

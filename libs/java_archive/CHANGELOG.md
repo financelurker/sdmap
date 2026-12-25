@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Switches`: puts the switches on texts, enums and types
+  together again that javac takes apart. `name/1` puts in the constants of
+  enums, once all classes are read.
 - `SdmapJavaArchive.Endings`: leads each `throw` to the handlers that may
   catch it (`SdmapJavaArchive.Exceptions`), and ends the flow at calls
   that never return (`System.exit`, a method that always throws).
