@@ -84,7 +84,7 @@ count truncated=false
   1 merge
   2 read class=io.sdmap.flow.Flows field=limit line=41
   3 decision condition=i < limit line=41
-  4 call from=_ line=42 method=java.util.List#get(I)Ljava/lang/Object; on=p0 standard_library=true
+  4 call cast=io.sdmap.flow.Owner from=_ line=42 method=java.util.List#get(I)Ljava/lang/Object; on=p0 standard_library=true
   5 call line=42 method=io.sdmap.flow.Owner#visits()I on=#4
   6 return line=44
   7 final

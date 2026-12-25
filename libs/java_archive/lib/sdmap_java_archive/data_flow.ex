@@ -55,11 +55,11 @@ defmodule SdmapJavaArchive.DataFlow do
 
   @typedoc """
   What a call is given: its object (nil for a static call) and its
-  arguments; or, for a return of a value, the value it returns, and for
+  arguments, and the class that the code casts its result to; or, for a return of a value, the value it returns, and for
   a store to a field, the value it stores, with the field if it is static.
   """
   @type use ::
-          %{on: value() | nil, from: [value()]}
+          %{:on => value() | nil, :from => [value()], optional(:cast) => String.t()}
           | %{:returns => value(), optional(:static) => {String.t(), String.t()}}
 
   @typedoc """
@@ -240,6 +240,11 @@ defmodule SdmapJavaArchive.DataFlow do
   end
 
   defp step({:new, _class}, pc, s, u), do: {push(s, {:result, pc}), u}
+
+  # A cast tells the class of a result.
+  defp step({:cast, class}, _pc, %{stack: [{:result, at} | _]} = s, u) when is_map_key(u, at),
+    do: {s, Map.update!(u, at, &Map.put(&1, :cast, class))}
+
   defp step({:cast, _class}, _pc, s, u), do: {s, u}
 
   defp step(:dup, _pc, s, u) do

@@ -1502,6 +1502,32 @@ for a parameter.
 
 Any other call by reflection keeps `indirect: true` and has no link.
 
+#### Calls that Java makes by itself
+
+Java runs some methods that no call in the code names. The `jar` analyzer
+adds a link with `handed: true` to each, and the node where it happens
+lists them as `handed`:
+
+- `"" + order`, `String.format("%s", order)`, `out.println(order)`:
+  `toString`. The node is the one that uses the text.
+- `orders.contains(order)`, `prices.get(order)`: `equals` and `hashCode`.
+- `Collections.sort(orders)`, `new TreeSet<Order>().add(order)`:
+  `compareTo`.
+- `out.writeObject(order)`, `(Order) in.readObject()`: `writeObject`,
+  `readObject`, `writeExternal`, `readExternal`, `writeReplace` and
+  `readResolve`.
+- `e.getMessage()` in a `catch`: the method of each exception of the map
+  that may arrive there.
+- The first use of a class (`new`, a static method, a static field): its
+  static initializer and those of its super classes. It runs once, so
+  each method that uses the class may be the one that causes it.
+
+The class is the one the code creates or declares; a link has
+`dispatch: true` where a class below it may override the method. Only a
+method that leads to a call with an effect has such a link: one outside
+the map that does more than work on values in memory or write a log. A
+`toString` that only joins texts has none.
+
 #### Objects handed to code outside the map
 
 Code outside the map calls back: `executor.execute(new Task())` runs

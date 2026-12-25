@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- "Calls that Java makes by itself" describes the links with
+  `handed: true` to `toString`, `equals`, `hashCode`, `compareTo`, the
+  methods of serialization, `getMessage` of a caught exception and static
+  initializers. The model and the schemas do not change.
 - The attribute `calls` of an `exposes`, `listens` or `handles` link names,
   for a dispatched call, the methods that it reaches for the entry, and
   the build derives it from `beans`. The model and the schemas do not

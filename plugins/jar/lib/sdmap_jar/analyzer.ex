@@ -113,8 +113,8 @@ defmodule SdmapJar.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapJar.{Across, Files, Handed, Kept, Lambdas}
-  alias SdmapJavaArchive.{Chains, ClassFile, Creation, Descriptor, Endings, Hierarchy}
-  alias SdmapJavaArchive.{Properties, Reflection, Switches, Zip}
+  alias SdmapJavaArchive.{Chains, ClassFile, Creation, Descriptor, Endings}
+  alias SdmapJavaArchive.{Hierarchy, Implied, Properties, Reflection, Switches, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
 
@@ -1174,6 +1174,7 @@ defmodule SdmapJar.Analyzer do
       |> Switches.name()
       |> Endings.apply(resolved, hierarchy)
       |> Reflection.resolve(services)
+      |> Implied.mark(resolved, hierarchy)
 
     method_calls =
       for class <- classes, method <- class.methods, into: %{} do

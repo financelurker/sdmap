@@ -1,0 +1,557 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapJavaArchive.Implied do
+  @moduledoc """
+  The methods that Java runs without a call in the code.
+
+    * `"" + order`, `String.valueOf(order)`, `out.println(order)`: its
+      `toString`;
+    * `orders.contains(order)`, `prices.get(order)`: `equals` and
+      `hashCode`;
+    * `Collections.sort(orders)`, `new TreeSet<>().add(order)`: `compareTo`;
+    * `out.writeObject(order)`, `(Order) in.readObject()`: `writeObject`,
+      `readObject` and the other methods that serialization looks for;
+    * `e.getMessage()` in a `catch`: the method of each exception of the
+      source that may arrive there;
+    * the first use of a class, by `new`, a static method or a static
+      field: its static initializer and those of its super classes.
+
+  The class of a value comes from what creates it, a cast, or the declared
+  type of the parameter, field or result. Only methods that lead to a call
+  with an effect count: to code outside the source, other than the parts
+  of the platform and of common libraries that work on values in memory.
+  A `toString` that only joins texts would tell nothing.
+  """
+
+  alias SdmapJavaArchive.{Descriptor, Exceptions, Hierarchy}
+
+  @max_depth 5
+
+  # Code outside the source whose calls have no effect outside the program:
+  # what works on values in memory, and logging.
+  @quiet_packages ~w(java.lang. java.util. java.time. java.math. java.text. java.nio. java.io.
+                     java.security. java.beans. java.awt. javax.swing. javax.management.ObjectName
+                     org.slf4j. org.apache.logging. org.apache.log4j. org.apache.commons.logging.
+                     org.apache.juli. org.jboss.logging. org.apache.commons.lang
+                     com.google.common.base. com.google.common.collect.
+                     com.google.protobuf. org.springframework.util.
+                     org.springframework.core.style. kotlin.)
+  @effects ~w(java.lang.Process java.lang.Runtime#exec java.lang.Runtime#addShutdownHook
+              java.lang.Runtime#load java.lang.System#load java.lang.System#exit
+              java.lang.Thread#start java.lang.ref.Cleaner java.nio.channels. java.nio.file.Files#
+              java.util.concurrent.Executor java.util.jar.JarFile java.util.zip.ZipFile
+              java.util.prefs. java.util.logging.FileHandler java.io.RandomAccessFile#
+              java.io.File#create java.io.File#delete java.io.File#mkdir java.io.File#renameTo)
+  # An exception, a value or the log of a driver, or the end of a stream.
+  @quiet ~r/^([\w.$]+(Exception|Error)#|java\.sql\.(Date|Time|Timestamp|DriverManager)#(?!getConnection)|[\w.$]+#close\(\))/
+  # Creating an object of a library alone has no effect, but for these.
+  @opens ~r/^java\.(io\.(File|RandomAccess)\w+|net\.\w*Socket|util\.(zip\.Zip|jar\.Jar)File)#<init>/
+
+  @text ~r/^java\.(lang\.(String#(valueOf|format|formatted)|(StringBuilder|StringBuffer)#(append|insert)|AbstractStringBuilder#append)|io\.Print(Stream|Writer)#(print|println|printf|format)|util\.Objects#toString)\(/
+  @hashed ~r/^java\.util\.(concurrent\.)?((Linked|Concurrent)?(Hash)?Map#(put|get|containsKey|remove|putIfAbsent|computeIfAbsent|computeIfPresent|compute|merge|getOrDefault|replace)|Map#(of|entry)|(Linked)?(Hash)?Set#(add|contains|remove)|Hashtable#(put|get|containsKey|remove))\(/
+  @equal ~r/^java\.util\.(Objects#equals|((Abstract)?(Collection|List|Set)|ArrayList|LinkedList|Vector|ArrayDeque|Queue|Deque|concurrent\.CopyOnWriteArray(List|Set))#(contains|indexOf|lastIndexOf|remove))\(/
+  @sorted ~r/^java\.util\.(TreeMap|SortedMap|NavigableMap|concurrent\.ConcurrentSkipListMap)#(put|get|containsKey|remove|putIfAbsent|computeIfAbsent|floorKey|ceilingKey)\(|^java\.util\.(TreeSet|SortedSet|NavigableSet|PriorityQueue|concurrent\.(ConcurrentSkipListSet|PriorityBlockingQueue))#(add|offer|contains|remove)\(/
+  @sorts ~r/^java\.util\.(Collections#(sort|min|max)\(Ljava\/util\/(List|Collection);\)|Arrays#(sort|parallelSort)\(\[Ljava\/lang\/Object;\)|stream\.Stream#sorted\(\))/
+  @messages ~w(getMessage getLocalizedMessage toString printStackTrace)
+
+  @to_string [{"toString", "()Ljava/lang/String;"}]
+  @equals [{"equals", "(Ljava/lang/Object;)Z"}]
+  @hash [{"hashCode", "()I"}]
+  @compare [{"compareTo", nil}]
+  @writes [
+    {"writeObject", "(Ljava/io/ObjectOutputStream;)V"},
+    {"writeExternal", "(Ljava/io/ObjectOutput;)V"},
+    {"writeReplace", "()Ljava/lang/Object;"}
+  ]
+  @reads [
+    {"readObject", "(Ljava/io/ObjectInputStream;)V"},
+    {"readExternal", "(Ljava/io/ObjectInput;)V"},
+    {"readResolve", "()Ljava/lang/Object;"}
+  ]
+
+  # What calls of the platform run, and on which of the objects they get.
+  @runs [
+    {@text, :all, @to_string},
+    {@hashed, :first, @hash ++ @equals},
+    {@equal, :first, @equals},
+    {~r/^java\.util\.Objects#hash/, :all, @hash},
+    {@sorts, :elements, @compare},
+    {~r/^java\.io\.Object(Output|OutputStream)#writeObject\(/, :first, @writes},
+    {~r/^java\.io\.Object(Input|InputStream)#readObject\(/, :result, @reads}
+  ]
+
+  @typedoc """
+  A method that Java runs at a node, and whether a method that overrides
+  it may run instead.
+  """
+  @type implied :: {Hierarchy.ref(), dispatch? :: boolean()}
+
+  @doc """
+  The classes with the methods that Java runs at the nodes of their control
+  flows, as `"implied"` (`t:implied/0`). `resolved` has what each reference
+  resolves to, as `SdmapJavaArchive.Hierarchy.resolve/2` gives it. Nodes
+  lose their `"cast"` (see `SdmapJavaArchive.ControlFlow`).
+  """
+  @spec mark([class], %{Hierarchy.ref() => term()}, Hierarchy.t()) :: [class]
+        when class: %{:name => String.t(), :methods => [map()], optional(atom()) => term()}
+  def mark(classes, resolved, hierarchy) do
+    by_name = Map.new(classes, &{&1.name, &1})
+    methods = for c <- classes, m <- c.methods, into: %{}, do: {{c.name, m.name, m.descriptor}, m}
+
+    ctx = %{
+      classes: by_name,
+      methods: methods,
+      hierarchy: hierarchy,
+      resolved: resolved,
+      supers: Map.new(classes, &{&1.name, &1.super})
+    }
+
+    ran = for {ref, m} <- methods, into: %{}, do: {ref, implied(ref, nodes(m), ctx)}
+    acts = for {ref, m} <- methods, Enum.any?(nodes(m), &acts?(&1, ctx)), do: ref
+    calls = calls(ran, ctx)
+    callers = callers(calls ++ overrides(hierarchy))
+    # The two differ for static initializers only (see `overrides/1`).
+    acting = acts |> reaching(callers) |> Map.reject(&initializer?(elem(&1, 0)))
+    starts = acts |> reaching(callers(calls)) |> Map.filter(&initializer?(elem(&1, 0)))
+    acting = Map.merge(acting, starts)
+    messages = messages(acting, callers, ctx)
+
+    for class <- classes do
+      methods =
+        for m <- class.methods do
+          ref = {class.name, m.name, m.descriptor}
+          with_implied(m, ran[ref], caught(m, messages, ctx), acting)
+        end
+
+      %{class | methods: methods}
+    end
+  end
+
+  defp with_implied(%{control_flow: %{"nodes" => nodes} = flow} = method, ran, caught, acting) do
+    {nodes, _seen} =
+      nodes
+      |> Enum.with_index()
+      |> Enum.map_reduce(MapSet.new(), fn {node, i}, seen ->
+        found =
+          for {ref, _dispatch?} = to <- Map.get(ran, i, []) ++ Map.get(caught, i, []),
+              is_map_key(acting, ref),
+              not initializer?(ref) or ref not in seen,
+              uniq: true,
+              do: to
+
+        node = Map.delete(node, "cast")
+
+        {if(found == [], do: node, else: Map.put(node, "implied", found)),
+         for({ref, _} <- found, initializer?(ref), into: seen, do: ref)}
+      end)
+
+    %{method | control_flow: %{flow | "nodes" => nodes}}
+  end
+
+  defp with_implied(method, _ran, _caught, _acting), do: method
+
+  defp initializer?({_class, name, _descriptor}), do: name == "<clinit>"
+
+  defp nodes(%{control_flow: %{"nodes" => nodes}}), do: nodes
+  defp nodes(_method), do: []
+
+  ## What has an effect
+
+  # Whether a node calls code outside the source that has an effect.
+  defp acts?(%{"method" => key} = node, ctx) when is_binary(key) do
+    not quiet?(node, key) and
+      case ref(key) do
+        {class, _, _} = ref -> not is_map_key(ctx.classes, class) or outside?(ctx.resolved[ref])
+        nil -> false
+      end
+  end
+
+  defp acts?(_node, _ctx), do: false
+
+  defp outside?({:ok, _}), do: false
+  defp outside?(_), do: true
+
+  defp quiet?(node, key) do
+    cond do
+      String.contains?(key, "#<init>") -> not (key =~ @opens)
+      String.starts_with?(key, @effects) -> false
+      node["indirect"] == true -> true
+      true -> String.starts_with?(key, @quiet_packages) or key =~ @quiet
+    end
+  end
+
+  # The calls of all methods and what Java runs, each as the method called
+  # and its caller. Of static initializers, only another one counts as a
+  # caller: which code is the first to use a class is chance.
+  defp calls(ran, ctx) do
+    calls =
+      for {from, m} <- ctx.methods,
+          %{"method" => key} when is_binary(key) <- nodes(m),
+          {:ok, to} <- [ctx.resolved[ref(key)]],
+          do: {to, from}
+
+    implied =
+      for {from, at} <- ran,
+          {_i, all} <- at,
+          {to, _dispatch?} <- all,
+          initializer?(from) or not initializer?(to),
+          do: {to, from}
+
+    calls ++ implied
+  end
+
+  # A call may run each method that overrides the one it names. For static
+  # initializers this does not count: they work on objects that they make.
+  defp overrides(hierarchy),
+    do: for({over, base, _via, _kind} <- Hierarchy.overrides(hierarchy), do: {over, base})
+
+  defp callers(calls), do: Enum.group_by(calls, &elem(&1, 0), &elem(&1, 1))
+
+  defp reaching(from, callers), do: reaching(from, callers, %{})
+
+  defp reaching([], _callers, seen), do: seen
+
+  defp reaching([ref | rest], callers, seen) do
+    if is_map_key(seen, ref),
+      do: reaching(rest, callers, seen),
+      else: reaching(Map.get(callers, ref, []) ++ rest, callers, Map.put(seen, ref, true))
+  end
+
+  ## What Java runs at each node
+
+  defp implied({class, _, _} = self, nodes, ctx) do
+    at = %{self: self, class: class, nodes: List.to_tuple(nodes), ctx: ctx}
+
+    for {node, i} <- Enum.with_index(nodes),
+        found = initialized(node, at) ++ joined(node, at) ++ called(node, at),
+        found != [],
+        into: %{},
+        do: {i, found |> Enum.uniq() |> Enum.reject(&(elem(&1, 0) == self))}
+  end
+
+  # The static initializers of the classes that a node uses.
+  defp initialized(node, at) do
+    named = if node["kind"] == "create", do: [node["class"]], else: static_call(node, at.ctx)
+    read = [node["on"], node["from"], node["value"]] |> statics() |> Enum.map(&owner/1)
+
+    for class <- named ++ read,
+        super <- chain(class, at.ctx),
+        super not in chain(at.class, at.ctx),
+        ref = {super, "<clinit>", "()V"},
+        is_map_key(at.ctx.methods, ref),
+        do: {ref, false}
+  end
+
+  defp static_call(%{"method" => key}, ctx) when is_binary(key) do
+    with {:ok, {class, _, _} = to} <- ctx.resolved[ref(key)],
+         %{access: access} <- ctx.methods[to],
+         true <- "static" in access,
+         do: [class],
+         else: (_ -> [])
+  end
+
+  defp static_call(_node, _ctx), do: []
+
+  defp statics(%{"static" => key}), do: [key]
+  defp statics(%{} = value), do: value |> Map.values() |> statics()
+  defp statics(values) when is_list(values), do: Enum.flat_map(values, &statics/1)
+  defp statics(_value), do: []
+
+  defp owner(key), do: key |> String.split("#") |> hd()
+
+  # `"" + order`: a text that the code computes from objects.
+  defp joined(node, at) do
+    texts =
+      for {%{"computed" => values}, type} <- typed(node, at),
+          type in ["java.lang.String", "java.lang.CharSequence", "java.lang.Object"],
+          do: values
+
+    texts |> List.flatten() |> run(@to_string, at)
+  end
+
+  # The values that a node takes, each with the type that is declared for it.
+  defp typed(%{"kind" => "return", "value" => value}, %{self: {_, _, descriptor}}),
+    do: [{value, returns(descriptor)}]
+
+  defp typed(%{"kind" => "write", "value" => value} = node, at),
+    do: [{value, field(node["class"], node["field"], at.ctx)}]
+
+  defp typed(%{"method" => key, "from" => from}, _at) when is_binary(key) and is_list(from),
+    do: Enum.zip(from, parameters(key))
+
+  defp typed(_node, _at), do: []
+
+  # What a call of the platform runs on the objects that it gets.
+  defp called(%{"kind" => "call", "method" => "java." <> _ = key} = node, at)
+       when not is_map_key(node, "lambda") do
+    values =
+      Enum.flat_map(typed(node, at), fn
+        {%{"computed" => values}, type} -> if String.ends_with?(type, "[]"), do: values, else: []
+        {value, _type} -> [value]
+      end)
+
+    compared = compared?(key, node["on"], at)
+
+    case Enum.find(@runs, fn {calls, _gets, _methods} -> key =~ calls end) do
+      _ when compared -> values |> Enum.take(1) |> run(@compare, at)
+      {_calls, gets, methods} -> node |> objects(gets, values, at) |> run(methods, at)
+      nil -> []
+    end
+  end
+
+  defp called(_node, _at), do: []
+
+  defp objects(_node, :all, values, _at), do: values
+  defp objects(_node, :first, values, _at), do: Enum.take(values, 1)
+  defp objects(node, :result, _values, _at), do: [node]
+
+  defp objects(node, :elements, values, at),
+    do: Enum.flat_map([node["on"] | Enum.take(values, 1)], &elements(&1, at))
+
+  # A sorted collection, also in a variable of a wider type. One that the
+  # method makes with a `Comparator` or from another collection does not count.
+  defp compared?(key, %{"node" => i}, at) do
+    case elem(at.nodes, i) do
+      %{"kind" => "create", "class" => class} = made ->
+        not is_map_key(made, "from") and String.replace(key, ~r/^[^#]+/, class) =~ @sorted
+
+      _ ->
+        key =~ @sorted
+    end
+  end
+
+  defp compared?(key, _on, _at), do: key =~ @sorted
+
+  defp run(values, methods, at) do
+    for value <- values,
+        {type, exact?} <- types(value, at, @max_depth),
+        {name, descriptor} <- methods,
+        ref = found(chain(erased(type), at.ctx), name, descriptor, at.ctx),
+        ref != nil,
+        do: {ref, not exact? and Hierarchy.overridable?(at.ctx.hierarchy, ref)}
+  end
+
+  # The nearest method of the name in a class and those above it.
+  defp found(chain, name, descriptor, ctx) do
+    methods = for class <- chain, m <- ctx.classes[class].methods, m.name == name, do: {class, m}
+
+    with {class, m} <-
+           Enum.find(methods, fn {_, m} ->
+             m.descriptor == descriptor or compares?(m, descriptor)
+           end),
+         do: {class, name, m.descriptor}
+  end
+
+  # `compareTo` of any class.
+  defp compares?(method, descriptor),
+    do:
+      descriptor == nil and method.descriptor =~ ~r/^\([^;]+;\)I$/ and
+        "bridge" not in method.access
+
+  # A class of the source and its super classes there.
+  defp chain(class, ctx, depth \\ 0) do
+    case ctx.classes[class] do
+      %{super: super} when depth < 64 -> [class | chain(super, ctx, depth + 1)]
+      _ -> []
+    end
+  end
+
+  ## The types of values
+
+  # The types that a value may have, each with whether it is exactly that.
+  defp types(_value, _at, 0), do: []
+  defp types(%{"this" => true}, at, _depth), do: [{at.class, false}]
+  defp types(%{"one_of" => values}, at, d), do: Enum.flat_map(values, &types(&1, at, d - 1))
+  defp types(%{"node" => i}, at, depth), do: types(elem(at.nodes, i), at, depth - 1)
+  defp types(%{"kind" => "create", "class" => class}, _at, _depth), do: [{class, true}]
+  defp types(%{"cast" => type}, _at, _depth), do: [{type, false}]
+
+  defp types(%{"parameter" => n}, at, _depth) do
+    {_, _, descriptor} = at.self
+    parameters = parameters(descriptor)
+
+    generic =
+      case at.ctx.methods[at.self] do
+        %{signature: %{parameters: g}} when length(g) == length(parameters) -> g
+        _ -> parameters
+      end
+
+    for type <- [Enum.at(generic, n)], type != nil, do: {type, false}
+  end
+
+  defp types(%{"kind" => "call", "method" => key} = node, at, depth) when is_binary(key) do
+    with {:ok, to} <- at.ctx.resolved[ref(key)],
+         %{signature: %{returns: type}} when is_binary(type) <- at.ctx.methods[to],
+         do: [{type, false}],
+         else: (_ -> given(returns(key), node["on"], at, depth - 1))
+  end
+
+  defp types(%{"static" => key}, at, _depth) do
+    [class, name] = String.split(key, "#", parts: 2)
+    [{field(class, name, at.ctx), false}]
+  end
+
+  defp types(%{"field" => name, "of" => of}, at, depth) do
+    for {type, _exact?} <- types(of, at, depth - 1),
+        do: {field(erased(type), name, at.ctx), false}
+  end
+
+  defp types(_value, _at, _depth), do: []
+
+  # `orders.get(0)`: what the declared type of `orders` says.
+  defp given("java.lang.Object", on, at, depth) do
+    for {type, _exact?} <- types(on, at, depth), element = element(type), do: {element, false}
+  end
+
+  defp given(type, _on, _at, _depth), do: [{type, false}]
+
+  # The objects in a collection, an array or a stream: those that the
+  # method puts there, else one of the declared type.
+  defp elements(%{"node" => i} = value, at) do
+    node = elem(at.nodes, i)
+
+    given =
+      case node do
+        %{"kind" => "create", "from" => from} ->
+          Enum.flat_map(from, &elements(&1, at))
+
+        %{"objects" => objects} ->
+          objects
+
+        %{"method" => "java.util.Arrays#asList(" <> _, "from" => from} ->
+          parts(from)
+
+        %{"method" => "java.util." <> _, "on" => on} ->
+          if on != value, do: elements(on, at), else: []
+
+        _ ->
+          []
+      end
+
+    added =
+      for %{"on" => ^value, "method" => key, "from" => [object]} <- Tuple.to_list(at.nodes),
+          key =~ ~r/^java\.util\.\w+#(add|addFirst|addLast|offer|push)\(/,
+          do: object
+
+    given ++ added ++ declared(value, at)
+  end
+
+  defp elements(%{"computed" => values}, _at), do: values
+  defp elements(value, at), do: declared(value, at)
+
+  defp declared(value, at) do
+    for {type, _exact?} <- types(value, at, @max_depth),
+        element = element(type),
+        do: %{"cast" => element}
+  end
+
+  defp element(type) do
+    case Regex.run(
+           ~r/^java\.util\.[\w.]+<(?:.*, )?(?:\? extends )?([^,<>? ]+)>$|^(.+)\[\]$/,
+           type || ""
+         ) do
+      [_, element] -> element
+      [_, "", element] -> element
+      nil -> nil
+    end
+  end
+
+  defp parts(values), do: Enum.flat_map(values, &(&1["computed"] || [&1]))
+
+  defp erased(nil), do: nil
+  defp erased(type), do: type |> String.split("<", parts: 2) |> hd()
+
+  defp field(class, name, ctx) do
+    fields = for owner <- chain(class, ctx), f <- ctx.classes[owner].fields, f.name == name, do: f
+
+    case fields do
+      [f | _] -> f.signature || field_type(f.descriptor)
+      [] -> nil
+    end
+  end
+
+  defp field_type(descriptor) do
+    case Descriptor.field(descriptor) do
+      {:ok, type} -> type
+      :error -> nil
+    end
+  end
+
+  defp parameters(key), do: elem(descriptor(key), 0)
+  defp returns(key), do: elem(descriptor(key), 1)
+
+  defp descriptor(key) do
+    [_, rest] = String.split(key, "(", parts: 2)
+
+    case Descriptor.method("(" <> rest) do
+      {:ok, types} -> types
+      :error -> {[], nil}
+    end
+  end
+
+  defp ref(key) do
+    with [class, rest] <- String.split(key, "#", parts: 2),
+         [name, args] <- String.split(rest, "(", parts: 2),
+         do: {class, name, "(" <> args},
+         else: (_ -> nil)
+  end
+
+  ## Exceptions
+
+  # The exceptions of the source whose message has an effect: each with the
+  # method and with the methods that may throw one.
+  defp messages(acting, callers, ctx) do
+    for {class, name, _} = ref <- acting |> Map.keys() |> Enum.sort(),
+        name in @messages,
+        exception?(class, ctx) do
+      creators =
+        for {from, m} <- ctx.methods, Enum.any?(nodes(m), &creates?(&1, class, ctx)), do: from
+
+      {ref, reaching(creators, callers)}
+    end
+  end
+
+  # A library names its exceptions like that.
+  defp exception?(class, ctx) do
+    top = class |> chain(ctx) |> List.last()
+    ctx.supers[top] =~ ~r/(Exception|Error|Throwable)$/
+  end
+
+  defp creates?(node, class, ctx),
+    do: node["kind"] == "create" and class in chain(node["class"], ctx)
+
+  # The messages that a handler asks for of what it caught.
+  defp caught(
+         %{control_flow: %{"nodes" => nodes, "regions" => [_ | _] = regions}},
+         [_ | _] = all,
+         ctx
+       ) do
+    at = List.to_tuple(nodes)
+
+    for {%{"on" => nil, "method" => key}, i} when is_binary(key) <- Enum.with_index(nodes),
+        {type, asked, _} <- [ref(key)],
+        asked in @messages,
+        found =
+          for(
+            {{class, name, _} = ref, throwers} <- all,
+            name in [asked, "getMessage"],
+            %{"exception" => ^type, "nodes" => inside} <- regions,
+            Exceptions.caught({:exactly, class}, type, ctx.supers) == :yes,
+            Enum.any?(inside, &throws?(elem(at, &1), class, throwers, ctx)),
+            uniq: true,
+            do: {ref, false}
+          ),
+        found != [],
+        into: %{},
+        do: {i, found}
+  end
+
+  defp caught(_method, _messages, _ctx), do: %{}
+
+  defp throws?(node, class, throwers, ctx) do
+    creates?(node, class, ctx) or
+      (is_binary(node["method"]) and
+         match?({:ok, to} when is_map_key(throwers, to), ctx.resolved[ref(node["method"])]))
+  end
+end
