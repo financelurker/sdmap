@@ -539,6 +539,79 @@ defmodule SdmapUml.SequenceTest do
            ]
   end
 
+  # A class of a JAR that two applications contain: it is in the map once
+  # and publishes to the channel of each, and each has a listener.
+  defp shared do
+    class = fn source, name ->
+      Element.new("unit", source, "q." <> name, name: name, attributes: %{"kind" => "class"})
+    end
+
+    method = fn class, name ->
+      Element.new("function", class.source, class.key <> "#" <> name,
+        name: name,
+        parent: class.id
+      )
+    end
+
+    contract = fn type, concept, tech, source, address ->
+      Element.new(type, source, SdmapSpec.Contract.key(tech, source, address),
+        name: address,
+        attributes: %{"contract" => SdmapSpec.Contract.attribute(concept, tech, source, address)}
+      )
+    end
+
+    module = class.("jar", "Module")
+    place = method.(module, "place()")
+
+    per_application =
+      for source <- ["app", "worker"] do
+        api = class.(source, String.capitalize(source) <> "Api")
+        entry = method.(api, "order()")
+        listener = class.(source, String.capitalize(source) <> "Listener")
+        heard = method.(listener, "heard()")
+        endpoint = contract.("operation", "call", "http", source, "POST /" <> source)
+        placed = contract.("channel", "message", "spring_event", source, "Placed")
+
+        {[api, entry, listener, heard, endpoint, placed],
+         [
+           Link.new("exposes", entry.id, endpoint.id),
+           Link.new("calls", entry.id, place.id, %{"order" => 0}),
+           Link.new("publishes", place.id, placed.id),
+           Link.new("listens", heard.id, placed.id)
+         ]}
+      end
+
+    {[module, place | Enum.flat_map(per_application, &elem(&1, 0))],
+     Enum.flat_map(per_application, &elem(&1, 1)), place}
+  end
+
+  test "code that two applications share publishes to the channel of the one the chain is in" do
+    {elements, links, place} = shared()
+    diagrams = Map.new(SdmapUml.sequences(elements, links, 5), &{List.last(&1.path), &1.text})
+
+    for {source, other} <- [{"app", "worker"}, {"worker", "app"}] do
+      text = diagrams["POST /" <> source]
+      assert text =~ "participant p4 as #{String.capitalize(source)}Listener\n"
+      refute text =~ String.capitalize(other) <> "Listener"
+
+      assert messages(text) == [
+               "p0->>p1: order#40;#41;",
+               "p1->>p2: place#40;#41;",
+               "p2-)p3: Placed",
+               "p3-)p4: heard#40;#41;"
+             ]
+    end
+
+    # Started from the shared code, the application is not known: both.
+    by_id = Map.new(elements, &{&1.id, &1})
+    crossings = Sequence.crossings(elements, links)
+    tree = Sequence.tree(place, 5, by_id, Sequence.calls(links), crossings)
+    assert tree |> Enum.map(& &1.contract.source) |> Enum.sort() == ["app", "worker"]
+
+    assert Map.new(crossings[place.id], &{&1.contract.source, &1.others}) ==
+             %{"app" => ["worker"], "worker" => ["app"]}
+  end
+
   test "a synchronous listener gets a synchronous message, and so does its channel" do
     {elements, links} = across()
 

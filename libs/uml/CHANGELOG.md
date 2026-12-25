@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Two different events whose classes have the same name stay two contracts
   of a component. A channel in several namespaces is one by its address,
   not by its name.
+- The sequence diagram of the code view (`SdmapUml.Sequence`) follows code
+  that several applications of one map share only in the application the
+  diagram starts in, as rule 9 of following a chain says. Before, a method
+  of a shared JAR published into the channel of every application, and
+  the diagram of one application showed the listeners of the others.
+  `crossings/2` gives each use the applications in which the method uses
+  another contract instead (`others`).
 - Class diagrams call only a `dataset` with the `shape` `table` a table, any
   other one a dataset.
 

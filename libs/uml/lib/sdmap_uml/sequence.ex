@@ -196,8 +196,10 @@ defmodule SdmapUml.Sequence do
   The contracts each method uses: a map from a method's id to the
   contracts it requests or publishes to, each with whether its messages
   are asynchronous, the methods that offer it, and the ids of those that
-  receive a message synchronously (all of them for a request), and the
-  clients the calls go through (`clients` of the links, sorted).
+  receive a message synchronously (all of them for a request), the
+  clients the calls go through (`clients` of the links, sorted), and the
+  applications in which the method uses another contract instead
+  (`others`, see `SdmapReach.others/2`).
   """
   @type crossings :: %{
           String.t() => [
@@ -206,7 +208,8 @@ defmodule SdmapUml.Sequence do
               async: boolean(),
               handlers: [SdmapSdk.Element.t()],
               synchronous: MapSet.t(String.t()),
-              clients: [String.t()]
+              clients: [String.t()],
+              others: [String.t()]
             }
           ]
         }
@@ -341,11 +344,16 @@ defmodule SdmapUml.Sequence do
 
     synchronous = synchronous_listeners(links, by_id, contract_id)
 
-    for l <- links,
-        Map.has_key?(@uses, l.type),
-        contract = by_id[l.to],
-        by_id[l.from] != nil and contract != nil,
-        reduce: %{} do
+    used =
+      for l <- links,
+          Map.has_key?(@uses, l.type),
+          contract = by_id[l.to],
+          by_id[l.from] != nil and contract != nil,
+          do: {l, contract}
+
+    steps = Enum.group_by(used, fn {l, _contract} -> l.from end)
+
+    for {l, contract} <- used, reduce: %{} do
       acc ->
         handlers =
           offered
@@ -359,6 +367,7 @@ defmodule SdmapUml.Sequence do
           contract
           |> crossing(@uses[l.type], handlers, listening)
           |> Map.put(:clients, Map.get(l.attributes, "clients", []))
+          |> Map.put(:others, SdmapReach.others(steps[l.from], contract))
 
         Map.update(acc, l.from, [use], &[use | &1])
     end
@@ -473,7 +482,18 @@ defmodule SdmapUml.Sequence do
           SdmapUml.Prepare.builders()
         ) :: [call()]
   def tree(method, depth, by_id, calls, crossings \\ %{}, dispatches \\ %{}, builders \\ %{}),
-    do: method |> cut_tree(depth, by_id, {calls, crossings, dispatches, builders, nil}) |> elem(0)
+    do:
+      method
+      |> cut_tree(depth, by_id, graph(method, calls, crossings, dispatches, builders, nil))
+      |> elem(0)
+
+  # What the expansion reads, and the application the chain is in: that
+  # of the element it starts from, then that of each contract it crosses.
+  # Code that several applications share is in the map once and uses the
+  # contract of each; in one of them it uses only that one's (`others` of
+  # a use, rule 9 of following a chain).
+  defp graph(start, calls, crossings, dispatches, builders, aspects),
+    do: {calls, crossings, dispatches, builders, aspects, start.source}
 
   # The tree and whether calls were left out to stay within the maximum.
   defp cut_tree(method, depth, by_id, graph) do
@@ -488,7 +508,7 @@ defmodule SdmapUml.Sequence do
          depth,
          path,
          by_id,
-         {_calls, crossings, _dispatches, _builders, _} = graph,
+         {_calls, crossings, _dispatches, _builders, _, home} = graph,
          count
        ) do
     {own, count} = expand_calls(id, depth, path, by_id, graph, count)
@@ -496,11 +516,13 @@ defmodule SdmapUml.Sequence do
     {crossed, count} =
       crossings
       |> Map.get(id, [])
+      |> Enum.reject(&(home in &1.others))
       |> Enum.reduce({[], count}, fn use, {acc, count} ->
         if count >= @max_messages do
           {acc, @max_messages + 1}
         else
-          {handlers, count} = handle(use.handlers, depth, path, by_id, graph, count + 1)
+          behind = put_elem(graph, 5, use.contract.source)
+          {handlers, count} = handle(use.handlers, depth, path, by_id, behind, count + 1)
           {frames, count} = leaving(use, depth, path, by_id, graph, count)
 
           crossed =
@@ -520,9 +542,9 @@ defmodule SdmapUml.Sequence do
   end
 
   # The frames round a call that leaves code (see `outgoing/2`).
-  defp leaving(_use, _depth, _path, _by_id, {_, _, _, _, nil}, count), do: {[], count}
+  defp leaving(_use, _depth, _path, _by_id, {_, _, _, _, nil, _}, count), do: {[], count}
 
-  defp leaving(use, depth, path, by_id, {_, _, _, _, aspects} = graph, count) do
+  defp leaving(use, depth, path, by_id, {_, _, _, _, aspects, _} = graph, count) do
     # The clients' frames are outside those of the contract, whatever
     # their stages.
     {contract, clients} =
@@ -573,7 +595,7 @@ defmodule SdmapUml.Sequence do
          depth,
          path,
          by_id,
-         {calls, crossings, dispatches, builders, _} = graph,
+         {calls, crossings, dispatches, builders, _, _} = graph,
          count
        ) do
     calls
@@ -664,9 +686,10 @@ defmodule SdmapUml.Sequence do
 
   # The frames of what intercepts a call of node.method from caller (nil
   # when not called from code), with the calls of the code that does.
-  defp framed(node, _caller, _depth, _path, _by_id, {_, _, _, _, nil}, count), do: {node, count}
+  defp framed(node, _caller, _depth, _path, _by_id, {_, _, _, _, nil, _}, count),
+    do: {node, count}
 
-  defp framed(node, caller, depth, path, by_id, {_, _, _, _, aspects} = graph, count) do
+  defp framed(node, caller, depth, path, by_id, {_, _, _, _, aspects, _} = graph, count) do
     callee_class = class_id(node.method, by_id)
     caller_class = caller && class_id(caller, by_id)
 
@@ -697,10 +720,10 @@ defmodule SdmapUml.Sequence do
 
   # The callback frames round a dispatched call, such as of a repository
   # method that a framework implements.
-  defp called_callbacks(_called, _depth, _path, _by_id, {_, _, _, _, nil}, count),
+  defp called_callbacks(_called, _depth, _path, _by_id, {_, _, _, _, nil, _}, count),
     do: {[], count}
 
-  defp called_callbacks(called, depth, path, by_id, {_, _, _, _, aspects} = graph, count),
+  defp called_callbacks(called, depth, path, by_id, {_, _, _, _, aspects, _} = graph, count),
     do: callback_frames(callbacks_of(aspects, called.id), depth, path, by_id, graph, count)
 
   # Frames of the callbacks round a call, inside those of what intercepts
@@ -822,7 +845,7 @@ defmodule SdmapUml.Sequence do
         builders \\ %{},
         aspects \\ nil
       ) do
-    graph = {entry_calls(calls, entry), crossings, dispatches, builders, aspects}
+    graph = graph(element, entry_calls(calls, entry), crossings, dispatches, builders, aspects)
     {tree, cut?} = cut_tree(method, depth, by_id, graph)
     {entry_frames, _} = entry_frames(element, method, depth, by_id, graph)
     first = class_of(method, by_id)
@@ -882,7 +905,7 @@ defmodule SdmapUml.Sequence do
         builders \\ %{},
         aspects \\ nil
       ) do
-    graph = {entry_calls(calls, entry), crossings, dispatches, builders, aspects}
+    graph = graph(element, entry_calls(calls, entry), crossings, dispatches, builders, aspects)
     {tree, _cut?} = cut_tree(method, depth, by_id, graph)
     {entry_frames, _} = entry_frames(element, method, depth, by_id, graph)
     called = called([%{method: method, calls: tree, frames: entry_frames}])
@@ -901,9 +924,9 @@ defmodule SdmapUml.Sequence do
 
   # The frames round the whole diagram: what intercepts the entry method
   # and the entry element (with side "in").
-  defp entry_frames(_element, _method, _depth, _by_id, {_, _, _, _, nil}), do: {[], 0}
+  defp entry_frames(_element, _method, _depth, _by_id, {_, _, _, _, nil, _}), do: {[], 0}
 
-  defp entry_frames(element, method, depth, by_id, {_, _, _, _, aspects} = graph) do
+  defp entry_frames(element, method, depth, by_id, {_, _, _, _, aspects, _} = graph) do
     interceptors = interceptors(aspects)
     contract = element.id |> interceptors.() |> Enum.filter(&(&1.attributes["side"] == "in"))
     links = interceptors.(method.id) ++ contract
