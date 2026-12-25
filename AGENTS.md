@@ -41,6 +41,18 @@ CLI bundles plugins and libraries. Siblings are declared with
 - Analyzed artifacts are untrusted: parse them, never execute or load them.
 - Outputs know no language or framework: an analyzer marks what code does in
   the words of the specification. `mix sdmap.check.neutral` checks this.
+- Analysis logic lives in the deepest shared layer where it is technically
+  viable and makes sense. What holds for a whole language or format (in
+  Java: lambdas, branches, return values, fields, collections, dispatch)
+  belongs in a library that every analyzer uses; a plugin for one
+  technology keeps only what is specific to that technology. Before you add
+  a case to one analyzer, ask who else meets it, and look for an existing
+  implementation to extend instead of writing a second one.
+- A change to what one output shows (the web map, the CLI, Markdown, a
+  diagram) is made where every output of SDMap gets it, such as shortening
+  names in `libs/uml` or the core instead of in one command. Check each
+  output for the same content before the change counts as done; what can
+  only hold for one of them says why.
 - Code, comments, docs and commits are in English.
 - Every source file starts with an SPDX header matching its folder (table
   above); files without comment syntax are annotated in `REUSE.toml`.
