@@ -32,17 +32,21 @@ defmodule SdmapJar.Handed do
       `Loader.get()`. The method gets a plain `calls` link, and the node
       names the method of the class.
 
-    * **Kept in a field.** A call that names a method of a library type
-      and is made on a field of `this`, or on what calls on the field
-      give, where the code of the source keeps lambdas or method
-      references that implement the method (see `SdmapJar.Kept`):
-      `handlers.get(key).accept(event)` calls what
-      `handlers.put(key, this::first)` puts there. With one, the method
-      gets a plain `calls` link and the node names its code; with
-      several, which one runs is not known, so each gets a link with
-      `handed: true` and the node names them as `handed`.
-
-  Where an object comes from a parameter or a call, it is not followed.
+    * **Kept.** A call that names a method of a library type and is made
+      on a field, on what calls on the field give, or on what a method of
+      the source returns, where the code of the source keeps lambdas,
+      method references or objects that implement the method (see
+      `SdmapJar.Kept`): `handlers.get(key).accept(event)` calls what
+      `handlers.put(key, this::first)` or `handlers.put(key, new Audit())`
+      puts there. With one, the method gets a plain `calls` link and the
+      node names its code; with several, which one runs is not known, so
+      each gets a link with `handed: true` and the node names them as
+      `handed`. The same holds for each element of a field that a library
+      hands to a lambda or method reference (`tasks.forEach(Runnable::run)`).
+    * **Passed to a method that calls it.** `run(new Task())` with
+      `void run(Runnable task) { task.run(); }`: the method that passes the
+      object gets a link with `handed: true` to `Task.run()`, as it has
+      one to a lambda that it passes.
   """
 
   alias SdmapJar.Kept
@@ -94,16 +98,30 @@ defmodule SdmapJar.Handed do
     objects = objects(node, ctx)
 
     with [_ | _] <- objects,
-         {_class, _name, _descriptor} = ref <- ref(key),
-         true <- outside?(ctx.hierarchy, ref) do
+         {_class, _name, _descriptor} = ref <- ref(key) do
       on = for {:on, class, :created} <- objects, do: class
-      called(node, ref, on, objects, ctx.hierarchy)
+
+      if outside?(ctx.hierarchy, ref),
+        do: called(node, ref, on, objects, ctx.hierarchy),
+        else: passed(node, objects, ctx)
     else
       _ -> {node, []}
     end
   end
 
   defp step(node, _ctx), do: {node, []}
+
+  # Objects that the method creates and passes to one that calls them.
+  defp passed(%{"method" => key} = node, objects, ctx) do
+    all =
+      for {at, class, :created} when is_integer(at) <- objects,
+          signature <- Kept.parameter_calls(ctx.kept, key, at),
+          target <- Kept.method(ctx.hierarchy, class, signature),
+          uniq: true,
+          do: target
+
+    if all == [], do: {node, []}, else: possible(node, all)
+  end
 
   # A call through a library type on an object of a class that has the
   # method, else a call that hands the object over.
@@ -148,13 +166,18 @@ defmodule SdmapJar.Handed do
     end
   end
 
-  # A call through a library type on what the class keeps in a field.
+  # A call through a library type on what the code keeps, or one that
+  # hands that to a lambda or a method reference.
   defp kept(%{"kind" => "call", "method" => key, "on" => on} = node, ctx)
        when is_binary(key) and not is_map_key(node, "lambda") do
-    with [_ | _] = all <- Kept.called(ctx.kept, elem(ctx.self, 0), on, key, ctx.nodes),
+    with %{} <- on,
          {_class, _name, _descriptor} = ref <- ref(key),
          true <- outside?(ctx.hierarchy, ref) do
-      reached(node, all)
+      case {Kept.called(ctx, on, ref), handed_on(node, ctx)} do
+        {[], []} -> {node, []}
+        {[], all} -> possible(node, all)
+        {all, _} -> reached(node, all)
+      end
     else
       _ -> {node, []}
     end
@@ -162,13 +185,30 @@ defmodule SdmapJar.Handed do
 
   defp kept(node, _ctx), do: {node, []}
 
-  # One kept lambda is the one called; of several, each may be.
+  # What the lambdas and method references that a call gets call on what
+  # it hands them: `tasks.forEach(Runnable::run)`, `tasks.forEach(t -> t.run())`.
+  defp handed_on(%{"on" => on} = node, ctx) do
+    for %{"node" => i} <- List.wrap(node["from"]),
+        i < tuple_size(ctx.nodes),
+        %{"lambda" => true, "method" => key} = lambda <- [elem(ctx.nodes, i)],
+        {class, name, descriptor} <- [ref(key)],
+        captured = length(List.wrap(lambda["from"])),
+        signature <- [name <> descriptor | Kept.parameter_calls(ctx.kept, key, captured)],
+        [name, args] = String.split(signature, "(", parts: 2),
+        target <- Kept.called(ctx, on, {class, name, "(" <> args}, :element),
+        uniq: true,
+        do: target
+  end
+
+  # One kept lambda or object is the one called; of several, each may be.
   defp reached(node, [{class, _, _} = to]) do
     platform = if String.starts_with?(class, "java."), do: [], else: ["standard_library"]
     {node |> Map.drop(platform) |> Map.put("method", key(to)), [{to, :called}]}
   end
 
-  defp reached(node, all),
+  defp reached(node, all), do: possible(node, all)
+
+  defp possible(node, all),
     do: {Map.put(node, "handed", Enum.map(all, &key/1)), Enum.map(all, &{&1, :handed})}
 
   # A method that reads or sets a property, by the convention of its name.

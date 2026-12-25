@@ -865,7 +865,7 @@ defmodule SdmapJar.Analyzer do
   # The elements of the methods with code, their control flows resolved,
   # and the calls that methods gain (see SdmapJar.Handed) beyond their own.
   defp own_methods(source, classes, {resolved, method_calls, hierarchy}, class_elements, chains) do
-    kept = Kept.lambdas(classes, hierarchy)
+    kept = Kept.read(classes, hierarchy)
 
     for class <- classes, method <- class.methods, reduce: {%{}, %{}} do
       {elements, gained} ->

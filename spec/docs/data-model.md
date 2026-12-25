@@ -1468,14 +1468,18 @@ plain call of the method of the class: the link and the node lead
 there, without `handed`.
 
 A call that names a method of a type outside the map and is made on a
-field of the object, or on what calls on the field give
-(`handlers.get(key)`), reaches the lambdas and method references that
-the code of the source keeps in the field, where they implement the
-method and lead to a method of the source:
+field, on what calls on the field give (`handlers.get(key)`), or on what
+a method of the source returns, reaches the lambdas, method references
+and objects that the code of the source keeps there, where they implement
+the method and lead to a method of the source:
 `handlers.get(key).accept(event)` calls what
-`handlers.put(key, this::first)` puts there. One is a plain call like
-the one above. Of several, the code does not tell which one runs: each
-gets a link with `handed: true`, and the node lists them as `handed`.
+`handlers.put(key, this::first)` or `handlers.put(key, new Audit())`
+puts there. One is a plain call like the one above. Of several, the code
+does not tell which one runs: each gets a link with `handed: true`, and
+the node lists them as `handed`. The elements of a field that a call
+hands to a lambda (`tasks.forEach(t -> t.run())`), and an object that a
+method creates and passes to a method of the source that calls it
+through a type outside the map, get such links too.
 
 ### Overriding and implementing
 

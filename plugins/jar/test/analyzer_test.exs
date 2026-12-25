@@ -1194,6 +1194,41 @@ defmodule SdmapJar.AnalyzerTest do
       assert node_of(c, all, "java.lang.Runnable#run()V")["handed"] == [step, second]
     end
 
+    test "a call reaches the objects and lambdas that the code keeps behind types of the JDK" do
+      c = handed_app()
+      plans = "io.sdmap.handed.Plans#"
+      batch = "io.sdmap.handed.Plans$Batch#run()V"
+      steps = ["io.sdmap.handed.Plans$Step#lambda$static$0(Lio/sdmap/handed/Store;)V"]
+      steps = ["io.sdmap.handed.Store#open()V" | steps]
+
+      # Only what a call gains: neither constructors nor lambdas it makes.
+      reached = fn method ->
+        for {to, a} <- calls_of(c, plans <> method),
+            not (to =~ "<init>" or to =~ "Plans#"),
+            do: {to, a["handed"] == true}
+      end
+
+      assert reached.("field()Ljava/lang/String;") ==
+               [{"io.sdmap.handed.Loader#get()Ljava/lang/Object;", false}]
+
+      assert reached.("map()V") == [{@task_run, false}]
+      assert reached.("each()V") == [{batch, true}]
+      assert reached.("eachByLambda()V") == [{batch, true}]
+      # The list is asked, not what is in it.
+      assert reached.("none()Z") == []
+
+      # A constant of an enum, by its field and by a getter.
+      assert Enum.sort(reached.("constant()V")) == Enum.sort(for s <- steps, do: {s, true})
+      getter = {"io.sdmap.handed.Plans$Step#action()Ljava/util/function/Consumer;", false}
+
+      assert Enum.sort(reached.("getter()V")) ==
+               Enum.sort([getter | for(s <- steps, do: {s, true})])
+
+      # What a method returns, and what one that is given an object calls.
+      assert reached.("returned()V") == [{@task_run, false}]
+      assert reached.("passed()V") == [{@task_run, true}]
+    end
+
     test "a call that another source of the map resolves hands nothing over" do
       function = fn source, key, nodes ->
         Element.new("function", source, key,
