@@ -87,7 +87,7 @@ defmodule SdmapCliNewLanguageTest.Analyzer do
 
     operation =
       element("operation", "pigeon shop.v1.Orders/Place", artifact,
-        name: "shop.v1.Orders/Place",
+        name: "Orders/Place",
         contract: Contract.attribute("call", "pigeon", nil, "shop.v1.Orders/Place"),
         short_name: "Orders/Place",
         shown_in: "Pigeon post"
@@ -258,12 +258,12 @@ defmodule SdmapCliNewLanguageTest do
     {0, sequence, _} =
       SdmapCli.Diagram.run(
         "sequence",
-        "shop.v1.Orders/Place",
+        "Orders/Place",
         [config: config],
         @plugins
       )
 
-    assert sequence =~ "p0->>p1: shop.v1.Orders/Place"
+    assert sequence =~ "p0->>p1: Orders/Place"
     assert sequence =~ "orders #40;burrow#41;"
     assert_neutral(sequence)
   end

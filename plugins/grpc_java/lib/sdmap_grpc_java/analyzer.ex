@@ -758,7 +758,7 @@ defmodule SdmapGrpcJava.Analyzer do
 
   defp operation(artifact, ns, rpc) do
     Element.new("operation", artifact.source, Contract.key("grpc", ns, rpc.address),
-      name: rpc.address,
+      name: SdmapSdk.Grpc.names(rpc.address)["short_name"],
       parent: artifact.id,
       layers: ["grpc"],
       attributes:

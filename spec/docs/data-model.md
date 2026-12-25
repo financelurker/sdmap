@@ -122,7 +122,7 @@ attributes. All are optional.
 | Attribute | On | Meaning |
 |---|---|---|
 | `shape` | `dataset` | `table`: rows with the same columns. The attribute named after the technology then has the members `columns` (each with `name` and `type`), `primary_key`, `references` (names of other tables) and `schema_file`, as far as they are known, as [`sql`](technologies/sql.md) defines them. |
-| `short_name` | `operation` | The name to show where the full one is too long, such as `Greeter/Chat` for `io.sdmap.greeter.v1.Greeter/Chat`. The full `name` then says which operation it is without the namespace: a viewer shows operations of one technology and name in several namespaces as one. |
+| `short_name` | `operation` | The operation without the package of its service, such as `Greeter/Chat` for the address `io.sdmap.greeter.v1.Greeter/Chat`. It is the `name` of the operation where an analyzer names it short, and it marks the operations that a viewer shows as one when they have one technology and address in several namespaces. |
 | `shown_in` | `operation`, `data_type`, `library`, `component` | The name of the group in which to show the element, together with the others that have the same: the interface of an operation (`gRPC API`), the package of a data type (`JSON schemas`) or a library (`Erlang/OTP and Elixir`), the frame of a component that serves a technology (`gRPC`). Without it, a viewer makes a name of the technology. |
 
 A method whose call makes a request says so in the attribute of the
@@ -1687,10 +1687,13 @@ The **name** of a contract is short. An event or message that a class
 stands for is named after the class without its package (`OrderPlaced`,
 `AfterSaveEvent<Order>`), a table or a stored routine without its schema
 (`orders`), and a channel after its topic or queue (`shipments`), without
-the technology: the key and the `contract` attribute hold the package, the
-schema and the technology. A configuration source keeps the word for its
-kind (`env DB_URL`). Names are therefore not unique: tools tell contracts
-apart by their key or id.
+the technology. A call to another service is named after its method and
+path (`POST /payments`), without the service; a method of a remote service
+after its service and the method (`Greeter/Chat`), without the package; a
+configuration source after its variable, property or file (`DB_URL`),
+without the word for its kind. The key and the `contract` attribute hold
+the package, the schema, the service, the kind and the technology. Names
+are therefore not unique: tools tell contracts apart by their key or id.
 
 A contract whose namespace or address an analyzer derived from
 configuration values (see [Configuration values](#configuration-values))

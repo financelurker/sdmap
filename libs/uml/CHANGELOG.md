@@ -203,6 +203,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Diagrams show the name of the map for a configuration source and a
+  gRPC method; their own rules for both are removed. A gRPC method in
+  several namespaces is one by its address, and two methods of one name in
+  two packages show their packages.
 - Calls that prepare a message and calls into a client library are recognized
   by the attributes of the map (`builder`, `standard_library`), no longer
   by Java names.

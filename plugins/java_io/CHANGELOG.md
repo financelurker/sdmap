@@ -61,6 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An argument of a command is named without the word for its kind
+  (`verbose` instead of `argument verbose`). Keys, ids, links and the
+  attribute `contract` are unchanged.
 - A file belongs to the method that decides its path: if a method takes
   the path as a parameter, the link and its line are those of the caller
   that passes it, so that two callers of one helper no longer share their

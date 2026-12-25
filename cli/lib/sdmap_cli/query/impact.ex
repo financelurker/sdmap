@@ -298,28 +298,10 @@ defmodule SdmapCli.Query.Impact do
 
   @doc """
   The name of an element as `impact`, `path` and the sequence diagram show
-  it: the name of the map, for a contract without the technology and the
-  namespace that the stereotype and the key give, and a gRPC method
-  without the package of its service, as diagrams name it.
+  it: the name of the map.
   """
   @spec display(Element.t()) :: String.t()
-  def display(element) do
-    name =
-      case element.attributes["contract"] do
-        %{"technology" => t} = c when is_binary(t) ->
-          [t, c["namespace"]]
-          |> Enum.reject(&(&1 in [nil, "-"]))
-          |> Enum.reduce(
-            SdmapUml.Requests.contract_name(element),
-            &String.replace_prefix(&2, &1 <> " ", "")
-          )
-
-        _ ->
-          element.name
-      end
-
-    Query.text(name)
-  end
+  def display(element), do: Query.text(element.name)
 
   defp message?(element), do: SdmapSpec.Contract.concept(element.type) == "message"
 

@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A configuration source is named without the word for its kind
+  (`GREETER_HOME` instead of `env GREETER_HOME`, an argument of a command
+  by its name). Keys, ids, links and the attribute `contract` are
+  unchanged.
+
 ### Added
 
 - Configuration keys of an OTP release, as `config_property` elements

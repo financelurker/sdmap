@@ -113,7 +113,7 @@ defmodule SdmapBeamIo.AnalyzerTest do
 
     home = by_key["env sample GREETER_HOME"]
     assert home.type == "config_source"
-    assert home.name == "env GREETER_HOME"
+    assert home.name == "GREETER_HOME"
     assert home.layers == ["config"]
     assert home.attributes["env"] == %{"name" => "GREETER_HOME"}
 

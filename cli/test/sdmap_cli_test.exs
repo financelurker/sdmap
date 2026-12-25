@@ -985,7 +985,7 @@ defmodule SdmapCliTest do
     assert text =~
              ~r/rect .*\n  Note over p1,p3: TracingInterceptor.interceptCall around\n  p1->>p2: interceptCall/
 
-    assert text =~ "  p1->>p3: shop.orders.v1.OrderService/GetOrder\n  end"
+    assert text =~ "  p1->>p3: OrderService/GetOrder\n  end"
 
     # The same from the map as from the query index.
     dir |> Path.join("sdmap/cache/index-*") |> Path.wildcard() |> Enum.each(&File.rm_rf!/1)
@@ -1043,13 +1043,16 @@ defmodule SdmapCliTest do
     diagram = ["diagram", "sequence", method, "--view", "code", "--config", config]
     assert {0, text, _} = run(diagram)
 
-    assert text =~
-             "  Note over p1,p5: TracingInterceptor.intercept around\n  p1->>p2: intercept"
+    assert text =~ "  Note over p1,p4: AuthInterceptor.intercept around\n  p1->>p2: intercept"
+    assert text =~ "  Note over p1,p4: TimingInterceptor.intercept around\n  p1->>p3: intercept"
+    assert text =~ "  p1->>p4: POST /charges\n"
 
-    assert text =~ "  Note over p1,p5: AuthInterceptor.intercept around\n  p1->>p3: intercept"
-    assert text =~ "  Note over p1,p5: TimingInterceptor.intercept around\n  p1->>p4: intercept"
-    assert text =~ "  Note over p1,p6: AuthInterceptor.intercept around\n  p1->>p3: intercept"
-    assert text =~ "  Note over p1,p6: TimingInterceptor.intercept around\n  p1->>p4: intercept"
+    assert text =~
+             "  Note over p1,p6: TracingInterceptor.intercept around\n  p1->>p5: intercept"
+
+    assert text =~ "  Note over p1,p6: AuthInterceptor.intercept around\n  p1->>p2: intercept"
+    assert text =~ "  Note over p1,p6: TimingInterceptor.intercept around\n  p1->>p3: intercept"
+    assert text =~ "  p1->>p6: POST /events\n"
 
     # A Feign client runs the global CorrelationInterceptor, then the
     # lambda of its own configuration, then the interceptors named in

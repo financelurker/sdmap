@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An endpoint may be a default method of an interface that the controller
   implements (`@GetMapping default ...`). Before, it was missing.
 
+- More contracts have short names: an HTTP call to another service is
+  named after its method and path (`POST /payments` instead of
+  `payments POST /payments`), a gRPC method without the package of its
+  service (`Greeter/Chat`), a configuration source without the word for
+  its kind (`DB_HOST` instead of `env DB_HOST`). Keys, ids, links and the
+  attributes `contract` and `http` are unchanged.
 - Contracts have short names, as the specification asks: an event channel
   is named after its class without the package (`OrderPlaced`,
   `AfterSaveEvent<Order>` instead of `spring_event org.example.OrderPlaced`),

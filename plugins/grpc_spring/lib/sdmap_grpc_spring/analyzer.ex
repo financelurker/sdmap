@@ -542,7 +542,7 @@ defmodule SdmapGrpcSpring.Analyzer do
       |> Enum.sort_by(&{&1["part"], &1["key"], &1["file"], &1["profile"]})
 
     Element.new("operation", artifact.source, Contract.key("grpc", namespace, address),
-      name: address,
+      name: SdmapSdk.Grpc.names(address)["short_name"],
       parent: artifact.id,
       layers: ["grpc"],
       attributes:

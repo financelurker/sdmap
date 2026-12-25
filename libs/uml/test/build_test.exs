@@ -371,16 +371,19 @@ defmodule SdmapUml.BuildTest do
 
     env =
       element("config_source", "env shop DB_PASSWORD",
-        name: "env DB_PASSWORD",
+        name: "DB_PASSWORD",
         parent: a.id,
-        attributes: %{"secret" => true}
+        attributes: %{"secret" => true, "contract" => %{"technology" => "env"}}
       )
 
     tree =
       element("config_source", "file shop /etc/secrets/",
-        name: "file /etc/secrets/",
+        name: "/etc/secrets/",
         parent: a.id,
-        attributes: %{"file" => %{"path" => "/etc/secrets/", "config_tree" => true}}
+        attributes: %{
+          "file" => %{"path" => "/etc/secrets/", "config_tree" => true},
+          "contract" => %{"technology" => "file"}
+        }
       )
 
     key =
@@ -395,8 +398,8 @@ defmodule SdmapUml.BuildTest do
              find(root, "Environment")
 
     assert Enum.map(members, &{&1.name, &1.properties}) == [
-             {"env DB_PASSWORD", ["secret"]},
-             {"file /etc/secrets/", ["config tree"]}
+             {"DB_PASSWORD", ["secret"]},
+             {"/etc/secrets/", ["config tree"]}
            ]
 
     assert %Node{wide: true, attributes: [%{properties: ["required in default", "secret"]}]} =
@@ -408,7 +411,7 @@ defmodule SdmapUml.BuildTest do
 
     source = fn technology, address, extra ->
       element("config_source", technology <> " shop " <> address,
-        name: technology <> " " <> address,
+        name: address,
         parent: a.id,
         attributes:
           Map.merge(
@@ -437,6 +440,35 @@ defmodule SdmapUml.BuildTest do
              {[], "SERVER_PORT"},
              {["file"], "/etc/app/"},
              {["system property"], "user.home"}
+           ]
+  end
+
+  test "sources of one name and different kinds stay apart, told apart by their stereotype" do
+    a = element("artifact", "a.jar")
+
+    sources =
+      for {technology, extra} <- [
+            {"jvm_property", %{"stereotypes" => ["system property"]}},
+            {"file", %{}},
+            {"env", %{}}
+          ] do
+        element("config_source", technology <> " shop app.home",
+          name: "app.home",
+          parent: a.id,
+          attributes:
+            Map.put(extra, "contract", %{
+              "concept" => "configuration",
+              "technology" => technology
+            })
+        )
+      end
+
+    [root] = Build.build([a | sources], [])
+
+    assert Enum.map(find(root, "Environment").attributes, &{&1.stereotypes, &1.name}) == [
+             {[], "app.home"},
+             {["file"], "app.home"},
+             {["system property"], "app.home"}
            ]
   end
 
@@ -1271,7 +1303,7 @@ defmodule SdmapUml.BuildTest do
       env =
         element("config_source", "env - HOME",
           parent: owners.parent,
-          name: "env HOME",
+          name: "HOME",
           attributes: %{"contract" => %{"technology" => "env"}}
         )
 
@@ -1326,24 +1358,24 @@ defmodule SdmapUml.BuildTest do
       %{owners: owners} = ctx.ids
       find_m = Enum.find(ctx.elements, &(&1.name == "find()"))
 
-      operation = fn technology, namespace, name, more ->
-        element("operation", "#{technology} #{namespace} #{name}",
+      operation = fn technology, namespace, address, more ->
+        contract = %{"technology" => technology, "namespace" => namespace, "address" => address}
+
+        element("operation", "#{technology} #{namespace} #{address}",
           parent: owners.parent,
-          name: name,
-          attributes:
-            Map.merge(
-              %{"contract" => %{"technology" => technology, "namespace" => namespace}},
-              more
-            )
+          name: more["short_name"] || address,
+          attributes: Map.put(more, "contract", contract)
         )
       end
 
+      # As analyzers name them: without the package of the service.
       short = %{"short_name" => "Pricing/GetQuote"}
       shop = operation.("grpc", "shop", "g.v1.Pricing/GetQuote", short)
       staging = operation.("grpc", "shop-staging", "g.v1.Pricing/GetQuote", short)
+      other = operation.("grpc", "shop", "h.v1.Pricing/GetQuote", short)
       health_a = operation.("http", "a", "GET /health", %{})
       health_b = operation.("http", "b", "GET /health", %{})
-      ops = [shop, staging, health_a, health_b]
+      ops = [shop, staging, other, health_a, health_b]
       elements = (ctx.elements -- [ctx.ids.service]) ++ ops
       links = ctx.links ++ for(op <- ops, do: Link.new("requests", find_m.id, op.id))
 
@@ -1354,7 +1386,8 @@ defmodule SdmapUml.BuildTest do
                Enum.sort([
                  {"GET /health", health_a.id},
                  {"GET /health", health_b.id},
-                 {"Pricing/GetQuote", Enum.min([shop.id, staging.id])}
+                 {"Pricing/GetQuote", Enum.min([shop.id, staging.id])},
+                 {"Pricing/GetQuote", other.id}
                ])
     end
 
@@ -1517,6 +1550,29 @@ defmodule SdmapUml.BuildTest do
       grpc_api = Enum.find(root.children, &(&1.name == "gRPC API"))
       assert [%{name: "Greeter/SayHello"}] = grpc_api.operations
       refute Enum.any?(find(root, "HTTP API").operations, &(&1.element == grpc_op.id))
+    end
+
+    test "two served gRPC methods of one name show the packages of their services", ctx do
+      list = Enum.find(ctx.elements, &(&1.key == ctx.ids.owners.key <> "#list()"))
+
+      ops =
+        for address <- ["g.v1.Greeter/SayHello", "g.v2.Greeter/SayHello", "g.v2.Greeter/Wave"] do
+          element("operation", "grpc - " <> address,
+            parent: ctx.ids.bean.parent,
+            name: address |> String.split(".") |> List.last(),
+            attributes: %{
+              "contract" => %{"technology" => "grpc", "address" => address},
+              "short_name" => address |> String.split(".") |> List.last(),
+              "shown_in" => "gRPC API"
+            }
+          )
+        end
+
+      links = for(op <- ops, do: Link.new("exposes", list.id, op.id)) ++ ctx.links
+      [root] = Build.build(ctx.elements ++ ops, links)
+
+      assert Enum.map(find(root, "gRPC API").operations, & &1.name) ==
+               ["g.v1.Greeter/SayHello", "g.v2.Greeter/SayHello", "Greeter/Wave"]
     end
 
     test "the commands of a command line are the interface CLI, by their words", ctx do

@@ -378,7 +378,8 @@ defmodule SdmapGrpcJava.AnalyzerTest do
       assert op.type == "operation"
       assert op.layers == ["grpc"]
       assert %{"concept" => "call", "technology" => "grpc"} = op.attributes["contract"]
-      assert op.attributes["contract"]["address"] == op.name
+      assert op.attributes["contract"]["address"] |> String.ends_with?("." <> op.name)
+      assert op.attributes["short_name"] == op.name
     end
   end
 
@@ -611,11 +612,9 @@ defmodule SdmapGrpcJava.AnalyzerTest do
             l.type == "carries",
             do: {by_id[l.from].name, l.attributes["role"], by_id[l.to].key}
 
-      assert {"shop.orders.v1.OrderService/PlaceOrder", "request",
-              "grpc shop.orders.v1.PlaceOrderRequest"} in carries
+      assert {"OrderService/PlaceOrder", "request", "grpc shop.orders.v1.PlaceOrderRequest"} in carries
 
-      assert {"shop.orders.v1.OrderService/PlaceOrder", "response",
-              "grpc shop.orders.v1.PlaceOrderReply"} in carries
+      assert {"OrderService/PlaceOrder", "response", "grpc shop.orders.v1.PlaceOrderReply"} in carries
 
       operations = for e <- c.elements, e.type == "operation", do: e.id
       assert length(carries) == 2 * length(operations)

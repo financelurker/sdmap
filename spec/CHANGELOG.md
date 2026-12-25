@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the objects, not only the lambdas, that code keeps in a field, returns
   or passes on behind a type outside the map. The model and the schemas do
   not change.
+- The short `name` of a contract also holds for a call to another
+  service (`POST /payments`, without the service), a method of a remote
+  service (`Greeter/Chat`, without the package) and a configuration source
+  (`DB_URL`, without the word for its kind). `short_name` of an operation
+  can equal its `name`.
 - The `name` of a contract is short: an event or message without the
   package of its class, a table or stored routine without its schema, a
   channel without its technology. The key and the attribute `contract`

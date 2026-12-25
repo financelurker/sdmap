@@ -231,7 +231,7 @@ defmodule SdmapCliClientsTest do
 
     # The sequence names each call once: as its request, not in a note.
     assert {0, out, _} = run(["diagram", "sequence", @checkout, "--config", config])
-    assert out =~ "->>p2: shop.v1.Pricing/GetQuote"
+    assert out =~ "->>p2: Pricing/GetQuote"
     refute out =~ ~r/Note over p1: .*(getQuote|reserve)/
 
     # Impact names each method without the package of its service; the key
@@ -369,7 +369,7 @@ defmodule SdmapCliClientsTest do
     refute out =~ "no implementation in the map"
 
     assert {0, out, _} = run(["diagram", "sequence", report, "--config", config])
-    assert out =~ "p1->>p2: inventory GET /stock"
+    assert out =~ "p1->>p2: GET /stock"
     refute out =~ "condition unknown"
   end
 end
