@@ -22,5 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Tables and stored routines are named without their schema (`orders`
+  instead of `shop.orders`), as the specification asks of the name of a
+  contract. Keys, ids and the attributes `contract` and `sql` hold the
+  schema as before.
 - Renamed the Mix application `sdm_flyway` to `sdmap_flyway` and its modules from
   `SdmFlyway` to `SdmapFlyway`.

@@ -101,8 +101,8 @@ defmodule SdmapSpring.AnalyzerTest do
           do: {keys[l.from] |> String.split("(") |> hd(), l.type, keys[l.to]}
 
     assert Enum.sort(found) == [
-             {"all", "reads", "shop.orders"},
-             {"purge", "writes", "shop.orders"}
+             {"all", "reads", "orders"},
+             {"purge", "writes", "orders"}
            ]
   end
 
@@ -1285,10 +1285,18 @@ defmodule SdmapSpring.AnalyzerTest do
           do: {from, to, Map.delete(attributes, "lines")}
     end
 
+    # A table or routine with its schema, as SQL names it; the element's
+    # name has none.
+    defp qualified(%{name: name, attributes: %{"sql" => %{"schema" => schema}}})
+         when is_binary(schema),
+         do: schema <> "." <> name
+
+    defp qualified(element), do: element.name
+
     defp lined_links(c, input, type) do
       n =
         Map.new(input.elements ++ c.elements, fn
-          %{type: t} = e when t in ["dataset", "operation"] -> {e.id, e.name}
+          %{type: t} = e when t in ["dataset", "operation"] -> {e.id, qualified(e)}
           e -> {e.id, e.key |> String.split(".") |> List.last()}
         end)
 
@@ -1855,7 +1863,11 @@ defmodule SdmapSpring.AnalyzerTest do
       c = analyze(input(shop(), shop_elements()))
       assert data_links(c, input(shop(), shop_elements()), "writes") == []
 
-      assert [%{name: "shop.archive_orders"}, %{name: "shop.place_order"}] =
+      # Named without the schema, which the key and the attributes hold.
+      assert [
+               %{name: "archive_orders", key: "sql io.sdmap:shop-app shop.archive_orders"},
+               %{name: "place_order", attributes: %{"sql" => %{"schema" => "shop"}}}
+             ] =
                c.elements
                |> Enum.filter(&(&1.type == "operation" and &1.layers == ["database"]))
                |> Enum.sort_by(& &1.name)

@@ -48,7 +48,7 @@ defmodule SdmapJpa.AnalyzerTest do
   defp with_flyway, do: input(shop(), shop_elements() ++ flyway_elements())
 
   defp maps(c, elements) do
-    names = Map.new(elements ++ c.elements, &{&1.id, &1.name})
+    names = Map.new(elements ++ c.elements, &{&1.id, qualified(&1)})
     c.links |> Enum.filter(&(&1.type == "maps")) |> Enum.map(&{names[&1.from], names[&1.to]})
   end
 
@@ -366,7 +366,7 @@ defmodule SdmapJpa.AnalyzerTest do
       end)
 
     orders =
-      Enum.find(order_tables(analyze(input(shop(), elements))), &(&1.name == "shop.orders"))
+      Enum.find(order_tables(analyze(input(shop(), elements))), &(qualified(&1) == "shop.orders"))
 
     assert "buyer_account_id" in Enum.map(orders.attributes["sql"]["columns"], & &1["name"])
     assert orders.attributes["sql"]["references"] == ["customer"]
@@ -589,7 +589,7 @@ defmodule SdmapJpa.AnalyzerTest do
       end)
 
     orders =
-      Enum.find(order_tables(analyze(input(shop(), elements))), &(&1.name == "shop.orders"))
+      Enum.find(order_tables(analyze(input(shop(), elements))), &(qualified(&1) == "shop.orders"))
 
     assert Enum.map(orders.attributes["sql"]["columns"], & &1["name"]) ==
              ~w(id customer_name status)
@@ -599,8 +599,10 @@ defmodule SdmapJpa.AnalyzerTest do
 
   test "creates every table without flyway, with mapped columns only" do
     c = analyze(input())
-    tables = Map.new(order_tables(c), &{&1.name, &1})
+    tables = Map.new(order_tables(c), &{qualified(&1), &1})
     assert Map.keys(tables) == ["customer", "shop.order_audit", "shop.orders"]
+    # The name is short; the schema is in the key and the attributes.
+    assert %{name: "orders", key: "sql io.sdmap:shop-app shop.orders"} = tables["shop.orders"]
 
     assert Enum.map(tables["shop.orders"].attributes["sql"]["columns"], & &1["name"]) ==
              ~w(id customer_name status)
@@ -627,7 +629,7 @@ defmodule SdmapJpa.AnalyzerTest do
   test "the naming strategy comes from the app, then the option, then the platform" do
     standard = %{"naming" => "standard"}
     # The shop app configures snake case, which wins over the option.
-    names = fn c -> c |> order_tables() |> Enum.map(& &1.name) |> Enum.sort() end
+    names = fn c -> c |> order_tables() |> Enum.map(&qualified/1) |> Enum.sort() end
 
     assert names.(analyze(input(shop(), shop_elements(), standard))) ==
              ["customer", "shop.order_audit", "shop.orders"]
@@ -648,7 +650,7 @@ defmodule SdmapJpa.AnalyzerTest do
     {:ok, {_, jar}} =
       :zip.create(~c"app.jar", [{~c"BOOT-INF/classes/application.properties", props}], [:memory])
 
-    names = fn c -> c |> order_tables() |> Enum.map(& &1.name) |> Enum.sort() end
+    names = fn c -> c |> order_tables() |> Enum.map(&qualified/1) |> Enum.sort() end
 
     # @Table(schema = "shop") keeps its own; the customers move to sales.
     assert names.(analyze(input(jar, shop_elements()))) ==
@@ -675,6 +677,13 @@ defmodule SdmapJpa.AnalyzerTest do
   end
 
   defp table(c, name), do: Enum.find(c.elements, &(&1.name == name))
+
+  # A table with its schema, as SQL names it; the element's name has none.
+  defp qualified(%{name: name, attributes: %{"sql" => %{"schema" => schema}}})
+       when is_binary(schema),
+       do: schema <> "." <> name
+
+  defp qualified(element), do: element.name
 
   @base "io.sdmap.shop.catalog.BaseEntity"
   @product "io.sdmap.shop.catalog.Product"
@@ -782,7 +791,7 @@ defmodule SdmapJpa.AnalyzerTest do
     base = input()
     c = analyze(%{base | elements: [boot, library | base.elements]})
 
-    orders = Enum.find(c.elements, &(&1.name == "shop.orders"))
+    orders = Enum.find(c.elements, &(qualified(&1) == "shop.orders"))
     assert orders.source == "boot"
     assert orders.parent == boot.id
     assert orders.attributes["contract"]["namespace"] == "io.sdmap:boot-app"
@@ -822,7 +831,7 @@ defmodule SdmapJpa.AnalyzerTest do
     end
 
     {:ok, {_, bare}} = :zip.create(~c"module.jar", [{~c"x.txt", "x"}], [:memory])
-    names = fn c -> c |> order_tables() |> Enum.map(& &1.name) |> Enum.sort() end
+    names = fn c -> c |> order_tables() |> Enum.map(&qualified/1) |> Enum.sort() end
     snake = ["customer", "shop.order_audit", "shop.orders"]
     standard = ["Customer", "shop.OrderAudit", "shop.orders"]
 
@@ -863,7 +872,7 @@ defmodule SdmapJpa.AnalyzerTest do
 
     base = input()
     c = analyze(%{base | elements: [boot, library | base.elements]})
-    names = c.elements |> Enum.map(& &1.name) |> MapSet.new()
+    names = c.elements |> Enum.map(&qualified/1) |> MapSet.new()
 
     assert "sales.product" in names
     assert "shop.orders" in names

@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Descriptor.simple_name/1`: a type without the packages
+  of its class and of its type arguments, for display names.
 - `SdmapJavaArchive.TextFlow` (option `text_flow` of `ClassFile.parse/2`):
   the texts that a method passes to calls, returns and stores, joined
   where branches meet, with the results, elements and lambdas they come

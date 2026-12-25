@@ -59,10 +59,10 @@ defmodule SdmapSpring.JdbcTest do
 
   test "tables that no schema creates come from the classes", context do
     tables = for %{type: "dataset"} = e <- context.contribution.elements, do: e
-    assert Enum.frequencies_by(tables, & &1.name)["crm.customer"] == 1
+    assert Enum.frequencies_by(tables, & &1.name)["customer"] == 1
 
     assert Enum.sort(Enum.map(tables, & &1.name)) ==
-             ~w(crm.customer discount line_note order_line payment purchase)
+             ~w(customer discount line_note order_line payment purchase)
 
     assert %{"contract" => %{"namespace" => "io.sdmap:jdbc-app"}, "sql" => sql} =
              Enum.find(tables, &(&1.name == "order_line")).attributes
@@ -126,7 +126,7 @@ defmodule SdmapSpring.JdbcTest do
              Enum.reject(aggregate("reads"), &(elem(&1, 1) == "payment"))
 
     assert Enum.sort(uses(context, "OrderRepository#numbers")) ==
-             [{"reads", "crm.customer", %{}}, {"reads", "purchase", %{}}]
+             [{"reads", "customer", %{}}, {"reads", "purchase", %{}}]
 
     assert uses(context, "OrderRepository#rename") == [{"writes", "order_line", %{}}]
   end
@@ -135,7 +135,7 @@ defmodule SdmapSpring.JdbcTest do
     assert Enum.sort(uses(context, "Purchases#load")) == aggregate("reads")
     assert Enum.sort(uses(context, "Purchases#clear")) == aggregate("writes")
     assert Enum.sort(uses(context, "Purchases#create")) == aggregate("writes")
-    assert uses(context, "Purchases#customers") == [{"reads", "crm.customer", %{}}]
+    assert uses(context, "Purchases#customers") == [{"reads", "customer", %{}}]
 
     assert Enum.sort(uses(context, "Purchases#insert")) ==
              aggregate("writes", %{"heuristic" => true})

@@ -854,8 +854,8 @@ defmodule SdmapCliTest do
     assert Enum.any?(warnings, &(&1 =~ "NoteRepository" and &1 =~ "[unresolved_entity]"))
 
     assert [
-             "| PurchaseOrder (unit) | shop.orders (dataset, proven: maps) | " <>
-               "shop.order_audit (dataset) ~ 0.60 | OrderAudit (unit) ~ 0.52 |",
+             "| PurchaseOrder (unit) | orders (dataset, proven: maps) | " <>
+               "order_audit (dataset) ~ 0.60 | OrderAudit (unit) ~ 0.52 |",
              "| --- | --- | --- | --- |",
              "| id: Long | id: BIGSERIAL | id: BIGINT ~ 1.00 | id: Long ~ 1.00 |" | rest
            ] = String.split(table, "\n", trim: true)
@@ -881,7 +881,7 @@ defmodule SdmapCliTest do
     assert {0, "", err} = run(["query", "family", "PurchaseOrder" | args])
     assert err =~ "[no_inferencers]"
     assert {0, table, err} = run(["diagram", "structure", "PurchaseOrder", "--similar" | args])
-    assert table =~ "shop.orders (dataset, proven: maps)"
+    assert table =~ "| orders (dataset, proven: maps)"
     assert err =~ "[no_inferencers]"
   end
 

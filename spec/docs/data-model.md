@@ -1672,6 +1672,15 @@ The **key** of a contract is its technology, its namespace (`-` if it is
 `http - GET /owners/{}`. Within one source, a contract that code both uses
 and offers is therefore one element with links of both roles.
 
+The **name** of a contract is short. An event or message that a class
+stands for is named after the class without its package (`OrderPlaced`,
+`AfterSaveEvent<Order>`), a table or a stored routine without its schema
+(`orders`), and a channel after its topic or queue (`shipments`), without
+the technology: the key and the `contract` attribute hold the package, the
+schema and the technology. A configuration source keeps the word for its
+kind (`env DB_URL`). Names are therefore not unique: tools tell contracts
+apart by their key or id.
+
 A contract whose namespace or address an analyzer derived from
 configuration values (see [Configuration values](#configuration-values))
 has the attribute `resolved_from`: an array of `{"part": <"namespace" or

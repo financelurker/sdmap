@@ -64,9 +64,9 @@ defmodule SdmapFlyway.AnalyzerTest do
 
   test "records the tables after the last migration, in version order" do
     tables = of_type(analyze(input()), "dataset")
-    assert Map.keys(tables) == ["shop.order_audit", "shop.orders"]
+    assert Map.keys(tables) == ["order_audit", "orders"]
 
-    orders = tables["shop.orders"]
+    orders = tables["orders"]
 
     assert Enum.map(orders.attributes["sql"]["columns"], & &1["name"]) ==
              ~w(id customer_name status)
@@ -89,26 +89,26 @@ defmodule SdmapFlyway.AnalyzerTest do
     c = analyze(input())
 
     assert Map.keys(of_type(c, "db_routine")) ==
-             ~w(shop.archive_orders shop.open_orders shop.place_order)
+             ~w(archive_orders open_orders place_order)
 
-    place = of_type(c, "operation")["shop.place_order"]
+    place = of_type(c, "operation")["place_order"]
     assert place.attributes["contract"]["concept"] == "call"
     assert place.attributes["sql"] == %{"routine" => "function", "schema" => "shop"}
 
-    assert {{"db_routine", "shop.place_order"}, {"operation", "shop.place_order"}} in links(
+    assert {{"db_routine", "place_order"}, {"operation", "place_order"}} in links(
              c,
              "exposes"
            )
 
     assert Enum.sort(links(c, "writes")) == [
-             {{"db_routine", "shop.archive_orders"}, {"dataset", "shop.orders"}},
-             {{"db_routine", "shop.place_order"}, {"dataset", "shop.order_audit"}},
-             {{"db_routine", "shop.place_order"}, {"dataset", "shop.orders"}}
+             {{"db_routine", "archive_orders"}, {"dataset", "orders"}},
+             {{"db_routine", "place_order"}, {"dataset", "order_audit"}},
+             {{"db_routine", "place_order"}, {"dataset", "orders"}}
            ]
 
     assert Enum.sort(links(c, "reads")) == [
-             {{"db_routine", "shop.open_orders"}, {"dataset", "shop.order_audit"}},
-             {{"db_routine", "shop.open_orders"}, {"dataset", "shop.orders"}}
+             {{"db_routine", "open_orders"}, {"dataset", "order_audit"}},
+             {{"db_routine", "open_orders"}, {"dataset", "orders"}}
            ]
 
     assert c.diagnostics == []

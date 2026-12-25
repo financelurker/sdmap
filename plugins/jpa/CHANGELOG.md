@@ -128,6 +128,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A table is named without its schema (`orders` instead of `shop.orders`),
+  as the specification asks of the name of a contract. The key, the id
+  and the attributes `contract` and `sql` hold the schema as before.
 - A JAR of entities that an application holds without Maven coordinates,
   as a Gradle build makes it, is a module of that application: its tables
   are tables of the application (`SdmapSql.homes/2` goes by the content

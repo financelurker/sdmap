@@ -2114,8 +2114,7 @@ defmodule SdmapJavaArchive.ClassFile do
         :other
 
       name ->
-        simple = name |> String.split(".") |> List.last() |> String.replace("$", ".")
-        {:const, simple <> ".class", "Ljava/lang/Class;"}
+        {:const, Descriptor.simple_name(name) <> ".class", "Ljava/lang/Class;"}
     end
   end
 

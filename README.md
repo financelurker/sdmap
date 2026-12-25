@@ -65,9 +65,9 @@ it calls?
 
 ```console
 $ sdmap query entries | cut -f3
-kafka cart.checked-out
-kafka orders.placed
-kafka orders.rejected
+cart.checked-out
+orders.placed
+orders.rejected
 POST /orders
 payments POST /payments
 ```
@@ -122,7 +122,7 @@ $ sdmap run
 $ sdmap query entries --format json | jq -r '.results[].element.name' > entries.txt
 $ diff approved-entries.txt entries.txt
 1a2
-> kafka orders.cancelled
+> orders.cancelled
 4a6
 > POST /orders/{id}/cancel
 $ echo $?

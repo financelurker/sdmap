@@ -25,7 +25,7 @@ defmodule SdmapSpring.EventsTest do
     for l <- c.links, l.type == type, do: {n[l.from], n[l.to], l.attributes}
   end
 
-  defp channel(class), do: "spring_event " <> class
+  defp channel(class), do: class |> String.split(".") |> List.last()
 
   test "creates a channel per event class in the namespace of the application" do
     {c, _n} = analyze()
@@ -42,7 +42,9 @@ defmodule SdmapSpring.EventsTest do
                channel("org.springframework.boot.context.event.ApplicationReadyEvent")
              ])
 
-    placed = Enum.find(channels, &(&1.name == channel(@o <> "OrderPlaced")))
+    # The name is the class without its package; the key holds the package.
+    placed = Enum.find(channels, &(&1.name == "OrderPlaced"))
+    assert String.ends_with?(placed.key, @o <> "OrderPlaced")
 
     assert placed.attributes["contract"] ==
              SdmapSpec.Contract.attribute(

@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- The `name` of a contract is short: an event or message without the
+  package of its class, a table or stored routine without its schema, a
+  channel without its technology. The key and the attribute `contract`
+  hold the full address as before.
 - "Following a chain" has a rule 9 for an artifact that several
   applications contain. Its code is in the map once and has a
   realization link to the contract of each application where it uses
