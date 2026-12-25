@@ -536,11 +536,12 @@ defmodule SdmapReach.DispatchTest do
              # The loop over the list of all, then the parameter: any Notifier.
              {"Notifier#send", both},
              {"Notifier#send", both ++ ["TestNotifier"]},
-             # memory: the bean of that name; the getter of a field without
-             # a point, the map and the provider: every bean of the type.
+             # memory: the bean of that name; the getter of the field that
+             # the super class's constructor gets the file store for; the
+             # map and the provider: every bean of the type.
              {"Store#save", ["MemoryStore"]},
              {"Base#getStore", ["Client"]},
-             {"Store#save", stores},
+             {"Store#save", ["FileStore"]},
              {"Store#save", stores},
              {"Store#save", stores},
              # By type arguments; made by a FactoryBean and by `@Bean` methods:
