@@ -218,6 +218,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The flow of a method of an application that calls code which several
+  applications of the map share (a JAR in each of them) shows at that
+  call only the effects of its own application, as the queries and the
+  sequence diagrams do (rule 9 of following a chain in the
+  specification): the endpoint of one application no longer shows the
+  event of the other one beside its own. The flow of a method of the
+  shared code itself still shows what it does in each application.
+
 - The effects shown at a call (and behind a lambda or a pipeline stage)
   follow a dispatched call to the methods that its activity shows as
   branches, not to every implementation in the map: a call on a field

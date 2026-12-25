@@ -1443,6 +1443,63 @@ defmodule SdmapWebmap.ActivityTest do
            ] = all["5"]["nodes"]
   end
 
+  test "a call of code that several applications share has the effects of the caller's own" do
+    e = env()
+    save = e.by_key["com.x.Repo#save()V"]
+
+    # Each application has its own channel of one technology and address,
+    # in its namespace; the shared code publishes to both.
+    channel = fn source ->
+      contract = SdmapSpec.Contract.attribute("message", "bus", source, "placed")
+      key = SdmapSpec.Contract.key("bus", source, "placed")
+      Element.new("channel", source, key, name: "Placed", attributes: %{"contract" => contract})
+    end
+
+    [first, second] = Enum.map(~w(a b), channel)
+    by_id = Map.merge(e.by_id, %{first.id => first, second.id => second})
+
+    links = [
+      SdmapSdk.Link.new("publishes", save.id, first.id),
+      SdmapSdk.Link.new("publishes", save.id, second.id)
+    ]
+
+    effects = Activity.effects(links, by_id, %{})
+
+    bit = fn c ->
+      Bitwise.bsl(1, Enum.find_index(Tuple.to_list(effects.all), &(elem(&1, 5) == c.id)))
+    end
+
+    assert effects.by_method == %{save.id => {0b11, 0b11}}
+    assert effects.elsewhere == %{"a" => bit.(second), "b" => bit.(first)}
+
+    e =
+      %{e | by_id: by_id, numbers: Map.merge(e.numbers, %{first.id => 20, second.id => 21})}
+      |> Map.put(:effects, effects)
+      |> Map.put(:files, %{save.id => "repofile"})
+
+    # The numbers of the channels that the call of the shared code shows
+    # in the activity of a method of that source.
+    shown = fn source ->
+      flow = straight([call("com.x.Repo#save()V", 1)])
+
+      run = %{
+        e.by_key["com.x.Svc#run()V"]
+        | source: source,
+          attributes: %{"control_flow" => flow}
+      }
+
+      {all, _} = Activity.bean([run], e, 10)
+      [_, ["action", 1, "RepoBean.save()", 3, [], [], [nil, shown]], _] = all["5"]["nodes"]
+      Enum.map(shown, &List.last/1)
+    end
+
+    assert shown.("a") == [20]
+    assert shown.("b") == [21]
+    # Code of a source that is none of these applications, such as the
+    # shared code itself, runs in each of them.
+    assert Enum.sort(shown.("s")) == [20, 21]
+  end
+
   test "a method with effects of its own that calls further code opens" do
     e = env()
     svc = e.by_key["com.x.Svc"]
