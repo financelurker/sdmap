@@ -187,6 +187,14 @@ defmodule SdmapSpring.AnalyzerTest do
            ]
   end
 
+  test "a send whose topic comes from outside is a warning, not a channel" do
+    c = analyze(messaging_app())
+
+    assert [%{message: message}] = for(d <- c.diagnostics, d.code == :unresolved_channel, do: d)
+    assert message =~ "Notifier#forward()V (line 40)"
+    refute Enum.any?(c.elements, &(&1.type == "channel" and &1.key =~ "message"))
+  end
+
   test "sends name their template; Kafka and RabbitMQ templates and listener factories run their interceptors" do
     input = messaging_app()
     c = analyze(input)
@@ -201,7 +209,11 @@ defmodule SdmapSpring.AnalyzerTest do
 
     assert Enum.sort(publishes) == [
              {"audit", "kafka kafka audit", ["spring kafka template auditTemplate"]},
+             {"closed", "amqp - archive", ["spring rabbitmq template rabbitTemplate"]},
+             {"closed", "kafka kafka closings", ["spring kafka template auditTemplate"]},
              {"isolated", "kafka kafka isolated", ["spring kafka template isolatedTemplate"]},
+             {"paid", "kafka kafka receipts", ["spring kafka template auditTemplate"]},
+             {"paid", "kafka kafka reminders", ["spring kafka template auditTemplate"]},
              {"ship", "amqp - shipments", ["spring rabbitmq template rabbitTemplate"]},
              {"shipNamed", "amqp - shipments", ["spring rabbitmq template rabbitTemplate"]}
            ]
@@ -713,6 +725,8 @@ defmodule SdmapSpring.AnalyzerTest do
       assert channels == %{
                "spring channel legacyChannel" =>
                  {"dns:///legacy:9090", "legacyChannel()Lio/grpc/ManagedChannel;"},
+               "spring channel reportChannel" =>
+                 {"dns:///reports:9090", "reportChannel()Lio/grpc/ManagedChannel;"},
                "spring channel shopChannel" =>
                  {"dns:///shop:9090", "shopChannel(Ljava/lang/String;)Lio/grpc/ManagedChannel;"},
                "spring channel stockChannel" => {nil, "stockChannel()Lio/grpc/ManagedChannel;"}

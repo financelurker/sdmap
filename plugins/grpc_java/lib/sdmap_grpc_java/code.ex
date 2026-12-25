@@ -16,13 +16,14 @@ defmodule SdmapGrpcJava.Code do
     * **Stub factories** (plain grpc-java): calls of the generated
       `newStub`, `newBlockingStub`, `newBlockingV2Stub` and
       `newFutureStub`, which build a stub on a channel of the code's own.
-    * **Channel targets** (plain grpc-java): the string constant passed to
+    * **Channel targets** (plain grpc-java): what the code passes to
       `forTarget(…)` or `forAddress(…)` of `ManagedChannelBuilder`, of the
       Netty and OkHttp channel builders, or to `Grpc.newChannelBuilder(…)`
-      and `Grpc.newChannelBuilderForAddress(…)`; not a constant passed to
-      a call that computes the target, such as `System.getenv("TARGET")`.
+      and `Grpc.newChannelBuilderForAddress(…)`, followed through the code
+      (`SdmapJavaFlow.Texts`); not one that the code does not say in full,
+      such as `System.getenv("TARGET")`.
 
-  For the setup (`servers/1`, `channels/1`, `stubs/2`), the methods that
+  For the setup (`servers/1`, `channels/3`, `stubs/2`), the methods that
   build a server, a channel or a stub, by the same calls.
 
   Registrations, stub factories and targets are found by pairing calls
@@ -31,6 +32,8 @@ defmodule SdmapGrpcJava.Code do
 
   alias SdmapGrpcJava.Generated
   alias SdmapJavaArchive.ClassFile
+  alias SdmapJavaFlow.Texts
+  alias SdmapSdk.Element
 
   @stub_factories ~w(newStub newBlockingStub newBlockingV2Stub newFutureStub)
   @channel_builders [
@@ -47,8 +50,23 @@ defmodule SdmapGrpcJava.Code do
                        {"io.grpc.Grpc", "newChannelBuilderForAddress"}
                      ]
 
+  # How the descriptor of a method that returns a channel ends.
+  @channel_results [")Lio/grpc/ManagedChannel;", ")Lio/grpc/Channel;"]
+
   @typedoc "A method of a parsed class, with the class's name."
   @type located :: {String.t(), ClassFile.method()}
+
+  @typedoc """
+  A channel that a method builds: its target, the class and signature of
+  the method that decides it, and whether the target is a constant right
+  at the call.
+  """
+  @type channel :: %{
+          built: located(),
+          decided: {String.t(), String.t()},
+          target: String.t(),
+          constant?: boolean()
+        }
 
   @doc """
   The implementations among `classes`: each overriding method with the
@@ -144,42 +162,77 @@ defmodule SdmapGrpcJava.Code do
     |> Map.new(fn {outer, users} -> {outer, Enum.sort(users)} end)
   end
 
+  @doc "The calls that take a channel's target as their first argument, as class and method name."
+  @spec channel_targets() :: [{String.t(), String.t()}]
+  def channel_targets, do: @channel_targets
+
+  @doc """
+  The channels that methods among `classes` build, one per method and
+  target: the target that a method passes to a channel builder, followed
+  through the code (`SdmapJavaFlow.Texts.placed/5`), and the class and
+  method that decide it, such as the caller of `ManagedChannel open(String
+  target)`. A target that the code does not say in full, such as an
+  environment variable, gives none. `by_key` has the methods by key; the
+  classes are parsed with `addresses: channel_targets()`.
+  """
+  @spec channels([ClassFile.t()], %{String.t() => Element.t()}, (-> Texts.context())) ::
+          [channel()]
+  def channels(classes, by_key, texts) do
+    calls =
+      for c <- classes,
+          %{addresses: [_ | _]} = m <- c.methods,
+          element = by_key["#{c.name}##{m.name}#{m.descriptor}"],
+          element != nil,
+          do: {{c.name, m}, element}
+
+    # Only code that builds a channel needs the callers of all methods.
+    texts = if calls != [], do: texts.()
+
+    for {{_, m} = located, element} <- calls,
+        %{arguments: [[_ | _] = value | _]} <- Texts.sites(texts, element, m.addresses),
+        {place, _line, target} <- Texts.placed(texts, element, nil, value, &constant/1),
+        [class, method] = String.split(place.key, "#", parts: 2),
+        uniq: true,
+        do: %{
+          built: located,
+          decided: {class, method},
+          target: target,
+          constant?: match?([{:text, _}], value)
+        }
+  end
+
+  defp constant([{:text, target}]), do: [target]
+  defp constant(_value), do: []
+
   @doc """
   The channel targets of each of `classes`, sorted, for the classes that
-  have any: those it passes to a channel builder as a string constant,
-  and those of the channel factories of `classes` that it calls. A channel
-  factory is a method that returns a channel (`io.grpc.ManagedChannel` or
-  `io.grpc.Channel`) and passes a constant target to a channel builder,
-  as in `static ManagedChannel shop() { return
+  have any: those that its methods decide (`channels/3`), and those of the
+  channel factories that it calls. A channel factory is a method that
+  returns a channel (`io.grpc.ManagedChannel` or `io.grpc.Channel`) and
+  decides its target, as in `static ManagedChannel shop() { return
   ManagedChannelBuilder.forTarget("dns:///shop:9090").build(); }`.
   """
-  @spec targets([ClassFile.t()]) :: %{String.t() => [String.t()]}
-  def targets(classes) do
+  @spec targets([ClassFile.t()], [channel()]) :: %{String.t() => [String.t()]}
+  def targets(classes, channels) do
+    own = Enum.group_by(channels, &elem(&1.decided, 0), & &1.target)
+
     factories =
-      for c <- classes,
-          m <- c.methods,
-          String.ends_with?(m.descriptor, [")Lio/grpc/ManagedChannel;", ")Lio/grpc/Channel;"]),
-          found = method_targets(m),
-          found != [],
-          into: %{},
-          do: {{c.name, m.name, m.descriptor}, found}
+      channels
+      |> Enum.filter(&String.ends_with?(elem(&1.decided, 1), @channel_results))
+      |> Enum.group_by(& &1.decided, & &1.target)
 
     for c <- classes,
         found =
-          Enum.flat_map(c.methods, &method_targets/1) ++
-            for(m <- c.methods, call <- m.calls, t <- Map.get(factories, call, []), do: t),
+          Map.get(own, c.name, []) ++
+            for(
+              m <- c.methods,
+              {class, name, descriptor} <- m.calls,
+              t <- Map.get(factories, {class, name <> descriptor}, []),
+              do: t
+            ),
         found != [],
         into: %{},
         do: {c.name, found |> Enum.uniq() |> Enum.sort()}
-  end
-
-  # The string constants that a method passes to a channel builder as
-  # its target: the constants right before the call, not those before a
-  # call in between, which may compute the target from them.
-  defp method_targets(m) do
-    for %{heuristic: false, strings: [target | _]} <- ClassFile.call_sites(m, @channel_targets),
-        uniq: true,
-        do: target
   end
 
   ## Setup
@@ -196,19 +249,6 @@ defmodule SdmapGrpcJava.Code do
           name == "addService" and String.ends_with?(owner, "ServerBuilder")
         end),
         do: {c.name, m}
-  end
-
-  @doc """
-  The channels that methods among `classes` build: each method with the
-  string constant it passes as target to a channel builder (see
-  `targets/1`), once per method and target.
-  """
-  @spec channels([ClassFile.t()]) :: [{located(), String.t()}]
-  def channels(classes) do
-    for c <- classes,
-        m <- c.methods,
-        target <- method_targets(m),
-        do: {{c.name, m}, target}
   end
 
   @doc """

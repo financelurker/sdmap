@@ -720,22 +720,25 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(11)
 
+    callers = CodeValues.callers_of(archive.links)
+    code = CodeValues.context(java, &class_bytes(archive, &1), callers)
+    {unresolved_sends, senders} = senders(java, classes, code)
+
     {channels, listens, channel_problems} =
       channels(
         java,
         classes,
         values,
-        &class_bytes(archive, &1),
+        senders,
         publish_templates(
           java,
           [{"kafka", kafka_templates}, {"rabbitmq", rabbit_templates}],
-          receivers
+          receivers,
+          senders
         )
       )
 
     archive.step.(12)
-
-    callers = CodeValues.callers_of(archive.links)
 
     {events, event_links, event_warnings, event_facts} = events(java, classes, archive, callers)
 
@@ -758,8 +761,6 @@ defmodule SdmapSpring.Analyzer do
     http_clients = bean_clients ++ feign_clients
 
     clients = Enum.map(clients, &with_clients(&1, java, http_clients))
-
-    code = CodeValues.context(java, &class_bytes(archive, &1), callers)
 
     file_access = Resources.analyze(java, classes, code, resources, values)
     archive.step.(17)
@@ -905,6 +906,7 @@ defmodule SdmapSpring.Analyzer do
           config_warnings(java, files) ++
           placeholder_warnings(java, problems) ++
           url_warnings(java, unresolved_urls) ++
+          channel_warnings(java, unresolved_sends) ++
           interceptor_warnings(
             java,
             unresolved_interceptors ++
@@ -1491,17 +1493,21 @@ defmodule SdmapSpring.Analyzer do
     "jms" => {"jms", "destination"}
   }
 
+  # The sends whose channel the code does not say, and the others.
+  defp senders(java, classes, code) do
+    java |> Messaging.senders(classes, code) |> Enum.split_with(&(&1.channel == :unresolved))
+  end
+
   # Channels that methods listen on or send to: one per distinct channel
   # and namespace over the profiles. The namespace of a Kafka topic is its
   # cluster (see `kafka_cluster/2`).
-  defp channels(java, classes, values, read, publish_templates) do
+  defp channels(java, classes, values, senders, publish_templates) do
     uses =
       for(
         {system, channel, m} <- Messaging.listeners(java, classes),
         do: {system, channel, m, "listens", false, nil}
       ) ++
-        for {system, channel, m, heuristic, line} <- Messaging.senders(java, classes, read),
-            do: {system, channel, m, "publishes", heuristic, line}
+        for s <- senders, do: {s.system, s.channel, s.method, "publishes", s.heuristic, s.line}
 
     class_of = Map.new(classes, &{&1.key, &1})
 
@@ -1818,8 +1824,8 @@ defmodule SdmapSpring.Analyzer do
   defp grpc(java, classes, values, archive, beans, bean_links) do
     read = &class_bytes(archive, &1)
 
-    {channel_beans, bean_uses} =
-      GrpcBeans.beans(java, classes, read)
+    code = CodeValues.context(java, read, CodeValues.callers_of(archive.links))
+    {channel_beans, bean_uses} = GrpcBeans.beans(java, classes, code)
 
     uses = Grpc.uses(java, classes, read, archive.links, grpc_bean_uses(java, bean_uses))
     servers = if uses == [], do: [], else: grpc_servers(values)
@@ -2347,21 +2353,19 @@ defmodule SdmapSpring.Analyzer do
 
   ## Messaging setup
 
-  # The templates that each Kafka send is made on, by its method and line.
-  # The setup keys of the templates that each send is made on.
-  defp publish_templates(java, by_system, receivers) do
-    for {{method_id, line}, receiver} <- receivers,
-        method = java.by_id[method_id],
-        class = java.by_id[method.parent],
-        keys =
-          for(
-            {system, templates} <- by_system,
-            bean <- MessagingSetup.templates_of(java, templates, class, receiver),
-            do: MessagingSetup.template_key(system, bean)
-          ),
-        keys != [],
-        into: %{},
-        do: {{method_id, line}, keys}
+  # The setup keys of the templates that each send is made on, by the
+  # method that decides its channel and the line there.
+  defp publish_templates(java, by_system, receivers, senders) do
+    found =
+      for %{sent: {method_id, _} = sent} = send <- senders,
+          {:ok, receiver} <- [Map.fetch(receivers, sent)],
+          class = java.by_id[java.by_id[method_id].parent],
+          {system, templates} <- by_system,
+          bean <- MessagingSetup.templates_of(java, templates, class, receiver),
+          uniq: true,
+          do: {{send.method.id, send.line}, MessagingSetup.template_key(system, bean)}
+
+    Enum.group_by(found, &elem(&1, 0), &elem(&1, 1))
   end
 
   # A `publishes` link names the templates its sends are made on.
@@ -2503,6 +2507,18 @@ defmodule SdmapSpring.Analyzer do
         :unresolved_url,
         "#{u.method.key}#{at}: the URL of an HTTP request has no constant part, so its operation is not known",
         %{"source" => java.artifact.source, "item" => "artifact", "element" => u.method.id}
+      )
+    end
+  end
+
+  defp channel_warnings(java, unresolved) do
+    for s <- unresolved |> Enum.uniq_by(&{&1.method.key, &1.line}) do
+      at = if s.line, do: " (line #{s.line})", else: ""
+
+      Diagnostic.warning(
+        :unresolved_channel,
+        "#{s.method.key}#{at}: the topic or queue of a message has no constant part, so its channel is not known",
+        %{"source" => java.artifact.source, "item" => "artifact", "element" => s.method.id}
       )
     end
   end

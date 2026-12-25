@@ -95,6 +95,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The target of a channel is followed through helpers, branches, results
+  and fields, and belongs to the class that decides it, such as the caller
+  of `ManagedChannel open(String target)`. Before, only a constant at the
+  channel builder counted.
 - A string passed to a call that computes the channel target, such as
   `forTarget(System.getenv("SHOP_TARGET"))`, is no longer taken as the
   target.

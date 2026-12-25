@@ -800,6 +800,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The target of a gRPC channel bean is found if a method returns it.
+- The topic of a Kafka send and the queue of a RabbitMQ send are followed
+  through helpers, branches, lambdas, results, fields, collections and
+  interfaces, and belong to the method that decides them. A send whose
+  topic was not known showed its message as the topic, and a RabbitMQ send
+  was left out in silence; both now give the warning `unresolved_channel`.
 - Projections of a repository method derive from the entity also with the
   queries `from Order o` (without `select`) and `select o as o …`, and with
   native SQL without aliases, by the names of the columns (`select *`,

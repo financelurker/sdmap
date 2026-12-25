@@ -33,6 +33,10 @@ defmodule SdmapGrpcJava.TestHelper do
   @doc "What the jar analyzer finds in the checkout client."
   def checkout_elements, do: golden_elements(@checkout_golden)
 
+  @doc "The checkout client as input, with the `calls` links of the jar analyzer."
+  def checkout_input,
+    do: %{input(checkout_app(), checkout_elements()) | links: golden_calls(@checkout_golden)}
+
   @lognet Path.expand("../../jar/test/fixtures/lognet-app/lognet-app.jar", __DIR__)
   @lognet_golden Path.expand("../../jar/test/golden/lognet-app.jsonl", __DIR__)
 
@@ -53,6 +57,12 @@ defmodule SdmapGrpcJava.TestHelper do
 
   @doc "What the jar analyzer finds in the Spring gRPC app."
   def spring_elements, do: golden_elements(@spring_golden)
+
+  defp golden_calls(path) do
+    for line <- String.split(File.read!(path), "\n", trim: true),
+        %{"type" => "calls", "from" => from, "to" => to} = json <- [JSON.decode!(line)],
+        do: SdmapSdk.Link.new("calls", from, to, json["attributes"])
+  end
 
   defp golden_elements(path) do
     for line <- String.split(File.read!(path), "\n", trim: true),

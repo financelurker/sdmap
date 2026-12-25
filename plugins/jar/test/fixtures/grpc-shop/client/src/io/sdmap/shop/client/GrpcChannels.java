@@ -14,6 +14,11 @@ public final class GrpcChannels {
         return ManagedChannelBuilder.forTarget("dns:///shop:9090").usePlaintext().build();
     }
 
+    /** The caller decides the target. */
+    public static ManagedChannel to(String target) {
+        return ManagedChannelBuilder.forTarget(target).usePlaintext().build();
+    }
+
     public static ManagedChannel audit() {
         return ManagedChannelBuilder.forTarget(System.getenv("AUDIT_TARGET")).usePlaintext().build();
     }
