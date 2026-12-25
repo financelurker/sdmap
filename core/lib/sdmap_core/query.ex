@@ -801,10 +801,13 @@ defmodule SdmapCore.Query do
   end
 
   # The methods that receive a contract, each with the code that
-  # intercepts it there, in front of it or behind it (rule 7).
+  # intercepts it there, in front of it or behind it (rule 7). Those that
+  # run while the sender waits come before the listeners that run later
+  # (`Impact.later/1`), as they run: what both do is found at the first.
   defp receivers(contract, reach, aspects) do
     contract
     |> Reach.offerers(reach)
+    |> Enum.sort_by(fn {link, _method, possible} -> {possible, Impact.later(link) != nil} end)
     |> Enum.flat_map(&intercepted(&1, contract, aspects))
   end
 

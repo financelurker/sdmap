@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapCore.Query.impact/4` and `path/5` go through the methods that
+  receive a request or a message as they run: those that run while the
+  sender waits before the listeners that run later (after a phase of the
+  sender's transaction, or outside its thread). An effect that a listener
+  of each kind makes is therefore not `later`; before, it was if the key
+  of the later listener sorted first. Where a later listener stood
+  before another one, the order of the effects changes with it.
+  `SdmapCore.Query.Impact.later/1` is public.
 - `SdmapCore.Query.impact/4` gives what a method that is entered on
   several beans reaches by a call on `this` as sure for each bean: where
   every `exposes`, `listens` and `handles` link of the method names its

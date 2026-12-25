@@ -312,8 +312,9 @@ defmodule SdmapCore.QueryOrderTest do
              "writes f",
              "reads b",
              "publishes E",
-             "writes late behind E (after_commit)",
+             # The listener that runs while the sender waits comes first.
              "writes d behind E",
+             "writes late behind E (after_commit)",
              # The listener writes it first, the method itself nearer.
              "writes shared",
              "publishes K",
@@ -323,15 +324,51 @@ defmodule SdmapCore.QueryOrderTest do
     assert Enum.find(r.downstream, &(&1.element.name == "shared")).via |> Enum.map(& &1.name) ==
              ["on", "place"]
 
-    # Behind E, the listener writes `shared` too, after `late` and before `d`.
-    assert [%{through: %{name: "E"}, possible: false, before: 7} = again] = r.repeated
+    # Behind E, the listener writes `shared` too, before `d`.
+    assert [%{through: %{name: "E"}, possible: false, before: 6} = again] = r.repeated
     assert {again.link.type, again.element.name} == {"writes", "shared"}
     assert Enum.map(again.via, & &1.name) == ["on"]
 
     # From the message itself, nothing waits for its listeners.
     {:ok, r} = Query.impact(elements, links, "spring_event - E", [])
-    assert flat(r.downstream) == ["writes late", "writes shared", "writes d"]
+    assert flat(r.downstream) == ["writes shared", "writes d", "writes late"]
     assert r.repeated == []
+  end
+
+  test "impact: what a listener does while the sender waits is not later, whatever another does" do
+    # Both listeners of E write t and call Work.run, which writes u. The
+    # one that runs later has the first key or the second.
+    for attributes <- [%{}, %{"phase" => "after_commit"}], [now, later] <- [~w(B A), ~w(A B)] do
+      units = for c <- ["Shop", "Work", now, later], do: el("unit", "o.#{c}", name: c)
+      start = contract("operation", "http", "GET /both")
+      event = contract("channel", "spring_event", "E")
+      [t, u] = for name <- ~w(t u), do: contract("dataset", "sql", name)
+      send = method("Shop", "send", [call("events", 10)])
+      run = method("Work", "run", [call("jdbc", 30)])
+      on = for c <- [now, later], do: method(c, "on", [call("jdbc", 20), call(run.key, 21)])
+
+      heard =
+        for {m, a} <- Enum.zip(on, [%{"synchronous" => true}, attributes]),
+            link <- [
+              Link.new("listens", m.id, event.id, a),
+              Link.new("writes", m.id, t.id, %{"lines" => [20]}),
+              Link.new("calls", m.id, run.id, %{"order" => 0})
+            ],
+            do: link
+
+      links = [
+        Link.new("exposes", send.id, start.id),
+        Link.new("publishes", send.id, event.id, %{"lines" => [10]}),
+        Link.new("writes", run.id, u.id, %{"lines" => [30]}) | heard
+      ]
+
+      elements = units ++ [start, event, t, u, send, run | on]
+      {:ok, r} = Query.impact(elements, links, "GET /both", [])
+
+      assert flat(r.downstream) == ["publishes E", "writes t behind E", "writes u behind E"]
+      # Both make it: the one that runs while the sender waits first.
+      assert Enum.map(Enum.at(r.downstream, 1).via, & &1.id) == Enum.map(on, & &1.id)
+    end
   end
 
   defp steps({:ok, _start, page}),
@@ -505,6 +542,8 @@ defmodule SdmapCore.QueryOrderTest do
   defp along({:publish, e}, code, i, way, at) do
     event = "e#{e}"
     listeners = if event in way, do: [], else: code.listeners |> Enum.at(e) |> Enum.sort()
+    # Those that run while the sender waits come first.
+    listeners = Enum.sort_by(listeners, &rem(&1, 2))
     behind = %{at | depth: at.depth + 1, behind: event, later: nil}
 
     heard =

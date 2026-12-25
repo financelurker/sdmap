@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap query impact` no longer marks an effect as `(asynchronous)` or
+  `(after commit)` if a listener that runs while the sender waits makes
+  it too. Of two listeners of one event that do the same, one of them
+  asynchronous, the answer took the one whose class name sorts first, so
+  the effect could read as if it only happened later. The listeners that
+  run while the sender waits now come first, in `query impact` and in
+  `query path`, and what both do stands without the mark; `--details`
+  still names both methods. Where a later listener stood before another
+  one, the order of the effects changes with it.
 - `sdmap query impact` gives what a listener method that several beans
   inherit does through a method of each bean as sure. A listener in an
   abstract class that calls a method on `this` which each bean overrides
