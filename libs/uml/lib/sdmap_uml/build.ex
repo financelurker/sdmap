@@ -60,7 +60,8 @@ defmodule SdmapUml.Build do
       namespace is the artifact, such as Spring application events) that
       nothing publishes or listens to, as «artifact» nodes with their
       technology as stereotype; the others show as `:event` edges and as
-      contracts of the beans that publish or listen to them
+      contracts of the beans that publish or listen to them, the event of
+      each application apart where several have one of the same class
     * **Emitted events**: the other channels the artifact publishes (and
       those it neither publishes nor listens to, under `unused`) as
       members of an «interface», the same channel in several namespaces
@@ -604,6 +605,7 @@ defmodule SdmapUml.Build do
       # value keeps its place among the public operations.
       offered: realized_by.(@entry_links),
       uses: uses,
+      elsewhere: elsewhere(links, by_id),
       callees: callees,
       use_reach: use_reach(callees, uses),
       carries: carried(links, by_id),
@@ -612,6 +614,29 @@ defmodule SdmapUml.Build do
       classes: for(e <- elements, e.type == "unit", into: %{}, do: {e.key, e}),
       links: links
     }
+  end
+
+  # Where code that several applications contain uses what each of them
+  # has for itself (rule 9 of following a chain in the specification):
+  # for a method and a contract it uses, the applications that have a
+  # contract of their own in its place (`SdmapReach.others/2`). Empty
+  # where no applications share code.
+  defp elsewhere(links, by_id) do
+    if SdmapReach.homes(links, &by_id[&1]) == [], do: %{}, else: others(links, by_id)
+  end
+
+  defp others(links, by_id) do
+    types = SdmapSpec.Contract.realization_links()
+
+    links
+    |> Enum.filter(&(is_map_key(types, &1.type) and is_map_key(by_id, &1.to)))
+    |> Enum.group_by(& &1.from, &{&1, by_id[&1.to]})
+    |> Enum.flat_map(fn {method, steps} ->
+      for {_link, contract} <- steps,
+          [_ | _] = others <- [SdmapReach.others(steps, contract)],
+          do: {{method, contract.id}, others}
+    end)
+    |> Map.new()
   end
 
   # The messages each operation carries, as `data_type` elements of the
@@ -630,10 +655,16 @@ defmodule SdmapUml.Build do
 
   # The same channel in several namespaces (such as a topic on a broker
   # per profile) is shown once, as the first of them by id: for each of the
-  # others, that one.
+  # others, that one. A channel inside its artifact (see `internal?/2`,
+  # such as an event inside the process of an application) is none of
+  # these: each application has its own, also where several have an event
+  # of one class (rule 9 of following a chain in the specification).
   defp same_channels(elements) do
+    artifacts = for %{type: "artifact"} = a <- elements, into: %{}, do: {a.id, a}
+    inside? = fn c -> is_map_key(artifacts, c.parent) and internal?(c, artifacts[c.parent]) end
+
     elements
-    |> Enum.filter(&(&1.type == "channel"))
+    |> Enum.filter(&(&1.type == "channel" and not inside?.(&1)))
     |> Enum.group_by(&{event_technology(&1), contract_address(&1)})
     |> Enum.flat_map(fn {_, list} ->
       [first | rest] = Enum.sort_by(list, & &1.id)
@@ -778,7 +809,9 @@ defmodule SdmapUml.Build do
   # directly or through others, except what starts those; a contract
   # reached through a method of another class is `deep`, one reached
   # through a method of the same class (such as a private helper) is the
-  # bean's own use. Each contract once per side, the same channel or gRPC
+  # bean's own use. Of what code that several applications contain uses of
+  # each of them, a behaviour of one application reaches its own (see
+  # `elsewhere/2`). Each contract once per side, the same channel or gRPC
   # method in several namespaces as one (see `same_channels/1`,
   # `same_operations/1`), the bean's own use first; sorted by side, name
   # and id.
@@ -787,11 +820,13 @@ defmodule SdmapUml.Build do
     reached = full.use_reach |> Map.get(method, MapSet.new()) |> MapSet.delete(method)
 
     class = parent_of(full, method)
+    home = full.by_id[method].source
 
     reached_uses =
       for m <- Enum.sort(MapSet.to_list(reached)),
-          {type, _} = use <- Map.get(full.uses, m, []),
+          {type, contract} = use <- Map.get(full.uses, m, []),
           type not in @entry_links,
+          home not in Map.get(full.elsewhere, {m, contract}, []),
           do: {use, parent_of(full, m) != class}
 
     Enum.map(own, &{&1, false})

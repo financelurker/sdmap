@@ -7,7 +7,7 @@ defmodule SdmapUml.BuildTest do
 
   import SdmapUml.TestHelper
 
-  alias SdmapSdk.Link
+  alias SdmapSdk.{Element, Link}
   alias SdmapUml.{Build, Edge, Node}
 
   doctest SdmapUml.Build
@@ -1351,6 +1351,122 @@ defmodule SdmapUml.BuildTest do
 
       assert Enum.find(list_b.uses, &(&1.name == "orders")).element == first
       assert ["GET /owners", "«kafka» orders"] = Enum.map(node.contracts, & &1.name)
+    end
+
+    test "show the event of each application where two have an event of one class", ctx do
+      [list, find_m] = for n <- ["list()", "find()"], do: Enum.find(ctx.elements, &(&1.name == n))
+      a = Enum.find(ctx.elements, &(&1.type == "artifact"))
+      b = element("artifact", "b.jar", attributes: %{"group" => "g", "artifact" => "b"})
+
+      # An event inside the process of an application: its namespace is the
+      # artifact it is in.
+      event = fn artifact, namespace ->
+        element("channel", "spring_event #{namespace} p.Placed",
+          parent: artifact.id,
+          name: "Placed",
+          attributes: %{
+            "contract" => %{
+              "technology" => "spring_event",
+              "namespace" => namespace,
+              "address" => "p.Placed"
+            },
+            "spring_event" => %{"class" => "p.Placed"}
+          }
+        )
+      end
+
+      [here, there] = [event.(a, a.source), event.(b, "g:b")]
+      elements = (ctx.elements -- [ctx.ids.service]) ++ [b, here, there]
+
+      # Code that both applications contain publishes the event of each;
+      # one application listens on its own.
+      links =
+        ctx.links ++
+          [
+            Link.new("publishes", list.id, here.id),
+            Link.new("publishes", list.id, there.id),
+            Link.new("listens", find_m.id, here.id)
+          ]
+
+      node =
+        elements
+        |> Build.build(links, {elements, links})
+        |> Enum.find(&(&1.element == a.id))
+        |> find("Web")
+        |> find("owners")
+
+      [find_b, list_b] = node.behaviours
+      placed = for %{name: "Placed"} = use <- list_b.uses, do: use.element
+
+      assert Enum.map(find_b.uses, &{&1.side, &1.name, &1.element}) == [{:in, "Placed", here.id}]
+      assert Enum.sort(placed) == Enum.sort([here.id, there.id])
+    end
+
+    test "reach the event of the own application through code that two applications contain",
+         ctx do
+      list = Enum.find(ctx.elements, &(&1.name == "list()"))
+      a = Enum.find(ctx.elements, &(&1.type == "artifact"))
+
+      # Another application, and a library that both contain: it is in the
+      # map once and publishes the event of each.
+      b = Element.new("artifact", "other", "b.jar")
+      s = Element.new("artifact", "shared", "s.jar")
+      q = Element.new("namespace", "shared", "q", parent: s.id, layers: ["java"])
+
+      outbox =
+        Element.new("unit", "shared", "q.Outbox",
+          parent: q.id,
+          name: "Outbox",
+          layers: ["java"],
+          attributes: %{"kind" => "class"}
+        )
+
+      emit =
+        Element.new("function", "shared", "q.Outbox#emit()",
+          parent: outbox.id,
+          name: "emit()",
+          attributes: %{"access" => ["public"], "parameters" => [], "returns" => "void"}
+        )
+
+      event = fn artifact, namespace ->
+        Element.new("channel", artifact.source, "spring_event #{namespace} q.Placed",
+          parent: artifact.id,
+          name: "Placed",
+          attributes: %{
+            "contract" => %{
+              "technology" => "spring_event",
+              "namespace" => namespace,
+              "address" => "q.Placed"
+            },
+            "spring_event" => %{"class" => "q.Placed"}
+          }
+        )
+      end
+
+      # An event inside the process of an application: its namespace is the
+      # artifact it is in.
+      [here, there] = [event.(a, a.source), event.(b, b.source)]
+      elements = (ctx.elements -- [ctx.ids.service]) ++ [b, s, q, outbox, emit, here, there]
+
+      links =
+        ctx.links ++
+          [
+            Link.new("calls", list.id, emit.id),
+            Link.new("publishes", emit.id, here.id),
+            Link.new("publishes", emit.id, there.id)
+          ]
+
+      node =
+        elements
+        |> Build.build(links, {elements, links})
+        |> Enum.find(&(&1.element == a.id))
+        |> find("Web")
+        |> find("owners")
+
+      [_find_b, list_b] = node.behaviours
+
+      assert for(%{name: "Placed"} = use <- list_b.uses, do: {use.element, use.deep}) ==
+               [{here.id, true}]
     end
 
     test "show a gRPC method in several namespaces once, other operations of one name apart",
