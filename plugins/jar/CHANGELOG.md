@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A call on a lambda or method reference that the same method makes
+  (`Runnable r = () -> a(); b(); r.run();`) names its code.
+- A lambda that a method only stores or gives to code that never calls it
+  is possible instead of certain, and one given to a stream that is read
+  later says where it runs.
 - Control flows name the copies that javac makes of a `finally` block and
   of the `close()` of `try (…)` (`cleanups`).
 - Control flows show a switch as the source has it: `case "one"`,

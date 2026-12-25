@@ -112,7 +112,7 @@ defmodule SdmapJar.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJar.{Across, Files, Handed, Kept}
+  alias SdmapJar.{Across, Files, Handed, Kept, Lambdas}
   alias SdmapJavaArchive.{Chains, ClassFile, Creation, Descriptor, Endings, Hierarchy}
   alias SdmapJavaArchive.{Properties, Switches, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
@@ -809,8 +809,9 @@ defmodule SdmapJar.Analyzer do
 
     chains = chains(classes, hierarchy)
 
-    {own_methods, gained} =
-      own_methods(source, classes, {resolved, method_calls, hierarchy}, class_elements, chains)
+    overriding = Hierarchy.overrides(hierarchy)
+    code = {resolved, method_calls, hierarchy, Lambdas.read(classes, hierarchy, overriding)}
+    {own_methods, gained, only_kept} = own_methods(source, classes, code, class_elements, chains)
 
     inherited_methods =
       for {_ref, {:ok, {class, name, descriptor} = target}} <- resolved,
@@ -830,7 +831,8 @@ defmodule SdmapJar.Analyzer do
           method <- class.methods,
           own = {class.name, method.name, method.descriptor},
           from = method_elements[own],
-          {{target, attributes}, rank} <- ranked(method_calls[own], Map.get(gained, own, [])),
+          {{target, attributes}, rank} <-
+            method_calls[own] |> ranked(Map.get(gained, own, []), only_kept[own]),
           to = method_elements[target],
           to != nil,
           do: Link.new("calls", from.id, to.id, Map.put(attributes, "order", rank))
@@ -840,7 +842,7 @@ defmodule SdmapJar.Analyzer do
           do: ambiguous_call(ref, candidates, loc)
 
     overrides =
-      for {from, to, via, kind} <- Hierarchy.overrides(hierarchy),
+      for {from, to, via, kind} <- overriding,
           from_element = method_elements[from],
           to_element = method_elements[to],
           from_element != nil and to_element != nil,
@@ -864,18 +866,24 @@ defmodule SdmapJar.Analyzer do
   end
 
   # The elements of the methods with code, their control flows resolved,
-  # and the calls that methods gain (see SdmapJar.Handed) beyond their own.
-  defp own_methods(source, classes, {resolved, method_calls, hierarchy}, class_elements, chains) do
+  # the calls that methods gain (see SdmapJar.Handed) beyond their own, and
+  # the lambdas that they only keep (see SdmapJar.Lambdas).
+  defp own_methods(source, classes, code, class_elements, chains) do
+    {resolved, method_calls, hierarchy, lambdas} = code
     kept = Kept.read(classes, hierarchy)
 
-    for class <- classes, method <- class.methods, reduce: {%{}, %{}} do
-      {elements, gained} ->
+    for class <- classes, method <- class.methods, reduce: {%{}, %{}, %{}} do
+      {elements, gained, only_kept} ->
         own = {class.name, method.name, method.descriptor}
         calls = for {{target, _dispatch?}, _rank} <- method_calls[own], do: target
 
-        {flow, new} =
+        {flow, only} =
           method.control_flow
           |> resolve_flow(resolved, method_calls[own])
+          |> Lambdas.flow(method.lambdas, lambdas)
+
+        {flow, new} =
+          flow
           |> without_helpers()
           |> Handed.flow(own, Enum.map(calls, &method_key/1), hierarchy, kept)
 
@@ -884,15 +892,20 @@ defmodule SdmapJar.Analyzer do
         new = Enum.reject(new, &(elem(&1, 0) in calls))
 
         {Map.put(elements, own, element),
-         if(new == [], do: gained, else: Map.put(gained, own, new))}
+         if(new == [], do: gained, else: Map.put(gained, own, new)),
+         Map.put(only_kept, own, only)}
     end
   end
 
   # The calls of a method with those it gains (see SdmapJar.Handed), each
   # before the call of its own that follows it in the code, with the
   # attributes of its link.
-  defp ranked(calls, gained) do
-    own = for {{target, dispatch?}, rank} <- calls, do: {{rank, 1}, {target, dispatch(dispatch?)}}
+  defp ranked(calls, gained, only_kept) do
+    own =
+      for {{target, dispatch?}, rank} <- calls do
+        handed = if method_key(target) in only_kept, do: %{"handed" => true}, else: %{}
+        {{rank, 1}, {target, Map.merge(handed, dispatch(dispatch?))}}
+      end
 
     new =
       for {target, how, before} <- gained do

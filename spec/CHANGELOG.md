@@ -78,6 +78,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `resource_file`. `ui.location.path` is the file's `path`.
 
 ### Added
+- The node of a lambda in a `control_flow` may say where it runs: `runs`,
+  the number of the node that runs it, if that is not the first that uses
+  it, and `kept: true` if nothing in the method is known to run it. The
+  link to its code then has `handed: true`. See "Lambdas".
 - The attribute `objects` of a `call` node: the objects in a collection
   that the method makes and nothing changes later.
 - An `exposes`, `listens` or `handles` link may name the `beans` its

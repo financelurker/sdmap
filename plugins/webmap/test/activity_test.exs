@@ -279,6 +279,30 @@ defmodule SdmapWebmap.ActivityTest do
            ] = Activity.build(method(flow, mechanics(4)), e, 10)["nodes"]
   end
 
+  test "a lambda stands where the method calls it, and is possible if it is only kept" do
+    {e, body} = with_lambda(env(), "lambda$m$0", 1)
+
+    labels = fn nodes ->
+      for [_, _, _, _, _, _, [_, _, steps | _]] <-
+            Activity.build(method(straight(nodes)), e, 10)["nodes"],
+          [label | _] <- steps,
+          do: label
+    end
+
+    other = call("java.util.List#clear()V", 2)
+    run = Map.put(call(body.key, 3), "on", %{"node" => 1})
+    assert labels.([ref(body.key, 1), other, run]) == ["List.clear()", "λ:1"]
+
+    either = %{run | "method" => "java.lang.Runnable#run()V"} |> Map.put("handed", [body.key])
+    assert labels.([ref(body.key, 1), other, either]) == ["List.clear()", "Runnable.run()", "λ:1"]
+
+    kept = Map.put(ref(body.key, 1), "kept", true)
+    assert labels.([kept, other]) == ["λ:1 (possible)", "List.clear()"]
+
+    add = call("java.util.List#add(Ljava/lang/Object;)Z", 1) |> from([1])
+    assert labels.([kept, add]) == ["List.add(λ:1)", "λ:1 (possible)"]
+  end
+
   test "a function handed to a call is written as its language does, else in a general form" do
     label = fn node ->
       flow = straight([node, from(call("Enum#map/2", 3), [1])])
