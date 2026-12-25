@@ -537,6 +537,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- In a `control_flow`, the cases of a Java switch on texts, enums and types
+  are named as in the source. The model and the schemas do not change.
 - In a `control_flow`, a `throw` has an edge to each handler that may catch
   it, a call that always throws is followed by a `throw`, and one that ends
   the program leads to `final`. The model and the schemas do not change.

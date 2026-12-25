@@ -289,11 +289,12 @@ activity diagram. It holds:
   sorted by `from`, `to` and `guard`. The edges out of a decision have a
   `guard`: `true` and `false`, or `case 1, 2` and `default` after a switch
   or another test of one value against several, with the values written
-  as the language writes them (`case :ok, :error` in Elixir). The edges
-  out of a `receive` have the guard `message` for the way when a message
-  has come and, if it has a timeout, `after` and the time in
-  milliseconds (`after 5000`, or `after …` where the code computes it);
-  a message that no clause matches leads back to the `receive`.
+  as the language writes them (`case :ok, :error` in Elixir;
+  `case "one"`, `case RED` or `case Circle` in Java). The edges out of a
+  `receive` have the guard `message` for the way when a message has come
+  and, if it has a timeout, `after` and the time in milliseconds
+  (`after 5000`, or `after …` where the code computes it); a message that
+  no clause matches leads back to the `receive`.
   A `throw` has an edge to each `handler` (see `regions`) that may catch
   its exception, the innermost first, up to the one that surely does, and
   none if nothing in the method catches it; without these edges, an

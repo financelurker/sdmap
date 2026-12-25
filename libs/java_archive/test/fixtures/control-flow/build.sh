@@ -19,7 +19,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/classes"
 # shellcheck disable=SC2046
-javac --release 17 -encoding UTF-8 -g:source,lines,vars -implicit:none -d "$WORK/classes" \
+javac --release 21 -encoding UTF-8 -g:source,lines,vars -implicit:none -d "$WORK/classes" \
   $(find src -name '*.java' | LC_ALL=C sort)
 
 printf 'Manifest-Version: 1.0\nCreated-By: SDM test fixture\n\n' > "$WORK/MANIFEST.MF"

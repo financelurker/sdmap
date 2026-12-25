@@ -48,7 +48,7 @@ check truncated=false
 
 computed truncated=false
   0 initial
-  1 decision computed=true line=73
+  1 decision condition=((a * b) + 3) % 7 == 0 line=73
   2 call arguments="seven" from="seven" line=74 method=io.sdmap.flow.Flows#log(Ljava/lang/String;)V on=this this=true
   3 return line=75 value=1
   4 return line=77 value=0
