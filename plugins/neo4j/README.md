@@ -29,8 +29,8 @@ reactive, `Driver.executableQuery`, and `new Query(…)`.
 | Warning `unresolved_cypher` | A call whose Cypher the code does not hold, or that cannot be read; without its text |
 
 The Cypher is what the code assembles (`SdmapJavaArchive.Addresses`):
-constants stay, and a parameter of the method is looked up in its callers,
-up to three levels.
+constants stay, and what other methods, fields, branches or collections
+give is followed through the code (`SdmapJavaFlow.Texts`).
 
 ## Neo4j-OGM
 

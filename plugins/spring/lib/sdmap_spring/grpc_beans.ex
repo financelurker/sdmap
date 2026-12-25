@@ -75,17 +75,15 @@ defmodule SdmapSpring.GrpcBeans do
 
   @doc """
   The channel beans among `classes`, sorted by bean name, and the uses of
-  them. `read` gives a class's class file bytes; `callers` the callers of
-  each method by id (`SdmapSpring.CodeValues.callers_of/1`).
+  them. `read` gives a class's class file bytes.
   """
   @spec beans(
           Java.t(),
           [SdmapSdk.Element.t()],
-          (SdmapSdk.Element.t() -> {:ok, binary()} | {:error, term()}),
-          %{String.t() => [String.t()]}
+          (SdmapSdk.Element.t() -> {:ok, binary()} | {:error, term()})
         ) :: {[channel()], [use()]}
-  def beans(java, classes, read, callers) do
-    context = %{java: java, read: read, callers: callers}
+  def beans(java, classes, read) do
+    context = %{java: java, read: read}
     parsed = for c <- classes, {:ok, p} <- [parse(read, c)], into: %{}, do: {c.key, p}
 
     channels =

@@ -236,13 +236,13 @@ defmodule SdmapSpring.Neo4j do
   defp texts(ctx, m, element, site) do
     line = Java.call_line(element, site)
 
-    case {EntityManager.assembled(m, site), site.strings} do
+    case {assembled_argument(ctx, m, element, site), site.strings} do
       {[{:text, text}], _} ->
         cypher(element, line, text, %{})
 
       {[_ | _] = value, _} ->
-        element
-        |> Addresses.trace(value, CodeValues.callers(ctx.values))
+        ctx.values
+        |> CodeValues.trace(element, value)
         |> Enum.flat_map(&assembled(element, line, &1))
 
       {_, [text | _]} ->
@@ -252,6 +252,9 @@ defmodule SdmapSpring.Neo4j do
         [{:unresolved, element, line}]
     end
   end
+
+  defp assembled_argument(ctx, m, element, site),
+    do: ctx.values |> CodeValues.followed(element, m) |> EntityManager.assembled(site)
 
   defp assembled(element, line, value) do
     if Addresses.anchored?(value),

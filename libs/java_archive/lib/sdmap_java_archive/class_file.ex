@@ -74,7 +74,8 @@ defmodule SdmapJavaArchive.ClassFile do
     Descriptor,
     ModifiedUtf8,
     Paths,
-    Signature
+    Signature,
+    TextFlow
   }
 
   @max_depth 32
@@ -113,6 +114,7 @@ defmodule SdmapJavaArchive.ClassFile do
           parameter_fields: [Copies.parameter_field()],
           addresses: [Addresses.site()],
           paths: Paths.t() | nil,
+          text_flow: TextFlow.t() | nil,
           signature: Signature.method_signature() | nil,
           parameter_names: [String.t()] | nil
         }
@@ -270,6 +272,11 @@ defmodule SdmapJavaArchive.ClassFile do
   `arguments`; each method with code gets, in `paths`, what it returns on
   each path through its code and the calls of them on the way (see
   `SdmapJavaArchive.Paths`). Without it, `paths` is nil.
+
+  With the option `text_flow: true`, each method with code gets, in
+  `text_flow`, the texts it passes to calls, returns and stores, with
+  where they come from (see `SdmapJavaArchive.TextFlow`); otherwise it is
+  nil.
   """
   @spec parse(binary(), keyword()) :: {:ok, t()} | {:error, atom()}
   def parse(bytes, opts \\ [])
@@ -279,7 +286,8 @@ defmodule SdmapJavaArchive.ClassFile do
 
     options =
       {Keyword.get(opts, :control_flow, false), MapSet.new(Keyword.get(opts, :arguments, [])),
-       Keyword.get(opts, :copies, false), MapSet.new(Keyword.get(opts, :addresses, []))}
+       Keyword.get(opts, :copies, false), MapSet.new(Keyword.get(opts, :addresses, [])),
+       Keyword.get(opts, :text_flow, false)}
 
     paths = if Keyword.has_key?(opts, :paths), do: MapSet.new(Keyword.get(opts, :paths))
     {:ok, body(rest, pool, major, options, paths)}
@@ -634,7 +642,8 @@ defmodule SdmapJavaArchive.ClassFile do
     }
   end
 
-  defp method(m, pool, bootstrap, class, {control_flow?, targets, copies?, address_targets}) do
+  defp method(m, pool, bootstrap, class, options) do
+    {control_flow?, targets, copies?, address_targets, text_flow?} = options
     access = flags(m.access, @method_flags)
 
     addresses = addresses(m, pool, bootstrap, address_targets, "static" in access)
@@ -697,6 +706,7 @@ defmodule SdmapJavaArchive.ClassFile do
       parameter_fields: parameter_fields,
       addresses: addresses,
       paths: nil,
+      text_flow: text_flow(text_flow?, m, pool, bootstrap),
       signature: member_signature(m.attrs, pool, &Signature.method/1),
       parameter_names: parameter_names(m, access, pool)
     }
@@ -1614,6 +1624,53 @@ defmodule SdmapJavaArchive.ClassFile do
       :error -> ""
     end
   end
+
+  ## Texts
+
+  defp text_flow(false, _m, _pool, _bootstrap), do: nil
+
+  defp text_flow(true, m, pool, bootstrap) do
+    static? = (m.access &&& 0x0008) != 0
+
+    case Map.fetch(m.attrs, "Code") do
+      {:ok, <<_::32, len::32, code::binary-size(len), _::binary>>} ->
+        code |> flow_decode(0, pool, bootstrap, []) |> TextFlow.scan(m.descriptor, static?)
+
+      {:ok, _} ->
+        fail(:invalid_bytecode)
+
+      :error ->
+        nil
+    end
+  end
+
+  defp flow_decode(<<>>, _pc, _pool, _bootstrap, acc), do: Enum.reverse(acc)
+
+  defp flow_decode(<<op, _::binary>> = here, pc, pool, bootstrap, acc) do
+    len = instruction_length(op, here, pc)
+    if len > byte_size(here), do: fail(:invalid_bytecode)
+    acc = [{pc, flow_instruction(here, pc, pool, bootstrap)} | acc]
+    flow_decode(skip(here, len), pc + len, pool, bootstrap, acc)
+  end
+
+  # As `Paths` reads it, but with the target of a lambda, class constants,
+  # and the arrays of references told apart.
+  defp flow_instruction(<<0x32, _::binary>>, _pc, _pool, _bootstrap), do: :array_load
+  defp flow_instruction(<<0x53, _::binary>>, _pc, _pool, _bootstrap), do: :array_store
+  defp flow_instruction(<<0x12, i, _::binary>>, _pc, pool, _bootstrap), do: address_ldc(pool, i)
+
+  defp flow_instruction(<<0x13, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: address_ldc(pool, i)
+
+  defp flow_instruction(<<0xBA, i::16, _::binary>> = here, _pc, pool, bootstrap) do
+    case {address_instruction(here, pool, bootstrap), lambda_targets(pool, i, bootstrap)} do
+      {{:indy, descriptor}, [{target, kind} | _]} -> {:lambda, target, kind, descriptor}
+      {instruction, _} -> instruction
+    end
+  end
+
+  defp flow_instruction(here, pc, pool, bootstrap),
+    do: path_instruction(here, pc, pool, bootstrap)
 
   ## Paths
 

@@ -20,6 +20,17 @@ defmodule SdmapJavaFlow.Classes do
           optional(atom()) => term()
         }
 
+  @doc "Indexes the classes among `units`, of equal names the last, and the methods among `functions`."
+  @spec index([Element.t()], [Element.t()]) :: t()
+  def index(units, functions) do
+    methods = Enum.group_by(functions, & &1.parent)
+
+    %{
+      types: Map.new(units, &{&1.key, &1}),
+      methods_of: Map.new(methods, fn {id, ms} -> {id, Enum.sort_by(ms, & &1.key)} end)
+    }
+  end
+
   @doc """
   The class and its super types that `types` has, each once: the class, then its interfaces (each followed
   by its own super types), then its super class (followed by its own).
@@ -61,6 +72,42 @@ defmodule SdmapJavaFlow.Classes do
       Enum.find(methods(java, class), &(&1.key == key))
     else
       _ -> nil
+    end
+  end
+
+  @doc "The methods further up that the method overrides or implements, which a call may name instead."
+  @spec overridden(t(), Element.t()) :: [Element.t()]
+  def overridden(java, method) do
+    [class_key, signature] = String.split(method.key, "#", parts: 2)
+    class = java.types[class_key]
+
+    if class == nil or String.starts_with?(signature, "<init>") do
+      []
+    else
+      for type <- tl(hierarchy(java, class)),
+          m <- methods(java, type),
+          signature(m) == signature,
+          do: m
+    end
+  end
+
+  @doc """
+  The methods whose code a call of `method` runs: the method, or, of one
+  without code (abstract, or of an interface), those that implement it in
+  the classes below, sorted by class.
+  """
+  @spec bodies(t(), Element.t()) :: [Element.t()]
+  def bodies(java, method) do
+    [owner, signature] = String.split(method.key, "#", parts: 2)
+
+    if match?(%{"control_flow" => %{"nodes" => [_ | _]}}, method.attributes) do
+      [method]
+    else
+      for {_key, type} <- Enum.sort(java.types),
+          Enum.any?(tl(hierarchy(java, type)), &(&1.key == owner)),
+          m <- methods(java, type),
+          signature(m) == signature,
+          do: m
     end
   end
 end

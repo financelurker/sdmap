@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The path of a file access of a branch (`eu ? a : b`),
+  a lambda, a method's result, a field, a collection or a call through an
+  interface or an inherited method is found as well, not only one that is
+  given as a constant or by the callers.
 - `shown_in` on the commands of a command line, for viewers.
 - Analyzer `java_cli` (`SdmapJavaIo.Cli`): the commands of command line
   programs written with picocli or Spring Shell (2 and 3) are

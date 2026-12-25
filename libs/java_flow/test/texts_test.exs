@@ -1,0 +1,156 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapJavaFlow.TextsTest do
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  import StreamData, only: [shuffle: 1]
+
+  alias SdmapJavaArchive.{Addresses, ClassFile, Zip}
+  alias SdmapJavaFlow.{Classes, Texts}
+  alias SdmapSdk.Element
+
+  # Classes built by javac from test/fixtures/texts (build.sh).
+  @jar Path.expand("fixtures/texts/texts.jar", __DIR__)
+  @texts "io.sdmap.texts.Texts"
+  @targets [{@texts, "send"}, {"java.io.PrintStream", "println"}]
+
+  setup_all do
+    bytes = File.read!(@jar)
+    {:ok, entries, []} = Zip.entries(bytes)
+
+    classes =
+      for %{name: name} = entry <- entries, String.ends_with?(name, ".class") do
+        {:ok, class} = Zip.read(bytes, entry)
+        {:ok, parsed} = ClassFile.parse(class, control_flow: true, addresses: @targets)
+        {class, parsed}
+      end
+
+    %{classes: classes}
+  end
+
+  defp key({class, name, descriptor}), do: "#{class}##{name}#{descriptor}"
+
+  # A method that `Texts` inherits belongs to its super class.
+  defp called(ids, {class, name, descriptor}),
+    do: ids[key({class, name, descriptor})] || ids[key({"io.sdmap.texts.Base", name, descriptor})]
+
+  # The elements and calls of the classes, as the `jar` analyzer gives them.
+  defp context(classes, order \\ & &1) do
+    units =
+      for {bytes, c} <- classes do
+        attributes = %{"super" => c.super, "interfaces" => c.interfaces}
+        {bytes, c, Element.new("unit", "app", c.name, attributes: attributes)}
+      end
+
+    methods =
+      for {_, c, unit} <- units, m <- c.methods do
+        attributes = %{"control_flow" => m.control_flow}
+
+        {m,
+         Element.new("function", "app", key({c.name, m.name, m.descriptor}),
+           parent: unit.id,
+           attributes: attributes
+         )}
+      end
+
+    ids = Map.new(methods, fn {_, e} -> {e.key, e.id} end)
+
+    callers =
+      for({m, e} <- order.(methods), call <- m.calls, id = called(ids, call), do: {id, e.id})
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    code = Map.new(units, fn {bytes, _, unit} -> {unit.id, bytes} end)
+    elements = for({_, _, unit} <- units, do: unit) ++ for {_, e} <- methods, do: e
+    functions = order.(for {_, e} <- methods, do: e)
+
+    ctx =
+      Texts.context(
+        Classes.index(for({_, _, unit} <- units, do: unit), functions),
+        Map.new(elements, &{&1.id, &1}),
+        callers,
+        &Map.fetch(code, &1.id),
+        &match?({_, "configured", _}, &1)
+      )
+
+    {ctx, methods}
+  end
+
+  # What the calls of `send` in the methods with that name pass.
+  defp sent({ctx, methods}, name) do
+    for {m, element} <- methods,
+        String.contains?(element.key, "##{name}("),
+        site <- Texts.sites(ctx, element, m.addresses),
+        text <- Texts.trace(ctx, element, hd(site.arguments)),
+        do: Addresses.render(text, fn {_, name, _} -> "${#{name}}" end)
+  end
+
+  test "each way of plain Java to pass a text", %{classes: classes} do
+    code = context(classes)
+
+    for {name, texts} <- [
+          {"direct", ["direct"]},
+          {"help", ["helper"]},
+          {"branch", ["branch a!", "branch b!"]},
+          {"optional", ["select", "select order", "select where", "select where order"]},
+          {"early", ["late"]},
+          {"switched", ["many", "one", "two"]},
+          {"caught", ["caught", "tried"]},
+          {"returned", ["made returned"]},
+          {"field", ["held"]},
+          {"configured", ["${configured}"]},
+          {"inherited", ["host/x"]},
+          {"sendFromBase", ["base inherited"]},
+          {"loop", ["loop-a", "loop-b"]},
+          {"array", ["array-a", "array-b"]},
+          {"lambda$each$2", ["lambda each-c"]},
+          {"collected", ["added-a", "added-b"]},
+          {"sendAll", ["listed-a", "listed-b"]},
+          {"sendSupplied", ["supplied"]},
+          {"go", ["port"]},
+          {"dispatched", ["port name"]},
+          {"unknown", ["unknown {}", "{}"]}
+        ],
+        do: assert({name, sent(code, name)} == {name, texts})
+  end
+
+  test "a lambda has what it captures", %{classes: classes} do
+    code = context(classes)
+    lambdas = for n <- 0..1, name <- ~w(captured inLambda), do: sent(code, "lambda$#{name}$#{n}")
+
+    assert Enum.sort(Enum.concat(lambdas)) == ["captured", "in lambda captured by caller"]
+  end
+
+  test "a method reference has the elements it is handed", %{classes: classes} do
+    texts = sent(context(classes), "send")
+    assert "each-a" in texts and "each-b" in texts
+  end
+
+  test "a method that calls itself comes to an end", %{classes: classes} do
+    assert Enum.all?(sent(context(classes), "recursive"), &(&1 =~ ~r/\A(x+|\{\})\z/))
+  end
+
+  test "without the class files nothing is followed", %{classes: classes} do
+    {ctx, methods} = context(classes)
+    code = {%{ctx | read: fn _ -> :error end}, methods}
+    assert sent(code, "direct") == ["direct"]
+    assert sent(code, "help") == ["{}"]
+  end
+
+  property "the order of the methods and callers does not matter", %{classes: classes} do
+    names = ~w(help sendAll collected field dispatched go)
+    expected = for name <- names, do: sent(context(classes), name)
+
+    check all(seed <- shuffle(Enum.to_list(1..50)), max_runs: 10) do
+      order = fn list ->
+        list
+        |> Enum.zip(Stream.cycle(seed))
+        |> Enum.sort_by(&elem(&1, 1))
+        |> Enum.map(&elem(&1, 0))
+      end
+
+      assert for(name <- names, do: sent(context(classes, order), name)) == expected
+    end
+  end
+end

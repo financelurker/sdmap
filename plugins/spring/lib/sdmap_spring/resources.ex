@@ -15,9 +15,8 @@ defmodule SdmapSpring.Resources do
   makes it: `new ClassPathResource(path)`, `new FileSystemResource(path)`,
   `new PathResource(path)`, `ResourceLoader.getResource(location)`, a
   field with `@Value("classpath:…")` (or `file:`), a field or getter of a
-  `@ConfigurationProperties` class (`SdmapSpring.CodeValues`), and a
-  parameter, looked up in the callers of the method, up to
-  `SdmapJavaArchive.Addresses.default_trace_depth/0` levels. Placeholders
+  `@ConfigurationProperties` class (`SdmapSpring.CodeValues`), followed
+  through the code (`SdmapJavaFlow.Texts`). Placeholders
   are resolved per profile with `SdmapSpringConfig.Values`.
 
   The location's prefix says where it is (`SdmapFiles.location/2`); without
@@ -87,10 +86,10 @@ defmodule SdmapSpring.Resources do
           m <- parsed.methods,
           method = methods["#{class.key}##{m.name}#{m.descriptor}"],
           method != nil,
-          site <- m.addresses,
+          site <- CodeValues.followed(context, method, m).addresses,
           {access, value} <- access(site),
           value != nil,
-          traced <- Addresses.trace(method, value, CodeValues.callers(context)),
+          traced <- CodeValues.trace(context, method, value),
           text = Addresses.render(traced, &CodeValues.field_text(context, &1)),
           {resolved, sources} <- resolve(values, text),
           target <- target(resolved, index),
