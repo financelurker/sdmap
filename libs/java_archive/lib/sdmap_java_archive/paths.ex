@@ -65,6 +65,7 @@ defmodule SdmapJavaArchive.Paths do
           | {:int, integer()}
           | :null
           | :push
+          | {:class, String.t()}
           | {:get, member(), :static | :instance}
           | {:put, member(), :static | :instance}
           | {:invoke, member(), :static | :special | :virtual | :interface}
@@ -290,6 +291,7 @@ defmodule SdmapJavaArchive.Paths do
     do: go(state, next, &push(&1, %{type: "int"}), acc)
 
   defp execute(:null, next, state, _ctx, acc), do: go(state, next, &push(&1, %{null: true}), acc)
+  defp execute({:class, _}, next, state, ctx, acc), do: execute(:push, next, state, ctx, acc)
   defp execute(:push, next, state, _ctx, acc), do: go(state, next, &push(&1, %{}), acc)
 
   defp execute({:get, {_, _, d} = field, kind}, next, state, _ctx, acc) do

@@ -958,6 +958,9 @@ defmodule SdmapReach.Dispatch do
   defp made(_index, _m, _value, depth) when depth > 16, do: :unknown
   defp made(_index, _m, %{"constant" => _}, _depth), do: []
 
+  defp made(index, _m, %{"class" => class}, _depth),
+    do: if(Map.has_key?(index.classes, class), do: [class], else: :unknown)
+
   defp made(index, m, %{"one_of" => values}, depth) when is_list(values),
     do: all_made(index, for(v <- values, do: {m, v}), depth)
 

@@ -109,6 +109,12 @@ defmodule SdmapJar.Handed do
 
   defp seen(seen, _node, _calls), do: seen
 
+  # What a call by reflection runs (see `SdmapJavaArchive.Reflection`).
+  defp step(%{"reached" => keys} = node, _ctx) do
+    how = if node["handed"], do: :handed, else: :called
+    {Map.delete(node, "reached"), for(key <- keys, do: {ref(key), how})}
+  end
+
   defp step(%{"kind" => kind, "method" => key} = node, ctx)
        when kind in ["call", "create"] and is_binary(key) and not is_map_key(node, "lambda") do
     objects = objects(node, ctx)

@@ -21,7 +21,8 @@ defmodule SdmapJavaArchive.DataFlow do
     * `{:result, pc}`: what the call, `new` or lambda at `pc` gives;
     * `{:constant, text}`: an `int` number, `null`, a string as Java
       writes it (`"open"`, cut after 200 characters), or `…` for any other
-      constant; `{:static, class, name}`: a static field, such as an enum
+      constant; `{:class, name}`: a class constant (`Order.class`);
+      `{:static, class, name}`: a static field, such as an enum
       constant;
     * `{:field, name, of}`: a field read from the value `of`;
     * `{:computed, inputs}`: computed from the values `inputs` (sorted),
@@ -45,6 +46,7 @@ defmodule SdmapJavaArchive.DataFlow do
           | :this
           | {:result, non_neg_integer()}
           | {:constant, String.t()}
+          | {:class, String.t()}
           | {:static, String.t(), String.t()}
           | {:field, String.t(), value()}
           | {:computed, [value()]}
@@ -190,7 +192,8 @@ defmodule SdmapJavaArchive.DataFlow do
 
   defp step({:int, n}, _pc, s, u), do: {push(s, {:constant, Integer.to_string(n)}), u}
   defp step(:null, _pc, s, u), do: {push(s, {:constant, "null"}), u}
-  # Another constant (long, float, double, a class literal), not read.
+  defp step({:class, name}, _pc, s, u), do: {push(s, {:class, name}), u}
+  # Another constant (long, float, double), not read.
   defp step(:push, _pc, s, u), do: {push(s, {:constant, "…"}), u}
 
   defp step({:get, {class, name, _}, :static}, _pc, s, u),
@@ -306,7 +309,7 @@ defmodule SdmapJavaArchive.DataFlow do
   defp computed(inputs) do
     inputs = Enum.flat_map(inputs, &members(kept(&1), :computed))
 
-    if Enum.all?(inputs, &match?({:constant, _}, &1)),
+    if Enum.all?(inputs, &(match?({:constant, _}, &1) or match?({:class, _}, &1))),
       do: :unknown,
       else: bounded(:computed, inputs)
   end

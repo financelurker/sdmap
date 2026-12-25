@@ -624,6 +624,7 @@
             "parameter": {"type": "integer", "minimum": 0, "maximum": 255},
             "this": {"const": true},
             "constant": {"$ref": "#/$defs/text"},
+            "class": {"$ref": "#/$defs/text"},
             "static": {"$ref": "#/$defs/text"},
             "field": {"$ref": "#/$defs/text"},
             "of": {"$ref": "#/$defs/flow_value"},

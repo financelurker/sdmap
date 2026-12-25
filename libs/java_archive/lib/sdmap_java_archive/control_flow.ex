@@ -1044,6 +1044,7 @@ defmodule SdmapJavaArchive.ControlFlow do
   defp value({:parameter, i}, _index), do: %{"parameter" => i}
   defp value(:this, _index), do: %{"this" => true}
   defp value({:constant, text}, _index), do: %{"constant" => text}
+  defp value({:class, name}, _index), do: %{"constant" => "…", "class" => name}
   defp value({:static, class, name}, _index), do: %{"static" => class <> "#" <> name}
   defp value({:field, name, of}, index), do: %{"field" => name, "of" => value(of, index)}
   defp value({:computed, vs}, index), do: %{"computed" => Enum.map(vs, &value(&1, index))}

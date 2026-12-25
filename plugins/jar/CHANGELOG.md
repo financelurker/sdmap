@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Calls by reflection lead to the code that they name with constants:
+  `Order.class.getMethod("save").invoke(order)`, `MethodHandle`,
+  `Class.forName("a.Order")…newInstance()`, the methods with an annotation,
+  the operations of a registered management bean, the handler of a proxy
+  and the providers that `META-INF/services` names for a `ServiceLoader`.
 - A call on a field whose object of the JDK or a library holds code of the
   source (`new Thread(this::work)`, `ThreadLocal.withInitial(…)`, listeners
   of a `PropertyChangeSupport`, `first.andThen(second)`) may run that code,

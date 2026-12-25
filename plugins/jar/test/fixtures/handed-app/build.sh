@@ -7,7 +7,8 @@
 # (a named class, an anonymous class, this), by a method that the class
 # inherits from the JDK, and through an interface of the JDK. One class
 # keeps lambdas in its fields and calls them later, one keeps them in
-# objects of the JDK.
+# objects of the JDK, and one runs code by its name (reflection, a service,
+# a proxy, a management bean).
 #
 #   ./build.sh          rebuild handed-app.jar
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes
@@ -28,6 +29,7 @@ JAVAC="javac --release 17 -encoding UTF-8 -g:source,lines,vars -implicit:none"
 mkdir -p "$WORK/classes"
 # shellcheck disable=SC2046
 $JAVAC -d "$WORK/classes" $(sources src)
+cp -R src/META-INF "$WORK/classes/META-INF"
 
 (cd "$WORK/classes" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) > "$WORK/list"
 args=""
