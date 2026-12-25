@@ -78,6 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `resource_file`. `ui.location.path` is the file's `path`.
 
 ### Added
+- The attribute `objects` of a `call` node: the objects in a collection
+  that the method makes and nothing changes later.
 - An `exposes`, `listens` or `handles` link may name the `beans` its
   method is called on: the classes of the objects, where they are not
   just the class of the method. Where all such links of a method do and

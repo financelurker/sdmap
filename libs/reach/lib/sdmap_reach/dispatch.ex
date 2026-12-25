@@ -46,7 +46,10 @@ defmodule SdmapReach.Dispatch do
   Where the map shows every place that may make the object (`new PortA()`,
   a lambda, also through a branch, a method that returns it, or a private
   or final field without annotations), the call runs for those classes
-  and lambdas alone, before the facts above.
+  and lambdas alone, before the facts above. A parameter of a private
+  method, or of a constructor of a class that is no bean, is what all its
+  callers pass, if the map shows them all; what a call takes out of a
+  collection that nothing changes is one of its `objects`.
 
   In the body of a lambda, a call whose object the map does not place is
   narrowed by the field read on the line that creates the lambda, before
@@ -69,6 +72,9 @@ defmodule SdmapReach.Dispatch do
 
   alias SdmapSdk.Element
 
+  # A method or constructor with more callers is not followed.
+  @max_callers 16
+
   @typedoc "The index of a map that `targets/5` needs."
   @type t :: %{
           by_id: %{String.t() => Element.t()},
@@ -82,6 +88,7 @@ defmodule SdmapReach.Dispatch do
           implementations: %{String.t() => [Element.t()]},
           created: %{String.t() => {Element.t(), non_neg_integer()}},
           written: %{{String.t(), String.t()} => [{String.t(), map() | nil}]},
+          passed: %{String.t() => [{String.t(), non_neg_integer()}]},
           cut: MapSet.t(String.t())
         }
 
@@ -146,6 +153,7 @@ defmodule SdmapReach.Dispatch do
       implementations: implementations,
       created: created(functions),
       written: written(functions),
+      passed: passed(functions, links, by_id, beans),
       cut: cut(functions)
     }
   end
@@ -157,6 +165,44 @@ defmodule SdmapReach.Dispatch do
       {{class, name}, {key, n["value"]}}
     end
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  # The calls of each private method and constructor that has parameters:
+  # the key of the caller and the position of the node in its flow; none
+  # unless each caller (`calls` links) shows its calls there and hands over
+  # the arguments itself.
+  defp passed(functions, links, by_id, beans) do
+    own = for {key, m} <- functions, own_parameters?(m, beans), into: %{}, do: {m.id, key}
+
+    callers =
+      for %{type: "calls", from: from, to: to} when is_map_key(own, to) <- links, reduce: %{} do
+        acc -> Map.update(acc, to, [from], &[from | &1])
+      end
+
+    for {id, from} <- callers,
+        length(from) <= @max_callers,
+        key = own[id],
+        found = Enum.map(from, &calls_of(by_id[&1], key)),
+        [] not in found,
+        found = Enum.concat(found),
+        not Enum.any?(found, &match?({_, :reference}, &1)),
+        into: %{},
+        do: {key, found}
+  end
+
+  defp calls_of(%Element{key: caller, attributes: a}, key) do
+    for {%{"method" => ^key} = n, i} <- Enum.with_index(flow_nodes(a)),
+        do: {caller, if(is_map_key(n, "lambda"), do: :reference, else: i)}
+  end
+
+  defp calls_of(nil, _key), do: []
+
+  # Whether only code calls the method, and never one that overrides it.
+  defp own_parameters?(%Element{key: key, parent: class, attributes: a}, beans) do
+    a["annotations"] in [nil, []] and not String.contains?(key, "()") and
+      if a["kind"] == "constructor",
+        do: not MapSet.member?(beans, class),
+        else: "private" in (a["access"] || [])
   end
 
   # The outermost classes with a method whose flow is not whole.
@@ -911,7 +957,6 @@ defmodule SdmapReach.Dispatch do
   # method `m` can be, or `:unknown` unless the map shows all of them.
   defp made(_index, _m, _value, depth) when depth > 16, do: :unknown
   defp made(_index, _m, %{"constant" => _}, _depth), do: []
-  defp made(_index, _m, %{"computed" => _}, _depth), do: []
 
   defp made(index, m, %{"one_of" => values}, depth) when is_list(values),
     do: all_made(index, for(v <- values, do: {m, v}), depth)
@@ -920,7 +965,22 @@ defmodule SdmapReach.Dispatch do
     do: made_in_field(index, owner_key(index, m), name, depth)
 
   defp made(index, m, %{"node" => i}, depth) when is_integer(i),
-    do: made_by(index, Enum.at(flow_nodes(m.attributes), i), depth)
+    do: made_by(index, m, Enum.at(flow_nodes(m.attributes), i), depth)
+
+  # What the callers pass; a method that hands its own parameter on to
+  # itself adds nothing. Each level counts as several, to bound them.
+  defp made(index, m, %{"parameter" => i} = parameter, depth) when is_integer(i) do
+    passed =
+      for {key, n} <- index.passed[m.key] || [],
+          caller = index.functions[key],
+          node = Enum.at(flow_nodes(caller.attributes), n),
+          # `nil` for one that the flow does not know, which has to stay.
+          value <- [Enum.at(node["from"] || [], i)],
+          {key, value} != {m.key, parameter},
+          do: {caller, value}
+
+    if passed == [], do: :unknown, else: all_made(index, passed, depth + 3)
+  end
 
   defp made(_index, _m, _value, _depth), do: :unknown
 
@@ -933,14 +993,15 @@ defmodule SdmapReach.Dispatch do
     end)
   end
 
-  defp made_by(index, %{"kind" => "create", "class" => class}, _depth),
+  defp made_by(index, _m, %{"kind" => "create", "class" => class}, _depth),
     do: if(Map.has_key?(index.classes, class), do: [class], else: :unknown)
 
-  defp made_by(_index, %{"kind" => "call", "lambda" => true, "method" => key}, _depth),
+  defp made_by(_index, _m, %{"kind" => "call", "lambda" => true, "method" => key}, _depth),
     do: [key]
 
   defp made_by(
          %{functions: functions} = index,
+         _m,
          %{"kind" => "call", "method" => key} = call,
          depth
        )
@@ -960,7 +1021,10 @@ defmodule SdmapReach.Dispatch do
       else: :unknown
   end
 
-  defp made_by(_index, _node, _depth), do: :unknown
+  defp made_by(index, m, %{"kind" => "call", "objects" => values}, depth),
+    do: all_made(index, for(v <- values, do: {m, v}), depth)
+
+  defp made_by(_index, _m, _node, _depth), do: :unknown
 
   defp whole?(%Element{attributes: a}),
     do: is_map(a["control_flow"]) and a["control_flow"]["truncated"] != true

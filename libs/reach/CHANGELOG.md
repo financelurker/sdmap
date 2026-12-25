@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the steps of code that serve the entry of a chain; `t:home/0` holds the
   calls behind it, and `application/1` its application.
 
+- `SdmapReach.Dispatch` narrows a call on a parameter of a private method
+  to what all its callers pass, one on a field that a constructor fills
+  (`new Logged(new PortA())`) to what the code creates the object with, and
+  one on an element of `List.of(…)`, `Set.of(…)` or `Optional.of(…)`
+  (`objects` of a call) to what these are given, where the map shows all such places.
 - `SdmapReach.Dispatch` narrows a call on an object that the code makes in
   sight to its class: `Port port = new PortA(); port.run()`, also through a
   branch, a method that returns the object (a factory), or a private or
