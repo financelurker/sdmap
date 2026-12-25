@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Endings`: leads each `throw` to the handlers that may
+  catch it (`SdmapJavaArchive.Exceptions`), and ends the flow at calls
+  that never return (`System.exit`, a method that always throws).
 - Control flows name the objects in `List.of(…)`, `Set.of(…)` and
   `Optional.of(…)`, also where a call takes one out (`objects`).
 - Control flows name what the code stores in static fields

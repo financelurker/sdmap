@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Control flows go on from a `throw` in the `catch` of the same method, and
+  end at `System.exit` and at calls of methods that always throw. Code that
+  nothing reaches behind such a call gets no edges and no `calls` links.
 - A call on what a static field keeps
   (`static final Map<String, Runnable> JOBS`, `JOBS.get(key).run()`) gets
   `calls` links to the lambdas and objects there, like one on a field of an

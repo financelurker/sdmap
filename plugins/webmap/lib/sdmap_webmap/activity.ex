@@ -1035,6 +1035,16 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
+  # The nodes of code that never runs, behind a call that never returns:
+  # they have no edges.
+  defp unreached(nodes, flow) do
+    linked =
+      Enum.flat_map(flow["edges"], &[&1["from"], &1["to"]]) ++
+        Enum.map(Map.get(flow, "regions", []), & &1["handler"])
+
+    Map.keys(nodes) -- [0 | linked]
+  end
+
   # The frames of cross-cutting behaviour (see `SdmapWebmap.Activity.Aspects`):
   # `aspects` holds `own`, those around the whole activity, and `nodes`,
   # `[node, frames]` for each call with any, and, if any, `effects`,
@@ -1124,6 +1134,8 @@ defmodule SdmapWebmap.Activity do
       |> handed(raw_nodes, env, own)
       |> loops(raw_nodes, attributes)
       |> creations(ins, raw_nodes, attributes, env, own)
+
+    nodes = Map.drop(nodes, unreached(nodes, flow))
 
     edges =
       for %{"from" => f, "to" => t} = e <- flow["edges"],

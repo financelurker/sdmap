@@ -85,6 +85,15 @@ defmodule SdmapWebmap.ActivityTest do
     assert Activity.build(Element.new("function", "s", "k", attributes: %{}), env(), 10) == nil
   end
 
+  test "leaves out the code behind a call that never returns" do
+    [exit, save] = [call("java.lang.System#exit(I)V", 1), call("com.x.Repo#save()V", 2)]
+    edges = [%{"from" => 0, "to" => 1}, %{"from" => 1, "to" => 3}]
+    a = Activity.build(method(%{straight([exit, save]) | "edges" => edges}), env(), 10)
+
+    assert Enum.map(a["nodes"], &hd/1) == ["initial", "internal", "final"]
+    assert a["edges"] == [[0, 1, nil], [1, 2, nil]]
+  end
+
   test "calls of other beans and of behaviours are actions; helpers and the JDK fold into one step" do
     flow =
       straight([

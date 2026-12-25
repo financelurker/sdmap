@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapCore.Query.Flow` follows a `throw` to its handler: a branch that
+  throws what the method itself catches no longer ends in an exception, and
+  a step after a check that may end the program depends on the check.
 - The order within a method is in the reach library
   (`SdmapReach.Order`), so that the diagrams follow it too.
   `SdmapCore.Query.Flow.in_order/3` and `calls_to/2` pass on to it.

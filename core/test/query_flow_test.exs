@@ -116,6 +116,73 @@ defmodule SdmapCore.Query.FlowTest do
     assert Flow.condition(flow, [3]) == ["if kind() is none of the cases"]
   end
 
+  # `try { if (ok()) throw …; a(); } catch (E e) { b(); } c();`, and with
+  # `exit()` in place of the throw.
+  defp thrown(node, to) do
+    %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        %{"kind" => "decision", "condition" => "ok()", "line" => 1},
+        node,
+        call("X#a()V", 3),
+        call("X#b()V", 5),
+        %{"kind" => "merge"},
+        call("X#c()V", 7),
+        %{"kind" => "return"},
+        %{"kind" => "final"}
+      ],
+      "edges" =>
+        [edge(0, 1), edge(1, 2, "true"), edge(1, 3, "false")] ++
+          [edge(2, to), edge(3, 5), edge(4, 5), edge(5, 6), edge(6, 7), edge(7, 8)],
+      "regions" => [%{"nodes" => [1, 2, 3], "handler" => 4, "exception" => "E"}],
+      "truncated" => false
+    }
+  end
+
+  test "a throw that leads to its handler does not end the method, nor say when the handler runs" do
+    flow = thrown(%{"kind" => "throw"}, 4)
+    a = Flow.analyze(flow)
+
+    assert Flow.condition(flow, [4]) == ["if E is thrown"]
+    assert Flow.condition(flow, [6]) == :always
+    assert Flow.dependence(a, [3]) == [{1, "false"}]
+    assert Flow.dependence(a, [4]) == [{:catch, "E"}]
+    assert Flow.decision(a, 1).ends == %{"true" => nil, "false" => nil}
+  end
+
+  test "a step after a call that never returns depends on the check before it" do
+    flow = thrown(call("java.lang.System#exit(I)V", 2), 8)
+    assert Flow.dependence(Flow.analyze(flow), [3]) == [{1, "false"}]
+    assert Flow.condition(flow, [6]) == :always
+  end
+
+  test "a call that ends the program ends a method whose return nothing reaches" do
+    flow = %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        %{"kind" => "decision", "condition" => "ok()", "line" => 1},
+        call("X#a()V", 1),
+        call("X#b()V", 2),
+        call("java.lang.System#exit(I)V", 3),
+        %{"kind" => "return"},
+        %{"kind" => "final"}
+      ],
+      "edges" => [
+        edge(0, 1),
+        edge(1, 2, "true"),
+        edge(1, 3, "false"),
+        edge(2, 3),
+        edge(3, 4),
+        edge(4, 6)
+      ],
+      "regions" => [],
+      "truncated" => false
+    }
+
+    assert Flow.condition(flow, [2]) == ["if ok()"]
+    assert Flow.condition(flow, [3]) == :always
+  end
+
   test "a call reached only from an exception handler runs when that exception is thrown" do
     flow = %{
       "nodes" => [

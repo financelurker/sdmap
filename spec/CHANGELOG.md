@@ -537,6 +537,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- In a `control_flow`, a `throw` has an edge to each handler that may catch
+  it, a call that always throws is followed by a `throw`, and one that ends
+  the program leads to `final`. The model and the schemas do not change.
 - Technology `cli`: the description of picocli and Spring Shell is exact
   about which classes and methods are commands (only those without
   subcommands, also command methods), where options come from

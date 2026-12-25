@@ -12,7 +12,8 @@ defmodule SdmapCore.Query.Flow do
   (it post-dominates the edge's target but not the decision), nearest
   last, each followed up to the decisions that decision depends on. A node
   reached only from an exception handler runs when that exception is
-  thrown.
+  thrown: the edge from a `throw` to its handler shows one way there, but
+  any call in the region is another.
 
   Everything here is a pure function of the graph. Graphs are bounded by
   the specification (500 nodes), so the quadratic post-dominator sets stay
@@ -234,7 +235,7 @@ defmodule SdmapCore.Query.Flow do
   # does not come back to `d` while another branch does, and the two share
   # no node but the final one.
   defp branch_end(a, d, succs, others) do
-    seen = reach_from(a, succs, d)
+    seen = reach_from(%{a | succ: a.ways}, succs, d)
     returns? = Enum.any?(seen, &(elem(a.nodes, &1)["kind"] == "return"))
     rest = reach_from(a, others, d)
 
@@ -343,12 +344,13 @@ defmodule SdmapCore.Query.Flow do
 
   defp graph(%{"nodes" => nodes, "edges" => edges} = flow, exits)
        when is_list(nodes) and is_list(edges) and nodes != [] do
-    edges = edges(edges, length(nodes))
+    all = edges(edges, length(nodes))
+    edges = going_on(all, nodes)
 
     cond do
       Map.get(flow, "truncated") == true -> nil
-      exits == :throw_exits -> build(nodes, edges ++ throw_exits(nodes, edges), flow)
-      true -> build(nodes, edges, flow)
+      exits == :throw_exits -> build(nodes, edges ++ exits(nodes, edges), flow, all)
+      true -> build(nodes, edges, flow, all)
     end
   end
 
@@ -360,9 +362,22 @@ defmodule SdmapCore.Query.Flow do
         do: {f, t, e["guard"]}
   end
 
-  # An edge from each `throw` without one to the final node, so that a
-  # throw leaves the method like a return.
-  defp throw_exits(nodes, edges) do
+  # The edges where the flow goes on. The others leave a `throw` for a
+  # handler, or a call that ends the program for the final node, to which
+  # else only returns lead.
+  defp going_on(edges, nodes) do
+    kinds = nodes |> Enum.map(& &1["kind"]) |> List.to_tuple()
+    returns? = Enum.any?(edges, fn {from, _to, _guard} -> elem(kinds, from) == "return" end)
+
+    Enum.reject(edges, fn {from, to, _guard} ->
+      elem(kinds, from) == "throw" or
+        (returns? and elem(kinds, from) == "call" and elem(kinds, to) == "final")
+    end)
+  end
+
+  # An edge from each node where the flow does not go on to the final node,
+  # so that a throw leaves the method like a return.
+  defp exits(nodes, edges) do
     from = MapSet.new(edges, &elem(&1, 0))
 
     case Enum.find_index(nodes, &(is_map(&1) and &1["kind"] == "final")) do
@@ -370,13 +385,15 @@ defmodule SdmapCore.Query.Flow do
         []
 
       final ->
-        for {%{"kind" => "throw"}, i} <- Enum.with_index(nodes),
+        for {%{"kind" => kind}, i} <- Enum.with_index(nodes),
+            kind in ["throw", "call"],
             not MapSet.member?(from, i),
             do: {i, final, nil}
     end
   end
 
-  defp build(nodes, edges, flow) do
+  # `ways` has the successors by all edges (see `going_on/2`).
+  defp build(nodes, edges, flow, all) do
     n = length(nodes)
     nodes = List.to_tuple(nodes)
     succ = Enum.group_by(edges, &elem(&1, 0), &elem(&1, 1))
@@ -390,6 +407,7 @@ defmodule SdmapCore.Query.Flow do
         n: n,
         edges: edges,
         succ: succ,
+        ways: Enum.group_by(all, &elem(&1, 0), &elem(&1, 1)),
         final: final,
         regions: Map.get(flow, "regions", []),
         reach_from_initial: reach(succ, [0], MapSet.new([0])),

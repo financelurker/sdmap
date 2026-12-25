@@ -281,7 +281,12 @@ defmodule SdmapJavaArchive.DataFlow do
   end
 
   defp step({:return, _}, _pc, s, u), do: {%{s | stack: []}, u}
-  defp step(:throw, _pc, s, u), do: {%{s | stack: []}, u}
+  # A throw, filed like a return of what it throws.
+  defp step(:throw, pc, s, u) do
+    {value, s} = pop(s)
+    {%{s | stack: []}, Map.put(u, pc, %{returns: given(value)})}
+  end
+
   defp step({:goto, _}, _pc, s, u), do: {s, u}
   defp step(_other, _pc, s, u), do: {forget(s), u}
 
