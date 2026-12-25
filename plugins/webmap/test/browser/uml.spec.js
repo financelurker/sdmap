@@ -2426,13 +2426,19 @@ test.describe("shop data model", () => {
   // The members highlighted, sorted, once the redraw after a click is done.
   const chained = async (page) => (await texts(page, members + ".chained")).sort();
 
+  // Zooms to the database's port, wherever the layout has it, out until the
+  // tables on its card show, and to the product's.
+  async function zoomToTable(page) {
+    await zoomToNode(page, "#uml g.port.required:has(text:text-matches(\"^Database\"))");
+    for (let i = 0; i < 8 && (await page.locator(table).count()) === 0; i++) await zoomIn(page, 1 / 1.4);
+    await zoomToNode(page, table);
+  }
+
   // Zooms into the product table, in the card of the database, until its
   // data model shows.
   async function openProduct(page) {
     const errors = await open(page, "shop");
-    await zoomToNode(page, "#uml g.box.kind-component");
-    for (let i = 0; i < 8 && (await page.locator(table).count()) === 0; i++) await zoomIn(page, 1.4);
-    await zoomToNode(page, table);
+    await zoomToTable(page);
     for (let i = 0; i < 6 && (await page.locator(table + " > g.table-model").count()) === 0; i++) await zoomIn(page, 1.4);
     // The classes of the product's data model show by name first, their
     // members once they read.
@@ -2460,9 +2466,7 @@ test.describe("shop data model", () => {
 
   test("shows the classes of a data model by name first, then their members and the maps lines", async ({ page }) => {
     const errors = await open(page, "shop");
-    await zoomToNode(page, "#uml g.box.kind-component");
-    for (let i = 0; i < 8 && (await page.locator(table).count()) === 0; i++) await zoomIn(page, 1.4);
-    await zoomToNode(page, table);
+    await zoomToTable(page);
     await zoomIn(page, 0.85);
     const model = table + " > g.table-model";
     for (let i = 0; i < 6 && (await page.locator(model).count()) === 0; i++) await zoomIn(page, 1.4);
