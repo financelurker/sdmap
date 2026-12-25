@@ -1494,7 +1494,17 @@ flow of one method shows it:
   `java.lang.Object`; or
 - a call whose code is not in the map is made on an object that the
   method creates, unless the call reads or sets a property by its name
-  (`getName()`, `isOpen()`, `setName(value)`).
+  (`getName()`, `isOpen()`, `setName(value)`); or
+- a call whose code is not in the map is made on an object in a field that
+  holds code of the map: it got it from its constructor, from a call that
+  made it or from one that registers it (`new Thread(this::work)`,
+  `ThreadLocal.withInitial(λ)`, `changes.addPropertyChangeListener(λ)`),
+  or its class overrides it as a `protected` method or as `run`. Calls
+  that by their name only read, register or remove something
+  (`isAlive()`, `removeListener(…)`) have no such link; or
+- a call whose code is not in the map gets the code that a field keeps, or
+  a collection whose elements are there to be run
+  (`names.sort(ORDER)`, `pool.invokeAll(List.of(new Job()))`).
 
 The methods are the ones that code outside the map can know: the public
 and protected instance methods with code, declared in the class or in a
@@ -1503,9 +1513,12 @@ outside the map, or may do so because a type above the class is not in
 the map. Constructors, plain getters and setters (see `property`) and
 methods that `java.lang.Object` declares are left out; a bridge method
 stands back for the method of its name. Whether the code outside calls
-any of them is not known: a reader that tells what may happen from what
-does happen counts what lies behind such a link as possible. A link to
-a method that the method also calls itself has no `handed`.
+any of them is not known, but of some common types of the platform the
+analyzer knows what they declare (`Runnable`, `Callable`, `Comparator`),
+and leaves out the other methods of the class. A reader that tells what
+may happen from what does happen counts what lies behind such a link as
+possible. A link to a method that the method also calls itself has no
+`handed`.
 
 Where the object is created and the call that names a method of a type
 outside the map is made on it in the same method

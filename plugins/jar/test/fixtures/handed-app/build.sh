@@ -6,7 +6,8 @@
 # its classes to code of the JDK, which calls them back: as an argument
 # (a named class, an anonymous class, this), by a method that the class
 # inherits from the JDK, and through an interface of the JDK. One class
-# keeps lambdas in its fields and calls them later.
+# keeps lambdas in its fields and calls them later, one keeps them in
+# objects of the JDK.
 #
 #   ./build.sh          rebuild handed-app.jar
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes

@@ -309,10 +309,20 @@ defmodule SdmapJavaArchive.HierarchyTest do
         )
       ]
 
-      # `list` implements a method of the application; `close` may come
-      # from Runnable as well as `run` and `step`: the hierarchy cannot tell.
-      assert handed(classes, "a.Task", "java.lang.Runnable") ==
-               [{"a.Base", "close", "()V"}, {"a.Task", "run", "()V"}, {"a.Task", "step", "()V"}]
+      # `list` implements a method of the application; `close` may come from
+      # the library as well as `run` and `step`: the hierarchy cannot tell.
+      all = [{"a.Base", "close", "()V"}, {"a.Task", "run", "()V"}, {"a.Task", "step", "()V"}]
+      assert handed(classes, "a.Task", "x.Lib") == all
+
+      # What Runnable declares is known. A class without it inherits it from
+      # a library, which may call what the class has instead.
+      assert handed(classes, "a.Task", "java.lang.Runnable") == [{"a.Task", "run", "()V"}]
+      assert handed(classes, "a.Task", "java.util.concurrent.Callable") == all
+
+      hierarchy = Hierarchy.new(classes)
+      assert Hierarchy.protected?(hierarchy, {"a.Task", "step", "()V"})
+      refute Hierarchy.protected?(hierarchy, {"a.Task", "run", "()V"})
+      refute Hierarchy.protected?(hierarchy, {"x.Lib", "run", "()V"})
     end
 
     test "gives none for an object handed over as Object or as a known type" do

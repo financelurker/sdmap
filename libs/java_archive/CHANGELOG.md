@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Hierarchy.handed/3` knows what `Runnable`, `Callable`,
+  `Comparator` and some other common types of the JDK declare, and gives
+  only these methods of a class. `protected?/2` tells whether a method is
+  there for sub classes to override.
 - `SdmapJavaArchive.Cleanups`: finds the copies that javac makes of a
   `finally` block and of the `close()` of `try (…)`.
 - `SdmapJavaArchive.Switches`: puts the switches on texts, enums and types

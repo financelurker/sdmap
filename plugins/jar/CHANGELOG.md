@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A call on a field whose object of the JDK or a library holds code of the
+  source (`new Thread(this::work)`, `ThreadLocal.withInitial(…)`, listeners
+  of a `PropertyChangeSupport`, `first.andThen(second)`) may run that code,
+  and so may a call that gets it from a field or in a collection
+  (`names.sort(ORDER)`, `pool.invokeAll(List.of(new Job()))`): `calls`
+  links with `handed: true`. Code in an array or in a list in a map is
+  found like code in a list.
+- An object handed over as a `Runnable`, `Callable`, `Comparator` or
+  another common type of the JDK is linked only by the methods of that
+  type.
 - A call on a lambda or method reference that the same method makes
   (`Runnable r = () -> a(); b(); r.run();`) names its code.
 - A lambda that a method only stores or gives to code that never calls it

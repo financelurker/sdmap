@@ -54,6 +54,20 @@ defmodule SdmapJavaArchive.Hierarchy do
     {"finalize", "()V"}
   ]
 
+  # What some types of the platform declare that code often implements.
+  @declared %{
+    "java.lang.CharSequence" => ~w(charAt chars codePoints isEmpty length subSequence),
+    "java.lang.Runnable" => ~w(run),
+    "java.nio.channels.ReadableByteChannel" => ~w(close isOpen read),
+    "java.nio.channels.WritableByteChannel" => ~w(close isOpen write),
+    "java.util.Comparator" => ~w(compare reversed thenComparing),
+    "java.util.concurrent.Callable" => ~w(call),
+    "java.util.concurrent.Executor" => ~w(execute),
+    "java.util.concurrent.ExecutorService" =>
+      ~w(awaitTermination close execute invokeAll invokeAny isShutdown isTerminated shutdown
+         shutdownNow submit)
+  }
+
   @typedoc "A method reference: class (dotted), method name, descriptor."
   @type ref :: {String.t(), String.t(), String.t()}
 
@@ -287,6 +301,11 @@ defmodule SdmapJavaArchive.Hierarchy do
     end
   end
 
+  @doc "Whether a known method is `protected`: there for sub classes to override."
+  @spec protected?(t(), ref()) :: boolean()
+  def protected?(hierarchy, ref),
+    do: is_map_key(hierarchy.methods, ref) and "protected" in hierarchy.methods[ref].access
+
   @doc """
   The methods that code outside the known classes may call on an object
   of `class` that it gets as type `as`, sorted: none if `as` is
@@ -301,8 +320,10 @@ defmodule SdmapJavaArchive.Hierarchy do
   `java.lang.Object` do not count, and neither does a plain getter or
   setter (`property`), which causes nothing.
 
-  Whether a library type declares the method is not known, so this is
-  what such code may call, not what it calls.
+  Whether a library type declares the method is known only for some types
+  of the platform (`java.util.Comparator`, `java.lang.Runnable`), so for
+  the others, and if the class inherits what the type declares from a
+  library, this is what such code may call, not what it calls.
 
       iex> classes = [
       ...>   %{name: "a.Api", kind: "interface", access: ["abstract"], super: "java.lang.Object",
@@ -323,10 +344,23 @@ defmodule SdmapJavaArchive.Hierarchy do
   def handed(hierarchy, class, as) do
     case hierarchy.classes[class] do
       %{kind: kind} when kind != "interface" and as != @object ->
-        if library?(hierarchy, as), do: handed(hierarchy, class), else: []
+        if library?(hierarchy, as),
+          do: hierarchy |> handed(class) |> known_of(as),
+          else: []
 
       _ ->
         []
+    end
+  end
+
+  # The methods that a common type of the platform declares. If the class
+  # has none, it inherits them from a library, which may call the others.
+  defp known_of(methods, as) do
+    names = Map.get(@declared, as, [])
+
+    case Enum.filter(methods, &(elem(&1, 1) in names)) do
+      [] -> methods
+      declared -> declared
     end
   end
 
