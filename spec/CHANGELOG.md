@@ -48,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `resource_file`. `ui.location.path` is the file's `path`.
 
 ### Added
+- An `exposes`, `listens` or `handles` link may name the `beans` its
+  method is called on: the classes of the objects, where they are not
+  just the class of the method. Where all such links of a method do and
+  nothing in the map calls it, a call on `this` in it reaches the method
+  of each of these classes for sure.
 - Control flows say what viewers would otherwise have to know about a
   language: `text` of a `return` or a reference to a named function, how
   the language writes it; `standard_library` and `plain_result` of a

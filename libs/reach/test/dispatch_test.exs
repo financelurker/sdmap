@@ -624,6 +624,44 @@ defmodule SdmapReach.DispatchTest do
     assert Dispatch.variants(r.index) == %{r.render.id => [r.audit]}
   end
 
+  test "a call on this in a method that is entered on several beans reaches each for sure" do
+    base = class("x.Base", %{"access" => ["abstract"]})
+    [first, second] = for name <- ["x.First", "x.Second"], do: class(name, %{"super" => "x.Base"})
+    handle = method(base, "handle", %{"access" => ["abstract"]})
+    [first_handle, second_handle] = for c <- [first, second], do: method(c, "handle")
+    call = %{"kind" => "call", "method" => handle.key, "dispatch" => true, "this" => true}
+    on = method(base, "on", %{"control_flow" => %{"nodes" => [call]}})
+    channel = Element.new("channel", "s", "events")
+    elements = [base, first, second, handle, first_handle, second_handle, on, channel]
+    entry = fn type, beans -> Link.new(type, on.id, channel.id, beans) end
+
+    certain = fn links ->
+      index = Dispatch.index(elements, links, %{handle.id => [first_handle, second_handle]})
+      Dispatch.certain(index, links)
+    end
+
+    both = %{"beans" => ["x.First", "x.Second"]}
+    ids = Enum.sort([first_handle.id, second_handle.id])
+    assert certain.([entry.("listens", both)]) == %{{on.id, handle.id} => ids}
+
+    # Only the beans that every entry names.
+    assert certain.([entry.("listens", both), entry.("handles", %{"beans" => ["x.Second"]})]) ==
+             %{{on.id, handle.id} => [second_handle.id]}
+
+    # Nothing where an entry names no beans, or where code calls the
+    # method too: directly, or by dispatch to what it implements.
+    assert certain.([entry.("listens", %{})]) == %{}
+    assert certain.([entry.("listens", both), entry.("exposes", %{})]) == %{}
+    assert certain.([entry.("listens", both), Link.new("calls", first_handle.id, on.id)]) == %{}
+
+    above = method(class("x.Listener", %{"kind" => "interface"}), "on")
+    dispatched = Link.new("calls", first_handle.id, above.id, %{"dispatch" => true})
+    impls = %{above.id => [on], handle.id => [first_handle, second_handle]}
+    index = Dispatch.index([above | elements], [], impls)
+    assert Dispatch.certain(index, [entry.("listens", both)]) == %{{on.id, handle.id} => ids}
+    assert Dispatch.certain(index, [entry.("listens", both), dispatched]) == %{}
+  end
+
   test "what a method's dispatched calls reach is what their places reach together" do
     m = map()
     keys = fn ids -> m.elements |> Enum.filter(&(&1.id in ids)) |> Enum.map(& &1.key) end

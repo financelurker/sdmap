@@ -1371,6 +1371,14 @@ entry of another branch does not reach the listed methods through it; a
 method it does not list serves the entry with all its calls. Without the
 attribute, all calls of all methods serve the entry.
 
+An `exposes`, `listens` or `handles` link may carry the attribute
+`beans`: the keys of the classes of the objects that the framework calls
+the method on, sorted, where the analyzer can tell and they are not just
+the class of the method. A listener method of an abstract class runs on
+the bean of each component below that class that inherits it. The method
+is called once for each of them (see [Narrowing a dispatched
+call](#narrowing-a-dispatched-call)).
+
 An `injects` link may carry the attribute `points`: the places where the
 unit holds what it gets injected of the other unit, sorted, each an object
 with
@@ -1891,6 +1899,14 @@ whichever class runs.
 A link that reaches one method this way reaches it for sure: a reader
 that tells what may happen from what does happen counts it like a call
 that is not dispatched.
+
+A method may run on several objects where it is entered: each of its
+`exposes`, `listens` and `handles` links may name the `beans` it is
+called on. Where all of them do and no `calls` link leads to the method
+(nor, dispatched, to a method it overrides or implements), only the
+framework calls it, once on an object of each class that all these links
+name. A node with `this: true` in it then runs the method of each of
+these classes, and the link reaches each of those methods for sure too.
 
 ### The order within a method
 

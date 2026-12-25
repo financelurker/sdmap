@@ -75,6 +75,49 @@ defmodule SdmapSpring.EventListenersTest do
            ]
   end
 
+  test "a listener method that beans inherit names the classes of these beans" do
+    component = %{"type" => "org.springframework.stereotype.Component", "values" => %{}}
+    base = class("Base", %{"access" => ["abstract"]})
+    bean = &class(&1, %{"super" => base.key, "annotations" => [component]})
+    [first, second, own] = Enum.map(["First", "Second", "Own"], bean)
+    alone = class("Alone", %{"annotations" => [component]})
+    # The beans below a class with a type parameter may each hear another event.
+    {generic, handle} = handler()
+    bound = &extending(&1, generic, @p <> &2, %{"annotations" => [component]})
+
+    elements = [
+      generic,
+      handle,
+      bound.("OnPlaced", "Placed"),
+      bound.("OnPaid", "Paid"),
+      base,
+      method(base, on("Placed"), %{"annotations" => [@listener]}),
+      first,
+      second,
+      # No bean, and a bean that overrides the method: a listener of its own.
+      class("Plain", %{"super" => base.key}),
+      own,
+      method(own, on("Placed")),
+      alone,
+      method(alone, on("Paid"), %{"annotations" => [@listener]})
+    ]
+
+    artifact = Element.new("artifact", "app", "app")
+    java = Java.index(artifact, [artifact | elements])
+
+    beans =
+      for l <- Events.listeners(java, Java.classes(java)),
+          into: %{},
+          do: {String.replace(l.method.key, @p, ""), l.beans}
+
+    assert beans == %{
+             ("Base#" <> on("Placed")) => [@p <> "First", @p <> "Second"],
+             ("Own#" <> on("Placed")) => nil,
+             ("Alone#" <> on("Paid")) => nil,
+             "Handler#handle(Ljava/lang/Object;)V" => nil
+           }
+  end
+
   # A handler whose listener method takes the type parameter of its class,
   # which the compiler erases to `Object`.
   defp handler do

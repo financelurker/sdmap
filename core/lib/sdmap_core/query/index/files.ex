@@ -319,6 +319,7 @@ defmodule SdmapCore.Query.Index.Files do
 
   defp valid?({:ref, _kind, _value}, value), do: ids?(value)
   defp valid?({:reaches, _from, _to}, value), do: ids?(value)
+  defp valid?({:certain, _from, _to}, value), do: ids?(value)
 
   defp valid?({kind, _id}, value)
        when kind in [:overriders, :contract, :places, :represented, :reaching],

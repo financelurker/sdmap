@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapCore.Query.impact/4` gives what a method that is entered on
+  several beans reaches by a call on `this` as sure for each bean: where
+  every `exposes`, `listens` and `handles` link of the method names its
+  `beans` and nothing in the map calls it, the method of each of these
+  classes runs. Before, each was only `possible`, as one of several that
+  the call may reach. `SdmapCore.Query.Dispatched.mark/2` puts these
+  methods on the links as a second mark, and `certain/1` reads it.
 - `SdmapCore.Query.impact/4` gives the effects of code that intercepts a
   place only where it fails (an `intercepts` link with `phase:
   after_throwing`, such as the handler of an exception) as `possible`,

@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap query impact` gives what a listener method that several beans
+  inherit does through a method of each bean as sure. A listener in an
+  abstract class that calls a method on `this` which each bean overrides
+  runs once for each bean, so each of these methods runs; before, their
+  effects had `(possible)`, as if only one of them ran.
 - `sdmap query impact` marks what the handler of a failure does as
   `(possible)`. The effects of code that runs only where a place fails
   (an `intercepts` link with `phase: after_throwing`, such as the

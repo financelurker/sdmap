@@ -236,7 +236,9 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   (repeated)` under the event whose listener writes the table as well; in
   JSON, the list `repeated` next to `downstream`, each with the contract
   it is behind as `through`). An effect has `(possible)` if only a call by
-  dispatch that may reach several methods, a method of an object that
+  dispatch that may reach several methods (unless each of them runs: a
+  listener method that several beans inherit runs once for each bean, and
+  so does what it calls on `this`), a method of an object that
   the code hands to a library (`executor.execute(new Task())`), code
   that runs only where a place fails (such as the handler of an
   exception) or a `matches` link leads to it, `(after commit)` or `(asynchronous)` if its listener runs after

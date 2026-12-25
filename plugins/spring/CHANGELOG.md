@@ -45,6 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A `listens` link of a Spring event names the `beans` that its listener
+  method runs on, where components below the class of the method inherit
+  it: Spring calls the method once on each of them. Readers then count
+  what the method calls on `this` as sure for each bean (`sdmap query
+  impact` shows it without `(possible)`).
 - An event that a method reads from a field of its class
   (`publishEvent(pending)`) has the classes of the map that the methods
   of the class create and store there, as a heuristic; before, the call

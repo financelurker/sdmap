@@ -174,6 +174,67 @@ defmodule SdmapCore.QueryDispatchedTest do
     assert Dispatched.merged(%{"sdmap.reaches" => ["a"]}, [marked.(["a"])], "t") == %{}
   end
 
+  # Base.on() listens to a channel and calls handle() on `this`; First and
+  # Second extend Base, and the handle() of each writes a table.
+  defp listener_map(beans) do
+    base = class("b.Base", %{"access" => ["abstract"]})
+    [first, second] = for key <- ["b.First", "b.Second"], do: class(key, %{"super" => "b.Base"})
+    handle = method(base, "handle()V", %{"access" => ["abstract"]})
+    [first_handle, second_handle] = for c <- [first, second], do: method(c, "handle()V", code())
+    on = method(base, "on()V", code([call(handle, %{"this" => true})]))
+    channel = contract("channel", "events", "b.Event")
+    [a, b] = for name <- ["a", "b"], do: contract("dataset", "sql", name)
+
+    links = [
+      Link.new("listens", on.id, channel.id, beans),
+      Link.new("calls", on.id, handle.id, %{"order" => 0, "dispatch" => true}),
+      Link.new("implements", first_handle.id, handle.id),
+      Link.new("implements", second_handle.id, handle.id),
+      Link.new("writes", first_handle.id, a.id),
+      Link.new("writes", second_handle.id, b.id)
+    ]
+
+    elements = [base, first, second, handle, first_handle, second_handle, on, channel, a, b]
+    {Enum.sort_by(elements, & &1.id), Enum.sort_by(links, &Link.sort_key/1)}
+  end
+
+  test "what a method entered on several beans reaches on this is sure for each bean" do
+    possible = fn beans, more ->
+      {elements, links} = listener_map(beans)
+      links = Enum.sort_by(links ++ more.(elements), &Link.sort_key/1)
+      marked = Dispatched.mark(elements, links)
+      assert {^links, _reaches} = Dispatched.split(marked)
+
+      {:ok, result} = Query.impact(elements, marked, "b.Event", [])
+      Enum.sort(for e <- result.downstream, do: {e.element.name, e.possible})
+    end
+
+    none = fn _elements -> [] end
+    assert possible.(%{}, none) == [{"a", true}, {"b", true}]
+    assert possible.(%{"beans" => ["b.First", "b.Second"]}, none) == [{"a", false}, {"b", false}]
+    assert possible.(%{"beans" => ["b.First"]}, none) == [{"a", false}, {"b", true}]
+
+    # Code that calls the method too may do so on any object.
+    called = fn elements ->
+      [Link.new("calls", id(elements, "b.First#handle()V"), id(elements, "b.Base#on()V"))]
+    end
+
+    assert possible.(%{"beans" => ["b.First", "b.Second"]}, called) == [{"a", true}, {"b", true}]
+  end
+
+  test "split takes off what a call reaches for sure; a link of several calls never says it" do
+    marks = %{"dispatch" => true, "sdmap.reaches" => ["a", "b"], "sdmap.certain" => ["b"]}
+    sure = Link.new("calls", "f", "t", marks)
+
+    assert Dispatched.certain([sure]) == %{{"f", "t"} => ["b"]}
+    assert {[plain], %{{"f", "t"} => ["a", "b"]}} = Dispatched.split([sure])
+    assert plain.attributes == %{"dispatch" => true}
+
+    joined = %{sure | attributes: Dispatched.merged(marks, [sure, sure], "t")}
+    assert Dispatched.certain([joined]) == %{}
+    assert {[_], %{{"f", "t"} => ["a", "b"]}} = Dispatched.split([joined])
+  end
+
   test "chain follows a marked call to the methods its places reach" do
     {elements, links} = map()
     marked = Dispatched.mark(elements, links)
