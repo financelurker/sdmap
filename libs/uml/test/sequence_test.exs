@@ -602,6 +602,74 @@ defmodule SdmapUml.SequenceTest do
            ]
   end
 
+  # A method that publishes Placed, calls S.reserve() and publishes Billed,
+  # on lines 10 to 12: the event it publishes last is the first by name.
+  # `flow?`: whether the map has its control flow; `lines?`: whether the
+  # links say where the code publishes.
+  defp in_turn(flow?, lines?) do
+    contract = fn name ->
+      element("channel", SdmapSpec.Contract.key("bus", "ns", name),
+        name: name,
+        attributes: %{"contract" => SdmapSpec.Contract.attribute("message", "bus", "ns", name)}
+      )
+    end
+
+    class = fn name ->
+      element("unit", "p." <> name, name: name, attributes: %{"kind" => "class"})
+    end
+
+    call = fn method, line -> %{"kind" => "call", "method" => method, "line" => line} end
+
+    nodes =
+      [%{"kind" => "initial"}, call.("lib.Bus#send()", 10), call.("p.S#reserve()", 11)] ++
+        [call.("lib.Bus#send()", 12), %{"kind" => "final"}]
+
+    [a, s] = Enum.map(~w(A S), class)
+    flow = if flow?, do: %{"control_flow" => %{"nodes" => nodes, "edges" => []}}, else: %{}
+    go = element("function", "p.A#go()", name: "go()", parent: a.id, attributes: flow)
+    reserve = element("function", "p.S#reserve()", name: "reserve()", parent: s.id)
+    endpoint = element("operation", "http - GET /a", name: "GET /a")
+    [placed, billed] = Enum.map(~w(Placed Billed), contract)
+    at = fn line -> if lines?, do: %{"lines" => [line]}, else: %{} end
+
+    links = [
+      Link.new("exposes", go.id, endpoint.id),
+      Link.new("calls", go.id, reserve.id, %{"order" => 0}),
+      Link.new("publishes", go.id, placed.id, at.(10)),
+      Link.new("publishes", go.id, billed.id, at.(12))
+    ]
+
+    {[element("artifact", "app.jar", name: "app"), a, s, go, reserve, endpoint, placed, billed],
+     links}
+  end
+
+  test "a contract stands where the code uses it, among the calls and not by its name" do
+    {elements, links} = in_turn(true, true)
+    [d] = SdmapUml.sequences(elements, links, 5)
+
+    assert messages(d.text) == [
+             "p0->>p1: go#40;#41;",
+             "p1-)p2: Placed",
+             "p1->>p3: reserve#40;#41;",
+             "p1-)p4: Billed"
+           ]
+  end
+
+  test "a contract without a place in the code stands behind the calls, by its name" do
+    behind = [
+      "p0->>p1: go#40;#41;",
+      "p1->>p2: reserve#40;#41;",
+      "p1-)p3: Billed",
+      "p1-)p4: Placed"
+    ]
+
+    for {flow?, lines?} <- [{false, true}, {true, false}, {false, false}] do
+      {elements, links} = in_turn(flow?, lines?)
+      [d] = SdmapUml.sequences(elements, links, 5)
+      assert messages(d.text) == behind
+    end
+  end
+
   # A class of a JAR that two applications contain: it is in the map once
   # and publishes to the channel of each, and each has a listener.
   defp shared do

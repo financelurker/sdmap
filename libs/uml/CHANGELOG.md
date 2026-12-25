@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The sequence diagram of the code view shows a contract that a method
+  uses where its code uses it, among the method's calls
+  (`SdmapReach.Order.in_order/3`), as its first line says. The contracts
+  of a method stood behind all of its calls, in the order of their names.
 - The structure diagram shows the event of each application where
   several applications of a map have an event of one class, as code of a
   JAR that both contain publishes it. Such events inside a process were
