@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The structure diagram shows the event of each application where
+  several applications of a map have an event of one class, as code of a
+  JAR that both contain publishes it. Such events inside a process were
+  joined like a topic on several brokers: the bean of one application
+  showed the event of the other, without its own listeners. What a
+  behaviour of one application reaches through such code is what the code
+  uses of that application, not of the others (`SdmapReach.others/2`).
 - The sequence diagram of the code view names the lifeline of a contract
   with its technology behind the name, `OrderPlaced (spring_event)`, as
   the view with abstractions does, also the contract the diagram starts

@@ -74,6 +74,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The structure diagrams show the event of each application where several
+  applications of a map have an event of one class, and at a behaviour of
+  one application only what code of a shared JAR uses of that application.
+
 - The output no longer fails (`output_crashed`, "key :method not found")
   on a map in which a lambda implements an interface method of the
   application and calls another one. A sequence diagram shows such a

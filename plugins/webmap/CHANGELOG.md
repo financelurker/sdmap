@@ -218,6 +218,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Where several applications of a map have an event of one class, each
+  shows its own: the event has a page, the search finds both, its details
+  list its own publishers and listeners, and its effect in an activity
+  leads to it. A bean of one application showed the event of the other.
+  A behaviour of one application shows only what code of a shared JAR
+  uses of that application.
+
 - The flow of a method of an application that calls code which several
   applications of the map share (a JAR in each of them) shows at that
   call only the effects of its own application, as the queries and the
