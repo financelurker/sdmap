@@ -631,7 +631,7 @@ defmodule SdmapUml.Build do
   defp same_channels(elements) do
     elements
     |> Enum.filter(&(&1.type == "channel"))
-    |> Enum.group_by(&{event_technology(&1), event_name(&1)})
+    |> Enum.group_by(&{event_technology(&1), event_address(&1)})
     |> Enum.flat_map(fn {_, list} ->
       [first | rest] = Enum.sort_by(list, & &1.id)
       for e <- rest, do: {e.id, first.id}
@@ -661,11 +661,10 @@ defmodule SdmapUml.Build do
   end
 
   # The name of a contract without what its technology or package already
-  # says, as diagrams show it: a channel by its event class or address
-  # (`OrderPlaced`, `orders`), a configuration source without its
+  # says, as diagrams show it: a configuration source without its
   # technology (`DB_HOST`), an operation by its short name
-  # (`Greeter/Chat`); others by their names. Full names are in the map.
-  defp contract_name(%{type: "channel"} = c), do: event_name(c)
+  # (`Greeter/Chat`); others, such as a channel (`OrderPlaced`, `orders`),
+  # by their names. Full names are in the map.
   defp contract_name(%{type: "config_source"} = c), do: source_name(c)
 
   defp contract_name(%{type: "operation"} = c) do
@@ -1481,7 +1480,7 @@ defmodule SdmapUml.Build do
           id: c.id,
           element: c.id,
           kind: :artifact,
-          name: event_name(c),
+          name: c.name,
           stereotypes: [String.replace(event_technology(c), "_", " ")],
           layers: c.layers
         }
@@ -1501,8 +1500,8 @@ defmodule SdmapUml.Build do
     entries =
       channels
       |> Enum.reject(&internal?(&1, artifact))
-      |> Enum.sort_by(&{event_name(&1), event_technology(&1), &1.id})
-      |> Enum.chunk_by(&{event_name(&1), event_technology(&1)})
+      |> Enum.sort_by(&{&1.name, event_technology(&1), event_address(&1), &1.id})
+      |> Enum.chunk_by(&{event_technology(&1), event_address(&1)})
       |> Enum.map(&event_entry(&1, directions))
 
     in_section = fn type -> for {_same, m, uses} <- entries, type in uses, do: m end
@@ -1555,7 +1554,7 @@ defmodule SdmapUml.Build do
 
     member = %Member{
       element: first.id,
-      name: event_name(first),
+      name: first.name,
       stereotypes: [event_technology(first)]
     }
 
@@ -1573,19 +1572,8 @@ defmodule SdmapUml.Build do
 
   defp event_technology(c), do: get_in(c.attributes, ["contract", "technology"]) || "channel"
 
-  # The simple name of an event class (`OrderPlaced`, `Order.Placed` for a
-  # nested class), else the channel's address (the topic `orders`).
-  defp event_name(c) do
-    technology = event_technology(c)
-
-    case c.attributes[technology] do
-      %{"class" => class} when is_binary(class) ->
-        class |> String.split(".") |> List.last() |> String.replace("$", ".")
-
-      _ ->
-        String.replace_prefix(c.name, technology <> " ", "")
-    end
-  end
+  # The address of a channel, which is the same in every namespace.
+  defp event_address(c), do: get_in(c.attributes, ["contract", "address"]) || c.name
 
   ## Files
 
@@ -2044,8 +2032,8 @@ defmodule SdmapUml.Build do
 
   defp with_types(e, _types), do: e
 
-  # The class of each event inside an artifact, by the event's name (see
-  # `event_name/1`), as its node in the artifact's code: the event's data
+  # The class of each event inside an artifact, by the event's name, as
+  # its node in the artifact's code: the event's data
   # structure. Of events of the same name, the one of the first class.
   defp event_types(elements, roots) do
     class_ids = for e <- elements, e.type == "unit", into: %{}, do: {e.key, e.id}
@@ -2060,7 +2048,7 @@ defmodule SdmapUml.Build do
         nodes[id] != nil,
         reduce: %{} do
       acc ->
-        Map.update(acc, event_name(c), nodes[id], &Enum.min_by([&1, nodes[id]], fn n -> n.id end))
+        Map.update(acc, c.name, nodes[id], &Enum.min_by([&1, nodes[id]], fn n -> n.id end))
     end
   end
 
@@ -2075,7 +2063,7 @@ defmodule SdmapUml.Build do
           e.type == "channel",
           internal?(e, Map.get(by_id, e.parent, %{attributes: %{}})),
           into: %{},
-          do: {e.id, event_name(e)}
+          do: {e.id, e.name}
 
     ends = fn type ->
       links

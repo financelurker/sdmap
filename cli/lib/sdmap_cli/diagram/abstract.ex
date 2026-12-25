@@ -39,6 +39,7 @@ defmodule SdmapCli.Diagram.Abstract do
   result depends only on the steps, which are sorted.
   """
 
+  alias SdmapCli.Query.Impact
   alias SdmapCore.Query.Flow
   alias SdmapSdk.Element
   alias SdmapUml.{Aspects, Mermaid}
@@ -321,7 +322,7 @@ defmodule SdmapCli.Diagram.Abstract do
 
   defp shown_lifeline(state, element), do: lifeline(state, {:element, element.id}, element.name)
 
-  # A contract's lifeline: its address and technology, or for a request
+  # A contract's lifeline: its name and technology, or for a request
   # that no source serves, the service it goes to. Contracts of the same
   # address and technology share one.
   defp contract_lifeline(state, %{
@@ -336,18 +337,15 @@ defmodule SdmapCli.Diagram.Abstract do
   end
 
   defp contract_lifeline(state, %{element: contract}) do
-    c = contract_attribute(contract)
+    case contract_attribute(contract) do
+      %{"address" => address, "technology" => technology}
+      when is_binary(address) and is_binary(technology) ->
+        name = "#{Impact.display(contract)} (#{technology})"
+        lifeline(state, {:contract, technology, address}, name)
 
-    name =
-      case {c["address"], c["technology"]} do
-        {address, technology} when is_binary(address) and is_binary(technology) ->
-          "#{address} (#{technology})"
-
-        _ ->
-          contract.name
-      end
-
-    lifeline(state, {:contract, name}, name)
+      _ ->
+        lifeline(state, {:contract, contract.name}, contract.name)
+    end
   end
 
   defp contract_attribute(contract) do

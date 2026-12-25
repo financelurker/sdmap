@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A reference to an element may be `TYPE:NAME` (`channel:OrderPlaced`),
+  tried after `TYPE:KEY` and before the key and the bare name.
 - `SdmapCore.Query.impact/4` also gives `repeated`: for each request,
   message or written data on the way, the effects that the code right
   behind it makes too while `downstream` holds them elsewhere, each with

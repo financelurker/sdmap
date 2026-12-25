@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Diagrams name an event as the map does. The rule of their own, which cut
+  the class at its last dot, made `Order>` of an event with a type
+  argument (`AfterSaveEvent<Order>`).
+- Two different events whose classes have the same name stay two contracts
+  of a component. A channel in several namespaces is one by its address,
+  not by its name.
 - Class diagrams call only a `dataset` with the `shape` `table` a table, any
   other one a dataset.
 

@@ -139,6 +139,7 @@ defmodule SdmapCore.Query.Scan do
       &(&1.id == ref),
       &(byte_size(ref) >= 8 and String.starts_with?(&1.id, ref)),
       &(&1.type <> ":" <> &1.key == ref),
+      &(&1.type <> ":" <> &1.name == ref),
       &(&1.key == ref),
       &(&1.name == ref)
     ]

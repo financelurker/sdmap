@@ -140,7 +140,7 @@ $ sdmap query path POST /ship labels
 path	http POST /ship → sql labels
   writes sql shipments	via Shop.ship
   writes sql outbox	via Shop.announce
-  publishes spring_event io.sdmap.effects.Shipped	via Shop.announce
+  publishes spring_event Shipped	via Shop.announce
   reads sql counts	via Stock.count
   writes sql labels	via Shop.ship	← target
 # 0 decisions must hold, 0 loops, 4 effects on the way

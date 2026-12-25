@@ -410,7 +410,7 @@ defmodule SdmapCli.Query do
 
       {:error, {:ambiguous, ref, candidates}} ->
         {2, [],
-         "error: #{text(ref)} names several elements; use TYPE:KEY or an id [ambiguous_element]\n" <>
+         "error: #{text(ref)} names several elements; use TYPE:NAME, TYPE:KEY or an id [ambiguous_element]\n" <>
            Enum.map_join(candidates, "", &("  " <> element_line(&1) <> "\n"))}
     end
   end

@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap query path` and the sequence diagram of a view with abstractions
+  name a contract as `query impact` does, by its name in the map:
+  `publishes spring_event OrderPlaced` instead of the class with its
+  package, and a table as its mapping writes it (`orders_AUD`). Before,
+  both built the name from the address of the contract.
+- `ELEMENT` may be `TYPE:NAME`, such as `channel:OrderPlaced`, where a
+  class and its event share the name. The message for an ambiguous
+  reference names it.
 - `sdmap query impact`, `query path`, `query chain` and the sequence
   diagram of a view with abstractions follow a JAR that several
   applications of one map contain only in the application the question

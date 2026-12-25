@@ -123,8 +123,8 @@ defmodule SdmapCli.Help do
         "Answers small questions about the built map, read only from the map cache " <>
           "that `build` and `run` fill. It never analyzes: without a cached map it fails " <>
           "at once with exit code 2.",
-        "`ELEMENT` is an id, a unique id prefix of at least 8 digits, `TYPE:KEY`, a key " <>
-          "or a name."
+        "`ELEMENT` is an id, a unique id prefix of at least 8 digits, `TYPE:KEY`, " <>
+          "`TYPE:NAME`, a key or a name."
       ],
       table:
         {"Queries",

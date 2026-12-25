@@ -86,8 +86,8 @@ sequenceDiagram
   participant p2 as order_lines #40;sql#41;
   participant p3 as orders #40;sql#41;
   participant p4 as order_log #40;sql#41;
-  participant p5 as revinfo #40;sql#41;
-  participant p6 as orders_aud #40;sql#41;
+  participant p5 as REVINFO #40;sql#41;
+  participant p6 as orders_AUD #40;sql#41;
   p0->>p1: place#40;#41;: Order
   p1->>p2: write
   p1->>p3: write
