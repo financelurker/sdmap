@@ -443,7 +443,7 @@ defmodule SdmapSpring.Environment do
       "config_source",
       java.artifact.source,
       Contract.key(technology, namespace, address),
-      name: technology <> " " <> address,
+      name: address,
       parent: java.artifact.id,
       layers: ["config"],
       attributes:

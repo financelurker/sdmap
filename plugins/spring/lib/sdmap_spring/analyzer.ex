@@ -2047,7 +2047,7 @@ defmodule SdmapSpring.Analyzer do
     [service, method] = String.split(address, "/", parts: 2)
 
     Element.new("operation", java.artifact.source, Contract.key("grpc", namespace, address),
-      name: address,
+      name: SdmapSdk.Grpc.names(address)["short_name"],
       parent: java.artifact.id,
       layers: ["grpc"],
       attributes:
@@ -2089,12 +2089,10 @@ defmodule SdmapSpring.Analyzer do
       |> Enum.sort()
       |> Enum.map(fn {{namespace, address}, [first | _] = group} ->
         service = Map.get(first, :service)
-        label = service || namespace
 
         element =
           Element.new("operation", java.artifact.source, Contract.key("http", namespace, address),
-            name:
-              [label, first.http_method, first.path] |> Enum.reject(&is_nil/1) |> Enum.join(" "),
+            name: [first.http_method, first.path] |> Enum.reject(&is_nil/1) |> Enum.join(" "),
             parent: java.artifact.id,
             layers: ["clients"],
             attributes:

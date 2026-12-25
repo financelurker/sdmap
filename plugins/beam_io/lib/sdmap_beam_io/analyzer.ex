@@ -614,7 +614,7 @@ defmodule SdmapBeamIo.Analyzer do
     }
 
     Element.new("config_source", artifact.source, Contract.key("env", namespace, name),
-      name: "env " <> name,
+      name: name,
       parent: artifact.id,
       layers: ["config"],
       attributes:

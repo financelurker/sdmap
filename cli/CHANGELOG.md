@@ -19,6 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the default view does, also the contract the diagram starts at
   (`GET /orders (http)`). A class and the event of its name were two
   lifelines of one name.
+- `sdmap query impact`, `query path` and the sequence diagram show the
+  name of the map for every contract; their own rule that cut a technology,
+  a namespace or a package is removed. The lists (`find`, `entries`,
+  `chain`, `links`, `show`) and the JSON answers name an HTTP call to
+  another service `POST /payments` instead of `payments POST /payments`,
+  a gRPC method `Greeter/Chat` and a configuration source `DB_HOST`. The
+  old long names no longer name an element; an id, `TYPE:KEY`, a key,
+  `TYPE:NAME` or the name do.
 - `sdmap query path` and the sequence diagram of a view with abstractions
   name a contract as `query impact` does, by its name in the map:
   `publishes spring_event OrderPlaced` instead of the class with its

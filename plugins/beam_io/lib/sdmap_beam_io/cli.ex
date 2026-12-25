@@ -229,7 +229,7 @@ defmodule SdmapBeamIo.Cli do
 
   defp argument(artifact, namespace, name) do
     Element.new("config_source", artifact.source, Contract.key("argument", namespace, name),
-      name: "argument " <> name,
+      name: name,
       parent: artifact.id,
       layers: ["config"],
       attributes: %{

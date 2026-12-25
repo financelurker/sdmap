@@ -347,15 +347,18 @@ defmodule SdmapUml.Build do
     Enum.reject(ops, &is_map_key(same, &1.id))
   end
 
-  # Operations by their short names (see `contract_name/1`): `Greeter/Chat`
-  # for `io.sdmap.greeter.v1.Greeter/Chat`, unless two of them would then share
-  # a name: those keep their full names.
+  # Operations by their names (see `contract_name/1`), unless two of them
+  # would then share a name: those show what tells them apart, the address
+  # of a method that is named without the package of its service
+  # (`io.sdmap.greeter.v1.Greeter/Chat` for `Greeter/Chat`), else the
+  # full name.
   defp short_members(ops) do
     counts = Enum.frequencies_by(ops, &contract_name/1)
 
     for e <- ops do
       short = contract_name(e)
-      %Member{element: e.id, name: if(counts[short] == 1, do: short, else: e.name)}
+      full = if is_binary(e.attributes["short_name"]), do: contract_address(e), else: e.name
+      %Member{element: e.id, name: if(counts[short] == 1, do: short, else: full)}
     end
   end
 
@@ -631,7 +634,7 @@ defmodule SdmapUml.Build do
   defp same_channels(elements) do
     elements
     |> Enum.filter(&(&1.type == "channel"))
-    |> Enum.group_by(&{event_technology(&1), event_address(&1)})
+    |> Enum.group_by(&{event_technology(&1), contract_address(&1)})
     |> Enum.flat_map(fn {_, list} ->
       [first | rest] = Enum.sort_by(list, & &1.id)
       for e <- rest, do: {e.id, first.id}
@@ -652,7 +655,7 @@ defmodule SdmapUml.Build do
   def same_operations(elements) do
     elements
     |> Enum.filter(&(&1.type == "operation" and is_binary(&1.attributes["short_name"])))
-    |> Enum.group_by(&{contract_technology(&1), &1.name})
+    |> Enum.group_by(&{contract_technology(&1), contract_address(&1)})
     |> Enum.flat_map(fn {_, list} ->
       [first | rest] = Enum.sort_by(list, & &1.id)
       for e <- rest, do: {e.id, first.id}
@@ -660,13 +663,9 @@ defmodule SdmapUml.Build do
     |> Map.new()
   end
 
-  # The name of a contract without what its technology or package already
-  # says, as diagrams show it: a configuration source without its
-  # technology (`DB_HOST`), an operation by its short name
-  # (`Greeter/Chat`); others, such as a channel (`OrderPlaced`, `orders`),
-  # by their names. Full names are in the map.
-  defp contract_name(%{type: "config_source"} = c), do: source_name(c)
-
+  # The name of a contract as diagrams show it: the name of the map
+  # (`DB_HOST`, `Greeter/Chat`, `OrderPlaced`, `orders`), but a command
+  # without the name of its program.
   defp contract_name(%{type: "operation"} = c) do
     if contract_technology(c) == "cli",
       do: command_name(c),
@@ -1409,7 +1408,7 @@ defmodule SdmapUml.Build do
 
           %Member{
             element: s.id,
-            name: source_name(s),
+            name: s.name,
             stereotypes: source_stereotypes(s),
             properties:
               if(file["config_tree"], do: ["config tree"], else: []) ++
@@ -1440,18 +1439,9 @@ defmodule SdmapUml.Build do
   end
 
   defp environment_order(s),
-    do: {source_technology(s) != "env", source_technology(s), source_name(s), s.id}
+    do: {source_technology(s) != "env", source_technology(s), s.name, s.id}
 
   defp source_technology(s), do: get_in(s.attributes, ["contract", "technology"])
-
-  # The name of a source without its technology, which its stereotype
-  # shows: "PORT" for "env PORT".
-  defp source_name(s) do
-    case source_technology(s) do
-      t when is_binary(t) -> String.replace_prefix(s.name, t <> " ", "")
-      _ -> s.name
-    end
-  end
 
   defp source_stereotypes(s) do
     case {s.attributes["stereotypes"], source_technology(s)} do
@@ -1500,8 +1490,8 @@ defmodule SdmapUml.Build do
     entries =
       channels
       |> Enum.reject(&internal?(&1, artifact))
-      |> Enum.sort_by(&{&1.name, event_technology(&1), event_address(&1), &1.id})
-      |> Enum.chunk_by(&{event_technology(&1), event_address(&1)})
+      |> Enum.sort_by(&{&1.name, event_technology(&1), contract_address(&1), &1.id})
+      |> Enum.chunk_by(&{event_technology(&1), contract_address(&1)})
       |> Enum.map(&event_entry(&1, directions))
 
     in_section = fn type -> for {_same, m, uses} <- entries, type in uses, do: m end
@@ -1572,8 +1562,8 @@ defmodule SdmapUml.Build do
 
   defp event_technology(c), do: get_in(c.attributes, ["contract", "technology"]) || "channel"
 
-  # The address of a channel, which is the same in every namespace.
-  defp event_address(c), do: get_in(c.attributes, ["contract", "address"]) || c.name
+  # The address of a contract, which is the same in every namespace.
+  defp contract_address(c), do: get_in(c.attributes, ["contract", "address"]) || c.name
 
   ## Files
 

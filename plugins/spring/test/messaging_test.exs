@@ -173,7 +173,7 @@ defmodule SdmapSpring.MessagingTest do
     contract = &SdmapSpec.Contract.attribute("call", "http", "inventory", &1)
 
     assert remotes == [
-             {"http inventory GET /v1/stock/{}", "inventory GET /v1/stock/{id}",
+             {"http inventory GET /v1/stock/{}", "GET /v1/stock/{id}",
               %{
                 "contract" => contract.("GET /v1/stock/{}"),
                 "http" => %{
@@ -182,7 +182,7 @@ defmodule SdmapSpring.MessagingTest do
                   "path" => "/v1/stock/{id}"
                 }
               }},
-             {"http inventory POST /v1/stock/{}/reserve", "inventory POST /v1/stock/{id}/reserve",
+             {"http inventory POST /v1/stock/{}/reserve", "POST /v1/stock/{id}/reserve",
               %{
                 "contract" => contract.("POST /v1/stock/{}/reserve"),
                 "http" => %{
@@ -194,8 +194,8 @@ defmodule SdmapSpring.MessagingTest do
            ]
 
     assert Enum.sort(links(c, n, "requests")) == [
-             {"org.example.StockApi#get(J)I", "inventory GET /v1/stock/{id}"},
-             {"org.example.StockClient#reserve(J)V", "inventory POST /v1/stock/{id}/reserve"}
+             {"org.example.StockApi#get(J)I", "GET /v1/stock/{id}"},
+             {"org.example.StockClient#reserve(J)V", "POST /v1/stock/{id}/reserve"}
            ]
 
     assert roles(c, n)["org.example.StockClient#reserve(J)V"] == ["client"]

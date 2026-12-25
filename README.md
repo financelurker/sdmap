@@ -64,12 +64,12 @@ Which endpoints and topics does the service have, including the services
 it calls?
 
 ```console
-$ sdmap query entries | cut -f3
-cart.checked-out
-orders.placed
-orders.rejected
-POST /orders
-payments POST /payments
+$ sdmap query entries | cut -f2
+kafka - cart.checked-out
+kafka - orders.placed
+kafka - orders.rejected
+http orders POST /orders
+http payments POST /payments
 ```
 
 What does placing an order set off, across tables, topics and other

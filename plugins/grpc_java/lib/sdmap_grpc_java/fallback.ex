@@ -99,7 +99,8 @@ defmodule SdmapGrpcJava.Fallback do
 
     carries =
       for op <- operations,
-          request = Enum.find_value(found, fn {_, _, r} -> r["address"] == op.name && r end),
+          address = op.attributes["contract"]["address"],
+          request = Enum.find_value(found, fn {_, _, r} -> r["address"] == address && r end),
           link <- SdmapSdk.Grpc.carries(op, request["request"], request["response"], by_id),
           do: link
 
@@ -151,7 +152,7 @@ defmodule SdmapGrpcJava.Fallback do
           do: {k, v}
 
     Element.new("operation", artifact.source, key(address),
-      name: address,
+      name: SdmapSdk.Grpc.names(address)["short_name"],
       parent: artifact.id,
       layers: ["grpc"],
       attributes:

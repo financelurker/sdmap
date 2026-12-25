@@ -74,6 +74,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A gRPC method is named without the package of its service
+  (`Greeter/Chat` instead of `io.sdmap.greeter.v1.Greeter/Chat`), as its
+  `short_name`. Keys, ids, links and the attribute `contract` are
+  unchanged.
 - The analyzer reads the bundled libraries of an artifact in parallel; its
   result does not change.
 - Renamed the Mix application `sdm_grpc_java` to `sdmap_grpc_java` and its modules from
