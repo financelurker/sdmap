@@ -1148,7 +1148,6 @@ defmodule SdmapJar.AnalyzerTest do
   describe "objects handed to code outside the source" do
     @jobs "io.sdmap.handed.Jobs#"
     @task_run "io.sdmap.handed.Task#run()V"
-    @task_submit "io.sdmap.handed.Task#submit(Ljava/util/concurrent/Executor;)V"
     @execute "java.util.concurrent.Executor#execute(Ljava/lang/Runnable;)V"
 
     defp handed_app do
@@ -1174,12 +1173,11 @@ defmodule SdmapJar.AnalyzerTest do
                {"io.sdmap.handed.Store#open()V", %{"order" => 0}},
                {"io.sdmap.handed.Task#<init>(Lio/sdmap/handed/Store;)V", %{"order" => 1}},
                {@task_run, %{"order" => 2, "handed" => true}},
-               # Whether Runnable declares submit, the bytecode does not tell.
-               {@task_submit, %{"order" => 3, "handed" => true}},
-               {"io.sdmap.handed.Store#close()V", %{"order" => 4}}
+               # Not Task.submit, which Runnable does not declare.
+               {"io.sdmap.handed.Store#close()V", %{"order" => 3}}
              ]
 
-      assert node_of(c, @jobs <> "named()V", @execute)["handed"] == [@task_run, @task_submit]
+      assert node_of(c, @jobs <> "named()V", @execute)["handed"] == [@task_run]
 
       assert {"io.sdmap.handed.Jobs$1#run()V", %{"order" => 1, "handed" => true}} in calls_of(
                c,
@@ -1309,6 +1307,38 @@ defmodule SdmapJar.AnalyzerTest do
                &is_map_key(&1.attributes["control_flow"] || %{}, "static_writes")
              )
     end
+
+    test "a call may run the code that an object of the JDK in a field holds" do
+      c = handed_app()
+      holders = "io.sdmap.handed.Holders"
+
+      reached = fn method ->
+        for {to, %{"handed" => true}} <- calls_of(c, holders <> "#" <> method),
+            do: to |> String.replace_prefix(holders, "") |> String.replace(~r/\(.*/, "")
+      end
+
+      # Given to a constructor, to a static method, to a call that registers it.
+      assert reached.("start()V") == ["#work"]
+      assert reached.("initial()Ljava/lang/String;") == ["#lambda$static$0"]
+      assert reached.("fire()V") == ["$Audit#propertyChange"]
+      assert Enum.sort(reached.("chained()V")) == ["#first", "#second"]
+
+      # What the class of the object overrides, not its other methods.
+      assert reached.("overridden()Ljava/lang/String;") == ["$Session#initialValue"]
+
+      # A call that gets what a field or a collection keeps.
+      assert reached.("sort(Ljava/util/List;)V") == ["#lambda$static$1"]
+      pool = "(Ljava/util/concurrent/ExecutorService;)V"
+      for m <- ~w(listed added mapped), do: assert(reached.(m <> pool) == ["$Job#call"])
+
+      # Through a list in a map, and an array: one that is surely called.
+      for m <- ~w(nested indexed), do: assert(work?(c, holders, m))
+
+      assert reached.("idle()Z") == []
+    end
+
+    defp work?(c, class, method),
+      do: Enum.any?(calls_of(c, "#{class}##{method}()V"), &(elem(&1, 0) == class <> "#work()V"))
 
     test "a call that another source of the map resolves hands nothing over" do
       function = fn source, key, nodes ->

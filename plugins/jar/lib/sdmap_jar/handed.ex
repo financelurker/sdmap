@@ -43,6 +43,12 @@ defmodule SdmapJar.Handed do
       each gets a link with `handed: true` and the node names them as
       `handed`. The same holds for each element of a field that a library
       hands to a lambda or method reference (`tasks.forEach(Runnable::run)`).
+    * **Held by an object of a library.** A call on a field whose object got
+      code of the source when it was made or later (`new Thread(this::work)`,
+      `changes.addPropertyChangeListener(λ)`), unless its name says that it
+      reads, takes or drops something, and a call that gets what a field or
+      a collection keeps (`names.sort(ORDER)`, `invokeAll(List.of(new Job()))`)
+      may run that code: links with `handed: true`.
     * **Passed to a method that calls it.** `run(new Task())` with
       `void run(Runnable task) { task.run(); }`: the method that passes the
       object gets a link with `handed: true` to `Task.run()`, as it has
@@ -51,6 +57,12 @@ defmodule SdmapJar.Handed do
 
   alias SdmapJar.Kept
   alias SdmapJavaArchive.{Descriptor, Hierarchy}
+
+  # Calls by whose names an object of a library runs none of its code.
+  @still ~r/^(add|await|bind|cancel|clear|close|contains|equals|has|install|interrupt|is[A-Z]|join|listen|on[A-Z]|register|remove|set|shutdown|size|subscribe|toString|unregister|unsubscribe|with)/
+
+  # Calls that take back what they get.
+  @takes_back ~r/^(cancel|deregister|remove|unregister|unsubscribe)/
 
   @typedoc """
   A call that a method gains: the method called, how (`:called` through a
@@ -78,7 +90,11 @@ defmodule SdmapJar.Handed do
 
     {nodes, {gained, _seen}} =
       Enum.map_reduce(nodes, {[], MapSet.new()}, fn node, {gained, seen} ->
-        {node, new} = with {node, []} <- step(node, ctx), do: kept(node, ctx)
+        {node, new} =
+          with {node, []} <- step(node, ctx),
+               {node, []} <- kept(node, ctx),
+               do: stored(node, ctx)
+
         new = for {target, how} <- new, target != self, do: {target, how, MapSet.size(seen)}
         {node, {gained ++ new, seen(seen, node, ctx.calls)}}
       end)
@@ -101,7 +117,7 @@ defmodule SdmapJar.Handed do
          {_class, _name, _descriptor} = ref <- ref(key) do
       on = for {:on, class, :created} <- objects, do: class
 
-      if outside?(ctx.hierarchy, ref),
+      if Kept.outside?(ctx.hierarchy, ref),
         do: called(node, ref, on, objects, ctx.hierarchy),
         else: passed(node, objects, ctx)
     else
@@ -172,7 +188,7 @@ defmodule SdmapJar.Handed do
        when is_binary(key) and not is_map_key(node, "lambda") do
     with %{} <- on,
          {_class, _name, _descriptor} = ref <- ref(key),
-         true <- outside?(ctx.hierarchy, ref) do
+         true <- Kept.outside?(ctx.hierarchy, ref) do
       case {Kept.called(ctx, on, ref), handed_on(node, ctx)} do
         {[], []} -> {node, []}
         {[], all} -> possible(node, all)
@@ -184,6 +200,45 @@ defmodule SdmapJar.Handed do
   end
 
   defp kept(node, _ctx), do: {node, []}
+
+  # A call of a library that may run code which a field keeps: the code in
+  # the object it is made on, or in what it gets.
+  defp stored(%{"kind" => "call", "method" => key} = node, ctx)
+       when is_binary(key) and not is_map_key(node, "lambda") do
+    with {_class, name, descriptor} = ref <- ref(key),
+         true <- Kept.outside?(ctx.hierarchy, ref) do
+      types = types(descriptor)
+
+      type = declarer(ctx.hierarchy, ref)
+
+      held =
+        if runs?(name, types, descriptor, type),
+          do: Kept.held(ctx, node["on"], type),
+          else: []
+
+      given =
+        for {value, as} <- Enum.zip(List.wrap(node["from"]), types),
+            as not in ["java.lang.Object", "java.lang.Object[]"] and not (name =~ @takes_back),
+            target <- Kept.given(ctx, value, as),
+            do: target
+
+      case Enum.uniq(held ++ given) do
+        [] -> {node, []}
+        all -> possible(node, all)
+      end
+    else
+      _ -> {node, []}
+    end
+  end
+
+  defp stored(node, _ctx), do: {node, []}
+
+  # `get()` of a `ThreadLocal` makes its value, `get(key)` of a map runs nothing.
+  defp runs?("get", types, _descriptor, type),
+    do: types == [] or not String.ends_with?(type, "Map")
+
+  defp runs?(name, types, descriptor, _type),
+    do: not (name =~ @still or accessor?(name, types, descriptor))
 
   # What the lambdas and method references that a call gets call on what
   # it hands them: `tasks.forEach(Runnable::run)`, `tasks.forEach(t -> t.run())`.
@@ -241,15 +296,6 @@ defmodule SdmapJar.Handed do
 
   defp object(%{"this" => true}, at, self, _nodes) when at != :on, do: [{at, self, :this}]
   defp object(_value, _at, _self, _nodes), do: []
-
-  # Whether the code of a method is not in the source.
-  defp outside?(hierarchy, ref) do
-    case Hierarchy.resolve(hierarchy, ref) do
-      {:ok, target} -> Hierarchy.inherited(hierarchy, target) != nil
-      {:ambiguous, _candidates} -> false
-      _ -> true
-    end
-  end
 
   # The library type that declares a method whose code is not in the
   # source, as far as the hierarchy tells: the first, if several may.
