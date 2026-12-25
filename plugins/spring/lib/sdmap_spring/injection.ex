@@ -35,7 +35,10 @@ defmodule SdmapSpring.Injection do
   like a field, or a `@Lookup` method; fields and methods of its super
   classes count too. Points annotated `@Value` are configuration, not
   beans. A parameter belongs to the field that the constructor or setter
-  stores it in (`stores`, `property`).
+  stores it in (`stores`, `property`), also one of a super class that
+  `super(…)` hands it to. Of a generic super class, a point has the type
+  that the class gives its type parameter: `Handler<T> handler` of
+  `Base<T>` is a `Handler<Order>` in `Shop extends Base<Order>`.
 
   ## Which beans arrive
 
@@ -58,6 +61,7 @@ defmodule SdmapSpring.Injection do
   A bean is not injected into itself where others fit.
   """
 
+  alias SdmapJavaFlow.Classes
   alias SdmapSdk.{Element, Link}
   alias SdmapSpring.{Beans, Java}
 
@@ -360,10 +364,14 @@ defmodule SdmapSpring.Injection do
           do: name
 
     generics =
-      for %Element{attributes: a} <- line,
+      for key <- keys,
+          class = java.types[key],
+          class != nil,
+          bounds = bounds(java, class),
+          %Element{key: at, attributes: a} <- Java.hierarchy(java, class),
           name <- [a["generic_super"] | Map.get(a, "generic_interfaces") || []],
           is_binary(name),
-          do: name
+          do: bind(name, bounds[at])
 
     Map.merge(candidate, %{
       type: type,
@@ -453,16 +461,38 @@ defmodule SdmapSpring.Injection do
   @spec points(Java.t(), Element.t(), boolean()) :: [point()]
   def points(java, class, bean? \\ true) do
     line = Java.super_classes(java, class)
+    bounds = bounds(java, class)
 
     fields =
       for c <- line,
           f <- Map.get(c.attributes, "fields", []),
           "static" not in Map.get(f, "access", []),
           point?(java, f["annotations"] || [], true),
-          do: Map.put(f, "field", f["name"])
+          do: f |> Map.put("field", f["name"]) |> bound(bounds[c.key])
 
-    Enum.uniq_by(fields, & &1["name"]) ++
-      constructor_points(java, class, bean?) ++ Enum.flat_map(line, &method_points(java, &1))
+    methods = for c <- line, p <- method_points(java, c), do: bound(p, bounds[c.key])
+    Enum.uniq_by(fields, & &1["name"]) ++ constructor_points(java, class, bean?) ++ methods
+  end
+
+  # What each super class's type parameters stand for in a class, by key.
+  defp bounds(java, class),
+    do: Map.new(Java.lineage(java, class.key), fn {base, bound} -> {base.key, bound} end)
+
+  # A point of a super class with its type parameters replaced; one that
+  # stands for nothing known leaves the type that the compiler kept.
+  defp bound(point, bound) do
+    case bind(point["generic_type"], bound) do
+      "?" -> Map.delete(point, "generic_type")
+      type -> Map.put(point, "generic_type", type)
+    end
+  end
+
+  defp bind(type, bound) when type == nil or bound == nil or bound == %{}, do: type
+
+  defp bind(type, bound) do
+    Regex.replace(~r/(?<![\w.$])[A-Za-z_$][\w$]*(?![\w.$])/, type, fn name ->
+      Map.get(bound, name, name) || "?"
+    end)
   end
 
   defp point?(java, annotations, resource?) do
@@ -484,15 +514,8 @@ defmodule SdmapSpring.Injection do
     for m <- injecting,
         {point, i} <- Enum.with_index(parameters(m)),
         not Java.has?(java, point["annotations"], @value),
-        do: Map.put(point, "field", stored(m, i))
-  end
-
-  # The field that a constructor stores its parameter `i` in, if any.
-  defp stored(%Element{attributes: a}, i) do
-    case Enum.find(a["stores"] || [], &(&1["parameter"] == i)) do
-      %{"name" => name} -> name
-      nil -> nil
-    end
+        field <- with([] <- Classes.stored(java, m, i), do: [nil]),
+        do: Map.put(point, "field", field)
   end
 
   # The points among the methods a class declares: the parameters of
