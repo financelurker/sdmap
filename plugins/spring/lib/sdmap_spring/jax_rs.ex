@@ -28,9 +28,10 @@ defmodule SdmapSpring.JaxRs do
   @packages ["javax.ws.rs.", "jakarta.ws.rs."]
   @http_methods ~w(GET POST PUT DELETE PATCH HEAD OPTIONS)
 
-  @typedoc "An endpoint as found: HTTP method and path, media types, handler method."
+  @typedoc "An endpoint as found: HTTP method and path, media types, handler method and its class."
   @type found ::
-          {{String.t(), String.t()}, [String.t()], [String.t()], SdmapSdk.Element.t()}
+          {{String.t(), String.t()}, [String.t()], [String.t()],
+           {SdmapSdk.Element.t(), SdmapSdk.Element.t()}}
 
   @doc "Whether `type` is a JAX-RS annotation."
   @spec annotation?(String.t()) :: boolean()
@@ -51,7 +52,7 @@ defmodule SdmapSpring.JaxRs do
       path = Web.join(prefix, Web.join(base, path(java, annotations)))
 
       {{http, path}, media(java, annotations, resource, "Produces"),
-       media(java, annotations, resource, "Consumes"), method}
+       media(java, annotations, resource, "Consumes"), {method, class}}
     end
   end
 

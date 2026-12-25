@@ -845,7 +845,8 @@ defmodule SdmapUml.Sequence do
         builders \\ %{},
         aspects \\ nil
       ) do
-    graph = graph(element, entry_calls(calls, entry), crossings, dispatches, builders, aspects)
+    graph = graph(element, calls, crossings, dispatches, builders, aspects)
+    graph = entry_graph(graph, entry)
     {tree, cut?} = cut_tree(method, depth, by_id, graph)
     {entry_frames, _} = entry_frames(element, method, depth, by_id, graph)
     first = class_of(method, by_id)
@@ -905,7 +906,8 @@ defmodule SdmapUml.Sequence do
         builders \\ %{},
         aspects \\ nil
       ) do
-    graph = graph(element, entry_calls(calls, entry), crossings, dispatches, builders, aspects)
+    graph = graph(element, calls, crossings, dispatches, builders, aspects)
+    graph = entry_graph(graph, entry)
     {tree, _cut?} = cut_tree(method, depth, by_id, graph)
     {entry_frames, _} = entry_frames(element, method, depth, by_id, graph)
     called = called([%{method: method, calls: tree, frames: entry_frames}])
@@ -913,14 +915,29 @@ defmodule SdmapUml.Sequence do
   end
 
   # Of an entry whose link names the calls that serve it, each method it
-  # names makes only these.
-  defp entry_calls(calls, %{calls: only}) when is_map(only) do
-    Enum.reduce(only, calls, fn {id, to}, calls ->
-      Map.update(calls, id, [], &Enum.filter(&1, fn c -> c in to end))
-    end)
+  # names makes only these, and a dispatched call reaches only the methods
+  # named, or all where the names hold none of them.
+  defp entry_graph({calls, crossings, dispatches, builders, aspects, home}, %{calls: only})
+       when is_map(only) do
+    dispatches =
+      for {{from, _} = at, methods} <- dispatches, into: %{} do
+        named = Enum.filter(methods, &(&1.id in Map.get(only, from, [])))
+        {at, if(named == [], do: methods, else: named)}
+      end
+
+    calls =
+      Enum.reduce(only, calls, fn {id, named}, calls ->
+        serves? = fn to ->
+          to in named or Enum.any?(Map.get(dispatches, {id, to}, []), &(&1.id in named))
+        end
+
+        Map.update(calls, id, [], &Enum.filter(&1, serves?))
+      end)
+
+    {calls, crossings, dispatches, builders, aspects, home}
   end
 
-  defp entry_calls(calls, _entry), do: calls
+  defp entry_graph(graph, _entry), do: graph
 
   # The frames round the whole diagram: what intercepts the entry method
   # and the entry element (with side "in").

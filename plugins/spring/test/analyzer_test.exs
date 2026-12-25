@@ -2141,6 +2141,11 @@ defmodule SdmapSpring.AnalyzerTest do
       method.(base, "health()Ljava/lang/String;", %{
         "access" => ["public"],
         "annotations" => [ann.("GetMapping", %{"value" => ["/health"]})]
+      }),
+      # A default method, which the class inherits.
+      method.(api, "ping()Ljava/lang/String;", %{
+        "access" => ["public"],
+        "annotations" => [ann.("GetMapping", %{"value" => ["/ping"]})]
       })
       | jar_elements()
     ]
@@ -2148,6 +2153,15 @@ defmodule SdmapSpring.AnalyzerTest do
     c = analyze(input(fixture(), elements))
     n = Map.new(elements ++ c.elements, &{&1.id, SdmapSpring.TestHelper.label(&1)})
     exposes = for l <- c.links, l.type == "exposes", do: {n[l.from], n[l.to]}
+    assert {"io.sdmap.sample.PetApi#ping()Ljava/lang/String;", "GET /pets/ping"} in exposes
+
+    # A link names the class that inherits its method.
+    beans = for l <- c.links, l.type == "exposes", b = l.attributes["beans"], do: {n[l.to], b}
+
+    assert Enum.sort(beans) == [
+             {"GET /pets/ping", [impl.key]},
+             {"GET /status/health", [status.key]}
+           ]
 
     assert {"io.sdmap.sample.PetController#" <> get, "GET /pets/{id}"} in exposes
 

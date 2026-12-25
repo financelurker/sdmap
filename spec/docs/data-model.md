@@ -1369,7 +1369,10 @@ or one that gets the parsed command and passes it on. For a method it
 lists, a viewer follows only the listed calls for the entry, and an
 entry of another branch does not reach the listed methods through it; a
 method it does not list serves the entry with all its calls. Without the
-attribute, all calls of all methods serve the entry.
+attribute, all calls of all methods serve the entry. For a call with
+`dispatch: true`, the list names the methods that it reaches for the
+entry instead of the called one (which it names too if that has no code);
+a list that names none of them with code leaves open which one runs.
 
 An `exposes`, `listens` or `handles` link may carry the attribute
 `beans`: the keys of the classes of the objects that the framework calls
@@ -1377,7 +1380,11 @@ the method on, sorted, where the analyzer can tell and they are not just
 the class of the method. A listener method of an abstract class runs on
 the bean of each component below that class that inherits it. The method
 is called once for each of them (see [Narrowing a dispatched
-call](#narrowing-a-dispatched-call)).
+call](#narrowing-a-dispatched-call)). Where a dispatched call in the code
+that runs on these objects reaches fewer methods there than elsewhere,
+the build derives `calls` from `beans`: `GET /orders/list` and
+`GET /invoices/list`, both served by a method of a common super class, go
+on to the method of their own class each.
 
 An `injects` link may carry the attribute `points`: the places where the
 unit holds what it gets injected of the other unit, sorted, each an object

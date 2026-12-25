@@ -80,7 +80,7 @@ defmodule SdmapCore.Query.Abstract do
     if contract?(start) do
       offerers(start, 1, max, access, expanded) |> elem(0)
     else
-      uses(start, nil, 1, max, access, expanded) |> elem(0)
+      uses(start, 1, max, access, expanded) |> elem(0)
     end
   end
 
@@ -98,7 +98,7 @@ defmodule SdmapCore.Query.Abstract do
         {[step(depth, link, contract, method, access, %{seen: true}) | acc], expanded}
       else
         {below, expanded, calls} =
-          uses(method, only(link), depth + 1, max, access, MapSet.put(expanded, at))
+          uses(method, depth + 1, max, access, MapSet.put(expanded, at))
 
         step = step(depth, link, contract, method, access, %{calls: calls})
         {Enum.reverse(below, [step | acc]), expanded}
@@ -107,26 +107,18 @@ defmodule SdmapCore.Query.Abstract do
     |> then(fn {acc, expanded} -> {Enum.reverse(acc), expanded} end)
   end
 
-  # The calls that serve an entry, by method, where its link names them
-  # (methods that serve several entries in branches of their own).
-  defp only(%Link{type: type, attributes: %{"calls" => calls}})
-       when type in ["exposes", "listens", "handles"] and is_map(calls),
-       do: calls
-
-  defp only(_link), do: nil
-
   # The contracts a method's code uses, each followed by what offers it.
-  # Also the method's calls that reach no contract. With `only`, a method
-  # it names makes only the calls it names.
-  defp uses(_method, _only, depth, max, _access, expanded) when depth > max,
+  # Also the method's calls that reach no contract.
+  defp uses(_method, depth, max, _access, expanded) when depth > max,
     do: {[], expanded, []}
 
-  defp uses(method, only, depth, max, access, expanded) do
-    {collected, calls} = collect(method, only, access)
+  defp uses(method, depth, max, access, expanded) do
+    {collected, calls} = collect(method, access)
 
     collected
     |> Enum.reduce({[], expanded}, fn use, {acc, expanded} ->
       contract = use.contract
+      access = %{access | home: SdmapReach.application(access.home)}
       at = {access.home, contract.id}
       seen = MapSet.member?(expanded, at)
       data = stops?(use, contract, access)
@@ -200,9 +192,9 @@ defmodule SdmapCore.Query.Abstract do
   # The contract uses reached from `method`, in the order of its code, with
   # their conditions, the internal calls before them and the use they
   # follow.
-  defp collect(method, only, access) do
+  defp collect(method, access) do
     flow = method.attributes["control_flow"]
-    {items, internal} = top(method, only, access)
+    {items, internal} = top(method, access)
 
     uses =
       items
@@ -234,16 +226,16 @@ defmodule SdmapCore.Query.Abstract do
 
   # The uses reached from the top method, and its calls that reach none
   # (position and name), the internal steps.
-  defp top(method, only, access) do
+  defp top(method, access) do
     {uses, internal, _visited} =
       method
-      |> next(only, access)
-      |> Enum.reduce({[], [], MapSet.new([method.id])}, &top_step(&1, &2, method, only, access))
+      |> access.next.(access.home)
+      |> Enum.reduce({[], [], MapSet.new([method.id])}, &top_step(&1, &2, method, access))
 
     {Enum.reverse(uses), internal |> Enum.reverse() |> Enum.uniq()}
   end
 
-  defp top_step({link, target, _}, {uses, internal, visited}, method, only, access) do
+  defp top_step({link, target, _}, {uses, internal, visited}, method, access) do
     flow = method.attributes["control_flow"]
 
     if contract?(target) do
@@ -252,7 +244,7 @@ defmodule SdmapCore.Query.Abstract do
       nodes = Flow.calls_to(flow, key_of(link.to, target, access))
       pos = first(nodes)
       visited = MapSet.put(visited, target.id)
-      {below, visited} = walk(target, Flow.condition(flow, nodes), {only, access}, visited)
+      {below, visited} = walk(target, Flow.condition(flow, nodes), access, visited)
       below = Enum.map(below, &%{&1 | pos: pos})
       # A call of a gRPC stub makes the request it stands for.
       internal =
@@ -308,11 +300,11 @@ defmodule SdmapCore.Query.Abstract do
   # The uses reached from `method` under `prefix`, in the order of the
   # code, each with the position of the call in the top method that leads
   # to it (`pos`).
-  defp walk(method, prefix, {only, access}, visited) do
+  defp walk(method, prefix, access, visited) do
     flow = method.attributes["control_flow"]
 
     method
-    |> next(only, access)
+    |> access.next.(access.home)
     |> Enum.reduce({[], visited}, fn {link, target, _dispatch}, {acc, visited} ->
       cond do
         contract?(target) ->
@@ -324,21 +316,12 @@ defmodule SdmapCore.Query.Abstract do
         true ->
           nodes = Flow.calls_to(flow, key_of(link.to, target, access))
           inner = combine(prefix, Flow.condition(flow, nodes))
-          {below, visited} = walk(target, inner, {only, access}, MapSet.put(visited, target.id))
+          {below, visited} = walk(target, inner, access, MapSet.put(visited, target.id))
           pos = first(nodes)
           {below |> Enum.map(&%{&1 | pos: pos}) |> Enum.reverse(acc), visited}
       end
     end)
     |> then(fn {acc, visited} -> {Enum.reverse(acc), visited} end)
-  end
-
-  # The calls of a method and the contracts it uses; of a method that
-  # `only` names, only the calls it names.
-  defp next(method, only, access) do
-    case only && only[method.id] do
-      nil -> access.next.(method, access.home)
-      to -> Enum.filter(next(method, nil, access), fn {l, t, _} -> contract?(t) or l.to in to end)
-    end
   end
 
   # The key of the method a call node names: the called method, also when

@@ -89,6 +89,26 @@ defmodule SdmapSpring.StartupTest do
            ]
   end
 
+  test "a method that beans inherit names their classes" do
+    elements = with_method(events_elements(), "order.OrderEvent", "init()V", @post_construct)
+    children = ["order.OrderCancelled", "order.OrderPlaced"]
+    elements = Enum.reduce(children, elements, &change(&2, &1, "annotations", [@component]))
+
+    beans = fn elements ->
+      {:ok, c} = Analyzer.analyze(input(events(), elements))
+      for %{type: "handles"} = l <- c.links, do: l.attributes["beans"]
+    end
+
+    assert beans.(elements) == [Enum.map(children, &(@e <> &1))]
+
+    # A `@Bean` method that returns a type above them may make any class.
+    bean = "org.springframework.context.annotation.Bean"
+    above = @e <> "order.OrderEvent"
+    one = change(elements, "order.OrderPlaced", "annotations", [])
+    assert beans.(one) == [[@e <> "order.OrderCancelled"]]
+    assert beans.(with_method(one, "order.OrderService", "made()V", bean, %{}, above)) == [nil]
+  end
+
   test "an application without such a method has no start" do
     assert starts_of(events_elements()) == {[], []}
   end

@@ -431,10 +431,7 @@ defmodule SdmapCore.Query.Scan do
       ends =
         SdmapSpec.Contract.concept(target.type) != nil and Reach.ends?(target, reach(graph))
 
-      home =
-        if SdmapSpec.Contract.concept(element.type) == nil,
-          do: home,
-          else: Reach.behind(link, home, &graph.by_id[&1], graph.homes)
+      home = behind(element, link, target, home, graph)
 
       at = {home, target.id}
       seen = MapSet.member?(expanded, at)
@@ -459,6 +456,20 @@ defmodule SdmapCore.Query.Scan do
     |> then(fn {acc, expanded} -> {Enum.reverse(acc), expanded} end)
   end
 
+  # Where a chain is at what a step leads to, as in `SdmapCore.Query`.
+  defp behind(element, link, target, home, graph) do
+    cond do
+      SdmapSpec.Contract.concept(element.type) != nil ->
+        Reach.behind(link, home, &graph.by_id[&1], graph.homes)
+
+      SdmapSpec.Contract.concept(target.type) != nil ->
+        Reach.application(home)
+
+      true ->
+        home
+    end
+  end
+
   # What a step leads to from an element, each with whether it is reached
   # by dispatch: for code, its calls (each followed by the methods it may be
   # dispatched to) and the contracts it uses; for a contract, the code that
@@ -468,7 +479,7 @@ defmodule SdmapCore.Query.Scan do
     if SdmapSpec.Contract.concept(element.type) == nil do
       (Map.get(graph.calls, element.id, []) ++ Map.get(graph.out, element.id, []))
       |> Reach.own(home, &{&1, graph.by_id[&1.to]})
-      |> Enum.flat_map(&followed(&1, graph))
+      |> Enum.flat_map(&(&1 |> followed(graph) |> Reach.serving(home)))
     else
       {_ends, contracts} = Reach.from(element, reach(graph))
 

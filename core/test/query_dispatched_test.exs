@@ -222,6 +222,46 @@ defmodule SdmapCore.QueryDispatchedTest do
     assert possible.(%{"beans" => ["b.First", "b.Second"]}, called) == [{"a", true}, {"b", true}]
   end
 
+  test "a chain follows only the calls that serve its entry, forwards and backwards" do
+    {elements, links} = listener_map(%{"beans" => ["b.First"]})
+    on = id(elements, "b.Base#on()V")
+    other = contract("channel", "events", "b.Other")
+    elements = Enum.sort_by([other | elements], & &1.id)
+    links = [Link.new("listens", on, other.id, %{"beans" => ["b.Second"]}) | links]
+    links = elements |> Dispatch.entries(links) |> Enum.sort_by(&Link.sort_key/1)
+    index = Index.new(elements, Dispatched.mark(elements, links))
+
+    effects = fn ref ->
+      {:ok, result} = Query.impact(index, [], ref, [])
+      for e <- result.downstream, do: {e.element.name, e.possible}
+    end
+
+    assert effects.("b.Event") == [{"a", false}]
+    assert effects.("b.Other") == [{"b", false}]
+    # The method itself runs on both.
+    assert effects.("b.Base#on()V") |> Enum.map(&elem(&1, 0)) |> Enum.sort() == ["a", "b"]
+
+    assert triggers(elements, links, "a") == ["b.Event"]
+    assert triggers(elements, links, "b") == ["b.Other"]
+    assert triggers(elements, links, "b.Base#on()V") == ["b.Event", "b.Other"]
+
+    paths = fn to ->
+      {:ok, found} = Query.path(index, [], "b.Event", to, [])
+      length(found.paths)
+    end
+
+    assert {paths.("a"), paths.("b")} == {1, 0}
+
+    for {data, links} <- [{index, []}, {elements, links}],
+        {event, table} <- [{"b.Event", "a"}, {"b.Other", "b"}],
+        opts <- [[], [abstract: fn _id -> nil end]] do
+      {:ok, _, page} = Query.chain(data, links, event, opts)
+      assert for(%{element: %{type: "dataset", name: n}} <- page.items, do: n) == [table]
+    end
+
+    Index.delete(index)
+  end
+
   test "split takes off what a call reaches for sure; a link of several calls never says it" do
     marks = %{"dispatch" => true, "sdmap.reaches" => ["a", "b"], "sdmap.certain" => ["b"]}
     sure = Link.new("calls", "f", "t", marks)

@@ -378,7 +378,7 @@ defmodule SdmapCore.Query do
       ends =
         SdmapSpec.Contract.concept(target.type) != nil and Reach.ends?(target, reach(index))
 
-      home = behind(element, link, home, index)
+      home = behind(element, link, target, home, index)
       at = {home, target.id}
       seen = MapSet.member?(expanded, at)
 
@@ -426,7 +426,7 @@ defmodule SdmapCore.Query do
   defp next(element, home, index) do
     if SdmapSpec.Contract.concept(element.type) == nil do
       links = Index.links(index, :calls, element.id) ++ Index.links(index, :uses, element.id)
-      for l <- own(links, home, index), step <- followed(l, index), do: step
+      for l <- own(links, home, index), step <- served(l, index, home), do: step
     else
       {_ends, contracts} = Reach.from(element, reach(index))
 
@@ -442,12 +442,20 @@ defmodule SdmapCore.Query do
     end
   end
 
-  # The application a chain is in at what a step leads to: behind a
-  # contract, that of the code that receives it (rule 9).
-  defp behind(element, link, home, index) do
-    if SdmapSpec.Contract.concept(element.type) == nil,
-      do: home,
-      else: Reach.behind(link, home, &Index.element(index, &1), Index.homes(index))
+  # Where a chain is at what a step leads to (`t:SdmapReach.home/0`):
+  # behind a contract, the application of the code that receives it (rule
+  # 9), with the calls that serve this entry.
+  defp behind(element, link, target, home, index) do
+    cond do
+      SdmapSpec.Contract.concept(element.type) != nil ->
+        Reach.behind(link, home, &Index.element(index, &1), Index.homes(index))
+
+      SdmapSpec.Contract.concept(target.type) != nil ->
+        Reach.application(home)
+
+      true ->
+        home
+    end
   end
 
   # The `carries` links of an interaction to the information it takes in
@@ -507,6 +515,20 @@ defmodule SdmapCore.Query do
       do: [],
       else: [{link, Index.element(index, link.to), false}]
   end
+
+  # Where a link leads a chain in `home`: of a method that the entry of the
+  # chain names, only to what serves this entry. That is told by all the
+  # methods the link leads to, the `known?` ones included.
+  defp served(link, index, home, known? \\ fn _id -> false end)
+
+  defp served(%Link{from: from} = link, index, {_, calls} = home, known?)
+       when is_map_key(calls, from) do
+    for {l, t, _} = step <- link |> followed(index) |> Reach.serving(home),
+        l.type != "calls" or not known?.(t.id),
+        do: step
+  end
+
+  defp served(link, index, _home, known?), do: followed(link, index, known?)
 
   defp code?(%Element{attributes: attributes}), do: is_map(attributes["control_flow"])
   defp code?(nil), do: false
@@ -819,8 +841,8 @@ defmodule SdmapCore.Query do
     known? = &(known?.(&1) and aspects.resolve.(&1) == [])
 
     for link <- own(Index.steps(index, method.id), home, index),
-        sure = sure(index, link),
-        {l, t, dispatch} <- onward(link, method, index, aspects, known?),
+        sure = sure(index, link, home),
+        {l, t, dispatch} <- onward(link, method, index, aspects, known?, home),
         l.type in ["calls", "intercepts"] or l.type in @effect_links,
         t != nil,
         do:
@@ -834,14 +856,14 @@ defmodule SdmapCore.Query do
   # What a method does along one of its links: the step, or for a
   # dispatched call the steps, with the code that intercepts them (rule 7)
   # and the callbacks of their data (rule 8).
-  defp onward(%Link{type: "reads"} = link, _method, index, aspects, _known?) do
+  defp onward(%Link{type: "reads"} = link, _method, index, aspects, _known?, _home) do
     [{link, Index.element(index, link.to), false}]
     |> Aspects.lifecycle(aspects, &scoped(&1, index))
   end
 
-  defp onward(link, method, index, aspects, known?) do
+  defp onward(link, method, index, aspects, known?, home) do
     link
-    |> followed(index, known?)
+    |> served(index, home, known?)
     |> Aspects.around(method, aspects)
     |> Aspects.lifecycle(aspects, &scoped(&1, index))
   end
@@ -906,16 +928,24 @@ defmodule SdmapCore.Query do
   end
 
   # The methods that a dispatched call reaches for sure, as far as the map
-  # proves it: the one it reaches alone, or those it runs for each bean
-  # that its method is entered on.
-  defp sure(index, %Link{type: "calls", attributes: %{"dispatch" => true}} = link) do
-    case Index.reaches(index, link.from, link.to) do
+  # proves it: the one it reaches alone, also for the entry of the chain,
+  # or those it runs for each bean that its method is entered on.
+  defp sure(index, %Link{type: "calls", attributes: %{"dispatch" => true}} = link, home) do
+    reached = Index.reaches(index, link.from, link.to) || []
+
+    named =
+      case home do
+        {_, calls} -> Map.get(calls, link.from, reached)
+        _ -> reached
+      end
+
+    case Enum.filter(reached, &(&1 in named)) do
       [one] -> [one]
       _ -> Index.certain(index, link.from, link.to)
     end
   end
 
-  defp sure(_index, _link), do: []
+  defp sure(_index, _link, _home), do: []
 
   # Whether the dispatched call of the link may reach every method that
   # overrides or implements the called one: the index does not name those

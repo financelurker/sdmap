@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Dispatch.entries/2` gives the links of entries that name
+  their `beans` the attribute `calls`: what the method that serves the
+  entry calls on an object of these classes. `SdmapReach.serving/2` gives
+  the steps of code that serve the entry of a chain; `t:home/0` holds the
+  calls behind it, and `application/1` its application.
+
 - `SdmapReach.Dispatch` narrows a call on an object that the code makes in
   sight to its class: `Port port = new PortA(); port.run()`, also through a
   branch, a method that returns the object (a factory), or a private or

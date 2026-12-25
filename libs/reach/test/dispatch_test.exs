@@ -732,6 +732,53 @@ defmodule SdmapReach.DispatchTest do
     assert Dispatch.certain(index, [entry.("listens", both), dispatched]) == %{}
   end
 
+  # Base.on() calls step() on `this`, which calls handle() on `this`, a
+  # method of the class of each object.
+  defp entered(more \\ []) do
+    base = class("x.Base", %{"access" => ["abstract"]})
+    beans = for name <- ["x.First", "x.Second"], do: class(name, %{"super" => "x.Base"})
+    handle = method(base, "handle", %{"access" => ["abstract"]})
+    [first, second] = handles = for c <- beans, do: method(c, "handle", flow([]))
+    this = %{"kind" => "call", "this" => true}
+    dispatched = Map.merge(this, %{"method" => handle.key, "dispatch" => true})
+    step = method(base, "step", flow([dispatched]))
+    on = method(base, "on", flow([Map.put(this, "method", step.key) | more]))
+
+    links = [
+      Link.new("calls", on.id, step.id),
+      Link.new("calls", step.id, handle.id, %{"dispatch" => true}),
+      Link.new("overrides", first.id, handle.id),
+      Link.new("overrides", second.id, handle.id)
+    ]
+
+    %{elements: [base, handle, step, on] ++ beans ++ handles, links: links, on: on}
+    |> Map.merge(%{step: step, handle: handle, first: first})
+  end
+
+  test "an entry that names its beans names the calls that serve it" do
+    m = entered()
+
+    entry = fn m, attributes ->
+      link = Link.new("exposes", m.on.id, "endpoint", attributes)
+      [link | rest] = Dispatch.entries(m.elements, [link | m.links])
+      assert rest == m.links
+      link.attributes
+    end
+
+    first = %{"beans" => ["x.First"]}
+    ids = Enum.sort([m.handle.id, m.first.id])
+    assert entry.(m, first) == Map.put(first, "calls", %{m.step.id => ids})
+
+    # Nothing to say where all objects are named, or none; what an analyzer
+    # says stays.
+    for a <- [%{}, %{"beans" => ["x.First", "x.Second"]}, Map.put(first, "calls", %{})],
+        do: assert(entry.(m, a) == a)
+
+    # step() runs on another object too: a list would leave out its calls.
+    other = %{"kind" => "call", "method" => m.step.key, "receiver" => "x.Second"}
+    assert entry.(entered([other]), first) == first
+  end
+
   test "what a method's dispatched calls reach is what their places reach together" do
     m = map()
     keys = fn ids -> m.elements |> Enum.filter(&(&1.id in ids)) |> Enum.map(& &1.key) end

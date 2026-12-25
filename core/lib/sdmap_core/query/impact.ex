@@ -200,7 +200,8 @@ defmodule SdmapCore.Query.Impact do
     others =
       for entry <- found,
           contract?(entry) and access.entry?.(entry),
-          not MapSet.member?(own, entry.id) do
+          not MapSet.member?(own, entry.id),
+          serves?(entry, own, access) do
         %{
           entry: entry,
           via: receiving(entry, ids, access),
@@ -216,6 +217,20 @@ defmodule SdmapCore.Query.Impact do
           do: %{entry: t, via: [], self: true, called: access.users.(t) != []}
 
     %{triggers: self ++ others, cut: cut}
+  end
+
+  # Whether an entry reaches one of the targets (by id). The search
+  # backwards does not know the calls that serve an entry (attribute
+  # `calls` of its links); where a link names some, one forwards tells.
+  defp serves?(entry, targets, access) do
+    if Enum.any?(access.receivers.(entry), fn {l, _, _} -> is_map(l.attributes["calls"]) end) do
+      all = search([entry], access, true, nil)
+      ids = Enum.map(all.seen, fn {{_home, id}, _} -> id end)
+      ids = ids ++ Enum.map(all.effects, fn {{_type, id}, _} -> id end)
+      all.cut or Enum.any?(ids, &MapSet.member?(targets, &1))
+    else
+      true
+    end
   end
 
   # The methods on the way that receive an entry: those that offer it
@@ -300,6 +315,7 @@ defmodule SdmapCore.Query.Impact do
 
     state = %{state | effects: Map.put(state.effects, key, e), visits: state.visits + 1}
     behind = %{level | through: contract, depth: level.depth + 1, later: nil, again: false}
+    behind = %{behind | home: SdmapReach.application(level.home)}
     next = if link.type in @receiving, do: [{:node, contract, behind}], else: []
     walk(next ++ rest, access, possible, state)
   end
