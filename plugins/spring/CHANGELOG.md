@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An injection point of a super class names the bean that arrives there in
+  the class: a constructor parameter that goes on with `super(service)` has
+  the field of the super class that keeps it, and `Service<T> service` of
+  `Crud<T>` gets the `Service<Order>` in `Orders extends Crud<Order>`.
+  Before, two controllers with one super class each had the effects of
+  the services of both.
+
 - Every entry that runs an inherited method names the classes of its beans
   (`beans`), not only an event listener: HTTP endpoints of Spring MVC and
   JAX-RS, scheduled jobs, startup methods, message listeners and file

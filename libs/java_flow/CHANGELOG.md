@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Classes.stored/3`: the fields that a constructor stores a
+  parameter in, also through `this(…)` and `super(…)`.
 - `SdmapJavaFlow.Texts`: the texts that code passes to a call, through
   branches, lambdas, results, fields, collections, interfaces and callers.
 - `SdmapJavaFlow.Texts.placed/5`: what the texts of a call say, each with

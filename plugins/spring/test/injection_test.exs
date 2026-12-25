@@ -65,9 +65,10 @@ defmodule SdmapSpring.InjectionTest do
            }
 
     # The bean named like the field, all of a map, all a provider may give.
-    # The parameter that goes on to the super class fills no field here.
+    # The parameter that goes on to the super class fills its field.
     assert points[{"Client", "Store"}] == %{
              "memory" => ["MemoryStore"],
+             "store" => ["FileStore"],
              "stores" => ["FileStore", "MemoryStore"],
              "provider" => ["FileStore", "MemoryStore"]
            }
@@ -114,6 +115,77 @@ defmodule SdmapSpring.InjectionTest do
     assert points[{"Client", "Codec"}] == %{"codec" => nil}
     # The parameter of a `@Bean` method is injected, but held in no field.
     assert points[{"Made", "Clock"}] == %{}
+  end
+
+  test "a point of a generic super class has the type that the class gives its parameter" do
+    component = %{"type" => "org.springframework.stereotype.Component", "values" => %{}}
+    autowired = %{"type" => @annotations <> "Autowired", "values" => %{}}
+    [first | _] = elements = injection_app_elements()
+
+    class = fn name, attributes ->
+      defaults = %{"kind" => "class", "access" => [], "annotations" => [], "interfaces" => []}
+      key = @package <> name
+      Element.new("unit", first.source, key, attributes: Map.merge(defaults, attributes))
+    end
+
+    field =
+      &%{
+        "name" => &1,
+        "type" => @package <> &2,
+        "generic_type" => &3,
+        "annotations" => [autowired]
+      }
+
+    order = @package <> "Order"
+
+    generic =
+      class.("Crud", %{
+        "access" => ["abstract"],
+        "type_parameters" => ["T", "H"],
+        "fields" => [
+          field.("handler", "Handler", @package <> "Handler<T>"),
+          field.("own", "Handler", "H")
+        ]
+      })
+
+    shop = fn name, arguments ->
+      class.(name, %{
+        "super" => generic.key,
+        "generic_super" => generic.key <> arguments,
+        "annotations" => [component]
+      })
+    end
+
+    # A bean that binds the interface's parameter by a generic class of its own.
+    base =
+      class.("AbstractHandler", %{
+        "access" => ["abstract"],
+        "type_parameters" => ["E"],
+        "interfaces" => [@package <> "Handler"],
+        "generic_interfaces" => [@package <> "Handler<E>"]
+      })
+
+    audit =
+      class.("AuditHandler", %{
+        "super" => base.key,
+        "generic_super" => base.key <> "<java.lang.String>",
+        "annotations" => [component]
+      })
+
+    more = [
+      generic,
+      base,
+      audit,
+      shop.("Orders", "<#{order},#{@package}InvoiceHandler>"),
+      # Without type arguments, all beans of the type that the compiler kept.
+      shop.("Raw", "")
+    ]
+
+    points = points(elements ++ more)
+    all = ["AuditHandler", "InvoiceHandler", "OrderHandler"]
+    assert points[{"Orders", "Handler"}] == %{"handler" => ["OrderHandler"]}
+    assert points[{"Orders", "InvoiceHandler"}] == %{"own" => ["InvoiceHandler"]}
+    assert points[{"Raw", "Handler"}] == %{"handler" => all, "own" => all}
   end
 
   test "a class without a stereotype has the points that are annotated" do

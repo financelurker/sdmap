@@ -75,6 +75,33 @@ defmodule SdmapJavaFlow.Classes do
     end
   end
 
+  @max_constructors 5
+
+  @doc """
+  The fields that a constructor stores its parameter `index` in as it is,
+  sorted: its own (attribute `stores`), and those of the constructors that
+  it hands the parameter on to with `this(…)` or `super(…)`, up to
+  #{@max_constructors} of them.
+  """
+  @spec stored(t(), Element.t(), non_neg_integer()) :: [String.t()]
+  def stored(java, constructor, index),
+    do: java |> stored(constructor, index, @max_constructors) |> Enum.uniq() |> Enum.sort()
+
+  defp stored(java, %Element{attributes: a}, index, left) do
+    own = for %{"parameter" => ^index, "name" => name} <- a["stores"] || [], do: name
+
+    handed =
+      for %{"kind" => "call", "constructor" => true, "method" => key, "from" => from} <-
+            (a["control_flow"] || %{})["nodes"] || [],
+          left > 0,
+          {%{"parameter" => ^index}, i} <- Enum.with_index(from),
+          %Element{} = next <- [method(java, key)],
+          name <- stored(java, next, i, left - 1),
+          do: name
+
+    own ++ handed
+  end
+
   @doc "The methods further up that the method overrides or implements, which a call may name instead."
   @spec overridden(t(), Element.t()) :: [Element.t()]
   def overridden(java, method) do

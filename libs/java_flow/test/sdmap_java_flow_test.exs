@@ -87,6 +87,38 @@ defmodule SdmapJavaFlowTest do
     end
   end
 
+  test "a constructor's parameter ends in the fields that it and those it calls store it in" do
+    [base, sub] = [class("Base"), class("Sub", %{"super" => @p <> "Base"})]
+    init = &(&1.key <> "#<init>" <> &2)
+    to = &call(&1, &2, %{"constructor" => true})
+
+    constructor = fn owner, descriptor, nodes, stores ->
+      m = method(owner, "<init>" <> descriptor, nodes)
+      %{m | attributes: Map.put(m.attributes, "stores", stores)}
+    end
+
+    above =
+      constructor.(base, "(II)V", [], [
+        %{"parameter" => 0, "name" => "id"},
+        %{"parameter" => 1, "name" => "port"}
+      ])
+
+    all = [%{"constant" => "1"}, parameter()]
+    own = constructor.(sub, "(I)V", [to.(init.(base, "(II)V"), all)], [])
+    # this(…) after a parameter of its own, which it also keeps.
+    kept = [%{"parameter" => 1, "name" => "mine"}]
+    this = constructor.(sub, "(II)V", [to.(init.(sub, "(I)V"), [parameter(1)])], kept)
+    # One that calls itself ends.
+    loop = constructor.(sub, "(J)V", [to.(init.(sub, "(J)V"), [parameter()])], [])
+    java = index([base, sub, above, own, this, loop])
+
+    assert SdmapJavaFlow.Classes.stored(java, above, 0) == ["id"]
+    assert SdmapJavaFlow.Classes.stored(java, own, 0) == ["port"]
+    assert SdmapJavaFlow.Classes.stored(java, this, 1) == ["mine", "port"]
+    assert SdmapJavaFlow.Classes.stored(java, this, 0) == []
+    assert SdmapJavaFlow.Classes.stored(java, loop, 0) == []
+  end
+
   test "an object created in the method has its class; one of two has each, not for sure" do
     a = class("A")
     one = method(a, "one()V", [create("Placed"), call(@publish, [at(0)], %{"line" => 7})])
