@@ -59,6 +59,9 @@ defmodule SdmapJavaArchive.ControlFlow do
       `"case 1, 2"` and `"default"` for a switch.
     * `"static_writes"`, if any: the stores to static fields, which are no
       nodes, each with its `"class"`, `"field"` and `"value"`;
+    * `"thrown"`, if any: the `"value"` that each `throw` (its number is
+      `"node"`) throws, where the data flow proves it. It is for
+      `SdmapJavaArchive.Endings`, which leads a throw to its handlers;
     * `"regions"`: the protected ranges of the exception table, as UML
       interruptible regions: the `"nodes"` in the range, the `"handler"`
       node where the handler starts, and the `"exception"` it catches
@@ -722,6 +725,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       "truncated" => false
     }
     |> with_static(ctx.uses, node_index(nodes))
+    |> with_thrown(nodes, ctx.uses)
   end
 
   ## Data flow
@@ -772,6 +776,19 @@ defmodule SdmapJavaArchive.ControlFlow do
           do: %{"class" => class, "field" => name, "value" => value}
 
     if static == [], do: graph, else: Map.put(graph, "static_writes", static)
+  end
+
+  # What the throws throw, where the data flow knows it.
+  defp with_thrown(graph, nodes, uses) do
+    index = node_index(nodes)
+
+    thrown =
+      for {{pc, %{"kind" => "throw"}}, i} <- Enum.with_index(nodes),
+          %{returns: value} <- [uses[pc]],
+          value = value(value, index),
+          do: %{"node" => i, "value" => value}
+
+    if thrown == [], do: graph, else: Map.put(graph, "thrown", thrown)
   end
 
   # Marks the calls that return a plain value (`plain_result`) where

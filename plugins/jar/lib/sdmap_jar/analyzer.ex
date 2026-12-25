@@ -113,7 +113,8 @@ defmodule SdmapJar.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapJar.{Across, Files, Handed, Kept}
-  alias SdmapJavaArchive.{Chains, ClassFile, Creation, Descriptor, Hierarchy, Properties, Zip}
+  alias SdmapJavaArchive.{Chains, ClassFile, Creation, Descriptor, Endings, Hierarchy}
+  alias SdmapJavaArchive.{Properties, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
 
@@ -409,13 +410,13 @@ defmodule SdmapJar.Analyzer do
         coord_warnings ++
           module_warnings ++
           lib_warnings ++ class_warnings ++ call_warnings ++ resource_warnings,
-      across: if(opts[:across], do: across(jar.source.id, classes, resolved))
+      across: if(opts[:across], do: across(jar.source.id, resolved))
     }
   end
 
   # What SdmapJar.Across reads of a source: its classes as the hierarchy
   # needs them, and the calls of each method that it could not resolve.
-  defp across(source, classes, {resolved, gained}) do
+  defp across(source, {classes, resolved, gained}) do
     slim =
       for class <- classes do
         methods = Enum.map(class.methods, &Map.take(&1, [:name, :descriptor, :access]))
@@ -801,7 +802,7 @@ defmodule SdmapJar.Analyzer do
     class_elements =
       Map.new(classes, &{&1.name, class_element(source, &1, by_name, packages, constants)})
 
-    {resolved, method_calls, hierarchy} = resolve_calls(classes, hierarchy)
+    {classes, resolved, method_calls, hierarchy} = resolve_calls(classes, hierarchy)
 
     class_elements =
       Map.merge(class_elements, external_elements(source, resolved, hierarchy, bundled))
@@ -859,7 +860,7 @@ defmodule SdmapJar.Analyzer do
     elements = Map.values(packages) ++ Map.values(class_elements) ++ Map.values(method_elements)
 
     {elements, Enum.uniq(calls ++ overrides ++ lambdas ++ references ++ copies), warnings,
-     {resolved, gained}}
+     {classes, resolved, gained}}
   end
 
   # The elements of the methods with code, their control flows resolved,
@@ -875,7 +876,7 @@ defmodule SdmapJar.Analyzer do
         {flow, new} =
           method.control_flow
           |> resolve_flow(resolved, method_calls[own])
-          |> without_static_writes()
+          |> without_helpers()
           |> Handed.flow(own, Enum.map(calls, &method_key/1), hierarchy, kept)
 
         method = %{method | control_flow: flow}
@@ -1108,8 +1109,9 @@ defmodule SdmapJar.Analyzer do
   defp api_namespace(%{group: g, artifact: a}), do: "#{g}:#{a}"
   defp api_namespace(_coordinates), do: nil
 
-  # What each call resolves to, the calls of each method (see
-  # method_calls/4), by method, and the hierarchy with the inherited
+  # The classes, their control flows followed through exceptions (see
+  # SdmapJavaArchive.Endings), what each call resolves to, the calls of
+  # each method (see method_calls/4), by method, and the hierarchy with the inherited
   # methods that calls name (see SdmapJavaArchive.Hierarchy.inherit/2).
   # Only a virtual call can reach a method of a library type that the
   # artifact overrides; any other call of one stays unresolved. An
@@ -1136,6 +1138,7 @@ defmodule SdmapJar.Analyzer do
       end)
 
     hierarchy = Hierarchy.inherit(hierarchy, inherited)
+    classes = Endings.apply(classes, resolved, hierarchy)
 
     method_calls =
       for class <- classes, method <- class.methods, into: %{} do
@@ -1143,7 +1146,7 @@ defmodule SdmapJar.Analyzer do
          method_calls(class.name, method, resolved, hierarchy)}
       end
 
-    {resolved, method_calls, hierarchy}
+    {classes, resolved, method_calls, hierarchy}
   end
 
   # The methods a method calls, resolved, each with whether the call may be
@@ -1203,9 +1206,10 @@ defmodule SdmapJar.Analyzer do
 
   defp resolve_flow(flow, _resolved, _calls), do: flow
 
-  # They are for `SdmapJar.Kept` only: the map has no nodes for them.
-  defp without_static_writes(nil), do: nil
-  defp without_static_writes(flow), do: Map.delete(flow, "static_writes")
+  # They are for `SdmapJar.Kept` and `SdmapJavaArchive.Endings` only: the
+  # map does not have them.
+  defp without_helpers(nil), do: nil
+  defp without_helpers(flow), do: Map.drop(flow, ["static_writes", "thrown"])
 
   defp resolve_node(%{"kind" => "call", "method" => key} = node, resolved, dispatched) do
     target =

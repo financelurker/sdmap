@@ -276,7 +276,7 @@ activity diagram. It holds:
   | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
   | `decision` | decision node | `condition`, or `computed: true`; `for_each` at the head of a loop over elements (see below) |
   | `merge` | merge node, where flows join, such as the head of a loop | |
-  | `throw` | raise exception action: a `throw`, or in Erlang and Elixir a `raise` or a call of `erlang:error`, `exit` or `throw` | `error`: the error that the compiler adds where no clause or pattern matches, in Elixir the exception (`FunctionClauseError`, `MatchError`, `CaseClauseError`, `WithClauseError`, …), in Erlang the reason (`function_clause`, `badmatch`, `case_clause`, `if_clause`, …) |
+  | `throw` | raise exception action: a `throw`, the exception of a call that always throws, right after that call, or in Erlang and Elixir a `raise` or a call of `erlang:error`, `exit` or `throw` | `error`: the error that the compiler adds where no clause or pattern matches, in Elixir the exception (`FunctionClauseError`, `MatchError`, `CaseClauseError`, `WithClauseError`, …), in Erlang the reason (`function_clause`, `badmatch`, `case_clause`, `if_clause`, …) |
   | `return` | the end of a path; its edge leads to `final` | `value`: what the method returns there, if it returns a value (see [Data flow](#data-flow-of-calls)); `text`: how the language writes that value, such as `{:ok, …}`, also where the method computes it from values with a text (`arg1.color == "always"`, `div(arg1 + arg2, 2)`) |
   | `send` | send signal action: in Erlang and Elixir, a `send` of a message to a process | |
   | `receive` | accept event action: in Erlang and Elixir, a `receive` that waits for a message | |
@@ -294,6 +294,14 @@ activity diagram. It holds:
   has come and, if it has a timeout, `after` and the time in
   milliseconds (`after 5000`, or `after …` where the code computes it);
   a message that no clause matches leads back to the `receive`.
+  A `throw` has an edge to each `handler` (see `regions`) that may catch
+  its exception, the innermost first, up to the one that surely does, and
+  none if nothing in the method catches it; without these edges, an
+  analyzer does not tell. A call that ends the program (`System.exit`) or
+  never comes back leads to `final`. The nodes that nothing reaches behind a
+  call that never returns stay, without edges, so that the n-th call of a
+  method in the code is its n-th node; an output leaves them out, and
+  calls made only there have no links.
 - `regions`: the protected ranges of the code, as interruptible regions:
   the `nodes` in the range (sorted), the node `handler` where its exception
   handler starts, and the `exception` class it catches, or `any` for a
