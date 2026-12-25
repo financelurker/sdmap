@@ -301,6 +301,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sdmap diagram sequence` in a view without abstractions (`--view code`)
+  shows an event or a request of a method where the code has it, among
+  the method's calls, not behind all of them in the order of the names.
 - After an update of SDMap, `sdmap build` and `sdmap run` replace a running
   map server by one of the new version, which loads the new map. It went on
   answering from the map it had, without a warning. A map server also stops

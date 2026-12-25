@@ -197,9 +197,12 @@ defmodule SdmapUml.Sequence do
   contracts it requests or publishes to, each with whether its messages
   are asynchronous, the methods that offer it, and the ids of those that
   receive a message synchronously (all of them for a request), the
-  clients the calls go through (`clients` of the links, sorted), and the
+  clients the calls go through (`clients` of the links, sorted), the
   applications in which the method uses another contract instead
-  (`others`, see `SdmapReach.others/2`).
+  (`others`, see `SdmapReach.others/2`), and where the use stands in the
+  code of the method: behind how many of its calls, as `calls/1` orders
+  them (`at`, see `SdmapReach.Order.in_order/3`). The uses of a method are
+  sorted by that, then by the name and id of the contract.
   """
   @type crossings :: %{
           String.t() => [
@@ -209,7 +212,8 @@ defmodule SdmapUml.Sequence do
               handlers: [SdmapSdk.Element.t()],
               synchronous: MapSet.t(String.t()),
               clients: [String.t()],
-              others: [String.t()]
+              others: [String.t()],
+              at: non_neg_integer()
             }
           ]
         }
@@ -233,17 +237,12 @@ defmodule SdmapUml.Sequence do
     |> Enum.filter(&(&1.type == "calls"))
     |> Enum.group_by(& &1.from)
     |> Map.new(fn {from, list} ->
-      {from,
-       list
-       |> Enum.sort_by(fn l ->
-         case Map.get(l.attributes, "order") do
-           n when is_integer(n) -> {0, n, l.to}
-           _ -> {1, 0, l.to}
-         end
-       end)
-       |> Enum.map(& &1.to)}
+      {from, list |> Enum.sort_by(&call_order/1) |> Enum.map(& &1.to)}
     end)
   end
+
+  defp call_order(%{attributes: %{"order" => n}, to: to}) when is_integer(n), do: {0, n, to}
+  defp call_order(%{to: to}), do: {1, 0, to}
 
   @doc """
   The methods that calls marked `dispatch: true` may reach: the called
@@ -325,7 +324,9 @@ defmodule SdmapUml.Sequence do
   the contract (sorted by name and id) and the methods that `exposes` or
   `listens` on a contract with the same contract id (sorted by key and
   id). A message is asynchronous unless a handler's `listens` link has
-  `synchronous: true`.
+  `synchronous: true`. Each use stands where the code of the method has
+  it among its calls (`at`, see `t:crossings/0`): at the end, if the map
+  does not say where.
   """
   @spec crossings([SdmapSdk.Element.t()], [SdmapSdk.Link.t()]) :: crossings()
   def crossings(elements, links) do
@@ -352,6 +353,7 @@ defmodule SdmapUml.Sequence do
           do: {l, contract}
 
     steps = Enum.group_by(used, fn {l, _contract} -> l.from end)
+    places = places(links, steps, by_id)
 
     for {l, contract} <- used, reduce: %{} do
       acc ->
@@ -368,23 +370,51 @@ defmodule SdmapUml.Sequence do
           |> crossing(@uses[l.type], handlers, listening)
           |> Map.put(:clients, Map.get(l.attributes, "clients", []))
           |> Map.put(:others, SdmapReach.others(steps[l.from], contract))
+          |> Map.put(:at, places[l])
 
         Map.update(acc, l.from, [use], &[use | &1])
     end
     |> Map.new(fn {from, uses} ->
-      {from, uses |> merge_clients() |> Enum.sort_by(&{&1.contract.name, &1.contract.id})}
+      {from, uses |> merge_clients() |> Enum.sort_by(&{&1.at, &1.contract.name, &1.contract.id})}
     end)
   end
 
   # Uses of one contract alike, but for their clients, are one, with all
-  # of their clients.
+  # of their clients, at the first of their places.
   defp merge_clients(uses) do
     uses
-    |> Enum.group_by(&Map.delete(&1, :clients))
+    |> Enum.group_by(&Map.drop(&1, [:clients, :at]))
     |> Enum.map(fn {use, list} ->
       clients = list |> Enum.flat_map(& &1.clients) |> Enum.uniq() |> Enum.sort()
-      Map.put(use, :clients, clients)
+      Map.merge(use, %{clients: clients, at: list |> Enum.map(& &1.at) |> Enum.min()})
     end)
+  end
+
+  # Where each use stands in the code of its method (the specification's
+  # "The order within a method"): behind the last of the method's calls,
+  # as `calls/1` orders them, that the code makes before it.
+  defp places(links, steps, by_id) do
+    calls =
+      links
+      |> Enum.filter(&(&1.type == "calls" and is_map_key(steps, &1.from)))
+      |> Enum.group_by(& &1.from)
+
+    key = fn id -> with %{key: key} <- by_id[id], do: key end
+
+    for {from, uses} <- steps, reduce: %{} do
+      places ->
+        calls = calls |> Map.get(from, []) |> Enum.sort_by(&call_order/1)
+        rank = calls |> Enum.with_index(1) |> Map.new()
+        uses = Enum.sort_by(uses, fn {_l, contract} -> {contract.name, contract.id} end)
+
+        (Enum.map(calls, &{&1}) ++ Enum.map(uses, fn {l, _contract} -> {l} end))
+        |> SdmapReach.Order.in_order(by_id[from].attributes["control_flow"], key)
+        |> Enum.reduce({places, 0}, fn
+          {%{type: "calls"} = l}, {places, at} -> {places, max(at, rank[l])}
+          {l}, {places, at} -> {Map.put(places, l, at), at}
+        end)
+        |> elem(0)
+    end
   end
 
   # The methods that listen synchronously, by contract id.
@@ -508,37 +538,45 @@ defmodule SdmapUml.Sequence do
          depth,
          path,
          by_id,
-         {_calls, crossings, _dispatches, _builders, _, home} = graph,
+         {calls, crossings, _dispatches, _builders, _, home} = graph,
          count
        ) do
-    {own, count} = expand_calls(id, depth, path, by_id, graph, count)
+    uses = crossings |> Map.get(id, []) |> Enum.reject(&(home in &1.others))
 
-    {crossed, count} =
-      crossings
+    # Each use behind the calls that the code makes before it.
+    {_done, rest, state} =
+      calls
       |> Map.get(id, [])
-      |> Enum.reject(&(home in &1.others))
-      |> Enum.reduce({[], count}, fn use, {acc, count} ->
-        if count >= @max_messages do
-          {acc, @max_messages + 1}
-        else
-          behind = put_elem(graph, 5, use.contract.source)
-          {handlers, count} = handle(use.handlers, depth, path, by_id, behind, count + 1)
-          {frames, count} = leaving(use, depth, path, by_id, graph, count)
-
-          crossed =
-            %{
-              contract: use.contract,
-              async: use.async,
-              synchronous: use.synchronous,
-              calls: handlers
-            }
-            |> with_frames(frames)
-
-          {[crossed | acc], count}
-        end
+      |> Enum.reduce({0, uses, {[], count}}, fn to, {done, uses, state} ->
+        {here, later} = Enum.split_while(uses, &(&1.at <= done))
+        state = Enum.reduce(here, state, &cross(&1, depth, path, by_id, graph, &2))
+        {done + 1, later, expand_call(to, id, depth, path, by_id, graph, state)}
       end)
 
-    {own ++ Enum.reverse(crossed), count}
+    {acc, count} = Enum.reduce(rest, state, &cross(&1, depth, path, by_id, graph, &2))
+    {Enum.reverse(acc), count}
+  end
+
+  # The use of a contract, with the methods on the other side, put before
+  # what is in acc (which is in reverse order).
+  defp cross(_use, _depth, _path, _by_id, _graph, {acc, count}) when count >= @max_messages,
+    do: {acc, @max_messages + 1}
+
+  defp cross(use, depth, path, by_id, graph, {acc, count}) do
+    behind = put_elem(graph, 5, use.contract.source)
+    {handlers, count} = handle(use.handlers, depth, path, by_id, behind, count + 1)
+    {frames, count} = leaving(use, depth, path, by_id, graph, count)
+
+    crossed =
+      %{
+        contract: use.contract,
+        async: use.async,
+        synchronous: use.synchronous,
+        calls: handlers
+      }
+      |> with_frames(frames)
+
+    {[crossed | acc], count}
   end
 
   # The frames round a call that leaves code (see `outgoing/2`).
@@ -590,39 +628,37 @@ defmodule SdmapUml.Sequence do
     |> then(fn {acc, count} -> {Enum.reverse(acc), count} end)
   end
 
-  defp expand_calls(
+  # The call of `to` from the method `id`, put before what is in acc
+  # (which is in reverse order).
+  defp expand_call(
+         to,
          id,
          depth,
          path,
          by_id,
-         {calls, crossings, dispatches, builders, _, _} = graph,
-         count
+         {_calls, crossings, dispatches, builders, _, _} = graph,
+         {acc, count}
        ) do
-    calls
-    |> Map.get(id, [])
-    |> Enum.reduce({[], count}, fn to, {acc, count} ->
-      called = by_id[to]
-      prepared = called && SdmapUml.Prepare.step(called.key, builders)
+    called = by_id[to]
+    prepared = called && SdmapUml.Prepare.step(called.key, builders)
 
-      case {Map.get(dispatches, {id, to}), called} do
-        _ when prepared != nil ->
-          prepare(prepared, acc, count)
+    case {Map.get(dispatches, {id, to}), called} do
+      _ when prepared != nil ->
+        prepare(prepared, acc, count)
 
-        # An abstract method that requests or publishes itself, such as
-        # of a declarative client: its use is the call's, so it costs no
-        # level of depth.
-        {[], _called} when is_map_key(crossings, to) ->
-          call(to, depth + 1, path, by_id, graph, acc, count)
+      # An abstract method that requests or publishes itself, such as
+      # of a declarative client: its use is the call's, so it costs no
+      # level of depth.
+      {[], _called} when is_map_key(crossings, to) ->
+        call(to, depth + 1, path, by_id, graph, acc, count)
 
-        {methods, %SdmapSdk.Element{} = called} when is_list(methods) and count < @max_messages ->
-          {node, count} = dispatched(methods, called, depth, path, by_id, graph, count + 1)
-          {[node | acc], count}
+      {methods, %SdmapSdk.Element{} = called} when is_list(methods) and count < @max_messages ->
+        {node, count} = dispatched(methods, called, depth, path, by_id, graph, count + 1)
+        {[node | acc], count}
 
-        _ ->
-          call(to, depth, path, by_id, graph, acc, count)
-      end
-    end)
-    |> then(fn {acc, count} -> {Enum.reverse(acc), count} end)
+      _ ->
+        call(to, depth, path, by_id, graph, acc, count)
+    end
   end
 
   # A call that prepares a message joins the step of the call before it,

@@ -74,6 +74,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The sequence diagrams show an event or a request of a method where its
+  code has it, among the method's calls, not behind all of them in the
+  order of the names.
+
 - The structure diagrams show the event of each application where several
   applications of a map have an event of one class, and at a behaviour of
   one application only what code of a shared JAR uses of that application.

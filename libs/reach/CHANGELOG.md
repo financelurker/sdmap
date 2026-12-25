@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Order`: where a step of a method stands in its code, as the
+  specification's "The order within a method" says (`in_order/3`,
+  `calls_to/2`), for every reader that lists what a method does. It was
+  in the core (`SdmapCore.Query.Flow`), which libraries cannot use.
 - `SdmapReach.Dispatch.entries/2` gives the links of entries that name
   their `beans` the attribute `calls`: what the method that serves the
   entry calls on an object of these classes. `SdmapReach.serving/2` gives

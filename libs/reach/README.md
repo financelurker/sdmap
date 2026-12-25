@@ -26,6 +26,8 @@ diagrams).
 | `SdmapReach.Dispatch.implementations/2` | The methods with code that override or implement each method |
 | `SdmapReach.Dispatch.reached/2` | For each dispatched call of a method, the methods that the places making it reach together |
 | `SdmapReach.Dispatch.followed/4` | The methods to follow for a `calls` link, given that |
+| `SdmapReach.Order.in_order/3` | The steps out of a method (its calls and what it uses) in the order of its code, as "The order within a method" says |
+| `SdmapReach.Order.calls_to/2` | The places in a method's code that call a method |
 
 Readers pass how they read the map (`t:SdmapReach.access/0`), so the same
 rules hold for an index, a streamed graph and plain lists. Results are
