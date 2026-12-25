@@ -1895,6 +1895,10 @@ show which classes the object of the call can be of:
   link names in `points`, directly or through calls of methods outside
   the map, see [Data flow](#data-flow-of-calls)): the `beans` of that
   point;
+- with an object that every place shows being made (a `create` node or a
+  lambda, also through `one_of`, what the called method returns, and what
+  is written to a private or final field without annotations): those
+  classes and lambdas alone;
 - with an object that comes from a field whose type gives the receiver
   type arguments: not the classes that implement or extend the receiver
   with other ones.

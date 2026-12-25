@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Dispatch` narrows a call on an object that the code makes in
+  sight to its class: `Port port = new PortA(); port.run()`, also through a
+  branch, a method that returns the object (a factory), or a private or
+  final field without annotations. Before, such a call reached every class
+  that implements the interface.
 - `SdmapReach.homes/2`, `home/2`, `behind/4`, `own/3` and `others/2`:
   rule 9 of the specification's "Following a chain" for the readers that
   follow one. An artifact that several applications contain has a link
