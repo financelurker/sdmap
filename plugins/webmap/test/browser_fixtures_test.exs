@@ -610,11 +610,13 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   # BillingServer.handle() serves Billing/Charge: the Invoice comes in, the
   # Receipt goes out.
   # OfferService.offer() looks up price and stock in parallel, counts the
-  # offer meanwhile, waits for both and stores the offer.
+  # offer meanwhile, waits for both and stores the offer. refresh() has a
+  # loop whose first step takes in four fields, and close() a condition that
+  # ends where the handler of its exceptions begins.
   defp parallel_map do
     artifact = Element.new("artifact", "app", "artifact", name: "shop 1.0")
     package = Element.new("namespace", "app", "com.shop", parent: artifact.id, layers: ["java"])
-    offers = fixture_class(package, "OfferService", [])
+    offers = fixture_class(package, "OfferService", ~w(a b c d))
     [prices, stock, store] = for n <- ~w(Prices Stock Offers), do: fixture_class(package, n, [])
     classes = [offers, prices, stock, store]
 
@@ -648,6 +650,29 @@ defmodule SdmapWebmap.BrowserFixturesTest do
           ])
       })
 
+    reads = for f <- ~w(a b c d), do: %{"kind" => "read", "class" => offers.key, "field" => f}
+    edge = &%{"from" => &1, "to" => &2}
+    each = %{"kind" => "decision", "for_each" => %{"variable" => "id"}, "line" => 20}
+
+    refresh =
+      fixture_method(offers, "refresh()", "public", %{
+        "control_flow" => %{
+          flow([each | reads] ++ [call_node(price, 21)])
+          | "edges" => [edge.(6, 1), edge.(1, 7) | for(i <- 0..5, do: edge.(i, i + 1))]
+        }
+      })
+
+    region = %{"nodes" => [1, 2], "handler" => 3, "exception" => "java.io.IOException"}
+    open = %{"kind" => "decision", "condition" => "open", "line" => 30}
+
+    close =
+      fixture_method(offers, "close()", "public", %{
+        "control_flow" => %{
+          flow([open, call_node(next, 31), %{"kind" => "merge"}])
+          | "regions" => [region]
+        }
+      })
+
     links =
       for(
         {m, i} <- Enum.with_index(called),
@@ -655,7 +680,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       ) ++
         for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
 
-    {[artifact, package, offer] ++ called ++ classes ++ beans, links}
+    {[artifact, package, offer, refresh, close] ++ called ++ classes ++ beans, links}
   end
 
   defp messages_map do
