@@ -421,4 +421,57 @@ defmodule SdmapSdk.Aspect.IndexTest do
       end
     end
   end
+
+  test "a link with scope.nodes stands for steps of its method, not for its execution" do
+    f = fixture()
+    method = f.m.place.id
+    around = link(f, method)
+    first = link(f, method, scope: %{"nodes" => [1, 3]}, order: 2)
+    outer = link(f, method, scope: %{"nodes" => [3]}, order: 1, phase: "before")
+    links = [around, first, outer]
+
+    assert Index.interceptors(Index.new(f.by_id, links ++ f.represents), method) == [around]
+
+    access = %{
+      element: &f.by_id[&1],
+      intercepts_to: fn id -> if id == method, do: links, else: [] end,
+      represented_by: fn _id -> [] end
+    }
+
+    assert Index.resolve(access, method) == [around]
+    assert Index.at_steps(access, method) == %{1 => [first], 3 => [outer, first]}
+    assert Index.at_steps(access, f.m.pay.id) == %{}
+    assert Enum.map(links, &Index.at_steps?/1) == [false, true, true]
+
+    # What intercepts a step is outside of what intercepts the method it calls.
+    assert Index.outside_in([around, first]) == [first, around]
+  end
+
+  test "one link stands for the execution of a method and for steps of it" do
+    f = fixture()
+    method = f.m.place.id
+    differing = %{"node" => 3, "phase" => "before", "order" => 2, "heuristic" => true}
+    scope = %{"execution" => true, "nodes" => [1, differing]}
+    both = link(f, method, scope: scope, order: 1, proceeds: "possible")
+
+    assert Index.interceptors(Index.new(f.by_id, [both | f.represents]), method) == [both]
+
+    access = %{
+      element: &f.by_id[&1],
+      intercepts_to: fn id -> if id == method, do: [both], else: [] end,
+      represented_by: fn _id -> [] end
+    }
+
+    assert Index.resolve(access, method) == [both]
+    assert %{1 => [as_it_is], 3 => [other]} = Index.at_steps(access, method)
+    assert as_it_is.attributes == %{both.attributes | "scope" => %{"nodes" => [1]}}
+
+    assert Map.take(other.attributes, ~w(phase order heuristic proceeds scope)) ==
+             %{
+               "phase" => "before",
+               "order" => 2,
+               "heuristic" => true,
+               "scope" => %{"nodes" => [3]}
+             }
+  end
 end

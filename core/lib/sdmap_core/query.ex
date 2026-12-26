@@ -614,7 +614,8 @@ defmodule SdmapCore.Query do
       methods of the class it `represents`. Places are sorted by key and
       id, the interceptors of each from the outside in
       (`SdmapSdk.Aspect.Index.outside_in/1`), as
-      `SdmapSdk.Aspect.Index.resolve/2` finds them;
+      `SdmapSdk.Aspect.Index.resolve/2` finds them, then what intercepts
+      steps of it (`SdmapSdk.Aspect.Index.at_steps/2`);
     * `places`: where it intercepts, if it is the code that runs (the
       `from` of `intercepts` links): the methods and contracts, sorted by
       key and id.
@@ -635,7 +636,7 @@ defmodule SdmapCore.Query do
 
       interceptors =
         for place <- aspect_places(index, element),
-            l <- SdmapSdk.Aspect.Index.resolve(access, place.id),
+            l <- SdmapSdk.Aspect.Index.resolve(access, place.id) ++ at_steps(access, place),
             do: %{place: place, link: l, code: Index.element(index, l.from)}
 
       places = index |> Index.elements(Index.places(index, element.id)) |> sort()
@@ -643,6 +644,15 @@ defmodule SdmapCore.Query do
       {:ok,
        %{element: element, interceptors: page(interceptors, limit), places: page(places, limit)}}
     end
+  end
+
+  # What intercepts steps of a method, in the order of its code.
+  defp at_steps(access, place) do
+    access
+    |> SdmapSdk.Aspect.Index.at_steps(place.id)
+    |> Enum.sort()
+    |> Enum.flat_map(&elem(&1, 1))
+    |> Enum.uniq()
   end
 
   # For a class, the class itself comes first: callbacks stand for its
@@ -822,7 +832,7 @@ defmodule SdmapCore.Query do
     |> Index.steps(method.id)
     |> Aspects.out(Index.going_on(index, method.id), fn links ->
       for link <- own(links, home, index),
-          link.type == "calls" or link.type in @effect_links,
+          link.type in ["calls", "intercepts"] or link.type in @effect_links,
           steps = onward(link, method, index, aspects, known?, home),
           steps != [],
           do: {link, steps}
@@ -836,9 +846,12 @@ defmodule SdmapCore.Query do
     sure = sure(index, link, home)
 
     steps =
-      if link.type == "reads",
-        do: [{link, Index.element(index, link.to), false}],
-        else: served(link, index, home, known?)
+      case link.type do
+        "reads" -> [{link, Index.element(index, link.to), false}]
+        # Code at a step of the method (`Aspects.apart/3`).
+        "intercepts" -> [{link, Index.element(index, link.from), false}]
+        _ -> served(link, index, home, known?)
+      end
 
     steps
     |> Enum.filter(fn {_link, target, _dispatch} -> target != nil end)

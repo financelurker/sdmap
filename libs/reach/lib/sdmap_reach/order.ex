@@ -11,6 +11,8 @@ defmodule SdmapReach.Order do
   Everything here is a pure function of the graph and the steps.
   """
 
+  alias SdmapSdk.Link
+
   @doc """
   The nodes of `control_flow` that call the method with key `key`,
   in the order of the code. The body of a lambda (a node with
@@ -157,6 +159,8 @@ defmodule SdmapReach.Order do
       else stays behind the call before it.
     * `{:node, i}` in the place of a link stands behind what runs at the
       node `i`.
+    * An `intercepts` link with `at` stands right before the node with this
+      number, or behind it for a `phase` after it.
     * Any other link stands at its `lines`; one without stands at the
       end, such as a message sent with the value the method returns.
     * A step at its `lines` stands at the first place they give. On a
@@ -218,6 +222,57 @@ defmodule SdmapReach.Order do
 
   def in_order(steps, _flow, _key), do: steps
 
+  @doc """
+  What runs round the calls of a method, by the key of the method they call,
+  from what intercepts the nodes of its `control_flow`
+  (`SdmapSdk.Aspect.Index.at_steps/2`): the links that all calls of that
+  method have. A constructor is called where an object is created.
+  """
+  @spec round_calls(map() | nil, %{non_neg_integer() => [Link.t()]}) :: %{
+          String.t() => [Link.t()]
+        }
+  def round_calls(_flow, at_steps) when at_steps == %{}, do: %{}
+
+  def round_calls(%{"nodes" => nodes} = flow, at_steps) do
+    created =
+      for {%{"kind" => "create", "method" => key}, i} <- Enum.with_index(nodes), do: {key, i}
+
+    created
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.merge(calls(flow), fn _key, a, b -> a ++ b end)
+    |> Map.new(fn {key, [first | others]} ->
+      links = Map.get(at_steps, first, [])
+
+      {key,
+       Enum.reduce(others, links, &Enum.filter(&2, fn l -> l in Map.get(at_steps, &1, []) end))}
+    end)
+    |> Map.reject(fn {_key, links} -> links == [] end)
+  end
+
+  def round_calls(_flow, _at_steps), do: %{}
+
+  @doc """
+  What intercepts the nodes of a `control_flow` where no step that a
+  reader follows is: for all but the links that `round_calls/2` gives for
+  a method with a key among `followed`, the node and its links.
+  """
+  @spec apart(map() | nil, %{non_neg_integer() => [Link.t()]}, MapSet.t(String.t())) :: [
+          {non_neg_integer(), [Link.t()]}
+        ]
+  def apart(_flow, at_steps, _followed) when at_steps == %{}, do: []
+
+  def apart(%{"nodes" => nodes} = flow, at_steps, followed) do
+    round = flow |> round_calls(at_steps) |> Map.take(MapSet.to_list(followed))
+    nodes = List.to_tuple(nodes)
+
+    for {i, links} <- Enum.sort(at_steps),
+        i < tuple_size(nodes),
+        [_ | _] = links <- [links -- Map.get(round, elem(nodes, i)["method"], [])],
+        do: {i, links}
+  end
+
+  def apart(_flow, _at_steps, _followed), do: []
+
   # The first node of `key` with what marks its copies, moved to a later
   # copy.
   defp placed(places, nil, _mark, _at), do: places
@@ -247,6 +302,9 @@ defmodule SdmapReach.Order do
 
   defp place(%{type: "calls", to: to} = link, by_method, by_line, key, last),
     do: node_of(by_method[key.(to)]) || at_lines(link, by_line, last)
+
+  defp place(%{type: "intercepts", attributes: %{"at" => i} = a}, _by_method, _lines, _key, _),
+    do: if((a["phase"] || "around") in ["before", "around"], do: i - 0.2, else: i + 0.78)
 
   defp place(link, _by_method, by_line, _key, _last), do: at_lines(link, by_line, -1)
 

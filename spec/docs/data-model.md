@@ -2063,7 +2063,11 @@ A chain of interactions is followed like this:
    code further inside runs; with `proceeds: possible`, or where the code
    with `proceeds` is itself `heuristic`, they may run. Of two at the same
    `stage` and `order`, either may be the outer one, so each only may run
-   where the other does not always proceed.
+   where the other does not always proceed. A link with `scope.nodes` holds
+   where the chain passes one of these steps of the method, also one that
+   leads nowhere, such as a field or a method that the map does not have.
+   Within a stage, what intercepts a call as a step of the caller is outside of
+   what intercepts the called method.
 8. Where code `reads` or `writes` data with a `lifecycle`, the callbacks
    of each entity it names run there: the `from` of each `intercepts`
    link with `mechanism: callback` to that entity's class whose `event`
@@ -2224,7 +2228,7 @@ Each `intercepts` link answers four questions:
 | Question | Where it is recorded | Values |
 |---|---|---|
 | What runs? | `from` | the **advice**: the method that runs (an `@Around` method, `doFilter`, `preHandle` …), or, where it is not in the map, the interceptor's [component](#aspects) |
-| Where? | `to`, and `side` for a contract | the **join point**: the execution of a method (the method, or a container for every method within it that the mechanism reaches); handling or using a contract (`side`: `in` or `out`); everything that goes through a client of the setup; an event in the life of objects of a class (`event`) |
+| Where? | `to`, and `side` for a contract | the **join point**: the execution of a method (the method, or a container for every method within it that the mechanism reaches); a step within a method (the method, with `scope.nodes`): a call, a read or write of a field, the creation of an object, the start of an exception handler; handling or using a contract (`side`: `in` or `out`); everything that goes through a client of the setup; an event in the life of objects of a class (`event`) |
 | When? | `phase` | `before`, `after_returning`, `after_throwing`, `after` (in any case, as `finally`), `around` |
 | How is it attached? | `mechanism`, `binding` | `mechanism`: `proxy` (the framework wraps the object; only calls on the object that it hands out pass it), `weaving` (woven into the code; every call passes it), `pipeline` (a chain of filters or interceptors at a contract or client), `callback` (the framework calls it at an event). `binding`: `annotation` (a mark at the place), `registration` (code or configuration names the place), `pattern` (a pointcut or path pattern), `global` (every place the mechanism reaches) |
 
@@ -2288,6 +2292,18 @@ Further attributes of the link:
     method, and the interceptor runs only for some of them, such as an
     aspect with the pointcut `bean(orders)`. An object of another class
     runs the method without it.
+  - `nodes` (with `to` a `function`): the numbers of nodes in the
+    `control_flow` of the method, sorted. The interceptor runs at each of
+    these steps, and at the execution of the method only with
+    `execution: true`: with `before` ahead
+    of the step, with `after` and its kin behind it, with `around` in its
+    place, going on to it. A place that is no node of its own names the
+    node behind it with `phase: before`: the start of an exception handler
+    the first node in it, a static field the next one. Where that node is
+    reached another way too, such as behind an empty handler, the link
+    is `heuristic`. Where a step differs from what the link says, it is
+    an object with its number (`node`) and what holds there instead:
+    `phase`, `order`, `heuristic`.
 
   Without `scope`, the link stands for every method within its `to`, on
   objects of any class.

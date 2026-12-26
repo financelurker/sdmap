@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A call on a bean reaches the methods of the classes that the bean's
   `represents` link names in `runs`, such as those of a repository fragment
   that is a bean itself or that several repositories share.
+- `SdmapReach.Order.round_calls/2` and `apart/3`: what intercepts the calls
+  of a method at the caller, and what intercepts its other steps.
+  `in_order/3` places the latter by their node.
 
 ### Fixed
 

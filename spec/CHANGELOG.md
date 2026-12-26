@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keys of further classes whose methods the component runs, such as the
   code of a Spring Data repository's fragment that several repositories
   share. The attribute is optional.
+- An `intercepts` link can name in `scope.nodes` the steps of a method (the
+  nodes of its `control_flow`) that it stands for instead of the
+  execution, such as a call or a read of a field that an aspect
+  intercepts, or, with `scope.execution`, besides it. A step may say what
+  differs there from the link: `phase`, `order`, `heuristic`. The
+  attributes are optional.
 
 ### Changed
 - "Lambdas" says which code the `jar` analyzer shows as possible or not at

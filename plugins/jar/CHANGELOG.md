@@ -26,7 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   woven; with `if()`, `cflow()` and the like they are possible. A method
   with such an aspect shows its own code again, and what the compiler added
   (`aspectOf()`, `m_aroundBody0()`, `K$AjcClosure1`) is no longer in the
-  map. Advice at a call or field within a method stays a call there.
+  map. Advice at a call, a field, the creation of an object or an exception
+  handler within a method intercepts that step (`scope.nodes`).
 - The control flow of a method says what it starts in parallel
   (`pool.submit(…)`, `CompletableFuture.supplyAsync(…)`, `thread.start()`,
   parallel streams) and where it waits for it (`f.get()`, `join()`). The

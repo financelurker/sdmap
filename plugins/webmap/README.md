@@ -113,7 +113,8 @@ its tables with their columns, types and primary keys.
   `ref` frame of the call. A call on `this`, or on an object that the
   code makes itself, is not framed by an interceptor attached through a
   proxy, since it does not pass it; where only some calls do, the label
-  ends with `(possible)`.
+  ends with `(possible)`. An aspect at a step within a method, such as a
+  call or a read of a field, has its frame round that step alone.
   In an activity, a frame whose code has effects holds a step for them
   before the call (`before proceed()`), after it (`after proceed()`), or
   both, with the tables, calls and messages of that part beside it; the

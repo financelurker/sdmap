@@ -910,7 +910,7 @@ defmodule SdmapCli.Query do
 
         Enum.join(
           ["intercepted", text(i.place.key), code] ++
-            intercept_note(i.link) ++ settings(i.link) ++ objects(i.link),
+            intercept_note(i.link) ++ settings(i.link) ++ objects(i.link) ++ steps(i),
           "\t"
         )
       end
@@ -1072,6 +1072,20 @@ defmodule SdmapCli.Query do
 
   defp objects(link),
     do: for(objects <- List.wrap(SdmapUml.Aspects.objects(link.attributes)), do: text(objects))
+
+  # The lines of the steps that a link stands for, if not for the method.
+  defp steps(%{link: %{attributes: %{"scope" => %{"execution" => true}}}}), do: []
+
+  defp steps(%{link: %{attributes: %{"scope" => %{"nodes" => at}}}, place: place}) do
+    nodes = List.to_tuple(place.attributes["control_flow"]["nodes"] || [])
+
+    lines =
+      for i <- at, i < tuple_size(nodes), line = elem(nodes, i)["line"], uniq: true, do: line
+
+    if lines == [], do: ["within the method"], else: ["at line " <> Enum.join(lines, ", ")]
+  end
+
+  defp steps(_interceptor), do: []
 
   defp more(%{items: items, total: total}, what) when total > length(items),
     do: ["… #{total - length(items)} more #{what}"]

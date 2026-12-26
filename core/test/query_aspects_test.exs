@@ -793,4 +793,71 @@ defmodule SdmapCore.QueryAspectsTest do
       File.rm_rf!(dir)
     end
   end
+
+  describe "code that intercepts steps within a method" do
+    # place reads a field, calls check and then a method outside the map.
+    defp stepped do
+      m = map()
+
+      nodes = [
+        %{"kind" => "initial"},
+        %{"kind" => "read", "class" => "o.Service", "field" => "total"},
+        %{"kind" => "call", "method" => m.check.key},
+        %{"kind" => "call", "method" => "x.Library#run()V"},
+        %{"kind" => "final"}
+      ]
+
+      edges = for i <- 0..3, do: %{"from" => i, "to" => i + 1}
+      flow = %{"nodes" => nodes, "edges" => edges}
+      place = %{m.place | attributes: Map.put(m.place.attributes, "control_flow", flow)}
+
+      at = fn code, phase, node ->
+        Aspect.intercepts(code.id, place.id,
+          phase: phase,
+          mechanism: "weaving",
+          scope: %{"nodes" => [node]}
+        )
+      end
+
+      calls = Enum.reject(m.links, &(&1.type == "intercepts" or &1.to == m.hidden.id))
+
+      links = [
+        at.(m.guard, "before", 1),
+        at.(m.audit, "after", 2),
+        at.(m.guard, "before", 3) | calls
+      ]
+
+      %{m | links: links, elements: [place | List.delete(m.elements, m.place)]}
+    end
+
+    test "runs in a chain at the step, also where that leads nowhere" do
+      m = stepped()
+      {:ok, _, page} = both(m, &Query.chain(&1, &2, "POST /orders", []))
+
+      assert labels(page.items) == [
+               {1, "exposes", "handle()"},
+               {2, "calls", "place()"},
+               {3, "intercepts", "guard()"},
+               {3, "calls", "check()"},
+               {3, "intercepts", "audit()"},
+               {4, "writes", "audit_log"},
+               {3, "intercepts", "guard()"}
+             ]
+    end
+
+    test "counts for the effects, and the aspects of the method name it" do
+      m = stepped()
+      {:ok, impact} = both(m, &Query.impact(&1, &2, "POST /orders", []))
+      assert Enum.map(impact.downstream, & &1.element.name) == ["audit_log"]
+
+      {:ok, aspects} = both(m, &Query.aspects(&1, &2, m.place.key, []))
+
+      assert for(i <- aspects.interceptors.items, do: {i.code.name, i.link.attributes["scope"]}) ==
+               [
+                 {"guard()", %{"nodes" => [1]}},
+                 {"audit()", %{"nodes" => [2]}},
+                 {"guard()", %{"nodes" => [3]}}
+               ]
+    end
+  end
 end

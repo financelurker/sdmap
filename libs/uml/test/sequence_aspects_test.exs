@@ -537,4 +537,56 @@ defmodule SdmapUml.SequenceAspectsTest do
     refute text =~ "rect"
     assert Sequence.aspects(elements, Enum.reject(links, &(&1.type == "intercepts"))) == nil
   end
+
+  test "a step within a method has its frame round the call, or alone where nothing is called" do
+    {elements, links} = shop()
+
+    [place, audit, check, send] =
+      for n <- ~w(place audit check send), do: named(elements, n <> "()")
+
+    nodes = [
+      %{"kind" => "initial"},
+      %{"kind" => "read", "class" => "p.Service", "field" => "total"},
+      %{"kind" => "call", "method" => check.key},
+      %{"kind" => "call", "method" => send.key}
+    ]
+
+    flow = %{"nodes" => nodes, "edges" => []}
+    place = %{place | attributes: Map.put(place.attributes, "control_flow", flow)}
+    elements = [place | Enum.reject(elements, &(&1.id == place.id))]
+
+    step = fn phase, node ->
+      Aspect.intercepts(audit.id, place.id,
+        phase: phase,
+        mechanism: "weaving",
+        binding: "pattern",
+        scope: %{"nodes" => [node]}
+      )
+    end
+
+    links =
+      Enum.reject(links, &(&1.type == "intercepts")) ++ [step.("before", 1), step.("after", 2)]
+
+    {_, _, text} = diagram(elements, links, 3)
+    frame = "rect rgba(127, 127, 127, 0.12)"
+
+    assert body(text) == [
+             "p0->>p1: handle#40;#41;",
+             "p1->>p2: place#40;#41;",
+             frame,
+             "Note over p2: Audit.audit before",
+             "p2->>p3: audit#40;#41;",
+             "p3->>p4: write#40;#41;",
+             "end",
+             frame,
+             "Note over p2: Audit.audit after",
+             "p2->>p2: check#40;#41;",
+             "p2->>p3: audit#40;#41;",
+             "p3->>p4: write#40;#41;",
+             "end",
+             "p2->>p5: send#40;#41;"
+           ]
+
+    assert {_, _, ^text} = diagram(Enum.reverse(elements), Enum.reverse(links), 3)
+  end
 end

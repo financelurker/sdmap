@@ -529,6 +529,61 @@ defmodule SdmapSpec.ContractTest do
           do: assert({:error, _} = SdmapSpec.validate(:map, put_in(to_method, at, bad)))
     end
 
+    test "scope.nodes names the steps of a method that are intercepted" do
+      map = with_grpc_parts(example())
+      j = Enum.find_index(map["links"], &(&1["type"] == "intercepts"))
+      m = Enum.find_index(map["elements"], &(&1["type"] == "function"))
+      method = Enum.at(map["elements"], m)
+
+      flow = %{
+        "nodes" => [%{"kind" => "initial"}, %{"kind" => "final"}],
+        "edges" => [],
+        "regions" => [],
+        "truncated" => false
+      }
+
+      edge = %{"from" => 0, "to" => 1}
+
+      scoped =
+        map
+        |> put_in(["elements", Access.at(m), "attributes", "control_flow"], %{
+          flow
+          | "edges" => [edge]
+        })
+        |> put_in(["links", Access.at(j), "attributes", "scope"], %{"nodes" => [0, 1]})
+
+      assert {:error, errors} = SdmapSpec.validate(:map, scoped)
+      assert {"/links/#{j}", "must have scope.nodes only when it leads to a function"} in errors
+
+      to_method =
+        scoped
+        |> update_in(["links", Access.at(j)], &%{&1 | "to" => method["id"]})
+        |> resort()
+
+      assert SdmapSpec.validate(:map, to_method) == :ok
+
+      k = Enum.find_index(to_method["links"], &(&1["attributes"]["scope"] != nil))
+      at = ["links", Access.at(k), "attributes", "scope", "nodes"]
+
+      for {bad, message} <- [
+            {[1, 0], "must sort scope.nodes"},
+            {[1, %{"node" => 0, "order" => 2}], "must sort scope.nodes"},
+            {[0, 2], "must name nodes of the method's control_flow in scope.nodes"}
+          ] do
+        assert {:error, [{_, ^message}]} = SdmapSpec.validate(:map, put_in(to_method, at, bad))
+      end
+
+      for bad <- [[], [0, 0], [-1], ["0"], [%{"node" => 0, "phase" => "after"}]],
+          do: assert({:error, _} = SdmapSpec.validate(:map, put_in(to_method, at, bad)))
+
+      # The execution too, and another order at one of the steps.
+      both = %{"execution" => true, "nodes" => [0, %{"node" => 1, "order" => 2}]}
+      assert SdmapSpec.validate(:map, put_in(to_method, Enum.drop(at, -1), both)) == :ok
+
+      alone = put_in(to_method, Enum.drop(at, -1), %{"execution" => true})
+      assert {:error, [{_, "must name scope." <> _}]} = SdmapSpec.validate(:map, alone)
+    end
+
     test "scope.methods names the methods an intercepts link to a container stands for" do
       map = with_grpc_parts(example())
       j = Enum.find_index(map["links"], &(&1["type"] == "intercepts"))

@@ -28,6 +28,9 @@ defmodule SdmapWebmap.Activity.Aspects do
   of entity objects has a frame for the callbacks that run there
   (`SdmapUml.Aspects.callbacks/2`), as `SdmapUml.Aspects.json/1` writes it:
   `[label, "callbacks", events, before, after]`.
+
+  What intercepts steps of a method (`scope.nodes`) has its frames round
+  these steps instead, outside those of the method that a step calls.
   """
 
   alias SdmapReach.{Concurrent, Passing}
@@ -42,6 +45,8 @@ defmodule SdmapWebmap.Activity.Aspects do
           callbacks: %{String.t() => [Aspects.callbacks()]},
           leaving: %{{String.t(), String.t()} => [list()]},
           intercepted: %{String.t() => {[String.t()], non_neg_integer()}},
+          at_steps: SdmapUml.Sequence.at_steps(),
+          elements: %{String.t() => SdmapSdk.Element.t()},
           object: (String.t(), String.t() -> Passing.at())
         }
 
@@ -75,6 +80,8 @@ defmodule SdmapWebmap.Activity.Aspects do
         callbacks: %{},
         leaving: %{},
         intercepted: %{},
+        at_steps: %{},
+        elements: %{},
         object: object
       }
     else
@@ -92,6 +99,7 @@ defmodule SdmapWebmap.Activity.Aspects do
 
     methods =
       for l <- to_code,
+          Index.execution?(l),
           entry = entry(l, by_id),
           m <- Index.places(places, l),
           reduce: %{},
@@ -117,9 +125,13 @@ defmodule SdmapWebmap.Activity.Aspects do
       offered: offered,
       callbacks: Aspects.callbacks(by_id, links),
       leaving: leaving_frames(intercepts, links, by_id, places),
-      intercepted: intercepted(methods, by_id)
+      intercepted: intercepted(methods, by_id),
+      at_steps: SdmapUml.Sequence.at_steps(Map.values(by_id), intercepts_and_calls(links)),
+      elements: by_id
     }
   end
+
+  defp intercepts_and_calls(links), do: Enum.filter(links, &(&1.type in ~w(intercepts calls)))
 
   # The methods that run where code goes on to what it intercepts (its
   # step `proceed`), by the id of that code and of each method that it
@@ -224,7 +236,8 @@ defmodule SdmapWebmap.Activity.Aspects do
   (`SdmapReach.Passing.passes/4`): a call on the same object does not pass
   a proxy. The callbacks of the callee's accesses come last.
   `json` writes each frame but these. With the key of a `class`, the call
-  is one on an object of that class.
+  is one on an object of that class. `at_step` are the links that intercept
+  the step of the caller that calls (`round/3`): their frames come first.
   """
   @spec call(
           t(),
@@ -232,13 +245,48 @@ defmodule SdmapWebmap.Activity.Aspects do
           String.t() | nil,
           SdmapSdk.Element.t() | nil,
           (Aspects.frame() -> list()),
-          String.t() | nil
+          String.t() | nil,
+          [SdmapSdk.Link.t()]
         ) :: {[list()], Index.runs()}
-  def call(index, callee, callee_class, caller, json \\ & &1.json, class \\ nil) do
-    entries = passed(index, callee, callee_class, caller, class)
+  def call(
+        index,
+        callee,
+        callee_class,
+        caller,
+        json \\ & &1.json,
+        class \\ nil,
+        at_step \\ []
+      ) do
+    entries =
+      Enum.map(at_step, &entry(&1, index.elements)) ++
+        passed(index, callee, callee_class, caller, class)
+
     {_links, runs} = entries |> Enum.map(& &1.link) |> Index.runs()
     {frames(entries, json) ++ callbacks(index, callee), runs}
   end
+
+  @doc """
+  The frames round a step that calls no method of the map, from the links
+  that intercept it, and whether they let it run.
+  """
+  @spec step(t(), [SdmapSdk.Link.t()], (Aspects.frame() -> list())) :: {[list()], Index.runs()}
+  def step(index, at_step, json) do
+    {_links, runs} = Index.runs(at_step)
+    {at_step |> Enum.map(&entry(&1, index.elements)) |> frames(json), runs}
+  end
+
+  @doc """
+  What intercepts the steps of the method `id`, by the number of the node
+  in its `control_flow`.
+  """
+  @spec at_steps(t(), String.t()) :: %{non_neg_integer() => [SdmapSdk.Link.t()]}
+  def at_steps(index, id),
+    do: with(%{nodes: nodes} <- index.at_steps[id], do: nodes) || %{}
+
+  @doc "What intercepts every step of the method `caller` that calls `callee`."
+  @spec round(t(), String.t() | nil, String.t()) :: [SdmapSdk.Link.t()]
+  def round(index, caller, callee),
+    do: with(%{round: round} <- index.at_steps[caller], do: round[callee]) || []
 
   @doc """
   What the code of a frame does before and after what it frames, each
@@ -285,12 +333,14 @@ defmodule SdmapWebmap.Activity.Aspects do
   @spec running(t(), String.t(), String.t() | nil, SdmapSdk.Element.t() | nil) ::
           [String.t()] | nil
   def running(index, callee, callee_class, caller) do
-    case passed(index, callee, callee_class, caller) do
+    round = if caller, do: round(index, caller.id, callee), else: []
+
+    case round ++ Enum.map(passed(index, callee, callee_class, caller), & &1.link) do
       [] ->
         nil
 
-      entries ->
-        {links, place} = entries |> Enum.map(& &1.link) |> Index.runs()
+      links ->
+        {links, place} = Index.runs(links)
 
         for {id, runs} <- [{callee, place} | Enum.map(links, fn {l, r} -> {l.from, r} end)],
             runs != :never,

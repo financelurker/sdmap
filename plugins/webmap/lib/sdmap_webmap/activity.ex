@@ -195,6 +195,7 @@ defmodule SdmapWebmap.Activity do
       any: the request coming in, the response going out
   """
 
+  alias SdmapSdk.Aspect.Index
   alias SdmapWebmap.Activity.{Aspects, Closure, Parallel, Pipeline}
 
   @type env :: %{
@@ -566,7 +567,7 @@ defmodule SdmapWebmap.Activity do
               do: {at, going_on(at, to, proceeds)}
 
         callbacks = callback_edges(callbacks, sides)
-        edges = through(calls, intercepted) ++ callbacks
+        edges = through(calls, intercepted) ++ callbacks ++ step_edges(by_id, links, sides)
 
         # Only the methods that reach one with effects matter.
         callers = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
@@ -767,6 +768,17 @@ defmodule SdmapWebmap.Activity do
         at <- [from | sides.(from, link)],
         uniq: true,
         do: {at, callback}
+  end
+
+  # A method runs what intercepts its steps, as if it called it.
+  defp step_edges(by_id, links, sides) do
+    for {from, %{nodes: nodes}} <- SdmapUml.Sequence.at_steps(Map.values(by_id), links),
+        {_node, at_step} <- nodes,
+        {link, runs} <- at_step |> Index.runs() |> elem(0),
+        runs != :never,
+        at <- [from | sides.(from, link)],
+        uniq: true,
+        do: {at, link.from}
   end
 
   # For the code of each callback, the methods it runs for, each with the
@@ -1180,7 +1192,7 @@ defmodule SdmapWebmap.Activity do
 
         placement = placement(method, env)
 
-        {activity, helpers, {requests, objects}} =
+        {activity, helpers, places} =
           activity(nodes, flow, attributes, Map.put(env, :caller, method), own, placement)
 
         activity =
@@ -1189,7 +1201,7 @@ defmodule SdmapWebmap.Activity do
             effects -> Map.put(activity, "effects", effects_json(effects, env))
           end
 
-        activity = with_aspects(activity, method, env, {requests, objects})
+        activity = with_aspects(activity, method, env, places)
 
         case env |> Map.get(:offered, %{}) |> Map.get(method.id, []) do
           [] ->
@@ -1221,11 +1233,12 @@ defmodule SdmapWebmap.Activity do
   # `[node, effect, frames]` for each direct effect of a call that leaves
   # code with any, by its place in the node's effects (node -1 for those
   # of the activity). Left out where there are none.
-  defp with_aspects(activity, method, env, {requests, objects}) do
+  defp with_aspects(activity, method, env, {requests, objects, at_steps}) do
     case Map.get(env, :aspects) do
       %{methods: m, contracts: c} = index
-      when map_size(m) > 0 or map_size(c) > 0 or map_size(index.leaving) > 0 ->
-        calls = calls(activity, method, index, env, {requests, objects})
+      when map_size(m) > 0 or map_size(c) > 0 or map_size(index.leaving) > 0 or
+             map_size(index.at_steps) > 0 ->
+        calls = calls(activity, method, index, env, {requests, objects, at_steps})
         {activity, nodes} = activity |> marked(calls) |> with_steps(calls, env)
 
         framed(
@@ -1286,6 +1299,7 @@ defmodule SdmapWebmap.Activity do
   end
 
   defp alone(node, nil, _env), do: node
+  defp alone(node, {nil, _runs}, _env), do: node
 
   defp alone(node, {callee, runs}, env) do
     effects = if runs == :never, do: {0, 0}, else: found(callee, env)
@@ -1341,13 +1355,19 @@ defmodule SdmapWebmap.Activity do
   # makes a request (see `request/3`) is no call of its handler's method:
   # its frames are those of what it leaves by. A call in the branch for a
   # class of object (`objects`) has the frames for that class, and one for
-  # a lambda those of its body.
-  defp calls(activity, method, index, env, {requests, objects}) do
+  # a lambda those of its body. What intercepts a step of the method
+  # (`at_steps`) has its frames there, whatever the step does.
+  defp calls(activity, method, index, env, {requests, objects, at_steps}) do
     for {[kind, _line, _text, target | _], i} <- Enum.with_index(activity["nodes"]),
-        not MapSet.member?(requests, i),
-        {callee, class} <- [callee(kind, target, objects[i], env)],
-        callee != nil do
-      {frames, runs} = Aspects.call(index, callee, parent_of(callee, env), method, & &1, class)
+        at_step = Map.get(at_steps, i, []),
+        {callee, class} <- [
+          if(i not in requests, do: callee(kind, target, objects[i], env)) || {nil, nil}
+        ],
+        callee != nil or at_step != [] do
+      {frames, runs} =
+        if callee,
+          do: Aspects.call(index, callee, parent_of(callee, env), method, & &1, class, at_step),
+          else: Aspects.step(index, at_step, & &1)
 
       # The other branches may have frames: this one shows only its own.
       free? = frames == [] and class != nil and is_map_key(index.methods, callee)
@@ -1396,10 +1416,15 @@ defmodule SdmapWebmap.Activity do
   end
 
   defp activity(raw_nodes, flow, attributes, env, own, placement) do
+    at_steps = at_steps(env)
+
     classified =
       raw_nodes
       |> Enum.with_index()
-      |> Map.new(fn {n, i} -> {i, place_node(n, i, placement, env, own)} end)
+      |> Map.new(fn {n, i} ->
+        env = if is_map_key(at_steps, i), do: Map.put(env, :framed, true), else: env
+        {i, n |> place_node(i, placement, env, own) |> framed_step(n, env)}
+      end)
       |> mechanics(attributes)
       |> returned_values(raw_nodes, attributes)
 
@@ -1428,6 +1453,7 @@ defmodule SdmapWebmap.Activity do
     graph = %{nodes: nodes, edges: edges, ins: ins, outs: %{}, attached: %{}}
     original = graph
     graph = graph |> detach() |> Parallel.draw(flow, asynchronous(raw_nodes, env))
+    graph = Enum.reduce(at_steps, graph, fn {i, _links}, graph -> apart(graph, i) end)
     {graph, rep} = fold(graph)
     kept = graph.nodes |> Map.keys() |> Enum.sort()
     index = kept |> Enum.with_index() |> Map.new()
@@ -1452,8 +1478,55 @@ defmodule SdmapWebmap.Activity do
           do: j
 
     objects = for {i, key} <- objects, is_map_key(index, i), into: %{}, do: {index[i], key}
-    {activity, helpers(kept, graph), {requests, objects}}
+
+    at_steps =
+      for {i, links} <- Enum.sort(at_steps), j = at.(i), j != nil, reduce: %{} do
+        acc -> Map.update(acc, j, links, &Enum.uniq(&1 ++ links))
+      end
+
+    {activity, helpers(kept, graph), {requests, objects, at_steps}}
   end
+
+  defp at_steps(%{aspects: %{} = index, caller: caller}), do: Aspects.at_steps(index, caller.id)
+  defp at_steps(_env), do: %{}
+
+  # A step that something intercepts stands in the activity, also one that
+  # otherwise only gives an object to the next or says nothing.
+  defp framed_step(node, n, %{framed: true} = env)
+       when elem(node, 0) in [:object, :skip],
+       do: fold(line(n), step_label(n, env))
+
+  defp framed_step(node, _n, _env), do: node
+
+  # An internal step in a frame is not joined with those round it.
+  defp apart(graph, i) do
+    case graph.nodes[i] do
+      {:fold, _, _, _, _, _} = step -> put_in(graph.nodes[i], {:apart, step})
+      _ -> graph
+    end
+  end
+
+  @doc """
+  What a step of a method does, as a frame round it names it: the field
+  that it reads or writes, the method that it calls or the object that it
+  creates, `nil` for any other. `env` has the elements by their keys and
+  the names of the packages of the application (`by_key`, `roots`).
+  """
+  @spec step_label(map(), map()) :: String.t() | nil
+  def step_label(%{"kind" => kind, "field" => field} = n, env) when kind in ["read", "write"] do
+    class = text(n["class"])
+    if hidden?(class, env), do: @hidden, else: "#{kind} #{simple(class)}.#{text(field)}"
+  end
+
+  def step_label(%{"kind" => "create"} = n, env) do
+    class = text(n["class"])
+    if hidden?(class, env), do: @hidden, else: "new #{simple(class)}()"
+  end
+
+  def step_label(%{"kind" => "call", "method" => key} = n, env) when is_binary(key),
+    do: call_label(n, key, env.by_key[key], env)
+
+  def step_label(_node, _env), do: nil
 
   # The calls that a framework runs beside the method.
   defp asynchronous(nodes, %{aspects: %{methods: m} = index, caller: caller} = env)
@@ -1658,6 +1731,7 @@ defmodule SdmapWebmap.Activity do
     do: for({_label, h, _effects, _end} <- steps, h != nil, do: h)
 
   defp called({:lambda, _, h, _effects, _end}) when h != nil, do: [h]
+  defp called({:apart, step}), do: called(step)
   defp called({:action, _, _, _, _, {:variant, nil, _key}}), do: []
   defp called({:action, _, _, _, _, {:variant, h, _key}}), do: [h]
   defp called({:action, _, _, _, _, h}), do: [h]
@@ -1764,7 +1838,10 @@ defmodule SdmapWebmap.Activity do
     with %SdmapSdk.Element{} = target <- env.by_key[key],
          effects when effects != {0, 0} <- leaving(target, env) do
       helper = helper(target, env, own)
-      fold(line(n), label <> "()", [], helper, effects, ending(target, key, helper, env))
+
+      if intercepted?(target, env),
+        do: intercepted(helper, line(n), label, env.numbers[target.id], target, env),
+        else: fold(line(n), label <> "()", [], helper, effects, ending(target, key, helper, env))
     else
       _ -> nil
     end
@@ -2177,6 +2254,8 @@ defmodule SdmapWebmap.Activity do
 
   # A call that something intercepts is no internal step, also one of a
   # class that is no bean of the map: it is an action, for its frames.
+  defp intercepted?(_target, %{framed: true}), do: true
+
   defp intercepted?(target, %{aspects: %{} = index, caller: caller}),
     do: elem(Aspects.call(index, target.id, target.parent, caller), 0) != []
 
@@ -3415,6 +3494,8 @@ defmodule SdmapWebmap.Activity do
       outs,
       [ref(helper, env), action_effects_json(effects, env) | end_json(ends)]
     ]
+
+  defp calling_json({:apart, step}, ins, outs, env), do: calling_json(step, ins, outs, env)
 
   defp calling_json({:fold, line, calls, reaches, steps, []}, ins, outs, env),
     do: ["internal", line, nil, nil, ins, outs, internal(calls, reaches, steps, env)]

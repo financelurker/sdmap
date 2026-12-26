@@ -41,6 +41,9 @@ defmodule SdmapCore.Query.Index do
         `SdmapCore.Query.impact/4` goes on from code, in the order of the
         code (see `steps/2`), and `{{:going_on, id}, place}`: where among
         them code goes on to what it intercepts (see `going_on/2`),
+      * `{{:round_calls, id}, links}`: what intercepts the calls of the
+        method at its steps, by the key of the method they call (see
+        `SdmapCore.Query.Aspects.round_calls/2`),
       * `{{:offered, id}, links}`: realization links with role `in` to the
         contract, sorted as `out`,
       * `{{:overriders, id}, ids}`: the methods with an `overrides` or
@@ -208,7 +211,7 @@ defmodule SdmapCore.Query.Index do
     [
       groups(:calls, calls),
       groups(:uses, uses),
-      steps(elements, calls, uses, reads, key),
+      steps(elements, calls, uses, reads, key, step_access(known, by_id)),
       groups(
         :offered,
         known |> Enum.filter(&(role(&1) == :in)) |> Enum.group_by(& &1.to)
@@ -235,16 +238,32 @@ defmodule SdmapCore.Query.Index do
     |> Map.new(fn {from, ls} -> {from, Enum.sort_by(ls, rank)} end)
   end
 
-  # The rows of `steps/2` and `going_on/2`.
-  defp steps(elements, calls, uses, reads, key) do
+  # How `SdmapCore.Query.Aspects` reads what intercepts steps of methods.
+  defp step_access(known, by_id) do
+    intercepts =
+      known
+      |> Enum.filter(&(&1.type == "intercepts" and Resolver.at_steps?(&1)))
+      |> Enum.group_by(& &1.to)
+
+    %{
+      element: &by_id[&1],
+      intercepts_to: &Map.get(intercepts, &1, []),
+      represented_by: fn _id -> [] end
+    }
+  end
+
+  # The rows of `steps/2`, `going_on/2` and `aspect_access/1` by method.
+  defp steps(elements, calls, uses, reads, key, access) do
     for e <- elements,
         SdmapSpec.Contract.concept(e.type) == nil,
         [own, used, read] = Enum.map([calls, uses, reads], &Map.get(&1, e.id, [])),
         links = Enum.reject(own ++ used, &Map.has_key?(&1.attributes, "entities")) ++ read,
+        links = links ++ for({link, _code, _} <- Aspects.apart(links, e, access), do: link),
         links != [] or Aspects.goes_on?(e),
         {links, going_on} = Aspects.in_order(links, e, key),
-        {kind, value} <- [steps: links, going_on: going_on],
-        value not in [[], nil],
+        round = Aspects.round_calls(e, access),
+        {kind, value} <- [steps: links, going_on: going_on, round_calls: round],
+        value not in [[], nil, %{}],
         do: {{kind, e.id}, value}
   end
 
@@ -457,7 +476,8 @@ defmodule SdmapCore.Query.Index do
   The links along which a question goes on from the code `id`, in the
   order of its code (`SdmapCore.Query.Flow.in_order/3`): its `calls`, its
   realization links with role `out` without those for some `entities`
-  alone, and its `reads`.
+  alone, its `reads`, and the code that intercepts its other steps
+  (`SdmapCore.Query.Aspects.apart/3`).
   """
   @spec steps(t(), String.t()) :: [Link.t()]
   def steps(index, id), do: lookup(index, {:steps, id}, [])
@@ -483,15 +503,17 @@ defmodule SdmapCore.Query.Index do
 
   @doc """
   How `SdmapSdk.Aspect.Index.resolve/2` reads the index: what intercepts a
-  method or a contract, by the same rules as in memory.
+  method or a contract, by the same rules as in memory, and what intercepts
+  the calls of a method at its steps.
   """
-  @spec aspect_access(t()) :: Resolver.access()
+  @spec aspect_access(t()) :: Aspects.access()
   def aspect_access(index) do
     %{
       element: &element(index, &1),
       intercepts_to: &lookup(index, {:intercepted, &1}, []),
       represented_by: &lookup(index, {:represented, &1}, []),
-      mapped_by: fn id -> for l <- links(index, :in, id), l.type == "maps", do: l.from end
+      mapped_by: fn id -> for l <- links(index, :in, id), l.type == "maps", do: l.from end,
+      round_calls: &lookup(index, {:round_calls, &1.id}, %{})
     }
   end
 

@@ -73,6 +73,9 @@ defmodule SdmapJavaArchive.ControlFlow do
       `try` (see `SdmapJavaArchive.Cleanups`), each with the nodes of its
       `"copies"`. A graph that was cut has none;
     * `"truncated"`: whether the graph was cut at 5,000 nodes.
+    * `"woven"` of a node, for `SdmapJar.Woven`: the `places` of `flow` that
+      it stands for, each as `[pc, at?]`: whether it is the instruction
+      there, or the first step behind it.
     * `"plain_parameters"`: the parameters (from `0`) of a primitive type,
       its wrapper, `String` or `Class` that the method hands to calls or
       makes calls on, if any.
@@ -153,13 +156,15 @@ defmodule SdmapJavaArchive.ControlFlow do
   @typedoc """
   What `SdmapJavaArchive.DataFlow` needs to tell where the values of calls
   come from: the instructions by pc as `SdmapJavaArchive.Paths` reads them,
-  the method's descriptor and whether it is static; and the method's class.
+  the method's descriptor and whether it is static; and the method's class,
+  and the instructions whose nodes get `"woven"` (`places`).
   """
   @type flow :: %{
           required(:code) => map(),
           required(:descriptor) => String.t(),
           required(:static) => boolean(),
-          optional(:class) => String.t()
+          optional(:class) => String.t(),
+          optional(:places) => [non_neg_integer()]
         }
 
   @typedoc "An entry of the exception table: start, end, handler, caught class or nil."
@@ -214,7 +219,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       lines: lines,
       uses: uses
     }
-    |> graph(handlers, cleanups)
+    |> graph(handlers, cleanups, flow[:places] || [])
     |> truncate()
     |> plain_parameters(flow)
   end
@@ -842,7 +847,7 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   ## The graph
 
-  defp graph(ctx, handlers, cleanups) do
+  defp graph(ctx, handlers, cleanups, places) do
     # Node lists per real block, a merge first where flows join.
     per_block =
       Map.new(ctx.real, fn i ->
@@ -869,8 +874,14 @@ defmodule SdmapJavaArchive.ControlFlow do
       |> Enum.sort_by(&{&1["from"], &1["to"], &1["guard"] || ""})
       |> Enum.dedup()
 
+    woven = woven(places, ctx)
+
     %{
-      "nodes" => Enum.map(nodes, fn {pc, n} -> with_line(n, pc, ctx.lines) end),
+      "nodes" =>
+        for {{pc, n}, i} <- Enum.with_index(nodes) do
+          n = with_line(n, pc, ctx.lines)
+          if at = woven[i], do: Map.put(n, "woven", Enum.sort(at)), else: n
+        end,
       "edges" => edges,
       "regions" => regions(handlers, Enum.map(nodes, &elem(&1, 0)), ctx),
       "truncated" => false
@@ -878,6 +889,53 @@ defmodule SdmapJavaArchive.ControlFlow do
     |> with_static(ctx.uses, node_index(nodes))
     |> with_thrown(nodes, ctx.uses)
     |> with_cleanups(nodes, cleanups)
+  end
+
+  # The places by the number of the node that stands for each: the one of
+  # its instruction, or the first behind it.
+  defp woven([], _ctx), do: %{}
+
+  defp woven(places, ctx) do
+    starts = ctx.block_at |> Enum.sort(:desc)
+
+    {found, _before} =
+      Enum.reduce(starts, {[], Enum.sort(places, :desc)}, fn {start, i}, {found, open} ->
+        {inside, open} = Enum.split_while(open, &(&1 >= start))
+        {in_block(inside, i, ctx) ++ found, open}
+      end)
+
+    Enum.group_by(found, &elem(&1, 0), &elem(&1, 1))
+  end
+
+  defp in_block([], _i, _ctx), do: []
+
+  defp in_block(places, i, ctx) do
+    nodes =
+      case ctx.ids do
+        %{^i => {first, _last}} ->
+          for {{pc, %{"kind" => kind}}, n} <- Enum.with_index(ctx.per_block[i], first),
+              kind != "merge",
+              do: {pc, 0, n}
+
+        _ ->
+          []
+      end
+
+    behind =
+      case elem(ctx.succs, i) do
+        [{next, _guard} | _] -> entry_of(ctx, ctx.resolved[next])
+        [] -> nil
+      end
+
+    # From the last on, a place behind the node of its instruction.
+    (nodes ++ for(pc <- places, do: {pc, -1, nil}))
+    |> Enum.sort(:desc)
+    |> Enum.reduce({[], {nil, behind}}, fn
+      {pc, 0, n}, {found, _next} -> {found, {pc, n}}
+      {_pc, -1, nil}, {found, {_at, nil}} -> {found, {nil, nil}}
+      {pc, -1, nil}, {found, {at, n} = next} -> {[{n, [pc, at == pc]} | found], next}
+    end)
+    |> elem(0)
   end
 
   # The nodes of the copies of each cleanup, where at least two have any.

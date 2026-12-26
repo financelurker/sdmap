@@ -47,4 +47,43 @@ public class Places {
   public int wrapped(int amount) {
     return amount;
   }
+
+  static int count;
+
+  /** Several advices round one call. */
+  public void several() {
+    Store.save("first");
+    ended();
+    Store.save("last");
+  }
+
+  public void ended() {}
+
+  public String created() {
+    return new StringBuilder("text").toString();
+  }
+
+  /** A static field is no step of its own. */
+  public void counted() {
+    Store.save("first");
+    count = 1;
+    Store.save("last");
+  }
+
+  public void handlers() {
+    try {
+      Store.save("risky");
+    } catch (IllegalStateException e) {
+    } catch (UnsupportedOperationException e) {
+      Store.save("handled");
+    }
+    Store.save("last");
+  }
+
+  /** One advice round the execution, and at a call and a field within. */
+  public void nested() {
+    ended();
+    count = 2;
+    wrapped(3);
+  }
 }

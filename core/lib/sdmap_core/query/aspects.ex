@@ -15,6 +15,12 @@ defmodule SdmapCore.Query.Aspects do
   links to the place or to an element it is within, their `scope`, and
   that a call within one class does not pass a proxy
   (`SdmapSdk.Aspect.Index.passes?/3`).
+
+  Code that intercepts a single step of a method
+  (`SdmapSdk.Aspect.Index.at_steps/2`) runs round the call there like code
+  that intercepts the called method, outside of it. Where a chain follows
+  no call at that step, such as a field or a method outside the map, it
+  is a step of its own (`apart/3`).
   """
 
   alias SdmapCore.Query.Flow
@@ -40,8 +46,9 @@ defmodule SdmapCore.Query.Aspects do
   @typedoc """
   How the index is read (`t:SdmapSdk.Aspect.Index.access/0`), with an
   optional `resolve` that stands for `SdmapSdk.Aspect.Index.resolve/2`,
-  such as one that keeps what it resolved, and `object`, which gives the
-  object that a method calls another on (`SdmapReach.Passing.find/2`).
+  such as one that keeps what it resolved, `object`, which gives the
+  object that a method calls another on (`SdmapReach.Passing.find/2`), and
+  `round_calls`, which stands for `round_calls/2`.
   """
   @type access :: %{
           required(:element) => (String.t() -> Element.t() | nil),
@@ -49,7 +56,8 @@ defmodule SdmapCore.Query.Aspects do
           required(:represented_by) => (String.t() -> [String.t()]),
           optional(:mapped_by) => (String.t() -> [String.t()]),
           optional(:resolve) => (String.t() -> [Link.t()]),
-          optional(:object) => (String.t(), String.t() -> SdmapReach.Passing.at())
+          optional(:object) => (String.t(), String.t() -> SdmapReach.Passing.at()),
+          optional(:round_calls) => (Element.t() -> %{String.t() => [Link.t()]})
         }
 
   @doc """
@@ -62,16 +70,63 @@ defmodule SdmapCore.Query.Aspects do
   """
   @spec woven([step()], Element.t(), access(), (String.t() -> [step()]), [[step()]]) :: [step()]
   def woven(steps, from, access, scoped, reads \\ []) do
-    own =
-      for step <- unscoped(steps),
-          do: {elem(step, 0), [step] |> around(from, access) |> lifecycle(access, scoped)}
+    keys = keys(steps)
+    access = with_round_calls(access, from)
 
-    keys = for {_link, %Element{id: id, key: key}, _dispatch} <- steps, into: %{}, do: {id, key}
+    own =
+      for step <- unscoped(steps) ++ apart(Enum.map(steps, &elem(&1, 0)), from, access),
+          do: {elem(step, 0), [step] |> around(from, access) |> lifecycle(access, scoped)}
 
     (own ++ for([step | _] = read <- reads, do: {elem(step, 0), read}))
     |> Flow.in_order(from.attributes["control_flow"], &key(&1, keys, access))
     |> Enum.flat_map(&elem(&1, 1))
   end
+
+  defp keys(steps),
+    do: for({_link, %Element{id: id, key: key}, _dispatch} <- steps, into: %{}, do: {id, key})
+
+  @doc """
+  What intercepts the calls of a method, by the key of the method they call
+  (`SdmapReach.Order.round_calls/2`).
+  """
+  @spec round_calls(Element.t(), access()) :: %{String.t() => [Link.t()]}
+  def round_calls(%Element{type: "function", id: id, attributes: a}, access),
+    do: SdmapReach.Order.round_calls(a["control_flow"], Resolver.at_steps(access, id))
+
+  def round_calls(_element, _access), do: %{}
+
+  # Reads them once for all steps of `from`.
+  defp with_round_calls(access, from) do
+    round = round_calls(from, access)
+    Map.put(access, :round_calls, fn _from -> round end)
+  end
+
+  @doc """
+  The code that intercepts steps of `from` at which none of its `links`
+  leads on, as steps of their own. Their links have in `at` the number of
+  the node, which only the steps of a chain have, not the map.
+  """
+  @spec apart([Link.t()], Element.t(), access()) :: [step()]
+  def apart(links, %Element{type: "function", id: id, attributes: a}, access) do
+    case Resolver.at_steps(access, id) do
+      none when none == %{} ->
+        []
+
+      at_steps ->
+        followed =
+          for %Link{type: "calls", to: to} <- links,
+              %Element{key: key} <- [access.element.(to)],
+              into: MapSet.new(),
+              do: key
+
+        for {node, links} <- SdmapReach.Order.apart(a["control_flow"], at_steps, followed),
+            {runs, _place} = Resolver.runs(links),
+            {link, code, false} <- interceptions(runs, access),
+            do: {%{link | attributes: Map.put(link.attributes, "at", node)}, code, false}
+    end
+  end
+
+  def apart(_links, _element, _access), do: []
 
   @doc """
   The steps from `from`, each with the code that intercepts the place it
@@ -241,8 +296,9 @@ defmodule SdmapCore.Query.Aspects do
   """
   @spec out_of([step()], Element.t(), access(), (String.t() -> [step()])) :: out()
   def out_of(steps, from, access, scoped) do
-    steps = unscoped(steps)
-    keys = for {_link, %Element{id: id, key: key}, _dispatch} <- steps, into: %{}, do: {id, key}
+    keys = keys(steps)
+    access = with_round_calls(access, from)
+    steps = unscoped(steps) ++ apart(Enum.map(steps, &elem(&1, 0)), from, access)
     by_link = Enum.group_by(steps, &elem(&1, 0))
 
     {links, going_on} =
@@ -292,7 +348,7 @@ defmodule SdmapCore.Query.Aspects do
   def by_place(steps) do
     {places, _before} =
       Enum.reduce(steps, {[], []}, fn {link, _target, _dispatch} = step, {places, before} ->
-        case {link.type == "intercepts", places} do
+        case {link.type == "intercepts" and not is_map_key(link.attributes, "at"), places} do
           {false, _} ->
             {[{Enum.reverse(before), step, []} | places], []}
 
@@ -324,6 +380,8 @@ defmodule SdmapCore.Query.Aspects do
   reaches `target`, from the outside in.
   """
   @spec interceptors(Link.t(), Element.t(), Element.t(), access()) :: [Link.t()]
+  def interceptors(%Link{type: "intercepts"}, _target, _from, _access), do: []
+
   def interceptors(link, %Element{type: "function"} = target, from, access) do
     offered =
       if contract?(from),
@@ -337,7 +395,7 @@ defmodule SdmapCore.Query.Aspects do
       |> resolve(target.id)
       |> SdmapReach.Passing.through(object(access, link), caller, target.parent)
 
-    Resolver.outside_in(offered ++ own)
+    Resolver.outside_in(at_call(link, from, access) ++ offered ++ own)
   end
 
   def interceptors(link, %Element{} = target, from, access) do
@@ -345,6 +403,23 @@ defmodule SdmapCore.Query.Aspects do
       do: Resolver.outgoing(access, %{link | to: target.id}),
       else: []
   end
+
+  # What intercepts the step at which `from` makes a call.
+  defp at_call(%Link{type: "calls", to: to}, from, access) do
+    round =
+      case access do
+        %{round_calls: round_calls} -> round_calls.(from)
+        _ -> round_calls(from, access)
+      end
+
+    with true <- round != %{}, %Element{key: key} <- access.element.(to) do
+      Map.get(round, key, [])
+    else
+      _ -> []
+    end
+  end
+
+  defp at_call(_link, _from, _access), do: []
 
   defp object(%{object: object}, %Link{type: "calls"} = link), do: object.(link.from, link.to)
   defp object(_access, %Link{type: "calls"}), do: nil

@@ -1069,7 +1069,29 @@
                           "initializers": {"type": "boolean"}
                         }
                       },
-                      "objects": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+                      "objects": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+                      "nodes": {
+                        "type": "array",
+                        "minItems": 1,
+                        "uniqueItems": true,
+                        "items": {
+                          "oneOf": [
+                            {"type": "integer", "minimum": 0},
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["node"],
+                              "properties": {
+                                "node": {"type": "integer", "minimum": 0},
+                                "phase": {"const": "before"},
+                                "order": {"type": "integer"},
+                                "heuristic": {"type": "boolean"}
+                              }
+                            }
+                          ]
+                        }
+                      },
+                      "execution": {"const": true}
                     }
                   }
                 }

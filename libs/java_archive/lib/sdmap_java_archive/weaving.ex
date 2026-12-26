@@ -19,15 +19,14 @@ defmodule SdmapJavaArchive.Weaving do
   an aspect (`Audit.aspectOf().log()`), the outermost first, whether a
   test comes before it (`if()`, `cflow()`, a type that only the run knows),
   and whether it runs round the whole method. Its caller decides which of
-  them stands for the execution of the method. Then:
+  them stands for the execution of the method, and which for a place within
+  it, such as a call or a field. A method has its own code again, and for
+  advice within it the instruction of that code (`t:step/0`): the woven
+  code has the same calls and fields in the same order.
 
-    * a method where all do has its own code again;
-    * a method with advice at a place within it, such as before a call,
-      keeps the woven code, with the calls of that advice, and without what
-      only prepares them;
-    * a method with `@Around` advice at a place within it keeps the woven
-      code and the helpers that it needs: which part of the method the
-      advice may keep from running shows only there.
+  Only a method with advice that its caller does not know keeps the woven
+  code, with the calls of the advice within it, since nothing else tells
+  that it runs; with `@Around` advice within it, also the helpers.
 
   A class that was compiled with `-XnotReweavable` has no original, and
   stays as it is.
@@ -51,7 +50,7 @@ defmodule SdmapJavaArchive.Weaving do
 
   @typedoc """
   An instruction, by what it means here: a call, an object it creates, a
-  static field it reads or writes, the target of a jump on a condition, a test
+  static field or a field it reads or writes, the target of a jump on a condition, a test
   (`instanceof`), the end of a way (`return`, `throw`, `goto`), one that
   only moves values, or any other.
   """
@@ -60,6 +59,7 @@ defmodule SdmapJavaArchive.Weaving do
            {:call, ref(), boolean()}
            | {:new, String.t()}
            | {:static, ref()}
+           | {:field, ref()}
            | {:jump, integer()}
            | :test
            | :end
@@ -85,11 +85,34 @@ defmodule SdmapJavaArchive.Weaving do
           pc: non_neg_integer()
         }
 
-  @typedoc "The advice method, if the advice stands for the execution of the method."
-  @type decide :: (advice() -> {:execution, ref()} | :within)
+  @typedoc """
+  What advice stands for: the execution of the method, or a place within
+  it, where it runs `:before` or `:after` that place, `:around` it, or at
+  the start of a `:handler`; with the advice method. `:unknown` where the
+  caller does not know the advice.
+  """
+  @type decide ::
+          (advice() ->
+             {:execution, ref()}
+             | {:within, ref(), :before | :after | :around | :handler}
+             | :unknown)
 
-  @typedoc "The advice round the execution of a method, the outermost first."
-  @type woven :: %{method: ref(), conditional: boolean()}
+  @typedoc """
+  A place within a method: the instruction of the method's own code, and
+  whether the advice runs in front of it, not round it, since the place
+  itself is none (the start of a handler).
+  """
+  @type step :: %{at: non_neg_integer(), front: boolean()}
+
+  @typedoc "The advice round the execution of a method, or a step of it, the outermost first."
+  @type woven :: %{method: ref(), conditional: boolean(), step: step() | nil}
+
+  @typedoc "The code of a method: its instructions, source lines, and handlers with what they catch."
+  @type code :: %{
+          code: [instruction()],
+          lines: [pos_integer()],
+          handlers: [{non_neg_integer(), String.t() | nil}]
+        }
 
   @doc """
   The class file as it was before weaving: from the access flags on, and
@@ -123,9 +146,9 @@ defmodule SdmapJavaArchive.Weaving do
   advice round each, by name and descriptor; and the numbers of the
   closures (`K$AjcClosure1`) that they still use.
 
-  `read` gives the instructions of a method and the lines of its source.
+  `read` gives the code of a method.
   """
-  @spec unweave([raw()], [raw()], (raw() -> {[instruction()], [pos_integer()]}), decide()) ::
+  @spec unweave([raw()], [raw()], (raw() -> code()), decide()) ::
           {[raw()], %{{String.t(), String.t()} => [woven()]}, [String.t()]}
   def unweave(methods, original, read, decide) do
     was = Map.new(original, &{{&1.name, &1.descriptor}, &1})
@@ -221,7 +244,7 @@ defmodule SdmapJavaArchive.Weaving do
 
   # A static initializer that only sets up what the compiler added.
   defp only_prepares?(m, ctx) do
-    {code, _lines} = ctx.read.(m)
+    %{code: code} = ctx.read.(m)
     Enum.all?(code, fn {_, _, what} -> not own?(what) or woven_call?(what, ctx) end)
   end
 
@@ -231,7 +254,7 @@ defmodule SdmapJavaArchive.Weaving do
   defp used([], _ctx, used, closures), do: {used, closures}
 
   defp used([m | rest], ctx, used, closures) do
-    {code, _lines} = ctx.read.(m)
+    %{code: code} = ctx.read.(m)
 
     called =
       for {_, _, {:call, {_, name, _}, _}} <- code,
@@ -260,30 +283,38 @@ defmodule SdmapJavaArchive.Weaving do
   defp unwoven(m, nil, _ctx), do: {m, []}
 
   defp unwoven(m, was, ctx) do
-    if m.attrs["Code"] == was.attrs["Code"] do
-      {m, []}
-    else
-      {advice, last} = layers(m, ctx)
-      decided = Enum.map(advice, &{ctx.decide.(&1), &1})
-      inside = for {:within, a} <- decided, do: a
+    if m.attrs["Code"] == was.attrs["Code"], do: {m, []}, else: taken_apart(m, was, ctx)
+  end
 
-      round =
-        for {{:execution, ref}, a} <- decided, do: %{method: ref, conditional: a.conditional}
+  defp taken_apart(m, was, ctx) do
+    {advice, last} = layers(m, ctx, %{})
+    decided = Enum.map(advice, &{ctx.decide.(&1), &1})
+    inside = for {d, a} <- decided, not match?({:execution, _}, d), do: a
 
-      cond do
-        inside == [] -> {%{m | attrs: Map.put(m.attrs, "Code", was.attrs["Code"])}, round}
-        Enum.any?(inside, &(&1.kind == :around)) -> {prepared(m, ctx), []}
-        last != m and m.name == "<init>" -> {prepared(m, ctx), []}
-        true -> {within(m, last, inside, ctx), round}
-      end
+    round =
+      for {{:execution, ref}, a} <- decided,
+          do: %{method: ref, conditional: a.conditional, step: nil}
+
+    cond do
+      List.keyfind(decided, :unknown, 0) == nil ->
+        own = %{m | attrs: Map.put(m.attrs, "Code", was.attrs["Code"])}
+        {own, if(inside == [], do: round, else: round ++ steps(m, was, ctx))}
+
+      around?(inside) or (last != m and m.name == "<init>") ->
+        {prepared(m, ctx), []}
+
+      true ->
+        {within(m, last, inside, ctx), round}
     end
   end
+
+  defp around?(advice), do: Enum.any?(advice, &(&1.kind == :around))
 
   # The advice in the code of a method and in the code that was moved for
   # advice round all of it, the outermost first; and the method that has
   # the innermost code.
-  defp layers(m, ctx) do
-    {code, _lines} = ctx.read.(m)
+  defp layers(m, ctx, seen) do
+    %{code: code} = ctx.read.(m)
     found = found(code, m.name, ctx)
     {before, rest} = Enum.split_with(found, &(&1.place == :before))
     {round, rest} = Enum.split_with(rest, &(&1.place == :around))
@@ -291,8 +322,8 @@ defmodule SdmapJavaArchive.Weaving do
     outer = before ++ Enum.uniq_by(Enum.reverse(rest), &{&1.aspect, &1.method, &1.place})
 
     with [%{number: n} = a] <- round,
-         %{} = body <- body(ctx, n) do
-      {inner, last} = layers(body, ctx)
+         %{name: name} = body when not is_map_key(seen, name) <- body(ctx, n) do
+      {inner, last} = layers(body, ctx, Map.put(seen, name, true))
       {outer ++ [a | inner], last}
     else
       _ -> {outer ++ Enum.map(round, &%{&1 | place: :within}), m}
@@ -310,6 +341,9 @@ defmodule SdmapJavaArchive.Weaving do
     # What a constructor does before the rest is the call of another one.
     own = if name == "<init>", do: Enum.drop(own, 1), else: own
 
+    # Advice round a part of the code stands for that part.
+    parts = if own == [], do: [], else: for(%{kind: :around, pc: pc} <- calls, do: pc)
+    own = Enum.sort(own ++ parts)
     ends = {List.first(own), List.last(own)}
     for call <- calls, do: Map.put(call, :place, place(call, ends))
   end
@@ -338,8 +372,49 @@ defmodule SdmapJavaArchive.Weaving do
         if what == :test or match?({:call, _, _}, what), do: %{state | last: pc}, else: state
       end)
 
-    {Enum.reverse(state.calls), MapSet.new(state.woven)}
+    own = own_before(code, MapSet.new(state.woven))
+
+    Enum.map_reduce(Enum.reverse(state.calls), MapSet.new(state.woven), fn call, woven ->
+      {tests, call} = Map.pop!(call, :tests)
+      tests = tests(tests, own)
+      # That the aspect of an object or flow is there is no question where
+      # the code made it just before.
+      call = %{call | conditional: tests != [] and call.conditional}
+      {call, for({from, _to, test} <- tests, pc <- [from, test], into: woven, do: pc)}
+    end)
   end
+
+  # How many instructions of the method's own are in front of each.
+  defp own_before(code, woven) do
+    {own, _count} =
+      Enum.map_reduce(code, 0, fn {pc, _, what}, n ->
+        {{pc, n}, if(own?(what) and pc not in woven, do: n + 1, else: n)}
+      end)
+
+    Map.new(own)
+  end
+
+  # The jumps over a call of advice, the nearest first, that belong to it:
+  # those that skip nothing of the method's own but the tests of the
+  # others. A condition that the author wrote skips more.
+  defp tests(jumps, own) do
+    jumps
+    |> Enum.reduce_while({[], 0}, fn {from, to, _test} = jump, {inner, n} ->
+      n = n + own_test(inner, from, own)
+
+      if own[to] != nil and own[to] - own[from] == n,
+        do: {:cont, {[jump | inner], n}},
+        else: {:halt, {inner, n}}
+    end)
+    |> elem(0)
+  end
+
+  # Whether the test of the last jump is the method's own by its look, and
+  # behind the jump at `from`.
+  defp own_test([{jump, _to, test} | _], from, own) when is_integer(test) and test > from,
+    do: min(own[jump] - own[test], 1)
+
+  defp own_test(_inner, _from, _own), do: 0
 
   defp mark(state, pc), do: %{state | woven: [pc | state.woven]}
 
@@ -365,7 +440,7 @@ defmodule SdmapJavaArchive.Weaving do
 
     cond do
       match?([_, _, "$advice"], copy) and is_map_key(ctx.helpers, name) ->
-        {_code, lines} = ctx.read.(ctx.helpers[name])
+        %{lines: lines} = ctx.read.(ctx.helpers[name])
         done(state, aspect, {:copy, descriptor, lines}, at, pc, Enum.at(copy, 1))
 
       String.starts_with?(class, @runtime) or class =~ @closure ->
@@ -379,17 +454,15 @@ defmodule SdmapJavaArchive.Weaving do
   defp call(_what, _pc, state, _ctx), do: state
 
   defp done(state, aspect, method, at, pc, number) do
-    # That the aspect of an object or flow is there is no question where
-    # the code made it just before.
     around = Enum.filter(state.tests, fn {from, to, _test} -> from < at and to > pc end)
-    tests = for {from, _to, test} <- around, do: {from, test}
 
     call = %{
       aspect: aspect,
       method: method,
       kind: if(number, do: :around, else: :call),
       number: number,
-      conditional: tests != [] and aspect not in state.bound,
+      conditional: aspect not in state.bound,
+      tests: around,
       at: at,
       pc: pc
     }
@@ -399,8 +472,7 @@ defmodule SdmapJavaArchive.Weaving do
       | calls: [call | state.calls],
         aspect: nil,
         # The others end before the next call.
-        tests: around,
-        woven: Enum.flat_map(tests, &Tuple.to_list/1) ++ state.woven
+        tests: around
     }
   end
 
@@ -412,12 +484,247 @@ defmodule SdmapJavaArchive.Weaving do
   defp woven_call?({:static, {_, "ajc$" <> _, _}}, _ctx), do: true
   defp woven_call?(_what, _ctx), do: false
 
-  ## Advice within a method
+  ## Advice at a step of a method
+
+  # The advice within a method, each at an instruction of the code that
+  # its author wrote, the outermost of each first.
+  defp steps(m, was, ctx) do
+    {tokens, _seen} = flat(m, ctx, %{})
+    placed = placed(tokens)
+    find = finder(tokens, placed, ctx.read.(was))
+
+    placed
+    |> Enum.flat_map(fn {call, ref, place} ->
+      for {step, sure?} <- find.(place) do
+        woven = %{method: ref, conditional: call.conditional or not sure?, step: step}
+        {step, elem(place, 0) == :after, woven}
+      end
+    end)
+    |> Enum.group_by(&elem(&1, 0))
+    |> Enum.sort()
+    |> Enum.flat_map(fn {_step, all} ->
+      # The code behind a step runs from the inside out, that of a
+      # `finally` on each way out.
+      {behind, front} = Enum.split_with(all, &elem(&1, 1))
+      Enum.uniq(for {_, _, woven} <- front ++ Enum.reverse(behind), do: woven)
+    end)
+  end
+
+  # Finds the steps in the original code of a place among the calls and
+  # fields of the woven code, each with whether it is surely that one.
+  defp finder(tokens, placed, original) do
+    own = original.code |> own_steps() |> Enum.with_index()
+    {last, _, _} = List.last(original.code)
+    aligned = aligned(tokens, own)
+
+    # Where one is not in the original, the next that is.
+    {at, _next} =
+      aligned
+      |> Enum.reverse()
+      |> Enum.map_reduce(last, fn
+        nil, next -> {{next, nil}, next}
+        {i, pc}, _next -> {{pc, i}, pc}
+      end)
+
+    at = at |> Enum.reverse() |> List.to_tuple()
+    handlers = handler_steps(placed, at, handlers(original.handlers, own))
+
+    fn
+      {:handler, handler, _n} ->
+        Map.get(handlers, handler, [])
+
+      {side, n} when n in 0..(tuple_size(at) - 1)//1 ->
+        {pc, i} = elem(at, n)
+        [{%{at: pc, front: side == :front or i == nil}, i != nil}]
+
+      {_side, _n} ->
+        [{%{at: last, front: true}, true}]
+    end
+  end
+
+  # The steps of each handler with advice: the original one that catches the
+  # same behind the same call or field. Where there are not as many of them,
+  # the first one stands for all, not surely.
+  defp handler_steps(placed, at, handlers) do
+    for({_, _, {:handler, handler, n}} <- placed, uniq: true, do: {handler, n})
+    |> Enum.group_by(fn {{_pc, type}, n} -> {type, behind(at, n)} end, &elem(&1, 0))
+    |> Enum.flat_map(fn {key, here} ->
+      there = for at <- Map.get(handlers, key, []), do: %{at: at, front: true}
+
+      if length(here) == length(there),
+        do: Enum.zip_with(Enum.sort(here), there, &{&1, [{&2, true}]}),
+        else: [{Enum.min(here), Enum.map(there, &{&1, false})}]
+    end)
+    |> Map.new()
+  end
+
+  # How many calls and fields of the original are in front of the one with
+  # the number `n` in the woven code.
+  defp behind(_at, 0), do: 0
+
+  defp behind(at, n) do
+    case elem(at, n - 1) do
+      {_pc, nil} -> nil
+      {_pc, i} -> i + 1
+    end
+  end
+
+  # The handlers by what they catch and how many calls and fields are in
+  # front of each.
+  defp handlers(handlers, own) do
+    calls = for {{_ref, _at, pc}, _i} <- own, do: {pc, 1, nil}
+
+    {found, _n} =
+      (calls ++ for({pc, type} <- handlers, do: {pc, 0, type}))
+      |> Enum.sort()
+      |> Enum.flat_map_reduce(0, fn
+        {_pc, 1, nil}, n -> {[], n + 1}
+        {pc, 0, type}, n -> {[{{type, n}, pc}], n}
+      end)
+
+    Enum.group_by(found, &elem(&1, 0), &elem(&1, 1))
+  end
+
+  # The calls and the fields of the code as it is written, with the code
+  # that was moved for advice in its place, and the calls of the advice
+  # within the method. Code that was moved has one place: `seen` has the
+  # methods that are in the tokens already.
+  defp flat(m, ctx, seen) do
+    %{code: code, handlers: handlers} = ctx.read.(m)
+    {_calls, woven} = calls(code, ctx)
+    advice = Map.new(found(code, m.name, ctx), &{&1.pc, &1})
+    seen = Map.put(seen, m.name, true)
+    starts = Map.new(handlers)
+
+    {tokens, {_handler, seen}} =
+      Enum.flat_map_reduce(code, {nil, seen}, fn {pc, _, what}, {handler, seen} ->
+        handler = if is_map_key(starts, pc), do: {pc, starts[pc]}, else: handler
+        flat_token(advice[pc], if(pc not in woven, do: what), {handler, seen}, ctx)
+      end)
+
+    {tokens, seen}
+  end
+
+  defp flat_token(nil, nil, state, _ctx), do: {[], state}
+
+  defp flat_token(nil, what, {handler, seen}, _ctx) do
+    {tokens, handler} = own_token(what, handler)
+    {tokens, {handler, seen}}
+  end
+
+  defp flat_token(call, _what, {handler, seen}, ctx) do
+    {tokens, seen} = advice(call, handler, ctx, seen)
+    {tokens, {handler, seen}}
+  end
+
+  defp own_token({kind, ref}, _handler) when kind in [:static, :field], do: {[{:own, ref}], nil}
+  defp own_token({:call, ref, _}, _handler), do: {[{:own, ref}], nil}
+  defp own_token(what, handler), do: {[], if(own?(what), do: nil, else: handler)}
+
+  defp advice(%{kind: :around, number: n} = call, handler, ctx, seen) do
+    case body(ctx, n) do
+      %{name: name} = body when not is_map_key(seen, name) ->
+        {inner, seen} = flat(body, ctx, seen)
+        {[{:open, call, ctx.decide.(call)} | inner] ++ [:close], seen}
+
+      _ ->
+        {[{:call, call, ctx.decide.(%{call | place: :within}), handler}], seen}
+    end
+  end
+
+  defp advice(call, handler, ctx, seen),
+    do: {[{:call, call, ctx.decide.(call), handler}], seen}
+
+  # The calls and fields of a method as it was, each with the place of its
+  # step (that of `new` for a constructor) and its own.
+  defp own_steps(code) do
+    {own, _open} =
+      Enum.flat_map_reduce(code, %{}, fn
+        {pc, _, {:new, class}}, open ->
+          {[], Map.update(open, class, [pc], &[pc | &1])}
+
+        {pc, _, {:call, {class, "<init>", _} = ref, _}}, open ->
+          case open do
+            %{^class => [at | rest]} -> {[{ref, at, pc}], %{open | class => rest}}
+            _ -> {[{ref, pc, pc}], open}
+          end
+
+        {pc, _, {:call, ref, _}}, open ->
+          {[{ref, pc, pc}], open}
+
+        {pc, _, {kind, ref}}, open when kind in [:static, :field] ->
+          {[{ref, pc, pc}], open}
+
+        _, open ->
+          {[], open}
+      end)
+
+    own
+  end
+
+  # The number and the step of each call and field of the woven code in the
+  # original: the next of the same name, or nil.
+  defp aligned(tokens, own) do
+    by_ref =
+      Enum.group_by(own, fn {{ref, _, _}, _i} -> ref end, fn {{_, at, _}, i} -> {i, at} end)
+
+    {at, _} =
+      Enum.map_reduce(for({:own, ref} <- tokens, do: ref), {by_ref, -1}, &aligned_step/2)
+
+    at
+  end
+
+  defp aligned_step(ref, {left, last}) do
+    case left |> Map.get(ref, []) |> Enum.drop_while(fn {i, _at} -> i <= last end) do
+      [{i, _} = found | rest] -> {found, {Map.put(left, ref, rest), i}}
+      [] -> {nil, {Map.put(left, ref, []), last}}
+    end
+  end
+
+  # Each advice within the method with its place among the calls and
+  # fields, from the outside in: `:before`, `:after` or `:round` the one
+  # with a number, in `:front` of it where it is round none, or at the start
+  # of a handler.
+  defp placed(tokens) do
+    {placed, _} =
+      tokens
+      |> Enum.with_index()
+      |> Enum.reduce({[], {0, []}}, fn
+        {{:own, _ref}, _i}, {placed, {n, open}} ->
+          {placed, {n + 1, open}}
+
+        {{:open, call, decided}, i}, {placed, {n, open}} ->
+          {placed, {n, [{i, call, decided, n} | open]}}
+
+        {:close, _i}, {placed, {n, [{i, call, {:within, ref, _}, first} | open]}} ->
+          place = if n == first, do: {:front, n}, else: {:round, first}
+          {[{i, {call, ref, place}} | placed], {n, open}}
+
+        {:close, _i}, {placed, {n, [_ | open]}} ->
+          {placed, {n, open}}
+
+        {{:call, call, {:within, ref, kind}, handler}, i}, {placed, {n, open}} ->
+          {[{i, {call, ref, place(kind, n, handler)}} | placed], {n, open}}
+
+        {{:call, _call, _decided, _handler}, _i}, state ->
+          state
+      end)
+
+    placed |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))
+  end
+
+  defp place(:handler, n, {_pc, _type} = handler), do: {:handler, handler, n}
+  defp place(:after, n, _handler) when n > 0, do: {:after, n - 1}
+  defp place(:around, n, _handler), do: {:round, n}
+  defp place(:before, n, _handler), do: {:before, n}
+  defp place(_kind, n, _handler), do: {:front, n}
+
+  ## Advice within a method of unknown advice
 
   # The woven code of `last` with the calls of the advice `inside` it,
   # without the other calls of advice.
   defp within(m, last, inside, ctx) do
-    {code, _lines} = ctx.read.(last)
+    %{code: code} = ctx.read.(last)
     keep = for %{pc: pc} <- inside, into: MapSet.new(), do: pc
 
     others =
@@ -428,7 +735,7 @@ defmodule SdmapJavaArchive.Weaving do
 
   # A method with all calls of advice.
   defp prepared(m, ctx) do
-    {code, _lines} = ctx.read.(m)
+    %{code: code} = ctx.read.(m)
     %{m | attrs: Map.put(m.attrs, "Code", without(m, code, MapSet.new()))}
   end
 

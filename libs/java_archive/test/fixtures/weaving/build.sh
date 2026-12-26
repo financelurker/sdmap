@@ -12,7 +12,7 @@
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes
 #
 # Needs JDK 21 (javac, jar) and curl, for AspectJ from Maven Central
-# (AJ_HOME names a folder that has it already). The output is reproducible:
+# (AJ_HOME names a folder that has it already or keeps it). The output is reproducible:
 # fixed entry dates, sorted entries, and a manifest without tool versions.
 set -eu
 
@@ -24,7 +24,8 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
 TOOLS="${AJ_HOME:-$WORK}/aspectjtools-$AJ_VERSION.jar"
-[ -f "$TOOLS" ] || curl -fsSL --retry 3 -o "$TOOLS" \
+mkdir -p "$(dirname "$TOOLS")"
+[ -f "$TOOLS" ] || curl -fsSL --retry 6 --retry-all-errors -o "$TOOLS" \
   "https://repo1.maven.org/maven2/org/aspectj/aspectjtools/$AJ_VERSION/aspectjtools-$AJ_VERSION.jar"
 echo "$AJ_SHA256  $TOOLS" | sha256sum -c - > /dev/null
 

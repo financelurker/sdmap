@@ -49,9 +49,10 @@ before: the class file keeps that state, unless it was compiled with
 with `mechanism: weaving` (`SdmapJar.Woven`), heuristic where a test in the
 code decides (`if()`, `cflow()`), with `order` from the outside in where a
 method has several. Advice at a place within a method (`call`, `get`,
-`set`, `handler`) stays a call at that place; for `@Around` advice there,
-the methods of the compiler that show what it may skip stay too. The aspect
-must be a class of the artifact.
+`set`, `handler`) becomes a link that names the steps of the control flow it
+runs at (`scope.nodes`). The aspect must be a class of the artifact;
+otherwise its advice stays a call at that place, for `@Around` with the
+methods of the compiler that show what it may skip.
 
 `META-INF/aop.xml` names aspects that AspectJ weaves while classes load
 (`SdmapJar.LoadTime`). Their pointcuts are checked against all methods of
