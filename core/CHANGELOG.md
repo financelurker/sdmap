@@ -21,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`SdmapReach.Order`), so that the diagrams follow it too.
   `SdmapCore.Query.Flow.in_order/3` and `calls_to/2` pass on to it.
 - A build adds the attribute `calls` to the links of entries whose method
-  a framework runs on objects of known classes (`beans`), and
+  a framework runs on objects of known classes (`beans`), or behind which
+  the code makes and hands over objects (`send(new PdfPort())`), and
   `SdmapCore.Query.impact/4`, `path/5` and `chain/4` go on from an entry
   only through the calls that serve it, forwards and backwards. Before,
   only the chain with abstractions did, and `GET /orders/list` and
