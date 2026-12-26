@@ -87,10 +87,21 @@ defmodule SdmapSpring.FragmentsTest do
   end
 
   defp links(elements, beans \\ [bean("a.PetRepository")]) do
-    for l <- Fragments.links(Java.index(artifact(), elements), beans, implemented()) do
+    java = Java.index(artifact(), elements)
+    represents = for b <- beans, do: Link.new("represents", b.id, "class " <> b.key)
+
+    for l <- Fragments.links(java, beans, represents, implemented()) do
       {l.type, l.from, l.to, l.attributes}
     end
   end
+
+  # The link of a bean to its class.
+  defp own(key, runs \\ []) do
+    attributes = if runs == [], do: %{}, else: %{"runs" => runs}
+    {"represents", "bean " <> key, "class " <> key, attributes}
+  end
+
+  @fragments ["a.PetRepositoryImpl", "a.PetStoreOverrideImpl"]
 
   @replaced {"implements", "method a.PetStoreOverrideImpl#delete(La/Pet;)V",
              "method a.PetStore#delete(La/Pet;)V", %{"via" => ["a.PetRepository"]}}
@@ -98,19 +109,32 @@ defmodule SdmapSpring.FragmentsTest do
   test "a repository's bean represents the classes of its fragments, by either name" do
     assert links(world()) == [
              @replaced,
+             own("a.PetRepository", @fragments),
              {"represents", "bean a.PetRepository", "class a.PetRepositoryImpl", %{}},
              {"represents", "bean a.PetRepository", "class a.PetStoreOverrideImpl", %{}}
            ]
   end
 
   test "a class that is a bean itself, or of several repositories, is represented once" do
+    # Each repository runs it all the same.
     assert links(world(), [bean("a.PetRepository"), bean("a.PetStoreOverrideImpl", ["component"])]) ==
-             [{"represents", "bean a.PetRepository", "class a.PetRepositoryImpl", %{}}]
+             [
+               @replaced,
+               own("a.PetRepository", @fragments),
+               {"represents", "bean a.PetRepository", "class a.PetRepositoryImpl", %{}},
+               own("a.PetStoreOverrideImpl")
+             ]
 
-    other = class("a.CatRepository", "interface", ["a.PetStoreOverride"])
+    other = class("a.CatRepository", "interface", ["a.PetStore", "a.PetStoreOverride"])
+    {type, from, to, _} = @replaced
 
     assert links(world([other]), [bean("a.PetRepository"), bean("a.CatRepository")]) ==
-             [{"represents", "bean a.PetRepository", "class a.PetRepositoryImpl", %{}}]
+             [
+               {type, from, to, %{"via" => ["a.CatRepository", "a.PetRepository"]}},
+               own("a.CatRepository", ["a.PetStoreOverrideImpl"]),
+               own("a.PetRepository", @fragments),
+               {"represents", "bean a.PetRepository", "class a.PetRepositoryImpl", %{}}
+             ]
   end
 
   test "of classes with the fragment's name, the one in its package counts" do
@@ -128,14 +152,18 @@ defmodule SdmapSpring.FragmentsTest do
       class("b.PetStoreOverrideImpl", "class")
     ]
 
-    assert links(rest ++ others) == []
+    assert links(rest ++ others) == [own("a.PetRepository")]
   end
 
   test "@EnableJpaRepositories sets the postfix for its packages" do
     enable = fn values -> [%{"type" => @enable, "values" => values}] end
     postfix = %{"repositoryImplementationPostfix" => "Code"}
     code = class("a.PetRepositoryCode", "class", ["a.PetQueries"])
-    represents = [{"represents", "bean a.PetRepository", "class a.PetRepositoryCode", %{}}]
+
+    represents = [
+      own("a.PetRepository", ["a.PetRepositoryCode"]),
+      {"represents", "bean a.PetRepository", "class a.PetRepositoryCode", %{}}
+    ]
 
     assert links(world([code, class("a.Config", "class", [], enable.(postfix))])) == represents
 

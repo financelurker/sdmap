@@ -177,6 +177,49 @@ defmodule SdmapReach.DispatchTest do
     assert targets(m, [], Map.put(call_node(), "receiver", "x.Repository")) == []
   end
 
+  test "beans that share a class run its methods, each by its own interface" do
+    m = map()
+    kind = %{"kind" => "interface", "interfaces" => ["x.Notifier"]}
+    [first, second] = repositories = for name <- ~w(x.First x.Second), do: class(name, kind)
+    code = class("x.SharedImpl")
+    send = method(code, "send")
+    beans = for r <- repositories, do: Element.new("component", "s", r.key, name: r.key)
+
+    represents = fn attributes ->
+      for {b, r} <- Enum.zip(beans, repositories),
+          do: Link.new("represents", b.id, r.id, attributes)
+    end
+
+    m = %{
+      m
+      | elements: repositories ++ beans ++ [code, send | m.elements],
+        implementations: Map.update!(m.implementations, m.send.id, &[send | &1])
+    }
+
+    target = {"x.SharedImpl", "x.SharedImpl#send()V"}
+    # A class that the map does not have is left out.
+    runs = represents.(%{"runs" => ["x.Missing", "x.SharedImpl"]})
+
+    for %{key: key} <- [first, second] do
+      point = points(m, [%{"field" => "notifier", "beans" => [key]}])
+      assert targets(m, [point | runs]) == [target]
+      assert target not in targets(m, [point | represents.(%{})])
+      assert targets(m, runs, Map.put(call_node(), "receiver", key)) == [target]
+    end
+
+    # Where the field holds beans, the class counts as one, once.
+    assert targets(m, [Link.new("injects", m.svc.id, m.notifier.id) | runs]) == [
+             {"x.Mail", "x.Mail#send()V"},
+             target,
+             {"x.Sms", "x.Sms#send()V"}
+           ]
+
+    # What the class of one bean runs says nothing about the other one's.
+    [link, _] = represents.(%{})
+    [_, other] = runs
+    assert targets(m, [link, other], Map.put(call_node(), "receiver", "x.First")) == []
+  end
+
   test "a method of a super class takes the points of the classes below it" do
     m = map()
     sub = class("x.SubSvc", %{"super" => "x.Svc"})

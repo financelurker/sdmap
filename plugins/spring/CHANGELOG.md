@@ -72,6 +72,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Before, two controllers with one super class each had the effects of
   the services of both.
 
+- A call on a Spring Data repository reaches the code of its fragments, and
+  the aspects round it, also where the fragment's class is a bean itself or
+  several repositories use it. The bean's `represents` link names these
+  classes in `runs`. Before, the diagrams ended at the fragment's interface.
 - Every entry that runs an inherited method names the classes of its beans
   (`beans`), not only an event listener: HTTP endpoints of Spring MVC and
   JAX-RS, scheduled jobs, startup methods, message listeners and file

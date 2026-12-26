@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `repeats/3` names the starts that a loop makes several of at once.
 - `SdmapReach.Order.places/1` gives the first place of each method that a
   flow names.
+- A call on a bean reaches the methods of the classes that the bean's
+  `represents` link names in `runs`, such as those of a repository fragment
+  that is a bean itself or that several repositories share.
 
 ### Fixed
 

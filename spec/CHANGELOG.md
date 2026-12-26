@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The nodes of `control_flow` say what runs in parallel (`parallel`) and
   where the code waits for it (`waits_for`), see "Code that runs in
   parallel". Both are optional.
+- The `represents` link of a component to its class can name in `runs` the
+  keys of further classes whose methods the component runs, such as the
+  code of a Spring Data repository's fragment that several repositories
+  share. The attribute is optional.
 
 ### Changed
 - "Lambdas" says which code the `jar` analyzer shows as possible or not at
