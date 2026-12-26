@@ -88,9 +88,13 @@ defmodule SdmapThymeleafSpring.Dialect do
     end)
   end
 
+  # The elements stay in the context, so that they are not kept twice.
+  @impl true
+  def prepare(context), do: %{Facts.new(context) | by_id: %{}}
+
   @impl true
   def analyze(document, context) do
-    facts = Facts.new(context)
+    facts = %{context.prepared | by_id: context.by_id}
     config = Config.load(document)
     view = Config.view_name(config, document.key)
     handlers = Facts.handlers(facts, document.source, document.key, view)

@@ -203,6 +203,33 @@ defmodule SdmapSdk.DialectTest do
     def expand(_, _), do: raise("broken")
   end
 
+  # Tells the test process each time it prepares.
+  defmodule Preparing do
+    @moduledoc false
+    @behaviour SdmapSdk.Dialect
+    def type, do: "preparing"
+    def sdk_version, do: "0.1.0"
+    def language, do: "html"
+    def prefixes, do: []
+    def validate_options(_), do: :ok
+
+    def prepare(context) do
+      send(self(), :prepared)
+      if context.options["broken"], do: raise("broken")
+      {context.options["tag"], length(context.elements)}
+    end
+
+    def self_closing?(_key, context), do: context.prepared == {"x", 3}
+
+    def analyze(_doc, context) do
+      {tag, n} = context.prepared
+      {:ok, %Result{marks: [%Mark{node: [n], kind: tag}]}}
+    end
+
+    def expand(doc, context),
+      do: {:ok, [{[0], %{"tag" => elem(context.prepared, 0)}} | doc.tree], []}
+  end
+
   defp document do
     %Document{
       language: "html",
@@ -346,6 +373,47 @@ defmodule SdmapSdk.DialectTest do
     assert found == [{"expanding", [%UiDiagnostic{node: [9], code: "limit_exceeded"}]}]
     assert [%Diagnostic{code: :dialect_failed}] = warnings
     assert Dialect.expand([{Htmx, %{}}], document(), context()) == {document(), [], []}
+  end
+
+  describe "prepare/2" do
+    test "lets a dialect prepare once for all documents, with the same results as without" do
+      entries = [{Thymeleaf, %{}}, {Preparing, %{"tag" => "x"}}, {BadApplies, %{}}, {Vue, %{}}]
+
+      calls = fn c ->
+        {Dialect.self_closing?(entries, "html", "a.html", c),
+         Dialect.expand(entries, document(), c), Dialect.run(entries, document(), c)}
+      end
+
+      unprepared = calls.(context())
+      for _ <- 1..3, do: assert_received(:prepared)
+
+      prepared = Dialect.prepare(entries, context())
+      assert_received :prepared
+      for _ <- 1..3, do: assert(calls.(prepared) == unprepared)
+      refute_received :prepared
+    end
+
+    test "does not let a dialect prepare that does not apply" do
+      assert Dialect.prepare([{Integration, %{}}], Context.new([], [])).dialects ==
+               %{{Integration, %{}} => {:ok, nil}}
+    end
+
+    test "reports a dialect that fails to prepare for each document and runs the others" do
+      entries = [{Preparing, %{"broken" => true}}, {Htmx, %{}}]
+      context = Dialect.prepare(entries, context())
+
+      for _ <- 1..2 do
+        assert {[{"htmx", _}], [%Diagnostic{code: :dialect_failed, location: location}]} =
+                 Dialect.run(entries, document(), context)
+
+        assert location["dialect"] == "preparing"
+      end
+
+      assert {_, [], [%Diagnostic{code: :dialect_failed}]} =
+               Dialect.expand(entries, document(), context)
+
+      refute Dialect.self_closing?(entries, "html", "a.html", context)
+    end
   end
 
   test "Result.sort/1 removes repeats and sorts every list" do

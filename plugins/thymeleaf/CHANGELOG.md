@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The map is read once for all pages instead of once for each page, so
+  that the time for an application with many pages grows with its size.
 - A fragment's template is found by its view name among the map's
   templates before `prefix` and `suffix` are used, and those templates
   are parsed with `/>` closing every element, so that templates below

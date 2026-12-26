@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The map is read once for all pages instead of once for each page, so
+  that the time for an application with many pages grows with its size.
 - A `<label>` with `th:for` of a text literal gives its text to the
   field whose `th:field` binds that name, as Thymeleaf writes the
   field's id.

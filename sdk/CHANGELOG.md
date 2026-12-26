@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A dialect may implement `prepare/1`: it builds once what it needs of the
+  map for every document and finds it in the context's `prepared`. A base
+  analyzer calls `SdmapSdk.Dialect.prepare/2` before its first document;
+  dialects without it work as before.
 - `SdmapSdk.Parallel`: a plugin works on several items at the same time, or
   beside its other work, and an error reaches it as if it had done the work
   itself: always that of the first item that failed, and without a crash

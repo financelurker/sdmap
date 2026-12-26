@@ -32,7 +32,7 @@ defmodule SdmapThymeleafSpring.Facts do
 
   @type t :: %__MODULE__{
           by_id: %{SdmapSpec.Id.t() => Element.t()},
-          classes: %{String.t() => Element.t()},
+          classes: %{String.t() => SdmapSpec.Id.t()},
           views: %{String.t() => [SdmapSpec.Id.t()]},
           renders: %{SdmapSpec.Id.t() => [SdmapSpec.Id.t()]},
           exposes: %{SdmapSpec.Id.t() => [SdmapSpec.Id.t()]},
@@ -59,21 +59,21 @@ defmodule SdmapThymeleafSpring.Facts do
 
     %__MODULE__{
       by_id: by_id,
-      classes: for(e <- context.elements, e.type == "unit", into: %{}, do: {e.key, e}),
+      classes: for(e <- context.elements, e.type == "unit", into: %{}, do: {e.key, e.id}),
       views: Map.new(views, fn {k, ids} -> {k, ids |> Enum.uniq() |> Enum.sort()} end),
-      renders: group(context.links, "renders", by_id),
-      exposes: group(context.links, "exposes", by_id),
+      renders: group(context.links, "renders", by_id, & &1.to, & &1.from),
+      exposes: group(context.links, "exposes", by_id, & &1.from, & &1.to),
       templates:
         for(e <- context.elements, e.type == "template", into: %{}, do: {{e.source, e.key}, e.id})
     }
   end
 
-  defp group(links, type, by_id) do
+  defp group(links, type, by_id, by, value) do
     links
     |> Enum.filter(
       &(&1.type == type and Map.has_key?(by_id, &1.from) and is_map_key(by_id, &1.to))
     )
-    |> Enum.group_by(& &1.from, & &1.to)
+    |> Enum.group_by(by, value)
     |> Map.new(fn {k, v} -> {k, v |> Enum.uniq() |> Enum.sort()} end)
   end
 
@@ -89,7 +89,7 @@ defmodule SdmapThymeleafSpring.Facts do
     rendering =
       case facts.templates[{source, key}] do
         nil -> []
-        template -> for {m, ts} <- facts.renders, template in ts, do: m
+        template -> Map.get(facts.renders, template, [])
       end
 
     (by_view ++ rendering) |> Enum.uniq() |> Enum.sort()
@@ -136,7 +136,7 @@ defmodule SdmapThymeleafSpring.Facts do
     |> Map.new(fn {name, list} ->
       types = list |> Enum.map(& &1["type"]) |> Enum.uniq() |> Enum.sort_by(&(&1 || ""))
 
-      class = Enum.find_value(types, &facts.classes[&1])
+      class = Enum.find_value(types, &class(facts, &1))
 
       {name,
        %{
@@ -163,7 +163,7 @@ defmodule SdmapThymeleafSpring.Facts do
       |> Enum.sort_by(&{&1["type"] || "", &1["generic_type"] || ""}),
       fn a ->
         item = item_type(a["type"], a["generic_type"])
-        item && facts.classes[item]
+        item && class(facts, item)
       end
     )
   end
@@ -185,7 +185,7 @@ defmodule SdmapThymeleafSpring.Facts do
 
       f ->
         type = item_type(f["type"], f["generic_type"]) || f["type"]
-        follow(facts, facts.classes[type], rest)
+        follow(facts, class(facts, type), rest)
     end
   end
 
@@ -200,7 +200,7 @@ defmodule SdmapThymeleafSpring.Facts do
     with {:ok, %Element{} = owner} <- follow(facts, class, init),
          %{} = f <- field(facts, owner, last, 0),
          item when is_binary(item) <- item_type(f["type"], f["generic_type"]) do
-      facts.classes[item]
+      class(facts, item)
     else
       _ -> nil
     end
@@ -213,11 +213,13 @@ defmodule SdmapThymeleafSpring.Facts do
 
   defp field(facts, class, name, depth) do
     Enum.find(class.attributes["fields"] || [], &(&1["name"] == name)) ||
-      case facts.classes[class.attributes["super"]] do
+      case class(facts, class.attributes["super"]) do
         nil -> nil
         super -> field(facts, super, name, depth + 1)
       end
   end
+
+  defp class(facts, key), do: facts.by_id[facts.classes[key]]
 
   # The item type of a collection or an array type, or `nil`.
   defp item_type(type, generic) when is_binary(type) do

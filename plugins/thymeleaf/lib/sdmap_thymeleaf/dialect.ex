@@ -94,14 +94,33 @@ defmodule SdmapThymeleaf.Dialect do
   @impl true
   def prefixes, do: ["data-th-", "th:"]
 
+  # `named`: the keys of the templates with a view name; `keys`: see
+  # `template_keys/2`, by source.
+  @impl true
+  def prepare(context) do
+    templates =
+      for e <- context.elements,
+          e.type == "template",
+          view = e.attributes["view_name"],
+          do: {e.source, view, e.key}
+
+    keys =
+      for {source, view, key} <- templates, is_binary(view), reduce: %{} do
+        acc ->
+          Map.update(acc, source, %{view => key}, fn views ->
+            Map.update(views, view, key, &min(&1, key))
+          end)
+      end
+
+    %{named: MapSet.new(templates, &elem(&1, 2)), keys: keys}
+  end
+
   @impl true
   def self_closing?(key, context) do
     options = Map.merge(@defaults, context.options || %{})
 
     (String.starts_with?(key, options["prefix"]) and String.ends_with?(key, options["suffix"])) or
-      Enum.any?(context.elements, fn e ->
-        e.type == "template" and e.key == key and e.attributes["view_name"] != nil
-      end)
+      MapSet.member?(context.prepared.named, key)
   end
 
   @doc """
@@ -111,15 +130,7 @@ defmodule SdmapThymeleaf.Dialect do
   have one name.
   """
   @spec template_keys(SdmapSdk.Dialect.Context.t(), String.t()) :: %{String.t() => String.t()}
-  def template_keys(context, source) do
-    for e <- context.elements,
-        e.type == "template" and e.source == source,
-        view = e.attributes["view_name"],
-        is_binary(view),
-        reduce: %{} do
-      acc -> Map.update(acc, view, e.key, &min(&1, e.key))
-    end
-  end
+  def template_keys(context, source), do: Map.get(context.prepared.keys, source, %{})
 
   @doc "The document key of a template name: a template of the map by its view name, or `prefix`, the name and `suffix`."
   @spec document_key(String.t(), %{String.t() => String.t()}, map()) :: String.t()
