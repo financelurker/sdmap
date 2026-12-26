@@ -21,24 +21,30 @@ defmodule SdmapJar.Lambdas do
     * **Only kept.** A lambda that the method just stores in a field, in a
       collection there or in an object, or gives to code that does no more:
       its node has `kept: true`, and the link to its code `handed: true`.
+    * **Never run.** One that the control flow shows to go nowhere: to a
+      method of the source that does not use it, into a field that no code
+      reads (see `SdmapJar.Unread`), to `hashCode()`, or into a stream that
+      no call ends. Its node has `kept: true`, and there is no link.
 
   In doubt a lambda counts as run: if the method returns it, if the control
   flow does not show where it goes (as in an array), or if the method goes
   on to use the field or the object that it stores the lambda in.
   """
 
+  alias SdmapJar.Unread
   alias SdmapJavaArchive.{Descriptor, Hierarchy}
 
-  @typedoc "The methods of the source, and the methods that stand in for each."
+  @typedoc "The methods of the source, the methods that stand in for each, and the fields."
   @type t :: %{
           hierarchy: Hierarchy.t(),
           methods: %{Hierarchy.ref() => map()},
-          overriders: %{Hierarchy.ref() => [Hierarchy.ref()]}
+          overriders: %{Hierarchy.ref() => [Hierarchy.ref()]},
+          fields: Unread.t()
         }
 
   # What a call on a lambda does not run: the methods of every object.
   @of_objects ~w(equals getClass hashCode toString)
-  @adders ~w(add addAll addFirst addLast offer push put putAll putIfAbsent set)
+  @adders Unread.adders()
   # The types of `java.util` that hold what the JDK's factories get.
   @holders ~w(Collection Comparator Deque List Map Map$Entry Queue Set)
   @max_depth 8
@@ -50,17 +56,19 @@ defmodule SdmapJar.Lambdas do
       Enum.group_by(overrides, fn {_, to, _, _} -> to end, fn {from, _, _, _} -> from end)
 
     methods = for c <- classes, m <- c.methods, into: %{}, do: {{c.name, m.name, m.descriptor}, m}
-    %{hierarchy: hierarchy, methods: methods, overriders: overriders}
+    fields = Unread.read(classes)
+    %{hierarchy: hierarchy, methods: methods, overriders: overriders, fields: fields}
   end
 
   @doc """
   The control flow of a method with what the rules add to its nodes, and
-  the keys of the methods that only lambdas lead to that it just keeps.
-  `lambdas` are those of the method: the code of each and the interface
-  method that it implements.
+  the keys of the methods that only lambdas lead to: of those that the
+  method just keeps, and of those that never run. `lambdas` are the
+  lambdas of the method: the code of each and the interface method that it
+  implements.
   """
   @spec flow(map() | nil, [{Hierarchy.ref(), Hierarchy.ref()}], t()) ::
-          {map() | nil, MapSet.t(String.t())}
+          {map() | nil, MapSet.t(String.t()), MapSet.t(String.t())}
   def flow(%{"nodes" => nodes} = flow, [_ | _] = lambdas, known) do
     signatures =
       for {code, {_class, name, descriptor}} <- lambdas,
@@ -77,12 +85,25 @@ defmodule SdmapJar.Lambdas do
       for {node, i} <- Enum.with_index(nodes),
           do: if(node["lambda"] == true, do: placed(node, i, ctx), else: node)
 
-    kept = for %{"kept" => true, "method" => key} <- nodes, into: MapSet.new(), do: key
-    run = for %{"kind" => "call", "method" => key} = n <- nodes, n["kept"] != true, do: key
-    {%{flow | "nodes" => nodes}, Enum.reduce(run, kept, &MapSet.delete(&2, &1))}
+    ranks =
+      for {%{"kind" => "call", "method" => key} = n, i} <- Enum.with_index(nodes), reduce: %{} do
+        acc ->
+          rank = rank(n, i, flow, ctx)
+          Map.update(acc, key, rank, &max(&1, rank))
+      end
+
+    [never, kept] = for r <- [0, 1], do: for({key, ^r} <- ranks, into: MapSet.new(), do: key)
+    {%{flow | "nodes" => nodes}, kept, never}
   end
 
-  def flow(flow, _lambdas, _known), do: {flow, MapSet.new()}
+  def flow(flow, _lambdas, _known), do: {flow, MapSet.new(), MapSet.new()}
+
+  # Of several nodes that name a method, the one that runs it most counts.
+  defp rank(%{"kept" => true}, i, flow, ctx) do
+    if flow["truncated"] or not never?(%{"node" => i}, ctx, @max_depth), do: 1, else: 0
+  end
+
+  defp rank(_node, _i, _flow, _ctx), do: 2
 
   # A call on a lambda of the method names its code.
   defp called(%{"kind" => "call", "method" => key, "on" => on} = node, ctx)
@@ -268,6 +289,61 @@ defmodule SdmapJar.Lambdas do
     case String.split(descriptor, ")Ljava/util/") do
       [_, type] -> node["on"] == nil and String.trim_trailing(type, ";") in @holders
       _ -> false
+    end
+  end
+
+  # ---- Whether a value goes nowhere ----
+
+  # Whether nothing can run a value: each node that gets it does nothing
+  # with it, now or later.
+  defp never?(_value, _ctx, 0), do: false
+
+  defp never?(value, ctx, depth) do
+    not Enum.any?(Tuple.to_list(ctx.nodes), &unknown?/1) and
+      Enum.all?(uses(value, ctx), fn {node, i} -> ignored?(node, i, value, ctx, depth - 1) end)
+  end
+
+  defp ignored?(%{"kind" => "write", "field" => name}, _i, _value, ctx, _depth),
+    do: Unread.all?(ctx.fields.unread, ctx.nodes, name)
+
+  defp ignored?(%{"method" => key} = node, i, value, ctx, depth) when is_binary(key) do
+    at = for {given, n} <- Enum.with_index(List.wrap(node["from"])), holds?(given, value), do: n
+
+    cond do
+      holds?(node["value"], value) or node["lambda"] == true -> false
+      holds?(node["on"], value) -> at == [] and method_name(key) in @of_objects
+      true -> unused?(node, i, at, ctx, depth)
+    end
+  end
+
+  defp ignored?(_node, _i, _value, _ctx, _depth), do: false
+
+  # Whether a call does nothing with what it gets as the arguments `at`. A
+  # dispatched one may run code that is not in the source.
+  defp unused?(%{"dispatch" => true}, _i, _at, _ctx, _depth), do: false
+
+  defp unused?(%{"method" => key} = node, i, at, ctx, depth) do
+    [class, name, descriptor] = parts(key)
+    kept_in = field(node["on"])
+
+    with {:ok, target} <- Hierarchy.resolve(ctx.hierarchy, {class, name, descriptor}),
+         nil <- Hierarchy.inherited(ctx.hierarchy, target) do
+      Enum.all?(at, &(parameter(target, &1, ctx, depth) == :ignored))
+    else
+      _ ->
+        cond do
+          stream?(class, descriptor) ->
+            never?(%{"node" => i}, ctx, depth)
+
+          not String.starts_with?(class, "java.util.") or name not in @adders ->
+            false
+
+          kept_in == nil or uses(%{"node" => i}, ctx) != [] ->
+            false
+
+          true ->
+            Unread.all?(ctx.fields.own, ctx.nodes, kept_in)
+        end
     end
   end
 

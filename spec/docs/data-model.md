@@ -1498,7 +1498,10 @@ r.run();`) names its code as `method`, or as `handed` if it is one of
 several. If nothing in the method is known to run it, because the method
 only stores it or gives it to code that does no more, its node has
 `kept: true` and the link `handed: true`, which makes what lies behind it
-possible. In doubt, an analyzer sets neither.
+possible. If the code shows that nothing can run it, as where it goes to a
+method that does not use it or into a field that no code reads, its node
+has `kept: true` too, but there is no link. In doubt, an analyzer sets
+neither.
 
 Some code runs a lambda later than the call that gets it: `map` of a
 stream runs nothing before a call such as `toList` reads the stream. If the
@@ -2041,7 +2044,10 @@ show which classes the object of the call can be of:
 - with an object that every place shows being made (a `create` node or a
   lambda, also through `one_of`, what the called method returns, what is
   written to a private or final field without annotations, and the
-  `objects` of a call or a field): those classes and lambdas alone;
+  `objects` of a call or a field): those classes and lambdas alone. What
+  a field gets from itself (`state = state.next()`) is what that call
+  gives for the classes that the field holds otherwise, and for those that
+  it gives in turn;
 - with an object that comes from a field whose type gives the receiver
   type arguments: not the classes that implement or extend the receiver
   with other ones.

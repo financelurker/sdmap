@@ -324,6 +324,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `(possible)` or `(never runs)` in activities and sequences; one that never
   runs has no effects.
 
+- An activity shows a lambda that nothing can run as a step that
+  opens nothing, no longer as `(possible)`.
 - An activity of a method behind an entry shows of each call the effects
   that it has for that entry (attribute `calls` of its link): `orders()`
   with `send(new CsvPort())` no longer shows what `send(new PdfPort())`

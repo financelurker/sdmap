@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- "Lambdas" says that there is no `calls` link to the code of a lambda that
+  nothing can run. "Narrowing a dispatched
+  call" names fields that the code sets from themselves. The schemas do not
+  change.
 - `truncated` of a `control_flow`: the number of nodes after which a graph
   is cut is that of the analyzer (Java 5,000, BEAM 500), not always 500.
   The schemas do not change.

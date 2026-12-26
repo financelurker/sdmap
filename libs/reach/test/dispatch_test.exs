@@ -651,6 +651,62 @@ defmodule SdmapReach.DispatchTest do
     assert made(on, written: @made_a, cut: "go") == both
   end
 
+  test "a field set from itself holds what its own classes give in turn" do
+    # `state = state.next()`: A gives a B, B an A or itself, C a C.
+    next = fn values -> states(values, %{"node" => 1}) end
+    a = %{"class" => "x.A"}
+    b = %{"class" => "x.B"}
+    c = %{"class" => "x.C"}
+    this = %{"this" => true}
+
+    assert next.(%{"A" => b, "B" => a, "C" => c}) == ["x.A", "x.B"]
+    assert next.(%{"A" => b, "B" => this, "C" => c}) == ["x.A", "x.B"]
+    assert next.(%{"A" => b, "B" => c, "C" => this}) == ["x.A", "x.B", "x.C"]
+    assert next.(%{"A" => this, "B" => a, "C" => c}) == ["x.A"]
+    # What the map does not show may be any.
+    assert next.(%{"A" => %{"parameter" => 0}, "B" => a, "C" => c}) == ["x.A", "x.B", "x.C"]
+    assert next.(%{"A" => b, "B" => nil, "C" => c}) == ["x.A", "x.B", "x.C"]
+  end
+
+  test "a chain of states is followed once for each class" do
+    names = for i <- 1..60, do: "S#{String.pad_leading("#{i}", 4, "0")}"
+
+    returned =
+      for {name, to} <- Enum.zip(names, tl(names) ++ ["S0001"]),
+          into: %{},
+          do: {name, %{"class" => "x." <> to}}
+
+    first = %{"class" => "x.S0001"}
+    assert states(returned, first) == Enum.map(names, &("x." <> &1))
+  end
+
+  # The classes that `state.run()` runs for, where the constructor sets the
+  # field `state` to `first` and next() of each class returns `returned`.
+  defp states(returned, first) do
+    port = class("x.Port", %{"kind" => "interface"})
+    abstract = %{"access" => ["public", "abstract"]}
+    [run, next] = for n <- ["run", "next"], do: method(port, n, abstract)
+    classes = for {n, _} <- returned, do: class("x." <> n, %{"interfaces" => ["x.Port"]})
+
+    nexts =
+      for {c, {_, value}} <- Enum.zip(classes, returned),
+          do: method(c, "next", flow([%{"kind" => "return", "value" => value}]))
+
+    runs = for c <- classes, do: method(c, "run")
+    state = %{"name" => "state", "type" => "x.Port", "access" => ["private"], "annotations" => []}
+    app = class("x.App", %{"fields" => [state]})
+    write = &%{"kind" => "write", "class" => "x.App", "field" => "state", "value" => &1}
+    call = &%{"kind" => "call", "method" => &1.key, "dispatch" => true, "on" => on_field("state")}
+
+    create = %{"kind" => "create", "class" => "x.A"}
+    init = method(app, "<init>", flow([%{"kind" => "initial"}, create, write.(first)]))
+    go = method(app, "go", flow([call.(run), call.(next), write.(%{"node" => 1})]))
+    elements = [port, run, next, app, init, go] ++ classes ++ nexts ++ runs
+    index = Dispatch.index(elements, [], %{run.id => runs, next.id => nexts})
+
+    for {class, _method} <- Dispatch.targets(index, run, call.(run), go), do: class.key
+  end
+
   test "a call on what a field is known to hold runs for those classes" do
     both = ["x.A", "x.B"]
     static = %{"static" => "x.App#port"}

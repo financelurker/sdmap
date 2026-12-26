@@ -94,6 +94,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   once for all calls that ask the same. The time for `targets/5`,
   `reached/2` and `variants/1` no longer grows with callers times
   implementations. The results are the same.
+- A call on a private or final field that the code sets from itself
+  (`state = state.next()`) runs only for the classes that get there, not
+  for each class of its type.
 - Plain values are recognized by the marks of the control flow, no longer by
   the names of Java types. A map of an earlier version may show more
   possible targets of a call until it is built again.

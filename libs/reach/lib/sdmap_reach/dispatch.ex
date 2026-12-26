@@ -94,7 +94,8 @@ defmodule SdmapReach.Dispatch do
           created: %{String.t() => {Element.t(), non_neg_integer()}},
           written: %{{String.t(), String.t()} => [{String.t(), map() | nil}]},
           passed: %{String.t() => [{String.t(), non_neg_integer()}]},
-          cut: MapSet.t(String.t())
+          cut: MapSet.t(String.t()),
+          growing: %{{String.t(), String.t()} => [String.t()]}
         }
 
   # What the calls of a method share: the lambdas among its implementations
@@ -178,7 +179,8 @@ defmodule SdmapReach.Dispatch do
       created: created(functions),
       written: written(functions),
       passed: passed(functions, links, by_id, beans),
-      cut: cut(functions)
+      cut: cut(functions),
+      growing: %{}
     }
 
     called = Map.new(implementations, fn {id, methods} -> {id, called_as(index, methods)} end)
@@ -1093,24 +1095,49 @@ defmodule SdmapReach.Dispatch do
 
     methods =
       if call["dispatch"] == true,
-        do: Map.get(index.implementations, callee.id, [callee]),
-        else: [callee]
+        do: growing(index, m, call["on"], callee) || any(index, callee),
+        else: [{nil, callee}]
 
-    # A parameter that a method returns is what this call passes.
-    returned =
-      for x <- methods, %{"kind" => "return"} = n <- flow_nodes(x.attributes) do
-        case n["value"] do
-          %{"parameter" => i} -> {m, Enum.at(call["from"] || [], i)}
-          value -> {x, value}
-        end
-      end
-
-    if methods != [] and Enum.all?(methods, &whole?/1),
-      do: all_made(index, returned, depth),
+    if is_list(methods) and Enum.all?(methods, fn {_class, x} -> whole?(x) end),
+      do: all_made(index, given_back(methods, m, call), depth),
       else: :unknown
   end
 
   defp made_by(_index, _m, _node, _depth), do: :unknown
+
+  # What the methods return, each with the method to look at: a parameter is
+  # what the call passes, `this` an object of the class that runs it.
+  defp given_back(methods, m, call) do
+    for {class, x} <- methods, %{"kind" => "return"} = n <- flow_nodes(x.attributes) do
+      case n["value"] do
+        %{"parameter" => i} -> {m, Enum.at(call["from"] || [], i)}
+        %{"this" => true} when class != nil -> {x, %{"class" => class}}
+        value -> {x, value}
+      end
+    end
+  end
+
+  # The methods that a dispatched call may run, for an object of any class.
+  defp any(index, callee) do
+    case Map.get(index.implementations, callee.id, [callee]) do
+      [] -> :unknown
+      methods -> for x <- methods, do: {nil, x}
+    end
+  end
+
+  # Those of a call on the field whose classes are being collected (see
+  # `grown/5`), each with the class that runs it; nil for another call.
+  defp growing(index, m, %{"field" => name, "of" => %{"this" => true}}, callee) do
+    field = field(index, owner_key(index, m), name, 0)
+
+    case field && index.growing[{field["in"], name}] do
+      nil -> nil
+      [] -> []
+      keys -> with [] <- run_for(index, callee, keys), do: :unknown
+    end
+  end
+
+  defp growing(_index, _m, _on, _callee), do: nil
 
   defp whole?(%Element{attributes: a}),
     do: is_map(a["control_flow"]) and a["control_flow"]["truncated"] != true
@@ -1178,11 +1205,32 @@ defmodule SdmapReach.Dispatch do
          true <- "private" in access or "final" in access,
          false <- MapSet.member?(index.cut, outermost(class)),
          [_ | _] = values <- index.written[{class, name}] do
-      all_made(index, for({key, value} <- values, do: {index.functions[key], value}), depth)
+      values = for {key, value} <- values, do: {index.functions[key], value}
+      grown(index, {class, name}, values, {[], %{}}, depth)
     else
       _ -> :unknown
     end
   end
+
+  # What `values` put into a field that they may read themselves
+  # (`state = state.next()`): first what they give without it, then what
+  # they give for each class that came up (`new`), until none does.
+  defp grown(%{growing: growing}, field, _values, _found, _depth) when is_map_key(growing, field),
+    do: growing[field]
+
+  defp grown(index, field, values, {new, known}, depth) do
+    known = for key <- new, into: known, do: {key, true}
+
+    case all_made(%{index | growing: Map.put(index.growing, field, new)}, values, depth) do
+      :unknown -> :unknown
+      keys -> more(index, field, values, {fresh(keys, known), known}, depth)
+    end
+  end
+
+  defp more(_index, _field, _values, {[], known}, _depth), do: Map.keys(known)
+  defp more(index, field, values, found, depth), do: grown(index, field, values, found, depth)
+
+  defp fresh(keys, known), do: for(key <- keys, not is_map_key(known, key), uniq: true, do: key)
 
   # What a call gives. A plain value holds no object of the map. A method
   # outside the map gives what it is made on or is given. A call on `this` of a

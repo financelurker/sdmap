@@ -194,6 +194,7 @@ defmodule SdmapWebmap.Activity do
           optional(:variants) => %{String.t() => [SdmapSdk.Element.t()]},
           optional(:this) => SdmapSdk.Element.t(),
           optional(:calling) => MapSet.t(String.t()),
+          optional(:handed) => MapSet.t({String.t(), String.t()}),
           optional(:builders) => SdmapUml.Prepare.builders(),
           optional(:offered) => %{String.t() => [effect()]},
           optional(:aspects) => Aspects.t(),
@@ -2407,7 +2408,8 @@ defmodule SdmapWebmap.Activity do
   # A lambda that the method itself calls (`r.run()`, see
   # `SdmapUml.Lambdas.calls/1`) stands at the call, by its line, and leaves
   # the place where the code makes it. One that nothing is known to run
-  # (`kept`) and that no step of a call gets is a step marked as possible.
+  # (`kept`) and that no step of a call gets is a step marked as possible;
+  # one that nothing can run is a step that opens nothing.
   defp called_lambdas(nodes, raw_nodes, env, own) do
     calls = SdmapUml.Lambdas.calls(raw_nodes)
     got = calls |> Map.values() |> List.flatten()
@@ -2427,12 +2429,26 @@ defmodule SdmapWebmap.Activity do
     for {%{"kept" => true} = n, i} <- Enum.with_index(raw_nodes),
         nodes[i] != {:skip} and not match?({:fold, _, _, _, [_], []}, nodes[receivers[i]]),
         into: called do
-      {i, step(line(n), n |> chip(env, own) |> possible())}
+      {i, step(line(n), made_chip(n, env, own))}
     end
     |> skipped(got)
   end
 
   defp step(line, {label, _, _, _} = step), do: {:fold, line, [label], [], [step], []}
+
+  # A lambda by whether it runs. Nothing can run one that the method only
+  # keeps and has no link to.
+  defp made_chip(%{"kept" => true} = n, env, own) do
+    {text, _helper, _effects, _ends} = chip = chip(n, env, own)
+    if never?(n, env), do: {text, nil, {0, 0}, nil}, else: possible(chip)
+  end
+
+  defp made_chip(n, env, own), do: chip(n, env, own)
+
+  defp never?(%{"kept" => true, "method" => key}, %{handed: handed, caller: caller} = env),
+    do: is_map_key(env.by_key, key) and {caller.id, env.by_key[key].id} not in handed
+
+  defp never?(_node, _env), do: false
 
   defp possible({text, helper, effects, ends}),
     do: {text <> " (possible)", helper, effects, ends}
@@ -2465,9 +2481,8 @@ defmodule SdmapWebmap.Activity do
     case nodes[j] do
       {:fold, line, _calls, reaches, [{label, helper, effects, ends}], []} ->
         made = lambdas |> Enum.sort() |> Enum.map(&elem(raw, &1))
-        chips = Enum.map(made, &chip(&1, env, own))
-        label = callback_label(label, Enum.map(chips, &elem(&1, 0)))
-        chips = Enum.zip_with(made, chips, &if(&1["kept"], do: possible(&2), else: &2))
+        label = callback_label(label, Enum.map(made, &elem(chip(&1, env, own), 0)))
+        chips = Enum.map(made, &made_chip(&1, env, own))
 
         steps = callback_steps({label, helper, effects, ends}, chips)
 
@@ -2709,6 +2724,10 @@ defmodule SdmapWebmap.Activity do
     body = env.by_key[key]
 
     cond do
+      never?(n, env) ->
+        {label, helper, effects, ends} = made_chip(n, env, own)
+        %{chip: {"lam", label}, note: "", helper: helper, ends: ends, effects: effects}
+
       n["lambda"] == true and lambda_body?(body) ->
         {:lambda, line, helper, effects, ends} = lambda(line(n), body, env, own)
 
