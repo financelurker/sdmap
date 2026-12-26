@@ -96,6 +96,35 @@ defmodule SdmapAspectJ.PointcutTest do
         do: assert({text, inherited.(text)} == {text, :no})
   end
 
+  test "a proxy that stands for its object goes by the declaring interface only for @within" do
+    types = %{
+      "a.$Proxy" => %{supertypes: ["a.$Proxy", "a.Rep"], annotations: [], methods: []},
+      "a.Rep" => %{
+        supertypes: ["a.Rep"],
+        annotations: [%{"type" => "a.Marked"}],
+        methods: [{"run", []}],
+        interface: true
+      }
+    }
+
+    run = %{name: "run", parameters: [], returns: "void", modifiers: ["public"], annotations: []}
+
+    matched = fn text ->
+      {:ok, p} = Pointcut.parse(text)
+
+      p
+      |> Pointcut.prepare(%{}, fn _, _, _ -> :error end)
+      |> Pointcut.on_class("a.$Proxy", nil, &types[&1], {:proxy, "a.Rep"})
+      |> Pointcut.match(Pointcut.method(run))
+    end
+
+    for text <- ["@within(a.Marked)", "within(a.*)", "within(a.Rep+)", "execution(* a.Rep.run())"],
+        do: assert({text, matched.(text)} == {text, :yes})
+
+    for text <- ["within(a.Rep)", "@target(a.Marked)"],
+        do: assert({text, matched.(text)} == {text, :no})
+  end
+
   describe "execution" do
     test "return type, declaring type, name and parameters" do
       assert m("execution(* com.shop..*(..))") == :yes

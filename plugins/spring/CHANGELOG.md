@@ -15,6 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Aspects, `@Transactional`, `@Async` and the other concerns also have links
+  to beans behind a `@Bean` method that returns an interface: to the class
+  that the method creates, or the code of its lambda. Where it may be one
+  of several, or the code does not tell, each is possible. The same goes
+  for the objects of FactoryBeans, and `bean(..)` goes by the names of the
+  `@Bean` methods.
+- They also have links to Spring Data repositories, with the methods that
+  these inherit, such as `save`, and those of their fragments.
+- New warning `aspect_on_library_bean` for a pointcut that selects by its
+  name a bean whose class the map does not hold, such as an `Executor`.
+
+- Aspects, `@Transactional`, `@Async` and the other concerns also have links
   to the methods that beans inherit, `default` methods of interfaces
   included, as Spring applies them. If one does not hold for all the beans
   that run the method, the link names their classes (`scope.objects`).

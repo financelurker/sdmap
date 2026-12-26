@@ -658,19 +658,27 @@ defmodule SdmapAspectJ.Pointcut do
   its name, `nil` for none, or `:unknown`. `declaring` is the class or
   interface that declares the methods to match, if the class inherits
   them: `execution`, `within` and `@within` go by it, `target`, `@target`
-  and `bean` by the class.
+  and `bean` by the class. For the class of a proxy that stands for its
+  object, `{:proxy, declaring}`: only `@within` goes by that interface.
   """
   @spec on_class(
           prepared(),
           String.t(),
           String.t() | nil | :unknown,
           TypePattern.lookup(),
-          String.t() | nil
+          String.t() | {:proxy, String.t()} | nil
         ) :: prepared()
   def on_class(prepared, class, bean, lookup, declaring \\ nil) do
     object = TypePattern.type(class)
-    type = if declaring, do: TypePattern.type(declaring), else: object
-    ctx = %{type: type, object: object, bean: bean, lookup: lookup}
+
+    {type, declared} =
+      case declaring do
+        nil -> {object, object}
+        {:proxy, name} -> {object, TypePattern.type(name)}
+        name -> {TypePattern.type(name), TypePattern.type(name)}
+      end
+
+    ctx = %{type: type, declared: declared, object: object, bean: bean, lookup: lookup}
     %{prepared | tree: reduce(prepared.tree, ctx), class: ctx}
   end
 
@@ -704,7 +712,7 @@ defmodule SdmapAspectJ.Pointcut do
     |> Enum.reduce(:no, &either(&2, TypePattern.match(type, TypePattern.type(&1), ctx.lookup)))
   end
 
-  defp reduce({:at_within, annotations}, ctx), do: annotated(annotations, ctx.type, ctx)
+  defp reduce({:at_within, annotations}, ctx), do: annotated(annotations, ctx.declared, ctx)
   # Spring decides by the class of the bean.
   defp reduce({:at_target, annotations}, ctx), do: annotated(annotations, ctx.object, ctx)
 
@@ -748,7 +756,7 @@ defmodule SdmapAspectJ.Pointcut do
   defp decided?(tree), do: is_atom(tree)
 
   defp enclosing(class) do
-    case Regex.run(~r/\A(.+)\$[^$]+\z/s, class) do
+    case Regex.run(~r/\A(.*[^.])\$[^$]+\z/s, class) do
       [_, outer] -> [class | enclosing(outer)]
       nil -> [class]
     end

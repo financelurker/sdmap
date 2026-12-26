@@ -33,7 +33,7 @@ defmodule SdmapSpring.Authentication do
   """
 
   alias SdmapSdk.{Element, Link}
-  alias SdmapSpring.{Aspects, Events, Java}
+  alias SdmapSpring.{Events, Java, Proxied}
 
   @authenticate "authenticate(Lorg/springframework/security/core/Authentication;)" <>
                   "Lorg/springframework/security/core/Authentication;"
@@ -102,7 +102,9 @@ defmodule SdmapSpring.Authentication do
           into: %{},
           do: {{e.source, e.attributes["contract"]["address"]}, e}
 
-    for class <- Aspects.beans(java, Java.classes(java) ++ java.others),
+    beans = Proxied.find(java, Java.classes(java) ++ java.others)
+
+    for class <- Proxied.classes(beans),
         type <- Events.super_types(java, class.key),
         signature = @asked[type],
         signature != nil,
