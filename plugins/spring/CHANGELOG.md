@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Security rules, servlet filters and handler interceptors look only at the
+  endpoints that their patterns meet, instead of comparing each pattern with
+  each endpoint. Applications with many rules or filters are analyzed much
+  faster; the links stay the same.
 - Aspects, `@Transactional`, `@Async` and the other concerns also have links
   to beans behind a `@Bean` method that returns an interface: to the class
   that the method creates, or the code of its lambda. Where it may be one

@@ -65,8 +65,8 @@ defmodule SdmapSpring.WebAspects do
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
   alias SdmapSdk.{Diagnostic, Element, Link}
-  alias SdmapSpec.{Contract, Pattern}
-  alias SdmapSpring.{Beans, Java, Web}
+  alias SdmapSpec.Contract
+  alias SdmapSpring.{Beans, Java, PathPatterns, Web}
 
   @filters ["jakarta.servlet.Filter", "javax.servlet.Filter"]
   @spring_filters "org.springframework.web.filter."
@@ -166,10 +166,13 @@ defmodule SdmapSpring.WebAspects do
         bean_filters(ctx, filters, MapSet.new(registrations, & &1.class)) ++
         annotated_filters(ctx, filters) ++ xml_filters(java, war_filters)
 
+    mappings = Enum.map(mappings, &Map.put(&1, :patterns, servlet_patterns(&1.patterns)))
+    endpoints = endpoints(ctx.served, & &1.path, Enum.map(mappings, & &1.patterns))
+
     links =
       for m <- mappings,
           from <- filter_methods(java, m.element),
-          link <- servlet_targets(ctx, m, from),
+          link <- servlet_targets(ctx, m, from, endpoints),
           do: link
 
     {links, warnings}
@@ -263,11 +266,10 @@ defmodule SdmapSpring.WebAspects do
 
   # Links from a filter method to the endpoints its mapping matches,
   # within the servlet context.
-  defp servlet_targets(ctx, mapping, {method, skips?}) do
+  defp servlet_targets(ctx, mapping, {method, skips?}, endpoints) do
     order = mapping.order || class_order(ctx.java, mapping.element)
 
-    for s <- ctx.served,
-        {pattern, heuristic} <- servlet_match(mapping, s),
+    for {pattern, heuristic, s} <- servlet_match(mapping, endpoints),
         do:
           link(method, s.operation, "around", mapping.binding,
             stage: "transport",
@@ -277,19 +279,58 @@ defmodule SdmapSpring.WebAspects do
           )
   end
 
-  defp servlet_match(%{binding: "registration"}, s),
-    do: if(s.mvc?, do: [{nil, false}], else: [])
+  defp servlet_match(%{binding: "registration"}, endpoints),
+    do: for({s, _} <- endpoints.all, s.mvc?, do: {nil, false, s})
 
-  defp servlet_match(%{binding: "global"}, _s), do: [{nil, false}]
+  defp servlet_match(%{binding: "global"}, endpoints),
+    do: for({s, _} <- endpoints.all, do: {nil, false, s})
 
-  defp servlet_match(mapping, s) do
-    patterns = Enum.map(mapping.patterns, &{&1, servlet_pattern(&1)})
-
-    case match(patterns, s.operation, s.path) do
-      nil -> []
-      {_written, "/**", false} -> [{nil, false}]
-      {written, _canonical, heuristic} -> [{written, heuristic}]
+  defp servlet_match(mapping, endpoints) do
+    for {s, address} <- met(endpoints, mapping.patterns) do
+      case PathPatterns.fit(mapping.patterns, address, endpoints.meeting) do
+        {:covers, {_written, "/**"}} -> {nil, false, s}
+        {fit, {written, _canonical}} -> {written, fit == :meets, s}
+      end
     end
+  end
+
+  # The endpoints, their addresses and which of the patterns meet them.
+  defp endpoints(served, path, lists) do
+    all = Enum.map(served, &{&1, address(&1.operation, path.(&1))})
+
+    %{
+      all: all,
+      by_address:
+        all
+        |> Enum.with_index()
+        |> Enum.group_by(fn {{_, address}, _} -> address end, fn {e, i} -> {i, e} end),
+      meeting: PathPatterns.meeting(lists, Enum.map(all, &elem(&1, 1)))
+    }
+  end
+
+  # The endpoints that some of the patterns meet, as they were served.
+  defp met(endpoints, patterns) do
+    addresses =
+      for pattern <- Map.keys(patterns),
+          address <- Map.get(endpoints.meeting.addresses, pattern, []),
+          uniq: true,
+          do: address
+
+    addresses
+    |> Enum.flat_map(&endpoints.by_address[&1])
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(&elem(&1, 1))
+  end
+
+  defp servlet_patterns(patterns), do: path_patterns(patterns, &servlet_pattern/1)
+
+  # Patterns by address, each as `{written, canonical}`.
+  defp path_patterns(patterns, canonical \\ & &1) do
+    PathPatterns.new(
+      for written <- patterns, p = canonical.(written) do
+        {Contract.http_address("ANY", p), {written, p}}
+      end
+    )
   end
 
   # A servlet URL pattern in the syntax of `SdmapSpec.Pattern`.
@@ -301,27 +342,9 @@ defmodule SdmapSpring.WebAspects do
     if String.ends_with?(p, "/*"), do: String.trim_trailing(p, "/*") <> "/**", else: p
   end
 
-  # The first pattern that covers the path, else the first that meets it
-  # (heuristic), as {written, canonical, heuristic}; or nil.
-  defp match(patterns, operation, path) do
-    address = address(operation, path)
-    candidates = Enum.map(patterns, fn {written, p} -> {written, p, "ANY " <> http_path(p)} end)
-
-    Enum.find_value(candidates, fn {written, p, pattern} ->
-      if Pattern.covers?("http", pattern, address), do: {written, p, false}
-    end) ||
-      Enum.find_value(candidates, fn {written, p, pattern} ->
-        if Pattern.overlap("http", pattern, address), do: {written, p, true}
-      end)
-  end
-
   defp address(operation, path), do: Contract.http_address(operation_method(operation), path)
 
   defp operation_method(operation), do: get_in(operation.attributes, ["http", "method"]) || "ANY"
-
-  defp http_path(path), do: path |> then(&Contract.http_address("ANY", &1)) |> drop_method()
-
-  defp drop_method("ANY " <> path), do: path
 
   ## FilterRegistrationBean
 
@@ -471,13 +494,21 @@ defmodule SdmapSpring.WebAspects do
           registration <- interceptor_registrations(java, class, method, m.addresses),
           do: registration
 
-    links =
+    registrations =
       for {:ok, r} <- found,
+          do: %{r | include: path_patterns(r.include), exclude: path_patterns(r.exclude)}
+
+    endpoints =
+      ctx.served
+      |> Enum.filter(& &1.mvc?)
+      |> endpoints(&dispatched/1, Enum.flat_map(registrations, &[&1.include, &1.exclude]))
+
+    links =
+      for r <- registrations,
           interceptor = java.types[r.class],
           {from, phase} <- interceptor_methods(java, interceptor),
-          s <- ctx.served,
-          s.mvc?,
-          {pattern, binding, heuristic} <- interceptor_match(r, s),
+          {s, address} <- if(r.include == %{}, do: endpoints.all, else: met(endpoints, r.include)),
+          {pattern, binding, heuristic} <- interceptor_match(r, address, endpoints.meeting),
           do:
             link(from, s.operation, phase, binding,
               stage: "dispatch",
@@ -563,28 +594,23 @@ defmodule SdmapSpring.WebAspects do
         do: {m, phase}
   end
 
-  defp interceptor_match(r, s) do
+  # The path of an endpoint within its dispatcher servlet.
+  defp dispatched(s) do
     path = String.replace_prefix(s.path, s.dispatcher, "")
-    path = if path == "", do: "/", else: path
-    excluded = match(Enum.map(r.exclude, &{&1, &1}), s.operation, path)
-
-    included =
-      if r.include == [],
-        do: {nil, "global", false},
-        else: included(r.include, s.operation, path)
-
-    case {included, excluded} do
-      {nil, _} -> []
-      {_, {_, _, false}} -> []
-      {{pattern, binding, heuristic}, nil} -> [{pattern, binding, heuristic}]
-      {{pattern, binding, _}, {_, _, true}} -> [{pattern, binding, true}]
-    end
+    if path == "", do: "/", else: path
   end
 
-  defp included(patterns, operation, path) do
-    case match(Enum.map(patterns, &{&1, &1}), operation, path) do
-      nil -> nil
-      {written, _canonical, heuristic} -> {written, "pattern", heuristic}
+  defp interceptor_match(r, address, meeting) do
+    {pattern, binding, heuristic} =
+      case PathPatterns.fit(r.include, address, meeting) do
+        nil -> {nil, "global", false}
+        {fit, {written, _}} -> {written, "pattern", fit == :meets}
+      end
+
+    case PathPatterns.fit(r.exclude, address, meeting) do
+      nil -> [{pattern, binding, heuristic}]
+      {:covers, _} -> []
+      {:meets, _} -> [{pattern, binding, true}]
     end
   end
 

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `SdmapSpec.PatternPairs.between/3`: which addresses of one list meet which
+  of another. The schemas do not change.
 - The nodes of `control_flow` say what runs in parallel (`parallel`) and
   where the code waits for it (`waits_for`), see "Code that runs in
   parallel". Both are optional.

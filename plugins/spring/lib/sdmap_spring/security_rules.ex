@@ -57,8 +57,8 @@ defmodule SdmapSpring.SecurityRules do
 
   alias SdmapJavaArchive.ClassFile
   alias SdmapSdk.{Diagnostic, Element}
-  alias SdmapSpec.{Contract, Pattern}
-  alias SdmapSpring.{Beans, Java, WebAspects}
+  alias SdmapSpec.Contract
+  alias SdmapSpring.{Beans, Java, PathPatterns, WebAspects}
 
   @web "org.springframework.security.config.annotation.web."
   @http_security @web <> "builders.HttpSecurity"
@@ -146,7 +146,7 @@ defmodule SdmapSpring.SecurityRules do
     targets =
       if chains == [],
         do: [],
-        else: for(s <- served, t <- target(s, chains, ignored), do: t)
+        else: targets(served, chains, ignored)
 
     diagnostics =
       (chain_warnings ++ ignored_warnings)
@@ -464,24 +464,71 @@ defmodule SdmapSpring.SecurityRules do
 
   ## Matching
 
-  # The link for one endpoint, if a rule guards it.
-  defp target(s, chains, ignored) do
-    address = Contract.http_address(operation_method(s.operation), s.path)
+  # The links for the endpoints that a rule guards.
+  defp targets(served, chains, ignored) do
+    chains = Enum.map(chains, &prepare_chain/1)
+    ignored = prepare({:patterns, ignored})
+    endpoints = Enum.map(served, &{&1, address(&1)})
 
-    case fits(ignored, address) do
+    matchers = [ignored | Enum.flat_map(chains, &[&1.matcher | matchers(&1.rules)])]
+    lists = for {:patterns, patterns, _methods} <- matchers, do: patterns
+    meeting = PathPatterns.meeting(lists, Enum.map(endpoints, &elem(&1, 1)))
+
+    for {s, address} <- endpoints, t <- target(s, address, chains, ignored, meeting), do: t
+  end
+
+  defp address(s), do: Contract.http_address(operation_method(s.operation), s.path)
+
+  defp matchers(rules), do: for({_place, rule} <- rules, do: rule.matcher)
+
+  # A chain with its rules by place, and with the places of the rules of
+  # each pattern (`by_pattern`) and of those without patterns (`always`).
+  defp prepare_chain(chain) do
+    rules =
+      for {rule, place} <- Enum.with_index(chain.rules),
+          into: %{},
+          do: {place, %{rule | matcher: prepare(rule.matcher)}}
+
+    by_pattern =
+      for {place, %{matcher: {:patterns, patterns, _}}} <- rules,
+          address <- Map.keys(patterns),
+          do: {address, place}
+
+    Map.merge(chain, %{
+      matcher: prepare(chain.matcher),
+      rules: rules,
+      by_pattern: Enum.group_by(by_pattern, &elem(&1, 0), &elem(&1, 1)),
+      always: for({place, %{matcher: matcher}} when is_atom(matcher) <- rules, do: place)
+    })
+  end
+
+  # A matcher whose patterns are looked up by address, with the HTTP
+  # method of each pattern as written.
+  defp prepare({:patterns, list}) do
+    methods = for {method, p} <- Enum.reverse(list), method != nil, into: %{}, do: {p, method}
+    {:patterns, PathPatterns.new(for {m, p} <- list, do: {rule_address(m, p), p}), methods}
+  end
+
+  defp prepare(matcher), do: matcher
+
+  # The link for one endpoint, if a rule guards it.
+  defp target(s, address, chains, ignored, meeting) do
+    case fits(ignored, address, meeting) do
       :covers ->
         []
 
       ignored_fit ->
-        {chosen, earlier, uncertain?} = choose(steps(chains, address))
-        ignored = if ignored_fit == :meets, do: [ignored_candidate(ignored, address)], else: []
+        {chosen, earlier, uncertain?} = choose(steps(chains, address, meeting))
+
+        ignored =
+          if ignored_fit == :meets, do: [ignored_candidate(ignored, address, meeting)], else: []
 
         case chosen do
           nil ->
             []
 
           step ->
-            candidates = ignored ++ Enum.map(earlier, &candidate(&1, address))
+            candidates = ignored ++ Enum.map(earlier, &candidate(&1, address, meeting))
             [link(s, step, uncertain? or candidates != [], candidates)]
         end
     end
@@ -490,30 +537,35 @@ defmodule SdmapSpring.SecurityRules do
   # The rules that meet the address, in Spring's order, as
   # {chain, rule, written pattern, decides?, uncertain?}, up to the
   # first chain that surely takes the request.
-  defp steps(chains, address) do
-    Enum.reduce_while(chains, [], &chain_steps(&1, address, &2))
+  defp steps(chains, address, meeting) do
+    Enum.reduce_while(chains, [], &chain_steps(&1, address, meeting, &2))
   end
 
-  defp chain_steps(chain, address, acc) do
-    case chain_fit(chain.matcher, address) do
+  defp chain_steps(chain, address, meeting, acc) do
+    case chain_fit(chain.matcher, address, meeting) do
       nil ->
         {:cont, acc}
 
       fit ->
         surely? = fit == :covers and not chain.tied?
-        acc = acc ++ rule_steps(chain, address, surely?)
+        acc = acc ++ rule_steps(chain, address, meeting, surely?)
         if surely?, do: {:halt, acc}, else: {:cont, acc}
     end
   end
 
-  defp chain_fit(:any, _address), do: :covers
-  defp chain_fit(:computed, _address), do: :meets
-  defp chain_fit({:patterns, _} = m, address), do: fits(m, address)
+  defp chain_fit(:any, _address, _meeting), do: :covers
+  defp chain_fit(:computed, _address, _meeting), do: :meets
+  defp chain_fit(matcher, address, meeting), do: fits(matcher, address, meeting)
 
-  defp rule_steps(chain, address, surely?) do
+  # The rules without patterns and those with a pattern that meets the
+  # address: the others say nothing about it.
+  defp rule_steps(chain, address, meeting, surely?) do
+    met = Enum.flat_map(meeting.patterns[address] || [], &(chain.by_pattern[&1] || []))
+    rules = (chain.always ++ met) |> Enum.uniq() |> Enum.sort() |> Enum.map(&chain.rules[&1])
+
     {steps, _} =
-      Enum.flat_map_reduce(chain.rules, false, fn rule, tainted? ->
-        case {rule.matcher, rule_fit(rule.matcher, address)} do
+      Enum.flat_map_reduce(rules, false, fn rule, tainted? ->
+        case {rule.matcher, rule_fit(rule.matcher, address, meeting)} do
           {:computed, _} ->
             {[], true}
 
@@ -529,20 +581,12 @@ defmodule SdmapSpring.SecurityRules do
     steps
   end
 
-  defp rule_fit(:any, _address), do: {:covers, nil}
-  defp rule_fit(:none, _address), do: nil
-  defp rule_fit(:computed, _address), do: nil
+  defp rule_fit(:any, _address, _meeting), do: {:covers, nil}
+  defp rule_fit(:none, _address, _meeting), do: nil
+  defp rule_fit(:computed, _address, _meeting), do: nil
 
-  defp rule_fit({:patterns, patterns}, address) do
-    candidates = Enum.map(patterns, fn {method, p} -> {p, rule_address(method, p)} end)
-
-    Enum.find_value(candidates, fn {written, p} ->
-      if Pattern.covers?("http", p, address), do: {:covers, written}
-    end) ||
-      Enum.find_value(candidates, fn {written, p} ->
-        if Pattern.overlap("http", p, address), do: {:meets, written}
-      end)
-  end
+  defp rule_fit({:patterns, patterns, _}, address, meeting),
+    do: PathPatterns.fit(patterns, address, meeting)
 
   # The first rule that decides, else the first that meets the address;
   # with the other rules that may apply instead, and whether it is
@@ -564,10 +608,10 @@ defmodule SdmapSpring.SecurityRules do
   # A rule that may apply instead of the chosen one, for the setting
   # `candidates`.
   # A rule for every request names the pattern of its chain.
-  defp candidate({chain, rule, written, _decides?, _uncertain?}, address) do
+  defp candidate({chain, rule, written, _decides?, _uncertain?}, address, meeting) do
     pattern =
       case {written, chain.matcher} do
-        {nil, {:patterns, _} = m} -> elem(rule_fit(m, address), 1)
+        {nil, {:patterns, _, _} = m} -> elem(rule_fit(m, address, meeting), 1)
         _ -> written
       end
 
@@ -580,18 +624,13 @@ defmodule SdmapSpring.SecurityRules do
     |> compact()
   end
 
-  defp ignored_candidate(ignored, address) do
-    {_, written} = rule_fit({:patterns, ignored}, address)
+  defp ignored_candidate(ignored, address, meeting) do
+    {_, written} = rule_fit(ignored, address, meeting)
     %{"access" => "ignored", "pattern" => written}
   end
 
-  defp fits(patterns, address) when is_list(patterns), do: fits({:patterns, patterns}, address)
-
-  defp fits({:patterns, patterns}, address) do
-    case rule_fit({:patterns, patterns}, address) do
-      {fit, _} -> fit
-      nil -> nil
-    end
+  defp fits(matcher, address, meeting) do
+    with {fit, _} <- rule_fit(matcher, address, meeting), do: fit
   end
 
   defp rule_address(method, pattern), do: Contract.http_address(method || "ANY", pattern)
@@ -625,9 +664,7 @@ defmodule SdmapSpring.SecurityRules do
      ]}
   end
 
-  defp rule_method({:patterns, patterns}, written),
-    do: Enum.find_value(patterns, fn {m, p} -> if p == written, do: m end)
-
+  defp rule_method({:patterns, _patterns, methods}, written), do: methods[written]
   defp rule_method(_matcher, _written), do: nil
 
   defp compact(map) do

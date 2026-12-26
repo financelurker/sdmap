@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Redirects and requests look up the operations that their addresses meet
+  instead of comparing them with each operation, so that applications with
+  many pages are analyzed faster. The result stays the same.
 - Renamed the Mix application `sdm_ui` to `sdmap_ui` and its modules from
   `SdmUi` to `SdmapUi`.
 

@@ -15,7 +15,7 @@ defmodule SdmapUi.Flow do
   """
 
   alias SdmapSdk.{Element, Link, Ui}
-  alias SdmapSpec.Pattern
+  alias SdmapSpec.{Pattern, PatternPairs}
 
   @states ~w(screen area)
   @max_redirects 3
@@ -141,7 +141,7 @@ defmodule SdmapUi.Flow do
     |> Enum.uniq()
     |> Map.new(fn op_id ->
       op = by_id[op_id]
-      {op_id, serving(op, exposed.by_contract, exposed.by_space, index)}
+      {op_id, serving(op, exposed.by_contract, matched(op, index), index)}
     end)
   end
 
@@ -160,40 +160,30 @@ defmodule SdmapUi.Flow do
     }
   end
 
-  defp serving(op, by_contract, by_space, index) do
+  # The code that serves an operation: what exposes the same contract, or
+  # else those of `overlapping`.
+  defp serving(op, by_contract, overlapping, index) do
     case contract(op) do
       nil ->
         []
 
       %{"id" => contract_id} ->
         by_contract
-        |> Map.get(contract_id, [])
-        |> case do
-          [] -> overlapping(op, Map.get(by_space, space(op), []), index)
-          exact -> exact
-        end
+        |> Map.get(contract_id, overlapping)
         |> Enum.flat_map(&Map.fetch!(index.exposed_by, &1.id))
         |> Enum.uniq()
         |> Enum.sort()
     end
   end
 
-  # The operations among `others` that `matches` joins with `op`. A path
-  # that a view redirects to has no operation in the map: its address
-  # patterns are compared by the rules of `matches` (`SdmapSpec.Pattern`).
-  defp overlapping(%Element{id: ""} = op, others, _index) do
-    paths = Pattern.contract_paths(op.attributes)
-    technology = contract(op)["technology"]
-
-    Enum.filter(others, fn other ->
-      Pattern.best_overlap(technology, paths, Pattern.contract_paths(other.attributes)) != nil and
-        Pattern.variables_fit?(op.attributes, other.attributes)
-    end)
-  end
-
-  defp overlapping(op, others, index) do
-    matched = Map.get(index.matched, op.id, [])
-    Enum.filter(others, &(&1.id in matched))
+  # The exposed operations that `matches` joins with `op`.
+  defp matched(op, index) do
+    for id <- Map.get(index.matched, op.id, []),
+        is_map_key(index.exposed_by, id),
+        other = index.by_id[id],
+        contract(other) != nil,
+        space(other) == space(op),
+        do: other
   end
 
   defp contract(%Element{attributes: %{"contract" => %{"id" => _} = contract}}), do: contract
@@ -318,17 +308,44 @@ defmodule SdmapUi.Flow do
           uniq: true,
           do: contract["namespace"]
 
+    serving =
+      Enum.flat_map(namespaces, &serving_paths(paths, &1, exposed, index))
+
     Enum.reduce(1..@max_redirects, %{}, fn depth, redirects ->
-      for path <- paths, namespace <- namespaces, into: redirects do
-        {{path, namespace, depth}, redirect(path, namespace, depth, exposed, index, redirects)}
+      for {path, namespace, methods} <- serving, into: redirects do
+        {{path, namespace, depth}, redirect(methods, namespace, depth, index, redirects)}
       end
     end)
   end
 
-  # The states that `GET` of a path leads to, with the redirects of one
-  # depth less from `redirects`.
-  defp redirect(path, namespace, depth, exposed, index, redirects) do
-    for method <- serving(get(path, namespace), exposed.by_contract, exposed.by_space, index),
+  # The code that serves `GET` of each path in a namespace, as
+  # `{path, namespace, methods}`. These paths have no operation in the
+  # map: their addresses are compared by the rules of `matches`.
+  defp serving_paths(paths, namespace, exposed, index) do
+    gets = Enum.map(paths, &{&1, get(&1, namespace)})
+    others = Map.get(exposed.by_space, {"http", namespace}, [])
+    by_address = Enum.group_by(others, &contract(&1)["address"])
+
+    met =
+      "http"
+      |> PatternPairs.between(Enum.map(gets, fn {_, op} -> op.name end), Map.keys(by_address))
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    for {path, op} <- gets do
+      overlapping =
+        for address <- Map.get(met, op.name, []),
+            other <- by_address[address],
+            Pattern.variables_fit?(op.attributes, other.attributes),
+            do: other
+
+      {path, namespace, serving(op, exposed.by_contract, overlapping, index)}
+    end
+  end
+
+  # The states that the methods serving a redirect lead to, with the
+  # redirects of one depth less from `redirects`.
+  defp redirect(methods, namespace, depth, index, redirects) do
+    for method <- methods,
         state <- next_states(method, namespace, index, redirects, depth - 1),
         uniq: true,
         do: state

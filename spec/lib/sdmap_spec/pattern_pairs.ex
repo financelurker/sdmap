@@ -57,16 +57,43 @@ defmodule SdmapSpec.PatternPairs do
           {:ok, [{key, key, Pattern.basis()}]} | :too_many
         when key: term()
   def find(technology, rows) when is_binary(technology) and is_list(rows) do
-    paths =
-      for {key, addresses} <- rows,
-          address <- addresses,
-          {root, segments} <- List.wrap(Pattern.parts(technology, address)),
-          do: {key, root, segments}
+    paths = paths(technology, rows)
 
-    with {:ok, suffixes} <- suffixes(technology, paths),
-         {:ok, patterns} <- patterns(paths) do
-      {:ok, patterns |> Enum.concat(suffixes) |> best()}
+    with {:ok, found} <- search(technology, paths, paths) do
+      {:ok, best(for {a, b, basis} <- found, a != b, do: {min(a, b), max(a, b), basis})}
     end
+  end
+
+  @doc """
+  The pairs `{a, b}` of the addresses `as` and `bs` that meet by
+  `SdmapSpec.Pattern.overlap/3`, sorted. Where the search takes too many
+  steps, it compares each of `as` with each of `bs`.
+
+      iex> SdmapSpec.PatternPairs.between("http", ["ANY /a/**", "GET /b"], ["GET /a/x", "GET /a/y"])
+      [{"ANY /a/**", "GET /a/x"}, {"ANY /a/**", "GET /a/y"}]
+  """
+  @spec between(String.t(), [String.t()], [String.t()]) :: [{String.t(), String.t()}]
+  def between(technology, as, bs) when is_binary(technology) and is_list(as) and is_list(bs) do
+    {as, bs} = {Enum.uniq(as), Enum.uniq(bs)}
+    rows = fn addresses -> paths(technology, Enum.map(addresses, &{&1, [&1]})) end
+
+    case search(technology, rows.(as), rows.(bs)) do
+      {:ok, found} -> found |> Enum.map(fn {a, b, _} -> {a, b} end) |> Enum.sort() |> Enum.dedup()
+      :too_many -> Enum.sort(for a <- as, b <- bs, Pattern.overlap(technology, a, b), do: {a, b})
+    end
+  end
+
+  defp paths(technology, rows) do
+    for {key, addresses} <- rows,
+        address <- addresses,
+        {root, segments} <- List.wrap(Pattern.parts(technology, address)),
+        do: {key, root, segments}
+  end
+
+  defp search(technology, as, bs) do
+    with {:ok, suffixes} <- suffixes(technology, as, bs),
+         {:ok, patterns} <- patterns(as, bs),
+         do: {:ok, patterns ++ suffixes}
   end
 
   # Of a pair that meets in several ways, `:pattern` comes first.
@@ -74,39 +101,46 @@ defmodule SdmapSpec.PatternPairs do
 
   ## The whole patterns
 
-  defp patterns(paths) do
-    with :too_many <- meet(paths, & &1), do: meet(paths, &Enum.reverse/1)
+  defp patterns(as, bs) do
+    with :too_many <- meet(as, bs, & &1), do: meet(as, bs, &Enum.reverse/1)
   end
 
   # Addresses meet below the same root; the method `ANY` meets each other.
-  defp meet(paths, order) do
-    trees =
-      paths
-      |> Enum.group_by(&elem(&1, 1), fn {key, _, segments} -> {tokens(order.(segments)), key} end)
-      |> Map.new(fn {root, entries} -> {root, tree(entries)} end)
+  defp meet(as, bs, order) do
+    trees = fn paths ->
+      trees(for {key, root, segments} <- paths, do: {root, {tokens(order.(segments)), key}})
+    end
 
-    {any, others} = Map.pop(trees, "ANY")
-    with_any = if any, do: for({_, tree} <- others, do: {any, tree}), else: []
-    walk_all(for({_, tree} <- trees, do: {tree, tree}) ++ with_any, :pattern)
+    left = trees.(as)
+    right = if as == bs, do: left, else: trees.(bs)
+
+    walk_all(
+      for({i, a} <- left, {j, b} <- right, i == j or "ANY" in [i, j], do: {a, b}),
+      :pattern
+    )
   end
 
   ## The suffixes of files
 
-  defp suffixes("file", paths) do
-    if Enum.any?(paths, fn {_, _, segments} -> length(segments) > @max_segments end) do
+  defp suffixes("file", as, bs) do
+    if Enum.any?(as ++ bs, fn {_, _, segments} -> length(segments) > @max_segments end) do
       :too_many
     else
-      paths
-      |> Enum.flat_map(fn {key, _, segments} ->
-        segments |> Enum.reverse() |> below_folders(0, [], key)
-      end)
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-      |> Enum.map(fn {_, entries} -> entries |> tree() |> then(&{&1, &1}) end)
-      |> walk_all(:suffix)
+      left = folders(as)
+      right = if as == bs, do: left, else: folders(bs)
+      walk_all(for({folder, a} <- left, b = right[folder], do: {a, b}), :suffix)
     end
   end
 
-  defp suffixes(_technology, _paths), do: {:ok, []}
+  defp suffixes(_technology, _as, _bs), do: {:ok, []}
+
+  defp folders(paths) do
+    paths
+    |> Enum.flat_map(fn {key, _, segments} ->
+      segments |> Enum.reverse() |> below_folders(0, [], key)
+    end)
+    |> trees()
+  end
 
   # What follows each constant folder, by the folder and its distance from
   # the end, up to the last `**`.
@@ -127,6 +161,13 @@ defmodule SdmapSpec.PatternPairs do
       :any -> [:any]
       segment -> [:separator | segment]
     end)
+  end
+
+  # The trees by what their entries share.
+  defp trees(entries) do
+    entries
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {shared, entries} -> {shared, tree(entries)} end)
   end
 
   # The tree with the number of its nodes.
@@ -158,9 +199,7 @@ defmodule SdmapSpec.PatternPairs do
     limit = max(@least_steps, @steps_per_node * (size_a + size_b))
     {found, _seen, _limit} = step(:both, a, b, {[], %{}, limit})
 
-    for {keys, others} <- found, k <- keys, l <- others, k != l do
-      if k < l, do: {k, l, basis}, else: {l, k, basis}
-    end
+    for {keys, others} <- found, k <- keys, l <- others, do: {k, l, basis}
   end
 
   # Each two nodes are visited once in each mode: `:both` sides go on
