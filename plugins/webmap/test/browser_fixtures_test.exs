@@ -617,11 +617,14 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     artifact = Element.new("artifact", "app", "artifact", name: "shop 1.0")
     package = Element.new("namespace", "app", "com.shop", parent: artifact.id, layers: ["java"])
     offers = fixture_class(package, "OfferService", ~w(a b c d))
-    [prices, stock, store] = for n <- ~w(Prices Stock Offers), do: fixture_class(package, n, [])
-    classes = [offers, prices, stock, store]
+
+    [prices, stock, store, rounds_class] =
+      for n <- ~w(Prices Stock Offers Rounds), do: fixture_class(package, n, [])
+
+    classes = [offers, prices, stock, store, rounds_class]
 
     beans =
-      for {c, s} <- Enum.zip(classes, ~w(service repository repository repository)),
+      for {c, s} <- Enum.zip(classes, ~w(service repository repository repository service)),
           do: fixture_bean(artifact, c, s)
 
     called = [
@@ -680,7 +683,54 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       ) ++
         for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
 
-    {[artifact, package, offer, refresh, close] ++ called ++ classes ++ beans, links}
+    rounds = rounds(rounds_class, stock)
+
+    {[artifact, package, offer, refresh, close] ++ called ++ classes ++ beans ++ rounds, links}
+  end
+
+  # Methods whose edges have steps in their way: each with its edges, a
+  # decision's "true" way first, and its nodes but the first and the last:
+  # a call of a method by its name, a loop, a decision, a merge or a throw.
+  defp rounds(class, target) do
+    flows = %{
+      "back()" =>
+        {[:decision, "a", :merge, :decision, "b", "c", :decision, "d", :merge],
+         [[1], [2, 3], [10], [4], [5, 6], [3], [7], [8, 9], [9], [10]]},
+      "branches()" =>
+        {[:loop, "a", :decision, "b", :decision, "reserve", "release", :merge, "c"],
+         [[1], [2, 10], [3], [4, 5], [1], [6, 8], [7], [8], [9], [1]]},
+      "ends()" =>
+        {[:decision, :decision, :decision, :throw, :decision, :decision, :throw, :merge],
+         [[1], [2, 8], [3, 5], [4, 8], [], [6, 8], [7, 8], [], [9]]},
+      "nested()" => {[:loop, :loop, "a", :decision, "b"], [[1], [2, 6], [3, 1], [4], [1, 5], [2]]}
+    }
+
+    for {name, {nodes, ways}} <- Enum.sort(flows) do
+      nodes = for {n, i} <- Enum.with_index(nodes, 40), do: round_node(n, i, target)
+
+      fixture_method(class, name, "public", %{
+        "control_flow" => %{
+          flow(nodes)
+          | "edges" => for({to, i} <- Enum.with_index(ways), e <- round_edges(i, to), do: e)
+        }
+      })
+    end
+  end
+
+  defp round_node(:loop, i, _), do: Map.put(round_node(:decision, i, nil), "for_each", %{})
+
+  defp round_node(:decision, i, _),
+    do: %{"kind" => "decision", "condition" => "open", "line" => i}
+
+  defp round_node(:merge, _, _), do: %{"kind" => "merge"}
+  defp round_node(:throw, i, _), do: %{"kind" => "throw", "line" => i}
+  defp round_node(step, i, target), do: call_node("#{target.key}##{step}()", i)
+
+  defp round_edges(i, [to]), do: [%{"from" => i, "to" => to}]
+
+  defp round_edges(i, ways) do
+    for {to, guard} <- Enum.zip(ways, ["true", "false"]),
+        do: %{"from" => i, "to" => to, "guard" => guard}
   end
 
   defp messages_map do

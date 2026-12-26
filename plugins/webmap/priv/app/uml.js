@@ -2886,13 +2886,14 @@
     var lh = metrics.line_height, cw = metrics.char_width, clear = 2 * lh;
     var hs = nodeSize(a.nodes[g.head]), hw = hs[0], hh = hs[1];
     var loop = g.kind === "loop", b = groupBody(a, g, loop ? hw / 4 : 0, hh + (loop ? 1.6 : 2.4) * lh, [-hw / 2, hw / 2 + (loop ? 0 : conditionWidth(a.nodes[g.head]))]), geo = b.geo;
-    var far, bottom;
+    var far, bottom, passes = clearOf(geo.nodes);
     geo.nodes[g.head] = { x: 0, y: hh / 2, w: hw, h: hh };
     if (g.aside) {
       // Left of the way on, entered from the head's left corner.
       b = groupBody(a, g, -hw / 2 - clear - b.maxX, hh + 2.4 * lh);
       b.geo.nodes[g.head] = geo.nodes[g.head];
       geo = b.geo;
+      passes = clearOf(geo.nodes);
       var bx = b.geo.nodes[g.entry[1]].x;
       geo.edges[geo.edges.length - 1].pts = [[-hw / 2, hh / 2], [bx, hh / 2], [bx, hh + 2.4 * lh]];
       geo.edges[geo.edges.length - 1].label = [-hw / 2 - cw, hh / 2 - cw];
@@ -2912,17 +2913,26 @@
           b.minX = Math.min(b.minX, from.x - from.w / 2 - conditionWidth(a.nodes[e.v]));
           return { pts: [[from.x + from.w / 2, from.y], [lane, from.y]], guard: e.guard, label: [from.x + from.w / 2 + cw, from.y - cw] };
         }
-        var src = e.pts[0], y = src[1] + 1.2 * lh;
+        var src = e.pts[0], y = src[1] + 1.2 * lh, way = [src, [src[0], y], [lane, y]];
+        if (!passes(way)) {
+          // Round the other steps, as the layout of the body leads it.
+          var last = e.pts[e.pts.length - 1];
+          y = b.maxY + 1.2 * lh;
+          e.pts.slice(0, -1).forEach(function (q) { y = Math.max(y, q[1] + lh); });
+          way = e.pts.slice(0, -1).concat([[last[0], y], [lane, y]]);
+        }
         low = Math.max(low, y);
-        return { pts: [src, [src[0], y], [lane, y]], guard: e.guard, label: e.guard ? [src[0] + cw, src[1] + lh] : null };
+        return { pts: way, guard: e.guard, label: e.guard ? [src[0] + cw, src[1] + lh] : null };
       });
       ways.forEach(function (w) {
         geo.edges.push({ pts: w.pts.concat([[lane, hh / 2], [hw / 2, hh / 2]]), guard: w.guard, to: g.head, label: w.label });
       });
-      // [done]: down on the left, below the body to the middle.
-      var doneX = Math.min(-hw / 4, b.minX - clear);
+      // [done]: down on the left, from below the head or past its left
+      // side, and below the body to the middle.
+      var doneX = Math.min(-hw / 4, b.minX - clear), below = doneX > -hw / 2 + cw;
+      if (!below) doneX = Math.min(doneX, -hw / 2 - cw);
       bottom = Math.max(b.maxY, low) + clear;
-      var start = doneX > -hw / 2 + cw ? [[doneX, hh]] : [[-hw / 2, hh / 2], [doneX, hh / 2]];
+      var start = below ? [[doneX, hh]] : [[-hw / 2, hh / 2], [doneX, hh / 2]];
       geo.edges.push({ pts: start.concat([[doneX, bottom], [0, bottom]]), guard: g.exit[2], plain: true, to: -1,
         label: [Math.max(doneX, -hw / 2) + cw, hh + lh] });
       far = { L: Math.max(-doneX, hw / 2), R: Math.max(lane, hw / 2) };
@@ -2944,9 +2954,11 @@
         pts.forEach(function (q, i) { if (far < 0 || Math.abs(q[0]) >= Math.abs(pts[far][0]) - 1e-6) far = i; });
         if (join && far > 0 && Math.abs(pts[far][0]) > js[0] / 2) {
           var sx = pts[far][0] > 0 ? 1 : -1;
-          pts = pts.slice(0, far + 1).concat([[pts[far][0], my], [sx * js[0] / 2, my]]);
-          geo.edges.push({ pts: pts, guard: e.guard, to: g.join, label: e.label, anchor: e.anchor });
-          return;
+          var way = pts.slice(0, far + 1).concat([[pts[far][0], my], [sx * js[0] / 2, my]]);
+          if (passes(way)) {
+            geo.edges.push({ pts: way, guard: e.guard, to: g.join, label: e.label, anchor: e.anchor });
+            return;
+          }
         }
         pts.push([last[0], bottom]);
         if (Math.abs(last[0]) > 1e-6) pts.push([0, bottom]);
@@ -2962,7 +2974,7 @@
     }
     // Wide enough for every edge it draws, each without steps.
     geo.edges.forEach(function (e) {
-      e.pts = straight(e.pts);
+      e.pts = straight(e.pts, passes);
       e.pts.forEach(function (q) { far.L = Math.max(far.L, -q[0]); far.R = Math.max(far.R, q[0]); });
     });
     groupSides(a, g.head, geo, hh, far);
@@ -2978,7 +2990,7 @@
   // one direction twice: across, down, across again becomes across to
   // the outer lane, then down. The outer lane lies outside all that the
   // inner one went round.
-  function straight(pts) {
+  function straight(pts, passes) {
     var q = [];
     pts.forEach(function (p) {
       var l = q[q.length - 1], m = q[q.length - 2];
@@ -2989,7 +3001,7 @@
     for (var i = 0; i + 3 < q.length; i++) {
       var a = q[i], b = q[i + 1], c = q[i + 2], d = q[i + 3];
       var across = Math.abs(a[1] - b[1]) < 1e-6 && Math.abs(b[0] - c[0]) < 1e-6 && Math.abs(c[1] - d[1]) < 1e-6;
-      if (across && (b[0] - a[0]) * (d[0] - c[0]) > 0) {
+      if (across && (b[0] - a[0]) * (d[0] - c[0]) > 0 && passes([a, [d[0], a[1]], d])) {
         q.splice(i + 1, 2, [d[0], a[1]]);
         // Down the outer lane on, the corner where the step ended goes.
         if (i + 3 < q.length && Math.abs(q[i + 3][0] - d[0]) < 1e-6) q.splice(i + 2, 1);
@@ -2997,6 +3009,38 @@
       }
     }
     return q;
+  }
+
+  // A function that tells whether a route runs through none of the nodes.
+  // It looks only at those on the height of a piece of the route, and at
+  // none for a piece beside all of them.
+  function clearOf(nodes) {
+    var list = null, tall = 0, left = Infinity, right = -Infinity;
+    var index = function () {
+      list = Object.keys(nodes).map(function (v) {
+        var m = nodes[v];
+        tall = Math.max(tall, m.h);
+        left = Math.min(left, m.x - m.w / 2);
+        right = Math.max(right, m.x + m.w / 2);
+        return [m.y - m.h / 2, m];
+      }).sort(function (x, y) { return x[0] - y[0]; });
+    };
+    return function (pts) {
+      if (!list) index();
+      return pts.every(function (q, i) {
+        if (!i) return true;
+        var o = pts[i - 1], x0 = Math.min(o[0], q[0]) + 1, x1 = Math.max(o[0], q[0]) - 1;
+        var y0 = Math.min(o[1], q[1]) + 1, y1 = Math.max(o[1], q[1]) - 1;
+        if (x1 <= left || x0 >= right) return true;
+        var lo = 0, hi = list.length;
+        while (lo < hi) { var mid = (lo + hi) >> 1; if (list[mid][0] < y0 - tall) lo = mid + 1; else hi = mid; }
+        for (; lo < list.length && list[lo][0] < y1; lo++) {
+          var m = list[lo][1];
+          if (m.y + m.h / 2 > y0 && m.x - m.w / 2 < x1 && m.x + m.w / 2 > x0) return false;
+        }
+        return true;
+      });
+    };
   }
 
   // The room the condition of a decision takes beside it.
@@ -3021,11 +3065,19 @@
     var all = [];
     for (var v = 0; v < exit; v++) all.push(v);
     var sl = activityLayout({ nodes: sub, edges: edges, regions: [[all, exit]], params: [], result: null, aspects: { own: [], nodes: [], effects: effects } });
+    var gap = (g.kind === "loop" ? 1.6 : 2.4) * metrics.line_height;
     var entry = sl.nodes[1], dx = bx - entry.x, dy = top - (entry.y - entry.h / 2), s0 = sl.nodes[0], first = top;
     // What stands beside the first step may be higher than it: below the
     // head (`under`) it starts no higher than the body.
     if (under) sl.objects.forEach(function (o) {
       if (o.x + dx < under[1] && o.x + o.w + dx > under[0]) first = Math.max(first, top + top - o.y - dy);
+    });
+    // Nor may an edge back to the first step run through the head.
+    if (under) sl.edges.forEach(function (e) {
+      if (e.to === 1) e.pts.forEach(function (q, i) {
+        var o = e.pts[i - 1];
+        if (o && o[1] === q[1] && Math.min(o[0], q[0]) + dx < under[1] && Math.max(o[0], q[0]) + dx > under[0]) first = Math.max(first, top + top - gap / 2 - q[1] - dy);
+      });
     });
     dy += first - top;
     var b = { geo: { nodes: {}, edges: [], objects: [] }, ends: [], minX: bx, maxX: bx, maxY: top };
@@ -3055,7 +3107,7 @@
       b.geo.edges.push({ pts: pts, guard: e.guard, to: g.body[e.to - 1], label: shift(e.label), anchor: e.anchor, plain: e.plain });
     });
     // Into the body, straight down from the head.
-    b.geo.edges.push({ pts: [[bx, top - (g.kind === "loop" ? 1.6 : 2.4) * metrics.line_height], [bx, first]], guard: g.entry[2], to: g.entry[1] });
+    b.geo.edges.push({ pts: [[bx, top - gap], [bx, first]], guard: g.entry[2], to: g.entry[1] });
     b.beside = function (m) {
       return g.body.some(function (v2) { var o = b.geo.nodes[v2]; return o !== m && o.x - o.w / 2 > m.x && Math.abs(o.y - m.y) < (o.h + m.h) / 2; });
     };
@@ -3387,8 +3439,18 @@
     // Edges from further out take the inner lanes, which turn nearer
     // their source and their target, so that no two of them cross.
     var middle = (minX + maxX) / 2, laneOf = {}, rightAsks = [], leftAsks = [];
-    var ask = function (key, u) { (xs[u] < middle ? leftAsks : rightAsks).push([key, xs[u], layer[u]]); };
-    edges.forEach(function (e, q) { if (chains[q] && back[q]) ask("e" + q, e[0]); });
+    // Back into a merge they come from a side where no node stands
+    // between, if there is one.
+    var outermost = function (v, right) {
+      var row = rows[layer[v]].filter(function (w) { return w < n; });
+      return row[right ? row.length - 1 : 0] === v;
+    };
+    var ask = function (key, u, v) {
+      var left = xs[u] < middle;
+      if (has(v) && nodes[v][0] === "merge" && !outermost(v, !left) && outermost(v, left)) left = !left;
+      (left ? leftAsks : rightAsks).push([key, xs[u], layer[u]]);
+    };
+    edges.forEach(function (e, q) { if (chains[q] && back[q]) ask("e" + q, e[0], e[1]); });
     raised.forEach(function (rs, ri) { if (!rs.chain && rs.low >= 0) ask("r" + ri, rs.low); });
     rightAsks.sort(function (a1, b1) { return b1[1] - a1[1] || b1[2] - a1[2] || (a1[0] < b1[0] ? -1 : 1); });
     leftAsks.sort(function (a1, b1) { return a1[1] - b1[1] || b1[2] - a1[2] || (a1[0] < b1[0] ? -1 : 1); });
@@ -3453,7 +3515,8 @@
       var tx = cx0 + xs[v];
       // Back into the head of a loop (a merge), into its corner on the
       // lane's side, apart from the flow that comes in from above.
-      if (v < n && nodes[v][0] === "merge") {
+      // Where a node stands between, it comes in from above, too.
+      if (v < n && nodes[v][0] === "merge" && outermost(v, k > 0)) {
         var cy = cy0 + ys[v], corner = tx + (k > 0 ? 1 : -1) * info[v].w / 2;
         var side = [[sx, bottom(u)], [sx, gs], [X, gs], [X, cy], [corner, cy]];
         flat(side, 1, layer[u], true, false, 0);
