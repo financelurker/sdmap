@@ -206,6 +206,77 @@ defmodule SdmapCore.Query.FlowTest do
     assert Flow.condition(flow, [3]) == ["if java.io.IOException is thrown"]
   end
 
+  # A flow of `nodes` between the initial and the final one, from node 1 on:
+  # a name is a call, `name?` a decision, `throw` and `return` themselves.
+  defp flow(nodes, edges) do
+    nodes =
+      for name <- nodes do
+        cond do
+          name in ["throw", "return"] -> %{"kind" => name}
+          String.ends_with?(name, "?") -> %{"kind" => "decision", "condition" => name}
+          true -> call(name, 1)
+        end
+      end
+
+    %{
+      "nodes" => [%{"kind" => "initial"}] ++ nodes ++ [%{"kind" => "final"}],
+      "edges" => [edge(0, 1) | Enum.map(edges, fn {f, t, g} -> edge(f, t, g) end)]
+    }
+  end
+
+  defp conditions(flow, names) do
+    read = Flow.read(flow)
+    for name <- names, do: Flow.condition(read, Flow.calls_to(read, name))
+  end
+
+  # if (low?) { log(); throw …; } if (some?) a(); if (high?) throw …; b();
+  defp checked do
+    flow(
+      ["low?", "log", "throw", "some?", "a", "high?", "throw", "b", "return"],
+      [{1, 2, "true"}, {1, 4, "false"}, {2, 3, nil}, {4, 5, "true"}, {4, 6, "false"}] ++
+        [{5, 6, nil}, {6, 7, "true"}, {6, 8, "false"}, {8, 9, nil}, {9, 10, nil}]
+    )
+  end
+
+  test "a check that throws is no condition of the steps around it" do
+    assert conditions(checked(), ["log", "a", "b"]) == [["if low?"], ["if some?"], :always]
+  end
+
+  test "for the way to a step, a check that throws counts" do
+    a = Flow.analyze(checked())
+    assert Flow.dependence(a, [5]) == [{1, "false"}, {4, "true"}]
+    assert Flow.dependence(a, [8]) == [{1, "false"}, {6, "false"}]
+  end
+
+  test "steps on the way to different throws have the conditions between them" do
+    # if (low?) { if (some?) { a(); throw …; } b(); throw …; } c();
+    flow =
+      flow(
+        ["low?", "some?", "a", "throw", "b", "throw", "c", "return"],
+        [{1, 2, "true"}, {1, 7, "false"}, {2, 3, "true"}, {2, 5, "false"}] ++
+          [{3, 4, nil}, {5, 6, nil}, {7, 8, nil}, {8, 9, nil}]
+      )
+
+    assert conditions(flow, ["a", "b", "c"]) ==
+             [["if low?", "if some?"], ["if low?", "if not (some?)"], :always]
+  end
+
+  test "steps of a loop without an end have the conditions in it and before it" do
+    # if (low?) while (true) { if (bad?) throw …; if (some?) a(); b(); } c();
+    flow =
+      flow(
+        ["low?", "bad?", "throw", "some?", "a", "b", "c", "return"],
+        [{1, 2, "true"}, {1, 7, "false"}, {2, 3, "true"}, {2, 4, "false"}] ++
+          [{4, 5, "true"}, {4, 6, "false"}, {5, 6, nil}, {6, 2, nil}, {7, 8, nil}, {8, 9, nil}]
+      )
+
+    assert conditions(flow, ["a", "b", "c"]) ==
+             [["if low?", "if some?"], ["if low?"], ["if not (low?)"]]
+
+    assert Flow.dependence(Flow.analyze(flow), [5]) ==
+             [{1, "true"}, {2, "false"}, {4, "true"}]
+  end
+
   test "a missing or truncated flow tells nothing" do
     assert Flow.condition(Flow.read(nil), [1]) == nil
     assert Flow.condition(Flow.read(nested()), []) == nil
@@ -281,15 +352,37 @@ defmodule SdmapCore.Query.FlowTest do
           kind.(f) != "throw" and not (returns? and kind.(f) == "call" and t == final),
           do: {f, t, e["guard"]}
 
-    next = Enum.group_by(edges, &elem(&1, 0), &elem(&1, 1))
-    %{n: length(nodes), edges: edges, next: next, regions: regions}
+    # A loop without an end is left where it begins again, outer ones first.
+    edges =
+      for({f, t, guard} <- edges, t <= f, do: {t, f, guard})
+      |> Enum.group_by(&elem(&1, 0))
+      |> Enum.sort()
+      |> Enum.reduce(edges, fn {_start, back}, edges ->
+        next = next(edges)
+        edges ++ for {_, f, guard} <- back, final not in reach(next, f), do: {f, final, guard}
+      end)
+
+    stops =
+      for i <- 1..(final - 1),
+          kind.(i) in ["throw", "call"],
+          not Enum.any?(edges, &(elem(&1, 0) == i)),
+          do: {i, final, nil}
+
+    g = %{n: length(nodes), edges: edges, next: next(edges), regions: regions}
+    Map.put(g, :ends, %{g | edges: edges ++ stops, next: next(edges ++ stops)})
   end
+
+  defp next(edges), do: Enum.group_by(edges, &elem(&1, 0), &elem(&1, 1))
+
+  # The ways to look at for `t`: those that end in an exception count only
+  # if it has no other.
+  defp side(g, t), do: if((g.n - 1) in reach(g.next, t), do: g, else: Map.get(g, :ends, g))
 
   defp slow_before?(g, a, b),
     do: a != b and b in reach(g.next, 0) and b not in reach(g.next, 0, a)
 
   defp slow_postdominates?(g, a, b),
-    do: (g.n - 1) not in reach(g.next, b) or a == b or (g.n - 1) not in reach(g.next, b, a)
+    do: (g.n - 1) in reach(g.next, b) and (a == b or (g.n - 1) not in reach(g.next, b, a))
 
   defp slow_condition(g, t) do
     cond do
@@ -297,16 +390,20 @@ defmodule SdmapCore.Query.FlowTest do
         region = Enum.find(g.regions, &(t in reach(g.next, &1["handler"])))
         region && ["if #{region["exception"] || "an exception"} is thrown"]
 
-      slow_postdominates?(g, t, 0) ->
+      slow_postdominates?(side(g, t), t, 0) ->
         :always
 
       true ->
-        with [_ | _] = guards <- slow_guards(g, t, [t]),
-             do: guards |> Enum.uniq() |> Enum.take(-4)
+        case slow_guards(g, t, [t]) do
+          [] -> nil
+          guards -> guards |> Enum.uniq() |> Enum.take(-4)
+        end
     end
   end
 
-  defp slow_guards(g, t, seen) do
+  defp slow_guards(all, t, seen) do
+    g = side(all, t)
+
     first =
       for {d, s, guard} when guard != nil <- g.edges,
           d in reach(g.next, 0),
@@ -315,8 +412,11 @@ defmodule SdmapCore.Query.FlowTest do
           do: {d, guard}
 
     case Enum.min(first, fn -> nil end) do
-      nil -> []
-      {d, guard} -> if(d in seen, do: [], else: slow_guards(g, d, [d | seen])) ++ [said(d, guard)]
+      nil ->
+        []
+
+      {d, guard} ->
+        if(d in seen, do: [], else: slow_guards(all, d, [d | seen])) ++ [said(d, guard)]
     end
   end
 

@@ -169,6 +169,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The condition of a step no longer names a check that only throws or ends
+  the program in place of the condition the step has: after
+  `if (x < 0) throw …`, a call under `if (express)` runs `if express`, not
+  `if x < 0`. Steps in a loop without an end have their conditions instead
+  of `always`. This holds for `query chain` and sequence diagrams;
+  `query path` names the decisions and loops there, too.
 - A connector, analyzer, inferencer or output that throws or exits, or
   whose own process crashes, such as one that reads classes in parallel,
   is reported as crashed and left out, as one that raises was before. It
