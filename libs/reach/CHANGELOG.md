@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Order.behind/1`: what a method calls behind the last place
+  where it goes on to what it intercepts.
 - `SdmapReach.Order.place/2` and `proceeds/1`: where a node runs, and where
   a method goes on to what it intercepts. `in_order/3` places a node among
   the steps.

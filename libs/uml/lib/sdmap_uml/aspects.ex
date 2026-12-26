@@ -150,6 +150,18 @@ defmodule SdmapUml.Aspects do
   defp value(v), do: inspect(v)
 
   @doc """
+  The ids of the code that a frame's entries stand for, without what
+  never runs: what runs before the call, and what runs after it.
+  """
+  @spec code(frame()) :: {[String.t()], [String.t()]}
+  def code(%{entries: entries}) do
+    {before, later} = Enum.split_with(entries, &before?(&1.link))
+    {running(before), running(later)}
+  end
+
+  defp running(entries), do: for(e <- entries, e.runs != :never, do: e.link.from)
+
+  @doc """
   The frames of the entries that apply at one place, from the outside in.
   An entry that repeats the code and frame of another is left out.
   """

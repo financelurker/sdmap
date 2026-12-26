@@ -335,6 +335,69 @@ defmodule SdmapWebmap.UmlTest do
     assert elements["#{number.(endpoint)}"]["entry"] == [[number.(run), number.(a)]]
   end
 
+  test "a frame names its code, and that code where it goes on to what it frames" do
+    input = input()
+
+    [a, b, run] =
+      for key <- ["com.x.A", "com.x.B", "com.x.A#run()V"],
+          do: Enum.find(input.elements, &(&1.key == key))
+
+    method = &Element.new("function", "s", "com.x.#{&1}()V", [name: &1, layers: ["java"]] ++ &2)
+    log = method.("B#log", parent: b.id)
+    call = method.("A#call", parent: a.id)
+    key = &%{"kind" => "call", "method" => &1}
+
+    round =
+      method.("B#round",
+        parent: b.id,
+        attributes: %{
+          "control_flow" => %{
+            "nodes" => [%{"kind" => "initial"}, key.(log.key), key.("x.P#go()V"), key.(log.key)],
+            "edges" => []
+          },
+          "steps" => [%{"layer" => "spring", "kind" => "proceed", "nodes" => [2]}]
+        }
+      )
+
+    late = method.("B#late", parent: b.id)
+
+    intercepts =
+      &SdmapSdk.Aspect.intercepts(&1.id, run.id, [mechanism: "weaving", phase: &2] ++ &3)
+
+    links = [
+      Link.new("calls", call.id, run.id),
+      Link.new("calls", round.id, log.id),
+      intercepts.(round, "around", []),
+      intercepts.(late, "after", [])
+    ]
+
+    files =
+      files(%{
+        input
+        | elements: [log, call, round, late | input.elements],
+          links: links ++ input.links
+      })
+
+    {"search", [index]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn e -> Enum.find_index(index["entries"], &(hd(&1) == e.name)) end
+
+    elements =
+      for {"uml/d/" <> _, content} <- files, {_, [_, d]} = call(content), reduce: %{} do
+        acc -> Map.merge(acc, d["elements"])
+      end
+
+    [n_run, n_log, n_round, n_late] = Enum.map([run, log, round, late], number)
+    [n_a, n_b] = Enum.map([a, b], number)
+
+    assert elements["#{n_round}"]["calls"] ==
+             [[n_log, n_b], ["proceed", [[n_run, n_a]], 1], [n_log, n_b]]
+
+    # Both are methods of B: one frame.
+    frame = ["B", "code", "B#round around · B#late after", [[n_round, n_b]], [[n_late, n_b]]]
+    assert elements["#{n_run}"]["aspects"]["own"] == [frame]
+    assert elements["#{number.(call)}"]["aspects"]["calls"] == [[n_run, [frame]]]
+  end
+
   test "a run of calls that prepare a message is one prepare step" do
     base = input()
     artifact = Enum.find(base.elements, &(&1.type == "artifact"))

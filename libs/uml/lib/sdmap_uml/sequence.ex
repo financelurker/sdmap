@@ -170,10 +170,14 @@ defmodule SdmapUml.Sequence do
 
   @typedoc """
   Where a method goes on to what it intercepts, by its id (its step
-  `proceed`): behind how many of its calls, as `calls/1` orders them, and
-  behind which contracts that it uses.
+  `proceed`): behind how many of its calls, as `calls/1` orders them,
+  behind which contracts that it uses, and which of the calls before the
+  code makes again behind it, by the number of calls that they follow.
   """
-  @type proceeds :: %{String.t() => {non_neg_integer(), MapSet.t(String.t())}}
+  @type proceeds :: %{
+          String.t() =>
+            {non_neg_integer(), MapSet.t(String.t()), %{non_neg_integer() => [String.t()]}}
+        }
 
   @typedoc """
   The `intercepts` links that apply to a method or a contract, by its id,
@@ -490,12 +494,14 @@ defmodule SdmapUml.Sequence do
         interceptors: &Index.interceptors(index, &1),
         callbacks: Aspects.callbacks(by_id, links),
         outgoing: &Index.outgoing(access, &1),
-        proceeds: proceeds(elements, links, by_id)
+        proceeds: proceeds(elements, links)
       }
     end
   end
 
-  defp proceeds(elements, links, by_id) do
+  @doc "Where the methods among `elements` go on to what they intercept."
+  @spec proceeds([SdmapSdk.Element.t()], [SdmapSdk.Link.t()]) :: proceeds()
+  def proceeds(elements, links) do
     marked =
       for %{attributes: %{"steps" => _}} = e <- elements,
           node = SdmapReach.Order.proceeds(e.attributes),
@@ -503,7 +509,8 @@ defmodule SdmapUml.Sequence do
           do: {e.id, {e, node}}
 
     links = links |> Enum.filter(&is_map_key(marked, &1.from)) |> Enum.group_by(& &1.from)
-    key = fn id -> with %{key: key} <- by_id[id], do: key end
+    called = for {_, ls} <- links, l <- ls, into: MapSet.new(), do: l.to
+    keys = for e <- elements, e.id in called, into: %{}, do: {e.id, e.key}
 
     Map.new(marked, fn {id, {method, node}} ->
       {calls, others} = links |> Map.get(id, []) |> Enum.split_with(&(&1.type == "calls"))
@@ -512,12 +519,48 @@ defmodule SdmapUml.Sequence do
 
       before =
         (steps ++ Enum.map(others, &{&1}) ++ [{{:node, node}}])
-        |> SdmapReach.Order.in_order(method.attributes["control_flow"], key)
+        |> SdmapReach.Order.in_order(method.attributes["control_flow"], &keys[&1])
         |> Enum.take_while(&(&1 != {{:node, node}}))
 
       at = before |> Enum.map(&Map.get(rank, &1, 0)) |> Enum.max(fn -> 0 end)
-      {id, {at, MapSet.new(before, fn {l} -> l.to end)}}
+      calls = for {{l}, n} <- rank, into: %{}, do: {keys[l.to], {l.to, n}}
+      again = method.attributes |> SdmapReach.Order.behind() |> again(calls, at)
+      {id, {at, MapSet.new(before, fn {l} -> l.to end), again}}
     end)
+  end
+
+  # The calls among the first `at` that the code makes again, among the
+  # methods `behind`, each behind the later call before it.
+  defp again(behind, calls, at) do
+    behind
+    |> Enum.flat_map(&List.wrap(calls[&1]))
+    |> Enum.map_reduce(at, fn
+      {to, n}, last when n <= at -> {{last, to}, last}
+      {_to, n}, last -> {nil, max(last, n)}
+    end)
+    |> elem(0)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  @doc """
+  The calls of a method, as `calls/1` gives them, with `:proceed` where
+  it goes on to what it intercepts (its entry in `t:proceeds/0`, or `nil`),
+  and `{:again, id}` for a call that it makes before and behind that.
+  """
+  @spec with_proceed([String.t()], tuple() | nil) :: [
+          String.t() | :proceed | {:again, String.t()}
+        ]
+  def with_proceed(calls, nil), do: calls
+
+  def with_proceed(calls, {at, _contracts, again}) do
+    {before, later} = Enum.split(calls, at)
+    repeated = fn n -> for id <- Map.get(again, n, []), do: {:again, id} end
+
+    behind =
+      later |> Enum.with_index(at + 1) |> Enum.flat_map(fn {id, n} -> [id | repeated.(n)] end)
+
+    before ++ [:proceed | repeated.(at)] ++ behind
   end
 
   defp proceeds_of(%{proceeds: proceeds}, id), do: proceeds[id]
@@ -592,36 +635,39 @@ defmodule SdmapUml.Sequence do
          {calls, crossings, _dispatches, _builders, aspects, home} = graph,
          count
        ) do
-    uses =
-      crossings
-      |> Map.get(id, [])
-      |> Enum.reject(&(home in &1.others))
-      |> with_proceed(proceeds_of(aspects, id))
+    uses = crossings |> Map.get(id, []) |> Enum.reject(&(home in &1.others))
+    proceeds = proceeds_of(aspects, id)
 
     # Each use behind the calls that the code makes before it.
     {_done, rest, state} =
       calls
       |> Map.get(id, [])
-      |> Enum.reduce({0, uses, {[], count}}, fn to, {done, uses, state} ->
-        {here, later} = Enum.split_while(uses, &(&1.at <= done))
-        state = Enum.reduce(here, state, &cross(&1, depth, path, by_id, graph, &2))
-        {done + 1, later, expand_call(to, id, depth, path, by_id, graph, state)}
+      |> with_proceed(proceeds)
+      |> Enum.reduce({0, uses, {[], count}}, fn
+        :proceed, {done, uses, state} ->
+          {here, later} = Enum.split_with(uses, &before_place?(&1, proceeds))
+          {acc, count} = Enum.reduce(here, state, &cross(&1, depth, path, by_id, graph, &2))
+          {done, later, {proceed(acc), count}}
+
+        to, {done, uses, state} ->
+          {here, later} = Enum.split_while(uses, &(&1.at <= done))
+          state = Enum.reduce(here, state, &cross(&1, depth, path, by_id, graph, &2))
+          {to, done} = if is_tuple(to), do: {elem(to, 1), done}, else: {to, done + 1}
+          {done, later, expand_call(to, id, depth, path, by_id, graph, state)}
       end)
 
     {acc, count} = Enum.reduce(rest, state, &cross(&1, depth, path, by_id, graph, &2))
     {Enum.reverse(acc), count}
   end
 
-  # The uses of a method, with the place where it goes on to what it
-  # intercepts among them.
-  defp with_proceed(uses, nil), do: uses
+  # Whether a use of a contract stands before the place where its method
+  # goes on to what it intercepts.
+  defp before_place?(use, {at, contracts, _again}),
+    do: use.at < at or (use.at == at and use.contract.id in contracts)
 
-  defp with_proceed(uses, {at, behind}) do
-    {before, later} =
-      Enum.split_with(uses, &(&1.at < at or (&1.at == at and &1.contract.id in behind)))
-
-    before ++ [%{proceed: true, at: at} | later]
-  end
+  # The place where a method goes on, put before what is in acc (which is
+  # in reverse order), unless a method that it calls goes on for it.
+  defp proceed(acc), do: if(proceed?(acc), do: acc, else: [%{proceed: true} | acc])
 
   # Whether the calls hold the place where code goes on.
   defp proceed?(calls) do
@@ -634,11 +680,7 @@ defmodule SdmapUml.Sequence do
   end
 
   # The use of a contract, with the methods on the other side, put before
-  # what is in acc (which is in reverse order). The place where a method
-  # goes on is there already if a method that it calls goes on for it.
-  defp cross(%{proceed: true}, _depth, _path, _by_id, _graph, {acc, count}),
-    do: {if(proceed?(acc), do: acc, else: [%{proceed: true} | acc]), count}
-
+  # what is in acc (which is in reverse order).
   defp cross(_use, _depth, _path, _by_id, _graph, {acc, count}) when count >= @max_messages,
     do: {acc, @max_messages + 1}
 
@@ -854,8 +896,8 @@ defmodule SdmapUml.Sequence do
   # provides and their phases, then the calls of the callback methods.
   defp callback_frames(callbacks, depth, path, by_id, graph, count) do
     Enum.map_reduce(callbacks, count, fn cb, count ->
-      {before, count} = advice(cb.before, depth, path, by_id, graph, count)
-      {later, count} = advice(cb.after, depth, path, by_id, graph, count)
+      {before, count} = advice(ids(cb.before), depth, path, by_id, graph, count)
+      {later, count} = advice(ids(cb.after), depth, path, by_id, graph, count)
 
       framework =
         for e <- cb.before ++ cb.after,
@@ -873,20 +915,21 @@ defmodule SdmapUml.Sequence do
     links
     |> Enum.map(&Aspects.entry(&1, by_id))
     |> Aspects.frames()
-    |> Enum.map_reduce(count, fn %{json: [label, _, detail], entries: entries}, count ->
-      {before, later} = Enum.split_with(entries, &Aspects.before?(&1.link))
+    |> Enum.map_reduce(count, fn %{json: [label, _, detail]} = frame, count ->
+      {before, later} = Aspects.code(frame)
       {before, count} = advice(before, depth, path, by_id, graph, count)
       {later, count} = advice(later, depth, path, by_id, graph, count)
       {%{note: label <> " " <> detail, before: before, after: later}, count}
     end)
   end
 
-  # The calls of the advice methods among entries.
-  defp advice(entries, depth, path, by_id, graph, count) do
+  defp ids(entries), do: Enum.map(entries, & &1.link.from)
+
+  # The calls of the advice methods among the code with these ids.
+  defp advice(ids, depth, path, by_id, graph, count) do
     {acc, count} =
-      entries
-      |> Enum.reject(&(&1.runs == :never))
-      |> Enum.map(&by_id[&1.link.from])
+      ids
+      |> Enum.map(&by_id[&1])
       |> Enum.filter(&match?(%Element{type: "function"}, &1))
       |> Enum.reduce({[], count}, &advise(&1, depth, path, by_id, graph, &2))
 

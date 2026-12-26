@@ -362,6 +362,32 @@ defmodule SdmapUml.SequenceAspectsTest do
     refute text =~ "proceed"
   end
 
+  test "a call that code makes before and after it goes on is there twice" do
+    element = &element("function", "p.A##{&1}()", name: "#{&1}()", attributes: &2)
+    [a, b, c] = for name <- ~w(a b c), do: element.(name, %{})
+
+    nodes =
+      for key <- [nil, a.key, b.key, "go", c.key, a.key], do: %{"kind" => "call", "method" => key}
+
+    round =
+      element.("round", %{
+        "control_flow" => %{"nodes" => nodes, "edges" => []},
+        "steps" => [%{"kind" => "proceed", "layer" => "x", "nodes" => [3]}]
+      })
+
+    links =
+      for {to, i} <- [{a, 1}, {b, 2}, {c, 3}],
+          do: Link.new("calls", round.id, to.id, %{"order" => i})
+
+    calls = Sequence.calls(links)[round.id]
+    proceeds = Sequence.proceeds([a, b, c, round], links)
+
+    assert Sequence.with_proceed(calls, proceeds[round.id]) ==
+             [a.id, b.id, :proceed, c.id, {:again, a.id}]
+
+    assert Sequence.with_proceed(calls, nil) == calls
+  end
+
   test "without aspects there are no frames" do
     {elements, links} = shop()
     by_id = Map.new(elements, &{&1.id, &1})

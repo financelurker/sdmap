@@ -41,7 +41,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     * `aspects`: the sample app with cross-cutting behaviour: a security
       check and an audit filter on the owner pages, transactions on the
       owner service, a cache on the repository's lookup and a gRPC call
-      of the owner page through a channel with a client interceptor
+      of the owner page through a channel with a client interceptor, and
+      an aspect with calls of its own round two methods of the repository
 
   Run with `SDMAP_BROWSER_FIXTURES=<dir> mix test --only browser_fixtures`.
   """
@@ -1608,8 +1609,91 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       )
     ]
 
+    {timing, timed} = timing_aspect(by_key, artifact, package)
+
     {elements ++
-       framework ++ [filter_class, do_filter, channel, record, tracing_class, intercept_call],
-     links ++ intercepts ++ client}
+       framework ++
+       [filter_class, do_filter, channel, record, tracing_class, intercept_call | timing],
+     links ++ intercepts ++ client ++ timed}
+  end
+
+  # An aspect with advice round OwnerRepository.findAll and findById, which
+  # archives owners before and after it goes on, and with advice that runs
+  # after findAll and archives them too.
+  defp timing_aspect(by_key, artifact, package) do
+    repository = "io.sdmap.sample.owner.OwnerRepository"
+
+    [all, find, archive] =
+      for m <- [
+            "findAll()Ljava/util/List;",
+            "findById(J)Ljava/util/Optional;",
+            "archiveInactive()I"
+          ],
+          do: by_key[repository <> "#" <> m]
+
+    class =
+      Element.new("unit", artifact.source, "io.sdmap.sample.web.TimingAspect",
+        name: "TimingAspect",
+        parent: package.id,
+        layers: ["java"],
+        attributes: %{"kind" => "class"}
+      )
+
+    bean =
+      Element.new("component", artifact.source, class.key,
+        name: "TimingAspect",
+        parent: artifact.id,
+        layers: ["spring"],
+        attributes: by_key[repository].attributes
+      )
+
+    call = &%{"kind" => "call", "method" => &1}
+
+    nodes = [
+      %{"kind" => "initial"},
+      call.(archive.key),
+      call.("x.Point#proceed()V"),
+      call.(archive.key)
+    ]
+
+    nodes = nodes ++ [%{"kind" => "return"}, %{"kind" => "final"}]
+    edges = for i <- 0..4, do: %{"from" => i, "to" => i + 1}
+
+    [time, done] =
+      for {name, attributes} <- [
+            {"time",
+             %{
+               "access" => ["public"],
+               "steps" => [%{"layer" => "spring", "kind" => "proceed", "nodes" => [2]}]
+             }},
+            {"done", %{}}
+          ] do
+        Element.new("function", artifact.source, "#{class.key}##{name}()V",
+          name: "#{name}()",
+          parent: class.id,
+          layers: ["java"],
+          attributes:
+            Map.put(attributes, "control_flow", %{
+              "nodes" => nodes,
+              "edges" => edges,
+              "regions" => [],
+              "truncated" => false
+            })
+        )
+      end
+
+    intercepts = fn code, to, phase, order ->
+      SdmapSdk.Aspect.intercepts(code.id, to.id, phase: phase, mechanism: "proxy", order: order)
+    end
+
+    {[class, bean, time, done],
+     [
+       Link.new("represents", bean.id, class.id),
+       Link.new("calls", time.id, archive.id),
+       Link.new("calls", done.id, archive.id),
+       intercepts.(time, all, "around", 1),
+       intercepts.(done, all, "after", 2),
+       intercepts.(time, find, "around", 1)
+     ]}
   end
 end

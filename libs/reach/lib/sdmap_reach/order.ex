@@ -57,6 +57,32 @@ defmodule SdmapReach.Order do
 
   def proceeds(_attributes), do: nil
 
+  @doc """
+  The keys of the methods that `control_flow` calls behind the last place
+  (`place/2`) where a method goes on to what it intercepts, each once, in
+  the order of the code. Empty for a method that does not go on.
+  """
+  @spec behind(map()) :: [String.t()]
+  def behind(%{"steps" => steps, "control_flow" => %{"nodes" => nodes} = flow}) do
+    case for(%{"kind" => "proceed", "nodes" => on} <- steps, i <- on, do: i) do
+      [] ->
+        []
+
+      on ->
+        last = place(flow, Enum.max(on))
+        calls = for {%{"kind" => "call"} = node, i} <- Enum.with_index(nodes), do: {node, i}
+        used = used(nodes, calls)
+
+        for({node, i} <- calls, do: {at(node, i, used), node["method"]})
+        |> Enum.filter(fn {at, method} -> at > last and method != nil end)
+        |> Enum.sort()
+        |> Enum.uniq_by(&elem(&1, 1))
+        |> Enum.map(&elem(&1, 1))
+    end
+  end
+
+  def behind(_attributes), do: []
+
   # The node at which the result of each node is first used: the first
   # call made on it or given it as an argument. Read only for a lambda
   # among `calls`, so empty without one.

@@ -65,6 +65,14 @@ defmodule SdmapReach.OrderTest do
       assert [_, _, {{:node, 3}}, {%{to: "b"}}] = order
     end
 
+    test "what a method calls behind the last place where it goes on, each once" do
+      flow = flow(for {key, i} <- Enum.with_index(~w(a go b a go c a c)), do: call(key, i))
+      steps = [%{"kind" => "proceed", "nodes" => [2]}, %{"kind" => "proceed", "nodes" => [5]}]
+      assert Order.behind(%{"control_flow" => flow, "steps" => steps}) == ["c", "a"]
+      assert Order.behind(%{"control_flow" => flow, "steps" => []}) == []
+      assert Order.behind(%{"control_flow" => flow}) == []
+    end
+
     test "a lambda stands at the node where it runs, if it names one" do
       map = call("map", 10, %{"from" => [%{"node" => 1}]})
 

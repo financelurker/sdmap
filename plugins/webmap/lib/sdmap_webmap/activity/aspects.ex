@@ -187,10 +187,11 @@ defmodule SdmapWebmap.Activity.Aspects do
 
   @doc """
   The frames of a method's activity, outermost first: what intercepts the
-  method and the contracts it offers, as JSON, or `[]`.
+  method and the contracts it offers, as `json` writes each frame, or `[]`.
   """
-  @spec own(t(), String.t()) :: [list()]
-  def own(index, method_id), do: index |> own_entries(method_id) |> frames()
+  @spec own(t(), String.t(), (Aspects.frame() -> list())) :: [list()]
+  def own(index, method_id, json \\ & &1.json),
+    do: index |> own_entries(method_id) |> frames(json)
 
   @doc "The ids of the code that those frames stand for, without what never runs."
   @spec own_code(t(), String.t()) :: [String.t()]
@@ -212,12 +213,19 @@ defmodule SdmapWebmap.Activity.Aspects do
   (`SdmapSdk.Aspect.Index.runs/1`). Only what the call passes is there
   (`SdmapSdk.Aspect.Index.passes?/3`): a call from the same class does not
   pass a proxy. The callbacks of the callee's accesses come last.
+  `json` writes each frame but these.
   """
-  @spec call(t(), String.t(), String.t() | nil, String.t() | nil) :: {[list()], Index.runs()}
-  def call(index, callee, callee_class, caller_class) do
+  @spec call(
+          t(),
+          String.t(),
+          String.t() | nil,
+          String.t() | nil,
+          (Aspects.frame() -> list())
+        ) :: {[list()], Index.runs()}
+  def call(index, callee, callee_class, caller_class, json \\ & &1.json) do
     entries = passed(index, callee, callee_class, caller_class)
     {_links, runs} = entries |> Enum.map(& &1.link) |> Index.runs()
-    {frames(entries) ++ callbacks(index, callee), runs}
+    {frames(entries, json) ++ callbacks(index, callee), runs}
   end
 
   defp passed(index, callee, callee_class, caller_class) do
@@ -259,5 +267,5 @@ defmodule SdmapWebmap.Activity.Aspects do
   def leaving(index, method_id, contract_id),
     do: index |> Map.get(:leaving, %{}) |> Map.get({method_id, contract_id}, [])
 
-  defp frames(entries), do: entries |> Aspects.frames() |> Enum.map(& &1.json)
+  defp frames(entries, json \\ & &1.json), do: entries |> Aspects.frames() |> Enum.map(json)
 end
