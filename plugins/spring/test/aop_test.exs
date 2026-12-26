@@ -17,6 +17,7 @@ defmodule SdmapSpring.AopTest do
   @a "io.sdmap.aop."
   @logging @a <> "aspect.LoggingAspect"
   @audit @a <> "aspect.AuditAspect"
+  @report @a <> "report."
 
   defp analyze(input, elements) do
     {:ok, c} = Analyzer.analyze(input)
@@ -107,7 +108,7 @@ defmodule SdmapSpring.AopTest do
     assert targets == [@a <> "repo.OrderRepository#save(Ljava/lang/String;)V"]
   end
 
-  test "args() with a binding is a heuristic link to the methods it may match" do
+  test "args() with a binding is a link to the methods whose parameter has the type" do
     {c, n} = analyze()
 
     assert [{_, attributes}] =
@@ -117,7 +118,7 @@ defmodule SdmapSpring.AopTest do
                do: {from, a}
              )
 
-    assert attributes["heuristic"] == true
+    refute Map.has_key?(attributes, "heuristic")
     assert attributes["phase"] == "after_throwing"
 
     assert advice(c, n, @audit <> "#failed") ==
@@ -128,8 +129,59 @@ defmodule SdmapSpring.AopTest do
     {c, n} = analyze()
     assert advice(c, n, @audit <> "#deep") == []
     assert advice(c, n, @audit <> "#money") == []
-    assert [message] = codes(c, :unresolved_pointcut)
-    assert message =~ "cflow"
+    assert [message] = for(m <- codes(c, :unresolved_pointcut), m =~ "AuditAspect", do: m)
+    assert message =~ "(cflow); Spring never runs such advice"
+  end
+
+  describe "an imported aspect that extends an abstract one" do
+    # The targets of an advice method in the report package, with whether
+    # the link is heuristic.
+    defp report(advice) do
+      {c, n} = analyze()
+
+      for {{from, to}, a} <- intercepts(c, n), String.starts_with?(from, @report <> advice) do
+        {String.replace_prefix(to, @report, ""), a["heuristic"] == true}
+      end
+      |> Enum.sort()
+    end
+
+    test "has the advice it inherits, with its own pointcut" do
+      assert report("EntryAspect#enter") == [
+               {"ReportService#export(Ljava/lang/Object;)V", false},
+               {"ReportService$Part", false}
+             ]
+    end
+
+    test "links as possible what an argument, a bean name or a library decides" do
+      assert report("ReportAspect#text") == [
+               {"ReportService#export(Ljava/lang/Object;)V", true},
+               {"ReportService$Part", false}
+             ]
+
+      assert report("ReportAspect#library") == [
+               {"ReportService#export(Ljava/lang/Object;)V", true},
+               {"ReportService#titles()Ljava/util/List;", true},
+               {"ReportService$Part", true}
+             ]
+
+      assert report("ReportAspect#named") == [
+               {"ReportService#export(Ljava/lang/Object;)V", true},
+               {"ReportService#titles()Ljava/util/List;", false}
+             ]
+
+      {c, _} = analyze()
+      assert [message] = for(m <- codes(c, :unresolved_pointcut), m =~ "ReportAspect", do: m)
+      assert message =~ "unknown pointcut com.library.Pointcuts.known"
+      assert message =~ "linked as possible"
+    end
+
+    test "asks for declared exceptions and the name of a nested bean" do
+      assert report("ReportAspect#risky") == [
+               {"ReportService#export(Ljava/lang/Object;)V", false}
+             ]
+
+      assert report("ReportAspect#part") == [{"ReportService$Part", false}]
+    end
   end
 
   test "advisor beans and XML <aop:config> warn that they are not read yet" do
@@ -148,13 +200,13 @@ defmodule SdmapSpring.AopTest do
 
     {c, n} = analyze(elements)
     assert intercepts(c, n) == %{}
-    assert length(codes(c, :aspect_not_enabled)) == 2
+    assert length(codes(c, :aspect_not_enabled)) == 4
   end
 
   test "spring.aop.auto=false switches AOP off" do
     {c, n} = with_properties("spring.aop.auto=false\n")
     assert intercepts(c, n) == %{}
-    assert length(codes(c, :aspect_not_enabled)) == 2
+    assert length(codes(c, :aspect_not_enabled)) == 4
   end
 
   describe "an aspect in a module, without a switch of its own," do
@@ -180,7 +232,7 @@ defmodule SdmapSpring.AopTest do
     test "stays off if the application does not bundle the module, or switches AOP off" do
       for {c, n} <- [as_module(fn _ -> [] end), as_module(&[&1], "spring.aop.auto=false\n")] do
         assert intercepts(c, n) == %{}
-        assert length(codes(c, :aspect_not_enabled)) == 2
+        assert length(codes(c, :aspect_not_enabled)) == 4
       end
     end
   end

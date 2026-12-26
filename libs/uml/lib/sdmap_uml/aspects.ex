@@ -16,7 +16,9 @@ defmodule SdmapUml.Aspects do
   A frame has a label, which names the code that runs (`«concern»` for an
   interceptor that a framework provides, `Class.method` for code), a
   kind (`"framework"` or `"code"`) and a detail: its phase and the
-  settings of the link, such as `around · propagation requires_new`.
+  settings of the link, such as `around · propagation requires_new`. Where
+  only the run decides whether the code intercepts (a `heuristic` link), the
+  label says so: `AuditAspect.check (possible)`.
 
   Methods of one class that intercept the same place with the same stage,
   mechanism and pattern (such as `preHandle` and `afterCompletion` of a
@@ -72,9 +74,11 @@ defmodule SdmapUml.Aspects do
       end
 
     detail = [phase(a) | settings(a)] |> Enum.join(" · ")
-    json = [label, (framework? && "framework") || "code", detail]
+    json = [label <> possible(a), (framework? && "framework") || "code", detail]
     %{link: link, class: class, method: method, json: json}
   end
+
+  defp possible(attributes), do: if(attributes["heuristic"] == true, do: " (possible)", else: "")
 
   @doc "Whether an element is an interceptor that a framework provides."
   @spec framework?(SdmapSdk.Element.t() | nil) :: boolean()
@@ -158,8 +162,13 @@ defmodule SdmapUml.Aspects do
 
   defp merged(%{class: {_, class}, json: [_, kind, _], link: %{attributes: a}}, all) do
     all = Enum.sort_by(all, &{Map.get(@phases, phase(&1.link.attributes), 9), &1.json})
-    phases = Enum.map(all, &"#{&1.method} #{phase(&1.link.attributes)}")
-    %{json: [class, kind, Enum.join(phases ++ settings(a), " · ")], entries: all}
+    label = if Enum.all?(all, &(possible(&1.link.attributes) != "")), do: possible(a), else: ""
+
+    phases =
+      for %{method: method, link: %{attributes: a}} <- all,
+          do: method <> if(label == "", do: possible(a), else: "") <> " " <> phase(a)
+
+    %{json: [class <> label, kind, Enum.join(phases ++ settings(a), " · ")], entries: all}
   end
 
   @typedoc """

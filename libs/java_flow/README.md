@@ -30,6 +30,9 @@ Each site is a place where the object is passed: the method, the line of
 its call, the class of the object (`nil` if the code does not tell) and
 whether that is sure.
 
+`SdmapJavaFlow.Types` tells the super types, sub-types, annotations and
+methods of each type.
+
 `SdmapJavaFlow.Texts` follows texts in the same ways, such as a URL, a
 statement or a path, and puts together the parts that other methods
 decide. It reads them from the class files, since the map keeps no long

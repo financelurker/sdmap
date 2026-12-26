@@ -10,9 +10,22 @@ Software Documentation Map plugins that read aspects: Spring AOP now,
 AspectJ weaving later. `SdmapAspectJ.Pointcut` reads an expression such as
 `execution(* com.shop..*Service.*(..)) && !bean(*Admin*)` and checks it
 against the execution of a method: `:yes`, `:no`, `:maybe` (the outcome
-depends on the run, as for `args`, `this` or `target`) or
-`{:unresolved, reason}` (`cflow`, `if()`, designators that Spring AOP
-does not support, unknown or cyclic named pointcuts). It never guesses.
+depends on the run, as `args(String)` for an `Object`), `{:maybe, reason}`
+or `{:unresolved, reason}` (a part such as an unknown named pointcut
+cannot be decided, and the rest limits what is selected, or not). It never
+guesses. `SdmapAspectJ.TypePattern` reads the type patterns in it, such as
+`@Service com.shop..*+`; the caller tells what it knows about types.
+
+```elixir
+{:ok, pointcut} = SdmapAspectJ.Pointcut.parse("within(com.shop..*) && args(String)")
+prepared = SdmapAspectJ.Pointcut.prepare(pointcut, %{package: "com.shop.aspect"})
+in_class = SdmapAspectJ.Pointcut.on_class(prepared, "com.shop.Orders", "orders", lookup)
+SdmapAspectJ.Pointcut.match(in_class, SdmapAspectJ.Pointcut.method(method))
+#=> :maybe
+```
+
+The outcomes are those of Spring AOP. `test/fixtures/spring-pointcuts.json`
+holds pointcuts with the methods for which Spring ran each of them.
 
 The input is untrusted: expressions are only parsed, never executed, and
 limited in length and depth.

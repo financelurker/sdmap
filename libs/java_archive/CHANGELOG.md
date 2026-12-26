@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Jdk`: the super types of common types of the JDK, such
+  as `Integer` and `List`. `ClassFile.parse/2` reads the exceptions that a
+  method declares (`throws`), and `Exceptions.super/1` gives the super
+  class of a common exception.
 - `SdmapJavaArchive.Objects.mark/1` names the objects in lists, maps,
   streams, `AtomicReference` and `CompletableFuture`, in variables and in
   private fields, of static fields, and those that `Objects.requireNonNull`
