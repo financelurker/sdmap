@@ -169,6 +169,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An analyzer that finds an element without a name is reported with the key
+  of the element and its result left out. It ended the whole run.
 - The condition of a step no longer names a check that only throws or ends
   the program in place of the condition the step has: after
   `if (x < 0) throw …`, a call under `if (express)` runs `if express`, not

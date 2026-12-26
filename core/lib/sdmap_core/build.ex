@@ -965,6 +965,13 @@ defmodule SdmapCore.Build do
              "an element id does not match its type, source and key",
              loc
            ),
+         nameless = for(e <- c.elements, e.name in [nil, ""], do: inspect(e.key)),
+         :ok <-
+           check(
+             nameless == [],
+             "elements without a name: #{nameless |> Enum.sort() |> Enum.take(5) |> Enum.join(", ")}",
+             loc
+           ),
          :ok <-
            check(
              Enum.all?(c.elements, &MapSet.member?(source_ids, &1.source)),

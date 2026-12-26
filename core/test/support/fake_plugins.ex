@@ -199,8 +199,16 @@ defmodule SdmapCore.Test.Enricher do
   def validate_options(_), do: :ok
 
   # Enriches every class the fake analyzer found. The option "case" asks
-  # for an invalid enrichment.
+  # for an invalid enrichment, or for elements without a name.
   @impl true
+  def analyze(%{options: %{"case" => "nameless"}} = input) do
+    elements =
+      for %{type: "unit"} = e <- input.elements,
+          do: SdmapSdk.Element.new("unit", e.source, e.key <> "$", name: "")
+
+    {:ok, %Contribution{elements: elements}}
+  end
+
   def analyze(input) do
     classes = for e <- input.elements, e.type == "unit", do: e
     {:ok, %Contribution{enrichments: enrichments(input.options["case"], classes)}}

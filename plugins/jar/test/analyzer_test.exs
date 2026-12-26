@@ -757,6 +757,33 @@ defmodule SdmapJar.AnalyzerTest do
            ]
   end
 
+  test "a class whose name ends with $ stands next to the class of the same name" do
+    # As Scala compiles `class Order` and `object Order`, each with a
+    # `class Line` and an `object Line` in the object.
+    names = ~w(Order Order$ Order$Line Order$Line$ Order$$anon$1 Main$)
+    jar = zip(for n <- names, do: {"shop/#{n}.class", empty_class("shop/#{n}")})
+    {:ok, c} = Analyzer.analyze(input(jar))
+    keys = Map.new(c.elements, &{&1.id, &1.key})
+
+    assert for(%{type: "unit"} = e <- c.elements, do: {e.key, e.name, keys[e.parent]})
+           |> Enum.sort() == [
+             {"shop.Main$", "Main$", "shop"},
+             {"shop.Order", "Order", "shop"},
+             {"shop.Order$", "Order$", "shop"},
+             {"shop.Order$$anon$1", "anon$1", "shop.Order$"},
+             {"shop.Order$Line", "Line", "shop.Order"},
+             {"shop.Order$Line$", "Line$", "shop.Order"}
+           ]
+  end
+
+  # The class file of a public class without members.
+  defp empty_class(name) do
+    utf8 = &<<1, byte_size(&1)::16, &1::binary>>
+    pool = [<<7, 2::16>>, utf8.(name), <<7, 4::16>>, utf8.("java/lang/Object")]
+    header = <<0xCAFEBABE::32, 0::16, 61::16, 5::16>>
+    IO.iodata_to_binary([header, pool, <<0x21::16, 1::16, 3::16, 0::16, 0::16, 0::16, 0::16>>])
+  end
+
   test "marks no lambda body as dispatched, and links bridges to the method they call" do
     {:ok, c} = Analyzer.analyze(input(File.read!(@dispatch)))
     calls = calls_by_key(c)

@@ -282,6 +282,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An application with a Scala class and object of the same name can be
+  built. The object (`Order$`) got an empty name, which ended the run. It
+  now stands next to the class, not in it.
 - `try (var r = open())` no longer shows the condition `r != null` that javac
   adds before `close()`: the source does not have it.
 - The parameters of a lambda or method reference that a method of the JDK
