@@ -205,7 +205,7 @@ defmodule SdmapHtmlAnalyzer.Analyzer do
     by_id = Map.new(input.elements, &{&1.id, &1})
     {dialects, dialect_warnings} = SdmapSdk.Dialect.order(input.dialects)
     dialects = Enum.filter(dialects, fn {m, _} -> m.language() == "html" end)
-    context = Context.new(input.elements, input.links)
+    context = SdmapSdk.Dialect.prepare(dialects, Context.new(input.elements, input.links))
     namespaces = namespaces(input)
 
     documents = documents(input.elements, exclude, by_id)

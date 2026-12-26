@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Dialects are asked whether they apply, and prepare, once for all pages
+  instead of for each page.
 - The analyzer reads the HTML files that any analyzer reports (`template`
   and `resource_file` with the media type `text/html`) through their
   source, and knows no packaging: it no longer requires `jar` and reads

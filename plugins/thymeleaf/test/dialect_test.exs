@@ -40,6 +40,12 @@ defmodule SdmapThymeleaf.DialectTest do
     }
   end
 
+  # A context as the dialect gets it.
+  defp prepared(elements) do
+    context = Context.new(elements, [], @options)
+    %{context | prepared: Dialect.prepare(context)}
+  end
+
   defp templates do
     for {@root <> key, _} <- files(), String.ends_with?(key, ".html"), do: key
   end
@@ -194,7 +200,7 @@ defmodule SdmapThymeleaf.DialectTest do
     end
 
     test "templates are read with /> closing every element" do
-      c = Context.new([], [])
+      c = prepared([])
       assert Dialect.self_closing?("templates/owners/x.html", c)
       refute Dialect.self_closing?("static/x.html", c)
 
@@ -207,7 +213,7 @@ defmodule SdmapThymeleaf.DialectTest do
       t =
         SdmapSdk.Element.new("template", "app", "views/x.html", attributes: %{"view_name" => "x"})
 
-      assert Dialect.self_closing?("views/x.html", Context.new([t], []))
+      assert Dialect.self_closing?("views/x.html", prepared([t]))
     end
 
     test "a fragment's template is found by its view name in the map" do
@@ -227,7 +233,7 @@ defmodule SdmapThymeleaf.DialectTest do
       {[{"thymeleaf", r}], []} = SdmapSdk.Dialect.run([{Dialect, @options}], doc, context)
       assert [%Include{document: "views/fragments/nav.html", fragment: "nav"}] = r.includes
 
-      {:ok, tree, []} = Dialect.expand(doc, %{context | options: @options})
+      {:ok, tree, []} = Dialect.expand(doc, prepared(templates))
 
       assert [%SdmapHtml.Element{origin: "BOOT-INF/classes/views/fragments/nav.html"}] =
                SdmapHtml.Tree.elements(%{doc.tree | children: tree.children}, "nav")
@@ -353,8 +359,7 @@ defmodule SdmapThymeleaf.DialectTest do
     """
 
     defp expanded(key, files) do
-      context = %{Context.new([], []) | options: @options}
-      {:ok, tree, diagnostics} = Dialect.expand(document(key, files), context)
+      {:ok, tree, diagnostics} = Dialect.expand(document(key, files), prepared([]))
       {%{document(key, files) | tree: tree}, diagnostics}
     end
 

@@ -41,6 +41,14 @@ defmodule SdmapSdk.Dialect do
   not see the results of the others, so the order never changes what a
   dialect finds; it only fixes the order of what the base analyzer gets.
 
+  ## Preparing
+
+  A dialect is called for each document. What it needs of the map for
+  every document, such as the templates by name, it builds once in
+  `c:prepare/1` and looks up in the context's `prepared`. Going through the
+  elements or links of the context for each document would make the run
+  time grow with the documents times the size of the map.
+
   ## Rules
 
   Like an analyzer, a dialect is a pure function of its input. It MUST NOT
@@ -96,6 +104,16 @@ defmodule SdmapSdk.Dialect do
   """
   @callback applies?(Context.t()) :: boolean()
 
+  @doc """
+  Builds what the dialect needs of the context for every document, such as
+  an index of the elements it looks up. Its other callbacks, except
+  `c:applies?/1`, get it as the context's `prepared`. It is called once for
+  all documents, and only if the dialect applies. It MUST be a pure
+  function of the context. Processes that analyze documents at the same
+  time each get a copy, so it should hold ids rather than elements.
+  """
+  @callback prepare(Context.t()) :: term()
+
   @doc "Analyzes one document and returns what the dialect recognized."
   @callback analyze(Document.t(), Context.t()) ::
               {:ok, Result.t()} | {:error, Diagnostic.t()}
@@ -123,7 +141,7 @@ defmodule SdmapSdk.Dialect do
   @callback expand(Document.t(), Context.t()) ::
               {:ok, tree(), [SdmapSdk.Dialect.UiDiagnostic.t()]}
 
-  @optional_callbacks applies?: 1, self_closing?: 2, expand: 2
+  @optional_callbacks applies?: 1, prepare: 1, self_closing?: 2, expand: 2
 
   @prefix ~r/^[a-z][a-z0-9_.:-]*[:-]$/
 
@@ -187,13 +205,45 @@ defmodule SdmapSdk.Dialect do
   end
 
   @doc """
+  Asks each dialect once whether it applies, lets those that do prepare
+  (`c:prepare/1`), and returns the context with what they answered. A base
+  analyzer calls it once, before its first document, and hands the
+  context to `run/3`, `expand/3` and `self_closing?/4`; for a dialect that
+  is not prepared, these do it themselves, on every call.
+  """
+  @spec prepare([entry()], Context.t()) :: Context.t()
+  def prepare(entries, %Context{} = context) do
+    prepared =
+      for {m, options} = entry <- entries, not is_map_key(context.dialects, entry) do
+        own = %{context | options: options || %{}}
+        {entry, guarded(fn -> if applies?(m, own), do: {:applies, prepared(m, own)} end)}
+      end
+
+    %{context | dialects: Map.merge(context.dialects, Map.new(prepared))}
+  end
+
+  defp prepared(m, context),
+    do: if(function_exported?(m, :prepare, 1), do: m.prepare(context))
+
+  # The context as a dialect gets it, `nil` if it does not apply.
+  defp own_context({_, options} = entry, context) do
+    case context.dialects[entry] do
+      {:ok, {:applies, prepared}} ->
+        {:ok, %{context | options: options || %{}, prepared: prepared}}
+
+      other ->
+        other
+    end
+  end
+
+  @doc """
   Runs the dialects of `document`'s language that apply on it, in their
   fixed order (`order/1`), and returns `{results, warnings}`: one
   `{type, result}` per dialect that ran, with its result sorted
   (`SdmapSdk.Dialect.Result.sort/1`), and the warnings of the run.
 
   The context's `options` are set to each dialect's own. A dialect whose
-  `applies?/1` or `analyze/2` raises or exits, or whose `analyze/2`
+  `applies?/1`, `prepare/1` or `analyze/2` raises or exits, or whose `analyze/2`
   returns an error or something other than a result, is reported as
   `:dialect_failed` with the document's location and left out for this
   document; the others still run. Warnings of the dialects
@@ -203,11 +253,12 @@ defmodule SdmapSdk.Dialect do
           {[{String.t(), Result.t()}], [Diagnostic.t()]}
   def run(entries, %Document{} = document, %Context{} = context) do
     {ordered, _} = order(entries)
+    entries = Enum.filter(ordered, fn {m, _} -> m.language() == document.language end)
+    context = prepare(entries, context)
 
-    ordered
-    |> Enum.filter(fn {m, _} -> m.language() == document.language end)
-    |> Enum.reduce({[], []}, fn {m, options}, acc ->
-      step(m, document, %{context | options: options}, acc)
+    entries
+    |> Enum.reduce({[], []}, fn {m, _} = entry, acc ->
+      step(m, document, own_context(entry, context), acc)
     end)
     |> then(fn {results, warnings} -> {Enum.reverse(results), Enum.reverse(warnings)} end)
   end
@@ -219,15 +270,16 @@ defmodule SdmapSdk.Dialect do
   """
   @spec self_closing?([entry()], String.t(), String.t(), Context.t()) :: boolean()
   def self_closing?(entries, language, key, %Context{} = context) do
-    Enum.any?(entries, fn {m, options} ->
-      Code.ensure_loaded(m)
+    entries = implementing(entries, language, :self_closing?)
+    context = prepare(entries, context)
 
-      context = %{context | options: options || %{}}
-
-      m.language() == language and function_exported?(m, :self_closing?, 2) and
-        guarded(fn -> applies?(m, context) and m.self_closing?(key, context) end) == {:ok, true}
-    end)
+    Enum.any?(entries, fn {m, _} = entry -> closes?(m, key, own_context(entry, context)) end)
   end
+
+  defp closes?(m, key, {:ok, %Context{} = context}),
+    do: guarded(fn -> m.self_closing?(key, context) end) == {:ok, true}
+
+  defp closes?(_m, _key, _skipped_or_failed), do: false
 
   @doc """
   Lets the dialects of `document`'s language that apply and implement
@@ -241,23 +293,31 @@ defmodule SdmapSdk.Dialect do
           {Document.t(), [{String.t(), [SdmapSdk.Dialect.UiDiagnostic.t()]}], [Diagnostic.t()]}
   def expand(entries, %Document{} = document, %Context{} = context) do
     {ordered, _} = order(entries)
+    entries = implementing(ordered, document.language, :expand)
+    context = prepare(entries, context)
 
-    ordered
-    |> Enum.filter(fn {m, _} ->
-      Code.ensure_loaded(m)
-      m.language() == document.language and function_exported?(m, :expand, 2)
-    end)
-    |> Enum.reduce({document, [], []}, fn {m, options}, acc ->
-      expand_step(m, %{context | options: options}, acc)
+    entries
+    |> Enum.reduce({document, [], []}, fn {m, _} = entry, acc ->
+      expand_step(m, own_context(entry, context), acc)
     end)
     |> then(fn {doc, found, warnings} -> {doc, Enum.reverse(found), Enum.reverse(warnings)} end)
   end
 
-  defp expand_step(m, context, {doc, found, warnings}) do
-    case guarded(fn -> applies?(m, context) and m.expand(doc, context) end) do
-      {:ok, false} ->
-        {doc, found, warnings}
+  # The dialects of the language with the optional callback of two arguments.
+  defp implementing(entries, language, callback) do
+    Enum.filter(entries, fn {m, _} ->
+      Code.ensure_loaded(m)
+      m.language() == language and function_exported?(m, callback, 2)
+    end)
+  end
 
+  defp expand_step(_m, {:ok, nil}, acc), do: acc
+
+  defp expand_step(m, {:error, reason}, {doc, found, warnings}),
+    do: {doc, found, [failed(m, doc, reason) | warnings]}
+
+  defp expand_step(m, {:ok, context}, {doc, found, warnings}) do
+    case guarded(fn -> m.expand(doc, context) end) do
       {:ok, {:ok, tree, ds}} when is_list(ds) ->
         {%{doc | tree: tree}, [{m.type(), ds} | found], warnings}
 
@@ -269,13 +329,11 @@ defmodule SdmapSdk.Dialect do
     end
   end
 
-  defp step(m, document, context, {results, warnings} = acc) do
-    case guarded(fn -> applies?(m, context) end) do
-      {:ok, true} -> analyze(m, document, context, acc)
-      {:ok, _} -> acc
-      {:error, reason} -> {results, [failed(m, document, reason) | warnings]}
-    end
-  end
+  defp step(m, document, {:ok, %Context{} = context}, acc), do: analyze(m, document, context, acc)
+  defp step(_m, _document, {:ok, nil}, acc), do: acc
+
+  defp step(m, document, {:error, reason}, {results, warnings}),
+    do: {results, [failed(m, document, reason) | warnings]}
 
   defp applies?(m, context) do
     Code.ensure_loaded(m)

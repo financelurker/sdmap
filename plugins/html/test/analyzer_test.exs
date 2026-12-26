@@ -1068,6 +1068,29 @@ defmodule SdmapHtmlAnalyzer.AnalyzerTest do
       refute Enum.any?(unknown, fn {_, name} -> String.starts_with?(name, "th:") end)
     end
 
+    test "a dialect prepares once for all pages" do
+      defmodule Preparing do
+        @moduledoc false
+        @behaviour SdmapSdk.Dialect
+        def type, do: "preparing"
+        def sdk_version, do: "0.1.0"
+        def language, do: "html"
+        def prefixes, do: []
+        def validate_options(_), do: :ok
+        def prepare(context), do: send(self(), {:prepared, length(context.elements)})
+
+        def analyze(_, context),
+          do: {:ok, send(self(), {:page, context.prepared}) && %SdmapSdk.Dialect.Result{}}
+      end
+
+      input = input(dialects: [{Preparing, %{}}])
+      prepared = {:prepared, length(input.elements)}
+      analyze(input)
+      assert_received ^prepared
+      refute_received {:prepared, _}
+      for _ <- 1..2, do: assert_received({:page, ^prepared})
+    end
+
     test "dialects of other languages are not run" do
       defmodule Js do
         @moduledoc false
