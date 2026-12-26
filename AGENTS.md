@@ -54,6 +54,10 @@ CLI bundles plugins and libraries. Siblings are declared with
   not the same lines), move it to a library that both may depend on, in a
   pull request of its own with byte-identical output, and pass in what
   differs. If the steps differ, keep them apart and say why.
+- Which of many patterns meet which of many addresses (paths, topics,
+  routing keys) is asked of `SdmapSpec.PatternPairs`, not by comparing each
+  with each. A new technology with patterns only says how its addresses are
+  written as segments and wildcards (`SdmapSpec.Pattern`).
 - Run time and output size grow at most (near-)linearly with the input.
   Prefer a lookup in an index or a result computed once; avoid comparing all
   pairs, a search or a rebuilt index per element, and appending to the end of

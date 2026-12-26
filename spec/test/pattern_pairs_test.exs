@@ -62,6 +62,36 @@ defmodule SdmapSpec.PatternPairsTest do
     end
   end
 
+  property "between two lists, the pairs are those of each two addresses" do
+    check all(
+            {technology, address} <- member_of([{"http", http()}, {"file", file()}]),
+            as <- list_of(address, max_length: 20),
+            bs <- list_of(address, max_length: 20)
+          ) do
+      assert PatternPairs.between(technology, as, bs) == each_with_each(technology, as, bs)
+      assert PatternPairs.between(technology, bs, as) == each_with_each(technology, bs, as)
+    end
+  end
+
+  test "between two lists, all are compared where the search gives up" do
+    {as, bs} = 150 |> crossing() |> Enum.map(fn {_, [address]} -> address end) |> Enum.split(150)
+    as = ["GET /a200/x/p/y/d200" | as]
+    assert PatternPairs.find("http", rows(as ++ bs)) == :too_many
+    assert PatternPairs.between("http", as, bs) == each_with_each("http", as, bs)
+
+    assert {"GET /a200/x/p/y/d200", "GET /a200/{}/p/{}/d200"} in PatternPairs.between(
+             "http",
+             as,
+             bs ++ ["GET /a200/{}/p/{}/d200"]
+           )
+  end
+
+  defp each_with_each(technology, as, bs) do
+    Enum.sort(
+      for a <- Enum.uniq(as), b <- Enum.uniq(bs), Pattern.overlap(technology, a, b), do: {a, b}
+    )
+  end
+
   test "an address without a method, and other technologies, meet nothing" do
     assert PatternPairs.find("http", rows(["/a", "/a", "GET /a"])) == {:ok, []}
     assert PatternPairs.find("kafka", rows(["orders", "orders"])) == {:ok, []}
