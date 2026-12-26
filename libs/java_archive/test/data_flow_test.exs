@@ -5,7 +5,7 @@ defmodule SdmapJavaArchive.DataFlowTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmapJavaArchive.{ClassFile, DataFlow, Zip}
+  alias SdmapJavaArchive.{ClassFile, DataFlow, Objects, Zip}
 
   # Classes built by javac from test/fixtures/control-flow/src (build.sh).
   @jar Path.expand("fixtures/control-flow/control-flow.jar", __DIR__)
@@ -157,19 +157,34 @@ defmodule SdmapJavaArchive.DataFlowTest do
            ]
   end
 
-  test "the objects in a collection that nothing changes" do
-    results =
-      for %{name: name, control_flow: %{"nodes" => nodes}} <- parsed("Taken").methods,
+  # The class with the objects in its containers, and those that each call
+  # to the JDK names: by class, or a static field.
+  defp objects(name) do
+    [class | _] = Objects.mark(for n <- [name, "Owner", "NotFound"], do: parsed(n))
+
+    calls =
+      for %{name: name, control_flow: %{"nodes" => nodes}} <- class.methods,
           %{"objects" => values, "method" => "java.util." <> key} <- nodes do
         [call, _] = String.split(key, "(", parts: 2)
-        {name, call, for(%{"node" => i} <- values, do: Enum.at(nodes, i)["class"])}
+
+        objects =
+          for v <- values,
+              do: v["class"] || v["static"] || Enum.at(nodes, v["node"])["class"]
+
+        {name, call |> String.split(".") |> List.last(), objects}
       end
+
+    {class, calls}
+  end
+
+  test "the objects in a collection that a method makes" do
+    {_, results} = objects("Taken")
 
     [owner, _] = both = ["io.sdmap.flow.Owner", "io.sdmap.flow.NotFound"]
     one = [owner]
 
-    # Not: a list that may change, an unknown element, an array from
-    # elsewhere, a `map` that returns something else, constants.
+    # Not: an unknown element, an array from elsewhere, a `map` that
+    # returns something else, constants.
     assert results == [
              {"loop", "List#of", both},
              {"loop", "List#iterator", both},
@@ -183,8 +198,49 @@ defmodule SdmapJavaArchive.DataFlowTest do
              {"orThrow", "Optional#ofNullable", one},
              {"orThrow", "Optional#orElseThrow", one},
              {"changeable", "List#of", one},
+             {"changeable", "List#get", one},
              {"changed", "Optional#of", one}
            ]
+  end
+
+  test "the objects in containers and fields that only the code in sight fills" do
+    {class, results} = objects("Held")
+    [owner, not_found] = both = ["io.sdmap.flow.Owner", "io.sdmap.flow.NotFound"]
+
+    # Not: what other code gets (`shown`, `handedOn`, `lostInCatch`), may
+    # change (`addedByLibrary`, `throughView`) or puts there (`unknown`).
+    assert results == [
+             {"fromField", "List#get", Enum.sort(both)},
+             {"fromMap", "Map#get", [owner]},
+             {"list", "List#of", [not_found]},
+             {"list", "List#get", both},
+             {"made", "Map#computeIfAbsent", [not_found]},
+             {"reference", "AtomicReference#get", [owner]},
+             {"later", "CompletableFuture#supplyAsync", [owner]},
+             {"later", "CompletableFuture#join", [owner]},
+             {"supplied", "Supplier#get", [owner]},
+             {"checked", "Objects#requireNonNull", ["io.sdmap.flow.Held#SINGLE"]}
+           ]
+
+    assert for(%{objects: objects} = f <- class.fields, do: {f.name, objects}) == [
+             {"SINGLE", [owner]},
+             {"EITHER", Enum.sort(both)},
+             {"byName", [owner]},
+             {"filled", Enum.sort(both)}
+           ]
+  end
+
+  test "the elements of an array that only its method fills" do
+    returned = fn name ->
+      m = Enum.find(parsed("Held").methods, &(&1.name == name))
+      for %{"kind" => "return"} = n <- m.control_flow["nodes"], do: n["value"]
+    end
+
+    assert [%{"one_of" => [%{"node" => _}, %{"node" => _}]}, %{"constant" => "null"}] =
+             returned.("array")
+
+    assert returned.("changedArray") == [nil]
+    assert returned.("handedArray") == [nil]
   end
 
   test "the value a method stores in a field" do

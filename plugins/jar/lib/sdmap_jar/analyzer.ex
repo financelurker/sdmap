@@ -114,7 +114,7 @@ defmodule SdmapJar.Analyzer do
 
   alias SdmapJar.{Across, Files, Handed, Kept, Lambdas}
   alias SdmapJavaArchive.{Chains, ClassFile, Creation, Descriptor, Endings}
-  alias SdmapJavaArchive.{Hierarchy, Implied, Properties, Reflection, Switches, Zip}
+  alias SdmapJavaArchive.{Hierarchy, Implied, Objects, Properties, Reflection, Switches, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
 
@@ -815,11 +815,10 @@ defmodule SdmapJar.Analyzer do
       end)
 
     constants = enum_constants(classes)
+    {classes, resolved, method_calls, hierarchy} = resolve_calls(classes, hierarchy, services)
 
     class_elements =
       Map.new(classes, &{&1.name, class_element(source, &1, by_name, packages, constants)})
-
-    {classes, resolved, method_calls, hierarchy} = resolve_calls(classes, hierarchy, services)
 
     class_elements =
       Map.merge(class_elements, external_elements(source, resolved, hierarchy, bundled))
@@ -1174,6 +1173,7 @@ defmodule SdmapJar.Analyzer do
       |> Switches.name()
       |> Endings.apply(resolved, hierarchy)
       |> Reflection.resolve(services)
+      |> Objects.mark()
       |> Implied.mark(resolved, hierarchy)
 
     method_calls =
@@ -1375,7 +1375,8 @@ defmodule SdmapJar.Analyzer do
       "type" => type,
       "generic_type" => if(field.signature != type, do: field.signature),
       "access" => field.access,
-      "annotations" => field.annotations
+      "annotations" => field.annotations,
+      "objects" => field[:objects]
     })
   end
 

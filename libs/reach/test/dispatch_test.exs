@@ -587,6 +587,12 @@ defmodule SdmapReach.DispatchTest do
       "annotations" => options[:annotations] || []
     }
 
+    field =
+      Map.merge(
+        field,
+        Map.new(Keyword.take(options, [:objects]), fn {_, v} -> {"objects", v} end)
+      )
+
     app = class("x.App", %{"fields" => [field]})
     creates = for c <- [a, b], do: %{"kind" => "create", "class" => c.key}
 
@@ -601,7 +607,8 @@ defmodule SdmapReach.DispatchTest do
 
     make = code.("make", [%{"kind" => "return", "value" => options[:returned]}])
     call = %{"kind" => "call", "method" => run.key, "dispatch" => true, "on" => on}
-    go = code.("go", [%{"kind" => "call", "method" => make.key}, call])
+    make_call = Map.merge(%{"kind" => "call", "method" => make.key}, options[:call] || %{})
+    go = code.("go", [make_call, call])
     elements = [port, a, b, app, run, make, code.("<init>", writes), go | impls]
     index = Dispatch.index(elements, [], %{run.id => impls})
 
@@ -642,6 +649,28 @@ defmodule SdmapReach.DispatchTest do
     assert made(on, written: @made_a, access: ["protected"]) == both
     assert made(on, written: @made_a, annotations: ["x.Inject"]) == both
     assert made(on, written: @made_a, cut: "go") == both
+  end
+
+  test "a call on what a field is known to hold runs for those classes" do
+    both = ["x.A", "x.B"]
+    static = %{"static" => "x.App#port"}
+    assert made(static, objects: ["x.A"], access: ["static"]) == ["x.A"]
+    assert made(static, objects: both, access: ["static"]) == both
+    # A class outside the map, a type with classes below it, no such field.
+    assert made(static, objects: ["y.C"], access: ["static"]) == both
+    assert made(static, access: ["static"]) == both
+    assert made(%{"static" => "x.App#none"}, objects: ["x.A"]) == both
+
+    # A collection in a private field, and one taken from it by a call.
+    assert made(on_field("port"), objects: ["x.A"]) == ["x.A"]
+    assert made(@result, call: %{"objects" => [static]}, objects: ["x.B"]) == ["x.B"]
+  end
+
+  test "a call on a parameter that a method only hands back runs for what it gets" do
+    passed = &made(@result, returned: %{"parameter" => 0}, call: %{"from" => [&1]})
+    assert passed.(@made_a) == ["x.A"]
+    assert passed.(%{"one_of" => [@made_a, @made_b]}) == ["x.A", "x.B"]
+    assert passed.(nil) == ["x.A", "x.B"]
   end
 
   # Classes A and B implement Port.run(); `method` of App, with `options`

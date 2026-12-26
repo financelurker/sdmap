@@ -933,12 +933,12 @@ defmodule SdmapJavaArchive.ControlFlow do
         do: (acc -> Map.put_new(acc, pc, i))
   end
 
-  # The stores to static fields whose value the data flow knows.
+  # The stores to static fields, with `nil` for a value that the data flow
+  # does not know.
   defp with_static(graph, uses, index) do
     static =
       for {_pc, %{static: {class, name}, returns: value}} <- Enum.sort_by(uses, &elem(&1, 0)),
-          value = value(value, index),
-          do: %{"class" => class, "field" => name, "value" => value}
+          do: %{"class" => class, "field" => name, "value" => value(value, index)}
 
     if static == [], do: graph, else: Map.put(graph, "static_writes", static)
   end

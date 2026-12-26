@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- `objects` of a call also names the objects of collections and other
+  containers that change later (`new ArrayList<>()` with `add`), as long
+  as only code in sight fills them. The new optional attribute `objects`
+  of a field of a `unit` lists the classes of the objects that the field,
+  or the collection in it, holds. The schemas do not change.
 - "Calls that Java makes by itself" describes the links with
   `handed: true` to `toString`, `equals`, `hashCode`, `compareTo`, the
   methods of serialization, `getMessage` of a caught exception and static

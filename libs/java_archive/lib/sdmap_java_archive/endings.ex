@@ -380,7 +380,7 @@ defmodule SdmapJavaArchive.Endings do
 
   defp renumbered(i, raw, at) do
     Map.new(elem(raw, i), fn
-      {k, v} when k in ["on", "value", "from", "objects"] -> {k, value(v, at)}
+      {k, v} when k in ["on", "value", "from"] -> {k, value(v, at)}
       kv -> kv
     end)
   end

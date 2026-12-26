@@ -73,7 +73,6 @@ defmodule SdmapJavaArchive.ClassFile do
     Copies,
     Descriptor,
     ModifiedUtf8,
-    Objects,
     Paths,
     Signature,
     TextFlow
@@ -543,8 +542,7 @@ defmodule SdmapJavaArchive.ClassFile do
 
     fields = Enum.map(fields, &field(&1, pool))
 
-    parsed =
-      methods |> Enum.map(&method(&1, pool, bootstrap, name, options)) |> Objects.mark(name)
+    parsed = Enum.map(methods, &method(&1, pool, bootstrap, name, options))
 
     methods = with_paths(parsed, methods, pool, bootstrap, name, paths)
 
