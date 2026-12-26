@@ -95,6 +95,7 @@ defmodule SdmapJar.Handed do
                {node, []} <- kept(node, ctx),
                do: stored(node, ctx)
 
+        {node, new} = implied(node, new)
         new = for {target, how} <- new, target != self, do: {target, how, MapSet.size(seen)}
         {node, {gained ++ new, seen(seen, node, ctx.calls)}}
       end)
@@ -132,6 +133,21 @@ defmodule SdmapJar.Handed do
   end
 
   defp step(node, _ctx), do: {node, []}
+
+  # What Java runs at the node by itself (see `SdmapJavaArchive.Implied`).
+  defp implied(%{"implied" => implied} = node, gained) do
+    new =
+      for {ref, dispatch?} <- implied, do: {ref, if(dispatch?, do: :dispatched, else: :handed)}
+
+    handed = Enum.map(new, &key(elem(&1, 0))) -- [node["method"]]
+    handed = Enum.uniq(handed ++ (node["handed"] || []))
+    node = Map.delete(node, "implied")
+
+    # Java runs them before the call itself.
+    {if(handed == [], do: node, else: Map.put(node, "handed", handed)), new ++ gained}
+  end
+
+  defp implied(node, gained), do: {node, gained}
 
   # Objects that the method creates and passes to one that calls them.
   defp passed(%{"method" => key} = node, objects, ctx) do

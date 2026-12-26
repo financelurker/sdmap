@@ -1386,6 +1386,65 @@ defmodule SdmapJar.AnalyzerTest do
                |> Map.take(["objects"])
     end
 
+    test "what Java runs by itself is linked where it has an effect" do
+      c = handed_app()
+      implied = "io.sdmap.handed.Implied"
+
+      # What a method reaches, without what it calls itself.
+      runs = fn method ->
+        for {to, %{"handed" => true} = a} <- calls_of(c, implied <> "#" <> method),
+            do:
+              {to |> String.replace_prefix(implied <> "$", "") |> String.replace(~r/\(.*/, ""),
+               a["dispatch"] == true}
+      end
+
+      order = "(Lio/sdmap/handed/Implied$Order;)"
+      text = "Ljava/lang/String;"
+
+      # A class below `Order` may override the method, unless the object
+      # is made in sight.
+      assert runs.("joined" <> order <> text) == [{"Order#toString", true}]
+      assert runs.("printed(Ljava/io/PrintStream;)V") == [{"Order#toString", true}]
+
+      assert runs.("known(Ljava/util/Set;Lio/sdmap/handed/Implied$Order;)Z") ==
+               [{"Order#hashCode", true}, {"Order#equals", true}]
+
+      assert runs.("listed" <> order <> "Z") == [{"Order#equals", true}]
+      assert runs.("sorted()V") == [{"Order#compareTo", true}]
+      assert runs.("tree(Ljava/util/Map;)V") == [{"Order#compareTo", false}]
+
+      assert runs.("write(Ljava/io/ObjectOutputStream;)V") == [{"Order#writeObject", false}]
+
+      assert runs.("read(Ljava/io/ObjectInputStream;)Lio/sdmap/handed/Implied$Order;") ==
+               [{"Order#readObject", false}]
+
+      # Only the exception that arrives at the handler.
+      assert runs.("failed(Z)" <> text) == [{"Failed#getMessage", false}]
+
+      # A value in a map is not compared.
+      assert runs.("valued" <> order <> "V") == []
+
+      # A `toString` without an effect and a constant tell nothing.
+      assert runs.("plain(Lio/sdmap/handed/Implied$Item;)" <> text) == []
+      assert runs.("constant()I") == []
+
+      # The first use of a class runs its static code, and that of the
+      # class above it; the class itself is in use already.
+      static = [{"Settings#<clinit>", false}, {"Base#<clinit>", false}]
+      assert runs.("uses()V") == static
+      assert runs.("reads()" <> text) == static
+
+      assert calls_of(c, implied <> "$Settings#twice()V") == [
+               {implied <> "$Settings#touch()V", %{"order" => 0}}
+             ]
+
+      # The node that uses the class first names it.
+      assert node_of(c, implied <> "#uses()V", implied <> "$Settings#touch()V")["handed"] ==
+               [implied <> "$Settings#<clinit>()V", implied <> "$Base#<clinit>()V"]
+
+      refute node_of(c, implied <> "#uses()V", implied <> "$Settings#<init>()V")["handed"]
+    end
+
     defp work?(c, class, method),
       do: Enum.any?(calls_of(c, "#{class}##{method}()V"), &(elem(&1, 0) == class <> "#work()V"))
 

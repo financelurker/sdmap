@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Implied`: the methods that Java runs without a call in
+  the code, such as `toString` for `"" + order`. Calls in control flows
+  name the class that the code casts their result to (`"cast"`), for this
+  module.
 - `SdmapJavaArchive.Reflection`: what calls by reflection run, where the
   code names it. Control flows name the class of a class constant
   (`"class"`), for this module.

@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Methods that Java runs by itself are linked with `handed: true` where
+  they have an effect: `toString` for `"" + order`, `equals`, `hashCode`
+  and `compareTo` in collections, the methods of serialization,
+  `getMessage` of the exceptions that a `catch` gets, and the static
+  initializer of a class that a method uses.
 - Calls by reflection lead to the code that they name with constants:
   `Order.class.getMethod("save").invoke(order)`, `MethodHandle`,
   `Class.forName("a.Order")…newInstance()`, the methods with an annotation,

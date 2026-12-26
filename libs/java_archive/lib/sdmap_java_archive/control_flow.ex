@@ -58,6 +58,8 @@ defmodule SdmapJavaArchive.ControlFlow do
       `"guard"` on the edges out of a decision: `"true"` and `"false"`, or
       `"case 1, 2"` and `"default"` for a switch.
     * `"text"` of a return: the condition, where that is what it returns;
+    * `"cast"` of a call, if any: the class that the code casts its result
+      to, for `SdmapJavaArchive.Implied`;
     * `"static_writes"`, if any: the stores to static fields, which are no
       nodes, each with its `"class"`, `"field"` and `"value"`;
     * `"thrown"`, if any: the `"value"` that each `throw` (its number is
@@ -1008,8 +1010,9 @@ defmodule SdmapJavaArchive.ControlFlow do
     end
   end
 
-  defp with_use(%{"kind" => kind} = n, %{on: on, from: from}, index)
+  defp with_use(%{"kind" => kind} = n, %{on: on, from: from} = use, index)
        when kind in ["call", "create"] and not is_map_key(n, "lambda") do
+    n = if cast = use[:cast], do: Map.put(n, "cast", cast), else: n
     n = if on == nil, do: n, else: Map.put(n, "on", value(on, index))
     if from == [], do: n, else: Map.put(n, "from", Enum.map(from, &value(&1, index)))
   end
