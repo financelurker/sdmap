@@ -40,6 +40,8 @@ defmodule SdmapAspectJ.Advice do
   @join_points ~w(org.aspectj.lang.JoinPoint org.aspectj.lang.ProceedingJoinPoint
                   org.aspectj.lang.JoinPoint$StaticPart)
   @proceeding "org.aspectj.lang.ProceedingJoinPoint"
+  # What the advice of an `aspect` gets from AspectJ's compiler instead.
+  @closure "org.aspectj.runtime.internal.AroundClosure"
 
   @typedoc """
   An advice method of an aspect: when it runs (`phase`), its pointcut as
@@ -117,12 +119,12 @@ defmodule SdmapAspectJ.Advice do
   def proceeds(java, types, advices) do
     asked =
       for %{phase: "around", method: m} <- advices,
-          index = Enum.find_index(parameter_types(m), &(&1 == @proceeding)),
+          index = Enum.find_index(parameter_types(m), &(&1 in [@proceeding, @closure])),
           index != nil,
           uniq: true,
           do: {m, index}
 
-    proceed? = &String.starts_with?(&1, @proceeding <> "#proceed(")
+    proceed? = &String.starts_with?(&1, [@proceeding <> "#proceed(", @closure <> "#run("])
     {outcomes, places} = Reaching.parameters(java, types, asked, proceed?)
     around = Map.new(outcomes, fn {{id, _}, outcome} -> {id, outcome} end)
     {for(a <- advices, do: %{a | proceeds: proceeds(a, around)}), places}
@@ -216,7 +218,7 @@ defmodule SdmapAspectJ.Advice do
     methods =
       for c <- Classes.hierarchy(java, class),
           m <- Classes.methods(java, c),
-          Classes.method_name(m) == method,
+          named?(Classes.method_name(m), method),
           length(parameter_types(m)) == arity,
           do: {c, m}
 
@@ -229,6 +231,11 @@ defmodule SdmapAspectJ.Advice do
       end
     end)
   end
+
+  # AspectJ's compiler names the pointcut `service()` of an `aspect`
+  # `ajc$pointcut$$service$2f3`.
+  defp named?("ajc$pointcut$$" <> name, method), do: String.starts_with?(name, method <> "$")
+  defp named?(name, method), do: name == method
 
   # What a type name may stand for: a class, a nested class (`Outer.Inner`),
   # one of the same package or one nested in the same class.

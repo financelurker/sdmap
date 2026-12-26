@@ -895,6 +895,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An aspect that the compiler of AspectJ wove into the classes no longer
+  gets the warning that `@Aspect` is not switched on.
 - The target of a gRPC channel bean is found if a method returns it.
 - The topic of a Kafka send and the queue of a RabbitMQ send are followed
   through helpers, branches, lambdas, results, fields, collections and

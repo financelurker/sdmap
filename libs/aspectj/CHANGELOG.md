@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapAspectJ.Pointcut.selects/1`: whether a pointcut can select the
+  execution of methods, places within them, or both.
+- `SdmapAspectJ.Advice` reads aspects written in AspectJ's own language
+  (`aspect`), as its compiler leaves them in the class files.
 - `SdmapAspectJ.Advice`: reads the advice of `@Aspect` classes with their
   own, inherited and named pointcuts, whether its code goes on to the
   method, and the join points of methods. It was a part of `sdmap_spring`.

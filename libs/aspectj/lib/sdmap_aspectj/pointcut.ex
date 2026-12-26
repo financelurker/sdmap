@@ -49,8 +49,9 @@ defmodule SdmapAspectJ.Pointcut do
   @max_depth 32
 
   @runtime ~w(cflow cflowbelow if)
-  @aspectj_only ~w(call get set handler initialization preinitialization staticinitialization
-                   adviceexecution withincode lock unlock)
+  @places ~w(call get set handler initialization preinitialization staticinitialization
+             adviceexecution lock unlock)
+  @aspectj_only ["withincode" | @places]
   @max_parts 10_000
   @above_arrays ~w(java.lang.Object java.lang.Cloneable java.io.Serializable)
   @modifiers ~w(public protected private static final synchronized native abstract
@@ -524,6 +525,37 @@ defmodule SdmapAspectJ.Pointcut do
 
   def uses?(prepared, :throws),
     do: Enum.any?(leaves(prepared.tree), &match?({:execution, %{throws: [_ | _]}}, &1))
+
+  @doc """
+  Which join points a pointcut can select, by its designators: only the
+  `:execution` of methods, only places `:within` them (such as those of
+  `call` or `get`), or `:any`, as `@annotation` alone does.
+
+      iex> {:ok, pointcut} = SdmapAspectJ.Pointcut.parse("call(* *.pay(..)) && within(com.shop..*)")
+      iex> pointcut |> SdmapAspectJ.Pointcut.prepare() |> SdmapAspectJ.Pointcut.selects()
+      :within
+  """
+  @spec selects(prepared()) :: :execution | :within | :any
+  def selects(prepared) do
+    case kinds(prepared.tree) do
+      {true, false} -> :execution
+      {false, true} -> :within
+      _ -> :any
+    end
+  end
+
+  # Whether it can select executions, and whether other places.
+  defp kinds({:and, a, b}), do: both(a, b, &(&1 and &2))
+  defp kinds({:or, a, b}), do: both(a, b, &(&1 or &2))
+  defp kinds({:execution, _}), do: {true, false}
+  defp kinds({:open, :unsupported, name}) when name in @places, do: {false, true}
+  defp kinds(_any), do: {true, true}
+
+  defp both(a, b, op) do
+    {execution_a, within_a} = kinds(a)
+    {execution_b, within_b} = kinds(b)
+    {op.(execution_a, execution_b), op.(within_a, within_b)}
+  end
 
   defp leaves({op, a, b}) when op in [:and, :or], do: leaves(a) ++ leaves(b)
   defp leaves({:not, a}), do: leaves(a)

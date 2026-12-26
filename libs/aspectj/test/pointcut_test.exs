@@ -488,4 +488,21 @@ defmodule SdmapAspectJ.PointcutTest do
 
     assert Enum.count(exact, & &1) == 254
   end
+
+  test "selects/1 tells the execution of methods from places within them" do
+    for {expression, selects} <- [
+          {"execution(* com.shop..*(..))", :execution},
+          {"execution(* *(..)) && !within(com.shop.Audit)", :execution},
+          {"@annotation(com.shop.Audited)", :any},
+          {"call(* *(..)) || execution(* *(..))", :any},
+          {"(get(* *) || set(* *)) && within(com.shop..*)", :within},
+          {"handler(java.io.IOException)", :within},
+          {"execution(* *(..)) && cflow(call(* *(..)))", :execution}
+        ] do
+      {:ok, pointcut} = Pointcut.parse(expression)
+
+      assert {expression, pointcut |> Pointcut.prepare() |> Pointcut.selects()} ==
+               {expression, selects}
+    end
+  end
 end
