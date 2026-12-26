@@ -618,13 +618,14 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     package = Element.new("namespace", "app", "com.shop", parent: artifact.id, layers: ["java"])
     offers = fixture_class(package, "OfferService", ~w(a b c d))
 
-    [prices, stock, store, rounds_class] =
-      for n <- ~w(Prices Stock Offers Rounds), do: fixture_class(package, n, [])
+    [prices, stock, store, rounds_class, guards_class] =
+      for n <- ~w(Prices Stock Offers Rounds Guards), do: fixture_class(package, n, [])
 
-    classes = [offers, prices, stock, store, rounds_class]
+    classes = [offers, prices, stock, store, rounds_class, guards_class]
 
     beans =
-      for {c, s} <- Enum.zip(classes, ~w(service repository repository repository service)),
+      for {c, s} <-
+            Enum.zip(classes, ~w(service repository repository repository service service)),
           do: fixture_bean(artifact, c, s)
 
     called = [
@@ -683,7 +684,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       ) ++
         for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
 
-    rounds = rounds(rounds_class, stock)
+    rounds = rounds(rounds_class, stock) ++ guards(guards_class, stock)
 
     {[artifact, package, offer, refresh, close] ++ called ++ classes ++ beans ++ rounds, links}
   end
@@ -705,16 +706,39 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       "nested()" => {[:loop, :loop, "a", :decision, "b"], [[1], [2, 6], [3, 1], [4], [1, 5], [2]]}
     }
 
-    for {name, {nodes, ways}} <- Enum.sort(flows) do
-      nodes = for {n, i} <- Enum.with_index(nodes, 40), do: round_node(n, i, target)
+    for {name, flow} <- Enum.sort(flows), do: round_method(class, name, flow, target)
+  end
 
-      fixture_method(class, name, "public", %{
-        "control_flow" => %{
-          flow(nodes)
-          | "edges" => for({to, i} <- Enum.with_index(ways), e <- round_edges(i, to), do: e)
-        }
-      })
-    end
+  # Methods whose guards something may cover: what stands beside a condition,
+  # the guard of another way to the same place, or the next of many ways.
+  defp guards(class, target) do
+    reads = for f <- ~w(a b c d), do: {:read, class.key, f}
+    cases = for i <- 1..5, do: "case #{String.duplicate("LONG_NAME", rem(i, 2))}#{i}"
+
+    flows = %{
+      "beside()" =>
+        {reads ++ [:decision, "a", "b", :merge], [[1], [2], [3], [4], [5], [6, 7], [8], [8], [9]]},
+      "both()" => {[:decision, "a"], [[1], [2, 2], [3]]},
+      "cases()" =>
+        {[:decision, "a", "b", :merge],
+         [[1], [{2, "case 1"}, {2, "case 2"}, {3, "case 3"}, {3, "default"}], [4], [4], [5]]},
+      "many()" =>
+        {[:decision, :throw, :throw, :throw, :throw, :throw],
+         [[1], Enum.zip(2..6, cases), [], [], [], [], []]}
+    }
+
+    for {name, flow} <- Enum.sort(flows), do: round_method(class, name, flow, target)
+  end
+
+  defp round_method(class, name, {nodes, ways}, target) do
+    nodes = for {n, i} <- Enum.with_index(nodes, 40), do: round_node(n, i, target)
+
+    fixture_method(class, name, "public", %{
+      "control_flow" => %{
+        flow(nodes)
+        | "edges" => for({to, i} <- Enum.with_index(ways), e <- round_edges(i, to), do: e)
+      }
+    })
   end
 
   defp round_node(:loop, i, _), do: Map.put(round_node(:decision, i, nil), "for_each", %{})
@@ -724,9 +748,16 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
   defp round_node(:merge, _, _), do: %{"kind" => "merge"}
   defp round_node(:throw, i, _), do: %{"kind" => "throw", "line" => i}
+
+  defp round_node({:read, class, f}, _, _),
+    do: %{"kind" => "read", "class" => class, "field" => f}
+
   defp round_node(step, i, target), do: call_node("#{target.key}##{step}()", i)
 
   defp round_edges(i, [to]), do: [%{"from" => i, "to" => to}]
+
+  defp round_edges(i, [{_, _} | _] = ways),
+    do: for({to, guard} <- ways, do: %{"from" => i, "to" => to, "guard" => guard})
 
   defp round_edges(i, ways) do
     for {to, guard} <- Enum.zip(ways, ["true", "false"]),
