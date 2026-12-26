@@ -157,7 +157,12 @@ defmodule SdmapSpring.CodeValues do
           %{:java => Java.t(), :read => read(), optional(atom()) => term()},
           SdmapJavaArchive.Addresses.member()
         ) :: String.t() | nil
-  def field_text(context, {owner, name, _descriptor}) do
+  def field_text(%{texts: texts} = context, member),
+    do: Texts.once(texts, {:field_text, member}, fn -> known_text(context, member) end)
+
+  def field_text(context, member), do: known_text(context, member)
+
+  defp known_text(context, {owner, name, _descriptor}) do
     with %{} = class <- context.java.classes[owner] do
       field_value(context.java, class, name) || parameter_value(context, class, name) ||
         property_value(context.java, class, name)

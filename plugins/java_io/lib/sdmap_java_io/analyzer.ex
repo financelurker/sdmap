@@ -209,7 +209,7 @@ defmodule SdmapJavaIo.Analyzer do
       archive.by_id,
       callers,
       &class_bytes(archive, &1.key),
-      &(field_text(archive, nil, &1) != nil)
+      &(field_text(archive, &1) != nil)
     )
   end
 
@@ -384,7 +384,8 @@ defmodule SdmapJavaIo.Analyzer do
   # {:resources, ids}, :unresolved if no part is known, or :skip for a
   # location elsewhere (such as `https:`).
   defp paths(archive, class_key, value, form, site) do
-    text = Addresses.render(value, &field_text(archive, class_key, &1))
+    known = &Texts.once(archive.texts, {:field_text, &1}, fn -> field_text(archive, &1) end)
+    text = Addresses.render(value, known)
 
     archive.values
     |> resolve(text)
@@ -445,7 +446,7 @@ defmodule SdmapJavaIo.Analyzer do
   # A field or property as text: the `@Value` expression on it, or on the
   # constructor parameter that is stored in it, or its key in a
   # `@ConfigurationProperties` class; nil if none.
-  defp field_text(archive, _class_key, {owner, name, _descriptor}) do
+  defp field_text(archive, {owner, name, _descriptor}) do
     with %{class: class, methods: methods} <- archive.classes[owner] do
       field_value(class, name) || parameter_value(archive, class, methods, name) ||
         property_value(class, name)

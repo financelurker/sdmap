@@ -116,14 +116,20 @@ defmodule SdmapJavaFlow.TextsTest do
   end
 
   # The texts that `send` prints, each with the method that decides it.
-  defp printed({ctx, methods}, line \\ 1) do
-    [{m, send}] = for {_, e} = found <- methods, e.key =~ "#{@texts}#send(", do: found
+  defp printed({ctx, methods}, line \\ 1, method \\ "#{@texts}#send(") do
+    [{m, send}] = for {_, e} = found <- methods, e.key =~ method, do: found
     [%{arguments: [value]}] = Texts.sites(ctx, send, m)
     render = &[Addresses.render(&1, fn {_, name, _} -> "${#{name}}" end)]
 
     for {place, line, text} <- Texts.placed(ctx, send, line, value, render) do
       {place.key |> String.split(["#", "("]) |> Enum.at(1), text, line}
     end
+  end
+
+  defp deep(code) do
+    code
+    |> printed(1, "io.sdmap.texts.Deep#print(")
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
   test "a text belongs to the method that decides it, at its call", %{classes: classes} do
@@ -202,6 +208,28 @@ defmodule SdmapJavaFlow.TextsTest do
     assert Enum.all?(sent(context(classes), "recursive"), &(&1 =~ ~r/\A(x+|\{\})\z/))
   end
 
+  test "texts come from however far, with the arguments of a call together", %{classes: classes} do
+    texts = deep(context(classes))
+
+    assert texts["deep"] == ["deep"]
+    assert texts["first"] == ["a/1"]
+    assert texts["second"] == ["b/2"]
+  end
+
+  test "what comes around a circle of calls is unknown", %{classes: classes} do
+    texts = deep(context(classes))
+
+    assert texts["startAgain"] == ["again start"]
+    assert texts["again"] == ["again {}x"]
+    assert texts["startPing"] == ["ping start"]
+    assert texts["ping"] == ["ping oi{}"]
+    assert texts["result"] == ["end", "y{}"]
+  end
+
+  test "a call that more than four methods may answer says nothing", %{classes: classes} do
+    assert deep(context(classes))["anyOf"] == ["any ${text}"]
+  end
+
   test "without the class files nothing is followed", %{classes: classes} do
     {ctx, methods} = context(classes)
     code = {%{ctx | read: fn _ -> :error end}, methods}
@@ -213,6 +241,7 @@ defmodule SdmapJavaFlow.TextsTest do
     names = ~w(help sendAll collected field dispatched go)
     expected = for name <- names, do: sent(context(classes), name)
     places = printed(context(classes))
+    deep = deep(context(classes))
 
     check all(seed <- shuffle(Enum.to_list(1..50)), max_runs: 10) do
       order = fn list ->
@@ -224,6 +253,7 @@ defmodule SdmapJavaFlow.TextsTest do
 
       assert for(name <- names, do: sent(context(classes, order), name)) == expected
       assert printed(context(classes, order)) == places
+      assert deep(context(classes, order)) == deep
     end
   end
 end

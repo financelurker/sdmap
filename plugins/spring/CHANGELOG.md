@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Spring AOP does not support links nothing: Spring never runs the advice.
 - A class that `@Import` names is a bean, and the bean of a nested class has
   Spring's name (`orderService.Part` instead of `part`).
+- SQL, URLs and other texts are followed through any number of methods
+  instead of five.
 - The class of a published event and an entity's object are found up to 20
   callers up instead of five.
 - The SQL that a method reference gets
