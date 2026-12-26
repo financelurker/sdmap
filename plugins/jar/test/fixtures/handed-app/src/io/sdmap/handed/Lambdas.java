@@ -33,8 +33,15 @@ class Lambdas {
   }
 
   private final List<Runnable> steps = new ArrayList<>();
+  private final List<Runnable> unread = new ArrayList<>();
+  private final List<Runnable> shared;
+  protected final List<Runnable> inherited = new ArrayList<>();
   private Runnable last;
   private Box box;
+
+  Lambdas(List<Runnable> shared) {
+    this.shared = shared;
+  }
 
   void work() {}
 
@@ -78,6 +85,22 @@ class Lambdas {
 
   void keptInBox() {
     box = new Box(() -> work());
+  }
+
+  void addedAndNeverRead() {
+    unread.add(() -> work());
+  }
+
+  void addedToShared() {
+    shared.add(() -> work());
+  }
+
+  void addedForSubclass() {
+    inherited.add(() -> work());
+  }
+
+  void foldedByAny(Result result) {
+    result.fold(null, () -> work());
   }
 
   void neverRun() {

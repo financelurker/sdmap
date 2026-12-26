@@ -280,7 +280,7 @@ defmodule SdmapWebmap.ActivityTest do
            ] = Activity.build(method(flow, mechanics(4)), e, 10)["nodes"]
   end
 
-  test "a lambda stands where the method calls it, and is possible if it is only kept" do
+  test "a lambda stands where the method calls it, and is possible if it is only kept, not if it never runs" do
     {e, body} = with_lambda(env(), "lambda$m$0", 1)
 
     labels = fn nodes ->
@@ -302,6 +302,14 @@ defmodule SdmapWebmap.ActivityTest do
 
     add = call("java.util.List#add(Ljava/lang/Object;)Z", 1) |> from([1])
     assert labels.([kept, add]) == ["List.add(λ:1)", "λ:1 (possible)"]
+
+    # Without a link to its code, nothing can run it.
+    linked = &Map.put(e, :handed, MapSet.new(&1))
+    build = &Activity.build(method(straight([kept, other])), &1, 10)["nodes"]
+    from = method(straight([])).id
+    assert [_, [_, _, _, _, _, _, [_, _, [chip | _] | _]] | _] = build.(linked.([]))
+    assert chip == ["λ:1", nil, []]
+    assert build.(linked.([{from, body.id}])) == build.(e)
   end
 
   test "a function handed to a call is written as its language does, else in a general form" do

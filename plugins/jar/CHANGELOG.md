@@ -122,6 +122,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A lambda that nothing can run has no `calls` link any more: one given to a method that does not use it
+  (`ok.fold(v -> a(), e -> b())`), added to a private or package-private
+  collection that no code reads, or in a stream that no call ends. What
+  lies behind it was shown as possible.
 - What the code keeps behind a type of a library is found for objects of
   its own classes too, not only for lambdas (`handlers.put(key, new
   Audit())`), and also in a collection built in place (`Map.of(…)`), in

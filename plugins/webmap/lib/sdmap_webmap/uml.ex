@@ -699,6 +699,7 @@ defmodule SdmapWebmap.Uml do
       files: activity_files(boxes, ctx, called),
       classes: class_files(ctx.by_id, full_links),
       calling: calling(full_links, ctx.by_id),
+      handed: handed(full_links),
       implementations: implementations,
       dispatch: ctx.dispatch,
       variants: ctx.variants,
@@ -817,6 +818,13 @@ defmodule SdmapWebmap.Uml do
     |> Map.new(fn {bean, methods} ->
       {bean, methods |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.id)}
     end)
+  end
+
+  # From which method to which code a call may lead that only may run.
+  defp handed(links) do
+    for %{type: "calls", attributes: %{"handed" => true}} = l <- links,
+        into: MapSet.new(),
+        do: {l.from, l.to}
   end
 
   # The methods that call a method of the application.

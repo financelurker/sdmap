@@ -1105,8 +1105,8 @@ defmodule SdmapJar.AnalyzerTest do
     @lambdas "io.sdmap.handed.Lambdas#"
     @work @lambdas <> "work()V"
 
-    # The nodes of a method of Lambdas, and whether each of its lambdas is
-    # only possible, by its node and by its link.
+    # The nodes of a method of Lambdas, and for each of its lambdas whether it
+    # is only possible, by its node and by its link, or `:never` without a link.
     defp lambdas_of(name) do
       {:ok, c} = Analyzer.analyze(input(File.read!(@handed)))
       from = Enum.find(c.elements, &String.starts_with?(&1.key, @lambdas <> name <> "("))
@@ -1116,8 +1116,17 @@ defmodule SdmapJar.AnalyzerTest do
       links =
         for {key, to, a} <- calls_by_key(c), key == from.key, into: %{}, do: {to, a["handed"]}
 
-      assert for(n <- made, do: links[n["method"]]) == for(n <- made, do: n["kept"])
-      {nodes, for(n <- made, do: n["kept"] == true)}
+      {nodes,
+       for n <- made do
+         case Map.fetch(links, n["method"]) do
+           {:ok, handed} ->
+             assert handed == n["kept"]
+             handed == true
+
+           :error ->
+             if n["kept"], do: :never, else: false
+         end
+       end}
     end
 
     test "a call on a lambda names its code, with what it captured" do
@@ -1137,11 +1146,20 @@ defmodule SdmapJar.AnalyzerTest do
     end
 
     test "a lambda that the method only keeps is only possible" do
-      assert {_nodes, [false, true]} = lambdas_of("folded")
-      assert {_nodes, [true, true]} = lambdas_of("stored")
+      # Another method runs the steps.
+      assert {_nodes, [true, :never]} = lambdas_of("stored")
       assert {_nodes, [true]} = lambdas_of("keptInBox")
-      assert {_nodes, [true]} = lambdas_of("neverRun")
-      assert {_nodes, [true]} = lambdas_of("lazyAndNeverRead")
+      # Code that is not here may have the list, or be what runs.
+      assert {_nodes, [true]} = lambdas_of("addedToShared")
+      assert {_nodes, [true]} = lambdas_of("addedForSubclass")
+      assert {_nodes, [true]} = lambdas_of("foldedByAny")
+    end
+
+    test "a lambda that nothing can run has no link" do
+      assert {_nodes, [false, :never]} = lambdas_of("folded")
+      assert {_nodes, [:never]} = lambdas_of("neverRun")
+      assert {_nodes, [:never]} = lambdas_of("lazyAndNeverRead")
+      assert {_nodes, [:never]} = lambdas_of("addedAndNeverRead")
     end
 
     test "a lambda counts as run where the method goes on with it, or in doubt" do
