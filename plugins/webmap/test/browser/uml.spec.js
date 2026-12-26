@@ -683,12 +683,16 @@ test.describe("sample-app activities", () => {
 
   const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"show(long): String\"))";
 
-  test("says in the title of an activity that the analysis cut it", async ({ page }) => {
-    await page.route("**/uml/f/*.js", async (route) => {
-      const body = fs.readFileSync(new URL(route.request().url()), "utf8");
-      await route.fulfill({ contentType: "text/javascript", body: body.replaceAll('"truncated":false', '"truncated":true') });
-    });
-    await open(page, "sample-app");
+  test("says in the title of an activity that the analysis cut it", async ({ page }, info) => {
+    // A copy of the map in which every method was cut.
+    const copy = info.outputPath("cut");
+    fs.cpSync(path.join(mapsDir, "sample-app"), copy, { recursive: true });
+    const flows = path.join(copy, "uml", "f");
+    for (const name of fs.readdirSync(flows)) {
+      const file = path.join(flows, name);
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll('"truncated":false', '"truncated":true'));
+    }
+    await open(page, path.relative(mapsDir, copy));
     expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
     await zoomToNode(page, box);
     expect(await texts(page, box + " > g.activity > text.act-title")).toEqual(["act show(long) (incomplete)"]);
