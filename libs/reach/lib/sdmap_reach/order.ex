@@ -32,6 +32,31 @@ defmodule SdmapReach.Order do
 
   def calls_to(_flow, _key), do: []
 
+  @doc """
+  Where in the code what node `i` of `control_flow` stands for runs: at
+  the node itself, or for the body of a lambda where it is used, as
+  `calls_to/2` counts.
+  """
+  @spec place(map(), non_neg_integer()) :: non_neg_integer()
+  def place(%{"nodes" => nodes}, i) do
+    node = Enum.at(nodes, i)
+    at(node, i, used(nodes, [{node, i}]))
+  end
+
+  @doc """
+  The place (`place/2`) where a method goes on to what it intercepts: that
+  of the first of its steps `proceed`, or `nil` if it has none.
+  """
+  @spec proceeds(map()) :: non_neg_integer() | nil
+  def proceeds(%{"steps" => steps, "control_flow" => flow}) do
+    case for(%{"kind" => "proceed", "nodes" => [i | _]} <- steps, do: i) do
+      [] -> nil
+      nodes -> place(flow, Enum.min(nodes))
+    end
+  end
+
+  def proceeds(_attributes), do: nil
+
   # The node at which the result of each node is first used: the first
   # call made on it or given it as an argument. Read only for a lambda
   # among `calls`, so empty without one.
@@ -71,6 +96,8 @@ defmodule SdmapReach.Order do
       counts them). A call that no node makes stands at its `lines`, as
       a view gives them to a call made through a function it hides, or
       else stays behind the call before it.
+    * `{:node, i}` in the place of a link stands behind what runs at the
+      node `i`.
     * Any other link stands at its `lines`; one without stands at the
       end, such as a message sent with the value the method returns.
     * A step at its `lines` stands at the first place they give. On a
@@ -112,12 +139,16 @@ defmodule SdmapReach.Order do
         else: %{}
 
     steps
-    |> Enum.map_reduce(-1, fn step, last ->
-      case {elem(step, 0), place(elem(step, 0), by_method, by_line, key, last)} do
-        {%{type: "calls"}, nil} -> {{last, step}, last}
-        {%{type: "calls"}, at} -> {{at, step}, at}
-        {_link, at} -> {{at || :end, step}, last}
-      end
+    |> Enum.map_reduce(-1, fn
+      {{:node, i}} = step, last ->
+        {{i + 0.75, step}, last}
+
+      step, last ->
+        case {elem(step, 0), place(elem(step, 0), by_method, by_line, key, last)} do
+          {%{type: "calls"}, nil} -> {{last, step}, last}
+          {%{type: "calls"}, at} -> {{at, step}, at}
+          {_link, at} -> {{at || :end, step}, last}
+        end
     end)
     |> elem(0)
     |> Enum.sort_by(&elem(&1, 0))

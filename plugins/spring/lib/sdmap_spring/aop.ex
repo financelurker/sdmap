@@ -59,7 +59,7 @@ defmodule SdmapSpring.Aop do
   alias SdmapAspectJ.Pointcut
   alias SdmapJavaArchive.{ClassFile, Descriptor}
   alias SdmapJavaFlow.{Reaching, Types}
-  alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
+  alias SdmapSdk.{Aspect, Diagnostic, Element, Enrichment, Link}
   alias SdmapSdk.Aspect.Index
   alias SdmapSpring.{Aspects, Beans, Java, WebAspects}
 
@@ -91,13 +91,18 @@ defmodule SdmapSpring.Aop do
   @spring_scope %{"represented_by" => %{"framework" => "spring"}}
 
   @typedoc "What the analysis adds to the map."
-  @type result :: %{links: [Link.t()], diagnostics: [Diagnostic.t()]}
+  @type result :: %{
+          links: [Link.t()],
+          enrichments: [Enrichment.t()],
+          diagnostics: [Diagnostic.t()]
+        }
 
   @typedoc "A file of the artifact: its path and content."
   @type file :: %{path: String.t(), content: binary()}
 
   @doc """
-  The `intercepts` links and warnings of the `@Aspect` beans among the
+  The `intercepts` links, the steps `proceed` of the advice and the
+  warnings of the `@Aspect` beans among the
   artifact's `classes`; `read` gives a class's bytes, `files` are the
   artifact's files (for XML), `values` the configuration.
   """
@@ -117,14 +122,16 @@ defmodule SdmapSpring.Aop do
 
     cond do
       aspects == [] ->
-        %{links: [], diagnostics: unsupported}
+        %{links: [], enrichments: [], diagnostics: unsupported}
 
       setup == nil ->
-        %{links: [], diagnostics: unsupported ++ Enum.map(aspects, &not_enabled/1)}
+        warnings = unsupported ++ Enum.map(aspects, &not_enabled/1)
+        %{links: [], enrichments: [], diagnostics: warnings}
 
       true ->
-        {links, warnings} = advise(java, classes, read, aspects, setup)
-        %{links: links, diagnostics: sort_diagnostics(unsupported ++ warnings)}
+        {links, steps, warnings} = advise(java, classes, read, aspects, setup)
+        diagnostics = sort_diagnostics(unsupported ++ warnings)
+        %{links: links, enrichments: steps, diagnostics: diagnostics}
     end
   end
 
@@ -239,7 +246,7 @@ defmodule SdmapSpring.Aop do
       |> Enum.split_with(&is_map_key(&1, :pointcut))
 
     types = Types.new(java)
-    advices = proceeds(java, types, advices)
+    {advices, places} = proceeds(java, types, advices)
     throws? = Enum.any?(advices, &Pointcut.uses?(&1.pointcut, :throws))
     throws = if throws?, do: &throws(read, &1), else: fn _ -> %{} end
     returned? = Enum.any?(advices, &(&1.phase == "after_returning"))
@@ -253,7 +260,7 @@ defmodule SdmapSpring.Aop do
       |> Enum.map(&advice_links(java, &1, targets, packages, lookup, setup))
       |> Enum.unzip()
 
-    {links |> List.flatten() |> unique() |> Enum.sort_by(&Link.sort_key/1),
+    {links |> List.flatten() |> unique() |> Enum.sort_by(&Link.sort_key/1), steps(places),
      not_beans ++ failed ++ List.flatten(warnings)}
   end
 
@@ -282,8 +289,18 @@ defmodule SdmapSpring.Aop do
         }
   end
 
+  # Where advice goes on to what it intercepts, as steps of its control
+  # flow.
+  defp steps(places) do
+    for {id, nodes} <- Enum.sort(places) do
+      steps = for i <- nodes, do: %{"layer" => "spring", "kind" => "proceed", "nodes" => [i]}
+      Enrichment.new(id, attributes: %{"steps" => steps})
+    end
+  end
+
   # The advice with `proceeds`: what its code says about going on to the
-  # method it intercepts, or `nil` if it always does.
+  # method it intercepts, or `nil` if it always does; and the nodes where
+  # it goes on, by method.
   defp proceeds(java, types, advices) do
     asked =
       for %{phase: "around", method: m} <- advices,
@@ -292,12 +309,10 @@ defmodule SdmapSpring.Aop do
           uniq: true,
           do: {m, index}
 
-    around =
-      java
-      |> Reaching.parameters(types, asked, &String.starts_with?(&1, @proceeding <> "#proceed("))
-      |> Map.new(fn {{id, _}, outcome} -> {id, outcome} end)
-
-    for advice <- advices, do: Map.put(advice, :proceeds, proceeds(advice, around))
+    proceed? = &String.starts_with?(&1, @proceeding <> "#proceed(")
+    {outcomes, places} = Reaching.parameters(java, types, asked, proceed?)
+    around = Map.new(outcomes, fn {{id, _}, outcome} -> {id, outcome} end)
+    {for(a <- advices, do: Map.put(a, :proceeds, proceeds(a, around))), places}
   end
 
   defp proceeds(%{phase: "around", method: m}, around) do

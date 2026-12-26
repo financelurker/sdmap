@@ -132,6 +132,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `@Around` advice says where it calls `proceed()` (step `proceed`), also in
+  a lambda or a method that it hands the join point to.
+
 - The URL of an HTTP client, the statement of a JDBC, JPA or Neo4j call and
   the location of a resource or an inbound file adapter of a branch (`eu ? a : b`),
   a lambda, a method's result, a field, a collection or a call through an

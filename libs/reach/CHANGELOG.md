@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Order.place/2` and `proceeds/1`: where a node runs, and where
+  a method goes on to what it intercepts. `in_order/3` places a node among
+  the steps.
 - `SdmapReach.Entries.calls/2` gives the links of entries the attribute
   `calls`: what the methods behind the entry call on the objects that this
   code makes, hands over and stores in fields, or that the `beans` of the

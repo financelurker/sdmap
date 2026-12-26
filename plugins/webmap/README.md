@@ -112,6 +112,10 @@ its tables with their columns, types and primary keys.
   the call; in a sequence diagram, round the whole flow and round the
   `ref` frame of the call. A call within the same class is not framed by
   an interceptor attached through a proxy, since it does not pass it.
+  The effects of a framed call include those of the application's code in
+  its frames. In the activity of advice, the call that goes on to what it
+  intercepts (`proceed()`) names the method that runs there, or how many
+  may, and opens the first eight of them.
   Class diagrams show no frames: they are for data structures.
 - **Same data:** if the map has estimates of the `similarity` inferencer,
   the panel of a class, table or protobuf message lists "Same data,

@@ -340,7 +340,7 @@ defmodule SdmapCore.Query do
             access = %{
               next: fn element, home ->
                 reads = for step <- reads(element, home, index), do: [step]
-                element |> steps(home, index, reads) |> Aspects.running()
+                steps(element, home, index, reads)
               end,
               home: home,
               behind: &Reach.behind(&1, &2, fn id -> Index.element(index, id) end, homes),

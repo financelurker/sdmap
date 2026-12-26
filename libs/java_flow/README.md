@@ -34,7 +34,8 @@ whether that is sure.
 methods of each type.
 
 `SdmapJavaFlow.Reaching` tells whether a method makes a call on an object
-that it is given: always, possibly or never.
+that it is given (always, possibly or never), and at which nodes, in each
+method that the object gets into.
 
 `SdmapJavaFlow.Texts` follows texts in the same ways, such as a URL, a
 statement or a path, and puts together the parts that other methods

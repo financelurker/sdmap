@@ -672,6 +672,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Step kind `proceed` of a control flow: where code that intercepts goes on
+  to what it intercepts.
+
 - `proceeds` of an `intercepts` link (`possible` or `never`): whether the
   code goes on to what it intercepts, where it does not always. "Following
   a chain" says what runs behind it. Maps without it stay valid.

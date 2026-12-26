@@ -87,11 +87,7 @@ defmodule SdmapCore.Query.Aspects do
   end
 
   defp framed({link, target, dispatch}, {links, place}, access) do
-    {first, later} =
-      Enum.split_with(
-        links,
-        &((elem(&1, 0).attributes["phase"] || "around") in ["before", "around"])
-      )
+    {first, later} = Enum.split_with(links, &before?(elem(&1, 0)))
 
     interceptions(first, access) ++
       [{marked(link, place), target, dispatch}] ++ interceptions(later, access)
@@ -120,6 +116,38 @@ defmodule SdmapCore.Query.Aspects do
   def runs(%Link{attributes: %{"runs" => "never"}}), do: :never
   def runs(%Link{attributes: %{"runs" => "possible"}}), do: :possible
   def runs(%Link{}), do: :always
+
+  @doc """
+  The steps out of a method, as `woven/5` gives them, by place:
+  `{before, step, later}` with the code in front of each step that
+  intercepts it (`before` and `around`) and that behind it.
+  """
+  @spec by_place([step()]) :: [{[step()], step(), [step()]}]
+  def by_place(steps) do
+    {places, _before} =
+      Enum.reduce(steps, {[], []}, fn {link, _target, _dispatch} = step, {places, before} ->
+        case {link.type == "intercepts", places} do
+          {false, _} ->
+            {[{Enum.reverse(before), step, []} | places], []}
+
+          {true, [{first, place, later} | rest]} when before == [] ->
+            behind(step, {first, place, later}, rest)
+
+          _ ->
+            {places, [step | before]}
+        end
+      end)
+
+    for {before, step, later} <- Enum.reverse(places), do: {before, step, Enum.reverse(later)}
+  end
+
+  defp behind({link, _, _} = step, {first, place, later}, rest) do
+    if before?(link),
+      do: {[{first, place, later} | rest], [step]},
+      else: {[{first, place, [step | later]} | rest], []}
+  end
+
+  defp before?(%Link{attributes: a}), do: (a["phase"] || "around") in ["before", "around"]
 
   @doc "The steps without those that never run (`runs/1`)."
   @spec running([step()]) :: [step()]

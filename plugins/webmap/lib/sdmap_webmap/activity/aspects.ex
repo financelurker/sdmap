@@ -40,11 +40,14 @@ defmodule SdmapWebmap.Activity.Aspects do
           offered: %{String.t() => [String.t()]},
           callbacks: %{String.t() => [Aspects.callbacks()]},
           leaving: %{{String.t(), String.t()} => [list()]},
-          stopping: boolean()
+          intercepted: %{String.t() => {[String.t()], non_neg_integer()}}
         }
 
   @typedoc "One frame, as `SdmapUml.Aspects` describes a link."
   @type entry :: Aspects.entry()
+
+  # How many of the methods that code intercepts its activity names.
+  @shown 8
 
   @offering ~w(exposes listens handles)
   @leaving ~w(requests publishes)
@@ -56,7 +59,14 @@ defmodule SdmapWebmap.Activity.Aspects do
     intercepts = for %SdmapSdk.Link{type: "intercepts"} = l <- links, do: l
 
     if intercepts == [] do
-      %{methods: %{}, contracts: %{}, offered: %{}, callbacks: %{}, leaving: %{}, stopping: false}
+      %{
+        methods: %{},
+        contracts: %{},
+        offered: %{},
+        callbacks: %{},
+        leaving: %{},
+        intercepted: %{}
+      }
     else
       build(intercepts, links, by_id)
     end
@@ -97,8 +107,56 @@ defmodule SdmapWebmap.Activity.Aspects do
       offered: offered,
       callbacks: Aspects.callbacks(by_id, links),
       leaving: leaving_frames(intercepts, links, by_id, places),
-      stopping: Enum.any?(intercepts, &(&1.attributes["proceeds"] == "never"))
+      intercepted: intercepted(methods, by_id)
     }
+  end
+
+  # The methods that run where code goes on to what it intercepts (its
+  # step `proceed`), by the id of that code and of each method that it
+  # calls to do so: the first few by their keys, and how many there are.
+  defp intercepted(methods, by_id) do
+    marked =
+      for {id, %{source: source, key: key, attributes: %{"steps" => _} = a}} <- by_id,
+          nodes = for(%{"kind" => "proceed", "nodes" => [i | _]} <- a["steps"], do: i),
+          nodes != [],
+          into: %{},
+          do: {{source, key}, {id, called_at(nodes, a["control_flow"]["nodes"])}}
+
+    by_code =
+      for {method, entries} <- methods,
+          %{link: %{from: code}} <- entries,
+          reduce: %{},
+          do: (acc -> Map.update(acc, code, [method], &[method | &1]))
+
+    for {code, methods} <- by_code,
+        %{source: source, key: key} <- [by_id[code]],
+        id <- going_on([key], source, marked, %{}),
+        reduce: %{} do
+      acc -> Map.update(acc, id, methods, &(methods ++ &1))
+    end
+    |> Map.new(fn {id, methods} ->
+      methods = methods |> Enum.uniq() |> Enum.sort_by(&{by_id[&1].key, &1})
+      {id, {Enum.take(methods, @shown), length(methods)}}
+    end)
+  end
+
+  defp called_at(numbers, nodes) do
+    nodes = List.to_tuple(nodes)
+    for i <- numbers, %{"method" => key} <- [elem(nodes, i)], do: key
+  end
+
+  defp going_on([], _source, _marked, ids), do: Map.keys(ids)
+
+  defp going_on([key | rest], source, marked, ids) do
+    case marked[{source, key}] do
+      {id, called} ->
+        if is_map_key(ids, id),
+          do: going_on(rest, source, marked, ids),
+          else: going_on(called ++ rest, source, marked, Map.put(ids, id, true))
+
+      nil ->
+        going_on(rest, source, marked, ids)
+    end
   end
 
   # The frames of each call that leaves code and passes any, by the ids
@@ -132,12 +190,20 @@ defmodule SdmapWebmap.Activity.Aspects do
   method and the contracts it offers, as JSON, or `[]`.
   """
   @spec own(t(), String.t()) :: [list()]
-  def own(index, method_id) do
+  def own(index, method_id), do: index |> own_entries(method_id) |> frames()
+
+  @doc "The ids of the code that those frames stand for, without what never runs."
+  @spec own_code(t(), String.t()) :: [String.t()]
+  def own_code(index, method_id) do
+    {links, _place} = index |> own_entries(method_id) |> Enum.map(& &1.link) |> Index.runs()
+    for {link, runs} <- links, runs != :never, do: link.from
+  end
+
+  defp own_entries(index, method_id) do
     contracts = Map.get(index.offered, method_id, [])
 
-    (Map.get(index.methods, method_id, []) ++
-       Enum.flat_map(contracts, &Map.get(index.contracts, &1, [])))
-    |> frames()
+    Map.get(index.methods, method_id, []) ++
+      Enum.flat_map(contracts, &Map.get(index.contracts, &1, []))
   end
 
   @doc """
@@ -160,13 +226,24 @@ defmodule SdmapWebmap.Activity.Aspects do
     |> Enum.filter(&Index.passes?(&1.link, caller_class, callee_class))
   end
 
-  @doc "Whether what intercepts a call (as in `call/4`) never lets it run."
-  @spec stopped?(t(), String.t(), String.t() | nil, String.t() | nil) :: boolean()
-  def stopped?(%{stopping: false}, _callee, _callee_class, _caller_class), do: false
+  @doc """
+  What a call of `callee` runs (see `call/4`), if something intercepts it:
+  the ids of the code that intercepts it, and of the callee, without what
+  never runs; else `nil`.
+  """
+  @spec running(t(), String.t(), String.t() | nil, String.t() | nil) :: [String.t()] | nil
+  def running(index, callee, callee_class, caller_class) do
+    case passed(index, callee, callee_class, caller_class) do
+      [] ->
+        nil
 
-  def stopped?(index, callee, callee_class, caller_class) do
-    links = for e <- passed(index, callee, callee_class, caller_class), do: e.link
-    links != [] and match?({_, :never}, Index.runs(links))
+      entries ->
+        {links, place} = entries |> Enum.map(& &1.link) |> Index.runs()
+
+        for {id, runs} <- [{callee, place} | Enum.map(links, fn {l, r} -> {l.from, r} end)],
+            runs != :never,
+            do: id
+    end
   end
 
   @doc "The callback frames round a call of a method, as JSON, or `[]`."

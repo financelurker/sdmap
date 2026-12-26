@@ -317,6 +317,51 @@ defmodule SdmapUml.SequenceAspectsTest do
     refute text.("never") =~ "check#40;#41;"
   end
 
+  test "what code does after it goes on to the call comes behind the call" do
+    {elements, links} = shop()
+    [log] = for %{key: "p.Log"} = e <- elements, do: e
+    [filter] = for %{key: "p.Filter#doFilter()"} = e <- elements, do: e
+
+    method = fn name, nodes, at ->
+      calls = for key <- nodes, do: %{"kind" => "call", "method" => key}
+
+      element("function", "p.Log##{name}()",
+        name: "#{name}()",
+        parent: log.id,
+        attributes: %{
+          "control_flow" => %{"nodes" => [%{"kind" => "initial"} | calls], "edges" => []},
+          "steps" => for(i <- at, do: %{"kind" => "proceed", "layer" => "x", "nodes" => [i]})
+        }
+      )
+    end
+
+    # doFilter calls open, helper, which goes on, and close; goes on again.
+    open = method.("open", [], [])
+    close = method.("close", [], [])
+    helper = method.("helper", ["p.Log#close()", "chain.next()", "p.Log#open()"], [2])
+    keys = ["p.Log#open()", "p.Log#helper()", "p.Log#close()", "chain.next()"]
+    round = %{filter | attributes: method.("x", keys, [2, 4]).attributes}
+
+    calls =
+      for {from, tos} <- [{round, [open, helper, close]}, {helper, [close, open]}],
+          {to, i} <- Enum.with_index(tos),
+          do: Link.new("calls", from.id, to.id, %{"order" => i})
+
+    elements = [open, close, helper, round | List.delete(elements, filter)]
+    {_, _, text} = diagram(elements, calls ++ links, 3)
+
+    names =
+      for line <- body(text),
+          [_, name] <- [Regex.run(~r/: (doFilter|open|close|helper|handle|place)#40;#41;$/, line)],
+          do: name
+
+    assert names == ~w(doFilter open helper close handle place open close)
+
+    # Lifelines come in the order of the messages, and nothing is left of
+    # the place in a diagram where nothing is intercepted.
+    refute text =~ "proceed"
+  end
+
   test "without aspects there are no frames" do
     {elements, links} = shop()
     by_id = Map.new(elements, &{&1.id, &1})

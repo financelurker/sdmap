@@ -289,6 +289,66 @@ defmodule SdmapCore.QueryAspectsTest do
            ]
   end
 
+  test "with abstractions, what code does before and after it goes on is round the place" do
+    m = map()
+
+    [first, orders, last] =
+      for n <- ~w(first orders last), do: contract("dataset", "sql", "app", n)
+
+    call = fn key, line -> %{"kind" => "call", "method" => key, "line" => line} end
+
+    flow = fn calls ->
+      nodes = [%{"kind" => "initial"}] ++ calls ++ [%{"kind" => "return"}, %{"kind" => "final"}]
+      edges = for i <- 0..(length(nodes) - 2), do: %{"from" => i, "to" => i + 1}
+      %{"nodes" => nodes, "edges" => edges, "regions" => [], "truncated" => false}
+    end
+
+    advice = %{
+      "control_flow" => flow.([call.("jdbc", 1), call.("proceed", 2), call.("jdbc", 3)]),
+      "steps" => [%{"layer" => "spring", "kind" => "proceed", "nodes" => [2]}]
+    }
+
+    wrap = %{method(m.service, "wrap") | attributes: advice}
+    handle = m.handle
+    handle = put_in(handle.attributes["control_flow"], flow.([call.(m.place.key, 7)]))
+    elements = [handle, wrap, first, orders, last | List.delete(m.elements, m.handle)]
+    owner = fn _ -> nil end
+
+    ask = fn opts ->
+      links = [
+        Link.new("writes", wrap.id, first.id, %{"lines" => [1]}),
+        Link.new("writes", wrap.id, last.id, %{"lines" => [3]}),
+        Link.new("writes", m.place.id, orders.id),
+        Aspect.intercepts(
+          wrap.id,
+          m.place.id,
+          [phase: "around", mechanism: "proxy", order: 0] ++ opts
+        )
+        | m.links
+      ]
+
+      m = %{m | elements: elements, links: links}
+      {:ok, _, page} = both(m, &Query.chain(&1, &2, "POST /orders", abstract: owner))
+      for %{link: %{type: "writes"}} = s <- page.items, do: {s.element.name, s.condition}
+    end
+
+    assert ask.([]) == [
+             {"first", :always},
+             {"orders", :always},
+             {"audit_log", :always},
+             {"last", :always}
+           ]
+
+    assert ask.(proceeds: "possible") == [
+             {"first", :always},
+             {"orders", ["if the code round it goes on"]},
+             {"audit_log", nil},
+             {"last", :always}
+           ]
+
+    assert ask.(proceeds: "never") == [{"first", :always}, {"last", :always}]
+  end
+
   test "the effects of a method include those of the code that intercepts it" do
     m = map()
 

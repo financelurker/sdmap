@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap diagram sequence` shows what an aspect does before and after it
+  goes on to the call round the call, and what only runs if it goes on, or
+  if the call fails, in an `opt` that says so.
+
 - `sdmap query chain` marks a step behind code that does not always go on
   to it as `(possible)` or `(never runs)`; `query aspects` tells where such
   code sits (`may not proceed`, `never proceeds`).

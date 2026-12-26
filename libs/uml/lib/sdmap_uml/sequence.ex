@@ -81,7 +81,9 @@ defmodule SdmapUml.Sequence do
   the entry element with `side: "in"`, go round the whole diagram. Code
   that intercepts (an advice method) is a message from the caller to its
   class inside the frame, before the call for `before` and `around`,
-  after it otherwise, with its own calls like the call's. A call that a
+  after it otherwise, with its own calls like the call's. The call stands
+  where the code goes on to it (its step `proceed`), so what the code does
+  later comes behind the call. A call that a
   framework runs asynchronously (concern `async`) is an open arrow.
   Frames hold no message of their own: a cut keeps them. A message to a
   contract that leaves code is framed by what it passes there (rule 7):
@@ -156,6 +158,7 @@ defmodule SdmapUml.Sequence do
               optional(:frames) => [frame()]
             }
           | %{body: SdmapSdk.Element.t(), calls: [call()]}
+          | %{proceed: true}
           | %{prepare: [SdmapUml.Prepare.prepared()]}
 
   @typedoc """
@@ -163,6 +166,13 @@ defmodule SdmapUml.Sequence do
   of the code that intercepts, before and after the call.
   """
   @type frame :: %{note: String.t(), before: [call()], after: [call()]}
+
+  @typedoc """
+  Where a method goes on to what it intercepts, by its id (its step
+  `proceed`): behind how many of its calls, as `calls/1` orders them, and
+  behind which contracts that it uses.
+  """
+  @type proceeds :: %{String.t() => {non_neg_integer(), MapSet.t(String.t())}}
 
   @typedoc """
   The `intercepts` links that apply to a method or a contract, by its id,
@@ -176,7 +186,8 @@ defmodule SdmapUml.Sequence do
   `interceptors`, the callbacks round the accesses of each method
   through the life of entity objects (`SdmapUml.Aspects.callbacks/2`) and
   `outgoing`, what a call that leaves code along a link passes
-  (`SdmapSdk.Aspect.Index.outgoing/2`). The interceptors alone stand for a
+  (`SdmapSdk.Aspect.Index.outgoing/2`), and where the code that intercepts
+  goes on (`t:proceeds/0`). The interceptors alone stand for a
   map without callbacks or outgoing calls.
   """
   @type aspects ::
@@ -184,7 +195,8 @@ defmodule SdmapUml.Sequence do
           | %{
               required(:interceptors) => interceptors(),
               required(:callbacks) => %{String.t() => [Aspects.callbacks()]},
-              optional(:outgoing) => (SdmapSdk.Link.t() -> [SdmapSdk.Link.t()])
+              optional(:outgoing) => (SdmapSdk.Link.t() -> [SdmapSdk.Link.t()]),
+              optional(:proceeds) => proceeds()
             }
 
   @typedoc """
@@ -471,10 +483,39 @@ defmodule SdmapUml.Sequence do
       %{
         interceptors: &Index.interceptors(index, &1),
         callbacks: Aspects.callbacks(by_id, links),
-        outgoing: &Index.outgoing(access, &1)
+        outgoing: &Index.outgoing(access, &1),
+        proceeds: proceeds(elements, links, by_id)
       }
     end
   end
+
+  defp proceeds(elements, links, by_id) do
+    marked =
+      for %{attributes: %{"steps" => _}} = e <- elements,
+          node = SdmapReach.Order.proceeds(e.attributes),
+          into: %{},
+          do: {e.id, {e, node}}
+
+    links = links |> Enum.filter(&is_map_key(marked, &1.from)) |> Enum.group_by(& &1.from)
+    key = fn id -> with %{key: key} <- by_id[id], do: key end
+
+    Map.new(marked, fn {id, {method, node}} ->
+      {calls, others} = links |> Map.get(id, []) |> Enum.split_with(&(&1.type == "calls"))
+      steps = Enum.map(Enum.sort_by(calls, &call_order/1), &{&1})
+      rank = steps |> Enum.with_index(1) |> Map.new()
+
+      before =
+        (steps ++ Enum.map(others, &{&1}) ++ [{{:node, node}}])
+        |> SdmapReach.Order.in_order(method.attributes["control_flow"], key)
+        |> Enum.take_while(&(&1 != {{:node, node}}))
+
+      at = before |> Enum.map(&Map.get(rank, &1, 0)) |> Enum.max(fn -> 0 end)
+      {id, {at, MapSet.new(before, fn {l} -> l.to end)}}
+    end)
+  end
+
+  defp proceeds_of(%{proceeds: proceeds}, id), do: proceeds[id]
+  defp proceeds_of(_interceptors, _id), do: nil
 
   defp interceptors(%{interceptors: interceptors}), do: interceptors
   defp interceptors(interceptors) when is_function(interceptors, 1), do: interceptors
@@ -542,10 +583,14 @@ defmodule SdmapUml.Sequence do
          depth,
          path,
          by_id,
-         {calls, crossings, _dispatches, _builders, _, home} = graph,
+         {calls, crossings, _dispatches, _builders, aspects, home} = graph,
          count
        ) do
-    uses = crossings |> Map.get(id, []) |> Enum.reject(&(home in &1.others))
+    uses =
+      crossings
+      |> Map.get(id, [])
+      |> Enum.reject(&(home in &1.others))
+      |> with_proceed(proceeds_of(aspects, id))
 
     # Each use behind the calls that the code makes before it.
     {_done, rest, state} =
@@ -561,8 +606,33 @@ defmodule SdmapUml.Sequence do
     {Enum.reverse(acc), count}
   end
 
+  # The uses of a method, with the place where it goes on to what it
+  # intercepts among them.
+  defp with_proceed(uses, nil), do: uses
+
+  defp with_proceed(uses, {at, behind}) do
+    {before, later} =
+      Enum.split_with(uses, &(&1.at < at or (&1.at == at and &1.contract.id in behind)))
+
+    before ++ [%{proceed: true, at: at} | later]
+  end
+
+  # Whether the calls hold the place where code goes on.
+  defp proceed?(calls) do
+    Enum.any?(calls, fn
+      %{proceed: true} -> true
+      %{alternatives: calls} -> proceed?(calls)
+      %{calls: calls} -> proceed?(calls)
+      _ -> false
+    end)
+  end
+
   # The use of a contract, with the methods on the other side, put before
-  # what is in acc (which is in reverse order).
+  # what is in acc (which is in reverse order). The place where a method
+  # goes on is there already if a method that it calls goes on for it.
+  defp cross(%{proceed: true}, _depth, _path, _by_id, _graph, {acc, count}),
+    do: {if(proceed?(acc), do: acc, else: [%{proceed: true} | acc]), count}
+
   defp cross(_use, _depth, _path, _by_id, _graph, {acc, count}) when count >= @max_messages,
     do: {acc, @max_messages + 1}
 
@@ -860,6 +930,7 @@ defmodule SdmapUml.Sequence do
       %{alternatives: calls} = alt, acc -> acc + 1 + size(calls) + framed_size(alt)
       %{body: _, calls: calls}, acc -> acc + size(calls)
       %{prepare: _}, acc -> acc + 1
+      %{proceed: true}, acc -> acc
       call, acc -> acc + 1 + size(call.calls) + framed_size(call)
     end)
   end
@@ -901,7 +972,7 @@ defmodule SdmapUml.Sequence do
     first = class_of(method, by_id)
 
     lifelines =
-      lifelines([first | frame_classes(entry_frames, by_id) ++ classes(tree, by_id)])
+      lifelines([first | around(entry_frames, classes(tree, by_id), &classes(&1, by_id))])
 
     ids = lifelines |> Enum.with_index() |> Map.new(fn {c, i} -> {c, "p#{i + 1}"} end)
 
@@ -928,7 +999,7 @@ defmodule SdmapUml.Sequence do
           else: []
         )
 
-    Enum.map_join(lines, &(&1 <> "\n"))
+    lines |> Enum.reject(&(&1 == :proceed)) |> Enum.map_join(&(&1 <> "\n"))
   end
 
   @doc """
@@ -960,8 +1031,10 @@ defmodule SdmapUml.Sequence do
     {tree, _cut?} = cut_tree(method, depth, by_id, graph)
     {entry_frames, runs} = entry_frames(element, method, depth, by_id, graph)
     tree = if runs == :never, do: [], else: tree
-    called = called([%{method: method, calls: tree, frames: entry_frames}])
-    Enum.uniq_by([method | called], & &1.id)
+
+    [method | called([%{method: method, calls: tree, frames: entry_frames}])]
+    |> Enum.reject(&(&1 == :proceed))
+    |> Enum.uniq_by(& &1.id)
   end
 
   # Of an entry whose link names the calls that serve it, each method it
@@ -1007,8 +1080,7 @@ defmodule SdmapUml.Sequence do
       %{alternatives: calls} = alt ->
         frames = Map.get(alt, :frames, [])
 
-        Enum.flat_map(frames, &called(&1.before)) ++
-          called(calls) ++ Enum.flat_map(Enum.reverse(frames), &called(&1.after))
+        around(frames, called(calls), &called/1)
 
       %{body: _, calls: calls} ->
         called(calls)
@@ -1016,19 +1088,35 @@ defmodule SdmapUml.Sequence do
       %{prepare: _} ->
         []
 
+      %{proceed: true} ->
+        [:proceed]
+
       %{contract: _} = use ->
         frames = Map.get(use, :frames, [])
 
-        Enum.flat_map(frames, &called(&1.before)) ++
-          called(use.calls) ++ Enum.flat_map(Enum.reverse(frames), &called(&1.after))
+        around(frames, called(use.calls), &called/1)
 
       call ->
         frames = Map.get(call, :frames, [])
 
-        Enum.flat_map(frames, &called(&1.before)) ++
-          [call.method | called(call.calls)] ++
-          Enum.flat_map(Enum.reverse(frames), &called(&1.after))
+        around(frames, [call.method | called(call.calls)], &called/1)
     end)
+  end
+
+  # What is there of the frames round `inner`, the first outermost: what
+  # `items` gives for the calls of the code that intercepts, and `inner`
+  # where that code goes on (`:proceed`), or else behind the calls before.
+  defp around(frames, inner, items) do
+    List.foldr(frames, inner, fn frame, inner ->
+      List.foldr(frame.before, inner ++ items.(frame.after), &proceeding(items.([&1]), &2))
+    end)
+  end
+
+  defp proceeding(items, inner) do
+    case Enum.split_while(items, &(&1 != :proceed)) do
+      {before, [:proceed | later]} -> before ++ inner ++ later
+      {before, []} -> before ++ inner
+    end
   end
 
   defp messages(tree, from, ids, by_id, arrow \\ "->>") do
@@ -1039,6 +1127,9 @@ defmodule SdmapUml.Sequence do
 
       %{prepare: prepared} ->
         ["  Note over #{ids[from]}: #{label(SdmapUml.Prepare.label(prepared))}"]
+
+      %{proceed: true} ->
+        [:proceed]
 
       %{contract: contract} = use ->
         arrow = if use.async, do: "-)", else: "->>"
@@ -1067,12 +1158,9 @@ defmodule SdmapUml.Sequence do
     over =
       if from_id == ids[to], do: from_id, else: "#{from_id},#{ids[to]}"
 
-    frames
-    |> Enum.reverse()
-    |> Enum.reduce(inner, fn frame, inner ->
+    List.foldr(frames, inner, fn frame, inner ->
       ["  rect rgba(127, 127, 127, 0.12)", "  Note over #{over}: #{label(frame.note)}"] ++
-        advice_messages(frame.before, from_id, ids, by_id) ++
-        inner ++ advice_messages(frame.after, from_id, ids, by_id) ++ ["  end"]
+        around([frame], inner, &advice_messages(&1, from_id, ids, by_id)) ++ ["  end"]
     end)
   end
 
@@ -1169,8 +1257,7 @@ defmodule SdmapUml.Sequence do
       %{alternatives: calls} = alt ->
         frames = Map.get(alt, :frames, [])
 
-        Enum.flat_map(frames, &classes(&1.before, by_id)) ++
-          classes(calls, by_id) ++ Enum.flat_map(Enum.reverse(frames), &classes(&1.after, by_id))
+        around(frames, classes(calls, by_id), &classes(&1, by_id))
 
       %{body: _, calls: calls} ->
         classes(calls, by_id)
@@ -1178,26 +1265,23 @@ defmodule SdmapUml.Sequence do
       %{prepare: _} ->
         []
 
+      %{proceed: true} ->
+        [:proceed]
+
       %{contract: contract} = use ->
         frames = Map.get(use, :frames, [])
 
-        Enum.flat_map(frames, &classes(&1.before, by_id)) ++
-          [contract.id | classes(use.calls, by_id)] ++
-          Enum.flat_map(Enum.reverse(frames), &classes(&1.after, by_id))
+        around(frames, [contract.id | classes(use.calls, by_id)], &classes(&1, by_id))
 
       call ->
         frames = Map.get(call, :frames, [])
 
-        Enum.flat_map(frames, &classes(&1.before, by_id)) ++
-          [class_of(call.method, by_id) | classes(call.calls, by_id)] ++
-          Enum.flat_map(Enum.reverse(frames), &classes(&1.after, by_id))
+        called = [class_of(call.method, by_id) | classes(call.calls, by_id)]
+        around(frames, called, &classes(&1, by_id))
     end)
   end
 
-  defp frame_classes(frames, by_id),
-    do: Enum.flat_map(frames, &(classes(&1.before, by_id) ++ classes(&1.after, by_id)))
-
-  defp lifelines(classes), do: Enum.uniq(classes)
+  defp lifelines(classes), do: classes |> Enum.reject(&(&1 == :proceed)) |> Enum.uniq()
 
   # The class a method belongs to, or the method itself if its parent is
   # not in the map.

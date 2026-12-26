@@ -78,7 +78,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
              offered: %{},
              callbacks: %{},
              leaving: %{},
-             stopping: false
+             intercepted: %{}
            }
 
     assert Aspects.own(index, c.run.id) == []
@@ -170,13 +170,13 @@ defmodule SdmapWebmap.Activity.AspectsTest do
              Aspects.call(index, c.run.id, c.class.id, nil)
 
     assert Aspects.call(index, c.run.id, c.class.id, c.class.id) == {[], :always}
-    refute Aspects.stopped?(index, c.run.id, c.class.id, nil)
+    assert Aspects.running(index, c.run.id, c.class.id, nil) == [c.run.id, c.tx]
 
     stop = put_in(tx.attributes["proceeds"], "never")
     index = Aspects.index([stop], c.by_id)
     assert {[_], :never} = Aspects.call(index, c.run.id, c.class.id, nil)
-    assert Aspects.stopped?(index, c.run.id, c.class.id, nil)
-    refute Aspects.stopped?(index, c.run.id, c.class.id, c.class.id)
+    assert Aspects.running(index, c.run.id, c.class.id, nil) == [c.tx]
+    assert Aspects.running(index, c.run.id, c.class.id, c.class.id) == nil
   end
 
   test "frames of an offered contract go round the activity, sorted by order", c do
@@ -294,31 +294,61 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     assert effects.by_method[bulk.id] == {0b10, 0b10}
   end
 
-  test "a call that never runs has no effects", c do
-    orders = Element.new("dataset", "app", "sql app orders", name: "orders")
-    by_id = Map.put(c.by_id, orders.id, orders)
+  test "a call has the effects of what it runs: of what intercepts it, and of the method", c do
+    [orders, log] =
+      for t <- ~w(orders log), do: Element.new("dataset", "app", "sql app " <> t, name: t)
 
-    links = [
-      Link.new("calls", c.filter.id, c.run.id),
-      Link.new("writes", c.run.id, orders.id),
-      Aspect.intercepts(c.helper.id, c.run.id,
-        phase: "around",
-        mechanism: "proxy",
-        binding: "annotation",
-        proceeds: "never"
-      )
-    ]
+    by_id = Map.merge(c.by_id, Map.new([orders, log], &{&1.id, &1}))
 
-    index = Aspects.index(links, by_id)
-    class = &by_id[&1].parent
-    stopped? = &Aspects.stopped?(index, &2, class.(&2), class.(&1))
-    assert stopped?.(c.filter.id, c.run.id)
+    effects = fn proceeds ->
+      links = [
+        Link.new("calls", c.filter.id, c.run.id),
+        Link.new("calls", c.helper.id, c.run.id),
+        Link.new("writes", c.run.id, orders.id),
+        Link.new("writes", c.operation.id, log.id),
+        Aspect.intercepts(
+          c.operation.id,
+          c.run.id,
+          [phase: "around", mechanism: "proxy", binding: "annotation"] ++ proceeds
+        )
+      ]
+
+      index = Aspects.index(links, by_id)
+      class = &by_id[&1].parent
+
+      intercepted = fn from, to ->
+        ids = Aspects.running(index, to, class.(to), class.(from))
+        ids && {ids, class.(to) == class.(from)}
+      end
+
+      SdmapWebmap.Activity.effects(links, by_id, %{}, %{}, intercepted)
+    end
+
+    # log is effect 0, orders effect 1.
+    found = effects.([])
+    assert found.by_method[c.run.id] == {0b10, 0b10}
+    assert found.by_method[{c.run.id, false}] == {0b10, 0b11}
+    assert found.by_method[c.filter.id] == {0, 0b11}
     # A call within the class does not pass the proxy.
-    refute stopped?.(c.helper.id, c.run.id)
+    assert found.by_method[c.helper.id] == {0, 0b10}
 
-    effects = SdmapWebmap.Activity.effects(links, by_id, %{}, %{}, stopped?)
-    assert effects.by_method[c.run.id] == {1, 1}
-    assert effects.by_method[c.filter.id] in [nil, {0, 0}]
+    assert effects.(proceeds: "never").by_method[c.filter.id] == {0, 0b01}
+  end
+
+  test "where code goes on, it and what it calls to do so lead to the methods", c do
+    advice = fn element, key ->
+      nodes = [%{"kind" => "initial"}, %{"kind" => "call", "method" => key}]
+      step = %{"layer" => "spring", "kind" => "proceed", "nodes" => [1]}
+      %{element | attributes: %{"control_flow" => %{"nodes" => nodes}, "steps" => [step]}}
+    end
+
+    filter = advice.(c.filter, c.helper.key)
+    helper = advice.(c.helper, "x.Point#proceed()V")
+    by_id = Map.merge(c.by_id, %{filter.id => filter, helper.id => helper})
+    link = Aspect.intercepts(filter.id, c.run.id, phase: "around", mechanism: "proxy")
+
+    assert Aspects.index([link], by_id).intercepted ==
+             %{filter.id => {[c.run.id], 1}, helper.id => {[c.run.id], 1}}
   end
 
   # Envers runs after an Order or a Customer is persisted: a write of an

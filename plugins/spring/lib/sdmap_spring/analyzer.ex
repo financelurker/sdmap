@@ -274,6 +274,7 @@ defmodule SdmapSpring.Analyzer do
       "maps:neo4j",
       "maps:sql",
       "function.spring",
+      "function.steps",
       "operation",
       "publishes",
       "reads",
@@ -894,7 +895,7 @@ defmodule SdmapSpring.Analyzer do
       enrichments:
         enrichments(java, classes, endpoints, requests, listens ++ event_links, archive) ++
           summary_enrichment(java, classes) ++
-          Enum.map(known_tables, &table_enrichment/1) ++ data.enrichments,
+          Enum.map(known_tables, &table_enrichment/1) ++ data.enrichments ++ aop.enrichments,
       diagnostics:
         file_warnings ++
           table_warnings ++
