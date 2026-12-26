@@ -1014,6 +1014,24 @@ defmodule SdmapJar.AnalyzerTest do
     refute Enum.any?(c.elements, &(&1.key == "io.sdmap.sample.owner.OwnerApi"))
   end
 
+  test "names a method whose control flow is cut" do
+    jar =
+      File.read!(
+        Path.expand(
+          "../../../libs/java_archive/test/fixtures/control-flow/control-flow.jar",
+          __DIR__
+        )
+      )
+
+    {:ok, c} = Analyzer.analyze(input(jar))
+
+    assert [%{severity: :warning, message: message, location: %{"method" => method}}] =
+             Enum.filter(c.diagnostics, &(&1.code == :truncated_control_flow))
+
+    assert method == "io.sdmap.flow.Huge#run()V"
+    assert message =~ "only the first 5000"
+  end
+
   test "reports an unreadable JAR as an error of its source only" do
     {:ok, c} = Analyzer.analyze(input("not a jar"))
     assert c.elements == []

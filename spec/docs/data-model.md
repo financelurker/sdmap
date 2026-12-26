@@ -313,7 +313,8 @@ activity diagram. It holds:
   two, in the order of the code: the nodes of each copy (sorted), one of
   them with a `handler` where the range throws. A viewer may draw one of
   them, with a way in and a way out for each.
-- `truncated`: `true` if the graph was cut after its first 500 nodes. Then
+- `truncated`: `true` if the graph was cut after its first nodes, because
+  the method has more than its analyzer takes (Java 5,000, BEAM 500). Then
   edges and regions to the nodes left out are left out too, and there are
   no `cleanups`.
 - `plain_parameters`: the parameters (from `0`, sorted) that the method

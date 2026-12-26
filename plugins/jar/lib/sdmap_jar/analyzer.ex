@@ -857,6 +857,11 @@ defmodule SdmapJar.Analyzer do
       for {ref, {:ambiguous, candidates}} <- Enum.sort(resolved),
           do: ambiguous_call(ref, candidates, loc)
 
+    cut =
+      for class <- classes,
+          %{control_flow: %{"truncated" => true} = flow} = method <- class.methods,
+          do: truncated_flow(class, method, length(flow["nodes"]), loc)
+
     overrides =
       for {from, to, via, kind} <- overriding,
           from_element = method_elements[from],
@@ -877,7 +882,7 @@ defmodule SdmapJar.Analyzer do
 
     elements = Map.values(packages) ++ Map.values(class_elements) ++ Map.values(method_elements)
 
-    {elements, Enum.uniq(calls ++ overrides ++ lambdas ++ references ++ copies), warnings,
+    {elements, Enum.uniq(calls ++ overrides ++ lambdas ++ references ++ copies), warnings ++ cut,
      {classes, resolved, gained}}
   end
 
@@ -1301,6 +1306,16 @@ defmodule SdmapJar.Analyzer do
       "a call of #{class}##{name}#{descriptor} resolves to several default methods: " <>
         Enum.map_join(candidates, ", ", fn {c, _, _} -> c end),
       Map.put(loc, "method", "#{class}##{name}#{descriptor}")
+    )
+  end
+
+  defp truncated_flow(class, method, count, loc) do
+    key = method_key({class.name, method.name, method.descriptor})
+
+    Diagnostic.warning(
+      :truncated_control_flow,
+      "#{key} has too many steps: its control flow has only the first #{count}",
+      Map.put(loc, "method", key)
     )
   end
 

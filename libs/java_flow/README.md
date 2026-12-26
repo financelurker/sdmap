@@ -14,7 +14,7 @@ back through the code:
 - what a called method returns;
 - fields, and collections in fields;
 - lambdas and method references, with the values they capture;
-- parameters, to the methods that pass them: five levels up, also through
+- parameters, to the methods that pass them: 20 levels up (texts: five), also through
   an interface or a super class and in other JARs of the map.
 
 `SdmapJavaFlow` reads what the [`jar` analyzer](../../plugins/jar/) recorded in the

@@ -40,7 +40,7 @@ defmodule SdmapJavaFlow do
       pass; of what a method of the map returns, those of the field that
       it returns, also as a copy (`new ArrayList<>(events)`).
 
-  Callers are followed five levels up. All callers of the method itself
+  Callers are followed 20 levels up. All callers of the method itself
   count; above them, the numbers of callers of the levels, multiplied,
   must stay within 2500 (two levels of 50 callers each, or more levels of
   fewer). A called method is followed one level down. Where that ends,
@@ -60,7 +60,7 @@ defmodule SdmapJavaFlow do
   alias SdmapJavaFlow.Classes
   alias SdmapSdk.Element
 
-  @max_callers 5
+  @max_callers 20
   @max_wide 2_500
 
   # Calls that build a collection, or a future or a stream of values, from

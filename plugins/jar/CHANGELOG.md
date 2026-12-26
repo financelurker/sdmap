@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The control flow of a method keeps up to 5,000 steps instead of 500. The
+  warning `truncated_control_flow` names each method that has more.
 - Where a collection, an array or a static field holds only certain
   objects (`ports.add(new PortA())`), a call on one of them leads to the
   classes of these objects instead of every class with the method. The

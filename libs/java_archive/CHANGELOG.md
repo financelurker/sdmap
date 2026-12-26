@@ -152,6 +152,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The control flow of a method is cut at 5,000 nodes instead of 500.
+
 - A method reference on an object (`repository::save`) names the class of
   the object, as a call on it does, whichever Java version compiled it.
 - The `arguments` of a method hold its method references too, with

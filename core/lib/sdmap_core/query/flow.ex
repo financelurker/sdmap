@@ -16,8 +16,8 @@ defmodule SdmapCore.Query.Flow do
   any call in the region is another.
 
   Everything here is a pure function of the graph. Graphs are bounded by
-  the specification (500 nodes), so the quadratic post-dominator sets stay
-  small. A missing, truncated or inconsistent graph gives `nil`: unknown.
+  their analyzer (a few thousand nodes), so the quadratic post-dominator
+  sets stay small. A missing, truncated or inconsistent graph gives `nil`: unknown.
   """
 
   @typedoc "When a node runs: always, under these conditions (outermost first), or unknown."

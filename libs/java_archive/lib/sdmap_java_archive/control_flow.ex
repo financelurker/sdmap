@@ -72,7 +72,7 @@ defmodule SdmapJavaArchive.ControlFlow do
     * `"cleanups"`, if any: the code that javac copied to each way out of a
       `try` (see `SdmapJavaArchive.Cleanups`), each with the nodes of its
       `"copies"`. A graph that was cut has none;
-    * `"truncated"`: whether the graph was cut at #{500} nodes.
+    * `"truncated"`: whether the graph was cut at 5,000 nodes.
     * `"plain_parameters"`: the parameters (from `0`) of a primitive type,
       its wrapper, `String` or `Class` that the method hands to calls or
       makes calls on, if any.
@@ -100,7 +100,7 @@ defmodule SdmapJavaArchive.ControlFlow do
             java.lang.Character java.lang.Short java.lang.Integer java.lang.Long
             java.lang.Float java.lang.Double java.lang.String java.lang.Class)
 
-  @max_nodes 500
+  @max_nodes 5_000
   @max_text 200
   @max_operand_depth 8
 

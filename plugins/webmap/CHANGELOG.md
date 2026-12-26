@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The title of an activity says when the analysis cut it:
+  `act run() (incomplete)`.
+
 - An activity names the code that a collection keeps and
   `tasks.forEach(Runnable::run)` may run, with what it causes, at the step
   of the loop: `Task::run (possible)`.
