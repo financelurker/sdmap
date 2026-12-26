@@ -1399,6 +1399,26 @@ test.describe("parallel", () => {
     expect(nodes.filter((n) => n.top > join.bottom).length).toBe(1);
     expect(errors).toEqual([]);
   });
+
+  test("keeps the head of a loop clear, and opens a branch that ends at a handler", async ({ page }) => {
+    const errors = await open(page, "parallel");
+    expect(await flyTo(page, await numberOf(page, "OfferService", "component"))).toBe(true);
+    const act = (name) => "#uml g.behaviour:has(> text.behaviour:text-is(\"" + name + "\")) > g.activity > ";
+    const boxes = (s) => page.locator(s).evaluateAll((es) => es.map((e) => e.getBoundingClientRect().toJSON()));
+    await zoomToNode(page, act("refresh()") + "rect.act-frame");
+    await shot(page, "parallel", "loop");
+    await expectClean(page, "activity of refresh()");
+    // The fields beside the first step are higher than it.
+    const [head] = await boxes(act("refresh()") + "rect.act-node.kind-loop"), fields = await boxes(act("refresh()") + "rect.act-object");
+    expect(fields.length).toBe(4);
+    fields.forEach((f) => expect(f.top).toBeGreaterThan(head.bottom));
+    expect(await flyTo(page, await numberOf(page, "OfferService", "component"))).toBe(true);
+    await zoomToNode(page, act("close()") + "rect.act-frame");
+    await shot(page, "parallel", "handler");
+    await expectClean(page, "activity of close()");
+    expect(await page.locator(act("close()") + "polyline.act-exception").count()).toBe(1);
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe("messages", () => {

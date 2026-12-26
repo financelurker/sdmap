@@ -249,6 +249,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- What stands beside the first step of a loop or a branch in an activity no
+  longer covers the head of the loop or the condition.
+- An activity opens again where a condition ends at the point where the handling
+  of its exceptions begins, such as `if (c != null) { c.close(); }` in a `try`.
 - Activities and sequences: a call passes a proxy if it is made on an
   injected object, also in the same class (`self.save()`), and not on
   `this` or on an object made with `new`, also where a super class or an

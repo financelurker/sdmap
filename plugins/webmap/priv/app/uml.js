@@ -2784,9 +2784,11 @@
         }
         if (best) { b = best.b; entry = best.entry; exit = best.exit; }
       }
-      // A branch that ends in a merge of its own holds it.
+      // A branch that ends in a merge of its own holds it, unless that
+      // handles exceptions: their edge leads there from the branch.
       var join = b && kind === "decision" && a.nodes[exit[1]][0] === "merge" && !framed[exit[1]] &&
-        into[exit[1]].every(function (e) { return e[0] === h || b.set[e[0]]; }) ? exit[1] : null;
+        into[exit[1]].every(function (e) { return e[0] === h || b.set[e[0]]; }) &&
+        a.regions.every(function (r) { return r[1] !== exit[1]; }) ? exit[1] : null;
       if (has(join)) b.set[join] = true;
       // A body that never reaches the end (`aside`) stands beside the way
       // on, which goes straight down instead of round it.
@@ -2883,7 +2885,7 @@
     if (g.frames) return framedCall(a, g);
     var lh = metrics.line_height, cw = metrics.char_width, clear = 2 * lh;
     var hs = nodeSize(a.nodes[g.head]), hw = hs[0], hh = hs[1];
-    var loop = g.kind === "loop", b = groupBody(a, g, loop ? hw / 4 : 0, hh + (loop ? 1.6 : 2.4) * lh), geo = b.geo;
+    var loop = g.kind === "loop", b = groupBody(a, g, loop ? hw / 4 : 0, hh + (loop ? 1.6 : 2.4) * lh, [-hw / 2, hw / 2 + (loop ? 0 : conditionWidth(a.nodes[g.head]))]), geo = b.geo;
     var far, bottom;
     geo.nodes[g.head] = { x: 0, y: hh / 2, w: hw, h: hh };
     if (g.aside) {
@@ -3006,7 +3008,7 @@
   // ports, its entry at (bx, top), and the edge into it from the head;
   // the edges to its end come apart (`ends`: their points, the node they
   // leave and its box) for the group to route.
-  function groupBody(a, g, bx, top) {
+  function groupBody(a, g, bx, top, under) {
     var idx = {}, sub = [["port", null, "inner", null, [], [], null]], end = g.kind === "loop" ? g.head : g.exit[1];
     g.body.forEach(function (v) { idx[v] = sub.length; sub.push(a.nodes[v]); });
     var exit = sub.length;
@@ -3019,7 +3021,13 @@
     var all = [];
     for (var v = 0; v < exit; v++) all.push(v);
     var sl = activityLayout({ nodes: sub, edges: edges, regions: [[all, exit]], params: [], result: null, aspects: { own: [], nodes: [], effects: effects } });
-    var entry = sl.nodes[1], dx = bx - entry.x, dy = top - (entry.y - entry.h / 2), s0 = sl.nodes[0];
+    var entry = sl.nodes[1], dx = bx - entry.x, dy = top - (entry.y - entry.h / 2), s0 = sl.nodes[0], first = top;
+    // What stands beside the first step may be higher than it: below the
+    // head (`under`) it starts no higher than the body.
+    if (under) sl.objects.forEach(function (o) {
+      if (o.x + dx < under[1] && o.x + o.w + dx > under[0]) first = Math.max(first, top + top - o.y - dy);
+    });
+    dy += first - top;
     var b = { geo: { nodes: {}, edges: [], objects: [] }, ends: [], minX: bx, maxX: bx, maxY: top };
     var grow = function (x1, y2, x2) { b.minX = Math.min(b.minX, x1); b.maxX = Math.max(b.maxX, x2); b.maxY = Math.max(b.maxY, y2); };
     var copy = function (m) { var c = {}; Object.keys(m).forEach(function (k) { c[k] = m[k]; }); c.x = m.x + dx; c.y = m.y + dy; return c; };
@@ -3047,7 +3055,7 @@
       b.geo.edges.push({ pts: pts, guard: e.guard, to: g.body[e.to - 1], label: shift(e.label), anchor: e.anchor, plain: e.plain });
     });
     // Into the body, straight down from the head.
-    b.geo.edges.push({ pts: [[bx, top - (g.kind === "loop" ? 1.6 : 2.4) * metrics.line_height], [bx, top]], guard: g.entry[2], to: g.entry[1] });
+    b.geo.edges.push({ pts: [[bx, top - (g.kind === "loop" ? 1.6 : 2.4) * metrics.line_height], [bx, first]], guard: g.entry[2], to: g.entry[1] });
     b.beside = function (m) {
       return g.body.some(function (v2) { var o = b.geo.nodes[v2]; return o !== m && o.x - o.w / 2 > m.x && Math.abs(o.y - m.y) < (o.h + m.h) / 2; });
     };
