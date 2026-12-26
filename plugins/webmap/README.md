@@ -263,6 +263,13 @@ its tables with their columns, types and primary keys.
   several at once]` where a loop starts them) and one for what the method
   does `[meanwhile]`. It ends where the method waits, and a note says for
   what (`waits for price(), count()`).
+  An activity forks into the tasks and what the method does meanwhile at a
+  bar, and joins them at another one where the method waits (`waits:
+  Future.get()`). A task that nobody waits for ends in "⊗" while the method
+  goes on, and one that it waits for at once is a step like any other. Where
+  not every way from the start leads to the wait, and beyond 12 forks, the
+  step stays in the flow and says `(in parallel)`; a loop that starts tasks
+  or a parallel stream says `several at once`.
 - **Objects handed to libraries:** where the code hands an object of
   the application to code outside the map, which may call it back
   (`executor.execute(new Task())`, a `Thread` that is started, a listener

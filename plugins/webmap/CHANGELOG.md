@@ -17,6 +17,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A sequence shows code that a method runs in parallel as a frame `par` with
   a part for each task and for what the method does meanwhile, and says
   where the method waits for it.
+- An activity forks where a method starts code that runs in parallel: each task
+  is a branch that opens like the step it was. The branches join where the
+  method waits for them, and one that nobody waits for ends in a flow final.
+  Starts that a graph cannot show so, such as those in a loop, say `(in
+  parallel)` or `several at once`.
 
 - An activity draws the frame of an aspect round each call that it
   intercepts: also of a class that is no Spring component, such as one that

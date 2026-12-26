@@ -125,6 +125,14 @@ defmodule SdmapReach.ConcurrentTest do
       assert arrange([{2, "A"}], nodes) == [parallel: [task: [step: "A"]]]
     end
 
+    test "a loop that waits in each round starts one at a time" do
+      nodes = [%{}, %{}, starts(), waits([2]), %{}]
+      edges = [%{"from" => 3, "to" => 1}]
+      assert arrange([{2, "A"}], nodes, edges) == [parallel: [task: [step: "A"]], waits: ["A"]]
+      assert Concurrent.repeats(edges, [2], %{2 => 3}) == %{}
+      assert Concurrent.repeats(edges, [2], %{2 => 4}) == %{2 => 1}
+    end
+
     test "steps without a place stay behind the step before them" do
       assert arrange([{1, "A"}, {nil, "b"}], [%{}, starts()]) ==
                [parallel: [task: [step: "A"], rest: [step: "b"]]]

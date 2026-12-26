@@ -78,6 +78,9 @@ defmodule SdmapWebmap.Activity do
       `return_text/3`); its path ends there, and the final node goes
       when no path reaches it. An `update` (a branch that only changes
       local variables) is a step that names them.
+    * Code that the method runs in parallel is a branch of its own from a
+      `fork` to a `join` or a `flow_final` (see
+      `SdmapWebmap.Activity.Parallel`).
     * A lambda is a `lambda` action, with the key of its body's activity
       if that is a method of the bean. A lambda body always has its
       activity, also when it leaves the application by a contract (the
@@ -140,12 +143,13 @@ defmodule SdmapWebmap.Activity do
 
     * `nodes`: `[kind, line, text, target, inputs, outputs, extra]` each,
       where `kind` is `initial`, `final`, `return`, `update`, `merge`,
-      `decision`, `throw`, `receive`, `send`,
+      `decision`, `fork`, `join`, `flow_final`, `throw`, `receive`, `send`,
       `action`, `lambda`, `create`, `internal`, `prepare` or `object`;
       `line` the source line or `nil`; `text` the condition of a decision
       (`nil` if computed), the value a `return` returns (`nil` if not
       known), the variables of an `update`, the error a `throw` raises
-      where the compiler adds it (`nil` otherwise), the label of an action,
+      where the compiler adds it (`nil` otherwise), the call that waits at a
+      `join` (`nil` if none), the label of an action,
       `create`, `prepare` or
       `object`; `target` the element number of an action's method;
       `inputs` and `outputs` the object nodes of the node; `extra` for an
@@ -191,7 +195,7 @@ defmodule SdmapWebmap.Activity do
       any: the request coming in, the response going out
   """
 
-  alias SdmapWebmap.Activity.{Aspects, Closure, Pipeline}
+  alias SdmapWebmap.Activity.{Aspects, Closure, Parallel, Pipeline}
 
   @type env :: %{
           optional(:files) => %{String.t() => String.t()},
@@ -1423,7 +1427,7 @@ defmodule SdmapWebmap.Activity do
     {nodes, edges, flow, objects} = branch(nodes, edges, flow)
     graph = %{nodes: nodes, edges: edges, ins: ins, outs: %{}, attached: %{}}
     original = graph
-    graph = detach(graph)
+    graph = graph |> detach() |> Parallel.draw(flow, asynchronous(raw_nodes, env))
     {graph, rep} = fold(graph)
     kept = graph.nodes |> Map.keys() |> Enum.sort()
     index = kept |> Enum.with_index() |> Map.new()
@@ -1450,6 +1454,17 @@ defmodule SdmapWebmap.Activity do
     objects = for {i, key} <- objects, is_map_key(index, i), into: %{}, do: {index[i], key}
     {activity, helpers(kept, graph), {requests, objects}}
   end
+
+  # The calls that a framework runs beside the method.
+  defp asynchronous(nodes, %{aspects: %{methods: m} = index, caller: caller} = env)
+       when map_size(m) > 0 do
+    for {%{"kind" => "call", "method" => key}, i} <- Enum.with_index(nodes),
+        %{id: id, parent: class} <- [env.by_key[key]],
+        is_map_key(m, id) and Aspects.async?(index, id, class, caller, env.by_id),
+        do: i
+  end
+
+  defp asynchronous(_nodes, _env), do: []
 
   # Where the method's requests and publications are made (see
   # `SdmapUml.Requests`).
@@ -2815,7 +2830,14 @@ defmodule SdmapWebmap.Activity do
     line = Enum.find_value(chain["nodes"], &line(elem(raw, &1)))
     type = shown_type(chain["type"])
     steps = Enum.map(chain["operators"], &pipeline_step(&1, raw, env, own))
-    {:pipeline, line, Pipeline.header(chain, type), Pipeline.data(chain, type), steps}
+    header = Pipeline.header(chain, type)
+
+    header =
+      if Enum.any?(chain["operators"], &(elem(raw, &1["node"])["parallel"] == true)),
+        do: Parallel.several(header),
+        else: header
+
+    {:pipeline, line, header, Pipeline.data(chain, type), steps}
   end
 
   defp pipeline_step(%{"node" => i} = operator, raw, env, own) do
@@ -3120,11 +3142,7 @@ defmodule SdmapWebmap.Activity do
         graph
 
       _ ->
-        ins = for {f, ^i, g} <- graph.edges, f != i, do: {f, g}
-        outs = for {^i, t, _} <- graph.edges, t != i, do: t
-        rest = for {f, t, _} = e <- graph.edges, f != i and t != i, do: e
-        added = for {f, g} <- ins, t <- outs, f != t, do: {f, t, g}
-        %{graph | nodes: Map.delete(graph.nodes, i), edges: Enum.uniq(rest ++ added)}
+        Parallel.bypass(graph, i)
     end
   end
 
@@ -3283,6 +3301,9 @@ defmodule SdmapWebmap.Activity do
 
       {:loop, line, text} ->
         ["loop", line, text, nil, ins, outs, nil]
+
+      {:join, line, text, _node} ->
+        ["join", line, text, nil, ins, outs, nil]
 
       {kind, line, text} when kind in [:create, :end, :update, :throw, :receive, :send] ->
         [kind_name(kind), line, text, nil, ins, outs, nil]

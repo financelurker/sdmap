@@ -1377,6 +1377,28 @@ test.describe("parallel", () => {
     expect(refs[3].top).toBeGreaterThan(parts[2].bottom);
     expect(errors).toEqual([]);
   });
+
+  test("forks an activity into what runs in parallel, and joins it where the method waits", async ({ page }) => {
+    const errors = await open(page, "parallel");
+    expect(await flyTo(page, await numberOf(page, "OfferService", "component"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"offer()\"))", act = box + " > g.activity";
+    await zoomToNode(page, box);
+    await shot(page, "parallel", "activity");
+    await expectClean(page, "activity of offer()");
+    expect(await texts(page, act + " > text.act-guard")).toEqual(["waits: Future.get()"]);
+    const boxes = (s) => page.locator(act + " > " + s).evaluateAll((es) => es.map((e) => e.getBoundingClientRect().toJSON()));
+    const [fork, join] = await boxes("rect.act-bar"), nodes = await boxes("rect.act-node");
+    // price(), count() and next() stand side by side between the bars,
+    // each below a place of both; save() is behind them.
+    const between = nodes.filter((n) => n.top > fork.bottom && n.bottom < join.top);
+    expect(between.length).toBe(3);
+    between.forEach((n) => [fork, join].forEach((b) => {
+      expect((n.left + n.right) / 2).toBeGreaterThan(b.left);
+      expect((n.left + n.right) / 2).toBeLessThan(b.right);
+    }));
+    expect(nodes.filter((n) => n.top > join.bottom).length).toBe(1);
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe("messages", () => {

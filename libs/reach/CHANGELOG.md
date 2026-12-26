@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `SdmapReach.Concurrent` tells which code of a method runs beside the rest and
-  until when, and arranges the steps of a method by it (`arrange/2`).
+  until when, and arranges the steps of a method by it (`arrange/2`);
+  `repeats/3` names the starts that a loop makes several of at once.
 - `SdmapReach.Order.places/1` gives the first place of each method that a
   flow names.
 

@@ -19,13 +19,13 @@ defmodule SdmapReach.Concurrent do
   The keys of the methods whose code runs in parallel (`code`), the nodes
   that wait (`waits`, each with what for), the node where the method first
   waits for what a node started (`ends`), and for a node that runs in
-  parallel itself the nodes it `follows`. `repeats` are the nodes in loops
-  that start code.
+  parallel itself the nodes it `follows`. `repeats` are the nodes that start
+  code again and again (see `repeats/3`).
   """
   @opaque t :: %{
             code: MapSet.t(String.t()),
             waits: [{non_neg_integer(), [non_neg_integer()]}],
-            repeats: MapSet.t(non_neg_integer()),
+            repeats: %{non_neg_integer() => non_neg_integer()},
             ends: %{non_neg_integer() => non_neg_integer()},
             follows: %{non_neg_integer() => [non_neg_integer()]}
           }
@@ -48,7 +48,7 @@ defmodule SdmapReach.Concurrent do
           | {:waits | :starts, [item]}
           | {:parallel, [{:task | :several | :rest, [arranged(item)]}]}
 
-  @none %{code: MapSet.new(), waits: [], repeats: MapSet.new(), ends: %{}, follows: %{}}
+  @none %{code: MapSet.new(), waits: [], repeats: %{}, ends: %{}, follows: %{}}
 
   @doc "What runs in parallel in a method, by its `control_flow`."
   @spec read(map() | nil) :: t()
@@ -69,31 +69,46 @@ defmodule SdmapReach.Concurrent do
       |> Enum.split_with(fn {i, on} -> i in on or i not in parallel end)
 
     follows = Map.new(following)
+    ends = Enum.reduce(waiting, %{}, fn {i, on}, ends -> closed(on, follows, ends, i) end)
 
     %{
       code:
         for({key, {at, :code}} <- Order.places(flow), at in parallel, into: MapSet.new(), do: key),
       waits: waiting,
-      repeats: repeats(flow["edges"] || [], parallel),
-      ends: Enum.reduce(waiting, %{}, fn {i, on}, ends -> closed(on, follows, ends, i) end),
+      repeats: repeats(flow["edges"] || [], parallel, ends),
+      ends: ends,
       follows: follows
     }
   end
 
-  # The nodes among `parallel` in a loop: between where an edge goes back to
-  # and where it comes from, as the nodes stand in the order of the code.
-  defp repeats(edges, parallel) do
+  @doc """
+  Those of the nodes `starts` that a loop runs again before the method has
+  waited for them, each with the node where that loop begins: between where
+  an edge goes back to and where it comes from, as the nodes stand in the
+  order of the code. `ends` has where the method waits.
+  """
+  @spec repeats([map()], Enumerable.t(non_neg_integer()), %{non_neg_integer() => integer()}) ::
+          %{non_neg_integer() => non_neg_integer()}
+  def repeats(edges, starts, ends) do
     loops = for %{"from" => from, "to" => to} <- edges, to <= from, do: {to, from}
 
-    parallel
-    |> Enum.sort()
-    |> Enum.reduce({Enum.sort(loops), -1, []}, fn i, {loops, last, found} ->
-      {open, loops} = Enum.split_while(loops, fn {from, _to} -> from <= i end)
-      last = Enum.reduce(open, last, fn {_from, to}, last -> max(last, to) end)
-      {loops, last, if(i <= last, do: [i | found], else: found)}
-    end)
-    |> then(fn {_loops, _last, found} -> MapSet.new(found) end)
+    {_loops, _open, found} =
+      starts
+      |> Enum.sort()
+      |> Enum.reduce({Enum.sort(loops), [], %{}}, fn i, {loops, open, found} ->
+        {begun, loops} = Enum.split_while(loops, fn {to, _from} -> to <= i end)
+        open = begun |> Enum.reverse(open) |> Enum.drop_while(fn {_to, from} -> from < i end)
+
+        {loops, open, repeated(open, i, ends[i], found)}
+      end)
+
+    found
   end
+
+  # A start `i` in the innermost loop open there, unless that waits for it.
+  defp repeated([{_to, from} | _], i, at, found) when at in i..from//1, do: found
+  defp repeated([{to, _from} | _], i, _at, found), do: Map.put(found, i, to)
+  defp repeated([], _i, _at, found), do: found
 
   @doc "Whether a method starts nothing in parallel and waits for nothing."
   @spec none?(t()) :: boolean()
@@ -230,7 +245,7 @@ defmodule SdmapReach.Concurrent do
 
       _ ->
         n = map_size(branches)
-        kind = if at in concurrent.repeats, do: :several, else: :task
+        kind = if is_map_key(concurrent.repeats, at), do: :several, else: :task
         before = Enum.flat_map(follows, &items[&1])
         steps = [{:step, item} | if(before == [], do: [], else: [{:waits, before}])]
         rest = if rest == [] or before != [], do: rest, else: [{:starts, [item]} | rest]
