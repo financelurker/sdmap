@@ -88,11 +88,30 @@ defmodule SdmapReach.Dispatch do
           points: %{{String.t(), String.t(), String.t()} => [String.t()] | nil},
           functions: %{String.t() => Element.t()},
           implementations: %{String.t() => [Element.t()]},
+          called: %{String.t() => called()},
+          places: %{{String.t(), String.t(), map()} => group()},
+          groups: %{group() => [{String.t() | nil, String.t()}]},
           created: %{String.t() => {Element.t(), non_neg_integer()}},
           written: %{{String.t(), String.t()} => [{String.t(), map() | nil}]},
           passed: %{String.t() => [{String.t(), non_neg_integer()}]},
           cut: MapSet.t(String.t())
         }
+
+  # What the calls of a method share: the lambdas among its implementations
+  # with their keys, the other ones with code by the key of their class, and
+  # whether there is one implementation alone, which is no lambda.
+  @typep called :: %{
+           lambdas: [Element.t()],
+           keys: MapSet.t(String.t()),
+           owners: %{String.t() => Element.t()},
+           one?: boolean()
+         }
+
+  # Places in the code whose calls run the same share the number of their
+  # targets; 0 is no target. The targets are kept as the key of the class and
+  # the id of the method, so that a copy of the index holds no element once
+  # for each group.
+  @typep group :: non_neg_integer()
 
   @typedoc "A target: the class of the object (nil for a lambda) and the method that runs."
   @type target :: {Element.t() | nil, Element.t()}
@@ -143,7 +162,7 @@ defmodule SdmapReach.Dispatch do
 
     functions = for %Element{type: "function"} = m <- elements, into: %{}, do: {m.key, m}
 
-    %{
+    index = %{
       by_id: by_id,
       classes: classes,
       children: children,
@@ -153,11 +172,72 @@ defmodule SdmapReach.Dispatch do
       points: points,
       functions: functions,
       implementations: implementations,
+      called: %{},
+      places: %{},
+      groups: %{},
       created: created(functions),
       written: written(functions),
       passed: passed(functions, links, by_id, beans),
       cut: cut(functions)
     }
+
+    called = Map.new(implementations, fn {id, methods} -> {id, called_as(index, methods)} end)
+    placed(%{index | called: called})
+  end
+
+  defp called_as(index, implementations) do
+    {lambdas, methods} = Enum.split_with(implementations, &lambda?/1)
+
+    %{
+      lambdas: lambdas,
+      keys: MapSet.new(lambdas, & &1.key),
+      owners: for(m <- methods, code?(m), into: %{}, do: {owner_key(index, m), m}),
+      one?: match?([_], implementations) and lambdas == []
+    }
+  end
+
+  defp called_of(index, target),
+    do: index.called[target.id] || called_as(index, [target])
+
+  # The index with the targets of every place that makes a dispatched call.
+  # Places that ask the same (such as all calls of an interface on an object
+  # that the map does not place) get one list, built once.
+  defp placed(index) do
+    {places, found} =
+      for {_id, %Element{type: "function"} = caller} <- index.by_id,
+          %{"kind" => "call", "dispatch" => true, "method" => key} = node <-
+            flow_nodes(caller.attributes),
+          %Element{} = target <- [index.functions[key]],
+          reduce: {%{}, nothing_found()} do
+        {places, found} ->
+          {group, found} = settle(index, target, node, caller, nil, found)
+          {Map.put(places, {caller.id, target.id, node}, group), found}
+      end
+
+    %{index | places: places, groups: found.groups}
+  end
+
+  # The groups of targets found so far, by number and by what was asked, and
+  # the classes above and below each receiver.
+  defp nothing_found, do: %{groups: %{0 => []}, numbers: %{}, related: %{}}
+
+  # The group for a question, from `fun` where it is new.
+  defp group(found, question, fun) do
+    case found.numbers do
+      %{^question => group} ->
+        {group, found}
+
+      numbers ->
+        targets = for {class, m} <- fun.(), do: {class && class.key, m.id}
+        group = if targets == [], do: 0, else: map_size(found.groups)
+
+        {group,
+         %{
+           found
+           | numbers: Map.put(numbers, question, group),
+             groups: Map.put(found.groups, group, targets)
+         }}
+    end
   end
 
   # What the code writes to each field: the key of the method, and the value.
@@ -236,53 +316,79 @@ defmodule SdmapReach.Dispatch do
   """
   @spec targets(t(), Element.t(), map(), Element.t() | nil, Element.t() | nil) :: [target()]
   def targets(index, %Element{} = target, node, caller, this \\ nil) do
-    impls = Map.get(index.implementations, target.id, [target])
-    {lambdas, methods} = Enum.split_with(impls, &lambda?/1)
+    case this == nil and caller != nil and index.places[{caller.id, target.id, node}] do
+      group when is_integer(group) ->
+        elements(index, index.groups[group])
 
-    case this_class(index, node, caller, this) do
-      nil -> by_receiver(index, target, node, caller, this, {lambdas, methods})
-      key -> found(index, node, key, [], methods, {false, nil})
+      _ ->
+        {group, found} = settle(index, target, node, caller, this, nothing_found())
+        elements(index, found.groups[group])
     end
   end
 
-  defp by_receiver(index, target, node, caller, this, {lambdas, methods}) do
+  defp elements(index, targets),
+    do: for({class, id} <- targets, do: {class && index.classes[class], index.by_id[id]})
+
+  defp settle(index, target, node, caller, this, found) do
+    called = called_of(index, target)
+
+    case this_class(index, node, caller, this) do
+      nil -> by_receiver(index, {target, called}, node, caller, this, found)
+      key -> all(index, {target, %{called | lambdas: []}}, node, key, {false, nil}, found)
+    end
+  end
+
+  defp by_receiver(index, {target, _} = called, node, caller, this, found) do
     receiver = node["receiver"] || owner_key(index, target)
     class = this_class(index, %{"this" => true}, caller, this)
 
-    with [] <- made_targets(index, node, caller, {lambdas, methods}),
-         do: by_origin(index, node, caller, {class, receiver}, {lambdas, methods})
+    with {0, found} <- made_targets(index, called, node, caller, found),
+         do: by_origin(index, called, node, caller, {class, receiver}, found)
   end
 
-  defp by_origin(index, node, caller, {class, receiver}, {lambdas, methods}) do
-    refs = origins(index, node, caller, class, receiver, lambdas)
+  defp by_origin(index, {_, %{lambdas: lambdas}} = called, node, caller, {class, receiver}, found) do
+    {related, found} = related(index, receiver, found)
+    refs = origins(index, node, caller, class, related, lambdas)
     points = for ref <- List.wrap(refs), ref != :unknown, do: point(index, class, ref)
     field = origin_field(index, refs, {class, caller}, receiver)
     args = field && type_arguments(field, receiver)
-    all = &found(index, node, receiver, lambdas, methods, {&1, args})
+    all = &all(index, called, node, receiver, {&1, args}, &2)
 
-    with [] <- narrowed(index, points, {caller, field, receiver}, {lambdas, methods}, all),
-         [] <- local(lambdas, node, caller, refs, field) do
-      all.(false)
+    with {0, found} <- narrowed(index, called, points, {caller, field, receiver}, all, found),
+         {0, found} <- local(called, node, caller, {refs, field}, found) do
+      all.(false, found)
+    end
+  end
+
+  # The classes above and below the receiver, with itself.
+  defp related(index, receiver, found) do
+    case found.related do
+      %{^receiver => related} ->
+        {related, found}
+
+      known ->
+        related = MapSet.new(descendants(index, receiver) ++ ancestors(index, receiver))
+        {related, %{found | related: Map.put(known, receiver, related)}}
     end
   end
 
   # The targets for the classes and lambdas that the object of the call can
   # be, where the map shows each place that makes it and knows what each
   # runs; else none.
-  defp made_targets(_index, _node, nil, _impls), do: []
+  defp made_targets(_index, _called, _node, nil, found), do: {0, found}
   # One method with code runs whatever the object is.
-  defp made_targets(_index, _node, _caller, {[], [_]}), do: []
+  defp made_targets(_index, {_, %{one?: true}}, _node, _caller, found), do: {0, found}
 
-  defp made_targets(index, node, caller, {lambdas, methods}) do
+  defp made_targets(index, called, node, caller, found) do
     {caller, value} = object(index, node, caller)
 
     with [_ | _] = keys <- made(index, caller, value, 0),
          keys = Enum.uniq(keys),
-         found = exactly(index, keys, impls(lambdas, methods)),
-         true <- length(found) == length(keys) do
-      found
+         {group, found} = exactly(index, called, keys, found),
+         true <- length(found.groups[group]) == length(keys) do
+      {group, found}
     else
-      _ -> []
+      _ -> {0, found}
     end
   end
 
@@ -296,44 +402,47 @@ defmodule SdmapReach.Dispatch do
 
   # The targets where the injection points or the injected field narrow
   # the call; none where they do not or where nothing would be left.
-  defp narrowed(index, points, {caller, field, receiver}, {lambdas, methods}, all) do
+  defp narrowed(index, called, points, {caller, field, receiver}, all, found) do
     cond do
       points != [] and Enum.all?(points, &is_list/1) ->
-        exactly(index, Enum.concat(points), impls(lambdas, methods))
+        exactly(index, called, Enum.concat(points), found)
 
       :unknown not in points and field != nil and injected?(index, caller, field, receiver) ->
-        all.(true)
+        all.(true, found)
 
       true ->
-        []
+        {0, found}
     end
   end
 
   # The lambdas made in the calling method, where nothing says where the
   # object comes from.
-  defp local(lambdas, node, caller, :unknown, nil) do
-    for m <- lambdas |> local_lambdas(node, caller) |> Enum.sort_by(& &1.key), do: {nil, m}
+  defp local({target, called}, node, caller, {:unknown, nil}, found) do
+    lambdas = called.lambdas |> local_lambdas(node, caller) |> Enum.sort_by(& &1.key)
+
+    group(found, {:local, target.id, Enum.map(lambdas, & &1.key)}, fn ->
+      for m <- lambdas, do: {nil, m}
+    end)
   end
 
-  defp local(_lambdas, _node, _caller, _refs, _field), do: []
+  defp local(_called, _node, _caller, _origin, found), do: {0, found}
 
-  defp impls(lambdas, methods), do: {MapSet.new(lambdas, & &1.key), methods}
+  # The targets for the beans of an injection point.
+  defp exactly(index, {target, called}, keys, found),
+    do: group(found, {:exactly, target.id, keys}, fn -> exact_targets(index, called, keys) end)
 
-  # The targets for the beans of an injection point: for the key of a
-  # class the method it runs, for the key of a function that implements
-  # the method (a lambda that is a bean) that function.
-  defp exactly(index, keys, {lambdas, methods}) do
-    owners = for m <- methods, code?(m), into: %{}, do: {owner_key(index, m), m}
-
+  # For the key of a class the method it runs, for the key of a function
+  # that implements the method (a lambda that is a bean) that function.
+  defp exact_targets(index, called, keys) do
     for key <- Enum.uniq(keys),
-        target <- [exact(index, key, owners, lambdas)],
+        target <- [exact(index, key, called)],
         target != nil do
       target
     end
     |> Enum.sort_by(fn {c, m} -> {if(c, do: c.key, else: owner_key(index, m)), m.key} end)
   end
 
-  defp exact(index, key, owners, lambdas) do
+  defp exact(index, key, %{owners: owners, keys: lambdas}) do
     case index.classes[key] do
       %Element{} ->
         Enum.find_value(with_together(index, [key]), &run(index, &1, owners))
@@ -353,11 +462,8 @@ defmodule SdmapReach.Dispatch do
   # and lambdas; none unless every one of them runs one.
   @spec run_for(t(), Element.t(), [String.t()]) :: [{String.t(), Element.t()}]
   def run_for(index, %Element{} = target, keys) do
-    impls = Map.get(index.implementations, target.id, [target])
-    {lambdas, methods} = Enum.split_with(impls, &lambda?/1)
-    owners = for m <- methods, code?(m), into: %{}, do: {owner_key(index, m), m}
-    lambdas = MapSet.new(lambdas, & &1.key)
-    found = for key <- keys, {_class, m} <- [exact(index, key, owners, lambdas)], do: {key, m}
+    called = called_of(index, target)
+    found = for key <- keys, {_class, m} <- [exact(index, key, called)], do: {key, m}
     if length(found) == length(keys), do: found, else: []
   end
 
@@ -400,35 +506,35 @@ defmodule SdmapReach.Dispatch do
 
   defp variant_classes(index, m, calls) do
     own = owner_key(index, m)
-    impls = Map.get(index.implementations, m.id, [m])
-    owners = for x <- impls, code?(x), into: %{}, do: {owner_key(index, x), x}
+    %{owners: owners} = called_of(index, m)
+    calls = for {target, n} <- calls, do: {target, n, targets(index, target, n, m)}
 
     for key <- index |> descendants(own) |> Enum.sort(),
         class = index.classes[key],
         instantiable?(class),
         nearest(index, key, owners) == m,
-        Enum.any?(calls, fn {target, n} ->
-          targets(index, target, n, m, class) != targets(index, target, n, m)
+        Enum.any?(calls, fn {target, n, own} ->
+          targets(index, target, n, m, class) != own
         end),
         do: class
   end
 
-  defp found(index, node, receiver, lambdas, methods, {beans?, args}) do
-    owners = for m <- methods, code?(m), into: %{}, do: {owner_key(index, m), m}
+  # The targets for an object of the receiver or of a class below it.
+  defp all(index, {target, called}, node, receiver, {beans?, args}, found) do
+    lambdas = if beans? or node["receiver"] != nil, do: [], else: called.lambdas
 
-    found =
-      for key <- with_together(index, [receiver | descendants(index, receiver)]),
-          class = index.classes[key],
-          possible?(index, class, beans?, receiver, args),
-          m = nearest(index, class.key, owners),
-          m != nil,
-          do: {class, m}
+    group(found, {:all, target.id, receiver, lambdas != [], beans?, args}, fn ->
+      classes =
+        for key <- with_together(index, [receiver | descendants(index, receiver)]),
+            class = index.classes[key],
+            possible?(index, class, beans?, receiver, args),
+            m = nearest(index, class.key, called.owners),
+            m != nil,
+            do: {class, m}
 
-    lambda_targets =
-      if beans? or node["receiver"] != nil, do: [], else: for(m <- lambdas, do: {nil, m})
-
-    Enum.sort_by(found ++ lambda_targets, fn {c, m} ->
-      {if(c, do: c.key, else: owner_key(index, m)), m.key}
+      Enum.sort_by(classes ++ for(m <- lambdas, do: {nil, m}), fn {c, m} ->
+        {if(c, do: c.key, else: owner_key(index, m)), m.key}
+      end)
     end)
   end
 
@@ -454,23 +560,29 @@ defmodule SdmapReach.Dispatch do
   """
   @spec reached(t(), [Element.t()]) :: %{{String.t(), String.t()} => [String.t()]}
   def reached(index, elements) do
-    for %Element{type: "function", attributes: %{"control_flow" => %{"nodes" => nodes} = flow}} =
-          caller <- elements,
-        flow["truncated"] != true,
-        {to, targets} <- places(index, caller, nodes),
-        Enum.all?(targets, &(&1 != [])),
-        into: %{} do
-      ids = for {_class, method} <- Enum.concat(targets), uniq: true, do: method.id
-      {{caller.id, to}, Enum.sort(ids)}
-    end
+    calls =
+      for %Element{type: "function", attributes: %{"control_flow" => %{"nodes" => nodes} = flow}} =
+            caller <- elements,
+          flow["truncated"] != true,
+          {to, groups} <- places(index, caller, nodes),
+          0 not in groups,
+          do: {{caller.id, to}, groups |> Enum.uniq() |> Enum.sort()}
+
+    ids =
+      for groups <- calls |> Enum.map(&elem(&1, 1)) |> Enum.uniq(), into: %{} do
+        targets = Enum.flat_map(groups, &index.groups[&1])
+        {groups, targets |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort()}
+      end
+
+    Map.new(calls, fn {call, groups} -> {call, ids[groups]} end)
   end
 
-  # The targets of each place where the caller makes a dispatched call, by
-  # the id of the called method.
+  # The groups of targets of the places where the caller makes a dispatched
+  # call, by the id of the called method.
   defp places(index, caller, nodes) do
     for %{"kind" => "call", "dispatch" => true, "method" => key} = node <- nodes,
         %Element{} = target <- [index.functions[key]] do
-      {target.id, targets(index, target, node, caller)}
+      {target.id, index.places[{caller.id, target.id, node}]}
     end
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
@@ -500,8 +612,8 @@ defmodule SdmapReach.Dispatch do
         %Element{} = caller <- [index.by_id[id]],
         beans = Enum.filter(first, fn key -> Enum.all?(rest, &(key in &1)) end),
         {target, _node} <- this_calls(caller, index.functions),
-        methods = Enum.reject(Map.get(index.implementations, target.id, [target]), &lambda?/1),
-        [_ | _] = found <- [exactly(index, beans, impls([], methods))],
+        called = %{called_of(index, target) | keys: MapSet.new()},
+        [_ | _] = found <- [exact_targets(index, called, beans)],
         into: %{} do
       {{id, target.id}, found |> Enum.map(&elem(&1, 1).id) |> Enum.uniq() |> Enum.sort()}
     end
@@ -685,10 +797,10 @@ defmodule SdmapReach.Dispatch do
           sub != nil and super != nil and sub != super,
           do: {super, sub}
 
-    for {super, sub} <- Enum.sort(Enum.uniq(declared ++ linked)),
+    for {super, sub} <- Enum.sort(Enum.uniq(declared ++ linked), :desc),
         Map.has_key?(classes, super) and Map.has_key?(classes, sub),
         reduce: %{} do
-      acc -> Map.update(acc, super, [sub], &(&1 ++ [sub]))
+      acc -> Map.update(acc, super, [sub], &[sub | &1])
     end
   end
 
@@ -709,11 +821,20 @@ defmodule SdmapReach.Dispatch do
   # The classes below a class, transitively, in the order found.
   defp descendants(index, key), do: descendants(index, [key], MapSet.new([key]), [])
 
-  defp descendants(_index, [], _seen, acc), do: Enum.reverse(acc)
+  defp descendants(_index, [], _seen, levels), do: levels |> Enum.reverse() |> Enum.concat()
 
-  defp descendants(index, [key | rest], seen, acc) do
-    new = index.children |> Map.get(key, []) |> Enum.reject(&MapSet.member?(seen, &1))
-    descendants(index, rest ++ new, Enum.into(new, seen), Enum.reverse(new, acc))
+  # Level by level: `keys` are the classes of one, those below them the next.
+  defp descendants(index, keys, seen, levels) do
+    {new, seen} =
+      for key <- keys, sub <- Map.get(index.children, key, []), reduce: {[], seen} do
+        {new, seen} ->
+          if MapSet.member?(seen, sub),
+            do: {new, seen},
+            else: {[sub | new], MapSet.put(seen, sub)}
+      end
+
+    new = Enum.reverse(new)
+    descendants(index, new, seen, if(new == [], do: levels, else: [new | levels]))
   end
 
   # Whether the object may be of the class: one that may have objects,
@@ -786,9 +907,9 @@ defmodule SdmapReach.Dispatch do
 
   # Where the object of the call comes from: fields (`{"field", name}`)
   # and methods (`{"method", key}`) of `this`, or `:unknown`.
-  defp origins(_index, _node, nil, _class, _receiver, _lambdas), do: :unknown
+  defp origins(_index, _node, nil, _class, _related, _lambdas), do: :unknown
 
-  defp origins(index, node, %Element{} = caller, class, receiver, lambdas) do
+  defp origins(index, node, %Element{} = caller, class, related, lambdas) do
     {caller, value} = object(index, node, caller)
 
     context = %{
@@ -797,7 +918,7 @@ defmodule SdmapReach.Dispatch do
       parameters: Map.get(caller.attributes, "parameters", []),
       plain: get_in(caller.attributes, ["control_flow", "plain_parameters"]) || [],
       class: class,
-      related: MapSet.new(descendants(index, receiver) ++ ancestors(index, receiver)),
+      related: related,
       lambdas?: lambdas != []
     }
 

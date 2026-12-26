@@ -87,6 +87,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapReach.Dispatch.index/3` finds the targets of each dispatched call,
+  once for all calls that ask the same. The time for `targets/5`,
+  `reached/2` and `variants/1` no longer grows with callers times
+  implementations. The results are the same.
 - Plain values are recognized by the marks of the control flow, no longer by
   the names of Java types. A map of an earlier version may show more
   possible targets of a call until it is built again.

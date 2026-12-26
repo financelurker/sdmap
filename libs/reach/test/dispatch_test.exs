@@ -697,7 +697,7 @@ defmodule SdmapReach.DispatchTest do
     beans = if options[:bean], do: [Link.new("represents", bean.id, app.id)], else: []
     links = [Link.new("calls", go.id, callee.id) | beans]
     index = Dispatch.index([bean | elements], links, %{run.id => impls})
-    caller = if method == "go", do: go, else: callee
+    caller = if method == "unused", do: go, else: callee
 
     for {class, _method} <- Dispatch.targets(index, run, call, caller), do: class.key
   end
@@ -736,7 +736,7 @@ defmodule SdmapReach.DispatchTest do
   test "what a call takes out of a collection is the object that the analyzer names" do
     taken = fn objects ->
       call = Map.merge(%{"kind" => "call", "method" => "x.Other#next()Lx/Port;"}, objects)
-      handed("go", %{"node" => 3}, [], fn _ -> [call] end)
+      handed("unused", %{"node" => 3}, [], fn _ -> [call] end)
     end
 
     assert taken.(%{"objects" => [@made_a]}) == ["x.A"]
