@@ -26,19 +26,25 @@ defmodule SdmapJavaFlow.Texts do
     * an element of a collection is each of those that the code builds it
       from or adds to it, also in a field.
 
-  Callers, results and fields are followed five levels in all. The numbers
-  of callers above the direct ones, multiplied, must stay within 2500. Of
-  a text with many alternatives, each is in one of the results, but not
-  every combination. Nothing is executed.
+  Callers, results and fields are followed however deep they are. Each
+  parameter, result and field is read once, for all that ask for it, so
+  the effort grows with the code and not with the ways through it. The
+  arguments of a call stay together. Where methods call each other in a
+  circle, what comes around it is `{}`: `f(n + "x")` in `f` gives `{}x`,
+  not `x`, `xx` and so on. More than 1000 texts at one place are `{}` too,
+  and of one call at most 2500 places further up are looked at. Of a text
+  with many alternatives, each is in one of the results, but not every
+  combination. Nothing is executed.
   """
 
   alias SdmapJavaArchive.{Addresses, ClassFile, TextFlow}
   alias SdmapJavaFlow.Classes
   alias SdmapSdk.Element
 
-  @max_levels 5
-  @max_wide 2_500
+  @max_texts 1_000
+  @max_places 2_500
   @max_combined 64
+  @max_bodies 4
 
   @typedoc """
   What `trace/3` reads: the classes and their methods, the elements by id,
@@ -139,9 +145,7 @@ defmodule SdmapJavaFlow.Texts do
   """
   @spec trace(context(), Element.t(), TextFlow.value()) :: [Addresses.value()]
   def trace(ctx, method, value) do
-    at = %{method: method, arguments: nil, levels: @max_levels, room: nil, seen: [method.id]}
-
-    texts(ctx, value, at)
+    texts(ctx, value, %{method: method, arguments: nil})
   end
 
   defp texts(ctx, value, at),
@@ -169,47 +173,105 @@ defmodule SdmapJavaFlow.Texts do
         ) :: [{Element.t(), pos_integer() | nil, fact}]
         when fact: term()
   def placed(ctx, method, line, value, read) do
-    at = %{method: method, arguments: nil, levels: @max_levels, room: nil, seen: [method.id]}
-    found = places(ctx, value, at, {method, line}, [])
-    texts = for {text, places} <- found, t <- [text | Enum.flat_map(places, &elem(&1, 1))], do: t
-    facts = texts |> Enum.uniq() |> Map.new(&{&1, read.(&1)})
+    start =
+      for value <- alternatives(value),
+          do: %{method: method, value: value, place: {method, line}, way: [method.id]}
 
-    for {text, [{own, _} | _] = places} <- found, fact <- facts[text], uniq: true do
-      # The places from the call up; the first whose own texts say it.
-      {{place, line}, _} =
-        Enum.find(places, {own, []}, fn {_, texts} -> Enum.any?(texts, &(fact in facts[&1])) end)
+    places = places(ctx, start, %{})
+    texts = for {_, {_, own, _}} <- places, text <- own, uniq: true, do: text
+    facts = Map.new(texts, &{&1, read.(&1)})
 
+    says =
+      Map.new(places, fn {key, {_, own, _}} ->
+        {key, for(text <- own, fact <- facts[text], into: MapSet.new(), do: fact)}
+      end)
+
+    below =
+      for {key, {_, _, above}} <- places, up <- above, reduce: %{} do
+        below -> Map.update(below, up, [key], &[key | &1])
+      end
+
+    ends =
+      for {key, {_, _, []}} <- places, fact <- says[key], reduce: %{} do
+        ends -> Map.update(ends, fact, [key], &[key | &1])
+      end
+
+    start = Enum.map(start, &key/1)
+
+    for {fact, ends} <- ends,
+        ways = reached(ends, &Map.get(below, &1, [])),
+        key <- first(start, ways, places, &(fact in says[&1])),
+        {{place, line}, _, _} = places[key],
+        uniq: true do
       {place, line, fact}
     end
     |> Enum.sort_by(fn {place, line, fact} -> {place.id, line || 0, fact} end)
   end
 
-  # Each text with the places that it came through, from the call up, each
-  # with the texts that it gives without its callers. The last one gives
-  # the text.
-  defp places(ctx, value, at, place, below) do
-    for value <- alternatives(value), found <- place(ctx, value, at, place, below), do: found
+  # From the call up, on the ways to where a text ends, the first places
+  # whose own texts say it.
+  defp first(start, ways, places, says?) do
+    start
+    |> Enum.filter(&(&1 in ways))
+    |> reached(fn key ->
+      if says?.(key), do: [], else: places[key] |> elem(2) |> Enum.filter(&(&1 in ways))
+    end)
+    |> Enum.filter(says?)
   end
 
-  defp place(ctx, value, at, place, below) do
-    # What it says here is followed as far as from the call itself.
-    here = %{at | levels: @max_levels, room: nil, seen: [at.method.id]}
-    own = texts(ctx, value, %{here | arguments: fn _ -> nil end})
-    path = [{place, own} | below]
-    calls = if takes?(value), do: calls(ctx, at.method), else: []
-    room = room(at, calls)
+  defp reached(keys, next), do: reached(keys, next, MapSet.new(keys))
 
-    above =
-      for {caller, arguments, line} <- calls,
-          room > 0,
-          inside = enter(at, caller, caller.id),
-          inside != nil,
-          place = if(lambda?(at.method), do: place, else: {caller, line}),
-          passed = substitute(value, arguments),
-          found <- places(ctx, passed, %{inside | room: room}, place, path),
-          do: found
+  defp reached([], _next, seen), do: seen
 
-    if above == [], do: for(text <- own, do: {text, Enum.reverse(path)}), else: above
+  defp reached([key | rest], next, seen) do
+    new = key |> next.() |> Enum.uniq() |> Enum.reject(&(&1 in seen))
+    reached(new ++ rest, next, Enum.into(new, seen))
+  end
+
+  defp key(%{method: method, value: value, place: {place, line}}),
+    do: {method.id, value, place.id, line}
+
+  # The places that a value comes from: the call, and the calls further up
+  # that pass what it is made of, with the texts that each gives without its
+  # callers and the keys of the places above. A place is there once, however
+  # many ways lead to it.
+  defp places(_ctx, [], done), do: done
+
+  defp places(ctx, now, done) do
+    {done, next} =
+      for at <- now, key = key(at), reduce: {done, []} do
+        {done, next} when is_map_key(done, key) ->
+          {done, next}
+
+        {done, next} ->
+          own = texts(ctx, at.value, %{method: at.method, arguments: []})
+          above = if map_size(done) < @max_places, do: above(ctx, at), else: []
+          {Map.put(done, key, {at.place, own, Enum.map(above, &key/1)}), [above | next]}
+      end
+
+    places(ctx, next |> Enum.reverse() |> Enum.concat(), done)
+  end
+
+  defp above(ctx, at) do
+    for true <- [takes?(at.value)],
+        {caller, arguments, site} <- calls(ctx, at.method),
+        passed = passed_on(at, caller, arguments),
+        passed != nil,
+        place = if(lambda?(at.method), do: at.place, else: {caller, line(caller, site)}),
+        value <- alternatives(passed),
+        do: %{method: caller, value: value, place: place, way: [caller.id | at.way]}
+  end
+
+  # What a caller passes. Around a circle of calls, a value that comes back
+  # as it was says nothing new (`nil`), and one that changed ends there.
+  defp passed_on(at, caller, arguments) do
+    passed = substitute(at.value, arguments)
+
+    cond do
+      caller.id not in at.way -> passed
+      passed == at.value -> nil
+      true -> substitute(passed, [])
+    end
   end
 
   # The values of the branches, so that one that no caller passes is told
@@ -282,39 +344,49 @@ defmodule SdmapJavaFlow.Texts do
   defp options(ctx, {:one_of, values}, at), do: all(ctx, values, at)
 
   defp options(ctx, {:parameter, i}, %{arguments: nil} = at), do: passed(ctx, i, at)
-  defp options(_ctx, {:parameter, i}, at), do: found(at.arguments.(i))
+  defp options(_ctx, {:parameter, _} = open, %{arguments: :open}), do: [[open]]
+  defp options(_ctx, {:parameter, i}, at), do: at.arguments |> Enum.at(i) |> found()
 
-  defp options(ctx, {:field, member} = field, at) do
-    stored = if configured?(ctx, member), do: [], else: stored(ctx, member, at)
+  defp options(ctx, {:field, member} = field, _at) do
+    stored = if configured?(ctx, member), do: [], else: stored(ctx, member)
     if stored == [], do: [[field]], else: stored
   end
 
   defp options(ctx, {:result, member, arguments}, at),
-    do: result(ctx, member, &given(ctx, Enum.at(arguments, &1), at), at)
+    do: result(ctx, member, Enum.map(arguments, &given(ctx, &1, at)))
 
   defp options(ctx, {:list, values}, at), do: [[{:list, all(ctx, values, at)}]]
 
   defp options(ctx, {:lambda, member, arguments}, at),
-    do: [[{:lambda, member, Enum.map(arguments, &given(ctx, &1, at))}]]
+    do: [[{:lambda, member, Enum.map(arguments, &(&1 && [{:one_of, given(ctx, &1, at)}]))}]]
 
   defp options(ctx, {:element, collection}, at) do
     elements =
-      for [{:list, values}] <- expand(ctx, collection, at), value <- values, uniq: true, do: value
+      for value <- expand(ctx, collection, at), element <- element(value), uniq: true, do: element
 
     found(elements)
   end
 
   defp options(ctx, {:called, supplier}, at) do
     values =
-      for [{:lambda, member, arguments}] <- expand(ctx, supplier, at),
-          value <- result(ctx, member, &Enum.at(arguments, &1), at),
+      for value <- expand(ctx, supplier, at),
+          given <- supplied(ctx, value, at),
           uniq: true,
-          do: value
+          do: given
 
     found(values)
   end
 
   defp options(_ctx, part, _at), do: [[part]]
+
+  # An element of what a caller of the method passes stays open with it.
+  defp element([{:list, values}]), do: values
+  defp element(value), do: if(takes?(value), do: [[{:element, value}]], else: [])
+
+  defp supplied(ctx, [{:lambda, member, arguments}], at),
+    do: result(ctx, member, Enum.map(arguments, &given(ctx, &1, at)))
+
+  defp supplied(_ctx, value, _at), do: if(takes?(value), do: [[{:called, value}]], else: [])
 
   # The values of an argument, `nil` for a primitive one.
   defp given(ctx, argument, at), do: argument && expand(ctx, argument, at)
@@ -324,26 +396,30 @@ defmodule SdmapJavaFlow.Texts do
 
   ## Results
 
-  # What a method returns, where `arguments` gives the values of the
-  # argument at an index. One that only
+  # What a method returns, with the values given for its arguments.
+  defp result(ctx, member, arguments) do
+    returned = entry(ctx, {:result, member}, fn -> returned(ctx, member) end)
+    ctx |> all(returned, %{method: nil, arguments: arguments}) |> found()
+  end
+
+  # What a method returns, with its parameters left open. One that only
   # reads a field stays a property, which the configuration may name.
-  defp result(ctx, {class, name, descriptor} = member, arguments, at) do
+  defp returned(ctx, {class, name, descriptor} = member) do
     values =
       for %Element{} = method <- [declared(ctx, member)],
-          body <- cached(ctx, {:bodies, method.id}, fn -> Classes.bodies(ctx.java, method) end),
-          inside = enter(at, body, body.id),
-          inside != nil,
+          bodies = Classes.bodies(ctx.java, method),
+          length(bodies) <= @max_bodies,
+          body <- bodies,
           %{returns: returns} <- [flow(ctx, body)],
-          value <- all(ctx, returns, %{inside | arguments: arguments}),
+          value <- all(ctx, returns, %{method: body, arguments: :open}),
           not match?([{:class, _}], value),
           uniq: true,
           do: value
 
-    cond do
-      Enum.any?(values, &(not match?([{:field, _}], &1) and &1 != [:unknown])) -> values
-      String.starts_with?(descriptor, "()") -> [[property(class, name, descriptor)]]
-      true -> found(values)
-    end
+    if String.starts_with?(descriptor, "()") and
+         Enum.all?(values, &(match?([{:field, _}], &1) or &1 == [:unknown])),
+       do: [[property(class, name, descriptor)]],
+       else: values
   end
 
   defp property(class, name, descriptor),
@@ -360,15 +436,20 @@ defmodule SdmapJavaFlow.Texts do
 
   ## Fields
 
-  defp stored(ctx, {class, name, _descriptor}, at) do
+  # What the methods of the class store in a field, as far as they say it.
+  defp stored(ctx, member) do
+    ctx
+    |> entry({:stored, member}, fn -> written(ctx, member) end)
+    |> Enum.reject(&(&1 == [:unknown]))
+  end
+
+  defp written(ctx, {class, name, _descriptor}) do
     for %Element{} = type <- [ctx.java.types[class]],
         t <- Classes.hierarchy(ctx.java, type),
         method <- Classes.methods(ctx.java, t),
-        inside = enter(at, method, {:field, name}),
-        inside != nil,
         %{writes: writes} <- [flow(ctx, method)],
         {{_, ^name, _}, value} <- writes,
-        found <- expand(ctx, value, inside),
+        found <- expand(ctx, value, %{method: method, arguments: nil}),
         Enum.any?(found, &says?(ctx, &1)),
         uniq: true,
         do: found
@@ -384,54 +465,63 @@ defmodule SdmapJavaFlow.Texts do
 
   ## Callers
 
-  defp passed(ctx, index, at) do
-    calls =
-      for {caller, arguments, _line} <- calls(ctx, at.method),
-          value = Enum.at(arguments, index),
-          uniq: true,
-          do: {caller, value}
-
-    room = room(at, calls)
-
-    values =
-      for {caller, value} <- calls,
-          room > 0,
-          inside = enter(at, caller, caller.id),
-          inside != nil,
-          found <- expand(ctx, value, %{inside | room: room}),
+  defp passed(ctx, index, %{method: method}) do
+    entry(ctx, {:passed, method.id, index}, fn ->
+      for {caller, value} <- by_callers(ctx, method, index),
+          found <- expand(ctx, value, %{method: caller, arguments: nil}),
           uniq: true,
           do: found
-
-    found(values)
+    end)
   end
 
-  # What is left of `@max_wide` for the levels above these callers; the
-  # callers of the method itself (no `room` yet) do not count.
-  defp room(%{room: nil}, _calls), do: @max_wide
-  defp room(at, calls), do: div(at.room, max(length(calls), 1))
+  # What each caller passes as that parameter.
+  defp by_callers(ctx, method, index) do
+    passed =
+      for {caller, arguments, _site} <- calls(ctx, method),
+          value = Enum.at(arguments, index),
+          do: {caller, value}
 
-  # The arguments and line of each call of the method, or of one further up
-  # that it overrides, by the methods that the map has as their callers.
+    Enum.uniq_by(passed, fn {caller, value} -> {caller.id, value} end)
+  end
+
+  # The arguments of each call of the method, or of one further up that it
+  # overrides, by the methods that the map has as their callers.
   defp calls(ctx, method),
     do: cached(ctx, {:calls, method.id}, fn -> find_calls(ctx, method) end)
 
   defp find_calls(ctx, method) do
     methods = [method | Classes.overridden(ctx.java, method)]
-    ids = for m <- methods, id <- Map.get(ctx.callers, m.id, []), uniq: true, do: id
+    signature = Classes.signature(method)
+
+    ids =
+      for m <- methods,
+          id <- Map.get(ctx.callers, m.id, []),
+          into: MapSet.new([method.id]),
+          do: id
 
     for id <- Enum.sort(ids),
         %Element{type: "function"} = caller <- [ctx.by_id[id]],
-        %{calls: calls, lambdas: lambdas} <- [flow(ctx, caller)],
-        %{call: call, arguments: arguments} = site <- calls ++ lambdas,
-        Enum.any?(methods, &names?(ctx, call, &1)),
-        uniq: true,
-        do: {caller, arguments, line(caller, call, site[:occurrence])}
+        site <- Map.get(sites_of(ctx, caller), signature, []),
+        Enum.any?(methods, &names?(ctx, site.call, &1)),
+        do: {caller, site.arguments, site}
   end
+
+  # The calls and lambdas of a method by what they name.
+  defp sites_of(ctx, method),
+    do: cached(ctx, {:sites, method.id}, fn -> by_signature(flow(ctx, method)) end)
+
+  defp by_signature(%{calls: calls, lambdas: lambdas}) do
+    Enum.group_by(calls ++ lambdas, fn %{call: {_, name, descriptor}} -> name <> descriptor end)
+  end
+
+  defp by_signature(_flow), do: %{}
 
   # The line of a call, or of a lambda (no `occurrence`), as the control
   # flow of the method has it. A node names the method where it is
   # declared, and as `receiver` the class that it is called on.
-  defp line(method, {class, name, descriptor}, occurrence) do
+  defp line(method, %{call: {class, name, descriptor}} = site) do
+    occurrence = site[:occurrence]
+
     nodes =
       for %{"kind" => "call", "method" => key} = node <- nodes(method.attributes["control_flow"]),
           [owner, signature] = String.split(key, "#", parts: 2),
@@ -459,10 +549,57 @@ defmodule SdmapJavaFlow.Texts do
             Enum.any?(Classes.hierarchy(ctx.java, ctx.java.types[class]), &(&1.key == owner))))
   end
 
-  # One level further, in `method`; nil where that ends or turns around.
-  defp enter(at, method, step) do
-    if at.levels > 0 and step not in at.seen,
-      do: %{at | method: method, arguments: nil, levels: at.levels - 1, seen: [step | at.seen]}
+  ## The table
+
+  # The values of a parameter, a field or a result. Each is found once.
+  # Entries that need each other form a circle: it is found first (by
+  # Tarjan's algorithm), and then each is what it says with the others
+  # unknown, whichever was asked for first.
+  defp entry(ctx, key, find) do
+    table = {__MODULE__, ctx.cache, :entry}
+    open = Process.get(table, %{depth: 0, low: nil, circle: []})
+
+    case Process.get({table, key}) do
+      {:found, values} ->
+        values
+
+      {:open, depth} ->
+        Process.put(table, %{open | low: min(open.low, depth)})
+        [[:unknown]]
+
+      nil ->
+        Process.put({table, key}, {:open, open.depth})
+        circle = [{key, find} | open.circle]
+        Process.put(table, %{depth: open.depth + 1, low: nil, circle: circle})
+        values = values(find)
+        now = Process.get(table)
+
+        if now.low < open.depth do
+          Process.put(table, %{now | depth: open.depth, low: min(open.low, now.low)})
+          values
+        else
+          close(table, key, values, now)
+          Process.put(table, open)
+          {:found, values} = Process.get({table, key})
+          values
+        end
+    end
+  end
+
+  defp close(table, key, values, %{low: nil}), do: Process.put({table, key}, {:found, values})
+
+  defp close(table, key, _values, %{circle: circle}) do
+    {above, [last | _]} = Enum.split_while(circle, &(elem(&1, 0) != key))
+    circle = [last | above]
+    Process.delete(table)
+    for {key, _} <- circle, do: Process.put({table, key}, {:found, [[:unknown]]})
+    found = for {key, find} <- circle, do: {key, values(find)}
+    for {key, values} <- found, do: Process.put({table, key}, {:found, values})
+  end
+
+  defp values(find) do
+    values = find.() |> Enum.uniq() |> Enum.sort()
+    if values == [] or length(values) > @max_texts, do: [[:unknown]], else: values
   end
 
   ## Code
@@ -490,6 +627,13 @@ defmodule SdmapJavaFlow.Texts do
   end
 
   defp configured?(ctx, member), do: cached(ctx, {:known, member}, fn -> ctx.known?.(member) end)
+
+  @doc """
+  What `find` gives for `key`, worked out once per context and process: for
+  what many texts ask for, such as the setting that a field holds.
+  """
+  @spec once(context(), term(), (-> value)) :: value when value: term()
+  def once(ctx, key, find), do: cached(ctx, {:once, key}, find)
 
   # What many values ask for again and again.
   defp cached(ctx, key, fun) do

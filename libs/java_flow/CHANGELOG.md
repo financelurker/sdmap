@@ -14,14 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaFlow.Texts` follows texts through any number of callers,
+  results and fields instead of five levels, and reads each once. What
+  comes around a circle of calls is `{}`. The result of a call that more
+  than four methods may answer is unknown: before, `value.getString()`
+  gave the texts of all of them.
 - `SdmapJavaFlow` follows an object or a lambda 20 callers up instead of
-  five. Texts are followed five levels as before.
+  five.
 
 
 ### Added
 
 - `SdmapJavaFlow.Types`: what the code tells about each type: super types,
   sub-types, annotations with the inherited ones, and declared methods.
+- `SdmapJavaFlow.Texts.once/3`: what an analyzer works out once per
+  context.
 - `SdmapJavaFlow.Texts.sites/3` takes a parsed method and also gives the
   references to a method that are handed the elements of a collection
   (`List.of("a", "b").forEach(jdbc::execute)`), and follows a class that

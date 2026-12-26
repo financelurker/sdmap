@@ -61,6 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Paths that come through more than five methods are found, and names that
+  no file has, such as `ROW (24)`, are gone: they came from calls that
+  many different methods may answer.
 - An argument of a command is named without the word for its kind
   (`verbose` instead of `argument verbose`). Keys, ids, links and the
   attribute `contract` are unchanged.
