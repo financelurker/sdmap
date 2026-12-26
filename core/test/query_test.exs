@@ -384,6 +384,48 @@ defmodule SdmapCore.QueryTest do
     end
   end
 
+  test "matches are found where the search for pairs gives up" do
+    addresses =
+      Enum.flat_map(1..150, &["GET /a#{&1}/{}/p/{}/d#{&1}", "GET /{}/b#{&1}/q/e#{&1}/{}"]) ++
+        ["GET /a7/x/p/y/d7"]
+
+    assert SdmapSpec.PatternPairs.find("http", Enum.map(addresses, &{&1, [&1]})) == :too_many
+
+    elements =
+      for address <- addresses do
+        Element.new("operation", "app", SdmapSpec.Contract.key("http", nil, address),
+          name: address,
+          attributes: %{"contract" => SdmapSpec.Contract.attribute("call", "http", nil, address)}
+        )
+      end
+
+    name = Map.new(elements, &{&1.id, &1.name})
+
+    assert [link] = SdmapCore.Matches.links(elements)
+
+    assert Enum.sort([name[link.from], name[link.to]]) == [
+             "GET /a7/x/p/y/d7",
+             "GET /a7/{}/p/{}/d7"
+           ]
+
+    assert link.attributes == %{"heuristic" => true, "basis" => "pattern"}
+  end
+
+  test "contracts of several sources with the same address meet others, not each other" do
+    op = fn source, address ->
+      Element.new("operation", source, SdmapSpec.Contract.key("http", nil, address),
+        name: address,
+        attributes: %{"contract" => SdmapSpec.Contract.attribute("call", "http", nil, address)}
+      )
+    end
+
+    [a, b, c] = [op.("one", "GET /a/{}"), op.("two", "GET /a/{}"), op.("one", "GET /a/x")]
+    links = SdmapCore.Matches.links([a, b, c])
+
+    assert Enum.sort(Enum.map(links, &Enum.sort([&1.from, &1.to]))) ==
+             Enum.sort([Enum.sort([a.id, c.id]), Enum.sort([b.id, c.id])])
+  end
+
   test "chain goes from written data to the code that a matching trigger starts" do
     {elements, links} = file_services()
     {:ok, _, page} = Query.chain(elements, links, "exp.Export#run()V", [])

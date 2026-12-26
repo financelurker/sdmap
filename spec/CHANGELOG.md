@@ -124,6 +124,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose objects the interceptor runs, where only some of the classes that
   inherit the method have it. The schema of the map has the new, optional
   field; maps without it stay valid.
+- `SdmapSpec.PatternPairs`: all pairs of contracts whose addresses meet by
+  the rules of `SdmapSpec.Pattern`, without comparing each with each. The
+  schemas do not change.
 - The new optional attribute `receives` of the node of a lambda in a
   `control_flow` lists what the call that gets the lambda gives it, one
   value for each of its parameters. "Narrowing a dispatched call" reads it.
