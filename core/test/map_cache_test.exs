@@ -70,11 +70,16 @@ defmodule SdmapCore.MapCacheTest do
     [header, body] =
       dir |> Path.join("sdmap/cache/" <> name) |> File.read!() |> String.split("\n", parts: 2)
 
-    assert %{"format" => 5, "key" => key, "sha256" => digest} = JSON.decode!(header)
+    assert %{"format" => 6, "key" => key, "sha256" => digest} = JSON.decode!(header)
     assert header == SdmapSpec.CanonicalJson.encode!(JSON.decode!(header))
     assert name == "map-#{key}.bin"
     assert digest == :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
-    {elements, links, _analyzers, [], [], _diagnostics} = :erlang.binary_to_term(body, [:safe])
+
+    {elements, links, _analyzers, [], [], _diagnostics, targets} =
+      :erlang.binary_to_term(body, [:safe])
+
+    {:ok, _config, map} = SdmapCore.build_map(path, plugins(), cache: false)
+    assert targets == map.call_targets
     assert Enum.map(elements, &SdmapSdk.Element.to_json/1) == built.map["elements"]
     assert Enum.map(links, &SdmapSdk.Link.to_json/1) == built.map["links"]
   end
@@ -181,7 +186,7 @@ defmodule SdmapCore.MapCacheTest do
     [header, body] = String.split(valid, "\n", parts: 2)
     header = JSON.decode!(header)
 
-    {elements, links, analyzers, inferencers, inferences, diagnostics} =
+    {elements, links, analyzers, inferencers, inferences, diagnostics, targets} =
       :erlang.binary_to_term(body)
 
     # A file with this header and body; with the body's own digest unless
@@ -192,7 +197,7 @@ defmodule SdmapCore.MapCacheTest do
       JSON.encode!(Map.merge(%{header | "sha256" => digest}, header_changes)) <> "\n" <> body
     end
 
-    entry = {elements, links, analyzers, inferencers, inferences, diagnostics}
+    entry = {elements, links, analyzers, inferencers, inferences, diagnostics, targets}
     [element | _] = elements
 
     broken = [
@@ -203,7 +208,7 @@ defmodule SdmapCore.MapCacheTest do
       file_with.(%{"key" => String.duplicate("0", 64)}, entry),
       file_with.(
         %{"sha256" => header["sha256"]},
-        {[], links, analyzers, inferencers, inferences, diagnostics}
+        {[], links, analyzers, inferencers, inferences, diagnostics, targets}
       ),
       JSON.encode!(%{
         header
@@ -212,12 +217,23 @@ defmodule SdmapCore.MapCacheTest do
         "\nx",
       file_with.(
         %{},
-        {[Map.from_struct(element)], links, analyzers, inferencers, inferences, diagnostics}
+        {[Map.from_struct(element)], links, analyzers, inferencers, inferences, diagnostics,
+         targets}
       ),
-      file_with.(%{}, {elements, links, [%{type: "fake"}], inferencers, inferences, diagnostics}),
-      file_with.(%{}, {elements, links, analyzers, [%{type: "fake"}], inferences, diagnostics}),
-      file_with.(%{}, {elements, links, analyzers, inferencers, [%{id: "x"}], diagnostics}),
-      file_with.(%{}, {elements, %{}, analyzers, inferencers, inferences, diagnostics}),
+      file_with.(
+        %{},
+        {elements, links, [%{type: "fake"}], inferencers, inferences, diagnostics, targets}
+      ),
+      file_with.(
+        %{},
+        {elements, links, analyzers, [%{type: "fake"}], inferences, diagnostics, targets}
+      ),
+      file_with.(
+        %{},
+        {elements, links, analyzers, inferencers, [%{id: "x"}], diagnostics, targets}
+      ),
+      file_with.(%{}, {elements, %{}, analyzers, inferencers, inferences, diagnostics, targets}),
+      file_with.(%{}, {elements, links, analyzers, inferencers, inferences, diagnostics, %{}}),
       file_with.(%{}, {elements, links, analyzers, diagnostics}),
       file_with.(%{}, [elements, links])
     ]
@@ -229,7 +245,7 @@ defmodule SdmapCore.MapCacheTest do
       |> then(fn _ ->
         body =
           :erlang.term_to_binary(
-            {elements, links, analyzers, inferencers, inferences, diagnostics}
+            {elements, links, analyzers, inferencers, inferences, diagnostics, targets}
           )
           |> :binary.replace(<<"ran">>, <<"zzq">>)
 

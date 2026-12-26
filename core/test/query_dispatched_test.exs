@@ -7,7 +7,7 @@ defmodule SdmapCore.QueryDispatchedTest do
 
   alias SdmapCore.Query
   alias SdmapCore.Query.{Dispatched, Index}
-  alias SdmapReach.Dispatch
+  alias SdmapReach.{CallTargets, Dispatch}
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.Contract
 
@@ -115,13 +115,15 @@ defmodule SdmapCore.QueryDispatchedTest do
     result.upstream |> Enum.map(& &1.entry.name) |> Enum.sort()
   end
 
+  defp mark(elements, links), do: Dispatched.mark(links, CallTargets.find(elements, links))
+
   test "mark puts on a dispatched call what its places reach; split takes it off again" do
     {elements, links} = map()
-    marked = Dispatched.mark(elements, links)
+    marked = mark(elements, links)
     {plain, reaches} = Dispatched.split(marked)
 
     assert plain == links
-    assert Dispatched.mark(elements, marked) == marked
+    assert mark(elements, marked) == marked
 
     go = id(elements, "a.Caller#go()V")
     run = id(elements, "a.Api#run()V")
@@ -140,7 +142,7 @@ defmodule SdmapCore.QueryDispatchedTest do
 
   test "no answer shows the mark" do
     {elements, links} = map()
-    marked = Dispatched.mark(elements, links)
+    marked = mark(elements, links)
     index = Index.new(elements, marked)
 
     for %Element{id: id} <- elements do
@@ -202,7 +204,7 @@ defmodule SdmapCore.QueryDispatchedTest do
     possible = fn beans, more ->
       {elements, links} = listener_map(beans)
       links = Enum.sort_by(links ++ more.(elements), &Link.sort_key/1)
-      marked = Dispatched.mark(elements, links)
+      marked = mark(elements, links)
       assert {^links, _reaches} = Dispatched.split(marked)
 
       {:ok, result} = Query.impact(elements, marked, "b.Event", [])
@@ -228,8 +230,13 @@ defmodule SdmapCore.QueryDispatchedTest do
     other = contract("channel", "events", "b.Other")
     elements = Enum.sort_by([other | elements], & &1.id)
     links = [Link.new("listens", on, other.id, %{"beans" => ["b.Second"]}) | links]
-    links = elements |> SdmapReach.Entries.calls(links) |> Enum.sort_by(&Link.sort_key/1)
-    index = Index.new(elements, Dispatched.mark(elements, links))
+
+    links =
+      elements
+      |> SdmapReach.Entries.calls(links, CallTargets.find(elements, links))
+      |> Enum.sort_by(&Link.sort_key/1)
+
+    index = Index.new(elements, mark(elements, links))
 
     effects = fn ref ->
       {:ok, result} = Query.impact(index, [], ref, [])
@@ -277,7 +284,7 @@ defmodule SdmapCore.QueryDispatchedTest do
 
   test "chain follows a marked call to the methods its places reach" do
     {elements, links} = map()
-    marked = Dispatched.mark(elements, links)
+    marked = mark(elements, links)
 
     {:ok, _, page} = Query.chain(elements, links, "a.Caller#go()V", depth: 1)
 
@@ -314,7 +321,7 @@ defmodule SdmapCore.QueryDispatchedTest do
 
   test "impact names the effects behind a marked call, and the entries from the other end" do
     {elements, links} = map()
-    marked = Dispatched.mark(elements, links)
+    marked = mark(elements, links)
 
     assert effects(elements, links, "GET /go") ==
              [{"reads", "proxied"}, {"writes", "impl"}, {"writes", "other"}, {"writes", "sub"}]
@@ -335,7 +342,7 @@ defmodule SdmapCore.QueryDispatchedTest do
   test "both directions of impact agree, marked or not" do
     {elements, links} = map()
 
-    for links <- [links, Dispatched.mark(elements, links)] do
+    for links <- [links, mark(elements, links)] do
       entries = for %Element{type: "operation"} = e <- elements, do: e.name
 
       forward =
@@ -354,7 +361,7 @@ defmodule SdmapCore.QueryDispatchedTest do
 
   test "a view's index shows what a call reaches as the view shows the methods" do
     {elements, links} = map()
-    marked = Dispatched.mark(elements, links)
+    marked = mark(elements, links)
     go = id(elements, "a.Caller#go()V")
     run = id(elements, "a.Api#run()V")
     impl = id(elements, "a.Impl")
@@ -379,7 +386,7 @@ defmodule SdmapCore.QueryDispatchedTest do
     tmp_dir: tmp
   } do
     {elements, links} = map()
-    marked = Dispatched.mark(elements, links)
+    marked = mark(elements, links)
     refs = for %Element{type: type} = e <- elements, type != "unit", do: e.id
 
     expected =

@@ -127,7 +127,7 @@ defmodule SdmapCore.QueryStore do
     views = SdmapCore.Build.views(config.views, elements, links)
     # What the dispatched calls reach is found in the whole map and goes
     # with the links into every view.
-    marked = Dispatched.mark(elements, links)
+    marked = Dispatched.mark(links, built.call_targets)
 
     with true <- Enum.all?(elements, &(byte_size(&1.id) == 64)) || {:error, :invalid_ids},
          :ok <- File.mkdir_p(Path.join(tmp, "whole")),

@@ -114,6 +114,7 @@ defmodule SdmapUml.Sequence do
   map does not contain is not shown.
   """
 
+  alias SdmapReach.CallTargets
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
   alias SdmapUml.{Aspects, Mermaid, Signature}
@@ -265,10 +266,15 @@ defmodule SdmapUml.Sequence do
   method if it has code, then every method with code that overrides or
   implements it, directly or further down, by key and id.
   """
-  @spec dispatches([SdmapSdk.Element.t()], [SdmapSdk.Link.t()]) :: dispatches()
-  def dispatches(elements, links) do
-    implementations = SdmapReach.Dispatch.implementations(elements, links)
+  @spec dispatches([SdmapSdk.Element.t()], [SdmapSdk.Link.t()], CallTargets.t() | nil) ::
+          dispatches()
+  def dispatches(elements, links, targets \\ nil) do
     by_id = Map.new(elements, &{&1.id, &1})
+
+    implementations =
+      if targets,
+        do: CallTargets.implementations(targets, by_id),
+        else: SdmapReach.Dispatch.implementations(elements, links)
 
     for l <- links,
         l.type == "calls" and Map.get(l.attributes, "dispatch") == true,

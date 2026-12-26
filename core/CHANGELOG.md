@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the condition of the call that it intercepts, no longer an unknown one;
   what the call uses has one if the aspect may not go on.
 
+- A build finds what the dispatched calls run once, keeps it in the map cache
+  and hands it to the query index and to every output (`call_targets`). The
+  cache has a new format, so the first build analyzes the snapshot again.
 - `query chain`, `impact` and `path` follow whether code that intercepts a
   place goes on to it (`proceeds`): what is behind it is possible, or does
   not happen. Effects of code whose `intercepts` link is `heuristic` are

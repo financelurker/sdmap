@@ -46,6 +46,7 @@ defmodule SdmapWebmap.Uml do
   column, key, endpoint or job) rather than the box itself.
   """
 
+  alias SdmapReach.CallTargets
   alias SdmapSpec.CanonicalJson
   alias SdmapUml.Layout
   alias SdmapUml.Layout.{Box, Line, Path}
@@ -61,10 +62,12 @@ defmodule SdmapWebmap.Uml do
     {elements, links, shadows} =
       SdmapUml.View.project_with_shadows(input.elements, input.links, augmented(input))
 
+    targets = input.call_targets || CallTargets.find(input.elements, input.links)
+
     view_files(%{input | elements: elements, links: links}, %{
       shadows: shadows,
       similar: similar(input.inferences),
-      full: {input.elements, input.links}
+      full: {input.elements, input.links, targets}
     })
   end
 
@@ -119,7 +122,7 @@ defmodule SdmapWebmap.Uml do
   end
 
   defp view_files(input, others) do
-    {full_elements, full_links} = others.full
+    {full_elements, full_links, targets} = others.full
     step = &input.progress.(&1, @steps, "steps")
     step.(0)
 
@@ -161,22 +164,16 @@ defmodule SdmapWebmap.Uml do
     data_models = SdmapUml.DataModel.index(full_elements, full_links)
     structure_env = {resolve, data_models, by_id}
     structures = structures(numbers, boxes, structure_env)
-    implementations = SdmapReach.Dispatch.implementations(full_elements, full_links)
     used_in = used_in(numbers, by_id, resolve, structures)
     requests = SdmapUml.Requests.index(Map.values(by_id), full_links)
     elements = Map.values(by_id)
     step.(3)
 
-    dispatch =
-      SdmapReach.Dispatch.index(
-        elements,
-        full_links,
-        SdmapReach.Dispatch.implementations(elements, full_links)
-      )
-
-    reached = SdmapReach.Dispatch.reached(dispatch, elements)
+    dispatch = CallTargets.index(targets, elements)
+    implementations = dispatch.implementations
+    reached = CallTargets.reached(targets)
     lineage = SdmapWebmap.Lineage.flows(full_elements, full_links, implementations, reached)
-    variants = SdmapReach.Dispatch.variants(dispatch)
+    variants = CallTargets.variants(targets, by_id)
 
     {calls, calls_on} =
       calls(
@@ -184,7 +181,7 @@ defmodule SdmapWebmap.Uml do
         by_id,
         numbers,
         beans,
-        {SdmapUml.Sequence.dispatches(full_elements, full_links), dispatch, variants},
+        {SdmapUml.Sequence.dispatches(full_elements, full_links, targets), dispatch, variants},
         builders,
         requests
       )

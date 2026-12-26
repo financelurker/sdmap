@@ -420,7 +420,7 @@ defmodule SdmapCore.MapServer do
     with {:ok, config} <- Config.load(path),
          {:ok, built} <- Build.map(config, plugins, cache: :only, code: code) do
       %{elements: elements, links: links} = built
-      marked = Dispatched.mark(elements, links)
+      marked = Dispatched.mark(links, built.call_targets)
       index = Index.new(elements, marked)
       :ets.give_away(index.table, server, :index)
       views = view_indexes(project, config, elements, marked, server)

@@ -72,6 +72,35 @@ defmodule SdmapCliDispatchTest do
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
+  test "a build finds what the calls run once, for all outputs and the query index", %{
+    config: path
+  } do
+    outputs = for type <- ["json", "mermaid", "webmap"], do: %{"type" => type, "path" => type}
+    config = path |> File.read!() |> JSON.decode!() |> Map.put("outputs", outputs)
+    all = Path.join(Path.dirname(path), "all.json")
+    File.write!(all, JSON.encode!(config))
+
+    # A build that analyzes, then one that has the map from the cache.
+    assert indexed(["build", "--no-cache", "--config", all]) == 1
+    File.rm_rf!(Path.join(Path.dirname(path), "webmap"))
+    assert indexed(["build", "--config", all]) == 0
+  end
+
+  # How often the command finds the targets of the calls of a map.
+  defp indexed(args) do
+    find = {Dispatch, :index, 3}
+    Code.ensure_loaded!(Dispatch)
+    :erlang.trace_pattern(find, true, [:call_count])
+
+    try do
+      capture_io(:stderr, fn -> capture_io(fn -> 0 = SdmapCli.run(args) end) end)
+      {:call_count, n} = :erlang.trace_info(find, :call_count)
+      n
+    after
+      :erlang.trace_pattern(find, false, [:call_count])
+    end
+  end
+
   test "a query answers the same with and without the query index", %{config: path} do
     plugins = SdmapCli.plugins()
     {:ok, config, built} = SdmapCore.build_map(path, plugins, cache: :only)

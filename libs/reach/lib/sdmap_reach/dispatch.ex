@@ -91,7 +91,7 @@ defmodule SdmapReach.Dispatch do
           called: %{String.t() => called()},
           places: %{{String.t(), String.t(), map()} => group()},
           groups: %{group() => [{String.t() | nil, String.t()}]},
-          created: %{String.t() => {Element.t(), non_neg_integer()}},
+          created: %{String.t() => {String.t(), non_neg_integer()}},
           written: %{{String.t(), String.t()} => [{String.t(), map() | nil}]},
           passed: %{String.t() => [{String.t(), non_neg_integer()}]},
           cut: MapSet.t(String.t()),
@@ -130,7 +130,7 @@ defmodule SdmapReach.Dispatch do
   @spec index([Element.t()], [SdmapSdk.Link.t()], %{String.t() => [Element.t()]}) :: t()
   def index(elements, links, implementations) do
     by_id = Map.new(elements, &{&1.id, &1})
-    classes = for %Element{type: "unit"} = c <- elements, into: %{}, do: {c.key, c}
+    classes = by_key(elements, "unit")
 
     children = children(classes, by_id, links)
 
@@ -161,7 +161,7 @@ defmodule SdmapReach.Dispatch do
           into: %{},
           do: {{from, kind, point[kind]}, point["beans"]}
 
-    functions = for %Element{type: "function"} = m <- elements, into: %{}, do: {m.key, m}
+    functions = by_key(elements, "function")
 
     index = %{
       by_id: by_id,
@@ -173,7 +173,6 @@ defmodule SdmapReach.Dispatch do
       points: points,
       functions: functions,
       implementations: implementations,
-      called: %{},
       places: %{},
       groups: %{},
       created: created(functions),
@@ -183,8 +182,49 @@ defmodule SdmapReach.Dispatch do
       growing: %{}
     }
 
-    called = Map.new(implementations, fn {id, methods} -> {id, called_as(index, methods)} end)
-    placed(%{index | called: called})
+    index |> with_called() |> placed()
+  end
+
+  @doc false
+  # The index without its elements, for `unpack/2`: small, and as small when
+  # it is copied.
+  @spec pack(t()) :: map()
+  def pack(index) do
+    index
+    |> Map.drop([:by_id, :classes, :functions, :called])
+    |> Map.update!(:implementations, fn all ->
+      Map.new(all, fn {id, methods} -> {id, Enum.map(methods, & &1.id)} end)
+    end)
+  end
+
+  @doc false
+  @spec unpack(map(), [Element.t()]) :: t()
+  def unpack(packed, elements) do
+    by_id = Map.new(elements, &{&1.id, &1})
+
+    packed
+    |> Map.merge(%{
+      by_id: by_id,
+      classes: by_key(elements, "unit"),
+      functions: by_key(elements, "function"),
+      implementations: implementations_in(packed, by_id)
+    })
+    |> with_called()
+  end
+
+  @doc false
+  @spec implementations_in(map(), %{String.t() => Element.t()}) :: %{String.t() => [Element.t()]}
+  def implementations_in(packed, by_id),
+    do: Map.new(packed.implementations, fn {id, ids} -> {id, Enum.map(ids, &by_id[&1])} end)
+
+  defp by_key(elements, type),
+    do: for(%Element{type: ^type} = e <- elements, into: %{}, do: {e.key, e})
+
+  defp with_called(index) do
+    called =
+      Map.new(index.implementations, fn {id, methods} -> {id, called_as(index, methods)} end)
+
+    Map.put(index, :called, called)
   end
 
   defp called_as(index, implementations) do
@@ -301,13 +341,13 @@ defmodule SdmapReach.Dispatch do
   # Where each lambda body is created: the method first by key, and the
   # position of the lambda node in its flow.
   defp created(functions) do
-    for {_key, m} <- Enum.sort_by(functions, &elem(&1, 0)),
+    for {creator, m} <- Enum.sort_by(functions, &elem(&1, 0)),
         nodes = flow_nodes(m.attributes),
         Enum.any?(nodes, &is_map_key(&1, "lambda")),
         {%{"kind" => "call", "lambda" => true, "method" => key}, i} <- Enum.with_index(nodes),
         is_map_key(functions, key) and lambda?(functions[key]),
         reduce: %{} do
-      acc -> Map.put_new(acc, key, {m, i})
+      acc -> Map.put_new(acc, key, {creator, i})
     end
   end
 
@@ -945,6 +985,7 @@ defmodule SdmapReach.Dispatch do
         {caller, given(nodes, Enum.find_index(nodes, &(&1 == node)))}
 
       {%{"on" => %{"parameter" => p}}, {creator, i}} when is_integer(p) ->
+        creator = index.functions[creator]
         nodes = flow_nodes(creator.attributes)
         this = if "static" in Map.get(caller.attributes, "access", []), do: 0, else: 1
         captured = nodes |> Enum.at(i) |> Map.get("from", []) |> Enum.drop(this)
@@ -1354,7 +1395,7 @@ defmodule SdmapReach.Dispatch do
 
   defp creation_field(index, %Element{key: key}, receiver) do
     with {creator, i} <- index.created[key],
-         nodes = flow_nodes(creator.attributes),
+         nodes = flow_nodes(index.functions[creator].attributes),
          %{"line" => line} when is_integer(line) <- Enum.at(nodes, i) do
       nodes
       |> Enum.take(i)
