@@ -1419,6 +1419,24 @@ test.describe("parallel", () => {
     expect(await page.locator(act("close()") + "polyline.act-exception").count()).toBe(1);
     expect(errors).toEqual([]);
   });
+
+  test("leads the edges of an activity round the steps they do not belong to", async ({ page }) => {
+    const errors = await open(page, "parallel");
+    const h = await page.evaluate((n) => SDMAP_UML.place(n)[0].slice(-1)[0], await numberOf(page, "Rounds", "component"));
+    expect(await flyTo(page, await numberOf(page, "Rounds", "component"))).toBe(true);
+    await zoomToNode(page, "#uml g.behaviour:has(> text.behaviour:text-is(\"nested()\"))");
+    await shot(page, "parallel", "rounds");
+    await expectClean(page, "activity of nested()");
+    // Jumps back, [done] and ends of branches, each with a step in its way.
+    const through = await page.evaluate((h) => SDMAP_UML.activityFiles()[h].map((m) => {
+      const lay = SDMAP_UML.activityLayout(h, m);
+      return lay.edges.filter((e) => lay.nodes.some((n) => e.pts.some((q, i) => i > 0 &&
+        Math.min(q[0], e.pts[i - 1][0]) < n.x + n.w / 2 - 1 && Math.max(q[0], e.pts[i - 1][0]) > n.x - n.w / 2 + 1 &&
+        Math.min(q[1], e.pts[i - 1][1]) < n.y + n.h / 2 - 1 && Math.max(q[1], e.pts[i - 1][1]) > n.y - n.h / 2 + 1))).length;
+    }), h);
+    expect(through).toEqual([0, 0, 0, 0]);
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe("messages", () => {

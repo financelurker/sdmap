@@ -249,6 +249,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The edges of an activity no longer run through steps they do not belong
+  to: `[done]` of a loop, the way back to its head, and the end of a branch
+  go round what stands in their way.
 - An activity shows the tasks of a pool in `try (var pool = …)` as branches, which
   join where the pool closes.
 - What stands beside the first step of a loop or a branch in an activity no
