@@ -22,6 +22,7 @@ diagrams).
 | `SdmapReach.home/2`, `SdmapReach.behind/4` | The application a chain is in at an element, and at the code behind a contract |
 | `SdmapReach.own/3` | The steps of code that a chain in an application follows: of the links to the contract of each application, the one to its own |
 | `SdmapReach.others/2` | The applications a chain backwards is not in if code uses a contract |
+| `SdmapReach.CallTargets.find/2` | What all dispatched calls of a map run, found once: the core keeps it with the map and hands it to the queries and outputs |
 | `SdmapReach.Dispatch.targets/5` | For a dispatched call in a method's code: each class the object may be of, with the method that runs for it |
 | `SdmapReach.Dispatch.implementations/2` | The methods with code that override or implement each method |
 | `SdmapReach.Dispatch.reached/2` | For each dispatched call of a method, the methods that the places making it reach together |

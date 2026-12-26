@@ -331,7 +331,7 @@ defmodule SdmapCli.Query do
            views = SdmapCore.Build.views(config.views, built.elements, built.links),
            {:ok, view} <- SdmapCli.View.select(views, view_name) do
         # With what the dispatched calls reach, as the query index has it.
-        marked = Dispatched.mark(built.elements, built.links)
+        marked = Dispatched.mark(built.links, built.call_targets)
 
         {elements, links, shadows} =
           SdmapCli.View.project_with_shadows(built.elements, marked, view)

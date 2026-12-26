@@ -114,6 +114,7 @@ defmodule SdmapUml.Build do
   from a list `roles`. No framework is known by name.
   """
 
+  alias SdmapReach.CallTargets
   alias SdmapUml.{Edge, Member, Node}
 
   @link_labels %{
@@ -154,6 +155,11 @@ defmodule SdmapUml.Build do
   # The realization links that make a method an entry of its bean.
   @entry_links ["exposes", "handles", "listens"]
 
+  @typedoc "The elements and links of a map, and what its calls run."
+  @type full ::
+          {[SdmapSdk.Element.t()], [SdmapSdk.Link.t()]}
+          | {[SdmapSdk.Element.t()], [SdmapSdk.Link.t()], CallTargets.t() | nil}
+
   @doc """
   The UML root nodes of the map: one per root element, sorted by name and
   id.
@@ -161,13 +167,14 @@ defmodule SdmapUml.Build do
   `full` is the map before it was projected onto a view (see
   `SdmapUml.View`), if it was: the elements and links that components (such
   as Spring beans) take their contracts, public operations and
-  behaviours from (see `SdmapUml.Node`). Without it, components show only their
+  behaviours from (see `SdmapUml.Node`), with what the calls of the map
+  run if the caller has it. Without it, components show only their
   name and stereotypes.
   """
   @spec build(
           [SdmapSdk.Element.t()],
           [SdmapSdk.Link.t()],
-          {[SdmapSdk.Element.t()], [SdmapSdk.Link.t()]} | nil
+          full() | nil
         ) ::
           [Node.t()]
   def build(elements, links, full \\ nil) do
@@ -556,7 +563,10 @@ defmodule SdmapUml.Build do
   # The full map, indexed: what representers take their contents from.
   defp full_context(nil), do: nil
 
-  defp full_context({elements, links}) do
+  defp full_context({elements, links}),
+    do: full_context({elements, links, nil})
+
+  defp full_context({elements, links, targets}) do
     by_id = Map.new(elements, &{&1.id, &1})
 
     uses =
@@ -571,8 +581,9 @@ defmodule SdmapUml.Build do
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Map.new(fn {m, list} -> {m, list |> Enum.uniq() |> Enum.sort()} end)
 
-    implementations = SdmapReach.Dispatch.implementations(elements, links)
-    callees = callees(elements, links, by_id, implementations)
+    targets = targets || CallTargets.find(elements, links)
+    implementations = CallTargets.implementations(targets, by_id)
+    callees = callees(links, by_id, implementations, CallTargets.reached(targets))
     serving = SdmapReach.Entries.by_method(links, by_id, implementations)
     pairs = fn type -> for l <- links, l.type == type, do: {l.from, l.to} end
 
@@ -793,9 +804,7 @@ defmodule SdmapUml.Build do
 
   # The methods each method calls, with the methods a dispatched call
   # reaches in its place (see `SdmapReach.Dispatch.reached/2`), sorted.
-  defp callees(elements, links, by_id, implementations) do
-    index = SdmapReach.Dispatch.index(elements, links, implementations)
-    reached = SdmapReach.Dispatch.reached(index, elements)
+  defp callees(links, by_id, implementations, reached) do
     code? = &match?(%{attributes: %{"control_flow" => %{}}}, by_id[&1])
 
     for(

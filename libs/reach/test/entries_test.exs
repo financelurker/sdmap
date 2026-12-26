@@ -4,7 +4,7 @@
 defmodule SdmapReach.EntriesTest do
   use ExUnit.Case, async: true
 
-  alias SdmapReach.Entries
+  alias SdmapReach.{CallTargets, Entries}
   alias SdmapSdk.{Element, Link}
 
   @run "x.Port#run()V"
@@ -33,7 +33,7 @@ defmodule SdmapReach.EntriesTest do
     links =
       Enum.shuffle(entries ++ overrides(methods) ++ Enum.flat_map(methods, &out(&1, methods)))
 
-    found = Entries.calls(elements, links)
+    found = Entries.calls(elements, links, CallTargets.find(elements, links))
     assert Enum.map(found, &{&1.from, &1.to}) == Enum.map(links, &{&1.from, &1.to})
 
     for name <- ["a", "b"] do
@@ -213,7 +213,7 @@ defmodule SdmapReach.EntriesTest do
     attributes = %{"contract" => %{"address" => m.key}}
     contract = Element.new("operation", "s", "java x.App#a()V", name: "a", attributes: attributes)
     links = [Link.new("exposes", m.id, contract.id)]
-    assert Entries.calls([m, contract], links) == links
+    assert Entries.calls([m, contract], links, CallTargets.find([m, contract], links)) == links
   end
 
   # The entries of three methods: only `one` runs for them alone, and each

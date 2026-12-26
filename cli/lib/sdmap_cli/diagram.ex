@@ -192,7 +192,8 @@ defmodule SdmapCli.Diagram do
            end,
            graph: fn _starts, _depth ->
              {Map.new(elements, &{&1.id, &1}), Sequence.calls(links),
-              Sequence.crossings(elements, links), Sequence.dispatches(elements, links),
+              Sequence.crossings(elements, links),
+              Sequence.dispatches(elements, links, built.call_targets),
               SdmapUml.Prepare.builders(elements), Sequence.aspects(elements, links)}
            end,
            abstract: &direct_abstract(config, elements, links, &1),

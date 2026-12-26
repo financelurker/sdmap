@@ -33,7 +33,7 @@ defmodule SdmapUml do
   @spec diagrams(
           [SdmapSdk.Element.t()],
           [SdmapSdk.Link.t()],
-          {[SdmapSdk.Element.t()], [SdmapSdk.Link.t()]}
+          SdmapUml.Build.full()
         ) ::
           [SdmapUml.Node.t()]
   defdelegate diagrams(elements, links, full), to: SdmapUml.Build, as: :build
@@ -65,14 +65,20 @@ defmodule SdmapUml do
   `SdmapUml.Sequence.entry_points/2`.
 
   `node` identifies the diagram (the entry element and its method), `path`
-  is `["Sequences", <entry element's name>]`.
+  is `["Sequences", <entry element's name>]`. `targets` is what the calls of
+  the map run, if the caller has it.
   """
-  @spec sequences([SdmapSdk.Element.t()], [SdmapSdk.Link.t()], pos_integer()) :: [sequence()]
-  def sequences(elements, links, depth) when is_integer(depth) and depth > 0 do
+  @spec sequences(
+          [SdmapSdk.Element.t()],
+          [SdmapSdk.Link.t()],
+          pos_integer(),
+          SdmapReach.CallTargets.t() | nil
+        ) :: [sequence()]
+  def sequences(elements, links, depth, targets \\ nil) when is_integer(depth) and depth > 0 do
     by_id = Map.new(elements, &{&1.id, &1})
     calls = SdmapUml.Sequence.calls(links)
     crossings = SdmapUml.Sequence.crossings(elements, links)
-    dispatches = SdmapUml.Sequence.dispatches(elements, links)
+    dispatches = SdmapUml.Sequence.dispatches(elements, links, targets)
     builders = SdmapUml.Prepare.builders(elements)
     aspects = SdmapUml.Sequence.aspects(elements, links)
 

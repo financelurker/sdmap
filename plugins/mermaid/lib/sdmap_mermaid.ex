@@ -103,7 +103,7 @@ defmodule SdmapMermaid do
       diagrams =
         views
         |> Enum.flat_map(&view_diagrams(input, &1, single?))
-        |> Enum.concat(SdmapUml.sequences(input.elements, input.links, depth))
+        |> Enum.concat(SdmapUml.sequences(input.elements, input.links, depth, input.call_targets))
         |> Enum.concat(SdmapMermaid.Ui.diagrams(input.elements, input.links))
         |> Enum.map(&Map.put(&1, :file, file_name(&1)))
 
@@ -141,8 +141,8 @@ defmodule SdmapMermaid do
     {elements, links} = SdmapUml.view(input.elements, input.links, view)
     # Beans and other components that represent code list the contracts
     # and public operations of that code, from the full map.
-    diagrams =
-      elements |> SdmapUml.diagrams(links, {input.elements, input.links}) |> SdmapUml.mermaid()
+    full = {input.elements, input.links, input.call_targets}
+    diagrams = elements |> SdmapUml.diagrams(links, full) |> SdmapUml.mermaid()
 
     if single?,
       do: diagrams,

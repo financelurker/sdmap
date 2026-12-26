@@ -25,7 +25,7 @@ defmodule SdmapReach.Entries do
   visited, up to a number of methods; an entry with more gets no `calls`.
   """
 
-  alias SdmapReach.Dispatch
+  alias SdmapReach.{CallTargets, Dispatch}
   alias SdmapSdk.{Element, Link}
 
   @entries ["exposes", "listens", "handles"]
@@ -37,18 +37,17 @@ defmodule SdmapReach.Entries do
   @doc """
   The links, those of the entries with the attribute `calls` where a method
   behind the entry calls less there than it does otherwise. A link that has
-  `calls` keeps it.
+  `calls` keeps it. `targets` is what the calls of the whole map run.
   """
-  @spec calls([Element.t()], [Link.t()]) :: [Link.t()]
-  def calls(elements, links) do
+  @spec calls([Element.t()], [Link.t()], CallTargets.t()) :: [Link.t()]
+  def calls(elements, links, targets) do
     by_id = Map.new(elements, &{&1.id, &1})
     entered = for l <- links, entry?(l, by_id), uniq: true, do: l.from
 
     if entered == [] do
       links
     else
-      index = Dispatch.index(elements, links, Dispatch.implementations(elements, links))
-      ctx = context(index, links, entered)
+      ctx = context(targets, elements, links, entered)
       entry? = &(is_map_key(ctx.relevant, &1.from) and entry?(&1, by_id))
 
       links
@@ -145,7 +144,8 @@ defmodule SdmapReach.Entries do
   # the `types` of that library); `relevant`: these, those that
   # store an object in a field of a type with several classes, and all that
   # lead to one of them.
-  defp context(index, links, entered) do
+  defp context(targets, elements, links, entered) do
+    index = CallTargets.index(targets, elements)
     calls = for %{type: "calls"} = l <- links, do: l
     several? = &(length(Map.get(index.implementations, &1, [])) > 1)
 
@@ -179,7 +179,9 @@ defmodule SdmapReach.Entries do
     ctx = %{
       index: index,
       reached:
-        Dispatch.reached(index, for({id, _} <- behind, is_map_key(open, id), do: index.by_id[id])),
+        Map.filter(CallTargets.reached(targets), fn {{from, _to}, _ids} ->
+          is_map_key(open, from) and is_map_key(behind, from)
+        end),
       open: open,
       types: types,
       relevant: leading(Map.keys(open) ++ stores, callers, %{}),

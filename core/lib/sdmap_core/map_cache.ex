@@ -6,7 +6,7 @@ defmodule SdmapCore.MapCache do
   Keeps the result of the analyzers between runs, so that a build of an
   unchanged snapshot does not analyze it again.
 
-  The cache holds what the analyzers found: the elements, the links, the analyzers' status and their diagnostics, and what the configured inferencers estimated from it, with their status. It is
+  The cache holds what the analyzers found: the elements, the links, the analyzers' status and their diagnostics, what the calls run (`SdmapReach.CallTargets`), and what the configured inferencers estimated from it, with their status. It is
   keyed by a digest of everything that result depends on (see `key/3`), so
   a hit gives exactly what an analysis would give. Everything after the
   analysis (the map document, the views) is computed on every run; the
@@ -34,7 +34,7 @@ defmodule SdmapCore.MapCache do
   alias SdmapSdk.{Diagnostic, Element, Inference, Link}
   alias SdmapSpec.{CanonicalJson, Id}
 
-  @format 5
+  @format 6
   @file_name ~r/\Amap-[0-9a-f]{64}\.(json|bin)\z/
 
   @typedoc "What the analyzers found, as `SdmapCore.Build` records it."
@@ -44,7 +44,8 @@ defmodule SdmapCore.MapCache do
           analyzers: [%{type: String.t(), version: String.t(), status: atom()}],
           inferencers: [%{type: String.t(), version: String.t(), status: atom()}],
           inferences: [Inference.t()],
-          diagnostics: [Diagnostic.t()]
+          diagnostics: [Diagnostic.t()],
+          call_targets: SdmapReach.CallTargets.t()
         }
 
   @doc """
@@ -197,7 +198,8 @@ defmodule SdmapCore.MapCache do
   matches the header. Only then is the rest decoded, with
   `:erlang.binary_to_term/2` and the option `:safe`, which creates no atoms
   and no function references; the result must be a list of elements, a
-  list of links, analyzers, inferencers, inferences and diagnostics.
+  list of links, analyzers, inferencers, inferences, diagnostics and what
+  the calls run.
   """
   @spec fetch(Path.t(), Id.t()) :: {:ok, entry()} | :miss | {:error, Diagnostic.t()}
   def fetch(dir, key) do
@@ -253,7 +255,7 @@ defmodule SdmapCore.MapCache do
 
   defp decode(body) do
     case :erlang.binary_to_term(body, [:safe]) do
-      {elements, links, analyzers, inferencers, inferences, diagnostics} = term
+      {elements, links, analyzers, inferencers, inferences, diagnostics, targets} = term
       when is_list(elements) and is_list(links) ->
         if valid?(term),
           do:
@@ -264,7 +266,8 @@ defmodule SdmapCore.MapCache do
                analyzers: analyzers,
                inferencers: inferencers,
                inferences: inferences,
-               diagnostics: diagnostics
+               diagnostics: diagnostics,
+               call_targets: targets
              }},
           else: {:error, "invalid entry"}
 
@@ -277,12 +280,13 @@ defmodule SdmapCore.MapCache do
 
   @statuses [:ran, :failed, :skipped, :excluded, :not_applicable]
 
-  defp valid?({elements, links, analyzers, inferencers, inferences, diagnostics}) do
+  defp valid?({elements, links, analyzers, inferencers, inferences, diagnostics, targets}) do
     Enum.all?(elements, &match?(%Element{}, &1)) and
       Enum.all?(links, &match?(%Link{}, &1)) and
       statuses?(analyzers) and statuses?(inferencers) and
       is_list(inferences) and Enum.all?(inferences, &match?(%Inference{}, &1)) and
-      is_list(diagnostics) and Enum.all?(diagnostics, &match?(%Diagnostic{}, &1))
+      is_list(diagnostics) and Enum.all?(diagnostics, &match?(%Diagnostic{}, &1)) and
+      is_struct(targets, SdmapReach.CallTargets)
   end
 
   defp statuses?(entries) do
@@ -355,7 +359,7 @@ defmodule SdmapCore.MapCache do
     body =
       :erlang.term_to_binary(
         {entry.elements, entry.links, entry.analyzers, entry.inferencers, entry.inferences,
-         entry.diagnostics},
+         entry.diagnostics, entry.call_targets},
         [:deterministic]
       )
 

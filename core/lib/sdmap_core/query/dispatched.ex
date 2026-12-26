@@ -21,21 +21,21 @@ defmodule SdmapCore.Query.Dispatched do
   (`SdmapReach.Dispatch.certain/2`), which `certain/1` reads.
   """
 
-  alias SdmapReach.Dispatch
-  alias SdmapSdk.{Element, Link}
+  alias SdmapReach.CallTargets
+  alias SdmapSdk.Link
 
   @mark "sdmap.reaches"
   @certain "sdmap.certain"
 
   @doc """
   The links of the whole map, the dispatched `calls` links marked with the
-  ids of the methods they may reach. Links that are marked already stay.
+  ids of the methods they may reach, which `targets` has. Links that are
+  marked already stay.
   """
-  @spec mark([Element.t()], [Link.t()]) :: [Link.t()]
-  def mark(elements, links) do
-    index = Dispatch.index(elements, links, Dispatch.implementations(elements, links))
-    reached = Dispatch.reached(index, elements)
-    certain = Dispatch.certain(index, links)
+  @spec mark([Link.t()], CallTargets.t()) :: [Link.t()]
+  def mark(links, targets) do
+    reached = CallTargets.reached(targets)
+    certain = CallTargets.certain(targets)
 
     Enum.map(links, fn
       %Link{type: "calls", attributes: %{"dispatch" => true} = a} = l

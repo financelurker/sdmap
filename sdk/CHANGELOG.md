@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The input of an output (`SdmapSdk.Output.Input`) has `call_targets`: what
+  the calls of the map run, found once by the core. It is opaque, and `nil`
+  from a core that does not give it.
 - `SdmapSdk.Aspect.Index.runs/1`: whether the code that intercepts a place,
   and the place itself, runs surely, possibly or never, by the new option
   `proceeds` of `SdmapSdk.Aspect.intercepts/3`.

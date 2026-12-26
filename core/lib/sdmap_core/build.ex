@@ -152,13 +152,14 @@ defmodule SdmapCore.Build do
 
   @typedoc """
   The map without outputs: the map document, its elements, links and
-  estimates, the diagnostics of the analyzers and inferencers, and the
+  estimates, what its calls run (see `SdmapReach.CallTargets`), the diagnostics of the analyzers and inferencers, and the
   map's cache key (`nil` without a cache).
   """
   @type built :: %{
           map: map(),
           elements: [Element.t()],
           links: [Link.t()],
+          call_targets: SdmapReach.CallTargets.t(),
           inferences: [SdmapSdk.Inference.t()],
           key: String.t() | nil,
           diagnostics: [Diagnostic.t()]
@@ -237,6 +238,7 @@ defmodule SdmapCore.Build do
          map: map,
          elements: elements,
          links: links,
+         call_targets: analysis.call_targets,
          inferences: analysis.inferences,
          diagnostics: diagnostics,
          key: map_key(origin)
@@ -354,7 +356,7 @@ defmodule SdmapCore.Build do
     read = reader(config.snapshot_dir, manifest, read_cache)
     readers = {read, file_reader(plugins, sources, read)}
 
-    {elements, links, analyzers, diagnostics} =
+    {elements, links, targets, analyzers, diagnostics} =
       try do
         analyze(config, plugins, sources, readers, progress)
       after
@@ -368,6 +370,7 @@ defmodule SdmapCore.Build do
     %{
       elements: elements,
       links: links,
+      call_targets: targets,
       analyzers: analyzers,
       inferencers: inferred.inferencers,
       inferences: inferred.inferences,
@@ -555,8 +558,10 @@ defmodule SdmapCore.Build do
       end
 
     # What each entry runs is known once every analyzer has found its links.
-    links = SdmapReach.Entries.calls(elements, sorted_links(state))
-    {elements, links, analyzers, state.diagnostics}
+    links = sorted_links(state)
+    targets = SdmapReach.CallTargets.find(elements, links)
+    links = SdmapReach.Entries.calls(elements, links, targets)
+    {elements, links, targets, analyzers, state.diagnostics}
   end
 
   # The steps in their order (`SdmapCore.Order`): the candidates, which are
@@ -1415,6 +1420,7 @@ defmodule SdmapCore.Build do
         end,
       elements: built.elements,
       links: built.links,
+      call_targets: built.call_targets,
       inferencers:
         if map["inferencers"] do
           for i <- map["inferencers"] do

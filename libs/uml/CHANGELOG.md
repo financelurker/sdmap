@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A sequence diagram shows what an aspect does after it goes on to the call
   (a step `proceed`) behind the call, no longer in front of it.
 
+- `SdmapUml.diagrams/3` and `SdmapUml.sequences/4` take what the calls of the
+  map run from the caller, if it has it.
 - A frame says where the code that intercepts does not always go on to what
   it intercepts (`never proceeds`, `may not proceed`), and what is behind
   it says so: `ship() (possible)`, `ship() (never runs)`. A call that never

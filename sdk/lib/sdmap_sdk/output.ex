@@ -44,6 +44,11 @@ defmodule SdmapSdk.Output do
     of the elements the output gets, sorted. How a view shows the map is
     specified in `data-model.md`, "Representation and views".
 
+    `call_targets` is what the calls of the map run, as SDMap found it when
+    it built the map, so that no output finds it again. It is opaque to the
+    SDK and to outputs: only SDMap's library `sdmap_reach` reads it. It is
+    `nil` from a core that does not give it.
+
     `progress` is a function the output MAY call to say how far it has
     got, with the rules of `progress` in `SdmapSdk.Analyzer.Input`: the items
     done, their total and their unit (such as `"files"`); the result MUST
@@ -55,6 +60,7 @@ defmodule SdmapSdk.Output do
       :sources,
       :elements,
       :links,
+      call_targets: nil,
       analyzers: [],
       inferencers: nil,
       inferences: [],
@@ -85,6 +91,7 @@ defmodule SdmapSdk.Output do
             ],
             elements: [SdmapSdk.Element.t()],
             links: [SdmapSdk.Link.t()],
+            call_targets: term(),
             inferencers: [%{type: String.t(), version: String.t(), status: :ran | :failed}] | nil,
             inferences: [SdmapSdk.Inference.t()],
             views: [view()],
