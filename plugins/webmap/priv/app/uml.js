@@ -2656,6 +2656,7 @@
   // whose frames hold steps is drawn with them as a whole too (see
   // framedCall).
   function activityLayout(a) {
+    a = joinWays(a);
     var groups = activityGroups(a).concat(framedCalls(a));
     if (!groups.length) return activityLayoutCore(a);
     var n = a.nodes.length, owner = new Int32Array(n).fill(-1), reduced = [], index = [];
@@ -2725,6 +2726,22 @@
     return lay;
   }
 
+  // An activity in which the ways of a decision that lead to one place are
+  // one edge with the guards of all of them.
+  function joinWays(a) {
+    var seen = {}, b = {};
+    var edges = a.edges.filter(function (e) {
+      if (!e[2]) return true;
+      var key = e[0] + ">" + e[1], first = seen[key];
+      if (first) first.push(e[2]); else seen[key] = [e[2]];
+      return !first;
+    });
+    if (edges.length === a.edges.length) return a;
+    Object.keys(a).forEach(function (k) { b[k] = a[k]; });
+    b.edges = edges.map(function (e) { return e[2] ? [e[0], e[1], seen[e[0] + ">" + e[1]].join(", ")] : e; });
+    return b;
+  }
+
   // The well-formed loops and branches of an activity that no other one
   // holds: [{kind, head, entry, body, set}]. A loop's head ("loop") leaves
   // to its body and [done] alone (`exit`); a branch's decision leaves to
@@ -2786,7 +2803,7 @@
       }
       // A branch that ends in a merge of its own holds it, unless that
       // handles exceptions: their edge leads there from the branch.
-      var join = b && kind === "decision" && a.nodes[exit[1]][0] === "merge" && !framed[exit[1]] &&
+      var join = b && kind === "decision" && b.reaches && a.nodes[exit[1]][0] === "merge" && !framed[exit[1]] &&
         into[exit[1]].every(function (e) { return e[0] === h || b.set[e[0]]; }) &&
         a.regions.every(function (r) { return r[1] !== exit[1]; }) ? exit[1] : null;
       if (has(join)) b.set[join] = true;
@@ -2978,6 +2995,12 @@
       e.pts.forEach(function (q) { far.L = Math.max(far.L, -q[0]); far.R = Math.max(far.R, q[0]); });
     });
     groupSides(a, g.head, geo, hh, far);
+    placeGuards(geo);
+    geo.edges.forEach(function (e) {
+      if (!e.guard || !e.label) return;
+      if (e.anchor) far.L = Math.max(far.L, guardWidth(e.guard) - e.label[0]);
+      else far.R = Math.max(far.R, e.label[0] + guardWidth(e.guard));
+    });
     // The node's own lists stay empty: the head and body show their
     // objects themselves.
     var nd = ["group", a.nodes[g.head][1], null, null, [], [], null];
@@ -3189,6 +3212,11 @@
       info[b].L = Math.max(info[b].L, wide / 2);
       info[b].R = Math.max(info[b].R, wide / 2 + text);
     });
+    // A place that one of many ways of a decision leads to has room for its
+    // guard.
+    var many = {};
+    edges.forEach(function (e) { if (e[2]) many[e[0]] = (many[e[0]] || 0) + 1; });
+    edges.forEach(function (e) { if (e[2] && many[e[0]] > 2) info[e[1]].R = Math.max(info[e[1]].R, p + guardWidth(e[2])); });
     var out = [];
     for (i = 0; i < n; i++) out.push([]);
     edges.forEach(function (e, q) { if (e[0] !== e[1]) out[e[0]].push([e[1], q]); });
@@ -3415,6 +3443,8 @@
     }
     var minX = Infinity, maxX = -Infinity;
     for (i = 0; i < total; i++) { minX = Math.min(minX, xs[i] - info[i].L); maxX = Math.max(maxX, xs[i] + info[i].R); }
+    // The frame holds the guard at the end of each way (see placeGuards).
+    edges.forEach(function (e) { if (e[2]) maxX = Math.max(maxX, xs[e[1]] + p + guardWidth(e[2]) - M); });
     if (!(minX < Infinity)) { minX = 0; maxX = 0; }
 
     // The frame, its title and on its borders the parameters, the
@@ -3560,7 +3590,6 @@
       var pts = back[q] ? laneRoute(e[0], e[1], cx0 + xs[e[0]], "e" + q) : chainRoute(chain, cx0 + alongBar(chain[0], xs[chain[1]]), bottom(chain[0]), 0.5);
       lay.edges.push({ pts: pts, guard: e[2], to: e[1], from: e[0] });
     });
-    guardsAtStart(lay.edges);
 
     // A protected region: dashed outlines round its nodes, wider round the
     // regions it holds; one outline for as many of them as no other node
@@ -3733,6 +3762,9 @@
         });
       });
     });
+    guardsAtStart(lay.edges);
+    placeGuards(lay, function (v) { return [cy0 + rowTop[layer[v]], cy0 + rowBottom[layer[v]]]; }, function (v) { return nodes[v][0] === "port"; });
+    lay.edges.forEach(function (e) { delete e.from; delete e.side; });
     return lay;
   }
 
@@ -3999,8 +4031,62 @@
         if (s < 0) e.anchor = "end";
       });
     });
-    edges.forEach(function (e) { delete e.from; delete e.side; });
   }
+
+  // Each guard stands where neither a node nor what stands beside one nor
+  // another guard covers it, if there is such a place: at the start of its
+  // edge (see guardsAtStart), at its end or where it turns down for the
+  // first time, right or left of it. Others of a row of nodes may be higher
+  // than the one at the edge, so it may also stand beside the row (`row`:
+  // its top and bottom). In a group there are no rows, and what has a place
+  // keeps it; an edge that leads out of the group gets one once its way is
+  // known.
+  function placeGuards(lay, row, leaves) {
+    if (!lay.edges.some(function (e) { return e.guard && (row || !e.label); })) return;
+    var p = metrics.padding, lh = metrics.line_height, boxes = {}, clear = {}, placed = {};
+    // Columns as wide as the widest guard: what is near a guard is in the
+    // one or two that it stands in. Few nodes need no more than one.
+    var wide = Object.keys(lay.nodes).length + lay.objects.length < 50 ? Infinity : guardWidth({ length: ACTIVITY_GUARD_COLS });
+    var columns = function (x, w) {
+      var out = [];
+      for (var k = Math.floor(x / wide); k <= Math.floor((x + w) / wide); k++) out.push(k);
+      return out;
+    };
+    var box = function (m) { columns(m.x - m.w / 2, m.w).forEach(function (k) { (boxes[k] || (boxes[k] = [])).push(m); }); };
+    Object.keys(lay.nodes).forEach(function (v) { box(lay.nodes[v]); });
+    lay.objects.forEach(function (o) { box({ x: o.x + o.w / 2, y: o.y + o.h / 2, w: o.w, h: o.h }); });
+    lay.edges.forEach(function (e) {
+      if (!e.guard) return;
+      var w = guardWidth(e.guard), end = e.pts[e.pts.length - 1], at = [];
+      if (e.label) at.push([e.label[0], e.label[1], e.anchor]);
+      if (e.label && row) at.push([e.label[0], row(e.from)[1] + 0.9 * lh, e.anchor]);
+      if (!e.label && !row || row && !leaves(e.to)) [p, -p].forEach(function (dx) {
+        var side = dx < 0 ? "end" : undefined;
+        at.push([end[0] + dx, end[1] - p, side]);
+        if (row) at.push([end[0] + dx, row(e.to)[0] - p, side]);
+        if (e.pts.length > 3) at.push([e.pts[2][0] + dx, e.pts[2][1] + lh, side]);
+      });
+      var from = function (c) { return c[2] ? c[0] - w : c[0]; };
+      var c = at.find(function (c) {
+        var x = from(c), y = Math.round(c[1] / lh), text = [[x, c[1] - 0.8 * lh], [x + w, c[1] + 0.2 * lh]];
+        return (!row || x >= lay.frame[0] && x + w <= lay.frame[0] + lay.frame[2]) && columns(x, w).every(function (k) {
+          return (clear[k] || (clear[k] = clearOf(boxes[k] || [])))(text) && [y - 1, y, y + 1].every(function (l) {
+            return (placed[k + ":" + l] || []).every(function (o) { return o[0] >= x + w || o[0] + o[1] <= x || Math.abs(o[2] - c[1]) >= 0.8 * lh; });
+          });
+        });
+      }) || at[0];
+      if (!c) return;
+      columns(from(c), w).forEach(function (k) {
+        var key = k + ":" + Math.round(c[1] / lh);
+        (placed[key] || (placed[key] = [])).push([from(c), w, c[1]]);
+      });
+      e.label = c.slice(0, 2);
+      e.anchor = c[2];
+    });
+  }
+
+  // The width of a guard as it is drawn.
+  function guardWidth(text) { return (Math.min(ACTIVITY_GUARD_COLS, text.length) + 2) * metrics.char_width; }
 
   // An edge of a flow, moved by (ox, oy): its arrow ends on the port of a
   // block it leads to, not under it; its guard stands at `label` where it

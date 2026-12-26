@@ -249,6 +249,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The guards of an activity, such as `[true]`, stand where nothing covers them,
+  inside the frame.
+  Ways of a condition that lead to the same step are one edge with all their
+  guards: `[case 1, case 2]`.
 - The edges of an activity no longer run through steps they do not belong
   to: `[done]` of a loop, the way back to its head, and the end of a branch
   go round what stands in their way.

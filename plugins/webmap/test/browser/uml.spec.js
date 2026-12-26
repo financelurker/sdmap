@@ -1437,6 +1437,37 @@ test.describe("parallel", () => {
     expect(through).toEqual([0, 0, 0, 0]);
     expect(errors).toEqual([]);
   });
+
+  test("shows each guard of an activity where nothing covers it", async ({ page }) => {
+    const errors = await open(page, "parallel");
+    const h = await page.evaluate((n) => SDMAP_UML.place(n)[0].slice(-1)[0], await numberOf(page, "Guards", "component"));
+    expect(await flyTo(page, await numberOf(page, "Guards", "component"))).toBe(true);
+    await zoomToNode(page, "#uml g.behaviour:has(> text.behaviour:text-is(\"cases()\"))");
+    await shot(page, "parallel", "guards");
+    await expectClean(page, "activity of cases()");
+    // For beside(), both(), cases() and many(): the guards, and how many of
+    // them a node, an object or another guard covers or leave the frame.
+    const { char_width, line_height, padding } = JSON.parse(/"metrics":({[^}]*})/.exec(fs.readFileSync(path.join(mapsDir, "parallel", "uml/map.js"), "utf8"))[1]);
+    const guards = await page.evaluate(([h, cw, lh, p]) => SDMAP_UML.activityFiles()[h].map((m) => {
+      const lay = SDMAP_UML.activityLayout(h, m);
+      const box = (n) => [n.x - n.w / 2, n.y - n.h / 2, n.x + n.w / 2, n.y + n.h / 2];
+      const boxes = lay.nodes.map(box).concat(lay.objects.map((o) => [o.x, o.y, o.x + o.w, o.y + o.h]));
+      const texts = lay.edges.filter((e) => e.guard).map((e) => {
+        const end = e.pts[e.pts.length - 1], [x, y] = e.label || [end[0] + p, end[1] - p], w = (e.guard.length + 2) * cw;
+        return [e.anchor ? x - w : x, y - 0.75 * lh, e.anchor ? x : x + w, y];
+      });
+      const meet = (a, b) => a[0] < b[2] - 1 && b[0] < a[2] - 1 && a[1] < b[3] - 1 && b[1] < a[3] - 1;
+      return [lay.edges.map((e) => e.guard).filter(Boolean).sort(), texts.filter((t, i) =>
+        t[0] < lay.frame[0] || t[2] > lay.frame[0] + lay.frame[2] || boxes.concat(texts.slice(0, i)).some((b) => meet(t, b))).length];
+    }), [h, char_width, line_height, padding]);
+    expect(guards).toEqual([
+      [["false", "true"], 0],
+      [["false, true"], 0],
+      [["case 1, case 2", "case 3, default"], 0],
+      [["case 2", "case 4", "case LONG_NAME1", "case LONG_NAME3", "case LONG_NAME5"], 0],
+    ]);
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe("messages", () => {
