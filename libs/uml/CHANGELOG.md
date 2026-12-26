@@ -12,11 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SdmapUml.Mermaid.escape_wrapped/1` for the labels of frames, which
+  Mermaid wraps. `SdmapUml.Sequence.dispatches/4` for a part of a map.
+
 ### Changed
 
 - A call that an aspect makes both before and after it goes on to the call
   it intercepts is there twice in a sequence diagram, no longer only before.
 
+- Sequence diagrams show for a dispatched call only the methods that it can
+  reach, as the queries and the web map do, where the map tells: for a field
+  with a `@Qualifier` the one bean, no longer every implementation.
 - A sequence diagram shows what an aspect does after it goes on to the call
   (a step `proceed`) behind the call, no longer in front of it.
 
@@ -38,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Mermaid shows no garbage such as `¶-ß` in the label of a narrow frame:
+  brackets and `λ` stand there as they are.
+- Mermaid draws no part of a sequence over another where a call runs only a
+  lambda that makes no calls: a note stands in its frame.
 - The sequence diagram of the code view shows a contract that a method
   uses where its code uses it, among the method's calls
   (`SdmapReach.Order.in_order/3`), as its first line says. The contracts

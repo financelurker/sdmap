@@ -365,6 +365,26 @@ defmodule SdmapUml.Mermaid do
   @spec escape(String.t()) :: String.t()
   def escape(text), do: text |> escape([]) |> IO.iodata_to_binary()
 
+  @doc ~S"""
+  `escape/1` for the label of a frame in a sequence diagram (`alt`, `else`,
+  `opt`), which Mermaid wraps to the width of the frame. It breaks a long
+  word at any character, also inside an entity code, which then shows as
+  garbage. So the characters that such labels often have in long words, and
+  that mean nothing to Mermaid there, are written as they are.
+
+      iex> SdmapUml.Mermaid.escape_wrapped("Api.run(byte[]): A λ:12; <b>")
+      "Api.run(byte[]): A λ:12#59; #60;b#62;"
+  """
+  @spec escape_wrapped(String.t()) :: String.t()
+  def escape_wrapped(text) do
+    text
+    |> escape()
+    |> String.replace(["#40;", "#41;", "#91;", "#93;", "#955;"], fn "#" <> code ->
+      {c, ";"} = Integer.parse(code)
+      <<c::utf8>>
+    end)
+  end
+
   defp escape(<<>>, acc), do: Enum.reverse(acc)
 
   defp escape(<<c::utf8, rest::binary>>, acc) do

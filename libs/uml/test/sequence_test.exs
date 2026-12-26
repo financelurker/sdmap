@@ -177,10 +177,10 @@ defmodule SdmapUml.SequenceTest do
     [d] = SdmapUml.sequences(elements, links, 3)
 
     lines = d.text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
-    from = Enum.find_index(lines, &(&1 == "alt Api.run#40;#41;: One"))
+    from = Enum.find_index(lines, &(&1 == "alt Api.run(): One"))
 
     assert Enum.drop(lines, from) == [
-             "alt Api.run#40;#41;: One",
+             "alt Api.run(): One",
              "p1->>p2: run#40;#41;",
              "else Two",
              "p1->>p3: run#40;#41;",
@@ -205,7 +205,7 @@ defmodule SdmapUml.SequenceTest do
       end
 
     [d] = SdmapUml.sequences(elements, links, 3)
-    assert d.text =~ "alt Api.run#40;#41;: Two"
+    assert d.text =~ "alt Api.run(): Two"
     refute d.text =~ "One"
   end
 
@@ -215,11 +215,11 @@ defmodule SdmapUml.SequenceTest do
     links = Enum.reject(links, &(&1.from == one.id))
     [d] = SdmapUml.sequences(elements, links, 3)
     lines = d.text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
-    from = Enum.find_index(lines, &(&1 == "alt Api.run#40;#41;: Two"))
+    from = Enum.find_index(lines, &(&1 == "alt Api.run(): Two"))
 
     # More implementations may come at run time: the extension point shows.
     assert Enum.drop(lines, from) == [
-             "alt Api.run#40;#41;: Two",
+             "alt Api.run(): Two",
              "p1->>p2: run#40;#41;",
              "p2->>p2: help#40;#41;",
              "end"
@@ -231,15 +231,38 @@ defmodule SdmapUml.SequenceTest do
     refute d.text =~ "alt "
   end
 
+  test "a dispatched call shows only the methods that it can reach, where the map tells" do
+    {elements, links} = dispatching()
+    call = %{"kind" => "call", "method" => "p.Api#run()", "dispatch" => true}
+    made = [%{"kind" => "create", "class" => "p.Two"}, Map.put(call, "on", %{"node" => 0})]
+
+    alternatives = fn nodes ->
+      flow = %{"nodes" => nodes, "edges" => []}
+
+      elements =
+        Enum.map(elements, fn
+          %{key: "p.A#go()"} = e -> %{e | attributes: %{"control_flow" => flow}}
+          e -> e
+        end)
+
+      [d] = SdmapUml.sequences(elements, links, 1)
+      for [_, name] <- Regex.scan(~r/^  (?:alt|else) (.*)$/m, d.text), do: name
+    end
+
+    assert alternatives.(made) == ["Api.run(): Two"]
+    assert alternatives.([call]) == ["Api.run(): One", "Two"]
+    assert alternatives.([]) == ["Api.run(): One", "Two"]
+  end
+
   test "an abstract method that nothing in the map implements says so" do
     {elements, links} = dispatching()
     links = Enum.reject(links, &(&1.type == "implements"))
     [d] = SdmapUml.sequences(elements, links, 3)
     lines = d.text |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
-    from = Enum.find_index(lines, &(&1 == "alt Api.run#40;#41;"))
+    from = Enum.find_index(lines, &(&1 == "alt Api.run()"))
 
     assert Enum.drop(lines, from) == [
-             "alt Api.run#40;#41;",
+             "alt Api.run()",
              "Note over p1: no implementation in the map",
              "end"
            ]
@@ -356,7 +379,7 @@ defmodule SdmapUml.SequenceTest do
     # Not one alternative for each call of the body: its calls are the
     # caller's, and no message goes to the body itself.
     assert lines == [
-             "alt Api.run#40;#41;: A #955;:12",
+             "alt Api.run(): A λ:12",
              "p1->>p2: help#40;#41;",
              "p1->>p3: run#40;#41;",
              "else One",
@@ -375,8 +398,8 @@ defmodule SdmapUml.SequenceTest do
     {lines, tree} = lambda_alternative([{"p.Base#run()", %{"dispatch" => true}}])
 
     assert lines == [
-             "alt Api.run#40;#41;: A #955;:12",
-             "alt Base.run#40;#41;: Two",
+             "alt Api.run(): A λ:12",
+             "alt Base.run(): Two",
              "p1->>p2: run#40;#41;",
              "p2->>p2: help#40;#41;",
              "end",
@@ -393,13 +416,13 @@ defmodule SdmapUml.SequenceTest do
 
   test "the body of a lambda that makes no call is an empty alternative" do
     {lines, _tree} = lambda_alternative([])
-    assert Enum.take(lines, 2) == ["alt Api.run#40;#41;: A #955;:12", "else One"]
+    assert Enum.take(lines, 2) == ["alt Api.run(): A λ:12", "else One"]
 
     # Also where nothing else implements the method: it is implemented.
     {lines, tree} =
       lambda_alternative([], fn links -> Enum.reject(links, &(&1.type == "implements")) end)
 
-    assert lines == ["alt Api.run#40;#41;: A #955;:12", "end"]
+    assert lines == ["alt Api.run(): A λ:12", "Note over p1: makes no calls", "end"]
     assert Sequence.size(tree) == 1
   end
 

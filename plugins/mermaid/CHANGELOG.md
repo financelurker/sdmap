@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Sequence diagrams show for a call through an interface only the methods
+  that it can reach, as `sdmap query impact` and the web map do, instead of
+  every implementation. The labels of narrow frames show no garbage.
 - A sequence diagram names the lifeline of a contract with its technology
   behind the name, such as `GET /api/owners (http)` and
   `OrderPlaced (spring_event)`, so that a class and the event of its name

@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   goes on to the call behind the call also when it reads the map from the
   cache, and a call that the aspect makes on both sides twice.
 
+- `sdmap diagram sequence --view code` shows for a call through an interface
+  only the methods that it can reach, as `query impact` does, instead of
+  every implementation. The labels of narrow frames show no garbage.
 - `sdmap diagram sequence` shows what an aspect does before and after it
   goes on to the call round the call, and what only runs if it goes on, or
   if the call fails, in an `opt` that says so.

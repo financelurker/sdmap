@@ -1004,7 +1004,7 @@ defmodule SdmapWebmap.Uml do
   # ["alt", the called method's name with its class, [each target as a
   # call on the lifeline of its class, nil for a lambda], [the label of
   # each target]]; also with none for an extension point (see
-  # `SdmapUml.Sequence.dispatches/2`), since more may come at run time.
+  # `SdmapUml.Sequence.dispatches/3`), since more may come at run time.
   # With one target, it is a call of it, on the lifeline of the class
   # that inherits it, if it does; but an alt of that target for a call on
   # `this` in the calls of a method for a class below its own (see
