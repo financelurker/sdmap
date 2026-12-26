@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A step of `chain` with abstractions has `while`: the earlier uses that may
   still run, since the method started them in parallel. `then` names no
-  such use any more.
+  such use any more. `at` and `parallel` give its place in the method and
+  whether it runs in parallel.
 
 ### Changed
 

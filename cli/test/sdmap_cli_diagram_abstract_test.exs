@@ -227,6 +227,46 @@ defmodule SdmapCli.Diagram.AbstractTest do
     assert text =~ "    p4->>p5: message\n"
   end
 
+  test "a use in parallel stands beside the others, up to where the method waits" do
+    {elements, links, owner} = shop()
+
+    start = %{
+      "kind" => "call",
+      "method" => "pool",
+      "from" => [%{"node" => 1}],
+      "parallel" => true
+    }
+
+    # The stock is asked for in parallel; the order is published behind the
+    # wait, or meanwhile.
+    nodes = fn last ->
+      [Map.put(call("shop.Stock#get()I", 11), "lambda", true), start] ++ last
+    end
+
+    send = call("kafka.Template#send()V", 13)
+    wait = Map.put(call("get", 12), "waits_for", [2])
+
+    text = fn last ->
+      elements =
+        for e <- elements do
+          if e.name == "place()",
+            do: %{e | attributes: %{"control_flow" => straight(nodes.(last))}},
+            else: e
+        end
+
+      diagram(elements, links, owner)
+    end
+
+    assert text.([wait, send]) =~ "\n  p1-)p2: GET /stock\n"
+    assert text.([wait, send]) =~ "  Note over p1: waits for GET /stock\n"
+    refute text.([wait, send]) =~ "  par "
+
+    meanwhile = text.([send, wait])
+    assert meanwhile =~ "  par in parallel\n    p1-)p2: GET /stock\n"
+    assert meanwhile =~ "  and meanwhile\n    p1-)p4: publish\n"
+    assert meanwhile =~ "  end\n  Note over p1: waits for GET /stock\n"
+  end
+
   test "the diagram does not depend on the order of elements and links" do
     {elements, links, owner} = shop()
     expected = diagram(elements, links, owner)

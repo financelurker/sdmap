@@ -32,6 +32,11 @@ defmodule SdmapCore.QueryConcurrentTest do
   # `a`, `b` and `c`, which each write the table of their name, and `helper`:
   # each contract with what is `then` and `while`.
   defp chain(nodes, more \\ {[], []}) do
+    for step <- steps(nodes, more),
+        do: {step.element.name, step.then && step.then.name, names(step.while)}
+  end
+
+  defp steps(nodes, more \\ {[], []}) do
     contract = fn type, technology, name ->
       attribute = Contract.attribute(Contract.concept(type), technology, nil, name)
 
@@ -58,8 +63,7 @@ defmodule SdmapCore.QueryConcurrentTest do
     elements = [post, place, helper | tables ++ writers] ++ elements
     {:ok, _, page} = Query.chain(elements, links, "POST /orders", abstract: fn _ -> nil end)
 
-    for %{link: %{type: "writes"}} = step <- page.items,
-        do: {step.element.name, step.then && step.then.name, names(step.while)}
+    for %{link: %{type: "writes"}} = step <- page.items, do: step
   end
 
   defp names(uses), do: Enum.map(uses, &if(is_binary(&1), do: &1, else: &1.name))
@@ -67,6 +71,15 @@ defmodule SdmapCore.QueryConcurrentTest do
   test "what a method starts and does not wait for may still run" do
     assert chain([lambda("a"), starts(1), call("o.Shop#b()V")]) ==
              [{"a", nil, []}, {"b", nil, ["a"]}]
+  end
+
+  test "a use tells its place and whether it runs in parallel" do
+    steps = steps([lambda("a"), starts(1), call("o.Shop#b()V")])
+
+    assert Enum.map(steps, &{&1.element.name, &1.at, &1.parallel}) == [
+             {"a", 2, true},
+             {"b", 3, false}
+           ]
   end
 
   test "what the method has waited for is done" do

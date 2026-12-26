@@ -29,6 +29,10 @@ defmodule SdmapCli.Diagram.Abstract do
   contract are notes over the bean, each named once: before the use they
   come before, the others at the end.
 
+  What a method starts in parallel stands in a `par` block with what the
+  method does meanwhile, up to where it waits for it, as in
+  `SdmapUml.Sequence`.
+
   What intercepts a step (an `intercepts` step of the chain, see the
   specification's "Cross-cutting behaviour") is a frame round it: a
   `rect` with a note, as `SdmapUml.Aspects` makes the frames, from the
@@ -41,8 +45,9 @@ defmodule SdmapCli.Diagram.Abstract do
 
   alias SdmapCli.Query.Impact
   alias SdmapCore.Query.Flow
+  alias SdmapReach.Concurrent
   alias SdmapSdk.Element
-  alias SdmapUml.{Aspects, Mermaid}
+  alias SdmapUml.{Aspects, Mermaid, Sequence}
 
   @typedoc "A step of the abstract chain, as `SdmapCore.Query.chain/4` gives it with `abstract`."
   @type step :: map()
@@ -62,12 +67,12 @@ defmodule SdmapCli.Diagram.Abstract do
       if contract?(start) do
         Enum.flat_map_reduce(tree, state, fn {offer, uses}, state ->
           {to, state} = shown_lifeline(state, offer.shown)
-          {inner, state} = uses(uses, to, state, offer.calls)
+          {inner, state} = uses(uses, to, state, offer)
           framed(offer, caller, [message(caller, to, "->>", start.name) | inner], state)
         end)
       else
         {to, state} = shown_lifeline(state, shown)
-        {inner, state} = uses(tree, to, state)
+        {inner, state} = uses(tree, to, state, %{element: start, calls: []})
         {[message(caller, to, "->>", SdmapUml.Signature.label(start)) | inner], state}
       end
 
@@ -163,11 +168,66 @@ defmodule SdmapCli.Diagram.Abstract do
 
   ## Uses of a bean
 
-  defp uses(uses, from, state, calls \\ []) do
-    {blocks, {state, noted}} =
+  @no_method %{element: %{attributes: %{}}, calls: []}
+
+  # The uses of a method, with the calls that reach no contract.
+  defp uses(uses, from, state, %{element: method, calls: calls} \\ @no_method) do
+    concurrent = Concurrent.read(method.attributes["control_flow"])
+
+    {lines, {state, noted}} =
+      uses
+      |> Enum.map(fn {use, _} = step -> {use.at, use.parallel, step} end)
+      |> Concurrent.arrange(concurrent)
+      |> arranged(from, {state, MapSet.new()})
+
+    rest = Enum.reject(calls, &MapSet.member?(noted, &1))
+
+    trailing =
+      if rest == [], do: [], else: ["  Note over #{from}: #{label(Enum.join(rest, ", "))}"]
+
+    {lines ++ trailing, state}
+  end
+
+  # `state` with the calls that a note names already.
+  defp arranged(steps, from, state, parallel? \\ false) do
+    steps
+    |> Enum.chunk_by(&match?({:step, _}, &1))
+    |> Enum.flat_map_reduce(state, fn
+      [{:step, _} | _] = steps, state ->
+        steps
+        |> Enum.map(fn {_, {use, below}} -> {%{use | parallel: parallel?}, below} end)
+        |> in_order(from, state)
+
+      blocks, state ->
+        Enum.flat_map_reduce(blocks, state, &block(&1, from, &2))
+    end)
+  end
+
+  defp block({:parallel, [{:task, steps}]}, from, state), do: arranged(steps, from, state, true)
+
+  defp block({:parallel, parts}, from, state) do
+    {lines, state} =
+      parts
+      |> Enum.with_index()
+      |> Enum.flat_map_reduce(state, fn {{kind, steps}, i}, state ->
+        {lines, state} = arranged(steps, from, state, kind != :rest)
+        {[Sequence.part(kind, i) | indent(lines)], state}
+      end)
+
+    {lines ++ ["  end"], state}
+  end
+
+  defp block({note, steps}, from, state) do
+    names = Enum.map(steps, fn {use, _} -> use.element.name end)
+    {["  Note over #{from}: #{label(Sequence.note(note, names))}"], state}
+  end
+
+  # Uses one after the other, those under one condition together.
+  defp in_order(uses, from, state) do
+    {blocks, state} =
       uses
       |> Enum.chunk_by(fn {use, _} -> use.condition end)
-      |> Enum.map_reduce({state, MapSet.new()}, fn group, {state, noted} ->
+      |> Enum.map_reduce(state, fn group, {state, noted} ->
         fresh = group |> Enum.flat_map(fn {use, _} -> use.after end) |> Enum.uniq()
         fresh = Enum.reject(fresh, &MapSet.member?(noted, &1))
 
@@ -187,12 +247,7 @@ defmodule SdmapCli.Diagram.Abstract do
         {{condition(group), note, lines}, {state, Enum.into(fresh, noted)}}
       end)
 
-    rest = Enum.reject(calls, &MapSet.member?(noted, &1))
-
-    trailing =
-      if rest == [], do: [], else: ["  Note over #{from}: #{label(Enum.join(rest, ", "))}"]
-
-    {(blocks |> guarded() |> List.flatten()) ++ trailing, state}
+    {blocks |> guarded() |> List.flatten(), state}
   end
 
   defp condition([{use, _} | _]), do: use.condition
@@ -257,18 +312,19 @@ defmodule SdmapCli.Diagram.Abstract do
 
   defp request(use, [], from, state) do
     {to, state} = contract_lifeline(state, use)
-    {[message(from, to, "->>", use.element.name) | seen_note(use, to)], state}
+    {[message(from, to, arrow(use), use.element.name) | seen_note(use, to)], state}
   end
 
   defp request(use, offers, from, state) do
     Enum.flat_map_reduce(offers, state, fn {offer, uses}, state ->
       {to, state} = shown_lifeline(state, offer.shown)
-      {inner, state} = uses(uses, to, state, offer.calls)
+      {inner, state} = uses(uses, to, state, offer)
 
       framed(
         offer,
         from,
-        [message(from, to, "->>", use.element.name)] ++ inner ++ [message(to, from, "-->>", "")],
+        [message(from, to, arrow(use), use.element.name)] ++
+          inner ++ [message(to, from, "-->>", "")],
         state
       )
     end)
@@ -280,7 +336,7 @@ defmodule SdmapCli.Diagram.Abstract do
     {rest, state} =
       Enum.flat_map_reduce(listeners, state, fn {listener, uses}, state ->
         {to, state} = shown_lifeline(state, listener.shown)
-        {inner, state} = uses(uses, to, state, listener.calls)
+        {inner, state} = uses(uses, to, state, listener)
 
         framed(
           listener,
@@ -310,8 +366,12 @@ defmodule SdmapCli.Diagram.Abstract do
 
   defp stored(use, type, from, state) do
     {to, state} = contract_lifeline(state, use)
-    {[message(from, to, "->>", Map.get(@verbs, type, type))], state}
+    {[message(from, to, arrow(use), Map.get(@verbs, type, type))], state}
   end
+
+  # The method does not wait for a use in parallel.
+  defp arrow(%{parallel: true}), do: "-)"
+  defp arrow(_use), do: "->>"
 
   defp seen_note(%{seen: true}, at), do: ["  Note right of #{at}: shown above"]
   defp seen_note(_use, _at), do: []

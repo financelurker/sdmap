@@ -12,6 +12,7 @@
 //   * behaviours: the behaviours of beans, their grid and their flows
 //   * pipelines: Java streams, Reactor Mono and Flux, and callbacks
 //   * aspects: frames of cross-cutting behaviour in activities and sequences
+//   * parallel: a sequence with code that runs in parallel
 //   * creations: an object created by a builder, as a block in the activity
 //   * plain-java: the activity of a method of a class, without beans
 //
@@ -1342,6 +1343,37 @@ test.describe("creations", () => {
     await shot(page, "creations", "getter-open");
     expect(await page.locator("text.act-tag", { hasText: "Order.getId()" }).count()).toBe(1);
     expect(await page.locator("#uml-deep g.activity > text.act-title").count()).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("parallel", () => {
+  test.skip(!maps.includes("parallel"), "no parallel map");
+
+  // offer() starts price() and count(), calls next() meanwhile, waits for
+  // both and calls save().
+  test("shows what a method runs in parallel as parts of a frame, and where it waits", async ({ page }) => {
+    const errors = await open(page, "parallel");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    expect(await flyTo(page, await numberOf(page, "OfferService", "component"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"offer()\"))", flow = box + " > g.flow";
+    await zoomToNode(page, box);
+    await shot(page, "parallel", "sequence");
+    await expectClean(page, "sequence of offer()");
+    expect(await texts(page, flow + " > text.flow-alt-text")).toEqual(["par [in parallel]"]);
+    expect(await texts(page, flow + " > text.flow-alt-guard")).toEqual(["[in parallel]", "[meanwhile]"]);
+    expect(await texts(page, flow + " > text.flow-note-text")).toEqual(["waits for price(), count()"]);
+    expect(await texts(page, flow + " > text.flow-ref-text")).toEqual(["Prices.price()", "Stock.count()", "Offers.next()", "Offers.save()"]);
+    // Each part holds its ref; the last ref is below the frame.
+    const boxes = (s) => page.locator(flow + " > " + s).evaluateAll((es) => es.map((e) => e.getBoundingClientRect().toJSON()));
+    const parts = await boxes("path.flow-par"), refs = await boxes("rect.flow-ref");
+    expect(parts.length).toBe(3);
+    parts.forEach((p, i) => {
+      expect(refs[i].top).toBeGreaterThan(p.top);
+      expect(refs[i].bottom).toBeLessThan(p.bottom);
+      expect(refs[i].right).toBeLessThan(p.right);
+    });
+    expect(refs[3].top).toBeGreaterThan(parts[2].bottom);
     expect(errors).toEqual([]);
   });
 });

@@ -407,7 +407,9 @@ beans and the channels, tables and outside services they use are the
 lifelines, the uses of contracts are the messages (a request answered by
 the bean that serves it, a message through its channel to each listener),
 a use under a condition stands in `opt` (or with its opposite in `alt`),
-and the calls that reach no contract are notes over the bean. There,
+and the calls that reach no contract are notes over the bean. What a method
+starts in parallel stands in `par` beside what it does meanwhile, up to
+where it waits. There,
 `--depth` is how many contracts the diagram follows further. In a view
 without abstractions (`--view code`), the diagram shows every call as
 above.

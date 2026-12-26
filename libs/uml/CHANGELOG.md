@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapUml.Sequence` puts code that runs in parallel into a `par` fragment
+  and notes where the method waits for it. `part/1`, `part/2` and `note/2`
+  give their texts to outputs that draw sequences themselves.
 - `SdmapUml.Aspects.objects/1`: the classes that an interceptor holds for,
   if it does not hold for all, also in the detail of its frame. An entry
   of a sequence diagram may have the `beans` of its link.

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sequence diagrams show code that a method runs in parallel as a `par`
+  fragment, and where the method waits for it.
 - User interfaces show the validation errors of an object as a whole
   beside its fields, as `errors (all)` or `errors (global)`.
 - The UI pages show the hints of an offer after its address, such as

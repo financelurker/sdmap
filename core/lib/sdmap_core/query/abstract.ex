@@ -25,7 +25,10 @@ defmodule SdmapCore.Query.Abstract do
       before it on every path and is done by then, if there is one;
     * `while`: the contracts of earlier uses that may still run when it
       does, since the method starts them in parallel and has not waited for
-      them yet (`SdmapReach.Concurrent`; at most five, then `"…"`).
+      them yet (`SdmapReach.Concurrent`; at most five, then `"…"`);
+    * `at` and `parallel`: the node of the method it stands at (`nil` if
+      unknown), and whether it may still run when the method goes on from
+      there.
 
   Reading a stored contract is a use too, though the plain chain does not
   follow `reads` (its role is `in`), so that a reader sees what a method
@@ -137,7 +140,9 @@ defmodule SdmapCore.Query.Abstract do
           condition: use.condition,
           after: use.after,
           then: use.then,
-          while: use.while
+          while: use.while,
+          at: use.at,
+          parallel: use.parallel
         })
 
       if seen or ends != nil do
@@ -187,6 +192,8 @@ defmodule SdmapCore.Query.Abstract do
         after: [],
         then: nil,
         while: [],
+        at: nil,
+        parallel: false,
         end: nil,
         calls: []
       },
@@ -238,7 +245,9 @@ defmodule SdmapCore.Query.Abstract do
           prior,
           &if(follows?({flow, parallel, follows}, &1, item), do: &1.contract)
         ),
-      while: beside |> Enum.map(& &1.contract) |> cut()
+      while: beside |> Enum.map(& &1.contract) |> cut(),
+      at: if(is_integer(item.pos), do: item.pos),
+      parallel: item.open
     }
   end
 
@@ -363,7 +372,7 @@ defmodule SdmapCore.Query.Abstract do
       pos = first(nodes)
       visited = MapSet.put(visited, target.id)
       {below, visited} = walk(target, Flow.condition(flow, nodes), access, visited)
-      open = async? or Concurrent.parallel?(parallel, pos)
+      open = async? or Concurrent.starts?(parallel, key_of(place, target, access))
       below = Enum.map(below, &%{&1 | pos: pos, open: &1.open or open, code: target.id})
       # A call of a gRPC stub makes the request it stands for.
       internal =
@@ -457,7 +466,7 @@ defmodule SdmapCore.Query.Abstract do
           inner = combine(prefix, Flow.condition(flow, nodes))
           {below, visited} = walk(target, inner, access, MapSet.put(visited, target.id))
           pos = first(nodes)
-          open = async? or Concurrent.parallel?(parallel, pos)
+          open = async? or Concurrent.starts?(parallel, key_of(place, target, access))
           waited = Concurrent.ends(parallel, pos) != nil
           below = Enum.map(below, &%{&1 | pos: pos, open: (&1.open or open) and not waited})
           {Enum.reverse(below, acc), visited}

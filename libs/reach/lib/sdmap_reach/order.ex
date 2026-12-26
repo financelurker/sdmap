@@ -33,6 +33,30 @@ defmodule SdmapReach.Order do
   def calls_to(_flow, _key), do: []
 
   @doc """
+  The first place (as `calls_to/2` counts) of each method that
+  `control_flow` names, by its key, and whether the node `:call`s it, or
+  runs it there as `:code` that it gets: the body of a lambda, or a method
+  it hands over.
+  """
+  @spec places(map() | nil) :: %{String.t() => {non_neg_integer(), :call | :code}}
+  def places(%{"nodes" => nodes}) when is_list(nodes) do
+    calls =
+      for {%{"kind" => "call", "method" => _} = node, i} <- Enum.with_index(nodes), do: {node, i}
+
+    used = used(nodes, calls)
+
+    called =
+      for {node, i} <- calls,
+          do: {node["method"], {at(node, i, used), if(node["lambda"], do: :code, else: :call)}}
+
+    for {key, place} <- called ++ for({at, key, _line} <- handed(nodes), do: {key, {at, :code}}),
+        reduce: %{},
+        do: (places -> Map.update(places, key, place, &min(&1, place)))
+  end
+
+  def places(_flow), do: %{}
+
+  @doc """
   Where in the code what node `i` of `control_flow` stands for runs: at
   the node itself, or for the body of a lambda where it is used, as
   `calls_to/2` counts.

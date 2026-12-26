@@ -256,6 +256,11 @@ its tables with their columns, types and primary keys.
   shows what runs for that class: a call the method makes on `this`
   reaches only the methods of that class (`AuditReport.header()` inside
   `Report.render()` called on an `AuditReport`).
+- **Code in parallel:** in a sequence, what a method starts in parallel is a
+  frame `par` with a part for each task (`[in parallel]`, or `[in parallel,
+  several at once]` where a loop starts them) and one for what the method
+  does `[meanwhile]`. It ends where the method waits, and a note says for
+  what (`waits for price(), count()`).
 - **Objects handed to libraries:** where the code hands an object of
   the application to code outside the map, which may call it back
   (`executor.execute(new Task())`, a `Thread` that is started, a listener

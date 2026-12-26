@@ -65,6 +65,14 @@ defmodule SdmapUml.Sequence do
   dispatched call may reach, it is one alternative, which holds the calls
   it makes and is empty if it makes none; a note says so where all are.
 
+  **Code in parallel.** What a method starts beside itself (see "Code that
+  runs in parallel" in the specification and `SdmapReach.Concurrent`), or a
+  framework runs asynchronously, is a `par` fragment, from the first start
+  to where the method has waited for all of it, or to its end: a part for
+  each task, with open arrows, and last a part for what the method does
+  meanwhile. One task with nothing beside it is only an open arrow. Notes
+  on the caller say what it waits for, and there what it starts.
+
   **Preparing messages.** A run of consecutive calls that only prepare
   a message (the calls of its builder, see `SdmapUml.Prepare`) is one step
   "Prepare <message>", a note on the caller, instead of a message for
@@ -116,12 +124,15 @@ defmodule SdmapUml.Sequence do
   map does not contain is not shown.
   """
 
-  alias SdmapReach.{CallTargets, Passing}
+  alias SdmapReach.{CallTargets, Concurrent, Order, Passing}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
   alias SdmapUml.{Aspects, Mermaid, Signature}
 
   @max_messages 500
+  @max_names 3
+  @notes %{waits: "waits for ", starts: "starts "}
+  @parts %{task: "in parallel", several: "in parallel, several at once", rest: "meanwhile"}
 
   @typedoc """
   An entry point: the element reached from outside and the method that
@@ -164,6 +175,8 @@ defmodule SdmapUml.Sequence do
           | %{body: SdmapSdk.Element.t(), calls: [call()]}
           | %{proceed: true}
           | %{prepare: [SdmapUml.Prepare.prepared()]}
+          | %{parallel: [{:task | :several | :rest, [call()]}]}
+          | %{note: :waits | :starts, for: [call()]}
 
   @typedoc """
   A frame of cross-cutting behaviour round a call: its note and the calls
@@ -685,6 +698,13 @@ defmodule SdmapUml.Sequence do
        ) do
     uses = crossings |> Map.get(id, []) |> Enum.reject(&(home in &1.others))
     proceeds = proceeds_of(aspects, id)
+    flow = by_id[id] && by_id[id].attributes["control_flow"]
+    concurrent = Concurrent.read(flow)
+    places = if Concurrent.none?(concurrent), do: %{}, else: Order.places(flow)
+
+    use = fn use, state ->
+      step(state, nil, false, &cross(use, depth, path, by_id, graph, &1))
+    end
 
     # Each use behind the calls that the code makes before it.
     {_done, rest, state} =
@@ -694,18 +714,52 @@ defmodule SdmapUml.Sequence do
       |> Enum.reduce({0, uses, {[], count}}, fn
         :proceed, {done, uses, state} ->
           {here, later} = Enum.split_with(uses, &before_place?(&1, proceeds))
-          {acc, count} = Enum.reduce(here, state, &cross(&1, depth, path, by_id, graph, &2))
-          {done, later, {proceed(acc), count}}
+          {steps, count} = Enum.reduce(here, state, use)
+          {done, later, {proceed(steps), count}}
 
         to, {done, uses, state} ->
           {here, later} = Enum.split_while(uses, &(&1.at <= done))
-          state = Enum.reduce(here, state, &cross(&1, depth, path, by_id, graph, &2))
+          state = Enum.reduce(here, state, use)
           {to, done} = if is_tuple(to), do: {elem(to, 1), done}, else: {to, done + 1}
-          {done, later, expand_call(to, id, depth, path, by_id, graph, state)}
+          key = with %{key: key} <- by_id[to], do: key
+          place = with {at, _how} <- places[key], do: at
+          call = &expand_call(to, id, depth, path, by_id, graph, &1)
+          {done, later, step(state, place, Concurrent.starts?(concurrent, key), call)}
       end)
 
-    {acc, count} = Enum.reduce(rest, state, &cross(&1, depth, path, by_id, graph, &2))
-    {Enum.reverse(acc), count}
+    {steps, count} = Enum.reduce(rest, state, use)
+    {steps |> Enum.reverse() |> Concurrent.arrange(concurrent) |> arranged(), count}
+  end
+
+  # What `expand` gives, as a step before the others, if it gives anything.
+  # A call that prepares a message may join the step before it.
+  defp step({[{at, open?, [%{prepare: _}] = before} | steps], count}, place, starts?, expand) do
+    {calls, count} = expand.({before, count})
+    [first | calls] = Enum.reverse(calls)
+    {added([{at, open?, [first]} | steps], place, starts?, calls), count}
+  end
+
+  defp step({steps, count}, place, starts?, expand) do
+    {calls, count} = expand.({[], count})
+    {added(steps, place, starts?, Enum.reverse(calls)), count}
+  end
+
+  defp added(steps, _place, _starts?, []), do: steps
+  defp added(steps, place, starts?, calls), do: [{place, starts? or async?(calls), calls} | steps]
+
+  defp async?(calls), do: Enum.any?(calls, &match?(%{method: _, async: true}, &1))
+
+  defp arranged(steps) do
+    Enum.flat_map(steps, fn
+      {:step, calls} ->
+        calls
+
+      {:parallel, parts} ->
+        [%{parallel: for({kind, steps} <- parts, do: {kind, arranged(steps)})}]
+
+      {note, calls} ->
+        [%{note: note, for: List.flatten(calls)}]
+    end)
   end
 
   # Whether a use of a contract stands before the place where its method
@@ -713,9 +767,13 @@ defmodule SdmapUml.Sequence do
   defp before_place?(use, {at, contracts, _again, _line}),
     do: use.at < at or (use.at == at and use.contract.id in contracts)
 
-  # The place where a method goes on, put before what is in acc (which is
-  # in reverse order), unless a method that it calls goes on for it.
-  defp proceed(acc), do: if(proceed?(acc), do: acc, else: [%{proceed: true} | acc])
+  # The place where a method goes on, put before the steps so far (which
+  # are in reverse order), unless a method that it calls goes on for it.
+  defp proceed(steps) do
+    if Enum.any?(steps, &proceed?(elem(&1, 2))),
+      do: steps,
+      else: [{nil, false, [%{proceed: true}]} | steps]
+  end
 
   # Whether the calls hold the place where code goes on.
   defp proceed?(calls) do
@@ -723,9 +781,12 @@ defmodule SdmapUml.Sequence do
       %{proceed: true} -> true
       %{alternatives: calls} -> proceed?(calls)
       %{calls: calls} -> proceed?(calls)
+      %{parallel: parts} -> parts |> parts() |> proceed?()
       _ -> false
     end)
   end
+
+  defp parts(parts), do: Enum.flat_map(parts, &elem(&1, 1))
 
   # The use of a contract, with the methods on the other side, put before
   # what is in acc (which is in reverse order).
@@ -914,8 +975,11 @@ defmodule SdmapUml.Sequence do
       {frames, count} = frames(links, depth, path, by_id, graph, count)
       {inner, count} = callback_frames(callbacks, depth, path, by_id, graph, count)
 
-      {Map.merge(node, %{frames: frames ++ inner, async: async?(links, by_id), runs: runs}),
-       count}
+      {Map.merge(node, %{
+         frames: frames ++ inner,
+         async: Enum.any?(links, &Concurrent.async?(by_id[&1.from])),
+         runs: runs
+       }), count}
     end
   end
 
@@ -1000,19 +1064,6 @@ defmodule SdmapUml.Sequence do
     end
   end
 
-  # Whether a framework runs the call asynchronously (concern `async`).
-  defp async?(links, by_id) do
-    Enum.any?(links, fn l ->
-      case by_id[l.from] do
-        %{attributes: %{"aspect" => %{"concerns" => concerns}}} = code when is_list(concerns) ->
-          Aspects.framework?(code) and "async" in concerns
-
-        _ ->
-          false
-      end
-    end)
-  end
-
   # The id of the class a method belongs to, or nil.
   defp class_id(method, by_id) do
     case by_id[method.parent] do
@@ -1031,6 +1082,8 @@ defmodule SdmapUml.Sequence do
       %{body: _, calls: calls}, acc -> acc + size(calls)
       %{prepare: _}, acc -> acc + 1
       %{proceed: true}, acc -> acc
+      %{note: _}, acc -> acc
+      %{parallel: parts}, acc -> acc + size(parts(parts))
       call, acc -> acc + 1 + size(call.calls) + framed_size(call)
     end)
   end
@@ -1195,6 +1248,12 @@ defmodule SdmapUml.Sequence do
       %{prepare: _} ->
         []
 
+      %{note: _} ->
+        []
+
+      %{parallel: parts} ->
+        parts |> parts() |> called()
+
       %{proceed: true} ->
         [:proceed]
 
@@ -1235,6 +1294,21 @@ defmodule SdmapUml.Sequence do
       %{prepare: prepared} ->
         ["  Note over #{ids[from]}: #{label(SdmapUml.Prepare.label(prepared))}"]
 
+      %{note: note, for: calls} ->
+        ["  Note over #{ids[from]}: #{label(note(note, Enum.flat_map(calls, &called_names/1)))}"]
+
+      # Its open arrow says enough of one task with nothing beside it.
+      %{parallel: [{:task, calls}]} ->
+        messages(calls, from, ids, by_id, "-)")
+
+      %{parallel: parts} ->
+        write = fn
+          :rest, calls -> messages(calls, from, ids, by_id, arrow)
+          _task, calls -> messages(calls, from, ids, by_id, "-)")
+        end
+
+        part_lines(parts, write) ++ ["  end"]
+
       %{proceed: true} ->
         [:proceed]
 
@@ -1258,6 +1332,34 @@ defmodule SdmapUml.Sequence do
         frame_lines(Map.get(call, :frames, []), ids[from], to, ids, by_id, inner)
     end)
   end
+
+  defp part_lines(parts, write) do
+    parts
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {{kind, calls}, i} -> [part(kind, i) | write.(kind, calls)] end)
+  end
+
+  @doc "The line that opens a part of a `par` fragment, its first with `i` 0."
+  @spec part(:task | :several | :rest, non_neg_integer()) :: String.t()
+  def part(kind, i), do: if(i == 0, do: "  par ", else: "  and ") <> part(kind)
+
+  @doc "What a part of a `par` fragment is."
+  @spec part(:task | :several | :rest) :: String.t()
+  def part(kind), do: @parts[kind]
+
+  @doc "The text of a note on what a method waits for or starts, by the first of its names."
+  @spec note(:waits | :starts, [String.t()]) :: String.t()
+  def note(kind, names) do
+    names = Enum.uniq(names)
+    more = if length(names) > @max_names, do: ["…"], else: []
+    @notes[kind] <> Enum.join(Enum.take(names, @max_names) ++ more, ", ")
+  end
+
+  defp called_names(%{called: called}), do: [called.name]
+  defp called_names(%{method: method}), do: [method.name]
+  defp called_names(%{contract: contract}), do: [contract.name]
+  defp called_names(%{parallel: parts}), do: parts |> parts() |> Enum.flat_map(&called_names/1)
+  defp called_names(_call), do: []
 
   # Frames round lines, the first outermost: each a rect with a note over
   # the caller (a participant id) and the callee, and the messages to the code that runs.
@@ -1380,6 +1482,12 @@ defmodule SdmapUml.Sequence do
 
       %{prepare: _} ->
         []
+
+      %{note: _} ->
+        []
+
+      %{parallel: parts} ->
+        parts |> parts() |> classes(by_id)
 
       %{proceed: true} ->
         [:proceed]

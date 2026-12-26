@@ -46,6 +46,24 @@ defmodule SdmapReach.OrderTest do
              ]
     end
 
+    test "each method that a flow names has its first place, and how it runs there" do
+      call = &Map.merge(%{"kind" => "call", "method" => &1}, &2)
+
+      nodes = [
+        %{"kind" => "initial"},
+        call.("a", %{"lambda" => true}),
+        call.("run", %{"from" => [%{"node" => 1}]}),
+        call.("b", %{}),
+        call.("b", %{})
+      ]
+
+      assert %{"a" => {at, :code}, "run" => {2, :call}, "b" => {3, :call}} =
+               Order.places(%{"nodes" => nodes})
+
+      assert at == Order.place(%{"nodes" => nodes}, 1)
+      assert Order.places(nil) == %{}
+    end
+
     test "a node stands behind what runs at it, a lambda's where the lambda runs" do
       flow =
         flow([
