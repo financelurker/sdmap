@@ -196,21 +196,21 @@ defmodule SdmapSpec.Pattern do
   """
   @spec overlap(String.t(), String.t(), String.t()) :: basis() | nil
   def overlap("file", a, b) when is_binary(a) and is_binary(b) do
-    {root_a, segs_a} = match_form(a)
-    {root_b, segs_b} = match_form(b)
+    {root_a, segs_a} = parts("file", a)
+    {root_b, segs_b} = parts("file", b)
 
     cond do
-      root_a == "" == (root_b == "") and segments_overlap?(segs_a, segs_b) -> :pattern
+      root_a == root_b and segments_overlap?(segs_a, segs_b) -> :pattern
       suffix?(segs_a, segs_b) -> :suffix
       true -> nil
     end
   end
 
   def overlap("http", a, b) when is_binary(a) and is_binary(b) do
-    with [method_a, path_a] <- String.split(a, " ", parts: 2),
-         [method_b, path_b] <- String.split(b, " ", parts: 2),
+    with {method_a, segs_a} <- parts("http", a),
+         {method_b, segs_b} <- parts("http", b),
          true <- method_a == method_b or "ANY" in [method_a, method_b],
-         true <- segments_overlap?(http_form(path_a), http_form(path_b)) do
+         true <- segments_overlap?(segs_a, segs_b) do
       :pattern
     else
       _ -> nil
@@ -263,7 +263,7 @@ defmodule SdmapSpec.Pattern do
     with [method_p, path_p] <- String.split(pattern, " ", parts: 2),
          [method_a, path_a] <- String.split(address, " ", parts: 2),
          true <- method_p == method_a or method_p == "ANY" do
-      covers_segments?(http_form(path_p), http_form(path_a))
+      covers_segments?(path_segments(path_p), path_segments(path_a))
     else
       _ -> false
     end
@@ -362,15 +362,30 @@ defmodule SdmapSpec.Pattern do
   defp covers_segment?(pattern, segment),
     do: Enum.all?(segment, &is_integer/1) and segment_overlap?(pattern, segment)
 
-  # A path as `{root, segments}` for matching, each segment `:any` (for
-  # `**` or a whole placeholder) or a list of characters, `:one` (exactly
-  # one character) and `:star` (any text, also none).
-  defp match_form(path) do
-    {root, rest} = root(path)
-    {root, rest |> split_segments() |> Enum.reject(&(&1 == "")) |> Enum.map(&match_segment/1)}
+  # What `SdmapSpec.PatternPairs` compares of an address, as `{root,
+  # segments}`: addresses meet by `:pattern` only below the same root,
+  # which is the method for `http`, and whether the path is absolute for
+  # `file`. Each segment is `:any` (for `**` or a whole placeholder) or a
+  # list of characters, `:one` (exactly one character) and `:star` (any
+  # text, also none). `nil` for an address without patterns.
+  @doc false
+  @spec parts(String.t(), String.t()) ::
+          {String.t() | :absolute | :relative, [:any | [char() | :one | :star]]} | nil
+  def parts("file", address) do
+    {root, rest} = root(address)
+    {if(root == "", do: :relative, else: :absolute), path_segments(rest)}
   end
 
-  defp http_form(path),
+  def parts("http", address) do
+    case String.split(address, " ", parts: 2) do
+      [method, path] -> {method, path_segments(path)}
+      _ -> nil
+    end
+  end
+
+  def parts(_technology, _address), do: nil
+
+  defp path_segments(path),
     do: path |> split_segments() |> Enum.reject(&(&1 == "")) |> Enum.map(&match_segment/1)
 
   defp match_segment(@any), do: :any

@@ -25,11 +25,12 @@ defmodule SdmapCore.Matches do
 
   The core knows no technology: which ones have patterns, and how they
   overlap, is the specification's reference code. Only contracts of the
-  same technology and namespace and of compatible concepts are compared.
+  same technology and namespace and of compatible concepts are compared,
+  by `SdmapSpec.PatternPairs`; all pairs of them only where that gives up.
   """
 
   alias SdmapSdk.{Element, Link}
-  alias SdmapSpec.{Contract, Pattern}
+  alias SdmapSpec.{Contract, Pattern, PatternPairs}
 
   @doc """
   The kinds of facts (see `SdmapSdk.Analyzer`) the links depend on: the
@@ -123,13 +124,36 @@ defmodule SdmapCore.Matches do
   defp family(concept) when concept in ["data", "trigger"], do: "data"
   defp family(concept), do: concept
 
+  # Elements with the same contract and paths are compared once.
+  defp group_links(technology, group) do
+    contracts = Enum.group_by(group, &{&1.contract_id, &1.paths})
+    rows = contracts |> Map.keys() |> Enum.sort() |> Enum.map(&{&1, elem(&1, 1)})
+
+    # In a process of its own: that of the build holds the whole map, which
+    # each garbage collection during the search would go through.
+    search = Task.async(fn -> PatternPairs.find(technology, rows) end)
+
+    pairs =
+      case Task.await(search, :infinity) do
+        {:ok, pairs} -> pairs
+        :too_many -> compare_all(technology, rows)
+      end
+
+    for {{contract_id, _} = x, {other_id, _} = y, basis} <- pairs,
+        contract_id != other_id,
+        a <- contracts[x],
+        b <- contracts[y],
+        Pattern.variables_fit?(a.attributes, b.attributes) do
+      [from, to] = Enum.sort([a.id, b.id])
+      Link.new("matches", from, to, %{"heuristic" => true, "basis" => Atom.to_string(basis)})
+    end
+  end
+
   # Each contract against those after it, on all schedulers: the links
   # are sorted afterwards, so the result does not depend on scheduling.
   # Each task takes every n-th contract, so that the group is copied once
   # for each task, and only what the overlap needs of it.
-  defp group_links(technology, group) do
-    attributes = Map.new(group, &{&1.id, &1.attributes})
-    rows = group |> Enum.sort_by(& &1.id) |> Enum.map(&{&1.id, &1.contract_id, &1.paths})
+  defp compare_all(technology, rows) do
     tasks = min(4 * System.schedulers_online(), length(rows))
 
     0..(tasks - 1)//1
@@ -138,21 +162,16 @@ defmodule SdmapCore.Matches do
       timeout: :infinity
     )
     |> Enum.flat_map(fn {:ok, found} -> found end)
-    |> Enum.filter(fn {a, b, _} -> Pattern.variables_fit?(attributes[a], attributes[b]) end)
-    |> Enum.map(fn {a, b, basis} ->
-      Link.new("matches", a, b, %{"heuristic" => true, "basis" => Atom.to_string(basis)})
-    end)
   end
 
   # The first contract and every `step`-th after it, against those after each.
   defp overlaps(_technology, [], _step), do: []
 
-  defp overlaps(technology, [{id, contract_id, paths} | rest] = rows, step) do
+  defp overlaps(technology, [{key, paths} | rest] = rows, step) do
     found =
-      for {other, other_contract, other_paths} <- rest,
-          contract_id != other_contract,
+      for {other, other_paths} <- rest,
           basis = Pattern.best_overlap(technology, paths, other_paths),
-          do: {id, other, basis}
+          do: {key, other, basis}
 
     found ++ overlaps(technology, Enum.drop(rows, step), step)
   end
