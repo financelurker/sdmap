@@ -15,6 +15,12 @@ defmodule SdmapCore.Query.Flow do
   thrown: the edge from a `throw` to its handler shows one way there, but
   any call in the region is another.
 
+  A way that ends in an exception or ends the program does not count, so a
+  check that only throws is no condition of what comes after it. A node
+  with no other way on, such as a log before the `throw`, has its
+  conditions among the ways that end so. A loop without an end counts as
+  left where it begins again.
+
   Everything here is a pure function of the graph. `read/1` and `analyze/1`
   read it once, in time that grows nearly linearly with its nodes and edges
   (but for the loops of `analyze/1`); after that, a condition and an order
@@ -223,7 +229,7 @@ defmodule SdmapCore.Query.Flow do
   defp dependence_path(_a, _t, _seen, depth) when depth > 16, do: []
 
   defp dependence_path(a, t, seen, depth) do
-    case controlling(a, t) do
+    case a.control[t] do
       nil ->
         []
 
@@ -332,16 +338,51 @@ defmodule SdmapCore.Query.Flow do
   defp graph(%{"nodes" => nodes, "edges" => edges} = flow, exits)
        when is_list(nodes) and is_list(edges) and nodes != [] do
     all = edges(edges, length(nodes))
-    edges = going_on(all, nodes)
+    edges = all |> going_on(nodes) |> endless(nodes)
 
     cond do
       Map.get(flow, "truncated") == true -> nil
       exits == :throw_exits -> build(nodes, edges ++ exits(nodes, edges), flow, all)
-      true -> build(nodes, edges, flow, all)
+      true -> with_ends(build(nodes, edges, flow, all), nodes, edges, flow, all)
     end
   end
 
   defp graph(_flow, _exits), do: nil
+
+  # A node that does not lead to the final one, as before a throw, has its
+  # conditions in the graph where a throw leads there, too (`ends`).
+  defp with_ends(nil, _nodes, _edges, _flow, _all), do: nil
+
+  defp with_ends(g, nodes, edges, flow, all) do
+    if Enum.all?(0..(g.n - 1), &leaves?(g, &1)),
+      do: g,
+      else: Map.put(g, :ends, build(nodes, edges ++ exits(nodes, edges), flow, all))
+  end
+
+  # A loop without an end is left where it begins again: each of its edges
+  # back also leads to the final node, those of outer loops first.
+  defp endless(edges, nodes) do
+    case Enum.find_index(nodes, &(&1["kind"] == "final")) do
+      nil -> edges
+      final -> endless(edges, final, for({f, t, guard} <- edges, t <= f, do: {t, f, guard}))
+    end
+  end
+
+  defp endless(edges, final, back) do
+    pred = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
+
+    {added, _seen} =
+      back
+      |> Enum.sort()
+      |> Enum.chunk_by(&elem(&1, 0))
+      |> Enum.reduce({[], reach(pred, [final], MapSet.new([final]))}, fn loop, {added, seen} ->
+        out = for {_t, f, guard} <- loop, f not in seen, do: {f, final, guard}
+        from = Enum.map(out, &elem(&1, 0))
+        {out ++ added, reach(pred, from, MapSet.union(seen, MapSet.new(from)))}
+      end)
+
+    edges ++ added
+  end
 
   defp edges(edges, n) do
     for %{"from" => f, "to" => t} = e <- edges,
@@ -436,40 +477,29 @@ defmodule SdmapCore.Query.Flow do
     reach_avoiding(succ, new ++ rest, Enum.into(new, seen), avoid)
   end
 
-  # Whether every way on from `b` passes `a`. All nodes count as on the way
-  # from a node that does not lead to the final one, such as a throw.
-  defp postdominates?(g, a, b),
-    do: not leaves?(g, b) or Dominators.dominates?(g.postdominators, a, b)
+  # Whether every way on from `b` passes `a`.
+  defp postdominates?(g, a, b), do: Dominators.dominates?(g.postdominators, a, b)
 
   defp leaves?(g, x), do: Dominators.reached?(g.postdominators, x)
 
+  # The graph to read the conditions of `t` in (see `with_ends/5`).
+  defp side(g, t), do: if(leaves?(g, t), do: g, else: Map.get(g, :ends, g))
+
   # The decision edge `{d, guard}` that each node depends on, the first in
   # the order of the code: an edge d → s where the node post-dominates s,
-  # but not d.
-  #
-  # From an s that leads to the final node, these are the nodes from s up to
-  # below what post-dominates d (`up`). Going through the edges in order,
-  # each node keeps the first, and later edges skip it (`next`).
-  #
-  # From any other s, these are all nodes that do not post-dominate d: for
-  # all of them the first such edge (`first`), and for those that do
-  # post-dominate its d, one after the other, a later one (`later`).
+  # but not d. These are the nodes from s up to below what post-dominates d.
+  # Going through the edges in order, each node keeps the first, and later
+  # edges skip it (`next`). An s that does not lead to the final node, such
+  # as a throw, decides nothing: the flow does not come back from there.
   defp control(g) do
-    edges = for {d, s, guard} when guard != nil <- g.edges, decides?(g, d), do: {d, guard, s}
-    {on, off} = edges |> Enum.sort() |> Enum.split_with(fn {_, _, s} -> leaves?(g, s) end)
-    {up, _next} = Enum.reduce(on, {%{}, %{}}, &climb(g, &1, &2))
+    edges =
+      for {d, s, guard} when guard != nil <- g.edges,
+          Dominators.reached?(g.dominators, d) and leaves?(g, s),
+          do: {d, guard, s}
 
-    case off do
-      [] ->
-        %{up: up, first: nil, later: %{}}
-
-      [{d, guard, _} | more] ->
-        {later, _} = Enum.reduce(more, {%{}, d}, &narrow(g, &1, &2))
-        %{up: up, first: {d, guard}, later: later}
-    end
+    {up, _next} = edges |> Enum.sort() |> Enum.reduce({%{}, %{}}, &climb(g, &1, &2))
+    up
   end
-
-  defp decides?(g, d), do: Dominators.reached?(g.dominators, d) and leaves?(g, d)
 
   defp climb(g, {d, guard, s}, {up, next}) do
     {nodes, end_at} = free(g, s, d, next, [])
@@ -485,23 +515,6 @@ defmodule SdmapCore.Query.Flow do
       else: free(g, next[x] || Dominators.parent(g.postdominators, x), d, next, [x | nodes])
   end
 
-  defp narrow(g, {d, guard, _s} = edge, {later, x}) do
-    if postdominates?(g, x, d),
-      do: {later, x},
-      else:
-        narrow(g, edge, {Map.put(later, x, {d, guard}), Dominators.parent(g.postdominators, x)})
-  end
-
-  defp controlling(%{control: control} = g, t) do
-    off =
-      case control.first do
-        {d, _} = first -> if postdominates?(g, t, d), do: control.later[t], else: first
-        nil -> nil
-      end
-
-    [control.up[t], off] |> Enum.reject(&is_nil/1) |> Enum.min(fn -> nil end)
-  end
-
   ## Conditions
 
   defp node_condition(g, t) do
@@ -512,7 +525,7 @@ defmodule SdmapCore.Query.Flow do
       not Dominators.reached?(g.dominators, t) ->
         handler_condition(g, t)
 
-      postdominates?(g, t, 0) ->
+      postdominates?(side(g, t), t, 0) ->
         :always
 
       true ->
@@ -529,7 +542,7 @@ defmodule SdmapCore.Query.Flow do
   defp guards(_g, _t, _seen, depth) when depth > 16, do: []
 
   defp guards(g, t, seen, depth) do
-    case controlling(g, t) do
+    case side(g, t).control[t] do
       nil ->
         []
 

@@ -126,7 +126,28 @@ defmodule SdmapCore.QueryLongMethodTest do
       shop(nodes, for(i <- 0..(2 * n), do: edge(i, i + 1)))
     end
 
-    for shape <- [branches, line] do
+    # A step after a check that throws, and one in a loop without an end.
+    checks = fn n ->
+      throw = %{"kind" => "throw"}
+      decision = %{"kind" => "decision"}
+
+      nodes =
+        for i <- 1..n//2,
+            node <- [decision, throw, {:write, i}, decision, {:write, i + 1}],
+            do: node
+
+      edges =
+        for i <- 0..(div(n, 2) - 1),
+            d = 5 * i + 1,
+            {from, to, guard} <-
+              [{d, d + 1, "true"}, {d, d + 2, "false"}, {d + 2, d + 3, nil}] ++
+                [{d + 3, d + 4, "true"}, {d + 3, d + 5, "false"}, {d + 4, d + 4, nil}],
+            do: if(guard, do: Map.put(edge(from, to), "guard", guard), else: edge(from, to))
+
+      shop(nodes, [edge(0, 1) | edges])
+    end
+
+    for shape <- [branches, line, checks] do
       count = fn n -> calls(fn -> assert length(uses(shape.(n))) == n end) end
       assert count.(200) / count.(100) < 2.5
     end
