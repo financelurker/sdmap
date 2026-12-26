@@ -260,6 +260,7 @@ defmodule SdmapSpecTest do
 
       # Apart, or one in the other.
       assert check.([loop, inner, step.("mechanics", [5], %{})]) == :ok
+      assert check.([loop, step.("proceed", [5], %{})]) == :ok
 
       # The schema.
       for broken <- [

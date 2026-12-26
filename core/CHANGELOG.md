@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query chain` in a view with abstractions lists what an aspect uses after
+  it goes on to the call behind what the call uses. What an aspect uses has
+  the condition of the call that it intercepts, no longer an unknown one;
+  what the call uses has one if the aspect may not go on.
+
 - `query chain`, `impact` and `path` follow whether code that intercepts a
   place goes on to it (`proceeds`): what is behind it is possible, or does
   not happen. Effects of code whose `intercepts` link is `heuristic` are

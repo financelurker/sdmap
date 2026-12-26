@@ -89,6 +89,12 @@ defmodule SdmapWebmap.Activity do
     * Behind a call that hands an object to code outside the map (its
       node names the methods as `handed`) stands a step for each of
       them, `Task::run (possible)`, that opens the method.
+    * Where advice goes on to what it intercepts (a step `proceed`), the
+      call names the method that runs there, or how many may, with a step
+      for each of the first that opens it.
+    * The effects of a call that something intercepts are those of the
+      method and of the code that intercepts it; those of an activity
+      include, as deeper ones, those of the code round it.
 
   A call opens, down to the code, wherever the method it calls has a
   control flow and is no boundary: a helper (a method of the bean's class
@@ -475,17 +481,25 @@ defmodule SdmapWebmap.Activity do
   contract of its own has too, such as a message both carry. The activity
   of a method of that application leaves them out.
 
-  A call that never runs, as `stopped?` tells by the ids of the calling
-  and the called method, has no effects.
+  Where something intercepts a call, as `intercepted` tells by the ids of
+  the calling and the called method (`SdmapWebmap.Activity.Aspects.running/4`
+  and whether both are of one class), the effects of the call are those of
+  what it runs, under the key `{called method, one class?}`.
   """
   @spec effects(
           [SdmapSdk.Link.t()],
           %{String.t() => SdmapSdk.Element.t()},
           %{String.t() => [SdmapSdk.Element.t()]},
           %{{String.t(), String.t()} => [String.t()]},
-          (String.t(), String.t() -> boolean())
+          (String.t(), String.t() -> {[String.t()], boolean()} | nil)
         ) :: effects()
-  def effects(links, by_id, implementations, reached \\ %{}, stopped? \\ fn _, _ -> false end) do
+  def effects(
+        links,
+        by_id,
+        implementations,
+        reached \\ %{},
+        intercepted \\ fn _, _ -> nil end
+      ) do
     carried = carried(links, by_id)
     served = served(links, by_id, carried)
 
@@ -527,11 +541,10 @@ defmodule SdmapWebmap.Activity do
         calls =
           for %{type: "calls", from: f} = l <- links,
               to <- called(l, by_id, implementations, reached),
-              not stopped?.(f, to),
               do: {f, to}
 
         callbacks = callback_edges(callbacks)
-        edges = calls ++ callbacks
+        edges = through(calls, intercepted) ++ callbacks
 
         # Only the methods that reach one with effects matter.
         callers = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
@@ -569,7 +582,8 @@ defmodule SdmapWebmap.Activity do
 
     %{
       all: List.to_tuple(all),
-      by_method: Map.new(reached, fn {id, mask} -> {id, {Map.get(direct, id, 0), mask}} end),
+      by_method:
+        Map.new(reached, fn {id, mask} -> {id, {direct_of(direct, id) &&& mask, mask}} end),
       by_contract: by_contract,
       entered: entered,
       elsewhere: elsewhere(found, links, by_id, bit),
@@ -577,6 +591,11 @@ defmodule SdmapWebmap.Activity do
       roots: roots
     }
   end
+
+  # What a call that something intercepts does directly is what the called
+  # method does.
+  defp direct_of(direct, {id, _same?}), do: Map.get(direct, id, 0)
+  defp direct_of(direct, id), do: Map.get(direct, id, 0)
 
   # The effects that a chain in each application that shares code does
   # not have (see `effects/4`), as bit sets.
@@ -651,6 +670,21 @@ defmodule SdmapWebmap.Activity do
       {mask, acc} ->
         {mask ||| 1 <<< i, Map.put(acc, i, Enum.flat_map(roots, &Map.get(tables, &1, [])))}
     end
+  end
+
+  # The calls, each that something intercepts by way of a node of its own,
+  # shared by the calls that pass the same.
+  defp through(calls, intercepted) do
+    passing = for {from, to} <- calls, do: {from, to, intercepted.(from, to)}
+
+    running = for {_from, to, {running, same?}} <- passing, into: %{}, do: {{to, same?}, running}
+
+    for {from, to, by} <- passing do
+      case by do
+        nil -> {from, to}
+        {_running, same?} -> {from, {to, same?}}
+      end
+    end ++ for({call, ids} <- Enum.sort(running), id <- ids, do: {call, id})
   end
 
   # A method that accesses data through the life of entity objects runs
@@ -878,7 +912,8 @@ defmodule SdmapWebmap.Activity do
   # the application of the calling method does not have.
   defp leaving(nil, _env), do: {0, 0}
 
-  defp leaving(%SdmapSdk.Element{id: id}, env) do
+  defp leaving(%SdmapSdk.Element{} = method, env) do
+    id = called_id(method, env)
     effects = Map.get(env, :effects, %{by_method: %{}})
 
     case {for_entry(Map.get(effects.by_method, id), id, effects, env), foreign(effects, env)} do
@@ -887,6 +922,36 @@ defmodule SdmapWebmap.Activity do
       {{direct, all}, there} -> {direct &&& bnot(there), all &&& bnot(there)}
     end
   end
+
+  # The effects of a method's activity: its own, and further in those of
+  # the code that intercepts it.
+  defp own_effects(method, env) do
+    {direct, _all} = leaving(method, env)
+
+    round =
+      case env do
+        %{aspects: %{} = index, effects: %{by_method: by_method}} ->
+          for id <- Aspects.own_code(index, method.id),
+              {_direct, all} <- [by_method[id]],
+              reduce: 0,
+              do: (set -> set ||| all)
+
+        _ ->
+          0
+      end
+
+    {direct, direct ||| round}
+  end
+
+  # The key of a method's effects where the method whose activity is built
+  # calls it (see `effects/5`).
+  defp called_id(%{id: id, parent: class}, %{aspects: %{} = index, caller: caller}) do
+    if caller.id != id and Aspects.running(index, id, class, caller.parent),
+      do: {id, class == caller.parent},
+      else: id
+  end
+
+  defp called_id(%{id: id}, _env), do: id
 
   # In the activity of a method that runs for entries alone, what a call
   # reaches for them.
@@ -1042,12 +1107,11 @@ defmodule SdmapWebmap.Activity do
         {activity, helpers, requests} =
           activity(nodes, flow, attributes, Map.put(env, :caller, method), own, placement)
 
-        {direct, _all} = leaving(method, env)
-
         activity =
-          if direct == 0,
-            do: activity,
-            else: Map.put(activity, "effects", effects_json({direct, direct}, env))
+          case own_effects(method, env) do
+            {0, 0} -> activity
+            effects -> Map.put(activity, "effects", effects_json(effects, env))
+          end
 
         activity = with_aspects(activity, method, env, requests)
 
@@ -1107,8 +1171,7 @@ defmodule SdmapWebmap.Activity do
     Map.put(activity, "aspects", aspects)
   end
 
-  # A call that what intercepts it does not (always) let run says so, and
-  # one that never runs has no effects.
+  # A call that what intercepts it does not (always) let run says so.
   defp marked(activity, calls) do
     runs = for {i, _frames, runs} <- calls, runs != :always, into: %{}, do: {i, runs}
 
@@ -1120,12 +1183,8 @@ defmodule SdmapWebmap.Activity do
   defp mark(node, nil), do: node
 
   defp mark(node, runs) do
-    node = List.update_at(node, 2, &(&1 <> SdmapUml.Aspects.mark(runs)))
-    if runs == :never, do: List.update_at(node, 6, &without_effects/1), else: node
+    List.update_at(node, 2, &(&1 <> SdmapUml.Aspects.mark(runs)))
   end
-
-  defp without_effects([_, _ | _] = info), do: List.replace_at(info, 1, [])
-  defp without_effects(info), do: info
 
   # The calls that something may intercept, with their frames. A call that
   # makes a request (see `request/3`) is no call of its handler's method:
@@ -1190,6 +1249,7 @@ defmodule SdmapWebmap.Activity do
       |> called_lambdas(raw_nodes, env, own)
       |> callbacks(raw_nodes, env, own)
       |> handed(raw_nodes, env, own)
+      |> proceeding(attributes, env, own)
       |> loops(raw_nodes, attributes)
       |> creations(ins, raw_nodes, attributes, env, own)
 
@@ -2437,6 +2497,41 @@ defmodule SdmapWebmap.Activity do
         Map.put(nodes, j, {:fold, line, names, reaches, steps ++ chips, prepared})
     end
   end
+
+  # Where the method goes on to what it intercepts (a step `proceed`), it
+  # runs one of these methods: each a step behind the call that opens it.
+  defp proceeding(nodes, attributes, %{aspects: %{} = index, caller: caller} = env, own) do
+    {methods, count} = Map.get(index.intercepted, caller.id, {[], 0})
+    # What intercepts the method has run already where the call goes on.
+    env = %{env | aspects: nil}
+
+    chips = for id <- methods, do: chip(%{"method" => env.by_id[id].key}, env, own)
+    chips = if count > 1, do: Enum.map(chips, &possible/1), else: chips
+
+    to =
+      case chips do
+        [] -> ""
+        [{label, _, _, _}] when count == 1 -> " → " <> label
+        _ -> " → #{count} methods"
+      end
+
+    more = count - length(chips)
+    more = if more > 0, do: [{"… #{more} more methods", nil, {0, 0}, nil}], else: []
+
+    for step <- steps(attributes, "proceed"),
+        i <- step["nodes"],
+        {:fold, line, names, reaches, steps, prepared} <- [nodes[i]],
+        reduce: nodes,
+        do: (nodes ->
+               Map.put(
+                 nodes,
+                 i,
+                 {:fold, line, Enum.map(names, &(&1 <> to)), reaches, steps ++ chips ++ more,
+                  prepared}
+               ))
+  end
+
+  defp proceeding(nodes, _attributes, _env, _own), do: nodes
 
   # One of several lambdas of the method that the call may run (without
   # `kept`) counts like a branch of the code.

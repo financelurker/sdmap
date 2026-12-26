@@ -46,6 +46,25 @@ defmodule SdmapReach.OrderTest do
              ]
     end
 
+    test "a node stands behind what runs at it, a lambda's where the lambda runs" do
+      flow =
+        flow([
+          call("a", 10),
+          call("body", 11, %{"lambda" => true}),
+          call("run", 11, %{"from" => [%{"node" => 2}]}),
+          call("b", 12)
+        ])
+
+      proceed = &%{"kind" => "proceed", "nodes" => [&1]}
+      at = &Order.proceeds(%{"control_flow" => flow, "steps" => Enum.map(&1, proceed)})
+      assert {at.([1]), at.([2]), at.([2, 4]), at.([])} == {1, 3, 3, nil}
+      assert Order.proceeds(%{"control_flow" => flow}) == nil
+
+      steps = [{link("calls", "a")}, {link("calls", "body")}, {link("calls", "b")}]
+      order = Order.in_order(steps ++ [{{:node, 3}}], flow, & &1)
+      assert [_, _, {{:node, 3}}, {%{to: "b"}}] = order
+    end
+
     test "a lambda stands at the node where it runs, if it names one" do
       map = call("map", 10, %{"from" => [%{"node" => 1}]})
 

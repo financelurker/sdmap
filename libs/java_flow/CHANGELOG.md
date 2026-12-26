@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaFlow.Reaching.parameters/4` also returns the nodes that make
+  the call, by method.
 - `SdmapJavaFlow.Texts` follows texts through any number of callers,
   results and fields instead of five levels, and reads each once. What
   comes around a circle of calls is `{}`. The result of a call that more

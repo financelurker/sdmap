@@ -708,7 +708,7 @@ defmodule SdmapWebmap.Uml do
           ctx.by_id,
           implementations,
           ctx.reached,
-          &Activity.Aspects.stopped?(ctx.aspects, &2, parent(&2, ctx), parent(&1, ctx))
+          &intercepted(&1, &2, ctx)
         ),
       offered: Activity.offered(full_links, ctx.by_id),
       aspects: ctx.aspects,
@@ -1465,6 +1465,13 @@ defmodule SdmapWebmap.Uml do
   end
 
   defp with_signature(json, _element, _structures), do: json
+
+  # What a call runs, if something intercepts it (see `Activity.effects/5`).
+  defp intercepted(from, to, ctx) do
+    {caller, callee} = {parent(from, ctx), parent(to, ctx)}
+    running = Activity.Aspects.running(ctx.aspects, to, callee, caller)
+    running && {running, caller == callee}
+  end
 
   # A method that something intercepts, or that calls methods that
   # something intercepts, holds the frames of its sequence diagram (see

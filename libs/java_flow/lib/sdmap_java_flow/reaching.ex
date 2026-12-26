@@ -24,6 +24,10 @@ defmodule SdmapJavaFlow.Reaching do
   that counts up to a positive number (`i < 3`) runs its body at least
   once; any other loop may not.
 
+  With the answers come the nodes that make the call: in each method that
+  the object gets into, the call itself, or the node that hands the object
+  or a lambda with the call on.
+
   Each method is read once for each of its parameters that is asked for,
   each of its steps once, so the work grows with the code.
 
@@ -39,24 +43,31 @@ defmodule SdmapJavaFlow.Reaching do
 
   @doc """
   Whether each of the methods calls, on its parameter with the index (from
-  0), a method whose key `call?` accepts, by method id and index.
+  0), a method whose key `call?` accepts, by method id and index; and the
+  nodes that do so, sorted, by the id of the method they are in.
   """
   @spec parameters(
           Classes.t(),
           Types.t(),
           [{Element.t(), non_neg_integer()}],
           (String.t() -> boolean())
-        ) :: %{{String.t(), non_neg_integer()} => outcome()}
+        ) ::
+          {%{{String.t(), non_neg_integer()} => outcome()}, %{String.t() => [non_neg_integer()]}}
   def parameters(java, types, asked, call?) do
     ctx = %{java: java, types: types, call?: call?}
 
-    {answers, _known} =
+    {answers, known} =
       Enum.map_reduce(asked, %{}, fn {method, index}, known ->
         {outcome, known} = follow(ctx, method, {index, :asked}, known)
         {{{method.id, index}, outcome}, known}
       end)
 
-    Map.new(answers)
+    places =
+      for {{id, {_index, :asked}}, {_outcome, [_ | _] = nodes}} <- known,
+          reduce: %{},
+          do: (acc -> Map.update(acc, id, nodes, &Enum.uniq(Enum.sort(&1 ++ nodes))))
+
+    {Map.new(answers), places}
   end
 
   @doc "Whether a method can end normally: not each way through it throws or goes on for ever."
@@ -72,12 +83,12 @@ defmodule SdmapJavaFlow.Reaching do
     at = {method.id, what}
 
     case {known, method.attributes["control_flow"]} do
-      {%{^at => outcome}, _flow} ->
+      {%{^at => {outcome, _nodes}}, _flow} ->
         {outcome, known}
 
       {_, %{"truncated" => false} = flow} ->
         graph = graph(flow)
-        known = Map.put(known, at, :possible)
+        known = Map.put(known, at, {:possible, []})
 
         {found, known} =
           Enum.map_reduce(graph.nodes, known, fn {i, n}, known ->
@@ -85,26 +96,29 @@ defmodule SdmapJavaFlow.Reaching do
             {{i, outcome}, known}
           end)
 
-        outcome = sum(graph, for({_, o} = f <- found, o != :never, do: f))
-        {outcome, Map.put(known, at, outcome)}
+        {outcome, nodes} = sum(graph, for({_, o} = f <- found, o != :never, do: f))
+        {outcome, Map.put(known, at, {outcome, nodes})}
 
       _ ->
         {:possible, known}
     end
   end
 
-  # What all calls of a method come to.
+  # What all calls of a method come to, and the nodes that make them.
   defp sum(graph, calls) do
     reached = reached(graph, [0 | graph.handlers], MapSet.new())
     calls = Enum.filter(calls, fn {i, _} -> is_map_key(reached, i) end)
     sure = for {i, :always} <- calls, into: MapSet.new(), do: i
 
-    cond do
-      calls == [] -> :never
-      returns?(graph, sure) -> :possible
-      MapSet.size(sure) > 0 -> :always
-      true -> :possible
-    end
+    outcome =
+      cond do
+        calls == [] -> :never
+        returns?(graph, sure) -> :possible
+        MapSet.size(sure) > 0 -> :always
+        true -> :possible
+      end
+
+    {outcome, calls |> Enum.map(&elem(&1, 0)) |> Enum.sort()}
   end
 
   ## A step of the method

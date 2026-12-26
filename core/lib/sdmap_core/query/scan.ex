@@ -296,7 +296,7 @@ defmodule SdmapCore.Query.Scan do
             access = %{
               next: fn element, home ->
                 reads = for step <- reads(element, home, graph), do: [step]
-                element |> steps(home, graph, reads) |> Aspects.running()
+                steps(element, home, graph, reads)
               end,
               home: home,
               behind: &Reach.behind(&1, &2, fn id -> graph.by_id[id] end, graph.homes),

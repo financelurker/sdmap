@@ -7,6 +7,7 @@ defmodule SdmapWebmap.ActivityTest do
 
   alias SdmapSdk.Element
   alias SdmapWebmap.Activity
+  alias SdmapWebmap.Activity.Aspects
 
   # A bean Svc (number 10, class 1) with a helper (4) and a behaviour (5),
   # a bean Repo (11, class 2) with save() (3), a class Item (6) that is no
@@ -757,6 +758,36 @@ defmodule SdmapWebmap.ActivityTest do
              build.(causing)
 
     assert [["owners", "sql", "table", "in" | _]] = effects
+  end
+
+  test "where advice goes on to what it intercepts, the call opens the methods" do
+    {env, run} = task_env(env())
+    step = %{"layer" => "spring", "kind" => "proceed", "nodes" => [1]}
+
+    advice =
+      method(straight([call("x.Point#proceed()Ljava/lang/Object;", 1)]), %{"steps" => [step]})
+
+    steps = fn intercepted ->
+      env = Map.put(env, :aspects, index(%{advice.id => intercepted}))
+
+      [_, ["internal", 1, _, _, _, _, [[label] | _] = internal], _] =
+        Activity.build(advice, env, 10)["nodes"]
+
+      {label, internal |> Enum.at(2) |> Enum.drop(1)}
+    end
+
+    opens = ["c-task", Activity.key(run, env)]
+    assert steps.({[run.id], 1}) == {"Point.proceed() → Task::run", [["Task::run", opens, []]]}
+
+    assert steps.({[run.id], 12}) ==
+             {"Point.proceed() → 12 methods",
+              [["Task::run (possible)", opens, []], ["… 11 more methods", nil, []]]}
+
+    assert steps.({[], 0}) == {"Point.proceed()", []}
+  end
+
+  defp index(intercepted) do
+    [] |> Aspects.index(%{}) |> Map.put(:intercepted, intercepted)
   end
 
   test "a method reference handed to a call opens the method that runs" do

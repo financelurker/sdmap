@@ -204,6 +204,16 @@ defmodule SdmapSpring.AopTest do
              {"returned", "store"} => nil,
              {"returned", "find"} => nil
            }
+
+    # Where they do so: also in the body of a lambda.
+    proceeds =
+      for %{attributes: %{"steps" => steps}} = e <- c.enrichments,
+          key = n[e.element],
+          String.starts_with?(key, archive),
+          %{"kind" => "proceed", "layer" => "spring", "nodes" => [_]} <- steps,
+          do: key |> String.replace_prefix(archive, "") |> String.split("(") |> hd()
+
+    assert Enum.sort(proceeds) == ["cached", "lambda$timed$0", "timed"]
   end
 
   test "advisor beans and XML <aop:config> warn that they are not read yet" do

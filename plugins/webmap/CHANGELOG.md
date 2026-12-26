@@ -315,6 +315,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The effects of a call in an activity include those of the aspects round
+  it, and those of a whole activity the ones of the aspects round it.
+- In the activity of `@Around` advice, `proceed()` names and opens the
+  methods that run there: the first eight, and how many more there are.
+
 - A call that the code round it does not always let run is marked
   `(possible)` or `(never runs)` in activities and sequences; one that never
   runs has no effects.

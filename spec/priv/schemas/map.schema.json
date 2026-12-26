@@ -362,7 +362,7 @@
         "additionalProperties": false,
         "properties": {
           "layer": {"$ref": "#/$defs/name"},
-          "kind": {"enum": ["chain", "creation", "iteration", "mechanics"]},
+          "kind": {"enum": ["chain", "creation", "iteration", "mechanics", "proceed"]},
           "nodes": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/flow_index"}},
           "head": {"$ref": "#/$defs/flow_index"},
           "type": {"$ref": "#/$defs/text"},

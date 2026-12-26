@@ -349,6 +349,7 @@ no language or library. Each step has:
 | `creation` | an object is created, one attribute after the other: by a builder, by setters, by a constructor that stores its arguments or as a changed copy | `parts`, `type`, `result`, `copy` (see below) |
 | `chain` | elements go through a chain of operators, one after the other, such as a stream | `elements`, `later`, `type`, `operators` (see below) |
 | `mechanics` | nodes that the technology adds and the source does not say, such as the null check that `javac` puts before `owner::getName` | |
+| `proceed` | the node where code that [intercepts](#cross-cutting-behaviour) goes on to what it intercepts, such as `proceed()` in `@Around` advice; or the call of a method, or of a lambda's body, that does so and says it with a step of its own | |
 
 For example, `for (Pet pet : pets)` with `iterator()` at node 1, a merge,
 `hasNext()`, the decision at node 4 and `next()`:
@@ -1990,7 +1991,9 @@ A chain of interactions is followed like this:
    that of the contract with `side: out`. They run from the outside in: by `stage`, then by
    `order`, then by element id; `before` and `around` before the place, the others after
    it, `after_throwing` only if it fails. Their code is followed like any
-   other. With `mechanism: proxy`, this holds only for a call from another
+   other; code with a [step](#steps-of-a-control-flow) `proceed` runs the
+   place and the code further inside there, and what it does behind that
+   step after them. With `mechanism: proxy`, this holds only for a call from another
    class. Behind code with `proceeds: never`, neither the place nor the
    code further inside runs; with `proceeds: possible`, or where the code
    with `proceeds` is itself `heuristic`, they may run. Of two at the same

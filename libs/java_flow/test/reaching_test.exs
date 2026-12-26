@@ -58,7 +58,7 @@ defmodule SdmapJavaFlow.ReachingTest do
       attributes: attributes
     }
 
-  defp outcome(flow, others \\ [], classes \\ %{}) do
+  defp read(flow, others, classes \\ %{}) do
     method = method("a.A#x()V", flow)
     methods = [method | for({key, flow} <- others, do: method(key, flow))]
 
@@ -67,9 +67,15 @@ defmodule SdmapJavaFlow.ReachingTest do
           do: unit(name, Map.get(classes, name, %{}))
 
     java = Classes.index(units, methods)
-    asked = Reaching.parameters(java, Types.new(java), [{method, 0}], &(&1 == @rest))
-    asked[{method.id, 0}]
+
+    {outcomes, places} =
+      Reaching.parameters(java, Types.new(java), [{method, 0}], &(&1 == @rest))
+
+    names = Map.new(methods, &{&1.id, &1.key})
+    {outcomes[{method.id, 0}], Map.new(places, fn {id, nodes} -> {names[id], nodes} end)}
   end
+
+  defp outcome(flow, others \\ [], classes \\ %{}), do: flow |> read(others, classes) |> elem(0)
 
   test "a call on each way, on some, on none" do
     assert outcome(line([@other, @proceed, @other])) == :always
@@ -182,6 +188,15 @@ defmodule SdmapJavaFlow.ReachingTest do
     create = %{"kind" => "create", "class" => "a.J", "from" => [%{"one_of" => [@p, nil]}]}
     assert outcome(line([write])) == :possible
     assert outcome(line([create])) == :possible
+  end
+
+  test "the nodes that make the call, in each method that the object gets into" do
+    helper = %{"kind" => "call", "method" => "a.H#h()V", "from" => [@p]}
+
+    assert read(line([@other, helper, @other, @proceed]), [{"a.H#h()V", line([@proceed])}]) ==
+             {:always, %{"a.A#x()V" => [2, 4], "a.H#h()V" => [1]}}
+
+    assert read(line([@other]), []) == {:never, %{}}
   end
 
   test "reads twice as much code in twice the calls" do
