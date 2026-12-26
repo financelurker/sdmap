@@ -30,6 +30,8 @@ diagrams).
 | `SdmapReach.Dispatch.followed/4` | The methods to follow for a `calls` link, given that |
 | `SdmapReach.Order.in_order/3` | The steps out of a method (its calls and what it uses) in the order of its code, as "The order within a method" says |
 | `SdmapReach.Order.calls_to/2` | The places in a method's code that call a method |
+| `SdmapReach.Order.calls/1` | These places for every method that a flow names |
+| `SdmapReach.Dominators.tree/2` | Which nodes of a graph lie on every way to a node |
 | `SdmapReach.Order.places/1` | The first place of each method that a flow names |
 | `SdmapReach.Concurrent.arrange/2` | The steps of a method, those that run in parallel as parts beside each other, and where it waits |
 

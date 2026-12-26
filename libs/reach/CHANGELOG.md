@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Dominators` finds which nodes of a graph lie on every way to
+  a node, in nearly linear time, so that whether one always runs before
+  another is a lookup.
+- `SdmapReach.Order.calls/1` gives the nodes that call each method, for a
+  reader that asks for many methods of the same flow.
 - `SdmapReach.Concurrent` tells which code of a method runs beside the rest and
   until when, and arranges the steps of a method by it (`arrange/2`);
   `repeats/3` names the starts that a loop makes several of at once.

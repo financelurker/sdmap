@@ -1,0 +1,156 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapCore.QueryLongMethodTest do
+  # Counts the calls of the functions of the modules, in every process.
+  use ExUnit.Case, async: false
+  use ExUnitProperties
+
+  alias SdmapCore.Query
+  alias SdmapCore.Query.{Abstract, Flow, Latest}
+  alias SdmapReach.{Concurrent, Dominators, Order}
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.Contract
+
+  defp contract(type, technology, name) do
+    attribute = Contract.attribute(Contract.concept(type), technology, nil, name)
+    key = Contract.key(technology, nil, name)
+    Element.new(type, "app", key, name: name, attributes: %{"contract" => attribute})
+  end
+
+  defp method(name, attributes \\ %{}),
+    do: Element.new("function", "app", "o.Shop##{name}()V", name: name, attributes: attributes)
+
+  # A request whose method has the `nodes` and `edges` (with an initial and a
+  # final node around them). A node `{:write, i}` calls a method that writes the
+  # table `ti`, `{:plain, i}` one that does nothing.
+  defp shop(nodes, edges) do
+    calls =
+      for {kind, i} when kind in [:write, :plain] <- nodes, do: {kind, method("#{kind}#{i}"), i}
+
+    nodes = [%{"kind" => "initial"}] ++ Enum.map(nodes, &step/1) ++ [%{"kind" => "final"}]
+    place = method("place", %{"control_flow" => %{"nodes" => nodes, "edges" => edges}})
+    post = contract("operation", "http", "POST /orders")
+    tables = for {:write, m, i} <- calls, do: {m, contract("dataset", "sql", "t#{i}")}
+
+    links =
+      [Link.new("exposes", place.id, post.id)] ++
+        for({_, m, _} <- calls, do: Link.new("calls", place.id, m.id)) ++
+        for({m, t} <- tables, do: Link.new("writes", m.id, t.id))
+
+    elements = [post, place] ++ for({_, m, _} <- calls, do: m) ++ for({_, t} <- tables, do: t)
+    {place, elements, links}
+  end
+
+  defp step({kind, i}), do: %{"kind" => "call", "method" => "o.Shop##{kind}#{i}()V"}
+  defp step(node), do: node
+
+  defp uses({_place, elements, links}) do
+    opts = [abstract: fn _ -> nil end, limit: 10_000]
+    {:ok, _, page} = Query.chain(elements, links, "POST /orders", opts)
+    for %{link: %{type: "writes"}} = step <- page.items, do: step
+  end
+
+  defp edge(from, to), do: %{"from" => from, "to" => to}
+
+  property "what a use comes after is what comparing it with each earlier one gives" do
+    check all(
+            n <- integer(2..25),
+            kinds <- list_of(member_of([:write, :write, :plain, :decision]), length: n),
+            jumps <- list_of({integer(1..3), integer(1..4), integer(0..n)}, length: n),
+            max_runs: 200
+          ) do
+      steps = Enum.zip([1..n, kinds, jumps])
+
+      nodes =
+        for {i, k, _} <- steps, do: if(k == :decision, do: %{"kind" => "decision"}, else: {k, i})
+
+      edges =
+        Enum.flat_map(steps, fn {i, kind, {near, far, any}} ->
+          far = if rem(any, 5) == 0, do: any, else: min(i + far, n + 1)
+          near = edge(i, min(i + near, n + 1))
+          if kind == :decision, do: [near, edge(i, far)], else: [near]
+        end)
+
+      {place, _, _} = shop = shop(nodes, [edge(0, 1) | edges])
+      flow = Flow.read(place.attributes["control_flow"])
+      uses = uses(shop)
+      assert Enum.map(uses, & &1.at) == for({i, :write, _} <- steps, do: i)
+
+      for {use, k} <- Enum.with_index(uses) do
+        earlier = uses |> Enum.take(k) |> Enum.reverse()
+        last = Enum.find(earlier, &Flow.before?(flow, &1.at, use.at))
+        assert use.then == (last && last.element)
+
+        names = for {i, :plain, _} <- steps, i < use.at, do: "plain#{i}"
+        more = if length(names) > 5, do: ["…"], else: []
+        assert use.after == Enum.take(names, 5) ++ more
+      end
+    end
+  end
+
+  property "the value for a number is the one put last" do
+    check all(
+            n <- integer(1..40),
+            puts <- list_of({integer(0..(n - 1)), integer(0..(n - 1))}, max_length: 20)
+          ) do
+      puts = Enum.with_index(puts)
+
+      latest =
+        for {{a, b}, i} <- puts, reduce: Latest.new(n), do: (l -> Latest.put(l, a, b, i, i))
+
+      for x <- 0..(n - 1) do
+        last = puts |> Enum.filter(fn {{a, b}, _} -> x in a..b//1 end) |> List.last()
+        assert Latest.at(latest, x) == (last && {elem(last, 1), elem(last, 1)})
+      end
+    end
+  end
+
+  test "the chain through a method grows nearly with its steps" do
+    # Each step under a condition of its own, or one after the other, with a
+    # call that does nothing before each.
+    branches = fn n ->
+      nodes = for i <- 1..n, node <- [%{"kind" => "decision"}, {:plain, i}, {:write, i}], do: node
+
+      edges =
+        for i <- 0..(n - 1),
+            d = 3 * i + 1,
+            e <- [{d, d + 1}, {d, d + 3}, {d + 1, d + 2}, {d + 2, d + 3}],
+            do: e
+
+      shop(nodes, [edge(0, 1) | for({a, b} <- edges, do: edge(a, b))])
+    end
+
+    line = fn n ->
+      nodes = for i <- 1..n, node <- [{:plain, i}, {:write, i}], do: node
+      shop(nodes, for(i <- 0..(2 * n), do: edge(i, i + 1)))
+    end
+
+    for shape <- [branches, line] do
+      count = fn n -> calls(fn -> assert length(uses(shape.(n))) == n end) end
+      assert count.(200) / count.(100) < 2.5
+    end
+  end
+
+  defp calls(run) do
+    modules = [Abstract, Flow, Latest, Concurrent, Dominators, Order]
+
+    for m <- modules do
+      Code.ensure_loaded!(m)
+      :erlang.trace_pattern({m, :_, :_}, true, [:call_count, :local])
+    end
+
+    try do
+      run.()
+
+      Enum.sum(
+        for m <- modules, {name, arity} <- m.module_info(:functions) do
+          {:call_count, n} = :erlang.trace_info({m, name, arity}, :call_count)
+          n
+        end
+      )
+    after
+      for m <- modules, do: :erlang.trace_pattern({m, :_, :_}, false, [:call_count, :local])
+    end
+  end
+end

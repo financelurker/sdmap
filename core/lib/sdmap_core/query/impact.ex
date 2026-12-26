@@ -541,7 +541,7 @@ defmodule SdmapCore.Query.Impact do
       contract
       |> access.receivers.()
       |> Enum.map_reduce(ctx, fn {_link, steps}, ctx ->
-        here = %{method: nil, flow: nil, access: access, home: home, left: left, stack: stack}
+        here = %{method: nil, access: access, home: home, left: left, stack: stack}
         handler(steps, here, ctx)
       end)
     end
@@ -624,12 +624,10 @@ defmodule SdmapCore.Query.Impact do
   # The items of one method: its effects and calls, placed under the
   # decisions they depend on.
   defp build(method, inner, home, access, left, stack, ctx) do
-    flow = method.attributes["control_flow"]
-    {analysis, ctx} = analysis(method, flow, ctx)
+    {analysis, ctx} = analysis(method, ctx)
 
     here = %{
       method: method,
-      flow: flow,
       analysis: analysis,
       access: access,
       home: home,
@@ -653,13 +651,13 @@ defmodule SdmapCore.Query.Impact do
     {arrange(known, method, analysis) ++ unknown_items, ctx}
   end
 
-  defp analysis(method, flow, ctx) do
+  defp analysis(method, ctx) do
     case Map.fetch(ctx.analyses, method.id) do
       {:ok, a} ->
         {a, ctx}
 
       :error ->
-        a = Flow.analyze(flow)
+        a = Flow.analyze(method.attributes["control_flow"])
         {a, %{ctx | analyses: Map.put(ctx.analyses, method.id, a)}}
     end
   end
@@ -679,7 +677,7 @@ defmodule SdmapCore.Query.Impact do
     {nodes, whole?} =
       if link.type == "calls" do
         declared = here.access.element.(link.to)
-        {if(declared, do: Flow.calls_to(here.flow, declared.key), else: []), false}
+        {if(declared, do: Flow.calls_to(here.analysis, declared.key), else: []), false}
       else
         use_nodes(link, here)
       end
@@ -771,7 +769,7 @@ defmodule SdmapCore.Query.Impact do
       case link.attributes["lines"] do
         lines when is_list(lines) ->
           at = SdmapReach.Order.proceeds(here.method.attributes)
-          nodes = lines |> Enum.flat_map(&Flow.calls_at(here.flow, &1)) |> Enum.sort()
+          nodes = lines |> Enum.flat_map(&Flow.calls_at(here.analysis, &1)) |> Enum.sort()
           if nodes == [at], do: nodes, else: nodes -- [at]
 
         _ ->
