@@ -32,9 +32,11 @@ defmodule SdmapJavaFlow.TextsTest do
 
   defp key({class, name, descriptor}), do: "#{class}##{name}#{descriptor}"
 
-  # A method that `Texts` inherits belongs to its super class.
-  defp called(ids, {class, name, descriptor}),
-    do: ids[key({class, name, descriptor})] || ids[key({"io.sdmap.texts.Base", name, descriptor})]
+  # A method that a class inherits belongs to its super class.
+  defp called(ids, supers, {class, name, descriptor}) do
+    ids[key({class, name, descriptor})] ||
+      (supers[class] && called(ids, supers, {supers[class], name, descriptor}))
+  end
 
   # The elements and calls of the classes, as the `jar` analyzer gives them.
   defp context(classes, order \\ & &1) do
@@ -57,8 +59,15 @@ defmodule SdmapJavaFlow.TextsTest do
 
     ids = Map.new(methods, fn {_, e} -> {e.key, e.id} end)
 
+    supers = Map.new(classes, fn {_, c} -> {c.name, c.super} end)
+
     callers =
-      for({m, e} <- order.(methods), call <- m.calls, id = called(ids, call), do: {id, e.id})
+      for(
+        {m, e} <- order.(methods),
+        call <- m.calls,
+        id = called(ids, supers, call),
+        do: {id, e.id}
+      )
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
     code = Map.new(units, fn {bytes, _, unit} -> {unit.id, bytes} end)
@@ -228,6 +237,21 @@ defmodule SdmapJavaFlow.TextsTest do
 
   test "a call that more than four methods may answer says nothing", %{classes: classes} do
     assert deep(context(classes))["anyOf"] == ["any ${text}"]
+  end
+
+  test "a field has what is stored in it for objects of the type", %{classes: classes} do
+    texts =
+      classes
+      |> context()
+      |> printed(1, "io.sdmap.texts.Typed#print(")
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    assert texts["declared"] == ["any", "host", "localhost"]
+    assert texts["general"] == ["any", "host", "localhost", "page", "tested"]
+    assert texts["tested"] == ["any", "page", "tested"]
+    assert texts["testedNot"] == texts["declared"]
+    # What is known of `host` says nothing of the box that it reads.
+    assert texts["ofOther"] == texts["general"]
   end
 
   test "without the class files nothing is followed", %{classes: classes} do

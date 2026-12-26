@@ -22,7 +22,10 @@ defmodule SdmapJavaFlow.Texts do
       code, what the methods that implement it return;
     * a field that the configuration does not set (`known?`) has what the
       methods of its class and its super classes store there, as far as the
-      code says what that is; else the field stays as it is;
+      code says what that is; else the field stays as it is. A text counts
+      only for objects that can have it: `host.getName()` is not what
+      `wrapper.setName("jsp")` sets, if no class is both a `Host` and a
+      `Wrapper`;
     * an element of a collection is each of those that the code builds it
       from or adds to it, also in a field.
 
@@ -302,6 +305,7 @@ defmodule SdmapJavaFlow.Texts do
       {kind, values} when kind in [:one_of, :list] -> [{kind, each(values, arguments)}]
       {kind, value} when kind in [:element, :called] -> [{kind, substitute(value, arguments)}]
       {kind, member, passed} -> [{kind, member, each(passed, arguments)}]
+      {kind, member, passed, class} -> [{kind, member, each(passed, arguments), class}]
       part -> [part]
     end)
     |> then(&Addresses.join([], &1))
@@ -347,13 +351,17 @@ defmodule SdmapJavaFlow.Texts do
   defp options(_ctx, {:parameter, _} = open, %{arguments: :open}), do: [[open]]
   defp options(_ctx, {:parameter, i}, at), do: at.arguments |> Enum.at(i) |> found()
 
-  defp options(ctx, {:field, member} = field, _at) do
-    stored = if configured?(ctx, member), do: [], else: stored(ctx, member)
+  defp options(ctx, {:field, {class, _, _} = member} = field, at) do
+    class = if member in Map.get(at, :others, []), do: class, else: at[:class] || class
+    stored = if configured?(ctx, member), do: [], else: stored(ctx, member, class)
     if stored == [], do: [[field]], else: stored
   end
 
-  defp options(ctx, {:result, member, arguments}, at),
-    do: result(ctx, member, Enum.map(arguments, &given(ctx, &1, at)))
+  defp options(ctx, {:result, {class, _, _} = member, arguments}, at),
+    do: options(ctx, {:result, member, arguments, class}, at)
+
+  defp options(ctx, {:result, member, arguments, class}, at),
+    do: result(ctx, member, Enum.map(arguments, &given(ctx, &1, at)), class)
 
   defp options(ctx, {:list, values}, at), do: [[{:list, all(ctx, values, at)}]]
 
@@ -383,8 +391,8 @@ defmodule SdmapJavaFlow.Texts do
   defp element([{:list, values}]), do: values
   defp element(value), do: if(takes?(value), do: [[{:element, value}]], else: [])
 
-  defp supplied(ctx, [{:lambda, member, arguments}], at),
-    do: result(ctx, member, Enum.map(arguments, &given(ctx, &1, at)))
+  defp supplied(ctx, [{:lambda, {class, _, _} = member, arguments}], at),
+    do: result(ctx, member, Enum.map(arguments, &given(ctx, &1, at)), class)
 
   defp supplied(_ctx, value, _at), do: if(takes?(value), do: [[{:called, value}]], else: [])
 
@@ -396,22 +404,24 @@ defmodule SdmapJavaFlow.Texts do
 
   ## Results
 
-  # What a method returns, with the values given for its arguments.
-  defp result(ctx, member, arguments) do
-    returned = entry(ctx, {:result, member}, fn -> returned(ctx, member) end)
+  # What a method returns on an object of `on`, with the values given for
+  # its arguments.
+  defp result(ctx, member, arguments, on) do
+    returned = entry(ctx, {:result, member, on}, fn -> returned(ctx, member, on) end)
     ctx |> all(returned, %{method: nil, arguments: arguments}) |> found()
   end
 
   # What a method returns, with its parameters left open. One that only
   # reads a field stays a property, which the configuration may name.
-  defp returned(ctx, {class, name, descriptor} = member) do
+  defp returned(ctx, {class, name, descriptor} = member, on) do
     values =
       for %Element{} = method <- [declared(ctx, member)],
           bodies = Classes.bodies(ctx.java, method),
           length(bodies) <= @max_bodies,
           body <- bodies,
-          %{returns: returns} <- [flow(ctx, body)],
-          value <- all(ctx, returns, %{method: body, arguments: :open}),
+          %{returns: returns, others: others} <- [flow(ctx, body)],
+          at = %{method: body, arguments: :open, class: on, others: others},
+          value <- all(ctx, returns, at),
           not match?([{:class, _}], value),
           uniq: true,
           do: value
@@ -436,23 +446,80 @@ defmodule SdmapJavaFlow.Texts do
 
   ## Fields
 
-  # What the methods of the class store in a field, as far as they say it.
-  defp stored(ctx, member) do
-    ctx
-    |> entry({:stored, member}, fn -> written(ctx, member) end)
-    |> Enum.reject(&(&1 == [:unknown]))
+  # What the methods of its class store in a field of an object of `class`,
+  # as far as they say it.
+  defp stored(ctx, member, class) do
+    writes = cached(ctx, {:writes, member}, fn -> writes(ctx, member) end)
+
+    classes = if ctx.java.types[class], do: [nil | kin(ctx, class)], else: Map.keys(writes)
+
+    values =
+      for on <- classes,
+          is_map_key(writes, on),
+          value <- entry(ctx, {:stored, member, on}, fn -> written(ctx, writes[on]) end),
+          value != [:unknown],
+          uniq: true,
+          do: value
+
+    if length(values) > @max_texts, do: [], else: Enum.sort(values)
   end
 
-  defp written(ctx, {class, name, _descriptor}) do
-    for %Element{} = type <- [ctx.java.types[class]],
-        t <- Classes.hierarchy(ctx.java, type),
-        method <- Classes.methods(ctx.java, t),
-        %{writes: writes} <- [flow(ctx, method)],
-        {{_, ^name, _}, value} <- writes,
+  defp written(ctx, writes) do
+    for {method, value} <- writes,
         found <- expand(ctx, value, %{method: method, arguments: nil}),
         Enum.any?(found, &says?(ctx, &1)),
         uniq: true,
         do: found
+  end
+
+  # The values that are stored in a field, with the method that has them, by
+  # the class of the object as the code there has it (`nil` if it does not
+  # tell, or the map does not know the class). For what a setter stores,
+  # that is the class it is called on.
+  defp writes(ctx, {class, name, _descriptor}) do
+    writes =
+      for %Element{} = type <- [ctx.java.types[class]],
+          t <- Classes.hierarchy(ctx.java, type),
+          method <- Classes.methods(ctx.java, t),
+          %{writes: writes} <- [flow(ctx, method)],
+          {{on, ^name, _}, value} <- writes,
+          write <- set(ctx, method, value, on),
+          uniq: true,
+          do: write
+
+    Enum.group_by(writes, fn {on, _} -> if ctx.java.types[on], do: on end, &elem(&1, 1))
+  end
+
+  defp set(ctx, method, [{:parameter, index}], _on) do
+    for {caller, arguments, site} <- calls(ctx, method),
+        value = Enum.at(arguments, index),
+        do: {called_on(caller, site), {caller, value}}
+  end
+
+  defp set(_ctx, method, value, on),
+    do: [{if(takes?(value), do: nil, else: on), {method, value}}]
+
+  # The class of the object that a call is made on. Of a static method and
+  # of a lambda it says nothing.
+  defp called_on(caller, %{on: :this}), do: caller.key |> String.split("#") |> hd()
+  defp called_on(_caller, %{on: class}) when is_binary(class), do: class
+  defp called_on(_caller, %{call: {class, "<init>", _}, on: nil}), do: class
+  defp called_on(_caller, %{call: {class, _, _}, receiver: [_ | _]}), do: class
+  defp called_on(_caller, _site), do: nil
+
+  # The classes that a class shares objects with: those below it, with all
+  # that they extend and implement.
+  defp kin(ctx, class) do
+    cached(ctx, {:kin, class}, fn ->
+      below = cached(ctx, :below, fn -> below(ctx.java) end)
+      kin = for type <- below[class], t <- Classes.hierarchy(ctx.java, type), do: t.key
+      Enum.sort(Enum.uniq(kin))
+    end)
+  end
+
+  defp below(java) do
+    pairs = for {_, type} <- java.types, t <- Classes.hierarchy(java, type), do: {t.key, type}
+    Enum.group_by(pairs, &elem(&1, 0), &elem(&1, 1))
   end
 
   # Whether a part says something: not what the code or the configuration

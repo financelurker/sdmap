@@ -40,6 +40,33 @@ defmodule SdmapJavaArchive.TextFlowTest do
     assert used(grown, "(Ljava/lang/String;)V") == [:unknown]
   end
 
+  test "a call is on the class that an instanceof tells, where all that arrives has it" do
+    name = {"com.x.Box", "getName", "()Ljava/lang/String;"}
+    call = [{:load, 0}, {:invoke, name, :interface}, {:return, :value}]
+    test = [{:load, 0}, {:instanceof, "com.x.Host"}]
+    returned = &scan(&1, "(Lcom/x/Box;)Ljava/lang/String;").returns
+    on_host = [{:result, name, [], "com.x.Host"}]
+
+    assert returned.(test ++ [{:if, 1, :eq, 6} | call] ++ call) ==
+             [on_host, [{:result, name, []}]]
+
+    assert returned.(test ++ [{:if, 1, :ne, 6} | call] ++ call) ==
+             [[{:result, name, []}], on_host]
+
+    assert returned.(test ++ [{:if, 1, :eq, 4}, {:iinc, 9} | call]) == [[{:result, name, []}]]
+  end
+
+  test "a call has the class of its object, whatever its arguments are made of" do
+    set = {"com.x.Box", "setName", "(Ljava/lang/String;)V"}
+    test = [{:load, 0}, {:instanceof, "com.x.Host"}, {:if, 1, :eq, 9}]
+
+    code =
+      test ++ [{:load, 0}, {:string, "a"}, {:string, "b"}, @concat, {:invoke, set, :interface}]
+
+    assert [%{on: "com.x.Host", arguments: [[{:text, "ab"}]]}] =
+             scan(code, "(Lcom/x/Box;)V").calls
+  end
+
   test "results, returns and writes" do
     make = {"com.x.Client", "make", "(Ljava/lang/String;)Ljava/lang/String;"}
     field = {"com.x.Client", "url", "Ljava/lang/String;"}
