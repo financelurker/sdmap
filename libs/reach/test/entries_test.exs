@@ -215,4 +215,38 @@ defmodule SdmapReach.EntriesTest do
     links = [Link.new("exposes", m.id, contract.id)]
     assert Entries.calls([m, contract], links) == links
   end
+
+  # The entries of three methods: only `one` runs for them alone, and each
+  # of them names what it calls there.
+  defp entered(attributes) do
+    [one, called, send] =
+      for n <- ~w(one called send), do: Element.new("function", "s", "x.App##{n}()V")
+
+    contract = Element.new("operation", "s", "http GET /")
+    expose = &Link.new("exposes", &1.id, contract.id, &2)
+    entries = for calls <- attributes, do: expose.(one, calls)
+    links = [expose.(called, %{"calls" => %{}}), Link.new("calls", send.id, called.id) | entries]
+    by_id = Map.new([one, called, send, contract], &{&1.id, &1})
+    {one.id, Entries.by_method(links, by_id, %{})}
+  end
+
+  test "what the entries of a method call is known for one that runs for them alone" do
+    {one, found} = entered([%{"calls" => %{"send" => ["a"]}}])
+    assert found == %{one => %{"send" => ["a"]}}
+
+    # Two entries: what either calls, and all where one says nothing.
+    both = [%{"calls" => %{"send" => ["a"], "x" => ["y"]}}, %{"calls" => %{"send" => ["b"]}}]
+    assert {^one, %{^one => %{"send" => sent} = calls}} = entered(both)
+    assert {Enum.sort(sent), map_size(calls)} == {["a", "b"], 1}
+    assert {^one, %{}} = entered([%{"calls" => %{}}, %{}])
+    assert elem(entered([%{"calls" => %{}}, %{}]), 1) == %{}
+  end
+
+  test "the calls behind a method are those that serve its entries" do
+    calls = %{"one" => ["send"], "send" => ["a", "b", "c"], "a" => ["one"], "b" => ["d"]}
+
+    assert Entries.behind(%{"one" => %{"send" => ["a"]}}, calls, %{"send" => ["c"]}) == %{
+             "one" => %{"one" => ["send"], "send" => ["a", "c"], "a" => ["one"], "c" => []}
+           }
+  end
 end

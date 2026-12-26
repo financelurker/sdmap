@@ -60,6 +60,74 @@ defmodule SdmapReach.Entries do
     end
   end
 
+  @doc """
+  For readers that show a method and not an entry: the `calls` of the
+  entries of each method that runs for them alone, by its id. Of a method
+  behind several entries, what any of them calls. A method that code calls
+  too, or with an entry without `calls`, is left out.
+  """
+  @spec by_method([Link.t()], %{String.t() => Element.t()}, %{String.t() => [Element.t()]}) ::
+          %{String.t() => %{String.t() => [String.t()]}}
+  def by_method(links, by_id, implementations) do
+    serving =
+      for %{type: type} = l when type in @entries <- links,
+          is_map_key(by_id, l.from),
+          is_map(l.attributes["calls"]) or entry?(l, by_id),
+          reduce: %{} do
+        acc -> Map.update(acc, l.from, [l.attributes["calls"]], &[l.attributes["calls"] | &1])
+      end
+
+    serving = Map.filter(serving, fn {_method, lists} -> Enum.all?(lists, &is_map/1) end)
+
+    called =
+      for %{type: "calls", to: to} <- links,
+          serving != %{},
+          id <- [to | Enum.map(Map.get(implementations, to, []), & &1.id)],
+          uniq: true,
+          do: id
+
+    serving
+    |> Map.drop(called)
+    |> Map.new(fn {id, lists} -> {id, Enum.reduce(lists, &either/2)} end)
+  end
+
+  @doc """
+  The calls behind each method of `by_method/3`: of the graph `calls` (the
+  ids of the methods that each method calls), the part that the method
+  reaches, where the methods named call what serves the entries alone,
+  and with what `always` runs besides.
+  """
+  @spec behind(
+          %{String.t() => %{String.t() => [String.t()]}},
+          %{String.t() => [String.t()]},
+          %{String.t() => [String.t()]}
+        ) :: %{String.t() => %{String.t() => [String.t()]}}
+  def behind(by_method, calls, always \\ %{}) do
+    Map.new(by_method, fn {method, named} ->
+      own =
+        for {id, ids} <- named, into: %{} do
+          serving = Map.new(ids, &{&1, true})
+          to = calls |> Map.get(id, []) |> Enum.filter(&is_map_key(serving, &1))
+          {id, to ++ Map.get(always, id, [])}
+        end
+
+      {method, followed([method], &(own[&1] || Map.get(calls, &1, [])), %{})}
+    end)
+  end
+
+  defp followed([], _next, seen), do: seen
+  defp followed([id | rest], next, seen) when is_map_key(seen, id), do: followed(rest, next, seen)
+
+  defp followed([id | rest], next, seen) do
+    to = next.(id)
+    followed(to ++ rest, next, Map.put(seen, id, to))
+  end
+
+  # What one of two entries calls; a method that one does not name calls
+  # all it can.
+  defp either(a, b),
+    do: for({id, to} <- a, is_map_key(b, id), into: %{}, do: {id, Enum.uniq(to ++ b[id])})
+
   # A contract with the address of the method itself, for callers in other
   # artifacts, is no entry of its own: it may get any object.
   defp entry?(%{type: type, attributes: a} = link, by_id) do

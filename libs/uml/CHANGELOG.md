@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- "Uses & effects" of a bean shows of a dispatched call only what the
+  methods that it reaches use (`SdmapReach.Dispatch.reached/2`), and of a
+  method behind entries alone what their links name (attribute `calls`).
+
 - The sequence diagram of an entry shows of a dispatched call only the
   methods that the entry's link names (attribute `calls`).
 

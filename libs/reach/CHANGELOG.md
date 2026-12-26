@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `calls`: what the methods behind the entry call on the objects that this
   code makes, hands over and stores in fields, or that the `beans` of the
   entry name.
+- `SdmapReach.Entries.by_method/3` and `behind/3` give the calls behind a
+  method that runs for entries alone, for readers that show methods.
 - A dispatched call on an object from a static field, from a field of
   another object of a known class, from a collection in a field (`objects`
   of a field), or that a called method only hands back

@@ -312,6 +312,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An activity of a method behind an entry shows of each call the effects
+  that it has for that entry (attribute `calls` of its link): `orders()`
+  with `send(new CsvPort())` no longer shows what `send(new PdfPort())`
+  writes for another endpoint. "Served by" and the producers and consumers
+  of a contract follow a dispatched call only to the methods that it
+  reaches.
+
 - Activities write returned values and references to functions as the map
   says (`text`), so a new language needs no change of the web map. A map
   of Erlang or Elixir code of an earlier version shows general texts until
