@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- The build also derives `calls` of an `exposes`, `listens` or `handles`
+  link from the objects that the code behind the entry makes and hands
+  over (`send(new PdfPort())`), not only from `beans`. The model and the
+  schemas do not change.
 - `objects` of a call also names the objects of collections and other
   containers that change later (`new ArrayList<>()` with `add`), as long
   as only code in sight fills them. The new optional attribute `objects`

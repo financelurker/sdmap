@@ -555,7 +555,7 @@ defmodule SdmapCore.Build do
       end
 
     # What each entry runs is known once every analyzer has found its links.
-    links = SdmapReach.Dispatch.entries(elements, sorted_links(state))
+    links = SdmapReach.Entries.calls(elements, sorted_links(state))
     {elements, links, analyzers, state.diagnostics}
   end
 

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Entries.calls/2` gives the links of entries the attribute
+  `calls`: what the methods behind the entry call on the objects that this
+  code makes, hands over and stores in fields, or that the `beans` of the
+  entry name.
 - A dispatched call on an object from a static field, from a field of
   another object of a known class, from a collection in a field (`objects`
   of a field), or that a called method only hands back
@@ -26,11 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   specification's "The order within a method" says (`in_order/3`,
   `calls_to/2`), for every reader that lists what a method does. It was
   in the core (`SdmapCore.Query.Flow`), which libraries cannot use.
-- `SdmapReach.Dispatch.entries/2` gives the links of entries that name
-  their `beans` the attribute `calls`: what the method that serves the
-  entry calls on an object of these classes. `SdmapReach.serving/2` gives
-  the steps of code that serve the entry of a chain; `t:home/0` holds the
-  calls behind it, and `application/1` its application.
+- `SdmapReach.serving/2` gives the steps of code that serve the entry of a
+  chain; `t:home/0` holds the calls behind it, and `application/1` its application.
 
 - `SdmapReach.Dispatch` narrows a call on a parameter of a private method
   to what all its callers pass, one on a field that a constructor fills

@@ -348,6 +348,19 @@ defmodule SdmapReach.Dispatch do
     with %Element{} = m <- nearest(index, key, owners), do: {index.classes[key], m}
   end
 
+  @doc false
+  # The method that the call of `target` runs for each of `keys`, of classes
+  # and lambdas; none unless every one of them runs one.
+  @spec run_for(t(), Element.t(), [String.t()]) :: [{String.t(), Element.t()}]
+  def run_for(index, %Element{} = target, keys) do
+    impls = Map.get(index.implementations, target.id, [target])
+    {lambdas, methods} = Enum.split_with(impls, &lambda?/1)
+    owners = for m <- methods, code?(m), into: %{}, do: {owner_key(index, m), m}
+    lambdas = MapSet.new(lambdas, & &1.key)
+    found = for key <- keys, {_class, m} <- [exact(index, key, owners, lambdas)], do: {key, m}
+    if length(found) == length(keys), do: found, else: []
+  end
+
   # The class of the object of a call on `this`: `this`, else the
   # caller's class.
   defp this_class(_index, %{"this" => true}, _caller, %Element{key: key}), do: key
@@ -493,93 +506,6 @@ defmodule SdmapReach.Dispatch do
       {{id, target.id}, found |> Enum.map(&elem(&1, 1).id) |> Enum.uniq() |> Enum.sort()}
     end
   end
-
-  @doc """
-  The links, each `exposes`, `listens` and `handles` link that names the
-  `beans` its method is called on with the attribute `calls` (see the
-  specification): for each method that runs on such an object and makes a
-  dispatched call which reaches less there than it does otherwise, the
-  methods that it calls for the entry. A link that has `calls` keeps it.
-  """
-  @spec entries([Element.t()], [SdmapSdk.Link.t()]) :: [SdmapSdk.Link.t()]
-  def entries(elements, links) do
-    if Enum.any?(links, &entered?/1) do
-      index = index(elements, links, implementations(elements, links))
-      calls = links |> Enum.filter(&(&1.type == "calls")) |> Enum.group_by(& &1.from)
-      Enum.map(links, &if(entered?(&1), do: entry(&1, index, calls), else: &1))
-    else
-      links
-    end
-  end
-
-  defp entered?(%{type: type, attributes: %{"beans" => [_ | _]} = a}) when type in @entries,
-    do: not is_map_key(a, "calls")
-
-  defp entered?(_link), do: false
-
-  defp entry(%{attributes: a} = link, index, calls) do
-    runs =
-      for key <- a["beans"], bean = index.classes[key], m = index.by_id[link.from], reduce: %{} do
-        acc -> run_on(m, bean, index, acc)
-      end
-
-    ran = for {{id, _bean}, _others} <- runs, into: MapSet.new(), do: id
-    others = for {_at, others} <- runs, id <- others, into: MapSet.new(), do: id
-
-    lists =
-      for {id, at} <- Enum.group_by(Map.keys(runs), &elem(&1, 0), &index.classes[elem(&1, 1)]),
-          links = Map.get(calls, id, []),
-          here = Enum.flat_map(links, &reached_on(&1, at, index)),
-          MapSet.new(here) != MapSet.new(Enum.flat_map(links, &reached_on(&1, [nil], index))),
-          into: %{},
-          do: {id, here |> Enum.uniq() |> Enum.sort()}
-
-    # One of the methods runs on another object, too: no list says which.
-    if lists == %{} or not MapSet.disjoint?(ran, others),
-      do: link,
-      else: %{link | attributes: Map.put(a, "calls", lists)}
-  end
-
-  # The methods that run on the object of the class `bean` once `m` does,
-  # as {id, key of the class}, each with those it calls on other objects.
-  defp run_on(m, bean, _index, runs) when is_map_key(runs, {m.id, bean.key}), do: runs
-
-  defp run_on(m, bean, index, runs) do
-    called =
-      for %{"kind" => "call", "method" => key} = node <- flow_nodes(m.attributes),
-          %Element{} = target <- [index.functions[key]],
-          method <- run_by(node, target, m, bean, index),
-          do: {node["this"] == true or lambda?(target), method}
-
-    {own, others} = Enum.split_with(called, &elem(&1, 0))
-    runs = Map.put(runs, {m.id, bean.key}, for({_, o} <- others, do: o.id))
-    Enum.reduce(own, runs, fn {_, method}, runs -> run_on(method, bean, index, runs) end)
-  end
-
-  defp run_by(%{"dispatch" => true} = node, target, m, bean, index),
-    do: for({_class, method} <- targets(index, target, node, m, bean), do: method)
-
-  defp run_by(_node, target, _m, _bean, _index), do: [target]
-
-  # What a `calls` link reaches where its method runs on objects of the
-  # classes (nil for any).
-  defp reached_on(%{attributes: %{"dispatch" => true}} = link, beans, index) do
-    caller = index.by_id[link.from]
-    target = index.by_id[link.to]
-    impls = Map.get(index.implementations, target.id, [target])
-
-    found =
-      for %{"kind" => "call", "dispatch" => true, "method" => key} = node <-
-            flow_nodes(caller.attributes),
-          key == target.key,
-          bean <- beans,
-          do: for({_class, m} <- targets(index, target, node, caller, bean), do: m.id)
-
-    here = if found == [] or [] in found, do: Enum.map(impls, & &1.id), else: Enum.concat(found)
-    if flow_nodes(target.attributes) == [], do: [link.to | here], else: here
-  end
-
-  defp reached_on(link, _beans, _index), do: [link.to]
 
   # The ids of the methods that a `calls` link leads to, with those that
   # a dispatched one may run instead.
@@ -955,6 +881,17 @@ defmodule SdmapReach.Dispatch do
 
   defp origin(_context, _value, _depth), do: [:unknown]
 
+  @doc false
+  # The keys of the classes and lambdas whose objects a value in the flow of
+  # `m` can be, by all code of the map, or `:unknown`.
+  @spec made_anywhere(t(), Element.t(), map()) :: [String.t()] | :unknown
+  def made_anywhere(index, m, value), do: made(index, m, value, 0)
+
+  @doc false
+  # The field, with the class that declares it as `in`, or nil.
+  @spec field(t(), String.t(), String.t()) :: map() | nil
+  def field(index, class, name), do: field(index, class, name, 0)
+
   # The keys of the classes and lambdas whose objects a value in the flow of
   # method `m` can be, or `:unknown` unless the map shows all of them.
   defp made(_index, _m, _value, depth) when depth > 16, do: :unknown
@@ -1081,6 +1018,39 @@ defmodule SdmapReach.Dispatch do
       _ -> made_written(index, class, name, depth)
     end
   end
+
+  @doc false
+  # The field, if its writes in the map are all there are: no framework
+  # writes it, and the flow of each method that may is whole.
+  @spec written_in_sight(t(), String.t(), String.t()) :: map() | nil
+  def written_in_sight(index, class, name) do
+    with %{"in" => owner, "annotations" => []} = field <- field(index, class, name),
+         false <- is_map_key(field, "objects"),
+         false <- Enum.any?(writers(index, owner, field["access"]), &(&1 in index.cut)) do
+      field
+    else
+      _ -> nil
+    end
+  end
+
+  # The outermost classes whose code may write a field of `class`.
+  defp writers(index, class, access) do
+    cond do
+      "private" in access or "final" in access ->
+        [outermost(class)]
+
+      "public" in access ->
+        index.cut
+
+      true ->
+        Enum.filter(index.cut, &(package(&1) == package(class))) ++ below(index, class, access)
+    end
+  end
+
+  defp below(index, class, access),
+    do: if("protected" in access, do: Enum.map(descendants(index, class), &outermost/1), else: [])
+
+  defp package(class), do: String.replace(class, ~r/[^.]*$/, "")
 
   defp made_written(index, class, name, depth) do
     with %{"in" => class, "annotations" => [], "access" => access} <- field(index, class, name, 0),
@@ -1323,5 +1293,7 @@ defmodule SdmapReach.Dispatch do
   defp code?(%Element{attributes: a}),
     do: "abstract" not in Map.get(a, "access", []) and not Map.has_key?(a, "inherited")
 
-  defp lambda?(%Element{attributes: a}), do: "synthetic" in Map.get(a, "access", [])
+  @doc false
+  @spec lambda?(Element.t()) :: boolean()
+  def lambda?(%Element{attributes: a}), do: "synthetic" in Map.get(a, "access", [])
 end

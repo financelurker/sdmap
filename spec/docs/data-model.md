@@ -1412,6 +1412,17 @@ attribute, all calls of all methods serve the entry. For a call with
 entry instead of the called one (which it names too if that has no code);
 a list that names none of them with code leaves open which one runs.
 
+The build derives `calls` for an entry where the code behind it shows the
+objects that a method works on: those that the callers hand to it, that
+they store in a field of an object that they make for the entry, or that
+the `beans` below name. In `send(new PdfPort())` behind one endpoint and
+`send(new CsvPort())` behind another, `send` lists the `run` of its own
+class for each; a call of a library on a lambda that a caller hands over
+(`task.run()`) leads to that lambda alone. A method that gets something
+unknown for the entry is not listed. A contract whose address is the
+method itself, for callers in other artifacts, is no such entry: any
+object may arrive there.
+
 An `exposes`, `listens` or `handles` link may carry the attribute
 `beans`: the keys of the classes of the objects that the framework calls
 the method on, sorted, where the analyzer can tell and they are not just
@@ -1420,7 +1431,7 @@ the bean of each component below that class that inherits it. The method
 is called once for each of them (see [Narrowing a dispatched
 call](#narrowing-a-dispatched-call)). Where a dispatched call in the code
 that runs on these objects reaches fewer methods there than elsewhere,
-the build derives `calls` from `beans`: `GET /orders/list` and
+`calls` says so: `GET /orders/list` and
 `GET /invoices/list`, both served by a method of a common super class, go
 on to the method of their own class each.
 

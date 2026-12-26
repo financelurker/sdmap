@@ -228,7 +228,7 @@ defmodule SdmapCore.QueryDispatchedTest do
     other = contract("channel", "events", "b.Other")
     elements = Enum.sort_by([other | elements], & &1.id)
     links = [Link.new("listens", on, other.id, %{"beans" => ["b.Second"]}) | links]
-    links = elements |> Dispatch.entries(links) |> Enum.sort_by(&Link.sort_key/1)
+    links = elements |> SdmapReach.Entries.calls(links) |> Enum.sort_by(&Link.sort_key/1)
     index = Index.new(elements, Dispatched.mark(elements, links))
 
     effects = fn ref ->

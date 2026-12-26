@@ -5,7 +5,7 @@ defmodule SdmapReach.DispatchTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmapReach.Dispatch
+  alias SdmapReach.{Dispatch, Entries}
   alias SdmapSdk.{Element, Link}
 
   defp class(key, attributes \\ %{}, parent \\ nil) do
@@ -865,7 +865,7 @@ defmodule SdmapReach.DispatchTest do
 
     entry = fn m, attributes ->
       link = Link.new("exposes", m.on.id, "endpoint", attributes)
-      [link | rest] = Dispatch.entries(m.elements, [link | m.links])
+      [link | rest] = Entries.calls(m.elements, [link | m.links])
       assert rest == m.links
       link.attributes
     end
