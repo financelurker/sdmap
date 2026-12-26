@@ -17,8 +17,8 @@ defmodule SdmapCore.IsolatedTest do
     do: [1] |> Task.async_stream(fn _ -> raise "boom" end) |> Enum.map(fn {:ok, r} -> r end)
 
   def fail("link") do
-    spawn_link(fn -> raise "boom" end)
-    receive do: ({:EXIT, _, reason} -> exit(reason))
+    pid = spawn_link(fn -> raise "boom" end)
+    receive do: ({:EXIT, ^pid, reason} -> exit(reason))
   end
 
   def fail("await"), do: Task.await(Task.async(fn -> throw(self()) end))
