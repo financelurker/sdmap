@@ -10,6 +10,7 @@
     <aspect name="shop.aspect.Audit"/>
     <aspect name="shop.aspect.Limits"/>
     <aspect name="shop.aspect.PerSession"/>
+    <aspect name="shop.aspect.Steps"/>
     <aspect name="shop.aspect.Everywhere" scope="shop.Session"/>
     <aspect name="com.library.Metrics"/>
     <concrete-aspect name="shop.aspect.Defined" extends="shop.aspect.Template">

@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   AspectJ put at a place within a method (`call`, `get`, `set`, `handler`,
   constructor calls), with the nodes of the control flow it runs at, and
   the method has its own code again there.
+- `ClassFile.parse/2` with `join_points: true` gives the places within each
+  method at which AspectJ can weave advice while the class loads.
 
 ### Removed
 

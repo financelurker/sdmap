@@ -49,17 +49,18 @@ defmodule SdmapJavaArchive.Weaving do
   @type ref :: {String.t(), String.t(), String.t()}
 
   @typedoc """
-  An instruction, by what it means here: a call, an object it creates, a
-  static field or a field it reads or writes, the target of a jump on a condition, a test
+  An instruction, by what it means here: a call (`:special` for one of a
+  constructor, a private method or a method of a super class), an object it creates, a
+  static field or a field it reads (`:get`) or writes (`:set`), the target of a jump on a condition, a test
   (`instanceof`), the end of a way (`return`, `throw`, `goto`), one that
   only moves values, or any other.
   """
   @type instruction ::
           {non_neg_integer(), pos_integer(),
-           {:call, ref(), boolean()}
+           {:call, ref(), :static | :special | :object}
            | {:new, String.t()}
-           | {:static, ref()}
-           | {:field, ref()}
+           | {:static, ref(), :get | :set}
+           | {:field, ref(), :get | :set}
            | {:jump, integer()}
            | :test
            | :end
@@ -112,6 +113,18 @@ defmodule SdmapJavaArchive.Weaving do
           code: [instruction()],
           lines: [pos_integer()],
           handlers: [{non_neg_integer(), String.t() | nil}]
+        }
+
+  @typedoc """
+  A place at which AspectJ can weave advice: the instruction (`at`), as
+  the `at` of a `t:step/0`, and what is called, read or written, or the
+  class of exceptions that a handler catches.
+  """
+  @type join_point :: %{
+          at: non_neg_integer(),
+          kind: :call | :get | :set | :handler,
+          ref: ref() | String.t(),
+          static: boolean()
         }
 
   @doc """
@@ -172,6 +185,24 @@ defmodule SdmapJavaArchive.Weaving do
     {own ++ kept,
      for({m, [_ | _] = a} <- Enum.zip(own, advice), into: %{}, do: {{m.name, m.descriptor}, a}),
      Enum.sort(closures)}
+  end
+
+  @doc """
+  The places within a method at which AspectJ can weave advice, as its
+  `code` has them: calls, but for those of a super class's constructor or
+  method (`super.save()`), which `class` tells; new objects; fields; and
+  the handlers of an exception, which a `finally` is not.
+  """
+  @spec join_points(code(), String.t()) :: [join_point()]
+  def join_points(%{code: code, handlers: handlers}, class) do
+    own =
+      for {{kind, how}, {owner, _, _} = ref, at, _pc} <- own_steps(code),
+          how != :super and (how != :special or owner == class),
+          do: %{at: at, kind: kind, ref: ref, static: how == :static}
+
+    own ++
+      for {at, type} when type != nil <- handlers,
+          do: %{at: at, kind: :handler, ref: type, static: false}
   end
 
   @doc """
@@ -481,7 +512,7 @@ defmodule SdmapJavaArchive.Weaving do
       String.starts_with?(class, @runtime) or class =~ @closure or
         name in ["aspectOf", "hasAspect"] or prepares?(name) or is_map_key(ctx.helpers, name)
 
-  defp woven_call?({:static, {_, "ajc$" <> _, _}}, _ctx), do: true
+  defp woven_call?({:static, {_, "ajc$" <> _, _}, _access}, _ctx), do: true
   defp woven_call?(_what, _ctx), do: false
 
   ## Advice at a step of a method
@@ -513,7 +544,8 @@ defmodule SdmapJavaArchive.Weaving do
   # Finds the steps in the original code of a place among the calls and
   # fields of the woven code, each with whether it is surely that one.
   defp finder(tokens, placed, original) do
-    own = original.code |> own_steps() |> Enum.with_index()
+    own = for({_kind, ref, at, pc} <- own_steps(original.code), do: {ref, at, pc})
+    own = Enum.with_index(own)
     {last, _, _} = List.last(original.code)
     aligned = aligned(tokens, own)
 
@@ -617,7 +649,9 @@ defmodule SdmapJavaArchive.Weaving do
     {tokens, {handler, seen}}
   end
 
-  defp own_token({kind, ref}, _handler) when kind in [:static, :field], do: {[{:own, ref}], nil}
+  defp own_token({kind, ref, _}, _handler) when kind in [:static, :field],
+    do: {[{:own, ref}], nil}
+
   defp own_token({:call, ref, _}, _handler), do: {[{:own, ref}], nil}
   defp own_token(what, handler), do: {[], if(own?(what), do: nil, else: handler)}
 
@@ -635,8 +669,8 @@ defmodule SdmapJavaArchive.Weaving do
   defp advice(call, handler, ctx, seen),
     do: {[{:call, call, ctx.decide.(call), handler}], seen}
 
-  # The calls and fields of a method as it was, each with the place of its
-  # step (that of `new` for a constructor) and its own.
+  # The calls and fields of a method as it was, each with what it is, the
+  # place of its step (that of `new` for a constructor) and its own.
   defp own_steps(code) do
     {own, _open} =
       Enum.flat_map_reduce(code, %{}, fn
@@ -645,15 +679,15 @@ defmodule SdmapJavaArchive.Weaving do
 
         {pc, _, {:call, {class, "<init>", _} = ref, _}}, open ->
           case open do
-            %{^class => [at | rest]} -> {[{ref, at, pc}], %{open | class => rest}}
-            _ -> {[{ref, pc, pc}], open}
+            %{^class => [at | rest]} -> {[{{:call, :new}, ref, at, pc}], %{open | class => rest}}
+            _ -> {[{{:call, :super}, ref, pc, pc}], open}
           end
 
-        {pc, _, {:call, ref, _}}, open ->
-          {[{ref, pc, pc}], open}
+        {pc, _, {:call, ref, how}}, open ->
+          {[{{:call, how}, ref, pc, pc}], open}
 
-        {pc, _, {kind, ref}}, open when kind in [:static, :field] ->
-          {[{ref, pc, pc}], open}
+        {pc, _, {kind, ref, access}}, open when kind in [:static, :field] ->
+          {[{{access, kind}, ref, pc, pc}], open}
 
         _, open ->
           {[], open}
@@ -747,9 +781,9 @@ defmodule SdmapJavaArchive.Weaving do
     # The instructions follow each other from the first byte on.
     code =
       for {pc, len, what} <- code do
-        with {:call, {_, _, descriptor}, static?} <- what,
+        with {:call, {_, _, descriptor}, how} <- what,
              true <- pc in others or prepares_call?(what),
-             <<_::binary>> = stand_in <- stand_in(descriptor, static?, len) do
+             <<_::binary>> = stand_in <- stand_in(descriptor, how == :static, len) do
           stand_in
         else
           _ -> binary_part(bytes, pc, len)

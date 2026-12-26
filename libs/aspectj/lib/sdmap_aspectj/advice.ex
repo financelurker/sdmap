@@ -305,17 +305,21 @@ defmodule SdmapAspectJ.Advice do
   defp generic(generic, erased), do: if(String.contains?(generic, "<"), do: generic, else: erased)
 
   @doc """
-  Whether `@AfterReturning` advice takes what a method returns, by the
-  declared types; `lookup` tells what is known about a type.
+  Whether `@AfterReturning` advice takes what a method, or a place within
+  one, returns (`returns`), by the declared types; `lookup` tells what is
+  known about a type.
   """
-  @spec returned(t(), Element.t(), TypePattern.lookup()) :: :yes | :maybe | :no
-  def returned(%{returning: name}, _method, _lookup) when name in [nil, ""], do: :yes
+  @spec returned(t(), Element.t() | String.t(), TypePattern.lookup()) :: :yes | :maybe | :no
+  def returned(advice, %Element{} = method, lookup),
+    do: returned(advice, method |> signature() |> elem(1), lookup)
 
-  def returned(%{returning: name, scope: %{bindings: %{} = bindings}}, method, lookup)
+  def returned(%{returning: name}, _returns, _lookup) when name in [nil, ""], do: :yes
+
+  def returned(%{returning: name, scope: %{bindings: %{} = bindings}}, returns, lookup)
       when is_map_key(bindings, name),
-      do: Pointcut.returned(bindings[name], elem(signature(method), 1), lookup)
+      do: Pointcut.returned(bindings[name], returns, lookup)
 
-  def returned(_advice, _method, _lookup), do: :maybe
+  def returned(_advice, _returns, _lookup), do: :maybe
 
   # A method's parameter and return types, from its descriptor.
   defp signature(m) do

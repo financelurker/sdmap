@@ -222,7 +222,7 @@ defmodule SdmapJar.Woven do
           link <- round(to, round, by_ref),
           do: link
 
-    {Enum.map(elements, &without_places/1), links}
+    {elements, links}
   end
 
   @doc """
@@ -269,8 +269,15 @@ defmodule SdmapJar.Woven do
   end
 
   defp link_to(to, advice, places, nodes) do
+    # Two aspects may have the same advice of a super class: a sure one counts.
+    places = Enum.sort_by(places, fn {_, _, _, possible?} -> possible? end)
     execution = for {_, nil, order, possible?} <- places, do: {advice.phase, order, possible?}
-    steps = places |> Enum.flat_map(&steps(&1, advice.phase, nodes)) |> Enum.uniq() |> Enum.sort()
+
+    steps =
+      places
+      |> Enum.flat_map(&steps(&1, advice.phase, nodes))
+      |> Enum.uniq_by(fn {node, {phase, _, _}} -> {node, phase} end)
+      |> Enum.sort()
 
     # What the link says holds for the execution, or for the steps where the
     # advice runs as it is written.
@@ -346,7 +353,9 @@ defmodule SdmapJar.Woven do
 
   defp nodes(_method), do: %{}
 
-  defp without_places(%{attributes: %{"control_flow" => %{"nodes" => nodes} = flow}} = element) do
+  @doc "A method without the places that `SdmapJavaArchive.ControlFlow` notes for `links_to/2`."
+  @spec without_places(Element.t()) :: Element.t()
+  def without_places(%{attributes: %{"control_flow" => %{"nodes" => nodes} = flow}} = element) do
     if Enum.any?(nodes, &is_map_key(&1, "woven")) do
       flow = %{flow | "nodes" => Enum.map(nodes, &Map.delete(&1, "woven"))}
       %{element | attributes: %{element.attributes | "control_flow" => flow}}
@@ -355,7 +364,7 @@ defmodule SdmapJar.Woven do
     end
   end
 
-  defp without_places(element), do: element
+  def without_places(element), do: element
 
   @doc "The link of a woven advice to a method; `opts` as for `SdmapSdk.Aspect.intercepts/3`."
   @spec link(Advice.t(), SdmapSpec.Id.t(), keyword()) :: Link.t()

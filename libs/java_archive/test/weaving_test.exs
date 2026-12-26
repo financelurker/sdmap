@@ -200,6 +200,36 @@ defmodule SdmapJavaArchive.WeavingTest do
     assert "aspectOf" in names.("shop.Orders")
   end
 
+  test "the places at which AspectJ can weave, only if asked for", ctx do
+    classes = classes("plain.jar", [join_points: true] ++ @options)
+    points = fn class, name -> method(classes, class, name).join_points end
+
+    named = fn class, name ->
+      for %{kind: kind, ref: ref} <- points.(class, name),
+          do: {kind, if(is_tuple(ref), do: elem(ref, 1), else: ref)}
+    end
+
+    assert named.("shop.Places", "fields") == [set: "field", call: "save", get: "field"]
+    assert named.("shop.Places", "counted") == [call: "save", set: "count", call: "save"]
+    assert named.("shop.Places", "created") == [call: "<init>", call: "toString"]
+
+    assert named.("shop.Places", "handler") ==
+             [call: "save", call: "save", handler: "java.lang.IllegalArgumentException"]
+
+    # The constructor of the super class is no place.
+    assert named.("shop.Places", "<init>") == []
+
+    assert [true, false, true] = for(p <- points.("shop.Places", "beforeCall"), do: p.static)
+
+    # Each is a step of the control flow, which has it.
+    for name <- ~w(beforeCall handlers nested created),
+        flow = method(classes, "shop.Places", name).control_flow,
+        at = for(n <- flow["nodes"], [at | _] <- n["woven"] || [], do: at),
+        do: assert(Enum.sort(at) == Enum.sort(for(p <- points.("shop.Places", name), do: p.at)))
+
+    for {_, class} <- ctx.plain, m <- class.methods, do: assert(m.join_points == [])
+  end
+
   test "a state that does not hold the class leaves it as it is" do
     assert Weaving.original(%{}) == nil
 

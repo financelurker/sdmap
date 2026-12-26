@@ -398,6 +398,10 @@ defmodule SdmapJar.Analyzer do
     report = progress(opts[:progress], length(lib_entries) + length(class_entries))
     {libraries, lib_warnings, bundled} = libraries(jar, lib_entries, artifact, report, opts)
 
+    # The places within methods at which AspectJ may weave while loading.
+    aop_files = aop_files(jar, classes_prefix)
+    opts = Keyword.put(opts, :join_points, aop_files != [])
+
     {classes, package_infos, class_warnings, advice} =
       classes(jar, class_entries, opts, &report.(length(lib_entries) + &1))
 
@@ -412,10 +416,16 @@ defmodule SdmapJar.Analyzer do
     {java_elements, load_time_links, load_time_warnings} =
       LoadTime.links(
         java_elements,
-        aop_files(jar, classes_prefix),
+        aop_files,
         class_reader(jar.bytes, class_entries),
+        classes,
         jar.loc
       )
+
+    java_elements =
+      if aop_files == [] and advice == %{},
+        do: java_elements,
+        else: Enum.map(java_elements, &Woven.without_places/1)
 
     {api_elements, api_links} =
       api(jar.source.id, artifact, classes, java_elements, api_namespace(coordinates), module)
@@ -843,7 +853,10 @@ defmodule SdmapJar.Analyzer do
   defp library_dir?(rest), do: String.starts_with?(rest, ["BOOT-INF/", "WEB-INF/"])
 
   defp parse_class(bytes, entry, opts) do
-    options = [control_flow: opts[:control_flow], copies: true] ++ Keyword.take(opts, [:advice])
+    options =
+      [control_flow: opts[:control_flow], copies: true] ++
+        Keyword.take(opts, [:advice, :join_points])
+
     with {:ok, content} <- Zip.read(bytes, entry), do: ClassFile.parse(content, options)
   end
 

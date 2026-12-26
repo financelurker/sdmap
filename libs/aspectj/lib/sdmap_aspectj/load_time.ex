@@ -15,13 +15,14 @@ defmodule SdmapAspectJ.LoadTime do
 
   `select/3` gives the methods that each advice runs round: of all
   classes, not only of beans, also private, static and inherited methods,
-  and constructors. Whether the classes are woven at all is up to how the
+  and constructors; and the places within methods (`SdmapAspectJ.Steps`),
+  if its caller knows them. Whether the classes are woven at all is up to how the
   application is started (`-javaagent`), which the caller has to say.
 
   The files are untrusted and only parsed (`SdmapXml`).
   """
 
-  alias SdmapAspectJ.{Advice, Pointcut, TypePattern}
+  alias SdmapAspectJ.{Advice, Pointcut, Steps, TypePattern}
   alias SdmapJavaFlow.{Classes, Reaching, Types}
   alias SdmapSdk.Element
 
@@ -46,13 +47,15 @@ defmodule SdmapAspectJ.LoadTime do
   @type t :: %{aspects: [aspect()], weaver: filter(), unread: [String.t()]}
 
   @typedoc """
-  An advice with the methods it runs round, each with whether that is sure
-  if the classes are woven; `reasons` tell why some are only possible, or
+  An advice with the methods it runs round, and the places within methods
+  at which it runs, each with whether that is sure if the classes are
+  woven; `reasons` tell why some are only possible, or
   not there.
   """
   @type selected :: %{
           advice: Advice.t(),
           methods: [{Element.t(), sure? :: boolean()}],
+          steps: [Steps.found()],
           reasons: [String.t()]
         }
 
@@ -173,10 +176,15 @@ defmodule SdmapAspectJ.LoadTime do
   @doc """
   The methods that the advice of the aspects runs round, among the classes
   (`unit`) and methods (`function`) of the `elements`; `read` gives the
-  bytes of a class.
+  bytes of a class, `places` those within a method.
   """
-  @spec select(t(), [Element.t()], (Element.t() -> {:ok, binary()} | term())) :: result()
-  def select(config, elements, read) do
+  @spec select(
+          t(),
+          [Element.t()],
+          (Element.t() -> {:ok, binary()} | term()),
+          (Element.t() -> [SdmapJavaArchive.Weaving.join_point()])
+        ) :: result()
+  def select(config, elements, read, places) do
     units = Enum.filter(elements, &(&1.type == "unit"))
     functions = Enum.filter(elements, &(&1.type == "function"))
     names = MapSet.new(units, & &1.key)
@@ -198,19 +206,20 @@ defmodule SdmapAspectJ.LoadTime do
       for class <- units,
           woven = applies(config.weaver, class.key, lookup),
           woven != :no,
-          methods = Enum.filter(Classes.methods(java, class), &woven?/1),
-          methods != [],
-          do: {class, woven, methods}
+          do: {class, woven, Classes.methods(java, class)}
 
     methods = Enum.flat_map(classes, &elem(&1, 2))
     points = Advice.join_points(java, methods, throws)
-    fails? = fails(advices, methods)
+    code = for {class, _woven, methods} <- classes, do: {class, Enum.reject(methods, &bridge?/1)}
+    steps = Steps.index(java, types, code, places, {points, throws})
+
+    classes = for {class, woven, all} <- classes, do: {class, woven, Enum.filter(all, &woven?/1)}
+    fails? = fails(advices, Enum.flat_map(classes, &elem(&1, 2)))
+    code = %{points: points, fails: fails?, steps: steps, lookup: lookup}
 
     %{
       selected:
-        for advice <- advices do
-          selected(advice, classes, scopes[advice.aspect.key], {points, fails?, lookup})
-        end,
+        for(advice <- advices, do: selected(advice, classes, scopes[advice.aspect.key], code)),
       failed: failed,
       unknown: Enum.map(unknown, & &1.name),
       aspects: for(a <- known, id = java.types[a.extends || a.name].id, uniq: true, do: id)
@@ -261,6 +270,9 @@ defmodule SdmapAspectJ.LoadTime do
       )
   end
 
+  # AspectJ does not weave into what only calls the method it stands for.
+  defp bridge?(method), do: "bridge" in (method.attributes["access"] || [])
+
   # Methods that never return, for the advice that runs after they do.
   defp fails(advices, methods) do
     if Enum.any?(advices, &(&1.phase == "after_returning")),
@@ -268,27 +280,45 @@ defmodule SdmapAspectJ.LoadTime do
       else: MapSet.new()
   end
 
-  defp selected(advice, classes, scope, {points, fails, lookup} = _known) do
+  defp selected(advice, classes, scope, %{lookup: lookup} = known) do
     each? = per_object?(advice.aspect)
 
-    found =
+    classes =
       for {class, woven, methods} <- classes,
           woven = TypePattern.both(woven, applies(scope, class.key, lookup)),
           woven != :no,
-          pointcut = Pointcut.on_code(advice.pointcut, class.key, lookup),
-          not Pointcut.none?(pointcut),
-          m <- methods,
-          outcome = Pointcut.match(pointcut, points[m.id]),
-          outcome != :no,
-          returned = returned(advice, m, fails, lookup),
-          returned != :no,
-          do: {m, outcome, outcome == :yes and woven == :yes and returned == :yes and not each?}
+          do: {class, woven, methods}
+
+    found = executions(advice, classes, known)
+    {steps, open} = steps(advice, classes, known)
 
     %{
       advice: advice,
-      methods: for({m, o, sure?} <- found, not match?({:unresolved, _}, o), do: {m, sure?}),
-      reasons: for({_, {_, reason}, _} <- found, uniq: true, do: reason)
+      methods:
+        for({m, o, sure?} <- found, not match?({:unresolved, _}, o), do: {m, sure? and not each?}),
+      steps: for({m, step, sure?} <- steps, do: {m, step, sure? and not each?}),
+      reasons: Enum.uniq(for({_, {_, reason}, _} <- found, do: reason) ++ open)
     }
+  end
+
+  defp executions(advice, classes, %{lookup: lookup} = known) do
+    for {class, woven, methods} <- classes,
+        pointcut = Pointcut.on_code(advice.pointcut, class.key, lookup),
+        not Pointcut.none?(pointcut),
+        m <- methods,
+        outcome = Pointcut.match(pointcut, known.points[m.id]),
+        outcome != :no,
+        returned = returned(advice, m, known.fails, lookup),
+        returned != :no,
+        do: {m, outcome, [outcome, woven, returned] == [:yes, :yes, :yes]}
+  end
+
+  defp steps(advice, classes, known) do
+    if Pointcut.selects(advice.pointcut) == :execution do
+      {[], []}
+    else
+      Steps.select(known.steps, advice, Map.new(classes, &{elem(&1, 0).key, elem(&1, 1)}))
+    end
   end
 
   defp returned(%{phase: "after_returning"} = advice, method, fails, lookup),

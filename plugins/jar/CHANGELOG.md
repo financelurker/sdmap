@@ -19,8 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   static and self-called ones and constructors. They are possible, as only
   the start command (`-javaagent`) tells whether classes are woven, or sure
   with `@EnableLoadTimeWeaving`; the warning `aspect_load_time` says so. The
-  warning `aspect_not_linked` names advice at places within methods
-  (`call`, `get`, `set`, `handler`), which is not linked yet.
+  warning `aspect_not_linked` names advice at places that are no step of a
+  method (`staticinitialization`, `lock`), which is not linked. Advice at a
+  call, a new object, a field or an exception handler within a method
+  intercepts that step (`scope.nodes`), also where the call goes to a
+  library.
 - Aspects that the compiler of AspectJ wove into the classes intercept the
   methods (`intercepts` with `mechanism: weaving`), in the order they are
   woven; with `if()`, `cflow()` and the like they are possible. A method
