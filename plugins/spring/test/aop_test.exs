@@ -340,6 +340,25 @@ defmodule SdmapSpring.AopTest do
     assert length(codes(c, :aspect_not_enabled)) == 5
   end
 
+  test "Spring leaves an aspect alone that AspectJ's compiler wove" do
+    woven = Path.expand("../../../libs/java_archive/test/fixtures/weaving/woven.jar", __DIR__)
+    {:ok, classes} = :zip.unzip(File.read!(woven), [:memory])
+    {_, class} = List.keyfind(classes, ~c"shop/aspect/Audit.class", 0)
+
+    audit = String.to_charlist("BOOT-INF/classes/#{String.replace(@audit, ".", "/")}.class")
+    {:ok, entries} = :zip.unzip(File.read!(@jar), [:memory])
+    assert List.keymember?(entries, audit, 0)
+
+    {:ok, {_, bytes}} =
+      :zip.create(~c"aop-app.jar", List.keyreplace(entries, audit, 0, {audit, class}), [:memory])
+
+    elements = aop_app_elements()
+    {c, n} = analyze(%{input(bytes, elements) | links: aop_app().links}, elements)
+    assert advice(c, n, @audit) == []
+    assert advice(c, n, @logging) != []
+    refute Enum.any?(codes(c, :aspect_not_enabled), &(&1 =~ @audit))
+  end
+
   describe "an aspect in a module, without a switch of its own," do
     # The app without aspectjweaver, and the Spring Boot application that
     # bundles the app's libraries and what `bundles` makes of its artifact.

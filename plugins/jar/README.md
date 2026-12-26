@@ -14,7 +14,7 @@ is only parsed.
 | Plugin | Type | Does |
 |---|---|---|
 | `SdmapJar.Connector` | connector `jar` | Delivers the file at `options.path` as item `artifact`, with revision `sha256:<digest>`; analyzers read the files in it by their names in the JAR (`file_reader/1`) |
-| `SdmapJar.Analyzer` | analyzer `jar` | Finds the artifact, bundled libraries, packages, classes, methods, `calls` (ranked by `order`), `references` and the other files the artifact ships (`resource_file`) |
+| `SdmapJar.Analyzer` | analyzer `jar` | Finds the artifact, bundled libraries, packages, classes, methods, `calls` (ranked by `order`), `references`, aspects woven by AspectJ (`intercepts`) and the other files the artifact ships (`resource_file`) |
 
 Example source in a project configuration; the analyzer `jar` starts on
 its own when there is a source of type `jar`:
@@ -42,6 +42,16 @@ which analyzers of file contents, such as `html`, read it through the
 connector, so they need to know nothing about JARs. Maven metadata, the
 manifest and the files of bundled libraries are left out, and an EAR has
 none.
+
+A class that the compiler of AspectJ wove aspects into is read as it was
+before: the class file keeps that state, unless it was compiled with
+`-XnotReweavable`. The advice round a method becomes an `intercepts` link
+with `mechanism: weaving` (`SdmapJar.Woven`), heuristic where a test in the
+code decides (`if()`, `cflow()`), with `order` from the outside in where a
+method has several. Advice at a place within a method (`call`, `get`,
+`set`, `handler`) stays a call at that place; for `@Around` advice there,
+the methods of the compiler that show what it may skip stay too. The aspect
+must be a class of the artifact.
 
 Each method with code gets the attribute `control_flow`: its control flow
 read from the bytecode, as a graph in the terms of a UML activity (calls,

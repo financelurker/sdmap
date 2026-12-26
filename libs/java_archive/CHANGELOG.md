@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Weaving`, and `ClassFile.parse/2` with it: a class that
+  the compiler of AspectJ wove aspects into is read as it was before, with
+  the advice round each method in `woven`. The option `advice` decides
+  which advice stands for the execution of a method.
 - `SdmapJavaArchive.Concurrent` finds what a method starts in parallel and
   where it waits for it.
 

@@ -43,6 +43,9 @@ defmodule SdmapJar.Analyzer do
       copy them (`methods`); getters and setters count where they are plain
       accessors (`property`), constructors where they store the parameter
       in a field
+    * `intercepts` links from the advice that the compiler of AspectJ wove
+      into the classes, which are read as they were before (see
+      `SdmapJar.Woven`)
     * a `resource_file` for each file it ships besides its classes, such
       as a configuration file, a template or a page (`SdmapJar.Files`),
       which other analyzers read through the source
@@ -112,9 +115,10 @@ defmodule SdmapJar.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJar.{Across, Files, Handed, Kept, Lambdas}
+  alias SdmapJar.{Across, Files, Handed, Kept, Lambdas, Woven}
   alias SdmapJavaArchive.{Chains, ClassFile, Concurrent, Creation, Descriptor, Endings}
-  alias SdmapJavaArchive.{Hierarchy, Implied, Objects, Properties, Reflection, Switches, Zip}
+  alias SdmapJavaArchive.{Hierarchy, Implied, Objects, Properties, Reflection, Switches, Weaving}
+  alias SdmapJavaArchive.Zip
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link, Parallel}
   alias SdmapSpec.Contract
 
@@ -138,6 +142,7 @@ defmodule SdmapJar.Analyzer do
       "copies",
       "exposes:java",
       "implements",
+      "intercepts",
       "library",
       "function",
       "operation:java",
@@ -391,7 +396,7 @@ defmodule SdmapJar.Analyzer do
     report = progress(opts[:progress], length(lib_entries) + length(class_entries))
     {libraries, lib_warnings, bundled} = libraries(jar, lib_entries, artifact, report, opts)
 
-    {classes, package_infos, class_warnings} =
+    {classes, package_infos, class_warnings, advice} =
       classes(jar, class_entries, opts, &report.(length(lib_entries) + &1))
 
     # Another source of the map may have more providers.
@@ -399,6 +404,8 @@ defmodule SdmapJar.Analyzer do
 
     {java_elements, links, call_warnings, resolved} =
       java(jar.source.id, artifact, {classes, services}, package_infos, bundled, jar.loc)
+
+    {java_elements, advice_links} = Woven.links(java_elements, classes, advice)
 
     {api_elements, api_links} =
       api(jar.source.id, artifact, classes, java_elements, api_namespace(coordinates), module)
@@ -408,7 +415,7 @@ defmodule SdmapJar.Analyzer do
 
     %{
       elements: [artifact | libraries] ++ java_elements ++ api_elements ++ resources,
-      links: links ++ api_links,
+      links: links ++ advice_links ++ api_links,
       diagnostics:
         coord_warnings ++
           module_warnings ++
@@ -737,7 +744,7 @@ defmodule SdmapJar.Analyzer do
     parsed =
       class_entries
       |> Parallel.stream(
-        fn {e, rest} -> {e, rest, parse_class(jar.bytes, e, opts[:control_flow])} end,
+        fn {e, rest} -> {e, rest, parse_class(jar.bytes, e, opts)} end,
         Keyword.take(opts, [:max_concurrency])
       )
       |> Enum.with_index(1)
@@ -768,16 +775,46 @@ defmodule SdmapJar.Analyzer do
       end)
 
     {package_infos, classes} = Enum.split_with(ok, &String.ends_with?(&1.name, ".package-info"))
+    {classes, advice} = woven(jar, Enum.sort_by(classes, & &1.name), class_entries, opts)
 
-    {Enum.sort_by(classes, & &1.name), Map.new(package_infos, &{package_of(&1.name), &1}),
-     Enum.reverse(warnings)}
+    {classes, Map.new(package_infos, &{package_of(&1.name), &1}), Enum.reverse(warnings), advice}
+  end
+
+  # The classes that AspectJ's compiler wove aspects into are read again
+  # once the pointcuts are known: they say which advice is for a method and
+  # which for a place within it.
+  defp woven(jar, classes, class_entries, opts) do
+    case for %{woven: %{}} = class <- classes, into: MapSet.new(), do: class.name do
+      none when none == %MapSet{} ->
+        {classes, %{}}
+
+      woven ->
+        advice = Woven.advice(jar.source.id, classes)
+        opts = Keyword.put(opts, :advice, &Woven.decide(advice, &1))
+
+        entries =
+          for {e, rest} <- class_entries,
+              name = rest |> String.replace_suffix(".class", "") |> String.replace("/", "."),
+              name in woven,
+              do: e
+
+        again =
+          entries
+          |> Parallel.stream(
+            &parse_class(jar.bytes, &1, opts),
+            Keyword.take(opts, [:max_concurrency])
+          )
+          |> Map.new(fn {:ok, class} -> {class.name, class} end)
+
+        {classes |> Enum.map(&Map.get(again, &1.name, &1)) |> Woven.without_helpers(), advice}
+    end
   end
 
   defp library_dir?(rest), do: String.starts_with?(rest, ["BOOT-INF/", "WEB-INF/"])
 
-  defp parse_class(bytes, entry, control_flow?) do
-    with {:ok, content} <- Zip.read(bytes, entry),
-         do: ClassFile.parse(content, control_flow: control_flow?, copies: true)
+  defp parse_class(bytes, entry, opts) do
+    options = [control_flow: opts[:control_flow], copies: true] ++ Keyword.take(opts, [:advice])
+    with {:ok, content} <- Zip.read(bytes, entry), do: ClassFile.parse(content, options)
   end
 
   defp package_of(class_name) do
@@ -1595,7 +1632,7 @@ defmodule SdmapJar.Analyzer do
 
   defp method_name(class, name, params) do
     name = if name == "<init>", do: class |> String.split(".") |> List.last(), else: name
-    "#{name}(#{Enum.map_join(params, ", ", &simple_type/1)})"
+    "#{Weaving.source_name(name)}(#{Enum.map_join(params, ", ", &simple_type/1)})"
   end
 
   defp simple_type(type), do: type |> String.split(".") |> List.last()

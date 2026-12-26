@@ -50,6 +50,9 @@ defmodule SdmapSpring.Aop do
   `@AfterReturning` advice is not linked where the method never returns, or
   never returns what the advice takes (`returning`).
 
+  An aspect that AspectJ's own compiler built is not Spring's: it is woven
+  into the code, as the `jar` analyzer finds it, and gets no link here.
+
   Warnings: `aspect_on_library_bean` for a pointcut that selects a bean by
   its name whose class the map does not hold;
   `unresolved_pointcut` for a pointcut that does not parse, or
@@ -64,6 +67,7 @@ defmodule SdmapSpring.Aop do
   """
 
   alias SdmapAspectJ.{Advice, Pointcut}
+  alias SdmapJavaArchive.ClassFile
   alias SdmapJavaFlow.{Reaching, Types}
   alias SdmapSdk.{Aspect, Diagnostic, Element, Enrichment, Link}
   alias SdmapSdk.Aspect.Index
@@ -109,7 +113,9 @@ defmodule SdmapSpring.Aop do
         ) ::
           result()
   def analyze(java, classes, proxied, read, files, values) do
-    aspects = Enum.filter(classes, &Advice.aspect?(java, &1, finder(java)))
+    aspects =
+      Enum.filter(classes, &(Advice.aspect?(java, &1, finder(java)) and not woven?(&1, read)))
+
     xml = xml(files)
     setup = Aspects.aop_setup(java, classes, values) || xml_setup(java, classes, values, xml)
     unsupported = unsupported(java, classes, proxied, xml)
@@ -127,6 +133,15 @@ defmodule SdmapSpring.Aop do
         diagnostics = sort_diagnostics(unsupported ++ warnings)
         %{links: links, enrichments: steps, diagnostics: diagnostics}
     end
+  end
+
+  # An aspect that AspectJ's compiler built is woven into the code where it
+  # applies (the `jar` analyzer links it), and Spring leaves it alone.
+  defp woven?(class, read) do
+    with {:ok, bytes} <- read.(class),
+         {:ok, %{woven: %{}}} <- ClassFile.parse(bytes),
+         do: true,
+         else: (_ -> false)
   end
 
   # Spring also takes annotations of AspectJ as meta-annotations.

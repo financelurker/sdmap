@@ -75,7 +75,8 @@ defmodule SdmapJavaArchive.ClassFile do
     ModifiedUtf8,
     Paths,
     Signature,
-    TextFlow
+    TextFlow,
+    Weaving
   }
 
   @max_depth 32
@@ -215,7 +216,13 @@ defmodule SdmapJavaArchive.ClassFile do
           fields: [field()],
           methods: [method()],
           references: [String.t()],
-          module: module_info() | nil
+          module: module_info() | nil,
+          woven:
+            %{
+              advice: %{{String.t(), String.t()} => [Weaving.woven()]},
+              closures: [String.t()]
+            }
+            | nil
         }
 
   @class_flags [
@@ -283,6 +290,12 @@ defmodule SdmapJavaArchive.ClassFile do
   `text_flow`, the texts it passes to calls, returns and stores, with
   where they come from (see `SdmapJavaArchive.TextFlow`); otherwise it is
   nil.
+
+  A class that the compiler of AspectJ wove aspects into is read as it was
+  before (see `SdmapJavaArchive.Weaving`); its `woven` holds the advice
+  round each method, by name and descriptor, and the closures that its code
+  still uses. The option `advice` decides which advice stands for the
+  execution of a method; without it, all that is not within the method.
   """
   @spec parse(binary(), keyword()) :: {:ok, t()} | {:error, atom()}
   def parse(bytes, opts \\ [])
@@ -296,7 +309,7 @@ defmodule SdmapJavaArchive.ClassFile do
        Keyword.get(opts, :text_flow, false)}
 
     paths = if Keyword.has_key?(opts, :paths), do: MapSet.new(Keyword.get(opts, :paths))
-    {:ok, body(rest, pool, major, options, paths)}
+    {:ok, body(rest, pool, major, options, paths, Keyword.get(opts, :advice, &not_within/1))}
   rescue
     # Structural mismatches in untrusted bytes surface as match errors.
     _ in [MatchError, CaseClauseError, FunctionClauseError, KeyError, ArgumentError] ->
@@ -306,6 +319,9 @@ defmodule SdmapJavaArchive.ClassFile do
   end
 
   def parse(_bytes, _opts), do: {:error, :not_a_class_file}
+
+  defp not_within(%{place: :within}), do: :within
+  defp not_within(%{method: method}), do: {:execution, method}
 
   @typedoc """
   A call of a method that `call_sites/2` looked for, with the string
@@ -527,19 +543,14 @@ defmodule SdmapJavaArchive.ClassFile do
 
   ## Class body
 
-  defp body(bin, pool, major, options, paths) do
-    <<access::16, this::16, super::16, icount::16, ifaces::binary-size(icount * 2), rest::binary>> =
-      bin
+  defp body(bin, pool, major, options, paths, decide) do
+    raw = structure(bin, pool)
 
-    {fields, rest} = members(rest, pool)
-    {methods, rest} = members(rest, pool)
-    <<acount::16, rest::binary>> = rest
-    {attrs, <<>>} = attributes(rest, acount, pool, [])
+    {%{access: access, name: name, super: super, attrs: attrs} = raw, woven, own_pool} =
+      unwoven(raw, pool, decide)
+
+    %{interfaces: interfaces, fields: fields, methods: methods} = raw
     bootstrap = bootstrap_targets(Map.get(attrs, "BootstrapMethods"), pool)
-
-    name = declared_class(pool, this)
-    super = if super == 0, do: nil, else: declared_class(pool, super)
-    interfaces = for <<i::16 <- ifaces>>, do: declared_class(pool, i)
 
     fields = Enum.map(fields, &field(&1, pool))
 
@@ -559,10 +570,101 @@ defmodule SdmapJavaArchive.ClassFile do
       annotations: annotations_attr(attrs, pool),
       fields: fields,
       methods: methods,
-      references: references(pool, name, fields, methods),
-      module: module_attr(attrs, pool)
+      references: references(own_pool, name, fields, methods, woven),
+      module: module_attr(attrs, pool),
+      woven: woven
     }
   end
+
+  # The class from its access flags on, its members and attributes not
+  # read yet.
+  defp structure(bin, pool) do
+    <<access::16, this::16, super::16, icount::16, ifaces::binary-size(icount * 2), rest::binary>> =
+      bin
+
+    {fields, rest} = members(rest, pool)
+    {methods, rest} = members(rest, pool)
+    <<acount::16, rest::binary>> = rest
+    {attrs, <<>>} = attributes(rest, acount, pool, [])
+
+    %{
+      access: access,
+      name: declared_class(pool, this),
+      super: if(super == 0, do: nil, else: declared_class(pool, super)),
+      interfaces: for(<<i::16 <- ifaces>>, do: declared_class(pool, i)),
+      fields: fields,
+      methods: methods,
+      attrs: attrs
+    }
+  end
+
+  ## Weaving
+
+  # The class without what the compiler of AspectJ wove into it, what that
+  # was, and the constants that the class had before; the class as it is, if
+  # it does not hold how it was.
+  defp unwoven(raw, pool, decide) do
+    with {bin, constants} <- Weaving.original(raw.attrs),
+         %{name: name} = was when name == raw.name <- structure(bin, pool) do
+      {methods, advice, closures} =
+        Weaving.unweave(raw.methods, was.methods, &woven_code(&1, pool), decide)
+
+      {%{
+         raw
+         | methods: methods,
+           fields: Enum.reject(raw.fields, &Weaving.helper_field?/1),
+           interfaces: Enum.reject(raw.interfaces, &Weaving.marker?/1)
+       }, %{advice: advice, closures: closures}, Map.filter(pool, &(elem(&1, 0) < constants))}
+    else
+      _ -> {raw, nil, pool}
+    end
+  end
+
+  # The instructions of a method as SdmapJavaArchive.Weaving reads them,
+  # and the lines of the source that they are from.
+  defp woven_code(%{attrs: %{"Code" => code}}, pool) do
+    <<_::32, len::32, code::binary-size(len), n::16, _::binary-size(n * 8), acount::16,
+      rest::binary>> = code
+
+    {attrs, _} = attributes(rest, acount, pool, [])
+    lines = for {_, line} <- line_numbers(attrs["LineNumberTable"]), uniq: true, do: line
+    {woven_decode(code, 0, pool, []), lines}
+  end
+
+  defp woven_code(_method, _pool), do: {[], []}
+
+  defp woven_decode(<<>>, _pc, _pool, acc), do: Enum.reverse(acc)
+
+  defp woven_decode(<<op, _::binary>> = here, pc, pool, acc) do
+    len = instruction_length(op, here, pc)
+    instruction = {pc, len, woven_instruction(here, pc, pool)}
+    woven_decode(skip(here, len), pc + len, pool, [instruction | acc])
+  end
+
+  defp woven_instruction(<<op, i::16, _::binary>>, _pc, pool) when op in 0xB6..0xB9,
+    do: {:call, member_ref(pool, i), op == 0xB8}
+
+  defp woven_instruction(<<op, i::16, _::binary>>, _pc, pool) when op in [0xB2, 0xB3],
+    do: {:static, member_ref(pool, i)}
+
+  defp woven_instruction(<<0xBB, i::16, _::binary>>, _pc, pool),
+    do: {:new, pool |> class_ref(i) |> Descriptor.class_name()}
+
+  defp woven_instruction(<<op, by::16-signed, _::binary>>, pc, _pool)
+       when op in 0x99..0xA6 or op in [0xC6, 0xC7],
+       do: {:jump, pc + by}
+
+  defp woven_instruction(<<0xC1, _::binary>>, _pc, _pool), do: :test
+
+  # Constants, local variables, the stack, casts and arrays of arguments.
+  defp woven_instruction(<<op, _::binary>>, _pc, _pool)
+       when op in 0x00..0x2D or op in 0x36..0x4E or op in 0x57..0x5F or op in [0x53, 0xBD, 0xC0],
+       do: :move
+
+  defp woven_instruction(<<op, _::binary>>, _pc, _pool)
+       when op in [0xA7, 0xBF, 0xC8] or op in 0xAC..0xB1, do: :end
+
+  defp woven_instruction(_here, _pc, _pool), do: :own
 
   # The Module attribute (JVM specification 4.7.25) of a module-info.class.
   # Opens, uses and provides are not read.
@@ -1025,12 +1127,17 @@ defmodule SdmapJavaArchive.ClassFile do
 
   # Every class the class names: class constants, and the types in the
   # descriptors of its fields, methods and calls. Without the class itself.
-  defp references(pool, name, fields, methods) do
+  # Of the constants that weaving added, only the classes count that the
+  # code still calls.
+  defp references(pool, name, fields, methods, woven) do
     consts =
       for {_, {:class, n}} <- pool,
           class = Descriptor.class_name(utf8(pool, n)),
           class != nil,
           do: class
+
+    consts =
+      if woven, do: for(m <- methods, {c, _, _} <- m.calls, do: c) ++ consts, else: consts
 
     descriptors =
       Enum.map(fields, & &1.descriptor) ++
