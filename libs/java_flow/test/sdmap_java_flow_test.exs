@@ -296,7 +296,7 @@ defmodule SdmapJavaFlowTest do
            ]
   end
 
-  test "callers are followed five levels up, past a method that calls itself" do
+  test "callers are followed 20 levels up, past a method that calls itself" do
     bus = class("Bus")
     publish = publisher(bus)
     a = class("A")
@@ -307,19 +307,22 @@ defmodule SdmapJavaFlowTest do
       ])
     end
 
-    one = relay.("one", publish, [])
-    # `two` also calls itself with its parameter.
-    two_key = a.key <> "#two(Ljava/lang/Object;)V"
-    two = relay.("two", one, [call(two_key, [parameter()], %{"line" => 3})])
-    three = relay.("three", two, [])
-    four = relay.("four", three, [])
-    five = passing(a, "five()V", four, "Paid", 4)
-    far = relay.("far", four, [])
-    six = passing(a, "six()V", far, "Placed", 5)
+    # `m2` also calls itself with its parameter.
+    again = [call(a.key <> "#m2(Ljava/lang/Object;)V", [parameter()], %{"line" => 3})]
 
-    assert sites([bus, publish, a, one, two, three, four, five, far, six], publish) == [
+    relays =
+      Enum.scan(1..19, publish, fn i, callee ->
+        relay.("m#{i}", callee, if(i == 2, do: again, else: []))
+      end)
+
+    last = List.last(relays)
+    near = passing(a, "near()V", last, "Paid", 4)
+    far = relay.("far", last, [])
+    beyond = passing(a, "beyond()V", far, "Placed", 5)
+
+    assert sites([bus, publish, a, near, far, beyond | relays], publish) == [
              {"A#far(Ljava/lang/Object;)V", 2, nil, false},
-             {"A#five()V", 4, "Paid", true}
+             {"A#near()V", 4, "Paid", true}
            ]
   end
 

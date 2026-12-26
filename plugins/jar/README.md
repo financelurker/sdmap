@@ -48,7 +48,9 @@ read from the bytecode, as a graph in the terms of a UML activity (calls,
 object creation, reads and writes of fields, decisions with their
 conditions where they can be named, loops, exception regions; see the
 [data model](../../spec/docs/data-model.md#control-flow)). It makes the map
-larger; the option `"control_flow": false` leaves it out. The attribute
+larger; the option `"control_flow": false` leaves it out. It has at most
+5,000 steps; the warning `truncated_control_flow` names each method that
+has more. The attribute
 `steps` marks what Java writes as several nodes: the calls that walk the
 elements of a loop (`iteration`), the null check that `javac` adds
 before a method reference (`mechanics`), the calls that create an

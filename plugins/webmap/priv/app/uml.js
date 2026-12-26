@@ -3423,7 +3423,7 @@
     if (lay.rings && lay.rings.length) drawRings(lay.rings.filter(function (r) { var b = r.box; return !around(b[0], b[1], b[2], b[3]); }), g, showText, g.__pick);
     if (!around(fr[0], fr[1], fr[2], fr[3])) D.rect(g, fr[0], fr[1], fr[2], fr[3], { rx: p, "class": "act-frame" });
     if (showText && visible(fr[0], fr[1], fr[2], 2 * lh)) {
-      D.text({ x: fr[0] + p, y: fr[1] + lh, "class": "line act-title" }, g, "act " + title, Math.floor((fr[2] - 2 * p) / cw));
+      D.text({ x: fr[0] + p, y: fr[1] + lh, "class": "line act-title" }, g, "act " + title + (a.truncated ? " (incomplete)" : ""), Math.floor((fr[2] - 2 * p) / cw));
     }
     flowNodes += 2;
     lay.regions.forEach(function (r) {

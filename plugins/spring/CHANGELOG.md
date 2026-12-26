@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The class of a published event and an entity's object are found up to 20
+  callers up instead of five.
 - The SQL that a method reference gets
   (`List.of("delete from a").forEach(jdbc::execute)`) and the entity whose
   class a caller passes (`load(Order.class)` with

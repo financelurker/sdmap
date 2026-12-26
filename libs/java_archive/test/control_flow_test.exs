@@ -241,11 +241,15 @@ defmodule SdmapJavaArchive.ControlFlowTest do
     assert Enum.at(flow["nodes"], caught["handler"])["kind"] == "call"
   end
 
-  test "cuts a huge method at 500 nodes" do
-    flow = flows()["huge"]
+  test "keeps a long method whole and cuts a huge one at 5,000 nodes" do
+    assert %{"truncated" => false, "nodes" => [_ | _] = long} = flows()["huge"]
+    assert length(long) > 520
+
+    {:ok, huge} = ClassFile.parse(class("Huge"), control_flow: true)
+    flow = Enum.find(huge.methods, &(&1.name == "run")).control_flow
     assert flow["truncated"] == true
-    assert length(flow["nodes"]) == 500
-    assert Enum.all?(flow["edges"], &(&1["from"] < 500 and &1["to"] < 500))
+    assert length(flow["nodes"]) == 5_000
+    assert Enum.all?(flow["edges"], &(&1["from"] < 5_000 and &1["to"] < 5_000))
   end
 
   test "edges and regions point at nodes, in a stable order" do

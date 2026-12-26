@@ -97,7 +97,7 @@ public class Flows {
     return () -> owner.getName();
   }
 
-  /** Many calls in a row, more than the graph keeps. */
+  /** Many calls in a row. */
   public void huge() {
     // 520 calls.
     log("0"); log("1"); log("2"); log("3"); log("4"); log("5"); log("6"); log("7"); log("8"); log("9");

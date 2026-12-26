@@ -683,6 +683,17 @@ test.describe("sample-app activities", () => {
 
   const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"show(long): String\"))";
 
+  test("says in the title of an activity that the analysis cut it", async ({ page }) => {
+    await page.route("**/uml/f/*.js", async (route) => {
+      const body = fs.readFileSync(new URL(route.request().url()), "utf8");
+      await route.fulfill({ contentType: "text/javascript", body: body.replaceAll('"truncated":false', '"truncated":true') });
+    });
+    await open(page, "sample-app");
+    expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
+    await zoomToNode(page, box);
+    expect(await texts(page, box + " > g.activity > text.act-title")).toEqual(["act show(long) (incomplete)"]);
+  });
+
   test("shows the activity of an endpoint, selects its action, jumps from it and back", async ({ page }) => {
     const errors = await open(page, "sample-app");
     expect(await page.locator("#uml-flow-mode").inputValue()).toBe("activity");

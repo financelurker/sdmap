@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `SdmapJavaFlow` follows an object or a lambda 20 callers up instead of
+  five. Texts are followed five levels as before.
+
+
 ### Added
 
 - `SdmapJavaFlow.Texts.sites/3` takes a parsed method and also gives the

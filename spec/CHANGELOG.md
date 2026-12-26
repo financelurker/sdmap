@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- `truncated` of a `control_flow`: the number of nodes after which a graph
+  is cut is that of the analyzer (Java 5,000, BEAM 500), not always 500.
+  The schemas do not change.
 - The build also derives `calls` of an `exposes`, `listens` or `handles`
   link from the objects that the code behind the entry makes and hands
   over (`send(new PdfPort())`), not only from `beans`. The model and the
