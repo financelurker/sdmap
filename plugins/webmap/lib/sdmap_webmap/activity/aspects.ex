@@ -39,7 +39,8 @@ defmodule SdmapWebmap.Activity.Aspects do
           contracts: %{String.t() => [entry()]},
           offered: %{String.t() => [String.t()]},
           callbacks: %{String.t() => [Aspects.callbacks()]},
-          leaving: %{{String.t(), String.t()} => [list()]}
+          leaving: %{{String.t(), String.t()} => [list()]},
+          stopping: boolean()
         }
 
   @typedoc "One frame, as `SdmapUml.Aspects` describes a link."
@@ -55,7 +56,7 @@ defmodule SdmapWebmap.Activity.Aspects do
     intercepts = for %SdmapSdk.Link{type: "intercepts"} = l <- links, do: l
 
     if intercepts == [] do
-      %{methods: %{}, contracts: %{}, offered: %{}, callbacks: %{}, leaving: %{}}
+      %{methods: %{}, contracts: %{}, offered: %{}, callbacks: %{}, leaving: %{}, stopping: false}
     else
       build(intercepts, links, by_id)
     end
@@ -95,7 +96,8 @@ defmodule SdmapWebmap.Activity.Aspects do
       contracts: contracts,
       offered: offered,
       callbacks: Aspects.callbacks(by_id, links),
-      leaving: leaving_frames(intercepts, links, by_id, places)
+      leaving: leaving_frames(intercepts, links, by_id, places),
+      stopping: Enum.any?(intercepts, &(&1.attributes["proceeds"] == "never"))
     }
   end
 
@@ -140,16 +142,31 @@ defmodule SdmapWebmap.Activity.Aspects do
 
   @doc """
   The frames around a call of `callee` from code of the class `caller`,
-  outermost first. Only what the call passes is there
+  outermost first, and whether the code they stand for lets it run
+  (`SdmapSdk.Aspect.Index.runs/1`). Only what the call passes is there
   (`SdmapSdk.Aspect.Index.passes?/3`): a call from the same class does not
   pass a proxy. The callbacks of the callee's accesses come last.
   """
-  @spec call(t(), String.t(), String.t() | nil, String.t() | nil) :: [list()]
+  @spec call(t(), String.t(), String.t() | nil, String.t() | nil) :: {[list()], Index.runs()}
   def call(index, callee, callee_class, caller_class) do
-    (index.methods
-     |> Map.get(callee, [])
-     |> Enum.filter(&Index.passes?(&1.link, caller_class, callee_class))
-     |> frames()) ++ callbacks(index, callee)
+    entries = passed(index, callee, callee_class, caller_class)
+    {_links, runs} = entries |> Enum.map(& &1.link) |> Index.runs()
+    {frames(entries) ++ callbacks(index, callee), runs}
+  end
+
+  defp passed(index, callee, callee_class, caller_class) do
+    index.methods
+    |> Map.get(callee, [])
+    |> Enum.filter(&Index.passes?(&1.link, caller_class, callee_class))
+  end
+
+  @doc "Whether what intercepts a call (as in `call/4`) never lets it run."
+  @spec stopped?(t(), String.t(), String.t() | nil, String.t() | nil) :: boolean()
+  def stopped?(%{stopping: false}, _callee, _callee_class, _caller_class), do: false
+
+  def stopped?(index, callee, callee_class, caller_class) do
+    links = for e <- passed(index, callee, callee_class, caller_class), do: e.link
+    links != [] and match?({_, :never}, Index.runs(links))
   end
 
   @doc "The callback frames round a call of a method, as JSON, or `[]`."

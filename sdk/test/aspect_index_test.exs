@@ -337,6 +337,53 @@ defmodule SdmapSdk.Aspect.IndexTest do
     assert Index.passes?(pipeline, f.order.id, f.order.id)
   end
 
+  describe "runs/1" do
+    defp ran(links) do
+      {runs, place} = links |> Enum.map(&advice/1) |> Index.runs()
+      {Map.new(runs, fn {l, runs} -> {l.from, runs} end), place}
+    end
+
+    defp advice({from, opts}), do: Aspect.intercepts(from, "place", [phase: "around"] ++ opts)
+
+    test "all run where all proceed, code for a failure only may" do
+      assert ran([]) == {%{}, :always}
+      assert ran([{"a", order: 1}, {"b", []}]) == {%{"a" => :always, "b" => :always}, :always}
+      assert ran([{"a", heuristic: true}]) == {%{"a" => :possible}, :always}
+
+      failing = Aspect.intercepts("a", "place", phase: "after_throwing")
+      assert {[{^failing, :possible}], :always} = Index.runs([failing])
+    end
+
+    test "nothing runs behind code that never proceeds" do
+      links = [{"a", order: 1}, {"b", order: 2, proceeds: "never"}, {"c", order: 3}]
+      assert ran(links) == {%{"a" => :always, "b" => :always, "c" => :never}, :never}
+    end
+
+    test "what is behind code that may proceed, or may run itself, is possible" do
+      possible = {%{"a" => :always, "b" => :possible}, :possible}
+      assert ran([{"a", order: 1, proceeds: "possible"}, {"b", order: 2}]) == possible
+
+      assert ran([{"a", order: 1, proceeds: "never", heuristic: true}, {"b", order: 2}]) ==
+               {%{"a" => :possible, "b" => :possible}, :possible}
+    end
+
+    test "of two at the same place in the order, either may be outside" do
+      assert ran([{"a", proceeds: "never"}, {"b", []}]) ==
+               {%{"a" => :always, "b" => :possible}, :never}
+
+      assert ran([{"a", []}, {"b", proceeds: "never"}]) ==
+               {%{"a" => :possible, "b" => :always}, :never}
+    end
+
+    test "code after a return may not run where code inside throws" do
+      after_return = Aspect.intercepts("a", "place", phase: "after_returning", order: 1)
+      throws = Aspect.intercepts("b", "place", phase: "before", order: 2, proceeds: "never")
+
+      assert {[{^after_return, :possible}, {^throws, :always}], :never} =
+               Index.runs([throws, after_return])
+    end
+  end
+
   test "the order of the links does not change the result" do
     f = fixture()
     links = [link(f, f.pkg.id, scope: @spring), link(f, f.order.id) | f.represents]

@@ -39,6 +39,12 @@ defmodule SdmapSpring.Aop do
   called. So in a class with a selected method, others are possible where
   only a `bean()` rules them out.
 
+  Whether an advice goes on to the method (`proceeds`) comes from its code
+  (`SdmapJavaFlow.Reaching`): `@Around` advice calls `proceed()` always,
+  possibly or never, and `@Before` advice that always throws never does.
+  `@AfterReturning` advice is not linked where the method never returns, or
+  never returns what the advice takes (`returning`).
+
   Warnings: `unresolved_pointcut` for a pointcut that does not parse, or
   that needs `cflow`, `if()` or another designator that Spring AOP does
   not support (nothing is linked: Spring never runs the advice), or that
@@ -52,7 +58,7 @@ defmodule SdmapSpring.Aop do
 
   alias SdmapAspectJ.Pointcut
   alias SdmapJavaArchive.{ClassFile, Descriptor}
-  alias SdmapJavaFlow.Types
+  alias SdmapJavaFlow.{Reaching, Types}
   alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
   alias SdmapSdk.Aspect.Index
   alias SdmapSpring.{Aspects, Beans, Java, WebAspects}
@@ -69,6 +75,7 @@ defmodule SdmapSpring.Aop do
   }
   @join_points ~w(org.aspectj.lang.JoinPoint org.aspectj.lang.ProceedingJoinPoint
                   org.aspectj.lang.JoinPoint$StaticPart)
+  @proceeding "org.aspectj.lang.ProceedingJoinPoint"
   @order "org.springframework.core.annotation.Order"
   @unsupported_types [
     "org.springframework.aop.Advisor",
@@ -232,9 +239,12 @@ defmodule SdmapSpring.Aop do
       |> Enum.split_with(&is_map_key(&1, :pointcut))
 
     types = Types.new(java)
+    advices = proceeds(java, types, advices)
     throws? = Enum.any?(advices, &Pointcut.uses?(&1.pointcut, :throws))
     throws = if throws?, do: &throws(read, &1), else: fn _ -> %{} end
-    targets = targets(java, beans, aspect_keys, setup, throws)
+    returned? = Enum.any?(advices, &(&1.phase == "after_returning"))
+    fails? = if returned?, do: &(not Reaching.returns?(&1)), else: fn _ -> false end
+    targets = targets(java, beans, aspect_keys, setup, {throws, fails?})
     packages = packages(java, targets, setup)
     lookup = &Types.get(types, &1)
 
@@ -267,9 +277,40 @@ defmodule SdmapSpring.Aop do
           phase: phase,
           expression: expression(a),
           order: order(java, aspect),
+          returning: Java.string(a, "returning"),
           scope: scope(aspect, class, m, a)
         }
   end
+
+  # The advice with `proceeds`: what its code says about going on to the
+  # method it intercepts, or `nil` if it always does.
+  defp proceeds(java, types, advices) do
+    asked =
+      for %{phase: "around", method: m} <- advices,
+          index = Enum.find_index(parameter_types(m), &(&1 == @proceeding)),
+          index != nil,
+          uniq: true,
+          do: {m, index}
+
+    around =
+      java
+      |> Reaching.parameters(types, asked, &String.starts_with?(&1, @proceeding <> "#proceed("))
+      |> Map.new(fn {{id, _}, outcome} -> {id, outcome} end)
+
+    for advice <- advices, do: Map.put(advice, :proceeds, proceeds(advice, around))
+  end
+
+  defp proceeds(%{phase: "around", method: m}, around) do
+    case Map.get(around, m.id, :never) do
+      :always -> nil
+      outcome -> Atom.to_string(outcome)
+    end
+  end
+
+  defp proceeds(%{phase: "before", method: m}, _around),
+    do: if(Reaching.returns?(m), do: nil, else: "never")
+
+  defp proceeds(_advice, _around), do: nil
 
   # Where a pointcut stands: named ones are looked up from the aspect.
   defp scope(aspect, class, method, annotation) do
@@ -381,7 +422,7 @@ defmodule SdmapSpring.Aop do
 
   # The methods that the proxy reaches, as join points, by class; `whole`
   # tells whether a link to the class stands for exactly these.
-  defp targets(java, beans, aspect_keys, setup, throws) do
+  defp targets(java, beans, aspect_keys, setup, {throws, fails?}) do
     index = Index.new(java.by_id, [])
 
     for class <- beans,
@@ -395,6 +436,7 @@ defmodule SdmapSpring.Aop do
         class: class,
         bean: Beans.bean_name(java, class),
         methods: for(m <- methods, do: {m, join_point(m, throws)}),
+        failing: for(m <- methods, fails?.(m), into: MapSet.new(), do: m.id),
         whole: Aspects.covers?(index, class.id, Enum.map(methods, & &1.id), setup)
       }
     end
@@ -434,7 +476,12 @@ defmodule SdmapSpring.Aop do
   defp advice_links(java, advice, targets, packages, lookup, setup) do
     case Pointcut.unsupported(advice.pointcut) do
       [] ->
-        selected = for t <- targets, s = select(advice.pointcut, t, lookup), do: s
+        selected =
+          for t <- targets,
+              {_, outcomes} <- [select(advice.pointcut, t, lookup)],
+              outcomes = returning(advice, t, outcomes, lookup),
+              outcomes != [],
+              do: {t, outcomes}
 
         possible = for {_, o} <- selected, {_, {:maybe, reason}} <- o, uniq: true, do: reason
         unresolved = for {_, o} <- selected, {_, {:unresolved, r}} <- o, uniq: true, do: r
@@ -467,6 +514,29 @@ defmodule SdmapSpring.Aop do
         {target, selected}
     end
   end
+
+  # The outcomes for `@AfterReturning` advice: only of methods that return,
+  # and that may return what the advice takes.
+  defp returning(%{phase: "after_returning"} = advice, target, outcomes, lookup) do
+    for {m, o} <- outcomes,
+        m.id not in target.failing,
+        returned = returned(advice, m, lookup),
+        returned != :no,
+        do: {m, if(returned == :yes, do: o, else: possibly(o))}
+  end
+
+  defp returning(_advice, _target, outcomes, _lookup), do: outcomes
+
+  defp returned(%{returning: name}, _method, _lookup) when name in [nil, ""], do: :yes
+
+  defp returned(%{returning: name, scope: %{bindings: %{} = bindings}}, method, lookup)
+       when is_map_key(bindings, name),
+       do: Pointcut.returned(bindings[name], elem(signature(method), 1), lookup)
+
+  defp returned(_advice, _method, _lookup), do: :maybe
+
+  defp possibly(:yes), do: :maybe
+  defp possibly(outcome), do: outcome
 
   defp outcomes(pointcut, target, bean, lookup) do
     reduced = Pointcut.on_class(pointcut, target.class.key, bean, lookup)
@@ -560,6 +630,7 @@ defmodule SdmapSpring.Aop do
       pattern: advice.expression,
       order: advice.order,
       heuristic: opts[:heuristic] || setup.heuristic,
+      proceeds: advice.proceeds,
       scope: opts[:scope]
     )
   end

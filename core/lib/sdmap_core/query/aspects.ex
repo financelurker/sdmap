@@ -74,22 +74,56 @@ defmodule SdmapCore.Query.Aspects do
   call goes through (`clients`), then those to the contract with
   `side: "out"` (`SdmapSdk.Aspect.Index.outgoing/2`). Each is a step along its `intercepts` link to the
   code that runs (a method, or an interceptor's component), not by
-  dispatch.
+  dispatch. `runs/1` tells whether a step surely runs.
   """
   @spec around([step()], Element.t(), access()) :: [step()]
   def around(steps, from, access) do
     Enum.flat_map(steps, fn {link, target, _} = step ->
-      {first, later} =
-        link
-        |> interceptors(target, from, access)
-        |> Enum.split_with(&((&1.attributes["phase"] || "around") in ["before", "around"]))
-
-      running(first, access) ++ [step] ++ running(later, access)
+      case interceptors(link, target, from, access) do
+        [] -> [step]
+        links -> framed(step, Resolver.runs(links), access)
+      end
     end)
   end
 
-  defp running(links, access),
-    do: for(l <- links, code = access.element.(l.from), code != nil, do: {l, code, false})
+  defp framed({link, target, dispatch}, {links, place}, access) do
+    {first, later} =
+      Enum.split_with(
+        links,
+        &((elem(&1, 0).attributes["phase"] || "around") in ["before", "around"])
+      )
+
+    interceptions(first, access) ++
+      [{marked(link, place), target, dispatch}] ++ interceptions(later, access)
+  end
+
+  defp interceptions(links, access) do
+    for {l, runs} <- links,
+        code = access.element.(l.from),
+        code != nil,
+        do: {marked(l, runs), code, false}
+  end
+
+  # The link of a step that may not run says so in the attribute `runs`,
+  # which only the steps of a chain have, not the map.
+  defp marked(link, :always), do: link
+
+  defp marked(link, runs),
+    do: %{link | attributes: Map.put(link.attributes, "runs", Atom.to_string(runs))}
+
+  @doc """
+  Whether a step along `link` runs, as `around/3` found it: `:never` or
+  `:possible` where code that intercepts it does not (always) go on to it,
+  or for code that itself may not run, else `:always`.
+  """
+  @spec runs(Link.t()) :: Resolver.runs()
+  def runs(%Link{attributes: %{"runs" => "never"}}), do: :never
+  def runs(%Link{attributes: %{"runs" => "possible"}}), do: :possible
+  def runs(%Link{}), do: :always
+
+  @doc "The steps without those that never run (`runs/1`)."
+  @spec running([step()]) :: [step()]
+  def running(steps), do: Enum.reject(steps, fn {link, _, _} -> runs(link) == :never end)
 
   @doc """
   The `intercepts` links that run where a step along `link` from `from`

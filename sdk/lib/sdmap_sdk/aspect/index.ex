@@ -298,11 +298,74 @@ defmodule SdmapSdk.Aspect.Index do
   def outside_in(links) do
     links
     |> Enum.uniq()
-    |> Enum.sort_by(fn l ->
-      order = l.attributes["order"]
-      {@stages[stage(l)], if(is_integer(order), do: {0, order}, else: {1, 0}), Link.sort_key(l)}
-    end)
+    |> Enum.sort_by(&{rank(&1), Link.sort_key(&1)})
   end
+
+  defp rank(link) do
+    order = link.attributes["order"]
+    {@stages[stage(link)], if(is_integer(order), do: {0, order}, else: {1, 0})}
+  end
+
+  @typedoc "Whether something runs: surely, possibly or never."
+  @type runs :: :always | :possible | :never
+
+  @doc """
+  Whether the code of each of the `links` that apply at one place runs
+  there, from the outside in, and whether the place itself does (rule 7 of
+  the specification's "Following a chain"): what is behind code that does
+  not always proceed (`proceeds`) may not run. Code with `heuristic`, and
+  code that runs only on a failure, may run.
+  """
+  @spec runs([Link.t()]) :: {[{Link.t(), runs()}], runs()}
+  def runs(links) do
+    ranks = links |> outside_in() |> Enum.chunk_by(&rank/1)
+
+    # Whether code further inside always throws, before the place.
+    {ranks, _throws?} =
+      ranks
+      |> Enum.reverse()
+      |> Enum.map_reduce(false, fn links, inside? ->
+        {{links, inside?}, inside? or Enum.any?(links, &throws?/1)}
+      end)
+
+    {runs, place} =
+      ranks
+      |> Enum.reverse()
+      |> Enum.map_reduce(:always, &runs_in/2)
+
+    {Enum.concat(runs), place}
+  end
+
+  # The same for the links of one rank, behind what decides `outer`;
+  # `throws?` tells whether code further inside always throws.
+  defp runs_in({links, throws?}, outer) do
+    goes_on = for l <- links, do: goes_on(l, weakest([outer, certainty(l)]))
+    skipping = Enum.count(goes_on, &(&1 != :always))
+
+    runs =
+      for {l, own} <- Enum.zip(links, goes_on) do
+        # Either of two of the same rank may be the outer one.
+        beside? = skipping > if(own == :always, do: 0, else: 1)
+        past? = throws? and l.attributes["phase"] == "after_returning"
+        unsure = if beside? or past?, do: :possible, else: :always
+        {l, weakest([outer, certainty(l), unsure])}
+      end
+
+    {runs, weakest([outer | goes_on])}
+  end
+
+  defp certainty(%Link{attributes: a}),
+    do: if(a["heuristic"] || a["phase"] == "after_throwing", do: :possible, else: :always)
+
+  # Whether what is inside runs, as far as code that runs `runs` decides.
+  defp goes_on(%Link{attributes: %{"proceeds" => "never"}}, :always), do: :never
+  defp goes_on(%Link{attributes: %{"proceeds" => _}}, _runs), do: :possible
+  defp goes_on(_link, _runs), do: :always
+
+  defp throws?(%Link{attributes: a}), do: a["phase"] == "before" and a["proceeds"] == "never"
+
+  defp weakest(outcomes),
+    do: Enum.find([:never, :possible], :always, &(&1 in outcomes))
 
   @doc """
   Whether a call passes an `intercepts` link: a call from code of the

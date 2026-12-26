@@ -35,4 +35,20 @@ defmodule SdmapUml.AspectsTest do
              ["Check (possible)", "code", "pre before · post after"]
            ]
   end
+
+  test "a frame says what code that does not always proceed lets run" do
+    outer = %{"phase" => "around", "order" => 1}
+    inner = %{"phase" => "before", "order" => 2}
+
+    assert labels([{"m", Map.put(outer, "proceeds", "never")}, {"n", inner}]) == [
+             ["Check", "code", "post (never runs) before · pre around, never proceeds"]
+           ]
+
+    assert labels([
+             {"m", Map.put(outer, "proceeds", "possible")},
+             {"n", Map.put(inner, "heuristic", true)}
+           ]) == [
+             ["Check", "code", "post (possible) before · pre around, may not proceed"]
+           ]
+  end
 end

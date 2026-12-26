@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query chain`, `impact` and `path` follow whether code that intercepts a
+  place goes on to it (`proceeds`): what is behind it is possible, or does
+  not happen. Effects of code whose `intercepts` link is `heuristic` are
+  possible, too.
+
 - `SdmapCore.Query.Flow` follows a `throw` to its handler: a branch that
   throws what the method itself catches no longer ends in an exception, and
   a step after a check that may end the program depends on the check.

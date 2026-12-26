@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Reaching`: whether a method makes a call on an object that
+  it is given always, possibly or never, also in lambdas and in methods
+  that it hands the object to; and whether a method can end normally.
+
 - `SdmapJavaFlow.Types`: what the code tells about each type: super types,
   sub-types, annotations with the inherited ones, and declared methods.
 - `SdmapJavaFlow.Texts.once/3`: what an analyzer works out once per

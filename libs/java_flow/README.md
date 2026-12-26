@@ -33,6 +33,9 @@ whether that is sure.
 `SdmapJavaFlow.Types` tells the super types, sub-types, annotations and
 methods of each type.
 
+`SdmapJavaFlow.Reaching` tells whether a method makes a call on an object
+that it is given: always, possibly or never.
+
 `SdmapJavaFlow.Texts` follows texts in the same ways, such as a URL, a
 statement or a path, and puts together the parts that other methods
 decide. It reads them from the class files, since the map keeps no long

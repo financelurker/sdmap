@@ -672,6 +672,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `proceeds` of an `intercepts` link (`possible` or `never`): whether the
+  code goes on to what it intercepts, where it does not always. "Following
+  a chain" says what runs behind it. Maps without it stay valid.
+
 - A value of a data flow may be an object of a known `class` that the
   method does not create itself, in `objects`. "Calls by reflection" tells
   which code such calls run.

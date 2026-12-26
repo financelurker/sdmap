@@ -474,14 +474,18 @@ defmodule SdmapWebmap.Activity do
   for the others instead (`SdmapReach.others/2`), without those that a
   contract of its own has too, such as a message both carry. The activity
   of a method of that application leaves them out.
+
+  A call that never runs, as `stopped?` tells by the ids of the calling
+  and the called method, has no effects.
   """
   @spec effects(
           [SdmapSdk.Link.t()],
           %{String.t() => SdmapSdk.Element.t()},
           %{String.t() => [SdmapSdk.Element.t()]},
-          %{{String.t(), String.t()} => [String.t()]}
+          %{{String.t(), String.t()} => [String.t()]},
+          (String.t(), String.t() -> boolean())
         ) :: effects()
-  def effects(links, by_id, implementations, reached \\ %{}) do
+  def effects(links, by_id, implementations, reached \\ %{}, stopped? \\ fn _, _ -> false end) do
     carried = carried(links, by_id)
     served = served(links, by_id, carried)
 
@@ -523,6 +527,7 @@ defmodule SdmapWebmap.Activity do
         calls =
           for %{type: "calls", from: f} = l <- links,
               to <- called(l, by_id, implementations, reached),
+              not stopped?.(f, to),
               do: {f, to}
 
         callbacks = callback_edges(callbacks)
@@ -1080,32 +1085,59 @@ defmodule SdmapWebmap.Activity do
     case Map.get(env, :aspects) do
       %{methods: m, contracts: c} = index
       when map_size(m) > 0 or map_size(c) > 0 or map_size(index.leaving) > 0 ->
-        own = Aspects.own(index, method.id)
-        effects = leaving_frames(activity, method, index, env, requests)
-        nodes = call_frames(activity, method, index, env, requests)
+        calls = calls(activity, method, index, env, requests)
 
-        aspects = %{"own" => own, "nodes" => nodes}
-        aspects = if effects == [], do: aspects, else: Map.put(aspects, "effects", effects)
-
-        if own == [] and nodes == [] and effects == [],
-          do: activity,
-          else: Map.put(activity, "aspects", aspects)
+        framed(
+          marked(activity, calls),
+          Aspects.own(index, method.id),
+          for({i, [_ | _] = frames, _runs} <- calls, do: [i, frames]),
+          leaving_frames(activity, method, index, env, requests)
+        )
 
       _ ->
         activity
     end
   end
 
-  # A call that makes a request (see `request/3`) is no call of its
-  # handler's method: its frames are those of what it leaves by.
-  defp call_frames(activity, method, index, env, requests) do
+  defp framed(activity, [], [], []), do: activity
+
+  defp framed(activity, own, nodes, effects) do
+    aspects = %{"own" => own, "nodes" => nodes}
+    aspects = if effects == [], do: aspects, else: Map.put(aspects, "effects", effects)
+    Map.put(activity, "aspects", aspects)
+  end
+
+  # A call that what intercepts it does not (always) let run says so, and
+  # one that never runs has no effects.
+  defp marked(activity, calls) do
+    runs = for {i, _frames, runs} <- calls, runs != :always, into: %{}, do: {i, runs}
+
+    Map.update!(activity, "nodes", fn nodes ->
+      nodes |> Enum.with_index() |> Enum.map(fn {node, i} -> mark(node, runs[i]) end)
+    end)
+  end
+
+  defp mark(node, nil), do: node
+
+  defp mark(node, runs) do
+    node = List.update_at(node, 2, &(&1 <> SdmapUml.Aspects.mark(runs)))
+    if runs == :never, do: List.update_at(node, 6, &without_effects/1), else: node
+  end
+
+  defp without_effects([_, _ | _] = info), do: List.replace_at(info, 1, [])
+  defp without_effects(info), do: info
+
+  # The calls that something may intercept, with their frames. A call that
+  # makes a request (see `request/3`) is no call of its handler's method:
+  # its frames are those of what it leaves by.
+  defp calls(activity, method, index, env, requests) do
     for {[kind, _line, _text, target | _], i} <- Enum.with_index(activity["nodes"]),
         kind == "action" and is_integer(target) and not MapSet.member?(requests, i),
         callee = env.ids[target],
-        callee != nil,
-        frames = Aspects.call(index, callee, parent_of(callee, env), method.parent),
-        frames != [],
-        do: [i, frames]
+        callee != nil do
+      {frames, runs} = Aspects.call(index, callee, parent_of(callee, env), method.parent)
+      {i, frames, runs}
+    end
   end
 
   # The frames of the direct effects of the activity and of its calls

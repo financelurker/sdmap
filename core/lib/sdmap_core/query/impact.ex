@@ -99,8 +99,9 @@ defmodule SdmapCore.Query.Impact do
   the methods that make it (`via`, in the order found), the contract it
   lies behind (`through`: the last request, message or data it was
   reached across, or nil), whether it may happen only by dispatch, in
-  code that intercepts a place only where it fails (`phase:
-  after_throwing`) or through a `matches` link (`possible`) and, for a request or a message,
+  code or behind code that intercepts a place and may not run or not go on
+  (`SdmapCore.Query.Aspects.runs/1`), or through a `matches` link
+  (`possible`) and, for a request or a message,
   whether a method of the map receives it (`received`; `true` for other
   links). `later` says that an effect behind `through` does not happen
   while its sender waits, as the `listens` link of the method that

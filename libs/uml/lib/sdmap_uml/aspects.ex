@@ -16,9 +16,13 @@ defmodule SdmapUml.Aspects do
   A frame has a label, which names the code that runs (`«concern»` for an
   interceptor that a framework provides, `Class.method` for code), a
   kind (`"framework"` or `"code"`) and a detail: its phase and the
-  settings of the link, such as `around · propagation requires_new`. Where
-  only the run decides whether the code intercepts (a `heuristic` link), the
-  label says so: `AuditAspect.check (possible)`.
+  settings of the link, such as `around · propagation requires_new`, with
+  whether it goes on to what it intercepts, if not always (`never
+  proceeds`, `may not proceed`). Where only the run decides whether the
+  code intercepts (a `heuristic` link), or code outside it may not go on,
+  the label says so: `AuditAspect.check (possible)`; behind code that never
+  goes on, `AuditAspect.check (never runs)`. `mark/1` says the same of the
+  place itself.
 
   Methods of one class that intercept the same place with the same stage,
   mechanism and pattern (such as `preHandle` and `afterCompletion` of a
@@ -39,13 +43,14 @@ defmodule SdmapUml.Aspects do
 
   @typedoc """
   One `intercepts` link as a frame: the link, the class (id and name) and
-  method name of the code that runs, if it is a method, and the frame as
-  `[label, kind, detail]`.
+  method name of the code that runs, if it is a method, whether that code
+  runs, and the frame as `[label, kind, detail]`.
   """
   @type entry :: %{
           link: Link.t(),
           class: {String.t(), String.t()} | nil,
           method: String.t() | nil,
+          runs: Index.runs(),
           json: [String.t()]
         }
 
@@ -73,12 +78,40 @@ defmodule SdmapUml.Aspects do
           {"?", nil, nil}
       end
 
-    detail = [phase(a) | settings(a)] |> Enum.join(" · ")
-    json = [label <> possible(a), (framework? && "framework") || "code", detail]
-    %{link: link, class: class, method: method, json: json}
+    detail = [phase(a) | proceeds(a) ++ settings(a)] |> Enum.join(" · ")
+    runs = if a["heuristic"], do: :possible, else: :always
+    json = [label <> mark(runs), (framework? && "framework") || "code", detail]
+    %{link: link, class: class, method: method, runs: runs, json: json}
   end
 
-  defp possible(attributes), do: if(attributes["heuristic"] == true, do: " (possible)", else: "")
+  @doc "What a diagram adds to the name of something that does not surely run."
+  @spec mark(Index.runs()) :: String.t()
+  def mark(:always), do: ""
+  def mark(:possible), do: " (possible)"
+  def mark(:never), do: " (never runs)"
+
+  defp proceeds(%{"proceeds" => "never"}), do: ["never proceeds"]
+  defp proceeds(%{"proceeds" => "possible"}), do: ["may not proceed"]
+  defp proceeds(_attributes), do: []
+
+  # An entry behind the others of its place. Code that runs only on a
+  # failure says so with its phase.
+  defp behind(entry, runs) do
+    failing? = runs == :possible and phase(entry.link.attributes) == "after_throwing"
+
+    if runs == entry.runs or failing?,
+      do: entry,
+      else: %{
+        entry
+        | runs: runs,
+          json:
+            List.update_at(
+              entry.json,
+              0,
+              &(String.replace_suffix(&1, mark(entry.runs), "") <> mark(runs))
+            )
+      }
+  end
 
   @doc "Whether an element is an interceptor that a framework provides."
   @spec framework?(SdmapSdk.Element.t() | nil) :: boolean()
@@ -99,7 +132,8 @@ defmodule SdmapUml.Aspects do
 
   # The settings of a link: its pattern, and the values of the attributes
   # named after a framework or concern, in the order of their names.
-  @known ~w(phase mechanism binding side event order global heuristic pattern scope stage)
+  @known ~w(phase mechanism binding side event order global heuristic pattern proceeds scope
+             stage)
   defp settings(a) do
     pattern = if a["pattern"], do: [a["pattern"]], else: []
 
@@ -123,10 +157,10 @@ defmodule SdmapUml.Aspects do
   def frames(entries) do
     by_link = Map.new(entries, &{&1.link, &1})
 
-    by_link
-    |> Map.keys()
-    |> Index.outside_in()
-    |> Enum.map(&by_link[&1])
+    {runs, _place} = by_link |> Map.keys() |> Index.runs()
+
+    runs
+    |> Enum.map(fn {link, runs} -> behind(by_link[link], runs) end)
     |> Enum.uniq_by(&{&1.link.from, &1.json})
     |> merge()
   end
@@ -162,11 +196,14 @@ defmodule SdmapUml.Aspects do
 
   defp merged(%{class: {_, class}, json: [_, kind, _], link: %{attributes: a}}, all) do
     all = Enum.sort_by(all, &{Map.get(@phases, phase(&1.link.attributes), 9), &1.json})
-    label = if Enum.all?(all, &(possible(&1.link.attributes) != "")), do: possible(a), else: ""
+    runs = all |> Enum.map(& &1.runs) |> Enum.uniq()
+    label = if match?([_], runs), do: mark(hd(runs)), else: ""
 
     phases =
-      for %{method: method, link: %{attributes: a}} <- all,
-          do: method <> if(label == "", do: possible(a), else: "") <> " " <> phase(a)
+      for %{method: method, link: %{attributes: a}} = e <- all do
+        mark = if label == "", do: mark(e.runs), else: ""
+        Enum.join([method <> mark <> " " <> phase(a) | proceeds(a)], ", ")
+      end
 
     %{json: [class <> label, kind, Enum.join(phases ++ settings(a), " · ")], entries: all}
   end

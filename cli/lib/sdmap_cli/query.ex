@@ -81,7 +81,7 @@ defmodule SdmapCli.Query do
 
   alias SdmapCli.Query.Impact, as: ImpactOutput
   alias SdmapCore.Query
-  alias SdmapCore.Query.{Dispatched, Flow, Index}
+  alias SdmapCore.Query.{Aspects, Dispatched, Flow, Index}
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.CanonicalJson
 
@@ -882,6 +882,7 @@ defmodule SdmapCli.Query do
     note =
       if(step.dispatch, do: ["(by dispatch)"], else: []) ++
         intercept_note(step.link) ++
+        runs_note(step.link) ++
         cond do
           step.seen -> ["(shown above)"]
           step.ends -> ["(ends the chain)"]
@@ -1016,10 +1017,31 @@ defmodule SdmapCli.Query do
     phase = a["phase"] || "around"
     only = if phase == "after_throwing", do: ", only on failure", else: ""
     sure = if a["heuristic"], do: ", heuristic", else: ""
-    ["(#{SdmapSdk.Aspect.Index.stage(link)}, #{phase}#{only}#{sure})"]
+
+    on =
+      case a["proceeds"] do
+        "never" -> ", never proceeds"
+        "possible" -> ", may not proceed"
+        nil -> ""
+      end
+
+    ["(#{SdmapSdk.Aspect.Index.stage(link)}, #{phase}#{only}#{sure}#{on})"]
   end
 
   defp intercept_note(_link), do: []
+
+  # Whether a step runs behind the code that intercepts it; `intercept_note/1`
+  # says what only the link itself leaves open.
+  defp runs_note(link) do
+    a = link.attributes
+    noted? = a["heuristic"] == true or a["phase"] == "after_throwing"
+
+    case Aspects.runs(link) do
+      :never -> ["(never runs)"]
+      :possible when link.type != "intercepts" or not noted? -> ["(possible)"]
+      _ -> []
+    end
+  end
 
   # The mechanism, events, binding, pattern and order of an intercepts link.
   defp settings(%Link{attributes: a} = link) do

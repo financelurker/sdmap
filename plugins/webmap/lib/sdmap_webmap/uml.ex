@@ -707,7 +707,8 @@ defmodule SdmapWebmap.Uml do
           full_links,
           ctx.by_id,
           implementations,
-          ctx.reached
+          ctx.reached,
+          &Activity.Aspects.stopped?(ctx.aspects, &2, parent(&2, ctx), parent(&1, ctx))
         ),
       offered: Activity.offered(full_links, ctx.by_id),
       aspects: ctx.aspects,
@@ -1469,8 +1470,9 @@ defmodule SdmapWebmap.Uml do
   # something intercepts, holds the frames of its sequence diagram (see
   # `SdmapWebmap.Activity.Aspects`): `own`, those round the whole flow, and
   # `calls`, `[method, frames]` for each method it calls with any, by
-  # number. Left out where there are none, so maps without cross-cutting
-  # behaviour stay as they were.
+  # number, with a mark (`[method, frames, mark]`) if what intercepts the
+  # method does not always let it run. Left out where there are none, so
+  # maps without cross-cutting behaviour stay as they were.
   defp with_aspects(json, %SdmapSdk.Element{type: "function"} = e, calls, ctx) do
     index = ctx.aspects
     own = Activity.Aspects.own(index, e.id)
@@ -1485,9 +1487,10 @@ defmodule SdmapWebmap.Uml do
 
     framed =
       for {n, callee} <- Enum.sort(called),
-          frames = Activity.Aspects.call(index, callee, parent(callee, ctx), e.parent),
-          frames != [],
-          do: [n, frames]
+          {[_ | _] = frames, runs} <- [
+            Activity.Aspects.call(index, callee, parent(callee, ctx), e.parent)
+          ],
+          do: if(runs == :always, do: [n, frames], else: [n, frames, SdmapUml.Aspects.mark(runs)])
 
     if own == [] and framed == [],
       do: json,

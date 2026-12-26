@@ -1991,7 +1991,11 @@ A chain of interactions is followed like this:
    `order`, then by element id; `before` and `around` before the place, the others after
    it, `after_throwing` only if it fails. Their code is followed like any
    other. With `mechanism: proxy`, this holds only for a call from another
-   class.
+   class. Behind code with `proceeds: never`, neither the place nor the
+   code further inside runs; with `proceeds: possible`, or where the code
+   with `proceeds` is itself `heuristic`, they may run. Of two at the same
+   `stage` and `order`, either may be the outer one, so each only may run
+   where the other does not always proceed.
 8. Where code `reads` or `writes` data with a `lifecycle`, the callbacks
    of each entity it names run there: the `from` of each `intercepts`
    link with `mechanism: callback` to that entity's class whose `event`
@@ -2151,6 +2155,12 @@ Further attributes of the link:
 - `global: true`: as `binding: global`; kept for maps that use it alone.
 - `heuristic: true`: the analyzer cannot tell statically whether it runs,
   such as for a pointcut that depends on the values passed.
+- `proceeds`: whether the code goes on to what it intercepts, where it does
+  not always: `never` (an `@Around` method without `proceed()`, a
+  `@Before` method that always throws) or `possible` (it does so under a
+  condition, or the analyzer cannot tell). Code that only checks something
+  and throws where that fails has no `proceeds`. For `phase` `before` or
+  `around`.
 - `scope`: with `to` a container, which of the methods within it the
   link stands for. It names one or both of:
   - `represented_by` (with `to` an `artifact`, `library` or `namespace`):

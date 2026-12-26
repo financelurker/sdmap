@@ -88,6 +88,10 @@ defmodule SdmapUml.Sequence do
   what intercepts the clients it goes through (`clients`), outside what
   intercepts the contract with `side: "out"`.
 
+  Where the code round a call does not always go on to it, the message
+  says so, such as `ship() (possible)`; a call that never runs has no
+  calls of its own, `ship() (never runs)`.
+
   A call of a method that reads or writes through the life of entity
   objects has, innermost, a frame of the callbacks that run there
   (`SdmapUml.Aspects.callbacks/3`): its note names the entities, the
@@ -739,11 +743,18 @@ defmodule SdmapUml.Sequence do
     if links == [] and callbacks == [] do
       {node, count}
     else
+      {_links, runs} = Index.runs(links)
+      {node, count} = if runs == :never, do: stopped(node, count), else: {node, count}
       {frames, count} = frames(links, depth, path, by_id, graph, count)
       {inner, count} = callback_frames(callbacks, depth, path, by_id, graph, count)
-      {Map.merge(node, %{frames: frames ++ inner, async: async?(links, by_id)}), count}
+
+      {Map.merge(node, %{frames: frames ++ inner, async: async?(links, by_id), runs: runs}),
+       count}
     end
   end
+
+  # A call that never runs, without the calls below it.
+  defp stopped(node, count), do: {%{node | calls: []}, count - size(node.calls)}
 
   # A dispatched call: one alternative per method it may reach, framed by
   # the callbacks of the called method.
@@ -798,6 +809,7 @@ defmodule SdmapUml.Sequence do
   defp advice(entries, depth, path, by_id, graph, count) do
     {acc, count} =
       entries
+      |> Enum.reject(&(&1.runs == :never))
       |> Enum.map(&by_id[&1.link.from])
       |> Enum.filter(&match?(%Element{type: "function"}, &1))
       |> Enum.reduce({[], count}, &advise(&1, depth, path, by_id, graph, &2))
@@ -884,7 +896,8 @@ defmodule SdmapUml.Sequence do
     graph = graph(element, calls, crossings, dispatches, builders, aspects)
     graph = entry_graph(graph, entry)
     {tree, cut?} = cut_tree(method, depth, by_id, graph)
-    {entry_frames, _} = entry_frames(element, method, depth, by_id, graph)
+    {entry_frames, runs} = entry_frames(element, method, depth, by_id, graph)
+    {tree, cut?} = if runs == :never, do: {[], false}, else: {tree, cut?}
     first = class_of(method, by_id)
 
     lifelines =
@@ -906,7 +919,7 @@ defmodule SdmapUml.Sequence do
           ids,
           by_id,
           [
-            "  p0->>#{ids[first]}: #{label(Signature.label(method))}"
+            "  p0->>#{ids[first]}: #{label(Signature.label(method) <> Aspects.mark(runs))}"
             | messages(tree, first, ids, by_id)
           ]
         ) ++
@@ -945,7 +958,8 @@ defmodule SdmapUml.Sequence do
     graph = graph(element, calls, crossings, dispatches, builders, aspects)
     graph = entry_graph(graph, entry)
     {tree, _cut?} = cut_tree(method, depth, by_id, graph)
-    {entry_frames, _} = entry_frames(element, method, depth, by_id, graph)
+    {entry_frames, runs} = entry_frames(element, method, depth, by_id, graph)
+    tree = if runs == :never, do: [], else: tree
     called = called([%{method: method, calls: tree, frames: entry_frames}])
     Enum.uniq_by([method | called], & &1.id)
   end
@@ -976,14 +990,16 @@ defmodule SdmapUml.Sequence do
   defp entry_graph(graph, _entry), do: graph
 
   # The frames round the whole diagram: what intercepts the entry method
-  # and the entry element (with side "in").
-  defp entry_frames(_element, _method, _depth, _by_id, {_, _, _, _, nil, _}), do: {[], 0}
+  # and the entry element (with side "in"), and whether they let it run.
+  defp entry_frames(_element, _method, _depth, _by_id, {_, _, _, _, nil, _}), do: {[], :always}
 
   defp entry_frames(element, method, depth, by_id, {_, _, _, _, aspects, _} = graph) do
     interceptors = interceptors(aspects)
     contract = element.id |> interceptors.() |> Enum.filter(&(&1.attributes["side"] == "in"))
     links = interceptors.(method.id) ++ contract
-    if links == [], do: {[], 0}, else: frames(links, depth, [method.id], by_id, graph, 0)
+    {_links, runs} = Index.runs(links)
+    {frames, _} = frames(links, depth, [method.id], by_id, graph, 0)
+    {frames, runs}
   end
 
   defp called(tree) do
@@ -1033,7 +1049,8 @@ defmodule SdmapUml.Sequence do
       call ->
         to = class_of(call.method, by_id)
         arrow = if Map.get(call, :async), do: "-)", else: arrow
-        line = "  #{ids[from]}#{arrow}#{ids[to]}: #{label(Signature.label(call.method))}"
+        text = Signature.label(call.method) <> Aspects.mark(Map.get(call, :runs, :always))
+        line = "  #{ids[from]}#{arrow}#{ids[to]}: #{label(text)}"
 
         inner =
           if call.recursion,

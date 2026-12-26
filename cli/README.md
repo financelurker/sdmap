@@ -247,7 +247,8 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   so does what it calls on `this`), a method of an object that
   the code hands to a library (`executor.execute(new Task())`), code
   that runs only where a place fails (such as the handler of an
-  exception) or a `matches` link leads to it, `(after commit)` or `(asynchronous)` if its listener runs after
+  exception), an aspect that may not run or may not go on to the method it
+  intercepts, or a `matches` link leads to it, `(after commit)` or `(asynchronous)` if its listener runs after
   the sender's transaction or outside the sender's thread (it may then
   happen later than what follows it in the list; in JSON, `later`; not
   if a listener that runs while the sender waits makes it too: those

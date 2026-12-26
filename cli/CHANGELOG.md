@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap query chain` marks a step behind code that does not always go on
+  to it as `(possible)` or `(never runs)`; `query aspects` tells where such
+  code sits (`may not proceed`, `never proceeds`).
+
 - `sdmap diagram sequence --view code` names the lifeline of a contract
   with its technology behind the name, `OrderPlaced (spring_event)`, as
   the default view does, also the contract the diagram starts at

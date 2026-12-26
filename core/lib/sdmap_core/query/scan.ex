@@ -294,7 +294,10 @@ defmodule SdmapCore.Query.Scan do
 
           owner ->
             access = %{
-              next: &steps(&1, &2, graph, for(step <- reads(&1, &2, graph), do: [step])),
+              next: fn element, home ->
+                reads = for step <- reads(element, home, graph), do: [step]
+                element |> steps(home, graph, reads) |> Aspects.running()
+              end,
               home: home,
               behind: &Reach.behind(&1, &2, fn id -> graph.by_id[id] end, graph.homes),
               element: &graph.by_id[&1],
@@ -434,7 +437,7 @@ defmodule SdmapCore.Query.Scan do
       home = behind(element, link, target, home, graph)
 
       at = {home, target.id}
-      seen = MapSet.member?(expanded, at)
+      seen = Aspects.runs(link) != :never and MapSet.member?(expanded, at)
 
       step = %{
         depth: depth,
@@ -446,7 +449,7 @@ defmodule SdmapCore.Query.Scan do
         dispatch: dispatch
       }
 
-      if seen or ends do
+      if seen or ends or Aspects.runs(link) == :never do
         {[step | acc], expanded}
       else
         {below, expanded} = expand(target, home, depth + 1, max, graph, MapSet.put(expanded, at))

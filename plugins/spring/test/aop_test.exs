@@ -184,6 +184,28 @@ defmodule SdmapSpring.AopTest do
     end
   end
 
+  test "advice says whether it goes on to the method, and runs only for what the method returns" do
+    {c, n} = analyze()
+    archive = @a <> "archive.ArchiveAspect#"
+
+    links =
+      for {{from, to}, a} <- intercepts(c, n), String.starts_with?(from, archive), into: %{} do
+        [name | _] = from |> String.replace_prefix(archive, "") |> String.split("(")
+        [_, method] = String.split(to, "ArchiveService#")
+        {{name, method |> String.split("(") |> hd()}, a["proceeds"]}
+      end
+
+    assert links == %{
+             {"timed", "store"} => nil,
+             {"cached", "find"} => "possible",
+             {"skipped", "drop"} => "never",
+             {"refused", "close"} => "never",
+             # Not drop, which returns nothing, nor close, which always throws.
+             {"returned", "store"} => nil,
+             {"returned", "find"} => nil
+           }
+  end
+
   test "advisor beans and XML <aop:config> warn that they are not read yet" do
     {c, _n} = analyze()
     messages = codes(c, :aspect_not_supported)
@@ -200,13 +222,13 @@ defmodule SdmapSpring.AopTest do
 
     {c, n} = analyze(elements)
     assert intercepts(c, n) == %{}
-    assert length(codes(c, :aspect_not_enabled)) == 4
+    assert length(codes(c, :aspect_not_enabled)) == 5
   end
 
   test "spring.aop.auto=false switches AOP off" do
     {c, n} = with_properties("spring.aop.auto=false\n")
     assert intercepts(c, n) == %{}
-    assert length(codes(c, :aspect_not_enabled)) == 4
+    assert length(codes(c, :aspect_not_enabled)) == 5
   end
 
   describe "an aspect in a module, without a switch of its own," do
@@ -232,7 +254,7 @@ defmodule SdmapSpring.AopTest do
     test "stays off if the application does not bundle the module, or switches AOP off" do
       for {c, n} <- [as_module(fn _ -> [] end), as_module(&[&1], "spring.aop.auto=false\n")] do
         assert intercepts(c, n) == %{}
-        assert length(codes(c, :aspect_not_enabled)) == 4
+        assert length(codes(c, :aspect_not_enabled)) == 5
       end
     end
   end

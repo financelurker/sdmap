@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A frame says where the code that intercepts does not always go on to what
+  it intercepts (`never proceeds`, `may not proceed`), and what is behind
+  it says so: `ship() (possible)`, `ship() (never runs)`. A call that never
+  runs has no calls of its own in a sequence.
+
 - The frame of an interceptor that only the run decides about says so, in
   activities and sequences: `AuditAspect.check (possible)`.
 - "Uses & effects" of a bean shows of a dispatched call only what the
