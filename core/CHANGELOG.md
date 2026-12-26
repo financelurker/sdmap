@@ -171,6 +171,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An analyzer that finds an element without a name is reported with the key
   of the element and its result left out. It ended the whole run.
+- `query chain` and sequence diagrams show that a condition is cut: of more
+  than four conditions in one method, `…` stands before the innermost four.
+  The outer ones were missing without a word.
+- `query path` and `impact` name all decisions a step depends on. From the
+  18th on, the outer ones were missing, so that `path` gave too low a number
+  of decisions that must hold.
 - The condition of a step no longer names a check that only throws or ends
   the program in place of the condition the step has: after
   `if (x < 0) throw …`, a call under `if (express)` runs `if express`, not

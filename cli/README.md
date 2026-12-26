@@ -205,7 +205,8 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   the tables it reads (which the chain of `--view code` does not follow). Each says
   when it happens, read from the methods' control flow: `always`, the
   conditions before it (`if express()`, `if not (stock())`, `if the
-  condition on line 24 holds` where the analyzer could not name it), or
+  condition on line 24 holds` where the analyzer could not name it; of
+  more than four in one method, `…` and the innermost four), or
   `(condition unknown)`; `after …` the calls before it that reach no
   contract; `then, after …` an earlier use it always follows;
   `while … runs` earlier uses that run in parallel and that the method has

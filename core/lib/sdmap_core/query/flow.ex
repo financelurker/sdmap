@@ -29,7 +29,10 @@ defmodule SdmapCore.Query.Flow do
 
   alias SdmapReach.{Dominators, Order}
 
-  @typedoc "When a node runs: always, under these conditions (outermost first), or unknown."
+  @typedoc """
+  When a node runs: always, under these conditions (outermost first), or
+  unknown. Of more than four conditions, the innermost four follow `"…"`.
+  """
   @type condition :: :always | [String.t()] | nil
 
   @max_conditions 4
@@ -218,24 +221,23 @@ defmodule SdmapCore.Query.Flow do
         []
 
       true ->
-        case dependence_path(a, t, MapSet.new([t]), 0) do
+        case dependence_path(a, t, MapSet.new([t]), []) do
           [] -> nil
           path -> path
         end
     end
   end
 
-  # The decision edges `t` depends on, outermost first: as `guards/4`.
-  defp dependence_path(_a, _t, _seen, depth) when depth > 16, do: []
-
-  defp dependence_path(a, t, seen, depth) do
+  # The decision edges `t` depends on, outermost first, before `inner`.
+  defp dependence_path(a, t, seen, inner) do
     case a.control[t] do
       nil ->
-        []
+        inner
 
-      {d, guard} ->
-        outer = if d in seen, do: [], else: dependence_path(a, d, MapSet.put(seen, d), depth + 1)
-        outer ++ [{d, guard}]
+      {d, _guard} = edge ->
+        if d in seen,
+          do: [edge | inner],
+          else: dependence_path(a, d, MapSet.put(seen, d), [edge | inner])
     end
   end
 
@@ -531,10 +533,16 @@ defmodule SdmapCore.Query.Flow do
       true ->
         case guards(g, t, MapSet.new([t]), 0) do
           [] -> nil
-          list -> list |> Enum.uniq() |> Enum.take(-@max_conditions)
+          list -> list |> Enum.uniq() |> innermost()
         end
     end
   end
+
+  # "…" stands for the outer conditions that are left out.
+  defp innermost(list) when length(list) > @max_conditions,
+    do: ["…" | Enum.take(list, -@max_conditions)]
+
+  defp innermost(list), do: list
 
   # The guards of the decision edges `t` depends on, outermost first. With
   # several (a node reached after a merge of branches), the first in the
