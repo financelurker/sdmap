@@ -12,8 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `$` that starts the name of a class, as in `com.shop.$Proxy`, belongs
+  to the name: `within(com.shop.*)` selects it.
+
 ### Added
 
+- `SdmapAspectJ.Pointcut.on_class/5` takes `{:proxy, declaring}` for the
+  class of a proxy that stands for its object.
 - `SdmapAspectJ.Pointcut.on_class/5` takes the class that declares the
   methods, for those that the class inherits.
 - `SdmapAspectJ.Pointcut.returned/3`: whether advice that takes what a

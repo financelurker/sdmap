@@ -311,18 +311,49 @@ defmodule SdmapSpring.Injection do
     end
   end
 
-  defp declared(java, class) do
-    own =
-      if bean_class?(class) and not Map.has_key?(java.xml_beans, class.key),
-        do: [candidate(java, [Beans.bean_name(java, class)], class.key, [class.key], class)],
-        else: []
+  defp declared(java, class), do: itself(java, class) ++ by_methods(java, class)
 
-    made =
-      for m <- Java.methods(java, class),
-          [bean | _] <- [Java.find(java, Java.annotations(m), @bean)],
-          do: candidate(java, method_names(bean, m), m.attributes["returns"], returned(m), m)
+  defp itself(java, class) do
+    if bean_class?(class) and not Map.has_key?(java.xml_beans, class.key),
+      do: [candidate(java, [Beans.bean_name(java, class)], class.key, [class.key], class)],
+      else: []
+  end
 
-    own ++ made
+  defp by_methods(java, class) do
+    for m <- Java.methods(java, class),
+        [bean | _] <- [Java.find(java, Java.annotations(m), @bean)],
+        do: candidate(java, method_names(bean, m), m.attributes["returns"], returned(m), m)
+  end
+
+  @doc """
+  The beans that `@Bean` methods of the classes, Spring XML files and the
+  FactoryBeans among them make, each with its `names`, its declared `type`,
+  the keys of the `classes` its objects may be of, or of the function of a
+  lambda (nil if unknown), and the `class` whose `@Bean` method makes it,
+  if one does.
+  """
+  @spec made(Java.t(), [Element.t()]) :: [
+          %{
+            names: [String.t()],
+            type: String.t(),
+            classes: [String.t()] | nil,
+            class: Element.t() | nil
+          }
+        ]
+  def made(java, classes) do
+    by_methods =
+      for class <- classes, bean <- by_methods(java, class), do: Map.put(bean, :class, class)
+
+    factories =
+      for class <- classes,
+          Beans.stereotypes(java, class) != [],
+          bean <- itself(java, class),
+          factory?(bean),
+          do: Map.put(bean, :class, nil)
+
+    for bean <- by_methods ++ factories ++ Enum.map(xml(java), &Map.put(&1, :class, nil)),
+        made <- product(java, bean),
+        do: Map.take(made, [:names, :type, :classes, :class])
   end
 
   defp xml(java) do
@@ -331,6 +362,7 @@ defmodule SdmapSpring.Injection do
         class != nil,
         bean <- beans,
         names = Enum.filter([bean.id | bean.names], &is_binary/1),
+        names = if(names == [], do: [key <> "#0"], else: names),
         do: candidate(java, names, key, [key], class)
   end
 
@@ -384,7 +416,7 @@ defmodule SdmapSpring.Injection do
   # What a FactoryBean makes instead of itself; a FactoryBean without a
   # `getObject()` of its own is no candidate.
   defp product(java, candidate) do
-    if Enum.any?(@factories, &(&1 in candidate.types)) do
+    if factory?(candidate) do
       factory = java.types[List.first(candidate.classes || []) || candidate.type]
 
       case factory && get_object(java, factory) do
@@ -398,6 +430,8 @@ defmodule SdmapSpring.Injection do
       [candidate]
     end
   end
+
+  defp factory?(candidate), do: Enum.any?(@factories, &(&1 in candidate.types))
 
   defp get_object(java, factory) do
     java

@@ -49,10 +49,12 @@ defmodule SdmapSpring.Aspects do
       Spring Boot property. With `mode = ASPECTJ` the code is woven
       (`mechanism: weaving`): every public method, and an annotated method
       of any visibility, but no static one.
-    * **Beans**: the classes with a Spring stereotype, the classes that
-      Spring XML declares as beans, and the classes of the artifact that a
-      `@Bean` method returns. Annotations on other classes are ignored:
-      no proxy wraps them.
+    * **Beans**: those of `SdmapSpring.Proxied`: classes with a
+      stereotype, in an `@Import` or in Spring XML, what `@Bean` methods
+      and FactoryBeans create, also behind an interface or as a lambda,
+      and Spring Data repositories with the classes of their fragments. A
+      link is heuristic if a bean may be of one of several classes.
+      Annotations on other classes are ignored: no proxy wraps them.
 
   Where an annotation stands, nearest first, as Spring looks it up: the
   method, the class or one of its super classes, the method as an
@@ -109,14 +111,13 @@ defmodule SdmapSpring.Aspects do
 
   alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
   alias SdmapSdk.Aspect.Index
-  alias SdmapSpring.{Beans, Data, Java, RuleBeans}
+  alias SdmapSpring.{Beans, Data, Java, Proxied, RuleBeans}
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   @spring_tx "org.springframework.transaction.annotation.Transactional"
   @jakarta_tx "jakarta.transaction.Transactional"
   @javax_tx "javax.transaction.Transactional"
   @enable_tx "org.springframework.transaction.annotation.EnableTransactionManagement"
-  @import "org.springframework.context.annotation.Import"
   @enable_aop "org.springframework.context.annotation.EnableAspectJAutoProxy"
   @aop_auto_config "org.springframework.boot.autoconfigure.aop.AopAutoConfiguration"
   @tx_auto_config "org.springframework.boot.autoconfigure.transaction.TransactionAutoConfiguration"
@@ -205,17 +206,15 @@ defmodule SdmapSpring.Aspects do
   found, as `{concern, target id, options}` (such as the URL rules of
   `SdmapSpring.SecurityRules`), so that each concern has one interceptor.
   """
-  @spec analyze(Java.t(), [Element.t()], ConfigValues.t(), [
+  @spec analyze(Java.t(), [Element.t()], Proxied.t(), ConfigValues.t(), [
           {String.t(), SdmapSpec.Id.t(), keyword()}
         ]) :: result()
-  def analyze(java, classes, values, extra \\ []) do
-    beans = bean_classes(java, classes)
+  def analyze(java, classes, %{beans: beans}, values, extra \\ []) do
     setups = switches(java, classes, values)
-
-    inherited = inherited(java, beans)
-    found = Enum.flat_map(concerns(), &concern_links(java, {beans, inherited}, &1, setups))
-
     repositories = Enum.filter(classes, &Data.jpa_repository?(java, &1))
+    concerned = concerned(beans, repositories)
+    running = Proxied.running(beans)
+    found = Enum.flat_map(concerns(), &concern_links(java, {concerned, running}, &1, setups))
 
     repository_links =
       case setups.transaction do
@@ -228,7 +227,7 @@ defmodule SdmapSpring.Aspects do
     diagnostics =
       for {concern, rule} <- rules(),
           setups[rule.switch] == nil,
-          class <- beans,
+          %{class: class} <- concerned.(concern),
           annotated?(java, class, rule),
           uniq: true,
           do: not_enabled(java, class, concern, rule)
@@ -455,26 +454,14 @@ defmodule SdmapSpring.Aspects do
   @spec aop_setup(Java.t(), [Element.t()], ConfigValues.t()) :: reach() | nil
   def aop_setup(java, classes, values), do: switches(java, classes, values).aop
 
-  @doc "The classes among `classes` that are beans."
-  @spec beans(Java.t(), [Element.t()]) :: [Element.t()]
-  def beans(java, classes), do: bean_classes(java, classes)
-
   @doc """
-  Whether a proxy as `setup` says reaches `method` of `class`: not a
-  constructor, not `static` or `abstract`, and visible to the proxy.
+  The methods of a bean that a proxy as `setup` says reaches: no
+  constructor, none that is `static` or `abstract`, and only what the proxy
+  sees. The proxy of an interface has all of its methods.
   """
-  @spec reachable?(Java.t(), Element.t(), Element.t(), reach()) :: boolean()
-  def reachable?(java, class, method, setup), do: reachable?(java, class, method, setup, [])
-
-  @doc """
-  The methods that a proxy as `setup` says reaches on a bean of `class`:
-  its own, then those it inherits, each sorted by key.
-  """
-  @spec reached(Java.t(), Element.t(), reach()) :: [Element.t()]
-  def reached(java, class, setup) do
-    methods = Java.methods(java, class) ++ Java.inherited(java, class)
-    Enum.filter(methods, &reachable?(java, class, &1, setup))
-  end
+  @spec reached(Java.t(), Proxied.bean(), reach()) :: [{Element.t(), Element.t()}]
+  def reached(java, bean, setup),
+    do: Enum.filter(bean.methods, fn {m, _} -> reachable?(java, bean, m, setup, []) end)
 
   # The setup of the first class with the switch annotation `type` whose
   # attribute `flag` (if any) is on, by default if `default`.
@@ -642,27 +629,12 @@ defmodule SdmapSpring.Aspects do
 
   ## Beans and their methods
 
-  defp bean_classes(java, classes) do
-    produced =
-      for class <- classes,
-          m <- Java.methods(java, class),
-          Beans.bean_method?(java, m),
-          into: MapSet.new(),
-          do: m.attributes["returns"]
-
-    imported =
-      for class <- classes,
-          a <- Java.find(java, Java.annotations(class), @import),
-          %{"class" => name} <- Java.values(a, "value"),
-          into: produced,
-          do: name
-
-    classes
-    |> Enum.filter(fn class ->
-      class.attributes["kind"] == "class" and
-        (Beans.stereotypes(java, class) != [] or Map.has_key?(java.xml_beans, class.key) or
-           MapSet.member?(imported, class.key))
-    end)
+  # The beans that a concern may be for: `repository_links/3` does what is
+  # about the transactions of Spring Data's repositories of JPA.
+  defp concerned(beans, repositories) do
+    keys = MapSet.new(repositories, & &1.key)
+    others = Enum.reject(beans, &(&1.kind == :interface and &1.class.key in keys))
+    &if(&1 == "transaction", do: others, else: beans)
   end
 
   defp annotated?(java, class, rule) do
@@ -685,28 +657,28 @@ defmodule SdmapSpring.Aspects do
   # itself is annotated, else to each method. A method that several beans
   # inherit gets one link, which names the classes of the beans it is for
   # (`scope.objects`) if these are not all that run it.
-  defp concern_links(java, {beans, inherited}, concern, setups) do
+  defp concern_links(java, {concerned, running}, concern, setups) do
     case Enum.filter(concern.rules, &(setups[&1.switch] != nil)) do
       [] -> []
-      rules -> concern_links(java, beans, inherited, concern, rules, setups)
+      rules -> concern_links(java, concerned.(concern.concern), running, concern, rules, setups)
     end
   end
 
-  defp concern_links(java, beans, inherited, concern, rules, setups) do
+  defp concern_links(java, beans, running, concern, rules, setups) do
     index = Index.new(java.by_id, [])
-    annotated = Enum.filter(beans, fn class -> Enum.any?(rules, &annotated?(java, class, &1)) end)
 
     methods =
-      for class <- annotated,
-          m <- Java.methods(java, class) ++ inherited.of[class.id],
-          {settings, setup} = effective(java, class, m, rules, setups),
-          reachable?(java, class, m, setup, rules),
-          do: {m, {class.key, settings, setup}}
+      for %{class: class} = bean <- beans,
+          Enum.any?(rules, &annotated?(java, class, &1)),
+          {m, declared} <- bean.methods,
+          {settings, setup} = effective(java, class, declared, rules, setups),
+          reachable?(java, bean, m, setup, rules),
+          do: {m, {class.key, Proxied.sure?(bean), settings, setup}}
 
     by_class =
       methods
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-      |> Enum.map(fn {m, found} -> {m, shared(found, Map.get(inherited.running, m.id, []))} end)
+      |> Enum.map(fn {m, found} -> {m, shared(found, m.id, running)} end)
       |> Enum.sort_by(fn {m, _} -> m.key end)
       |> Enum.group_by(fn {m, _} -> m.parent end)
 
@@ -718,32 +690,18 @@ defmodule SdmapSpring.Aspects do
   # What holds for a method on the beans that run it: the settings, the
   # setup and, if it is not for all of them, the classes of those it is for.
   # Where their settings differ, those of the first by its name.
-  defp shared(found, running) do
-    case found |> Enum.reject(fn {_, settings, _} -> settings == nil end) |> Enum.sort() do
+  defp shared(found, id, running) do
+    case found |> Enum.reject(fn {_, _, settings, _} -> settings == nil end) |> Enum.sort() do
       [] ->
-        {_, nil, setup} = hd(found)
+        {_, _, nil, setup} = hd(found)
         {nil, setup, nil}
 
-      [{_, settings, setup} | _] = chosen ->
-        keys = Enum.map(chosen, &elem(&1, 0))
-        {settings, setup, if(running -- keys != [], do: %{"objects" => keys})}
+      [{_, _, settings, setup} | _] = chosen ->
+        chosen = for {key, sure?, _, _} <- chosen, do: {key, sure?}
+        {sure?, objects} = Proxied.for_beans(running, id, chosen)
+        setup = %{setup | heuristic: setup.heuristic or not sure?}
+        {settings, setup, if(objects, do: %{"objects" => objects})}
     end
-  end
-
-  # The methods that each bean inherits, by its id (`of`), and the keys of
-  # the classes of all beans that run each of these methods (`running`).
-  defp inherited(java, beans) do
-    of = Map.new(beans, &{&1.id, Java.inherited(java, &1)})
-    keys = MapSet.new(beans, & &1.key)
-    methods = for class <- beans, m <- of[class.id], do: {m, class.key}
-
-    running =
-      for {m, inheriting} <- Enum.group_by(methods, &elem(&1, 0), &elem(&1, 1)), into: %{} do
-        owner = m.key |> String.split("#") |> hd()
-        {m.id, if(owner in keys, do: [owner | inheriting], else: inheriting)}
-      end
-
-    %{of: of, running: running}
   end
 
   defp class_links(java, index, class_id, [{method, _} | _] = found, rules) do
@@ -822,7 +780,9 @@ defmodule SdmapSpring.Aspects do
   defp read_some(nil, _read), do: nil
   defp read_some(element, read), do: read.(element)
 
-  defp reachable?(java, class, method, setup, rules) do
+  defp reachable?(_java, %{kind: :interface}, _method, _setup, _rules), do: true
+
+  defp reachable?(java, %{class: class}, method, setup, rules) do
     access = method.attributes["access"] || []
 
     cond do

@@ -214,6 +214,7 @@ defmodule SdmapSpring.Analyzer do
     Libraries,
     Messaging,
     MessagingSetup,
+    Proxied,
     Resources,
     Routes,
     SecurityRules,
@@ -684,7 +685,8 @@ defmodule SdmapSpring.Analyzer do
     endpoints = Enum.map(served, fn {element, links, _info} -> {element, links} end)
     archive.step.(3)
     {jobs, job_links} = jobs(java, classes)
-    startup = Startup.analyze(java, classes, homes)
+    proxied = Proxied.find(java, classes)
+    startup = Startup.analyze(java, classes, proxied, homes)
     injects = Injection.injects(java, classes)
     archive.step.(4)
     {renders, render_warnings} = renders(java, archive, classes, templates)
@@ -796,9 +798,9 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(21)
 
-    aspects = Aspects.analyze(java, classes, values, security.targets)
+    aspects = Aspects.analyze(java, classes, proxied, values, security.targets)
     archive.step.(22)
-    aop = Aop.analyze(java, classes, &class_bytes(archive, &1), files, values)
+    aop = Aop.analyze(java, classes, proxied, &class_bytes(archive, &1), files, values)
     archive.step.(23)
 
     web_aspects =

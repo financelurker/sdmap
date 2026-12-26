@@ -18,7 +18,7 @@ defmodule SdmapSpring.Startup do
       builds the object that Spring calls, mostly as a lambda: the method
       `calls` the code of that lambda.
 
-  The bean is a class of the artifact (`SdmapSpring.Aspects.beans/2`); the
+  The bean is a class of the artifact (`SdmapSpring.Proxied.classes/1`); the
   method is the one that runs for it, its own or the nearest of a super
   class that the map holds.
 
@@ -30,7 +30,7 @@ defmodule SdmapSpring.Startup do
 
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.Contract
-  alias SdmapSpring.{Aspects, Events, Java}
+  alias SdmapSpring.{Events, Java, Proxied}
 
   @bean "org.springframework.context.annotation.Bean"
   @post_construct ~w(jakarta.annotation.PostConstruct javax.annotation.PostConstruct)
@@ -50,11 +50,11 @@ defmodule SdmapSpring.Startup do
   `homes` the applications that the artifact belongs to
   (`SdmapSql.homes/2`), each with its namespace.
   """
-  @spec analyze(Java.t(), [Element.t()], [{Element.t(), String.t()}]) ::
+  @spec analyze(Java.t(), [Element.t()], Proxied.t(), [{Element.t(), String.t()}]) ::
           %{elements: [Element.t()], links: [Link.t()]}
-  def analyze(java, classes, homes) do
+  def analyze(java, classes, proxied, homes) do
     methods =
-      (Enum.flat_map(Aspects.beans(java, classes), &called(java, &1)) ++
+      (Enum.flat_map(Proxied.classes(proxied), &called(java, &1)) ++
          Enum.flat_map(classes, &made(java, &1)))
       |> Enum.uniq_by(& &1.id)
       |> Enum.sort_by(& &1.key)

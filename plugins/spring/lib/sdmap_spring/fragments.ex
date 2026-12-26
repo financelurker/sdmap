@@ -36,16 +36,21 @@ defmodule SdmapSpring.Fragments do
   """
   @spec links(Java.t(), [Element.t()], [Link.t()]) :: [Link.t()]
   def links(java, components, links) do
-    implementers = Daos.implementers(java)
-    postfixes = postfixes(java)
     beans = MapSet.new(components, & &1.key)
     known = for %{type: "implements"} = l <- links, into: MapSet.new(), do: {l.from, l.to}
 
+    repositories =
+      for %{attributes: %{"stereotypes" => stereotypes}} = bean <-
+            Enum.sort_by(components, & &1.key),
+          "repository" in stereotypes,
+          %{attributes: %{"kind" => "interface"}} = repository <- [java.classes[bean.key]],
+          do: {bean, repository}
+
+    classes = classes(java, Enum.map(repositories, &elem(&1, 1)))
+
     for(
-      %{attributes: %{"stereotypes" => stereotypes}} = bean <- Enum.sort_by(components, & &1.key),
-      "repository" in stereotypes,
-      %{attributes: %{"kind" => "interface"}} = repository <- [java.classes[bean.key]],
-      class <- classes(java, repository, implementers, postfix(postfixes, repository.key)),
+      {bean, repository} <- repositories,
+      class <- classes[repository.key],
       not MapSet.member?(beans, class.key),
       do: {bean, repository, class}
     )
@@ -60,7 +65,20 @@ defmodule SdmapSpring.Fragments do
     |> Enum.sort_by(&{&1.type, &1.from, &1.to})
   end
 
-  # The classes with the code of a repository's fragments, sorted by key.
+  @doc """
+  The classes with the code of the fragments of each of the `repositories`,
+  sorted by key, by the key of the repository.
+  """
+  @spec classes(Java.t(), [Element.t()]) :: %{String.t() => [Element.t()]}
+  def classes(java, repositories) do
+    implementers = Daos.implementers(java)
+    postfixes = postfixes(java)
+
+    Map.new(repositories, fn r ->
+      {r.key, classes(java, r, implementers, postfix(postfixes, r.key))}
+    end)
+  end
+
   defp classes(java, repository, implementers, postfix) do
     named =
       for name <- repository.attributes["interfaces"] || [],

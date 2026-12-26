@@ -370,7 +370,7 @@ defmodule SdmapAspectJ.TypePattern do
 
   def prepare({:type, name, arguments, plus, suffix}, package) do
     arguments = arguments && Enum.map(arguments, &prepare(&1, package))
-    name = String.replace(name, "$", ".")
+    name = dotted(name)
     names = if String.contains?(name, "."), do: [name], else: names(name, package)
 
     if String.contains?(name, ["*", ".."]),
@@ -454,7 +454,7 @@ defmodule SdmapAspectJ.TypePattern do
         do: binary_part(arrays, 2, byte_size(arrays) - 2) <> @varargs,
         else: arrays
 
-    name = String.replace(binary, "$", ".")
+    name = dotted(binary)
 
     %{
       binary: binary,
@@ -463,6 +463,12 @@ defmodule SdmapAspectJ.TypePattern do
       arguments: arguments,
       suffix: suffix
     }
+  end
+
+  # A nested class as a segment of its own; a `$` that starts a name, as in
+  # `com.shop.$Proxy`, belongs to it.
+  defp dotted(name) do
+    if String.contains?(name, "$"), do: Regex.replace(~r/(?<=[^.])\$/, name, "."), else: name
   end
 
   defp split_arrays(text, acc) do
