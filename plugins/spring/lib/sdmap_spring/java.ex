@@ -187,6 +187,22 @@ defmodule SdmapSpring.Java do
   @spec signature(Element.t()) :: String.t()
   defdelegate signature(method), to: Classes
 
+  @doc "See `SdmapJavaFlow.Classes.method_name/1`."
+  @spec method_name(Element.t()) :: String.t()
+  defdelegate method_name(method), to: Classes
+
+  @doc "See `SdmapJavaFlow.Classes.annotations/1`."
+  @spec annotations(Element.t()) :: [map()]
+  defdelegate annotations(element), to: Classes
+
+  @doc "See `SdmapJavaFlow.Classes.values/2`."
+  @spec values(map(), String.t()) :: [term()]
+  defdelegate values(annotation, name), to: Classes
+
+  @doc "See `SdmapJavaFlow.Classes.string/2`."
+  @spec string(map(), String.t()) :: String.t() | nil
+  defdelegate string(annotation, name), to: Classes
+
   @doc """
   The class or interface that declares a method, also one of another
   source, as `hierarchy/2` finds it.
@@ -325,13 +341,6 @@ defmodule SdmapSpring.Java do
     [current | parts] |> Enum.reverse() |> Enum.map(&String.trim/1)
   end
 
-  @doc "The method's name, from its key `Class#name(descriptor)`."
-  @spec method_name(Element.t()) :: String.t()
-  def method_name(method) do
-    [_class, rest] = String.split(method.key, "#", parts: 2)
-    rest |> String.split("(", parts: 2) |> hd()
-  end
-
   @doc """
   The source line of a call site (`SdmapJavaArchive.ClassFile.call_sites/2`)
   in the method: the line of the matching `call` node of the method's
@@ -410,10 +419,6 @@ defmodule SdmapSpring.Java do
 
   defp calls_of(_method, _call), do: []
 
-  @doc "The annotations of an element (class, method), as recorded by the `jar` analyzer."
-  @spec annotations(Element.t()) :: [map()]
-  def annotations(element), do: Map.get(element.attributes, "annotations", [])
-
   @doc """
   The annotations on `element` whose type is `type`, directly or through
   meta-annotations of the artifact's own annotation classes and of Spring's
@@ -448,25 +453,6 @@ defmodule SdmapSpring.Java do
   @doc "Whether `annotations` include `type`, directly or as a meta-annotation."
   @spec has?(t(), [map()], String.t()) :: boolean()
   def has?(java, annotations, type), do: find(java, annotations, type) != []
-
-  @doc """
-  The values of an annotation attribute as a list: arrays as they are, a
-  single value as a one-element list, a missing attribute as `[]`.
-  """
-  @spec values(map(), String.t()) :: [term()]
-  def values(annotation, name) do
-    case get_in(annotation, ["values", name]) do
-      nil -> []
-      list when is_list(list) -> list
-      value -> [value]
-    end
-  end
-
-  @doc "The first value of an annotation attribute that is a non-empty string, or `nil`."
-  @spec string(map(), String.t()) :: String.t() | nil
-  def string(annotation, name) do
-    Enum.find(values(annotation, name), &(is_binary(&1) and &1 != ""))
-  end
 
   @doc """
   The `@Value` expressions of a class's fields and of its methods'

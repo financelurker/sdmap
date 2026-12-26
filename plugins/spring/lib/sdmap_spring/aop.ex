@@ -10,16 +10,10 @@ defmodule SdmapSpring.Aop do
   `after`, `@Around` → `around`) to the methods of beans that its pointcut
   selects, with `binding: pattern` and the pointcut as written.
 
-  Pointcuts are read and matched with `SdmapAspectJ.Pointcut`: inline in
-  the advice annotation (`value`, or `pointcut` of `@AfterReturning` and
-  `@AfterThrowing`), or named by `@Pointcut` methods of any class of the
-  artifact (`service()` in the same class or one above it,
-  `com.shop.Pointcuts.service()` elsewhere). An aspect also has the advice
-  of its super classes, and an abstract pointcut is the one that the aspect
-  gives. What is known about the types in a pointcut comes from
-  `SdmapJavaFlow.Types`. Parameters that a pointcut binds (`@annotation(audited)`,
-  `args(id, ..)`) take the types of the advice's or pointcut method's
-  parameters, by their names in the class file or in `argNames`.
+  The advice and its pointcuts are read with `SdmapAspectJ.Advice`, inline
+  or named by a `@Pointcut` method, and matched with
+  `SdmapAspectJ.Pointcut`. What is known about the types in a pointcut
+  comes from `SdmapJavaFlow.Types`.
 
   Only methods that the proxy reaches are linked: methods of beans that
   are not aspects themselves, as `SdmapSpring.Aspects` decides for the
@@ -51,7 +45,7 @@ defmodule SdmapSpring.Aop do
   only a `bean()` rules them out.
 
   Whether an advice goes on to the method (`proceeds`) comes from its code
-  (`SdmapJavaFlow.Reaching`): `@Around` advice calls `proceed()` always,
+  (`SdmapAspectJ.Advice.proceeds/3`): `@Around` advice calls `proceed()` always,
   possibly or never, and `@Before` advice that always throws never does.
   `@AfterReturning` advice is not linked where the method never returns, or
   never returns what the advice takes (`returning`).
@@ -69,26 +63,12 @@ defmodule SdmapSpring.Aop do
   auto-proxy-creator beans.
   """
 
-  alias SdmapAspectJ.Pointcut
-  alias SdmapJavaArchive.{ClassFile, Descriptor}
+  alias SdmapAspectJ.{Advice, Pointcut}
   alias SdmapJavaFlow.{Reaching, Types}
   alias SdmapSdk.{Aspect, Diagnostic, Element, Enrichment, Link}
   alias SdmapSdk.Aspect.Index
   alias SdmapSpring.{Aspects, Beans, Java, Proxied, SpringData, WebAspects}
 
-  @aspectj "org.aspectj.lang.annotation."
-  @aspect @aspectj <> "Aspect"
-  @pointcut @aspectj <> "Pointcut"
-  @advices %{
-    (@aspectj <> "Before") => "before",
-    (@aspectj <> "AfterReturning") => "after_returning",
-    (@aspectj <> "AfterThrowing") => "after_throwing",
-    (@aspectj <> "After") => "after",
-    (@aspectj <> "Around") => "around"
-  }
-  @join_points ~w(org.aspectj.lang.JoinPoint org.aspectj.lang.ProceedingJoinPoint
-                  org.aspectj.lang.JoinPoint$StaticPart)
-  @proceeding "org.aspectj.lang.ProceedingJoinPoint"
   @order "org.springframework.core.annotation.Order"
   @unsupported_types [
     "org.springframework.aop.Advisor",
@@ -129,7 +109,7 @@ defmodule SdmapSpring.Aop do
         ) ::
           result()
   def analyze(java, classes, proxied, read, files, values) do
-    aspects = Enum.filter(classes, &aspect?(java, &1))
+    aspects = Enum.filter(classes, &Advice.aspect?(java, &1, finder(java)))
     xml = xml(files)
     setup = Aspects.aop_setup(java, classes, values) || xml_setup(java, classes, values, xml)
     unsupported = unsupported(java, classes, proxied, xml)
@@ -149,9 +129,8 @@ defmodule SdmapSpring.Aop do
     end
   end
 
-  # A class is an aspect if its super class is one, too.
-  defp aspect?(java, class),
-    do: Enum.any?(Java.hierarchy(java, class), &Java.has?(java, Java.annotations(&1), @aspect))
+  # Spring also takes annotations of AspectJ as meta-annotations.
+  defp finder(java), do: &Java.find(java, &1, &2)
 
   defp sort_diagnostics(diagnostics),
     do: diagnostics |> Enum.uniq() |> Enum.sort_by(&{&1.location["element"], &1.message})
@@ -252,16 +231,14 @@ defmodule SdmapSpring.Aop do
           a.key not in extended,
           do: warning(:aspect_not_enabled, "#{a.key}: an @Aspect that is not a bean", a)
 
-    {advices, failed} =
-      bean_aspects
-      |> Enum.flat_map(&advices(java, &1))
-      |> Enum.map(&prepare(java, &1))
-      |> Enum.split_with(&is_map_key(&1, :pointcut))
+    {advices, failed} = Advice.read(java, bean_aspects, finder(java))
+    failed = for {advice, reason} <- failed, do: unresolved(advice, "does not parse: #{reason}")
 
     types = Types.new(java)
-    {advices, steps} = proceeds(java, types, advices)
-    throws? = Enum.any?(advices, &Pointcut.uses?(&1.pointcut, :throws))
-    throws = if throws?, do: &throws(read, &1), else: fn _ -> %{} end
+    {advices, steps} = Advice.proceeds(java, types, advices)
+    orders = Map.new(bean_aspects, &{&1.id, order(java, &1)})
+    advices = for a <- advices, do: Map.put(a, :order, orders[a.aspect.id])
+    throws = Advice.throws(advices, read)
     returned? = Enum.any?(advices, &(&1.phase == "after_returning"))
     fails? = if returned?, do: &(not Reaching.returns?(&1)), else: fn _ -> false end
     lookup = &SpringData.type(&1, fn name -> Types.get(types, name) end)
@@ -287,165 +264,12 @@ defmodule SdmapSpring.Aop do
     |> Enum.uniq_by(&Link.sort_key/1)
   end
 
-  # The advice methods of an aspect, its own and those of its super
-  # classes.
-  defp advices(java, aspect) do
-    for class <- Java.hierarchy(java, aspect),
-        m <- Java.methods(java, class),
-        {type, phase} <- Enum.sort(@advices),
-        [a | _] <- [Java.find(java, Java.annotations(m), type)],
-        do: %{
-          aspect: aspect,
-          method: m,
-          phase: phase,
-          expression: expression(a),
-          order: order(java, aspect),
-          returning: Java.string(a, "returning"),
-          scope: scope(aspect, class, m, a)
-        }
-  end
-
   # Where advice goes on to what it intercepts, as steps of its control
   # flow.
   defp steps(places) do
     for {id, nodes} <- Enum.sort(places) do
       steps = for i <- nodes, do: %{"layer" => "spring", "kind" => "proceed", "nodes" => [i]}
       Enrichment.new(id, attributes: %{"steps" => steps})
-    end
-  end
-
-  # The advice with `proceeds`: what its code says about going on to the
-  # method it intercepts, or `nil` if it always does; and the nodes where
-  # it goes on, by method.
-  defp proceeds(java, types, advices) do
-    asked =
-      for %{phase: "around", method: m} <- advices,
-          index = Enum.find_index(parameter_types(m), &(&1 == @proceeding)),
-          index != nil,
-          uniq: true,
-          do: {m, index}
-
-    proceed? = &String.starts_with?(&1, @proceeding <> "#proceed(")
-    {outcomes, places} = Reaching.parameters(java, types, asked, proceed?)
-    around = Map.new(outcomes, fn {{id, _}, outcome} -> {id, outcome} end)
-    {for(a <- advices, do: Map.put(a, :proceeds, proceeds(a, around))), places}
-  end
-
-  defp proceeds(%{phase: "around", method: m}, around) do
-    case Map.get(around, m.id, :never) do
-      :always -> nil
-      outcome -> Atom.to_string(outcome)
-    end
-  end
-
-  defp proceeds(%{phase: "before", method: m}, _around),
-    do: if(Reaching.returns?(m), do: nil, else: "never")
-
-  defp proceeds(_advice, _around), do: nil
-
-  # Where a pointcut stands: named ones are looked up from the aspect.
-  defp scope(aspect, class, method, annotation) do
-    %{bindings: bindings(method, annotation), package: package(class.key), scope: aspect.key}
-  end
-
-  # The advice with its pointcut, or the warning that it cannot be read.
-  defp prepare(java, advice) do
-    case Pointcut.parse(advice.expression || "") do
-      {:ok, pointcut} ->
-        prepared = Pointcut.prepare(pointcut, advice.scope, &named(java, &1, &2, &3))
-        Map.put(advice, :pointcut, prepared)
-
-      {:error, reason} ->
-        unresolved(advice, "does not parse: #{reason}")
-    end
-  end
-
-  defp expression(a) do
-    pointcut = Java.string(a, "pointcut")
-    value = Java.string(a, "value")
-    if pointcut in [nil, ""], do: value, else: pointcut
-  end
-
-  # Parameter names by `argNames`, or from the class file, as types; `nil`
-  # if they are not known.
-  defp bindings(method, annotation) do
-    types = parameter_types(method)
-
-    names =
-      case Java.string(annotation, "argNames") do
-        text when is_binary(text) and text != "" ->
-          text |> String.split(",") |> Enum.map(&String.trim/1)
-
-        _ ->
-          method.attributes["parameter_names"]
-      end
-
-    cond do
-      types == [] ->
-        %{}
-
-      is_list(names) and length(names) == length(types) ->
-        for {name, type} <- Enum.zip(names, types),
-            type not in @join_points,
-            into: %{},
-            do: {name, type}
-
-      true ->
-        nil
-    end
-  end
-
-  defp parameter_types(method) do
-    case Descriptor.method(method.attributes["descriptor"] || "") do
-      {:ok, {params, _returns}} -> params
-      :error -> method.attributes["parameters"] || []
-    end
-  end
-
-  # The `@Pointcut` method that an expression in the class `scope` names:
-  # `service()` in the class or above it, `Pointcuts.service()` elsewhere.
-  defp named(java, scope, name, arity) do
-    {classes, method} =
-      case Regex.run(~r/\A(.*)\.([^.]+)\z/s, name) do
-        nil -> {[scope], name}
-        [_, type, method] -> {type_names(type, scope), method}
-      end
-
-    Enum.find_value(classes, :error, fn class ->
-      with %Element{} = found <- java.types[class], do: named_in(java, found, method, arity)
-    end)
-  end
-
-  defp named_in(java, class, method, arity) do
-    methods =
-      for c <- Java.hierarchy(java, class),
-          m <- Java.methods(java, c),
-          Java.method_name(m) == method,
-          length(parameter_types(m)) == arity,
-          do: {c, m}
-
-    Enum.find_value(methods, fn {c, m} ->
-      with [a | _] <- Java.find(java, Java.annotations(m), @pointcut),
-           {:ok, pointcut} <- Pointcut.parse(Java.string(a, "value") || "") do
-        {:ok, pointcut, scope(class, c, m, a)}
-      else
-        _ -> nil
-      end
-    end)
-  end
-
-  # What a type name may stand for: a class, a nested class (`Outer.Inner`),
-  # one of the same package or one nested in the same class.
-  defp type_names(type, scope) do
-    for name <- [type, package(scope) <> "." <> type, scope <> "$" <> type],
-        nested <- nested_names(name),
-        do: nested
-  end
-
-  defp nested_names(name) do
-    case Regex.run(~r/\A(.*)\.([^.]+)\z/s, name) do
-      [_, outer, inner] -> [name | Enum.map(nested_names(outer), &(&1 <> "$" <> inner))]
-      nil -> [name]
     end
   end
 
@@ -466,7 +290,13 @@ defmodule SdmapSpring.Aop do
 
     # Each once, however many beans inherit it.
     methods = for %{methods: methods} <- reached, m <- methods, uniq: true, do: m
-    join_points = methods |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> join_points(java, throws)
+
+    join_points =
+      methods
+      |> Enum.map(&elem(&1, 1))
+      |> Enum.uniq()
+      |> then(&Advice.join_points(java, &1, throws))
+
     failing = for {m, _} <- methods, fails?.(m), into: MapSet.new(), do: m.id
 
     for %{class: class, methods: methods} = bean <- reached do
@@ -479,15 +309,6 @@ defmodule SdmapSpring.Aop do
         whole: bean.kind == :class and own != [] and Aspects.covers?(index, class.id, own, setup)
       })
     end
-  end
-
-  # The join points of declared methods, by their ids.
-  defp join_points(methods, java, throws) do
-    for {_id, [first | _] = own} <- Enum.group_by(methods, & &1.parent),
-        throws = throws.(Java.owner(java, first)),
-        m <- own,
-        into: %{},
-        do: {m.id, join_point(m, throws)}
   end
 
   # The type that a pointcut sees: the class, or of a bean that is known by
@@ -511,35 +332,6 @@ defmodule SdmapSpring.Aop do
       })
 
     {name, fn type -> if type == name, do: proxy, else: lookup.(type) end}
-  end
-
-  defp join_point(m, throws) do
-    a = m.attributes
-    {parameters, returns} = signature(m)
-    generic = a["generic_parameters"] || []
-    generic = if length(generic) == length(parameters), do: generic, else: parameters
-
-    Pointcut.method(%{
-      name: Java.method_name(m),
-      parameters: Enum.zip_with(generic, parameters, &generic/2),
-      returns: generic(a["generic_returns"] || returns, returns),
-      modifiers: a["access"] || if(a["inherited"], do: ~w(abstract public), else: []),
-      annotations: Java.annotations(m),
-      parameter_annotations: a["parameter_annotations"] || [],
-      throws: throws[Java.signature(m)]
-    })
-  end
-
-  # The type with its type arguments; a type variable as what it stands for.
-  defp generic(generic, erased), do: if(String.contains?(generic, "<"), do: generic, else: erased)
-
-  # The exceptions that the methods of a class declare, by signature.
-  defp throws(read, class) do
-    with {:ok, bytes} <- read.(class), {:ok, parsed} <- ClassFile.parse(bytes) do
-      Map.new(parsed.methods, &{&1.name <> &1.descriptor, &1.throws})
-    else
-      _ -> %{}
-    end
   end
 
   ## Links
@@ -613,20 +405,12 @@ defmodule SdmapSpring.Aop do
   defp returning(%{phase: "after_returning"} = advice, target, outcomes, lookup) do
     for {{m, declared, _} = method, o} <- outcomes,
         m.id not in target.failing,
-        returned = returned(advice, declared, lookup),
+        returned = Advice.returned(advice, declared, lookup),
         returned != :no,
         do: {method, if(returned == :yes, do: o, else: possibly(o))}
   end
 
   defp returning(_advice, _target, outcomes, _lookup), do: outcomes
-
-  defp returned(%{returning: name}, _method, _lookup) when name in [nil, ""], do: :yes
-
-  defp returned(%{returning: name, scope: %{bindings: %{} = bindings}}, method, lookup)
-       when is_map_key(bindings, name),
-       do: Pointcut.returned(bindings[name], elem(signature(method), 1), lookup)
-
-  defp returned(_advice, _method, _lookup), do: :maybe
 
   defp possibly(:yes), do: :maybe
   defp possibly(outcome), do: outcome
@@ -788,14 +572,6 @@ defmodule SdmapSpring.Aop do
     |> Enum.filter(&(&1["type"] == @order))
     |> Enum.flat_map(&Java.values(&1, "value"))
     |> Enum.find(&is_integer/1)
-  end
-
-  # A method's parameter and return types, from its descriptor.
-  defp signature(m) do
-    case Descriptor.method(m.attributes["descriptor"] || "") do
-      {:ok, {params, returns}} -> {params, returns}
-      :error -> {m.attributes["parameters"] || [], m.attributes["returns"] || "void"}
-    end
   end
 
   defp package(class_key) do

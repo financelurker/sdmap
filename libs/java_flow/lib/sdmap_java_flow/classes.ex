@@ -60,6 +60,36 @@ defmodule SdmapJavaFlow.Classes do
   @spec signature(Element.t()) :: String.t()
   def signature(method), do: method.key |> String.split("#", parts: 2) |> List.last()
 
+  @doc "The method's name, from its key `Class#name(descriptor)`."
+  @spec method_name(Element.t()) :: String.t()
+  def method_name(method) do
+    [_class, rest] = String.split(method.key, "#", parts: 2)
+    rest |> String.split("(", parts: 2) |> hd()
+  end
+
+  @doc "The annotations of an element (class, method), as recorded by the `jar` analyzer."
+  @spec annotations(Element.t()) :: [map()]
+  def annotations(element), do: Map.get(element.attributes, "annotations", [])
+
+  @doc """
+  The values of an annotation attribute as a list: arrays as they are, a
+  single value as a one-element list, a missing attribute as `[]`.
+  """
+  @spec values(map(), String.t()) :: [term()]
+  def values(annotation, name) do
+    case get_in(annotation, ["values", name]) do
+      nil -> []
+      list when is_list(list) -> list
+      value -> [value]
+    end
+  end
+
+  @doc "The first value of an annotation attribute that is a non-empty string, or `nil`."
+  @spec string(map(), String.t()) :: String.t() | nil
+  def string(annotation, name) do
+    Enum.find(values(annotation, name), &(is_binary(&1) and &1 != ""))
+  end
+
   @doc "The methods of a class, sorted by key."
   @spec methods(t(), Element.t()) :: [Element.t()]
   def methods(java, class), do: Map.get(java.methods_of, class.id, [])

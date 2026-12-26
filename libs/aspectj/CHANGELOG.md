@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapAspectJ.Advice`: reads the advice of `@Aspect` classes with their
+  own, inherited and named pointcuts, whether its code goes on to the
+  method, and the join points of methods. It was a part of `sdmap_spring`.
 - `SdmapAspectJ.Pointcut.on_class/5` takes `{:proxy, declaring}` for the
   class of a proxy that stands for its object.
 - `SdmapAspectJ.Pointcut.on_class/5` takes the class that declares the
