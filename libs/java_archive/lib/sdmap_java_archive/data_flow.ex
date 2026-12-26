@@ -27,7 +27,9 @@ defmodule SdmapJavaArchive.DataFlow do
     * `{:field, name, of}`: a field read from the value `of`;
     * `{:computed, inputs}`: computed from the values `inputs` (sorted),
       such as an array the code fills with them and hands on at once
-      (`List.of(a, b, …)`, varargs);
+      (`List.of(a, b, …)`, varargs); an element of an array in a variable
+      is one of those that the code filled it with, if nothing else gets or
+      changes the array;
     * `{:one_of, values}` (sorted): one of these, by the path taken;
     * `:unknown`: anything the simulation does not follow.
 
@@ -81,13 +83,25 @@ defmodule SdmapJavaArchive.DataFlow do
 
   def uses(blocks, code, handlers, descriptor, static?) do
     blocks = List.to_tuple(blocks)
-    entry = %{locals: parameters(descriptor, static?), stack: []}
+    entry = %{locals: parameters(descriptor, static?), stack: [], arrays?: true}
+    uses = uses(blocks, code, handlers, entry)
+
+    # An array in a variable that other code may change is unknown.
+    uses =
+      if uses[:array] && uses[:changed],
+        do: uses(blocks, code, handlers, %{entry | arrays?: false}),
+        else: uses
+
+    Map.drop(uses, [:array, :changed])
+  end
+
+  defp uses(blocks, code, handlers, entry) do
     start = %{0 => entry}
 
     start =
       Enum.reduce(0..(tuple_size(blocks) - 1), start, fn i, acc ->
         if MapSet.member?(handlers, i),
-          do: Map.put(acc, i, %{locals: %{}, stack: [:unknown]}),
+          do: Map.put(acc, i, %{entry | locals: %{}, stack: [:unknown]}),
           else: acc
       end)
 
@@ -140,7 +154,7 @@ defmodule SdmapJavaArchive.DataFlow do
          do: Enum.zip_with(a.stack, b.stack, &join/2),
          else: [:forgotten]
 
-    %{locals: locals, stack: stack}
+    %{a | locals: locals, stack: stack}
   end
 
   defp join(v, v), do: v
@@ -148,6 +162,8 @@ defmodule SdmapJavaArchive.DataFlow do
   defp join(_, :unknown), do: :unknown
   defp join({:array, _}, _), do: :unknown
   defp join(_, {:array, _}), do: :unknown
+  defp join({:kept, _}, _), do: :unknown
+  defp join(_, {:kept, _}), do: :unknown
   defp join(a, b), do: deep(bounded(:one_of, members(a, :one_of) ++ members(b, :one_of)), 0)
 
   defp members({kind, values}, kind), do: values
@@ -177,9 +193,17 @@ defmodule SdmapJavaArchive.DataFlow do
 
   defp step({:load, slot}, _pc, s, u), do: {push(s, Map.get(s.locals, slot, :unknown)), u}
 
+  # An array that a variable keeps still tells its elements, as long as
+  # nothing else gets or changes it (`:changed`).
+  defp step({:store, slot}, _pc, %{arrays?: true, stack: [{:array, values} | rest]} = s, u) do
+    locals = Map.put(s.locals, slot, {:kept, values})
+    {%{s | locals: locals, stack: rest}, Map.put(u, :array, true)}
+  end
+
   defp step({:store, slot}, _pc, s, u) do
     {v, s} = pop(s)
-    {%{s | locals: Map.put(s.locals, slot, kept(v))}, u}
+    v = if match?({:kept, _}, v), do: v, else: kept(v)
+    {%{s | locals: Map.put(s.locals, slot, v)}, u}
   end
 
   defp step({:iinc, slot}, _pc, s, u) do
@@ -207,16 +231,18 @@ defmodule SdmapJavaArchive.DataFlow do
   # A store to a field, filed like a return of the value.
   defp step({:put, {class, name, _}, :static}, pc, s, u) do
     {value, s} = pop(s)
-    {s, Map.put(u, pc, %{returns: given(value), static: {class, name}})}
+    use = %{returns: given(value), static: {class, name}}
+    {s, u |> Map.put(pc, use) |> handed([value])}
   end
 
   defp step({:put, _, :instance}, pc, s, u) do
     {value, s} = pop(s)
-    {elem(pop(s), 1), Map.put(u, pc, %{returns: given(value)})}
+    {elem(pop(s), 1), u |> Map.put(pc, %{returns: given(value)}) |> handed([value])}
   end
 
   defp step({:invoke, {_, name, descriptor}, kind}, pc, s, u) do
     {args, s} = pop_many(s, params(descriptor))
+    u = handed(u, args)
     args = Enum.map(args, &given/1)
     {on, s} = if kind == :static, do: {nil, s}, else: pop(s)
 
@@ -234,6 +260,7 @@ defmodule SdmapJavaArchive.DataFlow do
 
   defp step({:indy, descriptor}, pc, s, u) do
     {captured, s} = pop_many(s, params(descriptor))
+    u = handed(u, captured)
 
     {push_result(s, descriptor, pc),
      Map.put(u, pc, %{on: nil, from: Enum.map(captured, &given/1)})}
@@ -275,6 +302,15 @@ defmodule SdmapJavaArchive.DataFlow do
     {%{s | stack: [array | rest]}, u}
   end
 
+  defp step({:stack, 3, 0}, _pc, s, u),
+    do: {s |> pop_many(3) |> elem(1), Map.put(u, :changed, true)}
+
+  # An element of an array.
+  defp step({:stack, 2, 1}, _pc, %{stack: [_, {:kept, [_ | _] = values} | rest]} = s, u) do
+    [first | others] = values
+    {%{s | stack: [Enum.reduce(others, first, &join(&2, &1)) | rest]}, u}
+  end
+
   defp step({:stack, n, out}, _pc, s, u) do
     {args, s} = pop_many(s, n)
     {if(out == 1, do: push(s, computed(args)), else: s), u}
@@ -304,10 +340,15 @@ defmodule SdmapJavaArchive.DataFlow do
   # An array handed on right after the code filled it is computed from its
   # elements; one kept in a variable may change, so it is unknown.
   defp given({:array, values}), do: computed(values)
+  defp given({:kept, _}), do: :unknown
   defp given(value), do: value
 
-  defp kept({:array, _}), do: :unknown
+  defp kept({kind, _}) when kind in [:array, :kept], do: :unknown
   defp kept(value), do: value
+
+  # Code that gets an array may change it.
+  defp handed(u, values),
+    do: if(Enum.any?(values, &match?({:kept, _}, &1)), do: Map.put(u, :changed, true), else: u)
 
   # A value computed from others keeps them as its inputs; constants alone
   # give an unknown number, not a made-up one.

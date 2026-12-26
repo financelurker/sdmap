@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Objects.mark/1` names the objects in lists, maps,
+  streams, `AtomicReference` and `CompletableFuture`, in variables and in
+  private fields, of static fields, and those that `Objects.requireNonNull`
+  or `PortA::new` give. It takes all classes of a source, after
+  `ClassFile.parse/2`, which no longer calls it. An element of an array
+  that only its method fills is one of what the method puts there.
 - `SdmapJavaArchive.Implied`: the methods that Java runs without a call in
   the code, such as `toString` for `"" + order`. Calls in control flows
   name the class that the code casts their result to (`"cast"`), for this

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A dispatched call on an object from a static field, from a field of
+  another object of a known class, from a collection in a field (`objects`
+  of a field), or that a called method only hands back
+  (`requirePort(new PortA())`) runs the method of the class of that object.
 - A dispatched call on an object of a known class that the method does not
   create itself (`class` of a value in `objects`) runs the method of that
   class.

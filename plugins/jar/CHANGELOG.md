@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Where a collection, an array or a static field holds only certain
+  objects (`ports.add(new PortA())`), a call on one of them leads to the
+  classes of these objects instead of every class with the method. The
+  fields of a class name them as `objects`.
 - Methods that Java runs by itself are linked with `handed: true` where
   they have an effect: `toString` for `"" + order`, `equals`, `hashCode`
   and `compareTo` in collections, the methods of serialization,

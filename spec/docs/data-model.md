@@ -157,7 +157,7 @@ strings, as are integers beyond the range of attribute values.
 | `artifact` | `artifact` | `sha256`, `size`, `layout` (`spring-boot`, `war`, `ear` or `plain`), `purl`, `group`, `artifact`, `version` (from its `pom.properties`, or else from Spring Boot's `META-INF/build-info.properties`), `main_class`, `start_class`, `spring_boot_version` (from the manifest), `containers` |
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `bundled: false`, without `path`, `sha256` and `size`, if the artifact needs the library but does not contain it; `licenses`, as its POM names them, each with a `name`, a `url` or both; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `namespace` | the package name, or `(default package)` | `annotations` (from `package-info`) |
-| `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`), `stored_as` |
+| `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`, and `objects` where known, see below), `stored_as` |
 | `function` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `kind` (`method`, `constructor`, `static_initializer`), `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `steps`, `inherited` |
 | `resource_file` | the file's path below the classpath root (`BOOT-INF/classes/`, `WEB-INF/classes/` or the root of a plain JAR), such as `templates/owners/details.html`; for a file of a web application outside `WEB-INF/classes/`, `WEB-INF/lib/` and `META-INF/`, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp`. Every file but class files, `META-INF/maven/` and the manifest; none in an EAR, whose files are in its modules | `path` (the full path in the JAR), `size`, `sha256`, `media_type`; layer `resources` |
 
@@ -489,15 +489,26 @@ is the object that runs the method (`this::log`). Values in `computed` and `one_
 to `null` past a few values or levels.
 
 `objects` of a call lists, as values of the calling method, the objects
-that its result holds or is one of, where this method makes a collection
-or another container that nothing changes later: in
+that its result holds or is one of, where it comes from a collection or
+another container of the standard library that only code in sight fills:
+one that the method makes, or one in a private field. In
 `for (Port port : List.of(new PortA(), new PortB()))`, the calls of
-`List.of`, `List.iterator()` and `Iterator.next()` name the two nodes. It
-is left out unless every object in the container is known. An object that
-the method gets from code outside the map, but whose class is known, is a
-value with the key of this class as `class`: in
+`List.of`, `List.iterator()` and `Iterator.next()` name the two nodes, and
+so do those of a list from `new ArrayList<>()` with its `add`, of a map,
+an `Optional` or an `AtomicReference`. It is left out unless every object
+in the container is known, and so once other code gets the container. An
+object that another method makes, or that the method gets from code
+outside the map, but whose class is known, is a value with the key of
+this class as `class`: in
 `for (Port port : ServiceLoader.load(Port.class))`, of a class that
 `META-INF/services` names.
+
+`objects` of an entry in the `fields` of a `unit` lists the keys of the
+classes, sorted, of the objects that the field or the collection in it
+holds, where the code in sight tells all of them and the type of the
+field does not: `["app.PortA"]` for
+`private final List<Port> ports = new ArrayList<>()` with
+`ports.add(new PortA())`, and for `static final Port PORT = new PortA()`.
 
 The `beam` analyzer gives them for Erlang and Elixir functions too,
 following the values through the registers of the BEAM code. There a
@@ -2009,9 +2020,9 @@ show which classes the object of the call can be of:
   the map, see [Data flow](#data-flow-of-calls)): the `beans` of that
   point;
 - with an object that every place shows being made (a `create` node or a
-  lambda, also through `one_of`, what the called method returns, and what
-  is written to a private or final field without annotations): those
-  classes and lambdas alone;
+  lambda, also through `one_of`, what the called method returns, what is
+  written to a private or final field without annotations, and the
+  `objects` of a call or a field): those classes and lambdas alone;
 - with an object that comes from a field whose type gives the receiver
   type arguments: not the classes that implement or extend the receiver
   with other ones.

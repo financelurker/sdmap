@@ -44,12 +44,14 @@ defmodule SdmapReach.Dispatch do
       Type variables and wildcards narrow nothing.
 
   Where the map shows every place that may make the object (`new PortA()`,
-  a lambda, also through a branch, a method that returns it, or a private
-  or final field without annotations), the call runs for those classes
+  a lambda, also through a branch, a method that returns it, a private or
+  final field without annotations, or a field that names its `objects`),
+  the call runs for those classes
   and lambdas alone, before the facts above. A parameter of a private
   method, or of a constructor of a class that is no bean, is what all its
-  callers pass, if the map shows them all; what a call takes out of a
-  collection that nothing changes is one of its `objects`.
+  callers pass, if the map shows them all, and one that a method returns
+  what its caller passes; what a call takes out of a collection that only
+  code in sight fills is one of its `objects`.
 
   In the body of a lambda, a call whose object the map does not place is
   narrowed by the field read on the line that creates the lambda, before
@@ -967,6 +969,23 @@ defmodule SdmapReach.Dispatch do
   defp made(index, m, %{"field" => name, "of" => %{"this" => true}}, depth),
     do: made_in_field(index, owner_key(index, m), name, depth)
 
+  # A field of another object, whose class the map shows.
+  defp made(index, m, %{"field" => name, "of" => %{} = of}, depth) do
+    case made(index, m, of, depth + 1) do
+      [class] -> made_in_field(index, class, name, depth)
+      _ -> :unknown
+    end
+  end
+
+  defp made(index, _m, %{"static" => static}, _depth) when is_binary(static) do
+    with [class, name] <- String.split(static, "#", parts: 2),
+         %{} = field <- field(index, class, name, 64) do
+      known(index, field["objects"] || only_class(index, field["type"]))
+    else
+      _ -> :unknown
+    end
+  end
+
   defp made(index, m, %{"node" => i}, depth) when is_integer(i),
     do: made_by(index, m, Enum.at(flow_nodes(m.attributes), i), depth)
 
@@ -1002,9 +1021,12 @@ defmodule SdmapReach.Dispatch do
   defp made_by(_index, _m, %{"kind" => "call", "lambda" => true, "method" => key}, _depth),
     do: [key]
 
+  defp made_by(index, m, %{"kind" => "call", "objects" => values}, depth),
+    do: all_made(index, for(v <- values, do: {m, v}), depth)
+
   defp made_by(
          %{functions: functions} = index,
-         _m,
+         m,
          %{"kind" => "call", "method" => key} = call,
          depth
        )
@@ -1016,24 +1038,51 @@ defmodule SdmapReach.Dispatch do
         do: Map.get(index.implementations, callee.id, [callee]),
         else: [callee]
 
+    # A parameter that a method returns is what this call passes.
     returned =
-      for m <- methods, %{"kind" => "return"} = n <- flow_nodes(m.attributes), do: {m, n["value"]}
+      for x <- methods, %{"kind" => "return"} = n <- flow_nodes(x.attributes) do
+        case n["value"] do
+          %{"parameter" => i} -> {m, Enum.at(call["from"] || [], i)}
+          value -> {x, value}
+        end
+      end
 
     if methods != [] and Enum.all?(methods, &whole?/1),
       do: all_made(index, returned, depth),
       else: :unknown
   end
 
-  defp made_by(index, m, %{"kind" => "call", "objects" => values}, depth),
-    do: all_made(index, for(v <- values, do: {m, v}), depth)
-
   defp made_by(_index, _m, _node, _depth), do: :unknown
 
   defp whole?(%Element{attributes: a}),
     do: is_map(a["control_flow"]) and a["control_flow"]["truncated"] != true
 
-  # What the code writes to a field that nothing else writes.
+  defp known(index, classes) do
+    if classes != [] and Enum.all?(classes, &is_map_key(index.classes, &1)),
+      do: classes,
+      else: :unknown
+  end
+
+  # The class of any object of a type that has no classes below it; an
+  # interface may have lambdas.
+  defp only_class(index, type) do
+    case index.classes[type] do
+      %{attributes: %{"kind" => "interface"}} -> []
+      %{} -> if index.children[type], do: [], else: [type]
+      nil -> []
+    end
+  end
+
+  # What the code writes to a field that nothing else writes, or what the
+  # collection there holds.
   defp made_in_field(index, class, name, depth) do
+    case field(index, class, name, 0) do
+      %{"objects" => classes} -> known(index, classes)
+      _ -> made_written(index, class, name, depth)
+    end
+  end
+
+  defp made_written(index, class, name, depth) do
     with %{"in" => class, "annotations" => [], "access" => access} <- field(index, class, name, 0),
          true <- "private" in access or "final" in access,
          false <- MapSet.member?(index.cut, outermost(class)),
