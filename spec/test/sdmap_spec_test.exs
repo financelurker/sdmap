@@ -611,6 +611,16 @@ defmodule SdmapSpecTest do
       assert [_ | _] = errors.("derives", %{"fields" => [%{"field" => "label"}]})
       assert [_ | _] = errors.("derives", %{"fields" => [Map.put(derived, "expression", "")]})
 
+      assert errors.("represents", %{}) == []
+      assert errors.("represents", %{"runs" => ["a.AImpl", "a.BImpl"]}) == []
+
+      assert [{"/links/0/attributes/runs", "must be sorted"}] =
+               errors.("represents", %{"runs" => ["a.BImpl", "a.AImpl"]})
+
+      assert [_ | _] = errors.("represents", %{"runs" => []})
+      assert [_ | _] = errors.("represents", %{"runs" => ["a.AImpl", "a.AImpl"]})
+      assert [_ | _] = errors.("represents", %{"runs" => "a.AImpl"})
+
       tags = %{"entity" => "x.Product", "path" => "tags"}
       prices = %{"entity" => "x.Product", "path" => "availabilities.prices"}
 

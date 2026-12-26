@@ -362,8 +362,8 @@ defmodule SdmapSpec.Rules do
   end
 
   # The field pairs of `maps`, `copies` and `derives` links, the methods
-  # of `copies` links and the `via` of `reads` links are sorted, so that
-  # equal maps are equal bytes.
+  # of `copies` links, the `via` of `reads` links and the `runs` of
+  # `represents` links are sorted, so that equal maps are equal bytes.
   defp field_pair_errors(links) do
     for {link, index} <- Enum.with_index(links),
         {key, sort_key} <- pair_lists(link["type"]),
@@ -384,6 +384,7 @@ defmodule SdmapSpec.Rules do
   defp pair_lists(type) when type in ["reads", "writes"],
     do: [{"via", &pair_sort_key(&1, ["entity", "path"])}]
 
+  defp pair_lists("represents"), do: [{"runs", & &1}]
   defp pair_lists("carries"), do: [{"input", & &1}, {"output", & &1}]
   defp pair_lists("presents"), do: [{"edits", & &1}, {"errors", & &1}, {"shows", & &1}]
 

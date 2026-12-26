@@ -37,7 +37,8 @@ defmodule SdmapReach.Dispatch do
       classes, as the bean of a Spring Data repository represents its
       interface and the classes with the code of its fragments, runs the
       methods of each of them: those classes count wherever the interface
-      does.
+      does. So do the classes that the bean's link names in `runs`, which
+      several beans may share.
     * **Type arguments.** If the field's generic type gives the receiver
       type arguments (`Converter<String, Integer>`), a class that
       implements or extends the receiver with other ones is left out.
@@ -139,9 +140,13 @@ defmodule SdmapReach.Dispatch do
           l.type == "represents",
           match?(%Element{type: "component"}, by_id[l.from]),
           match?(%Element{type: "unit"}, by_id[l.to]),
-          do: {l.from, l.to}
+          do: {l.from, l.to, for(key <- l.attributes["runs"] || [], classes[key], do: key)}
 
-    beans = MapSet.new(represented, &elem(&1, 1))
+    beans =
+      for {_bean, id, runs} <- represented,
+          id <- [id | Enum.map(runs, &classes[&1].id)],
+          into: MapSet.new(),
+          do: id
 
     # The other classes that the bean of each class represents, sorted.
     together =
@@ -150,6 +155,12 @@ defmodule SdmapReach.Dispatch do
           key <- keys,
           into: %{},
           do: {key, keys -- [key]}
+
+    # And those that it runs besides, also where another bean does so too.
+    together =
+      for {_bean, id, [_ | _] = runs} <- represented, reduce: together do
+        together -> Map.update(together, by_id[id].key, runs, &Enum.uniq(&1 ++ runs))
+      end
 
     injects = for l <- links, l.type == "injects", into: MapSet.new(), do: {l.from, l.to}
 
@@ -580,8 +591,8 @@ defmodule SdmapReach.Dispatch do
     end)
   end
 
-  # The classes and those that their beans represent besides them, each
-  # once.
+  # The classes and those that their beans represent or run besides them,
+  # each once.
   defp with_together(index, keys),
     do: Enum.uniq(keys ++ Enum.flat_map(keys, &Map.get(index.together, &1, [])))
 

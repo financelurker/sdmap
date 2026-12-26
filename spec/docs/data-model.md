@@ -938,7 +938,9 @@ fragment's interface, or that of the repository in the repository's
 package, followed by `Impl` or by the postfix that
 `@EnableJpaRepositories(repositoryImplementationPostfix = …)` sets. The
 repository's bean represents that class too, unless the class is a bean
-itself or several repositories use it.
+itself or several repositories use it. In each case, the bean's
+`represents` link to the repository interface names the class in `runs`,
+so that a call on the bean reaches the class's code.
 
 #### Model attributes and views
 
@@ -1363,7 +1365,7 @@ follow the code otherwise leave it out.
 | `maps` | `unit` → `dataset` it is mapped to by an object-relational mapper, such as a JPA entity to its table (structural, not a realization); attribute `fields` (see [Attributes of JPA elements](#attributes-of-jpa-elements)) |
 | `copies` | `unit` → `unit` that code copies field values into (see [Copies between classes](#copies-between-classes)) |
 | `derives` | `unit` → `unit` it is derived from, such as a Spring Data projection → its entity (UML: abstraction «derive»); attribute `fields`: each derived property (`field`) and the path of fields it comes from (`path`, such as `customer.name`); a property computed from fields rather than copied has an entry for each path it reads, each with the `expression` as written in the source (such as `concat(o.number, c.name)` or `#{target.firstName + ' ' + target.lastName}`), read but never evaluated; sorted by `field`, `path`, then `expression`; `heuristic: true` where paired by name |
-| `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)) |
+| `represents` | element of a higher layer → element it stands for, such as a `component` → its class (see [Representation and views](#representation-and-views)); attribute `runs` on the link of a `component` to its class: the keys of further classes whose methods the component runs, sorted, whether or not it represents them |
 | `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); `interaction` → `unit` or `data_type` that it takes or gives, with the attributes `input` and `output` instead of `role` (see [Information](#information)); `dataset` → `data_type` whose schema its content follows, without attributes (see [Data types of JSON schemas](#data-types-of-json-schemas)); structural, not a realization |
 | `presents` | `screen`, `area` or `ui_element` → `unit` or `data_type` whose fields it shows or edits, with the attributes `shows`, `edits` and `errors` (see [Information](#information)); structural, not a realization |
 | `matches` | contract → contract whose address pattern meets its own (see [Matching contracts](#matching-contracts)); structural, not a realization; always `heuristic: true`, with the attribute `basis` (`pattern`, `suffix` or `namespace`) |
@@ -2156,7 +2158,10 @@ method stands for the method of its class that it calls. A component
 that represents several classes, as the bean of a Spring Data repository
 represents its interface and the classes with the code of its fragments,
 runs the methods of each of them: where one of them is among the classes
-of a node, so are the others. The link
+of a node, so are the others. So it is with the classes that the
+component's `represents` link names in `runs`, but only one way: where
+the link's class is among the classes of a node, so are those in `runs`,
+which other components may run too. They count as classes of beans. The link
 reaches the methods that its nodes reach together. Where a node would be
 left without a method, nothing is known about the link, and rule 1 of
 [Following a chain](#following-a-chain) holds as it is.

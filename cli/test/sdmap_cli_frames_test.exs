@@ -34,20 +34,23 @@ defmodule SdmapCliFramesTest.Analyzer do
   @impl true
   def reads, do: []
   @impl true
-  def provides, do: ~w(artifact unit function calls implements intercepts)
+  def provides,
+    do: ~w(artifact unit function component calls implements represents writes intercepts dataset)
+
   @impl true
   def applies?(_input), do: true
 
   # Shop.run() calls Rate.of(), which Fixed and Daily implement, and
   # Store.save(), which nothing implements. Audit.log() intercepts
-  # Daily.of() and Store.save().
+  # Daily.of() and Store.save(). Shop.adopt() calls find() of
+  # Finder on the bean Pets, which runs the code of PetsCode, a bean too.
   @impl true
   def analyze(_input) do
     artifact = Element.new("artifact", "app", "shop", name: "shop")
 
-    [shop, rate, fixed, daily, store, audit] =
+    [shop, rate, fixed, daily, store, audit, finder, pets, code] =
       classes =
-      for n <- ~w(Shop Rate Fixed Daily Store Audit),
+      for n <- ~w(Shop Rate Fixed Daily Store Audit Finder Pets PetsCode),
           do:
             Element.new("unit", "app", "p." <> n,
               name: n,
@@ -61,28 +64,53 @@ defmodule SdmapCliFramesTest.Analyzer do
     log = method(audit, "log", %{})
     call = &%{"kind" => "call", "method" => &1.key, "dispatch" => true}
 
-    run =
-      method(shop, "run", %{
-        "control_flow" => %{
-          "nodes" => [%{"kind" => "initial"}, call.(of), call.(save), %{"kind" => "final"}],
-          "edges" => for(i <- 0..2, do: %{"from" => i, "to" => i + 1}),
-          "regions" => [],
-          "truncated" => false
-        }
-      })
+    run = method(shop, "run", flow([call.(of), call.(save)]))
+
+    find = method(finder, "find", %{"access" => ["abstract"]})
+    in_code = method(code, "find", %{})
+    adopt = method(shop, "adopt", flow([Map.put(call.(find), "receiver", pets.key)]))
+
+    table =
+      Element.new("dataset", "app", "sql pets",
+        name: "pets",
+        attributes: %{"contract" => SdmapSpec.Contract.attribute("data", "sql", nil, "pets")}
+      )
+
+    [bean, other] = beans = for c <- [pets, code], do: Element.new("component", "app", c.key)
 
     {:ok,
      %Contribution{
-       elements: [artifact, of, save, log, run] ++ methods ++ classes,
+       elements:
+         [artifact, of, save, log, run, find, in_code, adopt, table] ++
+           methods ++ classes ++ beans,
        links: [
          Link.new("calls", run.id, of.id, %{"order" => 0, "dispatch" => true}),
          Link.new("calls", run.id, save.id, %{"order" => 1, "dispatch" => true}),
          Link.new("implements", in_fixed.id, of.id),
          Link.new("implements", in_daily.id, of.id),
+         Link.new("calls", adopt.id, find.id, %{"order" => 0, "dispatch" => true}),
+         Link.new("implements", in_code.id, find.id),
+         Link.new("writes", in_code.id, table.id),
+         Link.new("represents", bean.id, pets.id, %{"runs" => [code.key]}),
+         Link.new("represents", other.id, code.id),
+         Aspect.intercepts(log.id, in_code.id, phase: "before", mechanism: "weaving"),
          Aspect.intercepts(log.id, in_daily.id, phase: "before", mechanism: "weaving"),
          Aspect.intercepts(log.id, save.id, phase: "before", mechanism: "weaving")
        ]
      }}
+  end
+
+  defp flow(calls) do
+    nodes = [%{"kind" => "initial"}] ++ calls ++ [%{"kind" => "final"}]
+
+    %{
+      "control_flow" => %{
+        "nodes" => nodes,
+        "edges" => for(i <- 0..(length(nodes) - 2), do: %{"from" => i, "to" => i + 1}),
+        "regions" => [],
+        "truncated" => false
+      }
+    }
   end
 
   defp method(class, name, attributes) do
@@ -97,11 +125,9 @@ end
 defmodule SdmapCliFramesTest do
   use ExUnit.Case, async: true
 
-  @plugins [SdmapCliFramesTest.Connector, SdmapCliFramesTest.Analyzer, SdmapJson]
+  @plugins [SdmapCliFramesTest.Connector, SdmapCliFramesTest.Analyzer, SdmapJson, SdmapWebmap]
 
-  @tag :tmp_dir
-  test "each method that a dispatched call may run has its frames, with and without the index",
-       %{tmp_dir: dir} do
+  setup %{tmp_dir: dir} do
     path = Path.join(dir, "sdmap.json")
 
     File.write!(
@@ -111,28 +137,55 @@ defmodule SdmapCliFramesTest do
         "name" => "Shop",
         "snapshot" => "snapshot",
         "sources" => [%{"id" => "app", "type" => "frames", "mode" => "refreshed"}],
-        "outputs" => [%{"type" => "json", "path" => "json"}]
+        "outputs" => for(t <- ["json", "webmap"], do: %{"type" => t, "path" => t})
       })
     )
 
     {:ok, _} = SdmapCore.acquire(path, @plugins)
     project = &SdmapCli.View.project_with_shadows/3
     {:ok, %{diagnostics: []}} = SdmapCore.build(path, @plugins, project: project)
+    %{path: path}
+  end
 
+  # The lines of the sequence of a method, the same with and without the index.
+  defp sequence(path, method) do
     [served, direct] =
       for more <- [[], [no_cache: true]] do
         opts = [config: path, view: "code"] ++ more
-        {0, out, _} = SdmapCli.Diagram.run("sequence", "p.Shop#run()", opts, @plugins)
+        {0, out, _} = SdmapCli.Diagram.run("sequence", method, opts, @plugins)
         IO.iodata_to_binary(out)
       end
 
     assert served == direct
+    served |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
+  end
 
-    lines = served |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
+  @tag :tmp_dir
+  test "each method that a dispatched call may run has its frames, with and without the index",
+       %{path: path} do
+    lines = sequence(path, "p.Shop#run()")
     at = &Enum.find_index(lines, fn line -> line =~ &1 end)
     assert Enum.count(lines, &(&1 =~ "Audit.log before")) == 2
     assert [_] = for(l <- lines, l =~ ~r/^(alt|else) .*Fixed$/, do: l)
     assert at.("Audit.log before") > at.(~r/^(alt|else) .*Daily$/)
     assert at.("no implementation in the map") > at.("alt Store.save()")
+  end
+
+  @tag :tmp_dir
+  test "a call on a bean reaches the code that the bean runs besides, in every output",
+       %{path: path, tmp_dir: dir} do
+    lines = sequence(path, "p.Shop#adopt()")
+    assert Enum.any?(lines, &(&1 =~ "as PetsCode"))
+    assert Enum.count(lines, &(&1 =~ "Audit.log before")) == 1
+
+    {:ok, query} =
+      SdmapCli.Query.check([config: path, view: "code"], ["impact", "p.Shop#adopt()"])
+
+    {0, impact, _} = SdmapCli.Query.execute(query, SdmapCli.Query.direct(@plugins))
+    assert IO.iodata_to_binary(impact) =~ ~r/^- write «sql» pets$/m
+
+    # The activity of the web map has the step, too.
+    activities = Path.wildcard(Path.join(dir, "webmap/uml/c/*.js"))
+    assert Enum.any?(activities, &(File.read!(&1) =~ "PetsCode.find()"))
   end
 end

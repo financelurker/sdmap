@@ -180,7 +180,7 @@
 {"attributes":{"heuristic":true,"lines":[63]},"from":"2cc0d367146175fc4c33c7ba3ee68d001d15126c796aaf78bc744bde65b17521","to":"14528c63feed94bb0249a178d531f308dc5f8fb1db03bcb845b8ddc64b47b1d2","type":"writes"}
 {"attributes":{"heuristic":true,"lines":[63]},"from":"2cc0d367146175fc4c33c7ba3ee68d001d15126c796aaf78bc744bde65b17521","to":"e3d1e67df5670af29e664c56bee622efbc8e730966bc1a7b14214f08db9b1874","type":"writes"}
 {"attributes":{},"from":"31a1b80b51224c7f5312330140ebe8e62ba7726444fd98c67b3a47baf73d33ef","to":"71464d0e245077a72718a54050d86444dc92b482f63a75904b24434435d244ed","type":"represents"}
-{"attributes":{},"from":"31a1b80b51224c7f5312330140ebe8e62ba7726444fd98c67b3a47baf73d33ef","to":"c6c2d9b1f1ebae1f79a830d48cbfb7a27445419b3857f084293b1ca006a445a6","type":"represents"}
+{"attributes":{"runs":["io.sdmap.shop.catalog.TagRepositoryImpl"]},"from":"31a1b80b51224c7f5312330140ebe8e62ba7726444fd98c67b3a47baf73d33ef","to":"c6c2d9b1f1ebae1f79a830d48cbfb7a27445419b3857f084293b1ca006a445a6","type":"represents"}
 {"attributes":{"heuristic":true,"lines":[14]},"from":"34120c7a8264c866f92161cbad1b6a1c1af8e9e8bdb638827ecc18e5671fb240","to":"e3d1e67df5670af29e664c56bee622efbc8e730966bc1a7b14214f08db9b1874","type":"reads"}
 {"attributes":{"heuristic":true,"lifecycle":[{"entity":"io.sdmap.shop.catalog.Tag","events":["remove"]}],"lines":[47]},"from":"361ca57c0cb83a2ce26339e07ff38ad03357013b175d0df024db7b9ca8d7b075","to":"e3d1e67df5670af29e664c56bee622efbc8e730966bc1a7b14214f08db9b1874","type":"writes"}
 {"attributes":{},"from":"36b91a352f2d6699654231862e1793aeab4dd47174b494a06d440cc58dfb5137","to":"20d6e34258430d007de26040a11f2e47b5f7167c7e9549d8ccd7afdf99349962","type":"binds"}

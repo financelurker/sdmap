@@ -149,8 +149,8 @@ defmodule SdmapSpring.Analyzer do
       custom stereotype annotations, with a
       `represents` link to the class; attributes `framework` (`spring`)
       and `stereotypes`. The bean of a Spring Data repository also
-      represents the classes with the code of its fragments
-      (`SdmapSpring.Fragments`)
+      runs, and where it can represents, the classes with the code of its
+      fragments (`SdmapSpring.Fragments`)
 
   New links: `injects` from a class to the classes whose beans are
   injected into it, with the beans at each field (`SdmapSpring.Injection`),
@@ -881,9 +881,8 @@ defmodule SdmapSpring.Analyzer do
           config_links ++
           injects ++
           renders ++
-          represents ++
           template_files ++
-          Fragments.links(java, components, archive.links) ++
+          Fragments.links(java, components, represents, archive.links) ++
           event_links ++
           requests ++
           source_links ++
