@@ -2,11 +2,13 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Builds plain.jar, the classes in src/ as javac compiles them, and
+# Builds plain.jar, the classes in src/ as javac compiles them,
 # woven.jar, the same classes after the compiler of AspectJ wove the
-# aspects in aspects/ into them, with the aspects.
+# aspects in aspects/ into them, with the aspects, and load-time.jar, the
+# classes and the aspects as javac compiles them, with the
+# META-INF/aop.xml for AspectJ to weave them while they load.
 #
-#   ./build.sh          rebuild both
+#   ./build.sh          rebuild all
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes
 #
 # Needs JDK 21 (javac, jar) and curl, for AspectJ from Maven Central
@@ -26,7 +28,7 @@ TOOLS="${AJ_HOME:-$WORK}/aspectjtools-$AJ_VERSION.jar"
   "https://repo1.maven.org/maven2/org/aspectj/aspectjtools/$AJ_VERSION/aspectjtools-$AJ_VERSION.jar"
 echo "$AJ_SHA256  $TOOLS" | sha256sum -c - > /dev/null
 
-mkdir -p "$WORK/plain" "$WORK/woven"
+mkdir -p "$WORK/plain" "$WORK/woven" "$WORK/load-time"
 # shellcheck disable=SC2046
 javac --release 17 -encoding UTF-8 -g:source,lines,vars -implicit:none -d "$WORK/plain" \
   $(find src -name '*.java' | LC_ALL=C sort)
@@ -35,9 +37,15 @@ java -cp "$TOOLS" org.aspectj.tools.ajc.Main -17 -encoding UTF-8 -g -nowarn \
   -cp "$TOOLS" -inpath "$WORK/plain" -d "$WORK/woven" \
   $(find aspects -name '*.java' -o -name '*.aj' | LC_ALL=C sort)
 
+cp -R "$WORK/plain/." load-time/. "$WORK/load-time"
+# shellcheck disable=SC2046
+javac --release 17 -encoding UTF-8 -g:source,lines,vars -implicit:none -proc:none -nowarn \
+  -cp "$WORK/plain:$TOOLS" -d "$WORK/load-time" \
+  $(find aspects load-time -name '*.java' | LC_ALL=C sort)
+
 printf 'Manifest-Version: 1.0\nCreated-By: SDM test fixture\n\n' > "$WORK/MANIFEST.MF"
-for name in plain woven; do
-  (cd "$WORK/$name" && find . -type f -name '*.class' | sed 's|^\./||' | LC_ALL=C sort) > "$WORK/list"
+for name in plain woven load-time; do
+  (cd "$WORK/$name" && find . -type f ! -name '*.java' | sed 's|^\./||' | LC_ALL=C sort) > "$WORK/list"
   set --  "${1:-}"
   args=""
   while IFS= read -r f; do args="$args -C $WORK/$name $f"; done < "$WORK/list"

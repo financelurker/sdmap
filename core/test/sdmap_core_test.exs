@@ -43,6 +43,20 @@ defmodule SdmapCoreTest do
     assert File.exists?(Path.join(dir, "out/two/extra.txt"))
   end
 
+  test "of the same link from two analyzers, the map has the one that is sure", %{tmp_dir: dir} do
+    unsure = %{"type" => "fake", "options" => %{"unsure" => true}}
+
+    heuristic = fn analyzers ->
+      config = write_config(dir, %{"analyzers" => analyzers})
+      {:ok, _} = SdmapCore.acquire(config, plugins(), now: now())
+      {:ok, report} = SdmapCore.build(config, plugins())
+      for %{"type" => "references"} = l <- report.map["links"], do: l["attributes"]["heuristic"]
+    end
+
+    assert heuristic.([unsure]) == [true]
+    assert heuristic.([unsure, %{"type" => "dependent"}]) == [nil]
+  end
+
   test "outputs get the default views, or the configured ones; empty views are warned", %{
     tmp_dir: dir
   } do

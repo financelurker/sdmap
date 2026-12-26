@@ -1,0 +1,19 @@
+<!-- SPDX-FileCopyrightText: 2026 financelurker -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!DOCTYPE aspectj PUBLIC "-//AspectJ//DTD//EN" "https://www.eclipse.org/aspectj/dtd/aspectj.dtd">
+<aspectj>
+  <weaver>
+    <include within="shop..*"/>
+    <exclude within="shop.Store"/>
+  </weaver>
+  <aspects>
+    <aspect name="shop.aspect.Audit"/>
+    <aspect name="shop.aspect.Limits"/>
+    <aspect name="shop.aspect.PerSession"/>
+    <aspect name="shop.aspect.Everywhere" scope="shop.Session"/>
+    <aspect name="com.library.Metrics"/>
+    <concrete-aspect name="shop.aspect.Defined" extends="shop.aspect.Template">
+      <pointcut name="where" expression="within(shop.Orders) AND execution(* untouched())"/>
+    </concrete-aspect>
+  </aspects>
+</aspectj>

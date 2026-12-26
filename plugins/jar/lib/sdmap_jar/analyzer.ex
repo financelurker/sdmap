@@ -115,7 +115,7 @@ defmodule SdmapJar.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapJar.{Across, Files, Handed, Kept, Lambdas, Woven}
+  alias SdmapJar.{Across, Files, Handed, Kept, Lambdas, LoadTime, Woven}
   alias SdmapJavaArchive.{Chains, ClassFile, Concurrent, Creation, Descriptor, Endings}
   alias SdmapJavaArchive.{Hierarchy, Implied, Objects, Properties, Reflection, Switches, Weaving}
   alias SdmapJavaArchive.Zip
@@ -407,6 +407,14 @@ defmodule SdmapJar.Analyzer do
 
     {java_elements, advice_links} = Woven.links(java_elements, classes, advice)
 
+    {java_elements, load_time_links, load_time_warnings} =
+      LoadTime.links(
+        java_elements,
+        aop_files(jar, classes_prefix),
+        class_reader(jar.bytes, class_entries),
+        jar.loc
+      )
+
     {api_elements, api_links} =
       api(jar.source.id, artifact, classes, java_elements, api_namespace(coordinates), module)
 
@@ -415,13 +423,33 @@ defmodule SdmapJar.Analyzer do
 
     %{
       elements: [artifact | libraries] ++ java_elements ++ api_elements ++ resources,
-      links: links ++ advice_links ++ api_links,
+      links: links ++ advice_links ++ load_time_links ++ api_links,
       diagnostics:
         coord_warnings ++
           module_warnings ++
-          lib_warnings ++ class_warnings ++ call_warnings ++ resource_warnings,
+          lib_warnings ++
+          class_warnings ++ call_warnings ++ load_time_warnings ++ resource_warnings,
       across: if(opts[:across], do: across(jar.source.id, resolved))
     }
+  end
+
+  # The files that name aspects for AspectJ to weave while classes load, in
+  # the artifact or below its classpath root.
+  defp aop_files(_jar, nil), do: []
+
+  defp aop_files(jar, prefix) do
+    for e <- jar.entries,
+        SdmapAspectJ.LoadTime.file?(String.replace_prefix(e.name, prefix, "")),
+        {:ok, content} <- [Zip.read(jar.bytes, e)],
+        do: {e.name, content}
+  end
+
+  defp class_reader(bytes, class_entries) do
+    fn class ->
+      path = String.replace(class.key, ".", "/") <> ".class"
+
+      with {entry, _} <- List.keyfind(class_entries, path, 1, :none), do: Zip.read(bytes, entry)
+    end
   end
 
   # What SdmapJar.Across reads of a source: its classes as the hierarchy

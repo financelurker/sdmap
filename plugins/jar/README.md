@@ -53,6 +53,13 @@ method has several. Advice at a place within a method (`call`, `get`,
 the methods of the compiler that show what it may skip stay too. The aspect
 must be a class of the artifact.
 
+`META-INF/aop.xml` names aspects that AspectJ weaves while classes load
+(`SdmapJar.LoadTime`). Their pointcuts are checked against all methods of
+the classes that the file includes. The links are heuristic, because only
+the start command (`-javaagent`) tells whether weaving is on, unless the
+application has `@EnableLoadTimeWeaving`. Advice at places within a method
+is not linked here; a warning names it.
+
 Each method with code gets the attribute `control_flow`: its control flow
 read from the bytecode, as a graph in the terms of a UML activity (calls,
 object creation, reads and writes of fields, decisions with their

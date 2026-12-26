@@ -33,6 +33,7 @@ defmodule SdmapAspectJ.MixProject do
       {:sdmap_sdk, sdmap_dep("sdk", "~> 0.0.0-dev")},
       {:sdmap_java_archive, sdmap_dep("libs/java_archive", "~> 0.0.0-dev")},
       {:sdmap_java_flow, sdmap_dep("libs/java_flow", "~> 0.0.0-dev")},
+      {:sdmap_xml, sdmap_dep("libs/xml", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},

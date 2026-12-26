@@ -84,7 +84,8 @@ defmodule SdmapCore.Test.Analyzer do
   def validate_options(_), do: :ok
 
   # One artifact per source; one class per item, whose content names the
-  # class it references (if any). Reports progress per source.
+  # class it references (if any), only possibly with the option `unsure`.
+  # Reports progress per source.
   @impl true
   def analyze(input) do
     total = length(input.sources)
@@ -110,7 +111,7 @@ defmodule SdmapCore.Test.Analyzer do
         links =
           for {e, ref} <- classes,
               Map.has_key?(ids, ref),
-              do: Link.new("references", e.id, ids[ref])
+              do: Link.new("references", e.id, ids[ref], unsure(input.options))
 
         {[artifact | Enum.map(classes, &elem(&1, 0))], links}
       end
@@ -122,6 +123,9 @@ defmodule SdmapCore.Test.Analyzer do
        diagnostics: [SdmapSdk.Diagnostic.warning(:note, "analyzed")]
      }}
   end
+
+  defp unsure(%{"unsure" => true}), do: %{"heuristic" => true}
+  defp unsure(_options), do: %{}
 end
 
 defmodule SdmapCore.Test.Dependent do
@@ -136,13 +140,14 @@ defmodule SdmapCore.Test.Dependent do
   @impl true
   def requires, do: ["fake"]
   @impl true
-  def provides, do: ["function"]
+  def provides, do: ["function", "references"]
   @impl true
   def reads, do: ["unit"]
   @impl true
   def validate_options(_), do: :ok
 
-  # A method under every class the fake analyzer found.
+  # A method under every class the fake analyzer found, and the links of
+  # that analyzer once more, for sure.
   @impl true
   def analyze(input) do
     elements =
@@ -150,7 +155,8 @@ defmodule SdmapCore.Test.Dependent do
         Element.new("function", e.source, e.key <> "#run()V", parent: e.id, layers: ["java"])
       end
 
-    {:ok, %Contribution{elements: elements}}
+    links = for l <- input.links, l.type == "references", do: %{l | attributes: %{}}
+    {:ok, %Contribution{elements: elements, links: links}}
   end
 end
 
