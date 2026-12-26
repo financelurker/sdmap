@@ -180,18 +180,26 @@ defmodule SdmapWebmap.LineageTest do
     links =
       Enum.map(links, fn
         %Link{type: "calls", from: f, to: t} = l ->
-          if t == ids["query"], do: Link.new("calls", f, iface.id), else: l
+          if t == ids["query"], do: Link.new("calls", f, iface.id, %{"dispatch" => true}), else: l
 
         l ->
           l
       end)
 
     query = Enum.find(elements, &(&1.key == "query"))
-    flows = Lineage.flows([iface | elements], links, %{iface.id => [query]})
+    implementations = %{iface.id => [query]}
+    flows = Lineage.flows([iface | elements], links, implementations)
 
     assert items(flows[ids["owners"]].consumed, ids) == [
              {"reads", "POST /import", ["import", "check", "query"]}
            ]
+
+    # The object that `check` calls it on is of another class.
+    reached = %{{ids["check"], iface.id} => []}
+    coded = %{query | attributes: %{"control_flow" => %{}}}
+    elements = [iface, coded | elements -- [query]]
+    flows = Lineage.flows(elements, links, implementations, reached)
+    assert items(flows[ids["owners"]].consumed, ids) == [{"reads", nil, ["query"]}]
   end
 
   test "stops at the limits and says so" do

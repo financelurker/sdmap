@@ -2407,6 +2407,52 @@ defmodule SdmapWebmap.ActivityTest do
            ]
   end
 
+  test "a call in a method behind an entry has the effects it has for that entry" do
+    method = &Element.new("function", "s", "x.Shop##{&1}()V", name: &1 <> "()", attributes: &2)
+    flow = %{"control_flow" => straight([call("x.Shop#send()V", 1)])}
+    send = method.("send", %{})
+    [pdf, csv] = for n <- ~w(pdf csv), do: method.(n, %{})
+    [invoice, orders] = for n <- ~w(invoice orders), do: method.(n, flow)
+
+    [invoice_pdf, orders_csv] =
+      files =
+      for n <- ~w(invoice.pdf orders.csv) do
+        contract = %{"technology" => "file", "address" => n}
+        Element.new("dataset", "s", "file #{n}", name: n, attributes: %{"contract" => contract})
+      end
+
+    get = Element.new("operation", "s", "http GET /", name: "GET /")
+    methods = [send, pdf, csv, invoice, orders]
+    by_id = Map.new([get | methods] ++ files, &{&1.id, &1})
+    only = fn m, to -> %{attributes: %{"calls" => %{send.id => [to.id]}}, from: m.id} end
+
+    links =
+      [
+        SdmapSdk.Link.new("calls", invoice.id, send.id),
+        SdmapSdk.Link.new("calls", orders.id, send.id),
+        SdmapSdk.Link.new("calls", send.id, pdf.id),
+        SdmapSdk.Link.new("calls", send.id, csv.id),
+        SdmapSdk.Link.new("writes", pdf.id, invoice_pdf.id),
+        SdmapSdk.Link.new("writes", csv.id, orders_csv.id)
+      ] ++
+        for %{from: from, attributes: a} <- [only.(invoice, pdf), only.(orders, csv)],
+            do: SdmapSdk.Link.new("exposes", from, get.id, a)
+
+    effects = Activity.effects(links, by_id, %{})
+    # The method that both share has the effects of either.
+    assert effects.by_method[send.id] == {0, 3}
+    assert effects.entered[invoice.id][send.id] == 1
+    assert effects.entered[orders.id][send.id] == 2
+
+    e =
+      Map.merge(env(), %{by_id: by_id, by_key: Map.new(methods, &{&1.key, &1}), effects: effects})
+
+    {all, _} = Activity.bean([invoice], e, 10)
+    shown = inspect(all, limit: :infinity)
+    assert shown =~ "invoice.pdf"
+    refute shown =~ "orders.csv"
+  end
+
   test "effects reach through calls, cycles and dispatch, each component once" do
     ids = for i <- 0..5, do: "m#{i}"
     [m0, m1, m2, m3, m4, m5] = ids
@@ -2429,7 +2475,7 @@ defmodule SdmapWebmap.ActivityTest do
       SdmapSdk.Link.new("writes", m3, t.id),
       SdmapSdk.Link.new("calls", m5, m4),
       # m4 calls an interface method that Impl#x() implements, which reads t.
-      SdmapSdk.Link.new("calls", m4, "iface"),
+      SdmapSdk.Link.new("calls", m4, "iface", %{"dispatch" => true}),
       SdmapSdk.Link.new("reads", impl.id, t.id)
     ]
 

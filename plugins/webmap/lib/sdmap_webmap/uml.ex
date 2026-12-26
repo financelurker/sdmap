@@ -162,7 +162,6 @@ defmodule SdmapWebmap.Uml do
     structure_env = {resolve, data_models, by_id}
     structures = structures(numbers, boxes, structure_env)
     implementations = SdmapReach.Dispatch.implementations(full_elements, full_links)
-    lineage = SdmapWebmap.Lineage.flows(full_elements, full_links, implementations)
     used_in = used_in(numbers, by_id, resolve, structures)
     requests = SdmapUml.Requests.index(Map.values(by_id), full_links)
     elements = Map.values(by_id)
@@ -175,6 +174,8 @@ defmodule SdmapWebmap.Uml do
         SdmapReach.Dispatch.implementations(elements, full_links)
       )
 
+    reached = SdmapReach.Dispatch.reached(dispatch, elements)
+    lineage = SdmapWebmap.Lineage.flows(full_elements, full_links, implementations, reached)
     variants = SdmapReach.Dispatch.variants(dispatch)
 
     {calls, calls_on} =
@@ -205,6 +206,7 @@ defmodule SdmapWebmap.Uml do
       calls: calls,
       calls_on: calls_on,
       dispatch: dispatch,
+      reached: reached,
       variants: variants,
       entries: entries(full_elements, full_links, numbers, beans),
       similar: others.similar,
@@ -705,7 +707,7 @@ defmodule SdmapWebmap.Uml do
           full_links,
           ctx.by_id,
           implementations,
-          SdmapReach.Dispatch.reached(ctx.dispatch, Map.values(ctx.by_id))
+          ctx.reached
         ),
       offered: Activity.offered(full_links, ctx.by_id),
       aspects: ctx.aspects,

@@ -32,8 +32,8 @@ defmodule SdmapWebmap.Lineage do
   entry element of that method.
 
   The chains follow `calls` links backwards, also from a method to the
-  methods that implement it (dispatch, see
-  `SdmapReach.Dispatch.implementations/2`): a breadth first search, callers
+  methods that implement it, or where that is known, those that the calls
+  reach (dispatch, see `SdmapReach.Dispatch.followed/4`): a breadth first search, callers
   in the order of their ids, so that each entry is reached by a shortest
   chain, the same in every build. It goes at most 12 calls up and stops
   after 50 entries for a method; a method that no entry reaches is
@@ -82,12 +82,16 @@ defmodule SdmapWebmap.Lineage do
   @doc """
   The data flow of each data element that a link of `links` produces or
   consumes, by element id. `implementations` maps a method's id to the
-  methods that implement it.
+  methods that implement it, `reached` holds what dispatched calls reach
+  (`SdmapReach.Dispatch.reached/2`).
   """
-  @spec flows([Element.t()], [Link.t()], %{String.t() => [Element.t()]}) :: %{
-          String.t() => flow()
-        }
-  def flows(elements, links, implementations) do
+  @spec flows(
+          [Element.t()],
+          [Link.t()],
+          %{String.t() => [Element.t()]},
+          %{{String.t(), String.t()} => [String.t()]}
+        ) :: %{String.t() => flow()}
+  def flows(elements, links, implementations, reached \\ %{}) do
     by_id = Map.new(elements, &{&1.id, &1})
 
     direct =
@@ -104,7 +108,7 @@ defmodule SdmapWebmap.Lineage do
           do: {message, if(response?(l), do: not produce, else: produce), type, method, nil}
 
     pairs = Enum.uniq(direct ++ carried)
-    callers = callers(links, implementations)
+    callers = callers(links, by_id, implementations, reached)
     entries = entries(elements, links)
     methods = pairs |> Enum.map(&elem(&1, 3)) |> Enum.uniq() |> Enum.sort()
     reached = Map.new(methods, &{&1, upward(&1, callers, entries)})
@@ -160,9 +164,12 @@ defmodule SdmapWebmap.Lineage do
 
   # For each method, the methods that call it: also through dispatch, the
   # callers of a method it implements. Each list sorted.
-  defp callers(links, implementations) do
-    for %Link{type: "calls", from: f, to: t} <- links,
-        to <- [t | Enum.map(Map.get(implementations, t, []), & &1.id)],
+  defp callers(links, by_id, implementations, reached) do
+    code? = &match?(%{attributes: %{"control_flow" => %{}}}, by_id[&1])
+
+    for %Link{type: "calls", from: f, to: t} = l <- links,
+        below = Enum.map(Map.get(implementations, t, []), & &1.id),
+        to <- SdmapReach.Dispatch.followed(l, reached[{f, t}], below, code?),
         reduce: %{} do
       acc -> Map.update(acc, to, [f], &[f | &1])
     end

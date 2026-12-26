@@ -1154,6 +1154,49 @@ defmodule SdmapUml.BuildTest do
       assert hd(list_b.uses).element == endpoint.id
     end
 
+    test "list of a dispatched call and of an entry only what they reach", ctx do
+      %{owners: owners, endpoint: endpoint} = ctx.ids
+      package = Enum.find(ctx.elements, &(&1.type == "namespace"))
+      [list, find_m] = for n <- ["list()", "find()"], do: Enum.find(ctx.elements, &(&1.name == n))
+      [port, a, b] = classes = for n <- ~w(Port A B), do: class(package, n, layers: ["java"])
+      [run, run_a, run_b] = methods = for c <- classes, do: method(c, "run")
+
+      files =
+        [file_a, file_b] =
+        for n <- ~w(a b) do
+          element("dataset", "file #{n}",
+            parent: owners.parent,
+            name: n,
+            attributes: %{"contract" => %{"technology" => "file"}}
+          )
+        end
+
+      links =
+        Enum.reject(ctx.links, &(&1.type == "exposes")) ++
+          [
+            Link.new("implements", a.id, port.id),
+            Link.new("implements", b.id, port.id),
+            Link.new("implements", run_a.id, run.id),
+            Link.new("implements", run_b.id, run.id),
+            Link.new("writes", run_a.id, file_a.id),
+            Link.new("writes", run_b.id, file_b.id),
+            Link.new("calls", list.id, run.id, %{"dispatch" => true}),
+            Link.new("calls", find_m.id, run.id)
+          ]
+
+      uses = fn calls ->
+        links = [Link.new("exposes", list.id, endpoint.id, calls) | links]
+        elements = ctx.elements ++ classes ++ methods ++ files
+        node = bean_node(elements, links, {elements, links})
+        for b <- node.behaviours, do: {b.name, for(%{side: :out} = u <- b.uses, do: u.name)}
+      end
+
+      assert uses.(%{}) == [{"find", []}, {"list", ["a", "b"]}]
+
+      assert uses.(%{"calls" => %{list.id => [run.id, run_b.id]}}) ==
+               [{"find", []}, {"list", ["b"]}]
+    end
+
     test "name the class of an event they publish as its structure", ctx do
       %{owners: owners} = ctx.ids
       list = Enum.find(ctx.elements, &(&1.name == "list()"))

@@ -571,7 +571,9 @@ defmodule SdmapUml.Build do
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Map.new(fn {m, list} -> {m, list |> Enum.uniq() |> Enum.sort()} end)
 
-    callees = callees(elements, links)
+    implementations = SdmapReach.Dispatch.implementations(elements, links)
+    callees = callees(elements, links, by_id, implementations)
+    serving = SdmapReach.Entries.by_method(links, by_id, implementations)
     pairs = fn type -> for l <- links, l.type == type, do: {l.from, l.to} end
 
     # Contracts realized by each method: operations it serves or requests,
@@ -607,7 +609,7 @@ defmodule SdmapUml.Build do
       uses: uses,
       elsewhere: elsewhere(links, by_id),
       callees: callees,
-      use_reach: use_reach(callees, uses),
+      use_reach: callees |> use_reach(uses) |> Map.merge(entered(serving, callees, uses)),
       carries: carried(links, by_id),
       same: same_channels(elements),
       same_operations: same_operations(elements),
@@ -789,19 +791,30 @@ defmodule SdmapUml.Build do
     end
   end
 
-  # The methods each method calls, with every method a dispatched call may
-  # reach in its place (see `SdmapReach.Dispatch.implementations/2`), sorted.
-  defp callees(elements, links) do
-    implementations = SdmapReach.Dispatch.implementations(elements, links)
+  # The methods each method calls, with the methods a dispatched call
+  # reaches in its place (see `SdmapReach.Dispatch.reached/2`), sorted.
+  defp callees(elements, links, by_id, implementations) do
+    index = SdmapReach.Dispatch.index(elements, links, implementations)
+    reached = SdmapReach.Dispatch.reached(index, elements)
+    code? = &match?(%{attributes: %{"control_flow" => %{}}}, by_id[&1])
 
     for(
-      %{type: "calls", from: f, to: t} <- links,
-      to <- [t | Enum.map(Map.get(implementations, t, []), & &1.id)],
+      %{type: "calls", from: f, to: t} = l <- links,
+      below = Enum.map(Map.get(implementations, t, []), & &1.id),
+      to <- SdmapReach.Dispatch.followed(l, reached[{f, t}], below, code?),
       f != to,
       do: {f, to}
     )
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {f, ts} -> {f, ts |> Enum.uniq() |> Enum.sort()} end)
+  end
+
+  # The methods with uses that each method that runs for entries alone
+  # reaches for them, as `use_reach/2` has them for the other methods.
+  defp entered(serving, callees, uses) do
+    for {method, graph} <- SdmapReach.Entries.behind(serving, callees), into: %{} do
+      {method, for({id, _to} <- graph, is_map_key(uses, id), into: MapSet.new(), do: id)}
+    end
   end
 
   # The contracts a behaviour uses (see `SdmapUml.Use`): those of its own

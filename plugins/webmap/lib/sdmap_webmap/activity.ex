@@ -231,7 +231,9 @@ defmodule SdmapWebmap.Activity do
   requests or publishes to, the bit set of its effect and the messages it
   carries (`by_contract`). `joined` is the bit set of the
   joined tables (see `t:joined/0`), `roots` the bits of the effects of
-  each one's root tables, in order. `elsewhere` is, for each application
+  each one's root tables, in order. `entered` holds, for each method that
+  runs for entries alone whose links name what they call, what each method
+  behind it reaches for them, as a bit set. `elsewhere` is, for each application
   that shares code with others, the bit set of the effects that a chain
   in it does not have (see `effects/4`).
   """
@@ -239,6 +241,7 @@ defmodule SdmapWebmap.Activity do
           all: tuple(),
           by_method: %{String.t() => {non_neg_integer(), pos_integer()}},
           by_contract: %{String.t() => pos_integer()},
+          entered: %{String.t() => %{String.t() => non_neg_integer()}},
           elsewhere: %{String.t() => pos_integer()},
           joined: non_neg_integer(),
           roots: %{non_neg_integer() => [pos_integer()]}
@@ -513,16 +516,17 @@ defmodule SdmapWebmap.Activity do
         Map.update(acc, from, bit[e], &(&1 ||| bit[e]))
       end)
 
-    reached =
+    {reached, entered} =
       if direct == %{} do
-        %{}
+        {%{}, %{}}
       else
-        edges =
-          for(
-            %{type: "calls", from: f} = l <- links,
-            to <- called(l, by_id, implementations, reached),
-            do: {f, to}
-          ) ++ callback_edges(callbacks)
+        calls =
+          for %{type: "calls", from: f} = l <- links,
+              to <- called(l, by_id, implementations, reached),
+              do: {f, to}
+
+        callbacks = callback_edges(callbacks)
+        edges = calls ++ callbacks
 
         # Only the methods that reach one with effects matter.
         callers = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
@@ -536,7 +540,16 @@ defmodule SdmapWebmap.Activity do
           end
           |> Map.new(fn {f, ts} -> {f, ts |> Enum.uniq() |> Enum.sort()} end)
 
-        Closure.closure(succ, direct)
+        kept = Enum.group_by(callbacks, &elem(&1, 0), &elem(&1, 1))
+        serving = SdmapReach.Entries.by_method(links, by_id, implementations)
+
+        entered =
+          for {method, graph} <- SdmapReach.Entries.behind(serving, succ, kept), into: %{} do
+            found = Closure.closure(graph, Map.take(direct, Map.keys(graph)))
+            {method, Map.new(graph, fn {id, _to} -> {id, Map.get(found, id, 0)} end)}
+          end
+
+        {Closure.closure(succ, direct), entered}
       end
 
     {joined, roots} = join_roots(all)
@@ -553,6 +566,7 @@ defmodule SdmapWebmap.Activity do
       all: List.to_tuple(all),
       by_method: Map.new(reached, fn {id, mask} -> {id, {Map.get(direct, id, 0), mask}} end),
       by_contract: by_contract,
+      entered: entered,
       elsewhere: elsewhere(found, links, by_id, bit),
       joined: joined,
       roots: roots
@@ -862,12 +876,23 @@ defmodule SdmapWebmap.Activity do
   defp leaving(%SdmapSdk.Element{id: id}, env) do
     effects = Map.get(env, :effects, %{by_method: %{}})
 
-    case {Map.get(effects.by_method, id), foreign(effects, env)} do
+    case {for_entry(Map.get(effects.by_method, id), id, effects, env), foreign(effects, env)} do
       {nil, _there} -> {0, 0}
       {masks, 0} -> masks
       {{direct, all}, there} -> {direct &&& bnot(there), all &&& bnot(there)}
     end
   end
+
+  # In the activity of a method that runs for entries alone, what a call
+  # reaches for them.
+  defp for_entry({direct, all}, id, %{entered: entered}, %{caller: %SdmapSdk.Element{id: caller}}) do
+    case entered do
+      %{^caller => %{^id => found}} -> {direct, found}
+      _ -> {direct, all}
+    end
+  end
+
+  defp for_entry(masks, _id, _effects, _env), do: masks
 
   # The effects that a chain in the application of the method whose
   # activity is built does not have (see `effects/4`), as a bit set: none
@@ -978,17 +1003,13 @@ defmodule SdmapWebmap.Activity do
   defp effect_json({name, tech, shape, dir, data, id}, deep, numbers, joins),
     do: [name, tech, shape, dir, deep, data, id && numbers[id], joins]
 
-  # The methods a call leads to: those its places reach, where that is
-  # known, else the called one and all that override or implement it.
+  # The methods a call leads to: of a dispatched one those its places
+  # reach, where that is known, else the called one and all that override or
+  # implement it.
   defp called(%{from: f, to: t} = link, by_id, implementations, reached) do
-    case reached[{f, t}] do
-      nil ->
-        [t | Enum.map(Map.get(implementations, t, []), & &1.id)]
-
-      ids ->
-        code? = &match?(%{attributes: %{"control_flow" => %{}}}, by_id[&1])
-        SdmapReach.Dispatch.followed(link, ids, [], code?)
-    end
+    code? = &match?(%{attributes: %{"control_flow" => %{}}}, by_id[&1])
+    below = Enum.map(Map.get(implementations, t, []), & &1.id)
+    SdmapReach.Dispatch.followed(link, reached[{f, t}], below, code?)
   end
 
   @doc """
