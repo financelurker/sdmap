@@ -113,7 +113,10 @@ its tables with their columns, types and primary keys.
   `ref` frame of the call. A call within the same class is not framed by
   an interceptor attached through a proxy, since it does not pass it.
   The effects of a framed call include those of the application's code in
-  its frames. In the activity of advice, the call that goes on to what it
+  its frames. A sequence diagram shows the calls of that code in its
+  frame, before and after the call it intercepts, as `ref` frames of their
+  own, and in the sequence of advice itself the methods that run where it
+  goes on. In the activity of advice, the call that goes on to what it
   intercepts (`proceed()`) names the method that runs there, or how many
   may, and opens the first eight of them.
   Class diagrams show no frames: they are for data structures.

@@ -508,7 +508,8 @@ defmodule SdmapCli.Diagram do
         else: %{
           interceptors: &Map.get(interceptors, &1, []),
           callbacks: callbacks,
-          outgoing: &SdmapSdk.Aspect.Index.outgoing(access, &1)
+          outgoing: &SdmapSdk.Aspect.Index.outgoing(access, &1),
+          proceeds: Sequence.proceeds(elements, links)
         }
 
     {by_id, Sequence.calls(links), Sequence.crossings(elements, links),

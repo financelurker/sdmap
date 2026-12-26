@@ -2007,6 +2007,35 @@ test.describe("aspects", () => {
     expect(ref.y + ref.height).toBeLessThan(ring.y + ring.height);
     expect(errors).toEqual([]);
   });
+
+  // Advice round OwnerRepository.findAll archives owners before and after
+  // it goes on; another one does so after it. The frame of the
+  // aspect holds their calls round the one it intercepts.
+  test("shows the calls of advice round the call it intercepts, and where it goes on", async ({ page }) => {
+    const errors = await open(page, "aspects");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    const refs = async (box) => (await texts(page, box + " > g.flow > text.flow-ref-text")).join("").replace(/ /g, "");
+    const box = (name) => `#uml g.behaviour:has(> text.behaviour:text-is("${name}"))`;
+
+    expect(await flyTo(page, await numberOf(page, "OwnerService", "component"))).toBe(true);
+    await zoomToNode(page, box("all(): List<Owner>"));
+    await zoomToNode(page, box("all(): List<Owner>") + " > g.flow");
+    const archive = "OwnerRepository.archiveInactive():int", all = "OwnerRepository.findAll():List<Owner>";
+    await expect.poll(() => refs(box("all(): List<Owner>"))).toBe(archive + all + archive + archive);
+    await expectClean(page, "sequence with the calls of advice");
+    await shot(page, "aspects", "advice-round-call");
+    const flow = box("all(): List<Owner>") + " > g.flow";
+    expect(await page.locator(flow + " > rect.act-aspect").count()).toBe(2);
+
+    expect(await flyTo(page, await numberOf(page, "TimingAspect", "component"))).toBe(true);
+    await zoomToNode(page, box("time()"));
+    await zoomToNode(page, box("time()") + " > g.flow");
+    await shot(page, "aspects", "advice");
+    await expectClean(page, "sequence of advice");
+    expect(await texts(page, box("time()") + " > g.flow > text.flow-alt-text")).toEqual(["alt proceed → 2 methods"]);
+    expect(await refs(box("time()"))).toBe(archive + all + "OwnerRepository.findById(id:long):Optional<Owner>" + archive);
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe("plain-java", () => {

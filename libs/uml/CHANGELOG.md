@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A call that an aspect makes both before and after it goes on to the call
+  it intercepts is there twice in a sequence diagram, no longer only before.
+
 - A sequence diagram shows what an aspect does after it goes on to the call
   (a step `proceed`) behind the call, no longer in front of it.
 
@@ -68,6 +71,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   other one a dataset.
 
 ### Added
+
+- `SdmapUml.Sequence.proceeds/2`, `with_proceed/2` and
+  `SdmapUml.Aspects.code/1`: where methods go on to what they intercept,
+  among their calls, and the code of a frame, for diagrams drawn elsewhere.
 
 - `SdmapUml.Lambdas`: which calls run a lambda of the method (`calls/1`),
   and a control flow with streams where they are read (`at_runs/2`).

@@ -175,6 +175,8 @@ defmodule SdmapWebmap.Uml do
     lineage = SdmapWebmap.Lineage.flows(full_elements, full_links, implementations, reached)
     variants = CallTargets.variants(targets, by_id)
 
+    aspects = Activity.Aspects.index(full_links, by_id)
+
     {calls, calls_on} =
       calls(
         full_links,
@@ -183,7 +185,8 @@ defmodule SdmapWebmap.Uml do
         beans,
         {SdmapUml.Sequence.dispatches(full_elements, full_links, targets), dispatch, variants},
         builders,
-        requests
+        requests,
+        aspects.intercepted
       )
 
     step.(4)
@@ -212,7 +215,9 @@ defmodule SdmapWebmap.Uml do
       class_flows: %{},
       builders: builders,
       structures: Map.new(structures, fn {key, {hash, _}} -> {key, hash} end),
-      aspects: Activity.Aspects.index(full_links, by_id),
+      aspects: aspects,
+      beans: beans,
+      intercepting: intercepting(full_links, by_id, numbers, beans, calls),
       requests: requests
     }
 
@@ -1016,8 +1021,20 @@ defmodule SdmapWebmap.Uml do
   # receives, [the shown methods that handle it, each as a call]]. A
   # getter or setter of a class that no component represents (such as a
   # message) stays on the caller's lifeline.
-  defp calls(links, by_id, numbers, beans, {dispatches, dispatch, variants}, builders, requests) do
-    ordered = SdmapUml.Sequence.calls(links)
+  #
+  # Where a method goes on to what it intercepts (its step `proceed`), it
+  # has ["proceed", [the first of the methods that run there, each as a
+  # call], how many there are]. What it calls before and behind that is
+  # there twice.
+  defp calls(links, by_id, numbers, beans, dispatching, builders, requests, intercepted) do
+    {dispatches, dispatch, variants} = dispatching
+    proceeds = SdmapUml.Sequence.proceeds(Map.values(by_id), links)
+
+    ordered =
+      for {id, calls} <- with_proceeding(SdmapUml.Sequence.calls(links), proceeds),
+          into: %{},
+          do: {id, SdmapUml.Sequence.with_proceed(calls, proceeds[id])}
+
     ids = Map.new(numbers, fn {id, n} -> {n, id} end)
 
     env = %{
@@ -1030,6 +1047,7 @@ defmodule SdmapWebmap.Uml do
       this: nil,
       builders: builders,
       requests: requests,
+      intercepted: intercepted,
       messages: messages(links, by_id),
       components:
         for({c, b} <- beans, match?(%{type: "component"}, by_id[ids[b]]), into: %{}, do: {c, b})
@@ -1055,6 +1073,10 @@ defmodule SdmapWebmap.Uml do
 
     {plain, on}
   end
+
+  # A method that goes on may call no other method of the map.
+  defp with_proceeding(calls, proceeds),
+    do: proceeds |> Map.new(fn {id, _} -> {id, []} end) |> Map.merge(calls)
 
   defp calls_json(from, env, beans) do
     from
@@ -1089,12 +1111,20 @@ defmodule SdmapWebmap.Uml do
   # The calls in the order of the method's control flow, with the calls
   # that make requests in their place.
   defp flow_calls(method, placement, env) do
+    proceeds = SdmapReach.Order.proceeds(method.attributes)
+
     for {%{"kind" => "call", "method" => key}, i} <-
           Enum.with_index(method.attributes["control_flow"]["nodes"]),
-        not Map.has_key?(placement.joined, i),
-        call <- flow_call(key, placement.calls[i], {method.id, i}, env),
+        call <- placed_call(key, i, method, placement, env) ++ proceed(i == proceeds, method.id),
         do: call
   end
+
+  defp placed_call(_key, i, _method, %{joined: joined}, _env) when is_map_key(joined, i), do: []
+
+  defp placed_call(key, i, method, placement, env),
+    do: flow_call(key, placement.calls[i], {method.id, i}, env)
+
+  defp proceed(here?, id), do: if(here?, do: [{:proceed, id}], else: [])
 
   defp flow_call(_key, [_ | _] = links, _site, _env), do: [{:request, links}]
 
@@ -1110,12 +1140,17 @@ defmodule SdmapWebmap.Uml do
   end
 
   # Each call once, except steps that prepare a message and requests,
-  # which stand where they happen.
+  # which stand where they happen, and calls before and behind the place
+  # where the code goes on to what it intercepts (the first, if a method
+  # that it calls, such as a lambda, has it too).
   defp uniq_calls(calls) do
     {kept, _} =
       Enum.reduce(calls, {[], MapSet.new()}, fn
         {kind, _} = c, {acc, seen} when kind in [:prepare, :request] ->
           {[c | acc], seen}
+
+        {:proceed, _} = c, {acc, seen} ->
+          if :proceed in seen, do: {acc, seen}, else: {[c | acc], MapSet.new([:proceed])}
 
         c, {acc, seen} ->
           if MapSet.member?(seen, c), do: {acc, seen}, else: {[c | acc], MapSet.put(seen, c)}
@@ -1170,6 +1205,12 @@ defmodule SdmapWebmap.Uml do
 
   defp call_json({:on, method, class}, env, beans),
     do: [target_json(env.by_id[class], env.by_id[method], env, beans)]
+
+  defp call_json({:proceed, id}, env, beans) do
+    {methods, count} = Map.get(env.intercepted, id, {[], 0})
+    shown = for m <- methods, Map.has_key?(env.numbers, m), c <- call_json(m, env, beans), do: c
+    [["proceed", shown, count]]
+  end
 
   defp call_json({:prepare, prepared}, _env, _beans),
     do: [["prepare", SdmapUml.Prepare.label(prepared)]]
@@ -1280,10 +1321,14 @@ defmodule SdmapWebmap.Uml do
     do: SdmapReach.Dispatch.class_name(env.dispatch, class)
 
   defp visible_calls(id, env, seen) do
-    Enum.flat_map(Map.get(env.ordered, id, []), fn to ->
+    Enum.flat_map(Map.get(env.ordered, id, []), fn step ->
+      to = if is_tuple(step), do: elem(step, 1), else: step
       target = env.by_id[to]
 
       cond do
+        step == :proceed ->
+          [{:proceed, id}]
+
         target == nil or to in seen ->
           []
 
@@ -1483,11 +1528,15 @@ defmodule SdmapWebmap.Uml do
   # `SdmapWebmap.Activity.Aspects`): `own`, those round the whole flow, and
   # `calls`, `[method, frames]` for each method it calls with any, by
   # number, with a mark (`[method, frames, mark]`) if what intercepts the
-  # method does not always let it run. Left out where there are none, so
-  # maps without cross-cutting behaviour stay as they were.
+  # method does not always let it run. A frame of the application's code
+  # also has its methods, `[label, kind, detail, before, after]`: those that
+  # run before what it frames and those after it, each as a call. Left out
+  # where there are none, so maps without cross-cutting behaviour stay as
+  # they were.
   defp with_aspects(json, %SdmapSdk.Element{type: "function"} = e, calls, ctx) do
     index = ctx.aspects
-    own = Activity.Aspects.own(index, e.id)
+    write = &frame_json(&1, ctx)
+    own = Activity.Aspects.own(index, e.id, write)
 
     called =
       for [n | _] <- flat_calls(calls),
@@ -1500,7 +1549,7 @@ defmodule SdmapWebmap.Uml do
     framed =
       for {n, callee} <- Enum.sort(called),
           {[_ | _] = frames, runs} <- [
-            Activity.Aspects.call(index, callee, parent(callee, ctx), e.parent)
+            Activity.Aspects.call(index, callee, parent(callee, ctx), e.parent, write)
           ],
           do: if(runs == :always, do: [n, frames], else: [n, frames, SdmapUml.Aspects.mark(runs)])
 
@@ -1510,6 +1559,24 @@ defmodule SdmapWebmap.Uml do
   end
 
   defp with_aspects(json, _element, _calls, _ctx), do: json
+
+  defp frame_json(frame, ctx) do
+    {before, later} = SdmapUml.Aspects.code(frame)
+
+    calls = fn ids ->
+      for id <- ids,
+          %{type: "function"} = m <- [ctx.by_id[id]],
+          n = ctx.numbers[id],
+          n != nil,
+          class = class_number(m, ctx.numbers) || n,
+          do: with_bean([n, class], class, ctx.beans)
+    end
+
+    case {calls.(before), calls.(later)} do
+      {[], []} -> frame.json
+      {before, later} -> frame.json ++ [before, later]
+    end
+  end
 
   defp parent(id, ctx) do
     case ctx.by_id[id] do
@@ -1566,7 +1633,7 @@ defmodule SdmapWebmap.Uml do
         id <- Enum.map(items, & &1.element) ++ serving(b, ctx),
         e = elements[Integer.to_string(ctx.numbers[id] || -1)],
         e != nil,
-        call <- flat_calls(Map.get(e, "calls", [])) ++ Map.get(e, "entry", []),
+        call <- named_calls(Map.get(e, "calls", [])) ++ Map.get(e, "entry", []),
         n <- call,
         is_integer(n),
         not Map.has_key?(elements, Integer.to_string(n)),
@@ -1575,6 +1642,12 @@ defmodule SdmapWebmap.Uml do
       {Integer.to_string(n), SdmapUml.Signature.label(ctx.by_id[ctx.ids[n]])}
     end
   end
+
+  # Those calls, and the methods that run where code goes on to them.
+  defp named_calls(calls),
+    do:
+      flat_calls(calls) ++
+        Enum.flat_map(calls, &if(hd(&1) == "proceed", do: Enum.at(&1, 1), else: []))
 
   @flow_inline_depth 4
 
@@ -1590,13 +1663,25 @@ defmodule SdmapWebmap.Uml do
   # bean's own helpers (methods that are not behaviours) that its
   # behaviours call, a few calls deep, as the page follows them
   # (FLOW_INLINE_DEPTH in uml.js).
-  defp serving(%Box{behaviours: nil}, _ctx), do: []
-
-  defp serving(%Box{behaviours: bs} = b, ctx) do
+  # Also its methods that intercept others and call any, behaviours or not:
+  # the frames of the flows show their calls.
+  defp serving(%Box{} = b, ctx) do
     own = b.element && ctx.numbers[b.element]
-    items = MapSet.new(bs.items, & &1.element)
-    first = Enum.map(bs.items, & &1.element)
-    helpers(first, own, items, ctx, @flow_inline_depth, MapSet.new(first))
+    items = if b.behaviours, do: Enum.map(b.behaviours.items, & &1.element), else: []
+    code = Map.get(ctx.intercepting, own, []) -- items
+    first = items ++ code
+    code ++ helpers(first, own, MapSet.new(items), ctx, @flow_inline_depth, MapSet.new(first))
+  end
+
+  # The methods that intercept others and call any, by the number of the
+  # bean that represents their class, sorted.
+  defp intercepting(links, by_id, numbers, beans, calls) do
+    ids = for %{type: "intercepts", from: id} <- links, is_map_key(calls, id), uniq: true, do: id
+
+    ids
+    |> Enum.sort()
+    |> Enum.group_by(&beans[class_number(by_id[&1], numbers)])
+    |> Map.delete(nil)
   end
 
   defp helpers(_ids, _own, _items, _ctx, 0, _seen), do: []

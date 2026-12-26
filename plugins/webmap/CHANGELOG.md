@@ -315,6 +315,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A sequence diagram shows what an aspect calls before and after it goes
+  on to the call it intercepts, in the frame of the aspect. The sequence
+  of `@Around` advice itself shows the methods that run where it goes on:
+  the first eight, and how many more there are.
+
 - The effects of a call in an activity include those of the aspects round
   it, and those of a whole activity the ones of the aspects round it.
 - In the activity of `@Around` advice, `proceed()` names and opens the

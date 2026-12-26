@@ -875,7 +875,9 @@
   // (◆). A dispatched call of an extension point (an interface or
   // overridden method) is an alt fragment that names the called method,
   // with a row per method it may reach (a ref, guarded by its class),
-  // also of only one. A long flow goes on in sections side by side.
+  // also of only one. What the application's code round a call or round
+  // the whole flow does before and after it stands in that code's frame.
+  // A long flow goes on in sections side by side.
   //
   // A flow is drawn once its area is wide enough on screen and a step of
   // it high enough (see LOD.area and LOD.rows): a long flow in a small box
@@ -963,12 +965,16 @@
 
   // The flow of a method of `own` (a bean number), started by the calls in
   // `starts` ([method, class, bean]): its lanes (lifeline numbers, after
-  // the caller) and steps. `behaviours` holds the bean's own behaviours.
-  function flowModel(starts, own, behaviours) {
-    var lanes = [own], steps = [], more = false, complete = true;
+  // the caller) and steps. `behaviours` holds the bean's own behaviours;
+  // `bare` leaves out what intercepts the methods in `starts`. `spans` are
+  // the frames round steps, each after those it is in: the first and the
+  // last step, how many frames it is in and has inside, and `ring`.
+  // `missing` are the methods of frames whose calls are not loaded.
+  function flowModel(starts, own, behaviours, bare) {
+    var lanes = [own], steps = [], more = false, complete = true, spans = [], missing = [];
     // Each helper is followed into once, and the walk stops once the flow
     // is full: helpers that call each other must not make it exponential.
-    var followed = {}, known = {};
+    var known = {};
     var lane = function (b) { if (lanes.indexOf(b) < 0) lanes.push(b); return b; };
     var full = function () { return steps.length >= FLOW_MAX; };
     var push = function (s) { if (full()) more = true; else steps.push(s); };
@@ -977,7 +983,10 @@
       if (!known.hasOwnProperty(k)) known[k] = callsFor(n, cls);
       return known[k];
     };
-    function follow(method, depth, cls) {
+    // `run` holds whose method it is (`own`, a bean), the helpers followed
+    // into, the code that intercepts and is followed here (`inside`) and,
+    // for such code, what runs where it goes on (`proceed`).
+    function follow(method, depth, cls, run) {
       var list = calls(method, cls);
       if (list === null) { complete = false; return; }
       for (var i = 0; i < list.length && !more; i++) {
@@ -995,6 +1004,23 @@
             if (!a) push({ kind: "alt", to: own, alt: alt });
             else push({ kind: "ref", to: lane(has(a[2]) ? a[2] : a[1]), method: a[0], cls: a[1], alt: alt });
           }
+          continue;
+        }
+        // Where code goes on to what it intercepts: that, in the frame of
+        // the code; in the code's own flow, a ref to the method that runs
+        // there, or an alt fragment with a ref for each of the first.
+        if (c[0] === "proceed") {
+          if (run.proceed) { run.proceed(); continue; }
+          if (run.gone) continue;
+          run.gone = true;
+          var ms = c[1], rest = c[2] - ms.length;
+          if (!ms.length) push({ kind: "note", to: own, text: "proceed" });
+          else if (c[2] > 1) push({ kind: "alt", to: own, alt: { text: "proceed → " + c[2] + " methods", head: true, last: false } });
+          ms.forEach(function (m, q) {
+            var row = c[2] > 1 ? { guard: m[1], first: q === 0, last: q === ms.length - 1 } : undefined;
+            push({ kind: "ref", to: lane(has(m[2]) ? m[2] : m[1]), method: m[0], cls: m[1], alt: row });
+          });
+          if (ms.length && rest > 0) push({ kind: "note", to: own, text: "… " + rest + " more methods" });
           continue;
         }
         // Calls that only prepare a message: one step on the caller's lane.
@@ -1026,26 +1052,72 @@
           continue;
         }
         if (!has(c[2])) continue;
-        if (c[2] === own && !behaviours[c[0]]) {
-          if (depth < FLOW_INLINE_DEPTH && !followed[c[0]]) { followed[c[0]] = true; follow(c[0], depth + 1); }
+        if (c[2] === run.own && !(run.own === own && behaviours[c[0]])) {
+          if (depth < FLOW_INLINE_DEPTH && !run.followed[c[0]]) { run.followed[c[0]] = true; follow(c[0], depth + 1, undefined, run); }
           continue;
         }
-        var ref = { kind: "ref", to: lane(c[2]), method: c[0], cls: c[1] }, call = callAspects(method, c[0]);
-        if (call) { ref.rings = call[1]; ref.mark = call[2]; }
-        push(ref);
+        // The lanes stand in the order of the steps.
+        var ref = { kind: "ref", to: c[2], method: c[0], cls: c[1] }, call = callAspects(method, c[0]);
+        var add = function (st) { lane(st.to); push(st); }.bind(null, ref);
+        if (call) ref.mark = call[2];
+        if (call && call[1].some(function (r) { return stepsOf(r, run.inside).length > 0; })) {
+          frame(call[1], run.inside, add);
+          continue;
+        }
+        if (call) ref.rings = call[1];
+        add();
       }
     }
-    var spans = [];
+    // The methods of a frame's code that have steps to show, those before
+    // what it frames or (`i` 4) after it. Code that is followed already is
+    // not followed again: it may intercept what it calls itself.
+    function stepsOf(ring, inside, i) {
+      if (callbacksRing(ring)) return [];
+      if (!i) return stepsOf(ring, inside, 3).concat(stepsOf(ring, inside, 4));
+      return (ring[i] || []).filter(function (m) {
+        var list = calls(m[0], m[1]);
+        if (list === null && missing.indexOf(m[0]) < 0) missing.push(m[0]);
+        return list && list.some(function (c) { return c[0] !== "proceed"; }) && inside.indexOf(m[0]) < 0;
+      });
+    }
+    // The steps of `inner` in the frames `rings`, outermost first, each
+    // with those of its code: before `inner` (or, where the code goes on
+    // to it, round it), then after it.
+    function frame(rings, inside, inner) {
+      if (!rings.length) { inner(); return; }
+      var span = { a: steps.length, ring: rings[0], level: 0, up: 1 };
+      spans.push(span);
+      var last = spans.length;
+      wrap(stepsOf(rings[0], inside, 3), function () {
+        frame(rings.slice(1), inside, inner);
+        stepsOf(rings[0], inside, 4).forEach(function (m) { code(m, inside, function () {}); });
+      });
+      span.b = steps.length - 1;
+      for (var i = last; i < spans.length; i++) { spans[i].level++; span.up = Math.max(span.up, spans[i].up + 1); }
+      function wrap(list, then) {
+        if (!list.length) then();
+        else code(list[0], inside, function () { wrap(list.slice(1), then); });
+      }
+    }
+    function code(m, inside, then) {
+      var gone = false, run = { own: has(m[2]) ? m[2] : m[1], followed: {}, inside: inside.concat([m[0]]) };
+      run.followed[m[0]] = true;
+      run.proceed = function () { if (!gone) { gone = true; then(); } };
+      follow(m[0], 0, m[1], run);
+      run.proceed();
+    }
     starts.forEach(function (st) {
       if (more) return;
-      var first = steps.length;
-      push({ kind: "call", to: own, method: st[0] });
-      followed[st[0]] = true;
-      follow(st[0], 0, st[1]);
-      var rings = ownRings(st[0]);
-      if (rings.length && steps.length > first) spans.push({ a: first, b: steps.length - 1, rings: rings });
+      var run = { own: own, followed: {}, inside: [st[0]] };
+      run.followed[st[0]] = true;
+      frame(bare ? [] : ownRings(st[0]), run.inside, function () {
+        push({ kind: "call", to: own, method: st[0] });
+        follow(st[0], 0, st[1], run);
+      });
     });
-    return { lanes: lanes, steps: steps, more: more, complete: complete, spans: spans };
+    // A full flow has no steps for the frames that come after it.
+    spans = spans.filter(function (sp) { return sp.b >= sp.a; });
+    return { lanes: lanes, steps: steps, more: more, complete: complete, spans: spans, missing: missing };
   }
 
   // The frames of cross-cutting behaviour (see SdmapWebmap.Activity.Aspects)
@@ -1105,17 +1177,18 @@
     });
     var row = (refLines + 1) * lh;
     // The frames of cross-cutting behaviour (see SdmapWebmap.Activity.Aspects)
-    // take room: those round the whole flow beside each section and above
-    // and below the steps they frame, those round a ref frame above and
-    // below its row (and, on its sides, from the ref frame itself).
-    var ring = aspectRing(), pre = {}, post = {}, edge = 0;
-    var spans = m.spans || [];
-    spans.forEach(function (sp) {
-      var k = sp.rings.length;
-      edge = Math.max(edge, k * ring.side);
-      pre[sp.a] = (pre[sp.a] || 0) + k * ring.top;
-      post[sp.b] = (post[sp.b] || 0) + k * ring.bottom;
-    });
+    // take room: those round steps beside each section and above and below
+    // the steps they frame, those round a ref frame alone above and below
+    // its row (and, on its sides, from the ref frame itself).
+    // A frame keeps the room it takes above its first and below its last
+    // step, with the frames it has inside (`top`, `bottom`).
+    var pre = {}, post = {}, edge = 0;
+    for (var q = m.spans.length - 1; q >= 0; q--) {
+      var sp = m.spans[q], room = ringRoom(sp.ring);
+      edge = Math.max(edge, sp.up * room.side);
+      sp.top = pre[sp.a] = (pre[sp.a] || 0) + room.top;
+      sp.bottom = post[sp.b] = (post[sp.b] || 0) + room.bottom;
+    }
     // The middle of each step's row, and the bounds of its band (with the
     // frames round a ref), by section; the line after the last step.
     var ys = [], bands = [], after = [], h = 0;
@@ -1165,6 +1238,7 @@
     var names = [null].concat(m.lanes);
     var cx = function (i, ox) { return ox + (i + 0.5) * z.lw; };
     var labelOf = function (n) { return nameFor(n) || "…"; };
+    m.missing.forEach(fetchFlowCalls);
     for (var s = 0; s < z.sections; s++) {
       var ox = s * z.stride + z.edge;
       if (!visible(ox - z.edge, 0, z.laneW + 2 * z.edge, z.h)) continue;
@@ -1245,23 +1319,19 @@
     }
   }
 
-  // The frames round the whole flow of a method (see flowModel), in
-  // section `s`: beside the lanes, from above the first step they frame
-  // to below the last. A frame that goes on in another section is open
-  // there, without its label.
+  // The frames round steps (see flowModel), such as those round the whole
+  // flow of a method, in section `s`: beside the lanes, from above the
+  // first step they frame to below the last. A frame that goes on in
+  // another section is open there, without its label.
   function flowRings(m, z, s, ox, g, showText) {
-    var ring = aspectRing(), p = metrics.padding;
+    var p = metrics.padding;
     var s0 = s * FLOW_SECTION, s1 = Math.min(m.steps.length, s0 + FLOW_SECTION) - 1;
-    (m.spans || []).forEach(function (sp) {
+    m.spans.forEach(function (sp) {
       if (sp.b < s0 || sp.a > s1) return;
-      var k = sp.rings.length, a = Math.max(sp.a, s0), b = Math.min(sp.b, s1);
-      var bandA = z.bands[s][a - s0], bandB = z.bands[s][b - s0];
-      drawRings(sp.rings.map(function (r, q) {
-        var d = k - q;
-        var top = sp.a >= s0 ? bandA[0] - d * ring.top : z.title + z.head + (q + 1) * p / 2;
-        var bottom = sp.b <= s1 ? bandB[1] + d * ring.bottom : z.h - q * p / 2;
-        return { a: r, box: [ox - d * ring.side, top, z.laneW + 2 * d * ring.side, bottom - top] };
-      }), g, showText && sp.a >= s0, null);
+      var side = sp.up * ringRoom(sp.ring).side;
+      var top = sp.a >= s0 ? z.bands[s][sp.a - s0][0] - sp.top : z.title + z.head + (sp.level + 1) * p / 2;
+      var bottom = sp.b <= s1 ? z.bands[s][sp.b - s0][1] + sp.bottom : z.h - sp.level * p / 2;
+      drawRings([{ a: sp.ring, box: [ox - side, top, z.laneW + 2 * side, bottom - top] }], g, showText && sp.a >= s0, null);
     });
   }
 
@@ -1341,10 +1411,9 @@
     var calls = callsFor(st.method, st.cls);
     if (calls === null) { fetchFlowCalls(st.method); return; }
     var key = "ref:" + st.to + ":" + st.method + ":" + st.cls, c = flowCache[key];
-    var inner = c && c.version === flowVersion ? c.model : flowModel([[st.method, st.cls, st.to]], st.to, {});
     // What intercepts the method frames the ref already (or not, for a
     // call from its own class through a proxy), not its flow inside.
-    inner.spans = [];
+    var inner = c && c.version === flowVersion ? c.model : flowModel([[st.method, st.cls, st.to]], st.to, {}, true);
     flowCache[key] = { version: flowVersion, model: inner };
     if (!inner.steps.length) return;
     drawFlow(inner, g, area, unit, at, view, depth + 1, key, st.method);
