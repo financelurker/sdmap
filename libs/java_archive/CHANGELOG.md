@@ -352,6 +352,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `try (var r = open())` no longer shows the condition `r != null` that javac
+  adds before `close()`: the source does not have it.
 - A string constant in a control flow stands as `"…"`, never with its
   text, so that a condition on a call with a text argument is named
   (`countByStatus(…) > 0`) instead of "computed".

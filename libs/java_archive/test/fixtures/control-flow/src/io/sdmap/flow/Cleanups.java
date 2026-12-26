@@ -40,6 +40,18 @@ class Cleanups {
     try (Resource r = p() ? null : new Resource()) { a(); }
   }
 
+  void opened() {
+    try (Resource r = open(); Resource s = open()) {
+      if (p()) return;
+      a();
+    }
+  }
+
+  void checked() {
+    Resource r = open();
+    try { a(); } finally { if (r != null) r.close(); }
+  }
+
   void rethrown() {
     try { a(); } catch (Throwable t) { b(); throw t; }
     b();
@@ -49,6 +61,7 @@ class Cleanups {
     synchronized (this) { a(); }
   }
 
+  Resource open() { return null; }
   boolean p() { return true; }
   void a() {}
   void b() {}

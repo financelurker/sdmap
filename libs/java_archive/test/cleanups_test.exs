@@ -46,11 +46,19 @@ defmodule SdmapJavaArchive.CleanupsTest do
     assert copies(f["nested"]) == [[["b"], ["b"]], [["c"], ["c"]]]
   end
 
-  test "finds the close() of a resource, also of one that may be null", %{flows: f} do
+  test "finds the close() of a resource, without the check that javac adds", %{flows: f} do
     assert [[["close"], ["close", "addSuppressed", "merge"]]] = copies(f["resource"])
+    assert [[["close"], ["close", "addSuppressed", "merge"]]] = copies(f["perhaps"])
 
-    assert [[["decision", "close"], ["decision", "close", "addSuppressed", "merge"]]] =
-             copies(f["perhaps"])
+    # Two resources, and a way out that returns: only the source's own condition.
+    assert [inner, outer] = copies(f["opened"])
+    assert Enum.map(inner ++ outer, &hd/1) == List.duplicate("close", 6)
+    assert Enum.count(f["opened"]["nodes"], &(&1["kind"] == "decision")) == 1
+  end
+
+  test "a check for null in a finally block of the source stays", %{flows: f} do
+    assert [[["decision", "close"], ["decision", "close"]]] =
+             copies(f["checked"]) |> Enum.map(fn c -> Enum.map(c, &(&1 -- ["merge"])) end)
   end
 
   test "code that looks alike but is no copy stays", %{flows: f} do
@@ -61,7 +69,7 @@ defmodule SdmapJavaArchive.CleanupsTest do
 
   test "code without the shape of javac has no copies" do
     code = [{0, :other}, {1, :return}, {2, {:store, 1}}, {3, {:load, 1}}, {4, :return}]
-    assert Cleanups.find(code, [{0, 1, 2, nil}]) == []
-    assert Cleanups.find([], []) == []
+    assert Cleanups.read(code, [{0, 1, 2, nil}]) == {[], code}
+    assert Cleanups.read([], []) == {[], []}
   end
 end

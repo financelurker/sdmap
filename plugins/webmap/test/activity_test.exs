@@ -2739,6 +2739,10 @@ defmodule SdmapWebmap.ActivityTest do
     assert {[_, {"fork", nil}, {"internal", _}, {"flow_final", nil}, {"action", _}, _],
             [[0, 1], [1, 2], [1, 4], [2, 3], [4, 5]]} = drawn(straight(nodes ++ [save]), e)
 
+    # So does one before a merge that no other way reaches.
+    alone = straight(nodes ++ [%{"kind" => "merge"}, waits("Future#get()V", [2]), save])
+    assert {[_, {"internal", _}, {"action", _}, _], _} = drawn(alone, e)
+
     assert {[_, {"internal", "ExecutorService.submit(λ:1), Future.get()"}, {"action", _}, _], _} =
              drawn(straight(nodes ++ [waits("Future#get()V", [2]), save]), e)
   end

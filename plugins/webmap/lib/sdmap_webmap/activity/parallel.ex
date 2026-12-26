@@ -70,7 +70,7 @@ defmodule SdmapWebmap.Activity.Parallel do
     graph = Enum.reduce(others, graph, &mark(&2, &1, ctx))
     {graph, last} = Enum.reduce(drawn, {graph, %{}}, &start(&1, &2, ctx))
     graph = waits(graph, last, ctx)
-    graph |> join_forks() |> join_joins() |> plain() |> lone() |> ended()
+    graph |> join_forks() |> join_joins() |> straight() |> plain() |> lone() |> ended()
   end
 
   @doc "The head of a loop whose rounds run in parallel."
@@ -419,6 +419,17 @@ defmodule SdmapWebmap.Activity.Parallel do
       for {from, t, g} <- graph.edges, t != i, do: {if(from == i, do: f, else: from), t, g}
 
     %{graph | nodes: Map.delete(graph.nodes, i), edges: edges}
+  end
+
+  # A merge that only one way from a fork reaches joins nothing: where a
+  # `close()` waits, the other ways into its merge are those of exceptions.
+  defp straight(graph) do
+    into = Enum.frequencies_by(graph.edges, &elem(&1, 1))
+
+    for {f, t, _} <- graph.edges,
+        graph.nodes[f] == {:fork} and graph.nodes[t] == {:merge} and into[t] == 1,
+        reduce: graph,
+        do: (graph -> bypass(graph, t))
   end
 
   # A method that does nothing meanwhile has no branch of its own; if it
