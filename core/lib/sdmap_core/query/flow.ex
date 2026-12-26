@@ -15,22 +15,44 @@ defmodule SdmapCore.Query.Flow do
   thrown: the edge from a `throw` to its handler shows one way there, but
   any call in the region is another.
 
-  Everything here is a pure function of the graph. Graphs are bounded by
-  their analyzer (a few thousand nodes), so the quadratic post-dominator
-  sets stay small. A missing, truncated or inconsistent graph gives `nil`: unknown.
+  Everything here is a pure function of the graph. `read/1` and `analyze/1`
+  read it once, in time that grows nearly linearly with its nodes and edges
+  (but for the loops of `analyze/1`); after that, a condition and an order
+  are lookups. A missing, truncated or inconsistent graph gives `nil`: unknown.
   """
+
+  alias SdmapReach.{Dominators, Order}
 
   @typedoc "When a node runs: always, under these conditions (outermost first), or unknown."
   @type condition :: :always | [String.t()] | nil
 
   @max_conditions 4
 
-  @doc """
-  The nodes of `control_flow` that call the method with key `key`, in the
-  order of the code (see `SdmapReach.Order.calls_to/2`).
+  @typedoc """
+  The control flow of one method, read once for all questions about it. A
+  reader that asks more than once keeps it.
   """
-  @spec calls_to(map() | nil, String.t()) :: [non_neg_integer()]
-  defdelegate calls_to(flow, key), to: SdmapReach.Order
+  @opaque t :: %{calls: map(), lines: map(), graph: map() | nil}
+
+  @doc "Reads `control_flow` for the other functions."
+  @spec read(map() | nil) :: t()
+  def read(flow), do: read(flow, graph(flow, :plain))
+
+  defp read(flow, graph), do: %{calls: Order.calls(flow), lines: lines(flow), graph: graph}
+
+  defp lines(%{"nodes" => nodes}) when is_list(nodes) do
+    calls = for {%{"kind" => "call", "line" => line}, i} <- Enum.with_index(nodes), do: {line, i}
+    Enum.group_by(calls, &elem(&1, 0), &elem(&1, 1))
+  end
+
+  defp lines(_flow), do: %{}
+
+  @doc """
+  The nodes that call the method with key `key`, in the order of the code
+  (see `SdmapReach.Order.calls_to/2`).
+  """
+  @spec calls_to(t(), String.t()) :: [non_neg_integer()]
+  def calls_to(read, key), do: Map.get(read.calls, key, [])
 
   @doc """
   The steps out of a method in the order of its code, so that every
@@ -38,45 +60,41 @@ defmodule SdmapCore.Query.Flow do
   """
   @spec in_order([step], map() | nil, (String.t() -> String.t() | nil)) :: [step]
         when step: tuple()
-  defdelegate in_order(steps, flow, key), to: SdmapReach.Order
+  defdelegate in_order(steps, flow, key), to: Order
 
-  @doc "The call nodes of `control_flow` on source line `line`, in the order of the code."
-  @spec calls_at(map() | nil, integer()) :: [non_neg_integer()]
-  def calls_at(%{"nodes" => nodes}, line) when is_list(nodes) and is_integer(line) do
-    for {%{"kind" => "call", "line" => ^line}, i} <- Enum.with_index(nodes), do: i
-  end
-
-  def calls_at(_flow, _line), do: []
+  @doc "The call nodes on source line `line`, in the order of the code."
+  @spec calls_at(t(), integer()) :: [non_neg_integer()]
+  def calls_at(read, line), do: Map.get(read.lines, line, [])
 
   @doc """
   When any of `nodes` runs: `:always` if one of them always runs, else the
   conditions of the first one that has them; `nil` if unknown.
   """
-  @spec condition(map() | nil, [non_neg_integer()]) :: condition()
-  def condition(_flow, []), do: nil
+  @spec condition(t(), [non_neg_integer()]) :: condition()
+  def condition(%{graph: nil}, _nodes), do: nil
+  def condition(_read, []), do: nil
 
-  def condition(flow, nodes) do
-    case graph(flow) do
-      nil ->
-        nil
-
-      g ->
-        conditions = Enum.map(nodes, &node_condition(g, &1))
-        if :always in conditions, do: :always, else: Enum.find(conditions, &is_list/1)
-    end
+  def condition(%{graph: g}, nodes) do
+    conditions = Enum.map(nodes, &node_condition(g, &1))
+    if :always in conditions, do: :always, else: Enum.find(conditions, &is_list/1)
   end
 
   @doc """
   Whether node `a` runs before node `b` on every path to `b` (`a`
   dominates `b`), so that `b` comes only after `a`.
   """
-  @spec before?(map() | nil, non_neg_integer(), non_neg_integer()) :: boolean()
-  def before?(flow, a, b) do
-    case graph(flow) do
-      nil -> false
-      g -> a != b and b in g.reach_from_initial and not reachable?(g.succ, 0, b, a)
-    end
-  end
+  @spec before?(t(), non_neg_integer(), non_neg_integer()) :: boolean()
+  def before?(%{graph: nil}, _a, _b), do: false
+  def before?(%{graph: g}, a, b), do: a != b and Dominators.dominates?(g.dominators, a, b)
+
+  @doc """
+  Where node `i` stands in the tree of what runs before what: its number,
+  and the last one of the nodes that come only after it, which have the
+  numbers between (`SdmapReach.Dominators.span/2`); `nil` if unknown.
+  """
+  @spec span(t(), non_neg_integer()) :: {non_neg_integer(), non_neg_integer()} | nil
+  def span(%{graph: nil}, _i), do: nil
+  def span(%{graph: g}, i), do: Dominators.span(g.dominators, i)
 
   @doc "The text of a condition for people, such as `if order.express()`."
   @spec text(condition()) :: String.t() | nil
@@ -84,15 +102,12 @@ defmodule SdmapCore.Query.Flow do
   def text(nil), do: nil
   def text(conditions), do: Enum.join(conditions, ", ")
 
-  ## Decisions, for trees of decisions
+  @doc "How many nodes the control flow has; 0 if unknown."
+  @spec size(t()) :: non_neg_integer()
+  def size(%{graph: nil}), do: 0
+  def size(%{graph: g}), do: g.n
 
-  @typedoc """
-  The control flow of one method, analyzed once for `dependence/2`,
-  `decision/2` and `decisions/1`. Unlike `condition/2`, it treats a `throw`
-  as a way out of the method, so that a step after a check that throws
-  depends on the check.
-  """
-  @opaque analysis :: map()
+  ## Decisions, for trees of decisions
 
   @typedoc """
   What a node depends on: `[]` if it always runs, the decision edges
@@ -120,31 +135,33 @@ defmodule SdmapCore.Query.Flow do
           loop: [String.t()] | nil
         }
 
-  @doc "Analyzes `control_flow`; `nil` if it is missing, truncated or inconsistent."
-  @spec analyze(map() | nil) :: analysis() | nil
+  @doc """
+  Reads `control_flow` for `dependence/2` and `decision/2`. Unlike `read/1`,
+  it treats a `throw` as a way out of the method, so that a step after a
+  check that throws depends on the check.
+  """
+  @spec analyze(map() | nil) :: t()
   def analyze(flow) do
-    case graph(flow, :throw_exits) do
-      nil -> nil
-      g -> g |> Map.put(:dom, dominators(g)) |> then(&Map.put(&1, :loops, loops(&1)))
-    end
+    g = graph(flow, :throw_exits)
+    read(flow, g && Map.put(g, :loops, loops(g)))
   end
 
   @doc """
   What any of `nodes` depends on: `[]` if one of them always runs, else
   the dependence of the first one that has one; `nil` if unknown.
   """
-  @spec dependence(analysis() | nil, [non_neg_integer()]) :: dependence()
-  def dependence(nil, _nodes), do: nil
-  def dependence(_a, []), do: nil
+  @spec dependence(t(), [non_neg_integer()]) :: dependence()
+  def dependence(%{graph: nil}, _nodes), do: nil
+  def dependence(_read, []), do: nil
 
-  def dependence(a, nodes) do
+  def dependence(%{graph: a}, nodes) do
     deps = Enum.map(nodes, &node_dependence(a, &1))
     if [] in deps, do: [], else: Enum.find(deps, &is_list/1)
   end
 
   @doc "The decision at node `d`, or `nil` if `d` is no decision."
-  @spec decision(analysis(), non_neg_integer()) :: decision() | nil
-  def decision(a, d) do
+  @spec decision(t(), non_neg_integer()) :: decision() | nil
+  def decision(%{graph: a}, d) do
     case elem(a.nodes, d) do
       %{"kind" => "decision"} = node ->
         out = for {^d, s, guard} <- a.edges, guard != nil, do: {guard, s}
@@ -185,7 +202,7 @@ defmodule SdmapCore.Query.Flow do
       t not in 0..(a.n - 1)//1 ->
         nil
 
-      not MapSet.member?(a.reach_from_initial, t) ->
+      not Dominators.reached?(a.dominators, t) ->
         case handler_condition(a, t) do
           nil -> nil
           _ -> [{:catch, handler_exception(a, t)}]
@@ -207,27 +224,20 @@ defmodule SdmapCore.Query.Flow do
 
   defp dependence_path(a, t, seen, depth) do
     case controlling(a, t) do
-      [] ->
+      nil ->
         []
 
-      [{d, guard} | _] ->
-        if MapSet.member?(seen, d),
-          do: [{d, guard}],
-          else: dependence_path(a, d, MapSet.put(seen, d), depth + 1) ++ [{d, guard}]
+      {d, guard} ->
+        outer = if d in seen, do: [], else: dependence_path(a, d, MapSet.put(seen, d), depth + 1)
+        outer ++ [{d, guard}]
     end
   end
 
   defp handler_exception(a, t) do
-    case Enum.find(a.regions, &handles?(a, &1, t)) do
+    case a.handlers[t] do
       %{"exception" => e} when is_binary(e) -> e
       _ -> "any"
     end
-  end
-
-  # Whether node `t` belongs to the exception handler of region `r`.
-  defp handles?(g, r, t) do
-    h = r["handler"]
-    is_integer(h) and (h == t or MapSet.member?(reach(g.succ, [h], MapSet.new([h])), t))
   end
 
   # How a branch from decision `d` through `succs` ends: in an exception
@@ -259,31 +269,6 @@ defmodule SdmapCore.Query.Flow do
     reach_avoiding(a.succ, starts, MapSet.new(starts), avoid)
   end
 
-  # Dominator sets: dom(initial) = {initial}; dom(x) = {x} ∪ ∩ dom(p) over
-  # the predecessors p of x. Nodes not reached from the initial node keep
-  # all nodes.
-  defp dominators(a) do
-    pred = Enum.group_by(a.edges, &elem(&1, 1), &elem(&1, 0))
-    all = MapSet.new(0..(a.n - 1))
-    init = Map.new(0..(a.n - 1), &{&1, if(&1 == 0, do: MapSet.new([0]), else: all)})
-    dominate(init, a.n, pred, all)
-  end
-
-  defp dominate(dom, n, pred, all) do
-    next =
-      Enum.reduce(1..(n - 1)//1, dom, fn x, dom ->
-        meet =
-          case Map.get(pred, x, []) do
-            [] -> all
-            ps -> ps |> Enum.map(&dom[&1]) |> Enum.reduce(&MapSet.intersection/2)
-          end
-
-        Map.put(dom, x, MapSet.put(meet, x))
-      end)
-
-    if next == dom, do: dom, else: dominate(next, n, pred, all)
-  end
-
   # The decisions of loops, each with the guards that stay in the loop. A
   # back edge t → h (h dominates t) closes a loop; its decision is t if t
   # decides, else the first decision after h on a straight way.
@@ -291,7 +276,7 @@ defmodule SdmapCore.Query.Flow do
     pred = Enum.group_by(a.edges, &elem(&1, 1), &elem(&1, 0))
 
     for {t, h, _} <- a.edges,
-        MapSet.member?(a.dom[t], h),
+        back_edge?(a, t, h),
         body = loop_body(pred, t, h),
         d = loop_decision(a, t, h, body),
         d != nil,
@@ -305,6 +290,10 @@ defmodule SdmapCore.Query.Flow do
           else: Map.update(acc, d, Enum.uniq(stay), &Enum.uniq(&1 ++ stay))
     end
   end
+
+  # A way that the initial node does not reach counts as a loop, too.
+  defp back_edge?(a, t, h),
+    do: not Dominators.reached?(a.dominators, t) or Dominators.dominates?(a.dominators, h, t)
 
   defp loop_body(pred, t, h),
     do: back(pred, [t], MapSet.new([h, t]))
@@ -339,8 +328,6 @@ defmodule SdmapCore.Query.Flow do
   end
 
   ## The graph
-
-  defp graph(flow, exits \\ :plain)
 
   defp graph(%{"nodes" => nodes, "edges" => edges} = flow, exits)
        when is_list(nodes) and is_list(edges) and nodes != [] do
@@ -402,33 +389,44 @@ defmodule SdmapCore.Query.Flow do
     if final == nil do
       nil
     else
-      %{
+      pred = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
+
+      g = %{
         nodes: nodes,
         n: n,
         edges: edges,
         succ: succ,
         ways: Enum.group_by(all, &elem(&1, 0), &elem(&1, 1)),
         final: final,
-        regions: Map.get(flow, "regions", []),
-        reach_from_initial: reach(succ, [0], MapSet.new([0])),
-        postdom: postdominators(n, succ, final)
+        handlers: handlers(Map.get(flow, "regions", []), succ),
+        dominators: Dominators.tree(succ, 0),
+        postdominators: Dominators.tree(pred, final)
       }
+
+      Map.put(g, :control, control(g))
     end
   end
+
+  # The first region whose handler leads to each node.
+  defp handlers(regions, succ) do
+    for %{"handler" => h} = region when is_integer(h) <- regions,
+        reduce: %{},
+        do: (seen -> handled([h], region, succ, seen))
+  end
+
+  defp handled([], _region, _succ, seen), do: seen
+
+  defp handled([x | rest], region, succ, seen) when is_map_key(seen, x),
+    do: handled(rest, region, succ, seen)
+
+  defp handled([x | rest], region, succ, seen),
+    do: handled(Map.get(succ, x, []) ++ rest, region, succ, Map.put(seen, x, region))
 
   defp reach(_succ, [], seen), do: seen
 
   defp reach(succ, [x | rest], seen) do
     new = succ |> Map.get(x, []) |> Enum.reject(&MapSet.member?(seen, &1))
     reach(succ, new ++ rest, Enum.into(new, seen))
-  end
-
-  # Whether `to` is reachable from `from` without passing `avoid`.
-  defp reachable?(_succ, from, _to, from), do: false
-
-  defp reachable?(succ, from, to, avoid) do
-    seen = reach_avoiding(succ, [from], MapSet.new([from]), avoid)
-    MapSet.member?(seen, to)
   end
 
   defp reach_avoiding(_succ, [], seen, _avoid), do: seen
@@ -438,33 +436,71 @@ defmodule SdmapCore.Query.Flow do
     reach_avoiding(succ, new ++ rest, Enum.into(new, seen), avoid)
   end
 
-  # Post-dominator sets: pdom(final) = {final}; pdom(x) = {x} ∪ ∩ pdom(s)
-  # over the successors s of x. Nodes without a path to final (a throw)
-  # keep all nodes, so they do not narrow the intersection.
-  defp postdominators(n, succ, final) do
-    all = MapSet.new(0..(n - 1))
-    init = Map.new(0..(n - 1), &{&1, if(&1 == final, do: MapSet.new([final]), else: all)})
-    iterate(init, n, succ, final, all)
+  # Whether every way on from `b` passes `a`. All nodes count as on the way
+  # from a node that does not lead to the final one, such as a throw.
+  defp postdominates?(g, a, b),
+    do: not leaves?(g, b) or Dominators.dominates?(g.postdominators, a, b)
+
+  defp leaves?(g, x), do: Dominators.reached?(g.postdominators, x)
+
+  # The decision edge `{d, guard}` that each node depends on, the first in
+  # the order of the code: an edge d → s where the node post-dominates s,
+  # but not d.
+  #
+  # From an s that leads to the final node, these are the nodes from s up to
+  # below what post-dominates d (`up`). Going through the edges in order,
+  # each node keeps the first, and later edges skip it (`next`).
+  #
+  # From any other s, these are all nodes that do not post-dominate d: for
+  # all of them the first such edge (`first`), and for those that do
+  # post-dominate its d, one after the other, a later one (`later`).
+  defp control(g) do
+    edges = for {d, s, guard} when guard != nil <- g.edges, decides?(g, d), do: {d, guard, s}
+    {on, off} = edges |> Enum.sort() |> Enum.split_with(fn {_, _, s} -> leaves?(g, s) end)
+    {up, _next} = Enum.reduce(on, {%{}, %{}}, &climb(g, &1, &2))
+
+    case off do
+      [] ->
+        %{up: up, first: nil, later: %{}}
+
+      [{d, guard, _} | more] ->
+        {later, _} = Enum.reduce(more, {%{}, d}, &narrow(g, &1, &2))
+        %{up: up, first: {d, guard}, later: later}
+    end
   end
 
-  defp iterate(pdom, n, succ, final, all) do
-    next = Enum.reduce((n - 1)..0//-1, pdom, &meet(&1, &2, succ, final, all))
-    if next == pdom, do: pdom, else: iterate(next, n, succ, final, all)
+  defp decides?(g, d), do: Dominators.reached?(g.dominators, d) and leaves?(g, d)
+
+  defp climb(g, {d, guard, s}, {up, next}) do
+    {nodes, end_at} = free(g, s, d, next, [])
+    up = for x <- nodes, not is_map_key(up, x), into: up, do: {x, {d, guard}}
+    {up, Enum.reduce(nodes, next, &Map.put(&2, &1, end_at))}
   end
 
-  defp meet(final, pdom, _succ, final, _all), do: pdom
+  # The nodes from `x` up to below what post-dominates `d`, without those
+  # between that `next` skips, and the node behind them.
+  defp free(g, x, d, next, nodes) do
+    if postdominates?(g, x, d),
+      do: {nodes, x},
+      else: free(g, next[x] || Dominators.parent(g.postdominators, x), d, next, [x | nodes])
+  end
 
-  defp meet(x, pdom, succ, _final, all) do
-    meet =
-      case Map.get(succ, x, []) do
-        [] -> all
-        succs -> succs |> Enum.map(&pdom[&1]) |> Enum.reduce(&MapSet.intersection/2)
+  defp narrow(g, {d, guard, _s} = edge, {later, x}) do
+    if postdominates?(g, x, d),
+      do: {later, x},
+      else:
+        narrow(g, edge, {Map.put(later, x, {d, guard}), Dominators.parent(g.postdominators, x)})
+  end
+
+  defp controlling(%{control: control} = g, t) do
+    off =
+      case control.first do
+        {d, _} = first -> if postdominates?(g, t, d), do: control.later[t], else: first
+        nil -> nil
       end
 
-    Map.put(pdom, x, MapSet.put(meet, x))
+    [control.up[t], off] |> Enum.reject(&is_nil/1) |> Enum.min(fn -> nil end)
   end
-
-  defp postdominates?(g, a, b), do: MapSet.member?(g.postdom[b], a)
 
   ## Conditions
 
@@ -473,7 +509,7 @@ defmodule SdmapCore.Query.Flow do
       t not in 0..(g.n - 1) ->
         nil
 
-      not MapSet.member?(g.reach_from_initial, t) ->
+      not Dominators.reached?(g.dominators, t) ->
         handler_condition(g, t)
 
       postdominates?(g, t, 0) ->
@@ -494,29 +530,13 @@ defmodule SdmapCore.Query.Flow do
 
   defp guards(g, t, seen, depth) do
     case controlling(g, t) do
-      [] ->
+      nil ->
         []
 
-      [{d, guard} | _] ->
-        if MapSet.member?(seen, d),
-          do: [guard_text(elem(g.nodes, d), guard)],
-          else:
-            guards(g, d, MapSet.put(seen, d), depth + 1) ++ [guard_text(elem(g.nodes, d), guard)]
+      {d, guard} ->
+        outer = if d in seen, do: [], else: guards(g, d, MapSet.put(seen, d), depth + 1)
+        outer ++ [guard_text(elem(g.nodes, d), guard)]
     end
-  end
-
-  # The decision edges (d → s, guard) where t post-dominates s but does not
-  # strictly post-dominate d, sorted by d.
-  defp controlling(g, t) do
-    for {d, s, guard} <- g.edges,
-        guard != nil,
-        d != t,
-        postdominates?(g, t, s),
-        not postdominates?(g, t, d),
-        MapSet.member?(g.reach_from_initial, d) do
-      {d, guard}
-    end
-    |> Enum.sort()
   end
 
   # A condition the analyzer could not name: still told apart by its line
@@ -548,8 +568,7 @@ defmodule SdmapCore.Query.Flow do
   defp guard_text(_node, _guard), do: "under a condition"
 
   defp handler_condition(g, t) do
-    Enum.find_value(g.regions, fn r ->
-      if handles?(g, r, t), do: ["if #{r["exception"] || "an exception"} is thrown"]
-    end)
+    with %{} = region <- g.handlers[t],
+         do: ["if #{region["exception"] || "an exception"} is thrown"]
   end
 end

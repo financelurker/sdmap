@@ -591,8 +591,9 @@ defmodule SdmapCore.QueryImpactTest do
                Flow.decision(a, 9)
 
       assert Flow.decision(a, 1) == nil
-      assert Flow.analyze(%{"nodes" => [], "edges" => []}) == nil
-      assert Flow.analyze(Map.put(service.attributes["control_flow"], "truncated", true)) == nil
+      assert Flow.dependence(Flow.analyze(%{"nodes" => [], "edges" => []}), [0]) == nil
+      cut = Map.put(service.attributes["control_flow"], "truncated", true)
+      assert Flow.dependence(Flow.analyze(cut), [1]) == nil
     end
 
     test "an early return inside a loop leaves the method" do

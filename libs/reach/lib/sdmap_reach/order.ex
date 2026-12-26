@@ -20,17 +20,26 @@ defmodule SdmapReach.Order do
   the map (as one of its `handed`) counts as a call of it.
   """
   @spec calls_to(map() | nil, String.t()) :: [non_neg_integer()]
-  def calls_to(%{"nodes" => nodes}, key) when is_list(nodes) do
+  def calls_to(flow, key), do: flow |> calls() |> Map.get(key, [])
+
+  @doc """
+  The nodes that call each method, by its key, as `calls_to/2` gives them
+  for one: for a reader that asks for many methods of the same flow.
+  """
+  @spec calls(map() | nil) :: %{String.t() => [non_neg_integer()]}
+  def calls(%{"nodes" => nodes}) when is_list(nodes) do
     calls =
-      for {%{"kind" => "call", "method" => ^key} = node, i} <- Enum.with_index(nodes),
-          do: {node, i}
+      for {%{"kind" => "call", "method" => _} = node, i} <- Enum.with_index(nodes), do: {node, i}
 
     used = used(nodes, calls)
-    handed = for {at, ^key, _line} <- handed(nodes), do: at
-    calls |> Enum.map(fn {node, i} -> at(node, i, used) end) |> Kernel.++(handed) |> Enum.sort()
+    called = for {node, i} <- calls, do: {node["method"], at(node, i, used)}
+
+    (called ++ for({at, key, _line} <- handed(nodes), do: {key, at}))
+    |> Enum.sort()
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
-  def calls_to(_flow, _key), do: []
+  def calls(_flow), do: %{}
 
   @doc """
   The first place (as `calls_to/2` counts) of each method that

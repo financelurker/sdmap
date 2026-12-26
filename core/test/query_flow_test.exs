@@ -3,6 +3,7 @@
 
 defmodule SdmapCore.Query.FlowTest do
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   alias SdmapCore.Query.Flow
 
@@ -49,7 +50,7 @@ defmodule SdmapCore.Query.FlowTest do
   end
 
   test "a call on every path runs always, others under the conditions before them" do
-    flow = nested()
+    flow = Flow.read(nested())
     assert Flow.condition(flow, Flow.calls_to(flow, "X#check()V")) == :always
     assert Flow.condition(flow, Flow.calls_to(flow, "X#d()V")) == :always
     assert Flow.condition(flow, Flow.calls_to(flow, "X#a()V")) == ["if ok()"]
@@ -60,15 +61,15 @@ defmodule SdmapCore.Query.FlowTest do
   end
 
   test "calls are found by method and by line" do
-    flow = nested()
+    flow = Flow.read(nested())
     assert Flow.calls_to(flow, "X#b()V") == [5]
     assert Flow.calls_at(flow, 13) == [5]
     assert Flow.calls_at(flow, 99) == []
-    assert Flow.calls_at(nil, 13) == []
+    assert Flow.calls_at(Flow.read(nil), 13) == []
   end
 
   test "a node comes before another if it is on every path to it" do
-    flow = nested()
+    flow = Flow.read(nested())
     assert Flow.before?(flow, 1, 8)
     assert Flow.before?(flow, 3, 5)
     refute Flow.before?(flow, 3, 8)
@@ -88,6 +89,7 @@ defmodule SdmapCore.Query.FlowTest do
         })
       )
 
+    flow = Flow.read(flow)
     assert Flow.condition(flow, [3]) == ["if the condition on line 11 holds"]
     assert Flow.condition(flow, [6]) == ["if the condition on line 11 fails"]
   end
@@ -112,6 +114,7 @@ defmodule SdmapCore.Query.FlowTest do
       ]
     }
 
+    flow = Flow.read(flow)
     assert Flow.condition(flow, [2]) == ["if kind() is 1, 2"]
     assert Flow.condition(flow, [3]) == ["if kind() is none of the cases"]
   end
@@ -142,6 +145,7 @@ defmodule SdmapCore.Query.FlowTest do
   test "a throw that leads to its handler does not end the method, nor say when the handler runs" do
     flow = thrown(%{"kind" => "throw"}, 4)
     a = Flow.analyze(flow)
+    flow = Flow.read(flow)
 
     assert Flow.condition(flow, [4]) == ["if E is thrown"]
     assert Flow.condition(flow, [6]) == :always
@@ -153,7 +157,7 @@ defmodule SdmapCore.Query.FlowTest do
   test "a step after a call that never returns depends on the check before it" do
     flow = thrown(call("java.lang.System#exit(I)V", 2), 8)
     assert Flow.dependence(Flow.analyze(flow), [3]) == [{1, "false"}]
-    assert Flow.condition(flow, [6]) == :always
+    assert Flow.condition(Flow.read(flow), [6]) == :always
   end
 
   test "a call that ends the program ends a method whose return nothing reaches" do
@@ -179,6 +183,7 @@ defmodule SdmapCore.Query.FlowTest do
       "truncated" => false
     }
 
+    flow = Flow.read(flow)
     assert Flow.condition(flow, [2]) == ["if ok()"]
     assert Flow.condition(flow, [3]) == :always
   end
@@ -196,15 +201,148 @@ defmodule SdmapCore.Query.FlowTest do
       "regions" => [%{"nodes" => [1], "handler" => 3, "exception" => "java.io.IOException"}]
     }
 
+    flow = Flow.read(flow)
     assert Flow.condition(flow, [1]) == :always
     assert Flow.condition(flow, [3]) == ["if java.io.IOException is thrown"]
   end
 
   test "a missing or truncated flow tells nothing" do
-    assert Flow.condition(nil, [1]) == nil
-    assert Flow.condition(nested(), []) == nil
-    assert Flow.condition(Map.put(nested(), "truncated", true), [3]) == nil
-    assert Flow.condition(%{"nodes" => [%{"kind" => "initial"}], "edges" => []}, [0]) == nil
-    refute Flow.before?(nil, 1, 2)
+    assert Flow.condition(Flow.read(nil), [1]) == nil
+    assert Flow.condition(Flow.read(nested()), []) == nil
+    assert Flow.condition(Flow.read(Map.put(nested(), "truncated", true)), [3]) == nil
+
+    assert Flow.condition(Flow.read(%{"nodes" => [%{"kind" => "initial"}], "edges" => []}), [0]) ==
+             nil
+
+    refute Flow.before?(Flow.read(nil), 1, 2)
+  end
+
+  # A graph of a method: edges mostly go a little forward, some anywhere, so
+  # that there are loops, nodes that nothing reaches, and throws.
+  defp graph do
+    gen all(
+          size <- integer(2..14),
+          kinds <- list_of(member_of(~w(call call decision decision throw return)), length: size),
+          jumps <- list_of({integer(1..3), integer(1..3), integer(0..size)}, length: size),
+          guards <- list_of(member_of([["true", "false"], ["true"]]), length: size),
+          handlers <- list_of({integer(1..size), member_of(["A", "B", nil])}, max_length: 2)
+        ) do
+      final = size + 1
+      steps = Enum.zip([1..size, kinds, jumps, guards])
+
+      nodes =
+        for {i, kind, _, _} <- steps, do: %{"kind" => kind, "condition" => "c#{i}", "line" => i}
+
+      edges =
+        for {i, kind, {near, far, any}, guards} <- steps,
+            far = if(rem(any, 4) == 0, do: any, else: min(i + far, final)),
+            edge <- ways(kind, i, {min(i + near, final), far, far == any}, final, guards),
+            do: edge
+
+      %{
+        "nodes" => [%{"kind" => "initial"}] ++ nodes ++ [%{"kind" => "final"}],
+        "edges" => [edge(0, 1) | edges],
+        "regions" =>
+          for({h, e} <- handlers, do: %{"nodes" => [], "handler" => h, "exception" => e})
+      }
+    end
+  end
+
+  # The edges of a node; `jump?`: whether `far` is anywhere.
+  defp ways("decision", i, {near, far, _jump?}, _final, guards),
+    do: for({guard, to} <- Enum.zip(guards, [near, far]), do: edge(i, to, guard))
+
+  defp ways("return", i, _to, final, _guards), do: [edge(i, final)]
+  defp ways("throw", i, {_near, far, true}, _final, _guards), do: [edge(i, far)]
+  defp ways("throw", _i, _to, _final, _guards), do: []
+
+  defp ways("call", i, {near, far, jump?}, _final, _guards),
+    do: [edge(i, if(jump?, do: far, else: near))]
+
+  # What `next` reaches from `from` without passing `avoid`.
+  defp reach(next, from, avoid \\ nil), do: reach(next, List.delete([from], avoid), avoid, [])
+
+  defp reach(_next, [], _avoid, seen), do: seen
+
+  defp reach(next, [x | rest], avoid, seen) do
+    new = if x in seen, do: [], else: next |> Map.get(x, []) |> List.delete(avoid)
+    reach(next, Enum.reject(new, &(&1 == avoid)) ++ rest, avoid, [x | seen])
+  end
+
+  # The guards of a node as the module describes them, by trying all ways.
+  defp slow(%{"nodes" => nodes, "edges" => all, "regions" => regions}) do
+    kind = fn i -> Enum.at(nodes, i)["kind"] end
+    final = length(nodes) - 1
+    returns? = Enum.any?(all, &(kind.(&1["from"]) == "return"))
+
+    # A throw ends the flow, and so does a call that ends the program.
+    edges =
+      for %{"from" => f, "to" => t} = e <- all,
+          kind.(f) != "throw" and not (returns? and kind.(f) == "call" and t == final),
+          do: {f, t, e["guard"]}
+
+    next = Enum.group_by(edges, &elem(&1, 0), &elem(&1, 1))
+    %{n: length(nodes), edges: edges, next: next, regions: regions}
+  end
+
+  defp slow_before?(g, a, b),
+    do: a != b and b in reach(g.next, 0) and b not in reach(g.next, 0, a)
+
+  defp slow_postdominates?(g, a, b),
+    do: (g.n - 1) not in reach(g.next, b) or a == b or (g.n - 1) not in reach(g.next, b, a)
+
+  defp slow_condition(g, t) do
+    cond do
+      t not in reach(g.next, 0) ->
+        region = Enum.find(g.regions, &(t in reach(g.next, &1["handler"])))
+        region && ["if #{region["exception"] || "an exception"} is thrown"]
+
+      slow_postdominates?(g, t, 0) ->
+        :always
+
+      true ->
+        with [_ | _] = guards <- slow_guards(g, t, [t]),
+             do: guards |> Enum.uniq() |> Enum.take(-4)
+    end
+  end
+
+  defp slow_guards(g, t, seen) do
+    first =
+      for {d, s, guard} when guard != nil <- g.edges,
+          d in reach(g.next, 0),
+          slow_postdominates?(g, t, s),
+          not slow_postdominates?(g, t, d),
+          do: {d, guard}
+
+    case Enum.min(first, fn -> nil end) do
+      nil -> []
+      {d, guard} -> if(d in seen, do: [], else: slow_guards(g, d, [d | seen])) ++ [said(d, guard)]
+    end
+  end
+
+  defp said(d, "true"), do: "if c#{d}"
+  defp said(d, "false"), do: "if not (c#{d})"
+
+  property "conditions and the order are those that trying all ways gives" do
+    check all(flow <- graph(), max_runs: 300) do
+      read = Flow.read(flow)
+      slow = slow(flow)
+      last = length(flow["nodes"]) - 1
+
+      for t <- 0..last do
+        assert Flow.condition(read, [t]) == (slow_condition(slow, t) || nil), "node #{t}"
+        for a <- 1..last, do: assert(Flow.before?(read, a, t) == slow_before?(slow, a, t))
+      end
+    end
+  end
+
+  property "conditions do not depend on the order of the edges" do
+    check all(flow <- graph(), edges <- constant(flow["edges"]) |> map(&Enum.shuffle/1)) do
+      read = Flow.read(flow)
+      other = Flow.read(%{flow | "edges" => edges})
+
+      for t <- 0..(length(flow["nodes"]) - 1),
+          do: assert(Flow.condition(read, [t]) == Flow.condition(other, [t]))
+    end
   end
 end

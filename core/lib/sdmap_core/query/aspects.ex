@@ -209,7 +209,7 @@ defmodule SdmapCore.Query.Aspects do
   end
 
   defp helped?(%Link{type: "calls", to: to}, flow, at, key),
-    do: at in Flow.calls_to(flow, key.(to))
+    do: at in SdmapReach.Order.calls_to(flow, key.(to))
 
   defp helped?(_link, _flow, _at, _key), do: false
 

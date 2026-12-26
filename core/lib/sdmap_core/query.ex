@@ -327,7 +327,10 @@ defmodule SdmapCore.Query do
   def chain(elements, links, ref, opts) when is_list(elements),
     do: Scan.chain(elements, links, ref, opts)
 
-  def chain(%Index{} = index, _links, ref, opts) do
+  def chain(%Index{} = index, _links, ref, opts),
+    do: Index.cached(index, &chain_in(&1, ref, opts))
+
+  defp chain_in(index, ref, opts) do
     with {:ok, start} <- resolve(index, ref) do
       max = Keyword.get(opts, :depth, 8)
       homes = Index.homes(index)
