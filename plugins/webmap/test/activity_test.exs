@@ -7,7 +7,7 @@ defmodule SdmapWebmap.ActivityTest do
 
   alias SdmapSdk.Element
   alias SdmapWebmap.Activity
-  alias SdmapWebmap.Activity.Aspects
+  alias SdmapWebmap.Activity.{Aspects, Parallel}
 
   # A bean Svc (number 10, class 1) with a helper (4) and a behaviour (5),
   # a bean Repo (11, class 2) with save() (3), a class Item (6) that is no
@@ -2683,5 +2683,145 @@ defmodule SdmapWebmap.ActivityTest do
       assert Activity.build(method(shuffled), env(), 10) ==
                Activity.build(method(flow), env(), 10)
     end
+  end
+
+  # ---- Code in parallel ----
+
+  # Lambdas λ:1 to λ:n that call Repo.save() each, their nodes and those of
+  # `pool.submit(λ)`, by the numbers these stand at in a flow.
+  defp tasks(places) do
+    Enum.reduce(places, {env(), []}, fn i, {e, nodes} ->
+      {e, body} = with_lambda(e, "lambda$m$#{i}", i)
+      submit = call("java.util.concurrent.ExecutorService#submit(Ljava/lang/Runnable;)V", i)
+      submit = submit |> from([i]) |> Map.put("parallel", true)
+      {e, nodes ++ [ref(body.key, i), submit]}
+    end)
+  end
+
+  defp waits(key, nodes),
+    do: "java.util.concurrent." |> Kernel.<>(key) |> call(9) |> Map.put("waits_for", nodes)
+
+  # Its nodes as `{kind, text}`, and its edges.
+  defp drawn(flow, e, attributes \\ %{}) do
+    a = Activity.build(method(flow, attributes), e, 10)
+
+    text = fn
+      ["internal", _, _, _, _, _, [names | _]] -> Enum.join(names, ", ")
+      [_, _, text | _] -> text
+    end
+
+    {for([kind | _] = n <- a["nodes"], do: {kind, text.(n)}),
+     Enum.map(a["edges"], &Enum.take(&1, 2))}
+  end
+
+  test "tasks are branches between a fork and the join that waits for them" do
+    {e, nodes} = tasks([1, 3])
+    save = call("com.x.Repo#save()V", 6)
+    flow = straight(nodes ++ [save, waits("Future#get()V", [2, 4]), save])
+
+    assert drawn(flow, e) ==
+             {[
+                {"initial", nil},
+                {"fork", nil},
+                {"internal", "ExecutorService.submit(λ:1)"},
+                {"internal", "ExecutorService.submit(λ:3)"},
+                {"action", "RepoBean.save()"},
+                {"join", "Future.get()"},
+                {"action", "RepoBean.save()"},
+                {"final", nil}
+              ], [[0, 1], [1, 2], [1, 3], [1, 4], [2, 5], [3, 5], [4, 5], [5, 6], [6, 7]]}
+  end
+
+  test "a task that nobody waits for ends its branch, one that is waited for at once is a step" do
+    {e, nodes} = tasks([1])
+    save = call("com.x.Repo#save()V", 6)
+
+    assert {[_, {"fork", nil}, {"internal", _}, {"flow_final", nil}, {"action", _}, _],
+            [[0, 1], [1, 2], [1, 4], [2, 3], [4, 5]]} = drawn(straight(nodes ++ [save]), e)
+
+    assert {[_, {"internal", "ExecutorService.submit(λ:1), Future.get()"}, {"action", _}, _], _} =
+             drawn(straight(nodes ++ [waits("Future#get()V", [2]), save]), e)
+  end
+
+  test "a task that follows others goes on behind their join" do
+    {e, nodes} = tasks([1, 3, 5])
+    nodes = List.update_at(nodes, 5, &Map.put(&1, "waits_for", [2, 4]))
+    save = call("com.x.Repo#save()V", 6)
+
+    assert {[_, {"fork", _}, _, _, {"join", nil}, {"internal", _}, {"flow_final", _}, _, _],
+            edges} =
+             drawn(straight(nodes ++ [save]), e)
+
+    assert edges == [[0, 1], [1, 2], [1, 3], [1, 7], [2, 4], [3, 4], [4, 5], [5, 6], [7, 8]]
+  end
+
+  test "a start under a condition and one in a loop stay steps that say so" do
+    {e, [a, b]} = tasks([2])
+    save = call("com.x.Repo#save()V", 6)
+    b = from(b, [2])
+    wait = waits("Future#get()V", [3])
+    edge = fn {f, t} -> %{"from" => f, "to" => t} end
+
+    maybe = %{
+      straight([%{"kind" => "decision", "line" => 1}, a, b, save, wait])
+      | "edges" => Enum.map([{0, 1}, {1, 2}, {2, 3}, {3, 4}, {1, 4}, {4, 5}, {5, 6}], edge)
+    }
+
+    {nodes, _} = drawn(maybe, e)
+    assert {"internal", "ExecutorService.submit(λ:2) (in parallel)"} in nodes
+    refute Enum.any?(nodes, &(elem(&1, 0) in ["fork", "join"]))
+
+    each = %{"kind" => "decision", "for_each" => %{}, "line" => 1}
+    ways = [{0, 1}, {1, 2}, {2, 3}, {3, 1}, {1, 4}, {4, 5}]
+    loop = %{straight([each, a, b, save]) | "edges" => Enum.map(ways, edge)}
+    {nodes, _} = drawn(loop, e)
+    assert {"loop", "↻ for each element · several at once"} in nodes
+    assert {"internal", "ExecutorService.submit(λ:2)"} in nodes
+
+    plain = put_in(loop, ["nodes", Access.at(1)], %{"kind" => "decision", "line" => 1})
+    {nodes, _} = drawn(plain, e)
+    assert {"internal", "ExecutorService.submit(λ:2) (in parallel, several at once)"} in nodes
+  end
+
+  test "tasks beyond the twelfth stay steps, and the work grows with the method" do
+    count = fn n ->
+      flow = straight(List.duplicate(call("com.x.Repo#save()V", 1), n))
+      step = {:fold, 1, ["run()"], [], [{"run()", "code", {0, 0}, nil}], []}
+
+      graph = %{
+        nodes: Map.new([{0, {:initial}}, {n + 1, {:final}} | for(i <- 1..n, do: {i, step})]),
+        edges: for(%{"from" => f, "to" => t} <- flow["edges"], do: {f, t, nil}),
+        ins: %{}
+      }
+
+      nodes = Map.values(Parallel.draw(graph, flow, Enum.to_list(1..n)).nodes)
+      assert Enum.count(nodes, &(&1 == {:flow_final})) == 12
+      assert Enum.count(nodes, &(&1 == step)) == 12
+
+      assert Enum.count(nodes, &match?({:fold, _, ["run() (in parallel)"], _, _, _}, &1)) ==
+               n - 12
+
+      calls(Parallel, fn -> Parallel.draw(graph, flow, Enum.to_list(1..n)) end)
+    end
+
+    assert count.(200) / count.(100) < 2.5
+  end
+
+  # How often functions of `module` are called while `fun` runs.
+  defp calls(module, fun) do
+    :erlang.trace_pattern({module, :_, :_}, true, [:local, :call_count])
+    fun.()
+
+    total =
+      for {f, a} <- module.module_info(:functions), reduce: 0 do
+        sum ->
+          case :erlang.trace_info({module, f, a}, :call_count) do
+            {:call_count, n} when is_integer(n) -> sum + n
+            _ -> sum
+          end
+      end
+
+    :erlang.trace_pattern({module, :_, :_}, false, [:local, :call_count])
+    total
   end
 end

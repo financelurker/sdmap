@@ -2520,7 +2520,9 @@
   function nodeSize(nd) {
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
     switch (nd[0]) {
-      case "initial": case "final": case "merge": return [lh, lh];
+      case "initial": case "final": case "merge": case "flow_final": return [lh, lh];
+      // Bars; activityLayoutCore makes them as wide as their branches.
+      case "fork": case "join": return [2 * lh, 0.3 * lh];
       // A return is an end with what it returns beside it: room on both
       // sides keeps the end in the middle of its column.
       case "return": return [lh + 2 * (returnLabel(nd).length * cw + p), lh];
@@ -3113,6 +3115,20 @@
       };
     });
     var edges = a.edges;
+    // A bar has the room of its branches side by side, and beside it that
+    // of its text.
+    var branches = {};
+    edges.forEach(function (e) {
+      if (nodes[e[0]][0] === "fork") (branches[e[0]] || (branches[e[0]] = [])).push(e[1]);
+      if (nodes[e[1]][0] === "join") (branches[e[1]] || (branches[e[1]] = [])).push(e[0]);
+    });
+    Object.keys(branches).forEach(function (b) {
+      var wide = branches[b].reduce(function (sum, v) { return sum + info[v].L + info[v].R + GAP_X; }, -GAP_X);
+      var text = nodes[b][2] ? Math.min(ACTIVITY_COLS, nodes[b][2].length + 7) * cw + p : 0;
+      info[b].text = text;
+      info[b].L = Math.max(info[b].L, wide / 2);
+      info[b].R = Math.max(info[b].R, wide / 2 + text);
+    });
     var out = [];
     for (i = 0; i < n; i++) out.push([]);
     edges.forEach(function (e, q) { if (e[0] !== e[1]) out[e[0]].push([e[1], q]); });
@@ -3283,6 +3299,37 @@
       a.regions.forEach(function (o, oi) { if (oi !== ri && holds(ri, oi)) inner++; });
       return p / 2 + inner * p;
     });
+    // Now a bar reaches from its first branch to its last, as far as its
+    // neighbours leave room; its edges then run straight down.
+    var beside = [];
+    for (i = 0; i <= maxLayer; i++) rows[i].forEach(function (v, q) { beside[v] = [rows[i][q - 1], rows[i][q + 1]]; });
+    var spans = {};
+    var span = function (v, x) {
+      if (!branches[v]) return;
+      var t = spans[v] || (spans[v] = [Infinity, -Infinity]);
+      t[0] = Math.min(t[0], x);
+      t[1] = Math.max(t[1], x);
+    };
+    edges.forEach(function (e, q) {
+      var chain = chains[q];
+      if (!chain || back[q]) return;
+      if (nodes[e[0]][0] === "fork") span(e[0], xs[chain[1]]);
+      if (nodes[e[1]][0] === "join") span(e[1], xs[chain[chain.length - 2]]);
+    });
+    Object.keys(branches).forEach(function (b) {
+      var v = +b, f = info[v], t = spans[v], l = beside[v][0], r = beside[v][1], text = f.text;
+      if (!t) return;
+      var from = Math.min(xs[v] - lh, t[0] - lh), to = Math.max(xs[v] + lh, t[1] + lh);
+      if (l !== undefined) from = Math.max(from, Math.min(xs[l] + info[l].R + p, xs[v] - lh));
+      if (r !== undefined) to = Math.min(to, Math.max(xs[r] - info[r].L - p - text, xs[v] + lh));
+      xs[v] = (from + to) / 2;
+      f.w = to - from;
+      f.L = f.w / 2;
+      f.R = f.w / 2 + text;
+    });
+    var alongBar = function (v, x) {
+      return branches[v] ? Math.min(Math.max(x, xs[v] - info[v].w / 2 + p), xs[v] + info[v].w / 2 - p) : xs[v];
+    };
     var nodePad = {};
     a.regions.forEach(function (r, ri) { r[0].forEach(function (v) { nodePad[v] = Math.max(nodePad[v] || 0, regionPad[ri]); }); });
     // A gap between layers grows by the outlines round the nodes above
@@ -3290,7 +3337,7 @@
     // track of its own (see "Tracks" below).
     var turning = [];
     for (i = 0; i <= maxLayer; i++) turning.push(0);
-    segs.forEach(function (sg) { if (Math.abs(xs[sg[0]] - xs[sg[1]]) > 1e-6) turning[layer[sg[0]]]++; });
+    segs.forEach(function (sg) { if (Math.abs(alongBar(sg[0], xs[sg[1]]) - alongBar(sg[1], xs[sg[0]])) > 1e-6) turning[layer[sg[0]]]++; });
     var padIn = function (row) {
       var m2 = 0;
       row.forEach(function (v) { if (v < n) m2 = Math.max(m2, nodePad[v] || 0); });
@@ -3423,7 +3470,7 @@
     var chainRoute = function (chain, sx, sy, frac, first) {
       var pts = [[sx, sy]];
       for (var c = 1; c < chain.length; c++) {
-        var u = chain[c - 1], v = chain[c], ux = c === 1 ? sx : cx0 + xs[u], vx = cx0 + xs[v];
+        var u = chain[c - 1], v = chain[c], ux = c === 1 ? sx : cx0 + xs[u], vx = cx0 + alongBar(v, ux - cx0);
         var mid = cy0 + rowBottom[layer[u]] + GAP_Y * frac;
         if (c === 1 && first) mid = Math.min(Math.max(mid, first), top(v) - lh / 2);
         if (Math.abs(ux - vx) > 1e-9) {
@@ -3439,7 +3486,7 @@
     edges.forEach(function (e, q) {
       var chain = chains[q];
       if (!chain) return;
-      var pts = back[q] ? laneRoute(e[0], e[1], cx0 + xs[e[0]], "e" + q) : chainRoute(chain, cx0 + xs[chain[0]], bottom(chain[0]), 0.5);
+      var pts = back[q] ? laneRoute(e[0], e[1], cx0 + xs[e[0]], "e" + q) : chainRoute(chain, cx0 + alongBar(chain[0], xs[chain[1]]), bottom(chain[0]), 0.5);
       lay.edges.push({ pts: pts, guard: e[2], to: e[1], from: e[0] });
     });
     guardsAtStart(lay.edges);
@@ -3754,6 +3801,17 @@
       if (kind === "return" && showText && returnLabel(nd)) {
         D.text({ x: x + h / 2 + p, y: y + f / 2 - 2, "class": "line act-return" }, g, returnLabel(nd), ACTIVITY_COLS).__pick = pick;
       }
+      return;
+    }
+    if (kind === "flow_final") {
+      var c = h / 2 * Math.SQRT1_2;
+      D.circle(g, x, y, h / 2, { "class": "act-final" + mark(pick) }).__pick = pick;
+      D.poly("path", g, [[x - c, y - c, x + c, y + c], [x - c, y + c, x + c, y - c]], { "class": "act-cross" }).__pick = pick;
+      return;
+    }
+    if (kind === "fork" || kind === "join") {
+      D.rect(g, x - w / 2, y - h / 2, w, h, { "class": "act-bar" + mark(pick) }).__pick = pick;
+      if (showText && nd[2]) D.text({ x: x + w / 2 + p, y: y + f / 2 - 2, "class": "line act-guard" }, g, "waits: " + nd[2], ACTIVITY_COLS).__pick = pick;
       return;
     }
     if (kind === "merge" || kind === "decision") {

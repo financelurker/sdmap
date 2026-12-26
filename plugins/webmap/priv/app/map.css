@@ -180,6 +180,8 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .act-node.kind-prepare, #uml-deep .act-node.kind-prepare { fill: #eef6ff; stroke: #0969da; stroke-dasharray: 4 3; }
 #uml .act-initial, #uml-deep .act-initial { fill: #1f2328; }
 #uml .act-final, #uml-deep .act-final { fill: #fff; stroke: #1f2328; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+#uml .act-bar, #uml-deep .act-bar { fill: #1f2328; }
+#uml .act-cross, #uml-deep .act-cross { fill: none; stroke: #1f2328; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 #uml .act-decision, #uml-deep .act-decision { fill: #fff; stroke: #57606a; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 #uml .act-edge, #uml-deep .act-edge { fill: none; stroke: #334155; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 #uml .act-exception, #uml-deep .act-exception { fill: none; stroke: #cf222e; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
