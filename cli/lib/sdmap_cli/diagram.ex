@@ -476,8 +476,13 @@ defmodule SdmapCli.Diagram do
 
     links = Enum.uniq(links ++ Enum.concat(Map.values(interceptors)) ++ leaving)
 
+    reached = reached(index, links)
+
     ends =
-      links |> Enum.flat_map(&[&1.from, &1.to]) |> Enum.concat(Enum.map(starts, & &1.method.id))
+      links
+      |> Enum.flat_map(&[&1.from, &1.to])
+      |> Enum.concat(Enum.map(starts, & &1.method.id))
+      |> Enum.concat(reached |> Map.values() |> Enum.concat())
 
     elements = Index.elements(index, Enum.uniq(ends))
 
@@ -501,6 +506,12 @@ defmodule SdmapCli.Diagram do
     links = Enum.sort_by(links, &{&1.from, &1.type, &1.to})
     by_id = Map.new(elements, &{&1.id, &1})
     callbacks = SdmapUml.Aspects.callbacks(by_id, accesses, access)
+    implementations = SdmapReach.Dispatch.implementations(elements, links)
+
+    reached =
+      Map.new(reached, fn {call, ids} ->
+        {call, ids |> Enum.map(&by_id[&1]) |> Enum.sort_by(&{&1.key, &1.id})}
+      end)
 
     aspects =
       if interceptors == %{} and callbacks == %{} and leaving == [],
@@ -513,7 +524,19 @@ defmodule SdmapCli.Diagram do
         }
 
     {by_id, Sequence.calls(links), Sequence.crossings(elements, links),
-     Sequence.dispatches(elements, links), SdmapUml.Prepare.builders(data_types), aspects}
+     Sequence.dispatches(links, by_id, implementations, reached),
+     SdmapUml.Prepare.builders(data_types), aspects}
+  end
+
+  # The ids of the methods that the dispatched calls among links reach, as
+  # `SdmapReach.CallTargets.methods/2` has them from the whole map.
+  defp reached(index, links) do
+    for %{type: "calls", attributes: %{"dispatch" => true}} = l <- links,
+        ids = Index.reaches(index, l.from, l.to),
+        ids != nil,
+        Enum.any?(Index.links(index, :in, l.to), &(&1.type in ["overrides", "implements"])),
+        into: %{},
+        do: {{l.from, l.to}, ids}
   end
 
   defp walk([], _index, budgets, acc), do: {acc, budgets}
@@ -528,13 +551,7 @@ defmodule SdmapCli.Diagram do
     calls = Enum.filter(out, &(&1.type == "calls"))
     uses = Enum.filter(out, &(&1.type in @uses))
 
-    # A dispatched call may reach every method that overrides or
-    # implements the called one, directly or further down.
-    overrides =
-      for l <- calls,
-          Map.get(l.attributes, "dispatch") == true,
-          o <- index |> overriding(l.to, MapSet.new([l.to])) |> elem(1),
-          do: o
+    {reached, overrides} = dispatched(index, calls)
 
     offers =
       for l <- uses,
@@ -548,7 +565,8 @@ defmodule SdmapCli.Diagram do
       for(
         id <-
           Enum.map(calls, & &1.to) ++
-            Enum.map(overrides, & &1.from) ++ advice ++ callback_methods(index, callbacks),
+            Enum.map(overrides, & &1.from) ++
+            reached ++ advice ++ callback_methods(index, callbacks),
         target = Index.element(index, id),
         do: {target, if(synthetic?(target), do: budget, else: budget - 1)}
       ) ++
@@ -570,6 +588,19 @@ defmodule SdmapCli.Diagram do
     called_uses = for l <- calls, u <- Index.links(index, :out, l.to), u.type in @uses, do: u
 
     walk(queue, read, budgets, calls ++ overrides ++ uses ++ called_uses ++ offers ++ acc)
+  end
+
+  # The ids of the methods that the dispatched calls reach, where the index
+  # has them, and for the others the links of every method that overrides
+  # or implements the called one, directly or further down.
+  defp dispatched(index, calls) do
+    found =
+      for l <- calls,
+          Map.get(l.attributes, "dispatch") == true,
+          do: {l.to, Index.reaches(index, l.from, l.to)}
+
+    {for({_to, ids} <- found, id <- ids || [], do: id),
+     for({to, nil} <- found, o <- index |> overriding(to, MapSet.new([to])) |> elem(1), do: o)}
   end
 
   # The accesses through the life of entity objects among links, and the

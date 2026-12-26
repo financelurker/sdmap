@@ -202,7 +202,7 @@ defmodule SdmapCli.Diagram.AbstractTest do
              p1->>p2: GET /stock
              p2->>p3: read
              p2-->>p1: \s
-             opt if inStock#40;#41;
+             opt if inStock()
                p1-)p4: publish
                p4-)p5: message
                p5->>p3: write

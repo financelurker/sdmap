@@ -64,6 +64,24 @@ defmodule SdmapReach.CallTargets do
   def reached(%__MODULE__{calls: calls, methods: methods}),
     do: Map.new(calls, fn {call, n} -> {call, methods[n]} end)
 
+  @doc """
+  The methods that each dispatched call reaches (see `reached/1`), sorted
+  by key and id, where the called method is one that others override or
+  implement. Calls that reach the same methods share the list.
+  """
+  @spec methods(t(), %{String.t() => Element.t()}) :: %{{String.t(), String.t()} => [Element.t()]}
+  def methods(%__MODULE__{} = targets, by_id) do
+    methods =
+      Map.new(targets.methods, fn {n, ids} ->
+        {n, ids |> Enum.map(&by_id[&1]) |> Enum.sort_by(&{&1.key, &1.id})}
+      end)
+
+    for {{_from, to} = call, n} <- targets.calls,
+        is_map_key(targets.index.implementations, to),
+        into: %{},
+        do: {call, methods[n]}
+  end
+
   @doc "The methods that a call reaches for sure, as `SdmapReach.Dispatch.certain/2` has them."
   @spec certain(t()) :: %{{String.t(), String.t()} => [String.t()]}
   def certain(%__MODULE__{certain: certain}), do: certain

@@ -209,9 +209,9 @@ defmodule SdmapCli.Diagram.Abstract do
     if negation?(a, b) do
       [
         note_a,
-        "  alt #{label(guard(a))}",
+        "  alt #{Mermaid.escape_wrapped(guard(a))}",
         indent(lines_a),
-        "  else #{label(guard(b))}",
+        "  else #{Mermaid.escape_wrapped(guard(b))}",
         indent([note_b, lines_b]),
         "  end" | guarded(rest)
       ]
@@ -224,7 +224,7 @@ defmodule SdmapCli.Diagram.Abstract do
     do: [opt(condition, note, lines) | guarded(rest)]
 
   defp opt(condition, note, lines),
-    do: [note, "  opt #{label(guard(condition))}", indent(lines), "  end"]
+    do: [note, "  opt #{Mermaid.escape_wrapped(guard(condition))}", indent(lines), "  end"]
 
   defp guard(nil), do: "condition unknown"
   defp guard(conditions), do: Flow.text(conditions)

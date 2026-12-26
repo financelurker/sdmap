@@ -167,7 +167,7 @@ defmodule SdmapUml.SequenceCallbacksTest do
                "  Note over p1: Callbacks #183; Order #183; persist, update #183; " <>
                "Envers after_returning\n" <>
                "  p1->>p2: check#40;#41;\n" <>
-               "  alt Repo.save#40;#41;\n" <>
+               "  alt Repo.save()\n" <>
                "  Note over p1: no implementation in the map\n" <>
                "  end\n" <>
                "  p1->>p2: created#40;#41;\n"

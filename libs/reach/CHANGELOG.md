@@ -21,7 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the steps.
 - `SdmapReach.CallTargets` holds what the dispatched calls of a map run,
   found once for every reader. It has keys and ids instead of elements, so
-  that it stays small when it is stored or copied.
+  that it stays small when it is stored or copied. `methods/2` gives the
+  methods that each call reaches.
 - `SdmapReach.Entries.calls/3` gives the links of entries the attribute
   `calls`: what the methods behind the entry call on the objects that this
   code makes, hands over and stores in fields, or that the `beans` of the

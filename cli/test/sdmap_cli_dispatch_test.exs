@@ -101,6 +101,101 @@ defmodule SdmapCliDispatchTest do
     end
   end
 
+  test "the diagrams, the web map and the query name the same classes a method calls", %{
+    config: path
+  } do
+    outputs = for type <- ["mermaid", "webmap"], do: %{"type" => type, "path" => type}
+    config = path |> File.read!() |> JSON.decode!() |> Map.put("outputs", outputs)
+    drawn = Path.join(Path.dirname(path), "drawn.json")
+    File.write!(drawn, JSON.encode!(config))
+    output(["build", "--config", drawn])
+
+    entry = "Client.run(String, Notifier)"
+    code = ["--view", "code", "--config", drawn]
+    diagram = output(["diagram", "sequence", entry | code])
+
+    # Read from the query index, and from the map without it.
+    assert output(["diagram", "sequence", entry, "--no-cache" | code]) == diagram
+
+    mermaid = Path.wildcard(Path.join(Path.dirname(path), "mermaid/diagrams/*.mmd"))
+    assert Enum.any?(mermaid, &(File.read!(&1) == diagram))
+
+    {:ok, read, built} = SdmapCore.build_map(drawn, SdmapCli.plugins(), cache: :only)
+    by_id = Map.new(built.elements, &{&1.id, &1})
+    run = Enum.find(built.elements, &(&1.name == "run(String, Notifier)"))
+    implementations = Dispatch.implementations(built.elements, built.links)
+
+    # The classes with a method that one of the calls of `run` could run.
+    possible =
+      for {{%{id: id}, target}, _places} <- dispatched(built.elements, built.links),
+          id == run.id,
+          m <- Map.get(implementations, target.id, []),
+          "synthetic" not in Map.get(m.attributes, "access", []),
+          uniq: true,
+          do: m
+
+    all = MapSet.new(possible, &by_id[&1.parent].name)
+
+    named = fn names -> names |> MapSet.new() |> MapSet.intersection(all) end
+
+    in_diagram = fn text ->
+      named.(for [_, name] <- Regex.scan(~r/participant p\d+ as (\w+)$/m, text), do: name)
+    end
+
+    {:ok, store} = QueryStore.open(read, SdmapCore.Plugins.new(SdmapCli.plugins()))
+
+    {:ok, _run, chain} =
+      QueryStore.with_store(store, &Query.chain(&1.index, [], run.id, depth: 1, limit: 1000))
+
+    called = MapSet.new(chain.items, & &1.element.id)
+    in_chain = named.(for m <- possible, m.id in called, do: by_id[m.parent].name)
+    assert MapSet.size(in_chain) < MapSet.size(all)
+    assert in_diagram.(diagram) == in_chain
+    assert named.(web_map_classes(Path.join(Path.dirname(path), "webmap"), run.name)) == in_chain
+
+    # The impact of a method goes on through its callers, as a deeper diagram.
+    in_impact =
+      for m <- possible,
+          output(["query", "impact", m.id | code]) =~ entry,
+          do: by_id[m.parent].name
+
+    deeper = output(["diagram", "sequence", entry, "--depth", "5" | code])
+    assert in_diagram.(deeper) == named.(in_impact)
+  end
+
+  defp output(args) do
+    {out, _err} =
+      with_io(:stderr, fn -> capture_io(fn -> assert SdmapCli.run(args) == 0 end) end)
+
+    out
+  end
+
+  # The names of the classes that the web map's sequence of a method sends
+  # messages to: a call is [method, class, …], or ["alt", name, calls, labels].
+  defp web_map_classes(dir, method) do
+    args =
+      for file <- Path.wildcard(Path.join(dir, "uml/**/*.js")),
+          [_, json] = Regex.run(~r/\ASDMAP_UML\.\w+\((.*)\);\n\z/s, File.read!(file)),
+          arg <- JSON.decode!("[" <> json <> "]"),
+          is_map(arg),
+          do: arg
+
+    elements = for %{"elements" => %{} = all} <- args, {n, e} <- all, into: %{}, do: {n, e}
+    names = for %{"names" => %{} = all} <- args, {n, name} <- all, into: %{}, do: {n, name}
+    names = Map.merge(names, Map.new(elements, fn {n, e} -> {n, e["name"]} end))
+    [calls] = for {_, %{"name" => ^method, "calls" => calls}} <- elements, do: calls
+
+    calls
+    |> Enum.flat_map(fn
+      ["alt", _name, targets, _labels] -> targets
+      call -> [call]
+    end)
+    |> Enum.flat_map(fn
+      [_method, class | _] when is_integer(class) -> [names["#{class}"]]
+      _ -> []
+    end)
+  end
+
   test "a query answers the same with and without the query index", %{config: path} do
     plugins = SdmapCli.plugins()
     {:ok, config, built} = SdmapCore.build_map(path, plugins, cache: :only)

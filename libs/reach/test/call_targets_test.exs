@@ -60,6 +60,17 @@ defmodule SdmapReach.CallTargetsTest do
     assert map_size(variants) == 1
   end
 
+  test "the methods of each call, one list for all calls that reach the same" do
+    {elements, links} = map(3)
+    by_id = Map.new(elements, &{&1.id, &1})
+    ids = Map.new(elements, &{&1.key, &1.id})
+    methods = elements |> CallTargets.find(links) |> CallTargets.methods(by_id)
+    at = fn from -> methods[{ids["x.App##{from}()V"], ids["x.Port#run()V"]}] end
+
+    assert Enum.map(at.("go"), & &1.key) == for(i <- 1..3, do: "x.Port#{i}#run()V")
+    assert Enum.map(at.("first"), & &1.key) == ["x.Port1#run()V"]
+  end
+
   test "it does not depend on the order of the elements and links" do
     {elements, links} = map(3)
     found = CallTargets.find(elements, links)

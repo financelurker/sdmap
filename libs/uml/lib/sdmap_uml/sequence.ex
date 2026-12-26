@@ -35,7 +35,9 @@ defmodule SdmapUml.Sequence do
   **Dispatch.** A call marked `dispatch: true` (see the specification of
   `calls` links) may reach a method that overrides or implements the
   called one, directly or further down (`overrides` and `implements`
-  links, see `dispatches/2`). The methods it may reach are the called
+  links, see `dispatches/3`). The methods it may reach are those that
+  `SdmapReach.Dispatch.reached/2` gives, as queries follow them; where the
+  map does not tell, they are the called
   method, if it has code in the map (is neither `abstract` nor inherited
   from a library type, attribute `inherited`), and every overriding or
   implementing method with code. A call is shown as an `alt` fragment
@@ -61,7 +63,7 @@ defmodule SdmapUml.Sequence do
   lambda, `lambda$welcome$0`) is not shown as a message: the calls it makes
   appear in its place, as if the caller made them. As a method that a
   dispatched call may reach, it is one alternative, which holds the calls
-  it makes and is empty if it makes none.
+  it makes and is empty if it makes none; a note says so where all are.
 
   **Preparing messages.** A run of consecutive calls that only prepare
   a message (the calls of its builder, see `SdmapUml.Prepare`) is one step
@@ -266,23 +268,35 @@ defmodule SdmapUml.Sequence do
   defp call_order(%{to: to}), do: {1, 0, to}
 
   @doc """
-  The methods that calls marked `dispatch: true` may reach: the called
-  method if it has code, then every method with code that overrides or
-  implements it, directly or further down, by key and id.
+  The methods that calls marked `dispatch: true` of the whole map may
+  reach, by key and id. `targets` is what the calls of the map run, if the
+  caller has it.
   """
   @spec dispatches([SdmapSdk.Element.t()], [SdmapSdk.Link.t()], CallTargets.t() | nil) ::
           dispatches()
   def dispatches(elements, links, targets \\ nil) do
     by_id = Map.new(elements, &{&1.id, &1})
+    targets = targets || CallTargets.find(elements, links)
+    implementations = CallTargets.implementations(targets, by_id)
+    dispatches(links, by_id, implementations, CallTargets.methods(targets, by_id))
+  end
 
-    implementations =
-      if targets,
-        do: CallTargets.implementations(targets, by_id),
-        else: SdmapReach.Dispatch.implementations(elements, links)
-
+  @doc """
+  The same for a part of the map: `reached` has the methods that a call
+  reaches where the map tells (see `SdmapReach.CallTargets.methods/2`). Any
+  other call may reach all `implementations` of the called method (see
+  `SdmapReach.Dispatch.implementations/2`).
+  """
+  @spec dispatches(
+          [SdmapSdk.Link.t()],
+          %{String.t() => SdmapSdk.Element.t()},
+          %{String.t() => [SdmapSdk.Element.t()]},
+          dispatches()
+        ) :: dispatches()
+  def dispatches(links, by_id, implementations, reached) do
     for l <- links,
         l.type == "calls" and Map.get(l.attributes, "dispatch") == true,
-        methods = dispatch_targets(l.to, implementations, by_id),
+        methods = reached[{l.from, l.to}] || dispatch_targets(l.to, implementations, by_id),
         methods != nil,
         into: %{},
         do: {{l.from, l.to}, methods}
@@ -593,7 +607,7 @@ defmodule SdmapUml.Sequence do
   The calls below a method, `depth` levels deep, with lambda bodies
   inlined and recursion cut. `by_id` maps element ids to elements, `calls`
   is the result of `calls/1`, `crossings` of `crossings/2` and
-  `dispatches` of `dispatches/2` and `builders` of
+  `dispatches` of `dispatches/3` and `builders` of
   `SdmapUml.Prepare.builders/1`.
   """
   @spec tree(
@@ -1236,7 +1250,7 @@ defmodule SdmapUml.Sequence do
   # call, labelled with its class; a note if there is none.
   defp alternatives_messages([], called, from, ids, by_id, _arrow) do
     [
-      "  alt #{label(called_name(called, by_id))}",
+      "  alt #{Mermaid.escape_wrapped(called_name(called, by_id))}",
       "  Note over #{ids[from]}: no implementation in the map",
       "  end"
     ]
@@ -1257,12 +1271,21 @@ defmodule SdmapUml.Sequence do
 
       head =
         if i == 0,
-          do: "  alt #{label(called_name(called, by_id) <> ": " <> class)}",
-          else: "  else #{label(class)}"
+          do: "  alt #{Mermaid.escape_wrapped(called_name(called, by_id) <> ": " <> class)}",
+          else: "  else #{Mermaid.escape_wrapped(class)}"
 
       [head | messages(calls, from, ids, by_id, arrow)]
     end)
+    |> noted(ids[from])
     |> Kernel.++(["  end"])
+  end
+
+  # Mermaid cannot place a frame without anything in it, such as of a lambda
+  # that makes no calls, and then draws the rest of the diagram over it.
+  defp noted(lines, from) do
+    if Enum.all?(lines, &(is_binary(&1) and String.starts_with?(&1, ["  alt ", "  else "]))),
+      do: lines ++ ["  Note over #{from}: makes no calls"],
+      else: lines
   end
 
   @doc """
