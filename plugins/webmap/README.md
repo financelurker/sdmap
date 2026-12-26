@@ -118,9 +118,11 @@ its tables with their columns, types and primary keys.
   before the call (`before proceed()`), after it (`after proceed()`), or
   both, with the tables, calls and messages of that part beside it; the
   call shows what the method does itself. A step opens the activity of
-  the code. A call folded into an internal step has no frames, and its
-  effects include those of the code. A sequence diagram shows the calls of that code in its
-  frame, before and after the call it intercepts, as `ref` frames of their
+  the code. A call that something intercepts is never folded into an
+  internal step or left out of a sequence, whatever class it is of; each
+  alternative of a dispatched call has the frames of its own method, and
+  a method without code in the map, such as of a repository, those of its
+  call. A sequence diagram shows the calls of that code in its frame, before and after the call it intercepts, as `ref` frames of their
   own, and in the sequence of advice itself the methods that run where it
   goes on. In the activity of advice, the call that goes on to what it
   intercepts (`proceed()`) names the method that runs there, or how many

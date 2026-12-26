@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapUml.Sequence` puts the frames of an aspect round the body of a
+  lambda that a dispatched call runs and round the call of a method without
+  code, too.
 - `SdmapUml.Sequence` puts code that runs in parallel into a `par` fragment
   and notes where the method waits for it. `part/1`, `part/2` and `note/2`
   give their texts to outputs that draw sequences themselves.

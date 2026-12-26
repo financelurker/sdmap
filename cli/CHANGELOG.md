@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdmap diagram sequence --view code` draws the frames of aspects round each
+  alternative of a dispatched call, lambdas included, and round calls of
+  methods without code, such as of a repository.
 - `sdmap diagram sequence` shows code that a method runs in parallel as a
   `par` fragment, and where the method waits for it, in views with and
   without abstractions.

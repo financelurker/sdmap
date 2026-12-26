@@ -870,13 +870,15 @@
   // call of another bean's method, or of one of the bean's own behaviours,
   // is a "ref" frame with that method's flow drawn small inside; calls of
   // the bean's other methods (its private helpers) are followed into, and
-  // calls of classes that are not beans are not shown. A
+  // calls of classes that are not beans are not shown; a call of either
+  // that something intercepts is a "ref" frame with what does. A
   // plain getter or setter is a mark of the state it reads (◇) or writes
   // (◆). A dispatched call of an extension point (an interface or
   // overridden method) is an alt fragment that names the called method,
   // with a row per method it may reach (a ref, guarded by its class),
-  // also of only one. What the application's code round a call or round
-  // the whole flow does before and after it stands in that code's frame.
+  // also of only one; where something intercepts one of them, with a part
+  // for each. What the application's code round a call or round the whole
+  // flow does before and after it stands in that code's frame.
   // A long flow goes on in sections side by side.
   //
   // A flow is drawn once its area is wide enough on screen and a step of
@@ -969,7 +971,7 @@
   // `bare` leaves out what intercepts the methods in `starts`. `spans` are
   // the frames round steps, each after those it is in: the first and the
   // last step, how many frames it is in and has inside, and `ring`, or
-  // `part` for a part of a `par` fragment.
+  // `part` for a part of a fragment (`name`: `par`, or `alt` with frames).
   // `missing` are the methods of frames whose calls are not loaded.
   function flowModel(starts, own, behaviours, bare) {
     var lanes = [own], steps = [], more = false, complete = true, spans = [], missing = [];
@@ -1002,6 +1004,7 @@
         // named by its label (c[3], as the activity names the branch).
         if (c[0] === "alt") {
           var alts = c[2], guards = c[3] || [];
+          if (c[4]) { alternatives(c, run); continue; }
           push({ kind: "alt", to: own, alt: { text: c[1], head: true, none: !alts.length, last: !alts.length } });
           for (var j = 0; j < alts.length && !more; j++) {
             var a = alts[j], alt = { guard: a ? a[1] : null, label: guards[j], first: j === 0, last: j === alts.length - 1 };
@@ -1028,7 +1031,10 @@
           continue;
         }
         // Code that runs in parallel, a part each with what it is.
-        if (c[0] === "par") { parallel(c[1], method, depth, run); continue; }
+        if (c[0] === "par") {
+          fragment("par", c[1].map(function (part) { return ["[" + part[0] + "]", function () { walk(part[1], method, depth, run); }]; }));
+          continue;
+        }
         // What the method waits for (see `SdmapUml.Sequence`).
         if (c[0] === "note") { push({ kind: "note", to: own, text: c[1] }); continue; }
         // Calls that only prepare a message: one step on the caller's lane.
@@ -1059,13 +1065,16 @@
           else push({ kind: c[0], to: own, text: (nameFor(c[2]) || "?") + "." + c[1] });
           continue;
         }
-        if (!has(c[2])) continue;
-        if (c[2] === run.own && !(run.own === own && behaviours[c[0]])) {
+        // A call that something intercepts is a ref with its frames, also
+        // one of a class that is no bean, or of the bean's own helper.
+        var call = callAspects(method, c[0]);
+        if (!has(c[2]) && !(call && has(c[1]))) continue;
+        if (!call && c[2] === run.own && !(run.own === own && behaviours[c[0]])) {
           if (depth < FLOW_INLINE_DEPTH && !run.followed[c[0]]) { run.followed[c[0]] = true; follow(c[0], depth + 1, undefined, run); }
           continue;
         }
         // The lanes stand in the order of the steps.
-        var ref = { kind: "ref", to: c[2], method: c[0], cls: c[1] }, call = callAspects(method, c[0]);
+        var ref = { kind: "ref", to: has(c[2]) ? c[2] : c[1], method: c[0], cls: c[1] };
         var add = function (st) { lane(st.to); push(st); }.bind(null, ref);
         if (call) ref.mark = call[2];
         if (call && call[1].some(function (r) { return stepsOf(r, run.inside).length > 0; })) {
@@ -1076,14 +1085,26 @@
         add();
       }
     }
-    // The parts of a `par` fragment, each a span with its text (`part`);
-    // those without steps are left out.
-    function parallel(parts, method, depth, run) {
+    // A dispatched call with frames round its alternatives (c[4], each
+    // [frames, mark], or null): a fragment with a part for each.
+    function alternatives(c, run) {
+      var rows = c[2].length ? c[2] : [undefined];
+      fragment("alt " + c[1], rows.map(function (a, j) {
+        var fr = c[4][j] || [[]], mark = fr[1] || "";
+        var step = a ? { kind: "ref", to: has(a[2]) ? a[2] : a[1], method: a[0], cls: a[1], mark: mark } :
+          { kind: "note", to: own, text: (a === null ? "λ" : "no implementation in the map") + mark };
+        var guard = a === undefined ? "" : "[" + ((c[3] || [])[j] || nameFor(a && a[1]) || "…") + "]";
+        return [guard, function () { frame(fr[0], run.inside, function () { lane(step.to); push(step); }); }];
+      }));
+    }
+    // A fragment `name` of parts ([text, function that adds its steps]),
+    // each a span with its text (`part`); those without steps are left out.
+    function fragment(name, parts) {
       var shown = [], up = 1;
       parts.forEach(function (part) {
-        var span = { a: steps.length, part: part[0], level: 0, up: 1 }, at = spans.length;
+        var span = { a: steps.length, name: name, part: part[0], level: 0, up: 1 }, at = spans.length;
         spans.push(span);
-        walk(part[1], method, depth, run);
+        part[1]();
         span.b = steps.length - 1;
         if (span.b < span.a) { spans.length = at; return; }
         nest(span, at + 1);
@@ -1353,10 +1374,10 @@
     return sp.ring ? ringRoom(sp.ring) : { side: p, top: metrics.line_height + p / 2, bottom: p / 2 };
   }
 
-  // A part of a `par` fragment in `box`: the fragment's frame, open where
+  // A part of a `par` or `alt` fragment in `box`: the fragment's frame, open where
   // it goes on in another section, a dashed line before each part but the
   // first, and what the part is.
-  function parallelPart(sp, box, starts, ends, g, showText) {
+  function fragmentPart(sp, box, starts, ends, g, showText) {
     var p = metrics.padding, x = box[0], y = box[1], r = x + box[2], b = y + box[3];
     var sides = [[x, y, x, b], [r, y, r, b]];
     if (starts && sp.first) sides.push([x, y, r, y]);
@@ -1365,7 +1386,7 @@
     if (!starts) return;
     if (!sp.first) D.poly("line", g, [x, y, r, y], { "class": "flow-alt-sep" });
     if (showText) D.text({ x: x + p / 2, y: y + metrics.font_size, "class": "line " + (sp.first ? "flow-alt-text" : "flow-alt-guard") }, g,
-      (sp.first ? "par " : "") + "[" + sp.part + "]", Math.floor((box[2] - p) / metrics.char_width));
+      [sp.first && sp.name, sp.part].filter(Boolean).join(" "), Math.floor((box[2] - p) / metrics.char_width));
   }
 
   // The frames round steps (see flowModel), such as those round the whole
@@ -1382,7 +1403,7 @@
       var bottom = sp.b <= s1 ? z.bands[s][sp.b - s0][1] + sp.bottom : z.h - sp.level * p / 2;
       var box = [ox - side, top, z.laneW + 2 * side, bottom - top];
       if (sp.ring) drawRings([{ a: sp.ring, box: box }], g, showText && sp.a >= s0, null);
-      else parallelPart(sp, box, sp.a >= s0, sp.b <= s1, g, showText);
+      else fragmentPart(sp, box, sp.a >= s0, sp.b <= s1, g, showText);
     });
   }
 
