@@ -18,7 +18,10 @@ defmodule SdmapJavaArchive.TextFlow do
     * the result of a call of the code's own, the elements of a
       collection, and what a passed lambda gives are parts of their own
       (`t:part/0`), which `SdmapJavaFlow.Texts` resolves with the other
-      methods of the map.
+      methods of the map;
+    * after `if (c instanceof Host)`, a call on `c`, or on a variable that
+      `c` is assigned to, is one on a `Host`, whatever the variable is
+      declared as.
 
   Values are bounded; one past the bound is unknown. The bytecode is only
   read.
@@ -56,6 +59,8 @@ defmodule SdmapJavaArchive.TextFlow do
 
     * `{:one_of, values}`: one of these, by the path taken (sorted);
     * `{:result, member, arguments}`: what a method of the code returns;
+      `{:result, member, arguments, class}` if an `instanceof` tells the
+      class of the object it is called on;
     * `{:list, values}`: a collection or array of these;
     * `{:element, value}`: an element of the collection `value`;
     * `{:lambda, member, arguments}`: a lambda or method reference, with
@@ -66,6 +71,7 @@ defmodule SdmapJavaArchive.TextFlow do
           Addresses.part()
           | {:one_of, [value()]}
           | {:result, Addresses.member(), [value() | nil]}
+          | {:result, Addresses.member(), [value() | nil], String.t()}
           | {:list, [value()]}
           | {:element, value()}
           | {:lambda, Addresses.member(), [value() | nil]}
@@ -77,10 +83,12 @@ defmodule SdmapJavaArchive.TextFlow do
   @typedoc """
   What a method does with texts: its `calls` in bytecode order, with the
   value of each argument (`nil` for a primitive one), of the object the
-  call is made on and, as `occurrence`, how many calls of the same method
+  call is made on, with the class that an `instanceof` tells of it, or
+  `:this`, as `on`, and, as `occurrence`, how many calls of the same method
   are before it; the `lambdas` it hands out, with what they get as their
-  first arguments; the values it `returns`; and those it `writes` to
-  fields.
+  first arguments; the values it `returns`; those it `writes` to fields;
+  and the fields of `others`, which it reads of an object that is not
+  `this`.
   """
   @type t :: %{
           calls: [
@@ -88,12 +96,14 @@ defmodule SdmapJavaArchive.TextFlow do
               call: Addresses.member(),
               occurrence: non_neg_integer(),
               arguments: [value() | nil],
-              receiver: value() | nil
+              receiver: value() | nil,
+              on: String.t() | :this | nil
             }
           ],
           lambdas: [%{call: Addresses.member(), arguments: [value() | nil]}],
           returns: [value()],
-          writes: [{Addresses.member(), value()}]
+          writes: [{Addresses.member(), value()}],
+          others: [Addresses.member()]
         }
 
   @typedoc """
@@ -105,6 +115,7 @@ defmodule SdmapJavaArchive.TextFlow do
           SdmapJavaArchive.Paths.instruction()
           | {:lambda, Addresses.member(), atom(), String.t()}
           | {:class, String.t()}
+          | {:instanceof, String.t()}
           | :array_load
           | :array_store
 
@@ -121,20 +132,31 @@ defmodule SdmapJavaArchive.TextFlow do
         calls: [],
         lambdas: [],
         returns: [],
-        writes: []
+        writes: [],
+        others: [],
+        loaded: nil
       })
 
     state =
       Enum.reduce(instructions, state, fn {pc, instruction}, s ->
-        s = instruction |> step(pc, arrive(s, pc)) |> bound()
+        s =
+          instruction
+          |> step(pc, arrive(s, pc))
+          |> bound()
+          |> Map.put(:loaded, loaded(instruction))
+
         # Only the snapshots of jumps still ahead are kept.
         %{s | arriving: Map.delete(s.arriving, pc)}
       end)
 
-    for key <- [:calls, :lambdas, :returns, :writes],
+    for key <- [:calls, :lambdas, :returns, :writes, :others],
         into: %{},
         do: {key, state |> Map.fetch!(key) |> Enum.reverse()}
   end
+
+  # The variable that an `instanceof` right after the instruction tests.
+  defp loaded({:load, slot}), do: slot
+  defp loaded(_instruction), do: nil
 
   ## Jumps
 
@@ -190,6 +212,13 @@ defmodule SdmapJavaArchive.TextFlow do
   defp either(:null, b, _heap_a, _heap_b), do: b
   defp either(a, :null, _heap_a, _heap_b), do: a
 
+  # What an `instanceof` told counts where all that arrives has it.
+  defp either({:typed, class, a}, {:typed, class, b}, heap_a, heap_b),
+    do: {:typed, class, either(a, b, heap_a, heap_b)}
+
+  defp either({:typed, _class, a}, b, heap_a, heap_b), do: either(a, b, heap_a, heap_b)
+  defp either(a, {:typed, _class, b}, heap_a, heap_b), do: either(a, b, heap_a, heap_b)
+
   defp either(a, b, heap_a, heap_b),
     do: {:value, one_of(parts(%{heap: heap_a}, a), parts(%{heap: heap_b}, b))}
 
@@ -234,6 +263,21 @@ defmodule SdmapJavaArchive.TextFlow do
 
   ## Instructions
 
+  defp step({:instanceof, class}, _pc, s) do
+    {_value, tested} = Addresses.pop(s)
+    Addresses.push(tested, if(s.loaded, do: {:tested, s.loaded, class}, else: :unknown))
+  end
+
+  # `ifeq` leads around the code for an instance, `ifne` leads there.
+  defp step({:if, 1, relation, target}, pc, %{stack: [{:tested, slot, class} | rest]} = s) do
+    s = %{s | stack: rest}
+    known = %{s | locals: Map.update(s.locals, slot, :unknown, &{:typed, class, plain(&1)})}
+
+    if relation == :eq,
+      do: %{known | arriving: leave(s, pc, [target]).arriving},
+      else: %{s | arriving: leave(known, pc, [target]).arriving}
+  end
+
   defp step({:if, n, _relation, target}, pc, s),
     do: s |> Addresses.pop_n(n) |> elem(1) |> leave(pc, [target])
 
@@ -275,18 +319,26 @@ defmodule SdmapJavaArchive.TextFlow do
 
   defp step({:invoke, {_, name, descriptor} = member, kind}, _pc, s) do
     {args, s} = Addresses.pop_n(s, Addresses.arity(descriptor))
-    {receiver, s} = if kind == :static, do: {nil, s}, else: Addresses.pop(s)
+    args = Enum.map(args, &plain/1)
+    {object, s} = if kind == :static, do: {nil, s}, else: Addresses.pop(s)
+    receiver = plain(object)
     n = Map.get(s.seen, member, 0)
 
     call = %{
       call: member,
       occurrence: n,
       arguments: args |> Enum.zip(Addresses.types(descriptor)) |> Enum.map(&argument(s, &1)),
-      receiver: if(receiver != nil and name != "<init>", do: parts(s, receiver))
+      receiver: if(receiver != nil and name != "<init>", do: parts(s, receiver)),
+      on: on(object)
     }
 
     s = %{s | seen: Map.put(s.seen, member, n + 1), calls: [call | s.calls]}
-    invoke(member, receiver, args, s)
+    member |> invoke(receiver, args, s) |> on_class(call.on)
+  end
+
+  defp step({:get, field, :instance} = get, _pc, s) do
+    others = if match?([:this | _], s.stack), do: s.others, else: [field | s.others]
+    Addresses.step(get, %{s | others: others})
   end
 
   defp step({:new, class}, _pc, s) when class in @collections,
@@ -317,7 +369,16 @@ defmodule SdmapJavaArchive.TextFlow do
   end
 
   defp step(forgetting, _pc, s) when forgetting in [:forget, :stop], do: %{s | stack: []}
-  defp step(instruction, _pc, s), do: Addresses.step(instruction, s)
+
+  defp step(instruction, _pc, s) do
+    {used, kept} = Enum.split(s.stack, reads(instruction))
+    Addresses.step(instruction, %{s | stack: Enum.map(used, &plain/1) ++ kept})
+  end
+
+  # How many values `Addresses.step/2` looks into.
+  defp reads({:concat, _recipe, _constants, descriptor}), do: Addresses.arity(descriptor)
+  defp reads(:array_store), do: 3
+  defp reads(_instruction), do: 0
 
   ## Calls
 
@@ -384,6 +445,17 @@ defmodule SdmapJavaArchive.TextFlow do
     end
   end
 
+  # What a call gives on an object that an `instanceof` tells the class of.
+  defp on_class(%{stack: [{:value, [{:result, member, arguments}]} | rest]} = s, class)
+       when is_binary(class),
+       do: %{s | stack: [{:value, [{:result, member, arguments, class}]} | rest]}
+
+  defp on_class(s, _class), do: s
+
+  defp on({:typed, class, _value}), do: class
+  defp on(:this), do: :this
+  defp on(_object), do: nil
+
   defp unknown?(:unknown), do: true
   defp unknown?({:value, [:unknown]}), do: true
   defp unknown?({:value, [{:property, _}]}), do: true
@@ -425,7 +497,13 @@ defmodule SdmapJavaArchive.TextFlow do
     if type in ~w(boolean byte char short int long float double), do: nil, else: parts(s, value)
   end
 
+  # A value without what an `instanceof` told of it.
+  defp plain({:typed, _class, value}), do: value
+  defp plain({:tested, _slot, _class}), do: :unknown
+  defp plain(value), do: value
+
   # A value as parts; objects it does not follow are unknown.
+  defp parts(s, {:typed, _class, value}), do: parts(s, value)
   defp parts(_s, {:value, parts}), do: parts
   defp parts(_s, {:class, class}), do: [{:class, class}]
   defp parts(_s, {:int, n}), do: [{:text, Integer.to_string(n)}]
@@ -461,5 +539,6 @@ defmodule SdmapJavaArchive.TextFlow do
   defp size({kind, values}) when kind in [:one_of, :list], do: size(values)
   defp size({kind, value}) when kind in [:element, :called], do: size(value)
   defp size({kind, _, arguments}) when kind in [:result, :lambda], do: size(arguments)
+  defp size({:result, _, arguments, _}), do: size(arguments)
   defp size(_part), do: 1
 end

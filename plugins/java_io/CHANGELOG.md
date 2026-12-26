@@ -61,6 +61,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The path of a file access has only the names that an object of its type
+  can have: in Tomcat, `conf/Tomcat/localhost/web.xml.default`, but not
+  `conf/Tomcat/jsp/web.xml.default`, where `jsp` is the name of a servlet.
+
 - Paths that come through more than five methods are found, and names that
   no file has, such as `ROW (24)`, are gone: they came from calls that
   many different methods may answer.

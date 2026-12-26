@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapJavaFlow.Reaching.parameters/4` also returns the nodes that make
   the call, by method.
+- `SdmapJavaFlow.Texts` tells the objects of a field apart by their type:
+  `host.getName()` no longer gives what `wrapper.setName("jsp")` sets, if
+  no class is both a `Host` and a `Wrapper`.
 - `SdmapJavaFlow.Texts` follows texts through any number of callers,
   results and fields instead of five levels, and reads each once. What
   comes around a circle of calls is `{}`. The result of a call that more

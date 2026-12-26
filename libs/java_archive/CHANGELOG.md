@@ -19,6 +19,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.TextFlow` knows the type of an object from an
+  `instanceof` (`if (c instanceof Host) host = c`): `on` of a call, and a
+  fourth element of a `:result` part. `others` has the fields that a method
+  reads of other objects than `this`.
+
 - `SdmapJavaArchive.Jdk`: the super types of common types of the JDK, such
   as `Integer` and `List`. `ClassFile.parse/2` reads the exceptions that a
   method declares (`throws`), and `Exceptions.super/1` gives the super

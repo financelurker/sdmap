@@ -1731,9 +1731,13 @@ defmodule SdmapJavaArchive.ClassFile do
   end
 
   # As `Paths` reads it, but with the target of a lambda, class constants,
-  # and the arrays of references told apart.
+  # the class of an `instanceof`, and the arrays of references told apart.
   defp flow_instruction(<<0x32, _::binary>>, _pc, _pool, _bootstrap), do: :array_load
   defp flow_instruction(<<0x53, _::binary>>, _pc, _pool, _bootstrap), do: :array_store
+
+  defp flow_instruction(<<0xC1, _::binary>> = here, pc, pool, _),
+    do: instruction(here, pc, pool, nil)
+
   defp flow_instruction(<<0x12, i, _::binary>>, _pc, pool, _bootstrap), do: address_ldc(pool, i)
 
   defp flow_instruction(<<0x13, i::16, _::binary>>, _pc, pool, _bootstrap),
