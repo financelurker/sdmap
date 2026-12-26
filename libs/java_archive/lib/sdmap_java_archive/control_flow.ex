@@ -188,7 +188,7 @@ defmodule SdmapJavaArchive.ControlFlow do
   def build(instructions, code_size, handlers, lines, locals, this? \\ false, flow \\ nil) do
     pcs = MapSet.new(instructions, &elem(&1, 0))
     validate(instructions, code_size, handlers, pcs)
-    cleanups = Cleanups.find(instructions, handlers)
+    {cleanups, instructions} = Cleanups.read(instructions, handlers)
     {instructions, handlers} = Switches.read({instructions, handlers}, flow[:class], locals)
 
     blocks = blocks(instructions, handlers)

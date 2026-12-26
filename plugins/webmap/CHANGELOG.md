@@ -249,6 +249,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An activity shows the tasks of a pool in `try (var pool = …)` as branches, which
+  join where the pool closes.
 - What stands beside the first step of a loop or a branch in an activity no
   longer covers the head of the loop or the condition.
 - An activity opens again where a condition ends at the point where the handling

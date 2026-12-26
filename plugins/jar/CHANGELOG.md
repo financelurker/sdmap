@@ -269,6 +269,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `try (var r = open())` no longer shows the condition `r != null` that javac
+  adds before `close()`: the source does not have it.
 - The parameters of a lambda or method reference that a method of the JDK
   gets are what that method gives them: `b` in
   `first.thenCombine(second, (a, b) -> b.run())` comes from `second`, not

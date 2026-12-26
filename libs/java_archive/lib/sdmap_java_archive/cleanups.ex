@@ -13,6 +13,10 @@ defmodule SdmapJavaArchive.Cleanups do
   protected range ends, and have the same instructions, but for the slots
   of variables and the places they jump to. Code in another shape has no
   copies.
+
+  Before it closes a resource that a call gives, javac checks that it is not
+  null. The source has no such condition, so `read/2` takes it out. A
+  condition that the source has in a `finally` block stays.
   """
 
   alias SdmapJavaArchive.ControlFlow
@@ -20,33 +24,64 @@ defmodule SdmapJavaArchive.Cleanups do
   @typedoc "A range of the code: its first instruction and the one after it."
   @type range :: {non_neg_integer(), non_neg_integer()}
 
+  @typep code :: [{non_neg_integer(), ControlFlow.instruction()}]
+
   @doc """
   The ranges of the copies of each cleanup with at least two, sorted, from
-  the instructions of a method as they are in the class file.
+  the instructions of a method as they are in the class file, and these
+  instructions with `:nothing` for the checks of resources.
   """
-  @spec find([{non_neg_integer(), ControlFlow.instruction()}], [ControlFlow.handler()]) ::
-          [[range()]]
-  def find(_instructions, []), do: []
+  @spec read(code(), [ControlFlow.handler()]) :: {[[range()]], code()}
+  def read(instructions, []), do: {[], instructions}
 
-  def find(instructions, handlers) do
+  def read(instructions, handlers) do
     code = List.to_tuple(instructions)
     at = instructions |> Enum.with_index() |> Map.new(fn {{pc, _}, i} -> {pc, i} end)
 
-    handlers
-    |> Enum.filter(fn {_, _, _, type} -> type in [nil, "java.lang.Throwable"] end)
-    |> Enum.group_by(&elem(&1, 2), &elem(&1, 1))
-    |> Enum.sort()
-    |> Enum.flat_map(fn {handler, stops} ->
-      with {body, last} <- body(code, at, at[handler]),
-           starts =
-             stops |> Enum.uniq() |> Enum.map(&at[&1]) |> Enum.reject(&(&1 in at[handler]..last)),
-           [_ | _] = copies <- Enum.flat_map(starts, &copy(code, at, body, &1)) do
-        [[{at[handler], last} | copies] |> Enum.sort() |> Enum.map(&pcs(&1, code))]
-      else
-        _ -> []
-      end
-    end)
+    {cleanups, checks} =
+      handlers
+      |> Enum.filter(fn {_, _, _, type} -> type in [nil, "java.lang.Throwable"] end)
+      |> Enum.group_by(&elem(&1, 2), &elem(&1, 1))
+      |> Enum.sort()
+      |> Enum.flat_map(&cleanup(&1, code, at))
+      |> Enum.unzip()
+
+    {Enum.reject(cleanups, &match?([_], &1)), without(instructions, Enum.concat(checks))}
   end
+
+  # The ranges of a cleanup, and the pcs of the checks in them.
+  defp cleanup({handler, stops}, code, at) do
+    case body(code, at, at[handler]) do
+      {{first, _} = body, last} ->
+        copies =
+          for i <- stops |> Enum.map(&at[&1]) |> Enum.uniq(),
+              i not in at[handler]..last,
+              copy <- copy(code, at, body, i),
+              do: copy
+
+        checks =
+          for i <- [first | Enum.map(copies, &elem(&1, 0))],
+              checked?(code, at, body),
+              do: [pc(code, i), pc(code, i + 1)]
+
+        ranges = [{at[handler], last} | copies] |> Enum.sort() |> Enum.map(&pcs(&1, code))
+        [{ranges, Enum.concat(checks)}]
+
+      nil ->
+        []
+    end
+  end
+
+  defp without(instructions, []), do: instructions
+
+  defp without(instructions, checks) do
+    checks = MapSet.new(checks)
+    for {pc, i} <- instructions, do: {pc, if(pc in checks, do: :nothing, else: i)}
+  end
+
+  # Whether the cleanup closes a resource unless that is null.
+  defp checked?(code, at, {first, last}),
+    do: close(code, at, first) == last and match?({:if, _, _, _}, instruction(code, first + 1))
 
   defp pcs({first, last}, code), do: {pc(code, first), pc(code, last)}
 
