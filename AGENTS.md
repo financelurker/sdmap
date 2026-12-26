@@ -48,6 +48,22 @@ CLI bundles plugins and libraries. Siblings are declared with
   technology keeps only what is specific to that technology. Before you add
   a case to one analyzer, ask who else meets it, and look for an existing
   implementation to extend instead of writing a second one.
+- One algorithm lives in one shared library. If another technology or
+  language already has the same one (the same question and the same steps,
+  not the same lines), move it to a library that both may depend on, in a
+  pull request of its own with byte-identical output, and pass in what
+  differs. If the steps differ, keep them apart and say why.
+- Run time and output size grow at most (near-)linearly with the input.
+  Prefer a lookup in an index or a result computed once; avoid comparing all
+  pairs, a search or a rebuilt index per element, and appending to the end of
+  a list in a loop. Work after a change depends on the size of the change
+  where the step allows it. Where growth cannot be linear, bound it, and let
+  the output say when the bound cut something.
+- A fact about the map (call targets, callers, entries, effects) is computed
+  in one place, and every output and query reads it from there.
+- A change removes what it makes unused: functions, options, and the tests
+  and docs that only served them. Public functions of `sdk/` and `spec/` go
+  only with the owner's approval.
 - A change to what one output shows (the web map, the CLI, Markdown, a
   diagram) is made where every output of SDMap gets it, such as shortening
   names in `libs/uml` or the core instead of in one command. Check each
@@ -75,3 +91,8 @@ A project is affected when a changed file lies in it, or when it depends on
 an affected project or its tests read an affected project's files. The pull
 request still runs the full suite, including the browser tests, the fixture
 rebuilds and the petclinic check, which `--run` leaves out.
+
+For a new or changed algorithm, also check its growth: run it on inputs of
+size N and 2N and count the function calls (`:erlang.trace_pattern/3` with
+`:call_count`). Counts that quadruple are quadratic. Unlike times, counts
+hardly depend on the machine.
