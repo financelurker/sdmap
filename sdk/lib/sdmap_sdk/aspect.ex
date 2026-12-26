@@ -23,6 +23,7 @@ defmodule SdmapSdk.Aspect do
   @bindings ~w(annotation registration pattern global)
   @sides ~w(in out)
   @stages ~w(transport dispatch invocation handling)
+  @proceeds ~w(possible never)
 
   @typedoc """
   An interceptor that a framework provides, as an analyzer found it:
@@ -57,6 +58,7 @@ defmodule SdmapSdk.Aspect do
           | {:order, integer()}
           | {:global, boolean()}
           | {:heuristic, boolean()}
+          | {:proceeds, String.t()}
           | {:scope, %{String.t() => term()}}
           | {:settings, %{String.t() => term()}}
 
@@ -167,6 +169,7 @@ defmodule SdmapSdk.Aspect do
     check!(:binding, opts[:binding], @bindings)
     check!(:side, opts[:side], @sides)
     check!(:stage, opts[:stage], @stages)
+    check!(:proceeds, opts[:proceeds], @proceeds)
 
     if opts[:event] && opts[:mechanism] != "callback",
       do: raise(ArgumentError, "an event needs mechanism callback")
@@ -185,6 +188,7 @@ defmodule SdmapSdk.Aspect do
             {"order", opts[:order]},
             {"global", Keyword.get(opts, :global) && true},
             {"heuristic", Keyword.get(opts, :heuristic) && true},
+            {"proceeds", opts[:proceeds]},
             {"scope", opts[:scope]}
           ],
           v != nil and v != false,

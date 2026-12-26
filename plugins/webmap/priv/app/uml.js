@@ -1030,8 +1030,8 @@
           if (depth < FLOW_INLINE_DEPTH && !followed[c[0]]) { followed[c[0]] = true; follow(c[0], depth + 1); }
           continue;
         }
-        var ref = { kind: "ref", to: lane(c[2]), method: c[0], cls: c[1] }, rings = callRings(method, c[0]);
-        if (rings.length) ref.rings = rings;
+        var ref = { kind: "ref", to: lane(c[2]), method: c[0], cls: c[1] }, call = callAspects(method, c[0]);
+        if (call) { ref.rings = call[1]; ref.mark = call[2]; }
         push(ref);
       }
     }
@@ -1049,17 +1049,18 @@
   }
 
   // The frames of cross-cutting behaviour (see SdmapWebmap.Activity.Aspects)
-  // round the whole flow of a method, and round its call of `callee`,
-  // outermost first, as far as the method's element is loaded.
+  // round the whole flow of a method, and those round its call of `callee`
+  // with its mark ([callee, frames, mark]), outermost first, as far as the
+  // method's element is loaded.
   function ownRings(n) {
     var e = elementOf(n);
     return e && e.aspects ? e.aspects.own : [];
   }
 
-  function callRings(n, callee) {
+  function callAspects(n, callee) {
     var e = elementOf(n), list = e && e.aspects ? e.aspects.calls : [];
-    for (var i = 0; i < list.length; i++) if (list[i][0] === callee) return list[i][1];
-    return [];
+    for (var i = 0; i < list.length; i++) if (list[i][0] === callee) return list[i];
+    return null;
   }
 
   // The flow of a behaviour box, cached until more data arrives.
@@ -1293,7 +1294,7 @@
   // The name of a ref frame: the method, after its bean unless that is the
   // flow's own (`own`).
   function refLabel(st, own) {
-    return (st.to === own ? "" : (nameFor(st.to) || "…") + ".") + (labelFor(st.method) || "…");
+    return (st.to === own ? "" : (nameFor(st.to) || "…") + ".") + (labelFor(st.method) || "…") + (st.mark || "");
   }
 
   // How many characters of its name fit in a line of a ref frame: two

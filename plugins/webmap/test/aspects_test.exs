@@ -71,7 +71,16 @@ defmodule SdmapWebmap.Activity.AspectsTest do
 
   test "a map without intercepts links has no frames", c do
     index = Aspects.index([c.exposes], c.by_id)
-    assert index == %{methods: %{}, contracts: %{}, offered: %{}, callbacks: %{}, leaving: %{}}
+
+    assert index == %{
+             methods: %{},
+             contracts: %{},
+             offered: %{},
+             callbacks: %{},
+             leaving: %{},
+             stopping: false
+           }
+
     assert Aspects.own(index, c.run.id) == []
   end
 
@@ -157,10 +166,17 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     tx = Aspect.intercepts(c.tx, c.run.id, phase: "around", mechanism: "proxy")
     index = Aspects.index([tx], c.by_id)
 
-    assert [["«transaction»", "framework", "around"]] =
+    assert {[["«transaction»", "framework", "around"]], :always} =
              Aspects.call(index, c.run.id, c.class.id, nil)
 
-    assert Aspects.call(index, c.run.id, c.class.id, c.class.id) == []
+    assert Aspects.call(index, c.run.id, c.class.id, c.class.id) == {[], :always}
+    refute Aspects.stopped?(index, c.run.id, c.class.id, nil)
+
+    stop = put_in(tx.attributes["proceeds"], "never")
+    index = Aspects.index([stop], c.by_id)
+    assert {[_], :never} = Aspects.call(index, c.run.id, c.class.id, nil)
+    assert Aspects.stopped?(index, c.run.id, c.class.id, nil)
+    refute Aspects.stopped?(index, c.run.id, c.class.id, c.class.id)
   end
 
   test "frames of an offered contract go round the activity, sorted by order", c do
@@ -266,8 +282,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
 
     frame = ["Callbacks · Order", "callbacks", "persist", "", "Service.helper"]
     index = Aspects.index(links, by_id)
-    assert Aspects.call(index, c.run.id, c.class.id, c.filter.parent) == [frame]
-    assert Aspects.call(index, bulk.id, c.class.id, c.filter.parent) == []
+    assert Aspects.call(index, c.run.id, c.class.id, c.filter.parent) == {[frame], :always}
+    assert Aspects.call(index, bulk.id, c.class.id, c.filter.parent) == {[], :always}
     assert Aspects.index(Enum.reverse(links), by_id) == index
 
     # What the callback writes is an effect of the call that runs it.
@@ -276,6 +292,33 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     assert names == ["order_log", "orders"]
     assert effects.by_method[c.run.id] == {0b10, 0b11}
     assert effects.by_method[bulk.id] == {0b10, 0b10}
+  end
+
+  test "a call that never runs has no effects", c do
+    orders = Element.new("dataset", "app", "sql app orders", name: "orders")
+    by_id = Map.put(c.by_id, orders.id, orders)
+
+    links = [
+      Link.new("calls", c.filter.id, c.run.id),
+      Link.new("writes", c.run.id, orders.id),
+      Aspect.intercepts(c.helper.id, c.run.id,
+        phase: "around",
+        mechanism: "proxy",
+        binding: "annotation",
+        proceeds: "never"
+      )
+    ]
+
+    index = Aspects.index(links, by_id)
+    class = &by_id[&1].parent
+    stopped? = &Aspects.stopped?(index, &2, class.(&2), class.(&1))
+    assert stopped?.(c.filter.id, c.run.id)
+    # A call within the class does not pass the proxy.
+    refute stopped?.(c.helper.id, c.run.id)
+
+    effects = SdmapWebmap.Activity.effects(links, by_id, %{}, %{}, stopped?)
+    assert effects.by_method[c.run.id] == {1, 1}
+    assert effects.by_method[c.filter.id] in [nil, {0, 0}]
   end
 
   # Envers runs after an Order or a Customer is persisted: a write of an

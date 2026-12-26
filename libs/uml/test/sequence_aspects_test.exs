@@ -296,6 +296,27 @@ defmodule SdmapUml.SequenceAspectsTest do
     assert "Note over p1,p3: Metrics.count before" in lines
   end
 
+  test "a call that what intercepts it does not let run says so, and has no calls" do
+    {elements, links} = shop()
+
+    text = fn proceeds ->
+      links =
+        for l <- links do
+          if l.attributes["phase"] == "around" and l.attributes["binding"] == "annotation",
+            do: %{l | attributes: Map.put(l.attributes, "proceeds", proceeds)},
+            else: l
+        end
+
+      {_, _, text} = diagram(elements, links, 3)
+      text
+    end
+
+    assert text.("possible") =~ "place#40;#41; #40;possible#41;"
+    assert text.("possible") =~ "check#40;#41;"
+    assert text.("never") =~ "place#40;#41; #40;never runs#41;"
+    refute text.("never") =~ "check#40;#41;"
+  end
+
   test "without aspects there are no frames" do
     {elements, links} = shop()
     by_id = Map.new(elements, &{&1.id, &1})

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapAspectJ.Pointcut.returned/3`: whether advice that takes what a
+  method returns runs for a method, by the declared types.
+
 - `SdmapAspectJ.Pointcut`: a parser (`parse/1`), printer (`print/1`) and
   matcher (`prepare/2`, `on_class/4`, `match/2`) for AspectJ pointcut
   expressions as Spring AOP reads them: `execution`, `within`,

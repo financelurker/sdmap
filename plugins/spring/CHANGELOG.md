@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `@Around` advice says whether it calls `proceed()` always, under a
+  condition (`proceeds: possible`) or never (`proceeds: never`), also in a
+  lambda or a method that it hands the join point to; `@Before` advice that
+  always throws never goes on.
+- `@AfterReturning` advice has no link to a method that always throws, or
+  that never returns what the advice takes (`returning`).
+
 - The links of `@Aspect` advice follow what Spring 7 was measured to run for
   315 pointcuts. New are among others `!`, `&&`, `||` and annotations inside
   type patterns, `throws`, type arguments, annotation values, `args(Number)`

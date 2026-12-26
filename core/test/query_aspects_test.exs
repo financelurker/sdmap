@@ -200,6 +200,47 @@ defmodule SdmapCore.QueryAspectsTest do
     assert effects.(at_method, "o.Filter#failed()V") == [{"errors", false}]
   end
 
+  test "what is behind code that does not always proceed may run or never runs" do
+    m = map()
+    orders = contract("dataset", "sql", "app", "orders")
+    skips = method(m.service, "skips")
+
+    ask = fn proceeds, opts ->
+      links =
+        [
+          Link.new("writes", m.place.id, orders.id),
+          Aspect.intercepts(
+            skips.id,
+            m.place.id,
+            [phase: "around", mechanism: "proxy", order: 0, proceeds: proceeds] ++ opts
+          )
+          | m.links
+        ]
+
+      m = %{m | elements: m.elements ++ [orders, skips], links: links}
+      {:ok, r} = both(m, &Query.impact(&1, &2, "POST /orders", []))
+      {:ok, _, page} = both(m, &Query.chain(&1, &2, "POST /orders", []))
+      {:ok, p} = both(m, &Query.path(&1, &2, "POST /orders", orders.key, []))
+
+      {Enum.sort(for e <- r.downstream, do: {e.element.name, e.possible}), labels(page.items),
+       p.paths != []}
+    end
+
+    assert {[{"audit_log", true}, {"orders", true}], _, true} = ask.("possible", [])
+    assert {[{"audit_log", true}, {"orders", true}], _, true} = ask.("never", heuristic: true)
+    assert {[], chain, false} = ask.("never", [])
+
+    # The call stays in the chain, without what it would do.
+    assert chain == [
+             {1, "intercepts", "guard()"},
+             {1, "exposes", "handle()"},
+             {2, "intercepts", "skips()"},
+             {2, "intercepts", "Transaction"},
+             {2, "calls", "place()"},
+             {2, "intercepts", "audit()"}
+           ]
+  end
+
   test "a call leaves code through the code that intercepts its client, then its contract" do
     m = map()
     client_class = el("unit", "o.Client", name: "Client")

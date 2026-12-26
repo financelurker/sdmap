@@ -338,7 +338,10 @@ defmodule SdmapCore.Query do
 
           owner ->
             access = %{
-              next: &steps(&1, &2, index, for(step <- reads(&1, &2, index), do: [step])),
+              next: fn element, home ->
+                reads = for step <- reads(element, home, index), do: [step]
+                element |> steps(home, index, reads) |> Aspects.running()
+              end,
               home: home,
               behind: &Reach.behind(&1, &2, fn id -> Index.element(index, id) end, homes),
               element: &Index.element(index, &1),
@@ -380,7 +383,7 @@ defmodule SdmapCore.Query do
 
       home = behind(element, link, target, home, index)
       at = {home, target.id}
-      seen = MapSet.member?(expanded, at)
+      seen = Aspects.runs(link) != :never and MapSet.member?(expanded, at)
 
       step = %{
         depth: depth,
@@ -392,7 +395,7 @@ defmodule SdmapCore.Query do
         dispatch: dispatch
       }
 
-      if seen or ends do
+      if seen or ends or Aspects.runs(link) == :never do
         {[step | acc], expanded}
       else
         {below, expanded} = expand(target, home, depth + 1, max, index, MapSet.put(expanded, at))
@@ -845,13 +848,12 @@ defmodule SdmapCore.Query do
         {l, t, dispatch} <- onward(link, method, index, aspects, known?, home),
         l.type in ["calls", "intercepts"] or l.type in @effect_links,
         t != nil,
+        runs = Aspects.runs(l),
+        runs != :never,
         do:
-          {l, t, (dispatch and t.id not in sure) or l.attributes["handed"] == true or failing?(l)}
+          {l, t,
+           (dispatch and t.id not in sure) or l.attributes["handed"] == true or runs == :possible}
   end
-
-  # Code that intercepts a place only where it fails (rule 7) may run there.
-  defp failing?(%Link{type: "intercepts", attributes: a}), do: a["phase"] == "after_throwing"
-  defp failing?(_link), do: false
 
   # What a method does along one of its links: the step, or for a
   # dispatched call the steps, with the code that intercepts them (rule 7)
@@ -880,9 +882,11 @@ defmodule SdmapCore.Query do
   end
 
   defp intercepted({_link, _method, possible} = receiver, contract, aspects) do
-    for {il, code, _} = step <- Aspects.around([receiver], contract, aspects),
-        step == receiver or (il.type == "intercepts" and code.type == "function"),
-        do: if(step == receiver, do: receiver, else: {il, code, possible or failing?(il)})
+    for {l, code, _} <- Aspects.around([receiver], contract, aspects),
+        l.type != "intercepts" or code.type == "function",
+        runs = Aspects.runs(l),
+        runs != :never,
+        do: {l, code, possible or runs == :possible}
   end
 
   # The methods that call a method, directly or by dispatch: through a

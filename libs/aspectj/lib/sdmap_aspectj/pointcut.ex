@@ -788,6 +788,33 @@ defmodule SdmapAspectJ.Pointcut do
      nil not in lists and Map.get(known, :complete, true)}
   end
 
+  @doc """
+  Whether advice that takes what a method returns as `type`
+  (`returning = "order"`) runs for a method that declares `returns`.
+
+      iex> lookup = fn _ -> nil end
+      iex> SdmapAspectJ.Pointcut.returned("java.lang.Object", "void", lookup)
+      :yes
+      iex> SdmapAspectJ.Pointcut.returned("java.lang.Integer", "int", lookup)
+      :yes
+      iex> SdmapAspectJ.Pointcut.returned("java.lang.String", "void", lookup)
+      :no
+  """
+  @spec returned(String.t(), String.t(), TypePattern.lookup()) :: outcome()
+  def returned("java.lang.Object", _returns, _lookup), do: :yes
+  def returned(_type, "void", _lookup), do: :no
+
+  def returned(type, returns, lookup) do
+    case TypePattern.parse(type) do
+      {:ok, pattern} ->
+        pattern = TypePattern.prepare(pattern, nil)
+        argument(pattern, {TypePattern.type(returns), []}, %{lookup: lookup})
+
+      {:error, _} ->
+        :maybe
+    end
+  end
+
   @doc "Readies a method for `match/2`."
   @spec method(method()) :: prepared_method()
   def method(m) do

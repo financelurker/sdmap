@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSdk.Aspect.Index.runs/1`: whether the code that intercepts a place,
+  and the place itself, runs surely, possibly or never, by the new option
+  `proceeds` of `SdmapSdk.Aspect.intercepts/3`.
 - `SdmapSdk.Grpc.names/1`: the attributes `short_name` and `shown_in` of a
   gRPC operation. The service components have `shown_in`, too.
 - An enrichment may set the attribute `stored_as` of a `unit` that has it

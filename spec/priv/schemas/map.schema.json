@@ -1031,6 +1031,7 @@
                   "global": {"const": true},
                   "order": {"type": "integer"},
                   "heuristic": {"const": true},
+                  "proceeds": {"enum": ["possible", "never"]},
                   "scope": {
                     "type": "object",
                     "additionalProperties": false,

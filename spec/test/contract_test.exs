@@ -425,11 +425,15 @@ defmodule SdmapSpec.ContractTest do
             {"mechanism", "magic"},
             {"binding", "maybe"},
             {"side", "both"},
+            {"proceeds", "always"},
             {"global", false}
           ] do
         bad = put_in(map, ["links", Access.at(j), "attributes", k], v)
         assert {:error, _} = SdmapSpec.validate(:map, bad), "#{k}: #{inspect(v)}"
       end
+
+      skips = put_in(map, ["links", Access.at(j), "attributes", "proceeds"], "never")
+      assert SdmapSpec.validate(:map, skips) == :ok
 
       event = put_in(map, ["links", Access.at(j), "attributes", "event"], "persist")
       assert {:error, errors} = SdmapSpec.validate(:map, event)
