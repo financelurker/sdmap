@@ -383,6 +383,80 @@ defmodule SdmapWebmap.UmlTest do
            ]
   end
 
+  test "a dispatched call has the frames of each target, or of the method called" do
+    input = input()
+
+    [a, b, c, run] =
+      for k <- ["A", "B", "C", "A#run()V"],
+          do: Enum.find(input.elements, &(&1.key == "com.x." <> k))
+
+    method = fn class, name, access ->
+      Element.new("function", "s", "#{class.key}##{name}()V",
+        name: "#{class.name}.#{name}()",
+        parent: class.id,
+        layers: ["java"],
+        attributes: %{"access" => access}
+      )
+    end
+
+    go = method.(b, "go", ["abstract"])
+    save = method.(b, "save", ["abstract"])
+    in_a = method.(a, "go", [])
+    in_c = method.(c, "go", [])
+    log = method.(c, "log", [])
+
+    nodes =
+      for m <- [go, save], do: %{"kind" => "call", "method" => m.key, "dispatch" => true}
+
+    flow = %{"nodes" => [%{"kind" => "initial"} | nodes], "edges" => []}
+    run = %{run | attributes: %{"control_flow" => flow}}
+    intercepts = &SdmapSdk.Aspect.intercepts(log.id, &1.id, phase: "before", mechanism: "weaving")
+
+    links = [
+      Link.new("calls", run.id, go.id, %{"order" => 0, "dispatch" => true}),
+      Link.new("calls", run.id, save.id, %{"order" => 1, "dispatch" => true}),
+      Link.new("implements", in_a.id, go.id),
+      Link.new("implements", in_c.id, go.id)
+    ]
+
+    others = Enum.reject(input.elements, &(&1.id == run.id))
+    elements = [run, go, save, in_a, in_c, log | others]
+
+    calls = fn links ->
+      files = files(%{input | elements: elements, links: links ++ input.links})
+      {"search", [index]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+      number = fn e -> Enum.find_index(index["entries"], &(hd(&1) == e.name)) end
+
+      elements =
+        for {"uml/d/" <> _, content} <- files, {_, [_, d]} = call(content), reduce: %{} do
+          acc -> Map.merge(acc, d["elements"])
+        end
+
+      {elements["#{number.(run)}"], number}
+    end
+
+    {json, number} = calls.([intercepts.(in_c), intercepts.(save) | links])
+    [n_a, n_c] = Enum.map([a, c], number)
+    frames = [[["C.C.log", "code", "before", [[number.(log), n_c]], []]]]
+
+    assert json["calls"] == [
+             [
+               "alt",
+               "B.B.go()",
+               [[number.(in_a), n_a], [number.(in_c), n_c]],
+               ["A", "C"],
+               [nil, frames]
+             ],
+             ["alt", "B.B.save()", [], [], [frames]]
+           ]
+
+    refute Map.has_key?(json, "aspects")
+
+    # Without aspects, an alt is as before.
+    {json, _number} = calls.(links)
+    assert [["alt", _, [_, _], ["A", "C"]], ["alt", _, [], []]] = json["calls"]
+  end
+
   test "a frame names its code, and that code where it goes on to what it frames" do
     input = input()
 

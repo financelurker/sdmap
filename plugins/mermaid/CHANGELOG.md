@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sequence diagrams frame lambdas that a dispatched call runs and calls of
+  methods without code, such as of a repository, with their aspects.
 - Sequence diagrams show code that a method runs in parallel as a `par`
   fragment, and where the method waits for it.
 - User interfaces show the validation errors of an object as a whole

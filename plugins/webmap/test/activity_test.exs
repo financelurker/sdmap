@@ -794,6 +794,70 @@ defmodule SdmapWebmap.ActivityTest do
     assert steps.({[], 0}) == {"Point.proceed()", []}
   end
 
+  describe "a call that something intercepts" do
+    # The nodes of the method that makes the calls, and the frames round
+    # them, where a transaction runs round the methods `to`.
+    defp transacted(env, calls, to, attributes \\ %{}) do
+      tx = Element.new("component", "s", "tx", name: "tx")
+      attributes = Map.merge(%{"phase" => "around", "mechanism" => "proxy"}, attributes)
+      links = for m <- to, do: SdmapSdk.Link.new("intercepts", tx.id, m.id, attributes)
+      index = Aspects.index(links, Map.put(env.by_id, tx.id, tx))
+      activity = Activity.build(method(straight(calls)), Map.put(env, :aspects, index), 10)
+      frames = for [i, [[label | _]]] <- activity["aspects"]["nodes"] || [], do: {i, label}
+      {Enum.map(activity["nodes"], &Enum.take(&1, 3)), frames}
+    end
+
+    test "is an action in its frame, also of a class that is no bean" do
+      env = dispatch_env()
+      run = env.by_key["com.x.Item#run()V"]
+      calls = [call("java.util.List#clear()V", 1), call(run.key, 2), call("a.B#c()V", 3)]
+
+      assert {[_, ["internal", 1, nil], ["action", 2, "Item.run()"], ["internal", 3, nil], _],
+              [{2, "tx"}]} = transacted(env, calls, [run])
+
+      # Without it, one step with its neighbours.
+      assert {[_, ["internal", 1, nil], _], []} = transacted(env, calls, [])
+    end
+
+    test "has the frame on its branch only, and says if it may not run" do
+      env = dispatch_env()
+      calls = [Map.put(call("com.x.Api#run()V", 1), "dispatch", true)]
+      item_run = env.by_key["com.x.Item#run()V"]
+      {nodes, [{i, "tx (possible)"}]} = transacted(env, calls, [item_run], %{"heuristic" => true})
+      assert ["action", 1, "Item.run()"] = Enum.at(nodes, i)
+      assert ["action", 1, "RepoBean.run()"] in nodes
+    end
+
+    test "has the frame round a lambda, which keeps what it does itself" do
+      env = dispatch_env()
+
+      body =
+        Element.new("function", "s", "com.x.Item#lambda$0()V",
+          name: "lambda$0()",
+          parent: env.by_key["com.x.Item"].id,
+          attributes: %{"access" => ["private", "static", "synthetic"]}
+        )
+
+      api_run = env.by_key["com.x.Api#run()V"]
+
+      env =
+        %{
+          env
+          | by_key: Map.put(env.by_key, body.key, body),
+            by_id: Map.put(env.by_id, body.id, body),
+            implementations: %{api_run.id => [body]}
+        }
+        |> indexed()
+
+      calls = [Map.put(call(api_run.key, 1), "dispatch", true)]
+
+      for {attributes, label} <- [{%{}, nil}, {%{"proceeds" => "never"}, "(never runs)"}] do
+        {nodes, [{i, "tx" <> _}]} = transacted(env, calls, [body], attributes)
+        assert ["lambda", 1, ^label] = Enum.at(nodes, i)
+      end
+    end
+  end
+
   defp index(intercepted) do
     [] |> Aspects.index(%{}) |> Map.put(:intercepted, intercepted)
   end

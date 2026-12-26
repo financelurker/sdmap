@@ -161,6 +161,11 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     write(Path.join(dir, "parallel"), "Parallel", elements, links)
   end
 
+  test "writes a map of calls of each kind that an aspect intercepts", %{dir: dir} do
+    {elements, links} = frames_map()
+    write(Path.join(dir, "frames"), "Frames", elements, links)
+  end
+
   test "writes the shop app, with entities, tables and projections", %{dir: dir} do
     {elements, links} = sample_app(@shop_goldens)
     write(Path.join(dir, "shop"), "Shop", elements, links)
@@ -532,6 +537,71 @@ defmodule SdmapWebmap.BrowserFixturesTest do
         ops ++ owner_methods ++ pet_methods ++ accessors ++ owner_accessors
 
     {elements, Enum.uniq_by(links, &Link.sort_key/1)}
+  end
+
+  # SaleService.sell() asks a dispatched call for the rate (Fixed, Daily or a
+  # lambda), rounds it in a class that no bean represents, does the same in
+  # another that nothing intercepts, and saves in a repository without
+  # code. Audit.log(), which calls Clock.now(), intercepts them, but not
+  # Fixed.rate() and Plain.trim().
+  defp frames_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "shop 1.0")
+    package = Element.new("namespace", "app", "com.shop", parent: artifact.id, layers: ["java"])
+
+    [sale, rate, fixed, daily, math, plain, store, audit, clock] =
+      classes =
+      for n <- ~w(SaleService Rate Fixed Daily Rounding Plain Sales Audit Clock),
+          do: fixture_class(package, n, [])
+
+    beans =
+      for {c, s} <- [
+            {sale, "service"},
+            {fixed, "component"},
+            {daily, "component"},
+            {store, "repository"},
+            {audit, "component"},
+            {clock, "component"}
+          ],
+          do: {fixture_bean(artifact, c, s), c}
+
+    ask = fixture_method(rate, "rate()", "abstract")
+    save = fixture_method(store, "save()", "abstract")
+    [in_fixed, in_daily] = for c <- [fixed, daily], do: fixture_method(c, "rate()", "public")
+    lambda = fixture_method(sale, "lambda$0()", "synthetic")
+    round = fixture_method(math, "round()", "public")
+    trim = fixture_method(plain, "trim()", "public")
+    log = fixture_method(audit, "log()", "public")
+    now = fixture_method(clock, "now()", "public")
+
+    dispatch = &Map.put(call_node(&1.key, &2), "dispatch", true)
+
+    sell =
+      fixture_method(sale, "sell()", "public", %{
+        "control_flow" =>
+          flow([
+            dispatch.(ask, 12),
+            call_node(round.key, 13),
+            call_node(trim.key, 14),
+            dispatch.(save, 15)
+          ])
+      })
+
+    intercepts =
+      for m <- [in_daily, lambda, round, save],
+          do: SdmapSdk.Aspect.intercepts(log.id, m.id, phase: "before", mechanism: "weaving")
+
+    links =
+      fixture_calls(sell, [round, trim]) ++
+        fixture_calls(log, [now]) ++
+        for(
+          {m, i} <- [{ask, 0}, {save, 3}],
+          do: Link.new("calls", sell.id, m.id, %{"order" => i, "dispatch" => true})
+        ) ++
+        for(m <- [in_fixed, in_daily, lambda], do: Link.new("implements", m.id, ask.id)) ++
+        for({b, c} <- beans, do: Link.new("represents", b.id, c.id)) ++ intercepts
+
+    {[artifact, package, sell, ask, save, in_fixed, in_daily, lambda, round, trim, log, now] ++
+       classes ++ Enum.map(beans, &elem(&1, 0)), links}
   end
 
   # BillingService.charge() prepares an Invoice with its builder, then

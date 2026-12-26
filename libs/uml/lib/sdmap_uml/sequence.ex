@@ -170,9 +170,17 @@ defmodule SdmapUml.Sequence do
           | %{
               required(:alternatives) => [call()],
               required(:called) => SdmapSdk.Element.t(),
+              optional(:runs) => SdmapSdk.Aspect.Index.runs(),
+              optional(:async) => boolean(),
               optional(:frames) => [frame()]
             }
-          | %{body: SdmapSdk.Element.t(), calls: [call()]}
+          | %{
+              required(:body) => SdmapSdk.Element.t(),
+              required(:calls) => [call()],
+              optional(:runs) => SdmapSdk.Aspect.Index.runs(),
+              optional(:async) => boolean(),
+              optional(:frames) => [frame()]
+            }
           | %{proceed: true}
           | %{prepare: [SdmapUml.Prepare.prepared()]}
           | %{parallel: [{:task | :several | :rest, [call()]}]}
@@ -910,7 +918,8 @@ defmodule SdmapUml.Sequence do
       Enum.reduce(methods, {[], count}, fn method, {acc, count} ->
         if synthetic?(method) and method.id not in path and count < @max_messages do
           {calls, count} = expand(method.id, depth, [method.id | path], by_id, graph, count)
-          {[%{body: method, calls: calls} | acc], count}
+          {frame, count} = framed_code(method, calls, depth, path, by_id, graph, count)
+          {[Map.put(frame, :body, method) | acc], count}
         else
           call(method.id, depth, path, by_id, graph, acc, count)
         end
@@ -983,6 +992,14 @@ defmodule SdmapUml.Sequence do
     end
   end
 
+  # The calls of a method that is no message of its own (the body of a
+  # lambda, a method without code), framed as those of a call of it.
+  defp framed_code(method, calls, depth, path, by_id, graph, count) do
+    node = %{method: method, calls: calls}
+    {node, count} = framed(node, by_id[hd(path)], depth, path, by_id, graph, count)
+    {Map.delete(node, :method), count}
+  end
+
   defp object(%{object: object}, %Element{id: from}, %Element{id: to}), do: object.(from, to)
   defp object(_aspects, _caller, _method), do: nil
 
@@ -990,7 +1007,13 @@ defmodule SdmapUml.Sequence do
   defp stopped(node, count), do: {%{node | calls: []}, count - size(node.calls)}
 
   # A dispatched call: one alternative per method it may reach, framed by
-  # the callbacks of the called method.
+  # the callbacks of the called method; without any, framed as a call of
+  # that method, such as of a repository that a framework implements.
+  defp dispatched([], called, depth, path, by_id, graph, count) do
+    {frame, count} = framed_code(called, [], depth, path, by_id, graph, count)
+    {frame |> Map.delete(:calls) |> Map.merge(%{alternatives: [], called: called}), count}
+  end
+
   defp dispatched(methods, called, depth, path, by_id, graph, count) do
     {alternatives, count} = alternatives(methods, depth, path, by_id, graph, count)
     {frames, count} = called_callbacks(called, depth, path, by_id, graph, count)
@@ -1079,7 +1102,7 @@ defmodule SdmapUml.Sequence do
   def size(tree) do
     Enum.reduce(tree, 0, fn
       %{alternatives: calls} = alt, acc -> acc + 1 + size(calls) + framed_size(alt)
-      %{body: _, calls: calls}, acc -> acc + size(calls)
+      %{body: _, calls: calls} = body, acc -> acc + size(calls) + framed_size(body)
       %{prepare: _}, acc -> acc + 1
       %{proceed: true}, acc -> acc
       %{note: _}, acc -> acc
@@ -1242,8 +1265,8 @@ defmodule SdmapUml.Sequence do
 
         around(frames, called(calls), &called/1)
 
-      %{body: _, calls: calls} ->
-        called(calls)
+      %{body: _, calls: calls} = body ->
+        around(Map.get(body, :frames, []), called(calls), &called/1)
 
       %{prepare: _} ->
         []
@@ -1288,7 +1311,8 @@ defmodule SdmapUml.Sequence do
   defp messages(tree, from, ids, by_id, arrow \\ "->>") do
     Enum.flat_map(tree, fn
       %{alternatives: calls, called: called} = alt ->
-        inner = alternatives_messages(calls, called, from, ids, by_id, arrow)
+        name = called_name(called, by_id) <> Aspects.mark(Map.get(alt, :runs, :always))
+        inner = alternatives_messages(calls, name, from, ids, by_id, arrow)
         frame_lines(Map.get(alt, :frames, []), ids[from], from, ids, by_id, inner)
 
       %{prepare: prepared} ->
@@ -1394,33 +1418,40 @@ defmodule SdmapUml.Sequence do
 
   # An alt fragment that names the called method, one alternative per
   # call, labelled with its class; a note if there is none.
-  defp alternatives_messages([], called, from, ids, by_id, _arrow) do
+  defp alternatives_messages([], name, from, ids, _by_id, _arrow) do
     [
-      "  alt #{Mermaid.escape_wrapped(called_name(called, by_id))}",
+      "  alt #{Mermaid.escape_wrapped(name)}",
       "  Note over #{ids[from]}: no implementation in the map",
       "  end"
     ]
   end
 
-  defp alternatives_messages(calls, called, from, ids, by_id, arrow) do
+  defp alternatives_messages(calls, name, from, ids, by_id, arrow) do
     calls
     |> Enum.with_index()
     |> Enum.flat_map(fn {call, i} ->
       # The calls of the body of a lambda are the caller's.
-      {method, calls} =
+      {method, mark, lines} =
         case call do
-          %{body: body, calls: calls} -> {body, calls}
-          call -> {call.method, [call]}
+          %{body: body} ->
+            lines = messages(call.calls, from, ids, by_id, arrow)
+            frames = Map.get(call, :frames, [])
+
+            {body, Aspects.mark(Map.get(call, :runs, :always)),
+             frame_lines(frames, ids[from], from, ids, by_id, lines)}
+
+          call ->
+            {call.method, "", messages([call], from, ids, by_id, arrow)}
         end
 
-      class = alternative(method, name_of(class_of(method, by_id), by_id))
+      class = alternative(method, name_of(class_of(method, by_id), by_id)) <> mark
 
       head =
         if i == 0,
-          do: "  alt #{Mermaid.escape_wrapped(called_name(called, by_id) <> ": " <> class)}",
+          do: "  alt #{Mermaid.escape_wrapped(name <> ": " <> class)}",
           else: "  else #{Mermaid.escape_wrapped(class)}"
 
-      [head | messages(calls, from, ids, by_id, arrow)]
+      [head | lines]
     end)
     |> noted(ids[from])
     |> Kernel.++(["  end"])
@@ -1477,8 +1508,8 @@ defmodule SdmapUml.Sequence do
 
         around(frames, classes(calls, by_id), &classes(&1, by_id))
 
-      %{body: _, calls: calls} ->
-        classes(calls, by_id)
+      %{body: _, calls: calls} = body ->
+        around(Map.get(body, :frames, []), classes(calls, by_id), &classes(&1, by_id))
 
       %{prepare: _} ->
         []

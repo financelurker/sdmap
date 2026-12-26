@@ -13,6 +13,7 @@
 //   * pipelines: Java streams, Reactor Mono and Flux, and callbacks
 //   * aspects: frames of cross-cutting behaviour in activities and sequences
 //   * parallel: a sequence with code that runs in parallel
+//   * frames: calls of each kind that an aspect intercepts
 //   * creations: an object created by a builder, as a block in the activity
 //   * plain-java: the activity of a method of a class, without beans
 //
@@ -2098,6 +2099,37 @@ test.describe("aspects", () => {
     await expectClean(page, "sequence of advice");
     expect(await texts(page, box("time()") + " > g.flow > text.flow-alt-text")).toEqual(["alt proceed → 2 methods"]);
     expect(await refs(box("time()"))).toBe(archive + all + "OwnerRepository.findById(id:long):Optional<Owner>" + archive);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("frames", () => {
+  test.skip(!maps.includes("frames"), "no frames map");
+
+  test("frames every call that an aspect intercepts, in the sequence and the activity", async ({ page }) => {
+    const errors = await open(page, "frames");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    const box = '#uml g.behaviour:has(> text.behaviour:text-is("sell()"))';
+    expect(await flyTo(page, await numberOf(page, "SaleService", "component"))).toBe(true);
+    await zoomToNode(page, box);
+    await zoomToNode(page, box + " > g.flow");
+    const flow = box + " > g.flow";
+    // Before each call the aspect's own; Plain, which nothing intercepts,
+    // stays out.
+    await expect.poll(async () => (await texts(page, flow + " > text.flow-ref-text")).join(" ")).toBe(
+      "Clock.now() Daily.rate() Fixed.rate() Clock.now() Clock.now() Rounding.round() Clock.now()");
+    expect(await page.locator(flow + " > rect.act-aspect").count()).toBe(4);
+    expect(await texts(page, flow + " > text.flow-alt-text")).toEqual(["alt Rate.rate() [Daily]", "alt Sales.save()"]);
+    expect(await texts(page, flow + " > text.flow-alt-guard")).toEqual(["[Fixed]", "[λ]"]);
+    expect(await texts(page, flow + " > text.flow-note-text")).toEqual(["λ", "no implementation in the map"]);
+    await expectClean(page, "sequence with a frame round every intercepted call");
+    await shot(page, "frames", "sequence");
+
+    await page.selectOption("#uml-flow-mode", "activity");
+    await zoomToNode(page, box);
+    await expect.poll(() => page.locator(box + " rect.act-aspect").count()).toBe(4);
+    await expectClean(page, "activity with a frame round every intercepted call");
+    await shot(page, "frames", "activity");
     expect(errors).toEqual([]);
   });
 });

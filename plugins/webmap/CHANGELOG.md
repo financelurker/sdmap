@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a part for each task and for what the method does meanwhile, and says
   where the method waits for it.
 
+- An activity draws the frame of an aspect round each call that it
+  intercepts: also of a class that is no Spring component, such as one that
+  a `@Bean` method makes, and of a lambda. Before, such a call was part of an
+  internal step and only the tables of the aspect showed.
+- A sequence draws these frames, too: round such a call, which it left out
+  before, round each alternative of a dispatched call, and round a call of a
+  method without code, such as of a repository.
+
 - An activity shows what an aspect does before and after the call that it
   intercepts, as steps in its frame: `before proceed()` and `after
   proceed()`, each with its own effects and opening the aspect's activity.

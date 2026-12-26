@@ -994,7 +994,9 @@ defmodule SdmapWebmap.Uml do
   # ["alt", the called method's name with its class, [each target as a
   # call on the lifeline of its class, nil for a lambda], [the label of
   # each target]]; also with none for an extension point (see
-  # `SdmapUml.Sequence.dispatches/3`), since more may come at run time.
+  # `SdmapUml.Sequence.dispatches/3`), since more may come at run time. If
+  # something intercepts a target, what `call_frames/4` gives for each
+  # follows, or for the called method if there is none.
   # With one target, it is a call of it, on the lifeline of the class
   # that inherits it, if it does; but an alt of that target for a call on
   # `this` in the calls of a method for a class below its own (see
@@ -1039,6 +1041,7 @@ defmodule SdmapWebmap.Uml do
       dispatches: dispatches,
       dispatch: dispatch,
       this: nil,
+      caller: nil,
       builders: builders,
       requests: requests,
       aspects: aspects,
@@ -1074,6 +1077,8 @@ defmodule SdmapWebmap.Uml do
     do: proceeds |> Map.new(fn {id, _} -> {id, []} end) |> Map.merge(calls)
 
   defp calls_json(from, env, beans) do
+    env = %{env | caller: env.by_id[from]}
+
     from
     |> method_calls(env)
     |> prepare_steps()
@@ -1229,25 +1234,21 @@ defmodule SdmapWebmap.Uml do
       for m <- methods,
           Map.has_key?(env.numbers, m.id),
           c <- call_json(m.id, env, beans),
-          do: c
+          do: {c, call_frames(m, nil, env, beans)}
 
-    [["alt", called_name(called, env.by_id), shown]]
+    alt_json(called, shown, [], env, beans)
   end
 
   defp call_json({:alt, called, {owner, _i}, targets}, env, beans) do
     shown =
       for {class, m} <- targets,
           class == nil or Map.has_key?(env.numbers, m.id),
-          do: {target_json(class, m, env, beans), target_label(class, m, owner, env)}
+          do:
+            {{target_json(class, m, env, beans), call_frames(m, class && class.key, env, beans)},
+             target_label(class, m, owner, env)}
 
-    [
-      [
-        "alt",
-        called_name(called, env.by_id),
-        Enum.map(shown, &elem(&1, 0)),
-        Enum.map(shown, &elem(&1, 1))
-      ]
-    ]
+    {rows, labels} = Enum.unzip(shown)
+    alt_json(called, rows, [labels], env, beans)
   end
 
   defp call_json({:on, method, class}, env, beans),
@@ -1313,6 +1314,31 @@ defmodule SdmapWebmap.Uml do
   defp call_json(to, env, beans) do
     class = class_number(env.by_id[to], env.numbers) || env.numbers[to]
     [with_bean([env.numbers[to], class], class, beans)]
+  end
+
+  # An alt of `rows`, each a target with its frames; with none, the frames
+  # are those of the called method. `labels` holds the guards, if any.
+  defp alt_json(called, rows, labels, env, beans) do
+    {shown, frames} = Enum.unzip(rows)
+    frames = if rows == [], do: [call_frames(called, nil, env, beans)], else: frames
+    alt = ["alt", called_name(called, env.by_id), shown]
+
+    if Enum.all?(frames, &is_nil/1),
+      do: [alt ++ labels],
+      else: [alt ++ if(labels == [], do: [[]], else: labels) ++ [frames]]
+  end
+
+  # The frames round a call of `method` (on an object of the class with the
+  # key `class`), as `[frames]`, or `[frames, mark]` if they do not always
+  # let it run; nil without any.
+  defp call_frames(method, class, env, beans) do
+    write = &frame_json(&1, %{by_id: env.by_id, numbers: env.numbers, beans: beans})
+
+    case Activity.Aspects.call(env.aspects, method.id, method.parent, env.caller, write, class) do
+      {[], _runs} -> nil
+      {frames, :always} -> [frames]
+      {frames, runs} -> [frames, SdmapUml.Aspects.mark(runs)]
+    end
   end
 
   # What a note names a call by.
@@ -1607,9 +1633,10 @@ defmodule SdmapWebmap.Uml do
   # A method that something intercepts, or that calls methods that
   # something intercepts, holds the frames of its sequence diagram (see
   # `SdmapWebmap.Activity.Aspects`): `own`, those round the whole flow, and
-  # `calls`, `[method, frames]` for each method it calls with any, by
-  # number, with a mark (`[method, frames, mark]`) if what intercepts the
-  # method does not always let it run. A frame of the application's code
+  # `calls`, `[method, frames]` for each method it calls with any (those of
+  # an "alt" are in the call itself, see `calls/8`), by number, with a mark
+  # (`[method, frames, mark]`) if what intercepts the method does not always
+  # let it run. A frame of the application's code
   # also has its methods, `[label, kind, detail, before, after]`: those that
   # run before what it frames and those after it, each as a call. Left out
   # where there are none, so maps without cross-cutting behaviour stay as
@@ -1620,7 +1647,7 @@ defmodule SdmapWebmap.Uml do
     own = Activity.Aspects.own(index, e.id, write)
 
     called =
-      for [n | _] <- flat_calls(calls),
+      for [n | _] <- plain_calls(calls),
           is_integer(n),
           callee = ctx.ids[n],
           callee != nil,
@@ -1740,6 +1767,15 @@ defmodule SdmapWebmap.Uml do
       Enum.flat_map(calls, fn
         ["alt", _name, alternatives | _guards] -> Enum.reject(alternatives, &is_nil/1)
         ["par", parts] -> flat_calls(in_parts(parts))
+        call -> [call]
+      end)
+
+  # Calls without those that are alternatives of dispatched calls.
+  defp plain_calls(calls),
+    do:
+      Enum.flat_map(calls, fn
+        ["alt" | _] -> []
+        ["par", parts] -> plain_calls(in_parts(parts))
         call -> [call]
       end)
 

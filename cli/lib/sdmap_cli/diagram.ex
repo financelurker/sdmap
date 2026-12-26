@@ -462,11 +462,13 @@ defmodule SdmapCli.Diagram do
       |> lifecycle(access)
 
     links = Enum.uniq(links ++ callbacks)
+    reached = reached(index, links)
 
     # What intercepts the methods reached and the elements that start.
     interceptors =
       links
       |> Enum.flat_map(&[&1.from, &1.to])
+      |> Enum.concat(reached |> Map.values() |> Enum.concat())
       |> Enum.concat(Enum.flat_map(starts, &[&1.method.id, &1.element.id]))
       |> Enum.uniq()
       |> Map.new(&{&1, SdmapSdk.Aspect.Index.resolve(access, &1)})
@@ -481,8 +483,6 @@ defmodule SdmapCli.Diagram do
           do: o
 
     links = Enum.uniq(links ++ Enum.concat(Map.values(interceptors)) ++ leaving)
-
-    reached = reached(index, links)
 
     ends =
       links
@@ -527,7 +527,7 @@ defmodule SdmapCli.Diagram do
           callbacks: callbacks,
           outgoing: &SdmapSdk.Aspect.Index.outgoing(access, &1),
           proceeds: Sequence.proceeds(elements, links),
-          object: index |> objects(links) |> SdmapReach.Passing.lookup(implementations)
+          object: object(index, links, implementations, reached)
         }
 
     {by_id, Sequence.calls(links), Sequence.crossings(elements, links),
@@ -536,12 +536,21 @@ defmodule SdmapCli.Diagram do
   end
 
   # The objects that the calls among links are made on, as
-  # `SdmapReach.Passing.find/2` has them from the whole map.
-  defp objects(index, links) do
-    for %{type: "calls"} = l <- links,
-        object = Index.object(index, l.from, l.to),
-        into: %{},
-        do: {{l.from, l.to}, object}
+  # `SdmapReach.Passing.find/2` has them from the whole map, also for the
+  # methods that a dispatched call reaches.
+  defp object(index, links, implementations, reached) do
+    objects =
+      for %{type: "calls"} = l <- links,
+          object = Index.object(index, l.from, l.to),
+          into: %{},
+          do: {{l.from, l.to}, object}
+
+    behind =
+      for {{_from, to}, methods} <- reached,
+          reduce: implementations,
+          do: (acc -> Map.update(acc, to, methods, &Enum.uniq(methods ++ &1)))
+
+    SdmapReach.Passing.lookup(objects, behind)
   end
 
   # The ids of the methods that the dispatched calls among links reach, as

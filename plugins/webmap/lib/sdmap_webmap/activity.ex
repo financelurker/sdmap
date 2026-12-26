@@ -11,7 +11,10 @@ defmodule SdmapWebmap.Activity do
 
     * A call of another bean's method, or of a behaviour of the bean, is an
       `action`: a call behaviour action that the page can jump from.
-    * Calls of the bean's own helpers, of classes that are no beans, of
+    * A call that something intercepts (see
+      `SdmapWebmap.Activity.Aspects`) is an `action`, too, inside its
+      frames, whatever class it is of.
+    * Other calls of the bean's own helpers, of classes that are no beans, of
       libraries and of the JDK are folded into `internal` steps: a chain of
       them without a branch is one step. A step names what it calls and the
       beans and resources that the helpers among them reach, and lists its
@@ -1243,7 +1246,7 @@ defmodule SdmapWebmap.Activity do
 
   # A call that what intercepts it does not (always) let run says so.
   defp marked(activity, calls) do
-    runs = for {i, _frames, runs} <- calls, runs != :always, into: %{}, do: {i, runs}
+    runs = for {i, _frames, {_callee, runs}} <- calls, runs != :always, into: %{}, do: {i, runs}
 
     Map.update!(activity, "nodes", fn nodes ->
       nodes |> Enum.with_index() |> Enum.map(fn {node, i} -> mark(node, runs[i]) end)
@@ -1280,8 +1283,8 @@ defmodule SdmapWebmap.Activity do
 
   defp alone(node, nil, _env), do: node
 
-  defp alone([_, _, _, target | _] = node, runs, env) do
-    effects = if runs == :never, do: {0, 0}, else: found(env.ids[target], env)
+  defp alone(node, {callee, runs}, env) do
+    effects = if runs == :never, do: {0, 0}, else: found(callee, env)
     List.update_at(node, 6, &List.replace_at(&1, 1, action_effects_json(effects, env)))
   end
 
@@ -1327,26 +1330,32 @@ defmodule SdmapWebmap.Activity do
   defp mark(node, nil), do: node
 
   defp mark(node, runs) do
-    List.update_at(node, 2, &(&1 <> SdmapUml.Aspects.mark(runs)))
+    List.update_at(node, 2, &String.trim_leading("#{&1}#{SdmapUml.Aspects.mark(runs)}"))
   end
 
   # The calls that something may intercept, with their frames. A call that
   # makes a request (see `request/3`) is no call of its handler's method:
   # its frames are those of what it leaves by. A call in the branch for a
-  # class of object (`objects`) has the frames for that class.
+  # class of object (`objects`) has the frames for that class, and one for
+  # a lambda those of its body.
   defp calls(activity, method, index, env, {requests, objects}) do
     for {[kind, _line, _text, target | _], i} <- Enum.with_index(activity["nodes"]),
-        kind == "action" and is_integer(target) and not MapSet.member?(requests, i),
-        callee = env.ids[target],
+        not MapSet.member?(requests, i),
+        {callee, class} <- [callee(kind, target, objects[i], env)],
         callee != nil do
-      {frames, runs} =
-        Aspects.call(index, callee, parent_of(callee, env), method, & &1, objects[i])
+      {frames, runs} = Aspects.call(index, callee, parent_of(callee, env), method, & &1, class)
 
       # The other branches may have frames: this one shows only its own.
-      free? = frames == [] and is_map_key(objects, i) and is_map_key(index.methods, callee)
-      {i, if(free?, do: :none, else: frames), runs}
+      free? = frames == [] and class != nil and is_map_key(index.methods, callee)
+      {i, if(free?, do: :none, else: frames), {callee, runs}}
     end
   end
+
+  # The method that a node calls, with the class of the object if it is the
+  # branch for one.
+  defp callee("action", n, class, env) when is_integer(n), do: {env.ids[n], class}
+  defp callee("lambda", _n, {:body, id}, _env), do: {id, nil}
+  defp callee(_kind, _n, _class, _env), do: nil
 
   # The frames of the direct effects of the activity and of its calls
   # that leave code (see `SdmapWebmap.Activity.Aspects.leaving/3`).
@@ -2009,6 +2018,9 @@ defmodule SdmapWebmap.Activity do
       {:action, l, _label, n, effects} ->
         {:action, l, name <> "." <> target.name, n, effects}
 
+      {:action, l, _label, n, effects, helper} ->
+        {:action, l, name <> "." <> target.name, n, effects, helper}
+
       {:fold, l, [_label], reaches, [{_, helper, effects, ends}], prepared} ->
         label = name <> "." <> (target.name |> String.split("(", parts: 2) |> hd()) <> "()"
         {:fold, l, [label], reaches, [{label, helper, effects, ends}], prepared}
@@ -2043,12 +2055,7 @@ defmodule SdmapWebmap.Activity do
           else: call(n, m, m.key, env, own, class)
 
       targets ->
-        branches =
-          for {class, m} <- targets,
-              do:
-                {branch_label(class, m, env), branch_node(n, class, m, env, own),
-                 class && class.key}
-
+        branches = for {class, m} <- targets, do: branch(n, class, m, env, own)
         {:dispatch, line(n), call_label(n, key, target, env), branches}
     end
   end
@@ -2077,6 +2084,12 @@ defmodule SdmapWebmap.Activity do
           Map.get(env, :this)
         )
     end
+  end
+
+  # The guard of a branch, its node, and what `calls/5` needs to know.
+  defp branch(n, class, m, env, own) do
+    runs = if class, do: class.key, else: {:body, m.id}
+    {branch_label(class, m, env), branch_node(n, class, m, env, own), runs}
   end
 
   # A branch of a dispatched call: a call of the method on an object of
@@ -2117,6 +2130,10 @@ defmodule SdmapWebmap.Activity do
       MapSet.member?(env.behaviours, target.id) ->
         {:action, line, target.name, n, leaving(target, env)}
 
+      intercepted?(target, env) ->
+        class = if bean == nil, do: simple(owner_key(target, env) || target.key) <> "."
+        intercepted(helper(target, env, own), line, "#{class}#{target.name}", n, target, env)
+
       bean != nil ->
         helper = helper(target, env, own)
 
@@ -2142,6 +2159,19 @@ defmodule SdmapWebmap.Activity do
         )
     end
   end
+
+  # A call that something intercepts is no internal step, also one of a
+  # class that is no bean of the map: it is an action, for its frames.
+  defp intercepted?(target, %{aspects: %{} = index, caller: caller}),
+    do: elem(Aspects.call(index, target.id, target.parent, caller), 0) != []
+
+  defp intercepted?(_target, _env), do: false
+
+  defp intercepted(nil, line, label, n, target, env),
+    do: {:action, line, label, n, leaving(target, env)}
+
+  defp intercepted(helper, line, label, n, target, env),
+    do: {:action, line, label, n, leaving(target, env), helper}
 
   defp bean_of(%{type: "function", parent: parent}, env) when is_binary(parent) do
     case env.numbers[parent] do
@@ -3003,7 +3033,7 @@ defmodule SdmapWebmap.Activity do
           Enum.flat_map(numbered, fn {{guard, _, _}, j} -> [{i, j, guard}, {j, merge, nil}] end)
 
       added = Enum.map(numbered, &elem(&1, 1)) ++ [merge]
-      objects = for {{_, _, key}, j} <- numbered, key != nil, into: objects, do: {j, key}
+      objects = for {{_, _, key}, j} <- numbered, into: objects, do: {j, key}
       {nodes, edges, Map.update(flow, "regions", [], &add_to_regions(&1, i, added)), objects}
     end)
   end
@@ -3275,6 +3305,23 @@ defmodule SdmapWebmap.Activity do
   # file of the method's class.
   defp calling_json({:action, line, label, n, effects, {:class, file, _method}}, ins, outs, env),
     do: ["action", line, label, n, ins, outs, [file, action_effects_json(effects, env)]]
+
+  # An action of the bean's own helper: its activity is in the bean's file.
+  defp calling_json(
+         {:action, line, label, n, effects, %SdmapSdk.Element{}},
+         ins,
+         outs,
+         %{caller: caller} = env
+       ),
+       do: [
+         "action",
+         line,
+         label,
+         n,
+         ins,
+         outs,
+         [file(env.numbers[caller.id], env), action_effects_json(effects, env)]
+       ]
 
   # An action that opens the activity of the method for the object's
   # class: its key as the third entry.

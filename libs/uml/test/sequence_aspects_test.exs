@@ -444,6 +444,91 @@ defmodule SdmapUml.SequenceAspectsTest do
     assert sides == [[:ahead, :behind], [:ahead], [:behind]]
   end
 
+  # run() makes a dispatched call of T.go(), whose methods `targets` picks
+  # from those of A, of B and the body of a lambda; `on` names what the
+  # advice Audit.log() intercepts.
+  defp dispatched(targets, on, opts \\ []) do
+    [t, a, b, c, audit] =
+      for n <- ~w(T A B C Audit), do: element("unit", "p." <> n, name: n)
+
+    m = fn class, name, access ->
+      element("function", "#{class.key}##{name}()",
+        name: "#{name}()",
+        parent: class.id,
+        attributes: %{"access" => access}
+      )
+    end
+
+    run = m.(c, "run", [])
+    go = m.(t, "go", ["abstract"])
+    lambda = m.(c, "lambda$0", ["synthetic"])
+    methods = %{t: go, a: m.(a, "go", []), b: m.(b, "go", []), lambda: lambda}
+    help = m.(audit, "help", [])
+    log = m.(audit, "log", [])
+    elements = [t, a, b, c, audit, run, help, log | Map.values(methods)]
+
+    links =
+      [
+        Link.new("calls", run.id, go.id, %{"order" => 0}),
+        Link.new("calls", lambda.id, help.id, %{"order" => 0})
+      ] ++
+        for id <- on, do: Aspect.intercepts(log.id, methods[id].id, [phase: "before"] ++ opts)
+
+    by_id = Map.new(elements, &{&1.id, &1})
+    dispatches = %{{run.id, go.id} => Enum.map(targets, &methods[&1])}
+    aspects = Sequence.aspects(elements, links)
+    entry = %{element: run, method: run}
+
+    entry
+    |> Sequence.mermaid(1, by_id, Sequence.calls(links), %{}, dispatches, %{}, aspects)
+    |> body()
+    |> Enum.drop(1)
+  end
+
+  @rect "rect rgba(127, 127, 127, 0.12)"
+
+  test "each alternative of a dispatched call has the frames of its method" do
+    assert [
+             "alt T.go(): A",
+             "p1->>p2: go#40;#41;",
+             "else B",
+             @rect,
+             "Note over p1,p4: Audit.log before",
+             "p1->>p3: log#40;#41;",
+             "p1->>p4: go#40;#41;",
+             "end",
+             "end"
+           ] = dispatched([:a, :b], [:b])
+  end
+
+  test "the body of a lambda and a method without code have frames, too" do
+    assert [
+             "alt T.go(): C λ",
+             @rect,
+             "Note over p1: Audit.log before",
+             "p1->>p2: log#40;#41;",
+             "p1->>p2: help#40;#41;",
+             "end",
+             "end"
+           ] = dispatched([:lambda], [:lambda])
+
+    assert [
+             @rect,
+             "Note over p1: Audit.log before",
+             "p1->>p2: log#40;#41;",
+             "alt T.go()",
+             "Note over p1: no implementation in the map",
+             "end",
+             "end"
+           ] = dispatched([], [:t])
+
+    # Code that never goes on: nothing of what it intercepts runs.
+    assert ["alt T.go(): C λ (never runs)" | lines] =
+             dispatched([:lambda], [:lambda], phase: "around", proceeds: "never")
+
+    refute Enum.any?(lines, &(&1 =~ "help"))
+  end
+
   test "without aspects there are no frames" do
     {elements, links} = shop()
     by_id = Map.new(elements, &{&1.id, &1})
