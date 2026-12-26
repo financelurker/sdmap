@@ -15,8 +15,6 @@ defmodule SdmapReach.ConcurrentTest do
   test "a node runs beside the method until a node waits for it" do
     p = read([%{}, starts(), %{}, waits([1]), waits([1])])
 
-    assert Concurrent.parallel?(p, 1)
-    refute Concurrent.parallel?(p, 2)
     assert Concurrent.ends(p, 1) == 3
     assert Concurrent.ends(p, 2) == nil
     assert Concurrent.ends(p, :none) == nil
@@ -32,12 +30,119 @@ defmodule SdmapReach.ConcurrentTest do
 
   test "a call that waits for its own tasks ends them" do
     p = read([%{}, starts(waits([1])), %{}])
-    assert Concurrent.parallel?(p, 1)
     assert Concurrent.ends(p, 1) == 1
   end
 
   test "a flow without nodes has nothing in parallel" do
-    refute Concurrent.parallel?(Concurrent.read(nil), 1)
+    refute Concurrent.starts?(Concurrent.read(nil), "a")
+  end
+
+  test "code that a node gets runs in parallel, the method that the node calls does not" do
+    p =
+      read([
+        %{},
+        %{"kind" => "call", "method" => "code", "lambda" => true},
+        %{"kind" => "call", "method" => "execute", "from" => [%{"node" => 1}]}
+        |> Map.merge(starts(%{"handed" => ["run"]}))
+      ])
+
+    assert for(key <- ~w(code execute run), do: Concurrent.starts?(p, key)) == [true, false, true]
+  end
+
+  describe "arrange" do
+    # Steps by their places: capital letters are tasks.
+    defp arrange(steps, nodes, edges \\ []) do
+      steps = for {at, name} <- steps, do: {at, String.upcase(name) == name, name}
+      Concurrent.arrange(steps, Concurrent.read(%{"nodes" => nodes, "edges" => edges}))
+    end
+
+    test "tasks run together until the method has waited for all of them" do
+      nodes = [%{}, starts(), starts(), waits([1]), waits([2]), %{}]
+
+      assert arrange([{0, "a"}, {1, "B"}, {2, "C"}, {5, "d"}], nodes) == [
+               {:step, "a"},
+               {:parallel, [task: [step: "B"], task: [step: "C"]]},
+               {:waits, ["B", "C"]},
+               {:step, "d"}
+             ]
+    end
+
+    test "what the method does meanwhile is the last part" do
+      nodes = [%{}, starts(), %{}, starts(), %{}, waits([1]), %{}, waits([3])]
+
+      assert arrange([{1, "A"}, {2, "b"}, {3, "C"}, {4, "d"}, {6, "e"}], nodes) == [
+               {:parallel,
+                [
+                  task: [step: "A"],
+                  task: [step: "C"],
+                  rest: [step: "b", starts: ["C"], step: "d", waits: ["A"], step: "e"]
+                ]},
+               {:waits, ["C"]}
+             ]
+    end
+
+    test "a task that follows another goes on in its branch, one that follows several waits" do
+      nodes = [%{}, starts(), starts(), starts(waits([1])), starts(waits([2, 3])), %{}]
+
+      assert arrange([{1, "A"}, {2, "B"}, {3, "C"}, {4, "D"}, {5, "e"}], nodes) == [
+               {:parallel,
+                [
+                  task: [step: "A", step: "C"],
+                  task: [step: "B"],
+                  task: [waits: ["B", "C"], step: "D"],
+                  rest: [step: "e"]
+                ]}
+             ]
+    end
+
+    test "a task without a step stands for those it follows" do
+      nodes = [%{}, starts(), starts(), starts(waits([1, 2])), starts(waits([3])), waits([3])]
+      both = [task: [step: "A"], task: [step: "B"]]
+
+      assert arrange([{1, "A"}, {2, "B"}, {4, "C"}], nodes) ==
+               [parallel: both ++ [task: [waits: ["A", "B"], step: "C"]], waits: ["A", "B"]]
+
+      assert arrange([{1, "A"}, {2, "B"}], nodes) == [parallel: both, waits: ["A", "B"]]
+    end
+
+    test "a call that waits for its own tasks holds them together" do
+      nodes = [%{}, starts(waits([1])), %{}]
+
+      assert arrange([{1, "A"}, {1, "B"}, {2, "c"}], nodes) ==
+               [{:parallel, [task: [step: "A"], task: [step: "B"]]}, {:step, "c"}]
+
+      assert arrange([{1, "A"}, {2, "b"}], nodes) == [step: "A", step: "b"]
+    end
+
+    test "a loop starts several" do
+      nodes = [%{}, %{}, starts(), %{}, %{}]
+      loop = [%{"from" => 3, "to" => 1}]
+
+      assert arrange([{2, "A"}, {4, "b"}], nodes, loop) == [
+               parallel: [several: [step: "A"], rest: [step: "b"]]
+             ]
+
+      assert arrange([{2, "A"}], nodes) == [parallel: [task: [step: "A"]]]
+    end
+
+    test "steps without a place stay behind the step before them" do
+      assert arrange([{1, "A"}, {nil, "b"}], [%{}, starts()]) ==
+               [parallel: [task: [step: "A"], rest: [step: "b"]]]
+    end
+
+    test "grows with the steps" do
+      count = fn n ->
+        nodes = [%{} | Enum.flat_map(1..n, fn i -> [starts(), %{}, waits([3 * i - 2])] end)]
+        steps = for i <- 1..n, at <- [3 * i - 2, 3 * i - 1], do: {at, rem(at, 3) == 1, at}
+        # All of them together, as nothing waits, and one after the other.
+        for ns <- [nodes, Enum.map(nodes, &Map.delete(&1, "waits_for"))] do
+          c = Concurrent.read(%{"nodes" => ns})
+          calls(fn -> Concurrent.arrange(steps, c) end)
+        end
+      end
+
+      for {small, large} <- Enum.zip(count.(200), count.(400)), do: assert(large / small < 2.5)
+    end
   end
 
   test "only a framework with the concern async lets a call run beside the caller" do

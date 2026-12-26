@@ -64,6 +64,14 @@ by stage, then order. Advice code is a message inside its frame, before the
 call or after it, depending on its phase; a call within one class passes no
 proxy, and a call that a framework runs asynchronously is an open arrow.
 
+What a method starts in parallel (see
+[Code that runs in parallel](../../spec/docs/data-model.md#code-that-runs-in-parallel))
+is a `par` fragment: a part for each task (`in parallel`, or `in parallel,
+several at once` where a loop starts them), with open arrows, and last what
+the method does `meanwhile`. The fragment ends where the method waits for
+its tasks, with a note such as `waits for price(), count()`. One task with
+nothing beside it is only an open arrow.
+
 ## User interfaces
 
 Last come the user interfaces of the map (screens, areas, UI elements and

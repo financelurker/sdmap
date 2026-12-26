@@ -30,7 +30,7 @@ defmodule SdmapWebmap.Activity.Aspects do
   `[label, "callbacks", events, before, after]`.
   """
 
-  alias SdmapReach.Passing
+  alias SdmapReach.{Concurrent, Passing}
   alias SdmapSdk.Aspect.Index
   alias SdmapUml.Aspects
 
@@ -296,6 +296,14 @@ defmodule SdmapWebmap.Activity.Aspects do
             runs != :never,
             do: id
     end
+  end
+
+  @doc "Whether a call (see `call/4`) runs beside its caller."
+  @spec async?(t(), String.t(), String.t() | nil, SdmapSdk.Element.t(), map()) :: boolean()
+  def async?(index, callee, callee_class, caller, by_id) do
+    index
+    |> passed(callee, callee_class, caller)
+    |> Enum.any?(&Concurrent.async?(by_id[&1.link.from]))
   end
 
   @doc "The callback frames round a call of a method, as JSON, or `[]`."

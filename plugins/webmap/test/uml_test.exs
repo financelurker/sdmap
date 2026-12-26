@@ -335,6 +335,54 @@ defmodule SdmapWebmap.UmlTest do
     assert elements["#{number.(endpoint)}"]["entry"] == [[number.(run), number.(a)]]
   end
 
+  test "code in parallel is a part each, with what the method waits for" do
+    input = input()
+    run = Enum.find(input.elements, &(&1.key == "com.x.A#run()V"))
+    b = Enum.find(input.elements, &(&1.key == "com.x.B"))
+
+    [x, y, z] =
+      methods =
+      for n <- ~w(x y z),
+          do: Element.new("function", "s", "com.x.B##{n}()V", name: n <> "()", parent: b.id)
+
+    call = &Map.merge(%{"kind" => "call", "method" => &1}, &2)
+    start = &call.("pool", %{"parallel" => true, "from" => [%{"node" => &1}]})
+
+    nodes = [
+      %{"kind" => "initial"},
+      call.(x.key, %{"lambda" => true}),
+      start.(1),
+      call.(y.key, %{}),
+      call.("get", %{"waits_for" => [2]}),
+      call.(z.key, %{})
+    ]
+
+    flow = %{"nodes" => nodes, "edges" => for(i <- 0..4, do: %{"from" => i, "to" => i + 1})}
+    run = %{run | attributes: %{"control_flow" => flow}}
+
+    calls =
+      for {m, i} <- Enum.with_index(methods), do: Link.new("calls", run.id, m.id, %{"order" => i})
+
+    others = Enum.reject(input.elements, &(&1.id == run.id))
+    files = files(%{input | elements: [run | methods] ++ others, links: calls ++ input.links})
+
+    {"search", [index]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn e -> Enum.find_index(index["entries"], &(hd(&1) == e.name)) end
+
+    elements =
+      for {"uml/d/" <> _, content} <- files, {_, [_, d]} = call(content), reduce: %{} do
+        acc -> Map.merge(acc, d["elements"])
+      end
+
+    [n_x, n_y, n_z, n_b] = Enum.map([x, y, z, b], number)
+
+    assert elements["#{number.(run)}"]["calls"] == [
+             ["par", [["in parallel", [[n_x, n_b]]], ["meanwhile", [[n_y, n_b]]]]],
+             ["note", "waits for x()"],
+             [n_z, n_b]
+           ]
+  end
+
   test "a frame names its code, and that code where it goes on to what it frames" do
     input = input()
 

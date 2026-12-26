@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A sequence shows code that a method runs in parallel as a frame `par` with
+  a part for each task and for what the method does meanwhile, and says
+  where the method waits for it.
+
 - An activity shows what an aspect does before and after the call that it
   intercepts, as steps in its frame: `before proceed()` and `after
   proceed()`, each with its own effects and opening the aspect's activity.

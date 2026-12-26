@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `sdmap diagram sequence` shows code that a method runs in parallel as a
+  `par` fragment, and where the method waits for it, in views with and
+  without abstractions.
 - `sdmap query chain` says `while audit runs` where a method has started
   `audit` in parallel and not waited for it (`while` in JSON), instead of
   `then, after audit`.

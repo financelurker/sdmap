@@ -274,16 +274,24 @@ defmodule SdmapCliClientsTest do
           {_n, %{"key" => "io.sdmap.shop.client.IndirectService#" <> rest, "calls" => calls}} <-
             elements,
           into: %{},
-          do: {rest |> String.split("(") |> hd(), for(["request", label | _] <- calls, do: label)}
+          do: {rest |> String.split("(") |> hd(), requested(calls)}
 
     # The web sequence calls the handler from inside the lambda, as it does
-    # for a method reference.
+    # for a method reference; what runs in parallel is a part of its own.
     assert %{
              "byReference" => ["grpc Pricing/GetQuote (Basket)"],
              "byLambda" => ["grpc Pricing/GetQuote (Basket)"],
-             "async" => ["grpc Warehouse/Reserve (Basket)"],
+             "async" => [{"in parallel", ["grpc Warehouse/Reserve (Basket)"]}],
              "withRetry" => ["grpc Warehouse/Reserve (Basket)"]
            } = calls
+  end
+
+  defp requested(calls) do
+    Enum.flat_map(calls, fn
+      ["request", label | _] -> [label]
+      ["par", parts] -> for [part, calls] <- parts, do: {part, requested(calls)}
+      _call -> []
+    end)
   end
 
   test "a stub call whose channel no analyzer resolves may still reach its handler", %{

@@ -12,23 +12,56 @@ defmodule SdmapReach.Concurrent do
   number of nodes and of the entries in `waits_for`.
   """
 
+  alias SdmapReach.Order
   alias SdmapSdk.Element
 
   @typedoc """
-  The nodes whose code runs in `parallel`, the node where the method first
+  The keys of the methods whose code runs in parallel (`code`), the nodes
+  that wait (`waits`, each with what for), the node where the method first
   waits for what a node started (`ends`), and for a node that runs in
-  parallel itself the nodes it `follows`.
+  parallel itself the nodes it `follows`. `repeats` are the nodes in loops
+  that start code.
   """
   @opaque t :: %{
-            parallel: MapSet.t(non_neg_integer()),
+            code: MapSet.t(String.t()),
+            waits: [{non_neg_integer(), [non_neg_integer()]}],
+            repeats: MapSet.t(non_neg_integer()),
             ends: %{non_neg_integer() => non_neg_integer()},
             follows: %{non_neg_integer() => [non_neg_integer()]}
           }
 
+  @typedoc """
+  A step of a method for `arrange/2`: the node it stands at (or `nil`: with
+  the step before it), whether it runs beside the method, and the step.
+  """
+  @type step(item) :: {non_neg_integer() | nil, boolean(), item}
+
+  @typedoc """
+  What a method does, with its steps in parallel together. The branches of
+  `:parallel` are the tasks, each with whether a loop starts `:several`,
+  and last what the method itself does meanwhile (`:rest`), if anything.
+  `:waits` and `:starts` stand where the method waits for steps and where it
+  starts steps that a branch shows.
+  """
+  @type arranged(item) ::
+          {:step, item}
+          | {:waits | :starts, [item]}
+          | {:parallel, [{:task | :several | :rest, [arranged(item)]}]}
+
+  @none %{code: MapSet.new(), waits: [], repeats: MapSet.new(), ends: %{}, follows: %{}}
+
   @doc "What runs in parallel in a method, by its `control_flow`."
   @spec read(map() | nil) :: t()
-  def read(%{"nodes" => nodes}) when is_list(nodes) do
-    marked = for {%{} = node, i} <- Enum.with_index(nodes), marked?(node), do: {node, i}
+  def read(%{"nodes" => nodes} = flow) when is_list(nodes) do
+    case for {%{} = node, i} <- Enum.with_index(nodes), marked?(node), do: {node, i} do
+      [] -> @none
+      marked -> read(marked, flow)
+    end
+  end
+
+  def read(_flow), do: @none
+
+  defp read(marked, flow) do
     parallel = for {%{"parallel" => true}, i} <- marked, into: MapSet.new(), do: i
 
     {waiting, following} =
@@ -37,17 +70,38 @@ defmodule SdmapReach.Concurrent do
 
     follows = Map.new(following)
 
-    ends =
-      Enum.reduce(waiting, %{}, fn {i, on}, ends -> closed(on, follows, ends, i) end)
-
-    %{parallel: parallel, ends: ends, follows: follows}
+    %{
+      code:
+        for({key, {at, :code}} <- Order.places(flow), at in parallel, into: MapSet.new(), do: key),
+      waits: waiting,
+      repeats: repeats(flow["edges"] || [], parallel),
+      ends: Enum.reduce(waiting, %{}, fn {i, on}, ends -> closed(on, follows, ends, i) end),
+      follows: follows
+    }
   end
 
-  def read(_flow), do: %{parallel: MapSet.new(), ends: %{}, follows: %{}}
+  # The nodes among `parallel` in a loop: between where an edge goes back to
+  # and where it comes from, as the nodes stand in the order of the code.
+  defp repeats(edges, parallel) do
+    loops = for %{"from" => from, "to" => to} <- edges, to <= from, do: {to, from}
 
-  @doc "Whether the code that runs at node `i` runs beside the method."
-  @spec parallel?(t(), non_neg_integer() | :none) :: boolean()
-  def parallel?(parallel, i), do: i in parallel.parallel
+    parallel
+    |> Enum.sort()
+    |> Enum.reduce({Enum.sort(loops), -1, []}, fn i, {loops, last, found} ->
+      {open, loops} = Enum.split_while(loops, fn {from, _to} -> from <= i end)
+      last = Enum.reduce(open, last, fn {_from, to}, last -> max(last, to) end)
+      {loops, last, if(i <= last, do: [i | found], else: found)}
+    end)
+    |> then(fn {_loops, _last, found} -> MapSet.new(found) end)
+  end
+
+  @doc "Whether a method starts nothing in parallel and waits for nothing."
+  @spec none?(t()) :: boolean()
+  def none?(concurrent), do: concurrent == @none
+
+  @doc "Whether the method starts the code of the method with key `key` beside itself."
+  @spec starts?(t(), String.t()) :: boolean()
+  def starts?(concurrent, key), do: key in concurrent.code
 
   @doc """
   The node where the method first waits for what node `i` started, or `nil`
@@ -77,6 +131,122 @@ defmodule SdmapReach.Concurrent do
     do: "async" in List.wrap(get_in(code.attributes, ["aspect", "concerns"]))
 
   def async?(_code), do: false
+
+  @doc """
+  The `steps` of a method in the order of its code, with those that run in
+  parallel together (`t:arranged/1`): from the first that the method starts
+  beside itself to where it has waited for all of them, or to its end.
+  A task that follows another one alone goes on in its branch.
+  """
+  @spec arrange([step(item)], t()) :: [arranged(item)] when item: term()
+  def arrange(steps, concurrent) do
+    if Enum.any?(steps, &elem(&1, 1)) or concurrent.waits != [],
+      do: steps |> events(concurrent) |> regions(concurrent, []),
+      else: for({_at, _open?, item} <- steps, do: {:step, item})
+  end
+
+  # The steps, and between them the waits for some of them.
+  defp events(steps, concurrent) do
+    {steps, _} =
+      Enum.map_reduce(steps, 0, fn {at, open?, item}, last ->
+        {{at || last, 1, if(open?, do: :task, else: :step), item}, at || last}
+      end)
+
+    items = Enum.group_by(steps, &elem(&1, 0), &elem(&1, 3))
+
+    waits =
+      for {at, on} <- concurrent.waits,
+          at not in on,
+          items = on |> shown(items, concurrent) |> Enum.flat_map(&items[&1]),
+          items != [],
+          do: {at, 0, :waits, items}
+
+    # The sort is stable: steps at one node keep their order.
+    Enum.sort_by(steps ++ waits, fn {at, first, _, _} -> {at, first} end)
+  end
+
+  # The nodes that steps stand at, for one without a step those it follows.
+  defp shown(on, items, concurrent) do
+    on
+    |> Enum.flat_map(fn i ->
+      if is_map_key(items, i),
+        do: [i],
+        else: concurrent.follows |> Map.get(i, []) |> shown(items, concurrent)
+    end)
+    |> Enum.uniq()
+  end
+
+  defp regions([], _concurrent, done), do: done |> Enum.reverse() |> joined()
+
+  defp regions([{at, _, :task, _} | _] = events, concurrent, done) do
+    {region, later} = region(events, ended(concurrent, at), concurrent, [])
+    regions(later, concurrent, Enum.reverse(parallel(region, concurrent), done))
+  end
+
+  defp regions([{_at, _, kind, item} | later], concurrent, done),
+    do: regions(later, concurrent, [{kind, item} | done])
+
+  # The events up to where the method has waited for all tasks among them.
+  defp region([{at, _, kind, _} = event | later], till, concurrent, region)
+       when at < till or (at == till and kind == :task) do
+    till = if kind == :task, do: max(till, ended(concurrent, at)), else: till
+    region(later, till, concurrent, [event | region])
+  end
+
+  defp region(later, _till, _concurrent, region), do: {Enum.reverse(region), later}
+
+  # An atom is behind every number.
+  defp ended(concurrent, at), do: Map.get(concurrent.ends, at, :never)
+
+  # One call that runs its code several times and waits is a plain step.
+  defp parallel([{at, _, :task, item}], %{ends: ends}) when :erlang.map_get(at, ends) == at,
+    do: [{:step, item}]
+
+  defp parallel(region, concurrent) do
+    items = for {at, _, :task, item} <- region, do: {at, item}
+    items = Enum.group_by(items, &elem(&1, 0), &elem(&1, 1))
+    state = {%{}, %{}, []}
+
+    {branches, _last, rest} = Enum.reduce(region, state, &branch(&1, &2, items, concurrent))
+    # What the method waits for last, it waits for behind the branches.
+    {waits, rest} = Enum.split_while(rest, &match?({:waits, _}, &1))
+    tasks = for {_n, {kind, steps}} <- Enum.sort(branches), do: {kind, Enum.reverse(steps)}
+    rest = if rest == [], do: [], else: [{:rest, rest |> Enum.reverse() |> joined()}]
+    [{:parallel, tasks ++ rest} | Enum.reverse(waits)]
+  end
+
+  # `last` has the branch that a node is the last of.
+  defp branch({at, _, :task, item}, {branches, last, rest}, items, concurrent) do
+    follows = concurrent.follows |> Map.get(at, []) |> shown(items, concurrent)
+
+    case follows do
+      [i] when is_map_key(last, i) ->
+        n = last[i]
+
+        branches =
+          Map.update!(branches, n, fn {kind, steps} -> {kind, [{:step, item} | steps]} end)
+
+        {branches, last |> Map.delete(i) |> Map.put(at, n), rest}
+
+      _ ->
+        n = map_size(branches)
+        kind = if at in concurrent.repeats, do: :several, else: :task
+        before = Enum.flat_map(follows, &items[&1])
+        steps = [{:step, item} | if(before == [], do: [], else: [{:waits, before}])]
+        rest = if rest == [] or before != [], do: rest, else: [{:starts, [item]} | rest]
+        {Map.put(branches, n, {kind, steps}), Map.put(last, at, n), rest}
+    end
+  end
+
+  defp branch({_at, _, kind, item}, {branches, last, rest}, _items, _concurrent),
+    do: {branches, last, [{kind, item} | rest]}
+
+  # Waits, or starts, one behind the other are one.
+  defp joined([{kind, a}, {kind, b} | rest]) when kind in [:waits, :starts],
+    do: joined([{kind, a ++ b} | rest])
+
+  defp joined([step | rest]), do: [step | joined(rest)]
+  defp joined([]), do: []
 
   defp marked?(node), do: is_map_key(node, "parallel") or is_map_key(node, "waits_for")
 

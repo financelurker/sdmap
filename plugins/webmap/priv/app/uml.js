@@ -968,7 +968,8 @@
   // the caller) and steps. `behaviours` holds the bean's own behaviours;
   // `bare` leaves out what intercepts the methods in `starts`. `spans` are
   // the frames round steps, each after those it is in: the first and the
-  // last step, how many frames it is in and has inside, and `ring`.
+  // last step, how many frames it is in and has inside, and `ring`, or
+  // `part` for a part of a `par` fragment.
   // `missing` are the methods of frames whose calls are not loaded.
   function flowModel(starts, own, behaviours, bare) {
     var lanes = [own], steps = [], more = false, complete = true, spans = [], missing = [];
@@ -988,7 +989,10 @@
     // for such code, what runs where it goes on (`proceed`).
     function follow(method, depth, cls, run) {
       var list = calls(method, cls);
-      if (list === null) { complete = false; return; }
+      if (list === null) complete = false;
+      else walk(list, method, depth, run);
+    }
+    function walk(list, method, depth, run) {
       for (var i = 0; i < list.length && !more; i++) {
         var c = list[i];
         // A dispatched call: an alt fragment, a row that names the called
@@ -1023,6 +1027,10 @@
           if (ms.length && rest > 0) push({ kind: "note", to: own, text: "… " + rest + " more methods" });
           continue;
         }
+        // Code that runs in parallel, a part each with what it is.
+        if (c[0] === "par") { parallel(c[1], method, depth, run); continue; }
+        // What the method waits for (see `SdmapUml.Sequence`).
+        if (c[0] === "note") { push({ kind: "note", to: own, text: c[1] }); continue; }
         // Calls that only prepare a message: one step on the caller's lane.
         if (c[0] === "prepare") { push({ kind: "prepare", to: own, text: c[1] }); continue; }
         // A request (see SdmapWebmap.Uml): a message to the lane of its
@@ -1068,6 +1076,26 @@
         add();
       }
     }
+    // The parts of a `par` fragment, each a span with its text (`part`);
+    // those without steps are left out.
+    function parallel(parts, method, depth, run) {
+      var shown = [], up = 1;
+      parts.forEach(function (part) {
+        var span = { a: steps.length, part: part[0], level: 0, up: 1 }, at = spans.length;
+        spans.push(span);
+        walk(part[1], method, depth, run);
+        span.b = steps.length - 1;
+        if (span.b < span.a) { spans.length = at; return; }
+        nest(span, at + 1);
+        up = Math.max(up, span.up);
+        shown.push(span);
+      });
+      shown.forEach(function (span, i) { span.up = up; span.first = !i; span.last = i === shown.length - 1; });
+    }
+    // Puts the spans from `from` on into `span`.
+    function nest(span, from) {
+      for (var i = from; i < spans.length; i++) { spans[i].level++; span.up = Math.max(span.up, spans[i].up + 1); }
+    }
     // The methods of a frame's code that have steps to show, those before
     // what it frames or (`i` 4) after it. Code that is followed already is
     // not followed again: it may intercept what it calls itself.
@@ -1093,7 +1121,7 @@
         stepsOf(rings[0], inside, 4).forEach(function (m) { code(m, inside, function () {}); });
       });
       span.b = steps.length - 1;
-      for (var i = last; i < spans.length; i++) { spans[i].level++; span.up = Math.max(span.up, spans[i].up + 1); }
+      nest(span, last);
       function wrap(list, then) {
         if (!list.length) then();
         else code(list[0], inside, function () { wrap(list.slice(1), then); });
@@ -1184,7 +1212,7 @@
     // step, with the frames it has inside (`top`, `bottom`).
     var pre = {}, post = {}, edge = 0;
     for (var q = m.spans.length - 1; q >= 0; q--) {
-      var sp = m.spans[q], room = ringRoom(sp.ring);
+      var sp = m.spans[q], room = spanRoom(sp);
       edge = Math.max(edge, sp.up * room.side);
       sp.top = pre[sp.a] = (pre[sp.a] || 0) + room.top;
       sp.bottom = post[sp.b] = (post[sp.b] || 0) + room.bottom;
@@ -1319,6 +1347,27 @@
     }
   }
 
+  // The room that a span takes beside, above and below its steps.
+  function spanRoom(sp) {
+    var p = metrics.padding;
+    return sp.ring ? ringRoom(sp.ring) : { side: p, top: metrics.line_height + p / 2, bottom: p / 2 };
+  }
+
+  // A part of a `par` fragment in `box`: the fragment's frame, open where
+  // it goes on in another section, a dashed line before each part but the
+  // first, and what the part is.
+  function parallelPart(sp, box, starts, ends, g, showText) {
+    var p = metrics.padding, x = box[0], y = box[1], r = x + box[2], b = y + box[3];
+    var sides = [[x, y, x, b], [r, y, r, b]];
+    if (starts && sp.first) sides.push([x, y, r, y]);
+    if (ends && sp.last) sides.push([x, b, r, b]);
+    D.poly("path", g, sides, { "class": "flow-par" });
+    if (!starts) return;
+    if (!sp.first) D.poly("line", g, [x, y, r, y], { "class": "flow-alt-sep" });
+    if (showText) D.text({ x: x + p / 2, y: y + metrics.font_size, "class": "line " + (sp.first ? "flow-alt-text" : "flow-alt-guard") }, g,
+      (sp.first ? "par " : "") + "[" + sp.part + "]", Math.floor((box[2] - p) / metrics.char_width));
+  }
+
   // The frames round steps (see flowModel), such as those round the whole
   // flow of a method, in section `s`: beside the lanes, from above the
   // first step they frame to below the last. A frame that goes on in
@@ -1328,10 +1377,12 @@
     var s0 = s * FLOW_SECTION, s1 = Math.min(m.steps.length, s0 + FLOW_SECTION) - 1;
     m.spans.forEach(function (sp) {
       if (sp.b < s0 || sp.a > s1) return;
-      var side = sp.up * ringRoom(sp.ring).side;
+      var side = sp.up * spanRoom(sp).side;
       var top = sp.a >= s0 ? z.bands[s][sp.a - s0][0] - sp.top : z.title + z.head + (sp.level + 1) * p / 2;
       var bottom = sp.b <= s1 ? z.bands[s][sp.b - s0][1] + sp.bottom : z.h - sp.level * p / 2;
-      drawRings([{ a: sp.ring, box: [ox - side, top, z.laneW + 2 * side, bottom - top] }], g, showText && sp.a >= s0, null);
+      var box = [ox - side, top, z.laneW + 2 * side, bottom - top];
+      if (sp.ring) drawRings([{ a: sp.ring, box: box }], g, showText && sp.a >= s0, null);
+      else parallelPart(sp, box, sp.a >= s0, sp.b <= s1, g, showText);
     });
   }
 

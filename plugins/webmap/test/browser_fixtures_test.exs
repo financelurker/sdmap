@@ -156,6 +156,11 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     write(Path.join(dir, "creations"), "Creations", elements, links)
   end
 
+  test "writes a map of a bean that runs code in parallel", %{dir: dir} do
+    {elements, links} = parallel_map()
+    write(Path.join(dir, "parallel"), "Parallel", elements, links)
+  end
+
   test "writes the shop app, with entities, tables and projections", %{dir: dir} do
     {elements, links} = sample_app(@shop_goldens)
     write(Path.join(dir, "shop"), "Shop", elements, links)
@@ -534,6 +539,55 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   # Billing/Charge, which carries the Invoice out and a Receipt back.
   # BillingServer.handle() serves Billing/Charge: the Invoice comes in, the
   # Receipt goes out.
+  # OfferService.offer() looks up price and stock in parallel, counts the
+  # offer meanwhile, waits for both and stores the offer.
+  defp parallel_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "shop 1.0")
+    package = Element.new("namespace", "app", "com.shop", parent: artifact.id, layers: ["java"])
+    offers = fixture_class(package, "OfferService", [])
+    [prices, stock, store] = for n <- ~w(Prices Stock Offers), do: fixture_class(package, n, [])
+    classes = [offers, prices, stock, store]
+
+    beans =
+      for {c, s} <- Enum.zip(classes, ~w(service repository repository repository)),
+          do: fixture_bean(artifact, c, s)
+
+    called = [
+      fixture_method(prices, "price()", "public"),
+      fixture_method(stock, "count()", "public"),
+      fixture_method(store, "next()", "public"),
+      fixture_method(store, "save()", "public")
+    ]
+
+    [price, count, next, save] = Enum.map(called, & &1.key)
+    start = "java.util.concurrent.ExecutorService#submit()"
+    submit = &Map.merge(call_node(start, &1), %{"parallel" => true, "from" => [%{"node" => &2}]})
+    wait = Map.put(call_node("java.util.concurrent.Future#get()", 15), "waits_for", [2, 4])
+
+    offer =
+      fixture_method(offers, "offer()", "public", %{
+        "control_flow" =>
+          flow([
+            Map.put(call_node(price, 12), "lambda", true),
+            submit.(12, 1),
+            Map.put(call_node(count, 13), "lambda", true),
+            submit.(13, 3),
+            call_node(next, 14),
+            wait,
+            call_node(save, 16)
+          ])
+      })
+
+    links =
+      for(
+        {m, i} <- Enum.with_index(called),
+        do: Link.new("calls", offer.id, m.id, %{"order" => i})
+      ) ++
+        for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
+
+    {[artifact, package, offer] ++ called ++ classes ++ beans, links}
+  end
+
   defp messages_map do
     artifact = Element.new("artifact", "app", "artifact", name: "billing 1.0")
     package = Element.new("namespace", "app", "com.clinic", parent: artifact.id, layers: ["java"])

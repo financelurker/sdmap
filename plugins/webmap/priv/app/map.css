@@ -141,7 +141,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml text.flow-note-text, #uml-deep text.flow-note-text { fill: #4d2d00; }
 #uml .flow-prepare, #uml-deep .flow-prepare { fill: #eef6ff; stroke: #0969da; stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
 #uml text.flow-prepare-text, #uml-deep text.flow-prepare-text { fill: #0a3069; }
-#uml .flow-alt, #uml-deep .flow-alt { fill: none; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml .flow-alt, #uml-deep .flow-alt, #uml .flow-par, #uml-deep .flow-par { fill: none; stroke: #8c959f; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml .flow-alt-sep, #uml-deep .flow-alt-sep { stroke: #8c959f; stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
 #uml text.flow-alt-text, #uml-deep text.flow-alt-text { font-weight: 700; }
 #uml text.flow-alt-guard, #uml-deep text.flow-alt-guard { fill: #59636e; }
