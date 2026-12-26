@@ -10,9 +10,11 @@ Software Documentation Map plugins that read aspects: Spring AOP now,
 AspectJ weaving later. `SdmapAspectJ.Pointcut` reads an expression such as
 `execution(* com.shop..*Service.*(..)) && !bean(*Admin*)` and checks it
 against the execution of a method: `:yes`, `:no`, `:maybe` (the outcome
-depends on the run, as for `args`, `this` or `target`) or `{:unresolved,
-reason}` (`cflow`, `if()`, designators that Spring AOP does not support,
-unknown or cyclic named pointcuts). It never guesses.
+depends on the run, as `args(String)` for an `Object`), `{:maybe, reason}`
+or `{:unresolved, reason}` (a part such as an unknown named pointcut
+cannot be decided, and the rest limits what is selected, or not). It never
+guesses. `SdmapAspectJ.TypePattern` reads the type patterns in it, such as
+`@Service com.shop..*+`; the caller tells what it knows about types.
 
 Details are in the [README](README.md), the rules for the whole repository
 in the [root `AGENTS.md`](../../AGENTS.md).

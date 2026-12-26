@@ -14,6 +14,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The links of `@Aspect` advice follow what Spring 7 was measured to run for
+  315 pointcuts. New are among others `!`, `&&`, `||` and annotations inside
+  type patterns, `throws`, type arguments, annotation values, `args(Number)`
+  for an `Integer`, named pointcuts, abstract pointcuts and advice of a
+  super class, aspects that `@Import` makes beans, and nested classes.
+- `this`, `target`, `@target` and `args` give sure links where the classes
+  decide, and heuristic ones where the run does, such as `args(String)` for
+  an `Object` parameter. Before, the first were heuristic and the second
+  missing. If every method of a class is possible, one heuristic link goes
+  to the class.
+- A pointcut that names an unknown one is linked as possible where the rest
+  of it matches, and one with `cflow`, `if()` or another designator that
+  Spring AOP does not support links nothing: Spring never runs the advice.
+- A class that `@Import` names is a bean, and the bean of a nested class has
+  Spring's name (`orderService.Part` instead of `part`).
 - The class of a published event and an entity's object are found up to 20
   callers up instead of five.
 - The SQL that a method reference gets

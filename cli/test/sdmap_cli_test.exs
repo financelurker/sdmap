@@ -983,7 +983,7 @@ defmodule SdmapCliTest do
     assert {0, text, _} = run(diagram ++ ["--config", config])
 
     assert text =~
-             ~r/rect .*\n  Note over p1,p3: TracingInterceptor.interceptCall around\n  p1->>p2: interceptCall/
+             ~r/rect .*\n  Note over p1,p3: TracingInterceptor.interceptCall #40;possible#41; around\n  p1->>p2: interceptCall/
 
     assert text =~ "  p1->>p3: OrderService/GetOrder\n  end"
 

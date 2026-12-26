@@ -4,12 +4,12 @@
 defmodule SdmapAspectJ.Pointcut do
   @moduledoc """
   AspectJ pointcut expressions, as Spring AOP reads them: `parse/1` reads
-  an expression into a tree, `match/3` checks it against the execution of
+  an expression into a tree, `match/2` checks it against the execution of
   a method (a join point), `print/1` writes a tree back.
 
   Supported designators:
 
-    * `execution(modifiers? annotations? return-type declaring-type?.name(params) throws?)`
+    * `execution(annotations? modifiers? return-type declaring-type?.name(params) throws?)`
     * `within(type)`
     * `@annotation(type)`, `@within(type)`, `@target(type)`
     * `bean(name)`
@@ -18,25 +18,32 @@ defmodule SdmapAspectJ.Pointcut do
       `com.shop.Pointcuts.audited(audited)`
     * `&&`, `||`, `!` (also `and`, `or`, `not`) and parentheses
 
-  Type patterns use `*` (any part of a name), `..` (any packages) and
-  `+` (the type or its sub-types); generics are ignored. A type in
+  Types are patterns, see `SdmapAspectJ.TypePattern`. A type in
   `@annotation`, `this`, `args` and the like may be the name of a
   parameter of the advice, which `bindings` resolves to its type.
 
-  `match/3` gives `:yes`, `:no`, `:maybe` or `{:unresolved, reason}`:
+  To match, `prepare/2` readies a pointcut once, `on_class/4` reduces it
+  to what a class leaves open, and `match/2` decides for a method that the
+  class declares:
 
-    * `:maybe` where the outcome depends on the run: `this`, `target`,
-      `args`, `@target` and `@args` are checked against the declared
-      types only.
-    * `{:unresolved, reason}` for what cannot be decided without
-      guessing: `cflow`, `cflowbelow` and `if()` depend on the call
-      path; `call`, `get`, `set`, `handler`, `initialization` and other
-      AspectJ designators are not supported by Spring AOP; a named
-      pointcut that `resolve` does not know; and references in a cycle.
+    * `:yes`, `:no`
+    * `:maybe` where the outcome depends on the run (an argument that may
+      have the type) or on what the caller does not know.
+    * `{:maybe, reason}` where a part cannot be decided, such as a named
+      pointcut that `resolve` does not know, but another part limits what
+      is selected.
+    * `{:unresolved, reason}` where nothing limits it.
+
+  `unsupported/1` names the designators that Spring AOP does not support:
+  `cflow`, `cflowbelow`, `if`, `call`, `get`, `set`, `handler`,
+  `initialization` and other AspectJ designators. Spring never runs an
+  advice whose pointcut has one.
 
   The input is untrusted and only parsed, never executed: an expression
   is at most #{4096} bytes long and nests at most #{32} levels deep.
   """
+
+  alias SdmapAspectJ.TypePattern
 
   @max_length 4096
   @max_depth 32
@@ -44,7 +51,10 @@ defmodule SdmapAspectJ.Pointcut do
   @runtime ~w(cflow cflowbelow if)
   @aspectj_only ~w(call get set handler initialization preinitialization staticinitialization
                    adviceexecution withincode lock unlock)
-  @primitives ~w(boolean byte char short int long float double void)
+  @max_parts 10_000
+  @above_arrays ~w(java.lang.Object java.lang.Cloneable java.io.Serializable)
+  @modifiers ~w(public protected private static final synchronized native abstract
+                default strictfp)
 
   @typedoc "A pointcut, as `parse/1` reads it."
   @type t ::
@@ -52,63 +62,80 @@ defmodule SdmapAspectJ.Pointcut do
           | {:or, t(), t()}
           | {:not, t()}
           | {:execution, signature()}
-          | {:within, String.t()}
-          | {:at_annotation, String.t()}
-          | {:at_within, String.t()}
-          | {:at_target, String.t()}
-          | {:at_args, [String.t()]}
+          | {:within, TypePattern.t()}
+          | {:at_annotation, TypePattern.t()}
+          | {:at_within, TypePattern.t()}
+          | {:at_target, TypePattern.t()}
+          | {:at_args, [param()]}
           | {:bean, String.t()}
-          | {:this, String.t()}
-          | {:target, String.t()}
-          | {:args, [String.t()]}
+          | {:this, TypePattern.t()}
+          | {:target, TypePattern.t()}
+          | {:args, [param()]}
           | {:ref, String.t(), [String.t()]}
           | {:unsupported, String.t()}
 
-  @typedoc "The method pattern of `execution`."
-  @type signature :: %{
-          annotations: [String.t()],
-          modifiers: [String.t()],
-          returns: String.t(),
-          declaring: String.t() | nil,
-          name: String.t(),
-          params: [String.t()]
-        }
-
   @typedoc """
-  The execution of a method: its class with the names of its super-types
-  (the class itself included), name, parameter and return types,
-  modifiers, the annotation types of the method and of the class, and the
-  bean name, if any. Types are fully qualified, arrays end in `[]`.
+  A parameter: `:any` for `..`, a type, or a type with annotations of the
+  parameter itself, as in `@Valid (*)`.
   """
-  @type join_point :: %{
-          class: String.t(),
-          supertypes: [String.t()],
-          method: String.t(),
-          parameters: [String.t()],
-          returns: String.t(),
-          modifiers: [String.t()],
-          annotations: [String.t()],
-          class_annotations: [String.t()],
-          bean: String.t() | nil
+  @type param :: :any | TypePattern.t() | {:param, [TypePattern.annotation()], TypePattern.t()}
+
+  @typedoc "The method pattern of `execution`; a modifier has whether it is negated."
+  @type signature :: %{
+          annotations: [TypePattern.annotation()],
+          modifiers: [{boolean(), String.t()}],
+          returns: TypePattern.t(),
+          declaring: TypePattern.t() | nil,
+          name: String.t(),
+          params: [param()],
+          throws: [TypePattern.t()]
         }
 
-  @typedoc "The outcome of `match/3`."
-  @type outcome :: :yes | :no | :maybe | {:unresolved, String.t()}
+  @typedoc """
+  A method that a class declares: name, parameter and return types,
+  modifiers, and annotations (`type` and `values`) of the method. Types
+  are fully qualified, with type arguments if they have any, arrays end in
+  `[]`. Optional: `parameter_annotations`, a list for each parameter, and
+  `throws`, the types it declares to throw (not known if left out).
+  """
+  @type method :: %{
+          required(:name) => String.t(),
+          required(:parameters) => [String.t()],
+          required(:returns) => String.t(),
+          required(:modifiers) => [String.t()],
+          required(:annotations) => [map()],
+          optional(:parameter_annotations) => [[map()]],
+          optional(:throws) => [String.t()] | nil
+        }
+
+  @typedoc "A method that `method/1` readied for `match/2`."
+  @opaque prepared_method :: map()
+
+  @typedoc "A pointcut that `prepare/2` or `on_class/4` made."
+  @opaque prepared :: %{tree: term(), limited: boolean(), class: map() | nil}
+
+  @typedoc "The outcome of `match/2`."
+  @type outcome :: :yes | :no | :maybe | {:maybe, String.t()} | {:unresolved, String.t()}
 
   @typedoc """
-  Options of `match/3`:
+  Where an expression stands:
 
     * `bindings`: the parameters of the advice or named pointcut, by
-      name, as types
+      name, as types; `nil` if their names are not known
     * `package`: the package of the aspect, for simple type names
-    * `resolve`: a function from the name of a named pointcut and its
-      number of arguments to `{:ok, pointcut, bindings, package}` or
-      `:error`
+    * `scope`: what `resolve` needs to know to find a named pointcut
   """
-  @type option ::
-          {:bindings, %{String.t() => String.t()}}
-          | {:package, String.t()}
-          | {:resolve, (String.t(), non_neg_integer() -> {:ok, t(), map(), String.t()} | :error)}
+  @type scope :: %{
+          optional(:bindings) => %{String.t() => String.t()} | nil,
+          optional(:package) => String.t() | nil,
+          optional(:scope) => term()
+        }
+
+  @typedoc """
+  Finds a named pointcut by the `scope` of the expression that names it,
+  its name and its number of arguments.
+  """
+  @type resolve :: (term(), String.t(), non_neg_integer() -> {:ok, t(), scope()} | :error)
 
   ## Parsing
 
@@ -119,8 +146,8 @@ defmodule SdmapAspectJ.Pointcut do
       {:ok,
        {:and,
         {:execution,
-         %{annotations: [], modifiers: [], returns: "*", declaring: "com.shop..*",
-           name: "*", params: [".."]}},
+         %{annotations: [], modifiers: [], returns: {:type, "*", nil, false, ""},
+           declaring: {:type, "com.shop..*", nil, false, ""}, name: "*", params: [:any], throws: []}},
         {:not, {:bean, "*Admin*"}}}}
 
       iex> SdmapAspectJ.Pointcut.parse("within(com.shop..*) ||")
@@ -260,9 +287,10 @@ defmodule SdmapAspectJ.Pointcut do
   defp primitive("@target", text), do: type_argument(:at_target, text)
   defp primitive("this", text), do: type_argument(:this, text)
   defp primitive("target", text), do: type_argument(:target, text)
-  defp primitive("bean", text), do: type_argument(:bean, text)
-  defp primitive("args", text), do: {:ok, {:args, list(text)}}
-  defp primitive("@args", text), do: {:ok, {:at_args, list(text)}}
+  defp primitive("bean", ""), do: {:error, "bean takes one name"}
+  defp primitive("bean", text), do: {:ok, {:bean, text}}
+  defp primitive("args", text), do: types(:args, text)
+  defp primitive("@args", text), do: types(:at_args, text)
 
   defp primitive(name, _text) when name in @runtime or name in @aspectj_only,
     do: {:ok, {:unsupported, name}}
@@ -272,111 +300,146 @@ defmodule SdmapAspectJ.Pointcut do
   defp primitive(name, text) do
     if String.contains?(name, "*") or String.ends_with?(name, "."),
       do: {:error, "unknown designator #{name}"},
-      else: {:ok, {:ref, name, list(text)}}
+      else: {:ok, {:ref, name, text |> String.split(",", trim: true) |> Enum.map(&String.trim/1)}}
   end
 
   defp type_argument(tag, text) do
-    if text == "" or String.contains?(text, ","),
-      do: {:error, "#{tag_name(tag)} takes one type"},
-      else: {:ok, {tag, text}}
+    with {:ok, [_ | _] = tokens} <- TypePattern.tokenize(text),
+         {:ok, type, rest} when rest == [] or hd(rest) == :comma <- TypePattern.any(tokens, 0) do
+      if rest == [], do: {:ok, {tag, type}}, else: one_type(tag)
+    else
+      {:ok, []} ->
+        one_type(tag)
+
+      {:ok, _, [token | _]} ->
+        {:error, "unexpected #{TypePattern.describe(token)} in #{tag_name(tag)}"}
+
+      {:error, reason} ->
+        {:error, "#{reason} in #{tag_name(tag)}"}
+    end
   end
+
+  defp one_type(tag), do: {:error, "#{tag_name(tag)} takes one type"}
 
   defp tag_name(tag), do: tag |> Atom.to_string() |> String.replace("at_", "@")
 
-  # A list separated by commas at the top level; empty for "".
-  defp list(""), do: []
-
-  defp list(text) do
-    text
-    |> split_top(",")
-    |> Enum.map(&String.trim/1)
+  defp types(tag, text) do
+    with {:ok, tokens} <- TypePattern.tokenize(text),
+         {:ok, params, []} <- params(tokens ++ [:close], []) do
+      {:ok, {tag, params}}
+    else
+      {:ok, _, _} -> {:error, "unexpected ) in #{tag_name(tag)}"}
+      {:error, reason} -> {:error, "#{reason} in #{tag_name(tag)}"}
+    end
   end
 
-  defp split_top(text, sep) do
-    {parts, current, _depth} =
-      text
-      |> String.graphemes()
-      |> Enum.reduce({[], "", 0}, fn
-        c, {parts, current, 0} when c == sep -> {[current | parts], "", 0}
-        c, {parts, current, d} when c in ["(", "<"] -> {parts, current <> c, d + 1}
-        c, {parts, current, d} when c in [")", ">"] -> {parts, current <> c, max(d - 1, 0)}
-        c, {parts, current, d} -> {parts, current <> c, d}
-      end)
+  # Parameters up to the closing parenthesis.
+  defp params([:close | rest], []), do: {:ok, [], rest}
 
-    Enum.reverse([current | parts])
+  defp params(tokens, acc) do
+    case param(tokens) do
+      {:ok, param, [:comma | rest]} -> params(rest, [param | acc])
+      {:ok, param, [:close | rest]} -> {:ok, Enum.reverse([param | acc]), rest}
+      {:ok, _, [token | _]} -> {:error, "unexpected #{TypePattern.describe(token)}"}
+      {:ok, _, []} -> {:error, "missing )"}
+      error -> error
+    end
+  end
+
+  defp param([{:word, ".."} | rest]), do: {:ok, :any, rest}
+
+  # `@A (*)` is about the parameter, `(@A *)` and `@A *` about its type.
+  defp param(tokens) do
+    case TypePattern.annotations(tokens, 0) do
+      {:ok, [_ | _] = annotations, [:open | _] = rest} ->
+        with {:ok, type, rest} <- TypePattern.one(rest, 0),
+             do: {:ok, {:param, annotations, type}, rest}
+
+      _ ->
+        TypePattern.any(tokens, 0)
+    end
   end
 
   # execution(annotations? modifiers? return-type declaring.name(params) throws?)
   defp signature(text) do
-    text = text |> strip_throws() |> String.trim()
-
-    with {:ok, head, params} <- split_params(text),
-         [_ | _] = words <- String.split(head),
-         {annotations, words} = Enum.split_while(words, &String.starts_with?(&1, "@")),
-         {modifiers, words} = Enum.split_while(words, &modifier?/1),
-         [returns, qualified] <- words do
-      {declaring, name} = split_name(qualified)
-
+    with {:ok, tokens} <- TypePattern.tokenize(text),
+         {:ok, annotations, rest} <- TypePattern.annotations(tokens, 0),
+         {modifiers, rest} = modifiers(rest, []),
+         {:ok, returns, rest} <- TypePattern.one(rest, 0),
+         {:ok, declaring, rest} <- TypePattern.one(rest, 0),
+         {:ok, declaring, name, rest} <- method_name(declaring, rest),
+         {:params, [:open | rest]} <- {:params, rest},
+         {:ok, params, rest} <- params(rest, []),
+         {:ok, throws} <- throws(rest) do
       {:ok,
        {:execution,
         %{
-          annotations: Enum.map(annotations, &String.trim_leading(&1, "@")),
+          annotations: annotations,
           modifiers: modifiers,
           returns: returns,
           declaring: declaring,
           name: name,
-          params: list(params)
+          params: params,
+          throws: throws
         }}}
     else
-      {:error, _} = error -> error
+      {:params, _} -> {:error, "missing parameters in #{inspect(text)}"}
       _ -> {:error, "cannot read the method pattern #{inspect(text)}"}
     end
   end
 
-  defp strip_throws(text) do
-    case String.split(text, ~r/\)\s+throws\s/, parts: 2) do
-      [head, _throws] -> head <> ")"
-      [text] -> text
-    end
+  defp modifiers([:not, {:word, word} | rest], acc) when word in @modifiers,
+    do: modifiers(rest, [{true, word} | acc])
+
+  defp modifiers([{:word, word} | rest], acc) when word in @modifiers,
+    do: modifiers(rest, [{false, word} | acc])
+
+  defp modifiers(rest, acc), do: {Enum.reverse(acc), rest}
+
+  # The name follows a declaring type such as `a.B+` or `(a.B || a.C)`, or
+  # is the last part of its name.
+  defp method_name(declaring, [{:word, "." <> name} | rest]) do
+    if name == "" or String.contains?(name, "."),
+      do: {:error, "no name"},
+      else: {:ok, declaring, name, rest}
   end
 
-  defp split_params(text) do
-    if String.ends_with?(text, ")") do
-      case :binary.match(text, "(") do
-        {i, 1} ->
-          head = binary_part(text, 0, i)
-          params = binary_part(text, i + 1, byte_size(text) - i - 2)
-          {:ok, String.trim(head), params}
-
-        :nomatch ->
-          {:error, "missing parameters in #{inspect(text)}"}
-      end
-    else
-      {:error, "missing parameters in #{inspect(text)}"}
-    end
+  defp method_name(declaring, rest) do
+    with {declaring, name} <- split_name(declaring), do: {:ok, declaring, name, rest}
   end
-
-  defp modifier?(word),
-    do:
-      String.trim_leading(word, "!") in ~w(public protected private static final synchronized native abstract)
 
   # "com.shop..*Service.find*" → {"com.shop..*Service", "find*"};
-  # "com.shop..*" → {"com.shop..*", "*"}; "find*" → {nil, "find*"}.
-  defp split_name(qualified) do
-    case :binary.matches(qualified, ".") do
-      [] ->
-        {nil, qualified}
+  # "com.shop..find" → {"com.shop..*", "find"}; "find*" → {nil, "find*"}.
+  defp split_name({:type, qualified, nil, false, ""}) do
+    case Regex.run(~r/\A(.*)\.([^.]+)\z/s, qualified) do
+      [_, declaring, name] ->
+        declaring = if String.ends_with?(declaring, "."), do: declaring <> ".*", else: declaring
+        {{:type, declaring, nil, false, ""}, name}
 
-      matches ->
-        {i, 1} = List.last(matches)
-        declaring = binary_part(qualified, 0, i)
-        name = binary_part(qualified, i + 1, byte_size(qualified) - i - 1)
-
-        if String.ends_with?(declaring, "."),
-          do: {declaring <> "." <> name, "*"},
-          else: {declaring, name}
+      nil ->
+        if String.contains?(qualified, "."), do: {:error, "no name"}, else: {nil, qualified}
     end
   end
+
+  defp split_name({:not, type}) do
+    case split_name(type) do
+      {{:type, _, _, _, _} = declaring, name} -> {{:not, declaring}, name}
+      _ -> {:error, "no name"}
+    end
+  end
+
+  defp split_name(_), do: {:error, "no name"}
+
+  defp throws([]), do: {:ok, []}
+
+  defp throws([{:word, "throws"} | rest]) do
+    case params(rest ++ [:close], []) do
+      {:ok, [_ | _] = throws, []} -> {:ok, throws}
+      _ -> {:error, "throws"}
+    end
+  end
+
+  defp throws(_), do: {:error, "throws"}
 
   ## Printing
 
@@ -392,11 +455,12 @@ defmodule SdmapAspectJ.Pointcut do
   def print({:or, a, b}), do: "#{group(a, :or)} || #{right(b, :or)}"
   def print({:not, a}), do: "!" <> group(a, :not)
   def print({:execution, s}), do: "execution(#{print_signature(s)})"
-  def print({:args, list}), do: "args(#{Enum.join(list, ", ")})"
-  def print({:at_args, list}), do: "@args(#{Enum.join(list, ", ")})"
+  def print({:args, list}), do: "args(#{print_params(list)})"
+  def print({:at_args, list}), do: "@args(#{print_params(list)})"
   def print({:ref, name, args}), do: "#{name}(#{Enum.join(args, ", ")})"
   def print({:unsupported, name}), do: "#{name}()"
-  def print({tag, text}), do: "#{tag_name(tag)}(#{text})"
+  def print({:bean, name}), do: "bean(#{name})"
+  def print({tag, type}), do: "#{tag_name(tag)}(#{TypePattern.print(type)})"
 
   # Operators group from the left: a right operand of the same operator
   # needs parentheses.
@@ -410,226 +474,603 @@ defmodule SdmapAspectJ.Pointcut do
   defp group(p, _parent), do: print(p)
 
   defp print_signature(s) do
-    qualified =
-      cond do
-        s.declaring == nil -> s.name
-        s.name == "*" and String.ends_with?(s.declaring, "..*") -> s.declaring
-        true -> s.declaring <> "." <> s.name
-      end
+    declaring = if s.declaring, do: TypePattern.operand(s.declaring) <> ".", else: ""
 
-    (Enum.map(s.annotations, &("@" <> &1)) ++
-       s.modifiers ++ [s.returns, "#{qualified}(#{Enum.join(s.params, ", ")})"])
+    annotations =
+      if s.annotations == [], do: [], else: [TypePattern.print_annotations(s.annotations)]
+
+    modifiers = for {negated, m} <- s.modifiers, do: if(negated, do: "!" <> m, else: m)
+    throws = if s.throws == [], do: [], else: ["throws " <> print_params(s.throws)]
+
+    (annotations ++
+       modifiers ++
+       [TypePattern.operand(s.returns), "#{declaring}#{s.name}(#{print_params(s.params)})"] ++
+       throws)
     |> Enum.join(" ")
   end
 
-  ## Matching
+  defp print_params(list), do: Enum.map_join(list, ", ", &print_param/1)
+
+  defp print_param(:any), do: ".."
+  defp print_param({:annotated, _, _} = type), do: "(#{TypePattern.print(type)})"
+
+  defp print_param({:param, annotations, type}),
+    do: "#{TypePattern.print_annotations(annotations)} (#{TypePattern.print(type)})"
+
+  defp print_param(type), do: TypePattern.print(type)
+
+  ## Preparing
 
   @doc """
-  Whether the pointcut selects the execution of a method (see
-  `t:join_point/0` and `t:option/0`).
-
-      iex> {:ok, p} = SdmapAspectJ.Pointcut.parse("execution(public * com.shop..*Service.*(..))")
-      iex> jp = %{class: "com.shop.order.OrderService", supertypes: ["com.shop.order.OrderService"],
-      ...>   method: "place", parameters: ["java.lang.String"], returns: "void",
-      ...>   modifiers: ["public"], annotations: [], class_annotations: [], bean: "orderService"}
-      iex> SdmapAspectJ.Pointcut.match(p, jp)
-      :yes
-      iex> {:ok, q} = SdmapAspectJ.Pointcut.parse("args(String) && cflow(execution(* *(..)))")
-      iex> SdmapAspectJ.Pointcut.match(q, jp)
-      {:unresolved, "cflow"}
+  Readies a pointcut for matching: takes in named pointcuts and
+  parameters. `scope` tells where the expression stands, `resolve` finds
+  named pointcuts.
   """
-  @spec match(t(), join_point(), [option()]) :: outcome()
-  def match(pointcut, join_point, opts \\ []) do
-    ctx = %{
-      jp: join_point,
-      bindings: Keyword.get(opts, :bindings, %{}),
-      package: Keyword.get(opts, :package),
-      resolve: Keyword.get(opts, :resolve, fn _, _ -> :error end),
-      stack: []
-    }
-
-    eval(pointcut, ctx)
+  @spec prepare(t(), scope(), resolve()) :: prepared()
+  def prepare(pointcut, scope \\ %{}, resolve \\ fn _, _, _ -> :error end) do
+    {tree, _parts} = ready(pointcut, scope, %{resolve: resolve, stack: []}, 0)
+    %{tree: tree, limited: limited?(tree), class: nil}
   end
 
-  defp eval({:and, a, b}, ctx), do: both(eval(a, ctx), eval(b, ctx))
-  defp eval({:or, a, b}, ctx), do: either(eval(a, ctx), eval(b, ctx))
-  defp eval({:not, a}, ctx), do: negate(eval(a, ctx))
-  defp eval({:execution, s}, ctx), do: execution(s, ctx)
-  defp eval({:within, t}, ctx), do: yes_no(type?(t, ctx.jp.class, ctx))
-  defp eval({:at_annotation, t}, ctx), do: yes_no(annotated?(t, ctx.jp.annotations, ctx))
-  defp eval({:at_within, t}, ctx), do: yes_no(annotated?(t, ctx.jp.class_annotations, ctx))
-  defp eval({:bean, name}, ctx), do: yes_no(ctx.jp.bean != nil and glob?(name, ctx.jp.bean))
+  @doc "The designators of a pointcut that Spring AOP does not support, sorted."
+  @spec unsupported(prepared()) :: [String.t()]
+  def unsupported(prepared) do
+    for({:open, :unsupported, name} <- leaves(prepared.tree), uniq: true, do: name) |> Enum.sort()
+  end
 
-  defp eval({:at_target, t}, ctx),
-    do: maybe_no(annotated?(t, ctx.jp.class_annotations, ctx))
+  @doc "Whether a pointcut asks for a bean name (`:bean`) or for declared exceptions (`:throws`)."
+  @spec uses?(prepared(), :bean | :throws) :: boolean()
+  def uses?(prepared, :bean), do: Enum.any?(leaves(prepared.tree), &match?({:bean, _}, &1))
 
-  defp eval({tag, t}, ctx) when tag in [:this, :target],
-    do: maybe_no(Enum.any?(ctx.jp.supertypes, &type?(t, &1, ctx)))
+  def uses?(prepared, :throws),
+    do: Enum.any?(leaves(prepared.tree), &match?({:execution, %{throws: [_ | _]}}, &1))
 
-  defp eval({:args, patterns}, ctx), do: maybe_no(params?(patterns, ctx.jp.parameters, ctx))
+  defp leaves({op, a, b}) when op in [:and, :or], do: leaves(a) ++ leaves(b)
+  defp leaves({:not, a}), do: leaves(a)
+  defp leaves(leaf), do: [leaf]
 
-  defp eval({:at_args, patterns}, ctx),
-    do: maybe_no(params?(Enum.map(patterns, &at_args_pattern/1), ctx.jp.parameters, ctx))
+  # Counts the parts: named pointcuts that use others twice would grow
+  # without bound.
+  defp ready(_pointcut, _scope, _ctx, parts) when parts >= @max_parts,
+    do: {{:open, :unknown, "more than #{@max_parts} parts"}, parts}
 
-  defp eval({:unsupported, name}, _ctx), do: {:unresolved, name}
-  defp eval({:ref, name, args}, ctx), do: reference(name, args, ctx)
+  defp ready({op, a, b}, scope, ctx, parts) when op in [:and, :or] do
+    {a, parts} = ready(a, scope, ctx, parts + 1)
+    {b, parts} = ready(b, scope, ctx, parts)
+    {{op, a, b}, parts}
+  end
 
-  defp at_args_pattern(".."), do: ".."
-  defp at_args_pattern(_), do: "*"
+  defp ready({:not, a}, scope, ctx, parts) do
+    {a, parts} = ready(a, scope, ctx, parts + 1)
+    {{:not, a}, parts}
+  end
 
-  defp reference(name, args, ctx) do
+  defp ready({:ref, name, args}, scope, ctx, parts) do
+    key = {scope[:scope], name}
+
     cond do
-      name in ctx.stack ->
-        {:unresolved, "cycle via #{name}"}
+      key in ctx.stack ->
+        {{:open, :unknown, "cycle via #{name}"}, parts}
 
       length(ctx.stack) >= @max_depth ->
-        {:unresolved, "named pointcuts nested deeper than #{@max_depth} levels"}
+        {{:open, :unknown, "named pointcuts nested deeper than #{@max_depth} levels"}, parts}
 
       true ->
-        case ctx.resolve.(name, length(args)) do
-          {:ok, pointcut, bindings, package} ->
-            eval(pointcut, %{
-              ctx
-              | bindings: bindings,
-                package: package,
-                stack: [name | ctx.stack]
-            })
+        case ctx.resolve.(scope[:scope], name, length(args)) do
+          {:ok, pointcut, scope} ->
+            ready(pointcut, scope, %{ctx | stack: [key | ctx.stack]}, parts + 1)
 
           :error ->
-            {:unresolved, "unknown pointcut #{name}"}
+            {{:open, :unknown, "unknown pointcut #{name}"}, parts}
         end
     end
   end
 
-  defp both(:no, _), do: :no
-  defp both(_, :no), do: :no
-  defp both({:unresolved, _} = u, _), do: u
-  defp both(_, {:unresolved, _} = u), do: u
-  defp both(:yes, :yes), do: :yes
-  defp both(_, _), do: :maybe
+  defp ready(leaf, scope, _ctx, parts), do: {ready_leaf(leaf, scope), parts + 1}
 
-  defp either(:yes, _), do: :yes
-  defp either(_, :yes), do: :yes
-  defp either({:unresolved, _} = u, _), do: u
-  defp either(_, {:unresolved, _} = u), do: u
-  defp either(:no, :no), do: :no
-  defp either(_, _), do: :maybe
+  defp ready_leaf({:unsupported, name}, _scope), do: {:open, :unsupported, name}
+  defp ready_leaf({:bean, name}, _scope), do: {:bean, TypePattern.glob(name)}
 
-  defp negate(:yes), do: :no
-  defp negate(:no), do: :yes
-  defp negate(other), do: other
+  defp ready_leaf({:within, type}, scope),
+    do: {:within, TypePattern.prepare(type, scope[:package])}
+
+  defp ready_leaf({:execution, s}, scope) do
+    package = scope[:package]
+
+    {:execution,
+     %{
+       annotations: TypePattern.prepare_annotations(s.annotations, package),
+       modifiers: s.modifiers,
+       returns: TypePattern.prepare(s.returns, package),
+       declaring: s.declaring && TypePattern.prepare(s.declaring, package),
+       name: TypePattern.glob(s.name),
+       params: Enum.map(s.params, &ready_param(&1, package)),
+       throws: Enum.map(s.throws, &ready_param(&1, package))
+     }}
+  end
+
+  # The other designators may name parameters of the advice.
+  defp ready_leaf({tag, list}, scope) when is_list(list) do
+    bound = Enum.map(list, &bound(&1, scope))
+
+    case Enum.find(bound, &match?({:open, _, _}, &1)) do
+      nil -> {tag, Enum.map(bound, &ready_param(&1, scope[:package]))}
+      open -> open
+    end
+  end
+
+  defp ready_leaf({tag, type}, scope) do
+    case bound(type, scope) do
+      {:open, _, _} = open -> open
+      type when tag in [:this, :target] -> {:target, TypePattern.prepare(type, scope[:package])}
+      type -> {tag, [{false, TypePattern.prepare(type, scope[:package]), []}]}
+    end
+  end
+
+  defp ready_param(:any, _package), do: :any
+
+  defp ready_param({:param, annotations, type}, package),
+    do:
+      {:param, TypePattern.prepare_annotations(annotations, package),
+       TypePattern.prepare(type, package)}
+
+  defp ready_param(type, package), do: TypePattern.prepare(type, package)
+
+  defp bound({:type, name, nil, false, ""} = type, scope) do
+    case Map.get(scope, :bindings, %{}) do
+      %{^name => bound} ->
+        %{binary: binary, suffix: suffix} = TypePattern.type(bound)
+        {:type, binary, nil, false, suffix}
+
+      nil ->
+        if name =~ ~r/\A[a-z_]\w*\z/ and not TypePattern.primitive?(TypePattern.type(name)),
+          do: {:open, :unknown, "unknown type of the parameter #{name}"},
+          else: type
+
+      _ ->
+        type
+    end
+  end
+
+  defp bound(type, _scope), do: type
+
+  # Whether a pointcut limits what it selects, whatever its open parts are.
+  defp limited?({:and, a, b}), do: limited?(a) or limited?(b)
+  defp limited?({:or, a, b}), do: limited?(a) and limited?(b)
+  defp limited?({:not, _}), do: false
+  defp limited?({:open, _, _}), do: false
+  defp limited?({:within, type}), do: type != {:any}
+  defp limited?({:bean, name}), do: name != :one
+  defp limited?({tag, params}) when tag in [:args, :at_args], do: params != [:any]
+
+  defp limited?({:execution, s}),
+    do:
+      s.returns != {:any} or s.declaring not in [nil, {:any}] or s.name != :one or
+        s.params != [:any] or s.annotations != [] or s.throws != []
+
+  defp limited?(_), do: true
+
+  ## Matching
+
+  @doc """
+  Reduces a prepared pointcut to what the class of a bean leaves open.
+  `lookup` tells what is known about types, the class included; `bean` is
+  its name, `nil` for none, or `:unknown`.
+  """
+  @spec on_class(prepared(), String.t(), String.t() | nil | :unknown, TypePattern.lookup()) ::
+          prepared()
+  def on_class(prepared, class, bean, lookup) do
+    ctx = %{type: TypePattern.type(class), bean: bean, lookup: lookup}
+    %{prepared | tree: reduce(prepared.tree, ctx), class: ctx}
+  end
+
+  @doc "Whether a pointcut that `on_class/4` reduced selects no method of the class."
+  @spec none?(prepared()) :: boolean()
+  def none?(%{tree: tree}), do: tree == :no or match?({:never, _}, tree)
+
+  defp reduce({:and, a, b}, ctx) do
+    case reduce(a, ctx) do
+      :no -> :no
+      a -> join(:and, a, reduce(b, ctx))
+    end
+  end
+
+  defp reduce({:or, a, b}, ctx) do
+    case reduce(a, ctx) do
+      :yes -> :yes
+      a -> join(:or, a, reduce(b, ctx))
+    end
+  end
+
+  defp reduce({:not, a}, ctx) do
+    a = reduce(a, ctx)
+    if decided?(a), do: negate(a), else: {:not, a}
+  end
+
+  # The class of a nested class counts too.
+  defp reduce({:within, type}, ctx) do
+    ctx.type.binary
+    |> enclosing()
+    |> Enum.reduce(:no, &either(&2, TypePattern.match(type, TypePattern.type(&1), ctx.lookup)))
+  end
+
+  # Spring decides by the class of the bean, for `@target` as well.
+  defp reduce({tag, annotations}, ctx) when tag in [:at_within, :at_target],
+    do:
+      TypePattern.annotated(
+        annotations,
+        TypePattern.annotations_of(ctx.type, ctx.lookup),
+        ctx.lookup
+      )
+
+  defp reduce({:bean, _}, %{bean: :unknown}), do: :maybe
+  defp reduce({:bean, _}, %{bean: nil}), do: :no
+  defp reduce({:bean, name}, ctx), do: yes_no(TypePattern.glob?(name, ctx.bean))
+
+  defp reduce({:target, type}, ctx) do
+    with :no <- TypePattern.match({:plus, type}, ctx.type, ctx.lookup),
+         do: not_target(type, ctx)
+  end
+
+  defp reduce({:execution, s}, ctx) do
+    if s.declaring == nil or TypePattern.match(s.declaring, ctx.type, ctx.lookup) == :yes do
+      {:execution, %{s | declaring: nil}}
+    else
+      case declaring(s.declaring, ctx) do
+        [] -> :no
+        types -> {:execution, %{s | declaring: types}}
+      end
+    end
+  end
+
+  defp reduce(other, _ctx), do: other
+
+  defp join(op, a, b) do
+    cond do
+      decided?(a) and decided?(b) -> if op == :and, do: both(a, b), else: either(a, b)
+      op == :and and :no in [a, b] -> :no
+      op == :or and :yes in [a, b] -> :yes
+      true -> {op, a, b}
+    end
+  end
+
+  defp decided?({:never, _}), do: true
+  defp decided?({:open, _, _}), do: true
+  defp decided?(tree), do: is_atom(tree)
+
+  defp enclosing(class) do
+    case Regex.run(~r/\A(.+)\$[^$]+\z/s, class) do
+      [_, outer] -> [class | enclosing(outer)]
+      nil -> [class]
+    end
+  end
+
+  # A type that a sub-class might have: Spring takes that for a test at run
+  # time, which fails for the bean, even where it is negated.
+  defp not_target(type, ctx) do
+    case info(type, ctx.lookup) do
+      nil ->
+        {:never, :maybe}
+
+      info ->
+        if info[:interface] == true or ctx.type.binary in info.supertypes,
+          do: {:never, :no},
+          else: :no
+    end
+  end
+
+  # What is known about the type that a pattern names.
+  defp info({:exact, names, "", _, _}, lookup), do: Enum.find_value(names, lookup)
+  defp info(_, _lookup), do: nil
+
+  # The types above the class that match, with whether surely and the
+  # methods that they have: a method belongs to them too.
+  defp declaring(pattern, ctx) do
+    own = TypePattern.match(pattern, ctx.type, ctx.lookup)
+    known = ctx.lookup.(ctx.type.binary) || %{supertypes: []}
+
+    above =
+      for name <- known.supertypes,
+          name != ctx.type.binary,
+          matched = TypePattern.match(pattern, TypePattern.type(name), ctx.lookup),
+          matched != :no,
+          do: {matched, methods(name, ctx.lookup)}
+
+    if own == :no, do: above, else: [{own, :all} | above]
+  end
+
+  # The methods that a type declares or inherits, and whether these are all.
+  defp methods(type, lookup) do
+    known = lookup.(type) || %{supertypes: [], complete: false}
+    lists = for name <- known.supertypes, do: (lookup.(name) || %{})[:methods]
+
+    {lists |> Enum.reject(&is_nil/1) |> Enum.concat() |> Enum.uniq(),
+     nil not in lists and Map.get(known, :complete, true)}
+  end
+
+  @doc "Readies a method for `match/2`."
+  @spec method(method()) :: prepared_method()
+  def method(m) do
+    last = length(m.parameters) - 1
+    varargs = "varargs" in m.modifiers
+
+    types =
+      for {p, i} <- Enum.with_index(m.parameters), do: TypePattern.type(p, varargs and i == last)
+
+    annotations =
+      for list <- m[:parameter_annotations] || [], do: Enum.map(list, &TypePattern.annotation/1)
+
+    %{
+      name: m.name,
+      erased: Enum.map(types, &erased/1),
+      parameters: Enum.zip(types, Stream.concat(annotations, Stream.cycle([[]]))),
+      returns: TypePattern.type(m.returns),
+      modifiers: m.modifiers,
+      annotations: Enum.map(m.annotations, &TypePattern.annotation/1),
+      throws: m[:throws] && Enum.map(m.throws, &TypePattern.type/1)
+    }
+  end
+
+  defp erased(type), do: type.binary <> String.replace(type.suffix, "…", "[]")
+
+  @doc """
+  Whether a pointcut that `on_class/4` reduced selects a method that the
+  class declares.
+
+      iex> alias SdmapAspectJ.Pointcut
+      iex> {:ok, p} = Pointcut.parse("execution(public * com.shop..*Service.*(..)) && args(String)")
+      iex> m = Pointcut.method(%{name: "find", parameters: ["java.lang.Object"], returns: "void",
+      ...>   modifiers: ["public"], annotations: []})
+      iex> p = p |> Pointcut.prepare() |> Pointcut.on_class("com.shop.OrderService", nil, fn _ -> nil end)
+      iex> Pointcut.match(p, m)
+      :maybe
+  """
+  @spec match(prepared(), prepared_method()) :: outcome()
+  def match(prepared, method) do
+    case eval(prepared.tree, method, prepared.class) do
+      {:never, _} -> :no
+      {:open, _, reason} when prepared.limited -> {:maybe, reason}
+      {:open, _, reason} -> {:unresolved, reason}
+      outcome -> outcome
+    end
+  end
+
+  defp eval({:and, a, b}, m, ctx) do
+    case eval(a, m, ctx) do
+      :no -> :no
+      a -> both(a, eval(b, m, ctx))
+    end
+  end
+
+  defp eval({:or, a, b}, m, ctx) do
+    case eval(a, m, ctx) do
+      :yes -> :yes
+      a -> either(a, eval(b, m, ctx))
+    end
+  end
+
+  defp eval({:not, a}, m, ctx), do: a |> eval(m, ctx) |> negate()
+
+  defp eval({:at_annotation, annotations}, m, ctx),
+    do: TypePattern.annotated(annotations, m.annotations, ctx.lookup)
+
+  defp eval({:args, params}, m, ctx), do: sequence(params, m.parameters, &argument(&1, &2, ctx))
+
+  defp eval({:at_args, params}, m, ctx),
+    do: sequence(params, m.parameters, &annotated_argument(&1, &2, ctx))
+
+  defp eval({:execution, s}, m, ctx), do: execution(s, m, ctx.lookup)
+  defp eval(outcome, _m, _ctx), do: outcome
+
+  defp execution(s, m, lookup) do
+    if TypePattern.glob?(s.name, m.name) and
+         Enum.all?(s.modifiers, fn {negated, name} -> name in m.modifiers != negated end) do
+      TypePattern.every(
+        [
+          fn -> declared(s, m, lookup) end,
+          fn -> TypePattern.match(s.returns, m.returns, lookup) end,
+          fn -> TypePattern.annotated(s.annotations, m.annotations, lookup) end,
+          fn -> TypePattern.every(s.throws, &thrown(&1, m.throws, lookup)) end
+        ],
+        & &1.()
+      )
+    else
+      :no
+    end
+  end
+
+  # The parameters, and whether a matching type declares the method. A
+  # method with other parameters may be the same one in a generic type.
+  defp declared(%{declaring: nil} = s, m, lookup), do: params_match(s.params, m, lookup)
+
+  defp declared(s, m, lookup) do
+    own = params_match(s.params, m, lookup)
+
+    Enum.reduce(s.declaring, :no, fn {matched, methods}, found ->
+      either(found, both(matched, declared_in(methods, own, s, m, lookup)))
+    end)
+  end
+
+  defp declared_in(:all, own, _s, _m, _lookup), do: own
+
+  defp declared_in({methods, all?}, own, s, m, lookup) do
+    found =
+      for {name, parameters} <- methods,
+          name == m.name,
+          length(parameters) == length(m.erased),
+          reduce: :no do
+        found -> either(found, same_method(parameters, own, s, m, lookup))
+      end
+
+    if found == :no and not all?, do: both(:maybe, own), else: found
+  end
+
+  defp same_method(parameters, own, _s, %{erased: parameters}, _lookup), do: own
+
+  defp same_method(parameters, own, s, m, lookup) do
+    there = Enum.map(parameters, &{TypePattern.type(&1), []})
+    both(:maybe, either(own, params_match(s.params, %{m | parameters: there}, lookup)))
+  end
+
+  defp params_match(params, m, lookup),
+    do: sequence(params, m.parameters, &parameter(&1, &2, lookup))
+
+  defp parameter({:param, annotations, type}, {known, own}, lookup),
+    do:
+      both(
+        TypePattern.annotated(annotations, own, lookup),
+        TypePattern.match(type, known, lookup)
+      )
+
+  defp parameter(type, {known, _own}, lookup), do: TypePattern.match(type, known, lookup)
+
+  defp thrown(_pattern, nil, _lookup), do: :maybe
+  defp thrown({:not, pattern}, throws, lookup), do: negate(thrown(pattern, throws, lookup))
+
+  defp thrown(pattern, throws, lookup),
+    do: Enum.reduce(throws, :no, &either(&2, TypePattern.match(pattern, &1, lookup)))
+
+  # Patterns against types, from the right: how each tail of the types
+  # matches the patterns so far. `:any` stands for any number of types.
+  defp sequence([:any], _types, _fun), do: :yes
+
+  defp sequence(patterns, types, fun) do
+    tails = List.duplicate(:no, length(types)) ++ [:yes]
+
+    patterns
+    |> Enum.reverse()
+    |> Enum.reduce(tails, fn
+      :any, tails -> tails |> Enum.reverse() |> Enum.scan(&either/2) |> Enum.reverse()
+      p, [_ | tails] -> Enum.zip_with(types, tails, &one_more(p, &1, &2, fun)) ++ [:no]
+    end)
+    |> hd()
+  end
+
+  defp one_more(_pattern, _type, :no, _fun), do: :no
+  defp one_more(pattern, type, tail, fun), do: both(fun.(pattern, type), tail)
+
+  # An argument has the declared type or one below it. A primitive one is
+  # an Object or has the type that boxes it, nothing between.
+  defp argument({:any}, _parameter, _ctx), do: :yes
+
+  defp argument(pattern, {type, _}, %{lookup: lookup}) do
+    boxed = TypePattern.boxed(type)
+    wanted = boxed(pattern)
+
+    cond do
+      object?(pattern) -> :yes
+      TypePattern.primitive?(type) -> TypePattern.match(wanted, boxed, lookup)
+      TypePattern.match({:plus, wanted}, boxed, lookup) == :yes -> :yes
+      true -> below(wanted, boxed, lookup)
+    end
+  end
+
+  defp boxed({:exact, names, "", arguments, plus}) do
+    names = Enum.map(names, &TypePattern.boxed(TypePattern.type(&1)).name)
+    {:exact, names, "", arguments, plus}
+  end
+
+  defp boxed(pattern), do: pattern
+
+  defp object?({:exact, names, "", _, _}), do: "java.lang.Object" in names
+  defp object?(_), do: false
+
+  # Whether a value of `type` may have the wanted type, which is not above
+  # it: a type may be below both.
+  defp below(wanted, type, lookup) do
+    known = lookup.(type.binary)
+    info = info(wanted, lookup)
+
+    cond do
+      type.suffix != "" ->
+        :no
+
+      match?({:exact, _, suffix, _, _} when suffix != "", wanted) ->
+        maybe(type.name in @above_arrays)
+
+      known[:final] == true ->
+        :no
+
+      is_list(known[:subtypes]) ->
+        any_below(known.subtypes, wanted, lookup)
+
+      is_list(info[:subtypes]) ->
+        any_below(info.subtypes ++ info.supertypes, type.binary, lookup)
+
+      true ->
+        maybe(related?(info, known, type.binary))
+    end
+  end
+
+  defp any_below(names, type, lookup) when is_binary(type),
+    do:
+      maybe(Enum.any?(names, &(&1 == type or type in ((lookup.(&1) || %{})[:supertypes] || []))))
+
+  defp any_below(names, wanted, lookup),
+    do:
+      maybe(
+        Enum.any?(
+          names,
+          &(TypePattern.match({:plus, wanted}, TypePattern.type(&1), lookup) != :no)
+        )
+      )
+
+  # Types outside of the software: one below another, or two of which at
+  # least one is an interface and none is final.
+  defp related?(wanted, known, type) do
+    wanted == nil or known == nil or type in wanted.supertypes or
+      (wanted[:final] != true and true in [wanted[:interface], known[:interface]])
+  end
+
+  # The object that is passed has the annotation, if all types it may have
+  # do.
+  defp annotated_argument({:any}, _parameter, _ctx), do: :yes
+
+  defp annotated_argument(pattern, {type, _}, %{lookup: lookup}) do
+    known = lookup.(type.binary)
+
+    cond do
+      type.suffix != "" or TypePattern.primitive?(type) ->
+        :no
+
+      known[:final] == true or is_list(known[:subtypes]) ->
+        [type.binary | known[:subtypes] || []]
+        |> Enum.map(&annotated_type(pattern, TypePattern.type(&1), lookup))
+        |> Enum.reduce(&if(&1 == &2, do: &1, else: :maybe))
+
+      true ->
+        :maybe
+    end
+  end
+
+  defp annotated_type(pattern, type, lookup) do
+    annotations = TypePattern.annotations_of(type, lookup)
+    TypePattern.annotated([{false, pattern, []}], annotations, lookup)
+  end
 
   defp yes_no(true), do: :yes
   defp yes_no(false), do: :no
 
-  defp maybe_no(true), do: :maybe
-  defp maybe_no(false), do: :no
+  defp maybe(true), do: :maybe
+  defp maybe(false), do: :no
 
-  # The class must match the declaring type; if only a super-type does,
-  # the method may be one that the super-type declares: :maybe.
-  defp execution(s, ctx) do
-    cond do
-      not method?(s, ctx) -> :no
-      s.declaring == nil or type?(s.declaring, ctx.jp.class, ctx) -> :yes
-      Enum.any?(ctx.jp.supertypes, &type?(s.declaring, &1, ctx)) -> :maybe
-      true -> :no
-    end
-  end
+  defp both(:no, _), do: :no
+  defp both(_, :no), do: :no
+  defp both({:never, _} = n, _), do: n
+  defp both(_, {:never, _} = n), do: n
+  defp both({:open, _, _} = o, _), do: o
+  defp both(_, {:open, _, _} = o), do: o
+  defp both(a, b), do: TypePattern.both(a, b)
 
-  defp method?(s, ctx) do
-    jp = ctx.jp
+  defp either(:yes, _), do: :yes
+  defp either(_, :yes), do: :yes
+  defp either({:never, _} = n, _), do: n
+  defp either(_, {:never, _} = n), do: n
+  defp either({:open, _, _} = o, _), do: o
+  defp either(_, {:open, _, _} = o), do: o
+  defp either(a, b), do: TypePattern.either(a, b)
 
-    Enum.all?(s.annotations, &annotated?(&1, jp.annotations, ctx)) and
-      Enum.all?(s.modifiers, &modifier_holds?(&1, jp.modifiers)) and
-      type?(s.returns, jp.returns, ctx) and
-      glob?(s.name, jp.method) and
-      params?(s.params, jp.parameters, ctx)
-  end
-
-  defp modifier_holds?("!" <> m, modifiers), do: m not in modifiers
-  defp modifier_holds?(m, modifiers), do: m in modifiers
-
-  defp annotated?(pattern, annotations, ctx) do
-    type = Map.get(ctx.bindings, pattern, pattern)
-    Enum.any?(annotations, &type?(type, &1, ctx))
-  end
-
-  # Parameter patterns against parameter types, with ".." for any number.
-  defp params?([], [], _ctx), do: true
-  defp params?([".." | rest], types, ctx), do: any_suffix?(rest, types, ctx)
-  defp params?([_ | _], [], _ctx), do: false
-  defp params?([], [_ | _], _ctx), do: false
-
-  defp params?([p | rest], [t | types], ctx),
-    do: type?(Map.get(ctx.bindings, p, p), t, ctx) and params?(rest, types, ctx)
-
-  defp any_suffix?(patterns, [], ctx), do: params?(patterns, [], ctx)
-
-  defp any_suffix?(patterns, [_ | rest] = types, ctx),
-    do: params?(patterns, types, ctx) or any_suffix?(patterns, rest, ctx)
-
-  # A type pattern against a type name.
-  defp type?(pattern, type, ctx) do
-    pattern = pattern |> strip_generics() |> String.replace("...", "[]")
-
-    cond do
-      pattern == "*" ->
-        true
-
-      String.ends_with?(pattern, "+") ->
-        base = String.trim_trailing(pattern, "+")
-        # Only the class of the join point has known super-types.
-        types = if type == ctx.jp.class, do: ctx.jp.supertypes, else: [type]
-        Enum.any?(types, &type?(base, &1, ctx))
-
-      String.ends_with?(pattern, "[]") != String.ends_with?(type, "[]") ->
-        false
-
-      String.ends_with?(pattern, "[]") ->
-        type?(String.trim_trailing(pattern, "[]"), String.trim_trailing(type, "[]"), ctx)
-
-      not String.contains?(pattern, ".") and not String.contains?(pattern, "*") ->
-        simple?(pattern, type, ctx)
-
-      true ->
-        qualified?(String.split(pattern, "."), String.split(type, "."))
-    end
-  end
-
-  defp strip_generics(pattern) do
-    case String.split(pattern, "<", parts: 2) do
-      [base, _] -> base
-      [base] -> base
-    end
-  end
-
-  defp simple?(name, type, ctx) do
-    type == name or type == "java.lang." <> name or
-      (ctx.package != nil and type == ctx.package <> "." <> name) or
-      (name in @primitives and type == name)
-  end
-
-  # Segments of a qualified pattern; an empty segment (from "..") stands
-  # for any number of segments.
-  defp qualified?([], []), do: true
-  defp qualified?([""], _rest), do: true
-  defp qualified?(["" | ps], segments), do: any_tail?(ps, segments)
-  defp qualified?([_ | _], []), do: false
-  defp qualified?([], [_ | _]), do: false
-  defp qualified?([p | ps], [s | ss]), do: glob?(p, s) and qualified?(ps, ss)
-
-  defp any_tail?(ps, []), do: qualified?(ps, [])
-  defp any_tail?(ps, [_ | rest] = segments), do: qualified?(ps, segments) or any_tail?(ps, rest)
-
-  # A glob with `*` for any characters.
-  defp glob?(pattern, text), do: glob_chars(String.to_charlist(pattern), String.to_charlist(text))
-
-  defp glob_chars([], []), do: true
-  defp glob_chars([?*], _), do: true
-  defp glob_chars([?* | ps], text), do: glob_star(ps, text)
-  defp glob_chars([p | ps], [p | ts]), do: glob_chars(ps, ts)
-  defp glob_chars(_, _), do: false
-
-  defp glob_star(ps, []), do: glob_chars(ps, [])
-  defp glob_star(ps, [_ | rest] = text), do: glob_chars(ps, text) or glob_star(ps, rest)
+  defp negate({:never, negated}), do: negated
+  defp negate({:open, _, _} = open), do: open
+  defp negate(outcome), do: TypePattern.negate(outcome)
 end

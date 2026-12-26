@@ -101,6 +101,10 @@ defmodule SdmapJavaArchive.Exceptions do
     end
   end
 
+  @doc "The super class of a common exception of the JDK, or `nil`."
+  @spec super(String.t()) :: String.t() | nil
+  def super(class), do: @supers[class]
+
   # The class and its super classes as far as they are known.
   defp chain(class, _supers, depth) when depth > 64, do: [class]
 

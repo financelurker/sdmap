@@ -88,7 +88,8 @@ defmodule SdmapSpring.Beans do
 
   @doc """
   The bean name of a class with a stereotype: the stereotype's `value`,
-  else the class name with a lower-case first letter.
+  else the class name with a lower-case first letter, of a nested class
+  with the names of its outer classes: `orderService.Nested`.
   """
   @spec bean_name(Java.t(), SdmapSdk.Element.t()) :: String.t()
   def bean_name(java, class) do
@@ -103,8 +104,11 @@ defmodule SdmapSpring.Beans do
         name
 
       _ ->
-        simple = class.key |> String.split(".") |> List.last() |> String.split("$") |> List.last()
-        decapitalize(simple)
+        class.key
+        |> String.split(".")
+        |> List.last()
+        |> String.replace("$", ".")
+        |> decapitalize()
     end
   end
 

@@ -117,7 +117,8 @@ defmodule SdmapJavaArchive.ClassFile do
           paths: Paths.t() | nil,
           text_flow: TextFlow.t() | nil,
           signature: Signature.method_signature() | nil,
-          parameter_names: [String.t()] | nil
+          parameter_names: [String.t()] | nil,
+          throws: [String.t()]
         }
 
   @typedoc """
@@ -718,7 +719,8 @@ defmodule SdmapJavaArchive.ClassFile do
       paths: nil,
       text_flow: text_flow(text_flow?, m, pool, bootstrap),
       signature: member_signature(m.attrs, pool, &Signature.method/1),
-      parameter_names: parameter_names(m, access, pool)
+      parameter_names: parameter_names(m, access, pool),
+      throws: throws(m.attrs, pool)
     }
   end
 
@@ -746,6 +748,17 @@ defmodule SdmapJavaArchive.ClassFile do
       signature
     else
       _ -> nil
+    end
+  end
+
+  # The exceptions that a method declares to throw, as in its code.
+  defp throws(attrs, pool) do
+    case Map.fetch(attrs, "Exceptions") do
+      {:ok, <<count::16, classes::binary-size(count * 2)>>} ->
+        for <<i::16 <- classes>>, do: declared_class(pool, i)
+
+      _ ->
+        []
     end
   end
 

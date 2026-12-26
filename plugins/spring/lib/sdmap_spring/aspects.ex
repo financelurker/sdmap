@@ -110,6 +110,7 @@ defmodule SdmapSpring.Aspects do
   @jakarta_tx "jakarta.transaction.Transactional"
   @javax_tx "javax.transaction.Transactional"
   @enable_tx "org.springframework.transaction.annotation.EnableTransactionManagement"
+  @import "org.springframework.context.annotation.Import"
   @enable_aop "org.springframework.context.annotation.EnableAspectJAutoProxy"
   @aop_auto_config "org.springframework.boot.autoconfigure.aop.AopAutoConfiguration"
   @tx_auto_config "org.springframework.boot.autoconfigure.transaction.TransactionAutoConfiguration"
@@ -625,11 +626,18 @@ defmodule SdmapSpring.Aspects do
           into: MapSet.new(),
           do: m.attributes["returns"]
 
+    imported =
+      for class <- classes,
+          a <- Java.find(java, Java.annotations(class), @import),
+          %{"class" => name} <- Java.values(a, "value"),
+          into: produced,
+          do: name
+
     classes
     |> Enum.filter(fn class ->
       class.attributes["kind"] == "class" and
         (Beans.stereotypes(java, class) != [] or Map.has_key?(java.xml_beans, class.key) or
-           MapSet.member?(produced, class.key))
+           MapSet.member?(imported, class.key))
     end)
   end
 

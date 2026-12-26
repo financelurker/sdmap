@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Types`: what the code tells about each type: super types,
+  sub-types, annotations with the inherited ones, and declared methods.
 - `SdmapJavaFlow.Texts.sites/3` takes a parsed method and also gives the
   references to a method that are handed the elements of a collection
   (`List.of("a", "b").forEach(jdbc::execute)`), and follows a class that

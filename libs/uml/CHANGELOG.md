@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The frame of an interceptor that only the run decides about says so, in
+  activities and sequences: `AuditAspect.check (possible)`.
 - "Uses & effects" of a bean shows of a dispatched call only what the
   methods that it reaches use (`SdmapReach.Dispatch.reached/2`), and of a
   method behind entries alone what their links name (attribute `calls`).
