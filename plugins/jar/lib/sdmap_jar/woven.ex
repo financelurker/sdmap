@@ -185,12 +185,10 @@ defmodule SdmapJar.Woven do
 
   def links(elements, classes, advice) do
     functions = for %Element{type: "function"} = e <- elements, into: %{}, do: {e.key, e}
-    java = Classes.index(Enum.filter(elements, &(&1.type == "unit")), Map.values(functions))
 
-    {advices, places} =
-      Advice.proceeds(
-        java,
-        Types.new(java),
+    {advices, elements} =
+      proceeding(
+        elements,
         for {_aspect, all} <- Enum.sort(advice),
             %{advice: a} <- all,
             m = functions[a.method.key] do
@@ -207,22 +205,46 @@ defmodule SdmapJar.Woven do
           link <- round(to, round, by_ref),
           do: link
 
-    {Enum.map(elements, &with_steps(&1, places[&1.id])), links}
+    {elements, links}
+  end
+
+  @doc """
+  The advice with whether its code goes on to the method (`proceeds`), and
+  the elements with the steps at which it does.
+  """
+  @spec proceeding([Element.t()], [Advice.t()]) :: {[Advice.t()], [Element.t()]}
+  def proceeding(elements, advices) do
+    java =
+      Classes.index(
+        Enum.filter(elements, &(&1.type == "unit")),
+        Enum.filter(elements, &(&1.type == "function"))
+      )
+
+    {advices, places} = Advice.proceeds(java, Types.new(java), advices)
+    {advices, Enum.map(elements, &with_steps(&1, places[&1.id]))}
   end
 
   defp round(to, round, by_ref) do
     for {%{method: ref, conditional: conditional}, i} <- Enum.with_index(round, 1),
         a = by_ref[ref] do
-      Aspect.intercepts(a.method.id, to.id,
-        phase: a.phase,
+      link(a, to.id, order: if(match?([_, _ | _], round), do: i), heuristic: conditional)
+    end
+  end
+
+  @doc "The link of a woven advice to a method; `opts` as for `SdmapSdk.Aspect.intercepts/3`."
+  @spec link(Advice.t(), SdmapSpec.Id.t(), keyword()) :: Link.t()
+  def link(advice, to, opts) do
+    Aspect.intercepts(
+      advice.method.id,
+      to,
+      [
+        phase: advice.phase,
         mechanism: "weaving",
         binding: "pattern",
-        pattern: a.expression,
-        order: if(match?([_, _ | _], round), do: i),
-        heuristic: conditional,
-        proceeds: a.proceeds
-      )
-    end
+        pattern: advice.expression,
+        proceeds: advice.proceeds
+      ] ++ opts
+    )
   end
 
   defp with_steps(element, nil), do: element

@@ -51,7 +51,9 @@ defmodule SdmapSpring.Aop do
   never returns what the advice takes (`returning`).
 
   An aspect that AspectJ's own compiler built is not Spring's: it is woven
-  into the code, as the `jar` analyzer finds it, and gets no link here.
+  into the code, as the `jar` analyzer finds it, and gets no link here. One
+  that `META-INF/aop.xml` names may be woven while classes load; it gets a
+  link here only if Spring applies it too.
 
   Warnings: `aspect_on_library_bean` for a pointcut that selects a bean by
   its name whose class the map does not hold;
@@ -66,7 +68,7 @@ defmodule SdmapSpring.Aop do
   auto-proxy-creator beans.
   """
 
-  alias SdmapAspectJ.{Advice, Pointcut}
+  alias SdmapAspectJ.{Advice, LoadTime, Pointcut}
   alias SdmapJavaArchive.ClassFile
   alias SdmapJavaFlow.{Reaching, Types}
   alias SdmapSdk.{Aspect, Diagnostic, Element, Enrichment, Link}
@@ -117,6 +119,7 @@ defmodule SdmapSpring.Aop do
       Enum.filter(classes, &(Advice.aspect?(java, &1, finder(java)) and not woven?(&1, read)))
 
     xml = xml(files)
+    loaded = loaded(java, files)
     setup = Aspects.aop_setup(java, classes, values) || xml_setup(java, classes, values, xml)
     unsupported = unsupported(java, classes, proxied, xml)
 
@@ -125,11 +128,11 @@ defmodule SdmapSpring.Aop do
         %{links: [], enrichments: [], diagnostics: unsupported}
 
       setup == nil ->
-        warnings = unsupported ++ Enum.map(aspects, &not_enabled/1)
+        warnings = unsupported ++ for(a <- aspects, a.key not in loaded, do: not_enabled(a))
         %{links: [], enrichments: [], diagnostics: warnings}
 
       true ->
-        {links, steps, warnings} = advise(java, proxied, read, aspects, setup)
+        {links, steps, warnings} = advise(java, proxied, read, {aspects, loaded}, setup)
         diagnostics = sort_diagnostics(unsupported ++ warnings)
         %{links: links, enrichments: steps, diagnostics: diagnostics}
     end
@@ -142,6 +145,19 @@ defmodule SdmapSpring.Aop do
          {:ok, %{woven: %{}}} <- ClassFile.parse(bytes),
          do: true,
          else: (_ -> false)
+  end
+
+  # The aspects that `META-INF/aop.xml` names, and those above them: AspectJ
+  # may weave them while classes load, whatever Spring does (the `jar`
+  # analyzer links them).
+  defp loaded(java, files) do
+    found = for f <- files, LoadTime.file?(f.path), is_binary(f.content), do: {f.path, f.content}
+
+    for a <- LoadTime.read(found).aspects,
+        aspect = java.types[a.extends || a.name],
+        c <- Java.hierarchy(java, aspect),
+        into: MapSet.new(),
+        do: c.key
   end
 
   # Spring also takes annotations of AspectJ as meta-annotations.
@@ -234,7 +250,7 @@ defmodule SdmapSpring.Aop do
 
   ## Advice
 
-  defp advise(java, proxied, read, aspects, setup) do
+  defp advise(java, proxied, read, {aspects, loaded}, setup) do
     aspect_keys = MapSet.new(aspects, & &1.key)
     bean_keys = MapSet.new(Proxied.classes(proxied), & &1.key)
 
@@ -243,7 +259,7 @@ defmodule SdmapSpring.Aop do
 
     not_beans =
       for a <- other_aspects,
-          a.key not in extended,
+          a.key not in extended and a.key not in loaded,
           do: warning(:aspect_not_enabled, "#{a.key}: an @Aspect that is not a bean", a)
 
     {advices, failed} = Advice.read(java, bean_aspects, finder(java))
@@ -268,7 +284,7 @@ defmodule SdmapSpring.Aop do
 
     library = Enum.map(advices, &library(&1, proxied.library, lookup))
 
-    {links |> List.flatten() |> unique() |> Enum.sort_by(&Link.sort_key/1), steps(steps),
+    {links |> List.flatten() |> unique() |> Enum.sort_by(&Link.sort_key/1), steps(java, steps),
      not_beans ++ failed ++ List.flatten([library | warnings])}
   end
 
@@ -280,13 +296,16 @@ defmodule SdmapSpring.Aop do
   end
 
   # Where advice goes on to what it intercepts, as steps of its control
-  # flow.
-  defp steps(places) do
-    for {id, nodes} <- Enum.sort(places) do
+  # flow; where AspectJ may weave it too, the `jar` analyzer has them.
+  defp steps(java, places) do
+    for {id, nodes} <- Enum.sort(places), not proceeds?(java.by_id[id]) do
       steps = for i <- nodes, do: %{"layer" => "spring", "kind" => "proceed", "nodes" => [i]}
       Enrichment.new(id, attributes: %{"steps" => steps})
     end
   end
+
+  defp proceeds?(method),
+    do: Enum.any?(method.attributes["steps"] || [], &(&1["kind"] == "proceed"))
 
   ## Join points
 

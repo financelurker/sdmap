@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `calls_at/2`, `condition/2` and `before?/3`, which take what it gives
   instead of the control flow, as `dependence/2` and `decision/2` take
   that of `analyze/1`.
+- Where two analyzers find the same link and only one is sure of it, the
+  map has the sure one.
 - Queries follow an aspect on an inherited method only for the objects it
   holds for, and mark it as possible where the class of the object is not
   known. The map cache and the query index have new formats, so the first

@@ -505,4 +505,36 @@ defmodule SdmapAspectJ.PointcutTest do
                {expression, selects}
     end
   end
+
+  test "`new` without a return type is the execution of a constructor" do
+    for text <- ["execution(new(..))", "execution(public com.shop.Order+.new(int, ..))"] do
+      {:ok, pointcut} = Pointcut.parse(text)
+      assert Pointcut.print(pointcut) == text
+      assert pointcut |> Pointcut.prepare() |> Pointcut.unsupported() == ["new"]
+    end
+
+    matches = fn text, name ->
+      {:ok, pointcut} = Pointcut.parse(text)
+
+      method =
+        Pointcut.method(%{
+          name: name,
+          parameters: ["int"],
+          returns: "void",
+          modifiers: ["public"],
+          annotations: []
+        })
+
+      pointcut
+      |> Pointcut.prepare()
+      |> Pointcut.on_code("com.shop.Order", fn _ -> nil end)
+      |> Pointcut.match(method)
+    end
+
+    assert matches.("execution(com.shop.Order.new(int))", "<init>") == :yes
+    assert matches.("execution(com.shop.Order.new())", "<init>") == :no
+    assert matches.("execution(com.shop.Order.new(..))", "pay") == :no
+    assert matches.("execution(* com.shop.Order.*(..))", "<init>") == :no
+    assert matches.("within(com.shop.Order)", "<init>") == :yes
+  end
 end

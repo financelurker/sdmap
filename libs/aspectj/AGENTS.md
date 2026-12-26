@@ -6,8 +6,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 # Agent notes: AspectJ aspects (`sdmap_aspectj`)
 
 A reader of `@Aspect` classes and their pointcuts, shared by the Software
-Documentation Map plugins that read aspects: Spring AOP now, AspectJ
-weaving later. `SdmapAspectJ.Advice` gives the advice methods of an aspect
+Documentation Map plugins that read aspects: Spring AOP and
+AspectJ's weaving. `SdmapAspectJ.Advice` gives the advice methods of an aspect
 with their pointcuts, and whether their code goes on to the method.
 `SdmapAspectJ.Pointcut` reads an expression such as
 `execution(* com.shop..*Service.*(..)) && !bean(*Admin*)` and checks it

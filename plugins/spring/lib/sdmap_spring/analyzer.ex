@@ -181,6 +181,7 @@ defmodule SdmapSpring.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
+  alias SdmapAspectJ.LoadTime
   alias SdmapJavaArchive.{ClassFile, Containers, Descriptor, Properties, Zip}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Parallel}
   alias SdmapSpec.Contract
@@ -1074,6 +1075,8 @@ defmodule SdmapSpring.Analyzer do
     cond do
       String.starts_with?(name, prefix) and own_file?(path, prefix) -> path
       prefix == "WEB-INF/classes/" and web_file?(name) -> "/" <> name
+      # AspectJ finds it at the root of the archive too.
+      LoadTime.file?(name) -> name
       true -> nil
     end
   end

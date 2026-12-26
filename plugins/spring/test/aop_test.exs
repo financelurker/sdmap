@@ -359,6 +359,27 @@ defmodule SdmapSpring.AopTest do
     refute Enum.any?(codes(c, :aspect_not_enabled), &(&1 =~ @audit))
   end
 
+  test "an aspect that aop.xml names needs no switch of Spring" do
+    aop_xml = fn elements ->
+      {:ok, entries} = :zip.unzip(File.read!(@jar), [:memory])
+      xml = ~s(<aspectj><aspects><aspect name="#{@audit}"/></aspects></aspectj>)
+      entries = entries ++ [{~c"BOOT-INF/classes/META-INF/aop.xml", xml}]
+      {:ok, {_, bytes}} = :zip.create(~c"aop-app.jar", entries, [:memory])
+      analyze(%{input(bytes, elements) | links: aop_app().links}, elements)
+    end
+
+    weaver? = &(&1.type == "library" and &1.attributes["artifact"] == "aspectjweaver")
+    {c, n} = aop_xml.(Enum.reject(aop_app_elements(), weaver?))
+    assert intercepts(c, n) == %{}
+    assert length(codes(c, :aspect_not_enabled)) == 4
+    refute Enum.any?(codes(c, :aspect_not_enabled), &(&1 =~ @audit))
+
+    # Where Spring applies it, its links stay.
+    {c, n} = aop_xml.(aop_app_elements())
+    {alone, names} = analyze()
+    assert intercepts(c, n) == intercepts(alone, names)
+  end
+
   describe "an aspect in a module, without a switch of its own," do
     # The app without aspectjweaver, and the Spring Boot application that
     # bundles the app's libraries and what `bundles` makes of its artifact.

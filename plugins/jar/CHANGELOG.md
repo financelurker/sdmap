@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Aspects that `META-INF/aop.xml` names for AspectJ to weave while classes
+  load intercept the methods that their pointcuts select, also private,
+  static and self-called ones and constructors. They are possible, as only
+  the start command (`-javaagent`) tells whether classes are woven, or sure
+  with `@EnableLoadTimeWeaving`; the warning `aspect_load_time` says so. The
+  warning `aspect_not_linked` names advice at places within methods
+  (`call`, `get`, `set`, `handler`), which is not linked yet.
 - Aspects that the compiler of AspectJ wove into the classes intercept the
   methods (`intercepts` with `mechanism: weaving`), in the order they are
   woven; with `if()`, `cflow()` and the like they are possible. A method

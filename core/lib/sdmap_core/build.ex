@@ -750,10 +750,15 @@ defmodule SdmapCore.Build do
         do: {module, Map.get(options, type, %{})}
   end
 
+  # Where two analyzers found the same link, one that is sure counts.
   defp sorted_links(state) do
-    state.links
-    |> Enum.reverse()
-    |> List.flatten()
+    {possible, sure} =
+      state.links
+      |> Enum.reverse()
+      |> List.flatten()
+      |> Enum.split_with(&(&1.attributes["heuristic"] == true))
+
+    (sure ++ possible)
     |> Enum.uniq_by(&Link.sort_key/1)
     |> Enum.sort_by(&Link.sort_key/1)
   end
