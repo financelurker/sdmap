@@ -91,7 +91,9 @@ defmodule SdmapJar.Analyzer do
 
   Nested classes are named after their outer class's part of the name;
   the class body of an enum constant (`Op$1`) after the constant (`ADD`),
-  as the enum's static initializer creates them.
+  as the enum's static initializer creates them. A class whose name ends
+  with `$`, such as the object that Scala allows next to a class of the same
+  name, is not nested in that class.
 
   An EAR is an archive with `META-INF/application.xml` or with a `.war`
   at its top level and no classes of its own at `BOOT-INF/classes/` or
@@ -1434,8 +1436,10 @@ defmodule SdmapJar.Analyzer do
   defp generic_interfaces(_class), do: nil
 
   # The longest prefix before a `$` that names another class of the artifact.
+  # A `$` at the end is part of the name: Scala compiles the object next to
+  # the class `Order` to `Order$`, which is no class within `Order`.
   defp outer_class(name, by_name) do
-    parts = String.split(name, "$")
+    parts = name |> String.trim_trailing("$") |> String.split("$")
 
     (length(parts) - 1)..1//-1
     |> Enum.map(&Enum.join(Enum.take(parts, &1), "$"))

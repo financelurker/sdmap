@@ -329,6 +329,21 @@ defmodule SdmapCoreTest do
     end
   end
 
+  test "elements without a name are reported by their keys and left out", %{tmp_dir: dir} do
+    enricher = %{"type" => "enricher", "options" => %{"case" => "nameless"}}
+    config = write_config(dir, %{"analyzers" => [%{"type" => "fake"}, enricher]})
+    {:ok, _} = SdmapCore.acquire(config, plugins(), now: now())
+    assert {:ok, report} = SdmapCore.build(config, plugins())
+
+    keys = for %{"type" => "unit"} = e <- report.map["elements"], do: e["key"]
+    refute Enum.any?(keys, &String.ends_with?(&1, "$"))
+
+    assert [%{code: :invalid_contribution, message: message}] =
+             Enum.filter(report.diagnostics, &(&1.severity == :error))
+
+    assert message =~ "elements without a name: #{inspect(hd(Enum.sort(keys)) <> "$")}"
+  end
+
   test "enrichments add entries to diagnostics, joined and sorted", %{tmp_dir: dir} do
     plugins = plugins() ++ [SdmapCore.Test.Screens, SdmapCore.Test.Diagnoser]
 
