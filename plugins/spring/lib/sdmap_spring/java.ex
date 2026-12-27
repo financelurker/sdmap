@@ -27,7 +27,7 @@ defmodule SdmapSpring.Java do
   services.
   """
 
-  alias SdmapJavaFlow.Classes
+  alias SdmapJavaFlow.{Classes, Constraints}
   alias SdmapSdk.Element
 
   @configuration %{
@@ -64,7 +64,8 @@ defmodule SdmapSpring.Java do
     xml_beans: %{},
     xml_ids: %{},
     prefix: "",
-    switches: %{}
+    switches: %{},
+    constraints: nil
   ]
 
   @typedoc """
@@ -84,6 +85,8 @@ defmodule SdmapSpring.Java do
   * `prefix`: the servlet path that `web.xml` maps Spring MVC to, or `""`
   * `switches`: what the applications that bundle the artifact switch on
     (see `SdmapSpring.Aspects.switches/3`)
+  * `constraints`: the validation rules of its types, for
+    `SdmapSpring.Aspects` and `SdmapSpring.WebAspects`
   """
   @type t :: %__MODULE__{
           artifact: Element.t(),
@@ -95,7 +98,8 @@ defmodule SdmapSpring.Java do
           xml_beans: %{String.t() => [SdmapSpring.War.bean()]},
           xml_ids: %{String.t() => String.t()},
           prefix: String.t(),
-          switches: %{atom() => SdmapSpring.Aspects.reach() | nil}
+          switches: %{atom() => SdmapSpring.Aspects.reach() | nil},
+          constraints: Constraints.t() | nil
         }
 
   @doc """

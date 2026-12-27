@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Constraints` finds the `isValid` methods of the
+  application that check a method's parameters and result, or an object
+  with `@Valid`.
 - `SdmapJavaFlow.with_lambdas/1`: a context where lambdas and method
   references count as objects.
 - `SdmapJavaFlow.Classes.annotations/1`, `values/2`, `string/2` and

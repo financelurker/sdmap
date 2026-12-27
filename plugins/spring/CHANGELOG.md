@@ -159,6 +159,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `intercepts` links from the application's own validation rules
+  (`isValid` of a `ConstraintValidator`): to a method of a `@Validated`
+  class, for its parameters and its result, and to a handler method of
+  Spring MVC or WebFlux with an object that it validates; also for the
+  rules inside such objects. One that accepts no value has
+  `proceeds: never`.
+- Warning `aspect_not_enabled` for a controller whose own validation rules
+  never run, as the application bundles no Hibernate Validator.
+- A method of a `@Validated` class also counts as constrained if an
+  interface or a super class declares the constraints.
 - `intercepts` links from the application's own methods that run around a
   retry or an asynchronous method: the `@Recover` methods that fit it, its
   `RetryListener`s, the beans in its expressions, Spring 7's

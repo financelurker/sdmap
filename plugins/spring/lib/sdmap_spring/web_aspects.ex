@@ -50,6 +50,21 @@ defmodule SdmapSpring.WebAspects do
       it gets the warning `aspect_not_enabled`, and servlet filters,
       interceptors and advice get no link in a reactive one.
 
+    * **Validation** of what a handler method takes: `isValid` of the
+      application's own `ConstraintValidator`s runs `before` it for an
+      object with `@Valid`, `@Validated` or an annotation named `Valid…`
+      (`SdmapJavaFlow.Constraints`), and never lets it run
+      (`proceeds: never`) if it accepts no value and no `BindingResult`
+      takes the errors. From Spring 6.1 on, constraints on the parameters
+      themselves count, and those on what the method returns
+      (`after_returning`), unless the controller has `@Validated`, which
+      puts a proxy round it (`SdmapSpring.Aspects`); with Spring 6, whose
+      minor version decides, they are heuristic. All are heuristic where
+      the artifact names no libraries, or is a WAR without Hibernate
+      Validator, as its server may have one. Any other application without
+      it checks nothing: a warning (`aspect_not_enabled`) for each such
+      controller.
+
   Patterns are matched with `SdmapSpec.Pattern`: a servlet pattern `/x/*`
   stands for `/x/**`, `*.do` for `/**/*.do`, `/` and `/*` for every path;
   Spring's path patterns are read as they are. A link whose pattern meets
@@ -64,9 +79,10 @@ defmodule SdmapSpring.WebAspects do
   """
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
+  alias SdmapJavaFlow.Constraints
   alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpec.Contract
-  alias SdmapSpring.{Beans, Java, PathPatterns, Web}
+  alias SdmapSpring.{Aspects, Beans, Java, PathPatterns, Web}
 
   @filters ["jakarta.servlet.Filter", "javax.servlet.Filter"]
   @spring_filters "org.springframework.web.filter."
@@ -85,6 +101,8 @@ defmodule SdmapSpring.WebAspects do
   @request_body_advice "org.springframework.web.servlet.mvc.method.annotation.RequestBodyAdvice"
   @web_filter "org.springframework.web.server.WebFilter"
   @order "org.springframework.core.annotation.Order"
+  @validated "org.springframework.validation.annotation.Validated"
+  @errors ~w(org.springframework.validation.BindingResult org.springframework.validation.Errors)
   @collections [
     {"java.util.List", "of"},
     {"java.util.Set", "of"},
@@ -134,14 +152,15 @@ defmodule SdmapSpring.WebAspects do
       if reactive?(java), do: {[], []}, else: servlet_links(ctx, war_filters)
 
     {reactive, reactive_warnings} = web_filters(ctx)
+    {validation, validation_warnings} = validation_links(ctx)
 
     links =
-      (servlet ++ reactive)
+      (servlet ++ reactive ++ validation)
       |> Enum.uniq_by(&Link.sort_key/1)
       |> Enum.sort_by(&Link.sort_key/1)
 
     diagnostics =
-      (servlet_warnings ++ reactive_warnings)
+      (servlet_warnings ++ reactive_warnings ++ validation_warnings)
       |> Enum.uniq()
       |> Enum.sort_by(&{&1.location["element"], &1.message})
 
@@ -756,6 +775,111 @@ defmodule SdmapSpring.WebAspects do
     class_name |> String.split(".") |> Enum.drop(-1) |> Enum.join(".")
   end
 
+  ## Validation
+
+  # The application's own rules for what the handler methods take and
+  # return, as a link to each of those methods.
+  defp validation_links(%{java: java} = ctx) do
+    # Those that Spring Data REST serves are repositories, not methods.
+    handlers =
+      for %{mvc?: true} = s <- ctx.served,
+          %{type: "function"} = h <- s.handlers,
+          uniq: true,
+          do: h
+
+    version = Aspects.spring_version(java)
+    found = for h <- handlers, {check, how} <- checks(java, h, version), do: {check, h, how}
+
+    case validator(java) do
+      :none ->
+        {[],
+         for {_check, handler, _how} <- found, class = Java.owner(java, handler), uniq: true do
+           text = "its constraints have no effect: Hibernate Validator is not bundled"
+           warning(:aspect_not_enabled, "#{class.key}: #{text}", java, class)
+         end}
+
+      known ->
+        {for {check, handler, {phase, sure?, proceeds}} <- found do
+           link(check, handler, phase, "annotation",
+             stage: "handling",
+             heuristic: known == :possible or not sure?,
+             proceeds: proceeds
+           )
+         end, []}
+    end
+  end
+
+  # Whether the application has a validator. A WAR may get it from its
+  # server.
+  defp validator(java) do
+    libraries = libraries(java)
+
+    cond do
+      "hibernate-validator" in libraries or java.switches[:validation] != nil -> :sure
+      libraries == [] or java.artifact.attributes["layout"] == "war" -> :possible
+      true -> :none
+    end
+  end
+
+  # The checks of a handler method: those of its objects, and those of
+  # Spring's own method validation.
+  defp checks(java, handler, version) do
+    %{before: before, after: returned} = method_checks(java, handler, version)
+    known = is_integer(version) and version > 6
+    before = for {check, sure?} <- before, into: %{}, do: {check, before(check, sure? and known)}
+    before = Map.merge(before, object_checks(java, handler))
+
+    returned
+    |> Enum.reduce(before, fn {check, sure?}, found ->
+      own = {"after_returning", sure? and known, nil}
+      Map.update(found, check, own, fn {_, first?, _} -> {"around", first?, nil} end)
+    end)
+    |> Enum.sort_by(fn {check, _} -> check.key end)
+  end
+
+  defp before(check, sure?),
+    do: {"before", sure?, if(Constraints.rejects?(check), do: "never")}
+
+  defp object_checks(java, handler) do
+    for m <- Constraints.declarations(java, handler),
+        {{annotations, type, generic}, i} <- Enum.with_index(Constraints.parameters(m)),
+        groups = groups(java, annotations),
+        groups != nil,
+        {check, sure?} <- Constraints.of_object(java.constraints, type, generic, groups),
+        reduce: %{} do
+      found ->
+        errors? = Enum.at(m.attributes["parameters"], i + 1) in @errors
+        own = if errors?, do: {"before", sure?, nil}, else: before(check, sure?)
+        Map.update(found, check, own, &max(&1, own))
+    end
+  end
+
+  # The groups that the parameter's object is checked in, or nil if it is
+  # not checked.
+  defp groups(java, annotations) do
+    named = Enum.filter(annotations, &(&1["type"] =~ ~r/\.Valid[^.]*\z/))
+
+    case Java.find(java, annotations, @validated) ++ named do
+      [a | _] -> classes(a, "value")
+      [] -> nil
+    end
+  end
+
+  # Spring validates the values of a handler method itself from 6.1 on, if
+  # one has a constraint and the controller no `@Validated`.
+  defp method_checks(java, handler, version) do
+    on? =
+      (version == nil or version >= 6) and
+        java
+        |> Java.owner(handler)
+        |> Java.annotations()
+        |> then(&Java.find(java, &1, @validated)) == []
+
+    if on?,
+      do: Constraints.of_method(java.constraints, handler, []),
+      else: %{before: [], after: []}
+  end
+
   ## WebFlux
 
   defp web_filters(ctx) do
@@ -815,6 +939,7 @@ defmodule SdmapSpring.WebAspects do
       pattern: opts[:pattern],
       order: opts[:order],
       heuristic: opts[:heuristic],
+      proceeds: opts[:proceeds],
       settings: opts[:settings] || %{}
     )
   end

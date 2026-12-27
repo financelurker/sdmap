@@ -33,6 +33,11 @@ whether that is sure.
 `SdmapJavaFlow.Types` tells the super types, sub-types, annotations and
 methods of each type.
 
+`SdmapJavaFlow.Constraints` tells which of the application's own
+validation rules (`ConstraintValidator`) check the parameters and the
+result of a method or an object with `@Valid`, however deep, and which of
+them surely do.
+
 `SdmapJavaFlow.Reaching` tells whether a method makes a call on an object
 that it is given (always, possibly or never), and at which nodes, in each
 method that the object gets into.
