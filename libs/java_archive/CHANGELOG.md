@@ -64,6 +64,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Concurrent` finds the methods that start what they get,
+  also through other methods, and marks the calls that pass them a lambda or a
+  new object. It knows the futures of Guava and the asynchronous calls of
+  gRPC stubs.
+- `SdmapJavaArchive.Passed`: what holds for a parameter of a method also holds
+  for the callers that pass theirs on.
 - `ClassFile.throws/1`: the exceptions that the methods of a class declare.
 - `SdmapJavaArchive.Weaving`, and `ClassFile.parse/2` with it: a class that
   the compiler of AspectJ wove aspects into is read as it was before, with

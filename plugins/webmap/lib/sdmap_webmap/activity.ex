@@ -197,6 +197,7 @@ defmodule SdmapWebmap.Activity do
       any: the request coming in, the response going out
   """
 
+  alias SdmapReach.Concurrent
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.{ClassName, ControlFlow}
   alias SdmapWebmap.Activity.{Aspects, Closure, Parallel, Pipeline}
@@ -1471,7 +1472,7 @@ defmodule SdmapWebmap.Activity do
     {nodes, edges, flow, objects} = branch(nodes, edges, flow)
     graph = %{nodes: nodes, edges: edges, ins: ins, outs: %{}, attached: %{}}
     original = graph
-    graph = graph |> detach() |> Parallel.draw(flow, asynchronous(raw_nodes, env))
+    graph = graph |> detach() |> Parallel.draw(flow, asynchronous(raw_nodes, placement, env))
     graph = Enum.reduce(at_steps, graph, fn {i, _links}, graph -> apart(graph, i) end)
     {graph, rep} = joined(graph, Map.get(flow, "regions", []))
     kept = graph.nodes |> Map.keys() |> Enum.sort()
@@ -1548,8 +1549,18 @@ defmodule SdmapWebmap.Activity do
 
   def step_label(_node, _env), do: nil
 
-  # The calls that a framework runs beside the method.
-  defp asynchronous(nodes, %{aspects: %{methods: m} = index, caller: caller} = env)
+  # The calls that a framework runs beside the method, and those that make a
+  # request whose answer the method does not wait for.
+  defp asynchronous(nodes, placement, env) do
+    requests =
+      for {i, links} <- Enum.concat(placement.calls, placement.behind),
+          Enum.any?(links, &Concurrent.goes_on?/1),
+          do: i
+
+    requests ++ by_framework(nodes, env)
+  end
+
+  defp by_framework(nodes, %{aspects: %{methods: m} = index, caller: caller} = env)
        when map_size(m) > 0 do
     for {%{"kind" => "call", "method" => key}, i} <- Enum.with_index(nodes),
         %{id: id, parent: class} <- [env.by_key[key]],
@@ -1557,7 +1568,7 @@ defmodule SdmapWebmap.Activity do
         do: i
   end
 
-  defp asynchronous(_nodes, _env), do: []
+  defp by_framework(_nodes, _env), do: []
 
   # Where the method's requests and publications are made (see
   # `SdmapUml.Requests`).

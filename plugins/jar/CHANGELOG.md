@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An object that a method creates and passes to a method of the application that
+  hands it to a library, itself or through others, has links to the methods that
+  the library may call, such as those of the `StreamObserver` of an asynchronous
+  gRPC call. Its code runs beside the caller where the library starts it.
 - The control flow of a method in `map.json` says as data which value a
   decision compares with `null` or a constant, and what it is on each way
   (`when`), whose field a step reads or writes (`of`), and when

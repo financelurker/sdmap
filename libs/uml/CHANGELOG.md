@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A request with `synchronous: false` is an open arrow, beside what the method
+  does until it waits for the answer.
 - `SdmapUml.Requests.place/2` joins the calls of a fluent chain to the one
   that a link names, on both sides of it.
 - `SdmapUml.Requests.place/2` places a link with `nodes` at the calls that it
@@ -90,6 +92,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SdmapUml.Sequence` puts a constructor where the code creates the object,
+  not behind the calls that follow it.
 - `SdmapUml.Cleanups`: a `close()` that fails after an exception has a way of
   its own, on with that exception.
 - Sequence diagrams mark the message to a listener that may not receive it

@@ -134,4 +134,33 @@ class Beside {
     new InPlace().execute(() -> note());
     CompletableFuture.runAsync(() -> note(), direct).join();
   }
+
+  Future<?> give(Runnable task) {
+    return pool.submit(task);
+  }
+
+  void later(Runnable task) {
+    give(task);
+  }
+
+  static void aside(Runnable task) {
+    new Thread(task).start();
+  }
+
+  static void atOnce(Runnable task) {
+    task.run();
+  }
+
+  /** Other methods start what they get, or run it at once. */
+  void passes() {
+    later(() -> note());
+    later(new Job());
+    aside(() -> note());
+    atOnce(() -> note());
+    atOnce(new Job());
+  }
+
+  void passesAndWaits() throws Exception {
+    give(() -> note()).get();
+  }
 }

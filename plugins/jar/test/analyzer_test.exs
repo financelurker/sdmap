@@ -1283,6 +1283,16 @@ defmodule SdmapJar.AnalyzerTest do
       assert beside("helper") == [{"join", ["load"]}]
     end
 
+    test "what another method starts runs beside the method that passes it there" do
+      assert beside("passes") == [
+               {"later", [:starts]},
+               {"later", [:starts]},
+               {"aside", [:starts]}
+             ]
+
+      assert beside("passesAndWaits") == [{"give", [:starts]}, {"get", ["give"]}]
+    end
+
     test "an executor that runs its tasks in the calling thread starts nothing" do
       assert beside("inPlace") == []
     end
@@ -1397,6 +1407,20 @@ defmodule SdmapJar.AnalyzerTest do
       assert {"io.sdmap.handed.Worker#run()V", %{"order" => 1}} in calls_of(
                c,
                @jobs <> "started()V"
+             )
+    end
+
+    test "an object that other methods pass on to code outside is handed over too" do
+      c = handed_app()
+      run = "io.sdmap.handed.Beside$Job#run()V"
+      passes = calls_of(c, "io.sdmap.handed.Beside#passes()V")
+
+      assert for({^run, a} <- passes, do: a) == [%{"handed" => true, "order" => 3}]
+      # Only the method that makes the object hands it over.
+      refute List.keymember?(
+               calls_of(c, "io.sdmap.handed.Beside#later(Ljava/lang/Runnable;)V"),
+               run,
+               0
              )
     end
 

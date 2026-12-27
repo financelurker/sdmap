@@ -2129,7 +2129,7 @@ defmodule SdmapWebmap.ActivityTest do
   # Svc calls two gRPC methods through stubs in its fields: GetQuote, which
   # PricingEndpoint (a bean) serves, and Reserve, which two classes serve.
   # Each request carries Basket and gives back a reply.
-  defp with_requests(m) do
+  defp with_requests(m, quotes \\ %{}) do
     stub = "com.g.PricingStub"
     e = env()
     svc = e.by_key["com.x.Svc"]
@@ -2163,7 +2163,7 @@ defmodule SdmapWebmap.ActivityTest do
     reserve_b = Element.new("function", "s", "com.b.Store#reserve()V", name: "reserve()")
 
     links = [
-      SdmapSdk.Link.new("requests", m.id, quote_op.id),
+      SdmapSdk.Link.new("requests", m.id, quote_op.id, quotes),
       SdmapSdk.Link.new("requests", m.id, reserve_op.id, %{"lines" => [4]}),
       SdmapSdk.Link.new("exposes", handler.id, quote_op.id),
       SdmapSdk.Link.new("exposes", reserve_a.id, reserve_op.id),
@@ -2187,6 +2187,15 @@ defmodule SdmapWebmap.ActivityTest do
       effects: Activity.effects(links, by_id, %{}),
       requests: SdmapUml.Requests.index(elements, links)
     })
+  end
+
+  test "a request whose answer the method does not wait for is a branch of a fork" do
+    flow = straight([call("com.g.PricingStub#getQuote()V", 2), call("com.x.Repo#save()V", 5)])
+    m = method(flow)
+    kinds = fn e -> for [kind | _] <- Activity.build(m, e, 10)["nodes"], do: kind end
+
+    refute "fork" in kinds.(with_requests(m, %{"nodes" => [1]}))
+    assert "fork" in kinds.(with_requests(m, %{"nodes" => [1], "synchronous" => false}))
   end
 
   test "a lambda whose body makes a request stays a node, after the call that gets it" do

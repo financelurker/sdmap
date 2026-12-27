@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- gRPC requests through an asynchronous or a future stub have
+  `synchronous: false`.
 - The beans of the interceptors are looked up instead of searched in all links
   of the map for each interceptor. The result does not change.
 - Requests name the stub calls that make them (`nodes`).

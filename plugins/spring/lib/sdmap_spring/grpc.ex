@@ -81,8 +81,8 @@ defmodule SdmapSpring.Grpc do
   @typedoc """
   A use of a gRPC method: the method element, the link type, the gRPC
   method, the profile-independent channel name (`nil` for a service),
-  whether it was found by a heuristic and, for a client, the source lines
-  of its stub calls as `grpc_java` recorded them.
+  whether it was found by a heuristic and, for a client, the places of its
+  stub calls and whether they wait, as `grpc_java` recorded them.
   """
   @type use :: %{
           required(:method) => SdmapSdk.Element.t(),
@@ -90,7 +90,7 @@ defmodule SdmapSpring.Grpc do
           required(:rpc) => rpc(),
           required(:channel) => String.t() | nil,
           required(:heuristic) => boolean(),
-          optional(:lines) => [pos_integer()],
+          optional(:found) => map(),
           optional(:target) => String.t(),
           optional(:clients) => [String.t()]
         }
@@ -203,7 +203,7 @@ defmodule SdmapSpring.Grpc do
           rpc: Map.take(request, ["address", "streaming", "request", "response"]),
           channel: channel,
           heuristic: heuristic,
-          found: Map.take(request, ["lines", "nodes"])
+          found: Map.take(request, ["lines", "nodes", "synchronous"])
         }
   end
 

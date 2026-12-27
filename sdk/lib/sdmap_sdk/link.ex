@@ -44,12 +44,22 @@ defmodule SdmapSdk.Link do
   @doc """
   The attributes with the `lines` and `nodes` of a link that stands for all
   that `found`, the attributes of several links, do: `nodes` only if each
-  of them has some.
+  of them has some, and `synchronous: false` only if each of them has it.
+
+      iex> later = %{"lines" => [3], "nodes" => [1], "synchronous" => false}
+      iex> SdmapSdk.Link.join_places(%{}, [later, later])
+      %{"lines" => [3], "nodes" => [1], "synchronous" => false}
+      iex> SdmapSdk.Link.join_places(%{}, [later, %{"lines" => [5], "nodes" => [2]}])
+      %{"lines" => [3, 5], "nodes" => [1, 2]}
   """
   @spec join_places(map(), [map()]) :: map()
   def join_places(attributes, found) do
     nodes = if Enum.all?(found, &is_map_key(&1, "nodes")), do: found, else: []
-    put_numbers(attributes, numbers(found, "lines"), numbers(nodes, "nodes"))
+    attributes = put_numbers(attributes, numbers(found, "lines"), numbers(nodes, "nodes"))
+
+    if found != [] and Enum.all?(found, &(&1["synchronous"] == false)),
+      do: Map.put(attributes, "synchronous", false),
+      else: attributes
   end
 
   defp numbers(found, key), do: Enum.flat_map(found, &Map.get(&1, key, []))

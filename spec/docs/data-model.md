@@ -1525,6 +1525,13 @@ returning, or may let return (see [Calls that aspects end
 otherwise](#calls-that-aspects-end-otherwise)): it may run or not. SDMap
 sets it once all analyzers have found their links.
 
+A `requests` link has `synchronous: false` if the method goes on before
+the answer is there, at every call the link stands for: with an asynchronous
+stub of gRPC, or one that returns a future. What serves the request then
+runs beside what the method does next, until a node waits for the call (see
+[Code that runs in parallel](#code-that-runs-in-parallel)). Without the
+attribute, the method waits.
+
 A `listens` link may carry attributes that say when the listener runs:
 
 - `synchronous: true`: the listener runs in the thread of the sender,
@@ -1672,8 +1679,8 @@ or `create` node say so:
   names itself. On a node with `parallel: true` that does not name itself,
   the method goes on at once, and only the code of the node waits
   (`f.thenAccept(…)`). It may also name a call whose method starts code
-  and leaves the waiting to its caller, or a call that a framework runs
-  asynchronously.
+  and leaves the waiting to its caller, a call that a framework runs
+  asynchronously, or one that makes a request with `synchronous: false`.
 
 `waits_for` names only what the node itself waits for, not what that waited
 for before. A node that waits again for several that an earlier node has
@@ -1682,8 +1689,8 @@ until after the method has ended. A reader must not say that a step comes
 after code in parallel before the flow has passed a node that waits for it.
 
 The `jar` analyzer sets both for the JDK: executors, `Thread`, `Timer`,
-`CompletableFuture`, fork/join tasks, parallel streams and `CountDownLatch`.
-It follows futures through variables, collections and streams of one method.
+`CompletableFuture`, fork/join tasks, parallel streams and `CountDownLatch`,
+and the futures of Guava (`ListenableFuture`). It follows futures through variables, collections and streams of one method.
 An executor counts as one that uses other threads unless the code shows that
 it runs its tasks in the calling thread (`Runnable::run`) or its class
 is named so (`SyncTaskExecutor`).
@@ -1807,7 +1814,8 @@ does not tell which one runs: each gets a link with `handed: true`, and
 the node lists them as `handed`. The elements of a field that a call
 hands to a lambda (`tasks.forEach(t -> t.run())`), and an object that a
 method creates and passes to a method of the source that calls it
-through a type outside the map, get such links too.
+through a type outside the map, or hands it to code outside the map, itself
+or through other methods of the source, get such links too.
 
 ### Overriding and implementing
 

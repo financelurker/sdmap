@@ -42,7 +42,8 @@ defmodule SdmapGrpcSpring.Uses do
   @typedoc """
   A use of a gRPC method: the method element, the link type, the gRPC
   method, the client name (`nil` for a service), whether it was found by
-  a heuristic and, for a client, the source lines of its stub calls.
+  a heuristic and, for a client, what `grpc_java` recorded of its stub calls:
+  their places, and whether they wait.
   """
   @type use :: %{
           required(:method) => Element.t(),
@@ -50,7 +51,7 @@ defmodule SdmapGrpcSpring.Uses do
           required(:rpc) => rpc(),
           required(:client) => String.t() | nil,
           required(:heuristic) => boolean(),
-          optional(:lines) => [pos_integer()]
+          optional(:found) => map()
         }
 
   @doc """
@@ -150,7 +151,7 @@ defmodule SdmapGrpcSpring.Uses do
           rpc: Map.take(request, ["address", "streaming", "request", "response"]),
           client: name,
           heuristic: length(names) > 1,
-          found: Map.take(request, ["lines", "nodes"])
+          found: Map.take(request, ["lines", "nodes", "synchronous"])
         }
   end
 

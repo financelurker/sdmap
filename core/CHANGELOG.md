@@ -31,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query impact`, `query chain` and `query path` take a request with
+  `synchronous: false` as one that runs beside the method until a node waits
+  for it: `impact` calls it and what serves it `asynchronous`.
+- `query chain` says for an object that a library gets that the library may
+  call it (`if what gets the object calls it`), as `impact` does.
 - `after` of `query chain` names no plain getter or setter any more, such as
   `event.item()`: they do nothing that a use could come after.
 - `SdmapCore.MapServer` is now `SdmapCore.Server`; its diagnostic is

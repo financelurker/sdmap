@@ -982,6 +982,10 @@
           }
         },
         {
+          "if": {"properties": {"type": {"const": "requests"}}},
+          "then": {"properties": {"attributes": {"properties": {"synchronous": {"const": false}}}}}
+        },
+        {
           "if": {"properties": {"type": {"const": "maps"}}},
           "then": {
             "properties": {

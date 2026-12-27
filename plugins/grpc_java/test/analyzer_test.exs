@@ -213,7 +213,8 @@ defmodule SdmapGrpcJava.AnalyzerTest do
                "request" => "io.sdmap.greeter.v1.HelloRequest",
                "streaming" => "unary",
                "response" => "io.sdmap.greeter.v1.HelloReply",
-               "stub" => "io.sdmap.grpc.greeter.GreeterGrpc$GreeterFutureStub"
+               "stub" => "io.sdmap.grpc.greeter.GreeterGrpc$GreeterFutureStub",
+               "synchronous" => false
              }
            ]
 

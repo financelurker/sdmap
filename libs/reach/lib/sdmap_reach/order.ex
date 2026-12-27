@@ -43,6 +43,19 @@ defmodule SdmapReach.Order do
 
   def calls(_flow), do: %{}
 
+  @doc "As `calls/1`, with the nodes that create an object as calls of its constructor."
+  @spec calls_and_creates(map() | nil) :: %{String.t() => [non_neg_integer()]}
+  def calls_and_creates(%{"nodes" => nodes} = flow) when is_list(nodes) do
+    created =
+      for {%{"kind" => "create", "method" => key}, i} <- Enum.with_index(nodes), do: {key, i}
+
+    created
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.merge(calls(flow), fn _key, a, b -> a ++ b end)
+  end
+
+  def calls_and_creates(_flow), do: %{}
+
   @doc "The last call of each line of `control_flow`: the one that uses the others."
   @spec last_calls(map() | nil) :: %{integer() => non_neg_integer()}
   def last_calls(%{"nodes" => nodes}) when is_list(nodes) do
@@ -279,13 +292,9 @@ defmodule SdmapReach.Order do
         }
   def round_calls(_flow, at_steps) when at_steps == %{}, do: %{}
 
-  def round_calls(%{"nodes" => nodes} = flow, at_steps) do
-    created =
-      for {%{"kind" => "create", "method" => key}, i} <- Enum.with_index(nodes), do: {key, i}
-
-    created
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Map.merge(calls(flow), fn _key, a, b -> a ++ b end)
+  def round_calls(flow, at_steps) do
+    flow
+    |> calls_and_creates()
     |> Map.new(fn {key, [first | others]} ->
       links = Map.get(at_steps, first, [])
 
@@ -294,8 +303,6 @@ defmodule SdmapReach.Order do
     end)
     |> Map.reject(fn {_key, links} -> links == [] end)
   end
-
-  def round_calls(_flow, _at_steps), do: %{}
 
   @doc """
   What intercepts the nodes of a `control_flow` where no step that a

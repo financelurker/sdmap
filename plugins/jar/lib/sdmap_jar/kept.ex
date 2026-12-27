@@ -33,11 +33,11 @@ defmodule SdmapJar.Kept do
   that field has the code as `:held`: a call on the object may run it
   (`held/3`), and nothing tells which one does.
 
-  The parameters that a method calls (`parameter_calls/3`) tell what a
-  caller runs that passes an object there.
+  The parameters that a method calls (`parameter_calls/3`), or passes on to
+  a library, tell what a caller runs that passes an object there.
   """
 
-  alias SdmapJavaArchive.{Descriptor, Hierarchy, Later}
+  alias SdmapJavaArchive.{Descriptor, Hierarchy, Later, Passed}
 
   @typedoc """
   What is kept: a lambda by the name and descriptor of the interface
@@ -52,14 +52,20 @@ defmodule SdmapJar.Kept do
 
   @typedoc """
   The entries in each field, by class and field name; what the methods
-  return, by key: objects and fields; and the methods of library types (name and descriptor)
-  that a method calls on its parameters, by key and index.
+  return, by key: objects and fields; and what a method does with its
+  parameters (`t:use/0`), by key and index.
   """
   @type t :: %{
           fields: %{{String.t(), String.t()} => [entry()]},
           returns: %{String.t() => [entry() | {:field, {String.t(), String.t()}}]},
-          parameters: %{{String.t(), non_neg_integer()} => [String.t()]}
+          parameters: %{{String.t(), non_neg_integer()} => [use()]}
         }
+
+  @typedoc """
+  What a method does with a parameter: it calls a method of a library type
+  (name and descriptor), or it passes it on to a library, as a value of a type.
+  """
+  @type use :: String.t() | {:given, String.t()}
 
   @typedoc "Where a call is made: what is kept, the class, and the nodes of the method."
   @type place :: %{
@@ -102,7 +108,8 @@ defmodule SdmapJar.Kept do
     %{
       fields: by_key((grouped[:kept] || []) ++ passed),
       returns: by_key(grouped[:returns]),
-      parameters: by_key(grouped[:calls])
+      parameters:
+        by_key((grouped[:calls] || []) ++ Enum.to_list(Passed.on(grouped[:given] || [], classes)))
     }
   end
 
@@ -223,7 +230,13 @@ defmodule SdmapJar.Kept do
   `key` calls on its parameter `index`.
   """
   @spec parameter_calls(t(), String.t(), non_neg_integer()) :: [String.t()]
-  def parameter_calls(kept, key, index), do: Map.get(kept.parameters, {key, index}, [])
+  def parameter_calls(kept, key, index),
+    do:
+      for(signature when is_binary(signature) <- parameter_uses(kept, key, index), do: signature)
+
+  @doc "What the method `key` does with its parameter `index`."
+  @spec parameter_uses(t(), String.t(), non_neg_integer()) :: [use()]
+  def parameter_uses(kept, key, index), do: Map.get(kept.parameters, {key, index}, [])
 
   @doc "The method of an object of `class` that has the name and descriptor, if the source has its code."
   @spec method(Hierarchy.t(), String.t(), String.t()) :: [Hierarchy.ref()]
@@ -419,13 +432,25 @@ defmodule SdmapJar.Kept do
 
   defp static(field), do: field |> String.split("#", parts: 2) |> List.to_tuple()
 
-  # What a method calls on its parameters. A call through a type of the
-  # source is a call of its method already.
+  # What a method calls on its parameters and gives a library. A call through
+  # a type of the source is a call of its method already.
   defp parameters(class, %{control_flow: %{"nodes" => nodes}} = method, own) do
-    for %{"kind" => "call", "method" => key, "on" => %{"parameter" => n}} <- nodes,
-        [type, signature] = String.split(key, "#", parts: 2),
-        type not in own,
-        do: {:calls, {"#{class}##{method.name}#{method.descriptor}", n}, signature}
+    self = "#{class}##{method.name}#{method.descriptor}"
+
+    called =
+      for %{"kind" => "call", "method" => key, "on" => %{"parameter" => n}} <- nodes,
+          [type, signature] = String.split(key, "#", parts: 2),
+          type not in own,
+          do: {:calls, {self, n}, signature}
+
+    given =
+      for %{"kind" => kind, "method" => key, "from" => _} = node <- nodes,
+          kind in ["call", "create"] and not is_map_key(node, "lambda"),
+          {%{"parameter" => n}, type} <- typed(node),
+          class(key) not in own and type != "java.lang.Object",
+          do: {:given, {self, n}, {:given, type}}
+
+    called ++ given
   end
 
   defp parameters(_class, _method, _own), do: []

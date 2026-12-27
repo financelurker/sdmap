@@ -70,6 +70,7 @@ defmodule SdmapCore.Query.Impact do
                        [{Link.t(), Element.t(), boolean()}]),
           receivers: (Element.t() -> [{Link.t(), Element.t(), boolean()}]),
           ends?: (Element.t() -> boolean()),
+          open?: (Link.t() -> boolean()),
           callers: (Element.t(), Interceptions.gate() -> [Interceptions.origin()]),
           users: (Element.t() -> [Element.t()]),
           offered: (Element.t() -> [Element.t()]),
@@ -116,7 +117,9 @@ defmodule SdmapCore.Query.Impact do
   while its sender waits, as the `listens` link of the method that
   received it tells: the `phase` of the sender's transaction after which the listener
   runs (such as `after_commit`), or else `asynchronous` for a listener
-  that does not run in the sender's thread (no `synchronous: true`); nil
+  that does not run in the sender's thread (no `synchronous: true`) and for
+  a request that the method does not wait for (`SdmapReach.Concurrent.open?/2`)
+  and what serves it; nil
   otherwise, and so for an effect that a method running while the sender
   waits makes too.
   """
@@ -307,6 +310,8 @@ defmodule SdmapCore.Query.Impact do
   defp walk([{:effect, link, contract, method, level} | rest], access, possible, state) do
     key = {link.type, contract.id}
     state = if level.through, do: made(state, link, contract, method, level), else: state
+    beside = if access.open?.(link), do: "asynchronous"
+    later = beside || level.later
 
     e =
       case state.effects do
@@ -331,11 +336,19 @@ defmodule SdmapCore.Query.Impact do
     # where fewer contracts lie between.
     e =
       if level.depth < e.depth,
-        do: Map.merge(e, Map.put(level, :place, state.visits + state.extra)),
+        do: Map.merge(e, Map.put(%{level | later: later}, :place, state.visits + state.extra)),
         else: e
 
     state = %{state | effects: Map.put(state.effects, key, e), visits: state.visits + 1}
-    behind = %{level | through: contract, depth: level.depth + 1, later: nil, again: false}
+
+    behind = %{
+      level
+      | through: contract,
+        depth: level.depth + 1,
+        later: beside,
+        again: false
+    }
+
     behind = %{behind | home: SdmapReach.application(level.home)}
     next = if link.type in @receiving, do: [{:node, contract, [], behind}], else: []
     walk(next ++ rest, access, possible, state)
@@ -445,7 +458,7 @@ defmodule SdmapCore.Query.Impact do
     do: stacked(steps, inner, possible, fn _link, _target -> at end)
 
   defp received_at(link, _method, level, access) do
-    level = %{level | later: level.through && later(link)}
+    level = %{level | later: level.through && (later(link) || level.later)}
     %{level | home: access.behind.(link, level.home)}
   end
 

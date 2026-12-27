@@ -23,7 +23,7 @@ defmodule SdmapCore.Query do
 
   alias SdmapCore.Query.{Abstract, Aspects, Chain, Impact, Index, Information, Scan}
   alias SdmapReach, as: Reach
-  alias SdmapReach.Interceptions
+  alias SdmapReach.{Concurrent, Interceptions}
   alias SdmapSdk.{Element, Link}
 
   # Contracts through which behaviour is reached or reaches out: operations,
@@ -791,6 +791,7 @@ defmodule SdmapCore.Query do
       outgoing: &outgoing(&1, index, aspects, &2, &3),
       receivers: &receivers(&1, reach, aspects),
       ends?: &Reach.ends?(&1, reach),
+      open?: &open?(&1, %{index | brief: false}),
       callers: &callers(&1, &2, index),
       users: fn contract ->
         for c <- Reach.to(contract, reach),
@@ -810,6 +811,13 @@ defmodule SdmapCore.Query do
       entry?: &Index.exposed?(index, &1.id)
     }
   end
+
+  # Whether a method ends without waiting for what a link starts; only this
+  # needs a control flow.
+  defp open?(link, index),
+    do:
+      Concurrent.goes_on?(link) and
+        Concurrent.open?(link, Index.element(index, link.from).attributes["control_flow"])
 
   # The links of code that a chain in the application `home` follows
   # (rule 9).

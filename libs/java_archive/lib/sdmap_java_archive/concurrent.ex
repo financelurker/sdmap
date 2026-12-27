@@ -10,6 +10,7 @@ defmodule SdmapJavaArchive.Concurrent do
   starts code that runs in parallel, and the node of `get` waits for it.
   The method itself waits in `pool.invokeAll(tasks)`. A callback of a
   future (`f.thenAccept(λ)`) runs in parallel too, once the future is done.
+  The futures of Guava, which gRPC gives, count like those of the JDK.
 
   What the code started goes with the future or thread that stands for it:
   through variables, collections, streams and `CompletableFuture.allOf`.
@@ -19,37 +20,55 @@ defmodule SdmapJavaArchive.Concurrent do
   An executor that runs its tasks in the calling thread (`Runnable::run`, or
   a class of the source that does so) starts nothing. Any other counts as
   one that does.
+
+  A method of the source that starts what it gets, itself or through others
+  (`void later(Runnable r) { pool.execute(r); }`), starts it for its caller:
+  the node of `later(λ)` runs the lambda in parallel. So does the stub that
+  gRPC generates with the observer of an asynchronous call.
   """
 
-  alias SdmapJavaArchive.{Descriptor, Hierarchy}
+  alias SdmapJavaArchive.{Descriptor, Hierarchy, Passed}
 
   @concurrent "java.util.concurrent."
+  @guava "com.google.common.util.concurrent."
   @executor ~r/(Executor|ExecutorService|CompletionService|ForkJoinPool|TaskScheduler)$/
   @in_place ~r/(Sync|Direct|Immediate)\w*$/
   @task_starts ~w(execute schedule scheduleAtFixedRate scheduleWithFixedDelay submit)
   @future ~w(CompletableFuture CompletionStage)
-  @future_type ~r/^java\.util\.concurrent\.(\w*Future|FutureTask|CompletionStage)$/
+  @future_type ~r/^(java|com\.google\.common)\.util\.concurrent\.(\w*Future|FutureTask|CompletionStage)$/
+  @grpc_calls "io.grpc.stub.ClientCalls"
   @fork_join ~w(ForkJoinTask RecursiveAction RecursiveTask CountedCompleter)
-  @reacts ~r/^(then|handle|whenComplete|exceptionally|runAfterBoth|acceptEither|applyToEither|runAfterEither)/
+  @reacts ~r/^(then|handle|whenComplete|exceptionally|runAfterBoth|acceptEither|applyToEither|runAfterEither|addListener|addCallback|transform|catching)/
   @none MapSet.new()
   @adders ~w(add addAll addFirst addLast offer put putIfAbsent push set)
   @collected ~w(asList copyOf of singleton singletonList)
   # What the key of a call that may start something holds, unless it is of an
   # own class: its class, its name or the type it returns.
-  @starting [@concurrent, ")Ljava/util/concurrent/", "Executor", "TaskScheduler", "arallel"] ++
+  @starting [
+              @concurrent,
+              ")Ljava/util/concurrent/",
+              @guava,
+              ")Lcom/google/common/util/",
+              @grpc_calls,
+              "Executor",
+              "TaskScheduler",
+              "arallel"
+            ] ++
               ["java.lang.Thread#", "java.util.Timer#"]
   @keepers ["java.lang.Thread", @concurrent <> "FutureTask"]
 
   @typedoc """
   What is known of the source: the library class that each class extends (or
-  `nil`), the methods that run a task they get themselves, and those that
-  wait for a future they get; `starting` finds the calls that may start
+  `nil`), the methods that run a task they get themselves, those that wait
+  for a future they get, and those that start what they get, with the
+  numbers of these parameters; `starting` finds the calls that may start
   something.
   """
   @type t :: %{
           bases: %{String.t() => String.t() | nil},
           in_place: MapSet.t(String.t()),
           waiting: MapSet.t(String.t()),
+          beside: %{String.t() => [non_neg_integer()]},
           starting: :binary.cp()
         }
 
@@ -60,16 +79,22 @@ defmodule SdmapJavaArchive.Concurrent do
       bases: Map.new(classes, &{&1.name, Hierarchy.base(hierarchy, &1.name)}),
       in_place: MapSet.new(),
       waiting: MapSet.new(),
+      beside: %{},
       starting: :binary.compile_pattern(@starting)
     }
 
+    known = called(classes, known)
+    %{known | beside: beside(classes, known)}
+  end
+
+  defp called(classes, known) do
     for class <- classes,
         method <- class.methods,
         %{"on" => %{"parameter" => _}, "method" => key} when is_binary(key) <-
           (method.control_flow || %{})["nodes"] || [],
         reduce: known do
       known ->
-        own = "#{class.name}##{method.name}#{method.descriptor}"
+        own = own(class, method)
 
         cond do
           key == "java.lang.Runnable#run()V" ->
@@ -84,6 +109,23 @@ defmodule SdmapJavaArchive.Concurrent do
     end
   end
 
+  defp own(class, method), do: "#{class.name}##{method.name}#{method.descriptor}"
+
+  # The parameters that a method starts, and those that it passes to a method
+  # that does. What arrives as a plain object may be anything.
+  defp beside(classes, known) do
+    started =
+      for class <- classes,
+          %{control_flow: %{"nodes" => nodes}} = method <- class.methods,
+          Enum.any?(nodes, &may_start?(&1, known)),
+          %{"parameter" => n} <- walked(nodes, known).started,
+          {:ok, {types, _}} = Descriptor.method(method.descriptor),
+          Enum.at(types, n) != "java.lang.Object",
+          do: {own(class, method), n}
+
+    started |> Passed.on(classes) |> Enum.sort() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
   @doc "The control flow of a method with both attributes on its nodes."
   @spec mark(map() | nil, t()) :: map() | nil
   def mark(%{"nodes" => nodes} = flow, known),
@@ -93,26 +135,13 @@ defmodule SdmapJavaArchive.Concurrent do
 
   defp may_start?(%{"method" => key}, known) when is_binary(key) do
     :binary.match(key, known.starting) != :nomatch or
-      known.bases[hd(:binary.split(key, "#"))] != nil
+      known.bases[hd(:binary.split(key, "#"))] != nil or is_map_key(known.beside, key)
   end
 
   defp may_start?(_node, _known), do: false
 
   defp mark(flow, nodes, known) do
-    state = %{
-      nodes: List.to_tuple(nodes),
-      known: known,
-      tasks: %{},
-      given: %{},
-      captured: %{},
-      code: %{},
-      streams: MapSet.new(),
-      waited: MapSet.new(),
-      marks: %{}
-    }
-
-    marks =
-      nodes |> Enum.with_index() |> Enum.reduce(state, &step/2) |> Map.fetch!(:marks)
+    marks = walked(nodes, known).marks
 
     if marks == %{},
       do: flow,
@@ -123,18 +152,50 @@ defmodule SdmapJavaArchive.Concurrent do
       }
   end
 
+  defp walked(nodes, known) do
+    state = %{
+      nodes: List.to_tuple(nodes),
+      known: known,
+      tasks: %{},
+      given: %{},
+      captured: %{},
+      code: %{},
+      streams: MapSet.new(),
+      waited: MapSet.new(),
+      started: MapSet.new(),
+      marks: %{}
+    }
+
+    nodes |> Enum.with_index() |> Enum.reduce(state, &step/2)
+  end
+
   # `tasks` has the nodes that started what a value stands for, `given` those
   # that started what an executor got, `captured` those whose code captured
   # a value, `code` the lambdas that a collection, thread or task keeps,
-  # `streams` the parallel streams.
+  # `streams` the parallel streams, `started` the parameters that run beside
+  # the method.
   defp step({%{"lambda" => true} = node, i}, state), do: other(node, i, state)
 
   defp step({%{"kind" => kind, "method" => key} = node, i}, state)
        when kind in ["call", "create"] and is_binary(key) do
-    does(role(key, state.known), node, i, keep(node, i, state))
+    role = if starts?(node, state), do: :starts, else: role(key, state.known)
+    does(role, node, i, keep(node, i, state))
   end
 
   defp step(_node, state), do: state
+
+  # Whether the method of the source that is called starts code it gets here.
+  defp starts?(%{"method" => key} = node, %{known: %{beside: beside}} = state) do
+    from = List.wrap(node["from"])
+    beside |> Map.get(key, []) |> Enum.any?(&(from |> Enum.at(&1) |> code?(state)))
+  end
+
+  defp code?(%{"this" => true}, _state), do: true
+
+  defp code?(%{"node" => i} = value, state),
+    do: lambda?(value, state) or match?(%{"kind" => "create"}, elem(state.nodes, i))
+
+  defp code?(_value, _state), do: false
 
   defp does(:starts, node, i, state),
     do: if(in_place?(node, state), do: state, else: started(node, i, state))
@@ -145,7 +206,10 @@ defmodule SdmapJavaArchive.Concurrent do
   defp does(:callback, node, i, state), do: callback(node, i, state)
 
   defp does(:waits, node, i, state),
-    do: state |> waits(i, tasks([node["on"]], state)) |> emptied(node["on"])
+    do:
+      state
+      |> waits(i, tasks([node["on"] | List.wrap(node["from"])], state))
+      |> emptied(node["on"])
 
   # An executor waits for all it got, a latch for those who may count it down.
   defp does(:drains, node, i, state), do: waits(state, i, kept_in(state.given, node["on"]))
@@ -166,6 +230,9 @@ defmodule SdmapJavaArchive.Concurrent do
   defp role_in(nil, _name), do: nil
   defp role_in("java.lang.Thread" <> _, name), do: thread(name)
   defp role_in("java.util.Timer", "schedule" <> _), do: :starts
+  defp role_in(@grpc_calls, "async" <> _), do: :starts
+  defp role_in(@guava <> "Futures", "get" <> _), do: :waits
+  defp role_in(@guava <> "Futures", name), do: future(name)
   defp role_in("java.util.concurrent.CountDownLatch", "await"), do: :counts
   defp role_in(@concurrent <> type, name) when type in @future, do: future(name)
   defp role_in(@concurrent <> type, name) when type in @fork_join, do: fork_join(name)
@@ -218,7 +285,7 @@ defmodule SdmapJavaArchive.Concurrent do
 
       case value do
         %{"node" => n} -> captured(elem(state.nodes, n), i, state)
-        _ -> state
+        %{"parameter" => _} -> %{state | started: MapSet.put(state.started, value)}
       end
     end)
   end
@@ -277,6 +344,7 @@ defmodule SdmapJavaArchive.Concurrent do
     end
   end
 
+  defp held(%{"parameter" => _} = value, _state, _depth), do: [value]
   defp held(_value, _state, _depth), do: []
 
   # The code runs when the futures are done, in the thread that completes

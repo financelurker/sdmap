@@ -13,7 +13,7 @@ defmodule SdmapReach.Concurrent do
   """
 
   alias SdmapReach.Order
-  alias SdmapSdk.Element
+  alias SdmapSdk.{Element, Link}
 
   @typedoc """
   The keys of the methods whose code runs in parallel (`code`), the nodes
@@ -146,6 +146,28 @@ defmodule SdmapReach.Concurrent do
     do: "async" in List.wrap(get_in(code.attributes, ["aspect", "concerns"]))
 
   def async?(_code), do: false
+
+  @doc """
+  Whether a method goes on before what the use `link` of a contract starts is
+  done: a request with `synchronous: false`.
+  """
+  @spec goes_on?(Link.t()) :: boolean()
+  def goes_on?(%Link{type: "requests", attributes: %{"synchronous" => false}}), do: true
+  def goes_on?(%Link{}), do: false
+
+  @doc """
+  Whether the method with the `control_flow` `flow`, as far as it tells, ends
+  without waiting for what the use `link` starts.
+  """
+  @spec open?(Link.t(), map() | nil) :: boolean()
+  def open?(link, flow) do
+    if goes_on?(link) do
+      ends = read(flow).ends
+      not Enum.any?(link.attributes["nodes"] || [], &is_map_key(ends, &1))
+    else
+      false
+    end
+  end
 
   @doc """
   The `steps` of a method in the order of its code, with those that run in

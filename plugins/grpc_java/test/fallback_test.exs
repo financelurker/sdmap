@@ -89,6 +89,25 @@ defmodule SdmapGrpcJava.FallbackTest do
              )
   end
 
+  test "a call that does not wait for the answer says so" do
+    input = input()
+
+    elements =
+      for e <- input.elements do
+        case e.attributes do
+          %{"grpc" => %{"requests" => [quote, other]}} ->
+            requests = [Map.put(quote, "synchronous", false), other]
+            %{e | attributes: %{"grpc" => %{"requests" => requests}}}
+
+          _ ->
+            e
+        end
+      end
+
+    {:ok, c} = Fallback.analyze(%{input | elements: elements})
+    assert [%{"synchronous" => false}] = for(%{type: "requests"} = l <- c.links, do: l.attributes)
+  end
+
   test "nothing to do where every stub call is linked, or no method calls stubs" do
     input = input()
     {:ok, c} = Fallback.analyze(input)

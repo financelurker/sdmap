@@ -455,6 +455,7 @@ defmodule SdmapCore.Query.Abstract do
     do: ["if the call fails"]
 
   defp may(%Link{type: "intercepts"}), do: nil
+  defp may(%Link{attributes: %{"handed" => true}}), do: ["if what gets the object calls it"]
   defp may(%Link{}), do: ["if intercepting code lets it run"]
 
   defp top_step({link, target, {place, async?}}, state, {method, code}, access) do
@@ -507,7 +508,7 @@ defmodule SdmapCore.Query.Abstract do
       path: [%{method: method, nodes: last_calls(calls), condition: condition}],
       pos: first(nodes),
       behind: false,
-      open: false,
+      open: Concurrent.goes_on?(link),
       code: contract.id
     }
   end
@@ -560,7 +561,7 @@ defmodule SdmapCore.Query.Abstract do
 
     cond do
       contract?(target) ->
-        {[direct_use(method, code, link, target, prefix) | acc], state}
+        {[method |> direct_use(code, link, target, prefix) |> waited(code) | acc], state}
 
       MapSet.member?(visited, target.id) or MapSet.size(visited) > @max_methods ->
         {acc, state}
@@ -584,6 +585,10 @@ defmodule SdmapCore.Query.Abstract do
         {Enum.reverse(below, acc), state}
     end
   end
+
+  # A use that the method itself waits for is done with it.
+  defp waited(use, code),
+    do: %{use | open: use.open and Concurrent.ends(code.parallel, use.pos) == nil}
 
   # The nodes at which a step is, and the key of the method they call: for
   # code at a step of the method, its node.
