@@ -27,10 +27,10 @@ run() {
 }
 
 run version
-run acquire
+run acquire --config sdmap.json
 rm -rf "$WORK/sdmap/snapshot"
 cp -R "$SOURCE/sdmap/snapshot" "$WORK/sdmap/snapshot"
-run build
+run build --config sdmap.json
 diff -r "$SOURCE/sdmap/map" "$WORK/sdmap/map"
 diff -r "$SOURCE/sdmap/mermaid" "$WORK/sdmap/mermaid"
 diff -r "$SOURCE/sdmap/json" "$WORK/sdmap/json"

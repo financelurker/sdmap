@@ -190,7 +190,7 @@ defmodule SdmapUpdateTest do
     assert err =~ "sdmap update: building the release failed (exit code 4)\n"
   end
 
-  test "runs the release in the folder that holds sdmap.json", ctx do
+  test "runs the release in the current folder, where it finds the project itself", ctx do
     fake_mix(ctx)
     project = Path.join(ctx.tmp_dir, "a project")
     below = Path.join(project, "src/main")
@@ -205,12 +205,7 @@ defmodule SdmapUpdateTest do
 
     File.write!(Path.join(project, "sdmap.json"), "{}")
 
-    for args <- ["build", "query find x", "server start", "server restart"] do
-      assert run.(below, args, []) == {"release: #{project}: #{args}\n", "", 0}
-    end
-
-    # --config is relative to the current folder.
-    for args <- ["build --config x.json", "query find x --config=x.json"] do
+    for args <- ["build", "query find x", "server start", "build --config x.json"] do
       assert run.(below, args, []) == {"release: #{below}: #{args}\n", "", 0}
     end
 
@@ -252,6 +247,92 @@ defmodule SdmapUpdateTest do
     assert out =~ mount
     {out, _, 0} = bash(ctx, "cd '#{project}' && sdmap build", [{"HOME", home}])
     refute out =~ ".m2"
+  end
+
+  describe "a project of SDMap" do
+    @xdg Enum.map(
+           ~w(XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_RUNTIME_DIR),
+           &{&1, nil}
+         )
+
+    # A project in `tmp_dir/src/app`, with config.json of `engine`.
+    defp added(ctx, engine) do
+      home = Path.join(ctx.tmp_dir, "home")
+      root = Path.join(ctx.tmp_dir, "src/app")
+      File.mkdir_p!(Path.join(root, "lib/deep"))
+      File.mkdir_p!(Path.join(home, ".config/sdmap"))
+
+      File.write!(
+        Path.join(home, ".config/sdmap/config.json"),
+        ~s({"config_version":"0.1.0","engine":"#{engine}","projects":[{"name":"app","path":"#{root}"}]})
+      )
+
+      {[{"HOME", home} | @xdg], home, root}
+    end
+
+    test "takes the engine of config.json, unless SDMAP_ENGINE names one", ctx do
+      {env, _home, root} = added(ctx, "native")
+      env = env ++ [{"SDMAP_ENGINE", nil}]
+
+      assert {"", "sdmap: the release is not built yet; build it with: sdmap update\n", 127} =
+               bash(ctx, "cd '#{root}' && sdmap build", env)
+
+      assert {"podman output: run" <> _, _, 0} =
+               bash(ctx, "cd '#{root}' && SDMAP_ENGINE=podman sdmap build", env)
+
+      # sdmap init --engine runs with the engine it chooses.
+      assert {"podman output: run" <> rest, _, 0} =
+               bash(ctx, "cd '#{root}' && sdmap init --engine podman", env)
+
+      assert rest =~ "sdmap init --engine podman"
+    end
+
+    test "mounts its folder and the folders of SDMap at their paths", ctx do
+      {env, home, root} = added(ctx, "podman")
+      File.mkdir_p!(Path.join(home, ".m2/repository"))
+
+      {out, _, 0} = bash(ctx, "cd '#{root}/lib/deep' && sdmap acquire", env)
+
+      for part <- [
+            "-e HOME=#{home}",
+            "-e XDG_CONFIG_HOME=#{home}/.config",
+            "-e XDG_STATE_HOME=#{home}/.local/state",
+            "-w #{root}/lib/deep",
+            "-v #{home}/.config/sdmap:#{home}/.config/sdmap",
+            "-v #{home}/.cache/sdmap:#{home}/.cache/sdmap",
+            "-v #{home}/.local/share/sdmap:#{home}/.local/share/sdmap",
+            "-v #{home}/.local/state/sdmap:#{home}/.local/state/sdmap",
+            "-v #{root}:#{root}",
+            "-v #{home}/.m2/repository:#{home}/.m2/repository:ro"
+          ],
+          do: assert(out =~ part, part)
+
+      refute out =~ ":/work"
+
+      # The server's state file is in the state folder, which a container
+      # shares with the shell.
+      assert {"#{home}/.local/state/sdmap/app/server.state\n", "", 0} ==
+               bash(ctx, "_sdmap_state_file '#{root}'", env)
+
+      runtime = Path.join(ctx.tmp_dir, "run")
+      File.mkdir_p!(runtime)
+      File.chmod!(runtime, 0o700)
+      env = env ++ [{"XDG_RUNTIME_DIR", runtime}, {"SDMAP_ENGINE", "native"}]
+
+      assert {"#{runtime}/sdmap/app/server.state\n", "", 0} ==
+               bash(ctx, "_sdmap_state_file '#{root}'", env)
+    end
+
+    test "sdmap add mounts the folder to add", ctx do
+      {env, home, _root} = added(ctx, "podman")
+      other = Path.join(ctx.tmp_dir, "src/other")
+      File.mkdir_p!(other)
+
+      {out, _, 0} = bash(ctx, "cd '#{ctx.tmp_dir}/src/app' && sdmap add --name x ../other", env)
+      assert out =~ "-v #{other}:#{other}"
+      assert out =~ "-v #{home}/.config/sdmap:#{home}/.config/sdmap"
+      assert out =~ "-w #{ctx.tmp_dir}/src/app"
+    end
   end
 
   # The function asks the server, here one that prints the command line.

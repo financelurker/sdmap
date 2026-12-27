@@ -54,9 +54,10 @@ _SDMAP_DIAGNOSE_OPTIONS="--config --output --seed --steps --slowdown --browser -
 
 # The names of the views of the map, for --view: from views.txt, which sdmap
 # build and run put into the cache, so that a Tab needs no start of sdmap. The
-# configuration is the one after --config on the command line, else
-# ./sdmap.json; its cache is sdmap/cache next to it. Without that file (no build
-# yet, or another "cache" in the configuration), sdmap query views gives them.
+# configuration is the one after --config on the command line, whose cache is
+# sdmap/cache next to it, else that of the project here (_sdmap_project).
+# Without that file (no build yet, or another "cache" in the configuration),
+# sdmap query views gives them.
 # Only lines that are view names count.
 _sdmap_views() {
   local config="" k names
@@ -64,14 +65,125 @@ _sdmap_views() {
     if [ "${COMP_WORDS[k]}" = --config ]; then config="${COMP_WORDS[k + 1]}"; fi
   done
   config="${config/#\~/$HOME}"
-  local file
-  file="$(dirname -- "${config:-sdmap.json}")/sdmap/cache/views.txt"
+  local file=""
+  if [ -n "$config" ]; then
+    file="$(dirname -- "$config")/sdmap/cache/views.txt"
+  elif _sdmap_project; then
+    if [ -n "$_SDMAP_NAME" ]; then
+      file="$_SDMAP_CACHE/$_SDMAP_NAME/views.txt"
+    else
+      file="$(_sdmap_cache_dir "$_SDMAP_ROOT")/views.txt"
+    fi
+  fi
   if [ -f "$file" ]; then
     names="$(head -c 65536 -- "$file")"
   else
     names="$(sdmap query views ${config:+--config "$config"} </dev/null 2>/dev/null | cut -f1)"
   fi
   printf '%s\n' "$names" | grep -E '^[a-z][a-z0-9_-]{0,63}$'
+}
+
+# Sets the variable $1 to the folder sdmap in $2 if it is an absolute path,
+# else in $3, as SdmapCli.Dirs takes an XDG variable.
+_sdmap_xdg() {
+  local base="$2"
+  case "$base" in /*) ;; *) base="$3" ;; esac
+  while [[ "$base" == */ && "$base" != / ]]; do base="${base%/}"; done
+  printf -v "$1" '%s/sdmap' "${base%/}"
+}
+
+# Sets _SDMAP_CONFIG, _SDMAP_CACHE, _SDMAP_DATA, _SDMAP_STATE and
+# _SDMAP_RUNTIME to the user's folders of SDMap, as SdmapCli.Dirs finds them
+# (see "Projects and their folders" in cli/README.md). Returns 1 if HOME is
+# not an absolute path, when there are none.
+_sdmap_dirs() {
+  local home="${HOME:-}" library mode
+  case "$home" in /*) ;; *) return 1 ;; esac
+  _sdmap_xdg _SDMAP_CONFIG "${XDG_CONFIG_HOME:-}" "$home/.config"
+  _SDMAP_RUNTIME=""
+  if [[ "${OSTYPE:-}" == darwin* ]]; then
+    library="$home/Library"
+    _sdmap_xdg _SDMAP_CACHE "${XDG_CACHE_HOME:-}" "$library/Caches"
+    _sdmap_xdg _SDMAP_DATA "${XDG_DATA_HOME:-}" "$library/Application Support"
+    _sdmap_xdg _SDMAP_STATE "${XDG_STATE_HOME:-}" "$library/Application Support"
+    mode="$(stat -f %Lp "${XDG_RUNTIME_DIR:-/nonexistent}" 2>/dev/null)"
+  else
+    _sdmap_xdg _SDMAP_CACHE "${XDG_CACHE_HOME:-}" "$home/.cache"
+    _sdmap_xdg _SDMAP_DATA "${XDG_DATA_HOME:-}" "$home/.local/share"
+    _sdmap_xdg _SDMAP_STATE "${XDG_STATE_HOME:-}" "$home/.local/state"
+    mode="$(stat -c %a "${XDG_RUNTIME_DIR:-/nonexistent}" 2>/dev/null)"
+  fi
+  # The runtime folder holds the token of the server: only if only you can
+  # enter it.
+  case "${XDG_RUNTIME_DIR:-}" in
+    /*) if [ -d "$XDG_RUNTIME_DIR" ] && [ -O "$XDG_RUNTIME_DIR" ] && [ "$mode" = 700 ]; then
+      _sdmap_xdg _SDMAP_RUNTIME "$XDG_RUNTIME_DIR" ""
+    fi ;;
+  esac
+  if [ -z "$_SDMAP_RUNTIME" ] && [[ "${OSTYPE:-}" == darwin* ]]; then
+    case "${TMPDIR:-}" in /*) _sdmap_xdg _SDMAP_RUNTIME "$TMPDIR" "" ;; esac
+  fi
+  : "${_SDMAP_RUNTIME:=$_SDMAP_STATE}"
+}
+
+# Prints the projects of SDMap that config.json names, one per line as name,
+# a tab and its folder. It reads config.json as sdmap add writes it, each
+# project's name before its path.
+_sdmap_projects() {
+  [ -r "$_SDMAP_CONFIG/config.json" ] || return 0
+  grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]*"[[:space:]]*,[[:space:]]*"path"[[:space:]]*:[[:space:]]*"[^"]*"' \
+    "$_SDMAP_CONFIG/config.json" |
+    sed 's/^"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*"path"[[:space:]]*:[[:space:]]*"\([^"]*\)"$/\1\t\2/'
+}
+
+# Finds the project that a command run here works on, as SdmapCli.Project
+# does: the project of SDMap whose folder holds the current one (the
+# innermost), else the nearest folder, from here upwards, that holds
+# sdmap.json. Sets _SDMAP_ROOT to its folder and _SDMAP_NAME to its name
+# (empty for sdmap.json); returns 1 if there is none.
+_sdmap_project() {
+  local here name path
+  _SDMAP_ROOT=""
+  _SDMAP_NAME=""
+  here="$(pwd -P)"
+  if _sdmap_dirs; then
+    while IFS=$'\t' read -r name path; do
+      case "$here/" in
+        "${path%/}/"*)
+          if [ "${#path}" -gt "${#_SDMAP_ROOT}" ]; then
+            _SDMAP_ROOT="$path"
+            _SDMAP_NAME="$name"
+          fi
+          ;;
+      esac
+    done < <(_sdmap_projects)
+    [ -n "$_SDMAP_ROOT" ] && return 0
+  fi
+  here="$PWD"
+  while [ "$here" != / ] && [ ! -f "$here/sdmap.json" ]; do here="$(dirname "$here")"; done
+  [ -f "$here/sdmap.json" ] || return 1
+  _SDMAP_ROOT="$here"
+}
+
+# Prints the state file of the server of the project in folder $1. For a
+# project of SDMap, it is in the runtime folder, or in the state folder
+# with a container engine, which leaves out the runtime folder (see
+# sdmap.sh); for sdmap.json, it is in its map cache.
+_sdmap_state_file() {
+  local name path
+  if _sdmap_dirs; then
+    while IFS=$'\t' read -r name path; do
+      [ "$path" = "$1" ] || continue
+      if [ "$(type -t _sdmap_engine)" = function ] && [ "$(_sdmap_engine)" != native ]; then
+        printf '%s\n' "$_SDMAP_STATE/$name/server.state"
+      else
+        printf '%s\n' "$_SDMAP_RUNTIME/$name/server.state"
+      fi
+      return 0
+    done < <(_sdmap_projects)
+  fi
+  path="$(_sdmap_cache_dir "$1")" || return 1
+  printf '%s\n' "$path/server.state"
 }
 
 # Prints the cache folder of the project whose sdmap.json is in folder $1: the
@@ -93,7 +205,7 @@ _sdmap_cache_dir() {
 # to the container. See SdmapCli.Server for the protocol.
 _sdmap_served() {
   local state port="" token="" key value code n line i fd
-  state="$(_sdmap_cache_dir "$1")/server.state" || return 125
+  state="$(_sdmap_state_file "$1")" || return 125
   [ -r "$state" ] || return 125
   while IFS='=' read -r key value; do
     case "$key" in
@@ -189,14 +301,12 @@ _sdmap_hint() {
 # the function of sdmap.sh, which starts a container for it (or the release,
 # with SDMAP_ENGINE=native).
 _sdmap_references() {
-  local word="$1" config="$2" view="$3" dir out="" code=125 last common
+  local word="$1" config="$2" view="$3" out="" code=125 last common
   local -a args=(query complete "$word") lines=()
   if [ -n "$view" ]; then args+=(--view "$view"); fi
   if [ -z "$config" ]; then
-    dir="$PWD"
-    while [ "$dir" != / ] && [ ! -f "$dir/sdmap.json" ]; do dir="$(dirname "$dir")"; done
-    if [ -f "$dir/sdmap.json" ]; then
-      out="$(_sdmap_served "$dir" "${args[@]}" 2>/dev/null)"
+    if _sdmap_project; then
+      out="$(_sdmap_served "$_SDMAP_ROOT" "${args[@]}" 2>/dev/null)"
       code=$?
     fi
   fi

@@ -184,8 +184,18 @@ defmodule SdmapCli do
 
   # acquire, build, run and clean work on a configuration, the other
   # commands on none.
-  defp plain_command(command, opts) when command in ["acquire", "build", "run", "clean"],
-    do: with_config(opts, &command(command, &1))
+  @add_note "note: sdmap add, run in the folder of sdmap.json, makes it a project of SDMap, " <>
+              "whose files then stay out of it"
+
+  defp plain_command(command, opts) when command in ["acquire", "build", "run", "clean"] do
+    with_config(opts, fn found ->
+      if command != "clean" and opts[:config] == nil and
+           Path.basename(found[:config]) == "sdmap.json",
+         do: IO.puts(:stderr, @add_note)
+
+      command(command, found)
+    end)
+  end
 
   defp plain_command(command, opts), do: command(command, opts)
 

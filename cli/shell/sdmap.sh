@@ -8,7 +8,10 @@
 #
 #   ln -s /path/to/sdmap/cli/shell/sdmap.sh ~/.bashrc.d/sdmap.sh
 #
-#   sdmap acquire           # runs in the folder that holds sdmap.json
+#   sdmap init              # asks for the engine and notes it
+#   sdmap add               # makes the folder here a project of SDMap
+#   sdmap acquire           # works on the project here, from any of its
+#                           # folders
 #   sdmap build
 #   sdmap run               # acquire, then build
 #   sdmap server start  # keeps the map in memory in a container or
@@ -25,9 +28,10 @@
 #
 # Settings, as environment variables:
 #
-#   SDMAP_ENGINE   podman, docker or native (default: podman if installed, else
-#                  docker); native runs the release without a container and
-#                  needs Erlang/OTP and Elixir to build it
+#   SDMAP_ENGINE   podman, docker or native (default: the engine of sdmap init,
+#                  else podman if installed, else docker); native runs the
+#                  release without a container and needs Erlang/OTP and Elixir
+#                  to build it
 #   SDMAP_IMAGE    image name (default: sdmap), for example sdmap:debian
 
 # This file, with symbolic links resolved, so sdmap update finds the repository.
@@ -38,8 +42,14 @@ source "$(dirname "$_SDMAP_SHELL_FILE")/sdmap-completion.sh"
 
 # Prints the engine to use: podman, docker or native.
 _sdmap_engine() {
+  local noted=""
+  if _sdmap_dirs && [ -r "$_SDMAP_CONFIG/config.json" ]; then
+    noted="$(sed -n 's/.*"engine"[[:space:]]*:[[:space:]]*"\([a-z]*\)".*/\1/p' "$_SDMAP_CONFIG/config.json" | head -n 1)"
+  fi
   if [ -n "${SDMAP_ENGINE:-}" ]; then
     printf '%s\n' "$SDMAP_ENGINE"
+  elif [ -n "$noted" ]; then
+    printf '%s\n' "$noted"
   elif command -v podman >/dev/null 2>&1; then
     printf 'podman\n'
   else
@@ -47,27 +57,43 @@ _sdmap_engine() {
   fi
 }
 
-# Runs the release that sdmap update built in this checkout. $1 is the folder
-# that holds sdmap.json, where it runs; without one there, or with --config,
-# which is relative to the current folder, it runs in the current folder.
+# Runs the release that sdmap update built in this checkout, here; it finds
+# the project itself.
 _sdmap_native() {
-  local dir="$1" bin="${_SDMAP_SHELL_FILE%/shell/*}/_build/prod/rel/sdmap/bin/sdmap" arg
-  shift
+  local bin="${_SDMAP_SHELL_FILE%/shell/*}/_build/prod/rel/sdmap/bin/sdmap"
   if [ ! -x "$bin" ]; then
     printf 'sdmap: the release is not built yet; build it with: sdmap update\n' >&2
     return 127
   fi
-  [ -f "$dir/sdmap.json" ] || dir="$PWD"
-  for arg in "$@"; do
-    case "$arg" in --config | --config=*) dir="$PWD" ;; esac
+  "$bin" "$@"
+}
+
+# Adds to the array opts what the container needs for a project of SDMap,
+# or for sdmap init and add: the user's folders of SDMap (_sdmap_dirs) and
+# the folders $@ (the project's, or the one to add), each at its own path,
+# so that the paths in config.json hold in the container too, and HOME and
+# the XDG variables that lead to them. The runtime folder stays out, since
+# a container cannot check who may enter it; the server's state file is in
+# the state folder then (_sdmap_state_file). With $label set, SELinux
+# relabels them for all containers (:z), since a server and a command share
+# them.
+_sdmap_mount_project() {
+  local folder
+  _sdmap_dirs || return 0
+  opts+=(-e "HOME=$HOME" -e "XDG_CONFIG_HOME=${_SDMAP_CONFIG%/sdmap}" -e "XDG_CACHE_HOME=${_SDMAP_CACHE%/sdmap}")
+  opts+=(-e "XDG_DATA_HOME=${_SDMAP_DATA%/sdmap}" -e "XDG_STATE_HOME=${_SDMAP_STATE%/sdmap}" -w "$(pwd -P)")
+  mkdir -p "$_SDMAP_CONFIG" "$_SDMAP_CACHE" "$_SDMAP_DATA" "$_SDMAP_STATE"
+  for folder in "$_SDMAP_CONFIG" "$_SDMAP_CACHE" "$_SDMAP_DATA" "$_SDMAP_STATE" "$@"; do
+    opts+=(-v "$folder:$folder${label:+:z}")
   done
-  (cd "$dir" && exec "$bin" "$@")
 }
 
 # Runs sdmap in the container, or with _sdmap_native if the engine is native;
-# `sdmap update` runs _sdmap_update. The nearest folder, from here upwards, that
-# holds sdmap.json is mounted at /work; without one, nothing is mounted (enough
-# for `sdmap help` and `sdmap version`).
+# `sdmap update` runs _sdmap_update. The project here (_sdmap_project) is
+# mounted: a project of SDMap with the user's folders of SDMap
+# (_sdmap_mount_project), the folder of sdmap.json at /work. Without one,
+# nothing is mounted (enough for `sdmap help` and `sdmap version`), but for
+# sdmap init and add.
 sdmap() {
   if [ "${1:-}" = update ]; then
     shift
@@ -77,19 +103,36 @@ sdmap() {
 
   local engine image dir label="" code
   engine="$(_sdmap_engine)"
+  # sdmap init --engine runs with the engine it chooses.
+  if [ "${1:-}" = init ]; then engine="$(_sdmap_init_engine "$@")" || engine="$(_sdmap_engine)"; fi
   image="${SDMAP_IMAGE:-sdmap}"
   local -a opts=(--rm -i)
   if [ -t 0 ] && [ -t 1 ]; then opts+=(-t); fi
 
-  dir="$PWD"
-  while [ "$dir" != / ] && [ ! -f "$dir/sdmap.json" ]; do dir="$(dirname "$dir")"; done
+  dir=""
+  if _sdmap_project; then dir="$_SDMAP_ROOT"; fi
+  # With SELinux enforcing, the container may read a folder only once it is
+  # relabeled.
+  if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then label=":Z"; fi
 
-  if [ -f "$dir/sdmap.json" ]; then
-    # With SELinux enforcing, the container may read the folder only once it
-    # is relabeled.
-    if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then label=":Z"; fi
-    opts+=(-v "$dir:/work$label")
+  if [ "$engine" = native ]; then
+    :
+  elif [ "${1:-}" = init ]; then
+    _sdmap_mount_project
+  elif [ "${1:-}" = add ]; then
+    _sdmap_mount_project "$(_sdmap_add_folder "$@")"
+  elif [ -n "$_SDMAP_NAME" ]; then
+    _sdmap_mount_project "$dir"
     # A maven source reads parent POMs from the local Maven repository.
+    case "${1:-}" in
+      acquire | run)
+        if [ -d "$HOME/.m2/repository" ]; then
+          opts+=(-v "$HOME/.m2/repository:$HOME/.m2/repository:ro${label:+,z}")
+        fi
+        ;;
+    esac
+  elif [ -n "$dir" ]; then
+    opts+=(-v "$dir:/work$label")
     case "${1:-}" in
       acquire | run)
         if [ -d "$HOME/.m2/repository" ]; then
@@ -106,11 +149,11 @@ sdmap() {
   # A running server answers queries and diagrams of this project at
   # once; without one, or for anything else, the command runs in a
   # container, or natively, as usual.
-  if [ -f "$dir/sdmap.json" ] && _sdmap_servable "$@"; then
+  if [ -n "$dir" ] && _sdmap_servable "$@"; then
     case "${1:-} ${2:-}" in
       "server start" | "server restart")
         if [ "$engine" = native ]; then
-          _sdmap_native "$dir" "$@"
+          _sdmap_native "$@"
           return
         fi
         _sdmap_server_start "$engine" "$image" "$dir" "${opts[@]}" -- "$@"
@@ -124,8 +167,8 @@ sdmap() {
   fi
 
   if [ "$engine" = native ]; then
-    _sdmap_native "$dir" "$@"
-  elif [ -f "$dir/sdmap.json" ] && _sdmap_builds "$@"; then
+    _sdmap_native "$@"
+  elif [ -n "$dir" ] && _sdmap_builds "$@"; then
     "$engine" run "${opts[@]}" -e SDMAP_SERVER=shell "$image" "$@"
     code=$?
     _sdmap_server_replace "$engine" "$image" "$dir" "${opts[@]}"
@@ -135,7 +178,40 @@ sdmap() {
   fi
 }
 
-# Whether this command line builds the map of the sdmap.json found here, so
+# Prints the engine that sdmap init (the command line $@) names, if it names
+# one of podman, docker and native; returns 1 otherwise.
+_sdmap_init_engine() {
+  local arg next=""
+  for arg in "$@"; do
+    if [ -n "$next" ]; then
+      case "$arg" in podman | docker | native) printf '%s\n' "$arg"; return 0 ;; esac
+      return 1
+    fi
+    case "$arg" in
+      --engine) next=1 ;;
+      --engine=podman | --engine=docker | --engine=native) printf '%s\n' "${arg#*=}"; return 0 ;;
+    esac
+  done
+  return 1
+}
+
+# Prints the folder that sdmap add (the command line $@) adds, with links
+# resolved: its folder argument, else the current one.
+_sdmap_add_folder() {
+  local folder="" skip="" arg
+  shift
+  for arg in "$@"; do
+    if [ -n "$skip" ]; then skip=""; continue; fi
+    case "$arg" in
+      --name | --source) skip=1 ;;
+      -*) ;;
+      *) folder="${folder:-$arg}" ;;
+    esac
+  done
+  (cd "${folder:-.}" 2>/dev/null && pwd -P) || printf '%s\n' "$PWD"
+}
+
+# Whether this command line builds the map of the project found here, so
 # that its server may have to be replaced.
 _sdmap_builds() {
   local arg
@@ -149,8 +225,8 @@ _sdmap_builds() {
 }
 
 # Whether the server may answer this command line: query, diagram and
-# server, without --config (the server serves only the sdmap.json it was
-# started for) and without --no-cache or --verbose, which need a run here.
+# server, without --config (the server serves only the configuration it
+# was started for) and without --no-cache or --verbose, which need a run here.
 _sdmap_servable() {
   case "${1:-}" in
     query | diagram | server) ;;
@@ -200,8 +276,8 @@ _sdmap_color() {
   fi
 }
 
-# _sdmap_cache_dir and _sdmap_served, the client of the server, are in
-# sdmap-completion.sh, which completes elements with them.
+# _sdmap_dirs, _sdmap_project, _sdmap_state_file and _sdmap_served, the
+# client of the server, are in sdmap-completion.sh, which completes elements with them.
 
 # sdmap server start|restart with the container image: runs the server
 # in a container that stays up (named after the project folder), on the
@@ -224,7 +300,7 @@ _sdmap_server_start() {
   if [ "$2" = restart ]; then
     _sdmap_served "$dir" server stop >/dev/null
     for ((i = 0; i < 100; i++)); do
-      [ -e "$(_sdmap_cache_dir "$dir")/server.state" ] || break
+      [ -e "$(_sdmap_state_file "$dir")" ] || break
       sleep 0.1
     done
   elif _sdmap_served "$dir" server status >/dev/null 2>&1; then
@@ -260,7 +336,7 @@ _sdmap_server_start() {
 _sdmap_server_replace() {
   local state key value
   local -a args=()
-  state="$(_sdmap_cache_dir "$3")/server.state" || return 0
+  state="$(_sdmap_state_file "$3")" || return 0
   grep -qs '^replace=yes$' "$state" || return 0
   # The state file of a server that ended without removing it.
   if ! _sdmap_served "$3" server status >/dev/null 2>&1; then

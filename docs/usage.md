@@ -12,27 +12,51 @@ full configuration format is in the
 
 ## Configure a project
 
-In the root folder of the project you want to map, write `sdmap.json`. Paths
-in it are relative to that folder, so `target/my-app.jar` below is the JAR
-your build produced:
+Build your project first, then make its folder a project of SDMap:
+
+```sh
+cd ~/src/my-app
+sdmap add
+```
+
+`sdmap add` looks at what the folder holds: a Maven project (`pom.xml`),
+or a release built with `mix release` or `rebar3 release`
+(`_build/<environment>/rel/<name>`). It names the project after it
+(`--name` picks another name) and writes its configuration to
+`~/.config/sdmap/projects/<name>.json`, with a web map as output:
 
 ```json
 {
   "config_version": "0.1.0",
-  "name": "My app",
-  "snapshot": "sdmap/snapshot",
+  "name": "my-app",
   "sources": [
-    {"id": "app", "type": "jar", "mode": "refreshed", "options": {"path": "target/my-app.jar"}}
+    {"id": "maven", "type": "maven", "mode": "refreshed", "options": {"path": "."}}
   ],
-  "outputs": [{"type": "webmap", "path": "sdmap/map"}]
+  "outputs": [{"type": "webmap"}]
 }
 ```
 
+Name the sources yourself with `--source TYPE:PATH`, such as
+`sdmap add --source jar:target/my-app.jar`. Paths in the configuration are
+relative to the project folder; edit it to add outputs, analyzers or views.
+If the folder already holds an `sdmap.json`, `sdmap add` takes it over.
+
+SDMap keeps the snapshot, the cache and the outputs in your folders, not in
+the project; on Linux, the web map is in
+`~/.local/share/sdmap/<name>/webmap/index.html`. The
+[CLI reference](../cli/README.md#projects-and-their-folders) lists them, for
+macOS too. An output or snapshot with a `path` stays in the project folder,
+such as a `frozen` snapshot that you keep with the release.
+
+A configuration given with `--config FILE`, or found as `sdmap.json` in the
+current folder or above, works as before: its paths, and everything SDMap
+writes, are relative to its own folder.
+
 ### A Maven project
 
-For a project that Maven builds, name its folder instead of single JARs.
-Build it first (`mvn package`); SDMap reads the POMs and the artifacts in
-the build folders and never runs Maven:
+`sdmap add` finds a project that Maven builds and names its folder instead
+of single JARs. Build it first (`mvn package`); SDMap reads the POMs and the
+artifacts in the build folders and never runs Maven:
 
 ```json
 {"id": "shop", "type": "maven", "mode": "refreshed", "options": {"path": "."}}
@@ -50,17 +74,18 @@ you built the project with `-P prod`. See the
 
 ## Run
 
-From that folder or any folder below it:
+From the project folder or any folder below it:
 
 ```sh
 sdmap acquire   # copies the JAR into the snapshot
-sdmap build     # writes sdmap/map/index.html; open it in a browser
+sdmap build     # writes the web map; open its index.html in a browser
 ```
 
 or both in one go with `sdmap run`.
 
 | Command | What it does |
 |---|---|
+| `sdmap add` | Makes a folder a project of SDMap ([above](#configure-a-project)) |
 | `sdmap acquire` | Reads the configured sources into the snapshot |
 | `sdmap build` | Builds the map and its outputs from the snapshot, offline |
 | `sdmap run` | `acquire`, then `build` |
@@ -88,8 +113,12 @@ GitLab draw them, add:
 To give other tools the whole map:
 
 ```json
-{"type": "json", "path": "sdmap/json"}
+{"type": "json"}
 ```
+
+An output without a `path` goes to your data folder, such as
+`~/.local/share/sdmap/<name>/json`; with a `path`, to that folder of the
+project. A project can have one output of each type without a `path`.
 
 ## Analyzers
 
@@ -204,7 +233,12 @@ See [`plugins/similarity`](../plugins/similarity/).
 If your product bundles modules that are SDMap projects of their own, name
 their `map.json` as sources of type `sdmap`: the bundled libraries then
 refer to the modules' maps, or contain their elements. See
-[`plugins/map_references`](../plugins/map_references/).
+[`plugins/map_references`](../plugins/map_references/). A module's `json`
+output without a `path` is in its data folder, such as
+`~/.local/share/sdmap/<module>/json`; name that folder, or give the output a
+`path` in the module's folder and name that one. `sdmap add` notes a source
+of type `sdmap` that reads from an `sdmap/` folder, the place of outputs
+before.
 
 To follow an entry of the product into its modules, down to the tables
 and services they use, list the module JARs as `jar` sources of one map
@@ -213,8 +247,9 @@ one module to the other.
 
 ## Cache
 
-The build keeps what it found in a cache, `sdmap/cache` (set another folder
-with `"cache"` in `sdmap.json`). As long as the snapshot, the configuration
+The build keeps what it found in a cache, in `~/.cache/sdmap/<name>` (for
+`sdmap.json`, in `sdmap/cache` next to it; set another folder with
+`"cache"`). As long as the snapshot, the configuration
 and SDMap stay the same, the next `sdmap build` or `sdmap run` skips the analysis
 of the JARs and only renders the outputs; the result is the same.
 `--no-cache` analyzes again in any case.
@@ -354,6 +389,7 @@ repository).
 
 ## Clean up
 
-`sdmap clean` removes the outputs, the cache and the snapshot, so that the
-project folder is as before the first run. It removes only what SDMap wrote,
+`sdmap clean` removes the outputs, the cache and the snapshot, from your
+folders and from the project folder, so that both are as before the first
+run. It removes only what SDMap wrote,
 never your sources.

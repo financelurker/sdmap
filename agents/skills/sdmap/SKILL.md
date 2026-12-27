@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 name: sdmap
-description: Answers questions about the structure of a built Java application with the Software Documentation Map CLI (sdmap query, sdmap diagram sequence) instead of reading many files. Use when the project has an sdmap.json and you need its HTTP endpoints, scheduled jobs, message listeners, Spring beans, which methods call a method, what a class injects or references, or the call flow behind an endpoint, for example before changing or reviewing code.
+description: Answers questions about the structure of a built Java application with the Software Documentation Map CLI (sdmap query, sdmap diagram sequence) instead of reading many files. Use when SDMap maps the project (sdmap add, or an sdmap.json) and you need its HTTP endpoints, scheduled jobs, message listeners, Spring beans, which methods call a method, what a class injects or references, or the call flow behind an endpoint, for example before changing or reviewing code.
 license: Apache-2.0
 compatibility: Needs the sdmap command (the release, or the container image through cli/shell/sdmap.sh) and a shell.
 ---
@@ -20,7 +20,10 @@ deterministically and offline.
 
 ## Before you query
 
-- Run commands in the folder with `sdmap.json` (or pass `--config FILE`).
+- Run commands in the project folder or any folder below it; they find the
+  project that `sdmap add` noted, or the nearest `sdmap.json` (or pass
+  `--config FILE`). Without either, a command fails with `[no_project]`:
+  ask the user to run `sdmap add` in the project folder.
 - Queries read **only** the map that `sdmap run` or `sdmap build` cached. If a
   query fails with `[no_map]`, run `sdmap run` (it reads the current JAR and
   builds; the first build can take minutes, later ones are fast while the
