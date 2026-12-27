@@ -149,7 +149,7 @@ its tables with their columns, types and primary keys.
   message or `ref` frame the method called. The node clicked is marked. Calls of
   the bean's helpers, of classes that are no beans, of libraries and of
   the JDK are folded into "internal" steps, one for each chain of them
-  without a branch, which name what they call and the beans and resources
+  without a branch and in the same protected regions, which name what they call and the beans and resources
   that the helpers reach. Fields of an instance that a step reads stand
   left of it, those it writes right of it (also through getters and
   setters); reading an injected bean only names whom a call goes to and is

@@ -16,7 +16,8 @@ defmodule SdmapWebmap.Activity do
       frames, whatever class it is of.
     * Other calls of the bean's own helpers, of classes that are no beans, of
       libraries and of the JDK are folded into `internal` steps: a chain of
-      them without a branch is one step. A step names what it calls and the
+      them without a branch, and in the same protected regions, is one step.
+      A step names what it calls and the
       beans and resources that the helpers among them reach, and lists its
       calls in order, each with where its activity is if it opens (see
       below).
@@ -1440,7 +1441,7 @@ defmodule SdmapWebmap.Activity do
     original = graph
     graph = graph |> detach() |> Parallel.draw(flow, asynchronous(raw_nodes, env))
     graph = Enum.reduce(at_steps, graph, fn {i, _links}, graph -> apart(graph, i) end)
-    {graph, rep} = fold(graph)
+    {graph, rep} = joined(graph, Map.get(flow, "regions", []))
     kept = graph.nodes |> Map.keys() |> Enum.sort()
     index = kept |> Enum.with_index() |> Map.new()
     places = places(original, rep, index)
@@ -3257,8 +3258,14 @@ defmodule SdmapWebmap.Activity do
 
   # Joins each chain of internal steps without a branch into its first
   # step. Returns the graph and, for each joined step, the step it is in.
-  defp fold(graph) do
-    preds = Enum.frequencies_by(graph.edges, &elem(&1, 1))
+  # A chain ends where a protected region starts or ends, so that a region
+  # has only what it protects, and before a handler, where exceptions
+  # come in.
+  defp joined(graph, regions) do
+    preds =
+      Enum.frequencies(Enum.map(graph.edges, &elem(&1, 1)) ++ Enum.map(regions, & &1["handler"]))
+
+    around = around(regions)
     succs = Enum.group_by(graph.edges, &elem(&1, 0), &elem(&1, 1))
 
     rep =
@@ -3266,8 +3273,11 @@ defmodule SdmapWebmap.Activity do
       |> Map.keys()
       |> Enum.sort()
       |> Enum.reduce(%{}, fn u, rep ->
-        case {graph.nodes[u], Enum.uniq(Map.get(succs, u, []))} do
-          {{:fold, _, _, _, _, _}, [v]} when v != u -> link(rep, u, v, graph.nodes[v], preds[v])
+        with {:fold, _, _, _, _, _} <- graph.nodes[u],
+             [v] when v != u <- Enum.uniq(Map.get(succs, u, [])),
+             true <- around[u] == around[v] do
+          link(rep, u, v, graph.nodes[v], preds[v])
+        else
           _ -> rep
         end
       end)
@@ -3291,6 +3301,13 @@ defmodule SdmapWebmap.Activity do
       for {f, t, g} <- graph.edges, root.(f) != root.(t), uniq: true, do: {root.(f), root.(t), g}
 
     {%{graph | nodes: nodes, edges: edges, ins: move.(graph.ins), outs: move.(graph.outs)}, root}
+  end
+
+  # The regions that each node is in, by their places in the list.
+  defp around(regions) do
+    for {%{"nodes" => nodes}, r} <- Enum.with_index(regions), i <- nodes, reduce: %{} do
+      around -> Map.update(around, i, [r], &[r | &1])
+    end
   end
 
   # Step `v` (with `preds` predecessors) joins the chain of step `u` before

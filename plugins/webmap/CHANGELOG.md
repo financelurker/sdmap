@@ -254,6 +254,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An activity shows a call before or after a `try` block outside of the block.
+  Before, it was part of the same internal step as the calls in the block, as
+  if the `catch` caught its exceptions, too.
+- A loop of calls that only an exception leads to, such as an endless loop in
+  a `catch`, no longer ends the output with an error.
 - The data flow of a table, file, topic, call or message names the entries
   that set off an aspect, a filter, an interceptor of a client or a callback
   which reads or writes it. It said "no entry in the map".
