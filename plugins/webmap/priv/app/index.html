@@ -47,7 +47,10 @@ your version of the file, but you are not obliged to do so.
       <p id="uml-status" hidden></p>
     </div>
     <aside id="uml-panel" class="panel">
-      <p class="hint">Zoom in to go deeper: from the component diagram over the package diagram to the classes of each package and their members. Click a box, a member or a step of a behaviour for details and links; double-click to zoom to it or to follow a call.</p>
+      <div class="filter" hidden><input id="uml-filter" type="search" placeholder="Filter the lists" autocomplete="off" aria-label="Filter the lists"></div>
+      <div id="uml-panel-body">
+        <p class="hint">Zoom in to go deeper: from the component diagram over the package diagram to the classes of each package and their members. Click a box, a member or a step of a behaviour for details and links; double-click to zoom to it or to follow a call.</p>
+      </div>
     </aside>
   </section>
 </main>
@@ -55,6 +58,7 @@ your version of the file, but you are not obliged to do so.
 <script src="assets/uml-lod.js"></script>
 <script src="assets/uml-draw.js"></script>
 <script src="assets/uml-structure.js"></script>
+<script src="assets/uml-list.js"></script>
 <script src="assets/uml.js"></script>
 <script src="uml/map.js"></script>
 </body>

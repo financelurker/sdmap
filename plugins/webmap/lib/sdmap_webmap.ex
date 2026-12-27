@@ -38,6 +38,7 @@ defmodule SdmapWebmap do
     {"assets/uml-lod.js", "app/uml-lod.js"},
     {"assets/uml-draw.js", "app/uml-draw.js"},
     {"assets/uml-structure.js", "app/uml-structure.js"},
+    {"assets/uml-list.js", "app/uml-list.js"},
     {"assets/uml.js", "app/uml.js"},
     {"assets/map.css", "app/map.css"}
   ]
