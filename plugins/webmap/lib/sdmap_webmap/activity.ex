@@ -769,21 +769,29 @@ defmodule SdmapWebmap.Activity do
   defp callback_edges(callbacks, sides) do
     for {from, frames} <- callbacks,
         %{before: before, after: later} <- frames,
-        %{link: %{from: callback} = link} <- before ++ later,
+        %{link: link} = entry <- before ++ later,
+        code <- SdmapUml.Aspects.ids(entry),
         at <- [from | sides.(from, link)],
         uniq: true,
-        do: {at, callback}
+        do: {at, code}
   end
 
   # A method runs what intercepts its steps, as if it called it.
   defp step_edges(by_id, links, sides) do
+    access = SdmapUml.Aspects.access(by_id, links)
+
     for {from, %{nodes: nodes}} <- SdmapUml.Sequence.at_steps(Map.values(by_id), links),
         {_node, at_step} <- nodes,
         {link, runs} <- at_step |> Index.runs() |> elem(0),
         runs != :never,
+        code <-
+          link
+          |> SdmapReach.Interceptions.nested(access)
+          |> SdmapUml.Aspects.entry(by_id)
+          |> SdmapUml.Aspects.ids(),
         at <- [from | sides.(from, link)],
         uniq: true,
-        do: {at, link.from}
+        do: {at, code}
   end
 
   # For the code of each callback, the methods it runs for, each with the
@@ -1304,14 +1312,20 @@ defmodule SdmapWebmap.Activity do
 
   defp frame_json(%{json: json} = frame, {at, steps}, env) do
     {before, later} = Aspects.sides(frame, Map.get(env, :effects, %{by_method: %{}}).by_method)
-    several? = length(frame.entries) > 1
+
+    names =
+      cond do
+        Enum.any?(frame.entries, &(&1.round != [])) -> :class
+        length(frame.entries) > 1 -> :method
+        true -> nil
+      end
 
     [before, later] =
       for {side, entries} <- [{"before", before}, {"after", later}] do
         for {entry, key} <- entries,
             effects = found(key, env),
             effects != {0, 0},
-            do: step_json(side <> " proceed()", entry, effects, several?, env)
+            do: step_json(side <> " proceed()", entry, effects, names, env)
       end
 
     if before == [] and later == [] do
@@ -1326,11 +1340,19 @@ defmodule SdmapWebmap.Activity do
 
   # What code does on one side of what it intercepts, as an action that
   # opens the code's activity. In a frame of several methods it names its
-  # own.
-  defp step_json(label, entry, effects, several?, env) do
+  # own, with its class where the methods are of several.
+  defp step_json(label, entry, effects, names, env) do
     id = entry.link.from
-    label = if several? and entry.method, do: entry.method <> "() " <> label, else: label
-    mark = if several?, do: SdmapUml.Aspects.mark(entry.runs), else: ""
+
+    name =
+      case {names, entry} do
+        {:class, %{class: {_id, class}, method: method}} -> "#{class}.#{method}() "
+        {name, %{method: method}} when name != nil and method != nil -> method <> "() "
+        _ -> ""
+      end
+
+    label = name <> label
+    mark = if names, do: SdmapUml.Aspects.mark(entry.runs), else: ""
     code = env.by_id[id]
     n = env.numbers[id]
     file = n && (file(n, env) || (code && class_file(code, env)))

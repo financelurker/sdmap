@@ -185,4 +185,109 @@ defmodule SdmapReach.InterceptionsTest do
              {"mail", ["send()", "whole()"]}
            ]
   end
+
+  describe "code that intercepts and is intercepted itself" do
+    # A handler runs behind each place; `advice` runs before the handler.
+    defp advised(handler, advice) do
+      classes = [service, handlers, audits] = Enum.map(~w(x.Service x.Handlers x.Audit), &class/1)
+
+      [place, on, audit] = [
+        method(service, "place"),
+        method(handlers, "on"),
+        method(audits, "log")
+      ]
+
+      package = Element.new("namespace", "s", "x", name: "x")
+      classes = for c <- classes, do: %{c | parent: package.id}
+      to = if advice[:wide], do: package.id, else: on.id
+
+      links = [
+        Aspect.intercepts(on.id, place.id, handler),
+        Aspect.intercepts(audit.id, to, Keyword.delete(advice, :wide))
+      ]
+
+      m = %{place: place, on: on, audit: audit, links: links}
+      elements = by_id([package, place, on, audit | classes])
+      index = Aspect.Index.new(elements, links)
+      access = %{element: &elements[&1], resolve: &Aspect.Index.interceptors(index, &1)}
+      Map.merge(m, %{by_id: elements, nested: Interceptions.nested(hd(links), access)})
+    end
+
+    test "names what runs round it" do
+      m =
+        advised([phase: "after_throwing", mechanism: "pipeline"],
+          phase: "before",
+          mechanism: "proxy"
+        )
+
+      [handler, advice] = m.links
+      assert m.nested == {handler, [{advice, []}]}
+
+      # What sets the handler off sets the advice off, too, though it is no
+      # call that passes the proxy.
+      found = Interceptions.find(m.by_id, m.links)
+      assert found[m.on.id] == [{m.place.id, nil}]
+      on = m.on.id
+      assert [{^on, :set_off}, {^on, %Link{}}] = found[m.audit.id]
+      assert Interceptions.places(m.by_id, m.links).within[on] == %{nil => [m.audit.id]}
+    end
+
+    test "is only possible behind code that may not go on" do
+      proceeds = fn phase ->
+        m =
+          advised([phase: phase, mechanism: "pipeline"],
+            phase: "around",
+            mechanism: "proxy",
+            proceeds: "never"
+          )
+
+        {link, [_advice]} = m.nested
+        Map.take(link.attributes, ~w(proceeds))
+      end
+
+      assert proceeds.("before") == %{"proceeds" => "possible"}
+      assert proceeds.("after") == %{}
+    end
+
+    test "passes a proxy where a pipeline runs it, not where a proxy does for its own object" do
+      pipeline = [phase: "before", mechanism: "pipeline"]
+      proxy = [phase: "before", mechanism: "proxy"]
+
+      rounds = fn handler, advice ->
+        handler |> advised(advice) |> Map.fetch!(:nested) |> elem(1) |> length()
+      end
+
+      assert rounds.(pipeline, [wide: true] ++ proxy) == 1
+      assert rounds.(proxy, proxy) == 1
+      # A framework puts no proxy round what its proxies are made of.
+      assert rounds.(proxy, [wide: true] ++ proxy) == 0
+
+      # The method of the place's own class runs on the object itself.
+      service = class("x.Service")
+      [place, recover, audit] = for n <- ~w(place recover audit), do: method(service, n)
+      elements = by_id([service, place, recover, %{audit | parent: nil}])
+      link = Aspect.intercepts(recover.id, place.id, proxy)
+      links = [link, Aspect.intercepts(audit.id, recover.id, proxy)]
+      index = Aspect.Index.new(elements, links)
+      access = %{element: &elements[&1], resolve: &Aspect.Index.interceptors(index, &1)}
+      assert Interceptions.nested(link, access) == {link, []}
+    end
+
+    test "counts once in a circle" do
+      service = class("x.Service")
+      [place, a, b] = for n <- ~w(place a b), do: method(service, n)
+      elements = by_id([service, place, a, b])
+      woven = [phase: "before", mechanism: "weaving"]
+      link = Aspect.intercepts(a.id, place.id, woven)
+
+      [round_a, round_b] = [
+        Aspect.intercepts(b.id, a.id, woven),
+        Aspect.intercepts(a.id, b.id, woven)
+      ]
+
+      index = Aspect.Index.new(elements, [link, round_a, round_b])
+      access = %{element: &elements[&1], resolve: &Aspect.Index.interceptors(index, &1)}
+      assert Interceptions.nested(link, access) == {link, [{round_a, []}]}
+    end
+  end
 end

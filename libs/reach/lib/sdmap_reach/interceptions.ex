@@ -17,6 +17,10 @@ defmodule SdmapReach.Interceptions do
     * a callback runs in the methods that access the data of its class with
       one of its events.
 
+  Code that intercepts a place is intercepted itself like any other code
+  that is called: `nested/2` gives what runs round it, for every reader that
+  follows a chain, and what sets it off sets that off, too.
+
   `SdmapSdk.Aspect.Index` says where links apply; this says from where a
   chain gets there.
   """
@@ -34,8 +38,89 @@ defmodule SdmapReach.Interceptions do
   """
   @type gate :: Link.t() | nil
 
-  @typedoc "A method or contract that sets code off, by its id, with the gate for its callers."
-  @type origin :: {String.t(), gate()}
+  @typedoc """
+  A method or contract that sets code off, by its id, with the gate for its
+  callers, or `:set_off` where the method does so because it intercepts a
+  place itself, not where it is called.
+  """
+  @type origin :: {String.t(), gate() | :set_off}
+
+  @typedoc "An `intercepts` link with what intercepts the code it runs, from the outside in."
+  @type nested :: {Link.t(), [nested()]}
+
+  @typedoc """
+  How `nested/2` reads a map: `SdmapSdk.Aspect.Index.access/0`, or with
+  `resolve` that instead of `SdmapSdk.Aspect.Index.resolve/2`.
+  """
+  @type access ::
+          Index.access()
+          | %{
+              required(:element) => (String.t() -> Element.t() | nil),
+              required(:resolve) => (String.t() -> [Link.t()]),
+              optional(atom()) => term()
+            }
+
+  @doc """
+  The `intercepts` link, and what intercepts the code that runs along it,
+  from the outside in. Code that this does not surely let run only may go
+  on to what it intercepts (`proceeds` of the link). In a circle, each code
+  counts once.
+
+  A framework calls the code from outside, so it passes a proxy, but not
+  where a proxy runs a method of the object behind it, such as a method
+  that recovers from a failure. A proxy for whatever is in an artifact or
+  package does not stand for code that another proxy or a callback runs: a
+  framework puts no proxy round what its proxies are made of.
+  """
+  @spec nested(Link.t(), access()) :: nested()
+  def nested(%Link{from: code} = link, access),
+    do: link |> nested(access, MapSet.new([code])) |> elem(0)
+
+  defp nested(link, access, seen) do
+    of =
+      with %Element{type: "function"} = code <- access.element.(link.from),
+           [_ | _] = links <- resolve(access, link.from) do
+        links
+        |> Enum.reject(&MapSet.member?(seen, &1.from))
+        |> passed(way(link, code, access.element), code)
+      else
+        _ -> []
+      end
+
+    seen = Enum.reduce(of, seen, &MapSet.put(&2, &1.from))
+    {of, seen} = Enum.map_reduce(of, seen, &nested(&1, access, &2))
+    {_runs, runs} = of |> Enum.map(&elem(&1, 0)) |> Index.runs()
+    {{if(runs == :always, do: link, else: unsure(link)), of}, seen}
+  end
+
+  defp resolve(%{resolve: resolve}, id), do: resolve.(id)
+  defp resolve(access, id), do: Index.resolve(access, id)
+
+  # Of what intercepts code, that which a framework that comes `way/3` passes.
+  defp passed(links, {mechanism, inside?}, code) do
+    links
+    |> Enum.reject(fn l ->
+      l.attributes["mechanism"] == "proxy" and l.to not in [code.id, code.parent] and
+        mechanism in ["proxy", "callback"]
+    end)
+    |> Passing.through(nil, if(inside?, do: code.parent), code.parent)
+  end
+
+  # How the code of an `intercepts` link is called: its mechanism, and
+  # whether by a proxy on the object behind it.
+  defp way(%Link{to: to, attributes: a}, code, element) do
+    inside? =
+      a["mechanism"] == "proxy" and code.parent != nil and
+        (to == code.parent or match?(%Element{parent: p} when p == code.parent, element.(to)))
+
+    {a["mechanism"], inside?}
+  end
+
+  defp unsure(%Link{attributes: a} = link) do
+    if (a["phase"] || "around") in ["before", "around"],
+      do: %{link | attributes: Map.put(a, "proceeds", "possible")},
+      else: link
+  end
 
   @doc """
   What sets off each method that intercepts places, by its id; sorted.
@@ -66,7 +151,7 @@ defmodule SdmapReach.Interceptions do
     {entered, methods} =
       by_id |> all(links) |> Enum.uniq() |> Enum.sort() |> Enum.split_with(&contract?(by_id, &1))
 
-    {within, outer} = Enum.split_with(methods, &(elem(&1, 2) == nil))
+    {within, outer} = Enum.split_with(methods, &(elem(&1, 2) in [nil, :set_off]))
 
     %{
       outer:
@@ -118,20 +203,36 @@ defmodule SdmapReach.Interceptions do
     index = Index.new(by_id, links)
     {steps, whole} = Enum.split_with(intercepts, &Index.at_steps?/1)
 
-    for(l <- whole, origin <- at_place(l, index, by_id), do: origin) ++
+    ways =
+      for(l <- intercepts, uniq: true, do: {l.from, way(l, by_id[l.from], &by_id[&1])})
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    for(l <- whole, origin <- at_place(l, index, by_id, ways), do: origin) ++
       for({l, callees} <- at_steps(steps, by_id), do: {l.from, l.to, nil, callees}) ++
-      for l <- steps, Index.execution?(l), origin <- at_place(l, index, by_id), do: origin
+      for l <- steps, Index.execution?(l), origin <- at_place(l, index, by_id, ways), do: origin
   end
 
-  defp at_place(%Link{from: code, to: to, attributes: a} = link, index, by_id) do
+  defp at_place(%Link{from: code, to: to, attributes: a} = link, index, by_id, ways) do
     if SdmapSpec.Contract.concept(by_id[to].type) != nil do
       if a["side"] == "in", do: [{code, to, nil, [nil]}], else: []
     else
       for id <- Index.places(index, link),
           not is_map_key(a, "side"),
           match?(%{type: "function"}, by_id[id]),
-          do: {code, id, gate(link), [nil]}
+          own <- [gate(link)],
+          gate <- [own | set_off(link, own, by_id[id], ways)],
+          do: {code, id, gate, [nil]}
     end
+  end
+
+  # Where the place intercepts another one, it is no call that passes the gate.
+  defp set_off(_link, nil, _place, _ways), do: []
+
+  defp set_off(link, _gate, place, ways) do
+    if link.from != place.id and
+         Enum.any?(Map.get(ways, place.id, []), &(passed([link], &1, place) != [])),
+       do: [:set_off],
+       else: []
   end
 
   # What decides whether a call passes the link, and nothing else of it.

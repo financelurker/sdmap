@@ -30,6 +30,10 @@ defmodule SdmapUml.Aspects do
   `HandlerInterceptor`) make one frame, named after the class, whose
   detail lists each method with its phase, in the order the phases run.
 
+  Code that intercepts may be intercepted itself: with what
+  `SdmapReach.Interceptions.nested/2` gives for the link, the entry has that
+  in `round`, and the detail names it: `after_throwing · before Audit.log`.
+
   **Callbacks.** Where a method reads or writes data through the life of
   entity objects (a `reads` or `writes` link with `lifecycle`), the
   callbacks that run there (rule 8 of the specification's "Following a
@@ -39,28 +43,37 @@ defmodule SdmapUml.Aspects do
   after the access.
   """
 
+  alias SdmapReach.Interceptions
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Link
 
   @typedoc """
   One `intercepts` link as a frame: the link, the class (id and name) and
   method name of the code that runs, if it is a method, whether that code
-  runs, and the frame as `[label, kind, detail]`.
+  runs, what intercepts that code, from the outside in, and the frame as
+  `[label, kind, detail]`.
   """
   @type entry :: %{
           link: Link.t(),
           class: {String.t(), String.t()} | nil,
           method: String.t() | nil,
           runs: Index.runs(),
+          round: [entry()],
           json: [String.t()]
         }
 
   @typedoc "A frame: `[label, kind, detail]` and the entries it stands for."
   @type frame :: %{json: [String.t()], entries: [entry()]}
 
-  @doc "An `intercepts` link as an entry, with the elements of the map by id."
-  @spec entry(Link.t(), %{String.t() => SdmapSdk.Element.t()}) :: entry()
-  def entry(%Link{from: from, attributes: a} = link, by_id) do
+  @doc """
+  An `intercepts` link, alone or with what intercepts its code, as an
+  entry, with the elements of the map by id.
+  """
+  @spec entry(Link.t() | Interceptions.nested(), %{String.t() => SdmapSdk.Element.t()}) ::
+          entry()
+  def entry(%Link{} = link, by_id), do: entry({link, []}, by_id)
+
+  def entry({%Link{from: from, attributes: a} = link, nested}, by_id) do
     code = by_id[from]
     framework? = framework?(code)
 
@@ -79,11 +92,25 @@ defmodule SdmapUml.Aspects do
           {"?", nil, nil}
       end
 
-    detail = [phase(a) | proceeds(a) ++ settings(a)] |> Enum.join(" · ")
+    round = round(nested, by_id)
+    detail = [phase(a) | proceeds(a) ++ names(round) ++ settings(a)] |> Enum.join(" · ")
     runs = if a["heuristic"], do: :possible, else: :always
     json = [label <> mark(runs), (framework? && "framework") || "code", detail]
-    %{link: link, class: class, method: method, runs: runs, json: json}
+    %{link: link, class: class, method: method, runs: runs, round: round, json: json}
   end
+
+  defp round(nested, by_id) do
+    by_link = Map.new(nested, &{elem(&1, 0), entry(&1, by_id)})
+    {runs, _place} = by_link |> Map.keys() |> Index.runs()
+    for {link, runs} <- runs, runs != :never, do: behind(by_link[link], runs)
+  end
+
+  defp names(round),
+    do: for(%{link: l, json: [n, _, _]} <- round, do: phase(l.attributes) <> " " <> n)
+
+  @doc "The ids of the code of an entry and of what runs round it."
+  @spec ids(entry()) :: [String.t()]
+  def ids(%{link: %{from: id}, round: round}), do: [id | Enum.flat_map(round, &ids/1)]
 
   @doc "What a diagram adds to the name of something that does not surely run."
   @spec mark(Index.runs()) :: String.t()
@@ -102,13 +129,22 @@ defmodule SdmapUml.Aspects do
     marked(%{entry | link: link}, :possible)
   end
 
-  # An entry behind the others of its place. Code that runs only on a
-  # failure says so with its phase.
-  defp behind(entry, runs) do
+  # An entry behind the others of its place, and what runs round its code as
+  # sure as that. Code that runs only on a failure says so with its phase.
+  defp behind(%{round: round} = entry, runs) do
+    {_runs, own} = round |> Enum.map(& &1.link) |> Index.runs()
+    unsure? = own != :always or entry.runs != :always
+    runs = if runs == :always and unsure?, do: :possible, else: runs
     failing? = runs == :possible and phase(entry.link.attributes) == "after_throwing"
 
-    if runs == entry.runs or failing?, do: entry, else: marked(entry, runs)
+    if runs == entry.runs or failing?,
+      do: entry,
+      else: marked(%{entry | round: Enum.map(round, &with_code(&1, runs))}, runs)
   end
+
+  # What runs round code that runs so.
+  defp with_code(%{runs: :always} = entry, runs) when runs != :always, do: behind(entry, runs)
+  defp with_code(entry, _runs), do: entry
 
   defp marked(entry, runs) do
     label = &(String.replace_suffix(&1, mark(entry.runs), "") <> mark(runs))
@@ -170,16 +206,16 @@ defmodule SdmapUml.Aspects do
   defp value(v), do: inspect(v)
 
   @doc """
-  The ids of the code that a frame's entries stand for, without what
-  never runs: what runs before the call, and what runs after it.
+  The entries of a frame without what never runs: what runs before the
+  call, and what runs after it.
   """
-  @spec code(frame()) :: {[String.t()], [String.t()]}
+  @spec code(frame()) :: {[entry()], [entry()]}
   def code(%{entries: entries}) do
     {before, later} = Enum.split_with(entries, &before?(&1.link))
     {running(before), running(later)}
   end
 
-  defp running(entries), do: for(e <- entries, e.runs != :never, do: e.link.from)
+  defp running(entries), do: Enum.reject(entries, &(&1.runs == :never))
 
   @doc """
   The frames of the entries that apply at one place, from the outside in.
@@ -232,9 +268,9 @@ defmodule SdmapUml.Aspects do
     label = if match?([_], runs), do: mark(hd(runs)), else: ""
 
     phases =
-      for %{method: method, link: %{attributes: a}} = e <- all do
+      for %{method: method, round: round, link: %{attributes: a}} = e <- all do
         mark = if label == "", do: mark(e.runs), else: ""
-        Enum.join([method <> mark <> " " <> phase(a) | proceeds(a)], ", ")
+        Enum.join([method <> mark <> " " <> phase(a) | proceeds(a) ++ names(round)], ", ")
       end
 
     %{json: [class <> label, kind, Enum.join(phases ++ settings(a), " · ")], entries: all}
@@ -287,8 +323,9 @@ defmodule SdmapUml.Aspects do
     end
   end
 
-  # How `SdmapSdk.Aspect.Index.lifecycle/2` reads the map in memory.
-  defp access(by_id, links) do
+  @doc "How `SdmapSdk.Aspect.Index` reads a map in memory."
+  @spec access(%{String.t() => SdmapSdk.Element.t()}, [Link.t()]) :: Index.access()
+  def access(by_id, links) do
     intercepts = Enum.group_by(for(%Link{type: "intercepts"} = l <- links, do: l), & &1.to)
 
     represented_by =
@@ -332,8 +369,8 @@ defmodule SdmapUml.Aspects do
           label: "Callbacks · " <> (names |> Enum.uniq() |> Enum.sort() |> Enum.join(", ")),
           entities: lifecycle |> Enum.map(& &1["entity"]) |> Enum.uniq() |> Enum.sort(),
           events: Enum.sort(events),
-          before: Enum.map(before, &callback(&1, by_id)),
-          after: Enum.map(later, &callback(&1, by_id))
+          before: Enum.map(before, &callback(Interceptions.nested(&1, access), by_id)),
+          after: Enum.map(later, &callback(Interceptions.nested(&1, access), by_id))
         }
     end
   end
@@ -341,8 +378,8 @@ defmodule SdmapUml.Aspects do
   # A callback as an entry; one that a framework provides goes by its
   # name (`Hibernate Envers`), since its concern (`audit`) may be that of
   # another one.
-  defp callback(link, by_id) do
-    case entry(link, by_id) do
+  defp callback({link, _} = nested, by_id) do
+    case entry(nested, by_id) do
       %{json: [_, "framework", detail]} = e when is_map_key(by_id, link.from) ->
         %{e | json: [by_id[link.from].name, "framework", detail]}
 
@@ -354,14 +391,15 @@ defmodule SdmapUml.Aspects do
   @doc """
   Callbacks as the web map draws their frame: `[label, "callbacks",
   events, before, after]`, where `events` joins the events and `before`
-  and `after` the names of the callbacks (as `entry/2` labels them),
-  each with ", ".
+  and `after` the names of the callbacks (as `entry/2` labels them), with
+  what intercepts them, each with ", ".
   """
   @spec json(callbacks()) :: [String.t()]
   def json(%{label: label, events: events, before: before, after: later}),
-    do: [label, "callbacks", Enum.join(events, ", "), names(before), names(later)]
+    do: [label, "callbacks", Enum.join(events, ", "), callbacks(before), callbacks(later)]
 
-  defp names(entries), do: Enum.map_join(entries, ", ", &hd(&1.json))
+  defp callbacks(entries),
+    do: Enum.map_join(entries, ", ", &Enum.join([hd(&1.json) | names(&1.round)], " · "))
 
   @doc "Whether a phase runs before the code it intercepts, or around it."
   @spec before?(Link.t()) :: boolean()

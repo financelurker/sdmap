@@ -334,7 +334,9 @@ defmodule SdmapCore.Query.Index.Files do
 
   defp valid?({:set_off, _id}, value) do
     is_list(value) and
-      Enum.all?(value, fn {id, gate} -> is_binary(id) and (gate == nil or link?(gate)) end)
+      Enum.all?(value, fn {id, gate} ->
+        is_binary(id) and (gate in [nil, :set_off] or link?(gate))
+      end)
   end
 
   defp valid?({:going_on, _id}, value),

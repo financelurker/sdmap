@@ -376,6 +376,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   while the others fade), the line from a part's port to a bean, and a
   lifeline of a sequence diagram (which selects its bean) are drawn
   highlighted like a selected box.
+- The frame of code that intercepts names what intercepts that code itself,
+  such as an aspect on an `@ExceptionHandler` method, and has its steps and
+  effects. They were missing.
 
 ### Changed
 

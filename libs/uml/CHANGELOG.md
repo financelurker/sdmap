@@ -31,6 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapUml.Sequence` draws the frames of what intercepts a step of a method
   (`at_steps/2`): round the call, or alone at a step that the diagram does
   not show, such as a read of a field.
+- A frame names what intercepts its code (`after_throwing · before
+  Audit.log`), and a sequence has a frame for that round the call of the
+  code. An entry of `SdmapUml.Aspects` has it in `round`, and `code/1` gives
+  entries, no ids.
 
 ### Changed
 

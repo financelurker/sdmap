@@ -131,6 +131,21 @@ defmodule SdmapUml.SequenceAspectsTest do
     |> Enum.reject(&String.starts_with?(&1, "participant"))
   end
 
+  test "a frame stands round the code of another that it intercepts" do
+    {elements, links} = shop()
+    [audit, pre] = for n <- ["audit()", "preHandle()"], do: Enum.find(elements, &(&1.name == n))
+    links = [Aspect.intercepts(pre.id, audit.id, phase: "before", mechanism: "proxy") | links]
+    {_entry, _by_id, text} = diagram(elements, links, 3)
+
+    [_, after_place] = String.split(text, "Audit.audit after_returning")
+    assert after_place =~ "before Interceptor.preHandle"
+
+    assert [_, frame] = String.split(after_place, "Interceptor.preHandle before\n")
+    assert [pre, audit | _] = String.split(frame, "\n")
+    assert pre =~ "preHandle"
+    assert audit =~ "audit"
+  end
+
   test "frames nest from the outside in, by stage, round calls and the whole diagram" do
     {elements, links} = shop()
     {_, _, text} = diagram(elements, links, 2)

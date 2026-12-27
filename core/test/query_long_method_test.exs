@@ -158,11 +158,12 @@ defmodule SdmapCore.QueryLongMethodTest do
   end
 
   test "the effects of a call grow with the methods it may run and what intercepts them" do
-    modules = [Query, Aspects, Impact, Index, SdmapSdk.Aspect.Index]
+    modules = [Query, Aspects, Impact, Index, SdmapReach.Interceptions, SdmapSdk.Aspect.Index]
 
-    # A call that may run any of n methods, each with an advice before it.
+    # A call that may run any of n methods, each with an advice before it,
+    # which itself has one.
     count = fn n ->
-      {declared, audit} = {method("run"), method("audit")}
+      [declared, audit, guard] = for n <- ~w(run audit guard), do: method(n)
       place = method("place", %{"control_flow" => %{"nodes" => [], "edges" => []}})
       log = contract("dataset", "sql", "log")
       runs = for i <- 1..n, do: method("run#{i}", %{"control_flow" => %{"nodes" => []}})
@@ -170,12 +171,13 @@ defmodule SdmapCore.QueryLongMethodTest do
       links =
         [
           Link.new("calls", place.id, declared.id, %{"dispatch" => true}),
-          Link.new("writes", audit.id, log.id)
+          Link.new("writes", audit.id, log.id),
+          Aspect.intercepts(guard.id, audit.id, phase: "before")
         ] ++
           for(r <- runs, do: Link.new("implements", r.id, declared.id)) ++
           for(r <- runs, do: Aspect.intercepts(audit.id, r.id, phase: "before"))
 
-      elements = [place, declared, audit, log | runs]
+      elements = [place, declared, audit, guard, log | runs]
 
       SdmapTest.CallCount.total(modules, fn ->
         {:ok, r} = Query.impact(elements, links, place.key, [])

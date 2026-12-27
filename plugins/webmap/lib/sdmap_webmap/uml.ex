@@ -1701,7 +1701,8 @@ defmodule SdmapWebmap.Uml do
   # (`[method, frames, mark]`) if what intercepts the method does not always
   # let it run. A frame of the application's code
   # also has its methods, `[label, kind, detail, before, after]`: those that
-  # run before what it frames and those after it, each as a call. Left out
+  # run before what it frames and those after it, each as a call, with its own
+  # frames last if something intercepts it (`[n, class, bean, frames]`). Left out
   # where there are none, so maps without cross-cutting behaviour stay as
   # they were.
   defp with_aspects(json, %SdmapSdk.Element{type: "function"} = e, calls, ctx) do
@@ -1734,13 +1735,15 @@ defmodule SdmapWebmap.Uml do
   defp frame_json(frame, ctx) do
     {before, later} = SdmapUml.Aspects.code(frame)
 
-    calls = fn ids ->
-      for id <- ids,
+    calls = fn entries ->
+      for %{link: %{from: id}, round: round} <- entries,
           %{type: "function"} = m <- [ctx.by_id[id]],
           n = ctx.numbers[id],
           n != nil,
-          class = class_number(m, ctx.numbers) || n,
-          do: with_bean([n, class], class, ctx.beans)
+          class = class_number(m, ctx.numbers) || n do
+        call = with_bean([n, class], class, ctx.beans)
+        framed(call, SdmapUml.Aspects.frames(round), ctx)
+      end
     end
 
     case {calls.(before), calls.(later)} do
@@ -1748,6 +1751,11 @@ defmodule SdmapWebmap.Uml do
       {before, later} -> frame.json ++ [before, later]
     end
   end
+
+  # Code that something intercepts, with the frames of that after its bean.
+  defp framed(call, [], _ctx), do: call
+  defp framed([n, class], frames, ctx), do: framed([n, class, nil], frames, ctx)
+  defp framed(call, frames, ctx), do: call ++ [Enum.map(frames, &frame_json(&1, ctx))]
 
   defp parent(id, ctx) do
     case ctx.by_id[id] do

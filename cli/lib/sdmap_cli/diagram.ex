@@ -465,16 +465,6 @@ defmodule SdmapCli.Diagram do
     links = Enum.uniq(links ++ callbacks)
     reached = reached(index, links)
 
-    # What intercepts the methods reached and the elements that start.
-    interceptors =
-      links
-      |> Enum.flat_map(&[&1.from, &1.to])
-      |> Enum.concat(reached |> Map.values() |> Enum.concat())
-      |> Enum.concat(Enum.flat_map(starts, &[&1.method.id, &1.element.id]))
-      |> Enum.uniq()
-      |> Map.new(&{&1, SdmapSdk.Aspect.Index.resolve(access, &1)})
-      |> Map.reject(fn {_, l} -> l == [] end)
-
     # What intercepts steps of the methods that the diagrams show.
     at_steps =
       links
@@ -491,6 +481,16 @@ defmodule SdmapCli.Diagram do
           l.type in ["requests", "publishes"],
           o <- SdmapSdk.Aspect.Index.outgoing(access, l),
           do: o
+
+    # What intercepts the methods reached, the elements that start, and the
+    # code that intercepts.
+    interceptors =
+      (links ++ leaving ++ at_steps)
+      |> Enum.flat_map(&[&1.from, &1.to])
+      |> Enum.concat(reached |> Map.values() |> Enum.concat())
+      |> Enum.concat(Enum.flat_map(starts, &[&1.method.id, &1.element.id]))
+      |> interceptors(access, %{})
+      |> Map.reject(fn {_, l} -> l == [] end)
 
     links = Enum.uniq(links ++ Enum.concat(Map.values(interceptors)) ++ leaving ++ at_steps)
 
@@ -538,12 +538,29 @@ defmodule SdmapCli.Diagram do
           outgoing: &SdmapSdk.Aspect.Index.outgoing(access, &1),
           proceeds: Sequence.proceeds(elements, links),
           at_steps: Sequence.at_steps(elements, links),
-          object: object(index, links, implementations, reached)
+          object: object(index, links, implementations, reached),
+          access: Map.put(access, :resolve, &Map.get(interceptors, &1, []))
         }
 
     {by_id, Sequence.calls(links), Sequence.crossings(elements, links),
      Sequence.dispatches(links, by_id, implementations, reached),
      SdmapUml.Prepare.builders(data_types), aspects}
+  end
+
+  defp interceptors([], _access, found), do: found
+
+  defp interceptors(ids, access, found) do
+    found =
+      ids
+      |> Enum.uniq()
+      |> Enum.reject(&is_map_key(found, &1))
+      |> Enum.reduce(found, &Map.put(&2, &1, SdmapSdk.Aspect.Index.resolve(access, &1)))
+
+    ids
+    |> Enum.flat_map(&Enum.map(found[&1], fn l -> l.from end))
+    |> Enum.uniq()
+    |> Enum.reject(&is_map_key(found, &1))
+    |> interceptors(access, found)
   end
 
   # The objects that the calls among links are made on, as
