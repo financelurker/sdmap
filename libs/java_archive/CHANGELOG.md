@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `try { return a[i]; } catch (ArrayIndexOutOfBoundsException e) { … }`: the
+  region in the control flow has the `return`, so that a way leads to the
+  `catch`. It had no node before.
 - `SdmapJavaArchive.Endings` drops a handler that nothing in its region
   leads to, such as `catch (IllegalArgumentException e)` around nothing but
   `throw new IllegalStateException()`, and the way of an `instanceof` that
