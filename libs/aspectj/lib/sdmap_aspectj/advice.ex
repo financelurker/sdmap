@@ -265,9 +265,8 @@ defmodule SdmapAspectJ.Advice do
   end
 
   defp declared(read, class) do
-    with {:ok, bytes} <- read.(class), {:ok, parsed} <- ClassFile.parse(bytes) do
-      Map.new(parsed.methods, &{&1.name <> &1.descriptor, &1.throws})
-    else
+    case read.(class) do
+      {:ok, bytes} -> ClassFile.throws(bytes)
       _ -> %{}
     end
   end

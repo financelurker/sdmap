@@ -23,6 +23,7 @@
 {"attributes":{},"from":"22036fdfb1c2017f2900f4af65962e9f9fdde6d2de4521c309085bda6bb40cf3","to":"217a35c5a1b7392e2ce5111f95460fa3a85fd8f3c7dd361cc7dd0d55b6aa9aac","type":"represents"}
 {"attributes":{},"from":"399185c62aa1f451d40f81fc6416e8b7434c7c03f92de73a263beca00844c8ab","to":"9f47bbdbc67b38e8fce66f64cc4b60487a55cd9310c3e103d3942f8a3383c96a","type":"represents"}
 {"attributes":{},"from":"3d9feaaadcfd415274fbe079087b29182db9e98f69b37e4bea4b385d8118b025","to":"d87eb69e25ccd4a3329ae676b08aee37c3c27bf1d69c9c33ed7dcfc2c61b7656","type":"represents"}
+{"attributes":{"binding":"annotation","mechanism":"proxy","phase":"after_throwing","stage":"invocation"},"from":"4077d8ec3bd818628850e64cec2ce2546c3b9c5282bdc5f83c107e8c7805c68f","to":"a02d1268d1a48ee9655e3dc8d5942941466449194fb71669de9abb736e67ca6a","type":"intercepts"}
 {"attributes":{},"from":"6147002732cb906bad722d7d6b4cdd00272720c3d87c679cdb8fb36aebdce3bd","to":"f8bf16bcb61fd5e89b775d471222d39b6ac2f762e444db7f1a5c559ae082629b","type":"represents"}
 {"attributes":{},"from":"68726e7d1c3f64b735361137b5d225fefb8337169e734feae0e87cee3f4d0407","to":"0caa21b5184ffa4904f7f4af21a6812cea4467870313461acecfd5be55990bf2","type":"represents"}
 {"attributes":{"binding":"annotation","mechanism":"proxy","phase":"before","stage":"invocation","validation":{"parameters":true}},"from":"68b09d8901458c9497cdea419b0e6a358a3d2859211121b9409ad8488f8b46cb","to":"bf89e59ec5b2533239da35991bf06cbd879acce0f0831d68ac7e5ce13b233b7f","type":"intercepts"}

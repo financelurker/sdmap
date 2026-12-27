@@ -32,10 +32,30 @@ defmodule SdmapSpring.AnnotationCode do
   alias SdmapJavaFlow.Types
   alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
   alias SdmapSpel.Tree
-  alias SdmapSpring.{Java, Proxied}
+  alias SdmapSpring.{Executors, Java, Proxied, Recovery}
 
   @permission_evaluator "org.springframework.security.access.PermissionEvaluator"
-  @caching_configurer "org.springframework.cache.annotation.CachingConfigurer"
+  @configurers ~w(org.springframework.cache.annotation.CachingConfigurer
+                  org.springframework.cache.annotation.CachingConfigurerSupport
+                  org.springframework.scheduling.annotation.AsyncConfigurer
+                  org.springframework.scheduling.annotation.AsyncConfigurerSupport)
+  @retry_listener "org.springframework.retry.RetryListener"
+  @task_executor "org.springframework.core.task.TaskExecutor"
+  @spring_executor ~r/\Aorg\.springframework\..*Task(Executor|Scheduler)\z/
+  @task_decorator "org.springframework.core.task.TaskDecorator"
+
+  # Interfaces whose beans Spring looks for, each with the types that show
+  # that a class implements it.
+  @looked_for %{
+    @permission_evaluator => [@permission_evaluator],
+    @retry_listener => [
+      @retry_listener,
+      "org.springframework.retry.listener.RetryListenerSupport",
+      "org.springframework.retry.listener.MethodInvocationRetryListenerSupport"
+    ],
+    @task_executor => [@task_executor, "org.springframework.core.task.AsyncTaskExecutor"],
+    @task_decorator => [@task_decorator]
+  }
 
   # The classes below a type whose methods are named one by one: more would
   # give links for each pair of an annotation and a class.
@@ -49,11 +69,25 @@ defmodule SdmapSpring.AnnotationCode do
     * `{:bean, name, method, arity}`: a method of the bean;
     * `{:class, name, method, arity}`: a method of an object of the class;
     * `{:configured, getter, method, arity}`: a method of what the getter
-      of a `CachingConfigurer` returns, if there is one.
+      of a `CachingConfigurer` or `AsyncConfigurer` returns, if there is
+      one;
+    * `{:every, interface, method, arity}`: a method of each bean of an
+      interface;
+    * `{:listener, name, method, arity}`: the same as of a bean, where the
+      bean may leave the method out;
+    * `{:executor, name}`: what runs around a task in the executor bean, or
+      in the one that Spring takes without a name (nil);
+    * `{:recover, name, key}`: the `@Recover` methods for the method with
+      the key (`SdmapSpring.Recovery`), with a name or nil.
+
+  An expression with the root `:retry` may also be a template: the text
+  between `\#{` and `}` is the expression.
   """
   @type what ::
-          {:expression, String.t(), :security | :caching | :event}
-          | {:bean | :class | :configured, String.t(), String.t(), arity()}
+          {:expression, String.t(), :security | :caching | :event | :retry}
+          | {:bean | :class | :configured | :every | :listener, String.t(), String.t(), arity()}
+          | {:executor, String.t() | nil}
+          | {:recover, String.t() | nil, String.t()}
 
   @typedoc """
   A call: `what`, when it runs, its `order` among what runs at the same
@@ -72,13 +106,29 @@ defmodule SdmapSpring.AnnotationCode do
             beans: %{String.t() => [{Proxied.bean(), boolean()}]},
             library: %{String.t() => String.t()},
             types: Types.t(),
+            read: (Element.t() -> {:ok, binary()} | term()),
             configured: %{String.t() => [String.t()]},
-            evaluators: [String.t()]
+            decorators: %{String.t() => [{String.t(), boolean()}]},
+            beans_of: %{String.t() => [{String.t(), boolean()}]}
           }
 
-  @doc "The context for the beans of an artifact."
-  @spec context(Java.t(), Proxied.t()) :: context()
-  def context(java, %{beans: beans, library: library}) do
+  @doc "The context for the beans of an artifact; `read` gives the bytes of a class."
+  @spec context(Java.t(), Proxied.t(), (Element.t() -> {:ok, binary()} | term())) :: context()
+  def context(java, %{beans: beans, library: library}, read) do
+    flow = java |> SdmapJavaFlow.context(%{}) |> SdmapJavaFlow.with_lambdas()
+    configurers = for b <- beans, implements?(java, b.class, @configurers), do: b.class
+    getters = Enum.flat_map(configurers, &Java.methods(java, &1))
+
+    decorators =
+      flow
+      |> Executors.decorators(library |> Enum.map(& &1.class) |> Enum.uniq_by(& &1.key))
+      |> Map.merge(
+        for m <- getters,
+            Java.method_name(m) == "getAsyncExecutor",
+            into: %{},
+            do: {"getAsyncExecutor()", Executors.decorators_in(flow, m)}
+      )
+
     %{
       java: java,
       beans:
@@ -86,20 +136,25 @@ defmodule SdmapSpring.AnnotationCode do
         |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)),
       library: Map.new(library, &{&1.name, &1.type}),
       types: Types.new(java),
-      configured: configured(java, beans),
-      evaluators:
-        for(b <- beans, implements?(java, b.class, @permission_evaluator), do: b.class.key)
+      read: read,
+      configured: configured(flow, getters),
+      decorators: decorators,
+      beans_of:
+        Map.new(@looked_for, fn {interface, types} ->
+          {interface,
+           for(
+             %{kind: :class} = b <- beans,
+             implements?(java, b.class, types),
+             do: {b.class.key, Proxied.sure?(b)}
+           )}
+        end)
     }
   end
 
-  # The classes, or lambdas, of what the application's `CachingConfigurer`
-  # returns, by the getter.
-  defp configured(java, beans) do
-    flow = java |> SdmapJavaFlow.context(%{}) |> SdmapJavaFlow.with_lambdas()
-
-    for %{class: class} <- beans,
-        implements?(java, class, @caching_configurer),
-        m <- Java.methods(java, class),
+  # The classes, or lambdas, of what the getters of the application's
+  # configurers return, by the getter.
+  defp configured(flow, getters) do
+    for m <- getters,
         "bridge" not in access(m),
         {name, _sure?} <- SdmapJavaFlow.returned(flow, m, false),
         uniq: true do
@@ -108,9 +163,9 @@ defmodule SdmapSpring.AnnotationCode do
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
-  defp implements?(java, class, interface) do
+  defp implements?(java, class, types) do
     Enum.any?(Java.hierarchy(java, class), fn %{attributes: a} ->
-      interface in [a["super"] | a["interfaces"] || []]
+      Enum.any?([a["super"] | a["interfaces"] || []], &(&1 in types))
     end)
   end
 
@@ -181,13 +236,11 @@ defmodule SdmapSpring.AnnotationCode do
   ## is not found
 
   defp find(ctx, element, {:expression, text, root}) do
-    case SdmapSpel.parse(text) do
-      {:ok, node} ->
-        node |> Tree.calls() |> Enum.flat_map(&called(ctx, element, root, &1)) |> Enum.uniq()
-
-      _ ->
-        []
-    end
+    for node <- parsed(text, root),
+        call <- Tree.calls(node),
+        found <- called(ctx, element, root, call),
+        uniq: true,
+        do: found
   end
 
   defp find(ctx, _element, {:bean, name, method, arity}),
@@ -204,11 +257,102 @@ defmodule SdmapSpring.AnnotationCode do
         do: {m, sure? and match?([_], names)}
   end
 
+  # A listener need not have each of the methods.
+  defp find(ctx, _element, {:listener, name, method, arity}) do
+    found = of_bean(ctx, name, method, arity)
+    if is_map_key(ctx.beans, name), do: Enum.reject(found, &is_binary/1), else: found
+  end
+
+  defp find(ctx, _element, {:every, interface, method, arity}) do
+    for {key, bean?} <- ctx.beans_of[interface],
+        {m, sure?} <- of_object(ctx, key, method, arity, true),
+        do: {m, sure? and bean?}
+  end
+
+  defp find(ctx, _element, {:recover, name, key}) do
+    method = Java.method(ctx.java, key)
+    ctx.java |> Recovery.of(ctx.types, ctx.read, method, name) |> several()
+  end
+
+  defp find(ctx, element, {:executor, nil}) do
+    cond do
+      is_map_key(ctx.decorators, "getAsyncExecutor()") ->
+        find(ctx, element, {:configured, "getAsyncExecutor", "execute", 1}) ++
+          decorating(ctx, "getAsyncExecutor()")
+
+      is_map_key(ctx.beans, "taskExecutor") or is_map_key(ctx.library, "taskExecutor") ->
+        find(ctx, element, {:executor, "taskExecutor"})
+
+      true ->
+        only_executor(ctx)
+    end
+  end
+
+  # An executor that no code of the application makes, such as Spring
+  # Boot's, is no mistake.
+  defp find(ctx, _element, {:executor, name}) do
+    own =
+      for bean <- ctx.beans[name] || [],
+          method <- ["execute", "submit"],
+          found <- on_bean(ctx, bean, method, 1),
+          do: found
+
+    own ++ decorating(ctx, name)
+  end
+
+  # The only bean that is a `TaskExecutor` of Spring; without one, Spring
+  # Boot's own, which takes the decorator among the beans.
+  defp only_executor(ctx) do
+    made = for {name, type} <- Enum.sort(ctx.library), type =~ @spring_executor, do: name
+
+    case {ctx.beans_of[@task_executor], made} do
+      {[], []} ->
+        find(ctx, nil, {:every, @task_decorator, "decorate", 1})
+
+      {own, made} ->
+        one? = match?([_], own ++ made)
+
+        found =
+          find(ctx, nil, {:every, @task_executor, "execute", 1}) ++
+            Enum.flat_map(made, &decorating(ctx, &1))
+
+        for {m, sure?} <- found, do: {m, sure? and one?}
+    end
+  end
+
+  defp decorating(ctx, executor) do
+    for {decorator, sure?} <- ctx.decorators[executor] || [],
+        what =
+          if(decorator == @task_decorator,
+            do: {:every, @task_decorator, "decorate", 1},
+            else: {:class, decorator, "decorate", 1}
+          ),
+        {m, only?} <- find(ctx, nil, what),
+        do: {m, sure? and only?}
+  end
+
+  defp parsed(text, :retry) do
+    if text =~ "\#{" do
+      {:ok, template} = SdmapSpel.parse_template(text)
+      for %{kind: :expression, node: node} <- template.parts, do: node
+    else
+      parsed(text, nil)
+    end
+  end
+
+  defp parsed(text, _root) do
+    case SdmapSpel.parse(text) do
+      {:ok, node} -> [node]
+      _ -> []
+    end
+  end
+
   # `hasPermission(…)` in a rule asks the application's own evaluator.
   defp called(ctx, _element, :security, {[], "hasPermission", arity}) do
-    for key <- ctx.evaluators,
-        {m, sure?} <- of_object(ctx, key, "hasPermission", arity + 1, true),
-        do: {m, sure? and match?([_], ctx.evaluators)}
+    # Of several evaluators, the rules ask one.
+    one? = match?([_], ctx.beans_of[@permission_evaluator])
+    every = {:every, @permission_evaluator, "hasPermission", arity + 1}
+    for {m, sure?} <- find(ctx, nil, every), do: {m, sure? and one?}
   end
 
   defp called(ctx, _element, _root, {[{:bean, name}], method, arity}),

@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ClassFile.throws/1`: the exceptions that the methods of a class declare.
 - `SdmapJavaArchive.Weaving`, and `ClassFile.parse/2` with it: a class that
   the compiler of AspectJ wove aspects into is read as it was before, with
   the advice round each method in `woven`. The option `advice` decides

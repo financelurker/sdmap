@@ -14,7 +14,7 @@ defmodule SdmapSpring.Aspects do
   | `transaction` | `@Transactional` (Spring, `jakarta.transaction`, `javax.transaction`) | `@EnableTransactionManagement`, or Spring Boot with `spring-tx` | `propagation`, `isolation`, `read_only`, `timeout`, `rollback_for`, `no_rollback_for`, `manager` |
   | `async` | `@Async` | `@EnableAsync` | `executor` |
   | `caching` | `@Cacheable`, `@CachePut`, `@CacheEvict`, `@Caching`, `@CacheConfig`; JSR-107 `@CacheResult`, `@CachePut`, `@CacheRemove`, `@CacheRemoveAll` | `@EnableCaching` | `operation`, `cache`, `key`, `condition`, `unless`, `all_entries` |
-  | `retry` | Spring Retry's `@Retryable` and `@Recover`; Spring 7's `@Retryable` | `@EnableRetry`; `@EnableResilientMethods` | `max_attempts`, `max_retries`, `retry_for`, `no_retry_for`, `recover` |
+  | `retry` | Spring Retry's `@Retryable`, `@CircuitBreaker` and `@Recover`; Spring 7's `@Retryable` | `@EnableRetry`; `@EnableResilientMethods` | `max_attempts`, `max_retries`, `retry_for`, `no_retry_for`, `recover`, `circuit_breaker` |
   | `rate_limit` | Spring 7's `@ConcurrencyLimit` | `@EnableResilientMethods` | `limit` |
   | `security` | `@PreAuthorize`, `@PostAuthorize`, `@PreFilter`, `@PostFilter`; `@Secured`; `@RolesAllowed`, `@PermitAll`, `@DenyAll` (`jakarta`, `javax`) | `@EnableMethodSecurity` (`prePostEnabled`, `securedEnabled`, `jsr250Enabled`), or `@EnableGlobalMethodSecurity` | `pre_authorize`, `post_authorize`, `pre_filter`, `post_filter`, `secured`, `roles_allowed`, `permit_all`, `deny_all` |
   | `validation` | `@Validated` on the class, with constraints on a method's parameters or return value | Spring Boot with Hibernate Validator, or a `@Bean` of `MethodValidationPostProcessor` | `groups`, `parameters`, `return_value` |
@@ -104,7 +104,8 @@ defmodule SdmapSpring.Aspects do
 
   `@Cacheable` and `@CacheResult` skip the method if the cache has its
   value (`proceeds: possible`), unless a `@CachePut` without `condition`
-  beside them runs it anyway; so does a handler that `@PreAuthorize` has
+  beside them runs it anyway; so does `@CircuitBreaker` while the circuit
+  is open, and a handler that `@PreAuthorize` has
   (`@HandleAuthorizationDenied`), which answers in place of the method.
 
   The application's own methods that Spring calls for an annotation run
@@ -119,7 +120,15 @@ defmodule SdmapSpring.Aspects do
       annotation, its `KeyGenerator` and its `CacheResolver`: named by the
       annotation, by `@CacheConfig` or by a `CachingConfigurer`. What
       `@Cacheable` calls to look into the cache runs `before`, outside of
-      the interceptor; what a condition guards only may run.
+      the interceptor; what a condition guards only may run;
+    * those of a retry: its `RetryListener`s, once around all attempts and
+      with each; the beans in its expressions and Spring 7's
+      `MethodRetryPredicate`; and `after_throwing` the `@Recover` methods
+      that fit the method (`SdmapSpring.Recovery`);
+    * for `@Async`, the executor of the application or the `TaskDecorator`
+      of the one that runs the method (`SdmapSpring.Executors`), and
+      `after_throwing` its `AsyncUncaughtExceptionHandler`, for a method
+      without a result.
 
   A bean or method that is not found gets the warning
   `rule_bean_not_found`; where several fit, each is possible.
@@ -127,7 +136,7 @@ defmodule SdmapSpring.Aspects do
 
   alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
   alias SdmapSdk.Aspect.Index
-  alias SdmapSpring.{AnnotationCode, Beans, Data, Java, Proxied}
+  alias SdmapSpring.{AnnotationCode, Beans, Data, Java, Proxied, Recovery}
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   @spring_tx "org.springframework.transaction.annotation.Transactional"
@@ -146,7 +155,8 @@ defmodule SdmapSpring.Aspects do
   @enable_caching "org.springframework.cache.annotation.EnableCaching"
 
   @retryable "org.springframework.retry.annotation.Retryable"
-  @recover "org.springframework.retry.annotation.Recover"
+  @circuit_breaker "org.springframework.retry.annotation.CircuitBreaker"
+  @retry_listener "org.springframework.retry.RetryListener"
   @enable_retry "org.springframework.retry.annotation.EnableRetry"
   @resilience "org.springframework.resilience.annotation."
 
@@ -334,7 +344,15 @@ defmodule SdmapSpring.Aspects do
       %{
         concern: "async",
         name: "Asynchronous execution",
-        rules: [%{switch: :async, label: "@Async", read: &async/2, inherited: :object}]
+        rules: [
+          %{
+            switch: :async,
+            label: "@Async",
+            read: &async/2,
+            refine: &uncaught/4,
+            inherited: :object
+          }
+        ]
       },
       %{
         concern: "caching",
@@ -348,6 +366,7 @@ defmodule SdmapSpring.Aspects do
         name: "Retries",
         rules: [
           %{switch: :retry, label: "@Retryable", read: &spring_retry/2, refine: &recover/4},
+          %{switch: :retry, label: "@CircuitBreaker", read: &circuit/2, refine: &recover/4},
           %{switch: :resilience, label: "@Retryable", read: &core_retry/2, inherited: :object}
         ]
       },
@@ -972,8 +991,25 @@ defmodule SdmapSpring.Aspects do
 
   defp async(java, annotations) do
     case Java.find(java, annotations, @async) do
-      [a | _] -> compact(%{"executor" => Java.string(a, "value")})
-      [] -> nil
+      [a | _] ->
+        executor = Java.string(a, "value")
+        # The task passes the executor before the method runs.
+        run = call({:executor, executor}, "before", @last, -1)
+        compact(%{"executor" => executor, runs: [run]})
+
+      [] ->
+        nil
+    end
+  end
+
+  # The exception of a method without a result goes to the handler that
+  # the application's `AsyncConfigurer` returns; a future holds its own.
+  defp uncaught(_java, _class, method, settings) do
+    if method.attributes["returns"] == "void" do
+      handler = {:configured, "getAsyncUncaughtExceptionHandler", "handleUncaughtException", 3}
+      Map.update!(settings, :runs, &(&1 ++ [call(handler, "after_throwing", nil, 0)]))
+    else
+      settings
     end
   end
 
@@ -1120,31 +1156,85 @@ defmodule SdmapSpring.Aspects do
   end
 
   defp spring_retry(java, annotations) do
-    case Java.find(java, annotations, @retryable) do
-      [a | _] ->
-        compact(%{
-          "max_attempts" => integer(a, "maxAttempts"),
-          "retry_for" => classes(a, "retryFor") ++ classes(a, "value") ++ classes(a, "include"),
-          "no_retry_for" => classes(a, "noRetryFor") ++ classes(a, "exclude"),
-          "recover" => Java.string(a, "recover")
-        })
+    java |> Java.find(annotations, @retryable) |> Enum.find_value(&retrying/1)
+  end
 
-      [] ->
-        nil
+  # An open circuit skips the method.
+  defp circuit(java, annotations) do
+    case Java.find(java, annotations, @circuit_breaker) do
+      [a | _] -> Map.merge(retrying(a), %{"circuit_breaker" => true, proceeds: true})
+      [] -> nil
     end
   end
 
-  # Without a named recovery method, the class's `@Recover` methods.
-  defp recover(java, class, _method, settings) do
-    if Map.has_key?(settings, "recover") do
-      settings
-    else
-      names =
-        for m <- Java.methods(java, class),
-            Java.find(java, Java.annotations(m), @recover) != [],
-            do: Java.method_name(m)
+  defp retrying(a) do
+    compact(%{
+      "max_attempts" => integer(a, "maxAttempts"),
+      "retry_for" => classes(a, "retryFor") ++ classes(a, "value") ++ classes(a, "include"),
+      "no_retry_for" => classes(a, "noRetryFor") ++ classes(a, "exclude"),
+      "recover" => Java.string(a, "recover"),
+      runs: retry_calls(a)
+    })
+  end
 
-      compact(Map.put(settings, "recover", names))
+  # The listeners that the annotation names, else all: opened and closed
+  # once around all attempts, told of each attempt. Then the expressions.
+  defp retry_calls(a) do
+    listeners =
+      for {method, arity, phase, default, offset} <- [
+            {"open", 2, "before", @last, -1},
+            {"onSuccess", 3, "after_returning", nil, 0},
+            {"onError", 3, "after_throwing", nil, 0},
+            {"close", 3, "after", @last, -1}
+          ],
+          what <- listeners(a, method, arity),
+          do: call(what, phase, default, offset)
+
+    failed =
+      for text <- strings(a, "exceptionExpression"),
+          do: call({:expression, text, :retry}, "after_throwing", nil, 0)
+
+    backoff = a |> Java.values("backoff") |> Enum.filter(&is_map/1)
+
+    listeners ++
+      failed ++
+      set_up(a, ~w(maxAttemptsExpression resetTimeoutExpression openTimeoutExpression)) ++
+      Enum.flat_map(
+        backoff,
+        &set_up(&1, ~w(delayExpression maxDelayExpression multiplierExpression randomExpression))
+      )
+  end
+
+  defp listeners(a, method, arity) do
+    case strings(a, "listeners") do
+      [] -> [{:every, @retry_listener, method, arity}]
+      names -> for name <- names, name != "", do: {:listener, name, method, arity}
+    end
+  end
+
+  # What the expressions of a retry call when its policy is made, with the
+  # first call of the method; later calls may not ask again.
+  defp set_up(a, names) do
+    for name <- names,
+        text <- strings(a, name),
+        do: call({:expression, text, :retry}, "before", @last, -1, true)
+  end
+
+  # The recovery methods: the one named, else the class's `@Recover`
+  # methods, of which those that fit the method may run after its failure.
+  defp recover(java, class, method, settings) do
+    case Recovery.methods(java, class) do
+      [] ->
+        settings
+
+      methods ->
+        run = {:recover, settings["recover"], method.key} |> call("after_throwing", nil, 0)
+        own = for m <- methods, m.parent == class.id, do: Java.method_name(m)
+
+        %{"recover" => own}
+        |> Map.merge(settings)
+        |> Map.update(:runs, [run], &[run | &1])
+        |> compact()
     end
   end
 
@@ -1154,7 +1244,17 @@ defmodule SdmapSpring.Aspects do
         compact(%{
           "max_retries" => integer(a, "maxRetries"),
           "retry_for" => classes(a, "includes") ++ classes(a, "value"),
-          "no_retry_for" => classes(a, "excludes")
+          "no_retry_for" => classes(a, "excludes"),
+          runs:
+            for(
+              name <- classes(a, "predicate"),
+              do: call({:class, name, "shouldRetry", 2}, "after_throwing", nil, 0)
+            ) ++
+              set_up(
+                a,
+                ~w(maxRetriesString timeoutString delayString jitterString multiplierString
+                   maxDelayString)
+              )
         })
 
       [] ->

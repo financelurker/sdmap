@@ -688,7 +688,7 @@ defmodule SdmapSpring.Analyzer do
     archive.step.(3)
     {jobs, job_links} = jobs(java, classes)
     proxied = Proxied.find(java, classes)
-    called = AnnotationCode.context(java, proxied)
+    called = AnnotationCode.context(java, proxied, &class_bytes(archive, &1))
     startup = Startup.analyze(java, classes, proxied, homes)
     injects = Injection.injects(java, classes)
     archive.step.(4)
