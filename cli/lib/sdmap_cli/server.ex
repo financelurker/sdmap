@@ -1,16 +1,16 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapCli.MapServer do
+defmodule SdmapCli.Server do
   @moduledoc """
-  `sdmap map-server start|stop|restart|status`: a background process that
-  keeps the map of a project in memory (`SdmapCore.MapServer`) and answers
+  `sdmap server start|stop|restart|status`: a background process that
+  keeps the map of a project in memory (`SdmapCore.Server`) and answers
   `sdmap query` and `sdmap diagram` from it in milliseconds.
 
   **Files** in the cache directory of the configuration:
 
-      map-server.state   port=…, token=…, pid=…, config=…, code=… (mode 0600)
-      map-server.log     the server's log, when started by `start`
+      server.state   port=…, token=…, pid=…, config=…, code=… (mode 0600)
+      server.log     the server's log, when started by `start`
 
   **Connection.** The server listens on `127.0.0.1` only, on a port the
   system picks. Each request carries the token from the state file, which
@@ -24,7 +24,7 @@ defmodule SdmapCli.MapServer do
 
   `config` is the absolute path of the client's configuration file, or `-`
   for the server's own. The server answers `query` and `diagram`
-  for its own configuration, and `map-server status` and `map-server stop`;
+  for its own configuration, and `server status` and `server stop`;
   anything else gets exit code #{125}, and the client runs the command
   itself. Standard output follows the stderr lines until the connection
   closes, so a client in Bash can read the lines with `read` and the rest
@@ -42,19 +42,19 @@ defmodule SdmapCli.MapServer do
   could not reach.
 
   Answers are the same bytes as without the server; an answer from a stale
-  map (see `SdmapCore.MapServer`) says so on standard error.
+  map (see `SdmapCore.Server`) says so on standard error.
   """
 
   require Logger
 
-  alias SdmapCore.{Config, MapCache, MapServer}
+  alias SdmapCore.{Config, MapCache, Server}
   alias SdmapCore.Query.Index
 
   @protocol "SDM1"
   @unsupported 125
   @not_running 3
-  @state_file "map-server.state"
-  @log_file "map-server.log"
+  @state_file "server.state"
+  @log_file "server.log"
   @max_request 65_536
   @request_timeout 10_000
   @start_timeout 600_000
@@ -64,18 +64,18 @@ defmodule SdmapCli.MapServer do
   @spec unsupported() :: pos_integer()
   def unsupported, do: @unsupported
 
-  @doc "The subcommands of `sdmap map-server`."
+  @doc "The subcommands of `sdmap server`."
   @spec commands() :: [String.t()]
   def commands, do: ~w(start stop restart status serve)
 
-  @doc "The options of `sdmap map-server`."
+  @doc "The options of `sdmap server`."
   @spec options() :: keyword()
   def options, do: [config: :string, idle_timeout: :integer, max_memory: :integer]
 
   ## Commands
 
   @doc """
-  Runs `sdmap map-server SUBCOMMAND` and returns the exit code: `0` done,
+  Runs `sdmap server SUBCOMMAND` and returns the exit code: `0` done,
   `2` failed, `3` (`status`) not running.
   """
   @spec run(String.t(), keyword(), [module()]) :: non_neg_integer()
@@ -104,7 +104,7 @@ defmodule SdmapCli.MapServer do
   end
 
   defp command("status", config, config_path, _opts, _plugins) do
-    case call(config, config_path, ["map-server", "status"]) do
+    case call(config, config_path, ["server", "status"]) do
       {:ok, {code, out, err}} ->
         IO.write(out)
         IO.write(:stderr, err)
@@ -112,13 +112,13 @@ defmodule SdmapCli.MapServer do
 
       :unavailable ->
         forget(config)
-        IO.puts("map server: not running")
+        IO.puts("server: not running")
         @not_running
     end
   end
 
   defp command("stop", config, config_path, _opts, _plugins) do
-    case call(config, config_path, ["map-server", "stop"]) do
+    case call(config, config_path, ["server", "stop"]) do
       {:ok, {_code, out, _err}} ->
         IO.write(out)
         wait_until(fn -> not File.exists?(state_path(config)) end, 10_000)
@@ -126,7 +126,7 @@ defmodule SdmapCli.MapServer do
 
       :unavailable ->
         forget(config)
-        IO.puts("map server: not running")
+        IO.puts("server: not running")
         0
     end
   end
@@ -137,8 +137,8 @@ defmodule SdmapCli.MapServer do
   end
 
   defp command("start", config, config_path, opts, _plugins) do
-    if call(config, config_path, ["map-server", "status"]) != :unavailable do
-      IO.puts("map server: already running")
+    if call(config, config_path, ["server", "status"]) != :unavailable do
+      IO.puts("server: already running")
       command("status", config, config_path, opts, nil)
     else
       forget(config)
@@ -147,8 +147,8 @@ defmodule SdmapCli.MapServer do
   end
 
   defp command("serve", config, config_path, opts, plugins) do
-    if call(config, config_path, ["map-server", "status"]) != :unavailable,
-      do: error("a map server for this configuration is already running"),
+    if call(config, config_path, ["server", "status"]) != :unavailable,
+      do: error("a server for this configuration is already running"),
       else: serve(config, config_path, opts, plugins)
   end
 
@@ -159,16 +159,16 @@ defmodule SdmapCli.MapServer do
         await_ready(config, config_path, log)
 
       :error ->
-        error("sdmap map-server start needs the sdmap release; use sdmap map-server serve")
+        error("sdmap server start needs the sdmap release; use sdmap server serve")
     end
   end
 
-  # Runs `sdmap map-server serve` in the background; its process id and log.
+  # Runs `sdmap server serve` in the background; its process id and log.
   defp spawn_server(config, config_path, opts) do
     with {:ok, sdmap} <- executable() do
       File.mkdir_p!(config.cache_dir)
       log = Path.join(config.cache_dir, @log_file)
-      args = ["map-server", "serve", "--config", config_path] ++ serve_options(opts)
+      args = ["server", "serve", "--config", config_path] ++ serve_options(opts)
 
       {pid, 0} =
         System.cmd("sh", [
@@ -205,7 +205,7 @@ defmodule SdmapCli.MapServer do
     ready =
       wait_until(
         fn ->
-          case call(config, config_path, ["map-server", "status"]) do
+          case call(config, config_path, ["server", "status"]) do
             {:ok, {_code, out, _err}} -> not String.contains?(out, "state     loading")
             :unavailable -> false
           end
@@ -216,7 +216,7 @@ defmodule SdmapCli.MapServer do
     if ready do
       command("status", config, config_path, [], nil)
     else
-      error("the map server did not start; see #{log}")
+      error("the server did not start; see #{log}")
     end
   end
 
@@ -245,7 +245,7 @@ defmodule SdmapCli.MapServer do
     Logger.configure(level: :info)
 
     {:ok, server} =
-      MapServer.start_link(
+      Server.start_link(
         config: config_path,
         plugins: plugins,
         project: &SdmapCli.View.project_with_shadows/3
@@ -285,7 +285,7 @@ defmodule SdmapCli.MapServer do
     end)
 
     spawn_link(fn -> accept(listen, context) end)
-    Logger.info("map server listening on 127.0.0.1:#{port} for #{config_path}")
+    Logger.info("server listening on 127.0.0.1:#{port} for #{config_path}")
     watch_memory(server, opts[:max_memory], main)
     interval = Keyword.get(opts, :check_interval, @check_interval)
     code = loop(server, opts[:idle_timeout], interval, fn -> own_state?(config, token) end)
@@ -299,7 +299,7 @@ defmodule SdmapCli.MapServer do
 
   defp watch_memory(server, max_mb, main) do
     spawn_link(fn ->
-      _ = MapServer.current(server)
+      _ = Server.current(server)
       used = div(:erlang.memory(:total), 1_048_576)
 
       if used > max_mb do
@@ -321,7 +321,7 @@ defmodule SdmapCli.MapServer do
             0
 
           idle_timeout && idle_timeout > 0 &&
-              MapServer.status(server).idle_s >= idle_timeout * 60 ->
+              Server.status(server).idle_s >= idle_timeout * 60 ->
             Logger.info("no request for #{idle_timeout} min; stopping")
             0
 
@@ -344,7 +344,7 @@ defmodule SdmapCli.MapServer do
         :ok
 
       {:error, reason} ->
-        Logger.error("map server cannot accept connections: #{inspect(reason)}")
+        Logger.error("server cannot accept connections: #{inspect(reason)}")
         send(context.main, {:stop, 2})
     end
   end
@@ -355,10 +355,10 @@ defmodule SdmapCli.MapServer do
         {:ok, token, config, argv} ->
           if authorized?(token, context.token),
             do: handle(argv, config, context),
-            else: {2, [], "error: the map server refused the request (wrong token)\n"}
+            else: {2, [], "error: the server refused the request (wrong token)\n"}
 
         {:error, reason} ->
-          {2, [], "error: invalid request to the map server: #{reason}\n"}
+          {2, [], "error: invalid request to the server: #{reason}\n"}
       end
 
     :gen_tcp.send(socket, encode_response(response))
@@ -448,13 +448,13 @@ defmodule SdmapCli.MapServer do
   @doc false
   # Answers one request on the server; for tests too.
   @spec handle([String.t()], String.t(), map()) :: {non_neg_integer(), iodata(), iodata()}
-  def handle(["map-server", "status"], _config, context) do
-    {0, status_text(MapServer.status(context.server), context), []}
+  def handle(["server", "status"], _config, context) do
+    {0, status_text(Server.status(context.server), context), []}
   end
 
-  def handle(["map-server", "stop"], _config, context) do
+  def handle(["server", "stop"], _config, context) do
     send(context.main, :stop)
-    {0, "map server: stopping\n", []}
+    {0, "server: stopping\n", []}
   end
 
   def handle(argv, config, context) do
@@ -474,7 +474,7 @@ defmodule SdmapCli.MapServer do
         SdmapCli.Query.execute(query, fn _path, view -> served(context.server, view) end)
 
       {:diagram, kind, entry, opts} ->
-        case MapServer.current(context.server) do
+        case Server.current(context.server) do
           {:ok, answer} ->
             SdmapCli.Diagram.execute(kind, entry, opts, SdmapCli.Diagram.served(answer))
 
@@ -488,7 +488,7 @@ defmodule SdmapCli.MapServer do
   end
 
   defp served(server, view_name) do
-    with {:ok, %{map: loaded, stale: stale}} <- MapServer.current(server),
+    with {:ok, %{map: loaded, stale: stale}} <- Server.current(server),
          {:ok, view} <- SdmapCli.View.select(Enum.map(loaded.views, & &1.view), view_name) do
       %{index: index} = Enum.find(loaded.views, &(&1.view == view))
 
@@ -589,7 +589,7 @@ defmodule SdmapCli.MapServer do
   ## Client
 
   @doc """
-  Sends `argv` to the map server of the configuration at `config_path`,
+  Sends `argv` to the server of the configuration at `config_path`,
   if one runs, and writes its answer. `{:ok, exit_code}`, or `:unavailable`
   if there is no server or it leaves the command to the client.
   """
@@ -608,7 +608,7 @@ defmodule SdmapCli.MapServer do
   end
 
   @doc """
-  Stops the map server of the configuration at `config_path`, if one runs,
+  Stops the server of the configuration at `config_path`, if one runs,
   without printing anything; for `sdmap clean`.
   """
   @spec stop_quietly(Path.t()) :: :ok
@@ -616,7 +616,7 @@ defmodule SdmapCli.MapServer do
     config_path = Path.expand(config_path)
 
     with {:ok, config} <- load_config(config_path),
-         {:ok, _} <- call(config, config_path, ["map-server", "stop"]) do
+         {:ok, _} <- call(config, config_path, ["server", "stop"]) do
       wait_until(fn -> not File.exists?(state_path(config)) end, 10_000)
     end
 
@@ -624,13 +624,13 @@ defmodule SdmapCli.MapServer do
   end
 
   @doc """
-  Replaces the map server of the configuration at `config_path` if it runs
+  Replaces the server of the configuration at `config_path` if it runs
   other code than this SDMap, for `sdmap build` and `sdmap run`: after an
   update it would go on answering from the map it has (see the module
   documentation). Waits until the new server has loaded the map.
 
   `:current`: there is none or it runs this code; `:replaced`; `:asked`:
-  the shell function, which set `SDMAP_MAP_SERVER=shell`, finds `replace=yes`
+  the shell function, which set `SDMAP_SERVER=shell`, finds `replace=yes`
   in the state file and does it; `:stopped`: the old one is gone, and no
   new one could be started.
   """
@@ -641,7 +641,7 @@ defmodule SdmapCli.MapServer do
     with {:ok, %Config{cache_dir: dir} = config} when dir != nil <- load_config(config_path),
          {:ok, values} <- read_values(config),
          true <- values["code"] != code(plugins) do
-      if System.get_env("SDMAP_MAP_SERVER") == "shell" do
+      if System.get_env("SDMAP_SERVER") == "shell" do
         File.write!(state_path(config), "replace=yes\n", [:append])
         :asked
       else
@@ -658,7 +658,7 @@ defmodule SdmapCli.MapServer do
           {n, ""} <- [Integer.parse(values[Atom.to_string(key)] || "")],
           do: {key, n}
 
-    running? = call(config, config_path, ["map-server", "status"]) != :unavailable
+    running? = call(config, config_path, ["server", "status"]) != :unavailable
     stop_quietly(config_path)
     forget(config)
 
@@ -680,7 +680,7 @@ defmodule SdmapCli.MapServer do
   end
 
   defp state(config, config_path, pid) do
-    case call(config, config_path, ["map-server", "status"]) do
+    case call(config, config_path, ["server", "status"]) do
       {:ok, {0, "state     " <> state, _err}} -> state |> String.split("\n") |> hd()
       _ -> if alive?(pid), do: "loading", else: "gone"
     end

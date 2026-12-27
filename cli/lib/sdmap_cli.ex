@@ -161,9 +161,9 @@ defmodule SdmapCli do
         {args, query} = SdmapCli.Query.with_color(args, query)
         served_or(args, query.config, fn -> SdmapCli.Query.run(query, plugins(), &print/1) end)
 
-      {:ok, {"map-server", command}, opts} ->
+      {:ok, {"server", command}, opts} ->
         Logger.configure(level: :warning)
-        SdmapCli.MapServer.run(command, opts, plugins())
+        SdmapCli.Server.run(command, opts, plugins())
 
       {:ok, {"diagnose", "map"}, opts} ->
         Logger.configure(level: :warning)
@@ -178,13 +178,13 @@ defmodule SdmapCli do
     end
   end
 
-  # A running map server answers; otherwise the command runs here. Options
+  # A running server answers; otherwise the command runs here. Options
   # that only make sense here (--no-cache, --verbose) skip the server.
   defp served_or(args, config, run_here) do
     if Enum.any?(args, &(&1 in ["--no-cache", "--verbose"])) do
       run_here.()
     else
-      case SdmapCli.MapServer.forward(args, config || "sdmap.json") do
+      case SdmapCli.Server.forward(args, config || "sdmap.json") do
         {:ok, code} -> code
         :unavailable -> run_here.()
       end
@@ -192,7 +192,7 @@ defmodule SdmapCli do
   end
 
   @doc false
-  # How the map server takes a command line: a query, a sequence diagram,
+  # How the server takes a command line: a query, a sequence diagram,
   # or something it leaves to the client.
   @spec parse_for_server([String.t()]) ::
           {:query, map()} | {:diagram, String.t(), String.t(), keyword()} | :unsupported
@@ -200,7 +200,7 @@ defmodule SdmapCli do
     case help_request(args) do
       nil ->
         case parse(args) do
-          # The map server keeps no estimates: these run in the client.
+          # The server keeps no estimates: these run in the client.
           {:ok, {"query", %{command: c}}} when c in ["similar", "family"] -> :unsupported
           {:ok, {"query", query}} -> {:query, query}
           {:ok, {"diagram", kind, entry}, opts} -> served_diagram(kind, entry, opts)
@@ -274,7 +274,7 @@ defmodule SdmapCli do
     ]
 
   def strict("query"), do: SdmapCli.Query.options()
-  def strict("map-server"), do: SdmapCli.MapServer.options()
+  def strict("server"), do: SdmapCli.Server.options()
   def strict("clean"), do: [config: :string]
   def strict("acquire"), do: [config: :string, verbose: :boolean, details: :boolean]
 
@@ -354,15 +354,15 @@ defmodule SdmapCli do
     end
   end
 
-  defp parse(["map-server" | rest]) do
-    case OptionParser.parse(rest, strict: strict("map-server")) do
+  defp parse(["server" | rest]) do
+    case OptionParser.parse(rest, strict: strict("server")) do
       {_opts, _args, [{option, _} | _]} ->
         {:error, "unknown or invalid option #{option}"}
 
       {opts, [command], []} ->
         cond do
-          command not in SdmapCli.MapServer.commands() ->
-            {:error, "map-server needs one of: start, stop, restart, status"}
+          command not in SdmapCli.Server.commands() ->
+            {:error, "server needs one of: start, stop, restart, status"}
 
           Keyword.get(opts, :idle_timeout, 0) < 0 ->
             {:error, "--idle-timeout must be 0 or more minutes"}
@@ -371,11 +371,11 @@ defmodule SdmapCli do
             {:error, "--max-memory must be at least 1 MB"}
 
           true ->
-            {:ok, {"map-server", command}, opts}
+            {:ok, {"server", command}, opts}
         end
 
       {_opts, _args, []} ->
-        {:error, "map-server needs one of: start, stop, restart, status"}
+        {:error, "server needs one of: start, stop, restart, status"}
     end
   end
 
@@ -466,8 +466,8 @@ defmodule SdmapCli do
   end
 
   defp command("clean", opts) do
-    # A running map server would keep answering from a map that is gone.
-    :ok = SdmapCli.MapServer.stop_quietly(config_path(opts))
+    # A running server would keep answering from a map that is gone.
+    :ok = SdmapCli.Server.stop_quietly(config_path(opts))
 
     finish(SdmapCore.clean(config_path(opts)), fn report ->
       if report.removed == [],
@@ -476,20 +476,20 @@ defmodule SdmapCli do
     end)
   end
 
-  # After an update of SDMap, a map server that still runs would answer from
+  # After an update of SDMap, a server that still runs would answer from
   # the map of the old one. Returns the exit code of the build.
   defp replace_outdated_server(2, _opts), do: 2
 
   defp replace_outdated_server(code, opts) do
-    case SdmapCli.MapServer.replace_outdated(config_path(opts), plugins()) do
+    case SdmapCli.Server.replace_outdated(config_path(opts), plugins()) do
       :replaced ->
-        IO.puts(:stderr, "note: the map server now runs this version of SDMap")
+        IO.puts(:stderr, "note: the server now runs this version of SDMap")
 
       :stopped ->
         IO.puts(
           :stderr,
-          "warning: the map server of another version of SDMap is no longer used, and no new " <>
-            "one could be started: sdmap map-server start [outdated_map_server]"
+          "warning: the server of another version of SDMap is no longer used, and no new " <>
+            "one could be started: sdmap server start [outdated_server]"
         )
 
       _current_or_asked ->

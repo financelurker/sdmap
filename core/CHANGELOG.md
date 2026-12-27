@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `after` of `query chain` names no plain getter or setter any more, such as
   `event.item()`: they do nothing that a use could come after.
+- `SdmapCore.MapServer` is now `SdmapCore.Server`; its diagnostic is
+  `[server]`.
 - `query impact`, `query chain` and `query path` show an event behind what
   runs before it on the same line, such as the write of a publisher of the
   application's own (`outbox.publish(new Shipped(id()))`).

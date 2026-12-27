@@ -56,20 +56,20 @@ fi
 # it collects in full again and again. A build keeps the names in the class
 # files of an application, which count about 420 MB for H2, and did so in
 # some runs and not in others: 44 instead of 34 s. A minimum allowance of
-# 512 MiB (67108864 words) per process ends that. The map server runs on and
+# 512 MiB (67108864 words) per process ends that. The server runs on and
 # keeps to 8 MiB, so that it does not hold what it no longer needs. A
 # `+hmbs` in ELIXIR_ERL_OPTIONS comes later and wins.
 case "${1-} ${2-}" in
-  "map-server serve") binary_heap=1048576 ;;
+  "server serve") binary_heap=1048576 ;;
   *) binary_heap=67108864 ;;
 esac
 ELIXIR_ERL_OPTIONS="+hmbs $binary_heap${ELIXIR_ERL_OPTIONS:+ $ELIXIR_ERL_OPTIONS}"
 
 # The VM keeps large blocks of memory it has freed for a few seconds, to use
-# them again. The map server lets go of its map before it loads a new one;
+# them again. The server lets go of its map before it loads a new one;
 # without `+MMmcs 0`, much of the old map would still count as used then.
 case "${1-} ${2-}" in
-  "map-server serve") ELIXIR_ERL_OPTIONS="+MMmcs 0 $ELIXIR_ERL_OPTIONS" ;;
+  "server serve") ELIXIR_ERL_OPTIONS="+MMmcs 0 $ELIXIR_ERL_OPTIONS" ;;
 esac
 export ELIXIR_ERL_OPTIONS
 

@@ -19,7 +19,7 @@ defmodule SdmapCli.Diagram do
   class, table or message and the structures that hold the same data,
   proven or estimated, a column each ("compare all", see
   `SdmapCli.Similar.table/3`). It reads the whole map, with its estimates,
-  from the map cache, or builds it; the map server leaves it to the client.
+  from the map cache, or builds it; the server leaves it to the client.
 
   `--view NAME` picks the view, as for `sdmap query`; without it, the first
   one. In a view with abstractions (the default `augmented` of a map with
@@ -27,9 +27,9 @@ defmodule SdmapCli.Diagram do
   (`SdmapCli.Diagram.Abstract`); in a view without (`code`), every call
   (`SdmapUml.Sequence`).
 
-  Without the map server, the map comes from the map cache, or is built if
+  Without the server, the map comes from the map cache, or is built if
   the cache does not have it (as `sdmap build` would, without outputs). With
-  a running map server, it comes from the server's index, and only the
+  a running server, it comes from the server's index, and only the
   part of the map the diagram can reach is read (see `served/1`); the
   diagram is the same.
   """
@@ -272,7 +272,7 @@ defmodule SdmapCli.Diagram do
   end
 
   @doc """
-  The map of a map server (see `SdmapCore.MapServer`), or of the query index
+  The map of a server (see `SdmapCore.Server`), or of the query index
   in the cache (see `SdmapCore.QueryStore`). The starts come from
   the entry links; the graph holds what the diagram can reach from them:
   the methods within the depth (synthetic methods, which are inlined, do
@@ -282,7 +282,7 @@ defmodule SdmapCli.Diagram do
   calls that prepare a message, see `SdmapUml.Prepare`). `SdmapUml.Sequence` reads nothing else, so the diagram
   is the same as from the whole map.
   """
-  @spec served(SdmapCore.MapServer.answer() | %{map: SdmapCore.QueryStore.t(), stale: false}) ::
+  @spec served(SdmapCore.Server.answer() | %{map: SdmapCore.QueryStore.t(), stale: false}) ::
           source()
   def served(%{map: loaded, stale: stale}) do
     fn ->

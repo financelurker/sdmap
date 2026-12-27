@@ -1580,9 +1580,9 @@ defmodule SdmapCliTest do
     end
   end
 
-  # Waits until the map server of the configuration has loaded its map.
+  # Waits until the server of the configuration has loaded its map.
   defp await_server(config, tries \\ 200) do
-    case run(["map-server", "status", "--config", config]) do
+    case run(["server", "status", "--config", config]) do
       {0, out, ""} when tries > 0 ->
         if out =~ "state     loading", do: await_later(config, tries), else: out
 
@@ -1596,7 +1596,7 @@ defmodule SdmapCliTest do
     await_server(config, tries - 1)
   end
 
-  test "the map server answers queries and diagrams like sdmap without it", %{tmp_dir: dir} do
+  test "the server answers queries and diagrams like sdmap without it", %{tmp_dir: dir} do
     config = setup_project(dir)
     {0, _, _} = run(["acquire", "--config", config])
     {0, _, _} = run(["build", "--config", config])
@@ -1631,15 +1631,15 @@ defmodule SdmapCliTest do
     answers = fn -> for args <- asked, do: run(args ++ ["--config", config]) end
     without = answers.()
 
-    assert {3, "map server: not running\n", ""} =
-             run(["map-server", "status", "--config", config])
+    assert {3, "server: not running\n", ""} =
+             run(["server", "status", "--config", config])
 
     level = Logger.level()
 
     server =
       Task.async(fn ->
         ExUnit.CaptureLog.capture_log(fn ->
-          send(self(), {:code, SdmapCli.run(["map-server", "serve", "--config", config])})
+          send(self(), {:code, SdmapCli.run(["server", "serve", "--config", config])})
         end)
 
         receive do: ({:code, code} -> code)
@@ -1673,7 +1673,7 @@ defmodule SdmapCliTest do
       assert String.to_integer(requests) >= length(asked)
 
       # A second server for the same configuration is refused.
-      assert {2, "", err} = run(["map-server", "serve", "--config", config])
+      assert {2, "", err} = run(["server", "serve", "--config", config])
       assert err =~ "already running"
 
       # A new name does not change the map, only its head: no stale answer.
@@ -1721,21 +1721,21 @@ defmodule SdmapCliTest do
       assert err =~ "[invalid_cache]"
       assert damaged =~ ~s("source":"app")
     after
-      assert {0, "map server: stopping\n", ""} = run(["map-server", "stop", "--config", config])
+      assert {0, "server: stopping\n", ""} = run(["server", "stop", "--config", config])
       assert Task.await(server) == 0
       Logger.configure(level: level)
     end
 
-    assert {3, _, _} = run(["map-server", "status", "--config", config])
-    refute File.exists?(Path.join(dir, "sdmap/cache/map-server.state"))
+    assert {3, _, _} = run(["server", "status", "--config", config])
+    refute File.exists?(Path.join(dir, "sdmap/cache/server.state"))
   end
 
-  # Runs `sdmap map-server serve` in a task, looking at its state file often.
+  # Runs `sdmap server serve` in a task, looking at its state file often.
   defp serve(config) do
     Task.async(fn ->
       ExUnit.CaptureLog.capture_log(fn ->
         opts = [config: config, check_interval: 20]
-        send(self(), {:code, SdmapCli.MapServer.run("serve", opts, SdmapCli.plugins())})
+        send(self(), {:code, SdmapCli.Server.run("serve", opts, SdmapCli.plugins())})
       end)
 
       receive do: ({:code, code} -> code)
@@ -1776,12 +1776,12 @@ defmodule SdmapCliTest do
     File.rename!(new, state)
   end
 
-  test "a build replaces a map server that runs other code", %{tmp_dir: dir} do
+  test "a build replaces a server that runs other code", %{tmp_dir: dir} do
     config = setup_project(dir)
     {0, _, _} = run(["run", "--config", config])
     query = ["query", "entries", "--config", config]
     without = run(query)
-    state = Path.join(dir, "sdmap/cache/map-server.state")
+    state = Path.join(dir, "sdmap/cache/server.state")
     level = Logger.level()
     release = fake_release(dir)
 
@@ -1792,13 +1792,13 @@ defmodule SdmapCliTest do
       first = state(state)
       assert first["code"] =~ ~r/^[0-9a-f]{64}$/
       {0, _, err} = run(["build", "--config", config])
-      refute err =~ "map server"
+      refute err =~ "the server"
       assert state(state) == first
 
       # Other code: a new one follows, with the options of the old one.
       other_code(state, "code=other\nidle_timeout=7\nmax_memory=4000\n")
       {0, _, err} = run(["build", "--config", config])
-      assert err =~ "note: the map server now runs this version of SDMap\n"
+      assert err =~ "note: the server now runs this version of SDMap\n"
       assert Task.await(server) == 0
       second = state(state)
       assert second["token"] != first["token"]
@@ -1809,43 +1809,43 @@ defmodule SdmapCliTest do
       # So for a server from before the state file named the code.
       other_code(state, "")
       {0, _, err} = run(["run", "--config", config])
-      assert err =~ "note: the map server now runs"
+      assert err =~ "note: the server now runs"
       third = state(state)
       assert third["token"] != second["token"]
       assert await_server(config) =~ "state     ready"
 
       # With the container image, the shell function does it.
       other_code(state, "code=other\n")
-      System.put_env("SDMAP_MAP_SERVER", "shell")
+      System.put_env("SDMAP_SERVER", "shell")
       {0, _, err} = run(["build", "--config", config])
-      System.delete_env("SDMAP_MAP_SERVER")
-      refute err =~ "map server"
+      System.delete_env("SDMAP_SERVER")
+      refute err =~ "the server"
       assert %{"replace" => "yes"} = state(state)
       assert await_server(config) =~ "state     ready"
 
       # No new one can be started: the old one goes, with a warning.
       File.rm!(release)
       {0, _, err} = run(["build", "--config", config])
-      assert err =~ "[outdated_map_server]"
+      assert err =~ "[outdated_server]"
       refute File.exists?(state)
       assert run(query) == without
 
       # A server that does not answer is not replaced.
       File.write!(state, "port=1\ntoken=x\ncode=other\n")
       {0, _, err} = run(["build", "--config", config])
-      assert err =~ "[outdated_map_server]"
+      assert err =~ "[outdated_server]"
       refute File.exists?(state)
     after
-      System.delete_env("SDMAP_MAP_SERVER")
-      run(["map-server", "stop", "--config", config])
+      System.delete_env("SDMAP_SERVER")
+      run(["server", "stop", "--config", config])
       Logger.configure(level: level)
     end
   end
 
-  test "a map server stops when its state file is gone or of another one", %{tmp_dir: dir} do
+  test "a server stops when its state file is gone or of another one", %{tmp_dir: dir} do
     config = setup_project(dir)
     {0, _, _} = run(["run", "--config", config])
-    state = Path.join(dir, "sdmap/cache/map-server.state")
+    state = Path.join(dir, "sdmap/cache/server.state")
     level = Logger.level()
 
     try do
@@ -1866,7 +1866,7 @@ defmodule SdmapCliTest do
     end
   end
 
-  # Asks the map server of the project in `dir` with _sdmap_served of the
+  # Asks the server of the project in `dir` with _sdmap_served of the
   # shell function; standard error goes through a file.
   defp shell_served(dir, args) do
     err = Path.join(dir, "shell.err")
@@ -1909,20 +1909,20 @@ defmodule SdmapCliTest do
     end
   end
 
-  test "the map server protocol takes complete requests only" do
-    alias SdmapCli.MapServer
+  test "the server protocol takes complete requests only" do
+    alias SdmapCli.Server
 
     request = "SDM1\0tok\0/x/sdmap.json\x002\0query\0entries\0"
-    assert MapServer.parse_request(request) == {:ok, "tok", "/x/sdmap.json", ["query", "entries"]}
+    assert Server.parse_request(request) == {:ok, "tok", "/x/sdmap.json", ["query", "entries"]}
 
     for cut <- 0..(byte_size(request) - 1) do
-      assert MapServer.parse_request(binary_part(request, 0, cut)) == :more
+      assert Server.parse_request(binary_part(request, 0, cut)) == :more
     end
 
-    assert {:error, "unknown protocol"} = MapServer.parse_request("HTTP/1.1 GET /\r\n")
-    assert {:error, _} = MapServer.parse_request(request <> "more")
-    assert {:error, _} = MapServer.parse_request("SDM1\0t\0c\0x\0")
-    assert {:error, _} = MapServer.parse_request("SDM1\0t\0c\x00999\0")
-    assert {:error, "not UTF-8"} = MapServer.parse_request("SDM1\0t\0c\x001\0\xFF\0")
+    assert {:error, "unknown protocol"} = Server.parse_request("HTTP/1.1 GET /\r\n")
+    assert {:error, _} = Server.parse_request(request <> "more")
+    assert {:error, _} = Server.parse_request("SDM1\0t\0c\0x\0")
+    assert {:error, _} = Server.parse_request("SDM1\0t\0c\x00999\0")
+    assert {:error, "not UTF-8"} = Server.parse_request("SDM1\0t\0c\x001\0\xFF\0")
   end
 end

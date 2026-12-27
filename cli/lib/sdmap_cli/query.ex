@@ -154,7 +154,7 @@ defmodule SdmapCli.Query do
   @doc """
   Resolves `--color auto` of `impact` and `path` for the terminal of
   standard output (see `SdmapCli.Help.terminal/1`): returns the arguments
-  with the answer added as `--color always|never`, for the map server,
+  with the answer added as `--color always|never`, for the server,
   and the query with it. Other queries are returned as they are.
   """
   @spec with_color([String.t()], map()) :: {[String.t()], map()}
@@ -362,7 +362,7 @@ defmodule SdmapCli.Query do
   @doc """
   Runs a checked query with the map from `source`. Returns the exit code,
   what goes to standard output and what goes to standard error. A stale
-  map (see `SdmapCore.MapServer`) is still used; standard error says so, and
+  map (see `SdmapCore.Server`) is still used; standard error says so, and
   the JSON answer has `"stale": true`.
   """
   @spec execute(map(), source()) :: {non_neg_integer(), iodata(), iodata()}
@@ -421,7 +421,7 @@ defmodule SdmapCli.Query do
 
   def stale_warning(true),
     do:
-      "warning: the map server answered from the map it loaded; the configuration or " <>
+      "warning: the server answered from the map it loaded; the configuration or " <>
         "the snapshot changed since, and the new map is not loaded yet (run sdmap build " <>
         "if it is not built) [stale_map]\n"
 
@@ -527,7 +527,7 @@ defmodule SdmapCli.Query do
   end
 
   # `--color auto` is resolved by the client (`with_color/2`), so that a
-  # map server, which has no terminal, paints only what the client asked.
+  # server, which has no terminal, paints only what the client asked.
   defp color?(q), do: q.color == "always"
 
   defp no_path_note(%{paths: [_ | _]}, _from, _to), do: []

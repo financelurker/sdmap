@@ -69,7 +69,7 @@ for f in ~/.bashrc.d/*.sh; do [ -r "$f" ] && . "$f"; done
 It defines the function `sdmap` and loads the Bash completion of `sdmap` from
 [`cli/shell/sdmap-completion.sh`](../cli/shell/sdmap-completion.sh) (commands,
 options, `.json` files after `--config`, and the elements of `sdmap query`
-and `sdmap diagram`, at once while the map server runs):
+and `sdmap diagram`, at once while the server runs):
 
 - `sdmap ...` runs the image with the nearest folder, from the current one
   upwards, that holds `sdmap.json` mounted at `/work`. It adds `:Z` when
@@ -151,8 +151,8 @@ In a new shell, `sdmap update` pulls the repository and builds the release, also
 for the first time; arguments after its own options go to `mix release`. If the
 code does not compile, the last release stays usable. `sdmap ...` runs in the
 nearest folder, from the current one upwards, that holds `sdmap.json`, but with
-`--config` in the current one. After an update, restart a running map server
-with `sdmap map-server restart`.
+`--config` in the current one. After an update, restart a running server
+with `sdmap server restart`.
 
 Without the function, link only the completion script, from the repository root,
 to get Bash completion:

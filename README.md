@@ -169,7 +169,7 @@ is a direction, not a promise.
 | **Across teams** | Who else does this affect? Queries that go on into the maps of libraries and other systems, across projects and organizations |
 
 You will reach these views through more doors, too: live maps of each release
-in the browser, a web app on the local map server, and an MCP server for
+in the browser, a web app on the local server, and an MCP server for
 agents. More languages and frameworks will follow.
 
 ## Documentation

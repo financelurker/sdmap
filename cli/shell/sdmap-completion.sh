@@ -19,14 +19,14 @@
 # The element of query show, links, chain, impact, similar and family, both
 # of query path, and the entry of diagram sequence and structure are
 # completed from the map: the names and keys that start with the word,
-# ignoring case (sdmap query complete). The project's map server answers at
+# ignoring case (sdmap query complete). The project's server answers at
 # once; the client for it (_sdmap_served) is here, so that sdmap.sh and a Tab
 # need no start of sdmap. Without the server, sdmap answers, which takes a
 # while (with sdmap.sh, it starts a container for each Tab); a hint says once
 # per shell to start the server.
 
 # The commands of sdmap; a test checks that they match the CLI.
-_SDMAP_COMMANDS="acquire build run clean query diagram map-server diagnose update version help"
+_SDMAP_COMMANDS="acquire build run clean query diagram server diagnose update version help"
 
 # The options of acquire.
 _SDMAP_OPTIONS="--config --verbose --details --help"
@@ -44,7 +44,7 @@ _SDMAP_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --view --structure
 _SDMAP_QUERY_OPTIONS="--config --format --view --limit --type --technology --exported --direction --depth --color --details --help"
 
 # The options of diagnose map.
-_SDMAP_MAP_SERVER_OPTIONS="--config --idle-timeout --max-memory --help"
+_SDMAP_SERVER_OPTIONS="--config --idle-timeout --max-memory --help"
 
 _SDMAP_DIAGNOSE_OPTIONS="--config --output --seed --steps --slowdown --browser --help"
 
@@ -86,10 +86,10 @@ _sdmap_cache_dir() {
 # server over 127.0.0.1, with the token of its state file, and prints the
 # answer: standard error line by line, then standard output. Returns the
 # server's exit code, or 125 if there is no server or it leaves the command
-# to the container. See SdmapCli.MapServer for the protocol.
+# to the container. See SdmapCli.Server for the protocol.
 _sdmap_served() {
   local state port="" token="" key value code n line i fd
-  state="$(_sdmap_cache_dir "$1")/map-server.state" || return 125
+  state="$(_sdmap_cache_dir "$1")/server.state" || return 125
   [ -r "$state" ] || return 125
   while IFS='=' read -r key value; do
     case "$key" in
@@ -180,7 +180,7 @@ _sdmap_hint() {
 
 # The elements that start with $1, for the element of query and diagram,
 # in COMPREPLY. $2 is the value of --config, $3 that of --view, if any. The
-# project's map server answers at once (sdmap query complete); without one,
+# project's server answers at once (sdmap query complete); without one,
 # sdmap answers from the cache, which takes a while: the installed one, or
 # the function of sdmap.sh, which starts a container for it (or the release,
 # with SDMAP_ENGINE=native).
@@ -204,7 +204,7 @@ _sdmap_references() {
     if [ -n "$config" ]; then
       args+=(--config "${config/#\~/$HOME}")
     else
-      _sdmap_hint "sdmap: without the map server, completing elements is slow: sdmap map-server start"
+      _sdmap_hint "sdmap: without the server, completing elements is slow: sdmap server start"
     fi
     out="$(sdmap "${args[@]}" </dev/null 2>/dev/null)"
     code=$?
@@ -322,7 +322,7 @@ _sdmap_complete() {
       clean) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_CLEAN_OPTIONS" -- "$cur") ;;
       query) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_QUERY_OPTIONS" -- "$cur") ;;
       diagram) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_DIAGRAM_OPTIONS" -- "$cur") ;;
-      map-server) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_MAP_SERVER_OPTIONS" -- "$cur") ;;
+      server) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_SERVER_OPTIONS" -- "$cur") ;;
       diagnose) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_DIAGNOSE_OPTIONS" -- "$cur") ;;
       version) mapfile -t COMPREPLY < <(compgen -W "--help" -- "$cur") ;;
       update)
@@ -362,7 +362,7 @@ _sdmap_complete() {
       esac
     done
     mapfile -t COMPREPLY < <(compgen -W "find show links entries chain impact path views similar family" -- "$cur")
-  elif [ "$command" = map-server ]; then
+  elif [ "$command" = server ]; then
     # The subcommand, once.
     for ((j = i + 1; j < COMP_CWORD; j++)); do
       case "${COMP_WORDS[j]}" in

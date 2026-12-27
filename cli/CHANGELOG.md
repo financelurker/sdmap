@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap map-server` is now `sdmap server`, without the old name; its files
+  are `server.state` and `server.log`, and the diagnostics
+  `[outdated_server]` and `[server]` replace `[outdated_map_server]` and
+  `[map_server]`.
 - `query impact`, `query chain` and `query path` show an event behind what
   runs before it on the same line, such as the write of a publisher of the
   application's own (`outbox.publish(new Shipped(id()))`).

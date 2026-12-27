@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapCore.MapServerTest do
+defmodule SdmapCore.ServerTest do
   use ExUnit.Case, async: true
 
   import SdmapCore.TestHelper
 
-  alias SdmapCore.{MapServer, Query}
+  alias SdmapCore.{Query, Server}
   alias SdmapCore.Query.Index
 
   @moduletag :tmp_dir
@@ -29,11 +29,11 @@ defmodule SdmapCore.MapServerTest do
 
   # Asks until the answer is not stale, as the new map loads in the background.
   defp await_fresh(server, tries \\ 100) do
-    {:ok, answer} = MapServer.current(server)
+    {:ok, answer} = Server.current(server)
 
     cond do
       not answer.stale -> answer
-      tries == 0 -> flunk("the map server did not load the new map")
+      tries == 0 -> flunk("the server did not load the new map")
       true -> await_fresh_later(server, tries - 1)
     end
   end
@@ -47,17 +47,17 @@ defmodule SdmapCore.MapServerTest do
     tmp_dir: dir
   } do
     path = acquired(dir)
-    server = start_supervised!({MapServer, config: path, plugins: plugins()})
+    server = start_supervised!({Server, config: path, plugins: plugins()})
 
     # Nothing is built yet.
-    assert {:error, [%{code: :no_map}]} = MapServer.current(server)
-    assert %{state: :failed, name: nil} = MapServer.status(server)
+    assert {:error, [%{code: :no_map}]} = Server.current(server)
+    assert %{state: :failed, name: nil} = Server.status(server)
 
     {:ok, built} = SdmapCore.build(path, plugins())
-    assert {:ok, %{stale: false, map: loaded}} = MapServer.current(server)
+    assert {:ok, %{stale: false, map: loaded}} = Server.current(server)
     assert loaded.map["name"] == built.map["name"]
     assert loaded.elements == length(built.map["elements"])
-    assert %{state: :ready, stale: false, requests: 2} = MapServer.status(server)
+    assert %{state: :ready, stale: false, requests: 2} = Server.status(server)
 
     # The index answers like the map's lists.
     {:ok, _config, cached} = SdmapCore.build_map(path, plugins(), cache: :only)
@@ -74,26 +74,26 @@ defmodule SdmapCore.MapServerTest do
   } do
     path = acquired(dir)
     {:ok, _} = SdmapCore.build(path, plugins())
-    server = start_supervised!({MapServer, config: path, plugins: plugins()})
-    assert {:ok, %{stale: false, map: old}} = MapServer.current(server)
+    server = start_supervised!({Server, config: path, plugins: plugins()})
+    assert {:ok, %{stale: false, map: old}} = Server.current(server)
 
     File.write!(path, JSON.encode!(more_items(dir)))
     {:ok, _} = SdmapCore.acquire(path, plugins(), now: now())
 
     # The old map still answers, marked stale.
-    assert {:ok, %{stale: true, map: ^old}} = MapServer.current(server)
-    assert %{stale: true, key: key} = MapServer.status(server)
+    assert {:ok, %{stale: true, map: ^old}} = Server.current(server)
+    assert %{stale: true, key: key} = Server.status(server)
     assert key == old.key
 
     # After the build, the next question gets the new map, and the tables of
     # the old one are gone.
     {:ok, built} = SdmapCore.build(path, plugins())
-    assert {:ok, %{stale: false, map: new}} = MapServer.current(server)
+    assert {:ok, %{stale: false, map: new}} = Server.current(server)
     assert :ets.info(old.index.table) == :undefined
     assert new.key != old.key
     assert new.elements == length(built.map["elements"])
     assert new.elements > old.elements
-    assert %{stale: false, state: :ready} = MapServer.status(server)
+    assert %{stale: false, state: :ready} = Server.status(server)
   end
 
   test "lets go of the loaded map before it loads the new one", %{tmp_dir: dir} do
@@ -111,8 +111,8 @@ defmodule SdmapCore.MapServerTest do
       end
     end
 
-    server = start_supervised!({MapServer, config: path, plugins: plugins(), project: project})
-    ask = fn -> Task.async(fn -> MapServer.current(server) end) end
+    server = start_supervised!({Server, config: path, plugins: plugins(), project: project})
+    ask = fn -> Task.async(fn -> Server.current(server) end) end
 
     release = fn message ->
       assert_receive {:loading, pid}, 5_000
@@ -129,7 +129,7 @@ defmodule SdmapCore.MapServerTest do
     {:ok, _} = SdmapCore.build(path, plugins())
 
     # The build has cached the map, but not yet written its query index.
-    assert {:ok, %{stale: true, map: ^old}} = MapServer.current(server)
+    assert {:ok, %{stale: true, map: ^old}} = Server.current(server)
     keep = fn elements, links, _view -> {elements, links} end
     {:ok, _} = SdmapCore.build(path, plugins(), project: keep)
     # A damaged index makes the server load the map cache, and so project it.
@@ -140,8 +140,8 @@ defmodule SdmapCore.MapServerTest do
     questions = [ask.(), ask.()]
     assert_receive {:loading, loader}, 5_000
     assert Enum.all?(old_tables, &(:ets.info(&1) == :undefined))
-    assert :persistent_term.get({MapServer, server}, nil) == nil
-    assert %{state: :loading, stale: false, key: nil} = MapServer.status(server)
+    assert :persistent_term.get({Server, server}, nil) == nil
+    assert %{state: :loading, stale: false, key: nil} = Server.status(server)
     assert Enum.all?(questions, &(Task.yield(&1, 50) == nil))
     send(loader, :go)
 
@@ -153,7 +153,7 @@ defmodule SdmapCore.MapServerTest do
     File.write!(path, JSON.encode!(config))
     question = ask.()
     release.(:fail)
-    assert {:error, [%{code: :map_server}]} = Task.await(question)
+    assert {:error, [%{code: :server}]} = Task.await(question)
     question = ask.()
     release.(:go)
 
@@ -172,8 +172,8 @@ defmodule SdmapCore.MapServerTest do
       receive do: (:go -> {elements, links})
     end
 
-    server = start_supervised!({MapServer, config: path, plugins: plugins(), project: project})
-    assert {:ok, %{map: %{from: :query_index} = old}} = MapServer.current(server)
+    server = start_supervised!({Server, config: path, plugins: plugins(), project: project})
+    assert {:ok, %{map: %{from: :query_index} = old}} = Server.current(server)
     size = byte_size(old.index.table.fds.hash)
     holds = fn -> server |> Process.info(:binary) |> elem(1) |> List.keymember?(size, 1) end
 
@@ -185,7 +185,7 @@ defmodule SdmapCore.MapServerTest do
     for meta <- Path.wildcard(Path.join(dir, "sdmap/cache/index-*/meta.bin")) -- old_index,
         do: File.write!(meta, "")
 
-    question = Task.async(fn -> MapServer.current(server) end)
+    question = Task.async(fn -> Server.current(server) end)
     assert_receive {:loading, loader}, 5_000
     refute holds.()
     send(loader, :go)
@@ -204,8 +204,8 @@ defmodule SdmapCore.MapServerTest do
       {elements, links}
     end
 
-    server = start_supervised!({MapServer, config: path, plugins: plugins(), project: project})
-    assert {:ok, %{stale: false, map: loaded}} = MapServer.current(server)
+    server = start_supervised!({Server, config: path, plugins: plugins(), project: project})
+    assert {:ok, %{stale: false, map: loaded}} = Server.current(server)
     assert [%{view: %{name: "code"}, index: index}] = loaded.views
     assert_received {:projected, "code"}
     {:ok, _config, built} = SdmapCore.build_map(path, plugins(), cache: :only)
@@ -219,7 +219,7 @@ defmodule SdmapCore.MapServerTest do
     assert reloaded.key == loaded.key
     assert Enum.map(reloaded.views, & &1.view.name) == ["first", "second"]
     assert_received {:projected, "first"}
-    assert %{stale: false, state: :ready} = MapServer.status(server)
+    assert %{stale: false, state: :ready} = Server.status(server)
   end
 
   test "with the query index of a build, it reads the index and keeps the shadows", %{
@@ -239,13 +239,13 @@ defmodule SdmapCore.MapServerTest do
     {:ok, _} = SdmapCore.build(path, plugins(), project: project)
     assert_received {:projected, "code"}
 
-    server = start_supervised!({MapServer, config: path, plugins: plugins(), project: project})
-    assert {:ok, %{stale: false, map: loaded}} = MapServer.current(server)
+    server = start_supervised!({Server, config: path, plugins: plugins(), project: project})
+    assert {:ok, %{stale: false, map: loaded}} = Server.current(server)
     refute_received {:projected, _}
     assert %Index.Files{} = loaded.index.table
     assert loaded.map["name"] == built.map["name"]
     assert {loaded.elements, loaded.links} == {length(built.elements), length(built.links)}
-    assert %{state: :ready, elements: elements, from: :query_index} = MapServer.status(server)
+    assert %{state: :ready, elements: elements, from: :query_index} = Server.status(server)
     assert elements == length(built.elements)
 
     # The server read the index into memory, and any process reads it.
@@ -260,18 +260,18 @@ defmodule SdmapCore.MapServerTest do
     assert answer == {Query.find(built.elements, "", [], 50), first}
 
     # Without the index, the server keeps the shadows in memory.
-    stop_supervised!(MapServer)
+    stop_supervised!(Server)
 
     for name <- File.ls!(Path.join(dir, "sdmap/cache")),
         String.starts_with?(name, "index-"),
         do: File.rm_rf!(Path.join([dir, "sdmap/cache", name]))
 
-    server = start_supervised!({MapServer, config: path, plugins: plugins(), project: project})
-    assert {:ok, %{map: loaded}} = MapServer.current(server)
+    server = start_supervised!({Server, config: path, plugins: plugins(), project: project})
+    assert {:ok, %{map: loaded}} = Server.current(server)
     assert_received {:projected, "code"}
     [%{index: index}] = loaded.views
     refute match?(%Index.Files{}, index.table)
-    assert %{from: :map_cache} = MapServer.status(server)
+    assert %{from: :map_cache} = Server.status(server)
     assert Index.shadow(index, second) == first
   end
 end

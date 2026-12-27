@@ -42,7 +42,7 @@ defmodule SdmapCli.Help do
 
   @groups [
     {"Build the map", ~w(acquire build run clean)},
-    {"Use the map", ~w(query diagram map-server)},
+    {"Use the map", ~w(query diagram server)},
     {"Check and maintain", ~w(diagnose update version help)}
   ]
 
@@ -266,20 +266,20 @@ defmodule SdmapCli.Help do
         "sdmap diagram structure owners --similar > owners.md"
       ]
     },
-    "map-server" => %{
+    "server" => %{
       summary: "Keep the map in memory, so that query and diagram answer at once",
       usage: [
-        "sdmap map-server start [options]",
-        "sdmap map-server stop [options]",
-        "sdmap map-server restart [options]",
-        "sdmap map-server status [options]"
+        "sdmap server start [options]",
+        "sdmap server stop [options]",
+        "sdmap server restart [options]",
+        "sdmap server status [options]"
       ],
       about: [
         "Starts, stops or shows a background process that keeps the map of the project " <>
           "in memory, read from the map cache. While it runs, `query` and `diagram " <>
           "sequence` are answered by it in milliseconds instead of reading the cache; " <>
           "the answers are the same. It never starts by itself.",
-        "It listens on 127.0.0.1 only, with a token in `map-server.state` in the cache " <>
+        "It listens on 127.0.0.1 only, with a token in `server.state` in the cache " <>
           "directory that only you can read. After a new `build` it loads the new map in " <>
           "the background and meanwhile answers from the old one, with a `[stale_map]` " <>
           "warning. `clean` stops it. `status` exits with code 3 if it does not run."
@@ -295,9 +295,9 @@ defmodule SdmapCli.Help do
         @help
       ],
       examples: [
-        "sdmap map-server start",
-        "sdmap map-server status",
-        "sdmap map-server start --idle-timeout 60"
+        "sdmap server start",
+        "sdmap server status",
+        "sdmap server start --idle-timeout 60"
       ]
     },
     "diagnose" => %{
@@ -363,7 +363,7 @@ defmodule SdmapCli.Help do
     {"0", "Done; warnings may have been printed"},
     {"1", "Done, but with errors; the rest was still processed"},
     {"2", "Nothing was done: wrong usage, invalid configuration, missing snapshot"},
-    {"3", "`map-server status`: the map server does not run"}
+    {"3", "`server status`: the server does not run"}
   ]
 
   @doc "The commands of the CLI, in the order of the overview."
