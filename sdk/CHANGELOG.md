@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSdk.Parallel.with_workers/2`: maps several lists on processes that
+  stay the same and copy the data that they all need only once.
+- The input of an output (`SdmapSdk.Output.Input`) has `shared`: whether
+  processes can read the elements, links and call targets without a copy of
+  their own. It is `false` from a core that does not give it.
 - `SdmapSdk.ControlFlow`: which nodes of a `control_flow` never run,
   as no way leads to them (`unreached/1`), which would not even if an aspect caught the exception
   of a call (`never/1`), and which may (`nodes/1`).
@@ -192,6 +197,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapSdk.ClassName.short/1` and `dotted/1` read names in ASCII without a
+  regular expression, in a small part of the time. The result stays the same.
 - Kinds of facts in `provides/0` and `reads/0` name the new element
   types, such as `function.spring` instead of `method.spring` (see the
   changelog of the specification).
