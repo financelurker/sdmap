@@ -599,6 +599,23 @@ defmodule SdmapSpecTest do
 
       assert [_ | _] = errors.("maps", %{"fields" => [%{"field" => "id"}]})
 
+      stored = %{"value" => %{"static" => "a.S#NEW"}, "stored" => "NEW"}
+      marks = %{"key" => true, "generated" => true, "version" => true, "values" => [stored]}
+      marked = &%{"fields" => [Map.merge(column.("id", "id"), &1)]}
+      assert errors.("maps", marked.(marks)) == []
+      assert [_ | _] = errors.("maps", marked.(%{"key" => false}))
+      assert [_ | _] = errors.("maps", marked.(%{"values" => [%{"stored" => "NEW"}]}))
+
+      # What an access does to the objects of the dataset.
+      where = [%{"field" => "id", "value" => %{"parameter" => 0}}]
+      create = %{"operation" => "create", "object" => %{"parameter" => 0}, "if_unset" => ["id"]}
+      read = %{"operation" => "read", "result" => "object", "where" => where}
+      assert errors.("writes", %{"operations" => [create, %{"operation" => "update"}]}) == []
+      assert errors.("reads", %{"operations" => [read]}) == []
+
+      for wrong <- [[], [%{}], [%{"operation" => "upsert"}], [%{read | "where" => []}]],
+          do: assert([_ | _] = errors.("reads", %{"operations" => wrong}))
+
       copy = %{"from" => "created", "to" => "created", "via" => "java.lang.String#valueOf()"}
       plain = %{"from" => "id", "to" => "id"}
 

@@ -111,6 +111,7 @@ defmodule SdmapSpring.Data do
   # Bytes of the package of the JDBC classes above, to skip other classes.
   @jdbc_marker "org/springframework/jdbc/core"
 
+  @primitives ~w(byte short int long)
   @reads ~w(find read get query search stream exists count)
   @writes ~w(delete remove save)
 
@@ -182,6 +183,12 @@ defmodule SdmapSpring.Data do
     values = CodeValues.context(java, read, CodeValues.callers_of(links))
     bases = RepositoryBase.bases(java, read)
     lifecycles = Lifecycle.entities(entity_keys(class_by_id, links), class_by_id)
+    keys_of = keys_of(class_by_id, links, entity_java)
+
+    own_deletes =
+      for {_, %{attributes: %{"jpa" => %{"own_delete" => true}}} = e} <- class_by_id,
+          into: MapSet.new(),
+          do: e.key
 
     homes = SdmapSql.homes(java.artifact, elements)
     graph = SdmapSpring.Neo4j.analyze(java, entity_java, classes, homes, values)
@@ -214,10 +221,13 @@ defmodule SdmapSpring.Data do
           entity_java: entity_java,
           collections: collections,
           collections_of: tables_by_class(collections),
+          with_join_column: with_join_column(links, entity_tables),
           values: values,
           bases: bases,
           named: named,
-          lifecycles: lifecycles
+          lifecycles: lifecycles,
+          keys_of: keys_of,
+          own_deletes: own_deletes
         }
 
         analyze_home(ctx, classes, read)
@@ -266,7 +276,11 @@ defmodule SdmapSpring.Data do
     {code_access, unresolved, calls, projections} = split_found(found)
     dao_access = Daos.access(ctx.java, ctx.entities, unresolved, calls)
     access = repo_access ++ code_access ++ dao_access
-    access = merge_access(access ++ Enum.flat_map(access, &cascades(ctx, &1)))
+
+    access =
+      (access ++ Enum.flat_map(access, &cascades(ctx, &1)))
+      |> Enum.map(&with_operations(ctx, &1))
+      |> merge_access()
 
     new_operations =
       for {:requests, _method, routine, kind, _places} <- access,
@@ -736,7 +750,9 @@ defmodule SdmapSpring.Data do
         ctx.lifecycles,
         ctx.entities,
         ctx.collections_of
-      ) ++
+      )
+      |> Enum.map(&join_column(ctx, &1))
+      |> Kernel.++(
         SdmapSpring.Fetches.accesses(
           access,
           ctx.entity_java,
@@ -744,8 +760,28 @@ defmodule SdmapSpring.Data do
           ctx.entities,
           ctx.collections
         )
+      )
 
   defp cascades(_ctx, _access), do: []
+
+  # A to-many field with a join column sets that in the rows of its target.
+  defp join_column(ctx, {type, method, table, attrs} = access) do
+    if table in ctx.with_join_column and not is_map_key(attrs, "lifecycle"),
+      do: {type, method, table, Map.put(attrs, "operations", Lifecycle.operations(["update"]))},
+      else: access
+  end
+
+  # The tables of entities that to-many fields write in one column only.
+  defp with_join_column(links, entity_tables) do
+    entity_tables = entity_tables |> Map.values() |> Enum.concat() |> MapSet.new()
+
+    for(%Link{type: "maps", attributes: %{"collection" => true} = a} = l <- links, do: {l.to, a})
+    |> Enum.group_by(&elem(&1, 0), &length(elem(&1, 1)["fields"] || []))
+    |> Enum.filter(fn {table, columns} ->
+      table in entity_tables and Enum.uniq(columns) == [1]
+    end)
+    |> MapSet.new(&elem(&1, 0))
+  end
 
   # One access per kind, method and table, in the order found: the ways
   # joins reach the table joined, named if any access names it or reaches
@@ -779,6 +815,7 @@ defmodule SdmapSpring.Data do
     attrs = if vias == [], do: attrs, else: Map.put(attrs, "via", vias)
     attrs = if named?, do: Map.put(attrs, "named", true), else: attrs
     attrs = Link.join_places(attrs, [a, b])
+    attrs = join_operations(attrs, type, a["operations"], b["operations"])
     {type, method, table, Lifecycle.merge(attrs, b["lifecycle"])}
   end
 
@@ -786,6 +823,32 @@ defmodule SdmapSpring.Data do
     do: {:requests, method, routine, kind, a ++ b}
 
   defp merge_attrs(first, _other), do: first
+
+  # What a write does to objects, where its lifecycle tells it and the
+  # access does not say more. An entity with SQL of its own for a delete
+  # may keep the row.
+  defp with_operations(ctx, {"writes", method, table, %{"lifecycle" => lifecycle} = attrs}) do
+    if Enum.any?(lifecycle, &("remove" in &1["events"] and &1["entity"] in ctx.own_deletes)) do
+      {"writes", method, table, Map.delete(attrs, "operations")}
+    else
+      operations = lifecycle |> Enum.flat_map(& &1["events"]) |> Lifecycle.operations()
+      {"writes", method, table, Map.put_new(attrs, "operations", operations)}
+    end
+  end
+
+  defp with_operations(_ctx, access), do: access
+
+  # All that the accesses do. A write that does not tell leaves it open for
+  # the link; a read that says no more than that it reads does not.
+  defp join_operations(attrs, "writes", a, b) when a == nil or b == nil,
+    do: Map.delete(attrs, "operations")
+
+  defp join_operations(attrs, _type, a, b) do
+    case Enum.uniq((a || []) ++ (b || [])) do
+      [] -> attrs
+      operations -> Map.put(attrs, "operations", Enum.sort(operations))
+    end
+  end
 
   # An access with the place of the call that makes it (a call site or an
   # argument of `SdmapJavaArchive.ClassFile`), if the control flow of the
@@ -817,11 +880,103 @@ defmodule SdmapSpring.Data do
 
       type ->
         events = Lifecycle.method_events(method, ctx.entities, ctx.java.classes)
-        attrs = Lifecycle.put(%{}, ctx.lifecycles, repo.entity, events)
+
+        attrs =
+          %{}
+          |> Lifecycle.put(ctx.lifecycles, repo.entity, events)
+          |> with_objects(ctx, repo, method, name, events)
 
         for(table <- repo.tables, do: {type, method, table, attrs}) ++
           property_reads(ctx, repo, method, name)
     end
+  end
+
+  # What a method that Spring Data implements does to which object: its
+  # argument for `save` and `delete`, the one with the given key for
+  # `findById` and `deleteById`. `save` creates an object if none of the
+  # fields in `if_unset` has a value, else where there is none with its key.
+  defp with_objects(%{"lifecycle" => _} = attrs, ctx, repo, method, name, events) do
+    keys = Map.get(ctx.keys_of, repo.entity, %{key: [], new: []})
+
+    details = details(name, method.attributes["parameters"], keys.key, repo.entity)
+
+    if details == nil or overridden?(ctx, repo, name) do
+      attrs
+    else
+      operations =
+        for o <- Lifecycle.operations(events), do: o |> Map.merge(details) |> put_new(keys.new)
+
+      Map.put(attrs, "operations", operations)
+    end
+  end
+
+  defp with_objects(attrs, _ctx, _repo, _method, _name, _events), do: attrs
+
+  defp put_new(%{"operation" => "create"} = operation, [_ | _] = fields),
+    do: Map.put(operation, "if_unset", fields)
+
+  defp put_new(operation, _fields), do: operation
+
+  defp details(name, [type], _key, entity)
+       when name in ~w(save saveAndFlush delete) and type in ["java.lang.Object", entity],
+       do: %{"object" => %{"parameter" => 0}}
+
+  defp details("findById", [_], [key], _entity),
+    do: Map.put(with_key(key), "result", "object")
+
+  defp details("deleteById", [_], [key], _entity), do: with_key(key)
+  defp details(_name, _parameters, _key, _entity), do: nil
+
+  defp with_key(key), do: %{"where" => [%{"field" => key, "value" => %{"parameter" => 0}}]}
+
+  # Whether the application has its own code for the method.
+  defp overridden?(ctx, repo, name),
+    do:
+      RepositoryBase.types(ctx.bases, repo.class.key, name) != nil or
+        MapSet.member?(repo.fragments, name)
+
+  # The fields that are the key of each entity, and those that tell Spring
+  # Data whether an object is new: its version, unless that is a number that
+  # is never null, else its key. An entity that tells it by itself
+  # (`Persistable`) has none, nor has one with a super class outside the
+  # artifact, which may do so or have a version.
+  defp keys_of(class_by_id, links, java) do
+    for %Link{type: "maps", from: from, attributes: %{"fields" => fields} = a} <- links,
+        a["collection"] != true,
+        class = class_by_id[from],
+        class != nil,
+        reduce: %{} do
+      acc ->
+        Map.update(acc, class.key, {class, fields}, fn {_, more} -> {class, more ++ fields} end)
+    end
+    |> Map.new(fn {entity, {class, fields}} ->
+      key = named(fields, "key")
+      types = Java.fields(java, class)
+      version = for v <- named(fields, "version"), types[v]["type"] not in @primitives, do: v
+
+      new =
+        cond do
+          Enum.any?(Java.hierarchy(java, class), &tells_itself?(java, &1)) -> []
+          version != [] -> version
+          true -> key
+        end
+
+      {entity, %{key: key, new: new}}
+    end)
+  end
+
+  defp tells_itself?(java, %{attributes: attributes}) do
+    super = attributes["super"]
+
+    "org.springframework.data.domain.Persistable" in (attributes["interfaces"] || []) or
+      (super not in [nil, "java.lang.Object"] and java.types[super] == nil)
+  end
+
+  # The fields of the class with this mark; that of an embedded key is one.
+  defp named(fields, mark) do
+    for(%{^mark => true, "field" => f} <- fields, do: f |> String.split(".") |> hd())
+    |> Enum.uniq()
+    |> Enum.sort()
   end
 
   defp property_reads(ctx, repo, method, name) do

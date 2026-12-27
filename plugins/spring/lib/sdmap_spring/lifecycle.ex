@@ -33,12 +33,22 @@ defmodule SdmapSpring.Lifecycle do
 
   The entities are the concrete ones: the class that an access names and
   each entity below it that is not abstract, by class name, sorted.
+
+  The same events tell the `operations` of a `writes` link: `persist`
+  creates, `update` updates and `remove` deletes objects.
   """
 
   alias SdmapSdk.Element
 
   @sessions ~w(jakarta.persistence.EntityManager javax.persistence.EntityManager
                org.hibernate.Session org.hibernate.SharedSessionContract)
+
+  @operations %{
+    "persist" => "create",
+    "update" => "update",
+    "remove" => "delete",
+    "load" => "read"
+  }
 
   @typedoc "The concrete entities below each entity, by class name."
   @type entities :: %{String.t() => [String.t()]}
@@ -191,6 +201,17 @@ defmodule SdmapSpring.Lifecycle do
       [] -> attrs
       keys -> merge(attrs, for(k <- keys, do: %{"entity" => k, "events" => Enum.sort(events)}))
     end
+  end
+
+  @doc """
+  The `operations` of an access with `events`, sorted; what is loaded only to
+  be removed is no operation of its own.
+  """
+  @spec operations([String.t()]) :: [map()]
+  def operations(events) do
+    events = if events -- ["load"] == [], do: events, else: events -- ["load"]
+
+    for(event <- events, do: %{"operation" => @operations[event]}) |> Enum.uniq() |> Enum.sort()
   end
 
   @doc "`attrs` with `lifecycle` joined with that of `other`: events by entity, sorted."

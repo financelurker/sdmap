@@ -1232,7 +1232,10 @@ on to the entity at the other end or load it with the entity, sorted by
 `field` (its path, for one in an embedded object), each with `target` (the
 class at the other end; none for an element collection), `cascade` (`ALL`,
 `MERGE`, `PERSIST`, `REMOVE`, sorted), `orphan_removal: true` and
-`fetch: EAGER`, where it has them.
+`fetch: EAGER`, where it has them. `own_delete: true` says that a delete may
+leave the row where it is, as the entity, or one above or below it, has SQL
+of its own for that (`@SQLDelete`, `<sql-delete>`) or marks its rows as
+deleted (`@SoftDelete`).
 
 Its `maps` links carry the attribute `fields`: each mapped field of the
 entity and the column it is stored in (for a to-one relation, its join
@@ -1241,6 +1244,14 @@ column), as objects with `field` and `column`, sorted by `field`, then
 named by its path (`price.amount`). A field the entity inherits, from an
 entity or a `@MappedSuperclass` above it, has `declared_in`: the class
 that declares it.
+
+A field that is part of the key has `key: true`, and `generated: true` if the
+persistence framework sets it. The field that counts the changes of an object
+(`@Version`) has `version: true`. A field that stores a constant of an enum by
+its name (`@Enumerated(STRING)`) has `values`: each constant (`value`, see
+[Data flow](#data-flow-of-calls)) with the text in the column (`stored`), as
+`{"value": {"static": "shop.Status#NEW"}, "stored": "NEW"}`. They are left out
+for an enum with more than 32 constants or outside the artifact.
 
 A `maps` link lists every field that objects of the class store in that
 table, inherited ones included, so each class of a hierarchy has links of
@@ -1405,6 +1416,28 @@ loads an entity also `reads` the tables of what JPA loads with it (`fetch`
 `EAGER`), with `via` and, for an entity, a `lifecycle`. Readers run the
 callbacks of an access only from its `lifecycle`; an access without it
 sets off none.
+
+A `reads` or `writes` link may have the attribute `operations`: what the
+access does to the objects or records of the dataset, each once, as objects
+with:
+
+- `operation`: `create`, `read`, `update` or `delete`,
+- `object`: the object that it stores or deletes, as a value of the function
+  that the link starts at (see [Data flow](#data-flow-of-calls)),
+- `where`: which record it concerns, by fields of the object and the values
+  given for them: `[{"field": "id", "value": {"parameter": 0}}]`,
+- `result`: `object` if the function returns the object that it reads, or an
+  empty container or `null` if there is none,
+- `if_unset`: the fields that decide between `create` and `update`: the
+  access creates the object if none of them has a value (`null`, or `0` for a
+  number that cannot be `null`). If one has, it updates the record with its
+  key, and creates it where there is none.
+
+A `create` and an `update` with the same `object` are one access that does
+one of them; without `if_unset`, the map does not tell which. A field that is
+missing is not known. A `writes` link without `operations` does not say what
+it does: the map knows only that data is written, as for a statement whose
+kind no analyzer reads. If it has them, they are all.
 
 A `requests` or `publishes` link may have the attribute `clients`: the
 ids of the `component`s of the [setup](#setup) that the call goes

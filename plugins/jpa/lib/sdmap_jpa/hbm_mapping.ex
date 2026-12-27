@@ -19,7 +19,8 @@ defmodule SdmapJpa.HbmMapping do
 
     * `<class>` (`name`, `entity-name`, `table`, `schema`,
       `discriminator-value`) as an entity, with `<discriminator>`, its
-      `<query>` and `<sql-query>`, and `<join>` as a secondary table;
+      `<query>` and `<sql-query>`, `<sql-delete>`, and `<join>` as a
+      secondary table;
     * `<subclass>`, `<joined-subclass>` and `<union-subclass>` inside it,
       as entities of a `SINGLE_TABLE`, `JOINED` or `TABLE_PER_CLASS`
       hierarchy;
@@ -124,7 +125,8 @@ defmodule SdmapJpa.HbmMapping do
             inheritance(own) ++
             discriminator(element) ++
             secondary_tables(element, file) ++
-            queries(element)
+            queries(element) ++
+            SdmapJpa.OrmMapping.own_delete(element)
 
         mapping = %{
           entry: file.entry,
@@ -256,10 +258,20 @@ defmodule SdmapJpa.HbmMapping do
     end
   end
 
-  defp property(%{name: "id"} = a, _file, _table), do: [ann("Id", %{}) | column(a)]
+  # The code sets an `assigned` id itself, as it does without a generator.
+  defp property(%{name: "id"} = a, _file, _table) do
+    generated =
+      for g <- SdmapXml.children(a, "generator"),
+          g.attrs["class"] != "assigned",
+          do: ann("GeneratedValue", %{})
 
-  defp property(%{name: n} = a, _file, table) when n in ["property", "version", "timestamp"],
-    do: column(a, table)
+    [ann("Id", %{}) | generated] ++ column(a)
+  end
+
+  defp property(%{name: n} = a, _file, table) when n in ["version", "timestamp"],
+    do: [ann("Version", %{}) | column(a, table)]
+
+  defp property(%{name: "property"} = a, _file, table), do: column(a, table)
 
   defp property(%{name: "many-to-one"} = a, _file, _table),
     do: [ann("ManyToOne", fetch(a)), ann("JoinColumn", %{"name" => column_name(a)})]

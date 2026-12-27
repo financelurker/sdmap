@@ -178,6 +178,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `reads` and `writes` links of JPA entities say what they do (`operations`).
+  The methods that repositories inherit also name the object or the id: `save`
+  creates the object if its id or version is not set, and updates it
+  otherwise.
 - Aspects in Spring XML: the advice of `<aop:config>`, by `<aop:aspect>` and
   by `<aop:advisor>` with a bean of Spring's AOP API, has links as that of
   `@Aspect` beans.
