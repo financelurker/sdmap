@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 
+Code.require_file("../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapSpec.PatternPairsTest do
   # Counts the calls of the functions of a module, in every process.
   use ExUnit.Case, async: false
@@ -138,20 +140,7 @@ defmodule SdmapSpec.PatternPairsTest do
 
   defp count(technology, addresses, n) do
     rows = rows(Enum.flat_map(1..n, addresses))
-    # Only the functions of a loaded module are counted.
-    Code.ensure_loaded!(PatternPairs)
-    functions = {PatternPairs, :_, :_}
-    :erlang.trace_pattern(functions, true, [:call_count])
-
-    try do
-      assert {:ok, _} = PatternPairs.find(technology, rows)
-
-      Enum.sum_by(PatternPairs.module_info(:functions), fn {name, arity} ->
-        {:call_count, n} = :erlang.trace_info({PatternPairs, name, arity}, :call_count)
-        n
-      end)
-    after
-      :erlang.trace_pattern(functions, false, [:call_count])
-    end
+    find = fn -> assert {:ok, _} = PatternPairs.find(technology, rows) end
+    SdmapTest.CallCount.total(PatternPairs, find)
   end
 end

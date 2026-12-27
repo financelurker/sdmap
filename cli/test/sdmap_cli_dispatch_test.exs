@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapCliDispatchTest do
   use ExUnit.Case, async: false
 
@@ -88,17 +90,12 @@ defmodule SdmapCliDispatchTest do
 
   # How often the command finds the targets of the calls of a map.
   defp indexed(args) do
-    find = {Dispatch, :index, 3}
-    Code.ensure_loaded!(Dispatch)
-    :erlang.trace_pattern(find, true, [:call_count])
+    run = fn -> capture_io(fn -> 0 = SdmapCli.run(args) end) end
 
-    try do
-      capture_io(:stderr, fn -> capture_io(fn -> 0 = SdmapCli.run(args) end) end)
-      {:call_count, n} = :erlang.trace_info(find, :call_count)
-      n
-    after
-      :erlang.trace_pattern(find, false, [:call_count])
-    end
+    {_, counts} =
+      SdmapTest.CallCount.by_function(Dispatch, fn -> capture_io(:stderr, run) end)
+
+    counts[{Dispatch, :index, 3}]
   end
 
   test "the diagrams, the web map and the query name the same classes a method calls", %{

@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapUi.GrowthTest do
   # Counts the calls of the functions of modules, in every process.
   use ExUnit.Case, async: false
@@ -19,22 +21,10 @@ defmodule SdmapUi.GrowthTest do
 
   defp count(n) do
     {elements, links} = pages(n)
-    # Only the functions of a loaded module are counted.
-    for m <- @modules, do: Code.ensure_loaded!(m)
-    for m <- @modules, do: :erlang.trace_pattern({m, :_, :_}, true, [:call_count])
 
-    try do
+    SdmapTest.CallCount.total(@modules, fn ->
       assert length(Flow.build(elements, links).leads_to) == n
-
-      Enum.sum(
-        for m <- @modules, {name, arity} <- m.module_info(:functions) do
-          {:call_count, n} = :erlang.trace_info({m, name, arity}, :call_count)
-          n
-        end
-      )
-    after
-      for m <- @modules, do: :erlang.trace_pattern({m, :_, :_}, false, [:call_count])
-    end
+    end)
   end
 
   # n pages: each requests POST /r1/7, which POST /r1/{} serves and

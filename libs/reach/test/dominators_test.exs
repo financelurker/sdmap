@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapReach.DominatorsTest do
   # Counts the calls of the functions of the module, in every process.
   use ExUnit.Case, async: false
@@ -90,20 +92,5 @@ defmodule SdmapReach.DominatorsTest do
     end
   end
 
-  defp calls(run) do
-    Code.ensure_loaded!(Dominators)
-    functions = {Dominators, :_, :_}
-    :erlang.trace_pattern(functions, true, [:call_count, :local])
-
-    try do
-      run.()
-
-      Enum.sum_by(Dominators.module_info(:functions), fn {name, arity} ->
-        {:call_count, n} = :erlang.trace_info({Dominators, name, arity}, :call_count)
-        n
-      end)
-    after
-      :erlang.trace_pattern(functions, false, [:call_count, :local])
-    end
-  end
+  defp calls(run), do: SdmapTest.CallCount.total(Dominators, run)
 end

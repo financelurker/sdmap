@@ -220,6 +220,11 @@ jobs:
         run: .github/scripts/release-licenses.sh cli/_build/prod/rel/sdmap
       - name: Build the map twice and compare
         run: .github/scripts/petclinic-map.sh cli/_build/prod/rel/sdmap/bin/sdmap petclinic/target/spring-petclinic-4.0.0-SNAPSHOT.jar petclinic-sdmap
+      # Counts function calls, so it does not depend on the runner's speed.
+      # The Java of the runner compiles the generated applications.
+      - name: Check that a build grows linearly
+        working-directory: cli
+        run: mix run growth/check.exs
       # The container images (Alpine, the default, and Debian) must build the
       # same map from the same snapshot as the release above.
       - name: Build the container images

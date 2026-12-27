@@ -1,0 +1,242 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapCli.Growth.Apps do
+  @moduledoc """
+  Java applications of any size for `check.exs`, one function per shape. A
+  shape gives its sources for a size n, as `{class, code}` pairs; twice the
+  size is an application that is twice as large and otherwise alike.
+
+  Whoever reads a new annotation or technology adds it to a shape, or adds
+  a shape: the check only finds what grows here.
+  """
+
+  @spring "org.springframework"
+  @service "@org.springframework.stereotype.Service"
+  @bean "@org.springframework.context.annotation.Bean"
+  @configuration "@org.springframework.context.annotation.Configuration"
+
+  @doc "The shapes with the sizes to compare."
+  def shapes, do: [web: {40, 80}, async: {100, 200}, retry: {100, 200}, valid: {50, 100}]
+
+  @doc "Writes and compiles the application of `shape` with size `n` into `dir`."
+  def build(shape, n, dir) do
+    files =
+      for {class, code} <- frameworks() ++ sources(shape, n) do
+        path = Path.join([dir, "src", String.replace(class, ".", "/") <> ".java"])
+        File.mkdir_p!(Path.dirname(path))
+        [_, package] = Regex.run(~r/^(.*)\.[^.]+$/, class)
+        File.write!(path, "package #{package};\n#{code}\n")
+        path
+      end
+
+    list = Path.join(dir, "sources")
+    File.write!(list, Enum.join(files, "\n"))
+    classes = Path.join(dir, "classes")
+    javac = ~w(-nowarn -proc:none -g -parameters --release 17 -d #{classes} @#{list})
+    run!("javac", javac)
+    run!("jar", ["--create", "--file", Path.join(dir, "app.jar"), "-C", classes, "."])
+
+    source = %{"id" => "app", "type" => "jar", "mode" => "refreshed"}
+
+    File.write!(
+      Path.join(dir, "sdmap.json"),
+      JSON.encode!(%{
+        "config_version" => "0.1.0",
+        "name" => to_string(shape),
+        "snapshot" => "snapshot",
+        "sources" => [Map.put(source, "options", %{"path" => "app.jar"})],
+        "outputs" => for(t <- ~w(webmap mermaid json), do: %{"type" => t, "path" => "out/#{t}"})
+      })
+    )
+  end
+
+  defp run!(command, args) do
+    {output, code} = System.cmd(command, args, stderr_to_stdout: true)
+    if code != 0, do: raise("#{command} failed:\n#{output}")
+  end
+
+  # Entities, repositories, services and controllers that use each other.
+  defp sources(:web, n) do
+    Enum.flat_map(1..n, fn i ->
+      p = "app.m#{div(i, 8)}"
+      o = other(i)
+      q = "app.m#{div(o, 8)}"
+
+      [
+        {"#{p}.E#{i}",
+         ~s"""
+         import jakarta.persistence.*;
+         @Entity @Table(name = "t#{i}") public class E#{i} {
+           @Id Long id; String name; int count; @ManyToOne #{q}.E#{o} other;
+           public String getName() { return name; }
+           public void setName(String n) { name = n; }
+           public void setCount(int c) { count = c; }
+         }
+         """},
+        {"#{p}.D#{i}",
+         "public class D#{i} { public String name; public int count; public #{q}.D#{o} other; }"},
+        {"#{p}.R#{i}",
+         ~s"""
+         public interface R#{i} extends #{@spring}.data.jpa.repository.JpaRepository<E#{i}, Long> {
+           java.util.List<E#{i}> findByName(String name);
+         }
+         """},
+        {"#{p}.S#{i}",
+         ~s"""
+         #{@service} public class S#{i} {
+           final R#{i} repo; final #{q}.S#{o} other;
+           public S#{i}(R#{i} r, #{q}.S#{o} o) { repo = r; other = o; }
+           public E#{i} one(Long id) { return repo.findById(id).orElseThrow(); }
+           public java.util.List<E#{i}> all(String n) {
+             if (n == null) return repo.findAll();
+             return repo.findByName(n);
+           }
+           public E#{i} save(D#{i} d, int x) {
+             E#{i} e = new E#{i}(); e.setName(d.name); e.setCount(d.count);
+             if (x > 0) { check(e, x); } else { x++; }
+             for (int k = 0; k < x; k++) { touch(1L, x); }
+             try { repo.save(e); } catch (RuntimeException ex) { x--; }
+             return e;
+           }
+           public void touch(Long id, int x) { E#{i} e = one(id); e.setCount(x); repo.save(e); }
+           void check(E#{i} e, int x) {
+             if (e.getName() == null) throw new IllegalArgumentException();
+             #{if o != i, do: "other.touch(1L, x - 1);"}
+           }
+         }
+         """},
+        {"#{p}.C#{i}",
+         ~s"""
+         import #{@spring}.web.bind.annotation.*;
+         @RestController @RequestMapping("/api/r#{i}") public class C#{i} {
+           final S#{i} svc;
+           public C#{i}(S#{i} s) { svc = s; }
+           @GetMapping public java.util.List<E#{i}> list(String n) { return svc.all(n); }
+           @GetMapping("/{id}") public E#{i} one(@PathVariable("id") Long id) { return svc.one(id); }
+           @PostMapping public E#{i} add(@RequestBody D#{i} d, int x) { return svc.save(d, x); }
+         }
+         """}
+      ]
+    end)
+  end
+
+  # Asynchronous methods, and beans that could be their executor.
+  defp sources(:async, n) do
+    [
+      {"app.Main",
+       "#{@configuration} @#{@spring}.scheduling.annotation.EnableAsync public class Main {}"}
+      | Enum.flat_map(1..n, fn i ->
+          [
+            {"app.S#{i}",
+             "#{@service} public class S#{i} { @#{@spring}.scheduling.annotation.Async " <>
+               "public void run(int x) { System.out.println(x); } }"},
+            {"app.C#{i}",
+             "#{@configuration} public class C#{i} { #{@bean} public java.util.Random r#{i}() " <>
+               "{ return new java.util.Random(); } }"}
+          ]
+        end)
+    ]
+  end
+
+  # One class with many retried methods.
+  defp sources(:retry, n) do
+    retry = "#{@spring}.retry.annotation"
+
+    methods =
+      for i <- 1..n do
+        "@#{retry}.Retryable public String m#{i}(int x) throws java.io.IOException " <>
+          "{ return \"\" + x; }\n"
+      end
+
+    [
+      {"app.Main", "#{@configuration} @#{retry}.EnableRetry public class Main {}"},
+      {"app.R",
+       "#{@service} public class R { #{methods} @#{retry}.Recover " <>
+         "public String back(java.io.IOException e, int x) { return \"\"; } }"}
+    ]
+  end
+
+  # Objects with a rule each, one inside the other, and a method for each.
+  defp sources(:valid, n) do
+    processor = "#{@spring}.validation.beanvalidation.MethodValidationPostProcessor"
+
+    [
+      {processor, "public class MethodValidationPostProcessor {}"},
+      {"app.Main",
+       "#{@configuration} public class Main { #{@bean} public #{processor} p() " <>
+         "{ return new #{processor}(); } }"}
+      | Enum.flat_map(1..n, fn i ->
+          next = if i < n, do: "@jakarta.validation.Valid public D#{i + 1} next;"
+
+          [
+            {"app.Ok#{i}",
+             "import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) " <>
+               "@jakarta.validation.Constraint(validatedBy = V#{i}.class) " <>
+               "public @interface Ok#{i} {}"},
+            {"app.V#{i}",
+             "import jakarta.validation.*; " <>
+               "public class V#{i} implements ConstraintValidator<Ok#{i}, String> { " <>
+               "public boolean isValid(String s, ConstraintValidatorContext c) " <>
+               "{ return s != null && s.length() > #{rem(i, 9)}; } }"},
+            {"app.D#{i}", "public class D#{i} { @Ok#{i} public String s; #{next} }"},
+            {"app.S#{i}",
+             "#{@service} @#{@spring}.validation.annotation.Validated public class S#{i} { " <>
+               "public void put(@jakarta.validation.Valid D#{i} d) { System.out.println(d); } }"}
+          ]
+        end)
+    ]
+  end
+
+  # What the i-th entity and service refer to: the one before, or the first
+  # of the ten before. The first of ten refers to itself, so that no chain
+  # gets longer with the application.
+  defp other(i) when rem(i, 10) == 0, do: i
+  defp other(i) when rem(i, 3) == 0, do: max(1, i - rem(i, 10) - 10)
+  defp other(i), do: max(1, i - 1)
+
+  # What the shapes use of the frameworks, as far as SDMap reads it.
+  defp frameworks do
+    simple =
+      for {package, names} <- [
+            {"#{@spring}.stereotype", ~w(Service)},
+            {"#{@spring}.context.annotation", ~w(Configuration Bean)},
+            {"#{@spring}.scheduling.annotation", ~w(Async EnableAsync)},
+            {"#{@spring}.retry.annotation", ~w(Retryable Recover EnableRetry)},
+            {"#{@spring}.validation.annotation", ~w(Validated)},
+            {"#{@spring}.web.bind.annotation", ~w(RestController RequestBody)},
+            {"jakarta.persistence", ~w(Entity Id ManyToOne)},
+            {"jakarta.validation", ~w(Valid)}
+          ],
+          name <- names,
+          do: annotation("#{package}.#{name}", "")
+
+    web =
+      for name <- ~w(RequestMapping GetMapping PostMapping),
+          do: annotation("#{@spring}.web.bind.annotation.#{name}", "String[] value() default {};")
+
+    simple ++
+      web ++
+      [
+        annotation("#{@spring}.web.bind.annotation.PathVariable", ~s|String value() default "";|),
+        annotation("jakarta.persistence.Table", ~s|String name() default "";|),
+        annotation("jakarta.validation.Constraint", "Class<?>[] validatedBy();"),
+        {"jakarta.validation.ConstraintValidatorContext",
+         "public interface ConstraintValidatorContext {}"},
+        {"jakarta.validation.ConstraintValidator",
+         "public interface ConstraintValidator<A, T> " <>
+           "{ boolean isValid(T t, ConstraintValidatorContext c); }"},
+        {"#{@spring}.data.jpa.repository.JpaRepository",
+         "public interface JpaRepository<T, I> { T save(T t); java.util.Optional<T> findById(I i); " <>
+           "java.util.List<T> findAll(); }"}
+      ]
+  end
+
+  defp annotation(class, members) do
+    name = class |> String.split(".") |> List.last()
+
+    {class,
+     "import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) " <>
+       "public @interface #{name} { #{members} }"}
+  end
+end

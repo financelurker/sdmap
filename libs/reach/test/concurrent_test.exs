@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapReach.ConcurrentTest do
   # Counts the calls of the functions of the module, in every process.
   use ExUnit.Case, async: false
@@ -175,22 +177,5 @@ defmodule SdmapReach.ConcurrentTest do
     assert calls(fn -> read(flow.(400)) end) / calls(fn -> read(flow.(200)) end) < 2.5
   end
 
-  defp calls(run) do
-    :erlang.trace_pattern({Concurrent, :_, :_}, true, [:call_count, :local])
-
-    try do
-      :erlang.trace(self(), true, [:call])
-      run.()
-
-      Enum.sum_by(Concurrent.module_info(:functions), fn {name, arity} ->
-        case :erlang.trace_info({Concurrent, name, arity}, :call_count) do
-          {:call_count, n} when is_integer(n) -> n
-          _ -> 0
-        end
-      end)
-    after
-      :erlang.trace(self(), false, [:call])
-      :erlang.trace_pattern({Concurrent, :_, :_}, false, [:call_count, :local])
-    end
-  end
+  defp calls(run), do: SdmapTest.CallCount.total(Concurrent, run)
 end

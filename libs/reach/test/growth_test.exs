@@ -1,12 +1,15 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapReach.GrowthTest do
   # Counts the calls of the functions of a module, in every process.
   use ExUnit.Case, async: false
 
   alias SdmapReach.{CallTargets, Dispatch, Interceptions, Origins, Passing}
   alias SdmapSdk.{Aspect, Element, Link}
+  alias SdmapTest.CallCount
 
   test "the targets of n callers of an interface with n implementations grow with n" do
     assert growth(&interface/1) < 2.5
@@ -42,7 +45,7 @@ defmodule SdmapReach.GrowthTest do
         by_id = Map.new(elements, &{&1.id, &1})
         targets = CallTargets.find(elements, links)
 
-        counted([Interceptions, CallTargets, Origins], fn ->
+        CallCount.total([Interceptions, CallTargets, Origins], fn ->
           places = Interceptions.places(by_id, links)
           steps = CallTargets.steps(targets, links, by_id, places)
           [aspect] = for %{key: "x.Aspect#" <> _, id: id} <- elements, do: id
@@ -88,7 +91,7 @@ defmodule SdmapReach.GrowthTest do
       for n <- [200, 400] do
         {methods, steps, entries} = calls.(n)
 
-        counted(Origins, fn ->
+        CallCount.total(Origins, fn ->
           assert map_size(Origins.find(methods, steps, entries, limits)) == n
         end)
       end
@@ -116,36 +119,12 @@ defmodule SdmapReach.GrowthTest do
     do: count(map.(200), module, find) / count(map.(100), module, find)
 
   defp count({elements, links}, module, find) do
-    counted(module, fn ->
+    CallCount.total(module, fn ->
       index = Dispatch.index(elements, links, Dispatch.implementations(elements, links))
       reached = if find, do: find.(index), else: Dispatch.reached(index, elements)
       assert map_size(reached) > 0
       Dispatch.variants(index)
     end)
-  end
-
-  defp counted(modules, fun) do
-    modules = List.wrap(modules)
-    # Only the functions of a loaded module are counted.
-    Enum.each(modules, &Code.ensure_loaded!/1)
-
-    count = fn on ->
-      for m <- modules, do: :erlang.trace_pattern({m, :_, :_}, on, [:call_count])
-    end
-
-    count.(true)
-
-    try do
-      fun.()
-
-      for m <- modules, {name, arity} <- m.module_info(:functions), reduce: 0 do
-        sum ->
-          {:call_count, n} = :erlang.trace_info({m, name, arity}, :call_count)
-          sum + n
-      end
-    after
-      count.(false)
-    end
   end
 
   # Base.run(), which n classes inherit, with n methods that call it on an
