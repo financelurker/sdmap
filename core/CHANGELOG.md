@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A build checks the map against its schema and rules in about a sixth of the
   time, which was most of "Built map". The map and the errors stay the same.
+- The query index takes less than half of the space: a view refers to the
+  rows that it shares with the whole map, and the links of an element are
+  stored once. A build writes it in about half of the time on several cores.
+  The answers stay the same. The index has a new format, so the first build
+  writes it again.
 - A build after reading unchanged sources again writes only the files of an
   output that name the new snapshot, if the output implements
   `update_sources/3`. The outputs are the same as before.

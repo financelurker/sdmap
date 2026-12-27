@@ -547,7 +547,7 @@ defmodule SdmapCore.QueryImpactTest do
 
     try do
       File.mkdir_p!(dir)
-      :ok = Index.write(dir, elements, links)
+      {:ok, _} = Index.write(dir, elements, links)
       sizes = Map.new(File.ls!(dir), &{&1, File.stat!(Path.join(dir, &1)).size})
       {:ok, files} = Index.open(dir, sizes)
       assert Query.impact(files, [], service_key(), []) == {:ok, impact}

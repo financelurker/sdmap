@@ -136,9 +136,9 @@ as warning `[invalid_cache]` and the JARs are analyzed again.
 once, in files from which `query` and `diagram sequence` read only the
 rows a question needs. On a map of 400,846 elements, a query or diagram
 then takes about half a second, most of it the start of `sdmap`, instead of
-25 to 50 seconds; writing the index adds about three minutes to a build
-of that map and takes about 1.5 GB of disk per view. The index is written
-once per map and views; a query without it, or with a damaged one
+25 to 50 seconds. The index of a map of 96,161 elements with two views
+takes about 18 seconds to write on four cores and 505 MB of disk. The index
+is written once per map and views; a query without it, or with a damaged one
 (`[invalid_cache]`), reads the map cache as before.
 
 `build` and `run` also remember in the cache which files each output wrote,

@@ -18,7 +18,8 @@ defmodule SdmapCore.QueryStore do
           meta.bin        the analyzers' status and the diagnostics of the map
           whole/          the index of the whole map
           0/, 1/, …       the index of each view, in the order of the views,
-                          with the shadows of the view
+                          with the shadows of the view; the rows that it
+                          shares with the whole map are only there
 
   Each index is an `SdmapCore.Query.Index` in files (see
   `SdmapCore.Query.Index.Files`). `<id>` is the digest of the format, the
@@ -39,7 +40,7 @@ defmodule SdmapCore.QueryStore do
   alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpec.{CanonicalJson, Id}
 
-  @format 11
+  @format 12
   @dir ~r/\A\.?index-[0-9a-f]{64}(\.\d+\.tmp)?\z/
 
   @typedoc """
@@ -76,14 +77,16 @@ defmodule SdmapCore.QueryStore do
   Writes the store of the map `built` (see `SdmapCore.Build.map/3`) for the
   configuration's views, unless it is there already, and removes older
   ones. `project` projects the map onto a view. Does nothing without a
-  cache. Returns a warning if the store cannot be written; the build goes
+  cache. With `at_once` each index is written in a process of its own,
+  which is only worth it if `built` is a persistent term: otherwise each
+  process would copy the map. Returns a warning if the store cannot be written; the build goes
   on without it.
   """
-  @spec put(Config.t(), map(), project()) :: :ok | {:error, Diagnostic.t()}
-  def put(%Config{cache_dir: nil}, _built, _project), do: :ok
-  def put(_config, %{key: nil}, _project), do: :ok
+  @spec put(Config.t(), map(), project(), boolean()) :: :ok | {:error, Diagnostic.t()}
+  def put(%Config{cache_dir: nil}, _built, _project, _at_once), do: :ok
+  def put(_config, %{key: nil}, _project, _at_once), do: :ok
 
-  def put(config, built, project) do
+  def put(config, built, project, at_once) do
     name = dir_name(config, built.key)
     dir = Path.join(config.cache_dir, name)
 
@@ -92,7 +95,7 @@ defmodule SdmapCore.QueryStore do
     else
       tmp = Path.join(config.cache_dir, ".#{name}.#{System.unique_integer([:positive])}.tmp")
 
-      with :ok <- write(tmp, config, built, project),
+      with :ok <- write(tmp, config, built, project, at_once),
            {:ok, _} <- File.rm_rf(dir),
            :ok <- File.rename(tmp, dir) do
         prune(config.cache_dir, name)
@@ -122,42 +125,64 @@ defmodule SdmapCore.QueryStore do
   defp format_error(reason) when is_atom(reason), do: :file.format_error(reason)
   defp format_error(reason), do: inspect(reason)
 
-  defp write(tmp, config, built, project) do
+  defp write(tmp, config, built, project, at_once) do
     %{elements: elements, links: links} = built
     views = SdmapCore.Build.views(config.views, elements, links)
-    # What the dispatched calls reach is found in the whole map and goes
-    # with the links into every view.
-    marked = Dispatched.mark(links, built.call_targets)
 
     with true <- Enum.all?(elements, &(byte_size(&1.id) == 64)) || {:error, :invalid_ids},
-         :ok <- File.mkdir_p(Path.join(tmp, "whole")),
-         :ok <- Index.write(Path.join(tmp, "whole"), elements, marked),
-         :ok <- write_views(tmp, views, elements, marked, project),
+         :ok <- write_indexes(tmp, views, built, project, at_once),
          :ok <- File.write(Path.join(tmp, "meta.bin"), meta(built)) do
       File.write(Path.join(tmp, "manifest.json"), manifest(tmp, built.key, views))
     end
   end
 
-  defp write_views(tmp, views, elements, links, project) do
-    views
-    |> Enum.with_index()
-    |> Enum.reduce_while(:ok, fn {view, i}, :ok ->
-      {in_view, view_links, shadows} =
-        case project.(elements, links, view) do
-          {in_view, view_links} -> {in_view, view_links, %{}}
-          {_, _, _} = projected -> projected
-        end
+  # The index of the whole map and of each view, which refers to the rows
+  # that it shares with that of the whole map. At once, a view comes as far
+  # as it can without them, and then waits.
+  defp write_indexes(tmp, views, built, project, at_once) do
+    write = fn view, name, whole ->
+      write_index(Path.join(tmp, name), view, built, project, whole)
+    end
 
-      dir = Path.join(tmp, Integer.to_string(i))
-      rows = for {id, shown} <- shadows, do: {{:shadow, id}, shown}
+    views = for {view, i} <- Enum.with_index(views), do: {view, Integer.to_string(i)}
 
-      with :ok <- File.mkdir_p(dir),
-           :ok <- Index.write(dir, in_view, view_links, rows) do
-        {:cont, :ok}
-      else
-        error -> {:halt, error}
+    write_all = if at_once, do: &write_at_once/2, else: &write_in_turn/2
+    write_all.(views, write) |> Enum.find_value(:ok, &with({:ok, _written} <- &1, do: nil))
+  end
+
+  defp write_at_once(views, write) do
+    tasks =
+      for {view, name} <- views, do: Task.async(fn -> write.(view, name, &await_whole/0) end)
+
+    whole = write.(nil, "whole", nil)
+    Enum.each(tasks, &send(&1.pid, {:whole, written(whole)}))
+    [whole | Task.await_many(tasks, :infinity)]
+  end
+
+  defp write_in_turn(views, write) do
+    whole = write.(nil, "whole", nil)
+    [whole | for({view, name} <- views, do: write.(view, name, fn -> written(whole) end))]
+  end
+
+  defp await_whole, do: receive(do: ({:whole, written} -> written))
+
+  defp written({:ok, written}), do: written
+  defp written({:error, _reason}), do: <<>>
+
+  defp write_index(dir, view, %{elements: elements} = built, project, whole) do
+    # What the dispatched calls reach is found in the whole map and goes
+    # with the links into every view.
+    marked = Dispatched.mark(built.links, built.call_targets)
+
+    {elements, links, shadows} =
+      case view && project.(elements, marked, view) do
+        nil -> {elements, marked, %{}}
+        {in_view, links} -> {in_view, links, %{}}
+        {_, _, _} = projected -> projected
       end
-    end)
+
+    rows = for {id, shown} <- shadows, do: {{:shadow, id}, shown}
+    with :ok <- File.mkdir_p(dir), do: Index.write(dir, elements, links, rows, whole)
   end
 
   # The analyzers' status and the map's own diagnostics, without the
@@ -172,11 +197,10 @@ defmodule SdmapCore.QueryStore do
 
   defp manifest(tmp, key, views) do
     files =
-      for path <- Path.wildcard(Path.join(tmp, "**/*.{bin,idx}")), into: %{} do
-        data = File.read!(path)
-
-        {Path.relative_to(path, tmp), %{"size" => byte_size(data), "sha256" => sha256(data)}}
-      end
+      Path.join(tmp, "**/*.{bin,idx}")
+      |> Path.wildcard()
+      |> Task.async_stream(&{Path.relative_to(&1, tmp), file_json(&1)}, timeout: :infinity)
+      |> Map.new(fn {:ok, file} -> file end)
 
     CanonicalJson.encode!(%{
       "format" => @format,
@@ -186,7 +210,17 @@ defmodule SdmapCore.QueryStore do
     })
   end
 
-  defp sha256(data), do: :crypto.hash(:sha256, data) |> Base.encode16(case: :lower)
+  defp file_json(path) do
+    parts = File.stream!(path, 1_048_576)
+    %{"size" => File.stat!(path).size, "sha256" => sha256(parts)}
+  end
+
+  defp sha256(parts) do
+    parts
+    |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
+    |> :crypto.hash_final()
+    |> Base.encode16(case: :lower)
+  end
 
   defp view_json(view),
     do: %{"name" => view.name, "layers" => view.layers, "abstractions" => view.abstractions}
@@ -298,7 +332,7 @@ defmodule SdmapCore.QueryStore do
     with {:ok, views} <- views(manifest["views"]),
          {:ok, {analyzers, diagnostics, {elements, links}}} <- meta(dir, manifest),
          {:ok, whole} <- Index.open(Path.join(dir, "whole"), sizes.("whole"), opts) do
-      case open_views(dir, views, sizes, opts) do
+      case open_views(dir, views, sizes, Keyword.put(opts, :whole, whole)) do
         {:ok, views} ->
           {:ok,
            %{
@@ -317,7 +351,7 @@ defmodule SdmapCore.QueryStore do
     end
   end
 
-  # Opens the index of each view; on failure closes those already open.
+  # Opens the index of each view, beside that of the whole map; on failure closes those already open.
   defp open_views(dir, views, sizes, opts) do
     views
     |> Enum.with_index()
@@ -360,7 +394,7 @@ defmodule SdmapCore.QueryStore do
   defp meta(dir, manifest) do
     with %{"size" => size, "sha256" => digest} <- manifest["files"]["meta.bin"],
          {:ok, data} <- File.read(Path.join(dir, "meta.bin")),
-         true <- byte_size(data) == size and sha256(data) == digest,
+         true <- byte_size(data) == size and sha256([data]) == digest,
          {analyzers, diagnostics, {elements, links} = counts}
          when is_list(analyzers) and is_list(diagnostics) and is_integer(elements) and
                 elements >= 0 and is_integer(links) and links >= 0 <-

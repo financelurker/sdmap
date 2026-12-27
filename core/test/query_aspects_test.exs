@@ -907,7 +907,7 @@ defmodule SdmapCore.QueryAspectsTest do
 
     try do
       File.mkdir_p!(dir)
-      :ok = Index.write(dir, m.elements, m.links)
+      {:ok, _} = Index.write(dir, m.elements, m.links)
       sizes = Map.new(File.ls!(dir), &{&1, File.stat!(Path.join(dir, &1)).size})
       {:ok, files} = Index.open(dir, sizes)
       memory = Index.new(m.elements, m.links)

@@ -10,12 +10,14 @@ defmodule SdmapCore.Query.Index.Files do
 
       values.bin  per row `{key, value}` in the external term format
                   (`:deterministic`), one after the other, in the order of
-                  the encoded keys; the key is in it, so that a row read is
-                  known to be the one asked for
+                  their slots in hash.bin; the key is in it, so that a row
+                  read is known to be the one asked for
       hash.bin    the hash table of the rows: per slot 16 bytes, the check
-                  of the row's encoded key, the offset and the size of the
-                  row in values.bin (unsigned, big-endian: 32, 64, 32 bits),
-                  or zeros if the slot is empty
+                  of the row's encoded key (32 bits), whether the row is in
+                  the values.bin of the whole map's index (1 bit), its offset
+                  there or in its own values.bin (63 bits) and its size (32
+                  bits), unsigned and big-endian, or zeros if the slot is
+                  empty
       ids.bin     the ids of all elements, sorted, 64 bytes each
       search.bin  the lowercase keys and names, as in the index in memory
       starts.bin  per element of the search, its offset in search.bin (64 bits)
@@ -23,13 +25,20 @@ defmodule SdmapCore.Query.Index.Files do
                   lowercase name}`, in the external term format
       infos.idx   per element of the search: offset and size in infos.bin
 
-  A row is found through the hash table: its slot is the `:erlang.phash2/2`
-  of the encoded key, or the next free one (linear probing). The table has
-  at least twice as many slots as rows, a power of two. A lookup reads
-  the slot and, if the check matches, the row: mostly two reads with
-  `:file.pread/3`. Both hashes are portable, the rows are sorted and
-  encoded with `:deterministic`, and the slots are filled in the order of
-  the keys, so the same rows give the same bytes.
+  A row is found through the hash table: its slot is the first bits of the
+  `:erlang.phash2/2` of the encoded key, or the next free one (linear
+  probing). The table has at least twice as many slots as rows, a power of
+  two. A lookup reads the slot and, if the check matches, the row: mostly two
+  reads with `:file.pread/3`. Both hashes are portable, the rows are encoded
+  with `:deterministic` and sorted by hash and check, and the slots are
+  filled in this order, so the same rows give the same bytes.
+
+  What stands in several places is stored once (see `write/5`). Most rows of
+  a view are those of the whole map, and the index of a view refers to them.
+  The rows of an element that pick some of its links, in an order of their
+  own (such as `calls`), hold their places among its links (`out` or `in`).
+  An element or link is a tuple without the names of its fields and without
+  the id that the key has.
 
   The files are SDMap's own, but they are read as untrusted data: each
   offset is checked against the size of its file, each term is decoded
@@ -41,7 +50,7 @@ defmodule SdmapCore.Query.Index.Files do
   alias SdmapSdk.{Element, Link}
 
   defmodule Invalid do
-    @moduledoc "An index file that is not what `SdmapCore.Query.Index.Files.write/2` wrote."
+    @moduledoc "An index file that is not what `SdmapCore.Query.Index.Files.write/5` wrote."
     defexception [:message]
   end
 
@@ -50,7 +59,8 @@ defmodule SdmapCore.Query.Index.Files do
 
   @typedoc """
   An open index: its folder, the open files (or their content, see
-  `open/3`), their sizes and the numbers of slots and ids.
+  `open/3`), their sizes and the numbers of slots and ids. `:whole` is the
+  values.bin of the whole map's index, for that of a view.
   """
   @type t :: %__MODULE__{
           dir: Path.t(),
@@ -64,6 +74,12 @@ defmodule SdmapCore.Query.Index.Files do
   @slot 16
   @id 64
 
+  # The bit of an offset that says that the row is in the whole map's index.
+  @in_whole Bitwise.bsl(1, 63)
+
+  # The rows that pick links of an element, and the row with these links.
+  @picked %{steps: :out, calls: :out, uses: :out, offered: :in, intercepted: :in}
+
   @doc "The files of an index, without their folder."
   @spec file_names() :: [String.t()]
   def file_names, do: Enum.map(@files, &file_name/1) ++ ["infos.idx"]
@@ -71,18 +87,26 @@ defmodule SdmapCore.Query.Index.Files do
   defp file_name(:infos_idx), do: "infos.idx"
   defp file_name(name), do: "#{name}.bin"
 
+  @typedoc """
+  The rows of a written index, in the order of their hashes: of each its
+  hash, check, offset, size and SHA-256.
+  """
+  @type written :: binary()
+
   @doc """
   Writes the rows, the ids and the search of an index (see
   `SdmapCore.Query.Index.rows/2`) into the folder `dir`, which must exist.
+  For the index of a view, `whole` gives what writing that of the whole map
+  returned: rows that are there are not written again.
   """
-  @spec write(Path.t(), [{term(), term()}], tuple(), {binary(), tuple(), tuple()}) ::
-          :ok | {:error, File.posix()}
-  def write(dir, rows, ids, {blob, starts, infos}) do
-    rows =
-      rows
-      |> Enum.map(fn {key, value} -> {encode(key), encode({key, value})} end)
-      |> Enum.sort_by(&elem(&1, 0))
-
+  @spec write(
+          Path.t(),
+          [{term(), term()}],
+          tuple(),
+          {binary(), tuple(), tuple()},
+          (-> written()) | nil
+        ) :: {:ok, written()} | {:error, File.posix()}
+  def write(dir, rows, ids, {blob, starts, infos}, whole \\ nil) do
     encoded_infos = infos |> Tuple.to_list() |> Enum.map(&encode/1)
 
     {infos_idx, _} =
@@ -91,8 +115,6 @@ defmodule SdmapCore.Query.Index.Files do
       end)
 
     files = [
-      values: Enum.map(rows, &elem(&1, 1)),
-      hash: slots(rows),
       ids: ids |> Tuple.to_list() |> Enum.map(&id_bytes/1),
       search: blob,
       starts: starts |> Tuple.to_list() |> Enum.map(&<<&1::64>>),
@@ -100,34 +122,204 @@ defmodule SdmapCore.Query.Index.Files do
       infos_idx: infos_idx
     ]
 
-    Enum.reduce_while(files, :ok, fn {name, data}, :ok ->
-      case File.write(Path.join(dir, file_name(name)), data) do
-        :ok -> {:cont, :ok}
+    with {:ok, written} <- write_rows(dir, rows, whole),
+         do:
+           Enum.find_value(files, {:ok, written}, fn {name, data} -> failure(dir, name, data) end)
+  end
+
+  defp failure(dir, name, data),
+    do: with(:ok <- File.write(Path.join(dir, file_name(name)), data), do: nil)
+
+  # The rows are encoded as they are written, a part at a time: all of them
+  # encoded are several times as large as the map.
+  defp write_rows(dir, rows, whole) do
+    links =
+      for {{kind, _id} = key, links} when kind in [:out, :in] <- rows, into: %{}, do: {key, links}
+
+    rows =
+      rows
+      |> Enum.map(fn {key, value} ->
+        k = encode(key)
+        {hash(k), check(k), {key, pack(key, value, links)}}
+      end)
+      |> Enum.sort()
+
+    {own, shared} = if whole, do: shared(rows, whole), else: {rows, []}
+
+    with {:ok, file} <- :file.open(Path.join(dir, file_name(:values)), [:write, :raw]) do
+      written = write_values(file, own)
+
+      with :ok <- :file.close(file),
+           {:ok, entries} <- written,
+           table = entries |> Enum.map(&Tuple.delete_at(&1, 4)) |> :lists.merge(shared) |> slots(),
+           :ok <- File.write(Path.join(dir, file_name(:hash)), table) do
+        {:ok,
+         for {hash, check, offset, size, sha256} <- entries, into: "" do
+           <<hash::32, check::32, offset::64, size::32, sha256::binary>>
+         end}
+      end
+    end
+  end
+
+  # The rows that the index of the whole map does not have, and the entries
+  # of those that it has. The digests are computed before `whole` is asked,
+  # which waits until that index is written.
+  defp shared(rows, whole) do
+    digests = Enum.map(rows, fn {_hash, _check, row} -> sha256(encode(row)) end)
+    shared(rows, digests, whole.(), [], [])
+  end
+
+  defp shared(
+         [{hash, check, _} | _] = rows,
+         digests,
+         <<h::32, c::32, _::binary-44, rest::binary>>,
+         own,
+         shared
+       )
+       when {h, c} < {hash, check},
+       do: shared(rows, digests, rest, own, shared)
+
+  defp shared([{hash, check, row} | rows], [sha256 | digests], whole, own, shared) do
+    case whole do
+      <<^hash::32, ^check::32, offset::64, size::32, ^sha256::binary-32, _::binary>> ->
+        shared(rows, digests, whole, own, [{hash, check, @in_whole + offset, size} | shared])
+
+      _ ->
+        shared(rows, digests, whole, [{hash, check, row} | own], shared)
+    end
+  end
+
+  defp shared([], [], _whole, own, shared), do: {Enum.reverse(own), Enum.reverse(shared)}
+
+  # Writes the values and gives per row its hash, check, offset, size and digest.
+  defp write_values(file, rows) do
+    rows
+    |> Enum.chunk_every(1000)
+    |> Enum.reduce_while({:ok, [], 0}, fn rows, {:ok, entries, offset} ->
+      {data, {entries, offset}} = Enum.map_reduce(rows, {entries, offset}, &value/2)
+
+      case :file.write(file, data) do
+        :ok -> {:cont, {:ok, entries, offset}}
         error -> {:halt, error}
       end
     end)
+    |> then(&with {:ok, entries, _size} <- &1, do: {:ok, Enum.reverse(entries)})
   end
+
+  defp value({hash, check, row}, {entries, offset}) do
+    data = encode(row)
+    size = byte_size(data)
+    {data, {[{hash, check, offset, size, sha256(data)} | entries], offset + size}}
+  end
+
+  defp sha256(data), do: :crypto.hash(:sha256, data)
+
+  ## Rows in files
+
+  # What a row holds in the files: see the module's documentation.
+  defp pack({kind, _id}, %Element{} = e, _links) when kind in [:e, :brief],
+    do: {e.type, e.key, e.name, e.source, e.parent, e.layers, e.attributes}
+
+  defp pack({:out, _id}, links, _links), do: Enum.map(links, &{&1.type, &1.to, &1.attributes})
+  defp pack({:in, _id}, links, _links), do: Enum.map(links, &{&1.type, &1.from, &1.attributes})
+
+  defp pack({kind, id}, picked, links) when is_map_key(@picked, kind) do
+    places =
+      links
+      |> Map.get({@picked[kind], id}, [])
+      |> Enum.with_index()
+      |> Map.new(fn {l, i} -> {{l.type, l.from, l.to}, {l, i}} end)
+
+    for l <- picked do
+      case places[{l.type, l.from, l.to}] do
+        {^l, i} -> i
+        _ -> l
+      end
+    end
+  end
+
+  defp pack(_key, value, _links), do: value
+
+  defp unpack(_files, {kind, id}, {type, key, name, source, parent, layers, attributes})
+       when kind in [:e, :brief] do
+    %Element{
+      id: id,
+      type: type,
+      key: key,
+      name: name,
+      source: source,
+      parent: parent,
+      layers: layers,
+      attributes: attributes
+    }
+  end
+
+  defp unpack(_files, {:out, id}, links) when is_list(links) do
+    for {type, to, attributes} <- links,
+        do: %Link{type: type, from: id, to: to, attributes: attributes}
+  end
+
+  defp unpack(_files, {:in, id}, links) when is_list(links) do
+    for {type, from, attributes} <- links,
+        do: %Link{type: type, from: from, to: id, attributes: attributes}
+  end
+
+  defp unpack(files, {kind, id}, picked) when is_map_key(@picked, kind) and is_list(picked) do
+    if Enum.any?(picked, &is_integer/1) do
+      links = files |> lookup({@picked[kind], id}, []) |> List.to_tuple()
+      Enum.map(picked, &link_at(links, &1))
+    else
+      picked
+    end
+  end
+
+  defp unpack(_files, _key, value), do: value
+
+  defp link_at(_links, %Link{} = link), do: link
+
+  defp link_at(links, place) when place in 0..(tuple_size(links) - 1)//1, do: elem(links, place)
+
+  defp link_at(_links, _place), do: invalid("a place past the links of an element")
 
   defp encode(term), do: :erlang.term_to_binary(term, [:deterministic])
 
-  # The hash table of the encoded rows, filled in their order.
+  # The hash table of the rows. They come in the order of their
+  # hashes, so the next free slot is the one after the row before or a later
+  # one, and the table is written from its start to its end. What finds no
+  # slot before the end takes the free ones from the start on.
   defp slots(rows) do
     count = slot_count(length(rows))
 
-    {table, _offset} =
-      Enum.reduce(rows, {%{}, 0}, fn {k, v}, {table, offset} ->
-        slot = free(table, :erlang.phash2(k, count), count)
-        entry = <<check(k)::32, offset::64, byte_size(v)::32>>
-        {Map.put(table, slot, entry), offset + byte_size(v)}
+    {table, next, over} =
+      Enum.reduce(rows, {[], 0, []}, fn {hash, check, offset, size}, {table, next, over} ->
+        entry = <<check::32, offset::64, size::32>>
+        slot = max(slot(hash, count), next)
+
+        if slot < count,
+          do: {[entry, empty(slot - next) | table], slot + 1, over},
+          else: {table, next, [entry | over]}
       end)
 
-    for slot <- 0..(count - 1), do: Map.get(table, slot, <<0::128>>)
+    fill(Enum.reverse([empty(count - next) | table]), Enum.reverse(over))
   end
+
+  defp empty(slots), do: :binary.copy(<<0::128>>, slots)
+
+  defp fill(table, []), do: table
+  defp fill([<<>> | table], over), do: fill(table, over)
+
+  defp fill([<<0::128, free::binary>> | table], [entry | over]),
+    do: [entry | fill([free | table], over)]
+
+  defp fill([taken | table], over), do: [taken | fill(table, over)]
 
   defp slot_count(rows), do: Integer.pow(2, max(1, ceil(:math.log2(max(rows, 1) * 2))))
 
-  defp free(table, slot, count),
-    do: if(Map.has_key?(table, slot), do: free(table, rem(slot + 1, count), count), else: slot)
+  defp hash(k), do: :erlang.phash2(k, 0x100000000)
+
+  # The first bits of a hash, so that the order of the hashes is that of the
+  # slots in a table of any size.
+  defp slot(hash, count), do: div(hash * count, 0x100000000)
 
   # A second hash of an encoded key, so that a slot of another key is
   # mostly passed without reading its row.
@@ -141,7 +333,7 @@ defmodule SdmapCore.Query.Index.Files do
   file name, as the store's manifest records them. Option `memory`: the
   content of the files is read into memory, so that any process may read
   the index, not only the one that opened it, without reading the files
-  again.
+  again. Option `whole`: the open index of the whole map, for that of a view.
   """
   @spec open(Path.t(), %{String.t() => non_neg_integer()}, keyword()) ::
           {:ok, t()} | {:error, String.t()}
@@ -164,14 +356,16 @@ defmodule SdmapCore.Query.Index.Files do
       end)
 
     with {:ok, fds, sizes} <- opened do
+      whole = opts[:whole] || %{fds: %{}, sizes: %{}}
+
       if rem(sizes.hash, @slot) == 0 and power_of_two?(div(sizes.hash, @slot)) and
            rem(sizes.ids, @id) == 0 and
            rem(sizes.starts, 8) == 0 and sizes.infos_idx == div(sizes.starts, 8) * 12 do
         {:ok,
          %__MODULE__{
            dir: dir,
-           fds: fds,
-           sizes: sizes,
+           fds: Map.put(fds, :whole, whole.fds[:values]),
+           sizes: Map.put(sizes, :whole, whole.sizes[:values] || 0),
            slots: div(sizes.hash, @slot),
            ids: div(sizes.ids, @id)
          }}
@@ -193,7 +387,7 @@ defmodule SdmapCore.Query.Index.Files do
 
   @doc "Closes the files of the index."
   @spec close(t()) :: :ok
-  def close(%__MODULE__{fds: fds}), do: close_all(fds)
+  def close(%__MODULE__{fds: fds}), do: fds |> Map.delete(:whole) |> close_all()
 
   defp close_all(fds) do
     for {_name, fd} <- fds, not is_binary(fd), do: :file.close(fd)
@@ -204,13 +398,15 @@ defmodule SdmapCore.Query.Index.Files do
   @spec lookup(t(), term(), term()) :: term()
   def lookup(files, key, default) do
     k = encode(key)
-    probe(files, key, :erlang.phash2(k, files.slots), check(k), files.slots, default)
+    probe(files, key, slot(hash(k), files.slots), check(k), files.slots, default)
   end
 
-  # The value of the row at `offset` if it is the row of `key`.
-  defp row(files, key, offset, size) do
-    case files |> read(:values, offset, size) |> decode() do
+  # The value of the row at `offset` of `values`, its own ones or the
+  # whole map's, if it is the row of `key`.
+  defp row(files, key, values, offset, size) do
+    case files |> read(values, offset, size) |> decode() do
       {^key, value} ->
+        value = unpack(files, key, value)
         if valid?(key, value), do: {:ok, value}, else: invalid("a row of another form")
 
       {_other, _value} ->
@@ -232,17 +428,22 @@ defmodule SdmapCore.Query.Index.Files do
       <<_::32, _::64, 0::32>> ->
         default
 
-      <<^check::32, offset::64, size::32>> ->
-        case row(files, key, offset, size) do
+      <<^check::32, whole::1, offset::63, size::32>> ->
+        case row(files, key, values(whole), offset, size) do
           {:ok, value} -> value
           :other -> probe(files, key, rem(slot + 1, files.slots), check, left - 1, default)
         end
 
-      <<_::32, offset::64, size::32>> ->
-        if offset + size > files.sizes.values, do: invalid("a slot past the end of the rows")
+      <<_::32, whole::1, offset::63, size::32>> ->
+        if offset + size > files.sizes[values(whole)],
+          do: invalid("a slot past the end of the rows")
+
         probe(files, key, rem(slot + 1, files.slots), check, left - 1, default)
     end
   end
+
+  defp values(0), do: :values
+  defp values(1), do: :whole
 
   @doc "The number of elements."
   @spec id_count(t()) :: non_neg_integer()
