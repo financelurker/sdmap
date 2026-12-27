@@ -6,7 +6,8 @@ defmodule SdmapJavaArchive.Later do
   Which objects of the JDK only keep the functions that they get, and what
   runs these: a `Thread` runs its code when it is started, a `FutureTask`
   when it is run, a `CyclicBarrier` when it is awaited, and the callbacks of
-  a `CompletableFuture` when it completes.
+  a `CompletableFuture` when it completes. Others run a function at once,
+  but only if they have a value, or none, such as an `Optional`.
   """
 
   alias SdmapJavaArchive.Descriptor
@@ -45,6 +46,9 @@ defmodule SdmapJavaArchive.Later do
   # What completes it without a result.
   @fails ~w(cancel completeExceptionally)
 
+  @optional ~w(java.util.Optional java.util.OptionalDouble java.util.OptionalInt
+               java.util.OptionalLong)
+
   @doc """
   The class of the object that keeps the functions which the call gets, and
   runs none of them itself; `nil` for any other call.
@@ -71,20 +75,44 @@ defmodule SdmapJavaArchive.Later do
   @doc """
   When a call runs the callback that is its argument `n`: `:result` or
   `:error` once a future has a result or fails, `:rejected` if an executor
-  does not take a task; `nil` for any other call.
+  does not take a task, `:present` or `:absent` if the object that the call
+  is made on, or for `Objects.requireNonNull…` its first argument, has a
+  value or none; `nil` for any other call.
+
+      iex> SdmapJavaArchive.Later.only_on("java.util.Optional#orElseGet(Ljava/util/function/Supplier;)Ljava/lang/Object;", 0)
+      :absent
   """
-  @spec only_on(String.t(), non_neg_integer()) :: :result | :error | :rejected | nil
+  @spec only_on(String.t(), non_neg_integer()) ::
+          :result | :error | :rejected | :present | :absent | nil
   def only_on(key, n) do
     [class, rest] = String.split(key, "#", parts: 2)
     [name, descriptor] = String.split(rest, "(", parts: 2)
 
     cond do
-      class in @future and name =~ @on_result -> :result
-      class in @future and name =~ @on_error -> :error
+      class in @future -> future(name)
+      class in @optional -> optional(name, n)
       class == @concurrent <> "ThreadPoolExecutor" and rejects?(descriptor, n) -> :rejected
+      n == 1 -> second(class, name)
       true -> nil
     end
   end
+
+  defp future(name) do
+    cond do
+      name =~ @on_result -> :result
+      name =~ @on_error -> :error
+      true -> nil
+    end
+  end
+
+  defp second("java.util.Objects", "requireNonNull" <> _), do: :absent
+  defp second("java.util." <> _, "computeIfPresent"), do: :present
+  defp second(_class, _name), do: nil
+
+  defp optional("ifPresentOrElse", n), do: if(n == 0, do: :present, else: :absent)
+  defp optional(name, _n) when name in ~w(or orElseGet orElseThrow), do: :absent
+  defp optional(name, _n) when name in ~w(filter flatMap ifPresent map), do: :present
+  defp optional(_name, _n), do: nil
 
   defp rejects?(descriptor, n) do
     case Descriptor.method("(" <> descriptor) do

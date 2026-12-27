@@ -286,6 +286,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fewer effects are shown as sure that never happen. A `catch` of an
+  exception that nothing in its `try` throws, and the branch of an
+  `instanceof` that a new object does not take, have no effects. A lambda is
+  possible if the method shows that it does not run: `orElseGet` of an
+  `Optional` with a value, `computeIfPresent` on an empty map, a step put
+  into a map under a key that is never read, a task that is cancelled or
+  comes after `shutdown()`, a stream that nothing ends, or a list whose
+  size alone is read.
 - Calls that were missing are linked: on a field that a class below hides
   with one of the same name (`((Base) order).port.run()`), the static
   initializer of a class of which the code only sets a static field

@@ -25,7 +25,11 @@ defmodule SdmapJar.Lambdas do
       completes runs none of its callbacks, and an executor of the source
       that ignores its task runs none.
     * **After a failure.** What runs only if something fails
-      (`exceptionally(λ)`) counts as only kept.
+      (`exceptionally(λ)`) counts as only kept. So does what the method shows
+      not to run: `Optional.of(x).orElseGet(λ)`, `computeIfPresent` on a map
+      that nothing fills, a task whose future it only cancels or that comes
+      after the `shutdown()` of its executor, and what it puts into a map
+      that it only asks for other keys.
     * **Only kept.** A lambda that the method just stores in a field, in a
       collection there or in an object, or gives to code that does no more:
       its node has `kept: true`, and the link to its code `handed: true`.
@@ -60,6 +64,9 @@ defmodule SdmapJar.Lambdas do
   @executor "java.util.concurrent.Executor"
   # What a call on a collection does not run, next to what adds to it.
   @sizes ~w(clear contains isEmpty size)
+  # What a call on a map neither runs nor adds.
+  @map_sizes ~w(clear containsKey containsValue isEmpty remove size)
+  @ends ~w(close shutdown shutdownNow)
   @max_depth 8
 
   @doc "What `flow/3` needs to know of `classes`."
@@ -207,7 +214,14 @@ defmodule SdmapJar.Lambdas do
         pending: MapSet.new()
       })
 
-    ctx = Map.merge(ctx, %{busy: all_busy(ctx), read: read(nodes, uses)})
+    ctx =
+      Map.merge(ctx, %{
+        busy: all_busy(ctx),
+        read: read(nodes, uses),
+        distinct: Map.new(uses, fn {value, nodes} -> {value, distinct(nodes, value)} end),
+        asked: asked(ctx),
+        ended: ended(nodes)
+      })
 
     futures =
       for {%{"on" => %{"node" => i}, "method" => @future <> _}, _} <- Enum.with_index(nodes),
@@ -216,6 +230,17 @@ defmodule SdmapJar.Lambdas do
 
     futures |> Enum.sort() |> Enum.reduce(ctx, &pending/2)
   end
+
+  # Of the nodes that get a value, one for each method that they call on it
+  # or give it to.
+  defp distinct([_, _ | _] = nodes, value) do
+    Enum.uniq_by(nodes, fn {node, _} ->
+      {node["kind"], node["method"], node["receiver"], node["on"] == value,
+       holds?(node["from"], value)}
+    end)
+  end
+
+  defp distinct(nodes, _value), do: nodes
 
   # The nodes that get an object which keeps code, without the calls on it
   # that run none.
@@ -272,7 +297,8 @@ defmodule SdmapJar.Lambdas do
   defp run?(%{"method" => key} = node, i, value, ctx, depth) when is_binary(key) do
     at = for {given, n} <- Enum.with_index(List.wrap(node["from"])), holds?(given, value), do: n
 
-    (holds?(node["on"], value) and not rests?(value, method_name(key), ctx)) or
+    (holds?(node["on"], value) and not rests?(value, method_name(key), ctx) and
+       (not stream?(key) or runs?(%{"node" => i}, ctx, depth))) or
       (at != [] and (node["lambda"] == true or given?(node, i, at, ctx, depth)))
   end
 
@@ -352,22 +378,141 @@ defmodule SdmapJar.Lambdas do
 
   # Whether a call of code that is not in the source runs what it gets.
   defp outside?(%{"method" => key} = node, i, at, ctx, depth) do
-    [class, name, descriptor] = parts(key)
+    [_class, name, descriptor] = parts(key)
     kept_in = if name in @adders, do: field(node["on"])
     keeper = kept_by(node, i, ctx)
 
     cond do
-      possible?(key, at) or lost?(node, at, ctx, depth) -> false
+      doubtful?(node, i, at, ctx) or lost?(node, at, ctx, depth) -> false
       keeper != nil -> runs?(keeper, ctx, depth)
       kept_in != nil -> read?(kept_in, i, ctx)
-      stream?(class, descriptor) -> runs?(%{"node" => i}, ctx, depth)
+      stream?(key) -> runs?(%{"node" => i}, ctx, depth)
       holder?(node, descriptor) -> shown_run?(i, ctx, depth)
       true -> true
     end
   end
 
-  # Whether a call runs what it gets only if something fails.
-  defp possible?(key, at), do: Enum.all?(at, &(Later.only_on(key, &1) in [:error, :rejected]))
+  # Whether a call may well not run what it gets, as far as the method shows.
+  defp doubtful?(node, i, at, ctx) do
+    Enum.all?(at, &possible?(node, &1, ctx)) or not_taken?(node, i, ctx) or
+      other_key?(node, i, at, ctx)
+  end
+
+  # Whether a call runs its argument `n` only if something fails, or if there
+  # is a value or none where the method shows the opposite.
+  defp possible?(%{"method" => key} = node, n, ctx) do
+    case Later.only_on(key, n) do
+      :present -> empty?(node["on"], ctx)
+      :absent -> filled?(node["on"] || hd(node["from"]), ctx)
+      on -> on in [:error, :rejected]
+    end
+  end
+
+  defp filled?(%{"constant" => text}, _ctx), do: text != "null"
+
+  defp filled?(%{"node" => i}, ctx) do
+    case node(ctx, i) do
+      %{"kind" => "create"} ->
+        true
+
+      %{"method" => "java.util.Optional" <> _ = key} = node ->
+        method_name(key) == "of" or (method_name(key) == "map" and filled?(node["on"], ctx))
+
+      _ ->
+        false
+    end
+  end
+
+  defp filled?(_value, _ctx), do: false
+
+  defp empty?(%{"node" => i} = value, ctx) do
+    case node(ctx, i) do
+      %{"method" => "java.util.Optional" <> _ = key} ->
+        method_name(key) == "empty"
+
+      node ->
+        new_map?(node) and
+          only_calls?(
+            value,
+            ctx,
+            &(method_name(&1["method"]) in ["computeIfPresent" | @map_sizes])
+          )
+    end
+  end
+
+  defp empty?(_value, _ctx), do: false
+
+  defp new_map?(%{"kind" => "create", "class" => class} = node),
+    do: Holders.created?(class) and class =~ ~r/^java\.util\..*Map$/ and node["from"] == nil
+
+  defp new_map?(_node), do: false
+
+  # Whether the method does nothing with an object but calls on it that
+  # `fun` accepts.
+  defp only_calls?(value, ctx, fun) do
+    Enum.all?(uses(value, ctx), fn {node, _i} ->
+      node["on"] == value and is_binary(node["method"]) and not holds?(node["from"], value) and
+        fun.(node)
+    end)
+  end
+
+  # Whether the method puts a value into a new map only under a key that it
+  # never asks for: `map.put("a", λ); map.get("b").run()`.
+  defp other_key?(%{"method" => key, "on" => %{"node" => _} = map} = node, i, [1], ctx) do
+    put = known_text(hd(node["from"]))
+    asked = ctx.asked[map]
+
+    method_name(key) in ~w(put putIfAbsent) and put != nil and asked != nil and
+      put not in asked and uses(%{"node" => i}, ctx) == []
+  end
+
+  defp other_key?(_node, _i, _at, _ctx), do: false
+
+  # The keys that the method asks each new map for, where these are texts and
+  # it does nothing else that may read the map.
+  defp asked(ctx) do
+    for {%{"node" => i} = map, nodes} <- ctx.uses,
+        new_map?(node(ctx, i)),
+        only_calls?(map, ctx, &(asked_for(&1) != :unknown)),
+        into: %{},
+        do: {map, for({node, _} <- nodes, key = asked_for(node), into: MapSet.new(), do: key)}
+  end
+
+  defp asked_for(%{"method" => key} = node) do
+    case method_name(key) do
+      name when name in ~w(get getOrDefault) -> known_text(hd(node["from"])) || :unknown
+      name when name in ["put", "putIfAbsent" | @map_sizes] -> nil
+      _ -> :unknown
+    end
+  end
+
+  # A constant text that the control flow has in full.
+  defp known_text(%{"constant" => "\"" <> _ = text}),
+    do: if(String.contains?(text, "…"), do: nil, else: text)
+
+  defp known_text(_value), do: nil
+
+  # Whether an executor gets a task only after its end, or the method does
+  # nothing with the future of the task but cancel it.
+  defp not_taken?(%{"method" => "java.util.concurrent." <> _, "on" => on}, i, ctx) do
+    task = %{"node" => i}
+
+    Map.get(ctx.ended, on, i) < i or
+      (uses(task, ctx) != [] and only_calls?(task, ctx, &cancels?/1))
+  end
+
+  defp not_taken?(_node, _i, _ctx), do: false
+
+  # The first node that ends each object of the method.
+  defp ended(nodes) do
+    for {%{"on" => %{"node" => _} = on, "method" => key}, i} when is_binary(key) <-
+          Enum.with_index(nodes),
+        method_name(key) in @ends,
+        reduce: %{},
+        do: (ended -> Map.put_new(ended, on, i))
+  end
+
+  defp cancels?(%{"method" => key}), do: method_name(key) == "cancel"
 
   # Whether a call of code that is not in the source never runs what it gets.
   defp lost?(node, at, ctx, depth),
@@ -487,18 +632,57 @@ defmodule SdmapJar.Lambdas do
     on = node["on"]
 
     (is_map(on) and not is_map_key(on, "this") and
-       Enum.any?(uses(on, ctx), fn {node, j} ->
-         j != i and node["kind"] != "write" and node["method"] != key and
-           not (is_binary(node["method"]) and method_name(node["method"]) in @of_objects)
+       Enum.any?(Map.get(ctx.distinct, on, []), fn {node, _} ->
+         node["method"] != key and reads?(node, on, ctx, depth)
        end)) or
       runs?(%{"node" => i}, ctx, depth)
   end
+
+  # Whether a node may run what the object `on` keeps.
+  defp reads?(%{"kind" => "write"}, _on, _ctx, _depth), do: false
+
+  defp reads?(%{"method" => key} = node, on, ctx, depth) when is_binary(key) do
+    method_name(key) not in @of_objects and
+      (node["on"] != on or holds?(node["from"], on) or not leaves?(node, ctx, depth))
+  end
+
+  defp reads?(_node, _on, _ctx, _depth), do: true
+
+  # Whether a call of a method of the source leaves alone what its object
+  # keeps: it runs nothing that a field holds, and hands `this` to nobody.
+  defp leaves?(%{"method" => key} = node, ctx, depth) when is_binary(key) and depth > 0 do
+    with {_, _, _} = target <- target(node, ctx),
+         true <- made(node["on"], ctx) != nil or ctx.overriders[target] == nil,
+         %{control_flow: %{"nodes" => nodes, "truncated" => false}} <- ctx.methods[target] do
+      ctx = within(ctx, nodes)
+
+      # The nodes that get what a field holds.
+      reading = for {value, nodes} <- ctx.uses, field(value) != nil, n <- nodes, do: {value, n}
+
+      not ctx.unknown? and uses(%{"this" => true}, ctx) == [] and
+        Enum.all?(reading, fn {value, {node, i}} ->
+          counts?(node, value) or not run?(node, i, value, ctx, depth - 1)
+        end)
+    else
+      _ -> false
+    end
+  end
+
+  defp leaves?(_node, _ctx, _depth), do: false
+
+  # `tasks.size()` on a collection of the JDK.
+  defp counts?(%{"on" => value, "method" => "java.util." <> _ = key} = node, value),
+    do: method_name(key) in @sizes and not holds?(node["from"], value)
+
+  defp counts?(_node, _value), do: false
 
   # Whether a node other than `i` uses what a field keeps.
   defp read?(field, i, ctx), do: Enum.any?(ctx.read[field] || [], &(&1 != i))
 
   # A call that gives a stream, which no call ends yet.
-  defp stream?(class, descriptor) do
+  defp stream?(key) do
+    [class, _name, descriptor] = parts(key)
+
     String.starts_with?(class, "java.util.stream.") and
       String.contains?(descriptor, ")Ljava/util/stream/")
   end
@@ -550,9 +734,9 @@ defmodule SdmapJar.Lambdas do
 
   # Whether nothing runs what a call of code that is not in the source keeps.
   defp unread?(%{"method" => key} = node, i, ctx, depth) do
-    [class, name, descriptor] = parts(key)
+    [class, name, _descriptor] = parts(key)
     kept_in = field(node["on"])
-    keeper = if stream?(class, descriptor), do: %{"node" => i}, else: kept_by(node, i, ctx)
+    keeper = if stream?(key), do: %{"node" => i}, else: kept_by(node, i, ctx)
 
     cond do
       keeper != nil -> never?(keeper, ctx, depth)

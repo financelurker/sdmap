@@ -58,7 +58,7 @@ defmodule SdmapJavaFlow do
 
   alias SdmapJavaArchive.Descriptor
   alias SdmapJavaFlow.Classes
-  alias SdmapSdk.{ClassName, Element}
+  alias SdmapSdk.{ClassName, ControlFlow, Element}
 
   @max_callers 20
   @max_wide 2_500
@@ -494,7 +494,8 @@ defmodule SdmapJavaFlow do
 
   defp calls_in(caller, keys) do
     found =
-      for %{"kind" => "call", "method" => key} = call <- nodes(caller),
+      for %{"kind" => "call", "method" => key} = call <-
+            ControlFlow.nodes(caller.attributes["control_flow"]),
           is_map_key(keys, key),
           do: call
 

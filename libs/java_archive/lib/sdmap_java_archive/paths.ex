@@ -79,6 +79,7 @@ defmodule SdmapJavaArchive.Paths do
           | :pop
           | :forget
           | :new_array
+          | :instanceof
           | {:stack, non_neg_integer(), non_neg_integer()}
           | {:if, 1 | 2, :eq | :ne | nil, non_neg_integer()}
           | {:goto, non_neg_integer()}
@@ -392,7 +393,7 @@ defmodule SdmapJavaArchive.Paths do
   defp execute(:pop, next, state, _ctx, acc), do: go(state, next, &drop(&1, 1), acc)
   defp execute(:forget, next, state, _ctx, acc), do: go(state, next, &forget/1, acc)
 
-  defp execute(:new_array, next, state, ctx, acc),
+  defp execute(one, next, state, ctx, acc) when one in [:new_array, :instanceof],
     do: execute({:stack, 1, 1}, next, state, ctx, acc)
 
   defp execute({:stack, pops, pushes}, next, state, _ctx, acc) do

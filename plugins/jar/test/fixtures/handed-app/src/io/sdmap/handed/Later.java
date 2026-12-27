@@ -4,16 +4,24 @@
 package io.sdmap.handed;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RecursiveAction;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 /** Gives lambdas to objects of the JDK that run them later, if at all. */
 class Later {
@@ -130,5 +138,87 @@ class Later {
 
   private void fork(ForkJoinTask<?> task) {
     task.fork();
+  }
+
+  void given() {
+    Optional.of("a").orElseGet(() -> text());
+    Optional.of("a").map(text -> text()).orElseGet(() -> text());
+    Optional.empty().ifPresent(text -> work());
+    Objects.requireNonNullElseGet("a", () -> text());
+  }
+
+  void maybeGiven(Optional<String> given, String other) {
+    given.map(text -> text()).orElseGet(() -> text());
+    Optional.ofNullable(other).ifPresent(text -> work());
+    Objects.requireNonNullElseGet(other, () -> text());
+  }
+
+  void ifFilled(Map<String, String> given) {
+    Map<String, String> empty = new HashMap<>();
+    empty.computeIfPresent("a", (key, text) -> text());
+    Map<String, String> filled = new HashMap<>();
+    filled.put("a", "b");
+    filled.computeIfPresent("a", (key, text) -> text());
+    given.computeIfPresent("a", (key, text) -> text());
+  }
+
+  void byName(String name) {
+    Map<String, Runnable> steps = new HashMap<>();
+    steps.put("a", () -> work());
+    steps.put("b", () -> work());
+    steps.get("b").run();
+    Map<String, Runnable> any = new HashMap<>();
+    any.put("a", () -> work());
+    any.get(name).run();
+  }
+
+  void cancelled(ScheduledExecutorService pool) {
+    pool.schedule(() -> work(), 1, TimeUnit.DAYS).cancel(false);
+    pool.schedule(() -> work(), 1, TimeUnit.DAYS);
+  }
+
+  void afterEnd() {
+    ExecutorService pool = Executors.newCachedThreadPool();
+    pool.execute(() -> work());
+    pool.shutdown();
+    pool.execute(() -> work());
+  }
+
+  void neverEnded(List<String> all) {
+    Stream<String> texts = all.stream().peek(text -> work());
+    texts.filter(text -> text.isEmpty());
+  }
+
+  static class Steps {
+    private final List<Runnable> steps = new ArrayList<>();
+
+    void add(Runnable step) {
+      steps.add(step);
+    }
+
+    int size() {
+      return steps.size();
+    }
+
+    void run() {
+      steps.forEach(Runnable::run);
+    }
+  }
+
+  void onlyCounted() {
+    Steps steps = new Steps();
+    steps.add(() -> work());
+    steps.size();
+  }
+
+  void countedAndRun() {
+    Steps steps = new Steps();
+    steps.add(() -> work());
+    steps.size();
+    steps.run();
+  }
+
+  private String text() {
+    return "a";
   }
 }

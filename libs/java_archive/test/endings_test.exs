@@ -121,6 +121,24 @@ defmodule SdmapJavaArchive.EndingsTest do
     assert calls(m["stopped"]) == ["stop"]
   end
 
+  test "drops a handler that nothing in its region leads to", %{methods: m} do
+    assert calls(m["otherType"]) -- ["<init>"] == ["b"]
+    assert calls(m["whileCreated"]) -- ["<init>"] == ["a", "b"]
+    assert "a" in calls(m["byCode"]) and "b" in calls(m["byCode"])
+    assert "a" in calls(m["parsed"])
+    assert Enum.sort(calls(m["shadowed"])) == ["a", "b", "c"]
+  end
+
+  test "drops a call whose argument never comes", %{methods: m} do
+    assert calls(m["given"]) == ["number"]
+  end
+
+  test "leaves the way that the class of a new object goes", %{methods: m} do
+    assert Enum.sort(calls(m["instance"]) -- ["<init>"]) == ["a", "c"]
+    assert Enum.sort(calls(m["anyInstance"])) == ["a", "b"]
+    refute is_map_key(m["instance"].control_flow, "tested")
+  end
+
   test "keeps node references and regions within the graph", %{methods: m} do
     for {_name, %{control_flow: %{"nodes" => nodes} = flow}} <- m do
       n = length(nodes)
