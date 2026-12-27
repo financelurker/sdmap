@@ -36,6 +36,28 @@ test("lays out the structures of the golden file as before", () => {
   now.forEach((c) => labelsFree(c.layout));
 });
 
+test("puts a structure together from its numbers and the classes", () => {
+  const { whole } = window.SDMAP_STRUCTURES;
+  // B has a super class and a field; 9 is not in the first diagram.
+  const classes = { 7: ["entity", "A", ["-b: B", "-c: C"], 70, [[8, 0, "b 1"], [9, 1, "c 0..*"]]], 8: [null, "B", [], null, [[7]]] };
+  const root = ["parameters", "m", ["a: A", "b: B"], 5, [[7, 0, "a 1"], [8, 1, "b 1"]]];
+  expect(whole(["m", 1, [root, 7, 8]], classes)).toEqual({
+    title: "m", more: 1,
+    boxes: [
+      ["parameters", "m", ["a: A", "b: B"], [0, 1], 5, [[0, 70]]],
+      ["entity", "A", ["-b: B", "-c: C"], [0], 70, []],
+      [null, "B", [], [], null, []]
+    ],
+    edges: [[0, 1, "association", 0, "a 1"], [0, 2, "association", 1, "b 1"], [1, 2, "association", 0, "b 1"], [2, 1, "generalization", null, null]]
+  });
+  // A data model names its lines.
+  const model = { edges: [[0, 1, "association", 0, "x ", 1]], sides: [1, 0], maps: [[1, 0]], chains: [[[0, 0], [1, 0]]] };
+  expect(whole(["t", 0, [8, 7], model], classes)).toEqual({
+    title: "t", more: 0, ...model,
+    boxes: [[null, "B", [], [0], null, [[0, 70]]], ["entity", "A", ["-b: B", "-c: C"], [], 70, []]]
+  });
+});
+
 // No label lies on a box or on another label. The page draws a label with
 // 0.62 of the font size (20), so a character is 0.62 of 13 wide.
 function labelsFree(l) {

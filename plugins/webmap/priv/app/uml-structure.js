@@ -3,7 +3,7 @@
 //
 // The layout of a data structure's class diagram and of a table's data
 // model. A build writes what a diagram shows (see
-// SdmapWebmap.Uml.structure_json/3), and the page lays it out here when it
+// SdmapWebmap.Structures), and the page lays it out here when it
 // needs it, in the units of the boxes' text: a font of 20, characters 13
 // wide, lines 26 high, with integer coordinates.
 //
@@ -1125,9 +1125,11 @@
 
     structure.steps = function () { return searched; };
 
-    // Lays out the structure `d` as a build writes it (see
-    // SdmapWebmap.Uml.structure_json/3): its boxes [stereotype, name,
-    // members, refs, number, targets], its edges [from, to, kind, row,
+    // Lays out the structure `d` (see `whole`): its title, how many classes
+    // were left out (`more`), its boxes [stereotype, name,
+    // members, refs, number, targets], the root first (`refs`: the members with
+    // an association, `targets`: [member, number] of those whose
+    // association ends at an element with a number), its edges [from, to, kind, row,
     // label] (and a 1 if the line points the other way), and for a table's data model `sides`, how many of the
     // boxes are tables and whether the first is of a graph, and `maps`, the
     // pairs [class, table] of boxes. Gives what the page draws: its size,
@@ -1285,7 +1287,38 @@
 
   start();
 
+  // The structure of a diagram as a build writes it (`item`, see
+  // SdmapWebmap.Structures), with its classes by their numbers: each box
+  // with the lines to boxes in it, unless the diagram names its lines.
+  function whole(item, classes) {
+    var at = {}, model = item[3];
+    var boxes = item[2].map(function (b, i) {
+      if (typeof b === "number") { at[b] = i; b = classes[b]; }
+      return b;
+    });
+    var edges = model ? model.edges : [];
+    if (!model) boxes.forEach(function (b, i) {
+      b[4].forEach(function (l) {
+        var to = at[l[0]];
+        if (to === undefined) return;
+        edges.push(l.length > 1 ? [i, to, "association", l[1], l[2]] : [i, to, "generalization", null, null]);
+      });
+    });
+    var targets = boxes.map(function () { return {}; });
+    edges.forEach(function (e) { if (e[2] === "association" && e[3] !== null) targets[e[0]][e[3]] = boxes[e[1]][3]; });
+    var d = { title: item[0], more: item[1], edges: edges };
+    d.boxes = boxes.map(function (b, i) {
+      // The members in their order, as the keys of an object are.
+      var refs = Object.keys(targets[i]).map(Number);
+      var to = refs.map(function (m) { return [m, targets[i][m]]; });
+      return [b[0], b[1], b[2], refs, b[3], to.filter(function (t) { return t[1] !== null; })];
+    });
+    if (model) { d.sides = model.sides; d.maps = model.maps; if (model.chains) d.chains = model.chains; }
+    return d;
+  }
+
   window.SDMAP_STRUCTURES = {
+    whole: whole,
     lay: function (list, done) {
       var w = { list: list, done: done };
       if (!worker) { here(w); return; }

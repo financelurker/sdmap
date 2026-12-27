@@ -239,6 +239,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Class diagrams and data models name their classes by numbers, and each class
+  is written once: 256 diagrams or classes share a file (`uml/s`, `uml/k`), and
+  the page puts a diagram together when it draws it. The diagrams look the
+  same. Those of Shopizer take 1.6 MB in 16 files instead of 29 MB in 3,101,
+  and its map is half the size.
+
 - The data flow of a table, file, topic or message lists every entry it is
   reached from, as `sdmap query impact` does. The search no longer stops 12
   calls up and after 50 entries, and it goes on from an event, a message or a
