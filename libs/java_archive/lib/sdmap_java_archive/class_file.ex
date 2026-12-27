@@ -326,6 +326,21 @@ defmodule SdmapJavaArchive.ClassFile do
 
   def parse(_bytes, _opts), do: {:error, :not_a_class_file}
 
+  @doc """
+  The exceptions that each method of a class declares to throw, by its name
+  and descriptor; none if the class file cannot be read.
+
+      iex> SdmapJavaArchive.ClassFile.throws("no class file")
+      %{}
+  """
+  @spec throws(binary()) :: %{String.t() => [String.t()]}
+  def throws(bytes) do
+    case parse(bytes) do
+      {:ok, parsed} -> Map.new(parsed.methods, &{&1.name <> &1.descriptor, &1.throws})
+      _ -> %{}
+    end
+  end
+
   defp not_within(%{place: :within}), do: :unknown
   defp not_within(%{method: method}), do: {:execution, method}
 

@@ -308,7 +308,7 @@ defmodule SdmapSpring.ProxiedTest do
       {java, classes} = world(elements, [annotation(@tx <> "EnableTransactionManagement")])
 
       proxied = Proxied.find(java, classes)
-      code = AnnotationCode.context(java, proxied)
+      code = AnnotationCode.context(java, proxied, fn _ -> :error end)
       %{links: links} = Aspects.analyze(java, classes, proxied, code, Values.read([]))
 
       for l <- links, l.type == "intercepts", l.attributes["transaction"]["implicit"] != true do

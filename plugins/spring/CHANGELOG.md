@@ -159,6 +159,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `intercepts` links from the application's own methods that run around a
+  retry or an asynchronous method: the `@Recover` methods that fit it, its
+  `RetryListener`s, the beans in its expressions, Spring 7's
+  `MethodRetryPredicate`, an executor or `TaskDecorator` of its own and the
+  `AsyncUncaughtExceptionHandler`.
+- `@CircuitBreaker` of Spring Retry: the interceptor `aspect spring retry`,
+  behind which the method is only possible, as an open circuit skips it.
 - `intercepts` links from the application's own methods that Spring calls
   for an annotation: methods in the `key`, `condition` and `unless` of
   caching annotations and in the `condition` of an event listener, the

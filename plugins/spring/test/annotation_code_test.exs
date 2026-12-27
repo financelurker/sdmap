@@ -111,7 +111,7 @@ defmodule SdmapSpring.AnnotationCodeTest do
   defp called(elements, switches) do
     {java, classes} = world(elements, switches)
     proxied = Proxied.find(java, classes)
-    code = AnnotationCode.context(java, proxied)
+    code = AnnotationCode.context(java, proxied, fn _ -> :error end)
     found = Aspects.analyze(java, classes, proxied, code, Values.read([]))
 
     {interceptors, called} =
@@ -446,9 +446,241 @@ defmodule SdmapSpring.AnnotationCodeTest do
     end
   end
 
+  @retry "org.springframework.retry.annotation."
+  @state "java.lang.IllegalStateException"
+
+  defp retry(type, values \\ %{}), do: [annotation(@retry <> type, values)]
+
+  defp retries,
+    do: [
+      annotation(@retry <> "EnableRetry"),
+      annotation("org.springframework.resilience.annotation.EnableResilientMethods")
+    ]
+
+  # A `@Recover` method of the service.
+  defp recover(name, parameters, returns \\ "a.Item"),
+    do: method("Shop", name, parameters, returns, %{"annotations" => retry("Recover")})
+
+  describe "a retry" do
+    defp recovered(values \\ %{}, methods) do
+      found = called([shop(retry("Retryable", values)), methods], retries())
+      for {"Shop#" <> name, "after_throwing", nil, several?} <- found.calls, do: {name, several?}
+    end
+
+    test "ends in a @Recover method that fits the method" do
+      assert recovered([recover("rec", [@state, "a.Order"])]) == [{"rec/2", false}]
+      assert recovered([recover("any", [])]) == [{"any/0", false}]
+      assert recovered([recover("text", [@state], @string)]) == []
+      assert recovered([recover("other", [@state, "a.Customer"])]) == []
+      assert recovered([recover("more", [@state, "a.Order", "a.Order"])]) == []
+    end
+
+    test "ends in none for a checked exception that the method does not declare" do
+      assert recovered([recover("io", ["java.io.IOException"])]) == []
+      assert recovered([recover("all", ["java.lang.Exception"])]) == [{"all/1", false}]
+      # What a library's exception is, the map does not tell.
+      assert recovered([recover("lib", ["org.lib.Broken", "a.Order"])]) == [{"lib/2", false}]
+
+      broken = class("Broken", %{"super" => "java.lang.Exception"})
+      assert recovered([broken, recover("own", ["a.Broken", "a.Order"])]) == []
+    end
+
+    test "may end in each of several, or in the one that it names" do
+      methods = [recover("one", [@state]), recover("two", ["java.lang.Throwable"])]
+      assert recovered(methods) == [{"one/1", true}, {"two/1", true}]
+      assert recovered(%{"recover" => "two"}, methods) == [{"two/1", false}]
+    end
+
+    test "prefers the return type of the method to one below it" do
+      below = class("Special", %{"super" => "a.Item"})
+      special = recover("special", [@state], "a.Special")
+      assert recovered([below, special]) == [{"special/1", false}]
+      assert recovered([below, special, recover("item", [@state])]) == [{"item/1", false}]
+    end
+
+    defp listener(name) do
+      [
+        component(name, Macro.underscore(name), %{
+          "interfaces" => ["org.springframework.retry.RetryListener"]
+        }),
+        for(
+          {m, arity} <- [{"open", 2}, {"onError", 3}, {"close", 3}],
+          do: method(name, m, List.duplicate(@object, arity))
+        )
+      ]
+    end
+
+    test "tells its listeners: those it names, else all" do
+      calls = fn values ->
+        [shop(retry("Retryable", values)), listener("Log"), listener("Count")]
+        |> called(retries())
+      end
+
+      log = [
+        {"Log#close/3", "after", @before, false},
+        {"Log#onError/3", "after_throwing", nil, false},
+        {"Log#open/2", "before", @before, false}
+      ]
+
+      assert calls.(%{"listeners" => ["log"]}) == %{calls: log, missing: [], proceeds: [nil]}
+      assert calls.(%{"listeners" => [""]}).calls == []
+      assert length(calls.(%{}).calls) == 6
+      assert "@none.open" in calls.(%{"listeners" => ["none"]}).missing
+    end
+
+    test "asks the beans in its expressions" do
+      values = %{
+        "exceptionExpression" => "@guard.ok(#root)",
+        "maxAttemptsExpression" => "\#{@limits.max()}",
+        "backoff" => annotation(@retry <> "Backoff", %{"delayExpression" => "@limits.delay()"})
+      }
+
+      limits = [component("Limits", "limits"), method("Limits", "max"), method("Limits", "delay")]
+
+      assert called([shop(retry("Retryable", values)), limits], retries()) == %{
+               calls: [
+                 {"Guard#ok/1", "after_throwing", nil, false},
+                 {"Limits#delay/0", "before", @before, true},
+                 {"Limits#max/0", "before", @before, true}
+               ],
+               missing: [],
+               proceeds: [nil]
+             }
+    end
+
+    test "with @CircuitBreaker may skip the method" do
+      elements = [shop(retry("CircuitBreaker")), recover("rec", [@state])]
+
+      assert called(elements, retries()) == %{
+               calls: [{"Shop#rec/1", "after_throwing", nil, false}],
+               missing: [],
+               proceeds: ["possible"]
+             }
+    end
+
+    test "of Spring 7 asks its predicate" do
+      type = "org.springframework.resilience.annotation.Retryable"
+      annotations = [annotation(type, %{"predicate" => %{"class" => "a.Again"}})]
+      again = [class("Again"), method("Again", "shouldRetry", [@object, @object])]
+
+      assert called([shop(annotations), again], retries()).calls == [
+               {"Again#shouldRetry/2", "after_throwing", nil, false}
+             ]
+    end
+  end
+
+  describe "@Async" do
+    @scheduling "org.springframework.scheduling."
+    @pool "org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor"
+
+    # The calls for a method without a result, run on the named executor.
+    defp async(elements, executor \\ nil, returns \\ "void") do
+      values = if executor, do: %{"value" => executor}, else: %{}
+
+      shop =
+        for e <- shop([annotation(@scheduling <> "annotation.Async", values)]) do
+          if e.id == "Shop#get/1", do: put_in(e.attributes["returns"], returns), else: e
+        end
+
+      found = called([shop, elements], [annotation(@scheduling <> "annotation.EnableAsync")])
+      {found.calls, found.missing}
+    end
+
+    defp lambda(key), do: %{"kind" => "call", "lambda" => true, "method" => key}
+
+    # A pool of Spring with a decorator, a lambda, made by `Pools#name()`.
+    defp pool(name, attributes \\ %{}) do
+      code = method("Pools", "decorate$#{name}", [@object], @object)
+
+      nodes = [
+        %{"kind" => "create", "class" => @pool},
+        lambda(code.key),
+        %{
+          "kind" => "call",
+          "method" => @pool <> "#setTaskDecorator(L;)V",
+          "on" => %{"node" => 0},
+          "from" => [%{"node" => 1}]
+        },
+        %{"kind" => "return", "value" => %{"node" => 0}}
+      ]
+
+      executor = "java.util.concurrent.Executor"
+      attributes = Map.merge(%{"control_flow" => %{"nodes" => nodes}}, attributes)
+      [method("Pools", name, [], executor, attributes), code]
+    end
+
+    defp bean_pool(name) do
+      bean = annotation("org.springframework.context.annotation.Bean")
+      pool(name, %{"annotations" => [bean]})
+    end
+
+    defp own_executor(name) do
+      [
+        component(name, Macro.underscore(name), %{
+          "interfaces" => ["org.springframework.core.task.TaskExecutor"]
+        }),
+        method(name, "execute", [@object])
+      ]
+    end
+
+    test "passes the executor that it names, and its decorator" do
+      own = {"Mine#execute/1", "before", @before, false}
+      decorated = {"Pools#decorate$fast/1", "before", @before, false}
+      elements = [own_executor("Mine"), component("Pools"), bean_pool("fast"), bean_pool("slow")]
+
+      assert async(elements, "mine") == {[own], []}
+      assert async(elements, "fast") == {[decorated], []}
+      # Such as Spring Boot's own.
+      assert async(elements, "applicationTaskExecutor") == {[], []}
+    end
+
+    test "without a name passes the only executor, or one of several" do
+      own = own_executor("Mine")
+      pools = [component("Pools"), bean_pool("fast")]
+      assert {[{"Mine#execute/1", _, _, false}], []} = async(own)
+      assert {[{"Pools#decorate$fast/1", _, _, false}], []} = async(pools)
+
+      assert {[{"Mine#execute/1", _, _, true}, {"Pools#decorate$fast/1", _, _, true}], []} =
+               async([own, pools])
+
+      default = [component("Pools"), bean_pool("fast"), bean_pool("taskExecutor")]
+      assert {[{"Pools#decorate$taskExecutor/1", _, _, false}], []} = async(default)
+
+      decorator =
+        component("Mark", nil, %{"interfaces" => ["org.springframework.core.task.TaskDecorator"]})
+
+      assert {[{"Mark#decorate/1", _, _, false}], []} =
+               async([decorator, method("Mark", "decorate", [@object], @object)])
+    end
+
+    test "takes what the AsyncConfigurer returns; its handler hears of a method without a result" do
+      handler = method("Pools", "handle", List.duplicate(@object, 3), "void")
+      nodes = [lambda(handler.key), %{"kind" => "return", "value" => %{"node" => 0}}]
+
+      elements = [
+        component("Pools", nil, %{
+          "interfaces" => [@scheduling <> "annotation.AsyncConfigurer"]
+        }),
+        pool("getAsyncExecutor"),
+        method("Pools", "getAsyncUncaughtExceptionHandler", [], @object, %{
+          "control_flow" => %{"nodes" => nodes}
+        }),
+        handler,
+        own_executor("Mine")
+      ]
+
+      decorated = {"Pools#decorate$getAsyncExecutor/1", "before", @before, false}
+
+      assert async(elements) ==
+               {[decorated, {"Pools#handle/3", "after_throwing", nil, false}], []}
+
+      assert async(elements, nil, "java.util.concurrent.Future") == {[decorated], []}
+    end
+  end
+
   test "the condition of an event listener runs before it, and may keep it from running" do
     {java, classes} = world(shop([]), [])
-    code = AnnotationCode.context(java, Proxied.find(java, classes))
+    code = AnnotationCode.context(java, Proxied.find(java, classes), fn _ -> :error end)
     listener = &%{method: java.by_id["Shop#get/1"], condition: &1}
 
     for {text, from} <- [
