@@ -271,13 +271,9 @@ defmodule SdmapJavaArchive.Endings do
     end)
   end
 
-  # The regions around a node, the innermost first. The handlers of one
-  # `try` stand in the order of the code.
-  defp around(i, flow) do
-    flow["regions"]
-    |> Enum.filter(&(i in &1["nodes"]))
-    |> Enum.sort_by(&{length(&1["nodes"]), &1["handler"]})
-  end
+  # The regions around a node, in the order in which Java looks for a
+  # handler.
+  defp around(i, flow), do: Enum.filter(flow["regions"], &(i in &1["nodes"]))
 
   # The nodes that the flow reaches from the start, a handler from any node
   # in its region: each call may throw.

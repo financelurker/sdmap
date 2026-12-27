@@ -144,4 +144,26 @@ class Endings {
     loops();
     b();
   }
+
+  void ignored() {
+    try {
+      if (p()) throw new Own();
+      a();
+    } catch (Own e) {
+      // nothing to do
+    } catch (RuntimeException e) {
+      b();
+    }
+    c();
+  }
+
+  void waits() {
+    try {
+      a();
+    } catch (Own e) {
+      while (true) {
+        b();
+      }
+    }
+  }
 }

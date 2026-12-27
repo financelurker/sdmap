@@ -114,4 +114,28 @@ class Switches {
   void a() {}
   void b() {}
   void c() {}
+
+  void textWithDefaultWithin(String s) {
+    switch (s) {
+      case "x": a(); break;
+      default: b(); break;
+      case "y": c();
+    }
+  }
+
+  void gap(int n) {
+    switch (n) {
+      case 1: a(); break;
+      case 3: b(); break;
+      default: c();
+    }
+  }
+
+  void gapOfThisFile(Color color) {
+    switch (color) {
+      case RED: a(); break;
+      case GREEN: b(); break;
+      default: c();
+    }
+  }
 }

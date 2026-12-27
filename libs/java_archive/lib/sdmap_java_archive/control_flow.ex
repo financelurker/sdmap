@@ -214,7 +214,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       real: real |> Enum.sort(),
       resolved: resolved,
       entry: entry,
-      incoming: incoming(succs, real, resolved, entry),
+      incoming: incoming(succs, real, resolved, entry, starts(handlers, block_at)),
       block_at: block_at,
       lines: lines,
       uses: uses
@@ -225,18 +225,23 @@ defmodule SdmapJavaArchive.ControlFlow do
   end
 
   # How many flows reach each real block: from the start and from the
-  # ways out of real blocks.
-  defp incoming(succs, real, resolved, entry) do
+  # ways out of real blocks. An exception is one more flow into a handler
+  # (`starts` has their blocks) that is the head of a loop.
+  defp incoming(succs, real, resolved, entry, starts) do
     targets =
       for {ways, i} <- Enum.with_index(succs),
           MapSet.member?(real, i),
           {t, _guard} <- ways,
           r = Map.get(resolved, t),
           r != nil,
-          do: r
+          do: {i, r}
 
-    Enum.frequencies([entry | targets])
+    heads = for {i, r} <- targets, i >= r, into: MapSet.new(), do: r
+    handled = for b <- starts, r = resolved[b], r in heads, uniq: true, do: r
+    Enum.frequencies([entry | handled] ++ Enum.map(targets, &elem(&1, 1)))
   end
+
+  defp starts(handlers, block_at), do: for({_, _, h, _} <- handlers, do: block_at[h])
 
   ## Checks
 
@@ -940,7 +945,7 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   # The nodes of the copies of each cleanup, where at least two have any.
   defp with_cleanups(graph, nodes, cleanups) do
-    numbered = for {{pc, _}, n} <- Enum.with_index(nodes), pc != nil, do: {pc, n}
+    numbered = nodes |> Enum.map(&elem(&1, 0)) |> numbered()
 
     cleanups =
       for ranges <- cleanups,
@@ -1169,24 +1174,53 @@ defmodule SdmapJavaArchive.ControlFlow do
   end
 
   defp regions(handlers, pcs, ctx) do
-    numbered = for {pc, n} <- Enum.with_index(pcs), pc != nil, do: {pc, n}
+    numbered = numbered(pcs)
+    key = fn {_, _, h, type} -> {h, type || "any"} end
+    ranges = Enum.group_by(handlers, key, fn {s, e, _, _} -> {s, e} end)
 
+    # In the order of the exception table, in which Java looks for a handler.
     handlers
-    |> Enum.group_by(fn {_, _, h, type} -> {h, type || "any"} end, fn {s, e, _, _} -> {s, e} end)
-    |> Enum.flat_map(fn {{h, type}, ranges} ->
+    |> Enum.map(key)
+    |> Enum.uniq()
+    |> Enum.flat_map(fn {h, type} = at ->
       case entry_of(ctx, Map.get(ctx.resolved, ctx.block_at[h])) do
         nil ->
           []
 
         handler ->
-          [%{"nodes" => covered(numbered, ranges), "handler" => handler, "exception" => type}]
+          nodes = covered(numbered, ranges[at])
+          [%{"nodes" => nodes, "handler" => handler, "exception" => type}]
       end
     end)
-    |> Enum.sort_by(&{&1["handler"], &1["exception"], &1["nodes"]})
   end
 
+  # The places of the nodes in the code, each with the number of its node.
+  defp numbered(pcs) do
+    numbered = for {pc, n} <- Enum.with_index(pcs), pc != nil, do: {pc, n}
+    numbered |> Enum.sort() |> List.to_tuple()
+  end
+
+  # The nodes in the ranges, looked up by their places.
   defp covered(numbered, ranges) do
-    for {pc, n} <- numbered, Enum.any?(ranges, fn {s, e} -> pc >= s and pc < e end), do: n
+    size = tuple_size(numbered)
+
+    for {start, stop} <- ranges,
+        i <- first(numbered, start, 0, size)..(first(numbered, stop, 0, size) - 1)//1 do
+      numbered |> elem(i) |> elem(1)
+    end
+    |> Enum.sort()
+    |> Enum.dedup()
+  end
+
+  # The first node at this place or after it, between two of them.
+  defp first(_numbered, _pc, low, low), do: low
+
+  defp first(numbered, pc, low, high) do
+    middle = div(low + high, 2)
+
+    if elem(elem(numbered, middle), 0) < pc,
+      do: first(numbered, pc, middle + 1, high),
+      else: first(numbered, pc, low, middle)
   end
 
   defp truncate(%{"nodes" => nodes} = graph) when length(nodes) <= @max_nodes, do: graph
