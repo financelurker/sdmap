@@ -2640,12 +2640,13 @@
   // SdmapWebmap.Activity.Aspects), outermost first, each with its label at
   // its top left: dashed, purple for code of the application, orange for
   // what a framework provides. The label shows where text does; the
-  // detail (phase and settings) follows it where there is room.
+  // detail (phase and settings) follows it where there is room. All frames
+  // come before all labels: Firefox paints the shapes between two texts as
+  // one picture, and one for each frame made zooming stutter.
   function drawRings(list, g, showText, pick) {
-    var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size, cw = metrics.char_width;
-    var last = null, same = 0;
+    var p = metrics.padding, last = null, same = 0;
     list.forEach(function (r) {
-      var b = r.box, kind = r.a[1] === "framework" ? " framework" : callbacksRing(r.a) ? " callbacks" : "";
+      var b = r.box, kind = ringKind(r.a);
       same = kind === last ? same + 1 : 0;
       last = kind;
       if (same < FILLS) {
@@ -2653,17 +2654,23 @@
         if (pick) rect.__pick = pick;
       }
       D.border(g, b[0], b[1], b[2], b[3], p, { "class": "act-aspect-border" + kind });
-      if (!showText) return;
-      var cols = Math.max(4, Math.floor((b[2] - 2 * p) / cw));
-      var text = ringText(r.a), before = ringBefore(r.a), after = ringAfter(r.a);
-      var base = lh - (lh - f) / 2;
-      D.text({ x: b[0] + p, y: b[1] + base, "class": "line act-aspect-label" + kind }, g, text, cols);
-      before.forEach(function (l, i) {
-        D.text({ x: b[0] + p, y: b[1] + (i + 1) * lh + base, "class": "line act-aspect-label" + kind }, g, l, cols);
-      });
-      after.forEach(function (l, i) {
-        D.text({ x: b[0] + p, y: b[1] + b[3] - aspectRing().bottom - (after.length - i) * lh + base, "class": "line act-aspect-label" + kind }, g, l, cols);
-      });
+    });
+    if (showText) list.forEach(function (r) { ringLabels(r, g); });
+  }
+
+  function ringKind(a) { return a[1] === "framework" ? " framework" : callbacksRing(a) ? " callbacks" : ""; }
+
+  function ringLabels(r, g) {
+    var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size, b = r.box, kind = ringKind(r.a);
+    var cols = Math.max(4, Math.floor((b[2] - 2 * p) / metrics.char_width));
+    var text = ringText(r.a), before = ringBefore(r.a), after = ringAfter(r.a);
+    var base = lh - (lh - f) / 2;
+    D.text({ x: b[0] + p, y: b[1] + base, "class": "line act-aspect-label" + kind }, g, text, cols);
+    before.forEach(function (l, i) {
+      D.text({ x: b[0] + p, y: b[1] + (i + 1) * lh + base, "class": "line act-aspect-label" + kind }, g, l, cols);
+    });
+    after.forEach(function (l, i) {
+      D.text({ x: b[0] + p, y: b[1] + b[3] - aspectRing().bottom - (after.length - i) * lh + base, "class": "line act-aspect-label" + kind }, g, l, cols);
     });
   }
 

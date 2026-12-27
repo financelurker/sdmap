@@ -123,11 +123,12 @@
         known = periods[key] = {
           length: dash.reduce(function (x, y) { return x + y; }, 0),
           fixed: style.vectorEffect === "non-scaling-stroke",
-          stroked: style.stroke !== "none"
+          stroke: style.stroke === "none" ? null : style.stroke,
+          width: parseFloat(style.strokeWidth) || 0
         };
         parent.removeChild(probe);
       }
-      return { q: known.fixed ? known.length / a.px : known.length, px: known.fixed ? a.px : 1, stroked: known.stroked };
+      return { q: known.fixed ? known.length / a.px : known.length, px: known.fixed ? a.px : 1, stroke: known.stroke, width: known.fixed ? known.width / a.px : known.width };
     }
 
     function copy(attrs) {
@@ -167,7 +168,7 @@
     // class "clipped" and its whole size as data-rect.
     function rect(parent, x, y, w, h, attrs, key) {
       var a = copy(attrs), cls = attrs["class"] || "", b = bounds(parent, x, y, w, h, cls);
-      var ar = area(parent), own = !!ar && Math.max(w, h) * ar.px > OWN_BORDER && period(parent, cls, ar).stroked;
+      var ar = area(parent), own = !!ar && Math.max(w, h) * ar.px > OWN_BORDER && period(parent, cls, ar).stroke;
       if (own) a.style = "stroke:none";
       if (b.clipped) {
         a["class"] = cls + " clipped";
@@ -181,7 +182,7 @@
 
     // From this many pixels on, the longer side of a rect on screen, its
     // border is drawn as lines of its own.
-    var OWN_BORDER = 500;
+    var OWN_BORDER = 100;
 
     // The border of a rect with corners of radius `r`, as four lines and
     // the corners, those in the drawn area. Software rendering paints and
@@ -196,9 +197,8 @@
       side["class"] += " side";
       side.style = "fill:none;pointer-events:none";
       var corner = copy(side);
-      // Without dashes the lines reach a little into the corners, so that no
-      // gap shows between them.
-      if (a && !period(parent, side["class"], a).q) side.style += ";stroke-linecap:square";
+      var solid = a && period(parent, side["class"], a);
+      if (solid && solid.q) solid = null;
       [
         [x + r, y, x1 - r, y, across, x1, y + r, x1 - r, y],
         [x1, y + r, x1, y1 - r, down, x1 - r, y1, x1 - r, y1 - r],
@@ -206,7 +206,8 @@
         [x, y1 - r, x, y + r, down, x + r, y, x, y]
       ].forEach(function (l) {
         if (!a || visible(Math.min(l[0], l[2]), Math.min(l[1], l[3]), Math.abs(l[2] - l[0]), Math.abs(l[3] - l[1]), a)) {
-          poly("line", parent, l.slice(0, 4), side, undefined, at);
+          if (solid) bar(parent, l, solid);
+          else poly("line", parent, l.slice(0, 4), side, undefined, at);
         }
         at += l[4];
         if (r > 0 && (!a || visible(l[7], l[8], r, r, a))) {
@@ -216,6 +217,17 @@
         }
         at += arc;
       });
+    }
+
+    // A level or upright line without dashes as a filled rect, which reaches
+    // half its width into the corners, so that no gap shows there. Firefox
+    // hands such a rect to the graphics card (or its software) as it is, and
+    // a line as a picture.
+    function bar(parent, l, line) {
+      var h = line.width / 2;
+      var x = Math.min(l[0], l[2]) - h, y = Math.min(l[1], l[3]) - h;
+      var b = bounds(parent, x, y, Math.abs(l[2] - l[0]) + 2 * h, Math.abs(l[3] - l[1]) + 2 * h, "side");
+      el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, "class": "side", style: "stroke:none;pointer-events:none;fill:" + line.stroke }, parent);
     }
 
     // Where the dashes of a line start that goes on one of length `len`.

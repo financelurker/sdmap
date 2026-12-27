@@ -127,7 +127,9 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .lifeline.selected { stroke: #0969da; stroke-width: 2; }
 #uml .flow-msg, #uml-deep .flow-msg { stroke: #334155; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 /* A wide line under a message, so that a click hits it easily. */
-#uml .flow-hit, #uml-deep .flow-hit { stroke: transparent; stroke-width: 10; vector-effect: non-scaling-stroke; }
+/* A line that only catches clicks is hidden: Firefox paints transparent ones. */
+#uml .flow-hit, #uml-deep .flow-hit { stroke: transparent; stroke-width: 10; vector-effect: non-scaling-stroke; visibility: hidden; }
+#uml:not(.moving) .flow-hit, #uml-deep.hit .flow-hit, #uml:not(.moving) .edge-hit { pointer-events: stroke; }
 #uml .marker-flow { fill: #334155; }
 #uml .flow-ref, #uml-deep .flow-ref { fill: #fff; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml .flow-ref-tag, #uml-deep .flow-ref-tag { fill: #f1f5f9; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -298,7 +300,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .edge.event { stroke: #8250df; }
 #uml .edge.bundle { stroke: #57606a; stroke-width: 2.5; }
 #uml .edge.selected { stroke: #0969da; stroke-width: 3; }
-#uml .edge-hit { fill: none; stroke: transparent; stroke-width: 10; vector-effect: non-scaling-stroke; cursor: pointer; }
+#uml .edge-hit { fill: none; stroke: transparent; stroke-width: 10; vector-effect: non-scaling-stroke; cursor: pointer; visibility: hidden; }
 #uml .marker-delegation { fill: #57606a; }
 #uml .marker-event { fill: #8250df; }
 #uml .port .port-note { fill: #6e7781; }
