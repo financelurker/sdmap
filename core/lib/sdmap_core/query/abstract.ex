@@ -26,8 +26,12 @@ defmodule SdmapCore.Query.Abstract do
     * `while`: the contracts of earlier uses that may still run when it
       does, since the method starts them in parallel and has not waited for
       them yet (`SdmapReach.Concurrent`; at most five, then `"…"`);
-    * `at` and `parallel`: the node of the method it stands at (`nil` if
-      unknown), and whether it may still run when the method goes on from
+    * `path`: the methods on the way to it, from the one that uses it (or
+      the code that starts the chain) on, each with the `nodes` where it goes
+      on to the next, or uses the contract (`[]` if unknown), and the
+      `condition` of these. Where only the run decides whether code round a
+      call lets it run, an entry without a `method` has that condition;
+    * `parallel`: whether it may still run when the method goes on from
       there.
 
   Reading a stored contract is a use too, though the plain chain does not
@@ -142,7 +146,7 @@ defmodule SdmapCore.Query.Abstract do
           after: use.after,
           then: use.then,
           while: use.while,
-          at: use.at,
+          path: use.path,
           parallel: use.parallel
         })
 
@@ -193,7 +197,7 @@ defmodule SdmapCore.Query.Abstract do
         after: [],
         then: nil,
         while: [],
-        at: nil,
+        path: [],
         parallel: false,
         end: nil,
         calls: []
@@ -227,7 +231,7 @@ defmodule SdmapCore.Query.Abstract do
           after: Map.get(names, item.pos, []),
           then: followed(prior, item, code),
           while: open |> beside(parallel, item) |> Enum.map(& &1.contract) |> cut(),
-          at: if(is_integer(item.pos), do: item.pos),
+          path: item.path,
           parallel: item.open
         }
 
@@ -426,9 +430,14 @@ defmodule SdmapCore.Query.Abstract do
       :possible ->
         done = elem(state, 0)
         state = walk.({link, code, place}, put_elem(state, 0, []))
-        may = Enum.map(elem(state, 0), &%{&1 | condition: combine(may(link), &1.condition)})
+        may = Enum.map(elem(state, 0), &may(&1, may(link)))
         put_elem(state, 0, may ++ done)
     end
+  end
+
+  defp may(%{path: [first | path]} = use, may) do
+    may? = %{method: nil, nodes: [], condition: may}
+    %{use | condition: combine(may, use.condition), path: [first, may? | path]}
   end
 
   # When a step runs that what intercepts it may keep from running, or
@@ -448,9 +457,17 @@ defmodule SdmapCore.Query.Abstract do
       {key, nodes} = nodes(link, place, target, code, access)
       pos = first(nodes)
       visited = {MapSet.put(visited, target.id), known}
-      {below, {visited, known}} = walk(target, Flow.condition(code.flow, nodes), access, visited)
+      condition = Flow.condition(code.flow, nodes)
+      place = %{method: method, nodes: nodes, condition: condition}
+      {below, {visited, known}} = walk(target, condition, access, visited)
       open = async? or Concurrent.starts?(code.parallel, key)
-      below = Enum.map(below, &%{&1 | pos: pos, open: &1.open or open, code: target.id})
+
+      below =
+        for use <- below do
+          path = [place | use.path]
+          %{use | pos: pos, open: use.open or open, code: target.id, path: path}
+        end
+
       # A call of a gRPC stub makes the request it stands for.
       internal =
         if below == [] and SdmapReach.stub_address(method, target.key, target) == nil,
@@ -462,26 +479,31 @@ defmodule SdmapCore.Query.Abstract do
   end
 
   defp direct_use(method, %{flow: flow}, link, contract, prefix) do
-    nodes =
+    lines =
       case link.attributes["lines"] do
-        lines when is_list(lines) ->
-          lines |> Enum.flat_map(&Flow.calls_at(flow, &1)) |> Enum.sort()
-
-        _ ->
-          []
+        lines when is_list(lines) -> Enum.map(lines, &Flow.calls_at(flow, &1))
+        _ -> []
       end
+
+    nodes = lines |> List.flatten() |> Enum.sort()
+    condition = use_condition(link, method, flow, nodes)
 
     %{
       link: link,
       via: method,
       contract: contract,
-      condition: combine(prefix, use_condition(link, method, flow, nodes)),
+      condition: combine(prefix, condition),
+      # One use for each line: of its calls, the last has the conditions of
+      # those before it.
+      path: [%{method: method, nodes: last_calls(lines), condition: condition}],
       pos: first(nodes),
       behind: false,
       open: false,
       code: contract.id
     }
   end
+
+  defp last_calls(lines), do: for([_ | _] = calls <- lines, uniq: true, do: List.last(calls))
 
   # A use found at calls has their condition. Reading, writing or requiring
   # a contract without lines belongs to the method as a whole (a
@@ -536,12 +558,20 @@ defmodule SdmapCore.Query.Abstract do
 
       true ->
         {key, nodes} = nodes(link, place, target, code, access)
-        inner = combine(prefix, Flow.condition(code.flow, nodes))
+        condition = Flow.condition(code.flow, nodes)
+        place = %{method: method, nodes: nodes, condition: condition}
+        inner = combine(prefix, condition)
         {below, state} = walk(target, inner, access, {MapSet.put(visited, target.id), known})
         pos = first(nodes)
         open = async? or Concurrent.starts?(code.parallel, key)
         waited = Concurrent.ends(code.parallel, pos) != nil
-        below = Enum.map(below, &%{&1 | pos: pos, open: (&1.open or open) and not waited})
+
+        below =
+          for use <- below do
+            open = (use.open or open) and not waited
+            %{use | pos: pos, open: open, path: [place | use.path]}
+          end
+
         {Enum.reverse(below, acc), state}
     end
   end

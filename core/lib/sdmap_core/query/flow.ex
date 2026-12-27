@@ -27,7 +27,7 @@ defmodule SdmapCore.Query.Flow do
   are lookups. A missing, truncated or inconsistent graph gives `nil`: unknown.
   """
 
-  alias SdmapReach.{Dominators, Order}
+  alias SdmapReach.{Dominators, Order, Words}
 
   @typedoc """
   When a node runs: always, under these conditions (outermost first), or
@@ -560,33 +560,13 @@ defmodule SdmapCore.Query.Flow do
     end
   end
 
-  # A condition the analyzer could not name: still told apart by its line
-  # and its branch, since the guard "true" is the `then` part.
-  defp guard_text(%{"computed" => true, "line" => line}, "true"),
-    do: "if the condition on line #{line} holds"
-
-  defp guard_text(%{"computed" => true, "line" => line}, "false"),
-    do: "if the condition on line #{line} fails"
-
-  defp guard_text(%{"computed" => true, "line" => line}, "default"),
-    do: "if the value on line #{line} is none of the cases"
-
-  defp guard_text(%{"computed" => true, "line" => line}, "case " <> values),
-    do: "if the value on line #{line} is #{values}"
-
-  defp guard_text(%{"condition" => c}, "true") when is_binary(c), do: "if #{c}"
-  defp guard_text(%{"condition" => c}, "false") when is_binary(c), do: "if not (#{c})"
-
-  defp guard_text(%{"condition" => c}, "default") when is_binary(c),
-    do: "if #{c} is none of the cases"
-
-  defp guard_text(%{"condition" => c}, "case " <> values) when is_binary(c),
-    do: "if #{c} is #{values}"
-
-  defp guard_text(%{"line" => line}, _guard) when is_integer(line),
-    do: "under a condition (line #{line})"
-
-  defp guard_text(_node, _guard), do: "under a condition"
+  defp guard_text(node, guard) do
+    case {Words.guard(node, guard), node["line"]} do
+      {nil, line} when is_integer(line) -> "under a condition (line #{line})"
+      {nil, _line} -> "under a condition"
+      {text, _line} -> "if #{text}"
+    end
+  end
 
   defp handler_condition(g, t) do
     with %{} = region <- g.handlers[t],

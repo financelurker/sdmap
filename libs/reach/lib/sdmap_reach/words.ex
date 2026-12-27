@@ -1,0 +1,157 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapReach.Words do
+  @moduledoc """
+  The conditions of a control flow in words, for people: those of its
+  blocks (`SdmapReach.Blocks`) and the ways of its decisions.
+  """
+
+  alias SdmapReach.Condition
+
+  # How many decisions the text of a condition names.
+  @words 4
+
+  @doc """
+  A condition of a block in words, for the `nodes` of its flow: what has to
+  hold, such as `a() or b()`, with `…` for what is more than
+  #{@words} decisions. `nil` if the condition has too many decisions.
+  """
+  @spec text(Condition.t(), [map()]) :: String.t() | nil
+  def text(:unknown, _nodes), do: nil
+  def text(true, _nodes), do: "always"
+
+  def text(condition, nodes) do
+    {text, _kind, _left} = words(condition, List.to_tuple(nodes), @words)
+    text
+  end
+
+  # With whether `and` or `or` joins it, and how many decisions may follow.
+  defp words(_condition, _nodes, 0), do: {"…", nil, 0}
+
+  defp words({{_place, unit}, all, _size, ways}, nodes, left) do
+    groups =
+      ways
+      |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
+      |> Enum.map(fn {c, on} -> {c, {unit, on, all}} end)
+      |> Enum.sort_by(fn {c, {_, on, _}} -> {c != true, on} end)
+
+    never? = map_size(ways) < tuple_size(all)
+
+    case groups do
+      [{true, on}] ->
+        Tuple.insert_at(literals(on, nodes), 2, left - 1)
+
+      [{c, on}] ->
+        {text, kind, left} = words(c, nodes, left - 1)
+        {both(literals(on, nodes), {text, kind}), :and, left}
+
+      # What holds on some ways anyway needs no "or not" for the others.
+      [{true, on}, {c, _others}] when not never? ->
+        {text, kind, left} = words(c, nodes, left - 1)
+        {either(literals(on, nodes), {text, kind}), :or, left}
+
+      _ ->
+        Enum.reduce(groups, {nil, :or, left - 1}, &one_more(&1, &2, nodes))
+    end
+  end
+
+  defp one_more({condition, on}, {text, _kind, left}, nodes) do
+    {part, left} = way(condition, literals(on, nodes), nodes, left)
+    {if(text, do: either({text, :or}, part), else: elem(part, 0)), :or, left}
+  end
+
+  defp way(true, first, _nodes, left), do: {first, left}
+
+  defp way(condition, first, nodes, left) do
+    {text, kind, left} = words(condition, nodes, left)
+    {{both(first, {text, kind}), :and}, left}
+  end
+
+  defp both(a, b), do: "#{within(a, :or)} and #{within(b, :or)}"
+  defp either(a, b), do: "#{within(a, :and)} or #{within(b, :and)}"
+
+  defp within({text, kind}, kind), do: "(#{text})"
+  defp within({text, _kind}, _other), do: text
+
+  # Of many cases, those that are left out.
+  defp literals({unit, ways, all}, nodes) do
+    others = Tuple.to_list(all) -- ways
+
+    if length(ways) > 2 and length(others) in 1..2 and not Enum.any?(others, &(&1 == "default")) do
+      {text, _kind} = literals({unit, others, {}}, nodes)
+      {"not (#{text})", nil}
+    else
+      texts = ways |> Enum.sort() |> Enum.map(&literal(unit, &1, nodes)) |> Enum.uniq()
+      {shown, more} = Enum.split(texts, @words)
+      shown = if more == [], do: shown, else: shown ++ ["…"]
+      {Enum.join(shown, " or "), if(match?([_], texts), do: nil, else: :or)}
+    end
+  end
+
+  defp literal(_unit, {:caught, names, _handler}, _nodes),
+    do: "#{caught(names)} is thrown"
+
+  defp literal(_unit, :next, _nodes), do: "no exception is thrown"
+  defp literal(_unit, {:left, _to, true}, _nodes), do: "no exception is thrown"
+
+  defp literal(_unit, {:left, _to, condition}, nodes),
+    do: text(condition, Tuple.to_list(nodes)) || "it goes on there"
+
+  defp literal(unit, guard, nodes) do
+    node = elem(nodes, unit)
+
+    case {guard(node, guard), node["line"]} do
+      {nil, line} when is_integer(line) -> "a condition on line #{line} holds"
+      {nil, _line} -> "a condition holds"
+      {text, _line} -> text
+    end
+  end
+
+  @doc "The exceptions that a `catch` names in words; `any` is any."
+  @spec caught([String.t()]) :: String.t()
+  def caught(names),
+    do: if("any" in names, do: "an exception", else: Enum.join(names, " or "))
+
+  @doc """
+  What holds where the decision `node` goes the way `guard`, such as
+  `not (order == null)`, or `more()` for a `!more()` that does not hold. A
+  condition the analyzer could not name is still told apart by its line and
+  its way; `nil` if it has no line either.
+
+      iex> SdmapReach.Words.guard(%{"condition" => "!more()"}, "false")
+      "more()"
+      iex> SdmapReach.Words.guard(%{"condition" => "order == null"}, "false")
+      "not (order == null)"
+  """
+  @spec guard(map(), String.t()) :: String.t() | nil
+  def guard(%{"computed" => true, "line" => line}, guard) do
+    case guard do
+      "true" -> "the condition on line #{line} holds"
+      "false" -> "the condition on line #{line} fails"
+      "default" -> "the value on line #{line} is none of the cases"
+      "case " <> values -> "the value on line #{line} is #{values}"
+      _ -> nil
+    end
+  end
+
+  def guard(%{"condition" => condition}, guard) when is_binary(condition) do
+    case guard do
+      "true" -> condition
+      "false" -> negated(condition)
+      "default" -> "#{condition} is none of the cases"
+      "case " <> values -> "#{condition} is #{values}"
+      _ -> nil
+    end
+  end
+
+  def guard(_node, _guard), do: nil
+
+  # Only of one name or call: in `!a == b` the `!` is not all there is.
+  defp negated(condition) do
+    case Regex.run(~r/^!([\w.$]+(?:\([^()]*\))?)$/u, condition) do
+      [_, positive | _] -> positive
+      nil -> "not (#{condition})"
+    end
+  end
+end

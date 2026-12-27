@@ -410,8 +410,12 @@ beans), the diagram draws the chain of `query chain` in that view: the
 beans and the channels, tables and outside services they use are the
 lifelines, the uses of contracts are the messages (a request answered by
 the bean that serves it, a message through its channel to each listener),
-a use under a condition stands in `opt` (or with its opposite in `alt`),
-and the calls that reach no contract are notes over the bean. What a method
+and the calls that reach no contract are notes over the bean. The uses
+stand in the blocks of the code: `opt` and `alt` for its branches, `loop`
+with the condition of the loop, `critical` with an `option` for each
+exception that the code catches, and a note where a branch ends the method
+or leaves a loop. What a method that is called again does is drawn again if
+it is short, else a note says `as above`. What a method
 starts in parallel stands in `par` beside what it does meanwhile, up to
 where it waits. There,
 `--depth` is how many contracts the diagram follows further. In a view

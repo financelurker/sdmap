@@ -36,7 +36,7 @@ defmodule SdmapCli.Diagram do
 
   alias SdmapCli.Diagram.Abstract
   alias SdmapCore.Query
-  alias SdmapCore.Query.Index
+  alias SdmapCore.Query.{Dispatched, Index}
   alias SdmapSdk.Element
   alias SdmapUml.{Mermaid, Sequence, Signature, Structure}
 
@@ -197,7 +197,7 @@ defmodule SdmapCli.Diagram do
               SdmapUml.Prepare.builders(elements),
               Sequence.aspects(elements, links, built.call_targets)}
            end,
-           abstract: &direct_abstract(config, elements, links, &1),
+           abstract: &direct_abstract(config, built, &1),
            structures: fn -> direct_structures(elements, links) end
          }}
       end
@@ -250,7 +250,7 @@ defmodule SdmapCli.Diagram do
   defp method_named?(method, name),
     do: name in [method.name, method.name |> String.split("(", parts: 2) |> hd()]
 
-  defp direct_abstract(config, elements, links, view_name) do
+  defp direct_abstract(config, %{elements: elements, links: links} = built, view_name) do
     views = SdmapCore.Build.views(config.views, elements, links)
 
     with {:ok, view} <- SdmapCli.View.select(views, view_name) do
@@ -263,7 +263,8 @@ defmodule SdmapCli.Diagram do
         {:ok,
          %{
            elements: elements,
-           links: links,
+           # With what the dispatched calls reach, as the query index has it.
+           links: Dispatched.mark(links, built.call_targets),
            owner: &Map.get(by_id, Map.get(shadows, &1, &1))
          }}
       end
