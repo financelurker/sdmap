@@ -116,4 +116,32 @@ defmodule SdmapBeamAnalyzer.ConnectorTest do
     assert Connector.validate_options(%{"path" => "rel", "x" => 1}) ==
              {:error, [{"/x", "is not an option of the otp_release connector"}]}
   end
+
+  describe "detect/1" do
+    defp build(dir, env, name) do
+      release = Path.join([dir, "_build", env, "rel", name])
+      File.mkdir_p!(Path.join(release, "releases"))
+      File.write!(Path.join(release, "releases/start_erl.data"), "17.1.3 0.1.0")
+    end
+
+    test "finds the release built in the folder, of prod first", %{tmp_dir: dir} do
+      assert Connector.detect(dir) == :none
+
+      build(dir, "dev", "greeter")
+
+      assert Connector.detect(dir) ==
+               {:ok, %{name: "greeter", options: %{"path" => "_build/dev/rel/greeter"}}}
+
+      build(dir, "prod", "shop")
+
+      assert Connector.detect(dir) ==
+               {:ok, %{name: "shop", options: %{"path" => "_build/prod/rel/shop"}}}
+    end
+
+    test "follows no symbolic links", %{tmp_dir: dir} do
+      build(Path.join(dir, "elsewhere"), "prod", "shop")
+      File.ln_s!(Path.join(dir, "elsewhere/_build"), Path.join(dir, "_build"))
+      assert Connector.detect(dir) == :none
+    end
+  end
 end

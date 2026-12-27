@@ -2,12 +2,13 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sdmap.io/spec/schemas/0.1/user_config.schema.json",
   "title": "SDMap user configuration",
-  "description": "The settings of one user of SDMap: the projects SDMap knows and where their folders are. Not an input of a build. Spec version 0.1.0.",
+  "description": "The settings of one user of SDMap: how SDMap runs, and the projects it knows and where their folders are. Not an input of a build. Spec version 0.1.0.",
   "type": "object",
   "required": ["config_version"],
   "additionalProperties": false,
   "properties": {
     "config_version": {"const": "0.1.0"},
+    "engine": {"enum": ["podman", "docker", "native"]},
     "projects": {
       "type": "array",
       "items": {"$ref": "#/$defs/project"}

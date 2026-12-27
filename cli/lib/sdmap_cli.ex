@@ -309,6 +309,8 @@ defmodule SdmapCli do
   def strict("query"), do: SdmapCli.Query.options()
   def strict("server"), do: SdmapCli.Server.options()
   def strict("clean"), do: [config: :string]
+  def strict("add"), do: [name: :string, source: :keep]
+  def strict("init"), do: [engine: :string]
   def strict("acquire"), do: [config: :string, verbose: :boolean, details: :boolean]
 
   def strict(_build_or_run),
@@ -412,6 +414,23 @@ defmodule SdmapCli do
     end
   end
 
+  defp parse(["add" | rest]) do
+    case OptionParser.parse(rest, strict: strict("add")) do
+      {opts, [], []} -> {:ok, "add", opts}
+      {opts, [path], []} -> {:ok, "add", [{:path, path} | opts]}
+      {_opts, _args, [{option, _} | _]} -> {:error, "unknown option #{option}"}
+      {_opts, [_, arg | _], []} -> {:error, "add takes one folder: #{arg}"}
+    end
+  end
+
+  defp parse(["init" | rest]) do
+    case OptionParser.parse(rest, strict: strict("init")) do
+      {opts, [], []} -> {:ok, "init", opts}
+      {_opts, _args, [{option, _} | _]} -> {:error, "unknown option #{option}"}
+      {_opts, [arg | _], []} -> {:error, "init takes no arguments: #{arg}"}
+    end
+  end
+
   defp parse(["clean" | rest]) do
     case OptionParser.parse(rest, strict: strict("clean")) do
       {opts, [], []} -> {:ok, "clean", opts}
@@ -475,6 +494,20 @@ defmodule SdmapCli do
     2
   end
 
+  defp command("add", opts) do
+    {code, out} =
+      SdmapCli.Setup.add(Keyword.get(opts, :path, "."), opts, plugins(), File.cwd!())
+
+    IO.write(if(code == 0, do: :stdio, else: :stderr), out)
+    code
+  end
+
+  defp command("init", opts) do
+    {code, out} = SdmapCli.Setup.init(opts[:engine], if(Help.tty?(:stdio), do: &answer/1))
+    IO.write(if(code == 0, do: :stdio, else: :stderr), out)
+    code
+  end
+
   defp command("version", _opts) do
     IO.puts(
       "sdmap #{version()} (specification #{SdmapSpec.version()}, SDK #{SdmapSdk.version()})"
@@ -530,6 +563,13 @@ defmodule SdmapCli do
     end
 
     code
+  end
+
+  defp answer(question) do
+    case IO.gets(question) do
+      text when is_binary(text) -> text
+      _eof_or_error -> ""
+    end
   end
 
   defp config_path(opts), do: Keyword.fetch!(opts, :config)

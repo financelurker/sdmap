@@ -98,6 +98,7 @@ folders lists the projects it knows in a user configuration, which follows
 ```json
 {
   "config_version": "0.1.0",
+  "engine": "podman",
   "projects": [
     {"name": "petclinic", "path": "/home/dev/src/spring-petclinic"},
     {"name": "shop", "path": "/home/dev/src/shop"}
@@ -107,6 +108,7 @@ folders lists the projects it knows in a user configuration, which follows
 
 | Member | Meaning |
 |---|---|
+| `engine` | Optional: how the user runs the implementation: `podman` or `docker` for its container image, `native` for a program installed on the machine. |
 | `projects` | Optional. Each project's `name` (lowercase letters, digits and `-`, starting with a letter or digit) and the absolute `path` of its folder, sorted by `name`; no two projects have the same folder. |
 
 The user configuration describes one user's machine. It is not an input of a

@@ -77,6 +77,43 @@ defmodule SdmapBeamAnalyzer.Connector do
     if errors ++ unknown == [], do: :ok, else: {:error, errors ++ unknown}
   end
 
+  @doc """
+  A release that `mix release` or `rebar3 release` built in the folder,
+  `_build/<environment>/rel/<name>`, named by its release; of several, the
+  one of the environment `prod` comes first, then by environment and name.
+  """
+  @impl true
+  def detect(root) do
+    built =
+      for env <- folders(Path.join(root, "_build")),
+          name <- folders(Path.join([root, "_build", env, "rel"])),
+          release = Path.join([root, "_build", env, "rel", name]),
+          match?({:ok, %File.Stat{type: :directory}}, File.lstat(Path.join(release, "releases"))),
+          match?(
+            {:ok, %File.Stat{type: :regular}},
+            File.lstat(Path.join(release, "releases/start_erl.data"))
+          ),
+          do: {env, name}
+
+    case Enum.sort_by(built, fn {env, name} -> {env != "prod", env, name} end) do
+      [{env, name} | _] -> {:ok, %{name: name, options: %{"path" => "_build/#{env}/rel/#{name}"}}}
+      [] -> :none
+    end
+  end
+
+  # The folders in the folder `dir`, sorted; none if `dir` or they are
+  # symbolic links.
+  defp folders(dir) do
+    with {:ok, %File.Stat{type: :directory}} <- File.lstat(dir),
+         {:ok, names} <- File.ls(dir) do
+      names
+      |> Enum.filter(&match?({:ok, %File.Stat{type: :directory}}, File.lstat(Path.join(dir, &1))))
+      |> Enum.sort()
+    else
+      _ -> []
+    end
+  end
+
   @impl true
   def acquire(source) do
     path = source.options["path"]

@@ -103,6 +103,21 @@ defmodule SdmapMavenAnalyzer.Connector do
   defp option_error({"repository", _}), do: [{"/repository", "must be a non-empty string"}]
   defp option_error({key, _}), do: [{"/" <> key, "is not an option of the maven connector"}]
 
+  @doc """
+  A Maven project: `pom.xml` in the folder, named by its `artifactId`. The
+  source reads the whole project from the folder (`path` `.`).
+  """
+  @impl true
+  def detect(root) do
+    with {:ok, bytes} <- read_pom(root, "pom.xml"),
+         {:ok, %{artifact: artifact}} when is_binary(artifact) and artifact != "" <-
+           SdmapMaven.Pom.parse(bytes) do
+      {:ok, %{name: artifact, options: %{"path" => "."}}}
+    else
+      _ -> :none
+    end
+  end
+
   @impl true
   def acquire(source) do
     path = source.options["path"]

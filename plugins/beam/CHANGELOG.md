@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The connector finds a release built in a folder, in
+  `_build/<environment>/rel/<name>` (`detect/1`), which `sdmap add` uses.
 - The connector `otp_release` delivers the release's configuration too,
   `releases/<version>/sys.config` and `releases/<version>/runtime.exs`,
   for the `beam_io` analyzer to read its configuration keys.
