@@ -7,6 +7,7 @@ defmodule SdmapJavaFlowTest do
 
   import StreamData, only: [shuffle: 1]
 
+  alias SdmapJavaFlow.Classes
   alias SdmapSdk.Element
 
   @p "io.sdmap.flow."
@@ -16,12 +17,10 @@ defmodule SdmapJavaFlowTest do
 
   # The classes and methods among the elements, as an analyzer indexes them.
   defp index(elements) do
-    methods = for %{type: "function"} = m <- elements, do: m
-
-    %{
-      types: for(%{type: "unit"} = c <- elements, into: %{}, do: {c.key, c}),
-      methods_of: methods |> Enum.sort_by(& &1.key) |> Enum.group_by(& &1.parent)
-    }
+    Classes.index(
+      Enum.filter(elements, &(&1.type == "unit")),
+      Enum.filter(elements, &(&1.type == "function"))
+    )
   end
 
   defp class(name, attributes \\ %{}, source \\ "app") do

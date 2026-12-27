@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A field of `this` that a class above declares and this one hides
   (`super.orders`) is that of the class above.
+- `SdmapJavaFlow.Classes.t/0` has the methods by class and key, too
+  (`method_by_key`), so that `method/2` is a lookup.
+  `SdmapJavaFlow.Classes.index_methods/1` gives both parts.
 - `SdmapJavaFlow.Reaching.parameters/4` also returns the nodes that make
   the call, by method.
 - `SdmapJavaFlow.Texts` tells the objects of a field apart by their type:

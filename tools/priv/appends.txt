@@ -1,0 +1,66 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+#
+# The lists that code still grows at their end in a loop: file, variable
+# and how often. `mix sdmap.check.appends` compares them (see
+# SdmapTools.Appends). The numbers may only go down.
+#
+# These grow with the input, but by files or warnings, not by elements.
+plugins/beam/lib/sdmap_beam_analyzer/connector.ex acc 1
+plugins/html/lib/sdmap_html_analyzer/analyzer.ex warnings 1
+plugins/maven/lib/sdmap_maven_analyzer/connector.ex acc 1
+sdk/lib/sdmap_sdk/ui.ex warnings 2
+#
+# These stay short: they hold what is in one method, class, table, page or
+# diagram, or the steps of one query, which have a bound.
+cli/lib/sdmap_cli/diagram.ex queue 1
+cli/lib/sdmap_cli/help.ex current 1
+cli/lib/sdmap_cli/help.ex prev 1
+core/lib/sdmap_core/query.ex acc 1
+core/lib/sdmap_core/query/impact.ex acc 1
+core/lib/sdmap_core/query/impact.ex inner 3
+core/lib/sdmap_core/query/information.ex acc 1
+core/lib/sdmap_core/query/scan.ex acc 1
+libs/beam/lib/sdmap_beam/term_text.ex chars 1
+libs/beam/lib/sdmap_beam/words.ex words 1
+libs/cypher/lib/sdmap_cypher/model.ex path 1
+libs/java_archive/lib/sdmap_java_archive/control_flow.ex &1 1
+libs/java_archive/lib/sdmap_java_archive/creation.ex &1 1
+libs/java_archive/lib/sdmap_java_archive/creation/roles.ex acc 1
+libs/reach/lib/sdmap_reach/concurrent.ex a 1
+libs/reach/lib/sdmap_reach/dispatch.ex rest 2
+libs/uml/lib/sdmap_uml/build.ex name 1
+libs/uml/lib/sdmap_uml/build.ex path 1
+libs/uml/lib/sdmap_uml/data_model.ex js 1
+libs/uml/lib/sdmap_uml/data_model.ex q 1
+libs/uml/lib/sdmap_uml/data_model.ex rest 1
+libs/uml/lib/sdmap_uml/layout.ex acc 1
+libs/uml/lib/sdmap_uml/layout.ex seps 1
+libs/uml/lib/sdmap_uml/prepare.ex acc 1
+libs/uml/lib/sdmap_uml/sequence.ex inner 1
+libs/uml/lib/sdmap_uml/structure/layout.ex &1 3
+libs/uml/lib/sdmap_uml/structure/layout.ex chains 1
+plugins/beam_io/lib/sdmap_beam_io/runtime_config.ex &1 1
+plugins/grpc_java/lib/sdmap_grpc_java/code.ex pending 1
+plugins/grpc_java/lib/sdmap_grpc_java/code.ex rest 1
+plugins/html/lib/sdmap_html_analyzer/analyzer.ex conflicts 2
+plugins/html/lib/sdmap_html_analyzer/page.ex &1 2
+plugins/jar/lib/sdmap_jar/handed.ex gained 1
+plugins/java_io/lib/sdmap_java_io/cli.ex words 1
+plugins/jpa/lib/sdmap_jpa/callbacks.ex acc 1
+plugins/jpa/lib/sdmap_jpa/hbm_mapping.ex diagnostics 1
+plugins/jpa/lib/sdmap_jpa/orm_xml.ex diagnostics 1
+plugins/maven/lib/sdmap_maven_analyzer/connector.ex parts 1
+plugins/maven/lib/sdmap_maven_analyzer/connector.ex warnings 1
+plugins/spring/lib/sdmap_spring/aspects.ex &1 1
+plugins/spring/lib/sdmap_spring/built_objects.ex before 1
+plugins/spring/lib/sdmap_spring/daos.ex &1 1
+plugins/spring/lib/sdmap_spring/derived_queries.ex acc 1
+plugins/spring/lib/sdmap_spring/injection.ex &1 1
+plugins/spring/lib/sdmap_spring/security_rules.ex acc 1
+plugins/webmap/lib/sdmap_webmap/activity.ex &1 4
+plugins/webmap/lib/sdmap_webmap/activity.ex acc 1
+plugins/webmap/lib/sdmap_webmap/activity.ex refs 1
+sdk/lib/sdmap_sdk/steps.ex steps 1
+sdk/lib/sdmap_sdk/ui.ex conflicts 1
+tools/lib/sdmap_tools/affected.ex rest 1
