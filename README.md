@@ -73,23 +73,21 @@ docker run --rm -v "$PWD":/work sdmap query impact 'POST /orders'
 <details>
 <summary><b>Map your own application</b></summary>
 
-Build your project, then write `sdmap.json` in its root folder with the path
-of the JAR:
+Build your project, load the [shell function](docs/installation.md#shell-function),
+which runs the container for you, and make the project folder a project of
+SDMap:
 
-```json
-{
-  "config_version": "0.1.0",
-  "name": "My app",
-  "snapshot": "sdmap/snapshot",
-  "sources": [
-    {"id": "app", "type": "jar", "mode": "refreshed", "options": {"path": "target/my-app.jar"}}
-  ],
-  "outputs": [{"type": "webmap", "path": "sdmap/map"}]
-}
+```sh
+source cli/shell/sdmap.sh   # in this repository; or link it into ~/.bashrc.d
+cd ~/src/my-app
+sdmap add                   # finds pom.xml or a built OTP release
+sdmap run                   # from this folder or any below it
 ```
 
-Run the same `docker run` command there. For SELinux, Maven projects with
-several modules, or SDMap without a container, see
+SDMap keeps the snapshot, cache and web map in your folders, not in the
+project: open `~/.local/share/sdmap/my-app/webmap/index.html`. Name a JAR
+yourself with `sdmap add --source jar:target/my-app.jar`. For SELinux, SDMap
+without a container, or the configuration, see
 [Installation](docs/installation.md) and [Usage](docs/usage.md).
 
 </details>

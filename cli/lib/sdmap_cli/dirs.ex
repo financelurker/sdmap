@@ -19,8 +19,8 @@ defmodule SdmapCli.Dirs do
   | `runtime` | `XDG_RUNTIME_DIR` | the `state` folder | `$TMPDIR/sdmap`, else the `state` folder |
 
   The runtime folder holds the token of a running server, so
-  `XDG_RUNTIME_DIR` counts only if it is a directory of the owner of the
-  home folder that only they can enter (mode 0700); otherwise the state
+  `XDG_RUNTIME_DIR` counts only if it is a directory of the user that only
+  they can enter (mode 0700); otherwise the state
   folder stands in. The configuration stays in `~/.config` on macOS too,
   where command line tools keep it; the rest follows the folders of macOS,
   so that Time Machine leaves out the cache and the system may clear it.
@@ -93,12 +93,23 @@ defmodule SdmapCli.Dirs do
   defp runtime(env, home) do
     with dir when dir != nil <- absolute(env["XDG_RUNTIME_DIR"]),
          {:ok, %File.Stat{type: :directory, mode: mode, uid: uid}} <- File.stat(dir),
-         {:ok, %File.Stat{uid: ^uid}} <- File.stat(home),
+         ^uid <- user(home),
          0o700 <- Bitwise.band(mode, 0o777) do
       Path.join(dir, "sdmap")
     else
       _ -> nil
     end
+  end
+
+  # The user this runs as: the owner of /proc/self on Linux, also in a
+  # container that maps the user to another one, else the owner of HOME.
+  defp user(home) do
+    Enum.find_value(["/proc/self", home], fn path ->
+      case File.stat(path) do
+        {:ok, %File.Stat{uid: uid}} -> uid
+        {:error, _} -> nil
+      end
+    end)
   end
 
   # $TMPDIR on macOS is a folder of the user's own.

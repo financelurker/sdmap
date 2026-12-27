@@ -112,6 +112,7 @@ defmodule SdmapCompletionTest do
   end
 
   test "--view completes the names of the views from the cache", %{tmp_dir: dir} do
+    File.write!(Path.join(dir, "sdmap.json"), "{}")
     File.mkdir_p!(Path.join(dir, "sdmap/cache"))
     File.write!(Path.join(dir, "sdmap/cache/views.txt"), "augmented\ncode\n")
     File.mkdir_p!(Path.join(dir, "other/sdmap/cache"))

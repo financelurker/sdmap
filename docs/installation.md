@@ -35,7 +35,9 @@ Add `--build-arg BROWSER=chromium` to put Chromium into the image, for
 
 ### Running the image
 
-Mount the folder that holds `sdmap.json` at `/work`:
+Mount the folder that holds `sdmap.json` at `/work`; the
+[shell function](#shell-function) does this for you, and also runs the
+projects that `sdmap add` notes:
 
 ```sh
 docker run --rm -v "$PWD":/work sdmap run   # acquire, then build
@@ -71,9 +73,19 @@ It defines the function `sdmap` and loads the Bash completion of `sdmap` from
 options, `.json` files after `--config`, and the elements of `sdmap query`
 and `sdmap diagram`, at once while the server runs):
 
-- `sdmap ...` runs the image with the nearest folder, from the current one
-  upwards, that holds `sdmap.json` mounted at `/work`. It adds `:Z` when
-  SELinux is enabled and, with Docker, `--user`.
+- `sdmap init` asks for the engine (`podman`, `docker` or `native`) and
+  notes it in `~/.config/sdmap/config.json`; `sdmap init --engine docker`
+  asks nothing.
+- `sdmap add` makes the current folder a project of SDMap (see
+  [Usage](usage.md#configure-a-project)).
+- `sdmap ...` runs the image on the project that holds the current folder.
+  For a project of SDMap, it mounts the project folder and SDMap's folders
+  of the user (configuration, cache, data, state) at their own paths, so
+  that the paths in the configuration hold in the container too; the server
+  keeps its state file in the state folder then. Without one, it mounts the
+  nearest folder, from the current one upwards, that holds `sdmap.json`, at
+  `/work`. It relabels them when SELinux is enabled and, with Docker, adds
+  `--user`.
 - `sdmap update` runs in the shell, not in the container: it pulls this
   repository (fast-forward only), rebuilds the image and reloads the function
   and the completion in the current shell, so new commands are ready right
@@ -84,7 +96,8 @@ and `sdmap diagram`, at once while the server runs):
   (`sdmap update -v -- --no-cache`, `sdmap update --build-arg BROWSER=chromium`).
   The CLI's own `update` command does nothing but print a hint.
 
-`SDMAP_ENGINE` (`podman` or `docker`; default: Podman if installed) and
+`SDMAP_ENGINE` (`podman` or `docker`; default: that of `sdmap init`, else
+Podman if installed) and
 `SDMAP_IMAGE` (default: `sdmap`) change the engine and image, for example
 `SDMAP_IMAGE=sdmap:debian sdmap update --build-arg BASE=debian`. With
 `SDMAP_ENGINE=native`, the function runs the
@@ -144,15 +157,14 @@ The [shell function](#shell-function) `sdmap` runs the release, too, and from
 any folder of a project. Link it as shown there, and choose the release:
 
 ```sh
-echo 'export SDMAP_ENGINE=native' > ~/.bashrc.d/sdmap-engine.sh
+sdmap init --engine native
 ```
 
 In a new shell, `sdmap update` pulls the repository and builds the release, also
 for the first time; arguments after its own options go to `mix release`. If the
-code does not compile, the last release stays usable. `sdmap ...` runs in the
-nearest folder, from the current one upwards, that holds `sdmap.json`, but with
-`--config` in the current one. After an update, restart a running server
-with `sdmap server restart`.
+code does not compile, the last release stays usable. `sdmap ...` runs the
+release in the current folder, where it finds the project itself. After an
+update, restart a running server with `sdmap server restart`.
 
 Without the function, link only the completion script, from the repository root,
 to get Bash completion:
@@ -163,4 +175,5 @@ ln -s "$PWD/cli/shell/sdmap-completion.sh" ~/.bashrc.d/sdmap-completion.sh
 
 ## Next steps
 
-Write an `sdmap.json` and run SDMap: see [Usage](usage.md).
+Make your project a project of SDMap with `sdmap add` and run it: see
+[Usage](usage.md).

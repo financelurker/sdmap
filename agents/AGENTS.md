@@ -3,12 +3,13 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: Apache-2.0
 
 Copy the section below into the AGENTS.md (or CLAUDE.md, or similar) of a
-project that has an sdmap.json.
+project that SDMap maps (added with `sdmap add`, or with an sdmap.json).
 -->
 
 ## Software Documentation Map (SDMap)
 
-This project has an SDMap map of its built artifact (`sdmap.json` in the root).
+This project has an SDMap map of its built artifact; `sdmap` commands work
+on it from any folder of the project.
 Use it before reading or grepping many files to answer questions about
 structure: entry points, who calls what, which beans and classes are
 involved.

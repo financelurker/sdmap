@@ -120,7 +120,7 @@ variable counts when it holds an absolute path:
 | Map cache, query index | `$XDG_CACHE_HOME/sdmap/<name>`, `~/.cache/…` | `~/Library/Caches/sdmap/<name>` |
 | Outputs without a path | `$XDG_DATA_HOME/sdmap/<name>/<type>`, `~/.local/share/…` | `~/Library/Application Support/sdmap/<name>/<type>` |
 | `server.log` | `$XDG_STATE_HOME/sdmap/<name>`, `~/.local/state/…` | `~/Library/Logs/sdmap/<name>` |
-| `server.state` | `$XDG_RUNTIME_DIR/sdmap/<name>` if only you can enter it, else as `server.log` | `$TMPDIR/sdmap/<name>` |
+| `server.state` | `$XDG_RUNTIME_DIR/sdmap/<name>` if only you can enter it, else as `server.log`; as `server.log` in the container of the shell function | `$TMPDIR/sdmap/<name>` |
 
 What the configuration names stays in the project folder, such as a
 `frozen` snapshot kept with the release. `sdmap clean` removes the
@@ -605,7 +605,7 @@ A path that fails (for example a timeout) is reported and the exit code is 1.
 
 `update` does nothing in the CLI: it prints a hint and exits with code 2.
 The Bash function `sdmap` in [`shell/sdmap.sh`](shell/sdmap.sh), which runs the
-container image or, with `SDMAP_ENGINE=native`, the release, handles
+container image or the release, as `sdmap init` or `SDMAP_ENGINE` chose, handles
 `sdmap update` itself (see [Installation](../docs/installation.md#shell-function)).
 
 Bash completion for these commands is in

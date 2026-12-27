@@ -27,6 +27,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from `--source TYPE:PATH`, or from the Maven project or OTP release that
   SDMap finds there. `sdmap init --engine podman|docker|native` notes the
   engine of the shell function in the user configuration.
+- The shell function `sdmap` works on a project of SDMap from any of its
+  folders: it mounts the project folder and SDMap's folders of the user at
+  their own paths, and runs with the engine of `sdmap init` unless
+  `SDMAP_ENGINE` names one. With `SDMAP_ENGINE=native`, it runs the release
+  in the current folder.
+- `acquire`, `build` and `run` on an `sdmap.json` found without `--config`
+  note that `sdmap add` makes its folder a project of SDMap.
 - `sdmap diagram sequence --view code` draws the frames of aspects round each
   alternative of a dispatched call, lambdas included, and round calls of
   methods without code, such as of a repository.

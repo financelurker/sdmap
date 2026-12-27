@@ -36,8 +36,8 @@ JSON
 
 cd "$WORK"
 "$SDMAP" version
-"$SDMAP" acquire
-"$SDMAP" build
+"$SDMAP" acquire --config sdmap.json
+"$SDMAP" build --config sdmap.json
 
 # In a terminal, sdmap writes in color, on standard output (help) and standard
 # error (build). How it recognizes one depends on the version of Erlang/OTP.
@@ -51,7 +51,7 @@ cp -R sdmap/map first-build
 cp -R sdmap/mermaid first-mermaid
 cp -R sdmap/json first-json
 
-TZ=Pacific/Kiritimati LANG=de_AT.UTF-8 LC_ALL=C ERL_FLAGS="+S 1:1" "$SDMAP" build
+TZ=Pacific/Kiritimati LANG=de_AT.UTF-8 LC_ALL=C ERL_FLAGS="+S 1:1" "$SDMAP" build --config sdmap.json
 diff -r first-build sdmap/map
 diff -r first-mermaid sdmap/mermaid
 diff -r first-json sdmap/json
