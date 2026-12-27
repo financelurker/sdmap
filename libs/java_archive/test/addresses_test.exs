@@ -352,6 +352,90 @@ defmodule SdmapJavaArchive.AddressesTest do
                scan(with_parent ++ [{:invoke, @use, :static}], "(Ljava/lang/String;)V")
     end
 
+    test "gives Kafka's records and Spring's messages the topic they name" do
+      object = "Ljava/lang/Object;"
+      string = "Ljava/lang/String;"
+      map = "Ljava/util/Map;"
+      support = "org.springframework.messaging.support."
+      builder = support <> "MessageBuilder"
+      built = "Lorg/springframework/messaging/support/MessageBuilder;"
+      topic = {:string, "kafka_topic"}
+
+      with_payload =
+        [{:string, "p"}, {:invoke, {builder, "withPayload", "(#{object})#{built}"}, :static}]
+
+      header = fn name, key, value ->
+        [key, value, {:invoke, {builder, name, "(#{string}#{object})#{built}"}, :virtual}]
+      end
+
+      copy = [{:invoke, {builder, "copyHeaders", "(#{map})#{built}"}, :virtual}]
+
+      build =
+        {:invoke, {builder, "build", "()Lorg/springframework/messaging/Message;"}, :virtual}
+
+      of = {:invoke, {"java.util.Map", "of", "(#{object}#{object})#{map}"}, :static}
+      put = {:invoke, {"java.util.Map", "put", "(#{object}#{object})#{object}"}, :interface}
+
+      new = fn class, descriptor, args ->
+        [{:new, class}, :dup] ++ args ++ [{:invoke, {class, "<init>", descriptor}, :special}]
+      end
+
+      message = &new.(support <> "GenericMessage", "(#{object}#{map})V", [{:string, "p"} | &1])
+      hash_map = new.("java.util.HashMap", "()V", []) ++ [{:store, 1}]
+      entry = fn key, value -> [{:load, 1}, key, value, put, :pop] end
+
+      used = fn code ->
+        assert [%{arguments: [value]}] =
+                 scan(code ++ [{:invoke, @use, :static}], "(#{string})V")
+
+        value
+      end
+
+      a = {:string, "a"}
+      b = {:string, "b"}
+
+      record =
+        new.(
+          "org.apache.kafka.clients.producer.ProducerRecord",
+          "(#{string}#{object})V",
+          [{:load, 0}, {:string, "p"}]
+        )
+
+      assert used.(record) == [{:parameter, 0}]
+      assert used.(with_payload ++ [build]) == []
+      assert used.(with_payload ++ header.("setHeader", b, a) ++ [build]) == []
+      assert used.(with_payload ++ header.("setHeader", topic, a) ++ [build]) == [{:text, "a"}]
+      assert used.(with_payload ++ header.("setHeader", :push, a) ++ [build]) == [:unknown]
+
+      assert used.(
+               with_payload ++
+                 header.("setHeader", topic, a) ++
+                 header.("setHeaderIfAbsent", topic, b) ++
+                 header.("setHeader", b, b) ++ [build]
+             ) == [{:text, "a"}]
+
+      assert used.(with_payload ++ [topic, a, of] ++ copy ++ [build]) == [{:text, "a"}]
+      assert used.(with_payload ++ [{:load, 0}] ++ copy ++ [build]) == [:unknown]
+
+      assert used.(message.([topic, a, of])) == [{:text, "a"}]
+      assert used.(message.([b, a, of])) == []
+      assert used.(message.([{:load, 0}])) == [:unknown]
+
+      assert used.(hash_map ++ entry.(b, b) ++ entry.(topic, a) ++ message.([{:load, 1}])) ==
+               [{:text, "a"}]
+
+      assert used.(hash_map ++ entry.(topic, a) ++ entry.(:push, b) ++ message.([{:load, 1}])) ==
+               [:unknown]
+
+      # Other code that gets the map or the builder may set the topic.
+      fill = &{:invoke, {"com.x.Headers", "fill", "(#{&1})V"}, :static}
+
+      assert used.(hash_map ++ [{:load, 1}, fill.(map)] ++ message.([{:load, 1}])) == [:unknown]
+
+      assert used.(with_payload ++ [{:store, 1}, {:load, 1}, fill.(built), {:load, 1}, build]) ==
+               [:unknown]
+    end
+
     test "gives Spring's resources their location, with the prefix Spring gives it" do
       new = fn class, descriptor, arg ->
         [

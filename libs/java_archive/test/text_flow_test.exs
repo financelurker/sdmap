@@ -34,6 +34,34 @@ defmodule SdmapJavaArchive.TextFlowTest do
              [{:parameter, 0}, {:one_of, [[], [{:text, "x"}]]}]
   end
 
+  test "a map has what either branch puts there" do
+    object = "Ljava/lang/Object;"
+    put = {:invoke, {"java.util.Map", "put", "(#{object}#{object})#{object}"}, :interface}
+    message = "org.springframework.messaging.support.GenericMessage"
+
+    code = [
+      {:new, "java.util.HashMap"},
+      :dup,
+      {:invoke, {"java.util.HashMap", "<init>", "()V"}, :special},
+      {:store, 1},
+      :push,
+      {:if, 1, :eq, 11},
+      {:load, 1},
+      {:string, "kafka_topic"},
+      {:string, "a"},
+      put,
+      :pop,
+      {:new, message},
+      :dup,
+      {:string, "p"},
+      {:load, 1},
+      {:invoke, {message, "<init>", "(#{object}Ljava/util/Map;)V"}, :special},
+      {:return, :value}
+    ]
+
+    assert scan(code).returns == [[{:one_of, [[], [{:text, "a"}]]}]]
+  end
+
   test "a text that grows past the bound is unknown" do
     double = [{:load, 0}, {:load, 0}, @concat, {:store, 0}]
     grown = List.flatten(List.duplicate(double, 60)) ++ [{:load, 0}]

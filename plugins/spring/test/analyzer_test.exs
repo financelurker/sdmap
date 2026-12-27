@@ -190,9 +190,33 @@ defmodule SdmapSpring.AnalyzerTest do
   test "a send whose topic comes from outside is a warning, not a channel" do
     c = analyze(messaging_app())
 
-    assert [%{message: message}] = for(d <- c.diagnostics, d.code == :unresolved_channel, do: d)
-    assert message =~ "Notifier#forward()V (line 40)"
-    refute Enum.any?(c.elements, &(&1.type == "channel" and &1.key =~ "message"))
+    assert [record, topic] =
+             for(d <- c.diagnostics, d.code == :unresolved_channel, do: d.message)
+
+    assert record =~ "Envelopes#outside()V"
+    assert topic =~ "Notifier#forward()V (line 40)"
+    refute Enum.any?(c.elements, &(&1.type == "channel" and &1.key =~ ~r/message|payload/))
+  end
+
+  test "a message or record goes to the topic it names, else to the default one" do
+    input = messaging_app()
+    c = analyze(input)
+    n = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
+
+    sends =
+      for l <- c.links,
+          l.type == "publishes",
+          "io.sdmap.messaging.Envelopes#" <> method <- [n[l.from]],
+          do: {method, n[l.to]}
+
+    assert Enum.sort(sends) == [
+             {"fallback()V", "kafka kafka ${spring.kafka.template.default-topic}"},
+             {"header()V", "kafka kafka by-header"},
+             {"helper()V", "kafka kafka by-helper"},
+             {"map(Z)V", "kafka kafka by-map"},
+             {"map(Z)V", "kafka kafka by-map-late"},
+             {"record()V", "kafka kafka by-record"}
+           ]
   end
 
   test "sends name their template; Kafka and RabbitMQ templates and listener factories run their interceptors" do
@@ -205,6 +229,7 @@ defmodule SdmapSpring.AnalyzerTest do
     publishes =
       for l <- c.links,
           l.type == "publishes",
+          not (n[l.from] =~ "Envelopes#"),
           do: {method.(n[l.from]), n[l.to], Enum.map(l.attributes["clients"] || [], &n[&1])}
 
     assert Enum.sort(publishes) == [

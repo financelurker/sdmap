@@ -3,4 +3,7 @@
 
 package org.apache.kafka.clients.producer;
 
-public class ProducerRecord<K, V> {}
+/** Placeholder with the real name. */
+public class ProducerRecord<K, V> {
+    public ProducerRecord(String topic, V value) {}
+}

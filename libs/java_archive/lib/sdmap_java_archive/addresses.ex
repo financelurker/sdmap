@@ -41,6 +41,10 @@ defmodule SdmapJavaArchive.Addresses do
       context, for example) and `ResourceUtils.getFile` / `getURL` are
       the location as written; `getFile`, `getURL` and `getURI` keep the
       value;
+    * messages, as the topic they name: `new ProducerRecord(topic, …)` of
+      Kafka is its topic, and a message of Spring (`MessageBuilder`,
+      `GenericMessage`) is the value of its header `kafka_topic`, also from
+      a map (`Map.of`, `put`). One that names no topic is the empty value;
     * lists: `List.of`, `Arrays.asList` and `Collections.singletonList`
       are arrays of their arguments (a detail `{:array, values}`);
     * properties: a call without arguments that returns a text, path,
@@ -161,6 +165,13 @@ defmodule SdmapJavaArchive.Addresses do
   @resources [@class_path_resource, @url_resource | @file_resources]
   @resource_utils "org.springframework.util.ResourceUtils"
   @objects ["java.io.File", "java.net.URI" | @builders ++ @resources]
+  @record "org.apache.kafka.clients.producer.ProducerRecord"
+  @message_builder "org.springframework.messaging.support.MessageBuilder"
+  @messages ~w(org.springframework.messaging.support.GenericMessage
+               org.springframework.messaging.MessageHeaders)
+  @topic_header "kafka_topic"
+  @maps ~w(java.util.HashMap java.util.LinkedHashMap java.util.TreeMap
+           java.util.concurrent.ConcurrentHashMap)
   @identity ~w(toString toFile toPath toURI toUri toUriString toAbsolutePath normalize
                getPath getAbsolutePath getAbsoluteFile intern trim strip encode expand
                getFile getURL getURI)
@@ -248,8 +259,9 @@ defmodule SdmapJavaArchive.Addresses do
     push_result(state, descriptor)
   end
 
-  def step({:new, class}, state) when class in @objects or class == @uri_builder,
-    do: allocate(state, {:value, []})
+  def step({:new, class}, state)
+      when class in @objects or class in @messages or class in [@uri_builder, @record],
+      do: allocate(state, {:value, []})
 
   def step({:new, class}, state), do: allocate(state, {:object, class})
 
@@ -345,6 +357,75 @@ defmodule SdmapJavaArchive.Addresses do
       end
 
     %{state | heap: Map.put(state.heap, ref, {:value, value})}
+  end
+
+  # Messages: the topic that a record is created with, or that a header names.
+  def invoke(state, {@record, "<init>", _}, {:ref, ref}, [topic | _]),
+    do: set(state, ref, text_of(state, topic))
+
+  def invoke(state, {class, "<init>", descriptor}, {:ref, ref}, args) when class in @messages do
+    case Enum.zip(types(descriptor), args) |> List.last() do
+      {"java.util.Map", headers} ->
+        set(state, ref, topic_of(state, headers))
+
+      {"org.springframework.messaging.MessageHeaders", headers} ->
+        set(state, ref, text_of(state, headers))
+
+      _payload ->
+        state
+    end
+  end
+
+  def invoke(state, {@message_builder, "withPayload", _}, nil, _args),
+    do: allocate(state, {:value, []})
+
+  def invoke(state, {@message_builder, "fromMessage", _}, nil, [message]),
+    do: allocate(state, {:value, text_of(state, message)})
+
+  def invoke(state, {@message_builder, "createMessage", _}, nil, [_payload, headers]),
+    do: allocate(state, {:value, text_of(state, headers)})
+
+  def invoke(state, {@message_builder, name, _}, receiver, args)
+      when name in ~w(setHeader setHeaderIfAbsent setHeaders copyHeaders copyHeadersIfAbsent
+                      removeHeader removeHeaders) do
+    topic = header(name, text_of(state, receiver), args, state)
+
+    case receiver do
+      {:ref, ref} -> state |> set(ref, topic) |> push(receiver)
+      _ -> allocate(state, {:value, topic})
+    end
+  end
+
+  # Of a map, only the topic that it names as headers counts.
+  def invoke(state, {class, "<init>", descriptor}, {:ref, ref}, args) when class in @maps do
+    topic =
+      case Enum.zip(types(descriptor), args) do
+        [{"java.util.Map", copied} | _] -> topic_of(state, copied)
+        _ -> []
+      end
+
+    %{state | heap: Map.put(state.heap, ref, {:map, topic})}
+  end
+
+  def invoke(state, {"java.util." <> _, name, descriptor}, {:ref, ref}, [_, value] = args)
+      when name in ~w(put putIfAbsent) do
+    state = handed(state, [value], descriptor)
+
+    case state.heap[ref] do
+      {:map, topic} ->
+        set = if name == "put", do: "setHeader", else: "setHeaderIfAbsent"
+        topic = header(set, topic, args, state)
+        push_result(%{state | heap: Map.put(state.heap, ref, {:map, topic})}, descriptor)
+
+      _ ->
+        push_result(state, descriptor)
+    end
+  end
+
+  def invoke(state, {class, name, "(Ljava/lang/Object;" <> _}, nil, args)
+      when {class, name} in [{"java.util.Map", "of"}, {"java.util.Collections", "singletonMap"}] do
+    topic = args |> Enum.chunk_every(2) |> Enum.reduce([], &header("setHeader", &2, &1, state))
+    allocate(state, {:map, topic})
   end
 
   def invoke(state, {class, "append", _} = member, {:ref, ref} = receiver, [arg])
@@ -458,8 +539,58 @@ defmodule SdmapJavaArchive.Addresses do
       else: push(state, {:value, [{:property, {class, property_name(name), "()" <> returns}}]})
   end
 
-  def invoke(state, {_class, _name, descriptor}, _receiver, _args),
-    do: push_result(state, descriptor)
+  def invoke(state, {_class, _name, descriptor}, receiver, args),
+    do: state |> handed([receiver | args], descriptor) |> push_result(descriptor)
+
+  # The topic of a message or map after a call sets a header.
+  defp header("setHeader", topic, [key, value], state) do
+    case text_of(state, key) do
+      [{:text, @topic_header}] -> text_of(state, value)
+      [{:text, _}] -> topic
+      _ -> [:unknown]
+    end
+  end
+
+  defp header("setHeaderIfAbsent", [], args, state), do: header("setHeader", [], args, state)
+  defp header("copyHeadersIfAbsent", [], [map], state), do: topic_of(state, map)
+
+  defp header("copyHeaders", topic, [map], state),
+    do: with([] <- topic_of(state, map), do: topic)
+
+  defp header("removeHeader", topic, [key], state) do
+    case text_of(state, key) do
+      [{:text, @topic_header}] -> []
+      [{:text, _}] -> topic
+      _ -> [:unknown]
+    end
+  end
+
+  defp header(name, topic, _args, _state) when name in ~w(setHeaderIfAbsent copyHeadersIfAbsent),
+    do: topic
+
+  defp header(_name, _topic, _args, _state), do: [:unknown]
+
+  # The topic that a map of headers names.
+  defp topic_of(state, map) do
+    with {:ref, ref} <- map, {:map, topic} <- state.heap[ref], do: topic, else: (_ -> [:unknown])
+  end
+
+  # Code that is given a map or the builder of a message may change it.
+  defp handed(state, values, descriptor) do
+    for {:ref, ref} <- values, reduce: state do
+      state -> %{state | heap: Map.update!(state.heap, ref, &changed(&1, descriptor))}
+    end
+  end
+
+  defp changed({:map, _}, _descriptor), do: {:map, [:unknown]}
+
+  defp changed({:value, _} = value, descriptor) do
+    if String.contains?(descriptor, internal(@message_builder) <> ";"),
+      do: {:value, [:unknown]},
+      else: value
+  end
+
+  defp changed(object, _descriptor), do: object
 
   @doc false
   def platform?(class), do: String.starts_with?(class, @platform)
@@ -742,6 +873,8 @@ defmodule SdmapJavaArchive.Addresses do
     ref = state.next
     %{state | heap: Map.put(state.heap, ref, object), next: ref + 1} |> push({:ref, ref})
   end
+
+  defp set(state, ref, parts), do: %{state | heap: Map.put(state.heap, ref, {:value, parts})}
 
   defp update(state, ref, fun) do
     case state.heap[ref] do

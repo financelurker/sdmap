@@ -28,7 +28,10 @@ defmodule SdmapSpring.Messaging do
       (`SdmapSpring.CodeValues.placed/5`), such as a constant that a caller
       passes or a field with its `@Value` expression; for a field without
       one, the class's only `@Value` expression. Found in the bytecode, so
-      heuristic. A `ProducerRecord` has the topic of its constant;
+      heuristic;
+    * with a `ProducerRecord`, it sends to the topic of that record, and with
+      a `Message` to the topic of its header `kafka_topic`, else to the
+      default topic, both followed the same way;
     * `sendDefault` sends to `spring.kafka.template.default-topic`.
 
   And for RabbitMQ, a call of `convertAndSend` or `send` on a
@@ -129,6 +132,8 @@ defmodule SdmapSpring.Messaging do
                     do: {t, name}
   @markers ["org/springframework/kafka/core/Kafka", "org/springframework/amqp/"]
 
+  @string "Ljava/lang/String;"
+
   @typedoc """
   A sender: messaging system, channel name as written (a `${…}`
   placeholder for the default topic) or `:unresolved`, the method that
@@ -181,11 +186,10 @@ defmodule SdmapSpring.Messaging do
     for m <- parsed.methods,
         element = methods["#{class.key}##{m.name}#{m.descriptor}"],
         element != nil,
-        records = records(m),
         site <- CodeValues.followed(context, element, m).addresses,
-        {system, value, heuristic} <- channel(site, records),
+        {system, value, heuristic} <- channel(site),
         line = Java.call_line(element, site),
-        read = &[channel_text(java, class, context, &1)],
+        read = &[channel_text(system, java, class, context, &1)],
         {place, at, channel} <- CodeValues.placed(context, element, line, value, read),
         do: %{
           system: system,
@@ -197,54 +201,51 @@ defmodule SdmapSpring.Messaging do
         }
   end
 
-  # The constant topics of the records that a method sends, by call.
-  defp records(m) do
-    for %{statement: [{:string, topic} | _]} = site <- ClassFile.call_sites(m, @kafka_sends),
-        into: %{},
-        do: {{site.call, site.occurrence}, topic}
-  end
-
   # The system and the value that names the channel of a send, and whether
   # that is a heuristic.
-  defp channel(%{call: {owner, "sendDefault", _}}, _records) when owner in @templates,
-    do: [{"kafka", [{:text, "${spring.kafka.template.default-topic}"}], true}]
+  defp channel(%{call: {owner, "sendDefault", _}}) when owner in @templates,
+    do: [{"kafka", [], true}]
 
-  defp channel(%{call: {owner, _, "(Ljava/lang/String;" <> _}} = site, _records)
-       when owner in @templates,
-       do: [{"kafka", hd(site.arguments), true}]
-
-  defp channel(%{call: {owner, _, _} = call} = site, records) when owner in @templates do
-    for topic <- List.wrap(records[{call, site.occurrence}]),
-        do: {"kafka", [{:text, topic}], true}
-  end
+  # A topic, or a record or message, which stands for its topic.
+  defp channel(%{call: {owner, _, _}, arguments: [topic | _]}) when owner in @templates,
+    do: [{"kafka", topic, true}]
 
   # Through the default exchange (""), the routing key names the queue:
   # exactly when the call names that exchange; by a heuristic when it uses
   # the template's exchange, which is the default one unless configured.
   # A send to another exchange reaches queues only through its bindings,
   # which are not read.
-  defp channel(%{call: {_, _, "(Ljava/lang/String;Ljava/lang/String;" <> _}} = site, _records) do
+  defp channel(%{call: {_, _, "(Ljava/lang/String;Ljava/lang/String;" <> _}} = site) do
     case site.arguments do
       [[{:text, ""}], queue | _] -> [{"rabbitmq", queue, not match?([{:text, _}], queue)}]
       _ -> []
     end
   end
 
-  defp channel(%{call: {_, _, "(Ljava/lang/String;" <> _}, arguments: [queue | _]}, _records),
+  defp channel(%{call: {_, _, "(Ljava/lang/String;" <> _}, arguments: [queue | _]}),
     do: [{"rabbitmq", queue, true}]
 
-  defp channel(%{call: {_, "convertAndSend", "(Ljava/lang/Object;)V"}}, _records),
+  defp channel(%{call: {_, "convertAndSend", "(Ljava/lang/Object;)V"}}),
     do: [{"rabbitmq", [{:text, "${spring.rabbitmq.template.routing-key}"}], true}]
 
-  defp channel(_site, _records), do: []
+  defp channel(_site), do: []
 
-  defp channel_text(java, class, context, value) do
+  # A Kafka message that names no topic goes to the default one.
+  defp channel_text("kafka", _java, _class, _context, []),
+    do: "${spring.kafka.template.default-topic}"
+
+  defp channel_text(_system, java, class, context, value) do
     text = Addresses.render(value, &CodeValues.field_text(context, &1))
 
     cond do
-      String.replace(text, ~r{\{\}|[/.:_-]}, "") != "" -> text
-      match?([{:field, {owner, _, _}}] when owner == class.key, value) -> only_value(java, class)
-      true -> :unresolved
+      String.replace(text, ~r{\{\}|[/.:_-]}, "") != "" ->
+        text
+
+      match?([{:field, {owner, _, @string}}] when owner == class.key, value) ->
+        only_value(java, class)
+
+      true ->
+        :unresolved
     end
   end
 
