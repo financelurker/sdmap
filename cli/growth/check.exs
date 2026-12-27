@@ -45,7 +45,9 @@ defmodule SdmapCli.Growth.Check do
     retry: [{SdmapJavaFlow.Classes, "method"}],
     # Each method is linked to every rule of the objects it takes, so the
     # links grow with methods times rules. Functions may grow as the links.
-    valid: [:links, :bytes, {SdmapWebmap.Uml, "targets"} | @structure]
+    valid: [:links, :bytes, {SdmapWebmap.Uml, "targets"} | @structure],
+    # As for :web.
+    conditional: [{SdmapJar.Analyzer, "read_entry"}]
   }
 
   def run do

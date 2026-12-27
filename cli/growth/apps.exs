@@ -17,7 +17,15 @@ defmodule SdmapCli.Growth.Apps do
   @configuration "@org.springframework.context.annotation.Configuration"
 
   @doc "The shapes with the sizes to compare."
-  def shapes, do: [web: {40, 80}, async: {100, 200}, retry: {100, 200}, valid: {50, 100}]
+  def shapes do
+    [
+      web: {40, 80},
+      async: {100, 200},
+      retry: {100, 200},
+      valid: {50, 100},
+      conditional: {50, 100}
+    ]
+  end
 
   @doc "Writes and compiles the application of `shape` with size `n` into `dir`."
   def build(shape, n, dir) do
@@ -188,6 +196,27 @@ defmodule SdmapCli.Growth.Apps do
     ]
   end
 
+  # Beans that depend on a profile, each with the one that runs without it.
+  defp sources(:conditional, n) do
+    context = "#{@spring}.context.annotation"
+
+    Enum.flat_map(1..n, fn i ->
+      [
+        {"app.I#{i}", "public interface I#{i} { void run(int x); }"},
+        {"app.A#{i}",
+         "#{@service} @#{context}.Primary @#{context}.Profile(\"p#{i}\") " <>
+           "public class A#{i} implements I#{i} { " <>
+           "public void run(int x) { System.out.println(x); } }"},
+        {"app.B#{i}",
+         "#{@service} public class B#{i} implements I#{i} { " <>
+           "public void run(int x) { System.err.println(x); } }"},
+        {"app.C#{i}",
+         "#{@service} public class C#{i} { final I#{i} i; public C#{i}(I#{i} i) { this.i = i; } " <>
+           "public void go(int x) { i.run(x); } }"}
+      ]
+    end)
+  end
+
   # What the i-th entity and service refer to: the one before, or the first
   # of the ten before. The first of ten refers to itself, so that no chain
   # gets longer with the application.
@@ -200,7 +229,7 @@ defmodule SdmapCli.Growth.Apps do
     simple =
       for {package, names} <- [
             {"#{@spring}.stereotype", ~w(Service)},
-            {"#{@spring}.context.annotation", ~w(Configuration Bean)},
+            {"#{@spring}.context.annotation", ~w(Configuration Bean Primary)},
             {"#{@spring}.scheduling.annotation", ~w(Async EnableAsync)},
             {"#{@spring}.retry.annotation", ~w(Retryable Recover EnableRetry)},
             {"#{@spring}.validation.annotation", ~w(Validated)},
@@ -218,6 +247,7 @@ defmodule SdmapCli.Growth.Apps do
     simple ++
       web ++
       [
+        annotation("#{@spring}.context.annotation.Profile", "String[] value();"),
         annotation("#{@spring}.web.bind.annotation.PathVariable", ~s|String value() default "";|),
         annotation("jakarta.persistence.Table", ~s|String name() default "";|),
         annotation("jakarta.validation.Constraint", "Class<?>[] validatedBy();"),
