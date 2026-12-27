@@ -23,6 +23,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SdmapJavaArchive.Fields.mark/1` tells which field a read means where a
+  class below hides it with one of the same name: `((Base) order).port` and
+  `super.port`.
+- A store to a static field, and a read whose value goes nowhere, run the
+  static initializer of its class. It is that of the class that declares
+  the field, not of one below that the code names.
+- `method.invoke(target, args)` in the handler of a proxy calls on the
+  target the methods that the code calls on the proxy.
 - A `throw` leads past a `catch` that does nothing or only leaves a loop.
   Before, it led to the next `catch`. The `regions` of a control flow stand
   in the order in which Java looks for a handler.

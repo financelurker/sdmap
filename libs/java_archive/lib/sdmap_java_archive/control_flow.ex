@@ -62,6 +62,10 @@ defmodule SdmapJavaArchive.ControlFlow do
       to, for `SdmapJavaArchive.Implied`;
     * `"static_writes"`, if any: the stores to static fields, which are no
       nodes, each with its `"class"`, `"field"` and `"value"`;
+    * `"statics"`, if any: the static fields of other classes that the
+      code reads or writes (`"field"`: class name, `#`, field name), each
+      with the `"node"` that does it or is the first behind it, for
+      `SdmapJavaArchive.Implied`;
     * `"thrown"`, if any: the `"value"` that each `throw` (its number is
       `"node"`) throws, where the data flow proves it. It is for
       `SdmapJavaArchive.Endings`, which leads a throw to its handlers;
@@ -135,6 +139,7 @@ defmodule SdmapJavaArchive.ControlFlow do
           | {:get, ref()}
           | {:put, ref()}
           | {:get_static, ref()}
+          | {:put_static, ref()}
           | :throw
           | :return
           | {:if, :zero | :null | :compare, relation(), non_neg_integer()}
@@ -207,7 +212,9 @@ defmodule SdmapJavaArchive.ControlFlow do
     blocks = blocks |> Enum.map(&with_nodes(&1, locals, this?)) |> loops(instructions, locals)
     succs = Enum.map(Enum.with_index(blocks), fn {b, i} -> successors(b, i, blocks, block_at) end)
     ways = succs
-    {blocks, succs} = blocks |> updates(succs, locals) |> without_values(succs, number?(flow))
+
+    {blocks, succs} =
+      blocks |> updates(succs, locals, flow[:class]) |> without_values(succs, number?(flow))
 
     {real, resolved} = resolve(blocks, succs)
     entry = Map.get(resolved, 0)
@@ -224,7 +231,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       lines: lines,
       uses: uses
     }
-    |> graph(handlers, cleanups, flow[:places] || [])
+    |> graph(handlers, cleanups, flow || %{})
     |> truncate()
     |> plain_parameters(flow)
   end
@@ -610,9 +617,10 @@ defmodule SdmapJavaArchive.ControlFlow do
   # An update node in each block without nodes that a decision leads to,
   # where the branch would otherwise vanish: its flow reaches the decision
   # again (the body of a loop) or the same step as another branch of it.
-  # It names the local variables the block stores to; the variable of a
-  # loop over elements is named by its decision already.
-  defp updates(blocks, succs, locals) do
+  # It names the local variables the block stores to, and the static fields
+  # of other classes than `class`: a store to one may initialize that class.
+  # The variable of a loop over elements is named by its decision already.
+  defp updates(blocks, succs, locals, class) do
     {_real, resolved} = resolve(blocks, succs)
 
     vanishing =
@@ -633,7 +641,7 @@ defmodule SdmapJavaArchive.ControlFlow do
     |> Enum.with_index()
     |> Enum.map(fn {{b, after_pc}, i} ->
       with true <- b.nodes == [] and Map.has_key?(vanishing, i),
-           [_ | _] = names <- assigned(b.instrs, after_pc, locals) -- vanishing[i] do
+           [_ | _] = names <- assigned(b.instrs, after_pc, locals, class) -- vanishing[i] do
         {pc, _} = hd(b.instrs)
         %{b | nodes: [{pc, %{"kind" => "update", "variables" => names}}]}
       else
@@ -645,17 +653,25 @@ defmodule SdmapJavaArchive.ControlFlow do
   defp loop_variables(%{"for_each" => %{"variable" => name}}), do: [name]
   defp loop_variables(_decision), do: []
 
-  # The names of the local variables a block stores to, sorted. A store's
-  # variable starts at the next instruction.
-  defp assigned(instrs, after_pc, locals) do
+  # The names of what a block stores to (see `updates/4`), sorted. A
+  # store's variable starts at the next instruction.
+  defp assigned(instrs, after_pc, locals, class) do
     nexts = instrs |> Enum.drop(1) |> Enum.map(&elem(&1, 0)) |> Kernel.++([after_pc])
 
     instrs
     |> Enum.zip(nexts)
     |> Enum.flat_map(fn
-      {{_pc, {:store, slot}}, next} when next != nil -> [local(locals, slot, next)]
-      {{pc, {:iinc, slot, _by}}, _next} -> [local(locals, slot, pc)]
-      _ -> []
+      {{_pc, {:store, slot}}, next} when next != nil ->
+        [local(locals, slot, next)]
+
+      {{pc, {:iinc, slot, _by}}, _next} ->
+        [local(locals, slot, pc)]
+
+      {{_pc, {:put_static, {of, name, _}}}, _next} when of != class ->
+        [{SdmapJavaArchive.Descriptor.simple_name(of) <> "." <> name}]
+
+      _ ->
+        []
     end)
     |> Enum.reject(&is_nil/1)
     |> Enum.map(&elem(&1, 0))
@@ -857,7 +873,7 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   ## The graph
 
-  defp graph(ctx, handlers, cleanups, places) do
+  defp graph(ctx, handlers, cleanups, flow) do
     # Node lists per real block, a merge first where flows join.
     per_block =
       Map.new(ctx.real, fn i ->
@@ -884,7 +900,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       |> Enum.sort_by(&{&1["from"], &1["to"], &1["guard"] || ""})
       |> Enum.dedup()
 
-    woven = woven(places, ctx)
+    woven = woven(flow[:places] || [], ctx)
 
     %{
       "nodes" =>
@@ -897,6 +913,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       "truncated" => false
     }
     |> with_static(ctx.uses, node_index(nodes))
+    |> with_statics(flow[:class], ctx)
     |> with_thrown(nodes, ctx.uses)
     |> with_cleanups(nodes, cleanups)
   end
@@ -925,7 +942,7 @@ defmodule SdmapJavaArchive.ControlFlow do
         %{^i => {first, _last}} ->
           for {{pc, %{"kind" => kind}}, n} <- Enum.with_index(ctx.per_block[i], first),
               kind != "merge",
-              do: {pc, 0, n}
+              do: {place(kind, pc), 0, n}
 
         _ ->
           []
@@ -947,6 +964,10 @@ defmodule SdmapJavaArchive.ControlFlow do
     end)
     |> elem(0)
   end
+
+  # An update stands for its whole block: every place there is before `:end`.
+  defp place("update", _pc), do: :end
+  defp place(_kind, pc), do: pc
 
   # The nodes of the copies of each cleanup, where at least two have any.
   defp with_cleanups(graph, nodes, cleanups) do
@@ -1010,6 +1031,32 @@ defmodule SdmapJavaArchive.ControlFlow do
 
     if static == [], do: graph, else: Map.put(graph, "static_writes", static)
   end
+
+  # The static fields of other classes that the code reads or writes: each
+  # may initialize its class. Those of the JDK have no code to show.
+  defp with_statics(graph, class, ctx) do
+    statics =
+      for {b, i} <- ctx.blocks |> Tuple.to_list() |> Enum.with_index(),
+          fields = foreign(b.instrs, class),
+          fields != [],
+          names = Map.new(fields),
+          {node, [pc, _at?]} <- fields |> Enum.map(&elem(&1, 0)) |> in_block(i, ctx),
+          uniq: true,
+          do: %{"node" => node, "field" => names[pc]}
+
+    if statics == [], do: graph, else: Map.put(graph, "statics", Enum.sort(statics))
+  end
+
+  defp foreign([], _class), do: []
+
+  defp foreign([{pc, {kind, {of, name, _}}} | rest], class)
+       when kind in [:get_static, :put_static] and of != class do
+    if String.starts_with?(of, "java."),
+      do: foreign(rest, class),
+      else: [{pc, of <> "#" <> name} | foreign(rest, class)]
+  end
+
+  defp foreign([_ | rest], class), do: foreign(rest, class)
 
   # What the throws throw, where the data flow knows it.
   defp with_thrown(graph, nodes, uses) do
@@ -1117,7 +1164,10 @@ defmodule SdmapJavaArchive.ControlFlow do
   defp value({:constant, text}, _index), do: %{"constant" => text}
   defp value({:class, name}, _index), do: %{"constant" => "…", "class" => name}
   defp value({:static, class, name}, _index), do: %{"static" => class <> "#" <> name}
-  defp value({:field, name, of}, index), do: %{"field" => name, "of" => value(of, index)}
+
+  defp value({:field, {name, class}, of}, index),
+    do: %{"field" => name, "of" => value(of, index), "in" => class}
+
   defp value({:computed, vs}, index), do: %{"computed" => Enum.map(vs, &value(&1, index))}
   defp value({:one_of, vs}, index), do: %{"one_of" => Enum.map(vs, &value(&1, index))}
 

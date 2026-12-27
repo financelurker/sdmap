@@ -68,10 +68,12 @@ defmodule SdmapJar.Handed do
 
   @typedoc """
   A call that a method gains: the method called, how (`:called` through a
-  library type, `:handed`, or `:dispatched` for a handed `this`), and the
-  number of the method's own calls before it in the code.
+  library type, `:virtual` for one that a class may override, `:handed`, or
+  `:dispatched` for a handed one that a class may override), and the number
+  of the method's own calls before it in the code.
   """
-  @type gained :: {Hierarchy.ref(), :called | :handed | :dispatched, non_neg_integer()}
+  @type gained ::
+          {Hierarchy.ref(), :called | :virtual | :handed | :dispatched, non_neg_integer()}
 
   @doc """
   The control flow of a method of `class` with what the rules add to its
@@ -106,7 +108,9 @@ defmodule SdmapJar.Handed do
       end)
 
     # What one call surely runs is not only possible because of another one.
-    sure = for {target, :called, _} <- gained, into: MapSet.new(), do: target
+    sure =
+      for {target, how, _} <- gained, how in [:called, :virtual], into: MapSet.new(), do: target
+
     gained = Enum.reject(gained, fn {to, how, _} -> how == :handed and to in sure end)
     {%{flow | "nodes" => nodes}, Enum.uniq_by(gained, &elem(&1, 0))}
   end
@@ -148,7 +152,14 @@ defmodule SdmapJar.Handed do
 
   # What a call by reflection runs (see `SdmapJavaArchive.Reflection`).
   defp step(%{"reached" => keys} = node, _at, _ctx) do
-    how = if node["handed"], do: :handed, else: :called
+    how =
+      case {node["dispatch"], node["handed"]} do
+        {nil, nil} -> :called
+        {true, nil} -> :virtual
+        {nil, _} -> :handed
+        {true, _} -> :dispatched
+      end
+
     {Map.delete(node, "reached"), for(key <- keys, do: {ref(key), how})}
   end
 

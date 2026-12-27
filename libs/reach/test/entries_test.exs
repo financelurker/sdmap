@@ -152,6 +152,12 @@ defmodule SdmapReach.EntriesTest do
     code = both(&[new(&1), new("x.Sender", [at(1)]), call(@go, at(2))])
     assert calls(@go, Map.merge(code, sends)) == [[@a], [@b]]
 
+    # A field that is not found from the class of the object.
+    hidden = %{"field" => "port", "in" => "x.Sender", "of" => at(1)}
+    code = both(&[new(&1), new("x.Sender", [at(1)]), run(hidden)])
+    code = Map.put(code, @init, takes([write(@first)]))
+    assert calls("x.App#a()V", code) == [[@a, @init], nil]
+
     # By a setter after it was made.
     set = "x.Sender#set(x.Port)V"
     sends = %{@init => [], set => takes([write(@first)]), @go => [run(@field)]}

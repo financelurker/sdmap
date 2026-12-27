@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A field of `this` that a class above declares and this one hides
+  (`super.orders`) is that of the class above.
 - `SdmapJavaFlow.Reaching.parameters/4` also returns the nodes that make
   the call, by method.
 - `SdmapJavaFlow.Texts` tells the objects of a field apart by their type:

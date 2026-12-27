@@ -109,6 +109,17 @@ class Named {
     proxy.go();
   }
 
+  void forwarded() {
+    Port target = new PortB();
+    Port port =
+        (Port)
+            Proxy.newProxyInstance(
+                Port.class.getClassLoader(),
+                new Class<?>[] {Port.class},
+                (proxy, method, args) -> method.invoke(target, args));
+    port.go();
+  }
+
   void managed() throws Exception {
     ManagementFactory.getPlatformMBeanServer()
         .registerMBean(new Cache(), new ObjectName("a:type=Cache"));

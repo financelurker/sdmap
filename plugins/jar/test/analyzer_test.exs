@@ -1576,6 +1576,16 @@ defmodule SdmapJar.AnalyzerTest do
       assert reached.("managed()V") == [{"$Cache#clear", true}]
       # The handler instead of the classes that implement the interface.
       assert reached.("proxied()V") == [{"$Handler#invoke", false}]
+      # And what the handler calls on its target.
+      assert reached.("forwarded()V") == [{"#lambda$forwarded$0", false}]
+
+      lambda =
+        "#lambda$forwarded$0(Lio/sdmap/handed/Named$Port;Ljava/lang/Object;" <>
+          "Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;"
+
+      assert [{port, %{"dispatch" => true} = call}] = calls_of(c, named <> lambda)
+      assert {port, call["handed"]} == {named <> "$Port#go()V", nil}
+      assert node_of(c, named <> lambda, port)["on"] == %{"parameter" => 0}
       assert reached.("unknown(Ljava/lang/String;)V") == []
 
       # Making the proxy runs nothing.
@@ -1654,6 +1664,16 @@ defmodule SdmapJar.AnalyzerTest do
       static = [{"Settings#<clinit>", false}, {"Base#<clinit>", false}]
       assert runs.("uses()V") == static
       assert runs.("reads()" <> text) == static
+      assert runs.("writes()V") == static
+      # Only the class that declares the field, not one below.
+      assert runs.("writesInherited()V") == static
+
+      # Only on the path that stores to the field.
+      assert runs.("writesIf(Z)V") == static
+      %Element{attributes: a} = Enum.find(c.elements, &(&1.key == implied <> "#writesIf(Z)V"))
+
+      assert [%{"kind" => "update", "variables" => ["Implied.Settings.count"]}] =
+               Enum.filter(a["control_flow"]["nodes"], &is_map_key(&1, "handed"))
 
       assert calls_of(c, implied <> "$Settings#twice()V") == [
                {implied <> "$Settings#touch()V", %{"order" => 0}}
@@ -1664,6 +1684,24 @@ defmodule SdmapJar.AnalyzerTest do
                [implied <> "$Settings#<clinit>()V", implied <> "$Base#<clinit>()V"]
 
       refute node_of(c, implied <> "#uses()V", implied <> "$Settings#<init>()V")["handed"]
+    end
+
+    test "a field that a class below hides names the class that declares it" do
+      c = handed_app()
+      hidden = "io.sdmap.handed.Hidden"
+      go = "io.sdmap.handed.Named$Port#go()V"
+
+      # The class of the value, where it is named.
+      declarer = fn method ->
+        assert %{"field" => _} = on = node_of(c, hidden <> method, go)["on"]
+        on["in"]
+      end
+
+      assert declarer.("#declared()V") == hidden <> "$Base"
+      assert declarer.("$Below#above()V") == hidden <> "$Base"
+      assert declarer.("$Below#own()V") == nil
+      assert declarer.("$Below#inherited()V") == nil
+      assert declarer.("#exact()V") == nil
     end
 
     defp work?(c, class, method),

@@ -24,7 +24,8 @@ defmodule SdmapJavaArchive.DataFlow do
       constant; `{:class, name}`: a class constant (`Order.class`);
       `{:static, class, name}`: a static field, such as an enum
       constant;
-    * `{:field, name, of}`: a field read from the value `of`;
+    * `{:field, {name, class}, of}`: a field read from the value `of`, with
+      the class that the instruction names;
     * `{:computed, inputs}`: computed from the values `inputs` (sorted),
       such as an array the code fills with them and hands on at once
       (`List.of(a, b, …)`, varargs); an element of an array in a variable
@@ -50,7 +51,7 @@ defmodule SdmapJavaArchive.DataFlow do
           | {:constant, String.t()}
           | {:class, String.t()}
           | {:static, String.t(), String.t()}
-          | {:field, String.t(), value()}
+          | {:field, {String.t(), String.t()}, value()}
           | {:computed, [value()]}
           | {:one_of, [value()]}
           | :unknown
@@ -223,9 +224,9 @@ defmodule SdmapJavaArchive.DataFlow do
   defp step({:get, {class, name, _}, :static}, _pc, s, u),
     do: {push(s, {:static, class, name}), u}
 
-  defp step({:get, {_, name, _}, :instance}, _pc, s, u) do
+  defp step({:get, {class, name, _}, :instance}, _pc, s, u) do
     {of, s} = pop(s)
-    {push(s, {:field, name, of}), u}
+    {push(s, {:field, {name, class}, of}), u}
   end
 
   # A store to a field, filed like a return of the value.
@@ -368,8 +369,8 @@ defmodule SdmapJavaArchive.DataFlow do
   # sum built up in a loop) is unknown, so that the rounds come to an end.
   defp deep(_v, depth) when depth > @max_depth, do: :unknown
 
-  defp deep({:field, name, of}, depth),
-    do: if(deep(of, depth + 1) == :unknown, do: :unknown, else: {:field, name, of})
+  defp deep({:field, _named, of} = v, depth),
+    do: if(deep(of, depth + 1) == :unknown, do: :unknown, else: v)
 
   defp deep({kind, values} = v, depth) when kind in [:computed, :one_of] and is_list(values),
     do: if(Enum.any?(values, &(deep(&1, depth + 1) == :unknown)), do: :unknown, else: v)

@@ -208,16 +208,18 @@ defmodule SdmapJavaFlow do
     for {^lambda, n} <- Enum.with_index(nodes),
         %{"kind" => "write", "field" => field, "value" => %{"node" => ^n}} <- nodes,
         m <- siblings(ctx, method),
-        %{"kind" => "call", "on" => %{"field" => ^field, "of" => %{"this" => true}}} = call <-
+        %{"kind" => "call", "on" => %{"field" => ^field, "of" => %{"this" => true}} = on} = call <-
           nodes(m),
+        not is_map_key(on, "in"),
         match?([_], call["from"]),
         site <- sites(ctx, m, call, 0),
         do: %{site | sure: false}
   end
 
-  # The methods of the class of `method`.
-  defp siblings(ctx, method) do
-    class = ctx.java.types[hd(String.split(method.key, "#"))]
+  # The methods of the class of `method`, or of the class above it that the
+  # field of `this` names.
+  defp siblings(ctx, method, field \\ %{}) do
+    class = ctx.java.types[field["in"] || hd(String.split(method.key, "#"))]
     (class && Classes.methods(ctx.java, class)) || []
   end
 
@@ -327,8 +329,10 @@ defmodule SdmapJavaFlow do
 
   # What the methods of the class of `method` put into its field.
   defp put(ctx, method, field, {depth, seen}) do
-    for m <- siblings(ctx, method),
-        %{"kind" => "call", "method" => key, "on" => ^field, "from" => [_ | _] = from} = call <-
+    own = Map.delete(field, "in")
+
+    for m <- siblings(ctx, method, field),
+        %{"kind" => "call", "method" => key, "on" => ^own, "from" => [_ | _] = from} = call <-
           nodes(m),
         key =~ @putting,
         next = if(key =~ "#addAll(", do: &elements_placed/6, else: &placed/6),
@@ -511,9 +515,9 @@ defmodule SdmapJavaFlow do
 
   # A field of the object holds, as a heuristic, the objects of classes of
   # the map that the methods of its class create and store there.
-  defp values(%{"field" => field, "of" => %{"this" => true}}, ctx, method, true) do
+  defp values(%{"field" => field, "of" => %{"this" => true}} = value, ctx, method, true) do
     stored =
-      for m <- siblings(ctx, method),
+      for m <- siblings(ctx, method, value),
           %{"kind" => "write", "field" => ^field, "value" => value} <- nodes(m),
           {:class, class, _sure} <- values(value, ctx, m, false),
           is_map_key(ctx.java.types, class),
@@ -641,8 +645,8 @@ defmodule SdmapJavaFlow do
   defp generic_type(%{"parameter" => i}, _ctx, method),
     do: Enum.at(method.attributes["generic_parameters"] || [], i)
 
-  defp generic_type(%{"field" => name, "of" => %{"this" => true}}, ctx, method) do
-    class = ctx.java.types[hd(String.split(method.key, "#"))]
+  defp generic_type(%{"field" => name, "of" => %{"this" => true}} = value, ctx, method) do
+    class = ctx.java.types[value["in"] || hd(String.split(method.key, "#"))]
     fields = (class && class.attributes["fields"]) || []
     Enum.find_value(fields, &if(&1["name"] == name, do: &1["generic_type"]))
   end

@@ -1027,6 +1027,10 @@ defmodule SdmapReach.Dispatch do
   defp origin(_context, %{"constant" => _}, _depth), do: []
   defp origin(_context, %{"computed" => _}, _depth), do: []
 
+  # A field that the class of the object hides is no injection point of it.
+  defp origin(context, %{"field" => name, "in" => class}, _depth),
+    do: typed(context, field(context.index, class, name, 0)["type"], [:unknown])
+
   defp origin(context, %{"field" => name, "of" => %{"this" => true}}, _depth),
     do: typed(context, field(context.index, context.class, name, 0)["type"], [{"field", name}])
 
@@ -1085,6 +1089,9 @@ defmodule SdmapReach.Dispatch do
 
   defp made(index, m, %{"one_of" => values}, depth) when is_list(values),
     do: all_made(index, for(v <- values, do: {m, v}), depth)
+
+  defp made(index, _m, %{"field" => name, "in" => class}, depth),
+    do: made_in_field(index, class, name, depth)
 
   defp made(index, m, %{"field" => name, "of" => %{"this" => true}}, depth),
     do: made_in_field(index, owner_key(index, m), name, depth)
@@ -1188,8 +1195,8 @@ defmodule SdmapReach.Dispatch do
 
   # Those of a call on the field whose classes are being collected (see
   # `grown/5`), each with the class that runs it; nil for another call.
-  defp growing(index, m, %{"field" => name, "of" => %{"this" => true}}, callee) do
-    field = field(index, owner_key(index, m), name, 0)
+  defp growing(index, m, %{"field" => name, "of" => %{"this" => true}} = on, callee) do
+    field = field(index, on["in"] || owner_key(index, m), name, 0)
 
     case field && index.growing[{field["in"], name}] do
       nil -> nil

@@ -244,11 +244,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sdmap map-server` keeps only one map in memory: when a build has a new
   map, the server lets go of the old one before it loads it. The next
   question waits for that.
-- `bin/sdmap` starts the VM with a binary heap of at least 8 MiB per
-  process (`+hmbs`), so that a process that keeps more binaries than the
-  VM's default allows is no longer collected in full at every garbage
-  collection. The web map's main process did so up to 22 times in a row;
-  SDMap's map of itself now builds in about 17.4 instead of 18.3 s. A
+- `bin/sdmap` starts the VM with a binary heap of at least 512 MiB per
+  process (`+hmbs`; `map-server serve` with 8 MiB), so that a process that
+  keeps more binaries than the VM's default allows is no longer collected in
+  full at every garbage collection. A build did so for a different time in
+  each run. Shopizer builds in 13.4 instead of 15.9 s and takes about 200 MB
+  more memory; H2 builds in 31.6 s instead of 33 to 45 s. A
   `+hmbs` in `ELIXIR_ERL_OPTIONS` overrides it.
 
 - `sdmap query impact`, `chain` and `path` list what a method does in the

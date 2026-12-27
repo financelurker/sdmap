@@ -153,7 +153,7 @@ defmodule SdmapJavaArchive.DataFlowTest do
 
     assert Enum.at(nodes, create)["from"] == [
              %{"parameter" => 0},
-             %{"field" => "tags", "of" => %{"this" => true}}
+             %{"field" => "tags", "in" => "io.sdmap.flow.Fills$Tagged", "of" => %{"this" => true}}
            ]
   end
 

@@ -475,7 +475,7 @@ fields of an object a builder fills. Each is a value:
 | `{"this": true}` | the object that runs the method |
 | `{"constant": c}` | a constant: an `int` number, a string as the language writes it (`"open"`, written as in `arguments` above), or `null`; `…` for any other constant |
 | `{"static": f}` | the static field `f` (class name, `#`, field name), such as an enum constant |
-| `{"field": f, "of": v}` | the field `f` read from the value `v` |
+| `{"field": f, "of": v}` | the field `f` read from the value `v`; with `"in": c` where the class of `v` may declare a field of the same name that hides it: the class `c` declares the field that is read, as in `((Base) order).port` or `super.port` |
 | `{"computed": [v, …]}` | a value computed from these values, such as by arithmetic or string concatenation, or a list or array the code fills with them and hands on; a cast keeps the value as it is |
 | `{"one_of": [v, …]}` | one of these values, by the path the code took |
 | `{"tuple": [v, …]}` | a tuple the code builds of these values, in their order: a fixed group of values passed on as one value, such as a tuple in Erlang, Elixir or Python; a value of it that is not known is `null` |
@@ -553,7 +553,9 @@ where a path between two nodes holds only such code, such as the body of
 a loop that adds up numbers (`total += counts[i]`) or a branch that only
 sets a variable, an `update` node stands for it, so that viewers draw
 that path as a step rather than as an empty edge. Its `variables` list
-the local variables the code changes, sorted, such as `["i", "total"]`.
+what the code changes, sorted: the local variables, such as
+`["i", "total"]`, and static fields of other classes, such as
+`["Shop.open"]`.
 
 `condition` is the condition under which the flow takes the edge with the
 guard `true`, written as the source most likely states it, such as
@@ -1580,7 +1582,10 @@ for a parameter.
   for, each link has `handed: true`.
 - `type.getDeclaredConstructor().newInstance()`: a `create` node.
 - A call on what `Proxy.newProxyInstance` gives: a call of `invoke` of its
-  handler, and not of the classes that implement the interface.
+  handler, and not of the classes that implement the interface. In the
+  handler, `method.invoke(target, args)` is a call on `target` of the
+  method that the code calls on the proxy, and of several each link has
+  `handed: true`.
 - `server.registerMBean(bean, name)`: links with `handed: true` to the
   operations that the management interface of the bean declares.
 
@@ -1602,8 +1607,8 @@ lists them as `handed`:
   `readResolve`.
 - `e.getMessage()` in a `catch`: the method of each exception of the map
   that may arrive there.
-- The first use of a class (`new`, a static method, a static field): its
-  static initializer and those of its super classes. It runs once, so
+- The first use of a class (`new`, a static method, a static field read or
+  set): its static initializer and those of its super classes. It runs once, so
   each method that uses the class may be the one that causes it.
 
 The class is the one the code creates or declares; a link has

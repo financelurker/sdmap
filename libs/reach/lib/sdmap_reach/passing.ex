@@ -225,8 +225,8 @@ defmodule SdmapReach.Passing do
     end)
   end
 
-  defp place(index, m, %{"field" => name, "of" => %{"this" => true}}, seen) do
-    class = Dispatch.owner_key(index, m)
+  defp place(index, m, %{"field" => name, "of" => %{"this" => true}} = value, seen) do
+    class = value["in"] || Dispatch.owner_key(index, m)
     once(seen, {:field, class, name}, &field(index, class, name, &1))
   end
 

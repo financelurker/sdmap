@@ -2224,6 +2224,9 @@ defmodule SdmapJavaArchive.ClassFile do
   defp instruction(<<0xB2, i::16, _::binary>>, _pc, pool, _bootstrap),
     do: {:get_static, member_ref(pool, i)}
 
+  defp instruction(<<0xB3, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: {:put_static, member_ref(pool, i)}
+
   defp instruction(<<0xBF, _::binary>>, _pc, _pool, _bootstrap), do: :throw
   defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0xAC..0xB1, do: :return
 

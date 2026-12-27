@@ -15,7 +15,7 @@ defmodule SdmapJavaArchive.Implied do
     * `e.getMessage()` in a `catch`: the method of each exception of the
       source that may arrive there;
     * the first use of a class, by `new`, a static method or a static
-      field: its static initializer and those of its super classes.
+      field, read or written: its static initializer and those of its super classes.
 
   The class of a value comes from what creates it, a cast, or the declared
   type of the parameter, field or result. Only methods that lead to a call
@@ -104,10 +104,11 @@ defmodule SdmapJavaArchive.Implied do
       methods: methods,
       hierarchy: hierarchy,
       resolved: resolved,
-      supers: Map.new(classes, &{&1.name, &1.super})
+      supers: Map.new(classes, &{&1.name, &1.super}),
+      fields: for(c <- classes, f <- c.fields, into: MapSet.new(), do: {c.name, f.name})
     }
 
-    ran = for {ref, m} <- methods, into: %{}, do: {ref, implied(ref, nodes(m), ctx)}
+    ran = for {ref, m} <- methods, into: %{}, do: {ref, implied(ref, m, ctx)}
     acts = for {ref, m} <- methods, Enum.any?(nodes(m), &acts?(&1, ctx)), do: ref
     calls = calls(ran, ctx)
     callers = callers(calls ++ overrides(hierarchy))
@@ -220,22 +221,26 @@ defmodule SdmapJavaArchive.Implied do
 
   ## What Java runs at each node
 
-  defp implied({class, _, _} = self, nodes, ctx) do
+  defp implied({class, _, _} = self, method, ctx) do
+    nodes = nodes(method)
     at = %{self: self, class: class, nodes: List.to_tuple(nodes), ctx: ctx}
+    statics = Enum.group_by(method.control_flow["statics"] || [], & &1["node"], & &1["field"])
 
     for {node, i} <- Enum.with_index(nodes),
-        found = initialized(node, at) ++ joined(node, at) ++ called(node, at),
+        found = initialized(node, statics[i] || [], at) ++ joined(node, at) ++ called(node, at),
         found != [],
         into: %{},
         do: {i, found |> Enum.uniq() |> Enum.reject(&(elem(&1, 0) == self))}
   end
 
-  # The static initializers of the classes that a node uses.
-  defp initialized(node, at) do
+  # The static initializers of the classes that a node uses, and those of
+  # the static `fields` read or written there or right before: a field
+  # initializes the class that declares it, also where the code names one
+  # below.
+  defp initialized(node, fields, at) do
     named = if node["kind"] == "create", do: [node["class"]], else: static_call(node, at.ctx)
-    read = [node["on"], node["from"], node["value"]] |> statics() |> Enum.map(&owner/1)
 
-    for class <- named ++ read,
+    for class <- named ++ Enum.map(fields, &owner(&1, at.ctx)),
         super <- chain(class, at.ctx),
         super not in chain(at.class, at.ctx),
         ref = {super, "<clinit>", "()V"},
@@ -253,12 +258,10 @@ defmodule SdmapJavaArchive.Implied do
 
   defp static_call(_node, _ctx), do: []
 
-  defp statics(%{"static" => key}), do: [key]
-  defp statics(%{} = value), do: value |> Map.values() |> statics()
-  defp statics(values) when is_list(values), do: Enum.flat_map(values, &statics/1)
-  defp statics(_value), do: []
-
-  defp owner(key), do: key |> String.split("#") |> hd()
+  defp owner(key, ctx) do
+    [class, name] = String.split(key, "#", parts: 2)
+    class |> chain(ctx) |> Enum.find(class, &MapSet.member?(ctx.fields, {&1, name}))
+  end
 
   # `"" + order`: a text that the code computes from objects.
   defp joined(node, at) do
@@ -391,6 +394,9 @@ defmodule SdmapJavaArchive.Implied do
     [class, name] = String.split(key, "#", parts: 2)
     [{field(class, name, at.ctx), false}]
   end
+
+  defp types(%{"field" => name, "in" => class}, at, _depth),
+    do: [{field(class, name, at.ctx), false}]
 
   defp types(%{"field" => name, "of" => of}, at, depth) do
     for {type, _exact?} <- types(of, at, depth - 1),

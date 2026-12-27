@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- A field value in a `control_flow` (`{"field": f, "of": v}`) names in `in`
+  the class that declares the field, where the class of the object hides it
+  with one of the same name. The attribute is optional.
 - `SdmapSpec.PatternPairs.between/3`: which addresses of one list meet which
   of another. The schemas do not change.
 - The nodes of `control_flow` say what runs in parallel (`parallel`) and
@@ -30,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attributes are optional.
 
 ### Changed
+- An `update` node also stands for a path that only sets a static field of
+  another class, and names it in `variables` (`Shop.open`).
 - The `condition` of a decision may name elements of arrays, updates such as
   `i++`, conversions and assigned values, and shows characters as `'a'`. The
   schemas do not change.

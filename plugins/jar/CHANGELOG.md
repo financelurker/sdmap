@@ -286,6 +286,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Calls that were missing are linked: on a field that a class below hides
+  with one of the same name (`((Base) order).port.run()`), the static
+  initializer of a class of which the code only sets a static field
+  (`Shop.open = true`), and the target of a proxy whose handler passes the
+  calls on (`method.invoke(target, args)`).
 - The operations of the public API of a class whose name ends with `$`, such
   as the object of a Scala class, are named `Order$.apply(int)`, not
   `Order..apply(int)`, and those of a class such as `Order$$anon$1`
