@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The code of the application that runs before a handler method is linked to
+  it (`intercepts`, `before`): its own `HandlerMethodArgumentResolver`s,
+  `@ModelAttribute` methods of controllers and controller advice, and, as
+  possible, `@InitBinder` methods and `Converter<String, X>` beans. What it
+  reads and writes was missing at those endpoints before.
 - What depends on `@Profile` or a `@Conditional…` annotation is only possible:
   the advice of aspects and advisors, servlet filters, handler interceptors,
   controller advice and event listeners, also where the condition is on the

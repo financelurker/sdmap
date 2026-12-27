@@ -24,7 +24,8 @@ defmodule SdmapCli.Growth.Apps do
       retry: {100, 200},
       valid: {50, 100},
       conditional: {50, 100},
-      plain: {100, 200}
+      plain: {100, 200},
+      arguments: {50, 100}
     ]
   end
 
@@ -258,6 +259,44 @@ defmodule SdmapCli.Growth.Apps do
     end)
   end
 
+  # Controllers, each with a parameter that a resolver of its own gives and
+  # one that is converted, and with methods that run before.
+  defp sources(:arguments, n) do
+    web = "#{@spring}.web.bind.annotation"
+    resolver = "#{@spring}.web.method.support.HandlerMethodArgumentResolver"
+    configurer = "#{@spring}.web.servlet.config.annotation.WebMvcConfigurer"
+
+    [
+      {"app.Main", "@#{@spring}.boot.autoconfigure.SpringBootApplication public class Main {}"}
+      | Enum.flat_map(1..n, fn i ->
+          [
+            {"app.T#{i}", "public class T#{i} {}"},
+            {"app.Z#{i}", "public class Z#{i} {}"},
+            {"app.R#{i}",
+             "public class R#{i} implements #{resolver} { " <>
+               "public boolean supportsParameter(#{@spring}.core.MethodParameter p) " <>
+               "{ return p.getParameterType() == T#{i}.class; } " <>
+               "public Object resolveArgument(#{@spring}.core.MethodParameter p) " <>
+               "{ return new T#{i}(); } }"},
+            {"app.A#{i}",
+             "#{@configuration} public class A#{i} implements #{configurer} { " <>
+               "public void addArgumentResolvers(java.util.List<#{resolver}> r) " <>
+               "{ r.add(new R#{i}()); } }"},
+            {"app.V#{i}",
+             "#{@service} public class V#{i} " <>
+               "implements #{@spring}.core.convert.converter.Converter<String, Z#{i}> { " <>
+               "public Z#{i} convert(String s) { return new Z#{i}(); } }"},
+            {"app.C#{i}",
+             "@#{web}.RestController public class C#{i} { " <>
+               "@#{web}.ModelAttribute public void model() {} " <>
+               "@#{web}.InitBinder public void binder() {} " <>
+               "@#{web}.GetMapping(\"/c#{i}\") " <>
+               "public String get(T#{i} t, @#{web}.PathVariable Z#{i} z) { return \"\"; } }"}
+          ]
+        end)
+    ]
+  end
+
   # What the i-th entity and service refer to: the one before, or the first
   # of the ten before. The first of ten refers to itself, so that no chain
   # gets longer with the application.
@@ -271,10 +310,12 @@ defmodule SdmapCli.Growth.Apps do
       for {package, names} <- [
             {"#{@spring}.stereotype", ~w(Service)},
             {"#{@spring}.context.annotation", ~w(Configuration Bean Primary)},
+            {"#{@spring}.boot.autoconfigure", ~w(SpringBootApplication)},
             {"#{@spring}.scheduling.annotation", ~w(Async EnableAsync)},
             {"#{@spring}.retry.annotation", ~w(Retryable Recover EnableRetry)},
             {"#{@spring}.validation.annotation", ~w(Validated)},
-            {"#{@spring}.web.bind.annotation", ~w(RestController RequestBody)},
+            {"#{@spring}.web.bind.annotation",
+             ~w(RestController RequestBody ModelAttribute InitBinder)},
             {"jakarta.persistence", ~w(Entity Id ManyToOne)},
             {"jakarta.validation", ~w(Valid)}
           ],
@@ -297,6 +338,17 @@ defmodule SdmapCli.Growth.Apps do
         {"jakarta.validation.ConstraintValidator",
          "public interface ConstraintValidator<A, T> " <>
            "{ boolean isValid(T t, ConstraintValidatorContext c); }"},
+        {"#{@spring}.core.MethodParameter",
+         "public interface MethodParameter { Class<?> getParameterType(); }"},
+        {"#{@spring}.core.convert.converter.Converter",
+         "public interface Converter<S, T> { T convert(S s); }"},
+        {"#{@spring}.web.method.support.HandlerMethodArgumentResolver",
+         "public interface HandlerMethodArgumentResolver { " <>
+           "boolean supportsParameter(#{@spring}.core.MethodParameter p); " <>
+           "Object resolveArgument(#{@spring}.core.MethodParameter p); }"},
+        {"#{@spring}.web.servlet.config.annotation.WebMvcConfigurer",
+         "public interface WebMvcConfigurer { void addArgumentResolvers(java.util.List<" <>
+           "#{@spring}.web.method.support.HandlerMethodArgumentResolver> r); }"},
         {"#{@spring}.data.jpa.repository.JpaRepository",
          "public interface JpaRepository<T, I> { T save(T t); java.util.Optional<T> findById(I i); " <>
            "java.util.List<T> findAll(); }"}

@@ -1,0 +1,403 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapSpring.Arguments do
+  @moduledoc """
+  How Spring MVC gets the arguments of a handler method, and the code of
+  the application that runs for it: `intercepts` links (`before`,
+  `stage: handling`) to the handler method.
+
+    * **Argument resolvers**: `resolveArgument` of the application's own
+      `HandlerMethodArgumentResolver`s that `addArgumentResolvers` of a
+      `WebMvcConfigurer` adds, for each parameter that they support. If
+      `supportsParameter` asks for one type (`==`, `equals`,
+      `isAssignableFrom`) or one annotation (`hasParameterAnnotation`,
+      `getParameterAnnotation`), it is certain which these are. If it asks
+      for several, each parameter that has one of them is possible. If it
+      asks for anything else, so is each parameter that Spring does not
+      resolve itself. Of several that fit, the first one resolves the
+      parameter: one after another that is certain never runs.
+    * **Converters**: `convert` of a bean that implements
+      `Converter<String, X>`, in Spring Boot, for each parameter of type
+      `X`, also as the item of a collection or an array. It only runs if
+      the request has the value: heuristic.
+
+  An annotation of Spring on the parameter (`@RequestParam`,
+  `@RequestBody` …) tells where it comes from; no resolver of the
+  application is asked then.
+
+  A resolver whose class is not known gives the warning
+  `unresolved_interceptor`.
+
+  Resolvers and converters are looked up by the types and annotations of
+  each parameter, so the work grows with the parameters. Only a resolver
+  that asks for anything else is looked at for each of them, and gets up to
+  one link per handler method.
+  """
+
+  alias SdmapJavaArchive.ClassFile
+  alias SdmapJavaFlow.Constraints
+  alias SdmapSdk.{Diagnostic, Element}
+  alias SdmapSpring.{Java, WebAspects}
+
+  @resolver "org.springframework.web.method.support.HandlerMethodArgumentResolver"
+  @configurer "org.springframework.web.servlet.config.annotation.WebMvcConfigurer"
+  @converter "org.springframework.core.convert.converter.Converter"
+  @parameter "org.springframework.core.MethodParameter"
+  @asks_annotation ~w(hasParameterAnnotation getParameterAnnotation)
+  @simple_prefixes ~w(java.lang. java.math. java.time. java.net. java.util.concurrent.atomic.)
+  @simple ~w(java.util.Date java.util.Locale java.util.UUID java.util.TimeZone java.util.Currency
+             java.util.Optional java.nio.charset.Charset java.nio.file.Path
+             java.util.regex.Pattern)
+  # What makes a class of the artifact simple (`BeanUtils.isSimpleValueType`)
+  # or resolved by its type, as a super type.
+  @simple_supers ~w(java.lang.Enum java.lang.CharSequence java.lang.Number java.util.Date
+                    java.time.temporal.Temporal java.time.ZoneId java.util.TimeZone)
+  @resolved_supers ~w(java.security.Principal java.util.Map java.io.InputStream java.io.Reader
+                      java.io.OutputStream java.io.Writer java.io.File
+                      org.springframework.security.core.Authentication
+                      org.springframework.web.context.request.WebRequest
+                      org.springframework.validation.Errors org.springframework.ui.Model)
+  # Annotations of Spring that do not say where a parameter comes from.
+  @neutral ~w(org.springframework.validation. org.springframework.lang.
+              org.springframework.format.)
+  @resolved_prefixes ~w(org.springframework. jakarta.servlet. javax.servlet. java.io.
+                        java.security. java.util.Map java.util.function. reactor.)
+  @collections ~w(java.util.List java.util.Collection java.util.Set java.util.SortedSet
+                  java.util.Iterable java.lang.Iterable java.util.ArrayList java.util.LinkedList
+                  java.util.HashSet java.util.LinkedHashSet java.util.TreeSet)
+
+  @typedoc """
+  Code that runs before a handler method for one of its parameters:
+  the method that runs, the handler method, and whether it only may run.
+  """
+  @type run :: {Element.t(), Element.t(), boolean()}
+
+  @doc """
+  What runs for the parameters of the `handlers`, sorted, and the warnings.
+  `read` gives the bytes of a class.
+  """
+  @spec runs(Java.t(), [Element.t()], [Element.t()], WebAspects.reader()) ::
+          {[run()], [Diagnostic.t()]}
+  def runs(java, classes, handlers, read) do
+    {resolvers, warnings} = resolvers(java, classes, read)
+    converters = converters(java, classes)
+
+    index =
+      for r <- resolvers, ask <- r.asks, key <- keys(java, ask), reduce: %{} do
+        acc -> Map.update(acc, key, [r], &[r | &1])
+      end
+
+    runs =
+      for handler <- handlers,
+          {annotations, type, generic} <- parameters(java, handler),
+          {method, heuristic} <-
+            resolving(java, index, annotations, type) ++
+              for(m <- converters[item(type, generic)] || [], do: {m, true}),
+          reduce: %{} do
+        acc -> Map.update(acc, {method, handler}, heuristic, &(&1 and heuristic))
+      end
+
+    {runs
+     |> Enum.map(fn {{method, handler}, heuristic} -> {method, handler, heuristic} end)
+     |> Enum.sort_by(fn {method, handler, _} -> {method.key, handler.key} end), warnings}
+  end
+
+  # The parameters of a handler method, with the annotations that they have
+  # there or in an interface.
+  defp parameters(java, handler) do
+    a = handler.attributes
+    types = a["parameters"] || []
+    generics = a["generic_parameters"] || types
+
+    annotations =
+      for m <- Constraints.declarations(java, handler),
+          do: m.attributes["parameter_annotations"] || []
+
+    for {{type, generic}, i} <- Enum.with_index(Enum.zip(types, generics)),
+        do: {Enum.flat_map(annotations, &(Enum.at(&1, i) || [])), type, generic}
+  end
+
+  ## Argument resolvers
+
+  # The resolvers that may resolve a parameter, up to the first that does.
+  defp resolving(_java, index, _annotations, _type) when index == %{}, do: []
+
+  defp resolving(java, index, annotations, type) do
+    case for key <- keys_of(java, annotations, type), r <- index[key] || [], do: {r, key} do
+      [] ->
+        []
+
+      found ->
+        resolved? = resolved?(java, type)
+
+        found
+        |> Enum.reject(fn {_r, key} ->
+          (resolved? and is_atom(key)) or bound?(java, without(annotations, key), [])
+        end)
+        |> Enum.map(fn {r, key} -> {r, resolved? or r.conditional or not sure?(r, key)} end)
+        |> Enum.sort_by(fn {r, heuristic} -> {r.place, heuristic} end)
+        |> Enum.uniq_by(fn {r, _} -> r.place end)
+        |> up_to_first()
+    end
+  end
+
+  defp sure?(resolver, key), do: is_tuple(key) and match?([_], resolver.asks)
+
+  # What resolvers can find in a parameter: its type, the super types and
+  # its annotations.
+  defp keys_of(java, annotations, type) do
+    class = java.types[type]
+    supers = if class, do: WebAspects.supertypes(java, class), else: [type]
+    library = if Enum.any?(supers, &library?(java, &1)), do: [:library], else: []
+
+    [{:type, type}, :other | library] ++
+      Enum.map(supers, &{:super, &1}) ++ Enum.map(annotations, &{:annotation, &1["type"]})
+  end
+
+  # What a parameter has if `supportsParameter` holds for it. The super
+  # types of a library's class are not known.
+  defp keys(java, {:super, type} = ask),
+    do: if(library?(java, type), do: [ask, :library], else: [ask])
+
+  defp keys(java, {:below, type}) do
+    supers = if class = java.types[type], do: WebAspects.supertypes(java, class), else: [type]
+    Enum.map(supers, &{:type, &1})
+  end
+
+  defp keys(_java, ask), do: [ask]
+
+  defp library?(java, type),
+    do:
+      String.contains?(type, ".") and not String.starts_with?(type, "java.") and
+        not is_map_key(java.types, type)
+
+  defp without(annotations, {:annotation, type}),
+    do: Enum.reject(annotations, &(&1["type"] == type))
+
+  defp without(annotations, _key), do: annotations
+
+  # Those of one configuration class are asked in their order. The order of
+  # several classes is not known.
+  defp up_to_first([{%{place: {config, _}}, _} | _] = found) do
+    if Enum.all?(found, fn {r, _} -> elem(r.place, 0) == config end) do
+      {before, rest} = Enum.split_while(found, &elem(&1, 1))
+
+      for {r, heuristic} <- before ++ Enum.take(rest, 1),
+          do: {r.method, heuristic or before != []}
+    else
+      for {r, _} <- found, do: {r.method, true}
+    end
+  end
+
+  defp up_to_first([]), do: []
+
+  # The resolvers that a configuration adds, in their order, and the
+  # warnings for those whose class is not known.
+  defp resolvers(java, classes, read) do
+    added =
+      for class <- classes,
+          @configurer in WebAspects.supertypes(java, class),
+          method <- Java.methods(java, class),
+          Java.method_name(method) == "addArgumentResolvers",
+          m <- parsed(class, method, read, arguments: added_to()),
+          {%{type: type}, i} <- Enum.with_index(m.arguments),
+          do: {class, i, resolver_class(java, type)}
+
+    resolvers =
+      for {config, i, %Element{} = class} <- added,
+          method = own(java, class, "resolveArgument"),
+          method != nil do
+        %{
+          method: method,
+          place: {config.key, i},
+          conditional: config.key in java.conditional,
+          asks: asks(java, own(java, class, "supportsParameter"), read)
+        }
+      end
+
+    {resolvers, for({config, _, nil} <- added, do: warning(config))}
+  end
+
+  defp added_to, do: for(name <- ~w(add addAll addFirst addLast), do: {"java.util.List", name})
+
+  defp resolver_class(java, {_, type}) do
+    class = java.types[type]
+    if class != nil and @resolver in WebAspects.supertypes(java, class), do: class
+  end
+
+  defp resolver_class(_java, nil), do: nil
+
+  # What `supportsParameter` asks for, `[:other]` if it is not only the type
+  # and the annotations of the parameter.
+  defp asks(_java, nil, _read), do: [:other]
+
+  defp asks(java, method, read) do
+    with [m] <- parsed(Java.owner(java, method), method, read, []),
+         [_ | _] = asks <- asked(m.sequence, []),
+         true <- match?([_, _ | _], asks) or holds?(method) do
+      asks
+    else
+      _ -> [:other]
+    end
+  end
+
+  defp asked([], asks), do: Enum.uniq(asks)
+
+  defp asked([{:class, type}, {:call, {@parameter, name, _}} | rest], asks)
+       when name in @asks_annotation,
+       do: asked(rest, [{:annotation, type} | asks])
+
+  defp asked([{:class, type}, {:call, {@parameter, "getParameterType", _}} | rest], asks) do
+    case rest do
+      [{:call, {"java.lang.Class", "isAssignableFrom", _}} | rest] ->
+        asked(rest, [{:super, type} | asks])
+
+      _ ->
+        asked(after_equals(rest), [{:type, type} | asks])
+    end
+  end
+
+  defp asked([{:call, {@parameter, "getParameterType", _}}, {:class, type} | rest], asks) do
+    case rest do
+      [{:call, {"java.lang.Class", "isAssignableFrom", _}} | rest] ->
+        asked(rest, [{:below, type} | asks])
+
+      _ ->
+        asked(after_equals(rest), [{:type, type} | asks])
+    end
+  end
+
+  defp asked(_sequence, _asks), do: nil
+
+  defp after_equals([{:call, {_, "equals", _}} | rest]), do: rest
+  defp after_equals(rest), do: rest
+
+  # Whether a method that asks once returns the answer, not its opposite.
+  defp holds?(method) do
+    returns =
+      for %{"kind" => "return"} = n <- get_in(method.attributes, ["control_flow", "nodes"]) || [],
+          do: n
+
+    case returns do
+      [%{"text" => text}] ->
+        not String.starts_with?(text, "!") and text =~ ~r/ == (?!null)| != null/
+
+      [%{"value" => %{"node" => _}}] ->
+        true
+
+      _ ->
+        false
+    end
+  end
+
+  defp parsed(class, method, read, opts) do
+    with {:ok, bytes} <- read.(class),
+         {:ok, parsed} <- ClassFile.parse(bytes, opts) do
+      Enum.filter(parsed.methods, &("#{class.key}##{&1.name}#{&1.descriptor}" == method.key))
+    else
+      _ -> []
+    end
+  end
+
+  # The nearest method of that name with code, not a bridge to it.
+  defp own(java, class, name) do
+    Enum.find_value(Java.super_classes(java, class), fn c ->
+      Enum.find(Java.methods(java, c), fn m ->
+        access = m.attributes["access"] || []
+
+        Java.method_name(m) == name and "abstract" not in access and "bridge" not in access
+      end)
+    end)
+  end
+
+  defp warning(config) do
+    Diagnostic.warning(
+      :unresolved_interceptor,
+      "#{config.key}: addArgumentResolvers registers a resolver whose class is not known; " <>
+        "nothing is linked",
+      %{"source" => config.source, "item" => "artifact", "element" => config.id}
+    )
+  end
+
+  ## Converters
+
+  # The `convert` methods of the beans that convert text, by the type that
+  # they give.
+  defp converters(java, classes) do
+    found =
+      for class <- classes,
+          type <- class.attributes["generic_interfaces"] || [],
+          {@converter, ["java.lang.String", target]} <- [Java.type_arguments(type)],
+          method = own(java, class, "convert"),
+          method != nil,
+          do: {class, target, method}
+
+    if found != [] and WebAspects.boot?(java, classes) do
+      made = WebAspects.made(java, classes)
+
+      for {class, target, method} <- found, WebAspects.bean?(java, made, class), reduce: %{} do
+        acc -> Map.update(acc, target, [method], &[method | &1])
+      end
+    else
+      %{}
+    end
+  end
+
+  ## Parameters
+
+  @doc """
+  Whether Spring binds a parameter as a model attribute without
+  `@ModelAttribute`: no other annotation binds it, and its type is neither
+  simple nor one that Spring resolves otherwise.
+  """
+  @spec implicit?(Java.t(), [map()], String.t(), String.t() | nil) :: boolean()
+  def implicit?(java, annotations, type, generic) do
+    not bound?(java, annotations, []) and not simple?(java, type) and
+      not resolved?(java, item(type, generic))
+  end
+
+  # Whether an annotation, or one on the artifact's own annotation class,
+  # tells Spring where the parameter comes from.
+  defp bound?(java, annotations, seen) do
+    Enum.any?(annotations, fn %{"type" => type} ->
+      own = java.types[type]
+
+      (String.starts_with?(type, "org.springframework.") and
+         not String.starts_with?(type, @neutral)) or
+        (own != nil and type not in seen and bound?(java, Java.annotations(own), [type | seen]))
+    end)
+  end
+
+  defp simple?(java, type) do
+    type = component(type)
+
+    type in ~w(boolean byte char short int long float double) or type in @simple or
+      String.starts_with?(type, @simple_prefixes) or extends?(java, type, @simple_supers)
+  end
+
+  defp resolved?(java, type),
+    do: String.starts_with?(type, @resolved_prefixes) or extends?(java, type, @resolved_supers)
+
+  defp extends?(java, type, supers) do
+    class = java.types[type]
+    class != nil and Enum.any?(WebAspects.supertypes(java, class), &(&1 in supers))
+  end
+
+  @doc "The type of the items of an array, any other type itself."
+  @spec component(String.t()) :: String.t()
+  def component(type), do: String.replace_suffix(type, "[]", "")
+
+  @doc "Whether a type is a collection that Spring fills."
+  @spec collection?(String.t()) :: boolean()
+  def collection?(type), do: type in @collections
+
+  # The type itself, or that of the items of an array or collection, such
+  # as `MultipartFile` in a list.
+  defp item(type, generic) do
+    case type in @collections and Java.type_arguments(generic || type) do
+      {_, [item]} -> item
+      _ -> component(type)
+    end
+  end
+end

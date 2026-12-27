@@ -43,6 +43,12 @@ defmodule SdmapSpring.WebAspects do
       that implements `RequestBodyAdvice` runs `beforeBodyRead` and
       `afterBodyRead` `before`; their `supports` decides at run time, so
       these links are heuristic.
+    * **Before a handler method**: the `@ModelAttribute` methods of a
+      controller and of each advice for it run `before` its handler methods,
+      as a link to the controller class. `@InitBinder` methods run where a
+      parameter is bound: heuristic links to the handler methods with
+      parameters. What gets those arguments is in `SdmapSpring.Arguments`
+      (`binding: registration`).
     * **WebFlux filters**: a bean that implements
       `org.springframework.web.server.WebFilter` runs `filter` `around`
       every endpoint of a reactive application (one that bundles
@@ -85,7 +91,7 @@ defmodule SdmapSpring.WebAspects do
   alias SdmapJavaFlow.Constraints
   alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpec.Contract
-  alias SdmapSpring.{Aspects, Beans, Conditions, Java, PathPatterns, Web}
+  alias SdmapSpring.{Arguments, Aspects, Beans, Conditions, Java, PathPatterns, Web}
 
   @filters ["jakarta.servlet.Filter", "javax.servlet.Filter"]
   @spring_filters "org.springframework.web.filter."
@@ -99,6 +105,8 @@ defmodule SdmapSpring.WebAspects do
   @web "org.springframework.web.bind.annotation."
   @advices [@web <> "ControllerAdvice", @web <> "RestControllerAdvice"]
   @exception_handler @web <> "ExceptionHandler"
+  @model_attribute @web <> "ModelAttribute"
+  @init_binder @web <> "InitBinder"
   @response_status @web <> "ResponseStatus"
   @response_body_advice "org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice"
   @request_body_advice "org.springframework.web.servlet.mvc.method.annotation.RequestBodyAdvice"
@@ -173,7 +181,10 @@ defmodule SdmapSpring.WebAspects do
   defp servlet_links(ctx, war_filters) do
     {filters, filter_warnings} = filter_links(ctx, war_filters)
     {interceptors, interceptor_warnings} = interceptor_links(ctx)
-    {filters ++ interceptors ++ advice_links(ctx), filter_warnings ++ interceptor_warnings}
+    {arguments, argument_warnings} = argument_links(ctx)
+
+    {filters ++ interceptors ++ advice_links(ctx) ++ arguments,
+     filter_warnings ++ interceptor_warnings ++ argument_warnings}
   end
 
   ## Servlet filters
@@ -222,8 +233,10 @@ defmodule SdmapSpring.WebAspects do
   # every request.
   defp bean_filters(ctx, filters, named) do
     if boot?(ctx.java, ctx.classes) do
+      made = made(ctx.java, ctx.classes)
+
       for class <- filters,
-          bean?(ctx.java, ctx.classes, class),
+          bean?(ctx.java, made, class),
           not MapSet.member?(named, class.key),
           do: %{element: class, patterns: ["/*"], order: nil, binding: "global"}
     else
@@ -656,19 +669,40 @@ defmodule SdmapSpring.WebAspects do
     end
   end
 
+  ## Arguments of handler methods
+
+  defp argument_links(ctx) do
+    {runs, warnings} = Arguments.runs(ctx.java, ctx.classes, handlers(ctx), ctx.read)
+
+    {for {method, handler, heuristic} <- runs do
+       link(method, handler, "before", "registration", stage: "handling", heuristic: heuristic)
+     end, warnings}
+  end
+
+  # The handler methods of Spring MVC. Those that Spring Data REST serves
+  # are repositories, not methods.
+  defp handlers(ctx) do
+    for %{mvc?: true} = s <- ctx.served,
+        %{type: "function"} = h <- s.handlers,
+        uniq: true,
+        do: h
+  end
+
   ## Controller advice
 
   defp advice_links(ctx) do
     java = ctx.java
     controllers = Enum.filter(ctx.classes, &Web.controller?(java, &1))
+    bound = bound_handlers(ctx)
 
     advised =
       for class <- ctx.classes,
           a = advice(java, class),
           a != nil,
           {binding, pattern} = scope_binding(a),
-          target <- Enum.filter(controllers, &in_scope?(java, a, &1)),
+          controller <- Enum.filter(controllers, &in_scope?(java, a, &1)),
           {from, phase, settings, heuristic} <- advice_methods(java, class),
+          target <- advised(java, from, controller, bound),
           do:
             link(from, target, phase, binding,
               stage: "handling",
@@ -689,7 +723,44 @@ defmodule SdmapSpring.WebAspects do
               settings: settings
             )
 
-    advised ++ local
+    own =
+      for controller <- controllers,
+          class <- Java.super_classes(java, controller),
+          {m, phase, settings, heuristic} <- preparing(java, class),
+          target <- advised(java, m, controller, bound),
+          do:
+            link(m, target, phase, "annotation",
+              stage: "handling",
+              heuristic: heuristic,
+              settings: settings
+            )
+
+    advised ++ local ++ own
+  end
+
+  # What an advice runs round: the controller, or for `@InitBinder` its
+  # handler methods with something to bind.
+  defp advised(java, method, controller, bound) do
+    if Java.has?(java, Java.annotations(method), @init_binder),
+      do: java |> Java.super_classes(controller) |> Enum.flat_map(&(bound[&1.key] || [])),
+      else: [controller]
+  end
+
+  # The handler methods with parameters, by the key of their class.
+  defp bound_handlers(ctx) do
+    for %{attributes: %{"parameters" => [_ | _]}} = h <- handlers(ctx), reduce: %{} do
+      acc -> Map.update(acc, Java.owner(ctx.java, h).key, [h], &[h | &1])
+    end
+  end
+
+  # The methods of a class that run before a handler method: those that
+  # give its model something, and those that set up a binder.
+  defp preparing(java, class) do
+    for m <- Java.methods(java, class),
+        {annotation, heuristic} <- [{@model_attribute, false}, {@init_binder, true}],
+        Java.has?(java, Java.annotations(m), annotation),
+        not Web.mapped?(java, m),
+        do: {m, "before", nil, heuristic}
   end
 
   defp advice_methods(java, class) do
@@ -712,7 +783,7 @@ defmodule SdmapSpring.WebAspects do
           has_code?(m),
           do: {m, phase, nil, true}
 
-    handlers ++ bodies
+    handlers ++ bodies ++ preparing(java, class)
   end
 
   # The settings of an @ExceptionHandler method, or nil.
@@ -803,13 +874,7 @@ defmodule SdmapSpring.WebAspects do
   # The application's own rules for what the handler methods take and
   # return, as a link to each of those methods.
   defp validation_links(%{java: java} = ctx) do
-    # Those that Spring Data REST serves are repositories, not methods.
-    handlers =
-      for %{mvc?: true} = s <- ctx.served,
-          %{type: "function"} = h <- s.handlers,
-          uniq: true,
-          do: h
-
+    handlers = handlers(ctx)
     version = Aspects.spring_version(java)
     found = for h <- handlers, {check, how} <- checks(java, h, version), do: {check, h, how}
 
@@ -917,8 +982,10 @@ defmodule SdmapSpring.WebAspects do
       for class <- ctx.classes,
           concrete?(class),
           @web_filter in supertypes(java, class),
-          bean?(java, ctx.classes, class),
           do: class
+
+    made = if filters == [], do: MapSet.new(), else: made(java, ctx.classes)
+    filters = Enum.filter(filters, &bean?(java, made, &1))
 
     cond do
       filters == [] ->
@@ -1015,14 +1082,24 @@ defmodule SdmapSpring.WebAspects do
   defp scans_components?(java, classes),
     do: Enum.any?(classes, &Java.has?(java, Java.annotations(&1), @component_scan))
 
-  defp bean?(java, classes, class) do
+  @doc """
+  Whether a class is a bean by its own annotations or Spring XML, or is
+  among the classes `made/2` found.
+  """
+  @spec bean?(Java.t(), MapSet.t(String.t()), Element.t()) :: boolean()
+  def bean?(java, made, class) do
     Beans.stereotypes(java, class) != [] or Map.has_key?(java.xml_beans, class.key) or
-      Enum.any?(classes, fn c ->
-        Enum.any?(
-          Java.methods(java, c),
-          &(Beans.bean_method?(java, &1) and &1.attributes["returns"] == class.key)
-        )
-      end)
+      class.key in made
+  end
+
+  @doc "The types that the `@Bean` methods of the `classes` return."
+  @spec made(Java.t(), [Element.t()]) :: MapSet.t(String.t())
+  def made(java, classes) do
+    for class <- classes,
+        method <- Java.methods(java, class),
+        Beans.bean_method?(java, method),
+        into: MapSet.new(),
+        do: method.attributes["returns"]
   end
 
   defp concrete?(class) do

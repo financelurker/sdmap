@@ -22,6 +22,8 @@ defmodule SdmapSpring.WebAspectsTest do
     "GET /admin/health",
     "POST /admin/purge"
   ]
+  @all @endpoints ++
+         for(p <- ~w(user account tenant current zone none), do: "GET /arguments/#{p}")
 
   defp analyze(elements \\ web_aspects_app_elements()) do
     {:ok, c} = Analyzer.analyze(web_aspects_app(elements))
@@ -67,7 +69,7 @@ defmodule SdmapSpring.WebAspectsTest do
     {c, n} = analyze()
 
     assert from(c, n, @w <> "filters.RequestLogFilter" <> @do_filter) ==
-             each(@endpoints, %{
+             each(@all, %{
                "phase" => "around",
                "binding" => "global",
                "side" => "in",
@@ -119,7 +121,7 @@ defmodule SdmapSpring.WebAspectsTest do
              n,
              interceptor <> "TimingInterceptor#preHandle(#{@request}Ljava/lang/Object;)Z"
            ) ==
-             each(@endpoints, Map.put(global, "phase", "before"))
+             each(@all, Map.put(global, "phase", "before"))
 
     assert from(
              c,
@@ -127,7 +129,7 @@ defmodule SdmapSpring.WebAspectsTest do
              interceptor <>
                "TimingInterceptor#postHandle(#{@request}Ljava/lang/Object;" <>
                "Lorg/springframework/web/servlet/ModelAndView;)V"
-           ) == each(@endpoints, Map.put(global, "phase", "after_returning"))
+           ) == each(@all, Map.put(global, "phase", "after_returning"))
 
     # /admin/** without the excluded /admin/health.
     admin = %{"binding" => "pattern", "pattern" => "/admin/**", "side" => "in", "order" => 1}
@@ -190,7 +192,11 @@ defmodule SdmapSpring.WebAspectsTest do
              n,
              @w <> "advice.GlobalErrors#fallback(Ljava/lang/Exception;)Ljava/lang/String;"
            ) ==
-             %{orders => fallback, admin => fallback}
+             %{
+               orders => fallback,
+               admin => fallback,
+               (@w <> "arguments.ArgumentController") => fallback
+             }
 
     # A controller's own handler.
     assert from(c, n, orders <> "#conflict(Ljava/lang/IllegalStateException;)Ljava/lang/String;") ==
@@ -249,10 +255,76 @@ defmodule SdmapSpring.WebAspectsTest do
              @w <>
                "reactive.TraceWebFilter#filter(Lorg/springframework/web/server/ServerWebExchange;" <>
                "Lorg/springframework/web/server/WebFilterChain;)Lreactor/core/publisher/Mono;"
-           ) == each(@endpoints, %{"phase" => "around", "binding" => "global", "side" => "in"})
+           ) == each(@all, %{"phase" => "around", "binding" => "global", "side" => "in"})
 
     assert for(l <- c.links, l.type == "intercepts", uniq: true, do: n[l.from]) |> length() == 1
     assert c.diagnostics |> Enum.filter(&(&1.code == :aspect_not_enabled)) == []
+  end
+
+  describe "before a handler method" do
+    @a @w <> "arguments."
+    @controller @a <> "ArgumentController"
+
+    # The handler methods that a method of a class runs before, with
+    # whether it only may run.
+    defp before({c, n}, class, method) do
+      for l <- c.links,
+          l.type == "intercepts",
+          String.starts_with?(n[l.from], "#{@a}#{class}##{method}("),
+          into: %{} do
+        assert %{"phase" => "before", "stage" => "handling"} = l.attributes
+        place = n[l.to] |> String.replace_prefix(@controller, "") |> String.replace(~r/\(.*/, "")
+        {place, l.attributes["heuristic"] == true}
+      end
+    end
+
+    test "the resolvers that support its parameters run, up to the first that does for sure" do
+      resolved = &before(analyze(), &1, "resolveArgument")
+
+      # The first, not the one for its super class or any type.
+      assert resolved.("UserResolver") == %{"#user" => false}
+      assert resolved.("AccountResolver") == %{"#account" => false}
+
+      assert resolved.("PageResolver") == %{"#account" => false}
+
+      # Asks for two things, so the one after it may run, too.
+      assert resolved.("TenantResolver") == %{"#tenant" => true, "#current" => true}
+      assert resolved.("CurrentResolver") == %{"#tenant" => true, "#current" => true}
+
+      # `!=` tells nothing: any parameter that no other resolver takes for sure.
+      assert resolved.("OtherResolver") == %{
+               (@w <> "api.OrderController#find") => true,
+               (@w <> "api.OrderController#place") => true
+             }
+    end
+
+    test "resolvers of a configuration with a condition may run" do
+      profile = %{
+        "type" => "org.springframework.context.annotation.Profile",
+        "values" => %{"value" => ["test"]}
+      }
+
+      elements =
+        for e <- web_aspects_app_elements() do
+          if e.key == @a <> "ArgumentConfig",
+            do: %{e | attributes: Map.update!(e.attributes, "annotations", &[profile | &1])},
+            else: e
+        end
+
+      assert %{"#user" => true} = before(analyze(elements), "UserResolver", "resolveArgument")
+    end
+
+    test "a converter may run for a parameter of its type" do
+      assert before(analyze(), "ZoneConverter", "convert") == %{"#zone" => true}
+    end
+
+    test "methods for the model run before each, those for a binder where there is something to bind" do
+      analyzed = analyze()
+      assert before(analyzed, "ArgumentController", "defaults") == %{"" => false}
+
+      assert before(analyzed, "ArgumentController", "binder") ==
+               Map.new(~w(user account tenant current zone), &{"##{&1}", true})
+    end
   end
 
   test "matches the golden file" do
