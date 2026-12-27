@@ -15,8 +15,9 @@ defmodule SdmapSpring.AdvisorsTest do
     "represented_by" => %{"framework" => "spring"},
     "methods" => %{"access_none" => ~w(final private static), "initializers" => false}
   }
-  # The method that a bean inherits from a class that is none.
-  @inherited "stock.Counter#count"
+  # Objects of beans that no component represents, and the method that a
+  # bean inherits from a class that is none.
+  @beyond ["byhand.BackDoor", "byhand.FrontDoor", "stock.Counter#count"]
 
   # What the advice of each advisor intercepts: by the name of the `@Bean`
   # method whose lambda it is, or of the class; the targets without package
@@ -45,7 +46,7 @@ defmodule SdmapSpring.AdvisorsTest do
 
   defp advice(label) do
     case String.split(short(label), "$") do
-      ["AdvisorConfig#lambda", bean, _] -> bean
+      [config, bean, _] when config in ~w(AdvisorConfig#lambda byhand.ByHandConfig#lambda) -> bean
       _ -> label |> short() |> String.split("#") |> hd()
     end
   end
@@ -102,7 +103,7 @@ defmodule SdmapSpring.AdvisorsTest do
 
   test "an advisor without a pointcut advises every bean, by one link" do
     {links, _c} = analyze()
-    assert targets(links, "everything") == ["artifact", @inherited]
+    assert targets(links, "everything") == ["artifact" | @beyond]
     attributes = links["everything"]["artifact"]
     assert attributes["binding"] == "global"
     assert attributes["scope"] == @everywhere
@@ -118,7 +119,7 @@ defmodule SdmapSpring.AdvisorsTest do
           {"ownPointcut", @a <> "OwnPointcut.matches"},
           {"computedPointcut", nil}
         ] do
-      assert targets(links, advisor) == ["artifact", @inherited], advisor
+      assert targets(links, advisor) == ["artifact" | @beyond], advisor
       attributes = links[advisor]["artifact"]
       assert %{"binding" => "pattern", "heuristic" => true} = attributes
       assert attributes["scope"] == @everywhere
@@ -151,8 +152,8 @@ defmodule SdmapSpring.AdvisorsTest do
       assert attributes["proceeds"] == proceeds
     end
 
-    assert [message] = messages(c, :aspect_not_supported)
-    assert message =~ "computedAdvice has an advice that is not known"
+    unknown = "computedAdvice has an advice that is not known"
+    assert Enum.any?(messages(c, :aspect_not_supported), &(&1 =~ unknown))
   end
 
   test "around advice has a step where it goes on, also as a lambda" do
@@ -204,6 +205,83 @@ defmodule SdmapSpring.AdvisorsTest do
     assert Enum.any?(c.diagnostics, &(&1.code == :skipped_xml))
   end
 
+  test "a BeanNameAutoProxyCreator advises the beans it names, in the order of its interceptors" do
+    {links, _c} = analyze()
+
+    for {interceptor, order} <- [{"second", 1}, {"first", 2}],
+        door <- ["byhand.AtticDoor", "byhand.CellarDoor"] do
+      assert %{"pattern" => "bean(cellar*) || bean(attic)", "order" => ^order} =
+               attributes = links[interceptor][door]
+
+      refute attributes["heuristic"]
+    end
+
+    assert targets(links, "second") == ["byhand.AtticDoor", "byhand.CellarDoor"]
+  end
+
+  test "a ProxyFactoryBean and a ProxyFactory advise the object they wrap" do
+    {links, c} = analyze()
+
+    # A JDK proxy reaches what the interface has, and close() is not in it.
+    assert %{"binding" => "registration"} = front = links["first"]["byhand.FrontDoor#open"]
+    refute front["heuristic"]
+    refute front["order"]
+    assert targets(links, "back") == ["byhand.BackDoor#open"]
+
+    # A bean of its own also runs without the proxy.
+    assert %{"byhand.SharedDoor#open" => %{"heuristic" => true}} = links["shared"]
+
+    lost = "lost is a proxy for an object that is not known; it is not linked"
+    unused = "unused is an interceptor that no advisor or proxy in the map has"
+
+    for part <- [lost, unused],
+        do: assert(Enum.any?(messages(c, :aspect_not_supported), &(&1 =~ part)))
+  end
+
+  test "addAdvice at a place puts the advice there" do
+    {:ok, c} = Analyzer.analyze(advisors_app())
+    n = Map.new(advisors_app_elements(), &{&1.id, short(label(&1))})
+
+    assert [{1, "never"}, {2, nil}] ==
+             Enum.sort(
+               for l <- c.links,
+                   l.type == "intercepts",
+                   n[l.to] == "byhand.BackDoor#open",
+                   l.attributes["binding"] == "registration",
+                   do: {l.attributes["order"], l.attributes["proceeds"]}
+             )
+  end
+
+  test "proxies by hand in XML give the same" do
+    {links, c} =
+      with_files(%{
+        "advisors.xml" =>
+          beans("""
+          <bean id="around" class="io.sdmap.advisors.Advices$InXml"/>
+          <bean id="off" class="io.sdmap.advisors.Advices$Off"/>
+          <bean id="side" class="org.springframework.aop.framework.ProxyFactoryBean">
+            <property name="target"><bean class="io.sdmap.advisors.byhand.SideDoor"/></property>
+            <property name="proxyTargetClass" value="true"/>
+            <property name="interceptorNames"><list><value>around</value><value>nobody</value></list></property>
+          </bean>
+          <bean class="org.springframework.aop.framework.autoproxy.BeanNameAutoProxyCreator">
+            <property name="beanNames" value="orders, carts"/>
+            <property name="interceptorNames" value="around"/>
+          </bean>
+          """)
+      })
+
+    assert targets(links, "Advices$InXml") == ["Carts", "Orders", "byhand.SideDoor"]
+    side = links["Advices$InXml"]["byhand.SideDoor"]
+    assert side["binding"] == "registration"
+    refute side["heuristic"]
+
+    assert Enum.any?(
+             messages(c, :aspect_not_supported),
+             &(&1 =~ "side has an interceptor that is not")
+           )
+  end
+
   test "without a bean that creates proxies, each advisor gives a warning" do
     elements =
       Enum.reject(
@@ -212,7 +290,8 @@ defmodule SdmapSpring.AdvisorsTest do
       )
 
     {links, c} = with_files(%{}, elements)
-    assert links == %{}
+    # Proxies by hand need none.
+    assert Enum.sort(Map.keys(links)) == ~w(back first second shared)
     # Those of the @Bean methods, the class and the one in XML.
     assert length(messages(c, :aspect_not_enabled)) == 20
 

@@ -166,6 +166,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   application: their advice has links to the methods that their pointcut
   selects. Where only the pointcut's own code knows them, one link names
   every bean as possible.
+- Proxies that the application makes itself: the interceptors and advisors
+  of a `BeanNameAutoProxyCreator`, a `ProxyFactoryBean` and a `ProxyFactory`
+  in a `@Bean` method have links to the beans they are put round.
 - Transactions in Spring XML: `<tx:advice>` with its settings per name of a
   method, round the methods that its `<aop:advisor>` selects.
 - `intercepts` links from the application's own validation rules

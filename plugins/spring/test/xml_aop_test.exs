@@ -108,11 +108,11 @@ defmodule SdmapSpring.XmlAopTest do
           into: %{},
           do: {{from, n[l.to]}, l.attributes}
 
-    # An interceptor that is a bean and nothing more is not read yet.
+    # Not that nothing uses the interceptor.
     messages =
       for d <- c.diagnostics,
           d.message =~ "x." or String.ends_with?(d.location["entry"] || "", "ctx.xml"),
-          not (d.message =~ "not read yet"),
+          not (d.message =~ "is an interceptor that no advisor"),
           do: d.message
 
     {links, messages}

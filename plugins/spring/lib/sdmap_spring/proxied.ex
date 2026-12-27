@@ -102,6 +102,41 @@ defmodule SdmapSpring.Proxied do
     end
   end
 
+  @doc """
+  The beans, where some are known to be proxies for an object of a class
+  (`wrapped`, by name): such a bean may be of that class, and of no other
+  that its declared type allows.
+  """
+  @spec refined(t(), Java.t(), %{String.t() => Element.t()}) :: t()
+  def refined(proxied, _java, wrapped) when wrapped == %{}, do: proxied
+
+  def refined(proxied, java, wrapped) do
+    names = Enum.group_by(wrapped, fn {_, class} -> class.key end, &elem(&1, 0))
+
+    beans =
+      for bean <- proxied.beans,
+          kept = Enum.reject(bean.names, fn {n, _} -> is_map_key(wrapped, n) end),
+          own = if(bean.kind == :class, do: possibly(names[bean.class.key]), else: []),
+          kept ++ own != [],
+          do: %{bean | names: kept ++ own}
+
+    known = for %{kind: :class} = b <- beans, into: MapSet.new(), do: b.class.key
+
+    others =
+      for {key, names} <- Enum.sort(names), key not in known do
+        %{object(java, java.types[key]) | names: possibly(names)}
+      end
+
+    %{proxied | beans: beans ++ others}
+  end
+
+  defp possibly(names), do: for(name <- names || [], do: {name, false})
+
+  @doc "An object of a class that a proxy made by hand wraps, as a bean without a name."
+  @spec object(Java.t(), Element.t()) :: bean()
+  def object(java, class),
+    do: java |> of_classes([class], [{class.key, {nil, true}}]) |> hd()
+
   defp of_repository(java, repository, fragments) do
     %{
       class: repository,
