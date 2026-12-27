@@ -2390,7 +2390,7 @@
       html += '<h3 class="flow-used">Used in (' + f.used_in.length + ")</h3><ul>" +
         f.used_in.map(function (r) { return "<li>" + refLink(r) + "</li>"; }).join("") + "</ul>";
     }
-    if (f.truncated) html += '<p class="hint">Some are left out: the search stops 12 calls up and after 50 entries.</p>';
+    if (f.truncated) html += '<p class="hint">Some are left out: the search stops 12 calls up and after 50 entries, or 1,000 where each takes calls of its own.</p>';
     return html;
   }
 

@@ -28,6 +28,9 @@ diagrams).
 | `SdmapReach.Dispatch.implementations/2` | The methods with code that override or implement each method |
 | `SdmapReach.Dispatch.reached/2` | For each dispatched call of a method, the methods that the places making it reach together |
 | `SdmapReach.Dispatch.followed/4` | The methods to follow for a `calls` link, given that |
+| `SdmapReach.CallTargets.steps/3` | What each method leads to by its calls, where calls that may run the same methods share one step |
+| `SdmapReach.Origins.find/4` | The nearest entries that set off each of many methods, each with its chain of calls, in one search for all |
+| `SdmapReach.Origins.leading/2` | All that a graph leads to from some nodes |
 | `SdmapReach.Order.in_order/3` | The steps out of a method (its calls and what it uses) in the order of its code, as "The order within a method" says |
 | `SdmapReach.Order.calls_to/2` | The places in a method's code that call a method |
 | `SdmapReach.Order.calls/1` | These places for every method that a flow names |

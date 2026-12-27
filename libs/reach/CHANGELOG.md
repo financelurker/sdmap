@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Origins` finds the nearest entries that set off each of many
+  methods, with the calls between, in one search for all of them, whose
+  work grows with the calls. `SdmapReach.CallTargets.steps/3` gives the
+  calls it goes over.
 - `SdmapReach.Dominators` finds which nodes of a graph lie on every way to
   a node, in nearly linear time, so that whether one always runs before
   another is a lookup.

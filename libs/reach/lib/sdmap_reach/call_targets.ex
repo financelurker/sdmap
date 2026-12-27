@@ -84,6 +84,39 @@ defmodule SdmapReach.CallTargets do
         do: {call, methods[n]}
   end
 
+  @doc """
+  What each method leads to by its calls: the ids of the called methods,
+  and for dispatched calls a key, which leads to the methods to follow for
+  them (see `SdmapReach.Dispatch.followed/4`). Calls that may run the same
+  methods share the key, so the steps do not grow with callers times
+  implementations.
+  """
+  @spec steps(t(), [Link.t()], %{String.t() => Element.t()}) ::
+          %{(String.t() | tuple()) => [String.t() | tuple()]}
+  def steps(%__MODULE__{} = targets, links, by_id) do
+    implementations = implementations(targets, by_id)
+    code? = &match?(%{attributes: %{"control_flow" => %{}}}, by_id[&1])
+
+    {steps, dispatched} =
+      for %Link{type: "calls", from: from, to: to} = l <- links, reduce: {%{}, %{}} do
+        {steps, dispatched} ->
+          number = targets.calls[{from, to}]
+          dispatched? = l.attributes["dispatch"] == true
+          step = if dispatched?, do: {to, number}, else: to
+          steps = Map.update(steps, from, [step], &[step | &1])
+
+          if not dispatched? or is_map_key(dispatched, step) do
+            {steps, dispatched}
+          else
+            below = Enum.map(Map.get(implementations, to, []), & &1.id)
+            followed = Dispatch.followed(l, targets.methods[number], below, code?)
+            {steps, Map.put(dispatched, step, followed)}
+          end
+      end
+
+    steps |> Map.merge(dispatched) |> Map.new(fn {id, to} -> {id, Enum.uniq(to)} end)
+  end
+
   @doc "The methods that a call reaches for sure, as `SdmapReach.Dispatch.certain/2` has them."
   @spec certain(t()) :: %{{String.t(), String.t()} => [String.t()]}
   def certain(%__MODULE__{certain: certain}), do: certain

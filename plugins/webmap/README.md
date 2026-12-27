@@ -315,7 +315,9 @@ its tables with their columns, types and primary keys.
   endpoint, a gRPC method, a job, a listener) and the chain of calls from
   the entry's method down to it, every name a link; "no entry in the
   map" where no entry reaches it. The search goes at most 12 calls up and
-  stops after 50 entries. A class lists the messages and methods whose
+  to the 50 nearest entries of a method, and keeps at most 1,000 at a
+  method where each entry takes calls of its own; a note says where this
+  leaves out an entry. A class lists the messages and methods whose
   data structure it is used in. These come from a file of the element's
   own (`uml/e/<number>.js`), loaded when it is selected, which also holds
   the element, so that the panel shows it even where its diagram is not

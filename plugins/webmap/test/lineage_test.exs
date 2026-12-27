@@ -5,8 +5,12 @@ defmodule SdmapWebmap.LineageTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
+  alias SdmapReach.CallTargets
   alias SdmapSdk.{Element, Link}
   alias SdmapWebmap.Lineage
+
+  defp flows(elements, links),
+    do: Lineage.flows(elements, links, CallTargets.find(elements, links))
 
   defp method(key), do: Element.new("function", "s", key, name: key <> "()")
 
@@ -96,7 +100,7 @@ defmodule SdmapWebmap.LineageTest do
 
     elements = [build, clean, owners, command, store, write, wipe]
     ids = Map.new(elements, &{&1.key, &1.id})
-    flows = Lineage.flows(elements, links, %{})
+    flows = flows(elements, links)
 
     assert items(flows[build.id].consumed, ids) == [{"exposes", "sdmap build", ["command"]}]
     assert items(flows[clean.id].consumed, ids) == [{"exposes", "sdmap clean", ["store"]}]
@@ -109,7 +113,7 @@ defmodule SdmapWebmap.LineageTest do
 
   test "a dataset is written and read, each by its entries" do
     {elements, links, ids} = world()
-    flows = Lineage.flows(elements, links, %{})
+    flows = flows(elements, links)
     owners = flows[ids["owners"]]
 
     assert items(owners.produced, ids) == [
@@ -140,7 +144,7 @@ defmodule SdmapWebmap.LineageTest do
       Link.new("writes", save.id, owners.id)
     ]
 
-    flow = Lineage.flows([owners, direct, joined, both, save], links, %{})[owners.id]
+    flow = flows([owners, direct, joined, both, save], links)[owners.id]
     access = Map.new(flow.consumed, &{hd(&1.chain), &1.access})
 
     assert access == %{
@@ -154,14 +158,14 @@ defmodule SdmapWebmap.LineageTest do
 
   test "a channel is published to and listened on" do
     {elements, links, ids} = world()
-    audit = Lineage.flows(elements, links, %{})[ids["audit"]]
+    audit = flows(elements, links)[ids["audit"]]
     assert items(audit.produced, ids) == [{"publishes", "POST /owners", ["register", "save"]}]
     assert items(audit.consumed, ids) == [{"listens", "audit", ["onAudit"]}]
   end
 
   test "an operation and its messages: the request goes to the server, the response back" do
     {elements, links, ids} = world()
-    flows = Lineage.flows(elements, links, %{})
+    flows = flows(elements, links)
     caller = [{"requests", "POST /import", ["import", "send"]}]
     server = [{"exposes", "billing/Charge", ["handle"]}]
 
@@ -176,30 +180,52 @@ defmodule SdmapWebmap.LineageTest do
   test "follows calls of a method to those that implement it" do
     {elements, links, ids} = world()
     iface = method("Repo.query")
+    query = Enum.find(elements, &(&1.key == "query"))
+    coded = %{query | attributes: %{"control_flow" => %{}}}
 
     links =
       Enum.map(links, fn
         %Link{type: "calls", from: f, to: t} = l ->
-          if t == ids["query"], do: Link.new("calls", f, iface.id, %{"dispatch" => true}), else: l
+          if t == query.id, do: Link.new("calls", f, iface.id, %{"dispatch" => true}), else: l
 
         l ->
           l
       end)
 
-    query = Enum.find(elements, &(&1.key == "query"))
-    implementations = %{iface.id => [query]}
-    flows = Lineage.flows([iface | elements], links, implementations)
+    links = [Link.new("implements", query.id, iface.id) | links]
+    flows = flows([iface, coded | elements -- [query]], links)
 
     assert items(flows[ids["owners"]].consumed, ids) == [
              {"reads", "POST /import", ["import", "check", "query"]}
            ]
+  end
 
-    # The object that `check` calls it on is of another class.
-    reached = %{{ids["check"], iface.id} => []}
-    coded = %{query | attributes: %{"control_flow" => %{}}}
-    elements = [iface, coded | elements -- [query]]
-    flows = Lineage.flows(elements, links, implementations, reached)
-    assert items(flows[ids["owners"]].consumed, ids) == [{"reads", nil, ["query"]}]
+  test "an entry whose shortest chain does not serve it comes by a longer one" do
+    [csv, pdf] = Enum.map(["POST /csv", "POST /pdf"], &contract("operation", &1, "http"))
+    report = contract("dataset", "report.pdf", "file")
+    names = ~w(csv pdf run csvWrite pdfWrite store again)
+    [on_csv, on_pdf, run, csv_write, pdf_write, store, again] = ms = Enum.map(names, &method/1)
+
+    links = [
+      Link.new("exposes", on_csv.id, csv.id, %{"calls" => %{run.id => [csv_write.id]}}),
+      Link.new("exposes", on_pdf.id, pdf.id, %{"calls" => %{run.id => [pdf_write.id]}}),
+      Link.new("calls", on_csv.id, run.id),
+      Link.new("calls", on_pdf.id, run.id),
+      Link.new("calls", run.id, csv_write.id),
+      Link.new("calls", run.id, pdf_write.id),
+      Link.new("calls", on_csv.id, store.id),
+      Link.new("calls", store.id, again.id),
+      Link.new("calls", again.id, pdf_write.id),
+      Link.new("writes", pdf_write.id, report.id)
+    ]
+
+    elements = [csv, pdf, report | ms]
+    ids = Map.new(elements, &{&1.key, &1.id})
+
+    assert items(flows(elements, links)[report.id].produced, ids) == [
+             {"writes", "POST /csv", ["csv", "store", "again", "pdfWrite"]},
+             {"writes", "POST /pdf", ["pdf", "run", "pdfWrite"]}
+           ]
   end
 
   test "stops at the limits and says so" do
@@ -213,9 +239,12 @@ defmodule SdmapWebmap.LineageTest do
       Link.new("reads", List.last(ms).id, data.id) | calls
     ]
 
-    flow = Lineage.flows([entry, data | ms], links, %{})[data.id]
+    flow = flows([entry, data | ms], links)[data.id]
     assert [%{entry: nil}] = flow.consumed
     assert flow.truncated
+
+    # Nothing is left out where no entry lies further up.
+    refute flows([data | ms], tl(links))[data.id].truncated
 
     many = for i <- 0..59, do: contract("operation", "GET /e#{i}", "http")
     callers = for i <- 0..59, do: method("c#{i}")
@@ -227,14 +256,14 @@ defmodule SdmapWebmap.LineageTest do
             l <- [Link.new("exposes", c.id, e.id), Link.new("calls", c.id, target.id)],
             do: l
 
-    flow = Lineage.flows([data, target | many ++ callers], links, %{})[data.id]
+    flow = flows([data, target | many ++ callers], links)[data.id]
     assert length(flow.consumed) == 50
     assert flow.truncated
   end
 
   property "the order of the input does not change the result" do
     {elements, links, _ids} = world()
-    expected = Lineage.flows(elements, links, %{})
+    expected = flows(elements, links)
 
     check all(
             a <- StreamData.list_of(StreamData.integer(), length: length(elements)),
@@ -243,7 +272,7 @@ defmodule SdmapWebmap.LineageTest do
           ) do
       es = elements |> Enum.zip(a) |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
       ls = links |> Enum.zip(b) |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
-      assert Lineage.flows(es, ls, %{}) == expected
+      assert flows(es, ls) == expected
     end
   end
 end

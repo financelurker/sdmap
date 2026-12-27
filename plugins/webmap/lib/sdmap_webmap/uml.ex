@@ -170,9 +170,8 @@ defmodule SdmapWebmap.Uml do
     step.(3)
 
     dispatch = CallTargets.index(targets, elements)
-    implementations = dispatch.implementations
     reached = CallTargets.reached(targets)
-    lineage = SdmapWebmap.Lineage.flows(full_elements, full_links, implementations, reached)
+    lineage = SdmapWebmap.Lineage.flows(full_elements, full_links, targets)
     variants = CallTargets.variants(targets, by_id)
 
     aspects = Activity.Aspects.index(full_links, by_id, CallTargets.object(targets, by_id))

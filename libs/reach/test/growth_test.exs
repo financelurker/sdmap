@@ -5,7 +5,7 @@ defmodule SdmapReach.GrowthTest do
   # Counts the calls of the functions of a module, in every process.
   use ExUnit.Case, async: false
 
-  alias SdmapReach.{Dispatch, Passing}
+  alias SdmapReach.{Dispatch, Origins, Passing}
   alias SdmapSdk.{Element, Link}
 
   test "the targets of n callers of an interface with n implementations grow with n" do
@@ -26,21 +26,66 @@ defmodule SdmapReach.GrowthTest do
     assert growth(&inherited/1, Passing, find) < 2.5
   end
 
+  test "the entries of n methods that n callers share grow with n" do
+    assert origins(&shared/1) < 2.5
+  end
+
+  test "the entries of n methods that each serve one of n callers grow with n" do
+    assert origins(&narrowed/1) < 2.5
+  end
+
+  # As `growth/3`, for the entries that methods are set off from.
+  defp origins(calls) do
+    limits = %{entries: 50, depth: 12, waiting: 1000}
+
+    [small, large] =
+      for n <- [200, 400] do
+        {methods, steps, entries} = calls.(n)
+
+        counted(Origins, fn ->
+          assert map_size(Origins.find(methods, steps, entries, limits)) == n
+        end)
+      end
+
+    large / small
+  end
+
+  # n entries, whose methods all call `hub`, which calls n methods.
+  defp shared(n) do
+    steps = Map.new(1..n, &{"c#{&1}", ["hub"]})
+    methods = for i <- 1..n, do: "m#{i}"
+    entries = for i <- 1..n, do: %{entry: "e#{i}", method: "c#{i}", calls: nil}
+    {methods, Map.put(steps, "hub", methods), entries}
+  end
+
+  # The same, where the calls of each entry name one of the n methods.
+  defp narrowed(n) do
+    {methods, steps, entries} = shared(n)
+    named = for {e, m} <- Enum.zip(entries, methods), do: %{e | calls: %{"hub" => [m]}}
+    {methods, steps, named}
+  end
+
   # How many times as many function calls 200 classes take as 100.
   defp growth(map, module \\ Dispatch, find \\ nil),
     do: count(map.(200), module, find) / count(map.(100), module, find)
 
   defp count({elements, links}, module, find) do
+    counted(module, fn ->
+      index = Dispatch.index(elements, links, Dispatch.implementations(elements, links))
+      reached = if find, do: find.(index), else: Dispatch.reached(index, elements)
+      assert map_size(reached) > 0
+      Dispatch.variants(index)
+    end)
+  end
+
+  defp counted(module, fun) do
     # Only the functions of a loaded module are counted.
     Code.ensure_loaded!(module)
     functions = {module, :_, :_}
     :erlang.trace_pattern(functions, true, [:call_count])
 
     try do
-      index = Dispatch.index(elements, links, Dispatch.implementations(elements, links))
-      reached = if find, do: find.(index), else: Dispatch.reached(index, elements)
-      assert map_size(reached) > 0
-      _ = Dispatch.variants(index)
+      fun.()
 
       Enum.sum_by(module.module_info(:functions), fn {name, arity} ->
         {:call_count, n} = :erlang.trace_info({module, name, arity}, :call_count)
