@@ -320,7 +320,7 @@ defmodule SdmapCompletionTest do
   end
 
   test "the function of sdmap.sh answers too, with a hint once", %{tmp_dir: dir} do
-    # Without a map server, the function of sdmap.sh starts a container.
+    # Without a server, the function of sdmap.sh starts a container.
     script = """
     source '#{@completion}'
     sdmap() { echo "started: $*" >&2; [ "$1 $2 $3" = "query complete own" ] && echo OwnerService; }
@@ -339,8 +339,8 @@ defmodule SdmapCompletionTest do
     # The hint comes once, then the line again; what sdmap writes to standard
     # error stays off the terminal.
     assert out ==
-             "\nsdmap: without the map server, completing elements is slow: " <>
-               "sdmap map-server start\nsdmap query show own" <> "OwnerService\n"
+             "\nsdmap: without the server, completing elements is slow: " <>
+               "sdmap server start\nsdmap query show own" <> "OwnerService\n"
   end
 
   test "help completes the command to explain, once", %{tmp_dir: dir} do

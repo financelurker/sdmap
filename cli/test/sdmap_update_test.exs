@@ -205,7 +205,7 @@ defmodule SdmapUpdateTest do
 
     File.write!(Path.join(project, "sdmap.json"), "{}")
 
-    for args <- ["build", "query find x", "map-server start", "map-server restart"] do
+    for args <- ["build", "query find x", "server start", "server restart"] do
       assert run.(below, args, []) == {"release: #{project}: #{args}\n", "", 0}
     end
 
@@ -254,7 +254,7 @@ defmodule SdmapUpdateTest do
     refute out =~ ".m2"
   end
 
-  # The function asks the map server, here one that prints the command line.
+  # The function asks the server, here one that prints the command line.
   @served "_sdmap_served() { shift; printf '%s\\n' \"$*\"; }"
 
   # In a terminal, which `script` gives; `served` runs without one.
@@ -280,7 +280,7 @@ defmodule SdmapUpdateTest do
     String.trim_trailing(out, "\n")
   end
 
-  test "decides the colors of an answer of the map server", ctx do
+  test "decides the colors of an answer of the server", ctx do
     project = Path.join(ctx.tmp_dir, "project")
     File.mkdir_p!(project)
     File.write!(Path.join(project, "sdmap.json"), "{}")
@@ -318,9 +318,9 @@ defmodule SdmapUpdateTest do
     end
   end
 
-  test "a build in a container has its outdated map server replaced", ctx do
+  test "a build in a container has its outdated server replaced", ctx do
     project = Path.join(ctx.tmp_dir, "project")
-    state = Path.join(project, "sdmap/cache/map-server.state")
+    state = Path.join(project, "sdmap/cache/server.state")
     calls = Path.join(ctx.tmp_dir, "calls")
     File.mkdir_p!(Path.dirname(state))
     File.write!(Path.join(project, "sdmap.json"), "{}")
@@ -331,8 +331,8 @@ defmodule SdmapUpdateTest do
     #!/bin/bash
     echo "$*" >>'#{calls}'
     case "$*" in
-      *"SDMAP_MAP_SERVER=shell sdmap build"*) echo "$ASKS" >>'#{state}' ;;
-      *"map-server serve"*) [ -n "$FAILS" ] && exit 1; echo token=new >'#{state}' ;;
+      *"SDMAP_SERVER=shell sdmap build"*) echo "$ASKS" >>'#{state}' ;;
+      *"server serve"*) [ -n "$FAILS" ] && exit 1; echo token=new >'#{state}' ;;
     esac
     exit 0
     """)
@@ -352,23 +352,23 @@ defmodule SdmapUpdateTest do
     end
 
     {"", calls} = build.("", [])
-    refute calls =~ "map-server serve"
+    refute calls =~ "server serve"
 
-    {"note: the map server now runs this version of SDMap\n", calls} = build.("replace=yes", [])
+    {"note: the server now runs this version of SDMap\n", calls} = build.("replace=yes", [])
     assert [_build, _rm, run] = String.split(calls, "\n", trim: true)
 
     assert run =~
-             ~r/^run -d --rm --name sdmap-map-server-\d+ --network host -v \S+:\/work sdmap map-server serve --idle-timeout 5$/
+             ~r/^run -d --rm --name sdmap-server-\d+ --network host -v \S+:\/work sdmap server serve --idle-timeout 5$/
 
     assert File.read!(state) == "token=new\n"
 
     {err, _} = build.("replace=yes", [{"FAILS", "1"}])
-    assert err =~ "[outdated_map_server]"
+    assert err =~ "[outdated_server]"
     refute File.exists?(state)
 
     # The state file of a server that is gone.
     {"", calls} = build.("replace=yes", [{"GONE", "1"}])
-    refute calls =~ "map-server serve"
+    refute calls =~ "server serve"
     refute File.exists?(state)
   end
 end

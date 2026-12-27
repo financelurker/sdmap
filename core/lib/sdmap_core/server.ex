@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapCore.MapServer do
+defmodule SdmapCore.Server do
   @moduledoc """
   Keeps the map of one configuration in memory, so that questions to it are
   answered in milliseconds instead of loading the map for each of them.
@@ -31,7 +31,7 @@ defmodule SdmapCore.MapServer do
   in the content of its files or in an ETS table, of which a question
   reads only the rows it needs.
 
-  The server holds no network connection; `SdmapCli.MapServer` puts one in
+  The server holds no network connection; `SdmapCli.Server` puts one in
   front of it. Answers from it are the same as without it: it only keeps
   what `SdmapCore.Build.map/3` would compute.
   """
@@ -110,7 +110,7 @@ defmodule SdmapCore.MapServer do
     do: %{loaded | map: Map.merge(loaded.map, fresh.head), config: fresh.config}
 
   @doc """
-  What the server is doing, for `sdmap map-server status`: `state`
+  What the server is doing, for `sdmap server status`: `state`
   (`:loading`, `:ready` or `:failed`), `stale`, the loaded
   map's `key`, `name`, `elements`, `links` and where it came `from`
   (`:query_index` or `:map_cache`), `memory` (bytes of the whole
@@ -223,7 +223,7 @@ defmodule SdmapCore.MapServer do
 
   def handle_info({:DOWN, ref, :process, _pid, reason}, %{loader: %{ref: ref}} = state) do
     error =
-      SdmapSdk.Diagnostic.error(:map_server, "loading the map crashed: #{inspect(reason)}", %{})
+      SdmapSdk.Diagnostic.error(:server, "loading the map crashed: #{inspect(reason)}", %{})
 
     handle_info({ref, {:error, [error]}}, state)
   end
@@ -407,7 +407,7 @@ defmodule SdmapCore.MapServer do
       {:error,
        [
          SdmapSdk.Diagnostic.error(
-           :map_server,
+           :server,
            "loading the map failed: #{Exception.message(e)}",
            %{}
          )

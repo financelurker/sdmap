@@ -65,7 +65,7 @@ or both in one go with `sdmap run`.
 | `sdmap build` | Builds the map and its outputs from the snapshot, offline |
 | `sdmap run` | `acquire`, then `build` |
 | `sdmap query` | Answers questions about the built map ([below](#query-the-map)) |
-| `sdmap map-server` | Keeps the map in memory, so that queries answer at once ([below](#query-the-map)) |
+| `sdmap server` | Keeps the map in memory, so that queries answer at once ([below](#query-the-map)) |
 | `sdmap clean` | Removes the outputs, the cache and the snapshot ([below](#clean-up)) |
 
 ## Outputs
@@ -333,19 +333,19 @@ application's listeners and tables, not those of the others. From a
 method of the JAR itself they show every application.
 
 Each call reads the map from the cache, which takes seconds for a large
-map. For many questions in a row, start the map server once; while it
+map. For many questions in a row, start the server once; while it
 runs, `sdmap query` and `sdmap diagram` answer in milliseconds, with
 the same output:
 
 ```sh
-sdmap map-server start
+sdmap server start
 sdmap query find Owner
-sdmap map-server stop
+sdmap server stop
 ```
 
 The Bash completion completes elements too: `sdmap query impact OwnerSe`
 and a Tab gives `OwnerService`, or lists the names that start with it. It
-answers at once while the map server runs, and slowly without it.
+answers at once while the server runs, and slowly without it.
 
 See the [CLI reference](../cli/README.md#commands).
 [`agents/`](../agents/) has an Agent Skill and an `AGENTS.md` section that

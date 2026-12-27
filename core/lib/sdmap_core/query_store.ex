@@ -4,7 +4,7 @@
 defmodule SdmapCore.QueryStore do
   @moduledoc """
   The map, indexed for `SdmapCore.Query` and kept in files, so that a
-  question without a map server reads only what it needs: milliseconds
+  question without a server reads only what it needs: milliseconds
   instead of loading and projecting the whole map, which takes most of a
   minute on large maps.
 
@@ -44,7 +44,7 @@ defmodule SdmapCore.QueryStore do
   @dir ~r/\A\.?index-[0-9a-f]{64}(\.\d+\.tmp)?\z/
 
   @typedoc """
-  How a view projects the map, as `SdmapCore.MapServer` takes it: the
+  How a view projects the map, as `SdmapCore.Server` takes it: the
   elements and links in the view, and optionally the elements the view
   shows in place of others (their shadows).
   """

@@ -10,7 +10,7 @@ defmodule SdmapCore.Query.Index do
   the index; lookups from other processes copy only the rows they read, so
   many questions can be answered at once. Or they live in files
   (`SdmapCore.Query.Index.Files`, see `open/2`), which `sdmap build` writes
-  once so that a question without a map server reads only its rows. The
+  once so that a question without a server reads only its rows. The
   rows are only ever read by key, never listed, so their internal order
   cannot reach a result. Lists in
   rows are in a fixed order (see `t:t/0`), so the same elements and links

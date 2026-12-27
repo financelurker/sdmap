@@ -48,27 +48,27 @@ sdmap builds a map of a software release from its sources.
 Usage: sdmap <command> [options]
 
 Build the map
-  acquire      Read the configured sources into the snapshot
-  build        Build the map and its outputs from the snapshot, offline
-  run          Acquire, then build
-  clean        Remove the outputs, the map cache and the snapshot
+  acquire    Read the configured sources into the snapshot
+  build      Build the map and its outputs from the snapshot, offline
+  run        Acquire, then build
+  clean      Remove the outputs, the map cache and the snapshot
 
 Use the map
-  query        Query the built map: find, links, chain, impact, path and more
-  diagram      Print Mermaid sequence diagrams and data structures
-  map-server   Keep the map in memory, so that query and diagram answer at once
+  query      Query the built map: find, links, chain, impact, path and more
+  diagram    Print Mermaid sequence diagrams and data structures
+  server     Keep the map in memory, so that query and diagram answer at once
 
 Check and maintain
-  diagnose     Measure how smoothly the UML view of the web map runs
-  update       Update sdmap (only in the shell function of cli/shell/sdmap.sh)
-  version      Print the version
-  help         Print this help, or the help of one command
+  diagnose   Measure how smoothly the UML view of the web map runs
+  update     Update sdmap (only in the shell function of cli/shell/sdmap.sh)
+  version    Print the version
+  help       Print this help, or the help of one command
 
 Exit codes
   0   Done; warnings may have been printed
   1   Done, but with errors; the rest was still processed
   2   Nothing was done: wrong usage, invalid configuration, missing snapshot
-  3   map-server status: the map server does not run
+  3   server status: the server does not run
 
 Most commands read sdmap.json in the current directory; --config FILE picks
 another. Run sdmap help <command> for its usage and options.
@@ -300,7 +300,7 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   yellow, the target green, notes dim) with `--color always`, and with `--color auto` (the
   default) when standard output is a terminal, `NO_COLOR` is unset and
   `TERM` is not `dumb`. `--color never` and output to a pipe or a file
-  give the same bytes as before. With the map server, the client decides.
+  give the same bytes as before. With the server, the client decides.
 - `aspects ELEMENT`: cross-cutting behaviour, from the whole map. For a
   method or a contract (a class or a bean for its methods), what
   intercepts it, one line per place and interceptor from the outside in
@@ -324,7 +324,7 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   with `"value"` (0 to 100), `"method"`, `"model"` and `"attributes"`. It
   looks at the whole map and takes no `--view`; a map built without
   inferencers has no estimates, and standard error says so
-  (`[no_inferencers]`). The map server leaves it to the client. Proven
+  (`[no_inferencers]`). The server leaves it to the client. Proven
   partners list the field pairs of their link (`maps`: field and column,
   `copies`: from and to).
 - `family ELEMENT`: the families of data structures that hold `ELEMENT`
@@ -468,7 +468,7 @@ and takes no `--view`; without inferencers, standard error says so
 sdmap diagram structure owners --similar > owners.md
 ```
 
-`map-server` keeps the map of one configuration in memory, so that `query`
+`server` keeps the map of one configuration in memory, so that `query`
 and `diagram` answer in milliseconds instead of reading the map
 cache for each call (on a map of 253,539 elements: 7 to 60 ms for most
 questions, against about 13 s without the server). It reads the query
@@ -479,10 +479,10 @@ cache instead and computes an index of the whole map and one per view in
 memory, once per load; `status` says where the map came from:
 
 ```sh
-sdmap map-server start      # loads the map from the cache, waits until it is ready
+sdmap server start      # loads the map from the cache, waits until it is ready
 sdmap query find Owner      # answered by the server
-sdmap map-server status     # state, map, memory, requests; exit code 3 if it does not run
-sdmap map-server stop       # also: restart
+sdmap server status     # state, map, memory, requests; exit code 3 if it does not run
+sdmap server stop       # also: restart
 ```
 
 While it runs, `query` (but for `query similar` and `query family`) and `diagram sequence`
@@ -498,8 +498,8 @@ in memory; the next question waits for it. A new name alone, or a source
 acquired again without changes, is taken over at once.
 
 The server listens on `127.0.0.1` only, on a random port, and accepts only
-requests with the token from `map-server.state` in the map cache folder
-(readable only by its owner); it logs to `map-server.log` there. It runs
+requests with the token from `server.state` in the map cache folder
+(readable only by its owner); it logs to `server.log` there. It runs
 until it is stopped; `--idle-timeout MIN` stops it after that many minutes
 without a request, and `--max-memory MB` stops it if the loaded map takes
 more. `sdmap clean` stops it. After an update of SDMap, the next
@@ -507,8 +507,8 @@ more. `sdmap clean` stops it. After an update of SDMap, the next
 the same options, one after the other, so that only one map is in memory.
 Commands in between run without a server or wait until the new one has loaded
 the map. If no new one can be started, a warning says so
-(`[outdated_map_server]`). A server also stops, within a minute, when its
-`map-server.state` is gone or of another server. The shell function `sdmap` (`shell/sdmap.sh`)
+(`[outdated_server]`). A server also stops, within a minute, when its
+`server.state` is gone or of another server. The shell function `sdmap` (`shell/sdmap.sh`)
 talks to the server itself, without starting a container or a BEAM, and
 starts it as a detached container on the host's network (as a process with
 `SDMAP_ENGINE=native`).
@@ -578,10 +578,10 @@ the view that start with what you typed, ignoring case, as `sdmap query
 complete WORD` gives them. With one match it inserts it, quoted for the
 shell (`new\ CleanupJob\(\)`, or inside the quote you opened); with more
 than 50 it completes only as far as they all agree. While the project's
-map server runs, the completion asks it directly and answers at once.
+server runs, the completion asks it directly and answers at once.
 Without it, `sdmap` answers from the cache, which takes a while (the
 function of `shell/sdmap.sh` starts a container for each Tab); a hint once
-per shell says to start the map server.
+per shell says to start the server.
 
 | Exit code | Meaning |
 |---|---|
