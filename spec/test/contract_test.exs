@@ -529,6 +529,39 @@ defmodule SdmapSpec.ContractTest do
           do: assert({:error, _} = SdmapSpec.validate(:map, put_in(to_method, at, bad)))
     end
 
+    test "nodes names the calls of a method that a use stands for" do
+      map = example()
+      exposes = Enum.find(map["links"], &(&1["type"] == "exposes"))
+      request = %{exposes | "type" => "requests", "attributes" => %{}}
+      map = resort(%{map | "links" => [request | map["links"]]})
+      j = Enum.find_index(map["links"], &(&1["type"] == "requests"))
+      m = Enum.find_index(map["elements"], &(&1["id"] == request["from"]))
+
+      flow = %{
+        "nodes" => [
+          %{"kind" => "initial"},
+          %{"kind" => "call"},
+          %{"kind" => "call"},
+          %{"kind" => "final"}
+        ],
+        "edges" => for(i <- 0..2, do: %{"from" => i, "to" => i + 1}),
+        "regions" => [],
+        "truncated" => false
+      }
+
+      used = put_in(map, ["elements", Access.at(m), "attributes", "control_flow"], flow)
+      at = ["links", Access.at(j), "attributes", "nodes"]
+      assert SdmapSpec.validate(:map, put_in(used, at, [1, 2])) == :ok
+
+      for {bad, message} <- [
+            {[2, 1], "must be sorted"},
+            {[1, 3], "must name call nodes of the control_flow of the method"},
+            {[4], "must name call nodes of the control_flow of the method"}
+          ] do
+        assert {:error, [{_, ^message}]} = SdmapSpec.validate(:map, put_in(used, at, bad))
+      end
+    end
+
     test "scope.nodes names the steps of a method that are intercepted" do
       map = with_grpc_parts(example())
       j = Enum.find_index(map["links"], &(&1["type"] == "intercepts"))

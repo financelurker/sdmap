@@ -101,8 +101,8 @@ defmodule SdmapJavaFlow do
         }
 
   @typedoc """
-  A place where the object is passed: the method, the line of its call,
-  and the class of the object with whether it is sure, or `nil` if the
+  A place where the object is passed: the method, the `node` of its call in
+  the `control_flow` and the line, and the class of the object with whether it is sure, or `nil` if the
   class is not known. There, `guess` is the class that a call names which
   makes the object from a class object (`mapper.map(source, X.class)`), and
   `declared` the types that the parameters, results and loop variables it
@@ -112,6 +112,7 @@ defmodule SdmapJavaFlow do
           optional(:guess) => String.t(),
           optional(:declared) => [String.t()],
           method: Element.t(),
+          node: non_neg_integer() | nil,
           line: pos_integer() | nil,
           class: String.t() | nil,
           sure: boolean()
@@ -134,7 +135,8 @@ defmodule SdmapJavaFlow do
 
   @doc """
   The places where the argument at `index` of the call `node` (a `call`
-  node of the `control_flow` of `method`) gets its object, sorted.
+  node of the `control_flow` of `method`, with its number as `at`) gets
+  its object, sorted.
   """
   @spec sites(context(), Element.t(), map(), non_neg_integer()) :: [site()]
   def sites(ctx, method, node, index),
@@ -203,16 +205,15 @@ defmodule SdmapJavaFlow do
   # `method` stores there: their argument, where the call is made. Not
   # for sure: the field may hold something else by then.
   defp kept(ctx, method, lambda) do
-    nodes = nodes(method)
+    n = lambda["at"]
 
-    for {^lambda, n} <- Enum.with_index(nodes),
-        %{"kind" => "write", "field" => field, "value" => %{"node" => ^n}} <- nodes,
+    for %{"kind" => "write", "field" => field, "value" => %{"node" => ^n}} <- nodes(method),
         m <- siblings(ctx, method),
-        %{"kind" => "call", "on" => %{"field" => ^field, "of" => %{"this" => true}} = on} = call <-
-          nodes(m),
+        {%{"kind" => "call", "on" => %{"field" => ^field, "of" => %{"this" => true}} = on} = call,
+         at} <- Enum.with_index(nodes(m)),
         not is_map_key(on, "in"),
         match?([_], call["from"]),
-        site <- sites(ctx, m, call, 0),
+        site <- sites(ctx, m, Map.put(call, "at", at), 0),
         do: %{site | sure: false}
   end
 
@@ -226,7 +227,7 @@ defmodule SdmapJavaFlow do
   defp sorted(sites) do
     sites
     |> Enum.uniq()
-    |> Enum.sort_by(&{&1.method.key, &1.line || 0, &1.class || "", &1.sure})
+    |> Enum.sort_by(&{&1.method.key, &1.line || 0, &1.class || "", &1.sure, &1.node})
   end
 
   @doc """
@@ -387,12 +388,12 @@ defmodule SdmapJavaFlow do
   # What the lambda or method reference `lambda` of `method` is handed by
   # the calls that iterate with it: the elements of what they are called on.
   defp iterations(ctx, method, lambda, depth, seen) do
-    nodes = nodes(method)
-    ats = for {^lambda, n} <- Enum.with_index(nodes), do: %{"node" => n}
+    n = lambda["at"]
 
-    for %{"kind" => "call", "method" => key, "from" => [at], "on" => on} = call <- nodes,
-        at in ats and key =~ ~r/#(forEach|ifPresent)\(/,
-        site <- elements_placed(on, ctx, method, call, depth, seen),
+    for {%{"kind" => "call", "method" => key, "from" => [%{"node" => ^n}], "on" => on} = call, at} <-
+          Enum.with_index(nodes(method)),
+        key =~ ~r/#(forEach|ifPresent)\(/,
+        site <- elements_placed(on, ctx, method, Map.put(call, "at", at), depth, seen),
         do: site
   end
 
@@ -494,10 +495,10 @@ defmodule SdmapJavaFlow do
 
   defp calls_in(caller, keys) do
     found =
-      for %{"kind" => "call", "method" => key} = call <-
-            ControlFlow.nodes(caller.attributes["control_flow"]),
+      for {%{"kind" => "call", "method" => key} = call, at} <-
+            Enum.with_index(ControlFlow.nodes(caller.attributes["control_flow"])),
           is_map_key(keys, key),
-          do: call
+          do: Map.put(call, "at", at)
 
     if found == [], do: [nil], else: found
   end
@@ -676,8 +677,7 @@ defmodule SdmapJavaFlow do
   defp nodes(_method), do: []
 
   defp site(method, node, class, sure) do
-    line = node["line"]
-    sure = sure and class != nil
-    %{method: method, line: if(is_integer(line) and line > 0, do: line), class: class, sure: sure}
+    line = if is_integer(node["line"]) and node["line"] > 0, do: node["line"]
+    %{method: method, node: node["at"], line: line, class: class, sure: sure and class != nil}
   end
 end

@@ -538,7 +538,10 @@ defmodule SdmapUml.Sequence do
             {places, max(at, rank[l])}
 
           {l}, {places, at} ->
-            nodes = l.attributes["lines"] |> List.wrap() |> Enum.flat_map(&List.wrap(on_line[&1]))
+            nodes =
+              l.attributes["nodes"] ||
+                l.attributes["lines"] |> List.wrap() |> Enum.flat_map(&List.wrap(on_line[&1]))
+
             {Map.put(places, l, %{at: at, nodes: nodes}), at}
         end)
         |> elem(0)

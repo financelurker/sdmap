@@ -180,6 +180,7 @@ defmodule SdmapSpec.Rules do
       typed_errors(links_of, types, "implements", "function", "function") ++
       overrides_errors(links_of) ++
       lines_errors(links_of) ++
+      use_nodes_errors(elements, links_of) ++
       calls_errors(links_of) ++
       field_pair_errors(links_of) ++
       lifecycle_errors(links_of) ++
@@ -298,6 +299,32 @@ defmodule SdmapSpec.Rules do
         is_list(list),
         list != Enum.sort(list),
         do: {"/links/#{index}/attributes/#{path}", "must be sorted"}
+  end
+
+  # The nodes of a contract use: calls in the `control_flow` of the method.
+  defp use_nodes_errors(elements, links_of) do
+    uses =
+      for {%{"attributes" => %{"nodes" => [_ | _] = nodes}} = link, index} <-
+            links_of(links_of, ~w(requests publishes reads writes reads_resource)),
+          Enum.all?(nodes, &is_integer/1),
+          do: {link["from"], nodes, "/links/#{index}/attributes/nodes"}
+
+    users = MapSet.new(uses, &elem(&1, 0))
+
+    calls =
+      for %{"id" => id, "attributes" => attributes} <- elements, id in users, into: %{} do
+        nodes = attributes["control_flow"]["nodes"] || []
+        {id, for({%{"kind" => "call"}, i} <- Enum.with_index(nodes), into: MapSet.new(), do: i)}
+      end
+
+    for {from, nodes, path} <- uses,
+        error <- [
+          nodes != Enum.sort(nodes) && "must be sorted",
+          not Enum.all?(nodes, &(&1 in Map.get(calls, from, []))) &&
+            "must name call nodes of the control_flow of the method"
+        ],
+        error,
+        do: {path, error}
   end
 
   defp sorted_lists(%{"type" => type, "attributes" => %{"lines" => lines}})

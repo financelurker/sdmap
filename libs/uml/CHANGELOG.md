@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A sequence diagram places a use at its `nodes`, where it has them, and not
+  by its line.
 - The overview of a part with many beans and the diagrams of tables take
   less time: each looks up the boxes and references it needs instead of
   going through all. The result stays the same.

@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query impact`, `query chain` and `query path` show an event behind what
+  runs before it on the same line, such as the write of a publisher of the
+  application's own (`outbox.publish(new Shipped(id()))`).
 - `sdmap diagram sequence --view code` draws the calls in the branches, loops
   and `catch`es of the code, at each place that makes them, instead of each
   once in a row.

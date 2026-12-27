@@ -171,6 +171,8 @@ defmodule SdmapReach.Order do
       node `i`.
     * An `intercepts` link with `at` stands right before the node with this
       number, or behind it for a `phase` after it.
+    * A link with `nodes` stands at the first of them (as `calls_to/2`
+      counts), of those that the compiler repeats at the last.
     * Any other link stands at its `lines`; one without stands at the
       end, such as a message sent with the value the method returns.
     * A step at its `lines` stands at the first place they give. On a
@@ -192,9 +194,12 @@ defmodule SdmapReach.Order do
     calls = for {%{"kind" => "call"} = node, i} <- Enum.with_index(nodes), do: {node, i}
     used = used(nodes, calls)
 
+    numbered =
+      for {node, i} <- calls, do: {at(node, i, used), i, {node["line"], node["method"]}}
+
     calls =
-      calls
-      |> Enum.map(fn {node, i} -> {at(node, i, used), node["method"], node["line"]} end)
+      numbered
+      |> Enum.map(fn {at, _i, {line, method}} -> {at, method, line} end)
       |> Enum.sort_by(&elem(&1, 0))
 
     # What a node hands over runs behind what the node does itself.
@@ -207,11 +212,7 @@ defmodule SdmapReach.Order do
 
     links = Enum.map(steps, &elem(&1, 0))
 
-    by_line =
-      if Enum.any?(links, &match?(%{attributes: %{"lines" => [_ | _]}}, &1)),
-        do:
-          calls |> Enum.reject(fn {at, _, _} -> {:node, at} in links end) |> on_lines(links, key),
-        else: %{}
+    uses = uses(numbered, calls, links, key)
 
     steps
     |> Enum.map_reduce(-1, fn
@@ -219,7 +220,7 @@ defmodule SdmapReach.Order do
         {{i + 0.75, step}, last}
 
       step, last ->
-        case {elem(step, 0), place(elem(step, 0), by_method, by_line, key, last)} do
+        case {elem(step, 0), place(elem(step, 0), by_method, uses, key, last)} do
           {%{type: "calls"}, nil} -> {{last, step}, last}
           {%{type: "calls"}, at} -> {{at, step}, at}
           {_link, at} -> {{at || :end, step}, last}
@@ -231,6 +232,25 @@ defmodule SdmapReach.Order do
   end
 
   def in_order(steps, _flow, _key), do: steps
+
+  # The place of each call node with what marks its copies, and the calls of
+  # each line: each only if one of the links needs it.
+  defp uses(numbered, calls, links, key) do
+    given? = fn name -> Enum.any?(links, &match?(%{attributes: %{^name => [_ | _]}}, &1)) end
+
+    by_node =
+      if given?.("nodes"),
+        do: for({at, i, copy} <- numbered, into: %{}, do: {i, {at, copy}}),
+        else: %{}
+
+    by_line =
+      if given?.("lines"),
+        do:
+          calls |> Enum.reject(fn {at, _, _} -> {:node, at} in links end) |> on_lines(links, key),
+        else: %{}
+
+    {by_node, by_line}
+  end
 
   @doc """
   What runs round the calls of a method, by the key of the method they call,
@@ -310,13 +330,31 @@ defmodule SdmapReach.Order do
     end)
   end
 
-  defp place(%{type: "calls", to: to} = link, by_method, by_line, key, last),
-    do: node_of(by_method[key.(to)]) || at_lines(link, by_line, last)
+  defp place(%{type: "calls", to: to} = link, by_method, uses, key, last),
+    do: node_of(by_method[key.(to)]) || at_calls(link, uses, last)
 
   defp place(%{type: "intercepts", attributes: %{"at" => i} = a}, _by_method, _lines, _key, _),
     do: if((a["phase"] || "around") in ["before", "around"], do: i - 0.2, else: i + 0.78)
 
-  defp place(link, _by_method, by_line, _key, _last), do: at_lines(link, by_line, -1)
+  defp place(link, _by_method, uses, _key, _last), do: at_calls(link, uses, -1)
+
+  # At the first of the nodes that a link names, or else of its lines.
+  defp at_calls(%{attributes: %{"nodes" => [_ | _] = nodes}} = link, {by_node, by_line}, from) do
+    case for(i <- nodes, place = by_node[i], do: place) do
+      [] ->
+        at_lines(link, by_line, from)
+
+      places ->
+        # Of what the compiler repeats, the last copy.
+        places
+        |> Enum.sort()
+        |> Map.new(fn {at, copy} -> {copy, at} end)
+        |> Map.values()
+        |> Enum.min()
+    end
+  end
+
+  defp at_calls(link, {_by_node, by_line}, from), do: at_lines(link, by_line, from)
 
   defp at_lines(%{attributes: %{"lines" => lines}}, by_line, from) when is_list(lines) do
     lines

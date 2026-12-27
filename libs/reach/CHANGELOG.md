@@ -155,6 +155,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A `publishes` or other use with `nodes` stands at the first of them
+  (`SdmapReach.Order.in_order/3`) and goes with them (`SdmapReach.Returns`),
+  whatever else its line holds.
 - `SdmapReach.Dispatch.index/3` finds the targets of each dispatched call,
   once for all calls that ask the same. The time for `targets/5`,
   `reached/2` and `variants/1` no longer grows with callers times

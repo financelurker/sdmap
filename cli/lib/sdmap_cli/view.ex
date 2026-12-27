@@ -162,10 +162,11 @@ defmodule SdmapCli.View do
   # code, through hidden functions, and what the hidden functions do: each
   # link once, at its first place, with the attributes found there and
   # `dispatch` if any of its places has it, `heuristic` only if all have it.
-  # The `lines` of what a hidden function does are lines of its own code,
-  # so it gets those at which the shown function calls the hidden one.
+  # The `lines` and `nodes` of what a hidden function does are those of its
+  # own code, so it gets those at which the shown function calls the hidden
+  # one.
   defp inline(%Element{id: from} = shown, calls, effects, hidden, kept?, by_id) do
-    lines = fn id -> call_lines(shown, by_id[id]) end
+    lines = fn id -> calls_at(shown, by_id[id]) end
 
     {found, _seen} =
       walk(calls[from], {from, nil, lines}, calls, effects, hidden, kept?, {[], %{}})
@@ -188,7 +189,7 @@ defmodule SdmapCli.View do
     |> elem(0)
   end
 
-  # `at`: the lines of the shown function at which it calls the hidden
+  # `at`: the lines and nodes of the shown function that call the hidden
   # function that the walk is in (nil in the shown function itself).
   defp walk(ls, {from, at, _lines} = place, calls, effects, hidden, kept?, acc) do
     Enum.reduce(ls, acc, fn l, {found, seen} = acc ->
@@ -214,24 +215,25 @@ defmodule SdmapCli.View do
   end
 
   defp at(link, nil), do: link
-  defp at(link, []), do: %{link | attributes: Map.delete(link.attributes, "lines")}
-  defp at(link, lines), do: %{link | attributes: Map.put(link.attributes, "lines", lines)}
 
-  # The lines at which the code of a function calls another one.
-  defp call_lines(%Element{attributes: %{"control_flow" => %{"nodes" => nodes}}}, %Element{} = to)
-       when is_list(nodes) do
-    key = to.key
-
-    for(
-      %{"kind" => "call", "method" => ^key, "line" => line} <- nodes,
-      is_integer(line),
-      do: line
-    )
-    |> Enum.uniq()
-    |> Enum.sort()
+  defp at(link, at) do
+    known = Map.reject(at, fn {_key, numbers} -> numbers == [] end)
+    %{link | attributes: link.attributes |> Map.drop(Map.keys(at)) |> Map.merge(known)}
   end
 
-  defp call_lines(_from, _to), do: []
+  # The lines and nodes at which the code of a function calls another one.
+  defp calls_at(%Element{attributes: %{"control_flow" => %{"nodes" => nodes}}}, %Element{} = to)
+       when is_list(nodes) do
+    calls =
+      for {%{"kind" => "call", "method" => key} = node, i} <- Enum.with_index(nodes),
+          key == to.key,
+          do: {i, node["line"]}
+
+    lines = for {_i, line} <- calls, is_integer(line), do: line
+    %{"lines" => lines |> Enum.uniq() |> Enum.sort(), "nodes" => Enum.map(calls, &elem(&1, 0))}
+  end
+
+  defp calls_at(_from, _to), do: %{"lines" => [], "nodes" => []}
 
   defp flags(attributes, all) do
     attributes

@@ -6,6 +6,7 @@ defmodule SdmapCore.Query.FlowTest do
   use ExUnitProperties
 
   alias SdmapCore.Query.Flow
+  alias SdmapSdk.Link
 
   defp call(method, line), do: %{"kind" => "call", "method" => method, "line" => line}
 
@@ -60,12 +61,15 @@ defmodule SdmapCore.Query.FlowTest do
     assert Flow.text(:always) == "always"
   end
 
-  test "calls are found by method and by line" do
+  test "calls are found by method, and those of a use by its nodes or lines" do
     flow = Flow.read(nested())
     assert Flow.calls_to(flow, "X#b()V") == [5]
-    assert Flow.calls_at(flow, 13) == [5]
-    assert Flow.calls_at(flow, 99) == []
-    assert Flow.calls_at(Flow.read(nil), 13) == []
+
+    uses = fn flow, attributes -> Flow.uses(flow, Link.new("reads", "a", "b", attributes)) end
+    assert uses.(flow, %{"lines" => [13, 99]}) == [[5], []]
+    assert uses.(flow, %{"lines" => [13], "nodes" => [3, 5]}) == [[3], [5]]
+    assert uses.(flow, %{}) == []
+    assert uses.(Flow.read(nil), %{"lines" => [13]}) == [[]]
   end
 
   test "a node comes before another if it is on every path to it" do

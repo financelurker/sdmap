@@ -1686,7 +1686,7 @@ defmodule SdmapSpring.Analyzer do
           {type, m, heuristic, lines} <-
             group
             |> Enum.filter(&(namespace in reach[&1.method.source]))
-            |> Enum.map(&{"publishes", &1.method, &1.heuristic, &1.line})
+            |> Enum.map(&{"publishes", &1.method, &1.heuristic, {&1.line, &1.node}})
             |> merge_heuristic(),
           do:
             Link.new(
@@ -1785,14 +1785,23 @@ defmodule SdmapSpring.Analyzer do
 
   # The attributes of a link from a method to a contract it uses: whether
   # it was found by a heuristic, and the source lines of the calls that use
-  # it, sorted, if they are known.
-  defp use_attributes(heuristic, lines) do
-    lines = lines |> Enum.filter(&is_integer/1) |> Enum.sort() |> Enum.dedup()
+  # it, sorted, if they are known; for calls given as `{line, node}`, also
+  # their nodes, if all are known.
+  defp use_attributes(heuristic, calls) do
+    {lines, nodes} =
+      calls |> Enum.map(&if(is_tuple(&1), do: &1, else: {&1, nil})) |> Enum.unzip()
+
+    lines = Enum.filter(lines, &is_integer/1)
 
     %{}
     |> then(&if(heuristic, do: Map.put(&1, "heuristic", true), else: &1))
-    |> then(&if(lines != [], do: Map.put(&1, "lines", lines), else: &1))
+    |> then(&if(lines != [], do: Map.put(&1, "lines", sorted(lines)), else: &1))
+    |> then(
+      &if(nodes != [] and nil not in nodes, do: Map.put(&1, "nodes", sorted(nodes)), else: &1)
+    )
   end
+
+  defp sorted(numbers), do: numbers |> Enum.sort() |> Enum.dedup()
 
   defp channel_address(values, profile, text) do
     case ConfigValues.resolve_profile(values, profile, text) do
