@@ -266,6 +266,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The labels of the lines in a class diagram and a data model no longer lie
+  under a box or over each other: where the end of its line is taken, a label
+  stands on the other side of the line or further along it, and avoids other
+  lines where it can. A class has more room to its right where the label of a
+  line to itself needs it.
 - An activity and a sequence show an application event at the call that
   publishes it, also where other calls stand on the same line, and behind a
   method of the application that publishes it (`outbox.publish(new
