@@ -50,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The beans of the interceptors are looked up instead of searched in all links
+  of the map for each interceptor. The result does not change.
 - Requests name the stub calls that make them (`nodes`).
 - A gRPC method is named without the package of its service
   (`Greeter/Chat` instead of `io.sdmap.greeter.v1.Greeter/Chat`), as its

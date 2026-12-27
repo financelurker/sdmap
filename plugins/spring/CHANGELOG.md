@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The analyzer takes less time: it reads the code of a class for gRPC channel
+  beans only if the application has such beans and the class has a `@Bean`
+  method or calls a stub, and looks up the beans of interceptors instead of
+  searching all links of the map for each. The result does not change.
 - Accesses to tables and resources, HTTP and gRPC requests, and messages name
   the calls that make them (`nodes`), so that every output has them in the
   order of the code where a line holds several:

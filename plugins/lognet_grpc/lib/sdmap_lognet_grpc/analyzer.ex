@@ -298,13 +298,14 @@ defmodule SdmapLognetGrpc.Analyzer do
           do: link
 
     {services, represents} = SdmapSdk.Grpc.services(artifact, links, all, existing)
+    represented = SdmapSdk.Grpc.representatives(all, existing)
 
     interceptors = interceptors(Map.values(by_id), artifact, uses, by_id)
 
     {setup, builds} =
       SdmapSdk.Grpc.setup(
         artifact,
-        [server(values)] ++ for(i <- interceptors, do: interceptor_thing(i, all, existing)),
+        [server(values)] ++ for(i <- interceptors, do: interceptor_thing(i, represented)),
         Map.merge(all, Map.new(services, &{&1.id, &1})),
         existing ++ represents
       )
@@ -412,13 +413,13 @@ defmodule SdmapLognetGrpc.Analyzer do
 
   # An interceptor stands for its bean (or class), or the bean method that
   # builds it. LogNet's interceptors are server interceptors.
-  defp interceptor_thing(i, by_id, existing) do
-    represented =
+  defp interceptor_thing(i, represented) do
+    stands_for =
       if i.element.type == "unit",
-        do: SdmapSdk.Grpc.representative(i.element, by_id, existing),
+        do: SdmapSdk.Grpc.representative(i.element, represented),
         else: i.element
 
-    SdmapSdk.Grpc.interceptor("lognet_grpc", i.id, i.name, "server", [represented])
+    SdmapSdk.Grpc.interceptor("lognet_grpc", i.id, i.name, "server", [stands_for])
   end
 
   defp server(values) do
