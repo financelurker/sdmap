@@ -1267,7 +1267,7 @@ defmodule SdmapJavaArchive.ClassFile do
   defp element_value(<<tag, i::16, rest::binary>>, pool, _depth) when tag in ~c"FD" do
     value =
       case Map.fetch(pool, i) do
-        {:ok, {:float, <<f::float-32>>}} when tag == ?F -> float_string(f)
+        {:ok, {:float, <<f::float-32>>}} when tag == ?F -> float_string(short_float(f))
         {:ok, {:double, <<f::float-64>>}} when tag == ?D -> float_string(f)
         {:ok, {kind, _}} when kind in [:float, :double] -> "NaN or Infinity"
         _ -> fail(:invalid_annotation)
@@ -1303,6 +1303,15 @@ defmodule SdmapJavaArchive.ClassFile do
   defp json_int(v), do: Integer.to_string(v)
 
   defp float_string(f), do: :erlang.float_to_binary(f, [:short])
+
+  # A number of 32 bits with only the digits that tell it from others: 0.1,
+  # not 0.10000000149011612.
+  defp short_float(f) do
+    Enum.find_value(1..8, f, fn digits ->
+      short = f |> :erlang.float_to_binary(scientific: digits) |> :erlang.binary_to_float()
+      if <<short::float-32>> == <<f::float-32>>, do: short
+    end)
+  end
 
   defp repeat(rest, count, fun), do: repeat(rest, count, fun, [])
   defp repeat(rest, 0, _fun, acc), do: {Enum.reverse(acc), rest}
@@ -2165,6 +2174,8 @@ defmodule SdmapJavaArchive.ClassFile do
   end
 
   @relations [:eq, :ne, :lt, :ge, :gt, :le]
+  # From i2l to i2s, in the order of the opcodes.
+  @conversions {:J, :F, :D, "I", :F, :D, "I", "J", :D, "I", "J", "F", "B", "C", "S"}
 
   defp instruction(<<op, i::16, _::binary>>, _pc, pool, _bootstrap) when op in 0xB6..0xB9,
     do: {:call, member_ref(pool, i), if(op == 0xB8, do: :static, else: :instance)}
@@ -2185,6 +2196,21 @@ defmodule SdmapJavaArchive.ClassFile do
 
   defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x7E..0x83,
     do: {:binary, Enum.at(["&", "|", "^"], div(op - 0x7E, 2))}
+
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x78..0x7D,
+    do: {:binary, Enum.at(["<<", ">>", ">>>"], div(op - 0x78, 2))}
+
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x74..0x77, do: :negate
+
+  # A conversion between numbers, with an atom where Java does it by itself.
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x85..0x93,
+    do: {:convert, elem(@conversions, op - 0x85)}
+
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x2E..0x35,
+    do: :array_load
+
+  defp instruction(<<0xC0, i::16, _::binary>>, _pc, pool, _bootstrap),
+    do: {:cast, Descriptor.class_name(class_ref(pool, i))}
 
   defp instruction(<<0xBB, i::16, _::binary>>, _pc, pool, _bootstrap),
     do: {:new, Descriptor.class_name(class_ref(pool, i))}
@@ -2256,6 +2282,12 @@ defmodule SdmapJavaArchive.ClassFile do
   defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x09..0x0A,
     do: {:const, Integer.to_string(op - 0x09), "J"}
 
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x0B..0x0D,
+    do: {:const, "#{op - 0x0B}.0", "F"}
+
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x0E..0x0F,
+    do: {:const, "#{op - 0x0E}.0", "D"}
+
   defp instruction(<<0x10, v::8-signed, _::binary>>, _pc, _pool, _bootstrap),
     do: {:const, Integer.to_string(v), "I"}
 
@@ -2290,14 +2322,19 @@ defmodule SdmapJavaArchive.ClassFile do
        when op in 0x36..0x3A,
        do: {:store, slot}
 
-  defp instruction(<<0x84, slot, _::binary>>, _pc, _pool, _bootstrap), do: {:iinc, slot}
+  defp instruction(<<0x84, slot, by::8-signed, _::binary>>, _pc, _pool, _bootstrap),
+    do: {:iinc, slot, by}
 
-  defp instruction(<<0xC4, 0x84, slot::16, _::binary>>, _pc, _pool, _bootstrap),
-    do: {:iinc, slot}
+  defp instruction(<<0xC4, 0x84, slot::16, by::16-signed, _::binary>>, _pc, _pool, _bootstrap),
+    do: {:iinc, slot, by}
 
   defp instruction(<<0xBE, _::binary>>, _pc, _pool, _bootstrap), do: :array_length
 
-  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x94..0x98, do: :compare
+  defp instruction(<<0x94, _::binary>>, _pc, _pool, _bootstrap), do: :compare
+
+  # Of numbers that may be NaN, which then count as less or greater.
+  defp instruction(<<op, _::binary>>, _pc, _pool, _bootstrap) when op in 0x95..0x98,
+    do: {:compare, if(op in [0x95, 0x97], do: :lt, else: :gt)}
 
   defp instruction(<<0xC1, i::16, _::binary>>, _pc, pool, _bootstrap),
     do: {:instanceof, Descriptor.class_name(class_ref(pool, i))}
@@ -2310,6 +2347,8 @@ defmodule SdmapJavaArchive.ClassFile do
     case Map.get(pool, i) do
       {:int, v} -> {:const, Integer.to_string(v), "I"}
       {:long, v} -> {:const, Integer.to_string(v), "J"}
+      {:float, <<f::float-32>>} -> {:const, float_string(short_float(f)), "F"}
+      {:double, <<f::float-64>>} -> {:const, float_string(f), "D"}
       {:string, n} -> {:const, string_entry(Map.get(pool, n)), "Ljava/lang/String;"}
       {:class, n} -> class_literal(utf8(pool, n))
       _ -> :other

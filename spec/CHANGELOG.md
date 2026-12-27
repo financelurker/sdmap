@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attributes are optional.
 
 ### Changed
+- The `condition` of a decision may name elements of arrays, updates such as
+  `i++`, conversions and assigned values, and shows characters as `'a'`. The
+  schemas do not change.
 - The `regions` of a Java method's `control_flow` stand in the order in which
   Java looks for a handler. The schemas do not change.
 - "Lambdas" says which code the `jar` analyzer shows as possible or not at

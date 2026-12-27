@@ -82,9 +82,9 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   Arithmetic, local variables, constants and static fields are no nodes:
   blocks of only those are passed through, but for the updates above. A decision's condition is named
-  when the values it compares come straight from calls, fields, named local
-  variables, lengths of arrays or number constants (`owner == null`,
-  `isNew()`, `count > 0`, `i < counts.length`, `x instanceof Owner`). Conditions are written as the source most likely
+  when the values it compares come from calls, fields, named local
+  variables, arrays, constants and what the code computes of them (`owner == null`,
+  `isNew()`, `count > 0`, `i++ < counts.length`, `x instanceof Owner`). Conditions are written as the source most likely
   states them: javac jumps over the `then` part when the condition fails,
   so the condition is the negation of the jump's, and the flow that falls
   through has the guard `"true"`. A string constant appears as Java writes
@@ -147,8 +147,13 @@ defmodule SdmapJavaArchive.ControlFlow do
           | {:const, String.t(), String.t()}
           | {:load, non_neg_integer()}
           | {:store, non_neg_integer()}
-          | {:iinc, non_neg_integer()}
+          | {:iinc, non_neg_integer(), integer()}
           | :compare
+          | {:compare, :lt | :gt}
+          | :negate
+          | {:convert, String.t() | :J | :F | :D}
+          | {:cast, String.t()}
+          | :array_load
           | {:instanceof, String.t()}
           | :array_length
           | :other
@@ -649,7 +654,7 @@ defmodule SdmapJavaArchive.ControlFlow do
     |> Enum.zip(nexts)
     |> Enum.flat_map(fn
       {{_pc, {:store, slot}}, next} when next != nil -> [local(locals, slot, next)]
-      {{pc, {:iinc, slot}}, _next} -> [local(locals, slot, pc)]
+      {{pc, {:iinc, slot, _by}}, _next} -> [local(locals, slot, pc)]
       _ -> []
     end)
     |> Enum.reject(&is_nil/1)
@@ -1261,6 +1266,15 @@ defmodule SdmapJavaArchive.ControlFlow do
   ## Conditions
 
   @negate %{eq: :ne, ne: :eq, lt: :ge, ge: :lt, gt: :le, le: :gt}
+  @converted %{
+    "I" => "int",
+    "J" => "long",
+    "F" => "float",
+    "D" => "double",
+    "B" => "byte",
+    "C" => "char",
+    "S" => "short"
+  }
   @symbol %{eq: "==", ne: "!=", lt: "<", ge: ">=", gt: ">", le: "<="}
 
   # The condition under which the flow falls through the jump, or nil.
@@ -1269,6 +1283,18 @@ defmodule SdmapJavaArchive.ControlFlow do
          {:ok, a, _, _} <- operand(rest, locals, 0),
          do: compare(a, rel, b),
          else: (_ -> nil)
+  end
+
+  # With NaN, `!(a < b)` is true and `a >= b` is not.
+  defp condition({:if, :zero, rel, _}, [{_, {:compare, nan}} | before], locals) do
+    with {:ok, b, _, rest} <- operand(before, locals, 0),
+         {:ok, a, _, _} <- operand(rest, locals, 0) do
+      if rel in [:eq, :ne] or rel in jumps(nan),
+        do: compare(a, rel, b),
+        else: "!(" <> compare(a, @negate[rel], b) <> ")"
+    else
+      _ -> nil
+    end
   end
 
   defp condition({:if, :zero, _, _}, [{_, {:instanceof, nil}} | _], _locals), do: nil
@@ -1302,11 +1328,30 @@ defmodule SdmapJavaArchive.ControlFlow do
   end
 
   defp condition({:if, :compare, rel, _}, before, locals) do
-    with {:ok, b, _, rest} <- operand(before, locals, 0),
-         {:ok, a, _, _} <- operand(rest, locals, 0),
-         do: compare(a, rel, b),
+    with {:ok, b, type_b, rest} <- operand(before, locals, 0),
+         {:ok, a, type_a, _} <- operand(rest, locals, 0),
+         do: compare(as(a, type_b), rel, as(b, type_a)),
          else: (_ -> nil)
   end
+
+  # The relations that hold where NaN makes the first number count so.
+  defp jumps(:lt), do: [:lt, :le]
+  defp jumps(:gt), do: [:gt, :ge]
+
+  # A constant as the type that it is compared with has it.
+  defp as("0", "Z"), do: "false"
+  defp as("1", "Z"), do: "true"
+  # `x == (y | z)`, as Java compares before it combines.
+  defp as(text, "Z"), do: grouped(text)
+
+  defp as(text, "C") do
+    case Integer.parse(text) do
+      {c, ""} -> Switches.character(c) || text
+      _ -> text
+    end
+  end
+
+  defp as(text, _type), do: text
 
   defp compare(a, rel, b), do: a <> " " <> @symbol[@negate[rel]] <> " " <> b
 
@@ -1321,24 +1366,78 @@ defmodule SdmapJavaArchive.ControlFlow do
   defp operand([{_, :nothing} | rest], locals, depth, named?),
     do: operand(rest, locals, depth, named?)
 
-  defp operand([{_, {:binary, sign}} | rest], locals, depth, named?) do
-    with {:ok, b, _, rest} <- operand(rest, locals, depth + 1, named?),
-         {:ok, a, type, rest} <- operand(rest, locals, depth + 1, named?) do
-      text = grouped(a) <> " " <> sign <> " " <> grouped(b)
+  defp operand([{_, {:binary, sign}} | before], locals, depth, named?) do
+    with {:ok, b, _, middle} <- operand(before, locals, depth + 1, named?),
+         {:ok, a, type, rest} <- operand(middle, locals, depth + 1, named?) do
+      cast = if cast?(before, middle, sign), do: widened(middle), else: ""
+      text = cast <> grouped(a) <> " " <> sign <> " " <> grouped(b)
       # Java compares before it combines bits.
       bits? = sign in ["&", "|", "^"] and type != "Z"
-      {:ok, if(bits?, do: "(" <> text <> ")", else: text), type, rest}
+      {:ok, if(bits?, do: "(" <> text <> ")", else: text), computed(type), rest}
+    end
+  end
+
+  defp operand([{_, :negate} | before], locals, depth, named?) do
+    with {:ok, a, type, rest} <- operand(before, locals, depth + 1, named?),
+         do: {:ok, "-" <> negated(widened(before) <> a), computed(type), rest}
+  end
+
+  defp operand([{_, {:convert, type}} | rest], locals, depth, named?) when is_atom(type) do
+    with {:ok, a, _, rest} <- operand(rest, locals, depth, named?),
+         do: {:ok, a, Atom.to_string(type), rest}
+  end
+
+  defp operand([{_, {:convert, type}} | rest], locals, depth, named?) do
+    with {:ok, a, _, rest} <- operand(rest, locals, depth + 1, named?),
+         do: {:ok, "(" <> @converted[type] <> ") " <> grouped(a), type, rest}
+  end
+
+  # What the code does with a value of the class shows the cast.
+  defp operand([{_, {:cast, _}} | rest], locals, depth, named?),
+    do: operand(rest, locals, depth, named?)
+
+  defp operand([{_, :array_load} | rest], locals, depth, named?) do
+    with {:ok, i, _, rest} <- operand(rest, locals, depth + 1, named?),
+         {:ok, array, type, rest} <- operand(rest, locals, depth + 1, named?),
+         do: {:ok, "#{array}[#{i}]", String.replace_prefix(type, "[", ""), rest}
+  end
+
+  # `i++`: the value of a variable before it changes.
+  defp operand([{_, {:iinc, slot, by}}, {_, {:load, slot}} = load | rest], locals, depth, named?)
+       when by in [1, -1] do
+    with {:ok, i, type, rest} <- operand([load | rest], locals, depth, named?),
+         do: {:ok, i <> if(by == 1, do: "++", else: "--"), type, rest}
+  end
+
+  # An update on the way, as in `x[++i]`.
+  defp operand([{_, {:iinc, _, _}} | rest], locals, depth, named?),
+    do: operand(rest, locals, depth, named?)
+
+  # `(n = read())`: a copy of a value (`dup`) stored in a variable.
+  defp operand([{pc, {:store, slot}}, {_, :other} | rest], locals, depth, named?) do
+    with {:ok, value, type, rest} <- operand(rest, locals, depth + 1, named?) do
+      # The variable has its name from the next instruction on.
+      length =
+        cond do
+          slot < 4 -> 1
+          slot < 256 -> 2
+          true -> 4
+        end
+
+      case local(locals, slot, pc + length) do
+        {name, type} -> {:ok, "(#{name} = #{value})", type, rest}
+        nil -> {:ok, value, type, rest}
+      end
     end
   end
 
   defp operand([{_, {:const, text, type}} | rest], _locals, _depth, _named?),
     do: {:ok, text, type, rest}
 
-  defp operand([{pc, {:load, slot}} | rest], locals, _depth, named?) do
+  defp operand([{pc, {:load, slot}} | rest], locals, depth, named?) do
     case local(locals, slot, pc) do
       {name, type} -> {:ok, name, type, rest}
-      nil when named? -> :error
-      nil -> {:ok, "?", "?", rest}
+      nil -> unnamed(slot, rest, locals, depth, named?)
     end
   end
 
@@ -1370,6 +1469,16 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   defp operand(_before, _locals, _depth, _named?), do: :error
 
+  # What a variable without a name holds, where the code stores it right
+  # before: `getOwner() instanceof Person p`.
+  defp unnamed(slot, [{_, {:store, slot}} | rest] = before, locals, depth, named?) do
+    with :error <- operand(rest, locals, depth + 1, named?),
+         do: unnamed(nil, before, locals, depth, named?)
+  end
+
+  defp unnamed(_slot, _rest, _locals, _depth, true), do: :error
+  defp unnamed(_slot, rest, _locals, _depth, false), do: {:ok, "?", "?", rest}
+
   defp skip_operands(rest, 0, _locals, _depth), do: {:ok, rest}
 
   defp skip_operands(rest, n, locals, depth) do
@@ -1381,11 +1490,35 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   defp return_type(descriptor), do: descriptor |> String.split(")") |> List.last()
 
-  # A computed value inside another one, in parentheses.
-  defp grouped(text) do
-    if String.contains?(text, " ") and not Regex.match?(~r/^\([^()]*\)$/, text),
-      do: "(" <> text <> ")",
-      else: text
+  # Whether the source casts the first of two numbers, as in `(double) i / j`:
+  # Java converts one of the two by itself, never both, and none to shift it.
+  defp cast?(_b, _a, sign) when sign in ["<<", ">>", ">>>"], do: true
+  defp cast?([{_, {:convert, type}} | _], [{_, {:convert, type}} | _], _sign), do: true
+  defp cast?(_b, _a, _sign), do: false
+
+  # The cast to the wider type that made a number, if one did.
+  defp widened([{_, {:convert, type}} | _]) when is_atom(type),
+    do: "(" <> @converted[Atom.to_string(type)] <> ") "
+
+  defp widened(_before), do: ""
+
+  # Java computes with small numbers as `int`.
+  defp computed(type) when type in ["B", "C", "S"], do: "I"
+  defp computed(type), do: type
+
+  # `-(-i)`, as `--i` is another value.
+  defp negated("-" <> _ = text), do: "(" <> text <> ")"
+  defp negated(text), do: grouped(text)
+
+  # A computed value inside another one, in parentheses, unless it stands
+  # in some already.
+  defp grouped(text), do: if(open?(text), do: "(" <> text <> ")", else: text)
+
+  defp open?(text) do
+    case Regex.replace(~r/\([^()\[\]]*\)|\[[^()\[\]]*\]/, text, "") do
+      ^text -> String.contains?(text, " ")
+      left -> open?(left)
+    end
   end
 
   @doc "The name and type of the variable in a slot at an instruction, if known."

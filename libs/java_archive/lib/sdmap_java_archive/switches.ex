@@ -162,7 +162,7 @@ defmodule SdmapJavaArchive.Switches do
   # switch (Outer$1.$SwitchMap$Color[value.ordinal()]) { … }, or on the
   # ordinal() itself for an enum of the same source file.
   defp enum(
-         [{_, :other} = load, {_, {:call, {enum, "ordinal", "()I"}, _}} = call | before],
+         [{_, :array_load} = load, {_, {:call, {enum, "ordinal", "()I"}, _}} = call | before],
          {pc, {:switch, default, cases}},
          rest,
          _ctx
@@ -200,7 +200,7 @@ defmodule SdmapJavaArchive.Switches do
   ## Characters
 
   defp characters(cases, [value | _], ctx) do
-    if char?(value, ctx.locals) and Enum.all?(cases, fn {c, _} -> c in 32..126 end),
+    if char?(value, ctx.locals) and Enum.all?(cases, fn {c, _} -> character(c) != nil end),
       do: for({c, target} <- cases, do: {{c, character(c)}, target}),
       else: cases
   end
@@ -214,8 +214,14 @@ defmodule SdmapJavaArchive.Switches do
   defp char?({_, {get, {_, _, "C"}}}, _locals) when get in [:get, :get_static], do: true
   defp char?(_instruction, _locals), do: false
 
-  defp character(c) when c in [?', ?\\], do: <<?', ?\\, c, ?'>>
-  defp character(c), do: <<?', c, ?'>>
+  @doc "A character as Java writes it (`'a'`), `nil` for one that is not plain."
+  @spec character(integer()) :: String.t() | nil
+  def character(c) when c in [?', ?\\], do: <<?', ?\\, c, ?'>>
+  def character(?\n), do: "'\\n'"
+  def character(?\r), do: "'\\r'"
+  def character(?\t), do: "'\\t'"
+  def character(c) when c in 32..126, do: <<?', c, ?'>>
+  def character(_c), do: nil
 
   ## What javac adds for complete cases
 
