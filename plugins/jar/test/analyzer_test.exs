@@ -58,6 +58,8 @@ defmodule SdmapJar.AnalyzerTest do
   @security5_golden Path.expand("golden/security5-app.jsonl", __DIR__)
   @aop Path.expand("fixtures/aop-app/aop-app.jar", __DIR__)
   @aop_golden Path.expand("golden/aop-app.jsonl", __DIR__)
+  @advisors Path.expand("fixtures/advisors-app/advisors-app.jar", __DIR__)
+  @advisors_golden Path.expand("golden/advisors-app.jsonl", __DIR__)
   @callbacks Path.expand("fixtures/callbacks-app/callbacks-app.jar", __DIR__)
   @callbacks_golden Path.expand("golden/callbacks-app.jsonl", __DIR__)
   @copies Path.expand("fixtures/copies/copies.jar", __DIR__)
@@ -200,6 +202,16 @@ defmodule SdmapJar.AnalyzerTest do
     if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@aop_golden, actual)
 
     assert actual == File.read!(@aop_golden),
+           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
+  end
+
+  test "matches the golden file for the app with advisors" do
+    {:ok, contribution} = Analyzer.analyze(input(File.read!(@advisors)))
+    actual = canonical(contribution)
+
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@advisors_golden, actual)
+
+    assert actual == File.read!(@advisors_golden),
            "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
   end
 

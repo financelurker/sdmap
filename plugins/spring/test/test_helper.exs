@@ -233,13 +233,26 @@ defmodule SdmapSpring.TestHelper do
   @doc """
   The Spring AOP app: two `@Aspect` beans with named, combined and
   unsupported pointcuts over services, a repository and a controller, an
-  advisor bean and an XML `<aop:config>` that SDMap does not read yet.
+  advisor bean without advice, and an XML `<aop:config>` that nothing loads.
   """
   def aop_app(elements \\ aop_app_elements()),
     do: %{input(File.read!(@aop_app), elements) | links: golden_links(@aop_golden)}
 
   @doc "What the jar analyzer finds in the Spring AOP app."
   def aop_app_elements, do: golden_elements(@aop_golden)
+
+  @advisors_app Path.expand("../../jar/test/fixtures/advisors-app/advisors-app.jar", __DIR__)
+  @advisors_golden Path.expand("../../jar/test/golden/advisors-app.jsonl", __DIR__)
+
+  @doc """
+  The app with an advisor bean for each kind of pointcut and of advice, one
+  of them in XML, over two services.
+  """
+  def advisors_app(elements \\ advisors_app_elements()),
+    do: %{input(File.read!(@advisors_app), elements) | links: golden_links(@advisors_golden)}
+
+  @doc "What the jar analyzer finds in the app with advisors."
+  def advisors_app_elements, do: golden_elements(@advisors_golden)
 
   @callbacks_app Path.expand("../../jar/test/fixtures/callbacks-app/callbacks-app.jar", __DIR__)
   @callbacks_golden Path.expand("../../jar/test/golden/callbacks-app.jsonl", __DIR__)

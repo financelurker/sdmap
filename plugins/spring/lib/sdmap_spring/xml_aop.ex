@@ -29,6 +29,7 @@ defmodule SdmapSpring.XmlAop do
 
   @aop "http://www.springframework.org/schema/aop"
   @tx "http://www.springframework.org/schema/tx"
+  @beans ["http://www.springframework.org/schema/beans", ""]
   @phases %{
     "before" => "before",
     "around" => "around",
@@ -45,8 +46,8 @@ defmodule SdmapSpring.XmlAop do
   ]
 
   @typedoc """
-  An `<aop:config>` or `<tx:advice>`, with its file and whether it stands
-  within `<beans profile="…">`.
+  An `<aop:config>`, `<tx:advice>` or `<bean>`, with its file and whether it
+  stands within `<beans profile="…">`.
   """
   @type found :: {file :: String.t(), SdmapXml.element(), conditional :: boolean()}
 
@@ -57,7 +58,7 @@ defmodule SdmapSpring.XmlAop do
   """
   @type advice :: %{atom() => term()}
 
-  @doc "The elements about AOP in the root elements of Spring XML files."
+  @doc "The elements about AOP, and the beans, at the top of Spring XML files."
   @spec elements([{String.t(), SdmapXml.element()}]) :: [found()]
   def elements(files),
     do:
@@ -73,10 +74,15 @@ defmodule SdmapSpring.XmlAop do
     Enum.flat_map(beans.children, fn
       %{ns: @aop, name: "config"} = e -> [{e, conditional?}]
       %{ns: @tx, name: "advice"} = e -> [{e, conditional?}]
+      %{ns: ns, name: "bean"} = e when ns in @beans -> [{e, conditional?}]
       %{name: "beans"} = e -> within(e, conditional?)
       _ -> []
     end)
   end
+
+  @doc "Whether there is an `<aop:config>`, which switches the proxies on."
+  @spec config?([found()]) :: boolean()
+  def config?(found), do: Enum.any?(found, &match?({_, %{name: "config"}, _}, &1))
 
   @doc "Whether an `<aop:config>` has `proxy-target-class`."
   @spec class_proxies?([found()]) :: boolean()
@@ -206,14 +212,7 @@ defmodule SdmapSpring.XmlAop do
   end
 
   defp of_api(java, e, class) do
-    types = WebAspects.supertypes(java, class)
-
-    found =
-      for {type, name, arities, phase} <- @api,
-          type in types,
-          m <- methods(java, class, name),
-          length(parameters(m)) in arities,
-          do: %{aspect: class, method: m, phase: phase, returning: nil, arg_names: nil}
+    found = for a <- api(java, class), do: Map.merge(a, %{returning: nil, arg_names: nil})
 
     if found == [],
       do: [
@@ -221,6 +220,23 @@ defmodule SdmapSpring.XmlAop do
          "<aop:#{e.name}> has the advice #{class.key}, which is of no type that is read"}
       ],
       else: found
+  end
+
+  @doc """
+  The methods of a class that are advice by the types of Spring's AOP API,
+  each with its `phase` and the class as its `aspect`.
+  """
+  @spec api(Java.t(), Element.t()) :: [
+          %{aspect: Element.t(), method: Element.t(), phase: String.t()}
+        ]
+  def api(java, class) do
+    types = WebAspects.supertypes(java, class)
+
+    for {type, name, arities, phase} <- @api,
+        type in types,
+        m <- methods(java, class, name),
+        length(parameters(m)) in arities,
+        do: %{aspect: class, method: m, phase: phase}
   end
 
   defp not_linked({file, code, why}, java),
@@ -304,7 +320,9 @@ defmodule SdmapSpring.XmlAop do
   defp names(value),
     do: (value || "") |> String.split([",", " "], trim: true) |> Enum.uniq() |> Enum.sort()
 
-  defp integer(value) do
+  @doc "The number that a text says, or nil."
+  @spec integer(String.t() | nil) :: integer() | nil
+  def integer(value) do
     case Integer.parse(value || "") do
       {n, ""} -> n
       _ -> nil

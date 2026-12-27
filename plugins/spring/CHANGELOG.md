@@ -162,6 +162,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Aspects in Spring XML: the advice of `<aop:config>`, by `<aop:aspect>` and
   by `<aop:advisor>` with a bean of Spring's AOP API, has links as that of
   `@Aspect` beans.
+- Advisors as beans, in `@Bean` methods, Spring XML and classes of the
+  application: their advice has links to the methods that their pointcut
+  selects. Where only the pointcut's own code knows them, one link names
+  every bean as possible.
 - Transactions in Spring XML: `<tx:advice>` with its settings per name of a
   method, round the methods that its `<aop:advisor>` selects.
 - `intercepts` links from the application's own validation rules

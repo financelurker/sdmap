@@ -7,7 +7,7 @@ import org.springframework.aop.support.DefaultPointcutAdvisor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-/** A programmatic advisor, which is not read yet. */
+/** An advisor without an advice, which is not linked. */
 @Configuration
 public class AdvisorConfig {
     @Bean

@@ -315,11 +315,11 @@ defmodule SdmapSpring.AopTest do
     assert Enum.sort(proceeds) == ["cached", "lambda$timed$0", "timed"]
   end
 
-  test "advisor beans, and <aop:config> in a file that nothing loads, give a warning" do
+  test "an advisor without advice, and <aop:config> in a file that nothing loads, give a warning" do
     {c, _n} = analyze()
     messages = codes(c, :aspect_not_supported)
     assert Enum.any?(messages, &(&1 =~ "legacy-aop.xml" and &1 =~ "nothing in the map loads"))
-    assert Enum.any?(messages, &(&1 =~ "AdvisorConfig" and &1 =~ "DefaultPointcutAdvisor"))
+    assert Enum.any?(messages, &(&1 =~ "AdvisorConfig" and &1 =~ "advice that is not known"))
   end
 
   test "without aspectjweaver, Spring Boot does not switch AOP on" do
@@ -331,13 +331,13 @@ defmodule SdmapSpring.AopTest do
 
     {c, n} = analyze(elements)
     assert intercepts(c, n) == %{}
-    assert length(codes(c, :aspect_not_enabled)) == 5
+    assert length(codes(c, :aspect_not_enabled)) == 6
   end
 
   test "spring.aop.auto=false switches AOP off" do
     {c, n} = with_properties("spring.aop.auto=false\n")
     assert intercepts(c, n) == %{}
-    assert length(codes(c, :aspect_not_enabled)) == 5
+    assert length(codes(c, :aspect_not_enabled)) == 6
   end
 
   test "Spring leaves an aspect alone that AspectJ's compiler wove" do
@@ -371,7 +371,7 @@ defmodule SdmapSpring.AopTest do
     weaver? = &(&1.type == "library" and &1.attributes["artifact"] == "aspectjweaver")
     {c, n} = aop_xml.(Enum.reject(aop_app_elements(), weaver?))
     assert intercepts(c, n) == %{}
-    assert length(codes(c, :aspect_not_enabled)) == 4
+    assert length(codes(c, :aspect_not_enabled)) == 5
     refute Enum.any?(codes(c, :aspect_not_enabled), &(&1 =~ @audit))
 
     # Where Spring applies it, its links stay.
@@ -403,7 +403,7 @@ defmodule SdmapSpring.AopTest do
     test "stays off if the application does not bundle the module, or switches AOP off" do
       for {c, n} <- [as_module(fn _ -> [] end), as_module(&[&1], "spring.aop.auto=false\n")] do
         assert intercepts(c, n) == %{}
-        assert length(codes(c, :aspect_not_enabled)) == 5
+        assert length(codes(c, :aspect_not_enabled)) == 6
       end
     end
   end
