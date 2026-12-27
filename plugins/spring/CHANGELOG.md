@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- What depends on `@Profile` or a `@Conditional…` annotation is only possible:
+  the advice of aspects and advisors, servlet filters, handler interceptors,
+  controller advice and event listeners, also where the condition is on the
+  configuration class, the `@Bean` method, the class with the `@Import` or in
+  an annotation of the application.
+- Where a bean with such a condition is chosen for an injection point, such
+  as one with `@Primary @Profile("test")`, the bean that arrives without it
+  is named too, instead of the first alone.
 - A method with `@Cacheable` or `@CacheResult` is only possible, as the
   cache may have its value (`proceeds: possible`).
 - Where several methods fit a call in a security rule, each is possible

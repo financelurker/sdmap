@@ -33,6 +33,8 @@ defmodule SdmapSpring.Aop do
   or of the lambda. A pointcut sees the class of the proxy there, which is
   in the package of the interface only if that is not public. Where a bean
   may be of one of several classes, the links to each are heuristic.
+  So are those of an aspect that is a bean only under a condition
+  (`SdmapSpring.Conditions`).
   `order` comes from `@Order` on the aspect. A selection that depends on
   the run (`this`, `target`, `args`, `@target`, `@args`, or a declaring
   type that only a super-type matches), or on something not known, gives
@@ -289,8 +291,8 @@ defmodule SdmapSpring.Aop do
           do: warning(:aspect_not_enabled, "#{a.key}: an @Aspect that is not a bean", a)
 
     {advices, failed} = Advice.read(java, bean_aspects, finder(java))
-    orders = Map.new(bean_aspects, &{&1.id, order(java, &1)})
-    advices = for a <- advices, do: Map.put(a, :order, orders[a.aspect.id])
+    aspects = Map.new(bean_aspects, &{&1.id, of_aspect(java, &1)})
+    advices = for a <- advices, do: Map.merge(a, aspects[a.aspect.id])
 
     {declared, unread} = declared(java, found.declared)
 
@@ -818,6 +820,10 @@ defmodule SdmapSpring.Aop do
       %{method: method} -> Aspect.intercepts(method.id, to, options)
     end
   end
+
+  # What its aspect gives all advice.
+  defp of_aspect(java, aspect),
+    do: %{order: order(java, aspect), conditional: aspect.key in java.conditional}
 
   defp order(java, aspect) do
     java

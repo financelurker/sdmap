@@ -25,7 +25,8 @@ defmodule SdmapSpring.Injection do
     * a `FactoryBean` among these: the bean is what its own `getObject()`
       returns, read in the same way.
 
-  `@Profile` and conditions are not evaluated: every declared bean counts.
+  `@Profile` and conditions are not evaluated (`SdmapSpring.Conditions`):
+  every declared bean counts.
 
   ## Injection points
 
@@ -59,11 +60,15 @@ defmodule SdmapSpring.Injection do
     6. otherwise all of them: the code does not tell which.
 
   A bean is not injected into itself where others fit.
+
+  If the bean that arrives by these rules has a condition, so do those that
+  arrive without it: chosen by the same rules among the beans that do not
+  depend on the same condition, too.
   """
 
   alias SdmapJavaFlow.Classes
   alias SdmapSdk.{Element, Link}
-  alias SdmapSpring.{Beans, Java}
+  alias SdmapSpring.{Beans, Conditions, Java}
 
   @autowired "org.springframework.beans.factory.annotation.Autowired"
   @inject ["jakarta.inject.Inject", "javax.inject.Inject"]
@@ -232,13 +237,33 @@ defmodule SdmapSpring.Injection do
 
   @doc """
   The beans among `typed` (those of the point's type, as maps with
-  `names` and, where known, `primary` and `qualifiers`) that Spring puts
-  into the `point` (`name`, `annotations`), by the rules of the module
+  `names` and, where known, `primary`, `qualifiers` and `conditions`) that
+  Spring puts into the `point` (`name`, `annotations`), by the rules of the module
   documentation; `mode` is `:all` for a point that takes every bean of
   its type.
   """
   @spec choose([map()], point(), :one | :all) :: [map()]
   def choose(typed, point, mode \\ :one) do
+    chosen = chosen(typed, point, mode)
+
+    if chosen == [] or length(chosen) == length(typed),
+      do: chosen,
+      else: chosen ++ choose(without(typed, chosen), point, mode)
+  end
+
+  # The beans that may be there where the conditions of the chosen ones do
+  # not hold.
+  defp without(typed, chosen) do
+    missing = chosen |> Enum.map(&conditions/1) |> Enum.uniq()
+
+    Enum.reject(typed, fn bean ->
+      Enum.any?(missing, &Conditions.implied?(conditions(bean), &1))
+    end)
+  end
+
+  defp conditions(bean), do: Map.get(bean, :conditions, [])
+
+  defp chosen(typed, point, mode) do
     annotations = point["annotations"] || []
 
     case qualifier(annotations) do
@@ -315,28 +340,36 @@ defmodule SdmapSpring.Injection do
 
   defp itself(java, class) do
     if bean_class?(class) and not Map.has_key?(java.xml_beans, class.key),
-      do: [candidate(java, [Beans.bean_name(java, class)], class.key, [class.key], class)],
+      do: [
+        java
+        |> candidate([Beans.bean_name(java, class)], class.key, [class.key], class)
+        |> Map.put(:conditions, Conditions.of(java, class))
+      ],
       else: []
   end
 
   defp by_methods(java, class) do
     for m <- Java.methods(java, class),
         [bean | _] <- [Java.find(java, Java.annotations(m), @bean)],
-        do: candidate(java, method_names(bean, m), m.attributes["returns"], returned(m), m)
+        do:
+          java
+          |> candidate(method_names(bean, m), m.attributes["returns"], returned(m), m)
+          |> Map.put(:conditions, Conditions.of_bean(java, class, m))
   end
 
   @doc """
   The beans that `@Bean` methods of the classes, Spring XML files and the
   FactoryBeans among them make, each with its `names`, its declared `type`,
   the keys of the `classes` its objects may be of, or of the function of a
-  lambda (nil if unknown), and the `class` whose `@Bean` method makes it,
-  if one does.
+  lambda (nil if unknown), its `conditions`, and the `class` whose `@Bean`
+  method makes it, if one does.
   """
   @spec made(Java.t(), [Element.t()]) :: [
           %{
             names: [String.t()],
             type: String.t(),
             classes: [String.t()] | nil,
+            conditions: Conditions.t(),
             class: Element.t() | nil
           }
         ]
@@ -353,7 +386,7 @@ defmodule SdmapSpring.Injection do
 
     for bean <- by_methods ++ factories ++ Enum.map(xml(java), &Map.put(&1, :class, nil)),
         made <- product(java, bean),
-        do: Map.take(made, [:names, :type, :classes, :class])
+        do: Map.take(made, [:names, :type, :classes, :conditions, :class])
   end
 
   defp xml(java) do
@@ -371,6 +404,7 @@ defmodule SdmapSpring.Injection do
 
     typed(java, type, element.attributes["generic_returns"], classes, %{
       names: names,
+      conditions: [],
       primary: Java.has?(java, annotations, @primary),
       qualifiers: annotations |> qualifier() |> List.wrap()
     })
