@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapAspectJ.Advice.declared/3`: advice that is declared elsewhere than in
+  an annotation, such as in XML. `proceeds/3` also knows the `proceed()` of an
+  interceptor of the AOP Alliance (`MethodInvocation`).
 - `SdmapAspectJ.LoadTime`: the aspects that `META-INF/aop.xml` names for
   AspectJ to weave while classes load, the methods they run round, and the
   places within methods.

@@ -144,6 +144,39 @@ defmodule SdmapAspectJ.AdviceTest do
     assert places == %{}
   end
 
+  test "advice declared elsewhere takes the types of its parameters by name" do
+    method = method("a.Pojo", "log(Ljava/lang/String;)V", [], %{"parameter_names" => ["text"]})
+    java = Classes.index([class("a.Pojo", %{})], [method])
+
+    advice = fn method, names, expression ->
+      %{
+        aspect: java.types["a.Pojo"],
+        method: method,
+        phase: "before",
+        returning: nil,
+        arg_names: names,
+        expression: expression,
+        file: "a.xml"
+      }
+    end
+
+    for {method, names, bindings} <- [
+          {method, nil, %{"text" => "java.lang.String"}},
+          {method, "id", %{"id" => "java.lang.String"}},
+          {nil, nil, %{}}
+        ] do
+      assert {:ok, %{scope: %{bindings: ^bindings}, proceeds: nil, file: "a.xml"} = declared} =
+               Advice.declared(java, advice.(method, names, "within(a..*)"), &find/2)
+
+      refute Map.has_key?(declared, :arg_names)
+    end
+
+    assert {:error, {%{file: "a.xml"}, reason}} =
+             Advice.declared(java, advice.(method, nil, "within("), &find/2)
+
+    assert is_binary(reason)
+  end
+
   test "class files are read only if a pointcut asks for declared exceptions" do
     read = fn class ->
       send(self(), {:read, class.key})

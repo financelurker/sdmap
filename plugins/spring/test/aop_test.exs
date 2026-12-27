@@ -315,10 +315,10 @@ defmodule SdmapSpring.AopTest do
     assert Enum.sort(proceeds) == ["cached", "lambda$timed$0", "timed"]
   end
 
-  test "advisor beans and XML <aop:config> warn that they are not read yet" do
+  test "advisor beans, and <aop:config> in a file that nothing loads, give a warning" do
     {c, _n} = analyze()
     messages = codes(c, :aspect_not_supported)
-    assert Enum.any?(messages, &(&1 =~ "legacy-aop.xml"))
+    assert Enum.any?(messages, &(&1 =~ "legacy-aop.xml" and &1 =~ "nothing in the map loads"))
     assert Enum.any?(messages, &(&1 =~ "AdvisorConfig" and &1 =~ "DefaultPointcutAdvisor"))
   end
 

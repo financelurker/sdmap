@@ -159,6 +159,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Aspects in Spring XML: the advice of `<aop:config>`, by `<aop:aspect>` and
+  by `<aop:advisor>` with a bean of Spring's AOP API, has links as that of
+  `@Aspect` beans.
+- Transactions in Spring XML: `<tx:advice>` with its settings per name of a
+  method, round the methods that its `<aop:advisor>` selects.
 - `intercepts` links from the application's own validation rules
   (`isValid` of a `ConstraintValidator`): to a method of a `@Validated`
   class, for its parameters and its result, and to a handler method of

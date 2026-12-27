@@ -394,7 +394,11 @@ defmodule SdmapSpring.Analyzer do
         {own, others} = Enum.split_with(imported, &(elem(&1, 0) == source.id))
 
         java =
-          %{index.(source.id) | switches: Map.get(switches, source.id, %{})}
+          %{
+            index.(source.id)
+            | switches: Map.get(switches, source.id, %{}),
+              xml_aop: Enum.flat_map(own, &elem(&1, 1).aop)
+          }
           |> with_xml_beans(Enum.flat_map(own, &elem(&1, 1).beans))
           |> with_xml_beans(Enum.flat_map(others, &elem(&1, 1).beans))
 
@@ -804,9 +808,10 @@ defmodule SdmapSpring.Analyzer do
     archive.step.(21)
 
     java = %{java | constraints: Constraints.index(java)}
-    aspects = Aspects.analyze(java, classes, proxied, called, values, security.targets)
-    archive.step.(22)
     aop = Aop.analyze(java, classes, proxied, &class_bytes(archive, &1), files, values)
+    archive.step.(22)
+    extra = security.targets ++ aop.transactions
+    aspects = Aspects.analyze(java, classes, proxied, called, values, extra)
     archive.step.(23)
 
     web_aspects =
@@ -944,6 +949,7 @@ defmodule SdmapSpring.Analyzer do
       java
       | xml_beans: Map.merge(own.xml_beans, java.xml_beans, fn _c, a, b -> Enum.uniq(a ++ b) end),
         xml_ids: Map.merge(java.xml_ids, own.xml_ids),
+        xml_aop: Enum.uniq(war.aop ++ java.xml_aop),
         prefix: war.prefix
     }
 

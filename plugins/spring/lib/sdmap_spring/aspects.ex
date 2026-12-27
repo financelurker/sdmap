@@ -144,7 +144,7 @@ defmodule SdmapSpring.Aspects do
   alias SdmapJavaFlow.Constraints
   alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
   alias SdmapSdk.Aspect.Index
-  alias SdmapSpring.{AnnotationCode, Beans, Data, Java, Proxied, Recovery}
+  alias SdmapSpring.{AnnotationCode, Beans, Data, Java, Proxied, Recovery, XmlAop}
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   @spring_tx "org.springframework.transaction.annotation.Transactional"
@@ -442,7 +442,8 @@ defmodule SdmapSpring.Aspects do
   it is off. A switch that the artifact's `classes` and `values` leave off
   is on if an application that bundles the artifact switches it on
   (`switches` of `java`), because the beans of a module live in the
-  application.
+  application. `:xml_aop` is always on: it says how the proxies that Spring
+  XML asks for reach methods.
   """
   @spec switches(Java.t(), [Element.t()], ConfigValues.t()) :: %{atom() => reach() | nil}
   def switches(java, classes, values) do
@@ -462,11 +463,12 @@ defmodule SdmapSpring.Aspects do
     ]
 
     target_class? =
-      Enum.any?(shared, fn type ->
-        Enum.any?(enabling(java, classes, type), fn {_class, a} ->
-          Java.values(a, "proxyTargetClass") == [true]
+      XmlAop.class_proxies?(java.xml_aop) or
+        Enum.any?(shared, fn type ->
+          Enum.any?(enabling(java, classes, type), fn {_class, a} ->
+            Java.values(a, "proxyTargetClass") == [true]
+          end)
         end)
-      end)
 
     shared_ctx = Map.put(ctx, :target_class?, target_class?)
     own_ctx = ctx |> Map.put(:boot?, false) |> Map.put(:target_class?, false)
@@ -489,9 +491,18 @@ defmodule SdmapSpring.Aspects do
         switch(shared_ctx, @enable_aop) ||
           if(not every_profile?(values, "spring.aop.auto", &(&1 == "false")),
             do: boot_switch(shared_ctx, library?(java, "aspectjweaver"), @aop_auto_config)
-          )
+          ),
+      xml_aop: %{
+        proxy: proxy(nil, target_class?, boot?, values),
+        order: nil,
+        heuristic: false,
+        version: version
+      }
     }
-    |> Map.merge(java.switches, fn _switch, own, bundling -> own || bundling end)
+    |> Map.merge(java.switches, fn
+      :xml_aop, own, bundling -> Enum.find([own, bundling], own, &(&1.proxy == :class))
+      _switch, own, bundling -> own || bundling
+    end)
   end
 
   @typedoc """
@@ -500,15 +511,6 @@ defmodule SdmapSpring.Aspects do
   heuristically on, and the major version of Spring.
   """
   @type reach :: setup()
-
-  @doc """
-  How `@Aspect` beans reach methods: through `@EnableAspectJAutoProxy`, or
-  Spring Boot's AOP auto-configuration (with `aspectjweaver` bundled,
-  unless `spring.aop.auto` is `false` or the auto-configuration is
-  excluded); nil if neither switches it on.
-  """
-  @spec aop_setup(Java.t(), [Element.t()], ConfigValues.t()) :: reach() | nil
-  def aop_setup(java, classes, values), do: switches(java, classes, values).aop
 
   @doc """
   The methods of a bean that a proxy as `setup` says reaches: no

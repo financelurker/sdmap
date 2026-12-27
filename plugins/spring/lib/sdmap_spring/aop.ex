@@ -44,6 +44,12 @@ defmodule SdmapSpring.Aop do
   called. So in a class with a selected method, others are possible where
   only a `bean()` rules them out.
 
+  Spring XML declares advice too (`SdmapSpring.XmlAop`): `<aop:config>`
+  needs no switch, and its advice is selected and linked in the same way,
+  with `order` from the XML. A `<tx:advice>` gives `transactions` instead of
+  links, for the interceptor that `SdmapSpring.Aspects` has: with the
+  settings for the name of the method, `binding: pattern`.
+
   Whether an advice goes on to the method (`proceeds`) comes from its code
   (`SdmapAspectJ.Advice.proceeds/3`): `@Around` advice calls `proceed()` always,
   possibly or never, and `@Before` advice that always throws never does.
@@ -63,8 +69,9 @@ defmodule SdmapSpring.Aop do
   names an unknown pointcut (what the rest of it selects is possible; if
   the rest limits nothing, nothing is linked);
   `aspect_not_enabled` for aspects without a switch, or that are not
-  beans; `aspect_not_supported` for what is not read yet: `<aop:config>`
-  in XML, and `Advisor`, `MethodInterceptor`, `ProxyFactoryBean` and
+  beans; `aspect_not_supported` for XML advice whose bean or method is not
+  known, for an `<aop:config>` in a file that nothing loads, and for what is
+  not read yet: `Advisor`, `MethodInterceptor`, `ProxyFactoryBean` and
   auto-proxy-creator beans.
   """
 
@@ -73,7 +80,7 @@ defmodule SdmapSpring.Aop do
   alias SdmapJavaFlow.{Reaching, Types}
   alias SdmapSdk.{Aspect, Diagnostic, Element, Enrichment, Link}
   alias SdmapSdk.Aspect.Index
-  alias SdmapSpring.{Aspects, Beans, Java, Proxied, SpringData, WebAspects}
+  alias SdmapSpring.{Aspects, Beans, Java, Proxied, SpringData, WebAspects, XmlAop}
 
   @order "org.springframework.core.annotation.Order"
   @unsupported_types [
@@ -89,9 +96,13 @@ defmodule SdmapSpring.Aop do
   ]
   @spring_scope %{"represented_by" => %{"framework" => "spring"}}
 
-  @typedoc "What the analysis adds to the map."
+  @typedoc """
+  What the analysis adds to the map; `transactions` as
+  `SdmapSpring.Aspects.analyze/6` takes them.
+  """
   @type result :: %{
           links: [Link.t()],
+          transactions: [{String.t(), SdmapSpec.Id.t(), keyword()}],
           enrichments: [Enrichment.t()],
           diagnostics: [Diagnostic.t()]
         }
@@ -101,8 +112,8 @@ defmodule SdmapSpring.Aop do
 
   @doc """
   The `intercepts` links, the steps `proceed` of the advice and the
-  warnings of the `@Aspect` beans among the
-  artifact's `classes`; `read` gives a class's bytes, `files` are the
+  warnings of the `@Aspect` beans among the artifact's `classes` and of the
+  advice in its Spring XML; `read` gives a class's bytes, `files` are the
   artifact's files (for XML), `values` the configuration.
   """
   @spec analyze(
@@ -120,21 +131,23 @@ defmodule SdmapSpring.Aop do
 
     xml = xml(files)
     loaded = loaded(java, files)
-    setup = Aspects.aop_setup(java, classes, values) || xml_setup(java, classes, values, xml)
-    unsupported = unsupported(java, classes, proxied, xml)
+    switches = Aspects.switches(java, classes, values)
+    setup = switches.aop || autoproxy(xml, switches.xml_aop)
+    {declared, problems} = XmlAop.read(java, proxied)
+    applied = MapSet.new(declared, &(&1.aspect && &1.aspect.key))
+    unsupported = problems ++ unsupported(java, classes, proxied, xml, applied)
 
-    cond do
-      aspects == [] ->
-        %{links: [], enrichments: [], diagnostics: unsupported}
+    {aspects, off} =
+      if setup,
+        do: {aspects, []},
+        else: {[], for(a <- aspects, a.key not in loaded, do: not_enabled(a))}
 
-      setup == nil ->
-        warnings = unsupported ++ for(a <- aspects, a.key not in loaded, do: not_enabled(a))
-        %{links: [], enrichments: [], diagnostics: warnings}
-
-      true ->
-        {links, steps, warnings} = advise(java, proxied, read, {aspects, loaded}, setup)
-        diagnostics = sort_diagnostics(unsupported ++ warnings)
-        %{links: links, enrichments: steps, diagnostics: diagnostics}
+    if aspects == [] and declared == [] do
+      %{links: [], transactions: [], enrichments: [], diagnostics: unsupported ++ off}
+    else
+      found = %{aspects: aspects, loaded: loaded, declared: declared, applied: applied}
+      result = advise(java, proxied, read, found, setup || switches.xml_aop)
+      %{result | diagnostics: sort_diagnostics(unsupported ++ off ++ result.diagnostics)}
     end
   end
 
@@ -177,29 +190,30 @@ defmodule SdmapSpring.Aop do
 
   # `<aop:aspectj-autoproxy/>` switches it on as `@EnableAspectJAutoProxy`
   # does.
-  defp xml_setup(java, classes, values, xml) do
+  defp autoproxy(xml, setup) do
     if Enum.any?(xml, &String.contains?(&1.content, ":aspectj-autoproxy")) do
       class_proxies? =
         Enum.any?(xml, &(&1.content =~ ~r/aspectj-autoproxy[^>]*proxy-target-class="true"/))
 
-      %{
-        proxy: if(class_proxies?, do: :class, else: :jdk),
-        order: nil,
-        heuristic: false,
-        version: (Aspects.aop_setup(java, classes, values) || %{version: nil}).version
-      }
+      if class_proxies?, do: %{setup | proxy: :class}, else: setup
     end
   end
 
-  defp unsupported(java, classes, proxied, xml) do
+  defp unsupported(java, classes, proxied, xml, applied) do
+    loaded = MapSet.new(java.xml_aop, fn {file, _, _} -> file end)
+
+    # A JAR of sources has no class that could load it.
     in_xml =
       for f <- xml,
+          classes != [],
+          f.entry not in loaded,
           String.contains?(f.content, ":config") and String.contains?(f.content, "/schema/aop"),
           do:
-            Diagnostic.warning(
+            XmlAop.warning(
+              java,
+              f.path,
               :aspect_not_supported,
-              "#{f.path}: <aop:config> is not read yet; its advice is not linked",
-              %{"source" => java.artifact.source, "item" => "artifact", "entry" => f.path}
+              "<aop:config> is in a file that nothing in the map loads; its advice is not linked"
             )
 
     beans =
@@ -218,6 +232,7 @@ defmodule SdmapSpring.Aop do
 
     components =
       for class <- Proxied.classes(proxied),
+          class.key not in applied,
           Enum.any?(WebAspects.supertypes(java, class), &(&1 in @unsupported_types)),
           do:
             warning(
@@ -250,8 +265,9 @@ defmodule SdmapSpring.Aop do
 
   ## Advice
 
-  defp advise(java, proxied, read, {aspects, loaded}, setup) do
-    aspect_keys = MapSet.new(aspects, & &1.key)
+  defp advise(java, proxied, read, %{aspects: aspects, loaded: loaded} = found, setup) do
+    # Spring makes no proxy for a bean whose methods are advice.
+    aspect_keys = MapSet.new(aspects, & &1.key) |> MapSet.union(found.applied)
     bean_keys = MapSet.new(Proxied.classes(proxied), & &1.key)
 
     {bean_aspects, other_aspects} = Enum.split_with(aspects, &(&1.key in bean_keys))
@@ -263,12 +279,20 @@ defmodule SdmapSpring.Aop do
           do: warning(:aspect_not_enabled, "#{a.key}: an @Aspect that is not a bean", a)
 
     {advices, failed} = Advice.read(java, bean_aspects, finder(java))
-    failed = for {advice, reason} <- failed, do: unresolved(advice, "does not parse: #{reason}")
-
-    types = Types.new(java)
-    {advices, steps} = Advice.proceeds(java, types, advices)
     orders = Map.new(bean_aspects, &{&1.id, order(java, &1)})
     advices = for a <- advices, do: Map.put(a, :order, orders[a.aspect.id])
+
+    {declared, unread} = declared(java, found.declared)
+
+    failed =
+      for {advice, reason} <- failed ++ unread,
+          do: unresolved(java, advice, "does not parse: #{reason}")
+
+    {transactions, declared} = Enum.split_with(declared, &is_map_key(&1, :transactions))
+
+    types = Types.new(java)
+    {advices, steps} = Advice.proceeds(java, types, advices ++ declared)
+    advices = advices ++ transactions
     throws = Advice.throws(advices, read)
     returned? = Enum.any?(advices, &(&1.phase == "after_returning"))
     fails? = if returned?, do: &(not Reaching.returns?(&1)), else: fn _ -> false end
@@ -282,10 +306,36 @@ defmodule SdmapSpring.Aop do
       |> Enum.map(&advice_links(java, &1, targets, places, lookup, setup))
       |> Enum.unzip()
 
-    library = Enum.map(advices, &library(&1, proxied.library, lookup))
+    library = Enum.map(advices, &library(java, &1, proxied.library, lookup))
+    {links, transactions} = links |> List.flatten() |> Enum.split_with(&is_struct(&1, Link))
 
-    {links |> List.flatten() |> unique() |> Enum.sort_by(&Link.sort_key/1), steps(java, steps),
-     not_beans ++ failed ++ List.flatten([library | warnings])}
+    %{
+      links: links |> unique() |> Enum.sort_by(&Link.sort_key/1),
+      transactions: outermost(transactions),
+      enrichments: steps(java, steps),
+      diagnostics: not_beans ++ failed ++ List.flatten([library | warnings])
+    }
+  end
+
+  # The advice in XML with its pointcuts, and that whose pointcut does not
+  # parse.
+  defp declared(java, declared) do
+    {read, unread} =
+      declared
+      |> Enum.map(&Advice.declared(java, &1, finder(java)))
+      |> Enum.split_with(&match?({:ok, _}, &1))
+
+    {for({:ok, advice} <- read, do: advice), for({:error, u} <- unread, do: u)}
+  end
+
+  # Of several transactions round the same methods, the one that surely
+  # runs, and of these the first by its order.
+  defp outermost(transactions) do
+    transactions
+    |> Enum.sort_by(fn {_, to, o} ->
+      {to, o[:heuristic] == true, o[:order] || :none, o[:pattern]}
+    end)
+    |> Enum.uniq_by(&elem(&1, 1))
   end
 
   # Two aspects may have the same advice of a super class.
@@ -384,15 +434,39 @@ defmodule SdmapSpring.Aop do
         unresolved = for {_, o} <- selected, {_, {:unresolved, r}} <- o, uniq: true, do: r
 
         warnings =
-          Enum.map(possible, &possible(advice, &1)) ++
-            Enum.map(unresolved, &unresolved(advice, &1))
+          Enum.map(possible, &possible(java, advice, &1)) ++
+            Enum.map(unresolved, &unresolved(java, advice, &1))
 
-        {links(java, advice, selected, places, setup), warnings}
+        links =
+          for {advice, selected} <- by_transaction(advice, selected),
+              do: links(java, advice, selected, places, setup)
+
+        {links, warnings}
 
       names ->
-        {[], Enum.map(names, &unsupported(advice, &1))}
+        {[], Enum.map(names, &unsupported(java, advice, &1))}
     end
   end
+
+  # What a `<tx:advice>` selects, for each of its settings on its own.
+  defp by_transaction(%{transactions: settings_of} = advice, selected) do
+    settings =
+      for({_, outcomes} <- selected, {{m, _, _}, _} <- outcomes, do: Java.method_name(m))
+      |> Enum.uniq()
+      |> Map.new(&{&1, settings_of.(&1)})
+
+    for {target, outcomes} <- selected,
+        {found, own} <-
+          Enum.group_by(outcomes, fn {{m, _, _}, _} -> settings[Java.method_name(m)] end),
+        found != nil do
+      {found, {target, own}}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.sort()
+    |> Enum.map(fn {found, own} -> {Map.put(advice, :settings, found), own} end)
+  end
+
+  defp by_transaction(advice, selected), do: [{advice, selected}]
 
   # The methods of a target that a pointcut may select, with the outcome:
   # possible where it is not so for every bean that the target may be.
@@ -586,17 +660,23 @@ defmodule SdmapSpring.Aop do
   defp component?(_java, _element), do: false
 
   defp link(advice, to, setup, opts) do
-    Aspect.intercepts(advice.method.id, to,
+    options = [
       phase: advice.phase,
       mechanism: if(setup.proxy == :woven, do: "weaving", else: "proxy"),
       binding: "pattern",
       stage: "invocation",
       pattern: advice.expression,
       order: advice.order,
-      heuristic: opts[:heuristic] || setup.heuristic,
+      heuristic: opts[:heuristic] || setup.heuristic || advice[:conditional],
       proceeds: advice.proceeds,
       scope: opts[:scope]
-    )
+    ]
+
+    case advice do
+      %{settings: settings} when settings == %{} -> {"transaction", to, options}
+      %{settings: s} -> {"transaction", to, [{:settings, %{"transaction" => s}} | options]}
+      %{method: method} -> Aspect.intercepts(method.id, to, options)
+    end
   end
 
   defp order(java, aspect) do
@@ -614,18 +694,18 @@ defmodule SdmapSpring.Aop do
 
   ## Diagnostics
 
-  defp possible(advice, reason),
-    do: pointcut(advice, "(#{reason}); what the rest of it selects is linked as possible")
+  defp possible(java, advice, reason),
+    do: pointcut(java, advice, "(#{reason}); what the rest of it selects is linked as possible")
 
-  defp unresolved(advice, reason),
-    do: pointcut(advice, "(#{reason}); nothing is linked where it depends on that")
+  defp unresolved(java, advice, reason),
+    do: pointcut(java, advice, "(#{reason}); nothing is linked where it depends on that")
 
-  defp unsupported(advice, name),
-    do: pointcut(advice, "(#{name}); Spring never runs such advice, so nothing is linked")
+  defp unsupported(java, advice, name),
+    do: pointcut(java, advice, "(#{name}); Spring never runs such advice, so nothing is linked")
 
   # The beans that a pointcut selects by their name, but whose methods the
   # map does not hold.
-  defp library(%{pointcut: pointcut} = advice, beans, lookup) do
+  defp library(java, %{pointcut: pointcut} = advice, beans, lookup) do
     none? = fn type, bean ->
       pointcut |> Pointcut.on_class(type, bean, lookup) |> Pointcut.none?()
     end
@@ -641,24 +721,31 @@ defmodule SdmapSpring.Aop do
       []
     else
       [
-        warning(
+        about(
+          java,
+          advice,
           :aspect_on_library_bean,
-          "#{advice.aspect.key}: #{Java.method_name(advice.method)} runs round methods of beans " <>
-            "whose classes the map does not hold, and is not linked to them: #{names |> Enum.sort() |> Enum.join(", ")}",
-          advice.aspect
+          "runs round methods of beans whose classes the map does not hold, and is not linked " <>
+            "to them: #{names |> Enum.sort() |> Enum.join(", ")}"
         )
       ]
     end
   end
 
-  defp pointcut(advice, why) do
-    warning(
+  defp pointcut(java, advice, why) do
+    about(
+      java,
+      advice,
       :unresolved_pointcut,
-      "#{advice.aspect.key}: #{Java.method_name(advice.method)} has the pointcut " <>
-        "#{inspect(advice.expression)}, which cannot be resolved #{why}",
-      advice.aspect
+      "has the pointcut #{inspect(advice.expression)}, which cannot be resolved #{why}"
     )
   end
+
+  defp about(_java, %{aspect: %{key: key} = aspect, method: method}, code, message),
+    do: warning(code, "#{key}: #{Java.method_name(method)} #{message}", aspect)
+
+  defp about(java, %{file: file}, code, message),
+    do: XmlAop.warning(java, file, code, "<tx:advice> #{message}")
 
   defp warning(code, message, class),
     do:
