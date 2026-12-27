@@ -61,6 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A class whose name ends with `$`, such as the object of a Scala class, is
+  named `Order$` in every diagram, not `Order.`, and its constructor has a
+  name.
 - Sequence diagrams: a call passes a proxy if it is made on an injected
   object, also in the same class (`self.save()`), and not on `this` or
   on an object made with `new`, also where a super class or an inner

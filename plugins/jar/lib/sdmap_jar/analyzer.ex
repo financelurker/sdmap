@@ -121,7 +121,7 @@ defmodule SdmapJar.Analyzer do
   alias SdmapJavaArchive.{Chains, ClassFile, Concurrent, Creation, Descriptor, Endings}
   alias SdmapJavaArchive.{Hierarchy, Implied, Objects, Properties, Reflection, Switches, Weaving}
   alias SdmapJavaArchive.Zip
-  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link, Parallel}
+  alias SdmapSdk.{Analyzer.Contribution, ClassName, Diagnostic, Element, Link, Parallel}
   alias SdmapSpec.Contract
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
@@ -1209,7 +1209,7 @@ defmodule SdmapJar.Analyzer do
   # `Owner.find(String)`, and `new Owner(String)` for a constructor, with
   # the parameters of the method element's name.
   defp api_name(class, method, element_name) do
-    simple = class |> String.split(".") |> List.last() |> String.replace("$", ".")
+    simple = ClassName.short(class)
     params = element_name |> String.split("(", parts: 2) |> List.last()
 
     if method == "<init>",

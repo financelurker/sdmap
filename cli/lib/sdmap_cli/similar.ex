@@ -20,7 +20,7 @@ defmodule SdmapCli.Similar do
   match, not a probability.
   """
 
-  alias SdmapSdk.{Element, Inference, Link}
+  alias SdmapSdk.{ClassName, Element, Inference, Link}
 
   @same_data ~w(maps copies represents)
   @structures ~w(unit dataset data_type)
@@ -169,7 +169,7 @@ defmodule SdmapCli.Similar do
   end
 
   defp short(type) when is_binary(type),
-    do: type |> String.split(".") |> List.last() |> String.replace("$", ".")
+    do: ClassName.short(type)
 
   defp short(_type), do: nil
 

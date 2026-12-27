@@ -196,6 +196,7 @@ defmodule SdmapWebmap.Activity do
   """
 
   alias SdmapSdk.Aspect.Index
+  alias SdmapSdk.ClassName
   alias SdmapWebmap.Activity.{Aspects, Closure, Parallel, Pipeline}
 
   @type env :: %{
@@ -2319,13 +2320,7 @@ defmodule SdmapWebmap.Activity do
   end
 
   # The simple name of a class: "java.util.Map$Entry" is "Map.Entry".
-  defp simple(name) do
-    name
-    |> text()
-    |> String.split(".")
-    |> List.last()
-    |> String.replace("$", ".")
-  end
+  defp simple(name), do: name |> text() |> ClassName.short()
 
   # The beans and resources that a helper of bean `own` reaches: the beans
   # other than `own` that it and the helpers it calls call, and the
@@ -2653,7 +2648,7 @@ defmodule SdmapWebmap.Activity do
 
   # "↻ for each Item i in items", leaving out what the code does not name.
   defp loop_header(each) do
-    element = if each["element"], do: each["element"] |> simple_type() |> String.replace("$", ".")
+    element = if each["element"], do: each["element"] |> simple_type() |> ClassName.dotted()
 
     ["↻ for each", element || "element", each["variable"], each["over"] && "in " <> each["over"]]
     |> Enum.reject(&is_nil/1)
@@ -3078,7 +3073,7 @@ defmodule SdmapWebmap.Activity do
 
   # A type of the map with every class in it by its simple name.
   defp shown_type(nil), do: nil
-  defp shown_type(type), do: Regex.replace(~r/[\w$.]+/u, type, &simple/1)
+  defp shown_type(type), do: ClassName.short(type)
 
   defp simple_type(nil), do: nil
 

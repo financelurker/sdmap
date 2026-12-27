@@ -58,7 +58,7 @@ defmodule SdmapJavaFlow do
 
   alias SdmapJavaArchive.Descriptor
   alias SdmapJavaFlow.Classes
-  alias SdmapSdk.Element
+  alias SdmapSdk.{ClassName, Element}
 
   @max_callers 20
   @max_wide 2_500
@@ -566,7 +566,7 @@ defmodule SdmapJavaFlow do
 
   defp guessed(values, _call, _ctx), do: values
 
-  defp simple(key), do: key |> String.split(".") |> List.last() |> String.replace("$", ".")
+  defp simple(key), do: ClassName.short(key)
 
   # A dispatched call may reach another method than the one it names.
   defp unsure({:class, class, _}, true), do: {:class, class, false}

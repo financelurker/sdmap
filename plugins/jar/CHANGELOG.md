@@ -286,6 +286,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The operations of the public API of a class whose name ends with `$`, such
+  as the object of a Scala class, are named `Order$.apply(int)`, not
+  `Order..apply(int)`, and those of a class such as `Order$$anon$1`
+  `Order.anon.1.run()`.
 - An application with a Scala class and object of the same name can be
   built. The object (`Order$`) got an empty name, which ended the run. It
   now stands next to the class, not in it.

@@ -761,7 +761,7 @@ defmodule SdmapJar.AnalyzerTest do
     # As Scala compiles `class Order` and `object Order`, each with a
     # `class Line` and an `object Line` in the object.
     names = ~w(Order Order$ Order$Line Order$Line$ Order$$anon$1 Main$)
-    jar = zip(for n <- names, do: {"shop/#{n}.class", empty_class("shop/#{n}")})
+    jar = zip(for n <- names, do: {"shop/#{n}.class", class_file("shop/#{n}")})
     {:ok, c} = Analyzer.analyze(input(jar))
     keys = Map.new(c.elements, &{&1.id, &1.key})
 
@@ -774,14 +774,25 @@ defmodule SdmapJar.AnalyzerTest do
              {"shop.Order$Line", "Line", "shop.Order"},
              {"shop.Order$Line$", "Line$", "shop.Order"}
            ]
+
+    assert for(%{type: "operation"} = e <- c.elements, do: e.name) |> Enum.sort() == [
+             "Main$.run()",
+             "Order$.run()",
+             "Order.Line$.run()",
+             "Order.Line.run()",
+             "Order.anon.1.run()",
+             "Order.run()"
+           ]
   end
 
-  # The class file of a public class without members.
-  defp empty_class(name) do
+  # The class file of a public abstract class with `public abstract void run()`.
+  defp class_file(name) do
     utf8 = &<<1, byte_size(&1)::16, &1::binary>>
     pool = [<<7, 2::16>>, utf8.(name), <<7, 4::16>>, utf8.("java/lang/Object")]
-    header = <<0xCAFEBABE::32, 0::16, 61::16, 5::16>>
-    IO.iodata_to_binary([header, pool, <<0x21::16, 1::16, 3::16, 0::16, 0::16, 0::16, 0::16>>])
+    header = <<0xCAFEBABE::32, 0::16, 61::16, 7::16>>
+    class = <<0x421::16, 1::16, 3::16, 0::16, 0::16>>
+    run = <<1::16, 0x401::16, 5::16, 6::16, 0::16>>
+    IO.iodata_to_binary([header, pool, utf8.("run"), utf8.("()V"), class, run, <<0::16>>])
   end
 
   test "marks no lambda body as dispatched, and links bridges to the method they call" do
