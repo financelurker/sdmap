@@ -1442,7 +1442,8 @@ defmodule SdmapWebmap.Activity do
     {graph, rep} = fold(graph)
     kept = graph.nodes |> Map.keys() |> Enum.sort()
     index = kept |> Enum.with_index() |> Map.new()
-    at = fn i -> resolve(Map.get(graph.attached, i, i), original, rep, index) end
+    places = places(original, rep, index)
+    at = fn i -> places[Map.get(graph.attached, i, i)] end
 
     activity = %{
       "nodes" => Enum.map(kept, &node_json(&1, graph, env)),
@@ -3141,73 +3142,120 @@ defmodule SdmapWebmap.Activity do
   # it, if there is one, and a return passes its edge on to what follows.
   defp detach(graph) do
     removable =
-      graph.nodes
-      |> Enum.filter(fn {_i, n} -> elem(n, 0) in [:object, :skip] end)
-      |> Enum.map(&elem(&1, 0))
-      |> Enum.sort()
+      graph.nodes |> Enum.filter(&(elem(elem(&1, 1), 0) in [:object, :skip])) |> Enum.sort()
 
-    graph = Enum.reduce(removable, graph, &attach(&2, &1))
-    Enum.reduce(removable, graph, &bypass(&2, &1))
-  end
+    {ins, outs} = {objects(removable, :in), objects(removable, :out)}
+    to = Map.merge(belongs(graph, Map.keys(ins), :succ), belongs(graph, Map.keys(outs), :pred))
 
-  defp attach(graph, i) do
-    case graph.nodes[i] do
-      {:object, :in, text} -> place(graph, i, :ins, text, along(graph, i, :succ))
-      {:object, :out, text} -> place(graph, i, :outs, text, along(graph, i, :pred))
-      _ -> graph
-    end
-  end
+    # An object node without a node to belong to stays one of its own.
+    gone = for {i, n} <- removable, elem(n, 0) == :skip or to[i] != nil, do: i
 
-  # Attaches an object node to node `to`, or keeps it as a node of its own.
-  defp place(graph, i, side, text, to) do
-    if to == nil do
+    %{
       graph
-    else
-      graph
-      |> Map.update!(side, &Map.update(&1, to, [text], fn list -> list ++ [text] end))
-      |> Map.update!(:nodes, &Map.put(&1, i, {:detached}))
-      |> Map.update!(:attached, &Map.put(&1, i, to))
-    end
+      | ins: append(graph.ins, ins, to),
+        outs: append(graph.outs, outs, to),
+        attached: for({i, j} <- to, j != nil, into: graph.attached, do: {i, j}),
+        nodes: Map.drop(graph.nodes, gone),
+        edges: bypassed(graph.edges, gone)
+    }
   end
 
-  # The node that an object node at `i` belongs to: the only one after (or
-  # before) it, past other object nodes and returns, if it can take data.
-  defp along(graph, i, dir), do: along(graph, i, dir, map_size(graph.nodes))
+  defp objects(nodes, dir), do: for({i, {:object, ^dir, text}} <- nodes, into: %{}, do: {i, text})
 
-  defp along(_graph, _i, _dir, 0), do: nil
-
-  defp along(graph, i, dir, steps) do
-    case neighbours(graph, i, dir) do
-      [j] -> step(graph, j, dir, steps)
-      _ -> nil
-    end
+  # The texts of each node, then those of the object nodes that belong to it.
+  defp append(texts, objects, to) do
+    objects
+    |> Enum.sort()
+    |> Enum.filter(fn {i, _} -> to[i] end)
+    |> Enum.group_by(fn {i, _} -> to[i] end, &elem(&1, 1))
+    |> Map.merge(texts, fn _to, new, old -> old ++ new end)
   end
 
-  defp step(graph, j, dir, steps) do
-    case graph.nodes[j] do
-      {:object, _, _} -> along(graph, j, dir, steps - 1)
-      {:detached} -> along(graph, j, dir, steps - 1)
-      {:skip} -> along(graph, j, dir, steps - 1)
-      n -> if takes_data?(n, dir), do: j
-    end
+  # The node that each of these object nodes belongs to: the only one after
+  # (or before) it, past other object nodes and returns, if it can take data.
+  defp belongs(_graph, [], _dir), do: %{}
+
+  defp belongs(%{nodes: nodes, edges: edges}, objects, dir) do
+    {from, to} = if dir == :succ, do: {0, 1}, else: {1, 0}
+    next = Enum.group_by(edges, &elem(&1, from), &elem(&1, to))
+
+    objects
+    |> ends(fn i ->
+      case next |> Map.get(i, []) |> Enum.uniq() do
+        [j] -> onward(j, nodes[j], dir)
+        _ -> {:end, nil}
+      end
+    end)
+    |> Map.take(objects)
   end
+
+  defp onward(j, node, _dir) when elem(node, 0) in [:object, :skip], do: {:next, j}
+  defp onward(j, node, dir), do: {:end, if(takes_data?(node, dir), do: j)}
 
   defp takes_data?(n, :succ), do: elem(n, 0) not in [:initial, :final, :merge]
   defp takes_data?(n, :pred), do: elem(n, 0) not in [:initial, :final, :merge, :decision]
 
-  defp neighbours(graph, i, :succ), do: for({^i, t, _} <- graph.edges, uniq: true, do: t)
-  defp neighbours(graph, i, :pred), do: for({f, ^i, _} <- graph.edges, uniq: true, do: f)
+  # Where the way from each of these nodes ends, and from each on that way:
+  # `step` gives the next node (`{:next, j}`) or the end (`{:end, e}`). It is
+  # asked once per node. A way in a circle ends nowhere.
+  defp ends(starts, step) do
+    Enum.reduce(starts, %{}, fn i, known ->
+      {e, way} = walk(i, step, known, %{})
+      Map.merge(known, Map.new(way, fn {j, _} -> {j, e} end))
+    end)
+  end
 
-  # Removes node `i` unless it is still an object node of its own, and
-  # links its predecessors to its successors, keeping their guards.
-  defp bypass(graph, i) do
-    case graph.nodes[i] do
-      {:object, _dir, _text} ->
-        graph
+  defp walk(i, step, known, way) do
+    cond do
+      is_map_key(known, i) ->
+        {known[i], way}
 
-      _ ->
-        Parallel.bypass(graph, i)
+      is_map_key(way, i) ->
+        {nil, way}
+
+      true ->
+        way = Map.put(way, i, true)
+
+        case step.(i) do
+          {:next, j} -> walk(j, step, known, way)
+          {:end, e} -> {e, way}
+        end
     end
+  end
+
+  # The edges without the nodes `gone`: what led to one leads to what it led
+  # to, with its guard. An edge that this adds comes after all others, and
+  # each stands once. Looks at the edges of each such node only.
+  defp bypassed(edges, []), do: edges
+
+  defp bypassed(edges, gone) do
+    links = Enum.reduce(edges, %{at: %{}, seen: %{}, of: %{}, next: 0}, &link_edge(&2, &1))
+    links = Enum.reduce(gone, links, &bypass(&2, &1))
+    links.at |> Enum.sort() |> Enum.map(&elem(&1, 1))
+  end
+
+  defp bypass(links, i) do
+    numbers = links.of |> Map.get(i, %{}) |> Map.keys() |> Enum.sort()
+    edges = Enum.map(numbers, &links.at[&1])
+    links = Enum.reduce(numbers, links, &unlink_edge(&2, &1))
+    outs = for {^i, t, _} <- edges, t != i, do: t
+    added = for {f, ^i, g} <- edges, f != i, t <- outs, f != t, do: {f, t, g}
+    Enum.reduce(added, links, &link_edge(&2, &1))
+  end
+
+  defp link_edge(%{seen: seen} = links, edge) when is_map_key(seen, edge), do: links
+
+  defp link_edge(links, {f, t, _} = edge) do
+    n = links.next
+    of = for i <- [f, t], reduce: links.of, do: (of -> put_in(of, [Access.key(i, %{}), n], true))
+    seen = Map.put(links.seen, edge, true)
+    %{at: Map.put(links.at, n, edge), seen: seen, of: of, next: n + 1}
+  end
+
+  defp unlink_edge(links, n) do
+    {{f, t, _} = edge, at} = Map.pop!(links.at, n)
+    of = for i <- [f, t], reduce: links.of, do: (of -> Map.update!(of, i, &Map.delete(&1, n)))
+    %{links | at: at, seen: Map.delete(links.seen, edge), of: of}
   end
 
   # ---- Folding internal steps ----
@@ -3283,25 +3331,20 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  # The node of the result that stands for node `i` of the method's flow
+  # The node of the result that stands for each node of the method's flow
   # (or for the node an object node belongs to): itself, the step it was
   # folded into, or the first node after a return.
-  defp resolve(i, original, rep, index),
-    do: resolve(i, original, rep, index, map_size(original.nodes))
+  defp places(original, rep, index) do
+    next = original.edges |> Enum.reverse() |> Map.new(fn {f, t, _} -> {f, t} end)
 
-  defp resolve(_i, _original, _rep, _index, 0), do: nil
-
-  defp resolve(i, original, rep, index, steps) do
-    case index[rep.(i)] do
-      nil ->
-        case neighbours(original, i, :succ) do
-          [j | _] -> resolve(j, original, rep, index, steps - 1)
-          [] -> nil
-        end
-
-      n ->
-        n
-    end
+    original.nodes
+    |> Map.keys()
+    |> ends(fn i ->
+      case {index[rep.(i)], next[i]} do
+        {nil, j} when j != nil -> {:next, j}
+        {n, _} -> {:end, n}
+      end
+    end)
   end
 
   defp regions(regions, at, env) when is_list(regions) do
