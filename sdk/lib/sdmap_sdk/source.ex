@@ -5,8 +5,10 @@ defmodule SdmapSdk.Source do
   @moduledoc """
   A source as configured, handed to its connector during acquire.
 
-  `base_dir` is the absolute directory of the configuration file; connectors
-  resolve relative paths in their options against it.
+  `base_dir` is the absolute project folder: the directory of the
+  configuration file, or the folder of a project that SDMap keeps the
+  configuration of elsewhere. Connectors resolve relative paths in their
+  options against it.
   """
 
   @enforce_keys [:id, :type, :mode, :base_dir]

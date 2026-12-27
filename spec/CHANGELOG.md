@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   they take a field, and which value they need before. The link of an entry
   to its code names in `runs_after` the records that have to be there. See
   "What entries do to stored data". Both are optional.
+- `user_config.schema.json`: the user configuration, which lists the
+  projects an implementation knows and their folders.
 - A `control_flow` says as data what code asks of a value: an edge out of a
   decision that compares a value with `null` or a constant in a static field
   has `when` (`tests`, and `in` or `not_in`), a `call` that hands on what an
@@ -62,6 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Calls that aspects end otherwise". The attribute is optional.
 
 ### Changed
+- A configuration may leave out `snapshot` and the `path` of an output where
+  the implementation keeps the configuration outside the project folder and
+  places them itself; its paths are relative to the project folder.
 - `SdmapSpec.CanonicalJson` encodes a large document in about a quarter of the
   time, with the same bytes and the same errors.
 - `SdmapSpec.validate/2` takes about a fifth of the time on a large map. The errors stay

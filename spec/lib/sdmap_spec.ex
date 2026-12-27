@@ -20,10 +20,10 @@ defmodule SdmapSpec do
   alias SdmapSpec.{Rules, Schema}
 
   @version "0.1.0"
-  @kinds [:map, :snapshot, :config]
+  @kinds [:map, :snapshot, :config, :user_config]
 
   @typedoc "The kinds of documents the specification defines."
-  @type kind :: :map | :snapshot | :config
+  @type kind :: :map | :snapshot | :config | :user_config
 
   @typedoc """
   A validation error: a JSON Pointer (RFC 6901) to the offending value, and a

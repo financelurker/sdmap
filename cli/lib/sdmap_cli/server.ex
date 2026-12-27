@@ -7,15 +7,17 @@ defmodule SdmapCli.Server do
   keeps the map of a project in memory (`SdmapCore.Server`) and answers
   `sdmap query` and `sdmap diagram` from it in milliseconds.
 
-  **Files** in the cache directory of the configuration:
+  **Files**, in the folders of the project (`SdmapCore.Config`; for a
+  configuration in the project folder, both are its cache directory):
 
-      server.state   port=…, token=…, pid=…, config=…, code=… (mode 0600)
-      server.log     the server's log, when started by `start`
+      server.state   port=…, token=…, pid=…, config=…, code=… (mode 0600),
+                     in the runtime folder
+      server.log     the server's log, when started by `start`, in the
+                     state folder
 
   **Connection.** The server listens on `127.0.0.1` only, on a port the
   system picks. Each request carries the token from the state file, which
-  only the owner of the cache directory can read; a request without it is
-  refused.
+  only its owner can read; a request without it is refused.
 
   **Protocol** (version `SDM1`), one request per connection:
 
@@ -80,7 +82,7 @@ defmodule SdmapCli.Server do
   """
   @spec run(String.t(), keyword(), [module()]) :: non_neg_integer()
   def run(command, opts, plugins) do
-    config_path = Path.expand(Keyword.get(opts, :config, "sdmap.json"))
+    config_path = Path.expand(Keyword.fetch!(opts, :config))
 
     case load_config(config_path) do
       {:ok, config} -> command(command, config, config_path, opts, plugins)
@@ -166,8 +168,8 @@ defmodule SdmapCli.Server do
   # Runs `sdmap server serve` in the background; its process id and log.
   defp spawn_server(config, config_path, opts) do
     with {:ok, sdmap} <- executable() do
-      File.mkdir_p!(config.cache_dir)
-      log = Path.join(config.cache_dir, @log_file)
+      File.mkdir_p!(config.state_dir)
+      log = Path.join(config.state_dir, @log_file)
       args = ["server", "serve", "--config", config_path] ++ serve_options(opts)
 
       {pid, 0} =
@@ -546,10 +548,10 @@ defmodule SdmapCli.Server do
 
   ## State file
 
-  defp state_path(config), do: Path.join(config.cache_dir, @state_file)
+  defp state_path(config), do: Path.join(config.runtime_dir, @state_file)
 
   defp write_state(config, values) do
-    File.mkdir_p!(config.cache_dir)
+    File.mkdir_p!(config.runtime_dir)
     path = state_path(config)
     tmp = path <> ".#{System.pid()}.tmp"
     File.write!(tmp, "")

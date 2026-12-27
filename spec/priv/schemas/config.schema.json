@@ -4,7 +4,7 @@
   "title": "SDMap project configuration",
   "description": "What SDMap acquires, how it builds the map and which outputs it renders. Spec version 0.1.0.",
   "type": "object",
-  "required": ["config_version", "name", "snapshot", "sources", "outputs"],
+  "required": ["config_version", "name", "sources", "outputs"],
   "additionalProperties": false,
   "properties": {
     "config_version": {"const": "0.1.0"},
@@ -95,7 +95,7 @@
     },
     "output": {
       "type": "object",
-      "required": ["type", "path"],
+      "required": ["type"],
       "additionalProperties": false,
       "properties": {
         "type": {"$ref": "#/$defs/name"},

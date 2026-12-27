@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   update or delete its records, from which value to which they take a field
   such as a status, and which value they need before (`usage` and
   `runs_after` in the map).
+- `SdmapCore.Config` takes the locations of a project from the function that
+  `:sdmap_core, :locations` names: its folder, and where the snapshot, the
+  map cache, outputs without a path and the files of the server go. The
+  snapshot and the paths of outputs may then be left out.
 - An output is told whether the map is shared between processes (`shared` of
   `SdmapSdk.Output.Input`).
 - A step of `chain` with abstractions has `while`: the earlier uses that may
@@ -384,7 +388,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   removes it. `SdmapCore.Query.Index.entry_heads/1` and `entry/2` choose
   entries without reading their elements.
 
-- `SdmapCore.MapServer` with option `project` opens the query index, if a
+- `SdmapCore.Server` with option `project` opens the query index, if a
   build wrote it, instead of loading the map cache; option `shared` of
   `SdmapCore.QueryStore.open/3` lets any process read it. The views' shadows
   are rows of their index (`SdmapCore.Query.Index.shadow/2`) in both cases,
@@ -413,10 +417,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   control flow, `SdmapCore.Query.Flow`), which calls without contracts come
   before it (`after`), which earlier use it follows on every path
   (`then`), and how the chain ends there (`end`: `data`, `no_provider`).
-- `SdmapCore.MapServer`: the `project` function may also return the
+- `SdmapCore.Server`: the `project` function may also return the
   elements the view shadows; the server keeps them per view.
 
-- `SdmapCore.MapServer.start_link/1` takes the option `project`, a function
+- `SdmapCore.Server.start_link/1` takes the option `project`, a function
   that projects the map onto a view. With it, the server keeps an index per
   view (`views` in the loaded map) and loads the map again when the
   configured views change.
@@ -438,7 +442,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- `SdmapCore.MapServer` lets go of the loaded map before it loads a new one,
+- `SdmapCore.Server` lets go of the loaded map before it loads a new one,
   instead of keeping both in memory. Questions wait for the new map. If it
   cannot be loaded, they get the error, no longer answers from the old one.
   `status/1` no longer has `reloading`.
@@ -561,7 +565,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   public Java API (technology `java`) only if the map has no other
   contracts, with `fallback: true`. Options `technologies` and
   `exported` select contracts.
-- `SdmapCore.MapServer`: keeps the map of one configuration in memory, loaded
+- `SdmapCore.Server`: keeps the map of one configuration in memory, loaded
   only from the map cache, as one `SdmapCore.Query.Index` for all visibility
   levels. Before each question it compares the configuration file and the
   snapshot manifest with what it saw last; when the map's cache key

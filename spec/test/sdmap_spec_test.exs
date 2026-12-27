@@ -1045,6 +1045,49 @@ defmodule SdmapSpecTest do
     end
   end
 
+  describe "places that the implementation chooses" do
+    test "a configuration may leave out the snapshot and the paths of outputs" do
+      config =
+        example(:config)
+        |> Map.delete("snapshot")
+        |> Map.put("outputs", [
+          %{"type" => "webmap"},
+          %{"type" => "json"},
+          %{"type" => "json", "path" => "docs/map"}
+        ])
+
+      assert SdmapSpec.validate(:config, config) == :ok
+
+      twice = Map.update!(config, "outputs", &(&1 ++ [%{"type" => "json", "path" => "docs/map"}]))
+
+      assert {:error, [{"/outputs/3/path", "must be unique"}]} =
+               SdmapSpec.validate(:config, twice)
+    end
+
+    test "the user configuration lists projects by name, each folder once" do
+      user = example(:user_config)
+      [a, b] = user["projects"]
+
+      assert {:error, [{"/projects/1", "is not sorted after the item before it"}]} =
+               SdmapSpec.validate(:user_config, %{user | "projects" => [b, a]})
+
+      assert {:error, [{"/projects/1/path", "must be unique"}]} =
+               SdmapSpec.validate(:user_config, %{
+                 user
+                 | "projects" => [a, %{b | "path" => a["path"]}]
+               })
+
+      assert {:error, [{"/projects/0/path", _}]} =
+               SdmapSpec.validate(:user_config, %{user | "projects" => [%{a | "path" => "src/a"}]})
+
+      assert {:error, [{"/projects/0/name", _}]} =
+               SdmapSpec.validate(:user_config, %{
+                 user
+                 | "projects" => [%{a | "name" => "My app"}]
+               })
+    end
+  end
+
   describe "parts of sources" do
     test "have the id of the source, a slash and their name; a configuration may not name them" do
       with_id = fn doc, id -> put_in(doc, ["sources", Access.at(0), "id"], id) end

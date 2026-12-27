@@ -18,8 +18,9 @@ defmodule SdmapCore.Clean do
     * from the snapshot directory only `manifest.json` and `blobs/`; the
       directory goes if it is empty then.
 
-  Directories that become empty on the way up to the folder of the
-  configuration are removed too. The sources themselves (such as the JAR
+  Directories that become empty on the way up to the project folder, or to
+  the folder that holds the project's folder elsewhere (such as
+  `~/.cache/sdmap` for `~/.cache/sdmap/shop`), are removed too. The sources themselves (such as the JAR
   a `jar` source reads) are never touched.
 
   Removing the snapshot also removes the entries of `frozen` sources, which
@@ -32,7 +33,10 @@ defmodule SdmapCore.Clean do
   @marker ".sdmap-output"
   @cache_file ~r/\A(map-[0-9a-f]{64}\.(json|bin)|\.map-[0-9a-f]{64}\.(json|bin)\.\d+\.tmp)\z/
 
-  @typedoc "What was removed (paths relative to the configuration's folder) and what was kept."
+  @typedoc """
+  What was removed (paths relative to the project folder, absolute outside
+  it) and what was kept.
+  """
   @type report :: %{removed: [Path.t()], diagnostics: [Diagnostic.t()]}
 
   @doc "Removes the outputs, the cache and the snapshot."
@@ -48,7 +52,7 @@ defmodule SdmapCore.Clean do
       end
 
     removed = for {:removed, dir} <- results, do: dir
-    Enum.each(removed, &remove_empty_parents(&1, config.base_dir))
+    Enum.each(removed, &remove_empty_parents(&1, config.clean_bounds))
 
     {:ok,
      %{
@@ -119,10 +123,11 @@ defmodule SdmapCore.Clean do
     end
   end
 
-  defp remove_empty_parents(dir, base) do
+  defp remove_empty_parents(dir, bounds) do
     parent = Path.dirname(dir)
 
-    if parent != dir and String.starts_with?(parent, base <> "/") and File.rmdir(parent) == :ok,
-      do: remove_empty_parents(parent, base)
+    if parent != dir and Enum.any?(bounds, &String.starts_with?(parent, &1 <> "/")) and
+         File.rmdir(parent) == :ok,
+       do: remove_empty_parents(parent, bounds)
   end
 end

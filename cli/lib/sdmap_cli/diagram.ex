@@ -111,7 +111,7 @@ defmodule SdmapCli.Diagram do
       direct.()
     else
       SdmapCli.Store.answer(
-        Keyword.get(opts, :config, "sdmap.json"),
+        Keyword.fetch!(opts, :config),
         plugins,
         fn store -> execute(kind, entry, opts, served(%{map: store, stale: false})) end,
         direct
@@ -121,7 +121,7 @@ defmodule SdmapCli.Diagram do
 
   # The table of a structure and its partners, from the whole map.
   defp similar(entry, opts, plugins) do
-    config_path = Keyword.get(opts, :config, "sdmap.json")
+    config_path = Keyword.fetch!(opts, :config)
     cache = [cache: not Keyword.get(opts, :no_cache, false)]
 
     case SdmapCore.build_map(config_path, plugins, cache) do
@@ -169,7 +169,7 @@ defmodule SdmapCli.Diagram do
   @doc "The map from the cache, or built, for this one diagram."
   @spec direct([module()], keyword()) :: source()
   def direct(plugins, opts) do
-    config_path = Keyword.get(opts, :config, "sdmap.json")
+    config_path = Keyword.fetch!(opts, :config)
     cache = [cache: not Keyword.get(opts, :no_cache, false)]
 
     fn ->
