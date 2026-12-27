@@ -78,7 +78,8 @@ defmodule SdmapGrpcJava.Analyzer do
       and to the channels that the applying method builds for
       `ClientInterceptors.intercept` or `intercept` on a channel builder;
       `order` where the call fixes it (the interceptor that runs first
-      gets 0); found by pairing calls, so `heuristic: true`
+      gets 0); found by following objects (`SdmapGrpcJava.Interceptions`),
+      so `heuristic: true`
 
     * a `descriptors` thing (key `grpc_java descriptors`, named "gRPC
       generated code") representing the outer classes (`…Proto`) that
@@ -135,7 +136,7 @@ defmodule SdmapGrpcJava.Analyzer do
 
   @behaviour SdmapSdk.Analyzer
 
-  alias SdmapGrpcJava.{Code, Descriptors, Generated, Messages}
+  alias SdmapGrpcJava.{Code, Descriptors, Generated, Interceptions, Messages}
   alias SdmapJavaArchive.{ClassFile, Zip}
   alias SdmapJavaFlow.{Classes, Texts}
   alias SdmapSdk.{Analyzer.Contribution, ClassName, Diagnostic, Element, Enrichment, Link}
@@ -334,8 +335,15 @@ defmodule SdmapGrpcJava.Analyzer do
     implementations = Code.implementations(code, types, table)
     calls = Code.calls(code, table)
 
-    channels =
-      Code.channels(code, by_key, fn -> texts(own_classes, elements, archive, existing) end)
+    applying = intercepting(code, by_key)
+
+    # Only code that builds a channel or applies an interceptor needs the
+    # callers of all methods.
+    flow =
+      if applying != [] or Enum.any?(code, &Code.builds_channel?/1),
+        do: flow(own_classes, elements, existing)
+
+    channels = Code.channels(code, by_key, fn -> texts(flow, elements, archive) end)
 
     facts = %{
       implementations: implementations,
@@ -370,7 +378,9 @@ defmodule SdmapGrpcJava.Analyzer do
     {services, represents} = SdmapSdk.Grpc.services(artifact, links, by_id, existing)
 
     interceptions =
-      code |> Code.interceptions(types) |> Enum.filter(&Map.has_key?(by_key, &1.interceptor))
+      flow
+      |> Interceptions.read(applying, types)
+      |> Enum.filter(&Map.has_key?(by_key, &1.interceptor))
 
     {setup, builds} =
       SdmapSdk.Grpc.setup(
@@ -421,18 +431,29 @@ defmodule SdmapGrpcJava.Analyzer do
     for {:ok, class} <- parsed, do: class
   end
 
-  # What follows the targets of channels through the artifact's methods.
-  defp texts(classes, elements, archive, links) do
-    entries = Map.new(archive.entries, &{&1.name, &1})
+  # What follows objects through the artifact's methods.
+  defp flow(classes, elements, links) do
     calls = Enum.filter(links, &(&1.type == "calls"))
 
     classes
     |> Classes.index(Enum.filter(elements, &(&1.type == "function")))
-    |> Texts.context(
-      Map.new(elements, &{&1.id, &1}),
-      Enum.group_by(calls, & &1.to, & &1.from),
-      &read_class(archive, entries, &1)
-    )
+    |> SdmapJavaFlow.context(Enum.group_by(calls, & &1.to, & &1.from))
+  end
+
+  # The same for the targets of channels.
+  defp texts(flow, elements, archive) do
+    entries = Map.new(archive.entries, &{&1.name, &1})
+    by_id = Map.new(elements, &{&1.id, &1})
+    Texts.context(flow.java, by_id, flow.callers, &read_class(archive, entries, &1))
+  end
+
+  # The methods among `classes` that apply interceptors.
+  defp intercepting(classes, by_key) do
+    for c <- classes,
+        m <- c.methods,
+        Enum.any?(m.calls, fn {owner, name, _} -> Interceptions.applies?(owner, name) end),
+        %{attributes: %{"control_flow" => _}} = method <- [by_key[method_key({c.name, m})]],
+        do: method
   end
 
   defp read_class(archive, entries, class) do
@@ -865,18 +886,16 @@ defmodule SdmapGrpcJava.Analyzer do
           )
   end
 
-  defp intercepted_keys(%{scope: {:services, classes}}, service_keys, _targets) do
-    for c <- classes,
-        key = SdmapSdk.Grpc.service_key(c),
-        MapSet.member?(service_keys, key),
-        do: {key, false}
+  defp intercepted_keys(%{scope: {:service, class}}, service_keys, _targets) do
+    key = SdmapSdk.Grpc.service_key(class)
+    if MapSet.member?(service_keys, key), do: [{key, false}], else: []
   end
 
   defp intercepted_keys(%{scope: :server}, service_keys, _targets),
     do: for(key <- Enum.sort(service_keys), do: {key, true})
 
   defp intercepted_keys(%{scope: :channels, method: method}, _service_keys, targets) do
-    for target <- Map.get(targets, method_key(method), []) do
+    for target <- Map.get(targets, method.key, []) do
       members = SdmapSdk.Grpc.channel_members(nil, target)
       {"grpc_java channel " <> (members["target"] || target), false}
     end

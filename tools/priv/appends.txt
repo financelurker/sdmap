@@ -39,7 +39,6 @@ libs/uml/lib/sdmap_uml/layout.ex seps 1
 libs/uml/lib/sdmap_uml/prepare.ex acc 1
 libs/uml/lib/sdmap_uml/sequence.ex inner 1
 plugins/beam_io/lib/sdmap_beam_io/runtime_config.ex &1 1
-plugins/grpc_java/lib/sdmap_grpc_java/code.ex pending 1
 plugins/grpc_java/lib/sdmap_grpc_java/code.ex rest 1
 plugins/html/lib/sdmap_html_analyzer/analyzer.ex conflicts 2
 plugins/html/lib/sdmap_html_analyzer/page.ex &1 2
