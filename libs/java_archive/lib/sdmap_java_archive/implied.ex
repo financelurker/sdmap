@@ -108,6 +108,7 @@ defmodule SdmapJavaArchive.Implied do
       fields: for(c <- classes, f <- c.fields, into: MapSet.new(), do: {c.name, f.name})
     }
 
+    ctx = Map.put(ctx, :called, all_called(methods, ctx))
     ran = for {ref, m} <- methods, into: %{}, do: {ref, implied(ref, m, ctx)}
     acts = for {ref, m} <- methods, Enum.any?(nodes(m), &acts?(&1, ctx)), do: ref
     calls = calls(ran, ctx)
@@ -157,30 +158,60 @@ defmodule SdmapJavaArchive.Implied do
   defp nodes(%{control_flow: %{"nodes" => nodes}}), do: nodes
   defp nodes(_method), do: []
 
+  ## The methods that nodes name
+
+  # What only the key of a method says, once for each that a node names:
+  # code calls the same few methods over and over.
+  defp all_called(methods, ctx) do
+    for {_ref, m} <- methods, %{"method" => key} when is_binary(key) <- nodes(m), reduce: %{} do
+      called when is_map_key(called, key) -> called
+      called -> Map.put(called, key, called_method(key, ctx))
+    end
+  end
+
+  # What it resolves to, whether a call of it has an effect, the types of
+  # its parameters and its result, whether it sorts, and what it runs.
+  defp called_method(key, ctx) do
+    ref = ref(key)
+    {parameters, returns} = descriptor(key)
+
+    %{
+      ref: ref,
+      to: ctx.resolved[ref],
+      effect: if(outside?(ref, ctx), do: effect(key), else: :no),
+      parameters: parameters,
+      returns: returns,
+      sorts?: key =~ @sorted,
+      runs: Enum.find(@runs, fn {calls, _gets, _methods} -> key =~ calls end)
+    }
+  end
+
+  defp outside?(nil, _ctx), do: false
+
+  defp outside?({class, _, _} = ref, ctx),
+    do: not is_map_key(ctx.classes, class) or not match?({:ok, _}, ctx.resolved[ref])
+
+  # `:direct`: only if the code names the method plainly.
+  defp effect(key) do
+    cond do
+      String.contains?(key, "#<init>") -> if(key =~ @opens, do: :yes, else: :no)
+      String.starts_with?(key, @effects) -> :yes
+      String.starts_with?(key, @quiet_packages) or key =~ @quiet -> :no
+      true -> :direct
+    end
+  end
+
   ## What has an effect
 
   # Whether a node calls code outside the source that has an effect.
   defp acts?(%{"method" => key} = node, ctx) when is_binary(key) do
-    not quiet?(node, key) and
-      case ref(key) do
-        {class, _, _} = ref -> not is_map_key(ctx.classes, class) or outside?(ctx.resolved[ref])
-        nil -> false
-      end
+    case ctx.called[key].effect do
+      :direct -> node["indirect"] != true
+      effect -> effect == :yes
+    end
   end
 
   defp acts?(_node, _ctx), do: false
-
-  defp outside?({:ok, _}), do: false
-  defp outside?(_), do: true
-
-  defp quiet?(node, key) do
-    cond do
-      String.contains?(key, "#<init>") -> not (key =~ @opens)
-      String.starts_with?(key, @effects) -> false
-      node["indirect"] == true -> true
-      true -> String.starts_with?(key, @quiet_packages) or key =~ @quiet
-    end
-  end
 
   # The calls of all methods and what Java runs, each as the method called
   # and its caller. Of static initializers, only another one counts as a
@@ -189,7 +220,7 @@ defmodule SdmapJavaArchive.Implied do
     calls =
       for {from, m} <- ctx.methods,
           %{"method" => key} when is_binary(key) <- nodes(m),
-          {:ok, to} <- [ctx.resolved[ref(key)]],
+          {:ok, to} <- [ctx.called[key].to],
           do: {to, from}
 
     implied =
@@ -249,7 +280,7 @@ defmodule SdmapJavaArchive.Implied do
   end
 
   defp static_call(%{"method" => key}, ctx) when is_binary(key) do
-    with {:ok, {class, _, _} = to} <- ctx.resolved[ref(key)],
+    with {:ok, {class, _, _} = to} <- ctx.called[key].to,
          %{access: access} <- ctx.methods[to],
          true <- "static" in access,
          do: [class],
@@ -280,8 +311,8 @@ defmodule SdmapJavaArchive.Implied do
   defp typed(%{"kind" => "write", "value" => value} = node, at),
     do: [{value, field(node["class"], node["field"], at.ctx)}]
 
-  defp typed(%{"method" => key, "from" => from}, _at) when is_binary(key) and is_list(from),
-    do: Enum.zip(from, parameters(key))
+  defp typed(%{"method" => key, "from" => from}, at) when is_binary(key) and is_list(from),
+    do: Enum.zip(from, at.ctx.called[key].parameters)
 
   defp typed(_node, _at), do: []
 
@@ -296,7 +327,7 @@ defmodule SdmapJavaArchive.Implied do
 
     compared = compared?(key, node["on"], at)
 
-    case Enum.find(@runs, fn {calls, _gets, _methods} -> key =~ calls end) do
+    case at.ctx.called[key].runs do
       _ when compared -> values |> Enum.take(1) |> run(@compare, at)
       {_calls, gets, methods} -> node |> objects(gets, values, at) |> run(methods, at)
       nil -> []
@@ -320,11 +351,11 @@ defmodule SdmapJavaArchive.Implied do
         not is_map_key(made, "from") and String.replace(key, ~r/^[^#]+/, class) =~ @sorted
 
       _ ->
-        key =~ @sorted
+        at.ctx.called[key].sorts?
     end
   end
 
-  defp compared?(key, _on, _at), do: key =~ @sorted
+  defp compared?(key, _on, at), do: at.ctx.called[key].sorts?
 
   defp run(values, methods, at) do
     for value <- values,
@@ -384,10 +415,10 @@ defmodule SdmapJavaArchive.Implied do
   end
 
   defp types(%{"kind" => "call", "method" => key} = node, at, depth) when is_binary(key) do
-    with {:ok, to} <- at.ctx.resolved[ref(key)],
+    with {:ok, to} <- at.ctx.called[key].to,
          %{signature: %{returns: type}} when is_binary(type) <- at.ctx.methods[to],
          do: [{type, false}],
-         else: (_ -> given(returns(key), node["on"], at, depth - 1))
+         else: (_ -> given(at.ctx.called[key].returns, node["on"], at, depth - 1))
   end
 
   defp types(%{"static" => key}, at, _depth) do
@@ -536,7 +567,7 @@ defmodule SdmapJavaArchive.Implied do
     at = List.to_tuple(nodes)
 
     for {%{"on" => nil, "method" => key}, i} when is_binary(key) <- Enum.with_index(nodes),
-        {type, asked, _} <- [ref(key)],
+        {type, asked, _} <- [ctx.called[key].ref],
         asked in @messages,
         found =
           for(
@@ -558,6 +589,6 @@ defmodule SdmapJavaArchive.Implied do
   defp throws?(node, class, throwers, ctx) do
     creates?(node, class, ctx) or
       (is_binary(node["method"]) and
-         match?({:ok, to} when is_map_key(throwers, to), ctx.resolved[ref(node["method"])]))
+         match?({:ok, to} when is_map_key(throwers, to), ctx.called[node["method"]].to))
   end
 end
