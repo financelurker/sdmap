@@ -307,7 +307,8 @@ activity diagram. It holds:
   that an object created in the method does not go (`instanceof`); this
   decision then has one way left.
 - `regions`: the protected ranges of the code, as interruptible regions:
-  the `nodes` in the range (sorted), the node `handler` where its exception
+  the `nodes` in the range (sorted; if it has none, a `return` whose value
+  the range works out, or nothing), the node `handler` where its exception
   handler starts, and the `exception` class it catches, or `any` for a
   `finally`. Java's stand in the order in which it looks for a handler: of
   the regions around a node, the first that catches an exception gets it.

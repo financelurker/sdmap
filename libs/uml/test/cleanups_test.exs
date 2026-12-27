@@ -111,6 +111,35 @@ defmodule SdmapUml.CleanupsTest do
     assert Enum.map(once["regions"], & &1["handler"]) == [2, 3]
   end
 
+  test "a close() that fails after an exception goes on with that exception" do
+    # try (r) { a(); } b();
+    flow = %{
+      "nodes" =>
+        [kind("initial"), call("a"), kind("merge"), call("close"), call("close")] ++
+          [call("addSuppressed"), kind("merge"), kind("throw"), call("b"), kind("final")],
+      "edges" => [
+        edge(0, 1),
+        edge(1, 2),
+        edge(2, 3),
+        edge(3, 8),
+        edge(4, 6),
+        edge(5, 6),
+        edge(6, 7),
+        edge(8, 9)
+      ],
+      "regions" => [
+        %{"nodes" => [1], "handler" => 4, "exception" => "java.lang.Throwable"},
+        %{"nodes" => [4], "handler" => 5, "exception" => "java.lang.Throwable"}
+      ],
+      "cleanups" => [%{"copies" => [[2, 3], [4, 5, 6]]}],
+      "truncated" => false
+    }
+
+    assert [failing, thrown] = Cleanups.once(flow)["regions"]
+    assert failing == %{"nodes" => [3], "handler" => 7, "exception" => "java.lang.Throwable"}
+    assert thrown["nodes"] == [1]
+  end
+
   test "a control flow without copies stays as it is" do
     flow = Map.delete(flow(), "cleanups")
     assert Cleanups.once(flow) == flow

@@ -8,30 +8,51 @@ defmodule SdmapSdk.ControlFlow do
   """
 
   @doc """
-  The numbers of the nodes that never run: nothing reaches them behind a
-  call that never returns, so they have no edges. In a truncated flow, the
-  nodes that only nodes left out lead to have none either.
+  The numbers of the nodes that never run: no way leads to them from the
+  first node, along the edges and from the nodes of a region to its handler.
+  The handler of a region without nodes counts as reached, as the code in
+  the region may throw though it is no node. In a truncated flow, only the
+  nodes without edges never run: others may follow on nodes left out.
 
       iex> nodes = [%{"kind" => "initial"}, %{"kind" => "call"}, %{"kind" => "call"}, %{"kind" => "final"}]
-      iex> edges = [%{"from" => 0, "to" => 1}, %{"from" => 1, "to" => 3}]
+      iex> edges = [%{"from" => 0, "to" => 1}, %{"from" => 1, "to" => 3}, %{"from" => 2, "to" => 3}]
       iex> SdmapSdk.ControlFlow.unreached(%{"nodes" => nodes, "edges" => edges, "regions" => []})
       MapSet.new([2])
   """
   @spec unreached(map()) :: MapSet.t(non_neg_integer())
   def unreached(%{"nodes" => [_, _ | _] = nodes, "edges" => edges} = flow) do
-    # Nearly every node has a way out, so only a few are left to look at.
-    from = edges |> Enum.map(& &1["from"]) |> Enum.sort()
-    ends = from |> without_way_out(0, length(nodes)) |> MapSet.new() |> MapSet.delete(0)
-    ends = Enum.reduce(edges, ends, &MapSet.delete(&2, &1["to"]))
-    Enum.reduce(flow["regions"] || [], ends, &MapSet.delete(&2, &1["handler"]))
+    regions = flow["regions"] || []
+    starts = for %{"nodes" => [], "handler" => h} <- regions, do: h
+    more = if flow["truncated"] == true, do: Enum.map(edges, & &1["from"]), else: []
+
+    ways =
+      Enum.reduce(edges, %{}, fn %{"from" => from, "to" => to}, ways -> way(ways, from, to) end)
+
+    ways =
+      for %{"nodes" => in_it, "handler" => h} <- regions,
+          i <- in_it,
+          reduce: ways,
+          do: (ways -> way(ways, i, h))
+
+    reached = reach([0 | starts ++ more], ways, %{})
+    for i <- 0..(length(nodes) - 1), not is_map_key(reached, i), into: MapSet.new(), do: i
   end
 
   def unreached(_flow), do: MapSet.new()
 
-  defp without_way_out(_from, count, count), do: []
-  defp without_way_out([n | rest], i, count) when n < i, do: without_way_out(rest, i, count)
-  defp without_way_out([i | rest], i, count), do: without_way_out(rest, i + 1, count)
-  defp without_way_out(from, i, count), do: [i | without_way_out(from, i + 1, count)]
+  defp way(ways, from, to), do: Map.update(ways, from, [to], &[to | &1])
+
+  defp reach([], _ways, reached), do: reached
+
+  defp reach([i | rest], ways, reached) when is_map_key(reached, i),
+    do: reach(rest, ways, reached)
+
+  defp reach([i | rest], ways, reached),
+    do:
+      ways
+      |> Map.get(i, [])
+      |> Enum.reduce(rest, &[&1 | &2])
+      |> reach(ways, Map.put(reached, i, true))
 
   @doc """
   The numbers of the nodes that run under no circumstances. An aspect

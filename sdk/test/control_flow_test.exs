@@ -18,6 +18,15 @@ defmodule SdmapSdk.ControlFlowTest do
     regions = [%{"nodes" => [1], "handler" => 3, "exception" => "any"}]
     assert ControlFlow.unreached(Map.put(flow, "regions", regions)) == MapSet.new([4])
 
+    # Code in a region may throw though it is no node.
+    regions = [%{"nodes" => [], "handler" => 3, "exception" => "any"}]
+    assert ControlFlow.unreached(Map.put(flow, "regions", regions)) == MapSet.new([4])
+
+    # Nothing leads to 3, so nothing gets on from there, unless nodes are cut.
+    onward = %{flow | "edges" => [%{"from" => 3, "to" => 4} | edges]}
+    assert ControlFlow.unreached(onward) == MapSet.new([3, 4])
+    assert ControlFlow.unreached(Map.put(onward, "truncated", true)) == MapSet.new()
+
     assert flow |> Map.put("truncated", true) |> ControlFlow.nodes() == nodes
     assert ControlFlow.nodes(%{"nodes" => nodes, "edges" => []}) == nodes
     assert ControlFlow.nodes(nil) == []

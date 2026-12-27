@@ -3405,10 +3405,12 @@ defmodule SdmapWebmap.Activity do
         {inside, h, exception(r["exception"], env)}
       end
 
-    protected
-    |> Enum.group_by(fn {inside, h, _} -> {h, inside} end, &elem(&1, 2))
-    |> Enum.map(fn {{h, inside}, caught} -> [inside, h, caught(caught)] end)
-    |> Enum.sort_by(fn [inside, h, caught] -> {h, caught, inside} end)
+    caught = Enum.group_by(protected, fn {inside, h, _} -> {inside, h} end, &elem(&1, 2))
+
+    # In the order in which an exception looks for its handler.
+    for {inside, h, _} <- protected,
+        uniq: true,
+        do: [inside, h, caught(caught[{inside, h}])]
   end
 
   defp regions(_regions, _at, _env), do: []

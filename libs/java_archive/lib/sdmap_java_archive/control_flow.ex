@@ -913,7 +913,7 @@ defmodule SdmapJavaArchive.ControlFlow do
           if at = woven[i], do: Map.put(n, "woven", Enum.sort(at)), else: n
         end,
       "edges" => edges,
-      "regions" => regions(handlers, Enum.map(nodes, &elem(&1, 0)), ctx),
+      "regions" => regions(handlers, nodes, ctx),
       "truncated" => false
     }
     |> with_static(ctx.uses, node_index(nodes))
@@ -1254,8 +1254,9 @@ defmodule SdmapJavaArchive.ControlFlow do
     end
   end
 
-  defp regions(handlers, pcs, ctx) do
-    numbered = numbered(pcs)
+  defp regions(handlers, nodes, ctx) do
+    numbered = nodes |> Enum.map(&elem(&1, 0)) |> numbered()
+    kinds = nodes |> Enum.map(fn {_pc, node} -> node["kind"] end) |> List.to_tuple()
     key = fn {_, _, h, type} -> {h, type || "any"} end
     ranges = Enum.group_by(handlers, key, fn {s, e, _, _} -> {s, e} end)
 
@@ -1269,10 +1270,29 @@ defmodule SdmapJavaArchive.ControlFlow do
           []
 
         handler ->
-          nodes = covered(numbered, ranges[at])
-          [%{"nodes" => nodes, "handler" => handler, "exception" => type}]
+          numbered
+          |> covered(ranges[at])
+          |> region({handler, type}, {numbered, ranges[at], kinds})
       end
     end)
+  end
+
+  # `synchronized` round code that is no node only throws again.
+  defp region([], {handler, _type}, {_numbered, _ranges, kinds})
+       when elem(kinds, handler) == "throw",
+       do: []
+
+  defp region([], at, protected), do: [region(returned(protected), at)]
+  defp region(nodes, at, _protected), do: [region(nodes, at)]
+
+  defp region(nodes, {handler, type}),
+    do: %{"nodes" => nodes, "handler" => handler, "exception" => type}
+
+  # The returns right behind ranges without nodes: `return a[i]` in a `try`
+  # is protected while it works out its value, and the range ends before it.
+  defp returned({numbered, ranges, kinds}) do
+    behind = for {_start, stop} <- ranges, do: {stop, stop + 1}
+    numbered |> covered(behind) |> Enum.filter(&(elem(kinds, &1) == "return"))
   end
 
   # The places of the nodes in the code, each with the number of its node.

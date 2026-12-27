@@ -64,7 +64,9 @@ defmodule SdmapUml.Cleanups do
       | "nodes" => nodes ++ [%{"kind" => "decision", "condition" => ""} | merge],
         "edges" =>
           (kept ++ new) |> Enum.uniq() |> Enum.sort_by(&{&1["from"], &1["to"], &1["guard"] || ""}),
-        "regions" => regions(flow["regions"], shown, Enum.concat(others))
+        "regions" =>
+          failing(flow["regions"], shown, others, edges, raw) ++
+            regions(flow["regions"], shown, Enum.concat(others))
     }
   end
 
@@ -87,6 +89,25 @@ defmodule SdmapUml.Cleanups do
   defp way(true, _next), do: "exception"
   defp way(false, %{"kind" => "return"}), do: "return"
   defp way(false, _next), do: "next"
+
+  # After an exception, a `close()` that fails does not replace it: the copy
+  # there has a handler that the one that is shown has not, and goes on. The
+  # shown one gets this way, before those out of the whole.
+  defp failing(regions, shown, others, edges, raw) do
+    steps = fn copy -> Enum.reject(copy, &(elem(raw, &1)["kind"] == "merge")) end
+    to_shown = steps.(shown)
+
+    for copy <- others,
+        same = copy |> steps.() |> Enum.zip(to_shown),
+        missing = Enum.drop(steps.(copy), length(to_shown)),
+        %{"nodes" => [_ | _] = nodes, "handler" => h} = r <- regions,
+        h in missing and nodes -- copy == [],
+        nodes = for({i, at} <- same, i in nodes, do: at),
+        nodes != [],
+        [to] <- [for(e <- edges, e["from"] in copy, e["to"] not in copy, uniq: true, do: e["to"])] do
+      %{r | "nodes" => nodes, "handler" => to}
+    end
+  end
 
   # The regions without the copies; a handler that is one leads to the one
   # that is shown.

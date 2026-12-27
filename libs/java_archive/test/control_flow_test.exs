@@ -208,6 +208,30 @@ defmodule SdmapJavaArchive.ControlFlowTest do
     refute Map.has_key?(unbound, "on") or Map.has_key?(unbound, "from")
   end
 
+  test "a try round code that is no node protects the return of its value" do
+    # try { return ok[c]; } catch (ArrayIndexOutOfBoundsException e) { return false; }
+    code = [
+      {0, {:get_static, {"com.x.Tokens", "ok", "[Z"}}},
+      {3, {:load, 0}},
+      {4, :array_load},
+      {5, :return},
+      {6, {:store, 1}},
+      {7, {:const, "0", "I"}},
+      {8, :return}
+    ]
+
+    regions = fn code, handler ->
+      SdmapJavaArchive.ControlFlow.build(code, 9, [handler], [], [])["regions"]
+    end
+
+    type = "java.lang.ArrayIndexOutOfBoundsException"
+    assert [%{"nodes" => nodes, "handler" => 2}] = regions.(tl(code), {3, 5, 6, type})
+    assert nodes == [1]
+
+    # `synchronized` round such code: its handler does nothing but throw again.
+    assert regions.(List.replace_at(tl(code), 5, {8, :throw}), {3, 5, 6, nil}) == []
+  end
+
   test "marks calls on this, not on another object of the same class" do
     header = {:call, {"com.x.Report", "header", "(I)V"}, :instance}
     # other.header(1); this.header(2); in an instance method.

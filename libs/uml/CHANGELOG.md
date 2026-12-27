@@ -74,6 +74,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SdmapUml.Cleanups`: a `close()` that fails after an exception has a way of
+  its own, on with that exception.
 - Sequence diagrams mark the message to a listener that may not receive it
   as `(possible)`, such as one with `@Profile`.
 - A class whose name ends with `$`, such as the object of a Scala class, is

@@ -1348,7 +1348,7 @@ defmodule SdmapWebmap.ActivityTest do
     assert a["result"] == "Item"
   end
 
-  test "a handler that catches several exceptions in the same nodes is one region" do
+  test "a handler that catches several exceptions in the same nodes is one region, in Java's order" do
     flow = %{
       "nodes" => [
         %{"kind" => "initial"},
@@ -1372,8 +1372,8 @@ defmodule SdmapWebmap.ActivityTest do
 
     assert a["regions"] == [
              [[1], 2, "IllegalArgumentException | IllegalStateException"],
-             [[1, 2], 3, "Error"],
-             [[1], 3, "any"]
+             [[1], 3, "any"],
+             [[1, 2], 3, "Error"]
            ]
   end
 
