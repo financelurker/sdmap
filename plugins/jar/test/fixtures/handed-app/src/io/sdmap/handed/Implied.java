@@ -92,6 +92,7 @@ class Implied {
   static class Settings extends Base {
     static final String NAME = Path.of("settings").toString();
     static final int LIMIT = 3;
+    static int count;
 
     static {
       Log.act("settings");
@@ -101,6 +102,12 @@ class Implied {
 
     static void twice() {
       touch();
+    }
+  }
+
+  static class Special extends Settings {
+    static {
+      Log.act("special");
     }
   }
 
@@ -172,6 +179,22 @@ class Implied {
 
   String reads() {
     return Settings.NAME.trim();
+  }
+
+  void writes() {
+    Settings.count = 1;
+  }
+
+  void writesIf(boolean first) {
+    if (first) {
+      Settings.count = 1;
+    }
+    Log.act("after");
+  }
+
+  /** Runs no static code of `Special`, which only inherits the field. */
+  void writesInherited() {
+    Special.count = 1;
   }
 
   int constant() {

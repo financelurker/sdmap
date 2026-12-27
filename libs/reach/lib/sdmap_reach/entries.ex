@@ -582,9 +582,9 @@ defmodule SdmapReach.Entries do
     end)
   end
 
-  defp seen(%{"field" => name, "of" => of}, m, state, ctx, depth) do
+  defp seen(%{"field" => name, "of" => of} = value, m, state, ctx, depth) do
     {objects, state} = eval(of, m, state, ctx, depth + 1)
-    in_field(objects, name, m, state, ctx)
+    in_field(objects, value["in"], name, m, state, ctx)
   end
 
   defp seen(%{"node" => i}, m, state, ctx, depth) do
@@ -617,11 +617,12 @@ defmodule SdmapReach.Entries do
   end
 
   # What the code behind the entry stores in a field of objects that it
-  # makes itself, if no other code can store something there.
-  defp in_field([_ | _] = objects, name, m, state, ctx) do
+  # makes itself, if no other code can store something there: the field of
+  # their class, or else `declarer`.
+  defp in_field([_ | _] = objects, declarer, name, m, state, ctx) do
     places =
       for {kind, class} <- objects do
-        field = kind == :new && Dispatch.written_in_sight(ctx.index, class, name)
+        field = kind == :new && Dispatch.written_in_sight(ctx.index, declarer || class, name)
         if field && of_interest?(ctx, field["type"]), do: {:field, field["in"], name}
       end
 
@@ -635,7 +636,7 @@ defmodule SdmapReach.Entries do
     end
   end
 
-  defp in_field(objects, _name, _m, state, _ctx), do: {objects, state}
+  defp in_field(objects, _declarer, _name, _m, state, _ctx), do: {objects, state}
 
   # What is known of a place so far; `m` looks again when it grows.
   defp ask(state, place, m) do

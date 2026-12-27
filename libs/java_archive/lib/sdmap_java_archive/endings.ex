@@ -323,6 +323,7 @@ defmodule SdmapJavaArchive.Endings do
     |> Map.delete("thrown")
     |> cleanups(at)
     |> static_writes(at)
+    |> statics(at)
   end
 
   # The copies of cleanups with the new merges and throws in them.
@@ -385,6 +386,11 @@ defmodule SdmapJavaArchive.Endings do
     do: %{flow | "static_writes" => Enum.map(writes, &%{&1 | "value" => value(&1["value"], at)})}
 
   defp static_writes(flow, _at), do: flow
+
+  defp statics(%{"statics" => statics} = flow, at),
+    do: %{flow | "statics" => Enum.map(statics, &%{&1 | "node" => at[&1["node"]]})}
+
+  defp statics(flow, _at), do: flow
 
   defp value(values, at) when is_list(values), do: Enum.map(values, &value(&1, at))
   defp value(%{"node" => i}, at), do: %{"node" => at[i]}

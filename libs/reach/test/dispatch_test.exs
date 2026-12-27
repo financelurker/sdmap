@@ -732,6 +732,9 @@ defmodule SdmapReach.DispatchTest do
     assert made(on, written: [@made_a, @made_b]) == both
     assert made(on, written: [@made_a, %{"parameter" => 0}]) == both
     assert made(on, []) == both
+    # The class that declares the field, which the class of the object hides.
+    hidden = %{"field" => "port", "in" => "x.App", "of" => @made_b}
+    assert made(hidden, written: @made_a) == ["x.A"]
     # Code outside the map, a framework or code that is not shown may write.
     assert made(on, written: @made_a, access: ["protected"]) == both
     assert made(on, written: @made_a, annotations: ["x.Inject"]) == both

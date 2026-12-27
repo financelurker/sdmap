@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A call on a field that the class of the object hides reaches what the
+  field of the class above holds (`in` of a field value).
 - A call on what a container holds that the code makes in sight reaches
   only the methods of these objects (`objects` of a `create` node), and a
   method reference on a known object (`port::run`) is a call on it.

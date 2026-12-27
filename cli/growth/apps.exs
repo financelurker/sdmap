@@ -23,7 +23,8 @@ defmodule SdmapCli.Growth.Apps do
       async: {100, 200},
       retry: {100, 200},
       valid: {50, 100},
-      conditional: {50, 100}
+      conditional: {50, 100},
+      plain: {100, 200}
     ]
   end
 
@@ -123,6 +124,46 @@ defmodule SdmapCli.Growth.Apps do
            @GetMapping public java.util.List<E#{i}> list(String n) { return svc.all(n); }
            @GetMapping("/{id}") public E#{i} one(@PathVariable("id") Long id) { return svc.one(id); }
            @PostMapping public E#{i} add(@RequestBody D#{i} d, int x) { return svc.save(d, x); }
+         }
+         """}
+      ]
+    end)
+  end
+
+  # Plain Java: proxies whose handlers call their target, fields that hide
+  # one of the superclass, and stores to static fields of other classes.
+  defp sources(:plain, n) do
+    Enum.flat_map(1..n, fn i ->
+      [
+        {"app.I#{i}", "public interface I#{i} { void go(); void stop(); }"},
+        {"app.T#{i}",
+         ~s"""
+         public class T#{i} implements I#{i} {
+           static int count = start();
+           static int start() { return 1; }
+           public void go() { T#{other(i)}.count++; }
+           public void stop() { T#{other(i)}.count = 0; }
+         }
+         """},
+        {"app.H#{i}",
+         ~s"""
+         import java.lang.reflect.*;
+         public class H#{i} implements InvocationHandler {
+           final Object target;
+           H#{i}(Object target) { this.target = target; }
+           public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+             return method.invoke(target, args);
+           }
+         }
+         """},
+        {"app.X#{i}", "public class X#{i} { protected I#{i} p = new T#{i}(); }"},
+        {"app.Y#{i}",
+         ~s"""
+         import java.lang.reflect.Proxy;
+         public class Y#{i} extends X#{i} {
+           private final I#{i} p = (I#{i}) Proxy.newProxyInstance(
+             I#{i}.class.getClassLoader(), new Class<?>[] { I#{i}.class }, new H#{i}(new T#{i}()));
+           public void run() { p.go(); super.p.stop(); }
          }
          """}
       ]

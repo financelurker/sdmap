@@ -53,11 +53,17 @@ fi
 # A process whose old heap refers to more binaries than its binary heap
 # allows is collected in full at every garbage collection, and after a full
 # collection the VM may set that allowance below what the process keeps, so
-# it collects in full again and again. The main process of the web map,
-# which keeps about 1 MB of binaries while it computes the activities, did
-# so up to 22 times in a row. A minimum allowance of 8 MiB (1048576 words)
-# per process ends that. A `+hmbs` in ELIXIR_ERL_OPTIONS comes later and wins.
-ELIXIR_ERL_OPTIONS="+hmbs 1048576${ELIXIR_ERL_OPTIONS:+ $ELIXIR_ERL_OPTIONS}"
+# it collects in full again and again. A build keeps the names in the class
+# files of an application, which count about 420 MB for H2, and did so in
+# some runs and not in others: 44 instead of 34 s. A minimum allowance of
+# 512 MiB (67108864 words) per process ends that. The map server runs on and
+# keeps to 8 MiB, so that it does not hold what it no longer needs. A
+# `+hmbs` in ELIXIR_ERL_OPTIONS comes later and wins.
+case "${1-} ${2-}" in
+  "map-server serve") binary_heap=1048576 ;;
+  *) binary_heap=67108864 ;;
+esac
+ELIXIR_ERL_OPTIONS="+hmbs $binary_heap${ELIXIR_ERL_OPTIONS:+ $ELIXIR_ERL_OPTIONS}"
 
 # The VM keeps large blocks of memory it has freed for a few seconds, to use
 # them again. The map server lets go of its map before it loads a new one;

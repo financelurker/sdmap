@@ -118,7 +118,7 @@ defmodule SdmapJar.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapJar.{Across, Files, Handed, Kept, Lambdas, LoadTime, Woven}
-  alias SdmapJavaArchive.{Chains, ClassFile, Concurrent, Creation, Descriptor, Endings}
+  alias SdmapJavaArchive.{Chains, ClassFile, Concurrent, Creation, Descriptor, Endings, Fields}
   alias SdmapJavaArchive.{Hierarchy, Implied, Objects, Properties, Reflection, Switches, Weaving}
   alias SdmapJavaArchive.Zip
   alias SdmapSdk.{Analyzer.Contribution, ClassName, Diagnostic, Element, Link, Parallel}
@@ -1008,8 +1008,8 @@ defmodule SdmapJar.Analyzer do
 
     new =
       for {target, how, before} <- gained do
-        handed = if how == :called, do: %{}, else: %{"handed" => true}
-        {{before, 0}, {target, Map.merge(handed, dispatch(how == :dispatched))}}
+        handed = if how in [:called, :virtual], do: %{}, else: %{"handed" => true}
+        {{before, 0}, {target, Map.merge(handed, dispatch(how in [:virtual, :dispatched]))}}
       end
 
     (new ++ own) |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1)) |> Enum.with_index()
@@ -1255,6 +1255,7 @@ defmodule SdmapJar.Analyzer do
     classes =
       classes
       |> Switches.name()
+      |> Fields.mark()
       |> Endings.apply(resolved, hierarchy)
       |> Reflection.resolve(services)
       |> Objects.mark()
@@ -1341,7 +1342,9 @@ defmodule SdmapJar.Analyzer do
   # They are for `SdmapJar.Kept` and `SdmapJavaArchive.Endings` only: the
   # map does not have them.
   defp without_helpers(nil), do: nil
-  defp without_helpers(flow), do: Map.drop(flow, ["replaced", "static_writes", "thrown"])
+
+  defp without_helpers(flow),
+    do: Map.drop(flow, ["replaced", "static_writes", "statics", "thrown"])
 
   defp resolve_node(%{"kind" => "call", "method" => key} = node, resolved, dispatched) do
     target = resolved_key(key, resolved)

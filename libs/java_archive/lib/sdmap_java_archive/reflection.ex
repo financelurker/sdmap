@@ -16,7 +16,8 @@ defmodule SdmapJavaArchive.Reflection do
       the classes that `META-INF/services` names (`objects`).
     * A call on what `Proxy.newProxyInstance` gives runs its handler and
       nothing else, also if a method returns the proxy or a field that only
-      gets this one keeps it.
+      gets this one keeps it. In the handler, `method.invoke(target, args)`
+      calls the methods that the code calls on its proxies on `target`.
     * `server.registerMBean(new Cache(), name)`: the operations that the
       interface `CacheMBean` declares.
 
@@ -24,6 +25,8 @@ defmodule SdmapJavaArchive.Reflection do
   `getClass()` of an object that the method creates. Anything else stays
   as it is: a call with `indirect: true`. Nothing is loaded or run.
   """
+
+  alias SdmapJavaArchive.Descriptor
 
   @max_depth 6
   @declares ["java.lang.Class#getMethod(", "java.lang.Class#getDeclaredMethod("]
@@ -42,6 +45,7 @@ defmodule SdmapJavaArchive.Reflection do
   @gives ~r/^java\.util\.(ServiceLoader(\$Provider)?|Iterator|Optional)#(iterator|next|findFirst|get|orElse\w*)\(/
   @registers ".MBeanServer#registerMBean("
   @proxy "java.lang.reflect.Proxy#newProxyInstance("
+  @invokes "java.lang.reflect.Method#invoke("
   @handles {"invoke",
             "(Ljava/lang/Object;Ljava/lang/reflect/Method;[Ljava/lang/Object;)Ljava/lang/Object;"}
   @instruction ~w(arguments from handed indirect on plain_result standard_library)
@@ -73,10 +77,12 @@ defmodule SdmapJavaArchive.Reflection do
         classes: Map.new(classes, &{&1.name, &1}),
         flows: flows,
         services: services,
-        proxies?: Enum.any?(nodes, &calls?(&1, @proxy)),
         passed: passed(flows),
         written: written(flows)
       }
+
+      proxied = if Enum.any?(nodes, &calls?(&1, @proxy)), do: proxied(known), else: %{}
+      known = Map.merge(known, %{proxied: proxied, forwarded: forwarded(proxied, known)})
 
       each_flow(classes, fn flow, key -> flow |> followed(at(key, known)) |> plain() end)
     else
@@ -129,11 +135,37 @@ defmodule SdmapJavaArchive.Reflection do
     Enum.group_by(entries, &elem(&1, 0), &elem(&1, 1))
   end
 
+  # The handler that each call on a proxy runs, by method and node.
+  defp proxied(known) do
+    for {key, flow} <- known.flows,
+        at = at(key, known),
+        {%{"kind" => "call", "method" => _, "on" => on} = node, i} <-
+          Enum.with_index(Tuple.to_list(flow.nodes)),
+        on != nil and not is_map_key(node, "lambda") and node["indirect"] != true,
+        handler = handler(on, at, @max_depth),
+        handler != nil,
+        into: %{},
+        do: {{key, i}, handler}
+  end
+
+  # The methods of the source that the code calls on the proxies of each
+  # handler.
+  defp forwarded(proxied, known) do
+    called =
+      for {{key, i}, handler} <- proxied,
+          method = elem(known.flows[key].nodes, i)["method"],
+          is_map_key(known.classes, method |> String.split("#") |> hd()),
+          uniq: true,
+          do: {handler, method}
+
+    Enum.group_by(called, &elem(&1, 0), &elem(&1, 1))
+  end
+
   # Where a value lies: the method, with its nodes.
   defp at(key, known), do: Map.merge(known.flows[key], %{key: key, known: known})
 
   defp followed(%{"nodes" => nodes} = flow, at) do
-    new = Enum.map(nodes, &node(&1, at))
+    new = for {node, i} <- Enum.with_index(nodes), do: node(node, i, at)
 
     if new == nodes do
       flow
@@ -144,7 +176,7 @@ defmodule SdmapJavaArchive.Reflection do
     end
   end
 
-  defp node(%{"kind" => "call", "method" => key} = node, at)
+  defp node(%{"kind" => "call", "method" => key} = node, i, at)
        when is_binary(key) and not is_map_key(node, "lambda") do
     cond do
       node["indirect"] == true ->
@@ -156,26 +188,55 @@ defmodule SdmapJavaArchive.Reflection do
       registers?(node) ->
         maybe(node, operations(node["from"], at))
 
-      at.known.proxies? and node["on"] != nil ->
-        proxied(node, at)
+      handler = at.known.proxied[{at.key, i}] ->
+        node
+        |> Map.drop(@instruction)
+        |> Map.merge(%{"method" => handler, "reached" => [handler]})
+        |> Map.merge(on_lambda(node["on"], at))
 
       true ->
         node
     end
   end
 
-  defp node(node, _at), do: node
+  defp node(node, _i, _at), do: node
 
   defp indirect(%{"method" => @proxy <> _} = node, at),
     do: if(handles(arg(node, 2), at), do: Map.delete(node, "indirect"), else: node)
 
   defp indirect(node, at) do
     case {methods(node["on"], at), new_classes(node["on"], at)} do
-      {[], []} -> maybe(node, scanned(at))
+      {[], []} -> forward(node, at) || maybe(node, scanned(at))
       {[method], _} -> invoked(node, method)
       {[_ | _] = methods, _} -> maybe(node, methods)
       {[], classes} -> created(node, classes, at)
     end
+  end
+
+  # In the handler of a proxy, `method.invoke(target, args)` calls on the
+  # target what the code calls on the proxy. Classes may override it.
+  defp forward(%{"on" => %{"parameter" => n}} = node, at) do
+    with true <- calls?(node, @invokes),
+         [_ | _] = methods <- at.known.forwarded[at.key],
+         ^n <- parameters(at.key) - 2 do
+      node =
+        case methods do
+          [method] -> invoked(node, method)
+          several -> maybe(node, several)
+        end
+
+      Map.put(node, "dispatch", true)
+    else
+      _ -> nil
+    end
+  end
+
+  defp forward(_node, _at), do: nil
+
+  # Of a handler, also as a lambda, `Method` is the last but one.
+  defp parameters(key) do
+    {:ok, {types, _returns}} = Descriptor.method("(" <> (key |> String.split("(") |> List.last()))
+    length(types)
   end
 
   # `method.invoke(object, …)` is a call of the method on the object.
@@ -384,20 +445,6 @@ defmodule SdmapJavaArchive.Reflection do
 
   defp operations(_from, _at), do: []
 
-  # A call on a proxy runs the handler of the proxy.
-  defp proxied(node, at) do
-    case handler(node["on"], at, @max_depth) do
-      nil ->
-        node
-
-      key ->
-        node
-        |> Map.drop(@instruction)
-        |> Map.merge(%{"method" => key, "reached" => [key]})
-        |> Map.merge(on_lambda(node["on"], at))
-    end
-  end
-
   # A lambda that the same method gives the proxy is what the call is made
   # on, like in `Runnable r = () -> a(); r.run()`.
   defp on_lambda(%{"node" => i}, at) do
@@ -434,8 +481,8 @@ defmodule SdmapJavaArchive.Reflection do
     end
   end
 
-  defp handler(%{"field" => field, "of" => %{"this" => true}}, at, depth),
-    do: kept(at.class, field, at, depth)
+  defp handler(%{"field" => field, "of" => %{"this" => true}} = value, at, depth),
+    do: kept(value["in"] || at.class, field, at, depth)
 
   defp handler(%{"static" => static}, at, depth) do
     [class, field] = String.split(static, "#", parts: 2)

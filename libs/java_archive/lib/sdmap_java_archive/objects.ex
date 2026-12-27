@@ -676,8 +676,8 @@ defmodule SdmapJavaArchive.Objects do
   defp held(%{"one_of" => values}, at, ctx, steps),
     do: all(values, &held(&1, at, ctx, steps - 1))
 
-  defp held(%{"field" => name, "of" => %{"this" => true}}, at, ctx, _steps),
-    do: contents({at.class, name}, ctx)
+  defp held(%{"field" => name, "of" => %{"this" => true}} = value, at, ctx, _steps),
+    do: contents({value["in"] || at.class, name}, ctx)
 
   defp held(%{"static" => key}, _at, ctx, _steps), do: contents(static(key), ctx)
 

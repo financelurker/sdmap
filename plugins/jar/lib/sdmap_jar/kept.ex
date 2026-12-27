@@ -248,8 +248,8 @@ defmodule SdmapJar.Kept do
 
   # What a value may be, or hold: a field, what a method of the source
   # returns, or, of its elements, what other calls on such a value give.
-  defp entries(%{"field" => field, "of" => %{"this" => true}}, place, how, _depth),
-    do: in_field(place.kept, {elem(place.self, 0), field}, how)
+  defp entries(%{"field" => field, "of" => %{"this" => true}} = value, place, how, _depth),
+    do: in_field(place.kept, {value["in"] || elem(place.self, 0), field}, how)
 
   defp entries(%{"static" => field}, place, how, _depth),
     do: in_field(place.kept, static(field), how)
@@ -411,7 +411,9 @@ defmodule SdmapJar.Kept do
   defp name(key), do: key |> String.split(["#", "("]) |> Enum.at(1)
 
   # The field that a value is: one of `this`, or a static one.
-  defp field(%{"field" => field, "of" => %{"this" => true}}, ctx), do: {ctx.class, field}
+  defp field(%{"field" => field, "of" => %{"this" => true}} = value, ctx),
+    do: {value["in"] || ctx.class, field}
+
   defp field(%{"static" => field}, _ctx), do: static(field)
   defp field(_value, _ctx), do: nil
 
