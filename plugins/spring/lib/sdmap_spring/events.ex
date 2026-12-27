@@ -242,7 +242,12 @@ defmodule SdmapSpring.Events do
     end
     |> Enum.uniq_by(&{&1.event, &1.method.id})
     |> Enum.sort_by(&{&1.event, &1.method.key})
-    |> Enum.map(&Map.put(&1, :beans, beans(java, below, &1.method)))
+    |> Enum.map(fn l ->
+      beans = beans(java, below, l.method)
+      classes = beans || [java.by_id[l.method.parent].key]
+      conditional? = Enum.all?(classes, &(&1 in java.conditional))
+      Map.merge(l, %{beans: beans, heuristic: l.heuristic or conditional?})
+    end)
   end
 
   # None for a class with type parameters, whose beans may each hear another

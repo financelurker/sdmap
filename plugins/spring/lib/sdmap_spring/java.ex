@@ -67,7 +67,8 @@ defmodule SdmapSpring.Java do
     prefix: "",
     switches: %{},
     constraints: nil,
-    recoveries: %{}
+    recoveries: %{},
+    conditional: MapSet.new()
   ]
 
   @typedoc """
@@ -92,6 +93,8 @@ defmodule SdmapSpring.Java do
   * `constraints`: the validation rules of its types, for
     `SdmapSpring.Aspects` and `SdmapSpring.WebAspects`
   * `recoveries`: the `@Recover` methods of its types, by class
+  * `conditional`: the names of the classes that are beans only under a
+    condition (`SdmapSpring.Proxied`)
   """
   @type t :: %__MODULE__{
           artifact: Element.t(),
@@ -106,7 +109,8 @@ defmodule SdmapSpring.Java do
           prefix: String.t(),
           switches: %{atom() => SdmapSpring.Aspects.reach() | nil},
           constraints: Constraints.t() | nil,
-          recoveries: SdmapSpring.Recovery.index()
+          recoveries: SdmapSpring.Recovery.index(),
+          conditional: MapSet.t(String.t())
         }
 
   @doc """

@@ -73,6 +73,9 @@ defmodule SdmapSpring.WebAspects do
   without covering. The link keeps the pattern as written (`pattern`).
   `order` comes from `setOrder`, `order(…)` or `@Order` on the class.
 
+  What is a bean only under a condition (`SdmapSpring.Conditions`), as the
+  class itself or as what registers it, runs only as a heuristic.
+
   A registration whose filter or interceptor class is not a class of the
   artifact gets the warning `unresolved_interceptor`; patterns that the
   code computes get `unresolved_pattern`. Neither links anything.
@@ -82,7 +85,7 @@ defmodule SdmapSpring.WebAspects do
   alias SdmapJavaFlow.Constraints
   alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpec.Contract
-  alias SdmapSpring.{Aspects, Beans, Java, PathPatterns, Web}
+  alias SdmapSpring.{Aspects, Beans, Conditions, Java, PathPatterns, Web}
 
   @filters ["jakarta.servlet.Filter", "javax.servlet.Filter"]
   @spring_filters "org.springframework.web.filter."
@@ -185,7 +188,13 @@ defmodule SdmapSpring.WebAspects do
         bean_filters(ctx, filters, MapSet.new(registrations, & &1.class)) ++
         annotated_filters(ctx, filters) ++ xml_filters(java, war_filters)
 
-    mappings = Enum.map(mappings, &Map.put(&1, :patterns, servlet_patterns(&1.patterns)))
+    mappings =
+      for m <- mappings do
+        m
+        |> Map.put_new(:conditional, m.element.key in java.conditional)
+        |> Map.put(:patterns, servlet_patterns(m.patterns))
+      end
+
     endpoints = endpoints(ctx.served, & &1.path, Enum.map(mappings, & &1.patterns))
 
     links =
@@ -201,6 +210,7 @@ defmodule SdmapSpring.WebAspects do
     for r <- registrations, r.enabled, class = java.types[r.class], class != nil do
       %{
         element: class,
+        conditional: r.conditional,
         patterns: if(r.patterns == [], do: ["/*"], else: r.patterns),
         order: r.order,
         binding: "pattern"
@@ -224,12 +234,21 @@ defmodule SdmapSpring.WebAspects do
   defp annotated_filters(ctx, filters) do
     java = ctx.java
 
-    if java.artifact.attributes["layout"] == "war" or scans_components?(java, ctx.classes) do
+    # Only Spring's scan looks at conditions, not a servlet container.
+    war? = java.artifact.attributes["layout"] == "war"
+
+    if war? or scans_components?(java, ctx.classes) do
       for class <- filters,
           a <- Enum.flat_map(@web_filters, &Java.find(java, Java.annotations(class), &1)),
           patterns = strings(a, "urlPatterns") ++ strings(a, "value"),
           patterns != [],
-          do: %{element: class, patterns: patterns, order: nil, binding: "pattern"}
+          do: %{
+            element: class,
+            patterns: patterns,
+            order: nil,
+            binding: "pattern",
+            conditional: not war? and Conditions.of(java, class) != []
+          }
     else
       []
     end
@@ -294,7 +313,7 @@ defmodule SdmapSpring.WebAspects do
             stage: "transport",
             pattern: pattern,
             order: order,
-            heuristic: heuristic or skips?
+            heuristic: heuristic or skips? or mapping.conditional
           )
   end
 
@@ -430,6 +449,7 @@ defmodule SdmapSpring.WebAspects do
         {:ok,
          %{
            class: filter,
+           conditional: Conditions.of_bean(java, class, method) != [],
            patterns: patterns,
            order: int_argument(sites, "setOrder"),
            enabled: int_argument(sites, "setEnabled") != 0
@@ -511,11 +531,14 @@ defmodule SdmapSpring.WebAspects do
           m <- parsed.methods,
           "#{class.key}##{m.name}#{m.descriptor}" == method.key,
           registration <- interceptor_registrations(java, class, method, m.addresses),
-          do: registration
+          do: {registration, class.key in java.conditional}
 
     registrations =
-      for {:ok, r} <- found,
-          do: %{r | include: path_patterns(r.include), exclude: path_patterns(r.exclude)}
+      for {{:ok, r}, conditional?} <- found do
+        r
+        |> Map.merge(%{include: path_patterns(r.include), exclude: path_patterns(r.exclude)})
+        |> Map.put(:conditional, conditional?)
+      end
 
     endpoints =
       ctx.served
@@ -533,10 +556,10 @@ defmodule SdmapSpring.WebAspects do
               stage: "dispatch",
               pattern: pattern,
               order: r.order,
-              heuristic: heuristic
+              heuristic: heuristic or r.conditional
             )
 
-    {links, for({:error, d} <- found, do: d)}
+    {links, for({{:error, d}, _} <- found, do: d)}
   end
 
   defp interceptor_targets do
@@ -651,7 +674,7 @@ defmodule SdmapSpring.WebAspects do
               stage: "handling",
               pattern: pattern,
               order: class_order(java, class),
-              heuristic: heuristic,
+              heuristic: heuristic or class.key in java.conditional,
               settings: settings
             )
 
@@ -911,7 +934,8 @@ defmodule SdmapSpring.WebAspects do
               do:
                 link(m, s.operation, "around", "global",
                   stage: "transport",
-                  order: class_order(java, class)
+                  order: class_order(java, class),
+                  heuristic: class.key in java.conditional
                 )
 
         {links, []}

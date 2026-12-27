@@ -144,7 +144,7 @@ defmodule SdmapSpring.Aspects do
   alias SdmapJavaFlow.Constraints
   alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
   alias SdmapSdk.Aspect.Index
-  alias SdmapSpring.{AnnotationCode, Beans, Data, Java, Proxied, XmlAop}
+  alias SdmapSpring.{AnnotationCode, Beans, Conditions, Data, Java, Proxied, XmlAop}
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   @spring_tx "org.springframework.transaction.annotation.Transactional"
@@ -197,11 +197,6 @@ defmodule SdmapSpring.Aspects do
   @excluding [
     "org.springframework.boot.autoconfigure.SpringBootApplication",
     "org.springframework.boot.autoconfigure.EnableAutoConfiguration"
-  ]
-  @profile "org.springframework.context.annotation.Profile"
-  @conditional_prefixes [
-    "org.springframework.context.annotation.Conditional",
-    "org.springframework.boot.autoconfigure.condition.Conditional"
   ]
 
   # Interfaces that do not make Spring use a JDK proxy.
@@ -544,7 +539,7 @@ defmodule SdmapSpring.Aspects do
         %{
           proxy: proxy(mode, target_class, ctx.boot?, ctx.values),
           order: Java.values(a, "order") |> Enum.find(&is_integer/1),
-          heuristic: conditional?(class),
+          heuristic: Conditions.of(ctx.java, class) != [],
           version: ctx.version
         }
     end
@@ -571,11 +566,15 @@ defmodule SdmapSpring.Aspects do
   # On through a `@Bean` method that returns `type`.
   defp bean_switch(ctx, type) do
     Enum.find_value(ctx.classes, fn class ->
-      if Enum.any?(
-           Java.methods(ctx.java, class),
-           &(Beans.bean_method?(ctx.java, &1) and &1.attributes["returns"] == type)
-         ) do
-        %{proxy: :jdk, order: nil, heuristic: conditional?(class), version: ctx.version}
+      made =
+        Enum.find(
+          Java.methods(ctx.java, class),
+          &(Beans.bean_method?(ctx.java, &1) and &1.attributes["returns"] == type)
+        )
+
+      if made do
+        heuristic = Conditions.of_bean(ctx.java, class, made) != []
+        %{proxy: :jdk, order: nil, heuristic: heuristic, version: ctx.version}
       end
     end)
   end
@@ -679,13 +678,6 @@ defmodule SdmapSpring.Aspects do
       [] -> false
       candidates -> Enum.all?(candidates, &pred.(&1.value))
     end
-  end
-
-  defp conditional?(class) do
-    Enum.any?(Java.annotations(class), fn a ->
-      a["type"] == @profile or
-        Enum.any?(@conditional_prefixes, &String.starts_with?(a["type"], &1))
-    end)
   end
 
   ## Beans and their methods

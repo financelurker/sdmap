@@ -31,6 +31,7 @@ defmodule SdmapSpring.Advisors do
   alias SdmapSpring.{
     Beans,
     BuiltObjects,
+    Conditions,
     HandMadeProxies,
     Java,
     Proxied,
@@ -148,10 +149,12 @@ defmodule SdmapSpring.Advisors do
     in_xml = MapSet.new(xml, fn {_, {_, e, _}} -> e.attrs["class"] end)
 
     Enum.map(methods, fn {kind, c, m} ->
-      {kind, {c, Registrations.bean_name(m)}, BuiltObjects.returned(ctx, m), false}
+      # The object behind a proxy made by hand is there only with the proxy.
+      conditional? = kind != :proxy and Conditions.of_bean(ctx.java, c, m) != []
+      {kind, {c, Registrations.bean_name(m)}, BuiltObjects.returned(ctx, m), conditional?}
     end) ++
       for {kind, c} <- own, c.key not in in_xml do
-        {kind, {c, nil}, BuiltObjects.of_class(ctx, c), false}
+        {kind, {c, nil}, BuiltObjects.of_class(ctx, c), c.key in ctx.java.conditional}
       end ++
       Enum.map(xml, fn {kind, {file, e, conditional?}} ->
         {kind, {file, e.attrs["id"] || e.attrs["class"]}, BuiltObjects.of_xml(ctx, e),

@@ -20,7 +20,7 @@ defmodule SdmapSpring.Proxied do
   """
 
   alias SdmapSdk.Element
-  alias SdmapSpring.{Beans, Data, Fragments, Injection, Java}
+  alias SdmapSpring.{Beans, Conditions, Data, Fragments, Injection, Java}
 
   @import "org.springframework.context.annotation.Import"
 
@@ -41,8 +41,12 @@ defmodule SdmapSpring.Proxied do
   @typedoc "A `@Bean` method whose bean the map does not hold, with the class that has the method."
   @type library :: %{name: String.t(), type: String.t(), class: Element.t()}
 
-  @typedoc "The beans of an artifact."
-  @type t :: %{beans: [bean()], library: [library()]}
+  @typedoc """
+  The beans of an artifact; `conditional`: the keys of the classes that are
+  beans only under a condition (`SdmapSpring.Conditions`), however they are
+  declared.
+  """
+  @type t :: %{beans: [bean()], library: [library()], conditional: MapSet.t(String.t())}
 
   @typedoc """
   The beans that run each code, by its id: the keys of those that have it
@@ -72,7 +76,9 @@ defmodule SdmapSpring.Proxied do
     {lambdas, named} =
       made |> Enum.flat_map(&elem(&1, 1)) |> Enum.split_with(&match?({:lambda, _, _}, &1))
 
-    declared = declared_classes(java, classes) ++ (fragments |> Map.values() |> Enum.concat())
+    imports = imports(java, classes)
+    own = declared_classes(java, classes, imports)
+    declared = own ++ (fragments |> Map.values() |> Enum.concat())
     declared = for class <- declared, do: {class.key, {Beans.bean_name(java, class), true}}
 
     %{
@@ -80,18 +86,46 @@ defmodule SdmapSpring.Proxied do
         of_classes(java, classes, declared ++ named) ++
           Enum.map(repositories, &of_repository(java, &1, fragments[&1.key])) ++
           of_lambdas(lambdas),
-      library: library(made)
+      library: library(made),
+      conditional: conditional(java, own, imports, made)
     }
   end
 
-  # The classes that are beans by their stereotype or an `@Import`.
-  defp declared_classes(java, classes) do
-    imported = imported(java, classes)
+  # The classes that no declaration makes a bean without a condition.
+  defp conditional(java, own, imports, made) do
+    by_class =
+      for class <- own, reasons <- declarations(java, class, imports), do: {class.key, reasons}
 
+    by_method =
+      for {%{conditions: conditions}, objects} <- made,
+          {key, _name} when is_binary(key) <- objects,
+          do: {key, conditions}
+
+    (by_class ++ by_method)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.filter(fn {_key, declared} -> [] not in declared end)
+    |> MapSet.new(&elem(&1, 0))
+  end
+
+  # The conditions of the class, for each place that makes it a bean: its
+  # stereotype, or else each `@Import`.
+  defp declarations(java, class, imports) do
+    own = Conditions.of(java, class)
+
+    if is_map_key(java.xml_beans, class.key),
+      do: [[]],
+      else:
+        if(stereotype?(java, class), do: [own], else: Enum.map(imports[class.key], &(&1 ++ own)))
+  end
+
+  # The classes that are beans by their stereotype or an `@Import`.
+  defp declared_classes(java, classes, imports) do
     for %{attributes: %{"kind" => "class"}} = class <- classes,
-        class.key in imported or Beans.stereotypes(java, class) -- ["xml_bean"] != [],
+        is_map_key(imports, class.key) or stereotype?(java, class),
         do: class
   end
+
+  defp stereotype?(java, class), do: Beans.stereotypes(java, class) -- ["xml_bean"] != []
 
   defp of_classes(java, classes, named) do
     names = named |> Enum.uniq() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -156,12 +190,16 @@ defmodule SdmapSpring.Proxied do
         do: %{name: hd(bean.names), type: hd(bean.classes || [bean.type]), class: class}
   end
 
-  defp imported(java, classes) do
-    for class <- classes,
-        a <- Java.find(java, Java.annotations(class), @import),
-        %{"class" => name} <- Java.values(a, "value"),
-        into: MapSet.new(),
-        do: name
+  # The classes in an `@Import`, each with the conditions of the classes
+  # that import it.
+  defp imports(java, classes) do
+    for(
+      class <- classes,
+      a <- Java.find(java, Java.annotations(class), @import),
+      %{"class" => name} <- Java.values(a, "value"),
+      do: {name, Conditions.of(java, class)}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
   # What a bean may be, each with its name and whether that is sure; nothing
