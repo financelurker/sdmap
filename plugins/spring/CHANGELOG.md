@@ -184,6 +184,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Kafka listeners with `topicPartitions` or `topicPattern`, RabbitMQ listeners with
+  `queuesToDeclare` or `bindings`, and repeated `@RabbitListener`
+  annotations are linked to their topics and queues (`listens`). A listener
+  of a queue that the broker names, or with a pattern that has more than
+  text, `.`, `.*`, `.+` and `|`, gives a warning (`unresolved_channel`). Before, nothing said that they listen.
 - `reads` and `writes` links of JPA entities say what they do (`operations`).
   The methods that repositories inherit also name the object or the id: `save`
   creates the object if its id or version is not set, and updates it

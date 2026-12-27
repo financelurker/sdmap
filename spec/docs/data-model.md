@@ -2044,9 +2044,9 @@ for any number of segments, including none. What each of them stands for
 depends on the technology. A technology that allows patterns defines how
 the spellings of frameworks map to this syntax, what its wildcards stand
 for, and when two of its addresses **overlap**: some concrete address
-matches both. The technologies [`file`](technologies/file.md) and
-[`http`](technologies/http.md) do; `SdmapSpec.Pattern` implements their
-rules.
+matches both. The technologies [`file`](technologies/file.md),
+[`http`](technologies/http.md) and [`kafka`](technologies/kafka.md) do;
+`SdmapSpec.Pattern` implements their rules.
 
 Two contracts with different contract ids, of the same technology and the
 same namespace (both `null`, or equal), and of the same concept or one

@@ -34,6 +34,20 @@ defmodule SdmapSpec.PatternTest do
     end
   end
 
+  describe "overlap/3 for kafka" do
+    test "a pattern meets the topics it stands for, and other patterns" do
+      assert Pattern.overlap("kafka", "orders.?*", "orders.eu") == :pattern
+      assert Pattern.overlap("kafka", "orders.?*", "orders.") == nil
+      assert Pattern.overlap("kafka", "orders*", "returns") == nil
+      assert Pattern.overlap("kafka", "*.eu", "orders.*") == :pattern
+      assert Pattern.overlap("kafka", "orders*", "orders-{}") == :pattern
+    end
+
+    test "a topic that is not known meets none" do
+      assert Pattern.overlap("kafka", "*", "${topics.orders}") == nil
+    end
+  end
+
   describe "overlap/3 for file" do
     test "a concrete path meets a pattern" do
       assert Pattern.overlap("file", "/out/orders/2026-12-17.csv", "/out/orders/{}.csv") ==
@@ -93,7 +107,7 @@ defmodule SdmapSpec.PatternTest do
     end
 
     test "other technologies define no patterns" do
-      assert Pattern.overlap("kafka", "orders", "orders") == nil
+      assert Pattern.overlap("amqp", "orders", "orders") == nil
     end
   end
 

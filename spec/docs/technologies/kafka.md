@@ -15,10 +15,21 @@ different clusters, even if they reach the same one.
 
 **Address:** the topic name, after `${…}` placeholders are resolved by
 the rules for [configuration values](../data-model.md#configuration-values);
-a placeholder that cannot be resolved stays as written. Patterns that
-name no fixed channel have no contract.
+a placeholder that cannot be resolved stays as written. A listener that
+subscribes to a pattern has it as its address, in the syntax of
+[address patterns](../data-model.md#matching-contracts): `*` for any text,
+also none, and `?` for one character, so that the regular expression
+`orders\..+` gives `orders.?*`. Of a regular expression, only its literal
+text, `.`, `.*`, `.+`, an escaped character and `|` between whole topics can be
+written so; others have no contract.
 
-**Attribute `kafka`:** `topic`, the topic name of the address.
+**Matching:** two channels of `kafka`
+[match](../data-model.md#matching-contracts) by `pattern` if some topic name
+matches both addresses, with `{}` for a value that the code computes (at
+least one character). A topic with a placeholder that cannot be resolved
+matches none (`SdmapSpec.Pattern.overlap/3`).
+
+**Attribute `kafka`:** `topic`, the topic name or pattern of the address.
 
 **Setup.** The [setup](../data-model.md#setup) of the technology `kafka`
 (`setup kafka`) holds the templates and listener container factories

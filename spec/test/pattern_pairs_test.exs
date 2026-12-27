@@ -36,6 +36,11 @@ defmodule SdmapSpec.PatternPairsTest do
     end
   end
 
+  defp topic do
+    parts = member_of(["a", "b", ".", "*", "?", "{}", "${p}"])
+    map(list_of(parts, min_length: 1, max_length: 5), &Enum.join/1)
+  end
+
   defp all_pairs(technology, rows) do
     Enum.sort(
       for {a, as} <- rows,
@@ -67,7 +72,8 @@ defmodule SdmapSpec.PatternPairsTest do
 
   property "between two lists, the pairs are those of each two addresses" do
     check all(
-            {technology, address} <- member_of([{"http", http()}, {"file", file()}]),
+            {technology, address} <-
+              member_of([{"http", http()}, {"file", file()}, {"kafka", topic()}]),
             as <- list_of(address, max_length: 20),
             bs <- list_of(address, max_length: 20)
           ) do
@@ -97,7 +103,7 @@ defmodule SdmapSpec.PatternPairsTest do
 
   test "an address without a method, and other technologies, meet nothing" do
     assert PatternPairs.find("http", rows(["/a", "/a", "GET /a"])) == {:ok, []}
-    assert PatternPairs.find("kafka", rows(["orders", "orders"])) == {:ok, []}
+    assert PatternPairs.find("amqp", rows(["orders", "orders"])) == {:ok, []}
   end
 
   test "addresses that begin with any segments are found from their end" do

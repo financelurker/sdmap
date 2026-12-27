@@ -736,9 +736,12 @@ defmodule SdmapSpring.Analyzer do
     code = CodeValues.context(java, &class_bytes(archive, &1), callers)
     {unresolved_sends, senders} = senders(java, classes, code)
 
+    listeners = Messaging.listeners(java, classes)
+
     {channels, listens, channel_problems} =
       channels(
         java,
+        listeners,
         classes,
         values,
         senders,
@@ -919,6 +922,7 @@ defmodule SdmapSpring.Analyzer do
           placeholder_warnings(java, problems) ++
           url_warnings(java, unresolved_urls) ++
           channel_warnings(java, unresolved_sends) ++
+          listener_warnings(java, listeners, values) ++
           interceptor_warnings(
             java,
             unresolved_interceptors ++
@@ -1516,10 +1520,11 @@ defmodule SdmapSpring.Analyzer do
   # Channels that methods listen on or send to: one per distinct channel
   # and namespace over the profiles. The namespace of a Kafka topic is its
   # cluster (see `kafka_cluster/2`).
-  defp channels(java, classes, values, senders, publish_templates) do
+  defp channels(java, listeners, classes, values, senders, publish_templates) do
     uses =
       for(
-        {system, channel, m} <- Messaging.listeners(java, classes),
+        {system, channel, m} <- listeners,
+        channel != :unnamed,
         do: {system, channel, m, "listens", false, {nil, nil}}
       ) ++
         for s <- senders, do: {s.system, s.channel, s.method, "publishes", s.heuristic, s.at}
@@ -1529,8 +1534,8 @@ defmodule SdmapSpring.Analyzer do
     found =
       for {system, text, m, link, heuristic, at} <- uses,
           profile <- ConfigValues.profiles(values),
+          {address, sources, problem} <- channel_addresses(values, profile, text),
           uniq: true do
-        {address, sources, problem} = channel_address(values, profile, text)
         {namespace, ns_sources} = channel_namespace(values, profile, system)
         class = class_of[m.key |> String.split("#") |> hd()]
 
@@ -1790,6 +1795,15 @@ defmodule SdmapSpring.Analyzer do
 
   defp heuristic_attribute(true), do: %{"heuristic" => true}
   defp heuristic_attribute(_exact), do: %{}
+
+  defp channel_addresses(values, profile, {:pattern, regex}) do
+    case channel_address(values, profile, regex) do
+      {regex, sources, nil} -> for t <- Messaging.topics(regex), do: {t, sources, nil}
+      _ -> []
+    end
+  end
+
+  defp channel_addresses(values, profile, text), do: [channel_address(values, profile, text)]
 
   defp channel_address(values, profile, text) do
     case ConfigValues.resolve_profile(values, profile, text) do
@@ -2520,6 +2534,25 @@ defmodule SdmapSpring.Analyzer do
       )
     end
   end
+
+  defp listener_warnings(java, listeners, values) do
+    for {_system, channel, m} <- listeners, what = unknown_channel(channel, values) do
+      Diagnostic.warning(
+        :unresolved_channel,
+        "#{m.key}: listens to #{what}, so its channel is not known",
+        %{"source" => java.artifact.source, "item" => "artifact", "element" => m.id}
+      )
+    end
+  end
+
+  defp unknown_channel(:unnamed, _values), do: "a queue that the broker names"
+
+  defp unknown_channel({:pattern, _} = pattern, values) do
+    if Enum.any?(ConfigValues.profiles(values), &(channel_addresses(values, &1, pattern) == [])),
+      do: "topics by a regular expression that is not read"
+  end
+
+  defp unknown_channel(_name, _values), do: nil
 
   defp placeholder_reason({:unresolved, key}), do: "no value or default for #{key}"
   defp placeholder_reason({:cycle, key}), do: "the value of #{key} leads back to it"

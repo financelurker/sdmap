@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `user_config.schema.json`: the user configuration, which lists the
   projects an implementation knows and their folders.
 - The user configuration names how the user runs SDMap (`engine`).
+- The address of a `kafka` channel can be a pattern of topics, such as
+  `orders.*`, which matches the topics that it stands for (`matches`).
 - A `requests` link has `synchronous: false` if the method goes on before the
   answer is there. The attribute is optional.
 - A `control_flow` says as data what code asks of a value: an edge out of a
