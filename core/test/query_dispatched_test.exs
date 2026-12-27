@@ -401,7 +401,7 @@ defmodule SdmapCore.QueryDispatchedTest do
       dir = Path.join(tmp, "index")
       File.rm_rf!(dir)
       File.mkdir_p!(dir)
-      :ok = Index.write(dir, e, l)
+      {:ok, _} = Index.write(dir, e, l)
       sizes = Map.new(File.ls!(dir), &{&1, File.stat!(Path.join(dir, &1)).size})
       {:ok, on_disk} = Index.open(dir, sizes)
       in_memory = Index.new(e, l)

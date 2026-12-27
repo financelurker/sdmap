@@ -1288,7 +1288,7 @@ defmodule SdmapCore.Build do
       :persistent_term.put(shared, built)
 
       try do
-        store = Task.async(fn -> put_store(config, :persistent_term.get(shared), opts) end)
+        store = Task.async(fn -> put_store(config, :persistent_term.get(shared), true, opts) end)
         outputs = render_outputs(config, plugins, {:shared, shared}, use_cache, progress(opts))
         put_view_names(config, built)
         {outputs, Task.await(store, :infinity)}
@@ -1298,7 +1298,7 @@ defmodule SdmapCore.Build do
     else
       outputs = render_outputs(config, plugins, {:own, built}, use_cache, progress(opts))
       put_view_names(config, built)
-      {outputs, put_store(config, built, opts)}
+      {outputs, put_store(config, built, false, opts)}
     end
   end
 
@@ -1411,15 +1411,18 @@ defmodule SdmapCore.Build do
   end
 
   # The query index, if the caller says how views project the map.
-  defp put_store(config, built, opts) do
+  defp put_store(config, built, at_once, opts) do
     case Keyword.fetch(opts, :project) do
-      {:ok, project} -> timed("query index", fn -> write_store(config, built, project) end)
-      :error -> []
+      {:ok, project} ->
+        timed("query index", fn -> write_store(config, built, project, at_once) end)
+
+      :error ->
+        []
     end
   end
 
-  defp write_store(config, built, project) do
-    case QueryStore.put(config, built, project) do
+  defp write_store(config, built, project, at_once) do
+    case QueryStore.put(config, built, project, at_once) do
       :ok -> []
       {:error, warning} -> [warning]
     end

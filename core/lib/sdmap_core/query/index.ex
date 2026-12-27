@@ -102,7 +102,7 @@ defmodule SdmapCore.Query.Index do
 
   @doc """
   Indexes elements and links. Links to or from an element that is not
-  among `elements` are left out. `extra` are more rows, as for `write/4`.
+  among `elements` are left out. `extra` are more rows, as for `write/5`.
   """
   @spec new([Element.t()], [Link.t()], [{term(), term()}]) :: t()
   def new(elements, links, extra \\ []) do
@@ -115,29 +115,38 @@ defmodule SdmapCore.Query.Index do
   @doc """
   Writes the index of `elements` and `links` into the folder `dir` (see
   `SdmapCore.Query.Index.Files`); `extra` are more rows, such as the
-  shadows of a view (`{{:shadow, id}, id}`).
+  shadows of a view (`{{:shadow, id}, id}`), and `whole` gives what writing
+  the index of the whole map returned, for that of a view.
   """
-  @spec write(Path.t(), [Element.t()], [Link.t()], [{term(), term()}]) ::
-          :ok | {:error, File.posix()}
-  def write(dir, elements, links, extra \\ []) do
+  @spec write(
+          Path.t(),
+          [Element.t()],
+          [Link.t()],
+          [{term(), term()}],
+          (-> Files.written()) | nil
+        ) :: {:ok, Files.written()} | {:error, File.posix()}
+  def write(dir, elements, links, extra \\ [], whole \\ nil) do
     {rows, ids, search} = rows(elements, links, extra)
-    Files.write(dir, extra ++ rows, ids, search)
+    Files.write(dir, extra ++ rows, ids, search, whole)
   end
 
   @doc """
-  Opens the index that `write/4` wrote into `dir`; `sizes` are the sizes
+  Opens the index that `write/5` wrote into `dir`; `sizes` are the sizes
   its files must have, by file name. Read the index like one in memory and
   `delete/1` it when done, which closes its files. Option `memory`: see
-  `SdmapCore.Query.Index.Files.open/3`.
+  `SdmapCore.Query.Index.Files.open/3`; option `whole`: the open index of
+  the whole map, for that of a view, which must be closed before it.
   """
   @spec open(Path.t(), %{String.t() => non_neg_integer()}, keyword()) ::
           {:ok, t()} | {:error, String.t()}
   def open(dir, sizes, opts \\ []) do
+    opts = if whole = opts[:whole], do: Keyword.put(opts, :whole, whole.table), else: opts
+
     with {:ok, files} <- Files.open(dir, sizes, opts),
          do: {:ok, %__MODULE__{table: files, ids: files, search: files}}
   end
 
-  @doc "The element a view shows in place of the element `id` (see `write/4`), or `id`."
+  @doc "The element a view shows in place of the element `id` (see `write/5`), or `id`."
   @spec shadow(t(), String.t()) :: String.t()
   def shadow(index, id), do: lookup(index, {:shadow, id}, id)
 
@@ -151,6 +160,7 @@ defmodule SdmapCore.Query.Index do
     by_id = Map.new(elements, &{&1.id, &1})
     known = Enum.filter(links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
     entries = entries(elements, known, by_id)
+    by_key = Enum.sort_by(elements, &{&1.key, &1.id})
 
     rows = [
       for(e <- elements, do: {{:e, e.id}, e}),
@@ -159,7 +169,7 @@ defmodule SdmapCore.Query.Index do
       end,
       groups(:out, Enum.group_by(known, & &1.from)),
       groups(:in, Enum.group_by(known, & &1.to)),
-      refs(elements),
+      refs(by_key),
       chain(elements, known, by_id),
       reach_rows(reaches, certain, for({{:shadow, id}, s} <- extra, into: %{}, do: {id, s})),
       for({{from, to}, object} <- objects, do: {{:object, from, to}, object}),
@@ -178,8 +188,7 @@ defmodule SdmapCore.Query.Index do
       {:entry_links, Enum.filter(known, &(&1.type in ["exposes", "listens", "handles"]))}
     ]
 
-    {List.flatten(rows), elements |> Enum.map(& &1.id) |> List.to_tuple(),
-     elements |> Enum.sort_by(&{&1.key, &1.id}) |> search()}
+    {List.flatten(rows), elements |> Enum.map(& &1.id) |> List.to_tuple(), search(by_key)}
   end
 
   # What the dispatched calls reach, as the index shows the methods (the
@@ -308,16 +317,12 @@ defmodule SdmapCore.Query.Index do
     ]
   end
 
+  # `elements` are sorted by key and id, and so are the ids of each group.
   defp refs(elements) do
-    rows =
-      elements
-      |> Enum.flat_map(fn e ->
-        [{{:type_key, e.type <> ":" <> e.key}, e}, {{:key, e.key}, e}, {{:name, e.name}, e}]
-      end)
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    refs = [type_key: &(&1.type <> ":" <> &1.key), key: & &1.key, name: & &1.name]
 
-    for {{kind, value}, es} <- rows do
-      {{:ref, kind, value}, es |> Enum.sort_by(&{&1.key, &1.id}) |> Enum.map(& &1.id)}
+    for {kind, value} <- refs, {named, ids} <- Enum.group_by(elements, value, & &1.id) do
+      {{:ref, kind, named}, ids}
     end
   end
 

@@ -1027,7 +1027,7 @@ defmodule SdmapCore.QueryTest do
         dir = Path.join(tmp, "index")
         File.rm_rf!(dir)
         File.mkdir_p!(dir)
-        :ok = Index.write(dir, e, l)
+        {:ok, _} = Index.write(dir, e, l)
         files = Map.new(File.ls!(dir), &{&1, File.read!(Path.join(dir, &1))})
         assert files == written_once(tmp, elements, links)
         sizes = Map.new(files, fn {name, data} -> {name, byte_size(data)} end)
@@ -1050,7 +1050,7 @@ defmodule SdmapCore.QueryTest do
       for i <- 2..1500,
           do: Link.new("calls", Enum.at(elements, i - 2).id, Enum.at(elements, i - 1).id)
 
-    :ok = Index.write(tmp, elements, links)
+    {:ok, _} = Index.write(tmp, elements, links)
     sizes = Map.new(File.ls!(tmp), &{&1, File.stat!(Path.join(tmp, &1)).size})
     {:ok, files} = Index.open(tmp, sizes)
     memory = Index.new(elements, links)
@@ -1069,6 +1069,43 @@ defmodule SdmapCore.QueryTest do
     Index.delete(memory)
   end
 
+  @tag :tmp_dir
+  test "the index of a view reads the rows it shares from that of the whole map", %{tmp_dir: tmp} do
+    elements = for i <- 1..300, do: el("function", "p.C#{i}#m()V", name: "m#{i}()")
+    ids = List.to_tuple(Enum.map(elements, & &1.id))
+
+    links =
+      for i <- 0..299, step <- [1, 7, 20], i + step < 300 do
+        Link.new("calls", elem(ids, i), elem(ids, i + step), %{"order" => 20 - step})
+      end
+
+    # The view leaves out some elements and changes one.
+    [changed | rest] = Enum.drop(elements, 30)
+    in_view = [%{changed | name: "other"} | rest]
+
+    [whole, view] = for name <- ["whole", "view"], do: Path.join(tmp, name)
+    Enum.each([whole, view], &File.mkdir_p!/1)
+    sizes = fn dir -> Map.new(File.ls!(dir), &{&1, File.stat!(Path.join(dir, &1)).size}) end
+
+    {:ok, written} = Index.write(whole, elements, links)
+    {:ok, _} = Index.write(view, in_view, links, [], fn -> written end)
+    assert sizes.(view)["values.bin"] * 3 < sizes.(whole)["values.bin"]
+
+    {:ok, whole} = Index.open(whole, sizes.(whole))
+    {:ok, files} = Index.open(view, sizes.(view), whole: whole)
+    memory = Index.new(in_view, links)
+
+    for e <- elements do
+      assert Index.element(files, e.id) == Index.element(memory, e.id)
+      assert Index.steps(files, e.id) == Index.steps(memory, e.id)
+
+      for kind <- [:out, :in, :calls],
+          do: assert(Index.links(files, kind, e.id) == Index.links(memory, kind, e.id))
+    end
+
+    Enum.each([files, whole, memory], &Index.delete/1)
+  end
+
   defp written_once(tmp, elements, links) do
     dir = Path.join(tmp, "first")
 
@@ -1076,7 +1113,7 @@ defmodule SdmapCore.QueryTest do
              File.read!(Path.join(dir, ".of")) == :erlang.term_to_binary(elements) do
       File.rm_rf!(dir)
       File.mkdir_p!(dir)
-      :ok = Index.write(dir, elements, links)
+      {:ok, _} = Index.write(dir, elements, links)
       File.write!(Path.join(dir, ".of"), :erlang.term_to_binary(elements))
     end
 
