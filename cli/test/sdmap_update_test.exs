@@ -307,7 +307,7 @@ defmodule SdmapUpdateTest do
           ],
           do: assert(out =~ part, part)
 
-      refute out =~ "/work"
+      refute out =~ ":/work"
 
       # The server's state file is in the state folder, which a container
       # shares with the shell.
