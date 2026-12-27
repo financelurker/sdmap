@@ -110,7 +110,9 @@ test("the work for the largest structures is bounded", () => {
 });
 
 test("in a page opened from its folder, a thread of its own lays out", async ({ page }) => {
-  await page.goto("file://" + path.join(mapsDir, "messages", "index.html"));
+  // Any map does: each has the same script.
+  const [map] = fs.readdirSync(mapsDir).filter((n) => fs.existsSync(path.join(mapsDir, n, "index.html")));
+  await page.goto("file://" + path.join(mapsDir, map, "index.html"));
   const cases = JSON.parse(fs.readFileSync(golden, "utf8"));
   const laid = await page.evaluate((list) => new Promise((done) => {
     let late = false;
