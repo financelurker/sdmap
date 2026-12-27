@@ -53,6 +53,8 @@ defmodule SdmapCore.QueryLongMethodTest do
     for %{link: %{type: "writes"}} = step <- page.items, do: step
   end
 
+  defp at(%{path: [%{nodes: [at]} | _]}), do: at
+
   defp edge(from, to), do: %{"from" => from, "to" => to}
 
   property "what a use comes after is what comparing it with each earlier one gives" do
@@ -77,14 +79,14 @@ defmodule SdmapCore.QueryLongMethodTest do
       {place, _, _} = shop = shop(nodes, [edge(0, 1) | edges])
       flow = Flow.read(place.attributes["control_flow"])
       uses = uses(shop)
-      assert Enum.map(uses, & &1.at) == for({i, :write, _} <- steps, do: i)
+      assert Enum.map(uses, &at/1) == for({i, :write, _} <- steps, do: i)
 
       for {use, k} <- Enum.with_index(uses) do
         earlier = uses |> Enum.take(k) |> Enum.reverse()
-        last = Enum.find(earlier, &Flow.before?(flow, &1.at, use.at))
+        last = Enum.find(earlier, &Flow.before?(flow, at(&1), at(use)))
         assert use.then == (last && last.element)
 
-        names = for {i, :plain, _} <- steps, i < use.at, do: "plain#{i}"
+        names = for {i, :plain, _} <- steps, i < at(use), do: "plain#{i}"
         more = if length(names) > 5, do: ["…"], else: []
         assert use.after == Enum.take(names, 5) ++ more
       end

@@ -29,6 +29,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap diagram sequence` in a view with abstractions draws the uses in the
+  blocks of the code: `loop` with its condition, `alt` and `opt` nested as
+  the branches are, `critical` with an `option` for each `catch`, and a note
+  where a branch ends the method or leaves a loop. It drew each use in one
+  `opt` with all its conditions in a row, a loop as a condition and the code
+  of a `catch` as if it always ran.
+- Conditions in `query` and `diagram` read `more()` instead of
+  `not (!more())`.
+- `sdmap diagram sequence` gives the same diagram with and without the query
+  index. Without it, a call through an interface went to every
+  implementation, also to those that it cannot reach.
+
 - `sdmap query aspects` names the classes for whose objects an aspect on an
   inherited method runs, if not for all (`on objects of …`); `sdmap diagram`
   shows it only for calls on these.

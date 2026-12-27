@@ -37,6 +37,9 @@ diagrams).
 | `SdmapReach.Order.calls/1` | These places for every method that a flow names |
 | `SdmapReach.Dominators.tree/2` | Which nodes of a graph lie on every way to a node |
 | `SdmapReach.Order.places/1` | The first place of each method that a flow names |
+| `SdmapReach.Blocks.read/2` | The nested blocks of a method's code that lead to some of its steps: branches, loops, `try` with its handlers, and where a way ends |
+| `SdmapReach.Condition` | Under which decisions a step runs, joined and negated |
+| `SdmapReach.Words.text/2` | Such a condition in words |
 | `SdmapReach.Concurrent.arrange/2` | The steps of a method, those that run in parallel as parts beside each other, and where it waits |
 
 Readers pass how they read the map (`t:SdmapReach.access/0`), so the same

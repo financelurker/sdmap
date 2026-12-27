@@ -9,7 +9,8 @@ defmodule SdmapCliDispatchTest do
   import ExUnit.CaptureIO
 
   alias SdmapCore.{Query, QueryStore}
-  alias SdmapReach.Dispatch
+  alias SdmapCore.Query.Dispatched
+  alias SdmapReach.{CallTargets, Dispatch}
   alias SdmapSdk.Element
 
   # The injection app: a bean that gets others injected in each way Spring
@@ -96,6 +97,17 @@ defmodule SdmapCliDispatchTest do
       SdmapTest.CallCount.by_function(Dispatch, fn -> capture_io(:stderr, run) end)
 
     counts[{Dispatch, :index, 3}]
+  end
+
+  test "the diagram without the query index knows what the calls reach", %{config: config} do
+    plugins = SdmapCli.plugins()
+    {:ok, _config, built} = SdmapCore.build_map(config, plugins, cache: :only)
+    {:ok, source} = SdmapCli.Diagram.direct(plugins, config: config).()
+    {:ok, abstract} = source.abstract.("augmented")
+
+    {_links, reached} = Dispatched.split(abstract.links)
+    assert map_size(reached) > 0
+    assert reached == Map.take(CallTargets.reached(built.call_targets), Map.keys(reached))
   end
 
   test "the diagrams, the web map and the query name the same classes a method calls", %{

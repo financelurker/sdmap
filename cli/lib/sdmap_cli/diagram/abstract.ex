@@ -22,12 +22,16 @@ defmodule SdmapCli.Diagram.Abstract do
     * reading, writing or requiring a stored contract goes to it, also
       where a method further in does it.
 
-  A use that does not always happen stands in an `opt` block with its
-  conditions, or in an `alt` block with the use after it when that one
-  happens exactly when it does not; one whose condition the map cannot
-  tell stands in `opt condition unknown`. The calls that reach no
-  contract are notes over the bean, each named once: before the use they
-  come before, the others at the end.
+  The uses of each method, also of one further in, stand in the blocks of
+  its control flow (`SdmapReach.Blocks`): `opt` and `alt` for what runs
+  under conditions, `loop` for what is repeated, `critical` for what an
+  exception may stop, with an `option` for each `catch`, and `break` where
+  a method ends or a loop is left early, with a note saying which. A use
+  whose condition the map cannot tell stands in `opt condition unknown`.
+  What a method does is drawn at each of its calls if it is short, else
+  only at the first. The calls that reach no contract are notes over the
+  bean, each named once: before the block of the use they come before, the
+  others at the end.
 
   What a method starts in parallel stands in a `par` block with what the
   method does meanwhile, up to where it waits for it, as in
@@ -45,9 +49,12 @@ defmodule SdmapCli.Diagram.Abstract do
 
   alias SdmapCli.Query.Impact
   alias SdmapCore.Query.Flow
-  alias SdmapReach.Concurrent
+  alias SdmapReach.{Blocks, Concurrent, Words}
   alias SdmapSdk.Element
-  alias SdmapUml.{Aspects, Mermaid, Sequence}
+  alias SdmapUml.{Aspects, Mermaid, Sequence, Signature}
+
+  # Up to this many lines, what a method does is drawn at each of its calls.
+  @repeated 5
 
   @typedoc "A step of the abstract chain, as `SdmapCore.Query.chain/4` gives it with `abstract`."
   @type step :: map()
@@ -60,7 +67,7 @@ defmodule SdmapCli.Diagram.Abstract do
   @spec mermaid(Element.t(), Element.t(), [step()], non_neg_integer()) :: String.t()
   def mermaid(start, shown, steps, total) do
     tree = steps |> tree(1) |> attach()
-    state = %{lifelines: [], ids: %{}}
+    state = %{lifelines: [], ids: %{}, noted: MapSet.new(), drawn: %{}}
     {caller, state} = lifeline(state, :caller, "Caller")
 
     {lines, state} =
@@ -73,7 +80,7 @@ defmodule SdmapCli.Diagram.Abstract do
       else
         {to, state} = shown_lifeline(state, shown)
         {inner, state} = uses(tree, to, state, %{element: start, calls: []})
-        {[message(caller, to, "->>", SdmapUml.Signature.label(start)) | inner], state}
+        {[message(caller, to, "->>", Signature.label(start)) | inner], state}
       end
 
     more = if total > length(steps), do: ["  Note over #{caller}: more steps not shown"], else: []
@@ -168,44 +175,68 @@ defmodule SdmapCli.Diagram.Abstract do
 
   ## Uses of a bean
 
-  @no_method %{element: %{attributes: %{}}, calls: []}
+  @no_method %{element: %{id: nil, attributes: %{}}, calls: []}
 
   # The uses of a method, with the calls that reach no contract.
   defp uses(uses, from, state, %{element: method, calls: calls} \\ @no_method) do
     concurrent = Concurrent.read(method.attributes["control_flow"])
+    outer = state.noted
 
-    {lines, {state, noted}} =
+    {lines, state} =
       uses
-      |> Enum.map(fn {use, _} = step -> {use.at, use.parallel, step} end)
+      |> Enum.map(fn {use, below} -> %{use: use, below: below, path: use.path, node: nil} end)
+      |> places()
+      |> Enum.map(&{&1.node, &1.use.parallel, &1})
       |> Concurrent.arrange(concurrent)
-      |> arranged(from, {state, MapSet.new()})
+      |> arranged(from, %{state | noted: MapSet.new()})
 
-    rest = Enum.reject(calls, &MapSet.member?(noted, &1))
-
-    trailing =
-      if rest == [], do: [], else: ["  Note over #{from}: #{label(Enum.join(rest, ", "))}"]
-
-    {lines ++ trailing, state}
+    {rest, state} = noted(calls, from, state)
+    {lines ++ rest, %{state | noted: outer}}
   end
 
-  # `state` with the calls that a note names already.
+  # The calls that no note of the method names yet.
+  defp noted(names, from, state) do
+    fresh = names |> Enum.uniq() |> Enum.reject(&MapSet.member?(state.noted, &1))
+    state = %{state | noted: Enum.into(fresh, state.noted)}
+    {if(fresh == [], do: [], else: [note(from, Enum.join(fresh, ", "))]), state}
+  end
+
+  defp note(at, text), do: "  Note over #{at}: #{label(text)}"
+
+  # Each use at each place where its method goes on to it, in the order of
+  # the code; one without a place stays behind the use before it.
+  defp places(uses) do
+    {places, _last} =
+      Enum.flat_map_reduce(uses, 0, fn %{path: [%{nodes: nodes} | _]} = use, last ->
+        case nodes do
+          [] -> {[{last, use}], last}
+          [first | _] -> {for(i <- nodes, do: {i, %{use | node: i}}), first}
+        end
+      end)
+
+    places |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))
+  end
+
   defp arranged(steps, from, state, parallel? \\ false) do
     steps
     |> Enum.chunk_by(&match?({:step, _}, &1))
     |> Enum.flat_map_reduce(state, fn
       [{:step, _} | _] = steps, state ->
         steps
-        |> Enum.map(fn {_, {use, below}} -> {%{use | parallel: parallel?}, below} end)
-        |> in_order(from, state)
+        |> Enum.map(fn {_, place} -> put_in(place.use.parallel, parallel?) end)
+        |> in_blocks(from, state, &noted(calls_before(&1), from, &2))
 
       blocks, state ->
-        Enum.flat_map_reduce(blocks, state, &block(&1, from, &2))
+        Enum.flat_map_reduce(blocks, state, &parallel(&1, from, &2))
     end)
   end
 
-  defp block({:parallel, [{:task, steps}]}, from, state), do: arranged(steps, from, state, true)
+  defp calls_before(places), do: Enum.flat_map(places, & &1.use.after)
 
-  defp block({:parallel, parts}, from, state) do
+  defp parallel({:parallel, [{:task, steps}]}, from, state),
+    do: arranged(steps, from, state, true)
+
+  defp parallel({:parallel, parts}, from, state) do
     {lines, state} =
       parts
       |> Enum.with_index()
@@ -217,88 +248,204 @@ defmodule SdmapCli.Diagram.Abstract do
     {lines ++ ["  end"], state}
   end
 
-  defp block({note, steps}, from, state) do
-    names = Enum.map(steps, fn {use, _} -> use.element.name end)
-    {["  Note over #{from}: #{label(Sequence.note(note, names))}"], state}
+  defp parallel({note, steps}, from, state) do
+    names = steps |> Enum.map(& &1.use.element.name) |> Enum.uniq()
+    {[note(from, Sequence.note(note, names))], state}
   end
 
-  # Uses one after the other, those under one condition together.
-  defp in_order(uses, from, state) do
-    {blocks, state} =
-      uses
-      |> Enum.chunk_by(fn {use, _} -> use.condition end)
-      |> Enum.map_reduce(state, fn group, {state, noted} ->
-        fresh = group |> Enum.flat_map(fn {use, _} -> use.after end) |> Enum.uniq()
-        fresh = Enum.reject(fresh, &MapSet.member?(noted, &1))
+  ## The blocks of a method
 
-        note =
-          if fresh == [], do: [], else: ["  Note over #{from}: #{label(Enum.join(fresh, ", "))}"]
+  # The uses at places of one method in the blocks of its control flow.
+  # `before` gives the lines before each outermost block.
+  defp in_blocks([%{path: [%{method: method} | _]} | _] = places, from, state, before) do
+    nodes = for %{node: i} when i != nil <- places, uniq: true, do: i
+    flow = method.attributes["control_flow"]
+    blocks = if nodes != [], do: Blocks.read(flow, nodes)
+    shown = MapSet.new(shown(blocks || []))
+    {placed, others} = Enum.split_with(places, &(&1.node in shown))
+    # One that has a place needs none where the code never runs.
+    known = MapSet.new(placed, &{&1.use.link, &1.path})
+    others = Enum.reject(others, &({&1.use.link, &1.path} in known))
+    start = Enum.min_by(placed, & &1.node, fn -> nil end)
+    {first, last} = Enum.split_while(others, &(start == nil or &1.node < start.node))
 
-        # Uses of contracts that look the same (a topic in two clusters of
-        # the profiles) are drawn once.
-        {lines, state} =
-          Enum.map_reduce(group, state, fn {use, below}, state ->
-            {lines, state} = use_lines(use, below, from, state)
-            framed(use, from, List.flatten(lines), state)
-          end)
+    context = %{
+      from: from,
+      method: method,
+      nodes: flow["nodes"],
+      at: Enum.group_by(placed, & &1.node)
+    }
 
-        lines = lines |> Enum.dedup() |> List.flatten()
+    blocks = apart(first) ++ (blocks || []) ++ apart(last)
 
-        {{condition(group), note, lines}, {state, Enum.into(fresh, noted)}}
+    Enum.flat_map_reduce(blocks, state, fn block, state ->
+      {note, state} = before.(uses_in(block, context), state)
+      {lines, state} = block(block, context, state)
+      {note ++ lines, state}
+    end)
+  end
+
+  # The uses that no block has, those under one condition together.
+  defp apart(places) do
+    for group <- Enum.chunk_by(places, &hd(&1.path).condition), do: {:apart, group}
+  end
+
+  defp uses_in({:apart, places}, _context), do: places
+  defp uses_in(block, context), do: [block] |> shown() |> Enum.flat_map(&context.at[&1])
+
+  # The nodes in blocks.
+  defp shown(blocks) do
+    Enum.flat_map(blocks, fn
+      {:node, i} -> [i]
+      {:choice, ways} -> Enum.flat_map(ways, fn {_, on} -> shown(on) end)
+      {:loop, _, _, on} -> shown(on)
+      {:try, on, options} -> shown(on) ++ Enum.flat_map(options, fn {_, on} -> shown(on) end)
+      _end -> []
+    end)
+  end
+
+  defp blocks(blocks, context, state) do
+    {lines, state} = Enum.flat_map_reduce(blocks, state, &block(&1, context, &2))
+    {indent(lines), state}
+  end
+
+  defp block({:apart, [%{path: [place | _]} | _] = places}, context, state) do
+    {lines, state} = at_node(places, context, state)
+    {under(place.condition, lines), state}
+  end
+
+  defp block({:node, i}, context, state), do: at_node(context.at[i], context, state)
+
+  defp block({:choice, [{condition, on}]}, context, state) do
+    kind = if ends?(List.last(on)), do: "break", else: "opt"
+    {lines, state} = blocks(on, context, state)
+    {["  #{kind} #{guard(condition, context)}"] ++ lines ++ ["  end"], state}
+  end
+
+  defp block({:choice, ways}, context, state) do
+    {lines, state} =
+      ways
+      |> Enum.with_index()
+      |> Enum.flat_map_reduce(state, fn {{condition, on}, i}, state ->
+        {lines, state} = blocks(on, context, state)
+        kind = if i == 0, do: "alt", else: "else"
+        {["  #{kind} #{guard(condition, context)}" | lines], state}
       end)
 
-    {blocks |> guarded() |> List.flatten(), state}
+    {lines ++ ["  end"], state}
   end
 
-  defp condition([{use, _} | _]), do: use.condition
+  defp block({:loop, place, condition, on}, context, state) do
+    {lines, state} = blocks(on, context, state)
+    {["  loop #{repeated(place, condition, on, context)}"] ++ lines ++ ["  end"], state}
+  end
 
-  # Blocks of uses under one condition, each after the note of the calls
-  # before it, in its `opt`, or two in an `alt` when the second happens
-  # exactly when the first does not.
-  defp guarded([]), do: []
+  defp block({:try, on, options}, context, state) do
+    {lines, state} = blocks(on, context, state)
 
-  defp guarded([{:always, note, lines} | rest]), do: [note, lines | guarded(rest)]
+    {caught, state} =
+      Enum.flat_map_reduce(options, state, fn {names, on}, state ->
+        {lines, state} = blocks(on, context, state)
+        name = Mermaid.escape_wrapped("if #{Words.caught(names)} is thrown")
+        {["  option #{name}" | lines], state}
+      end)
 
-  defp guarded([{a, note_a, lines_a}, {b, note_b, lines_b} | rest])
-       when is_list(a) and is_list(b) do
-    if negation?(a, b) do
-      [
-        note_a,
-        "  alt #{Mermaid.escape_wrapped(guard(a))}",
-        indent(lines_a),
-        "  else #{Mermaid.escape_wrapped(guard(b))}",
-        indent([note_b, lines_b]),
-        "  end" | guarded(rest)
-      ]
-    else
-      [opt(a, note_a, lines_a) | guarded([{b, note_b, lines_b} | rest])]
+    {["  critical until an exception"] ++ lines ++ caught ++ ["  end"], state}
+  end
+
+  defp block(:leave, context, state), do: {[note(context.from, "leaves the loop")], state}
+
+  defp block({:end, how}, context, state) do
+    method = Signature.label(context.method)
+
+    text =
+      case how do
+        :return -> "#{method} ends here"
+        :throw -> "#{method} ends with an exception"
+        :fail -> "leaves the block with an exception"
+      end
+
+    {[note(context.from, text)], state}
+  end
+
+  defp ends?(block), do: block == :leave or match?({:end, _}, block)
+
+  defp repeated(place, condition, _on, context) when condition != nil do
+    text = Mermaid.escape_wrapped("while #{words(condition, context)}")
+    if place == :after, do: "at least once, #{text}", else: text
+  end
+
+  defp repeated(_place, nil, on, _context),
+    do: if(left?(on), do: "until it is left below", else: "without end")
+
+  defp left?(blocks) do
+    Enum.any?(blocks, fn
+      {:choice, ways} -> Enum.any?(ways, fn {_, on} -> left?(on) end)
+      {:try, on, options} -> left?(on) or Enum.any?(options, fn {_, on} -> left?(on) end)
+      block -> ends?(block)
+    end)
+  end
+
+  defp guard(condition, context), do: Mermaid.escape_wrapped("if #{words(condition, context)}")
+
+  defp words(condition, context),
+    do: Words.text(condition, context.nodes) || "a condition too long to show holds"
+
+  # What stands at one node: the uses of the method itself, and those of
+  # each method it calls there.
+  defp at_node(places, context, state) do
+    places
+    |> Enum.map(&%{&1 | path: tl(&1.path)})
+    |> Enum.chunk_by(fn
+      %{path: [%{method: nil, condition: condition} | _]} -> {:may, condition}
+      %{path: [%{method: method} | _]} -> method.id
+      %{path: []} -> nil
+    end)
+    |> Enum.flat_map_reduce(state, &called(&1, context, &2))
+  end
+
+  # Uses of contracts that look the same (a topic in two clusters of the
+  # profiles) are drawn once.
+  defp called([%{path: []} | _] = places, %{from: from}, state) do
+    {lines, state} =
+      Enum.map_reduce(places, state, fn %{use: use, below: below}, state ->
+        {lines, state} = use_lines(use, below, from, state)
+        framed(use, from, List.flatten(lines), state)
+      end)
+
+    {lines |> Enum.dedup() |> List.flatten(), state}
+  end
+
+  defp called([%{path: [%{method: nil} = may | _]} | _] = places, context, state) do
+    {lines, state} = at_node(places, context, state)
+    {under(may.condition, lines), state}
+  end
+
+  # What a method does is shown once if it is long, else at each call.
+  defp called([%{path: [%{method: method} | _]} | _] = places, context, state) do
+    key = {context.from, for(%{use: use, path: path} <- places, do: {use.link, path})}
+
+    case state.drawn do
+      %{^key => :long} ->
+        {[note(context.from, "#{Signature.label(method)} as above")], state}
+
+      _ ->
+        {lines, state} =
+          places |> places() |> in_blocks(context.from, state, fn _, state -> {[], state} end)
+
+        long = if length(lines) > @repeated, do: :long, else: :short
+        {lines, put_in(state.drawn[key], long)}
     end
   end
 
-  defp guarded([{condition, note, lines} | rest]),
-    do: [opt(condition, note, lines) | guarded(rest)]
+  defp under(:always, lines), do: lines
 
-  defp opt(condition, note, lines),
-    do: [note, "  opt #{Mermaid.escape_wrapped(guard(condition))}", indent(lines), "  end"]
-
-  defp guard(nil), do: "condition unknown"
-  defp guard(conditions), do: Flow.text(conditions)
-
-  defp negation?(a, b) do
-    {prefix_a, [last_a]} = Enum.split(a, -1)
-    {prefix_b, [last_b]} = Enum.split(b, -1)
-    prefix_a == prefix_b and opposite?(last_a, last_b)
+  defp under(condition, lines) do
+    text = Mermaid.escape_wrapped(Flow.text(condition) || "condition unknown")
+    ["  opt #{text}"] ++ indent(lines) ++ ["  end"]
   end
 
-  defp opposite?("if not (" <> rest, "if " <> plain), do: rest == plain <> ")"
-  defp opposite?("if " <> plain, "if not (" <> rest), do: rest == plain <> ")"
-
-  defp opposite?(a, b) do
-    String.replace_suffix(a, " holds", "") == String.replace_suffix(b, " fails", "") and
-      String.ends_with?(a, " holds") and String.ends_with?(b, " fails")
-  end
-
-  defp indent(lines), do: Enum.map(List.flatten(lines), &("  " <> &1))
+  defp indent(lines), do: Enum.map(lines, &("  " <> &1))
 
   ## One use
 

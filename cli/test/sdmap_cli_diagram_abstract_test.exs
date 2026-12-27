@@ -278,6 +278,77 @@ defmodule SdmapCli.Diagram.AbstractTest do
     assert meanwhile =~ "  end\n  Note over p1: waits for GET /stock\n"
   end
 
+  test "loops, exceptions and early ends are blocks, also those of a method further in" do
+    {elements, links, owner} = shop()
+    stock = "shop.Stock#get()I"
+    decision = &%{"kind" => "decision", "condition" => &1}
+
+    # while (more()) { try { get(); send(); } catch (IOException e) { return; } }
+    # get();
+    place = %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        decision.("more()"),
+        call(stock, 11),
+        call("kafka.Template#send()V", 13),
+        %{"kind" => "return"},
+        %{"kind" => "merge"},
+        call(stock, 17),
+        %{"kind" => "return"},
+        %{"kind" => "final"}
+      ],
+      "edges" => [
+        edge(0, 1),
+        edge(1, 2, "true"),
+        edge(1, 6, "false"),
+        edge(2, 3),
+        edge(3, 5),
+        edge(4, 8),
+        edge(5, 1),
+        edge(6, 7),
+        edge(7, 8)
+      ],
+      "regions" => [%{"exception" => "IOException", "handler" => 4, "nodes" => [2, 3]}]
+    }
+
+    # do { get(); } while (busy());
+    get = %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        call("http.Rest#get()V", 30),
+        decision.("busy()"),
+        %{"kind" => "final"}
+      ],
+      "edges" => [edge(0, 1), edge(1, 2), edge(2, 1, "true"), edge(2, 3, "false")]
+    }
+
+    flows = %{"shop.OrderController#place()V" => place, stock => get}
+
+    elements =
+      for e <- elements do
+        flow = flows[e.key]
+        if flow, do: put_in(e.attributes["control_flow"], flow), else: e
+      end
+
+    text = diagram(elements, links, owner)
+
+    assert text =~ """
+             loop while more()
+               critical until an exception
+                 loop at least once, while busy()
+                   p1->>p2: GET /stock
+           """
+
+    assert text =~ """
+               option if IOException is thrown
+                 Note over p1: place#40;#41; ends here
+               end
+             end
+             loop at least once, while busy()
+               p1->>p2: GET /stock
+           """
+  end
+
   test "the diagram does not depend on the order of elements and links" do
     {elements, links, owner} = shop()
     expected = diagram(elements, links, owner)

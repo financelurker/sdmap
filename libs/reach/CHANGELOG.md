@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Blocks` splits the control flow of a method into the nested
+  blocks that a sequence diagram draws: branches, loops, `try` with its
+  handlers, and where a way ends. `SdmapReach.Condition` holds under which
+  decisions a step runs, and `SdmapReach.Words` puts it into words.
 - `SdmapReach.Origins` finds the nearest entries that set off each of many
   methods, with the calls between, in one search for all of them, whose
   work grows with the calls. `SdmapReach.CallTargets.steps/4` gives the

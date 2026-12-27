@@ -76,9 +76,9 @@ defmodule SdmapCore.QueryConcurrentTest do
   test "a use tells its place and whether it runs in parallel" do
     steps = steps([lambda("a"), starts(1), call("o.Shop#b()V")])
 
-    assert Enum.map(steps, &{&1.element.name, &1.at, &1.parallel}) == [
-             {"a", 2, true},
-             {"b", 3, false}
+    assert Enum.map(steps, &{&1.element.name, hd(&1.path).nodes, &1.parallel}) == [
+             {"a", [2], true},
+             {"b", [3], false}
            ]
   end
 
