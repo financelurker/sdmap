@@ -358,6 +358,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Queries and diagrams show a listener with a condition
+  (`@EventListener(condition = …)`) and what it does as `(possible)`, and
+  `query chain` marks every listener that may not receive the message.
 - `diagram` marks the message to a listener that may not receive it as
   `(possible)`, and `query impact` marks more effects of aspects and
   listeners as possible (see the changelog of `sdmap_core`).

@@ -254,6 +254,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A listener with a condition is shown as `(possible)`.
 - An activity shows where a `close()` of `try (…)` leads that fails after an
   exception, leaves out steps that never run also where they follow each
   other, and keeps the order in which Java looks for a `catch`.

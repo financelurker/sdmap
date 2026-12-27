@@ -51,14 +51,14 @@ defmodule SdmapReachTest do
              SdmapReach.offerers(call, SdmapReach.access(elements, links))
   end
 
-  test "a listener with heuristic is possible, other code with heuristic is not" do
+  test "a listener with heuristic or a condition is possible, other code is not" do
     {elements, links, call, handler, _legacy} = map()
 
-    offered = fn type ->
+    offered = fn type, attributes ->
       links =
         for l <- links do
           if l.from == handler.id,
-            do: Link.new(type, l.from, l.to, %{"heuristic" => true}),
+            do: Link.new(type, l.from, l.to, attributes),
             else: l
         end
 
@@ -66,8 +66,10 @@ defmodule SdmapReachTest do
       for {l, ^handler, possible} <- found, do: {possible, SdmapReach.unsure?(l)}
     end
 
-    assert offered.("listens") == [{true, true}]
-    assert offered.("exposes") == [{false, false}]
+    assert offered.("listens", %{"heuristic" => true}) == [{true, true}]
+    assert offered.("listens", %{"condition" => "#event.id > 0"}) == [{true, true}]
+    assert offered.("listens", %{"synchronous" => true}) == [{false, false}]
+    assert offered.("exposes", %{"heuristic" => true}) == [{false, false}]
   end
 
   test "a contract without offering code has no offerers" do

@@ -86,6 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A listener with a condition is shown as `(possible)`.
 - Sequence diagrams: a call passes a proxy if it is made on an injected
   object, also in the same class (`self.save()`), and not on `this` or
   on an object made with `new`, also where a super class or an inner

@@ -215,7 +215,8 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   `while … runs` earlier uses that run in parallel and that the method has
   not waited for yet; and `(no
   provider in the map)` for a request or message that no source of the map
-  serves. `--view code` keeps the chain of every call.
+  serves. A listener that may not receive the message, such as one
+  with a condition, has `(possible)`. `--view code` keeps the chain of every call.
 
   Before a method or a contract, the chain passes the code that
   intercepts it (filters, interceptors, aspects, framework behaviour
@@ -255,7 +256,7 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   the code hands to a library (`executor.execute(new Task())`), code
   that runs only where a place fails (such as the handler of an
   exception), an aspect that may not run or may not go on to the method it
-  intercepts, or a `matches` link leads to it, `(after commit)` or `(asynchronous)` if its listener runs after
+  intercepts, a listener with a condition, or a `matches` link leads to it, `(after commit)` or `(asynchronous)` if its listener runs after
   the sender's transaction or outside the sender's thread (it may then
   happen later than what follows it in the list; in JSON, `later`; not
   if a listener that runs while the sender waits makes it too: those
