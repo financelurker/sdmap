@@ -62,9 +62,10 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml-flows[hidden] { display: none; }
 #uml-status { position: absolute; bottom: 8px; left: 8px; margin: 0; padding: 2px 8px; font-size: 12px; background: #fff8c5; border-radius: 4px; }
 #uml .pending { fill: #d8dee4; opacity: .5; stroke: none; }
-/* Between redraws the SVG element is moved by a CSS transform, so its own
-   focus outline would move with it; the stage shows focus instead. */
-#uml { transform-origin: 0 0; will-change: transform; overflow: visible; outline: none; }
+/* Between redraws this element moves the drawing with a CSS transform. The
+   SVG's own focus outline would move with it; the stage shows focus instead. */
+#uml-drawing { width: 100%; height: 100%; transform-origin: 0 0; will-change: transform; }
+#uml { overflow: visible; outline: none; }
 #uml-stage:focus-within { box-shadow: inset 0 0 0 2px #0969da; }
 #uml .frame { fill: #fff; stroke: #57606a; stroke-width: 2; vector-effect: non-scaling-stroke; }
 #uml .kind-package > .frame { fill: #fdf8ec; }
@@ -274,7 +275,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml text.act-recursive, #uml-deep text.act-recursive { fill: #59636e; font-weight: 700; }
 #uml text.act-tag, #uml-deep text.act-tag { fill: #59636e; }
 /* The layer of activities drawn inside nodes, over the map. */
-#uml-deep { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; overflow: visible; pointer-events: none; }
+#uml-deep { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 /* The layer lets pointer events through; a click looks at it alone (see deepAt). */
 #uml-deep.hit * { pointer-events: visiblePainted; }
 #uml.deep-only > .camera, #uml.deep-only > .overlay { visibility: hidden; }

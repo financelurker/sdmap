@@ -259,6 +259,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   marked as heuristic already.
 - Zooming no longer stutters over an activity with many frames of aspects
   inside each other.
+- Zooming in Firefox stutters much less on every map: it worked out every line
+  of the drawing anew for each frame, and painted the borders of large boxes
+  as pictures of their whole size.
 - An activity shows a call before or after a `try` block outside of the block.
   Before, it was part of the same internal step as the calls in the block, as
   if the `catch` caught its exceptions, too.

@@ -48,7 +48,8 @@ function signature() {
   [["map", document.getElementById("uml")], ["deep", document.getElementById("uml-deep")]].forEach(([layer, root]) => {
     if (!root) return;
     root.querySelectorAll("*").forEach((node) => {
-      if (node.closest("defs") || node.closest(".overlay")) return;
+      // The lines of a rect's border (D.border) are part of the rect.
+      if (node.closest("defs") || node.closest(".overlay") || node.classList.contains("side")) return;
       const cls = (node.getAttribute("class") || "").split(/\s+/).filter(Boolean).sort().join(".");
       add(layer + " " + node.tagName + (cls ? "." + cls : ""));
       ["marker-start", "marker-end"].forEach((m) => { if (node.getAttribute(m)) add(layer + " " + m + " " + node.getAttribute(m)); });
@@ -97,7 +98,7 @@ test.describe("levels of detail", () => {
         const base = await page.evaluate(() => SDMAP_UML.stats().camera);
         for (const z of ZOOMS) {
           await page.evaluate(([c, z]) => {
-            const r = document.getElementById("uml").parentNode.getBoundingClientRect();
+            const r = document.getElementById("uml-stage").getBoundingClientRect();
             const k = c.k * z, cx = c.x + r.width / 2 / c.k, cy = c.y + r.height / 2 / c.k;
             SDMAP_UML.zoomTo(cx - r.width / 2 / k, cy - r.height / 2 / k, k);
           }, [base, z]);

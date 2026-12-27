@@ -38,7 +38,7 @@ async function settle(page) {
 // and what a click on it must select: "edge", "element" or "any".
 function shapes(perKind) {
   const svg = document.getElementById("uml"), deep = document.getElementById("uml-deep");
-  const stage = svg.parentNode.getBoundingClientRect();
+  const stage = svg.closest("#uml-stage").getBoundingClientRect();
   const tools = document.getElementById("uml-tools").getBoundingClientRect();
   const moving = svg.classList.contains("moving");
   svg.classList.remove("moving");
@@ -80,7 +80,7 @@ function shapes(perKind) {
 
 // How many shapes drawn on the screen are marked as selected.
 function marked() {
-  const stage = document.getElementById("uml").parentNode.getBoundingClientRect();
+  const stage = document.getElementById("uml-stage").getBoundingClientRect();
   return [...document.querySelectorAll("#uml .selected, #uml-deep .selected")].filter((e) => {
     const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
     return r.width + r.height > 0 && cs.visibility !== "hidden" && cs.display !== "none" &&
@@ -144,7 +144,7 @@ test.describe("clicks", () => {
         const base = await page.evaluate(() => SDMAP_UML.stats().camera);
         for (const z of ZOOMS) {
           await page.evaluate(([c, z]) => {
-            const r = document.getElementById("uml").parentNode.getBoundingClientRect();
+            const r = document.getElementById("uml-stage").getBoundingClientRect();
             const k = c.k * z, cx = c.x + r.width / 2 / c.k, cy = c.y + r.height / 2 / c.k;
             SDMAP_UML.zoomTo(cx - r.width / 2 / k, cy - r.height / 2 / k, k);
           }, [base, z]);

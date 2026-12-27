@@ -87,6 +87,8 @@
   // The layer of activities drawn inside nodes (see "Zooming into calls"):
   // its own SVG over the map, in screen units.
   var deepSvg, deep;
+  // The element around both layers, and the stage that shows a part of it.
+  var drawing, stageBox;
   // The current redraw (see el): its number, whether it runs, and the
   // elements it made or kept.
   var gen = 0;
@@ -261,6 +263,8 @@
     metrics = data.metrics;
     D = window.SDMAP_UML_DRAW({ el: el, setText: setText, limit: T.shape.limit, gen: function () { return gen; } });
     svg = document.getElementById("uml");
+    drawing = svg.parentNode;
+    stageBox = document.getElementById("uml-stage");
     panel = document.getElementById("uml-panel");
     status = document.getElementById("uml-status");
     defs();
@@ -272,7 +276,7 @@
     deepSvg.id = "uml-deep";
     deepSvg.setAttribute("aria-hidden", "true");
     deepSvg.style.display = "none";
-    svg.parentNode.insertBefore(deepSvg, svg.nextSibling);
+    drawing.appendChild(deepSvg);
     deep = el("g", { "class": "deep", "font-size": metrics.font_size }, deepSvg);
     deep.__live = true;
 
@@ -367,7 +371,7 @@
 
   function size() {
     if (!stage) {
-      var r = svg.parentNode.getBoundingClientRect();
+      var r = stageBox.getBoundingClientRect();
       stage = { w: Math.max(r.width, 1), h: Math.max(r.height, 1), left: r.left, top: r.top };
     }
     return stage;
@@ -436,9 +440,11 @@
   // ---- Rendering ----
 
   // Between redraws the browser only moves and scales the picture it has
-  // already rasterized (a CSS transform on the SVG element, which it
-  // composites without painting again); a redraw then sets the camera in
-  // the SVG itself (see camera).
+  // already rasterized (a CSS transform on the element around the SVG,
+  // which it composites without painting again); a redraw then sets the
+  // camera in the SVG itself (see camera). The transform is not on the SVG:
+  // Firefox counts one there into the zoom that non-scaling strokes undo,
+  // and worked out every line of the drawing anew for each frame.
   function render(now) {
     if (now) { draw(); return; }
     lastMove = performance.now();
@@ -480,10 +486,7 @@
     if (!drawn) return;
     var r = cam.k / drawn.k;
     var tx = (drawn.cx - cam.x) * cam.k, ty = (drawn.cy - cam.y) * cam.k;
-    var t = "translate(" + tx + "px," + ty + "px) scale(" + r + ")";
-    svg.style.transform = t;
-    // The layer of inner activities moves along only while it shows.
-    if (deep.firstChild) deepSvg.style.transform = t;
+    drawing.style.transform = "translate(" + tx + "px," + ty + "px) scale(" + r + ")";
   }
 
   // Whether the last redraw still serves the camera.
@@ -513,8 +516,7 @@
       overlay.removeAttribute("transform");
       svg.setAttribute("viewBox", cam.x + " " + cam.y + " " + w + " " + h);
     }
-    svg.style.transform = "";
-    if (deepSvg.style.transform) deepSvg.style.transform = "";
+    drawing.style.transform = "";
     svg.classList.toggle("deep-only", room !== null);
   }
 
@@ -2650,7 +2652,7 @@
         var rect = D.rect(g, b[0], b[1], b[2], b[3], { rx: p, "class": "act-aspect" + kind });
         if (pick) rect.__pick = pick;
       }
-      D.border(g, b[0], b[1], b[2], b[3], p, "act-aspect-border" + kind);
+      D.border(g, b[0], b[1], b[2], b[3], p, { "class": "act-aspect-border" + kind });
       if (!showText) return;
       var cols = Math.max(4, Math.floor((b[2] - 2 * p) / cw));
       var text = ringText(r.a), before = ringBefore(r.a), after = ringAfter(r.a);
@@ -5436,7 +5438,7 @@
   function rowAt(boxG, g, e) {
     var b = boxG.box, p = positions[b.h];
     if (!p || !g.querySelector(":scope > g.text")) return null;
-    var r = svg.parentNode.getBoundingClientRect(), s = p.w / b.rect[2];
+    var r = stageBox.getBoundingClientRect(), s = p.w / b.rect[2];
     var x = (cam.x + (e.clientX - r.left) / cam.k - p.x) / s, y = (cam.y + (e.clientY - r.top) / cam.k - p.y) / s;
     if (x < 0 || x > b.rect[2]) return null;
     for (var i = 0; i < b.lines.length; i++) {
@@ -5448,7 +5450,7 @@
 
   // The box of a click on outlines, found by its place.
   function outlineAt(o, e) {
-    var r = svg.parentNode.getBoundingClientRect();
+    var r = stageBox.getBoundingClientRect();
     var x = cam.x + (e.clientX - r.left) / cam.k, y = cam.y + (e.clientY - r.top) / cam.k;
     // Also on the outer half of the outline's stroke.
     var t = 2 / cam.k;
