@@ -386,12 +386,13 @@ defmodule SdmapCore.Query.Aspects do
   @doc """
   Whether a step along `link` runs, as `around/3` found it: `:never` or
   `:possible` where code that intercepts it does not (always) go on to it,
-  or for code that itself may not run, else `:always`.
+  or for code that itself may not run, as a listener that is not sure to
+  receive anything (`SdmapReach.unsure?/1`), else `:always`.
   """
   @spec runs(Link.t()) :: Resolver.runs()
   def runs(%Link{attributes: %{"runs" => "never"}}), do: :never
   def runs(%Link{attributes: %{"runs" => "possible"}}), do: :possible
-  def runs(%Link{}), do: :always
+  def runs(%Link{} = link), do: if(SdmapReach.unsure?(link), do: :possible, else: :always)
 
   @doc """
   The steps out of a method, as `woven/5` gives them, by place:

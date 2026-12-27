@@ -53,7 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapReach.Passing` and `SdmapReach.Dispatch.reached/2` leave out the
   calls of a method that never run.
-- `SdmapReach.offerers/2` gives a listener with `heuristic` as possible.
+- `SdmapReach.offerers/2` gives a listener with `heuristic`, or with a
+  `condition`, as possible.
 - A call on a field that the class of the object hides reaches what the
   field of the class above holds (`in` of a field value).
 - A call on what a container holds that the code makes in sight reaches

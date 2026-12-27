@@ -1137,6 +1137,37 @@ defmodule SdmapCliTest do
     refute text =~ "no implementation in the map"
   end
 
+  @events Path.expand("../../plugins/jar/test/fixtures/events-app/events-app.jar", __DIR__)
+
+  test "queries show a listener with a condition as possible", %{tmp_dir: dir} do
+    File.cp!(@events, Path.join(dir, "app.jar"))
+
+    source = %{
+      "id" => "app",
+      "type" => "jar",
+      "mode" => "refreshed",
+      "options" => %{"path" => "app.jar"}
+    }
+
+    config = Path.join(dir, "sdmap.json")
+    project = project_config("Events", [source], nil) |> Map.delete("analyzers")
+    File.write!(config, JSON.encode!(project))
+    {0, _, _} = run(["run", "--config", config])
+
+    # Three methods hear a cancelled order, one under a condition.
+    for view <- ["augmented", "code"] do
+      event = "spring_event io.sdmap:events-app io.sdmap.events.order.OrderCancelled"
+
+      assert {0, out, _} =
+               run(["query", "chain", event, "--view", view, "--config", config])
+
+      heard = out |> String.split("\n") |> Enum.filter(&String.starts_with?(&1, "listens"))
+      assert [under] = Enum.filter(heard, &(&1 =~ "(possible)"))
+      assert under =~ "cancelled()"
+      assert length(heard) == 3
+    end
+  end
+
   @messaging Path.expand(
                "../../plugins/jar/test/fixtures/messaging-app/messaging-app.jar",
                __DIR__

@@ -984,7 +984,7 @@ defmodule SdmapCli.Query do
 
   defp offer_notes(step) do
     method = if step.shown.id != step.element.id, do: ["(#{text(step.element.name)})"], else: []
-    method ++ if(step.seen, do: ["(shown above)"], else: [])
+    method ++ runs_note(step.link) ++ if(step.seen, do: ["(shown above)"], else: [])
   end
 
   defp use_notes(step) do

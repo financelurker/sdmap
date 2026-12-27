@@ -179,6 +179,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SdmapCore.Query.Aspects.runs/1` gives a listener that may not receive the
+  message, such as one with a condition, as possible.
 - `query impact` of a method marks the effects of code that intercepts it
   as possible where they are, as it does from an endpoint: those of an
   exception handler or of an aspect with a condition were shown as sure.
