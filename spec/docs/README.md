@@ -18,6 +18,7 @@ The specification defines three documents, each with a JSON Schema in
 | Map: the elements of an artifact or release and their links | `map.schema.json` | [Data model](data-model.md) |
 | Snapshot manifest: what each source delivered, and from where | `snapshot.schema.json` | [Snapshots](snapshots.md) |
 | Project configuration | `config.schema.json` | [Configuration](configuration.md) |
+| User configuration: the projects an implementation knows and their folders | `user_config.schema.json` | [Configuration](configuration.md#user-configuration) |
 
 How one map refers to another, and how it may bundle what it needs from
 it, is described in [References between maps](map-references.md). The

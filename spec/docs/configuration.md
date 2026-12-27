@@ -6,8 +6,11 @@ SPDX-License-Identifier: CC-BY-4.0
 # Configuration
 
 A project's configuration is a JSON file that follows `config.schema.json`.
-Paths are relative to the directory of the configuration file, use `/`, and
-must not start with `/` or contain `..` segments.
+Paths are relative to the **project folder**, use `/`, and must not start
+with `/` or contain `..` segments. The project folder is the directory of the
+configuration file, unless an implementation keeps the configuration
+elsewhere, such as in a folder of the user's settings, and names the project
+folder itself.
 
 ```json
 {
@@ -37,21 +40,21 @@ must not start with `/` or contain `..` segments.
 | Member | Meaning |
 |---|---|
 | `name` | The name of the map |
-| `snapshot` | The snapshot directory |
+| `snapshot` | The snapshot directory. Required, unless the implementation keeps the configuration outside the project folder and has a place of its own for the project's snapshot. |
 | `cache` | Optional: the directory of the map cache, default `sdmap/cache`. Implementations MAY keep what the analysis of a snapshot found there and reuse it while the snapshot, the configuration and the implementation are the same; the result MUST be the same as without it. The cache holds what the snapshot holds and needs the same care. |
 | `sources` | What to acquire. `type` selects the connector, `options` are passed to it. `revision` is required in mode `pinned`. |
 | `analyzers` | Optional. Analyzers start on their own when they apply to the input; an entry here makes an analyzer run in any case and passes it `options`. `"enabled": false` excludes an analyzer; the map then records it as `excluded`. |
 | `inferencers` | Optional. Inferencers estimate, after the analyzers, what the sources do not say for certain, such as which data structures are alike; their estimates go into the map apart from the facts (see [Inferences](data-model.md#inferences)). Only the inferencers listed here run, each with its `options`; `"enabled": false` leaves one out. Without this member, nothing is estimated. |
 | `dialects` | Optional. Dialects are hooks that run inside the analyzer of their base language, such as Thymeleaf inside the `html` analyzer (see the SDK behaviour `SdmapSdk.Dialect`). Every dialect that the implementation knows runs where it applies to a document, as analyzers do; an entry here passes it `options`, and `"enabled": false` excludes it. |
-| `outputs` | What to render and where |
+| `outputs` | What to render and where. An output's `path` may be left out where the implementation has a place of its own for the project's outputs, as for `snapshot`; two outputs of one type then need a `path`. |
 | `views` | Optional: the [views](#views) that outputs offer |
 
 The meaning of `options` is defined by each plugin.
 
 Besides the schema, a configuration follows these rules:
 
-- source ids, analyzer types, inferencer types, dialect types, output
-  paths and view names are unique;
+- source ids, analyzer types, inferencer types, dialect types, the output
+  paths that are given and view names are unique;
 - output paths, the snapshot path and the cache path do not contain each
   other.
 
@@ -85,3 +88,27 @@ Without `views`, SDMap uses default views, derived from the map alone:
 A view whose layers no element of the map has, or that names an
 abstraction that no representing element of the map has, is reported as a
 warning; it is offered all the same.
+
+## User configuration
+
+An implementation that keeps project configurations outside the project
+folders lists the projects it knows in a user configuration, which follows
+`user_config.schema.json`:
+
+```json
+{
+  "config_version": "0.1.0",
+  "projects": [
+    {"name": "petclinic", "path": "/home/dev/src/spring-petclinic"},
+    {"name": "shop", "path": "/home/dev/src/shop"}
+  ]
+}
+```
+
+| Member | Meaning |
+|---|---|
+| `projects` | Optional. Each project's `name` (lowercase letters, digits and `-`, starting with a letter or digit) and the absolute `path` of its folder, sorted by `name`; no two projects have the same folder. |
+
+The user configuration describes one user's machine. It is not an input of a
+build: no output contains a path from it, so moving a project to another
+folder changes no output.

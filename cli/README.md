@@ -70,8 +70,9 @@ Exit codes
   2   Nothing was done: wrong usage, invalid configuration, missing snapshot
   3   server status: the server does not run
 
-Most commands read sdmap.json in the current directory; --config FILE picks
-another. Run sdmap help <command> for its usage and options.
+Most commands work on the project that holds the current directory, or else on
+the nearest sdmap.json here or above; --config FILE picks another. Run sdmap
+help <command> for its usage and options.
 ```
 
 `sdmap help COMMAND` or `sdmap COMMAND --help` prints the usage, description and
@@ -80,9 +81,40 @@ is set or `TERM` is `dumb`; without a terminal it is plain text, 80 columns
 wide or as wide as `COLUMNS`. A usage error prints the error, the usage of the
 command and where to find its help.
 
-The configuration defaults to `sdmap.json` in the current directory; its
-format is described in the specification's
+Without `--config`, a command works on the project of SDMap that holds the
+current directory, or else on the nearest `sdmap.json` in it or above it.
+The format of a configuration is described in the specification's
 [configuration.md](../spec/docs/configuration.md).
+
+### Projects and their folders
+
+A project of SDMap has its configuration in `projects/<name>.json` of the
+configuration folder, and its folder in `config.json` there, as the
+specification's user configuration (`SdmapCli.Project`):
+
+```json
+{"config_version": "0.1.0", "projects": [{"name": "shop", "path": "/home/dev/src/shop"}]}
+```
+
+Its paths are relative to that folder, and `snapshot` and the `path` of
+outputs may be left out. SDMap then keeps the project's files in the user's
+folders, after the XDG Base Directory Specification (`SdmapCli.Dirs`); a
+variable counts when it holds an absolute path:
+
+| What | Linux | macOS |
+|---|---|---|
+| Configurations | `$XDG_CONFIG_HOME/sdmap`, `~/.config/sdmap` | the same |
+| Snapshot | `$XDG_STATE_HOME/sdmap/<name>/snapshot`, `~/.local/state/…` | `~/Library/Application Support/sdmap/<name>/snapshot` |
+| Map cache, query index | `$XDG_CACHE_HOME/sdmap/<name>`, `~/.cache/…` | `~/Library/Caches/sdmap/<name>` |
+| Outputs without a path | `$XDG_DATA_HOME/sdmap/<name>/<type>`, `~/.local/share/…` | `~/Library/Application Support/sdmap/<name>/<type>` |
+| `server.log` | `$XDG_STATE_HOME/sdmap/<name>`, `~/.local/state/…` | `~/Library/Logs/sdmap/<name>` |
+| `server.state` | `$XDG_RUNTIME_DIR/sdmap/<name>` if only you can enter it, else as `server.log` | `$TMPDIR/sdmap/<name>` |
+
+What the configuration names stays in the project folder, such as a
+`frozen` snapshot kept with the release. `sdmap clean` removes the
+project's files from these folders. A configuration given with `--config`,
+or found as `sdmap.json`, keeps everything in its own folder as before, the
+server's files in the map cache.
 
 `run` does acquire and then build, as two separate steps: the build still
 reads only the snapshot. If acquire does nothing (exit code 2), the build
@@ -486,11 +518,11 @@ sdmap server stop       # also: restart
 ```
 
 While it runs, `query` (but for `query similar` and `query family`) and `diagram sequence`
-for the same `sdmap.json` go to the server; the answers are the same bytes as without it. Without a
+for the same configuration go to the server; the answers are the same bytes as without it. Without a
 server, with `--no-cache` or `--verbose`, or for another configuration,
 the command runs as before. The server reads the map only from the cache.
 If it finds the query index damaged while answering, the command answers
-without it and warns. When `sdmap.json` or the snapshot changes, it keeps answering from
+without it and warns. When the configuration or the snapshot changes, it keeps answering from
 the loaded map and marks each answer stale (a `[stale_map]` warning, and
 `"stale": true` in JSON) until `build` or `run` has cached the new map.
 It then lets go of the loaded map and loads the new one, so that only one is
@@ -498,8 +530,8 @@ in memory; the next question waits for it. A new name alone, or a source
 acquired again without changes, is taken over at once.
 
 The server listens on `127.0.0.1` only, on a random port, and accepts only
-requests with the token from `server.state` in the map cache folder
-(readable only by its owner); it logs to `server.log` there. It runs
+requests with the token from `server.state` (readable only by its owner);
+it logs to `server.log` (see [Projects and their folders](#projects-and-their-folders)). It runs
 until it is stopped; `--idle-timeout MIN` stops it after that many minutes
 without a request, and `--max-memory MB` stops it if the loaded map takes
 more. `sdmap clean` stops it. After an update of SDMap, the next

@@ -146,7 +146,7 @@ defmodule SdmapCli.Query do
          view: opts[:view],
          color: color,
          details: Keyword.get(opts, :details, false),
-         config: Keyword.get(opts, :config, "sdmap.json")
+         config: opts[:config]
        }}
     end
   end

@@ -50,7 +50,7 @@ you built the project with `-P prod`. See the
 
 ## Run
 
-From the same folder:
+From that folder or any folder below it:
 
 ```sh
 sdmap acquire   # copies the JAR into the snapshot

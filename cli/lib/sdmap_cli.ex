@@ -137,6 +137,10 @@ defmodule SdmapCli do
   @doc "Runs a command and returns its exit code."
   @spec run([String.t()]) :: non_neg_integer()
   def run(args) do
+    # Configurations of projects of SDMap have their files in the user's
+    # folders (SdmapCli.Project); the core asks for them when it loads one.
+    Application.put_env(:sdmap_core, :locations, {SdmapCli.Project, :locations})
+
     case help_request(args) do
       {:help, topic} ->
         IO.write(Help.render(topic, Help.terminal(:stdio)))
@@ -154,27 +158,56 @@ defmodule SdmapCli do
     case parse(args) do
       {:ok, {"diagram", kind, entry}, opts} ->
         Logger.configure(level: if(opts[:verbose], do: :info, else: :warning))
-        served_or(args, opts[:config], fn -> diagram(kind, entry, opts) end)
+
+        with_config(opts, &served_or(args, &1[:config], fn -> diagram(kind, entry, &1) end))
 
       {:ok, {"query", query}} ->
         Logger.configure(level: :warning)
-        {args, query} = SdmapCli.Query.with_color(args, query)
-        served_or(args, query.config, fn -> SdmapCli.Query.run(query, plugins(), &print/1) end)
+        query(args, query)
 
       {:ok, {"server", command}, opts} ->
         Logger.configure(level: :warning)
-        SdmapCli.Server.run(command, opts, plugins())
+        with_config(opts, &SdmapCli.Server.run(command, &1, plugins()))
 
       {:ok, {"diagnose", "map"}, opts} ->
         Logger.configure(level: :warning)
-        diagnose_map(opts)
+        with_config(opts, &diagnose_map/1)
 
       {:ok, command, opts} ->
         Logger.configure(level: if(opts[:verbose], do: :info, else: :warning))
-        command(command, opts)
+        plain_command(command, opts)
 
       {:error, message} ->
         usage_error(message, List.first(args))
+    end
+  end
+
+  # acquire, build, run and clean work on a configuration, the other
+  # commands on none.
+  defp plain_command(command, opts) when command in ["acquire", "build", "run", "clean"],
+    do: with_config(opts, &command(command, &1))
+
+  defp plain_command(command, opts), do: command(command, opts)
+
+  defp query(args, query) do
+    {args, query} = SdmapCli.Query.with_color(args, query)
+
+    with_config([config: query.config], fn opts ->
+      query = %{query | config: opts[:config]}
+      served_or(args, query.config, fn -> SdmapCli.Query.run(query, plugins(), &print/1) end)
+    end)
+  end
+
+  # Runs `fun` with `:config` in `opts` set to the configuration to use
+  # (see SdmapCli.Project), or says that there is none.
+  defp with_config(opts, fun) do
+    case SdmapCli.Project.config_path(opts[:config], File.cwd!()) do
+      {:ok, path} ->
+        fun.(Keyword.put(opts, :config, path))
+
+      {:error, diagnostic} ->
+        print(diagnostic)
+        2
     end
   end
 
@@ -184,7 +217,7 @@ defmodule SdmapCli do
     if Enum.any?(args, &(&1 in ["--no-cache", "--verbose"])) do
       run_here.()
     else
-      case SdmapCli.Server.forward(args, config || "sdmap.json") do
+      case SdmapCli.Server.forward(args, config) do
         {:ok, code} -> code
         :unavailable -> run_here.()
       end
@@ -499,7 +532,7 @@ defmodule SdmapCli do
     code
   end
 
-  defp config_path(opts), do: Keyword.get(opts, :config, "sdmap.json")
+  defp config_path(opts), do: Keyword.fetch!(opts, :config)
 
   defp cache_option(opts), do: [cache: not Keyword.get(opts, :no_cache, false)]
 
@@ -542,7 +575,7 @@ defmodule SdmapCli do
   # The report goes to standard output, problems to standard error. Neither
   # names the map's content or paths.
   defp diagnose_map(opts) do
-    with {:ok, config} <- SdmapCore.Config.load(Keyword.get(opts, :config, "sdmap.json")),
+    with {:ok, config} <- SdmapCore.Config.load(Keyword.fetch!(opts, :config)),
          {:ok, dir} <- webmap_dir(config.outputs, opts[:output]),
          {:ok, report} <-
            SdmapWebmap.Fuzz.run(dir,

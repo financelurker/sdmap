@@ -33,7 +33,7 @@ defmodule SdmapCli.Help do
   @default_width 80
   @gap 3
 
-  @config {"--config FILE", "Configuration file (default: `sdmap.json`)"}
+  @config {"--config FILE", "Configuration file (default: that of the project here)"}
   @verbose {"--verbose", "Log what happens, such as whether the map cache was used"}
   @no_cache {"--no-cache", "Analyze in any case and replace the cached map"}
   @details {"--details",
@@ -279,8 +279,8 @@ defmodule SdmapCli.Help do
           "in memory, read from the map cache. While it runs, `query` and `diagram " <>
           "sequence` are answered by it in milliseconds instead of reading the cache; " <>
           "the answers are the same. It never starts by itself.",
-        "It listens on 127.0.0.1 only, with a token in `server.state` in the cache " <>
-          "directory that only you can read. After a new `build` it loads the new map in " <>
+        "It listens on 127.0.0.1 only, with a token in `server.state` that only you " <>
+          "can read. After a new `build` it loads the new map in " <>
           "the background and meanwhile answers from the old one, with a `[stale_map]` " <>
           "warning. `clean` stops it. `status` exits with code 3 if it does not run."
       ],
@@ -501,8 +501,9 @@ defmodule SdmapCli.Help do
       named_table(@exit_codes, width) ++
       [[]] ++
       paragraph(
-        "Most commands read `sdmap.json` in the current directory; `--config FILE` picks " <>
-          "another. Run `sdmap help <command>` for its usage and options.",
+        "Most commands work on the project that holds the current directory, or else on " <>
+          "the nearest `sdmap.json` here or above; `--config FILE` picks another. Run " <>
+          "`sdmap help <command>` for its usage and options.",
         width
       )
   end

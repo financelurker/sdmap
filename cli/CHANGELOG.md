@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Projects of SDMap: a configuration in `projects/<name>.json` of the
+  configuration folder (`~/.config/sdmap`), whose folder `config.json` there
+  names, works from any folder of the project. Its snapshot, map cache,
+  outputs and the files of its server go to the user's folders after XDG
+  (`~/.local/state/sdmap`, `~/.cache/sdmap`, `~/.local/share/sdmap`,
+  `$XDG_RUNTIME_DIR/sdmap`), on macOS to those of `~/Library`, unless the
+  configuration names a path in the project folder.
+- Without `--config`, a command also finds `sdmap.json` in a folder above
+  the current one.
 - `sdmap diagram sequence --view code` draws the frames of aspects round each
   alternative of a dispatched call, lambdas included, and round calls of
   methods without code, such as of a repository.

@@ -122,6 +122,11 @@ defmodule SdmapSpec.Rules do
     * The same holds between the `cache` path, if given, and the snapshot
       path and every output path.
 
+  **User configuration**
+
+    * `projects` are sorted by `name`, without duplicates, and no two name
+      the same `path`.
+
   Sorting compares strings by their UTF-8 bytes.
   """
 
@@ -207,11 +212,12 @@ defmodule SdmapSpec.Rules do
     path_errors =
       for(
         {o, i} <- Enum.with_index(outputs),
+        o["path"] != nil,
         {other, name} <- [{doc["snapshot"], "snapshot"}, {cache, "cache"}],
         other && overlap?(o["path"], other),
         do: {"/outputs/#{i}/path", "must not overlap the #{name} path"}
       ) ++
-        if(cache && overlap?(cache, doc["snapshot"]),
+        if(cache && doc["snapshot"] && overlap?(cache, doc["snapshot"]),
           do: [{"/cache", "must not overlap the snapshot path"}],
           else: []
         )
@@ -220,8 +226,13 @@ defmodule SdmapSpec.Rules do
       unique(Map.get(doc, "analyzers", []), "/analyzers", "type") ++
       unique(Map.get(doc, "inferencers", []), "/inferencers", "type") ++
       unique(Map.get(doc, "dialects", []), "/dialects", "type") ++
-      unique(outputs, "/outputs", "path") ++
+      unique_paths(outputs) ++
       unique(Map.get(doc, "views", []), "/views", "name") ++ path_errors
+  end
+
+  defp errors(:user_config, doc) do
+    projects = Map.get(doc, "projects", [])
+    sorted(projects, "/projects", & &1["name"]) ++ unique(projects, "/projects", "path")
   end
 
   defp links_of(links_of, types), do: Enum.flat_map(types, &Map.get(links_of, &1, []))
@@ -928,6 +939,18 @@ defmodule SdmapSpec.Rules do
     |> Enum.group_by(fn {item, _} -> item[field] end, fn {_, index} -> index end)
     |> Enum.flat_map(fn {_value, [_first | dups]} ->
       for index <- dups, do: {"#{path}/#{index}/#{field}", "must be unique"}
+    end)
+  end
+
+  # Outputs without a path are placed by the implementation (see the
+  # specification's `configuration.md`).
+  defp unique_paths(outputs) do
+    outputs
+    |> Enum.with_index()
+    |> Enum.filter(fn {o, _} -> o["path"] != nil end)
+    |> Enum.group_by(fn {o, _} -> o["path"] end, fn {_, index} -> index end)
+    |> Enum.flat_map(fn {_path, [_first | dups]} ->
+      for index <- dups, do: {"/outputs/#{index}/path", "must be unique"}
     end)
   end
 
