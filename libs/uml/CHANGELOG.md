@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapUml.Frames` draws the blocks of a control flow (`SdmapReach.Blocks`)
+  as frames of a Mermaid sequence diagram, for every diagram that has them.
+- `SdmapUml.Sequence` puts the calls of a method into the branches, loops
+  and `catch`es that make them, at each place that does, instead of each
+  once in a row. The comment that these are not shown is gone. A diagram is
+  never longer than what Mermaid draws.
 - `SdmapUml.Sequence` puts the frames of an aspect round the body of a
   lambda that a dispatched call runs and round the call of a method without
   code, too.

@@ -49,9 +49,9 @@ defmodule SdmapCli.Diagram.Abstract do
 
   alias SdmapCli.Query.Impact
   alias SdmapCore.Query.Flow
-  alias SdmapReach.{Blocks, Concurrent, Words}
+  alias SdmapReach.{Blocks, Concurrent}
   alias SdmapSdk.Element
-  alias SdmapUml.{Aspects, Mermaid, Sequence, Signature}
+  alias SdmapUml.{Aspects, Frames, Mermaid, Sequence, Signature}
 
   # Up to this many lines, what a method does is drawn at each of its calls.
   @repeated 5
@@ -276,7 +276,7 @@ defmodule SdmapCli.Diagram.Abstract do
       |> Enum.with_index()
       |> Enum.flat_map_reduce(state, fn {{kind, steps}, i}, state ->
         {lines, state} = arranged(steps, from, state, kind != :rest)
-        {[Sequence.part(kind, i) | indent(lines)], state}
+        {[Sequence.part(kind, i) | Frames.indent(lines)], state}
       end)
 
     {lines ++ ["  end"], state}
@@ -295,7 +295,7 @@ defmodule SdmapCli.Diagram.Abstract do
     nodes = for %{node: i} when i != nil <- places, uniq: true, do: i
     flow = method.attributes["control_flow"]
     blocks = if nodes != [], do: Blocks.read(flow, nodes)
-    shown = MapSet.new(shown(blocks || []))
+    shown = MapSet.new(Blocks.nodes(blocks || []))
     {placed, others} = Enum.split_with(places, &(&1.node in shown))
     # One that has a place needs none where the code never runs.
     known = MapSet.new(placed, &{&1.use.link, &1.path})
@@ -306,7 +306,6 @@ defmodule SdmapCli.Diagram.Abstract do
     context = %{
       from: from,
       method: method,
-      nodes: flow["nodes"],
       at: Enum.group_by(placed, & &1.node)
     }
 
@@ -325,105 +324,18 @@ defmodule SdmapCli.Diagram.Abstract do
   end
 
   defp uses_in({:apart, places}, _context), do: places
-  defp uses_in(block, context), do: [block] |> shown() |> Enum.flat_map(&context.at[&1])
-
-  # The nodes in blocks.
-  defp shown(blocks) do
-    Enum.flat_map(blocks, fn
-      {:node, i} -> [i]
-      {:choice, ways} -> Enum.flat_map(ways, fn {_, on} -> shown(on) end)
-      {:loop, _, _, on} -> shown(on)
-      {:try, on, options} -> shown(on) ++ Enum.flat_map(options, fn {_, on} -> shown(on) end)
-      _end -> []
-    end)
-  end
-
-  defp blocks(blocks, context, state) do
-    {lines, state} = Enum.flat_map_reduce(blocks, state, &block(&1, context, &2))
-    {indent(lines), state}
-  end
+  defp uses_in(block, context), do: [block] |> Blocks.nodes() |> Enum.flat_map(&context.at[&1])
 
   defp block({:apart, [%{path: [place | _]} | _] = places}, context, state) do
     {lines, state} = at_node(places, context, state)
     {under(place.condition, lines), state}
   end
 
-  defp block({:node, i}, context, state), do: at_node(context.at[i], context, state)
-
-  defp block({:choice, [{condition, on}]}, context, state) do
-    kind = if ends?(List.last(on)), do: "break", else: "opt"
-    {lines, state} = blocks(on, context, state)
-    {["  #{kind} #{guard(condition, context)}"] ++ lines ++ ["  end"], state}
-  end
-
-  defp block({:choice, ways}, context, state) do
-    {lines, state} =
-      ways
-      |> Enum.with_index()
-      |> Enum.flat_map_reduce(state, fn {{condition, on}, i}, state ->
-        {lines, state} = blocks(on, context, state)
-        kind = if i == 0, do: "alt", else: "else"
-        {["  #{kind} #{guard(condition, context)}" | lines], state}
-      end)
-
-    {lines ++ ["  end"], state}
-  end
-
-  defp block({:loop, place, condition, on}, context, state) do
-    {lines, state} = blocks(on, context, state)
-    {["  loop #{repeated(place, condition, on, context)}"] ++ lines ++ ["  end"], state}
-  end
-
-  defp block({:try, on, options}, context, state) do
-    {lines, state} = blocks(on, context, state)
-
-    {caught, state} =
-      Enum.flat_map_reduce(options, state, fn {names, on}, state ->
-        {lines, state} = blocks(on, context, state)
-        name = Mermaid.escape_wrapped("if #{Words.caught(names)} is thrown")
-        {["  option #{name}" | lines], state}
-      end)
-
-    {["  critical until an exception"] ++ lines ++ caught ++ ["  end"], state}
-  end
-
-  defp block(:leave, context, state), do: {[note(context.from, "leaves the loop")], state}
-
-  defp block({:end, how}, context, state) do
-    method = Signature.label(context.method)
-
-    text =
-      case how do
-        :return -> "#{method} ends here"
-        :throw -> "#{method} ends with an exception"
-        :fail -> "leaves the block with an exception"
-      end
-
-    {[note(context.from, text)], state}
-  end
-
-  defp ends?(block), do: block == :leave or match?({:end, _}, block)
-
-  defp repeated(place, condition, _on, context) when condition != nil do
-    text = Mermaid.escape_wrapped("while #{words(condition, context)}")
-    if place == :after, do: "at least once, #{text}", else: text
-  end
-
-  defp repeated(_place, nil, on, _context),
-    do: if(left?(on), do: "until it is left below", else: "without end")
-
-  defp left?(blocks) do
-    Enum.any?(blocks, fn
-      {:choice, ways} -> Enum.any?(ways, fn {_, on} -> left?(on) end)
-      {:try, on, options} -> left?(on) or Enum.any?(options, fn {_, on} -> left?(on) end)
-      block -> ends?(block)
+  defp block(block, context, state) do
+    Frames.lines([block], context.method, context.from, state, fn i, state ->
+      at_node(context.at[i], context, state)
     end)
   end
-
-  defp guard(condition, context), do: Mermaid.escape_wrapped("if #{words(condition, context)}")
-
-  defp words(condition, context),
-    do: Words.text(condition, context.nodes) || "a condition too long to show holds"
 
   # What stands at one node: the uses of the method itself, and those of
   # each method it calls there.
@@ -476,10 +388,8 @@ defmodule SdmapCli.Diagram.Abstract do
 
   defp under(condition, lines) do
     text = Mermaid.escape_wrapped(Flow.text(condition) || "condition unknown")
-    ["  opt #{text}"] ++ indent(lines) ++ ["  end"]
+    ["  opt #{text}"] ++ Frames.indent(lines) ++ ["  end"]
   end
-
-  defp indent(lines), do: Enum.map(lines, &("  " <> &1))
 
   ## One use
 

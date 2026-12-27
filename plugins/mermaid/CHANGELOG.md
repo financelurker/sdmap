@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Sequence diagrams show the branches, loops and `catch`es of the code, and
+  a call at each place that makes it. The files grow with that; a diagram
+  stays within the 50,000 characters that Mermaid draws.
 - Sequence diagrams frame lambdas that a dispatched call runs and calls of
   methods without code, such as of a repository, with their aspects.
 - Sequence diagrams show code that a method runs in parallel as a `par`

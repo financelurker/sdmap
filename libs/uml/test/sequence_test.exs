@@ -237,7 +237,8 @@ defmodule SdmapUml.SequenceTest do
     made = [%{"kind" => "create", "class" => "p.Two"}, Map.put(call, "on", %{"node" => 0})]
 
     alternatives = fn nodes ->
-      flow = %{"nodes" => nodes, "edges" => []}
+      edges = for i <- 1..(length(nodes) - 1)//1, do: %{"from" => i - 1, "to" => i}
+      flow = %{"nodes" => nodes, "edges" => edges}
 
       elements =
         Enum.map(elements, fn
@@ -938,7 +939,6 @@ defmodule SdmapUml.SequenceTest do
   @text "(?:[A-Za-z0-9 _.,:=/@'\\-«»]|#\\d+;)"
   @lines [
     ~r/\AsequenceDiagram\z/u,
-    ~r/\A  %% Calls in the order of the code: branches and loops are not shown\.\z/u,
     ~r/\A  participant p\d+ as #{@text}+\z/u,
     ~r/\A  p\d+->>p\d+: #{@text}+\z/u,
     ~r/\A  Note right of p\d+: recursion\z/u,

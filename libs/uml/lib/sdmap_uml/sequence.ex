@@ -24,10 +24,16 @@ defmodule SdmapUml.Sequence do
   channel is synchronous if any of its listeners is. Contracts are
   lifelines of their own.
 
-  **Order.** The calls of a method come in the order of their `order`
-  attribute (see the specification of `calls` links): the order of the
-  code, in which branches and loops are not resolved. Calls without `order`
-  follow those with it, by id. The diagram says so in a comment.
+  **Order.** The calls of a method stand in the blocks of its control flow
+  (`SdmapReach.Blocks`, drawn by `SdmapUml.Frames`): in its branches,
+  loops and `catch`es, at each place of the code that makes them. A block
+  without a call is not drawn. What a call does is drawn at the first of its
+  places, and again only if that is short; else a note says "as above". Code
+  that the map says never runs stands in `opt condition unknown`.
+  Where the map has no control flow of a method, its calls come in the
+  order of their `order` attribute (see the specification of `calls`
+  links), those without it last, by id; where its jumps do not make blocks
+  or the map has cut it, too, and a note says so.
 
   **Depth.** `depth` is how many levels of calls are shown below the entry
   method: 1 shows its own calls, 2 also the calls these make, and so on.
@@ -116,20 +122,24 @@ defmodule SdmapUml.Sequence do
   entry (attribute `calls`, by method): the entry's diagram shows only
   these calls of the methods it names.
 
-  **Size.** At most #{500} messages per diagram; a note says when more were
-  left out.
+  **Size.** At most #{500} calls per diagram, and no more text than Mermaid
+  draws (50,000 characters); a note says when more calls were left out.
 
   Lifelines are the classes in the order they first appear. Everything is a
   pure function of the elements and links given: a call into a method the
   map does not contain is not shown.
   """
 
-  alias SdmapReach.{CallTargets, Concurrent, Interceptions, Order, Passing}
+  alias SdmapReach.{Blocks, CallTargets, Concurrent, Interceptions, Order, Passing}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
-  alias SdmapUml.{Aspects, Mermaid, Signature}
+  alias SdmapUml.{Aspects, Frames, Mermaid, Signature}
 
   @max_messages 500
+  # The longest text that Mermaid draws unless it is told otherwise.
+  @max_text 50_000
+  # Up to this many messages, a call is drawn whole at each of its places.
+  @repeated 2
   @max_names 3
   @notes %{waits: "waits for ", starts: "starts "}
   @parts %{task: "in parallel", several: "in parallel, several at once", rest: "meanwhile"}
@@ -150,7 +160,8 @@ defmodule SdmapUml.Sequence do
   A call: the called method and the calls shown below it; or a message to
   a contract, passed on to the methods that offer it; or a dispatched call
   with its alternatives, of which the body of a lambda is a `body` with
-  the calls it makes.
+  the calls it makes; or the `blocks` of a method's code, with what stands
+  `at` their nodes, each step with a name of its own.
   """
   @type call ::
           %{
@@ -185,7 +196,13 @@ defmodule SdmapUml.Sequence do
           | %{step: true, frames: [frame()]}
           | %{prepare: [SdmapUml.Prepare.prepared()]}
           | %{parallel: [{:task | :several | :rest, [call()]}]}
-          | %{note: :waits | :starts, for: [call()]}
+          | %{note: :waits | :starts | :jumps, for: [call()]}
+          | %{
+              blocks: [Blocks.block()],
+              at: %{non_neg_integer() => [{term(), [call()]}]},
+              of: SdmapSdk.Element.t()
+            }
+          | %{unknown: [call()]}
 
   @typedoc """
   A frame of cross-cutting behaviour round a call: its note and the calls
@@ -271,7 +288,8 @@ defmodule SdmapUml.Sequence do
   applications in which the method uses another contract instead
   (`others`, see `SdmapReach.others/2`), and where the use stands in the
   code of the method: behind how many of its calls, as `calls/1` orders
-  them (`at`, see `SdmapReach.Order.in_order/3`). The uses of a method are
+  them (`at`, see `SdmapReach.Order.in_order/3`), and at which `nodes` of
+  its control flow, as far as the map tells. The uses of a method are
   sorted by that, then by the name and id of the contract.
   """
   @type crossings :: %{
@@ -284,7 +302,8 @@ defmodule SdmapUml.Sequence do
               possible: MapSet.t(String.t()),
               clients: [String.t()],
               others: [String.t()],
-              at: non_neg_integer()
+              at: non_neg_integer(),
+              nodes: [non_neg_integer()]
             }
           ]
         }
@@ -466,7 +485,7 @@ defmodule SdmapUml.Sequence do
           |> Map.put(:possible, Map.get(possible, contract_id.(contract), MapSet.new()))
           |> Map.put(:clients, Map.get(l.attributes, "clients", []))
           |> Map.put(:others, SdmapReach.others(steps[l.from], contract))
-          |> Map.put(:at, places[l])
+          |> Map.merge(places[l])
 
         Map.update(acc, l.from, [use], &[use | &1])
     end
@@ -479,16 +498,19 @@ defmodule SdmapUml.Sequence do
   # of their clients, at the first of their places.
   defp merge_clients(uses) do
     uses
-    |> Enum.group_by(&Map.drop(&1, [:clients, :at]))
+    |> Enum.group_by(&Map.drop(&1, [:clients, :at, :nodes]))
     |> Enum.map(fn {use, list} ->
       clients = list |> Enum.flat_map(& &1.clients) |> Enum.uniq() |> Enum.sort()
-      Map.merge(use, %{clients: clients, at: list |> Enum.map(& &1.at) |> Enum.min()})
+      nodes = list |> Enum.flat_map(& &1.nodes) |> Enum.uniq() |> Enum.sort()
+      at = list |> Enum.map(& &1.at) |> Enum.min()
+      Map.merge(use, %{clients: clients, at: at, nodes: nodes})
     end)
   end
 
   # Where each use stands in the code of its method (the specification's
   # "The order within a method"): behind the last of the method's calls,
-  # as `calls/1` orders them, that the code makes before it.
+  # as `calls/1` orders them, that the code makes before it, and at the
+  # last call on each of its lines.
   defp places(links, steps, by_id) do
     calls =
       links
@@ -503,11 +525,18 @@ defmodule SdmapUml.Sequence do
         rank = calls |> Enum.with_index(1) |> Map.new()
         uses = Enum.sort_by(uses, fn {_l, contract} -> {contract.name, contract.id} end)
 
+        flow = by_id[from].attributes["control_flow"]
+        on_line = Order.last_calls(flow)
+
         (Enum.map(calls, &{&1}) ++ Enum.map(uses, fn {l, _contract} -> {l} end))
-        |> SdmapReach.Order.in_order(by_id[from].attributes["control_flow"], key)
+        |> Order.in_order(flow, key)
         |> Enum.reduce({places, 0}, fn
-          {%{type: "calls"} = l}, {places, at} -> {places, max(at, rank[l])}
-          {l}, {places, at} -> {Map.put(places, l, at), at}
+          {%{type: "calls"} = l}, {places, at} ->
+            {places, max(at, rank[l])}
+
+          {l}, {places, at} ->
+            nodes = l.attributes["lines"] |> List.wrap() |> Enum.flat_map(&List.wrap(on_line[&1]))
+            {Map.put(places, l, %{at: at, nodes: nodes}), at}
         end)
         |> elem(0)
     end
@@ -765,7 +794,12 @@ defmodule SdmapUml.Sequence do
   def tree(method, depth, by_id, calls, crossings \\ %{}, dispatches \\ %{}, builders \\ %{}),
     do:
       method
-      |> cut_tree(depth, by_id, graph(method, calls, crossings, dispatches, builders, nil))
+      |> cut_tree(
+        depth,
+        by_id,
+        graph(method, calls, crossings, dispatches, builders, nil),
+        @max_messages
+      )
       |> elem(0)
 
   # What the expansion reads, and the application the chain is in: that
@@ -777,8 +811,8 @@ defmodule SdmapUml.Sequence do
     do: {calls, crossings, dispatches, builders, aspects, start.source}
 
   # The tree and whether calls were left out to stay within the maximum.
-  defp cut_tree(method, depth, by_id, graph) do
-    {tree, count} = expand(method.id, depth, [method.id], by_id, graph, 0)
+  defp cut_tree(method, depth, by_id, graph, max) do
+    {tree, count} = expand(method.id, depth, [method.id], by_id, graph, @max_messages - max)
     {tree, count > @max_messages}
   end
 
@@ -794,12 +828,13 @@ defmodule SdmapUml.Sequence do
        ) do
     uses = crossings |> Map.get(id, []) |> Enum.reject(&(home in &1.others))
     proceeds = proceeds_of(aspects, id)
-    flow = by_id[id] && by_id[id].attributes["control_flow"]
+    method = by_id[id]
+    flow = method && method.attributes["control_flow"]
     concurrent = Concurrent.read(flow)
-    places = if Concurrent.none?(concurrent), do: %{}, else: Order.places(flow)
+    called = Order.calls(flow)
 
     use = fn use, state ->
-      step(state, nil, false, &cross(use, depth, path, by_id, graph, &1))
+      step(state, use.nodes, false, &cross(use, depth, path, by_id, graph, &1))
     end
 
     # Each use behind the calls that the code makes before it.
@@ -809,27 +844,32 @@ defmodule SdmapUml.Sequence do
       |> with_proceed(proceeds)
       |> with_at_steps(at_steps_of(aspects, id).behind)
       |> Enum.reduce({0, uses, {[], count}}, fn
-        {:at_step, _node, links}, {done, uses, state} ->
+        {:at_step, node, links}, {done, uses, state} ->
           at_step = &at_step(links, depth, path, by_id, graph, &1)
-          {done, uses, step(state, nil, false, at_step)}
+          {done, uses, step(state, [node], false, at_step)}
 
         :proceed, {done, uses, state} ->
           {here, later} = Enum.split_with(uses, &before_place?(&1, proceeds))
           {steps, count} = Enum.reduce(here, state, use)
-          {done, later, {proceed(steps), count}}
+          {done, later, {proceed(steps, Order.proceeds(method.attributes)), count}}
 
         to, {done, uses, state} ->
           {here, later} = Enum.split_while(uses, &(&1.at <= done))
           state = Enum.reduce(here, state, use)
-          {to, done} = if is_tuple(to), do: {elem(to, 1), done}, else: {to, done + 1}
+          {again?, to} = if is_tuple(to), do: {true, elem(to, 1)}, else: {false, to}
           key = with %{key: key} <- by_id[to], do: key
-          place = with {at, _how} <- places[key], do: at
+          nodes = Map.get(called, key, [])
           call = &expand_call(to, id, depth, path, by_id, graph, &1)
-          {done, later, step(state, place, Concurrent.starts?(concurrent, key), call)}
+          starts? = Concurrent.starts?(concurrent, key)
+
+          {if(again?, do: done, else: done + 1), later,
+           step(state, if(again?, do: {:again, nodes}, else: nodes), starts?, call)}
       end)
 
     {steps, count} = Enum.reduce(rest, state, use)
-    {steps |> Enum.reverse() |> Concurrent.arrange(concurrent) |> arranged(), count}
+
+    {steps |> Enum.reverse() |> placed() |> Concurrent.arrange(concurrent) |> arranged(method),
+     count}
   end
 
   @doc """
@@ -859,35 +899,166 @@ defmodule SdmapUml.Sequence do
     {[%{step: true, frames: frames} | acc], count}
   end
 
-  # What `expand` gives, as a step before the others, if it gives anything.
-  # A call that prepares a message may join the step before it.
-  defp step({[{at, open?, [%{prepare: _}] = before} | steps], count}, place, starts?, expand) do
-    {calls, count} = expand.({before, count})
-    [first | calls] = Enum.reverse(calls)
-    {added([{at, open?, [first]} | steps], place, starts?, calls), count}
+  # What `expand` gives, as a step before the others, if it gives anything:
+  # the nodes it stands at, whether it runs beside the method, its calls.
+  defp step({steps, count}, nodes, starts?, expand) do
+    {calls, new} = expand.({[], count})
+    {added(steps, nodes, starts?, Enum.reverse(calls)), counted(steps, calls, count, new)}
   end
 
-  defp step({steps, count}, place, starts?, expand) do
-    {calls, count} = expand.({[], count})
-    {added(steps, place, starts?, Enum.reverse(calls)), count}
-  end
+  # Calls in a row that prepare a message are one step.
+  defp counted([{_, _, [%{prepare: _}]} | _], [%{prepare: _}], count, _new), do: count
+  defp counted(_steps, _calls, _count, new), do: new
 
-  defp added(steps, _place, _starts?, []), do: steps
-  defp added(steps, place, starts?, calls), do: [{place, starts? or async?(calls), calls} | steps]
+  defp added(steps, _nodes, _starts?, []), do: steps
+  defp added(steps, nodes, starts?, calls), do: [{nodes, starts? or async?(calls), calls} | steps]
 
   defp async?(calls), do: Enum.any?(calls, &match?(%{method: _, async: true}, &1))
 
-  defp arranged(steps) do
-    Enum.flat_map(steps, fn
-      {:step, calls} ->
-        calls
+  # Each step at each of its nodes, as `Concurrent.arrange/2` takes them; one
+  # without stays behind the step before it. `n` is its place in the list.
+  defp placed(steps) do
+    {places, _last} =
+      steps
+      |> Enum.with_index()
+      |> Enum.flat_map_reduce(0, fn
+        {{[], open?, calls}, n}, last ->
+          {[{{last, n}, {nil, open?, %{n: n, node: nil, calls: calls}}}], last}
 
-      {:parallel, parts} ->
-        [%{parallel: for({kind, steps} <- parts, do: {kind, arranged(steps)})}]
+        {{{:again, _nodes}, open?, calls}, n}, last ->
+          {[{{last, n}, {nil, open?, %{n: n, node: :again, calls: calls}}}], last}
 
-      {note, calls} ->
-        [%{note: note, for: List.flatten(calls)}]
+        {{[first | _] = nodes, open?, calls}, n}, _last ->
+          {for(i <- nodes, do: {{i, n}, {i, open?, %{n: n, node: i, calls: calls}}}), first}
+      end)
+
+    places |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))
+  end
+
+  defp arranged(steps, method) do
+    steps
+    |> Enum.chunk_by(&match?({:step, _}, &1))
+    |> Enum.flat_map(fn
+      [{:step, _} | _] = steps -> steps |> Enum.map(&elem(&1, 1)) |> in_blocks(method)
+      others -> Enum.map(others, &beside(&1, method))
     end)
+  end
+
+  defp beside({:parallel, parts}, method),
+    do: %{parallel: for({kind, steps} <- parts, do: {kind, arranged(steps, method)})}
+
+  defp beside({note, places}, _method),
+    do: %{note: note, for: places |> Enum.uniq_by(& &1.n) |> Enum.flat_map(& &1.calls)}
+
+  # The calls at places of one method, in the blocks of its control flow.
+  defp in_blocks(places, method) do
+    nodes = for %{node: i} when is_integer(i) <- places, uniq: true, do: i
+    flow = method && method.attributes["control_flow"]
+
+    case nodes != [] && Blocks.read(flow, nodes) do
+      blocks when is_list(blocks) -> in_blocks(places, blocks, method)
+      nil -> [%{note: :jumps, for: []} | in_a_row(places)]
+      false -> in_a_row(places)
+    end
+  end
+
+  defp in_blocks(places, blocks, method) do
+    shown = MapSet.new(Blocks.nodes(blocks))
+    {here, others} = Enum.split_with(places, &(&1.node in shown))
+    drawn = MapSet.new(here, & &1.n)
+    others = Enum.reject(others, &(&1.node == :again or &1.n in drawn))
+    start = Enum.min_by(here, & &1.node, fn -> %{n: -1} end)
+    {first, last} = Enum.split_while(others, &(&1.n < start.n))
+
+    if Enum.all?(blocks, &match?({:node, _}, &1)) and length(here) == MapSet.size(drawn) do
+      joined(apart(first) ++ Enum.flat_map(here, & &1.calls) ++ apart(last))
+    else
+      {blocks, at} = prepared(blocks, Enum.group_by(here, & &1.node, &{&1.n, &1.calls}))
+      apart(first) ++ [%{blocks: blocks, at: at, of: method}] ++ apart(last)
+    end
+  end
+
+  # Steps that no block has: the code never gets to the node of one, as far
+  # as the map tells.
+  defp apart(places) do
+    places
+    |> Enum.uniq_by(& &1.n)
+    |> Enum.chunk_by(&is_integer(&1.node))
+    |> Enum.flat_map(fn
+      [%{node: nil} | _] = places -> in_a_row(places)
+      places -> [%{unknown: in_a_row(places)}]
+    end)
+  end
+
+  defp in_a_row(places) do
+    places
+    |> Enum.uniq_by(& &1.n)
+    |> Enum.sort_by(& &1.n)
+    |> Enum.flat_map(& &1.calls)
+    |> joined()
+  end
+
+  # A call that prepares a message joins the step of the call before it, if
+  # that prepares one too.
+  defp joined([%{prepare: a}, %{prepare: b} | rest]),
+    do: joined([%{prepare: SdmapUml.Prepare.join(a, b)} | rest])
+
+  defp joined([call | rest]), do: [call | joined(rest)]
+  defp joined([]), do: []
+
+  # The same within blocks: what nodes in a row prepare stands at the first.
+  defp prepared(blocks, at) do
+    {blocks, {at, _open}} =
+      Enum.flat_map_reduce(blocks, {at, nil}, fn
+        {:node, i} = node, {at, open} ->
+          case {at[i], open && at[open]} do
+            {[{_, [%{prepare: b}]}], [{n, [%{prepare: a}]}]} ->
+              {[], {Map.put(at, open, [{n, [%{prepare: SdmapUml.Prepare.join(a, b)}]}]), open}}
+
+            _ ->
+              {[node], {at, i}}
+          end
+
+        block, {at, _open} ->
+          {block, at} = prepared_in(block, at)
+          {[block], {at, nil}}
+      end)
+
+    {blocks, at}
+  end
+
+  defp prepared_in({:choice, ways}, at) do
+    {ways, at} = prepared_ways(ways, at)
+    {{:choice, ways}, at}
+  end
+
+  defp prepared_in({:loop, place, condition, on}, at) do
+    {on, at} = prepared(on, at)
+    {{:loop, place, condition, on}, at}
+  end
+
+  defp prepared_in({:try, on, options}, at) do
+    {on, at} = prepared(on, at)
+    {options, at} = prepared_ways(options, at)
+    {{:try, on, options}, at}
+  end
+
+  defp prepared_in(block, at), do: {block, at}
+
+  defp prepared_ways(ways, at) do
+    Enum.map_reduce(ways, at, fn {way, on}, at ->
+      {on, at} = prepared(on, at)
+      {{way, on}, at}
+    end)
+  end
+
+  # The calls that stand in blocks, each once, in the order of the code.
+  defp in_order(%{blocks: blocks, at: at}) do
+    blocks
+    |> Blocks.nodes()
+    |> Enum.flat_map(&at[&1])
+    |> Enum.uniq_by(&elem(&1, 0))
+    |> Enum.flat_map(&elem(&1, 1))
   end
 
   # Whether a use of a contract stands before the place where its method
@@ -897,10 +1068,10 @@ defmodule SdmapUml.Sequence do
 
   # The place where a method goes on, put before the steps so far (which
   # are in reverse order), unless a method that it calls goes on for it.
-  defp proceed(steps) do
+  defp proceed(steps, node) do
     if Enum.any?(steps, &proceed?(elem(&1, 2))),
       do: steps,
-      else: [{nil, false, [%{proceed: true}]} | steps]
+      else: [{List.wrap(node), false, [%{proceed: true}]} | steps]
   end
 
   # Whether the calls hold the place where code goes on.
@@ -910,6 +1081,8 @@ defmodule SdmapUml.Sequence do
       %{alternatives: calls} -> proceed?(calls)
       %{calls: calls} -> proceed?(calls)
       %{parallel: parts} -> parts |> parts() |> proceed?()
+      %{blocks: _} = blocks -> blocks |> in_order() |> proceed?()
+      %{unknown: calls} -> proceed?(calls)
       _ -> false
     end)
   end
@@ -1012,7 +1185,7 @@ defmodule SdmapUml.Sequence do
 
     case {Map.get(dispatches, {id, to}), called} do
       _ when prepared != nil ->
-        prepare(prepared, acc, count)
+        {[%{prepare: [prepared]} | acc], count + 1}
 
       # An abstract method that requests or publishes itself, such as
       # of a declarative client: its use is the call's, so it costs no
@@ -1028,16 +1201,6 @@ defmodule SdmapUml.Sequence do
         call(to, depth, path, by_id, graph, acc, count)
     end
   end
-
-  # A call that prepares a message joins the step of the call before it,
-  # if that prepares one too.
-  defp prepare(prepared, [%{prepare: before} | acc], count),
-    do: {[%{prepare: SdmapUml.Prepare.join(before, [prepared])} | acc], count}
-
-  defp prepare(_prepared, acc, count) when count >= @max_messages,
-    do: {acc, @max_messages + 1}
-
-  defp prepare(prepared, acc, count), do: {[%{prepare: [prepared]} | acc], count + 1}
 
   # One alternative for each method a dispatched call may reach: a call
   # of it, or the calls that the body of a lambda makes, which are not
@@ -1267,6 +1430,8 @@ defmodule SdmapUml.Sequence do
       %{step: true} = step, acc -> acc + framed_size(step)
       %{note: _}, acc -> acc
       %{parallel: parts}, acc -> acc + size(parts(parts))
+      %{blocks: _} = blocks, acc -> acc + size(in_order(blocks))
+      %{unknown: calls}, acc -> acc + size(calls)
       call, acc -> acc + 1 + size(call.calls) + framed_size(call)
     end)
   end
@@ -1291,7 +1456,7 @@ defmodule SdmapUml.Sequence do
           aspects() | nil
         ) :: String.t()
   def mermaid(
-        %{element: element, method: method} = entry,
+        %{element: element} = entry,
         depth,
         by_id,
         calls,
@@ -1301,8 +1466,32 @@ defmodule SdmapUml.Sequence do
         aspects \\ nil
       ) do
     graph = graph(element, calls, crossings, dispatches, builders, aspects)
-    graph = entry_graph(graph, entry)
-    {tree, cut?} = cut_tree(method, depth, by_id, graph)
+    entry |> fitting(depth, by_id, entry_graph(graph, entry)) |> elem(1)
+  end
+
+  # The tree of an entry and its text. Mermaid draws no text that is longer
+  # than `@max_text`, so such a one is written `dense/1`, and if that does
+  # not do, with fewer messages.
+  defp fitting(entry, depth, by_id, graph, max \\ @max_messages) do
+    {tree, text} = drawn(entry, depth, by_id, graph, max)
+    text = if byte_size(text) > @max_text, do: dense(text), else: text
+    size = byte_size(text)
+
+    if size > @max_text and max > 1,
+      do: fitting(entry, depth, by_id, graph, min(div(max * @max_text, size), div(max * 9, 10))),
+      else: {tree, text}
+  end
+
+  # The same diagram in fewer characters: parentheses need no code here.
+  defp dense(text) do
+    text
+    |> String.replace(~r/^ +/m, "")
+    |> String.replace("#40;", "(")
+    |> String.replace("#41;", ")")
+  end
+
+  defp drawn(%{element: element, method: method} = entry, depth, by_id, graph, max) do
+    {tree, cut?} = cut_tree(method, depth, by_id, graph, max)
     {entry_frames, runs} = entry_frames(entry, depth, by_id, graph)
     {tree, cut?} = if runs == :never, do: {[], false}, else: {tree, cut?}
     first = class_of(method, by_id)
@@ -1315,7 +1504,6 @@ defmodule SdmapUml.Sequence do
     lines =
       [
         "sequenceDiagram",
-        "  %% Calls in the order of the code: branches and loops are not shown.",
         "  participant p0 as #{label(lifeline(element))}"
       ] ++
         Enum.map(lifelines, &"  participant #{ids[&1]} as #{label(name_of(&1, by_id))}") ++
@@ -1335,7 +1523,7 @@ defmodule SdmapUml.Sequence do
           else: []
         )
 
-    lines |> Enum.reject(&(&1 == :proceed)) |> Enum.map_join(&(&1 <> "\n"))
+    {tree, lines |> Enum.reject(&(&1 == :proceed)) |> Enum.map_join(&(&1 <> "\n"))}
   end
 
   @doc """
@@ -1364,9 +1552,8 @@ defmodule SdmapUml.Sequence do
       ) do
     graph = graph(element, calls, crossings, dispatches, builders, aspects)
     graph = entry_graph(graph, entry)
-    {tree, _cut?} = cut_tree(method, depth, by_id, graph)
-    {entry_frames, runs} = entry_frames(entry, depth, by_id, graph)
-    tree = if runs == :never, do: [], else: tree
+    {tree, _text} = fitting(entry, depth, by_id, graph)
+    {entry_frames, _runs} = entry_frames(entry, depth, by_id, graph)
 
     [method | called([%{method: method, calls: tree, frames: entry_frames}])]
     |> Enum.reject(&(&1 == :proceed))
@@ -1436,6 +1623,12 @@ defmodule SdmapUml.Sequence do
       %{parallel: parts} ->
         parts |> parts() |> called()
 
+      %{blocks: _} = blocks ->
+        blocks |> in_order() |> called()
+
+      %{unknown: calls} ->
+        called(calls)
+
       %{proceed: true} ->
         [:proceed]
 
@@ -1480,6 +1673,19 @@ defmodule SdmapUml.Sequence do
       %{prepare: prepared} ->
         ["  Note over #{ids[from]}: #{label(SdmapUml.Prepare.label(prepared))}"]
 
+      %{note: :jumps} ->
+        ["  Note over #{ids[from]}: in the order of the code, without its branches"]
+
+      %{unknown: calls} ->
+        ["  opt condition unknown"] ++
+          Frames.indent(messages(calls, from, ids, by_id, arrow)) ++ ["  end"]
+
+      %{blocks: _} = blocks ->
+        block_lines(blocks, ids[from], &messages(&1, from, ids, by_id, arrow))
+
+      %{above: %Element{} = called} ->
+        ["  Note over #{ids[from]}: #{label(called_name(called, by_id) <> " as above")}"]
+
       %{note: note, for: calls} ->
         ["  Note over #{ids[from]}: #{label(note(note, Enum.flat_map(calls, &called_names/1)))}"]
 
@@ -1504,7 +1710,7 @@ defmodule SdmapUml.Sequence do
       %{contract: contract} = use ->
         arrow = if use.async, do: "-)", else: "->>"
         line = "  #{ids[from]}#{arrow}#{ids[contract.id]}: #{label(contract.name)}"
-        inner = [line | handled(use, contract, ids, by_id)]
+        inner = [line | above(use, ids[contract.id])] ++ handled(use, contract, ids, by_id)
         frame_lines(Map.get(use, :frames, []), ids[from], contract.id, ids, by_id, inner)
 
       call ->
@@ -1516,10 +1722,34 @@ defmodule SdmapUml.Sequence do
         inner =
           if call.recursion,
             do: [line, "  Note right of #{ids[to]}: recursion"],
-            else: [line | messages(call.calls, to, ids, by_id)]
+            else: [line | above(call, ids[to])] ++ messages(call.calls, to, ids, by_id)
 
         frame_lines(Map.get(call, :frames, []), ids[from], to, ids, by_id, inner)
     end)
+  end
+
+  defp above(%{above: true}, at), do: ["  Note right of #{at}: as above"]
+  defp above(_call, _at), do: []
+
+  # What stands in the blocks of a method: a call that it makes at several
+  # places at each of them, but what a long one does only at the first.
+  defp block_lines(%{blocks: blocks, at: at, of: method}, from, write) do
+    draw = fn {n, calls}, drawn ->
+      calls = if n in drawn, do: Enum.map(calls, &short/1), else: calls
+      {write.(calls), MapSet.put(drawn, n)}
+    end
+
+    at_node = &Enum.flat_map_reduce(at[&1], &2, draw)
+    blocks |> Frames.lines(method, from, MapSet.new(), at_node) |> elem(0)
+  end
+
+  defp short(call) do
+    case size([call]) > @repeated && call do
+      %{method: _} -> %{call | calls: []} |> Map.delete(:frames) |> Map.put(:above, true)
+      %{contract: _} -> %{call | calls: []} |> Map.delete(:frames) |> Map.put(:above, true)
+      %{alternatives: _} -> %{above: call.called}
+      _ -> call
+    end
   end
 
   defp part_lines(parts, write) do
@@ -1547,6 +1777,11 @@ defmodule SdmapUml.Sequence do
   defp called_names(%{called: called}), do: [called.name]
   defp called_names(%{method: method}), do: [method.name]
   defp called_names(%{contract: contract}), do: [contract.name]
+
+  defp called_names(%{blocks: _} = blocks),
+    do: blocks |> in_order() |> Enum.flat_map(&called_names/1)
+
+  defp called_names(%{unknown: calls}), do: Enum.flat_map(calls, &called_names/1)
   defp called_names(%{parallel: parts}), do: parts |> parts() |> Enum.flat_map(&called_names/1)
   defp called_names(_call), do: []
 
@@ -1687,6 +1922,12 @@ defmodule SdmapUml.Sequence do
 
       %{parallel: parts} ->
         parts |> parts() |> classes(by_id)
+
+      %{blocks: _} = blocks ->
+        blocks |> in_order() |> classes(by_id)
+
+      %{unknown: calls} ->
+        classes(calls, by_id)
 
       %{proceed: true} ->
         [:proceed]

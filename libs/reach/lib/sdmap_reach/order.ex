@@ -43,6 +43,16 @@ defmodule SdmapReach.Order do
 
   def calls(_flow), do: %{}
 
+  @doc "The last call of each line of `control_flow`: the one that uses the others."
+  @spec last_calls(map() | nil) :: %{integer() => non_neg_integer()}
+  def last_calls(%{"nodes" => nodes}) when is_list(nodes) do
+    for {%{"kind" => "call", "line" => line}, i} when is_integer(line) <- Enum.with_index(nodes),
+        into: %{},
+        do: {line, i}
+  end
+
+  def last_calls(_flow), do: %{}
+
   @doc """
   The first place (as `calls_to/2` counts) of each method that
   `control_flow` names, by its key, and whether the node `:call`s it, or

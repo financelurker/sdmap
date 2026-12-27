@@ -96,11 +96,13 @@ defmodule SdmapUml.SequenceParallelTest do
   end
 
   test "a loop starts several at once" do
-    back = [%{"from" => 2, "to" => 1}]
+    back = [%{"from" => 2, "to" => 1, "guard" => "true"}]
 
     assert drawn([lambda("a"), starts(1), waits([2]), call("b")], {[], []}, back) == [
              "par in parallel, several at once",
+             "loop at least once, while a condition holds",
              "p1-)p2: a",
+             "end",
              "end",
              "Note over p1: waits for a",
              "p1->>p2: b"

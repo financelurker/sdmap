@@ -48,14 +48,16 @@ Sequence diagrams are written once.
 After the UML diagrams comes a `sequenceDiagram` for each entry point of the
 map: each method that serves an HTTP endpoint or runs a scheduled job (in
 general: the method of an `exposes` or `handles` link). It shows the calls
-the method makes, from class to class, in the order of the code (the
-`order` attribute of `calls` links); branches and loops are not shown, and
-the text says so in a comment. The body of a lambda shows its calls in its
+the method makes, from class to class, in the blocks of its code: `opt` and
+`alt` for branches, `loop` for loops, `critical` with an `option` for each
+`catch`, and a note where a branch ends the method. A call stands at each
+place that makes it; what a longer one does is drawn at the first, and a
+note at the others says `as above`. The body of a lambda shows its calls in its
 place. A call of a method that others override or implement is an `alt`
 with a branch for each method that it can reach, as far as the map tells,
 else for each implementation. A call back into a method that is already being followed is marked as
-recursion. At most 500 messages per diagram; a note says when more were
-left out.
+recursion. At most 500 calls and 50,000 characters (what Mermaid draws) per
+diagram; a note says when more were left out.
 
 Cross-cutting behaviour (`intercepts` links, such as servlet filters,
 handler interceptors, transactions and aspects) frames the calls it

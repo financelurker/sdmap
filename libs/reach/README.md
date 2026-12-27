@@ -34,6 +34,7 @@ diagrams).
 | `SdmapReach.Origins.leading/2` | All that a graph leads to from some nodes |
 | `SdmapReach.Order.in_order/3` | The steps out of a method (its calls and what it uses) in the order of its code, as "The order within a method" says |
 | `SdmapReach.Order.calls_to/2` | The places in a method's code that call a method |
+| `SdmapReach.Order.last_calls/1` | The last call of each source line |
 | `SdmapReach.Order.calls/1` | These places for every method that a flow names |
 | `SdmapReach.Dominators.tree/2` | Which nodes of a graph lie on every way to a node |
 | `SdmapReach.Order.places/1` | The first place of each method that a flow names |
