@@ -254,6 +254,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An activity and a sequence show an application event at the call that
+  publishes it, also where other calls stand on the same line, and behind a
+  method of the application that publishes it (`outbox.publish(new
+  Shipped())`). Before, the event stood too early or only on the method.
 - A listener with a condition is shown as `(possible)`.
 - An activity shows where a `close()` of `try (…)` leads that fails after an
   exception, leaves out steps that never run also where they follow each

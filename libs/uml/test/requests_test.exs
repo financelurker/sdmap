@@ -102,6 +102,63 @@ defmodule SdmapUml.RequestsTest do
     assert placement.unplaced == []
   end
 
+  test "by nodes: the calls that the link names, whatever else stands on their line" do
+    a = operation("spring-events", "app", "app.Shipped")
+    b = operation("http", "audit", "POST /events")
+    publish = "org.events.Publisher#publishEvent(Ljava/lang/Object;)V"
+
+    m =
+      method("app.Pay#pay()V", [
+        call("org.lib.Builder#builder()Lorg/lib/Builder;", 9),
+        call(publish, 9),
+        call(publish, 9),
+        call("org.web.RestTemplate#postForObject()Ljava/lang/Object;", 12)
+      ])
+
+    links = [
+      Link.new("publishes", m.id, a.id, %{"lines" => [9], "nodes" => [1, 2]}),
+      Link.new("requests", m.id, b.id, %{"lines" => [9, 12]})
+    ]
+
+    placement = Requests.place(m, Requests.index([a, b, m], links))
+    assert placed(placement) == %{0 => [b.id], 1 => [a.id], 2 => [a.id], 3 => [b.id]}
+    assert {placement.behind, placement.joined, placement.unplaced} == {%{}, %{}, []}
+  end
+
+  test "by nodes: a request stands behind the call of a method of the application" do
+    event = operation("spring-events", "app", "app.Shipped")
+    publish = element("function", "app.Outbox#publish(Ljava/lang/Object;)V")
+
+    m =
+      method("app.Pay#pay()V", [
+        call("org.lib.Ids#next()Ljava/lang/String;", 9),
+        call(publish.key, 9)
+      ])
+
+    link = Link.new("publishes", m.id, event.id, %{"lines" => [9], "nodes" => [1]})
+    pkg = element("namespace", "app")
+    placement = Requests.place(m, Requests.index([event, publish, m, pkg], [link]))
+    assert placement == %{calls: %{}, behind: %{1 => [link]}, joined: %{}, unplaced: []}
+  end
+
+  test "by nodes: a request stands behind the call that runs a function, once" do
+    event = operation("spring-events", "app", "app.Shipped")
+    each = "java.util.List#forEach(Ljava/util/function/Consumer;)V"
+    publish = "org.events.Publisher#publishEvent(Ljava/lang/Object;)V"
+
+    m =
+      method("app.Pay#pay()V", [
+        Map.put(call(publish, 9), "lambda", true),
+        Map.put(call(each, 9), "from", [%{"node" => 0}])
+      ])
+
+    for nodes <- [[0], [1], [0, 1]] do
+      link = Link.new("publishes", m.id, event.id, %{"nodes" => nodes})
+      placement = Requests.place(m, Requests.index([event, m], [link]))
+      assert placement == %{calls: %{}, behind: %{1 => [link]}, joined: %{}, unplaced: []}
+    end
+  end
+
   test "two contracts on one line go to the same call; without evidence a link stays unplaced" do
     a = operation("http", "payments", "POST /charges")
     b = operation("http", "audit", "POST /events")

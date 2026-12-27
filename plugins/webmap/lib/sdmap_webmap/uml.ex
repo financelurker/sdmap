@@ -1130,7 +1130,7 @@ defmodule SdmapWebmap.Uml do
     method = env.by_id[from]
     placement = SdmapUml.Requests.place(method, env.requests)
 
-    if placement.calls == %{},
+    if placement.calls == %{} and placement.behind == %{},
       do: visible_calls(from, env, [from]),
       else: flow_calls(method, placement, env)
   end
@@ -1148,8 +1148,9 @@ defmodule SdmapWebmap.Uml do
 
     for {node, i} <- Enum.with_index(flow["nodes"]),
         key = if(node["kind"] == "call", do: node["method"]),
-        key != nil or is_map_key(at_steps, i) do
+        key != nil or is_map_key(at_steps, i) or is_map_key(placement.behind, i) do
       calls = if key, do: placed_call(key, i, method, placement, env), else: []
+      calls = calls ++ behind(placement.behind[i])
       calls = at_step(at_steps[i], node, calls) ++ proceed(i == proceeds, method.id)
       {at, _how} = places[key] || {i, nil}
       starts? = Concurrent.starts?(concurrent, key) or async?(env.by_key[key], method, env)
@@ -1190,6 +1191,9 @@ defmodule SdmapWebmap.Uml do
 
   defp placed_call(key, i, method, placement, env),
     do: flow_call(key, placement.calls[i], {method.id, i}, env)
+
+  defp behind(nil), do: []
+  defp behind(links), do: [{:request, links}]
 
   # The calls of a step in the frames of what intercepts it.
   defp at_step(links, _node, calls) when links in [nil, []], do: calls
@@ -1516,7 +1520,7 @@ defmodule SdmapWebmap.Uml do
   defp lambda_calls(lambda, env, seen) do
     placement = SdmapUml.Requests.place(lambda, env.requests)
 
-    if placement.calls == %{},
+    if placement.calls == %{} and placement.behind == %{},
       do: visible_calls(lambda.id, env, seen),
       else: flow_calls(lambda, placement, env)
   end

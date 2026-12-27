@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Order.runs/1` gives the place of each lambda of a flow, in one
+  pass.
 - `SdmapReach.Blocks` splits the control flow of a method into the nested
   blocks that a sequence diagram draws: branches, loops, `try` with its
   handlers, and where a way ends. `SdmapReach.Condition` holds under which
