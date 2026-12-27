@@ -69,6 +69,10 @@ defmodule SdmapJavaArchive.ControlFlow do
     * `"thrown"`, if any: the `"value"` that each `throw` (its number is
       `"node"`) throws, where the data flow proves it. It is for
       `SdmapJavaArchive.Endings`, which leads a throw to its handlers;
+    * `"tested"`, if any: the decisions (`"node"`) on `instanceof` of an
+      object that the method creates (`"created"`), with the `"class"` that
+      they test and the guard of the way where it is one (`"yes"`), for
+      `SdmapJavaArchive.Endings` too;
     * `"regions"`: the protected ranges of the exception table, as UML
       interruptible regions: the `"nodes"` in the range, the `"handler"`
       node where the handler starts, and the `"exception"` it catches
@@ -915,6 +919,7 @@ defmodule SdmapJavaArchive.ControlFlow do
     |> with_static(ctx.uses, node_index(nodes))
     |> with_statics(flow[:class], ctx)
     |> with_thrown(nodes, ctx.uses)
+    |> with_tested(nodes, ctx)
     |> with_cleanups(nodes, cleanups)
   end
 
@@ -1057,6 +1062,27 @@ defmodule SdmapJavaArchive.ControlFlow do
   end
 
   defp foreign([_ | rest], class), do: foreign(rest, class)
+
+  defp with_tested(graph, nodes, ctx) do
+    tests =
+      for b <- Tuple.to_list(ctx.blocks),
+          {pc, {:if, :zero, rel, _}} <- [List.last(b.instrs)],
+          {at, {:instanceof, class}} when class != nil <- [Enum.at(b.instrs, -2)],
+          %{returns: value} <- [ctx.uses[at]],
+          into: %{},
+          do: {pc, {value, class, if(rel == :eq, do: "true", else: "false")}}
+
+    index = if tests == %{}, do: %{}, else: node_index(nodes)
+
+    tested =
+      for {{pc, %{"kind" => "decision"}}, i} when is_map_key(tests, pc) <- Enum.with_index(nodes),
+          {value, class, yes} = tests[pc],
+          %{"node" => n} <- [value(value, index)],
+          {_, %{"kind" => "create", "class" => created}} <- [Enum.at(nodes, n)],
+          do: %{"node" => i, "created" => created, "class" => class, "yes" => yes}
+
+    if tested == [], do: graph, else: Map.put(graph, "tested", tested)
+  end
 
   # What the throws throw, where the data flow knows it.
   defp with_thrown(graph, nodes, uses) do

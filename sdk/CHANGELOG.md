@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSdk.ControlFlow`: which nodes of a `control_flow` never run
+  (`unreached/1`), which would not even if an aspect caught the exception
+  of a call (`never/1`), and which may (`nodes/1`).
 - An output may implement `update_sources/3`: it gives the files that change
   when only the snapshots of the sources are new, and SDMap keeps the
   others. Outputs without it are rendered whole, as before.

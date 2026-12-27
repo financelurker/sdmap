@@ -615,6 +615,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The specification says which nodes of a `control_flow` have no edges, and
+  when the `jar` analyzer shows a lambda as possible. The schemas do not
+  change.
 - A `control_flow` may say which nodes are copies of the same code in the
   source (`cleanups`), such as a `finally` block. An optional field: maps
   without it stay valid.

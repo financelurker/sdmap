@@ -1318,6 +1318,21 @@ defmodule SdmapJar.AnalyzerTest do
       assert later("rejected") == [true, false]
     end
 
+    test "what the method shows not to run is only possible" do
+      assert later("given") == [true, false, true, true, true]
+      assert later("maybeGiven") == [false, false, false, false]
+      assert later("ifFilled") == [true, false, false]
+      assert later("byName") == [true, false, false]
+      assert later("cancelled") == [true, false]
+      assert later("afterEnd") == [false, true]
+      assert later("neverEnded") == [true, :never]
+    end
+
+    test "an object of the source that only counts what it keeps runs nothing" do
+      assert later("onlyCounted") == [true]
+      assert later("countedAndRun") == [false]
+    end
+
     test "an executor of the source that drops its tasks runs none" do
       assert [:never, :never, :never | _] = later("dropped")
     end

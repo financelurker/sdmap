@@ -210,6 +210,36 @@ class Texts extends Base {
         send(text);
     }
 
+    private void stop() {
+        throw new IllegalStateException();
+    }
+
+    void stopped() {
+        send("runs");
+        stop();
+        send("behind a throw");
+    }
+
+    void otherCatch() {
+        try {
+            throw new IllegalStateException();
+        } catch (IllegalArgumentException e) {
+            send("never runs");
+        } catch (IllegalStateException e) {
+            send("caught it");
+        }
+    }
+
+    static void otherCatchPrint() {
+        try {
+            throw new IllegalStateException();
+        } catch (IllegalArgumentException e) {
+            System.out.println("never printed");
+        } catch (IllegalStateException e) {
+            System.out.println("printed");
+        }
+    }
+
     interface Port {
         void go(String text);
 

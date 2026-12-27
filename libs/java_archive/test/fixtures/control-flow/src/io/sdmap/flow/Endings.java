@@ -166,4 +166,81 @@ class Endings {
       }
     }
   }
+
+  static class Checked extends Own {
+    Checked(String text) {
+      if (text.isEmpty()) throw new UnsupportedOperationException();
+    }
+  }
+
+  void otherType() {
+    try {
+      throw new Own();
+    } catch (IllegalArgumentException e) {
+      a();
+    } catch (Own e) {
+      b();
+    }
+  }
+
+  void whileCreated() {
+    try {
+      throw new Checked("");
+    } catch (UnsupportedOperationException e) {
+      a();
+    } catch (Own e) {
+      b();
+    }
+  }
+
+  void byCode(String text) {
+    try {
+      if (text.isEmpty()) throw new Own();
+    } catch (NullPointerException e) {
+      a();
+    } catch (Own e) {
+      b();
+    }
+  }
+
+  void parsed(String text) {
+    try {
+      new java.net.URI(text);
+    } catch (java.net.URISyntaxException e) {
+      a();
+    }
+  }
+
+  void shadowed() {
+    try {
+      a();
+    } catch (RuntimeException e) {
+      b();
+    } catch (Error e) {
+      c();
+    }
+  }
+
+  void given(int number) {
+    use(number, number());
+  }
+
+  int number() {
+    throw new Own();
+  }
+
+  void use(int a, int b) {}
+
+  void instance() {
+    Object base = new Sub();
+    if (base instanceof Base) a();
+    else b();
+    if (base instanceof Runnable) b();
+    c();
+  }
+
+  void anyInstance(Object base) {
+    if (base instanceof Base) a();
+    else b();
+  }
 }

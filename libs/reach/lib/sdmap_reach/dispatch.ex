@@ -73,7 +73,7 @@ defmodule SdmapReach.Dispatch do
   of their method.
   """
 
-  alias SdmapSdk.Element
+  alias SdmapSdk.{ControlFlow, Element}
 
   # A method or constructor with more callers is not followed.
   @max_callers 16
@@ -614,10 +614,10 @@ defmodule SdmapReach.Dispatch do
   @spec reached(t(), [Element.t()]) :: %{{String.t(), String.t()} => [String.t()]}
   def reached(index, elements) do
     calls =
-      for %Element{type: "function", attributes: %{"control_flow" => %{"nodes" => nodes} = flow}} =
+      for %Element{type: "function", attributes: %{"control_flow" => %{"nodes" => _} = flow}} =
             caller <- elements,
           flow["truncated"] != true,
-          {to, groups} <- places(index, caller, nodes),
+          {to, groups} <- places(index, caller, ControlFlow.nodes(flow)),
           0 not in groups,
           do: {{caller.id, to}, groups |> Enum.uniq() |> Enum.sort()}
 

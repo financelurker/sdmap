@@ -42,7 +42,7 @@ defmodule SdmapJavaFlow.Texts do
 
   alias SdmapJavaArchive.{Addresses, ClassFile, TextFlow}
   alias SdmapJavaFlow.Classes
-  alias SdmapSdk.Element
+  alias SdmapSdk.{ControlFlow, Element}
 
   @max_texts 1_000
   @max_places 2_500
@@ -106,7 +106,9 @@ defmodule SdmapJavaFlow.Texts do
       with %{calls: calls} <- flow(ctx, method),
            do: Map.new(calls, &{{&1.call, &1.occurrence}, &1})
 
-    for site <- sites do
+    never = unreached(method)
+
+    for site <- sites, not is_map_key(never, {site.call, site.occurrence}) do
       case calls && calls[{site.call, site.occurrence}] do
         nil ->
           site
@@ -574,14 +576,49 @@ defmodule SdmapJavaFlow.Texts do
   end
 
   # The calls and lambdas of a method by what they name.
-  defp sites_of(ctx, method),
-    do: cached(ctx, {:sites, method.id}, fn -> by_signature(flow(ctx, method)) end)
-
-  defp by_signature(%{calls: calls, lambdas: lambdas}) do
-    Enum.group_by(calls ++ lambdas, fn %{call: {_, name, descriptor}} -> name <> descriptor end)
+  defp sites_of(ctx, method) do
+    cached(ctx, {:sites, method.id}, fn ->
+      ctx
+      |> flow(method)
+      |> running(unreached(method))
+      |> Enum.group_by(fn %{call: {_, name, descriptor}} -> name <> descriptor end)
+    end)
   end
 
-  defp by_signature(_flow), do: %{}
+  defp running(nil, _never), do: []
+
+  defp running(%{calls: calls, lambdas: lambdas}, never),
+    do: Enum.reject(calls, &is_map_key(never, {&1.call, &1.occurrence})) ++ lambdas
+
+  # The calls of a method that never run, as the bytecode names and counts
+  # them.
+  defp unreached(method) do
+    flow = method.attributes["control_flow"]
+    never = ControlFlow.never(flow)
+
+    if Enum.empty?(never) do
+      %{}
+    else
+      calls =
+        for {%{"method" => key} = node, i} when is_binary(key) <- Enum.with_index(flow["nodes"]),
+            node["lambda"] == nil,
+            do: {named(node, key), i}
+
+      for {call, places} <- Enum.group_by(calls, &elem(&1, 0), &elem(&1, 1)),
+          {i, n} <- Enum.with_index(places),
+          i in never,
+          into: %{},
+          do: {{call, n}, true}
+    end
+  end
+
+  # What the bytecode calls: a node names the method where it is declared,
+  # and as `receiver` the class that it is called on.
+  defp named(node, key) do
+    [owner, signature] = String.split(key, "#", parts: 2)
+    [name, arguments] = String.split(signature, "(", parts: 2)
+    {node["receiver"] || owner, name, "(" <> arguments}
+  end
 
   # The line of a call, or of a lambda (no `occurrence`), as the control
   # flow of the method has it. A node names the method where it is

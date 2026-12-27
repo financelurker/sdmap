@@ -109,6 +109,12 @@ defmodule SdmapReach.PassingTest do
     assert found("x.Service", [save(either)]) == :mixed
   end
 
+  test "a call that never runs does not count" do
+    nodes = [%{"kind" => "initial"}, save(held("self")), save(@this)]
+    flow = %{"nodes" => nodes, "edges" => [%{"from" => 0, "to" => 1}], "regions" => []}
+    assert found("x.Service", nodes, %{"control_flow" => flow}) == :outside
+  end
+
   test "a field and a parameter hold what the code hands them" do
     assert found("x.Service", [save(held("made"))]) == :inside
 

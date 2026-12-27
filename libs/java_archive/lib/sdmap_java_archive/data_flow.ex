@@ -332,6 +332,12 @@ defmodule SdmapJavaArchive.DataFlow do
     {%{s | stack: []}, Map.put(u, pc, %{returns: given(value)})}
   end
 
+  # A test of the type, filed like a return of what it tests.
+  defp step(:instanceof, pc, s, u) do
+    {value, s} = pop(s)
+    {push(s, computed([value])), Map.put(u, pc, %{returns: given(value)})}
+  end
+
   defp step({:goto, _}, _pc, s, u), do: {s, u}
   defp step(_other, _pc, s, u), do: {forget(s), u}
 

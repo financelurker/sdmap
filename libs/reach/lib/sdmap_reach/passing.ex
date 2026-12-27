@@ -24,7 +24,7 @@ defmodule SdmapReach.Passing do
 
   alias SdmapReach.Dispatch
   alias SdmapSdk.Aspect.Index
-  alias SdmapSdk.{Element, Link}
+  alias SdmapSdk.{ControlFlow, Element, Link}
 
   @typedoc """
   On which object the places of a call are made: all on one without a
@@ -104,8 +104,8 @@ defmodule SdmapReach.Passing do
     end)
   end
 
-  defp flow(%Element{attributes: %{"control_flow" => %{"nodes" => nodes} = flow}}),
-    do: if(flow["truncated"] == true, do: [], else: nodes)
+  defp flow(%Element{attributes: %{"control_flow" => %{"nodes" => _} = flow}}),
+    do: if(flow["truncated"] == true, do: [], else: ControlFlow.nodes(flow))
 
   defp flow(_method), do: []
 

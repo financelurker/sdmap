@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SdmapJavaArchive.Endings` drops a handler that nothing in its region
+  leads to, such as `catch (IllegalArgumentException e)` around nothing but
+  `throw new IllegalStateException()`, and the way of an `instanceof` that
+  an object created in the method does not go.
+- `SdmapJavaArchive.Later.only_on/2` tells which functions run only if an
+  `Optional`, a map or an argument has a value, or none.
 - `SdmapJavaArchive.Fields.mark/1` tells which field a read means where a
   class below hides it with one of the same name: `((Base) order).port` and
   `super.port`.

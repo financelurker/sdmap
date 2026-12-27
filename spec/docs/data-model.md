@@ -299,10 +299,13 @@ activity diagram. It holds:
   its exception, the innermost first, up to the one that surely does, and
   none if nothing in the method catches it; without these edges, an
   analyzer does not tell. A call that ends the program (`System.exit`) or
-  never comes back leads to `final`. The nodes that nothing reaches behind a
-  call that never returns stay, without edges, so that the n-th call of a
-  method in the code is its n-th node; an output leaves them out, and
-  calls made only there have no links.
+  never comes back leads to `final`. The nodes that nothing reaches stay,
+  without edges, so that the n-th call of a method in the code is its n-th
+  node; an output leaves them out, and calls made only there have no links.
+  Such nodes lie behind a call that never returns, in the handler of an
+  exception that nothing in its region throws, or on the way of a decision
+  that an object created in the method does not go (`instanceof`); this
+  decision then has one way left.
 - `regions`: the protected ranges of the code, as interruptible regions:
   the `nodes` in the range (sorted), the node `handler` where its exception
   handler starts, and the `exception` class it catches, or `any` for a
@@ -1527,7 +1530,10 @@ later. The code of a `Thread` that the method never starts, of a
 `FutureTask` that it never runs, in a queue that it never reads, or behind a
 `CompletableFuture` that nothing completes has no link. Code that runs only
 after a failure (`exceptionally(…)`, a `RejectedExecutionHandler`) is
-possible.
+possible, and so is code that the method shows not to run: for the missing
+value of an `Optional` that has one, for a key that it never puts into a
+map, of a task that it cancels or hands to an executor after its
+`shutdown()`, or in an object of which it only asks the size.
 
 Some code runs a lambda later than the call that gets it: `map` of a
 stream runs nothing before a call such as `toList` reads the stream. If the

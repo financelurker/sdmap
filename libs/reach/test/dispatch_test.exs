@@ -1057,6 +1057,12 @@ defmodule SdmapReach.DispatchTest do
 
     assert length(reached.(both, [mail])[{m.run.id, m.send.id}]) == 5
 
+    # A place that never runs reaches nothing.
+    nodes = both.attributes["control_flow"]["nodes"]
+    edges = for i <- 1..(length(nodes) - 2)//1, do: %{"from" => i - 1, "to" => i}
+    never = put_in(both.attributes["control_flow"], %{"nodes" => nodes, "edges" => edges})
+    assert reached.(never, [mail]) == found
+
     # Not known: a truncated control flow, no node that makes the call, a
     # place without targets (a method that the map has no code for).
     cut = put_in(m.run.attributes["control_flow"]["truncated"], true).run

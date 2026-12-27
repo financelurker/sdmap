@@ -267,6 +267,39 @@ defmodule SdmapJavaArchive.Hierarchy do
     %{hierarchy | classes: classes, methods: Map.merge(hierarchy.methods, Map.new(added))}
   end
 
+  @doc """
+  Whether an object of exactly the class is an instance of the type:
+  `:maybe` where the classes known do not tell.
+  """
+  @spec instance?(t(), String.t(), String.t()) :: :yes | :no | :maybe
+  def instance?(hierarchy, class, type) do
+    above = above(hierarchy, [class], %{})
+
+    cond do
+      type in above or type == "java.lang.Object" -> :yes
+      # No library extends a class of the artifact.
+      is_map_key(hierarchy.classes, type) and not is_map_key(hierarchy.external, type) -> :no
+      Enum.all?(above, &(&1 == "java.lang.Object" or is_map_key(hierarchy.classes, &1))) -> :no
+      true -> :maybe
+    end
+  end
+
+  defp above(_hierarchy, [], seen), do: Map.keys(seen)
+
+  defp above(hierarchy, [type | rest], seen) do
+    if is_map_key(seen, type) do
+      above(hierarchy, rest, seen)
+    else
+      more =
+        case hierarchy.classes[type] do
+          nil -> []
+          class -> List.wrap(class.super) ++ class.interfaces
+        end
+
+      above(hierarchy, more ++ rest, Map.put(seen, type, true))
+    end
+  end
+
   @doc "The external types (see `new/2`), each with its kind: class or interface."
   @spec external(t()) :: %{String.t() => String.t()}
   def external(hierarchy), do: hierarchy.external

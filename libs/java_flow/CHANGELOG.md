@@ -72,3 +72,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returns. Moved from the Spring analyzer, which used it for the events of
   `publishEvent` only, so that every analyzer of Java code can use it.
 - `SdmapJavaFlow.Classes`: classes with their super types and methods.
+
+### Fixed
+
+- Calls that never run, such as those in a `catch` that nothing throws to,
+  give no texts and no objects. Those behind a call that always throws do,
+  as an aspect may catch its exception.

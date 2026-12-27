@@ -7,7 +7,7 @@ defmodule SdmapJavaFlow.TextsTest do
 
   import StreamData, only: [shuffle: 1]
 
-  alias SdmapJavaArchive.{Addresses, ClassFile, Zip}
+  alias SdmapJavaArchive.{Addresses, ClassFile, Endings, Hierarchy, Zip}
   alias SdmapJavaFlow.{Classes, Texts}
   alias SdmapSdk.Element
 
@@ -27,7 +27,16 @@ defmodule SdmapJavaFlow.TextsTest do
         {class, parsed}
       end
 
-    %{classes: classes}
+    {bytes, parsed} = Enum.unzip(classes)
+    %{classes: Enum.zip(bytes, ended(parsed))}
+  end
+
+  # The classes with the calls that never run, as the `jar` analyzer gives
+  # them.
+  defp ended(classes) do
+    hierarchy = Hierarchy.new(classes)
+    refs = for c <- classes, m <- c.methods, {ref, _kind} <- m.invocations, uniq: true, do: ref
+    Endings.apply(classes, Map.new(refs, &{&1, Hierarchy.resolve(hierarchy, &1)}), hierarchy)
   end
 
   defp key({class, name, descriptor}), do: "#{class}##{name}#{descriptor}"
@@ -139,6 +148,19 @@ defmodule SdmapJavaFlow.TextsTest do
     code
     |> printed(1, "io.sdmap.texts.Deep#print(")
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  test "a call that never runs has no text", %{classes: classes} do
+    {ctx, methods} = code = context(classes)
+    texts = for {_, text, _} <- printed(code), do: text
+    assert "caught it" in texts
+    refute "never runs" in texts
+    # An aspect around stop() may catch what it throws.
+    assert "behind a throw" in texts
+
+    [{m, print}] = for {_, e} = found <- methods, e.key =~ "#otherCatchPrint(", do: found
+    assert [_, _] = m.addresses
+    assert [%{occurrence: 1}] = Texts.sites(ctx, print, m)
   end
 
   test "a text belongs to the method that decides it, at its call", %{classes: classes} do

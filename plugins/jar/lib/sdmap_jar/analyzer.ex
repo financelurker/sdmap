@@ -1353,7 +1353,7 @@ defmodule SdmapJar.Analyzer do
   defp without_helpers(nil), do: nil
 
   defp without_helpers(flow),
-    do: Map.drop(flow, ["replaced", "static_writes", "statics", "thrown"])
+    do: Map.drop(flow, ["replaced", "static_writes", "statics", "tested", "thrown"])
 
   defp resolve_node(%{"kind" => "call", "method" => key} = node, resolved, dispatched) do
     target = resolved_key(key, resolved)
