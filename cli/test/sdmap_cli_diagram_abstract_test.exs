@@ -227,6 +227,17 @@ defmodule SdmapCli.Diagram.AbstractTest do
     assert text =~ "    p4->>p5: message\n"
   end
 
+  test "the message to a listener that may not receive it says so" do
+    {elements, links, owner} = shop()
+
+    links =
+      for l <- links do
+        if l.type == "listens", do: %{l | attributes: %{"heuristic" => true}}, else: l
+      end
+
+    assert diagram(elements, links, owner) =~ "    p4-)p5: message #40;possible#41;\n"
+  end
+
   test "a use in parallel stands beside the others, up to where the method waits" do
     {elements, links, owner} = shop()
 

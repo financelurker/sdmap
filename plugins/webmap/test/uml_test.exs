@@ -692,22 +692,27 @@ defmodule SdmapWebmap.UmlTest do
 
     others = Enum.reject(base.elements, &(&1.id == run.id))
 
-    files =
-      files(%{
-        base
-        | elements:
-            Enum.sort_by([run, stub, y, handler, contract, basket, reply | others], & &1.id),
-          links: Enum.sort_by(links ++ base.links, &Link.sort_key/1)
-      })
+    built = fn links ->
+      files =
+        files(%{
+          base
+          | elements:
+              Enum.sort_by([run, stub, y, handler, contract, basket, reply | others], & &1.id),
+            links: Enum.sort_by(links ++ base.links, &Link.sort_key/1)
+        })
 
-    elements =
-      for {"uml/" <> _, content} <- files,
-          {f, [_ | _] = args} = call(content),
-          f in ["map", "diagram"],
-          reduce: %{} do
-        acc -> Map.merge(acc, List.last(args)["elements"] || %{})
-      end
+      elements =
+        for {"uml/" <> _, content} <- files,
+            {f, [_ | _] = args} = call(content),
+            f in ["map", "diagram"],
+            reduce: %{} do
+          acc -> Map.merge(acc, List.last(args)["elements"] || %{})
+        end
 
+      {files, elements}
+    end
+
+    {files, elements} = built.(links)
     {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
     number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
 
@@ -721,6 +726,14 @@ defmodule SdmapWebmap.UmlTest do
              ],
              [number.(y), number.(b)]
            ]
+
+    # A listener that may not receive the message is marked.
+    listens = Link.new("listens", handler.id, contract.id, %{"heuristic" => true})
+
+    {_files, elements} =
+      built.([listens | Enum.reject(links, &(&1.type == "exposes" and &1.from == handler.id))])
+
+    assert [["request", _, _, [_], [true]], _] = elements["#{number.(run)}"]["calls"]
   end
 
   test "a dispatched call of an extension point lists the methods it may reach" do

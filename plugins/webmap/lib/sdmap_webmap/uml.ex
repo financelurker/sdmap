@@ -1017,7 +1017,9 @@ defmodule SdmapWebmap.Uml do
   # lists its calls in the order of its control flow, each such call as
   # ["request", technology and contract with the messages it sends (and
   # "(heuristic)" for links found by a heuristic), the messages it
-  # receives, [the shown methods that handle it, each as a call]]. A
+  # receives, [the shown methods that handle it, each as a call], and
+  # where one of them may not get it, which (`true`), unless the message
+  # says so]. A
   # getter or setter of a class that no component represents (such as a
   # message) stays on the caller's lifeline.
   #
@@ -1324,28 +1326,29 @@ defmodule SdmapWebmap.Uml do
     do: [["prepare", SdmapUml.Prepare.label(prepared)]]
 
   defp call_json({:request, links}, env, beans) do
+    heuristic? = Enum.all?(links, &(&1.attributes["heuristic"] == true))
     contracts = for l <- links, c = env.by_id[l.to], c != nil, uniq: true, do: c
 
     sent = Enum.flat_map(contracts, &(get_in(env.messages, [&1.id, :in]) || []))
     received = Enum.flat_map(contracts, &(get_in(env.messages, [&1.id, :out]) || []))
 
     handlers =
-      for {h, _possible} <- SdmapUml.Requests.handlers(links, env.requests),
+      for {h, possible} <- SdmapUml.Requests.handlers(links, env.requests),
           Map.has_key?(env.numbers, h.id),
           c <- call_json(h.id, env, beans),
-          do: c
+          do: {c, possible}
+
+    possible = Enum.map(handlers, &elem(&1, 1))
+    handlers = Enum.map(handlers, &elem(&1, 0))
 
     [
       [
         "request",
         request_label(contracts, sent) <>
-          if(Enum.all?(links, &(&1.attributes["heuristic"] == true)),
-            do: " (heuristic)",
-            else: ""
-          ),
+          if(heuristic?, do: " (heuristic)", else: ""),
         received |> Enum.uniq() |> Enum.join(", "),
         handlers
-      ]
+      ] ++ if(true in possible and not heuristic?, do: [possible], else: [])
     ]
   end
 

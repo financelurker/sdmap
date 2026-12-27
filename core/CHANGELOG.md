@@ -177,6 +177,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `query impact` of a method marks the effects of code that intercepts it
+  as possible where they are, as it does from an endpoint: those of an
+  exception handler or of an aspect with a condition were shown as sure.
+  Of a method that code round it may keep from running, its own effects
+  are possible.
+- An aspect of a method that a call may run is as possible as the method,
+  unless it surely intercepts whatever the call may run. It was sure.
+- What a listener does that may not receive an event, such as one with
+  `@Profile`, is possible in `query impact` and `query path`.
 - `SdmapCore.Query.impact/4` names the entries that trigger code which
   intercepts places as its effects do: also those of a callback of stored
   data and of an interceptor of a client, which were missing, and for a

@@ -341,7 +341,7 @@ defmodule SdmapCli.Diagram.Abstract do
         framed(
           listener,
           channel,
-          [message(channel, to, listen_arrow(listener), "message") | inner],
+          [message(channel, to, listen_arrow(listener), received(listener)) | inner],
           state
         )
       end)
@@ -361,6 +361,12 @@ defmodule SdmapCli.Diagram.Abstract do
   # on its `listens` link) gets a synchronous message.
   defp listen_arrow(%{link: %{attributes: %{"synchronous" => true}}}), do: "->>"
   defp listen_arrow(_listener), do: "-)"
+
+  # As in the diagrams of `SdmapUml.Sequence`.
+  defp received(%{link: link}),
+    do:
+      "message" <>
+        SdmapUml.Aspects.mark(if(SdmapReach.unsure?(link), do: :possible, else: :always))
 
   @verbs %{"reads" => "read", "writes" => "write", "requires" => "require"}
 

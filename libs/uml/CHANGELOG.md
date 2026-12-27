@@ -64,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Sequence diagrams mark the message to a listener that may not receive it
+  as `(possible)`, such as one with `@Profile`.
 - A class whose name ends with `$`, such as the object of a Scala class, is
   named `Order$` in every diagram, not `Order.`, and its constructor has a
   name.

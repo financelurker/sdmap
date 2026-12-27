@@ -152,7 +152,9 @@ defmodule SdmapJavaFlow.Constraints do
   @spec rejects?(t(), Element.t()) :: boolean()
   def rejects?(index, check), do: check.key in index.rejecting
 
-  defp rejects?(check) do
+  @doc "Whether each way through a method ends with `false`."
+  @spec rejects?(Element.t()) :: boolean()
+  def rejects?(check) do
     returns =
       for %{"kind" => "return"} = n <- get_in(check.attributes, ["control_flow", "nodes"]) || [],
           do: n["value"]

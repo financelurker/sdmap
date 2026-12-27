@@ -28,7 +28,8 @@ defmodule SdmapSpring.WebAspects do
       `afterCompletion` `after` each endpoint of Spring MVC whose path
       within the dispatcher servlet matches (without include patterns:
       every one, `binding: global`). An endpoint that an exclude pattern
-      covers gets no link.
+      covers gets no link. A `preHandle` that always returns `false` has
+      `proceeds: never`.
     * **Controller advice** (`@ControllerAdvice`, `@RestControllerAdvice`):
       each `@ExceptionHandler` method runs `after_throwing` the handler
       methods of the controllers in its scope (`basePackages`, `value`,
@@ -569,7 +570,8 @@ defmodule SdmapSpring.WebAspects do
               stage: "dispatch",
               pattern: pattern,
               order: r.order,
-              heuristic: heuristic or r.conditional
+              heuristic: heuristic or r.conditional,
+              proceeds: if(phase == "before" and Constraints.rejects?(from), do: "never")
             )
 
     {links, for({{:error, d}, _} <- found, do: d)}

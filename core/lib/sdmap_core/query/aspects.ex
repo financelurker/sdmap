@@ -176,8 +176,25 @@ defmodule SdmapCore.Query.Aspects do
   end
 
   @doc """
+  The ids of the code that surely runs whichever of `steps`, the ways that
+  one link from `from` may lead, is taken: what surely intercepts them all.
+  """
+  @spec everywhere([step()], Element.t(), access()) :: MapSet.t(String.t())
+  def everywhere(steps, from, access) do
+    steps
+    |> Enum.map(fn {link, target, _} ->
+      {links, _place} =
+        if target, do: Resolver.runs(interceptors(link, target, from, access)), else: {[], nil}
+
+      for {l, :always} <- links, into: MapSet.new(), do: l.from
+    end)
+    |> Enum.reduce(&MapSet.intersection/2)
+  end
+
+  @doc """
   The method `target` as a step of its own, with the code that intercepts
-  it when it is called from outside, as in `nested/4`.
+  it when it is called from outside, as in `nested/4`. Where such a call
+  never gets to it, it is possible: one from within its class may.
   """
   @spec entered(Element.t(), access()) :: [tree()]
   def entered(target, access) do
@@ -188,7 +205,8 @@ defmodule SdmapCore.Query.Aspects do
         do: access |> resolve(target.id) |> SdmapReach.Passing.through(nil, nil, target.parent),
         else: []
 
-    {first, _place, later} = framed({link, target, false}, links, access)
+    {first, {link, _, _}, later} = framed({link, target, false}, links, access)
+    link = if runs(link) == :never, do: marked(link, :possible), else: link
     enclosed([{link, target, false, []}], first, later)
   end
 

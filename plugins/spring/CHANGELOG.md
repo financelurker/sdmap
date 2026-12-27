@@ -948,6 +948,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A handler interceptor whose `preHandle` always returns `false` has
+  `proceeds: never`: the handler behind it never runs.
 - An aspect that `META-INF/aop.xml` names no longer gets the warning that
   `@Aspect` is not switched on.
 - An aspect that the compiler of AspectJ wove into the classes no longer
