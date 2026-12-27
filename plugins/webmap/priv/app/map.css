@@ -62,9 +62,10 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml-flows[hidden] { display: none; }
 #uml-status { position: absolute; bottom: 8px; left: 8px; margin: 0; padding: 2px 8px; font-size: 12px; background: #fff8c5; border-radius: 4px; }
 #uml .pending { fill: #d8dee4; opacity: .5; stroke: none; }
-/* Between redraws the SVG element is moved by a CSS transform, so its own
-   focus outline would move with it; the stage shows focus instead. */
-#uml { transform-origin: 0 0; will-change: transform; overflow: visible; outline: none; }
+/* Between redraws this element moves the drawing with a CSS transform. The
+   SVG's own focus outline would move with it; the stage shows focus instead. */
+#uml-drawing { width: 100%; height: 100%; transform-origin: 0 0; will-change: transform; }
+#uml { overflow: visible; outline: none; }
 #uml-stage:focus-within { box-shadow: inset 0 0 0 2px #0969da; }
 #uml .frame { fill: #fff; stroke: #57606a; stroke-width: 2; vector-effect: non-scaling-stroke; }
 #uml .kind-package > .frame { fill: #fdf8ec; }
@@ -126,7 +127,9 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .lifeline.selected { stroke: #0969da; stroke-width: 2; }
 #uml .flow-msg, #uml-deep .flow-msg { stroke: #334155; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 /* A wide line under a message, so that a click hits it easily. */
-#uml .flow-hit, #uml-deep .flow-hit { stroke: transparent; stroke-width: 10; vector-effect: non-scaling-stroke; }
+/* A line that only catches clicks is hidden: Firefox paints transparent ones. */
+#uml .flow-hit, #uml-deep .flow-hit { stroke: transparent; stroke-width: 10; vector-effect: non-scaling-stroke; visibility: hidden; }
+#uml:not(.moving) .flow-hit, #uml-deep.hit .flow-hit, #uml:not(.moving) .edge-hit { pointer-events: stroke; }
 #uml .marker-flow { fill: #334155; }
 #uml .flow-ref, #uml-deep .flow-ref { fill: #fff; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
 #uml .flow-ref-tag, #uml-deep .flow-ref-tag { fill: #f1f5f9; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -274,7 +277,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml text.act-recursive, #uml-deep text.act-recursive { fill: #59636e; font-weight: 700; }
 #uml text.act-tag, #uml-deep text.act-tag { fill: #59636e; }
 /* The layer of activities drawn inside nodes, over the map. */
-#uml-deep { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: 0 0; overflow: visible; pointer-events: none; }
+#uml-deep { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 /* The layer lets pointer events through; a click looks at it alone (see deepAt). */
 #uml-deep.hit * { pointer-events: visiblePainted; }
 #uml.deep-only > .camera, #uml.deep-only > .overlay { visibility: hidden; }
@@ -297,7 +300,7 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .edge.event { stroke: #8250df; }
 #uml .edge.bundle { stroke: #57606a; stroke-width: 2.5; }
 #uml .edge.selected { stroke: #0969da; stroke-width: 3; }
-#uml .edge-hit { fill: none; stroke: transparent; stroke-width: 10; vector-effect: non-scaling-stroke; cursor: pointer; }
+#uml .edge-hit { fill: none; stroke: transparent; stroke-width: 10; vector-effect: non-scaling-stroke; cursor: pointer; visibility: hidden; }
 #uml .marker-delegation { fill: #57606a; }
 #uml .marker-event { fill: #8250df; }
 #uml .port .port-note { fill: #6e7781; }
@@ -338,9 +341,12 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 
 /* Frames of cross-cutting behaviour round an activity or a call: code of
    the application purple, what a framework provides orange. */
-#uml .act-aspect, #uml-deep .act-aspect { fill: #f3ecfb; fill-opacity: 0.55; stroke: #8a5cc2; stroke-width: 1.2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
-#uml .act-aspect.framework, #uml-deep .act-aspect.framework { fill: #fdf1e6; stroke: #c98a3c; }
+#uml .act-aspect, #uml-deep .act-aspect { fill: #f3ecfb; fill-opacity: 0.55; }
+#uml .act-aspect-border, #uml-deep .act-aspect-border { fill: none; stroke: #8a5cc2; stroke-width: 1.2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
+#uml .act-aspect.framework, #uml-deep .act-aspect.framework { fill: #fdf1e6; }
+#uml .act-aspect-border.framework, #uml-deep .act-aspect-border.framework { stroke: #c98a3c; }
 #uml .act-aspect-label, #uml-deep .act-aspect-label { fill: #6b3fa6; }
 #uml .act-aspect-label.framework, #uml-deep .act-aspect-label.framework { fill: #9a6420; }
-#uml .act-aspect.callbacks, #uml-deep .act-aspect.callbacks { fill: #e6f4f1; stroke: #1f8a70; }
+#uml .act-aspect.callbacks, #uml-deep .act-aspect.callbacks { fill: #e6f4f1; }
+#uml .act-aspect-border.callbacks, #uml-deep .act-aspect-border.callbacks { stroke: #1f8a70; }
 #uml .act-aspect-label.callbacks, #uml-deep .act-aspect-label.callbacks { fill: #17684f; }

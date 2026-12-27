@@ -390,6 +390,19 @@ follows these rules:
 - The gate keeps dashes where they were: it moves the cut edges of a rect
   by whole dash periods and starts the dashes of a cut line where they
   stood.
+- Firefox hands texts and rects with only a fill to the graphics card (or
+  its software), and paints all other shapes between two of them as one
+  picture as large as all these shapes. `D.rect` therefore draws the border
+  of a rect of more than 100 pixels with `D.border` (class `side`): solid
+  sides as thin filled rects, dashed ones as lines, and the corners. Of a
+  dashed line, a browser also works out only the dashes in view. The frames
+  of aspects, which can lie inside many others, are always drawn so, and
+  before their labels, to be one picture. Lines that only catch clicks are
+  hidden (`visibility`), since Firefox paints transparent ones.
+  Frames inside ten others of their colour get no fill, which would not show.
+- While the camera moves, a CSS transform moves the element round the SVG
+  (`#uml-drawing`), not the SVG: Firefox counts one on the SVG into its
+  non-scaling strokes and works out every line anew for each frame.
 - Text goes through the gate too (`D.label`, `D.text`). It cannot be cut:
   a text whose letters are taller than the screen is hidden. Browsers
   painted such letters as smears, and Firefox ran out of memory on them.

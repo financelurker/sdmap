@@ -187,7 +187,7 @@ function renderProblems(limit) {
     if (bean.querySelector(":scope > g.behaviours path.behaviour-frame")) continue;
     const items = Array.from(bean.querySelectorAll(":scope > g.behaviours g.behaviour > rect.behaviour-frame")).map(frameRect);
     if (items.length === 0) continue;
-    const view = svg.parentNode.getBoundingClientRect();
+    const view = svg.closest("#uml-stage").getBoundingClientRect();
     for (const port of regions.querySelectorAll(":scope > circle.region-port")) {
       const r = port.getBoundingClientRect();
       if (r.bottom < view.top || r.top > view.bottom || r.right < view.left || r.left > view.right) continue;
@@ -221,7 +221,7 @@ function renderProblems(limit) {
   // longer than that makes the browser draw every dash and freeze. A line
   // is measured by its points (getBBox on screen): Firefox counts the arrow
   // heads into getBoundingClientRect, and they grow with the zoom.
-  const stage = svg.parentNode.getBoundingClientRect();
+  const stage = svg.closest("#uml-stage").getBoundingClientRect();
   const area = {
     left: stage.left - stage.width / 2 - 2, right: stage.right + stage.width / 2 + 2,
     top: stage.top - stage.height / 2 - 2, bottom: stage.bottom + stage.height / 2 + 2

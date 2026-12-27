@@ -143,7 +143,7 @@ for (const name of maps) {
 function selectableTargets(perKind) {
   const svg = document.getElementById("uml");
   const deep = document.getElementById("uml-deep");
-  const stage = svg.parentNode.getBoundingClientRect();
+  const stage = svg.closest("#uml-stage").getBoundingClientRect();
   const tools = document.getElementById("uml-tools").getBoundingClientRect();
   // The element a click at (x, y) acts on, as uml.js finds it.
   const topmost = (x, y) => {
@@ -265,7 +265,7 @@ for (const name of maps) {
       for (let step = 0; step < 10; step++) {
         clicked += (await expectSelectable(page, "zoom step " + step)).length;
         await page.evaluate(([fx, fy]) => {
-          const c = SDMAP_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
+          const c = SDMAP_UML.stats().camera, r = document.getElementById("uml-stage").getBoundingClientRect();
           const k = c.k * 1.8, px = r.width * fx, py = r.height * fy;
           SDMAP_UML.zoomTo(c.x + px / c.k - px / k, c.y + py / c.k - py / k, k);
         }, [0.4, 0.45]);
@@ -347,7 +347,8 @@ for (const name of maps) {
           const c = SDMAP_UML.stats().camera;
           const out = [];
           // No scaled bitmap: no CSS transform left from moving.
-          if (svg.style.transform) out.push("transform " + svg.style.transform);
+          const moved = svg.closest("#uml-drawing").style.transform;
+          if (moved) out.push("transform " + moved);
           // The drawing shows the camera itself: in Chromium as a
           // transform, in Firefox as the viewBox, without a transform that
           // Firefox would keep as a scaled bitmap.
@@ -498,7 +499,7 @@ test.describe("sample-app", () => {
 
     // World coordinates of each inner port's circle or socket, by port.
     const places = async () => page.evaluate(() => {
-      const c = SDMAP_UML.stats().camera, st = document.getElementById("uml").parentNode.getBoundingClientRect();
+      const c = SDMAP_UML.stats().camera, st = document.getElementById("uml-stage").getBoundingClientRect();
       const out = {};
       document.querySelectorAll("#uml g.port.inner").forEach((g, n) => {
         const r = g.querySelector(".ball, .socket").getBoundingClientRect();
@@ -572,7 +573,7 @@ async function numberOf(page, name, type) {
 // Zooms in on the middle of the screen by a factor.
 async function zoomIn(page, factor) {
   await page.evaluate((f) => {
-    const c = SDMAP_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
+    const c = SDMAP_UML.stats().camera, r = document.getElementById("uml-stage").getBoundingClientRect();
     const k = c.k * f;
     SDMAP_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
   }, factor);
@@ -583,7 +584,7 @@ async function zoomIn(page, factor) {
 async function zoomToNode(page, selector) {
   const r = await page.locator(selector).first().boundingBox();
   await page.evaluate((r) => {
-    const stage = document.getElementById("uml").parentNode.getBoundingClientRect();
+    const stage = document.getElementById("uml-stage").getBoundingClientRect();
     const c = SDMAP_UML.stats().camera;
     const x = c.x + (r.x - stage.left) / c.k, y = c.y + (r.y - stage.top) / c.k;
     const w = r.width / c.k, h = r.height / c.k;
@@ -874,7 +875,7 @@ test.describe("behaviours", () => {
       });
       for (const [n, y] of seen) if (n) at[n] = y;
       await page.evaluate(() => {
-        const c = SDMAP_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
+        const c = SDMAP_UML.stats().camera, r = document.getElementById("uml-stage").getBoundingClientRect();
         SDMAP_UML.zoomTo(c.x, c.y + r.height / 2 / c.k, c.k);
       });
       await settle(page);
@@ -1531,7 +1532,7 @@ test.describe("messages", () => {
     // World coordinates of the start of the part's line: where the port
     // meets the part's border.
     const start = async () => page.evaluate(() => {
-      const c = SDMAP_UML.stats().camera, st = document.getElementById("uml").parentNode.getBoundingClientRect();
+      const c = SDMAP_UML.stats().camera, st = document.getElementById("uml-stage").getBoundingClientRect();
       const p = document.querySelector("#uml g.inner > g.feeds > path.feed");
       const m = p.getScreenCTM(), q = p.getPointAtLength(0);
       return [c.x + (m.a * q.x + m.c * q.y + m.e - st.left) / c.k, c.y + (m.b * q.x + m.d * q.y + m.f - st.top) / c.k];
@@ -1957,7 +1958,7 @@ test.describe("behaviours zoom", () => {
 
   // Where the map point under the mouse is now, in the camera's units.
   const under = (page, x, y) => page.evaluate(([x, y]) => {
-    const c = SDMAP_UML.stats().camera, r = document.getElementById("uml").parentNode.getBoundingClientRect();
+    const c = SDMAP_UML.stats().camera, r = document.getElementById("uml-stage").getBoundingClientRect();
     return { x: c.x + (x - r.left) / c.k, y: c.y + (y - r.top) / c.k, k: c.k, room: SDMAP_UML.room() };
   }, [x, y]);
 
@@ -2079,6 +2080,9 @@ test.describe("aspects", () => {
     expect(await labels(page, activity + " > text.act-aspect-label")).toEqual(["AuditFilter.doFilter", "«security»", "«transaction»", "TracingInterceptor.interceptCall"]);
     expect(await page.locator(activity + " > rect.act-aspect").count()).toBe(4);
     expect(await page.locator(activity + " > rect.act-aspect.framework").count()).toBe(2);
+    // Each with a border of single dashed lines (see "Drawing rules" in the README).
+    expect(await page.locator(activity + " > line.act-aspect-border").count()).toBe(16);
+    expect(await page.locator(activity + " > path.act-aspect-border").count()).toBe(16);
     expect(errors).toEqual([]);
   });
 
@@ -2400,7 +2404,7 @@ test.describe("large", () => {
     for (let i = 0; i < 12; i++) {
       await page.evaluate(() => {
         const c = SDMAP_UML.stats().camera;
-        const r = document.getElementById("uml").parentNode.getBoundingClientRect();
+        const r = document.getElementById("uml-stage").getBoundingClientRect();
         const k = c.k * 1.5;
         SDMAP_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
       });
@@ -2442,7 +2446,7 @@ test.describe("large", () => {
     for (let i = 0; i < 12 && (await outlines.count()) === 0; i++) {
       await page.evaluate(() => {
         const c = SDMAP_UML.stats().camera;
-        const r = document.getElementById("uml").parentNode.getBoundingClientRect();
+        const r = document.getElementById("uml-stage").getBoundingClientRect();
         const k = c.k * 1.5;
         SDMAP_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
       });
@@ -2453,7 +2457,7 @@ test.describe("large", () => {
     // The middle of an outlined box on screen (outlines also lie in the
     // margin drawn around the screen).
     const point = await page.evaluate(() => {
-      const stage = document.getElementById("uml").parentNode.getBoundingClientRect();
+      const stage = document.getElementById("uml-stage").getBoundingClientRect();
       for (const path of document.querySelectorAll("#uml g.kind-package g.outlines > path.frame")) {
         const re = /M([-\d.e]+),([-\d.e]+)h([-\d.e]+)v([-\d.e]+)/g;
         let m;
@@ -2482,7 +2486,7 @@ test.describe("large", () => {
     for (let i = 0; i < 8; i++) {
       await page.evaluate(() => {
         const c = SDMAP_UML.stats().camera;
-        const r = document.getElementById("uml").parentNode.getBoundingClientRect();
+        const r = document.getElementById("uml-stage").getBoundingClientRect();
         const k = c.k * 1.5;
         SDMAP_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
       });
@@ -2523,7 +2527,7 @@ test.describe("large", () => {
     for (const f of [2, 2, 0.5, 0.5]) {
       await page.evaluate((f) => {
         const c = SDMAP_UML.stats().camera;
-        const r = document.getElementById("uml").parentNode.getBoundingClientRect();
+        const r = document.getElementById("uml-stage").getBoundingClientRect();
         const k = c.k * f;
         SDMAP_UML.zoomTo(c.x + r.width / 2 / c.k - r.width / 2 / k, c.y + r.height / 2 / c.k - r.height / 2 / k, k);
       }, f);
@@ -2564,7 +2568,7 @@ test.describe("large", () => {
     // the packages lie inside com.example: with real wheel events, how
     // many diagrams the frames on the way load depends on timing.
     await page.evaluate(() => {
-      const r = document.getElementById("uml").parentNode.getBoundingClientRect();
+      const r = document.getElementById("uml-stage").getBoundingClientRect();
       const sx = 520 - r.left, sy = 470 - r.top;
       const c = SDMAP_UML.stats().camera;
       const k = c.k * Math.pow(Math.exp(120 * 0.0015), 12) * 4;
@@ -2706,7 +2710,7 @@ test.describe("shop data model", () => {
   async function clickMember(page, text) {
     const r = await member(page, text).boundingBox();
     await page.evaluate((r) => {
-      const stage = document.getElementById("uml").parentNode.getBoundingClientRect();
+      const stage = document.getElementById("uml-stage").getBoundingClientRect();
       const c = SDMAP_UML.stats().camera;
       const k = c.k * stage.width / 4 / r.width;
       const x = c.x + (r.x + r.width / 2 - stage.left) / c.k, y = c.y + (r.y + r.height / 2 - stage.top) / c.k;

@@ -106,8 +106,9 @@
     }
 
     // The period of the dashes of a class in `parent`, in the units of
-    // the shape (0 if it has none), and whether it is in screen pixels;
-    // read once per class and parent class with a hidden probe.
+    // the shape (0 if it has none), whether it is in screen pixels, and
+    // whether the class has a stroke at all; read once per class and parent
+    // class with a hidden probe.
     var periods = {};
     function period(parent, cls, a) {
       var key = cls + "|" + (parent.getAttribute("class") || ""), known = periods[key];
@@ -121,11 +122,13 @@
         if (dash.length % 2) dash = dash.concat(dash);
         known = periods[key] = {
           length: dash.reduce(function (x, y) { return x + y; }, 0),
-          fixed: style.vectorEffect === "non-scaling-stroke"
+          fixed: style.vectorEffect === "non-scaling-stroke",
+          stroke: style.stroke === "none" ? null : style.stroke,
+          width: parseFloat(style.strokeWidth) || 0
         };
         parent.removeChild(probe);
       }
-      return { q: known.fixed ? known.length / a.px : known.length, px: known.fixed ? a.px : 1 };
+      return { q: known.fixed ? known.length / a.px : known.length, px: known.fixed ? a.px : 1, stroke: known.stroke, width: known.fixed ? known.width / a.px : known.width };
     }
 
     function copy(attrs) {
@@ -165,12 +168,73 @@
     // class "clipped" and its whole size as data-rect.
     function rect(parent, x, y, w, h, attrs, key) {
       var a = copy(attrs), cls = attrs["class"] || "", b = bounds(parent, x, y, w, h, cls);
+      var ar = area(parent), own = !!ar && Math.max(w, h) * ar.px > OWN_BORDER && period(parent, cls, ar).stroke;
+      if (own) a.style = "stroke:none";
       if (b.clipped) {
         a["class"] = cls + " clipped";
         a["data-rect"] = [x, y, w, h].join(",");
       }
       a.x = b.x; a.y = b.y; a.width = b.w; a.height = b.h;
-      return el("rect", a, parent, key);
+      var node = el("rect", a, parent, key);
+      if (own) border(parent, x, y, w, h, Math.min(attrs.rx || 0, w / 2, h / 2), { "class": cls });
+      return node;
+    }
+
+    // From this many pixels on, the longer side of a rect on screen, its
+    // border is drawn as lines of its own.
+    var OWN_BORDER = 100;
+
+    // The border of a rect with corners of radius `r`, as four lines and
+    // the corners, those in the drawn area. Software rendering paints and
+    // moves the border of a rect as a picture as large as the rect, and
+    // works out all of its dashes; zooming through large or nested boxes
+    // stuttered. Of a line it paints the line, with the dashes in view. The
+    // dashes run round the rect as they would on it, from the end of its
+    // top left corner.
+    function border(parent, x, y, w, h, r, attrs) {
+      var x1 = x + w, y1 = y + h, a = area(parent), arc = r * Math.PI / 2, at = 0;
+      var side = copy(attrs), across = w - 2 * r, down = h - 2 * r;
+      side["class"] += " side";
+      side.style = "fill:none;pointer-events:none";
+      var corner = copy(side);
+      var solid = a && period(parent, side["class"], a);
+      if (solid && solid.q) solid = null;
+      [
+        [x + r, y, x1 - r, y, across, x1, y + r, x1 - r, y],
+        [x1, y + r, x1, y1 - r, down, x1 - r, y1, x1 - r, y1 - r],
+        [x1 - r, y1, x + r, y1, across, x, y1 - r, x, y1 - r],
+        [x, y1 - r, x, y + r, down, x + r, y, x, y]
+      ].forEach(function (l) {
+        if (!a || visible(Math.min(l[0], l[2]), Math.min(l[1], l[3]), Math.abs(l[2] - l[0]), Math.abs(l[3] - l[1]), a)) {
+          if (solid) bar(parent, l, solid);
+          else poly("line", parent, l.slice(0, 4), side, undefined, at);
+        }
+        at += l[4];
+        if (r > 0 && (!a || visible(l[7], l[8], r, r, a))) {
+          var c = copy(corner);
+          c["stroke-dashoffset"] = dashOffset(parent, c, a, at);
+          curve(parent, "M" + l[2] + "," + l[3] + "A" + r + "," + r + " 0 0 1 " + l[5] + "," + l[6], [l[7], l[8], r, r], c);
+        }
+        at += arc;
+      });
+    }
+
+    // A level or upright line without dashes as a filled rect, which reaches
+    // half its width into the corners, so that no gap shows there. Firefox
+    // hands such a rect to the graphics card (or its software) as it is, and
+    // a line as a picture.
+    function bar(parent, l, line) {
+      var h = line.width / 2;
+      var x = Math.min(l[0], l[2]) - h, y = Math.min(l[1], l[3]) - h;
+      var b = bounds(parent, x, y, Math.abs(l[2] - l[0]) + 2 * h, Math.abs(l[3] - l[1]) + 2 * h, "side");
+      el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, "class": "side", style: "stroke:none;pointer-events:none;fill:" + line.stroke }, parent);
+    }
+
+    // Where the dashes of a line start that goes on one of length `len`.
+    function dashOffset(parent, attrs, a, len) {
+      if (!a || !len) return null;
+      var d = period(parent, attrs["class"] || "", a);
+      return d.q > 0 ? (len % d.q) * d.px : null;
     }
 
     // Many rects [x, y, w, h] as one path, each cut like a rect.
@@ -201,8 +265,9 @@
     // path or (two points) a line; a path can also have several such runs
     // [[x0, y0, ...], ...]. A cut one keeps the pieces in the drawn area,
     // as one path (one polyline or line if one piece), with arrow heads
-    // only on ends it kept and its dashes where they were.
-    function poly(tag, parent, pts, attrs, key) {
+    // only on ends it kept and its dashes where they were. `from` is the
+    // length of the line that this one goes on, for its dashes.
+    function poly(tag, parent, pts, attrs, key, from) {
       var a = copy(attrs), ins = Array.isArray(pts[0]) ? pts : [pts];
       var x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, i, k;
       ins.forEach(function (q) {
@@ -211,7 +276,10 @@
         }
       });
       var ar = area(parent);
-      if (!tooLarge(x1 - x0, y1 - y0, ar)) return el(tag, geometry(tag, a, ins), parent, key);
+      if (!tooLarge(x1 - x0, y1 - y0, ar)) {
+        if (from) a["stroke-dashoffset"] = dashOffset(parent, attrs, ar, from);
+        return el(tag, geometry(tag, a, ins), parent, key);
+      }
       var pad = ar.w * 0.02, box = [ar.x - pad, ar.y - pad, ar.x + ar.w + pad, ar.y + ar.h + pad];
       var runs = [], run, len = 0, first = null, start = false, end = false;
       for (k = 0; k < ins.length; k++) {
@@ -238,8 +306,7 @@
       if (!start) a["marker-start"] = null;
       if (!end) a["marker-end"] = null;
       a["class"] = cls + " clipped";
-      var d = period(parent, cls, ar);
-      if (d.q > 0 && first !== null) a["stroke-dashoffset"] = (first % d.q) * d.px;
+      if (first !== null) a["stroke-dashoffset"] = dashOffset(parent, attrs, ar, (from || 0) + first);
       if (runs.length > 1) tag = "path";
       return el(tag, geometry(tag, a, runs.length ? runs : [[]]), parent, key);
     }
@@ -465,7 +532,7 @@
     return {
       points: points, pathOf: pathOf, flat: flat, rectPath: rectPath, unit: unit,
       visible: visible, covers: covers, inView: inView,
-      area: area, label: label, bounds: bounds, rect: rect, rects: rects, poly: poly, circle: circle, curve: curve,
+      area: area, label: label, bounds: bounds, rect: rect, border: border, rects: rects, poly: poly, circle: circle, curve: curve,
       cut: cut, text: text, bars: bars,
       line: line, path: path, segment: segment, head: head, markers: markers,
       port: port, dot: dot, shape: shape
