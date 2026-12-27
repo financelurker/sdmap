@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attributes are optional.
 
 ### Changed
+- The `regions` of a Java method's `control_flow` stand in the order in which
+  Java looks for a handler. The schemas do not change.
 - "Lambdas" says which code the `jar` analyzer shows as possible or not at
   all where an object of the JDK runs it only later, such as a `Thread`.
   The schemas do not change.

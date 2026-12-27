@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A `throw` leads past a `catch` that does nothing or only leaves a loop.
+  Before, it led to the next `catch`. The `regions` of a control flow stand
+  in the order in which Java looks for a handler.
+- A switch has only the cases of its source. Before, `case 1` and `case 3`
+  showed a `case 2` as well, which led where `default` leads.
+- A loop that only an exception leads to starts with a `merge`, as any other.
+
 ### Added
 
 - `ClassFile.throws/1`: the exceptions that the methods of a class declare.

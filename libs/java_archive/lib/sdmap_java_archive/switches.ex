@@ -62,7 +62,7 @@ defmodule SdmapJavaArchive.Switches do
   defp scan([{pc, {:switch, default, cases}} = switch | rest], done, ctx) do
     {done, switch, rest} =
       text(done, switch, rest) || type(done, switch, rest, ctx) || enum(done, switch, rest, ctx) ||
-        {done, {pc, {:switch, default, characters(cases, done, ctx)}}, rest}
+        {done, {pc, {:switch, default, cases |> written(default) |> characters(done, ctx)}}, rest}
 
     scan(rest, [switch | done], ctx)
   end
@@ -82,7 +82,7 @@ defmodule SdmapJavaArchive.Switches do
          {:ok, texts, search, {_, {:switch, default, cases}}, rest} <-
            search(rest, {value, index, default}, %{}, []) do
       {search ++ nothing([hash, load, start, minus, store]) ++ before,
-       {pc, {:switch, default, labelled(cases, texts)}}, rest}
+       {pc, {:switch, default, cases |> labelled(texts) |> written(default)}}, rest}
     else
       _ -> nil
     end
@@ -141,11 +141,12 @@ defmodule SdmapJavaArchive.Switches do
        ) do
     {checks, before} = null_check(before)
     names = labels |> Enum.with_index() |> Map.new(fn {l, i} -> {Integer.to_string(i), l} end)
+    names = Map.put(names, "-1", "null")
     at = [store | Enum.map(checks, &elem(&1, 0))]
     on = if Enum.any?(at, &(&1 in ctx.jumps)), do: [], else: before
 
     {nothing([call, load]) ++ [loaded, start, zero, stored | nothing(checks)] ++ before,
-     {pc, {:switch, default, labelled(cases, Map.put(names, "-1", "null")), on}}, rest}
+     {pc, {:switch, default, cases |> labelled(names) |> written(default), on}}, rest}
   end
 
   defp type(_done, _switch, _rest, _ctx), do: nil
@@ -184,7 +185,9 @@ defmodule SdmapJavaArchive.Switches do
        )
        when is_binary(class) do
     if outermost(enum) == outermost(class),
-      do: {nothing([call]) ++ before, {pc, {:switch, default, cases, before, {enum, nil}}}, rest}
+      do:
+        {nothing([call]) ++ before,
+         {pc, {:switch, default, written(cases, default), before, {enum, nil}}}, rest}
   end
 
   defp enum(_done, _switch, _rest, _ctx), do: nil
@@ -296,6 +299,11 @@ defmodule SdmapJavaArchive.Switches do
   end
 
   defp nothing(instructions), do: for({pc, _} <- instructions, do: {pc, :nothing})
+
+  # The cases that the source has: a table of numbers fills its gaps with
+  # the way of `default`.
+  defp written(cases, default),
+    do: Enum.reject(cases, fn {label, target} -> is_integer(label) and target == default end)
 
   defp labelled(cases, labels) do
     for {number, target} <- cases do

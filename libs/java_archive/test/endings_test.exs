@@ -58,6 +58,22 @@ defmodule SdmapJavaArchive.EndingsTest do
     refute is_map_key(ways(m["missed"]), "throw")
   end
 
+  test "leads a throw past a catch that does nothing, not to the next one", %{methods: m} do
+    assert %{"throw" => ["merge"], "merge" => ["c"]} = ways(m["ignored"])
+
+    assert [%{"exception" => "io.sdmap.flow.Endings$Own"}, %{"exception" => runtime}] =
+             m["ignored"].control_flow["regions"]
+
+    assert runtime == "java.lang.RuntimeException"
+  end
+
+  test "a loop that only an exception leads to starts with a merge", %{methods: m} do
+    flow = m["waits"].control_flow
+    assert %{"merge" => ["b"], "b" => ["merge"]} = ways(m["waits"])
+    assert [%{"handler" => handler}] = flow["regions"]
+    assert %{"kind" => "merge"} = Enum.at(flow["nodes"], handler)
+  end
+
   test "leads a throw to a handler that may catch it", %{methods: m} do
     assert %{"throw" => ["b"]} = ways(m["perhaps"])
   end

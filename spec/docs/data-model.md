@@ -306,7 +306,8 @@ activity diagram. It holds:
 - `regions`: the protected ranges of the code, as interruptible regions:
   the `nodes` in the range (sorted), the node `handler` where its exception
   handler starts, and the `exception` class it catches, or `any` for a
-  `finally`.
+  `finally`. Java's stand in the order in which it looks for a handler: of
+  the regions around a node, the first that catches an exception gets it.
 - `cleanups`, if any: code that the source has once and the compiler
   copied to each way out of a protected range, such as a `finally` block
   or the `close()` of `try (…)` in Java. Each has its `copies`, at least

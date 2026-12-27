@@ -56,6 +56,20 @@ defmodule SdmapJavaArchive.SwitchesTest do
              decisions(f["textOfChoice"])
   end
 
+  test "has only the cases of the source, not the numbers between them", %{flows: f} do
+    assert decisions(f["textWithDefaultWithin"]) == [
+             {"s", %{~S(case "x") => "a", ~S(case "y") => "c", "default" => "b"}}
+           ]
+
+    assert decisions(f["gap"]) == [
+             {"n", %{"case 1" => "a", "case 3" => "b", "default" => "c"}}
+           ]
+
+    assert decisions(f["gapOfThisFile"]) == [
+             {"color", %{"case RED" => "a", "case GREEN" => "b", "default" => "c"}}
+           ]
+  end
+
   test "names the constants of an enum", %{flows: f} do
     assert decisions(f["enumOfJdk"]) == [
              {"unit", %{"case SECONDS, DAYS" => "a", "default" => "b"}}
