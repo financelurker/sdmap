@@ -103,6 +103,7 @@ defmodule SdmapJpa.Analyzer do
   @strategy_key "spring.jpa.hibernate.naming.physical-strategy"
   @default_schema_key "spring.jpa.properties.hibernate.default_schema"
 
+  @own_delete ~w(org.hibernate.annotations.SQLDelete org.hibernate.annotations.SoftDelete)
   @packages ["jakarta.persistence.", "javax.persistence."]
   @to_one ["ManyToOne", "OneToOne"]
   @to_many ["OneToMany", "ManyToMany"]
@@ -125,6 +126,7 @@ defmodule SdmapJpa.Analyzer do
   ]
   @max_lineage 16
   @max_embedding 4
+  @max_values 32
 
   @impl true
   def type, do: "jpa"
@@ -351,6 +353,7 @@ defmodule SdmapJpa.Analyzer do
       |> merge_mappings()
 
     lineages = for {_key, e} <- Enum.sort(entities), not abstract?(e), do: {e, lineage(e, ctx)}
+    own_deletes = own_deletes(entities, ctx)
     elements = with_methods(input.elements, methods)
     callbacks = Callbacks.analyze(artifact, lineages, classes, elements, orm)
     audit = audit_tables(artifact, by_class, callbacks.links, config)
@@ -373,18 +376,22 @@ defmodule SdmapJpa.Analyzer do
             layers: ["jpa"],
             attributes: %{
               "stored_as" => "entity",
-              "jpa" =>
-                compact(%{
-                  "entity" => entity_name(class),
-                  "table" => table_of(mappings),
-                  "associations" => associations(class, ctx),
-                  "named_queries" => named_queries(class)
-                })
+              "jpa" => entity(class, mappings, own_deletes, ctx)
             }
           )
         end ++ unit_queries(artifact, mapping),
       diagnostics: diagnostics ++ orm_diagnostics ++ callbacks.diagnostics
     }
+  end
+
+  defp entity(class, mappings, own_deletes, ctx) do
+    compact(%{
+      "entity" => entity_name(class),
+      "table" => table_of(mappings),
+      "associations" => associations(class, ctx),
+      "named_queries" => named_queries(class),
+      "own_delete" => if(class.key in own_deletes, do: true)
+    })
   end
 
   defp maps_links(mapped, homes) do
@@ -721,6 +728,21 @@ defmodule SdmapJpa.Analyzer do
     end
   end
 
+  # The entities whose rows a delete may leave where they are: those with SQL
+  # of their own for it, those below them, and those above, as an object of
+  # such a class is also deleted as one of theirs.
+  defp own_deletes(entities, ctx) do
+    for {_key, entity} <- entities,
+        lineage = lineage(entity, ctx),
+        own = Enum.find_index(lineage, &own_delete?/1),
+        class <- if(own == 0, do: lineage, else: [entity]),
+        into: MapSet.new(),
+        do: class.key
+  end
+
+  defp own_delete?(class),
+    do: Enum.any?(List.wrap(class.attributes["annotations"]), &(&1["type"] in @own_delete))
+
   # The class, then its super classes that are entities or mapped super
   # classes of the artifact, nearest first.
   defp lineage(class, ctx), do: lineage(class, ctx, [], 0)
@@ -795,7 +817,11 @@ defmodule SdmapJpa.Analyzer do
           compact(%{
             "field" => f.field,
             "column" => f.column,
-            "declared_in" => if(f.declared_in != class.key, do: f.declared_in)
+            "declared_in" => if(f.declared_in != class.key, do: f.declared_in),
+            "key" => mark(f.id),
+            "generated" => mark(f.generated),
+            "version" => mark(f.version),
+            "values" => f.values
           })
         end)
         |> Enum.sort_by(&{&1["field"], &1["column"]}),
@@ -806,6 +832,9 @@ defmodule SdmapJpa.Analyzer do
       collection: false
     }
   end
+
+  defp mark(true), do: true
+  defp mark(_), do: nil
 
   # The discriminator of a class in a hierarchy: its column (from the
   # root's `@DiscriminatorColumn`, else `DTYPE`) and its value (from
@@ -1240,8 +1269,27 @@ defmodule SdmapJpa.Analyzer do
       type: f["type"],
       declared_in: owner,
       id: annotation(f["annotations"], "Id") != nil,
+      generated: annotation(f["annotations"], "GeneratedValue") != nil,
+      version: annotation(f["annotations"], "Version") != nil,
+      values: stored_values(f, ctx),
       target: if(to_one?, do: ctx.entities[target_type(f)])
     }
+  end
+
+  # The constants of an enum that the column stores by their names
+  # (`@Enumerated(STRING)`), up to 32. The enum may name another text for
+  # them (`@EnumeratedValue`).
+  defp stored_values(f, ctx) do
+    with %{"constant" => "STRING"} <- raw(annotation(f["annotations"], "Enumerated"), "value"),
+         %{attributes: %{"kind" => "enum", "fields" => fields}} <- ctx.classes[f["type"]],
+         false <- Enum.any?(fields, &annotation(&1["annotations"], "EnumeratedValue")),
+         constants = for(%{"name" => n} = c <- fields, "enum" in (c["access"] || []), do: n),
+         true <- length(constants) <= @max_values do
+      for n <- Enum.sort(constants),
+          do: %{"value" => %{"static" => f["type"] <> "#" <> n}, "stored" => n}
+    else
+      _ -> nil
+    end
   end
 
   defp embedded?(f),

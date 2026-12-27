@@ -642,6 +642,30 @@
         }
       ]
     },
+    "data_operation": {
+      "type": "object",
+      "required": ["operation"],
+      "additionalProperties": false,
+      "properties": {
+        "operation": {"enum": ["create", "read", "update", "delete"]},
+        "object": {"$ref": "#/$defs/flow_value"},
+        "result": {"const": "object"},
+        "where": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["field", "value"],
+            "additionalProperties": false,
+            "properties": {
+              "field": {"$ref": "#/$defs/text"},
+              "value": {"$ref": "#/$defs/flow_value"}
+            }
+          }
+        },
+        "if_unset": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}}
+      }
+    },
     "flow_value": {
       "oneOf": [
         {"type": "null"},
@@ -760,7 +784,8 @@
                 "properties": {
                   "lines": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "integer", "minimum": 1, "maximum": 65535}},
                   "nodes": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/flow_index"}},
-                  "runs": {"const": "possible"}
+                  "runs": {"const": "possible"},
+                  "operations": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/data_operation"}}
                 }
               }
             }
@@ -782,7 +807,23 @@
                       "properties": {
                         "field": {"type": "string", "minLength": 1},
                         "column": {"type": "string", "minLength": 1},
-                        "declared_in": {"type": "string", "minLength": 1}
+                        "declared_in": {"type": "string", "minLength": 1},
+                        "key": {"const": true},
+                        "generated": {"const": true},
+                        "version": {"const": true},
+                        "values": {
+                          "type": "array",
+                          "minItems": 1,
+                          "items": {
+                            "type": "object",
+                            "required": ["value", "stored"],
+                            "additionalProperties": false,
+                            "properties": {
+                              "value": {"$ref": "#/$defs/flow_value"},
+                              "stored": {"$ref": "#/$defs/text"}
+                            }
+                          }
+                        }
                       }
                     }
                   },

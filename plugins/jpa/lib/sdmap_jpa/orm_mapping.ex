@@ -283,7 +283,8 @@ defmodule SdmapJpa.OrmMapping do
         inheritance(element) ++
         discriminator(element) ++
         overrides(element) ++
-        queries(element)
+        queries(element) ++
+        own_delete(element)
 
     attributes =
       for list <- SdmapXml.children(element, "attributes"),
@@ -415,12 +416,23 @@ defmodule SdmapJpa.OrmMapping do
   end
 
   # The annotations that an element of `<attributes>` gives its field.
-  defp attribute(%{name: "id"} = a, _schema), do: [ann("Id", %{})] ++ column(a)
+  defp attribute(%{name: "id"} = a, _schema) do
+    generated = for _ <- SdmapXml.children(a, "generated-value"), do: ann("GeneratedValue", %{})
+    [ann("Id", %{})] ++ generated ++ column(a)
+  end
 
   defp attribute(%{name: "embedded-id"} = a, _schema),
     do: [ann("EmbeddedId", %{})] ++ overrides(a)
 
-  defp attribute(%{name: n} = a, _schema) when n in ["basic", "version"], do: column(a)
+  defp attribute(%{name: "version"} = a, _schema), do: [ann("Version", %{})] ++ column(a)
+
+  defp attribute(%{name: "basic"} = a, _schema) do
+    case text(SdmapXml.child_text(a, "enumerated")) do
+      nil -> column(a)
+      type -> [ann("Enumerated", %{"value" => %{"constant" => type}})] ++ column(a)
+    end
+  end
+
   defp attribute(%{name: "embedded"} = a, _schema), do: [ann("Embedded", %{})] ++ overrides(a)
   defp attribute(%{name: "transient"}, _schema), do: [ann("Transient", %{})]
   defp attribute(%{name: "element-collection"} = a, schema), do: element_collection(a, schema)
@@ -531,6 +543,17 @@ defmodule SdmapJpa.OrmMapping do
   defp columns(element, tag) do
     for c <- SdmapXml.children(element, tag),
         do: ann("JoinColumn", %{"name" => text(c.attrs["name"])})
+  end
+
+  @doc """
+  The annotation for a class whose element has SQL of its own for a delete
+  (`<sql-delete>`), or only marks its rows as deleted (`<soft-delete>`).
+  """
+  @spec own_delete(map()) :: [map()]
+  def own_delete(element) do
+    for {tag, simple} <- [{"sql-delete", "SQLDelete"}, {"soft-delete", "SoftDelete"}],
+        SdmapXml.children(element, tag) != [],
+        do: %{"type" => "org.hibernate.annotations." <> simple, "values" => %{}}
   end
 
   ## Overlay

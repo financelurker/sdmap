@@ -73,6 +73,34 @@ defmodule SdmapJpa.HbmMappingTest do
            )
   end
 
+  test "tells a generated id and the version" do
+    {mapping, []} =
+      read("""
+      <class name="A"><id name="id"><generator class="native"/></id><version name="v"/></class>
+      <class name="B"><id name="id"><generator class="assigned"/></id></class>
+      """)
+
+    a = mapping.classes["p.A"].attributes
+    assert [{"Id", %{}}, {"GeneratedValue", %{}} | _] = short(a["id"])
+    assert [{"Version", %{}} | _] = short(a["v"])
+    refute List.keymember?(short(mapping.classes["p.B"].attributes["id"]), "GeneratedValue", 0)
+  end
+
+  test "tells SQL of its own for a delete, of a subclass too" do
+    {mapping, []} =
+      read("""
+      <class name="A"><id name="id"/><sql-delete>update a set gone = 1 where id = ?</sql-delete></class>
+      <class name="B"><id name="id"/>
+        <joined-subclass name="C"><key column="id"/><sql-delete>call c_gone(?)</sql-delete></joined-subclass>
+      </class>
+      """)
+
+    own = %{"type" => "org.hibernate.annotations.SQLDelete", "values" => %{}}
+
+    for {name, own?} <- [{"p.A", true}, {"p.B", false}, {"p.C", true}],
+        do: assert(own in mapping.classes[name].annotations == own?)
+  end
+
   test "reads composite ids, components, joins, maps and queries" do
     {mapping, []} =
       read("""

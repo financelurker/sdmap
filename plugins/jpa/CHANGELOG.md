@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `maps` links mark the key of a class, whether it is generated, and its
+  version field, and name the text stored for each constant of an enum mapped
+  with `@Enumerated(STRING)`, from annotations and XML mapping files.
+- `own_delete` of an entity: a delete may leave its row where it is, by
+  `@SQLDelete`, `@SoftDelete` or `<sql-delete>` in an XML mapping file.
 - `shape` on tables, for viewers.
 - The attribute `stored_as` of the classes whose objects JPA stores:
   `entity`, or `embedded` for an embeddable or a class that a field

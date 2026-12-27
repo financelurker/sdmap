@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Optional` holds has `same_as` and `throws_if`, and a `read` or `write`
   names in `of` the object that has the field. See "What a value is on a
   way". The attributes are optional.
+- A `reads` or `writes` link can say what it does to the objects of its
+  dataset (`operations`): create, read, update or delete, with the object, the
+  record it concerns, and the fields that decide between create and update.
+- The fields of a `maps` link can say that they are the key (`key`), are set
+  by the framework (`generated`) or count changes (`version`), and which text
+  they store for each constant of an enum (`values`).
 - A `requests`, `publishes`, `reads`, `writes` or `reads_resource` link can
   name in `nodes` the `call` nodes of the method's `control_flow` that it
   stands for (a `create` node where the constructor opens a file), which

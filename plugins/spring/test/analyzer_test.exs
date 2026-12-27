@@ -1312,7 +1312,7 @@ defmodule SdmapSpring.AnalyzerTest do
     # their attributes; the lines of the calls are a test of their own.
     defp data_links(c, input, type) do
       for {from, to, attributes} <- lined_links(c, input, type),
-          do: {from, to, Map.drop(attributes, ["lines", "nodes"])}
+          do: {from, to, Map.drop(attributes, ["lines", "nodes", "operations"])}
     end
 
     # A table or routine with its schema, as SQL names it; the element's
@@ -1381,6 +1381,113 @@ defmodule SdmapSpring.AnalyzerTest do
       assert for({"OrderService#" <> _, _, attributes} <- reads ++ writes, do: attributes)
              |> Enum.all?(&(&1["heuristic"] == true))
     end
+
+    test "writes tell what they do, and inherited methods to which object" do
+      input = shop_with_tables()
+
+      operations = fn input, type ->
+        for {from, table, a} <- lined_links(analyze(input), input, type),
+            into: %{},
+            do: {{from |> String.split("(") |> hd(), table}, a["operations"]}
+      end
+
+      writes = operations.(input, "writes")
+      reads = operations.(input, "reads")
+      argument = %{"parameter" => 0}
+      where = [%{"field" => "id", "value" => argument}]
+      create = %{"operation" => "create", "object" => argument}
+      update = %{"operation" => "update", "object" => argument}
+      delete = %{"operation" => "delete", "where" => where}
+
+      assert writes[{"OrderRepository#save", "shop.orders"}] ==
+               [Map.put(create, "if_unset", ["id"]), update]
+
+      assert reads[{"OrderRepository#findById", "shop.orders"}] ==
+               [%{"operation" => "read", "result" => "object", "where" => where}]
+
+      assert writes[{"TagRepository#deleteById", "tag"}] == [delete]
+
+      # What a cascade or a session does, without the object; SQL does not tell.
+      cascades = operations.(callbacks_app(), "writes")
+
+      assert cascades[{"OrderRepository#save", "order_lines"}] ==
+               for(name <- ~w(create delete update), do: %{"operation" => name})
+
+      assert cascades[{"OrderRepository#closeAll", "orders"}] == nil
+      assert writes[{"TagImport#first", "tag"}] == [%{"operation" => "create"}]
+      assert writes[{"TagImport#clean", "tag"}] == nil
+
+      # An entity with SQL of its own for a delete may keep the row.
+      elements =
+        for e <- input.elements do
+          if e.key == "io.sdmap.shop.catalog.Tag",
+            do: put_in(e.attributes["jpa"]["own_delete"], true),
+            else: e
+        end
+
+      kept = operations.(%{input | elements: elements}, "writes")
+      assert kept[{"TagRepository#deleteById", "tag"}] == nil
+      assert kept[{"TagImport#first", "tag"}] == [%{"operation" => "create"}]
+
+      # A join column of a to-many field is one more update of the target.
+      callbacks = callbacks_app()
+      lines = Enum.find(callbacks.elements, &(&1.name == "order_lines"))
+      order = Enum.find(callbacks.elements, &(&1.key == "io.sdmap.cb.Order"))
+
+      joined = fn columns ->
+        fields = for c <- columns, do: %{"field" => "lines", "column" => c}
+        link = Link.new("maps", order.id, lines.id, %{"collection" => true, "fields" => fields})
+
+        operations.(%{callbacks | links: [link | callbacks.links]}, "writes")[
+          {"OrderRepository#save", "order_lines"}
+        ]
+      end
+
+      assert joined.(["order_id"]) == cascades[{"OrderRepository#save", "order_lines"}]
+      assert joined.(["order_id", "line_id"]) == nil
+
+      # Spring Data asks the version of an entity whether it is new, if that
+      # can be null, and an entity that tells it itself.
+      asked = fn mapped, more ->
+        [order] = Enum.filter(input.elements, &(&1.key == "io.sdmap.shop.order.PurchaseOrder"))
+        fields = for f <- mapped, do: %{"name" => f, "type" => mapped_type(f), "access" => []}
+        changed = Map.put(more, "fields", fields)
+        order = %{order | attributes: Map.merge(order.attributes, changed)}
+
+        links =
+          for l <- input.links do
+            if l.type == "maps" and l.from == order.id and l.attributes["collection"] != true do
+              marked = for f <- mapped, do: %{"field" => f, "column" => f, mark(f) => true}
+              %{l | attributes: %{"fields" => marked}}
+            else
+              l
+            end
+          end
+
+        elements = [order | Enum.reject(input.elements, &(&1.id == order.id))]
+
+        [create, _update] =
+          operations.(%{input | elements: elements, links: links}, "writes")[
+            {"OrderRepository#save", "shop.orders"}
+          ]
+
+        create["if_unset"]
+      end
+
+      assert asked.(["id", "version"], %{}) == ["version"]
+      assert asked.(["id", "revision"], %{}) == ["id"]
+      assert asked.(["key.shop", "key.number"], %{}) == ["key"]
+
+      assert asked.(["id"], %{"interfaces" => ["org.springframework.data.domain.Persistable"]}) ==
+               nil
+
+      # A super class that the artifact lacks may do either.
+      assert asked.(["id"], %{"super" => "org.shared.BaseEntity"}) == nil
+    end
+
+    defp mark(field), do: if(field in ["version", "revision"], do: "version", else: "key")
+    defp mapped_type("revision"), do: "long"
+    defp mapped_type(_field), do: "java.lang.Long"
 
     test "method references, and objects that other methods pass, write their entity's table" do
       input = shop_with_tables()

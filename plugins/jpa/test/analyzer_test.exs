@@ -246,9 +246,56 @@ defmodule SdmapJpa.AnalyzerTest do
     # `customer` has `@Column(name = "customer_name")`.
     assert link.attributes["fields"] == [
              %{"field" => "customer", "column" => "customer_name"},
-             %{"field" => "id", "column" => "id"},
+             %{"field" => "id", "column" => "id", "key" => true},
              %{"field" => "status", "column" => "status"}
            ]
+  end
+
+  test "marks the key, its generation and the version, and names the stored values of an enum" do
+    ann = &%{"type" => "jakarta.persistence." <> &1, "values" => &2}
+    string = %{"value" => %{"enum" => "jakarta.persistence.EnumType", "constant" => "STRING"}}
+    field = &%{"name" => &1, "type" => &2, "access" => [], "annotations" => &3}
+    enum = "io.sdmap.shop.order.Status"
+
+    fields = [
+      field.("id", "java.lang.Long", [ann.("Id", %{}), ann.("GeneratedValue", %{})]),
+      field.("version", "java.lang.Long", [ann.("Version", %{})]),
+      field.("status", enum, [ann.("Enumerated", string)]),
+      field.("number", enum, [ann.("Enumerated", %{})])
+    ]
+
+    constants = &for(n <- &1, do: %{"name" => n, "type" => enum, "access" => ["enum", "static"]})
+
+    fields_with = fn constants ->
+      input = input()
+      order = Enum.find(input.elements, &(&1.key == "io.sdmap.shop.order.PurchaseOrder"))
+
+      status =
+        Element.new("unit", order.source, enum,
+          parent: order.parent,
+          attributes: %{"kind" => "enum", "annotations" => [], "fields" => constants}
+        )
+
+      order = put_in(order.attributes["fields"], fields)
+      elements = [order, status | Enum.reject(input.elements, &(&1.key == order.key))]
+      c = analyze(%{input | elements: elements})
+      [link] = for l <- c.links, l.type == "maps", l.from == order.id, do: l
+      Map.new(link.attributes["fields"], &{&1["field"], Map.drop(&1, ["field", "column"])})
+    end
+
+    stored = &%{"value" => %{"static" => enum <> "#" <> &1}, "stored" => &1}
+
+    assert fields_with.(constants.(~w(PAID NEW))) == %{
+             "id" => %{"key" => true, "generated" => true},
+             "version" => %{"version" => true},
+             "status" => %{"values" => [stored.("NEW"), stored.("PAID")]},
+             "number" => %{}
+           }
+
+    # An enum that names another text for its constants, or has too many.
+    text = %{"name" => "code", "access" => [], "annotations" => [ann.("EnumeratedValue", %{})]}
+    assert fields_with.([text | constants.(["NEW"])])["status"] == %{}
+    assert fields_with.(constants.(for i <- 1..33, do: "C#{i}"))["status"] == %{}
   end
 
   test "applies to an artifact with an entity or a JPA library, whose XML may map entities" do
@@ -337,12 +384,12 @@ defmodule SdmapJpa.AnalyzerTest do
     assert c.diagnostics == []
   end
 
-  # The JAR with an entry replaced.
+  # The JAR with an entry added or replaced.
   defp with_entry(jar, name, content) do
     {:ok, files} = :zip.extract(jar, [:memory])
 
     files =
-      List.keyreplace(files, String.to_charlist(name), 0, {String.to_charlist(name), content})
+      List.keystore(files, String.to_charlist(name), 0, {String.to_charlist(name), content})
 
     {:ok, {_, bytes}} = :zip.create(~c"app.jar", files, [:memory])
     bytes
@@ -402,6 +449,45 @@ defmodule SdmapJpa.AnalyzerTest do
              Enum.filter(callbacks_of(c, elements), &(elem(&1, 1) == "io.sdmap.cb.OrderLine"))
   end
 
+  @order "io.sdmap.shop.order.PurchaseOrder"
+  @account "io.sdmap.shop.order.CustomerAccount"
+
+  test "says which entities a delete may keep, by annotation and XML, above and below" do
+    kept = fn jar, changes ->
+      elements =
+        Enum.map(shop_elements(), fn e ->
+          %{e | attributes: Map.merge(e.attributes, changes[e.key] || %{})}
+        end)
+
+      by_id = Map.new(elements, &{&1.id, &1.key})
+
+      for(
+        %{attributes: %{"jpa" => %{"own_delete" => true}}} = e <-
+          analyze(input(jar, elements)).enrichments,
+        do: by_id[e.element]
+      )
+      |> Enum.sort()
+    end
+
+    own = %{
+      "annotations" => [
+        jpa("Entity"),
+        %{"type" => "org.hibernate.annotations.SoftDelete", "values" => %{}}
+      ]
+    }
+
+    below = %{"super" => @account}
+    assert kept.(shop(), %{}) == []
+    assert kept.(shop(), %{@account => own}) == [@account]
+    assert kept.(shop(), %{@account => own, @order => below}) == [@account, @order]
+    assert kept.(shop(), %{@order => Map.merge(own, below)}) == [@account, @order]
+
+    xml =
+      ~s(<hibernate-mapping><class name="#{@order}"><id name="id"/><sql-delete>x</sql-delete></class></hibernate-mapping>)
+
+    assert kept.(with_entry(shop(), "BOOT-INF/classes/a.hbm.xml", xml), %{}) == [@order]
+  end
+
   # The associations of an entity of the shop app, with its class and
   # members changed by `fun`.
   defp associations(key, fun) do
@@ -417,9 +503,6 @@ defmodule SdmapJpa.AnalyzerTest do
   defp cascade(names), do: for(n <- names, do: %{"enum" => "CascadeType", "constant" => n})
 
   defp fetch(name), do: %{"enum" => "FetchType", "constant" => name}
-
-  @order "io.sdmap.shop.order.PurchaseOrder"
-  @account "io.sdmap.shop.order.CustomerAccount"
 
   test "an entity names the associations that cascade or load with it, also embedded ones" do
     embeddable = "io.sdmap.shop.order.OrderAudit"
@@ -696,7 +779,7 @@ defmodule SdmapJpa.AnalyzerTest do
 
     assert book["fields"] == [
              %{"field" => "createdAt", "column" => "created_at", "declared_in" => @base},
-             %{"field" => "id", "column" => "id", "declared_in" => @base},
+             %{"field" => "id", "column" => "id", "declared_in" => @base, "key" => true},
              %{"field" => "isbn", "column" => "isbn"},
              %{"field" => "name", "column" => "name", "declared_in" => @product},
              %{"field" => "price.amount", "column" => "price_amount", "declared_in" => @product},
@@ -726,7 +809,7 @@ defmodule SdmapJpa.AnalyzerTest do
 
     assert own["fields"] == [
              %{"field" => "cardLast4", "column" => "card_last4"},
-             %{"field" => "id", "column" => "id", "declared_in" => @base}
+             %{"field" => "id", "column" => "id", "declared_in" => @base, "key" => true}
            ]
 
     # The root renames a column of its mapped super class with @AttributeOverride.
@@ -749,7 +832,8 @@ defmodule SdmapJpa.AnalyzerTest do
              %{
                "field" => "id",
                "column" => "id",
-               "declared_in" => "io.sdmap.shop.catalog.Document"
+               "declared_in" => "io.sdmap.shop.catalog.Document",
+               "key" => true
              },
              %{"field" => "number", "column" => "number"},
              %{
@@ -766,8 +850,8 @@ defmodule SdmapJpa.AnalyzerTest do
     c = analyze(input())
 
     assert maps_of(c, "StockLevel")["stock_level"]["fields"] == [
-             %{"field" => "key.productId", "column" => "product_id"},
-             %{"field" => "key.warehouse", "column" => "warehouse"},
+             %{"field" => "key.productId", "column" => "product_id", "key" => true},
+             %{"field" => "key.warehouse", "column" => "warehouse", "key" => true},
              %{"field" => "quantity", "column" => "quantity"}
            ]
 
