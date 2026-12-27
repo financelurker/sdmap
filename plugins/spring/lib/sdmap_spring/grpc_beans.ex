@@ -110,7 +110,7 @@ defmodule SdmapSpring.GrpcBeans do
             method: m,
             rpc: Map.take(request, ["address", "streaming", "request", "response"]),
             channel: channel,
-            lines: request["lines"] || []
+            found: Map.take(request, ["lines", "nodes"])
           }
 
     {channels, Enum.sort_by(uses, &{&1.method.key, &1.rpc["address"], &1.channel.bean})}

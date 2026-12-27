@@ -150,7 +150,7 @@ defmodule SdmapGrpcSpring.Uses do
           rpc: Map.take(request, ["address", "streaming", "request", "response"]),
           client: name,
           heuristic: length(names) > 1,
-          lines: request["lines"] || []
+          found: Map.take(request, ["lines", "nodes"])
         }
   end
 

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Accesses to tables and resources, HTTP and gRPC requests, and messages name
+  the calls that make them (`nodes`), so that every output has them in the
+  order of the code where a line holds several:
+  `log(ids.next())` writes the table of `next()` first.
 - The `publishes` links of application events name the calls that publish
   them (`nodes`).
 - The code of the application that runs before a handler method is linked to

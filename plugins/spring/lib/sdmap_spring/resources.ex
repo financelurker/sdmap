@@ -89,14 +89,14 @@ defmodule SdmapSpring.Resources do
           site <- CodeValues.followed(context, method, m).addresses,
           {access, value} <- access(site),
           value != nil,
-          line = Java.call_line(method, site),
+          at = Java.call_place(method, site),
           read = &targets_of(&1, context, values, index),
-          {place, line, {target, sources}} <-
-            CodeValues.placed(context, method, line, value, read),
+          {place, at, {target, sources}} <-
+            CodeValues.placed(context, method, at, value, read),
           do: %{
             method: place,
             access: access,
-            line: line,
+            at: at,
             target: target,
             sources: sources
           }
@@ -180,10 +180,10 @@ defmodule SdmapSpring.Resources do
       |> Enum.flat_map(fn u ->
         case u.target do
           {:file, address, _} ->
-            [{{link_type(u.access), u.method.id, ids[address]}, u.line}]
+            [{{link_type(u.access), u.method.id, ids[address]}, u.at}]
 
           {:resource, id} when u.access == :read ->
-            [{{"reads_resource", u.method.id, id}, u.line}]
+            [{{"reads_resource", u.method.id, id}, u.at}]
 
           {:resource, _id} ->
             []
@@ -191,8 +191,8 @@ defmodule SdmapSpring.Resources do
       end)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Enum.sort()
-      |> Enum.map(fn {{type, from, to}, lines} ->
-        Link.new(type, from, to, SdmapFiles.link_attributes(lines))
+      |> Enum.map(fn {{type, from, to}, places} ->
+        Link.new(type, from, to, SdmapFiles.link_attributes(places))
       end)
 
     %{elements: Enum.map(datasets, &elem(&1, 1)), links: links}

@@ -29,5 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapFiles.link_attributes/1` takes the line and the `call` node of each
+  use, and gives `nodes` too if all are known.
 - Renamed the Mix application `sdm_files` to `sdmap_files` and its modules from
   `SdmFiles` to `SdmapFiles`.

@@ -139,7 +139,7 @@ defmodule SdmapJavaFlow.TextsTest do
     [%{arguments: [value]}] = Texts.sites(ctx, send, m)
     render = &[Addresses.render(&1, fn {_, name, _} -> "${#{name}}" end)]
 
-    for {place, line, text} <- Texts.placed(ctx, send, line, value, render) do
+    for {place, {line, _node}, text} <- Texts.placed(ctx, send, {line, nil}, value, render) do
       {place.key |> String.split(["#", "("]) |> Enum.at(1), text, line}
     end
   end
@@ -281,6 +281,19 @@ defmodule SdmapJavaFlow.TextsTest do
     code = {%{ctx | read: fn _ -> :error end}, methods}
     assert sent(code, "direct") == ["direct"]
     assert sent(code, "help") == ["{}"]
+  end
+
+  test "a place is the call that decides the text, by its line and its node", context do
+    {ctx, methods} = code = context(context.classes)
+    [{m, send}] = for {_, e} = found <- methods, e.key =~ "#{@texts}#send(", do: found
+    [%{arguments: [value]}] = Texts.sites(ctx, send, m)
+    places = Texts.placed(ctx, send, {1, 0}, value, &[&1])
+    assert length(places) >= length(printed(code))
+
+    for {%{id: id} = place, {line, node}, _text} <- places, id != send.id do
+      assert %{"kind" => "call", "line" => ^line} =
+               Enum.at(place.attributes["control_flow"]["nodes"], node)
+    end
   end
 
   property "the order of the methods and callers does not matter", %{classes: classes} do

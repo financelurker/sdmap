@@ -222,7 +222,7 @@ defmodule SdmapReach.Order do
 
     links = Enum.map(steps, &elem(&1, 0))
 
-    uses = uses(numbered, calls, links, key)
+    uses = uses(numbered ++ created(nodes), calls, links, key)
 
     steps
     |> Enum.map_reduce(-1, fn
@@ -243,7 +243,13 @@ defmodule SdmapReach.Order do
 
   def in_order(steps, _flow, _key), do: steps
 
-  # The place of each call node with what marks its copies, and the calls of
+  # The nodes that create an object, as the calls are numbered.
+  defp created(nodes) do
+    for {%{"kind" => "create"} = node, i} <- Enum.with_index(nodes),
+        do: {i, i, {node["line"], node["method"]}}
+  end
+
+  # The place of each such node with what marks its copies, and the calls of
   # each line: each only if one of the links needs it.
   defp uses(numbered, calls, links, key) do
     given? = fn name -> Enum.any?(links, &match?(%{attributes: %{^name => [_ | _]}}, &1)) end

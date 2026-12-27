@@ -209,6 +209,7 @@ defmodule SdmapGrpcJava.AnalyzerTest do
              %{
                "address" => "io.sdmap.greeter.v1.Greeter/SayHello",
                "lines" => [19],
+               "nodes" => [3],
                "request" => "io.sdmap.greeter.v1.HelloRequest",
                "streaming" => "unary",
                "response" => "io.sdmap.greeter.v1.HelloReply",
@@ -412,6 +413,7 @@ defmodule SdmapGrpcJava.AnalyzerTest do
              %{
                "address" => "io.sdmap.greeter.v1.Greeter/SayHello",
                "lines" => [21],
+               "nodes" => [8],
                "request" => "io.sdmap.greeter.v1.HelloRequest",
                "response" => "io.sdmap.greeter.v1.HelloReply",
                "streaming" => "unary",
@@ -420,6 +422,7 @@ defmodule SdmapGrpcJava.AnalyzerTest do
              %{
                "address" => "io.sdmap.greeter.v1.Greeter/StreamGreetings",
                "lines" => [20],
+               "nodes" => [3],
                "request" => "io.sdmap.greeter.v1.HelloRequest",
                "response" => "io.sdmap.greeter.v1.HelloReply",
                "streaming" => "server",

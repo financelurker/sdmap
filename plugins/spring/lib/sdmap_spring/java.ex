@@ -371,12 +371,18 @@ defmodule SdmapSpring.Java do
           Element.t(),
           SdmapJavaArchive.ClassFile.call_site() | SdmapJavaArchive.ClassFile.argument()
         ) :: pos_integer() | nil
-  def call_line(method, site) do
-    case call_node(method, site) do
-      %{"line" => line} when is_integer(line) and line > 0 -> line
-      _ -> nil
-    end
-  end
+  def call_line(method, site), do: method |> call_place(site) |> elem(0)
+
+  @doc "The place of a call site, or an argument, in the method (see `call_node/2`)."
+  @spec call_place(
+          Element.t(),
+          SdmapJavaArchive.ClassFile.call_site() | SdmapJavaArchive.ClassFile.argument()
+        ) :: SdmapSdk.Link.place()
+  def call_place(method, site), do: method |> call_node(site) |> place()
+
+  defp place(nil), do: {nil, nil}
+  defp place(%{"line" => line, "at" => at}) when is_integer(line) and line > 0, do: {line, at}
+  defp place(%{"at" => at}), do: {nil, at}
 
   @doc """
   The `call` node of the method's `control_flow` that stands for a call
@@ -397,27 +403,12 @@ defmodule SdmapSpring.Java do
   end
 
   @doc """
-  The source lines of the calls of a method (class and name, with or
-  without descriptor, as the bytecode names it) in the code of `method`,
-  as the `call` nodes of its `control_flow` have them, sorted.
+  The places of the calls of a method (class and name, with or without
+  descriptor, as the bytecode names it) in the code of `method`.
   """
-  @spec call_lines(Element.t(), {String.t(), String.t()} | {String.t(), String.t(), String.t()}) ::
-          [pos_integer()]
-  def call_lines(method, call) do
-    for(%{"line" => line} <- calls_of(method, call), is_integer(line) and line > 0, do: line)
-    |> Enum.uniq()
-    |> Enum.sort()
-  end
-
-  @doc """
-  The attributes of a link with the source lines of the calls it was
-  found at (`lines`, sorted), if any is known.
-  """
-  @spec with_lines(map(), [pos_integer()]) :: map()
-  def with_lines(attributes, []), do: Map.delete(attributes, "lines")
-
-  def with_lines(attributes, lines),
-    do: Map.put(attributes, "lines", lines |> Enum.uniq() |> Enum.sort())
+  @spec call_places(Element.t(), {String.t(), String.t()} | {String.t(), String.t(), String.t()}) ::
+          [SdmapSdk.Link.place()]
+  def call_places(method, call), do: method |> calls_of(call) |> Enum.map(&place/1)
 
   # The `call` nodes of the method's control flow that call a method as
   # the bytecode names it: by the class it is called on, which a node has

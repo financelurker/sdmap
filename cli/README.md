@@ -211,7 +211,7 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   condition on line 24 holds` where the analyzer could not name it; of
   more than four in one method, `…` and the innermost four), or
   `(condition unknown)`; `after …` the calls before it that reach no
-  contract; `then, after …` an earlier use it always follows;
+  contract, without plain getters and setters; `then, after …` an earlier use it always follows;
   `while … runs` earlier uses that run in parallel and that the method has
   not waited for yet; and `(no
   provider in the map)` for a request or message that no source of the map

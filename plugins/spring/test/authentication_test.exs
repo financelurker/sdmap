@@ -83,7 +83,8 @@ defmodule SdmapSpring.AuthenticationTest do
 
   test "a method that lets Spring Security authenticate requests the bean that loads the user" do
     assert requested(app(@manager)) == [
-             {@s <> "web.PageController#" <> @load, %{"heuristic" => true, "lines" => [7]}}
+             {@s <> "web.PageController#" <> @load,
+              %{"heuristic" => true, "lines" => [7], "nodes" => [0]}}
            ]
   end
 

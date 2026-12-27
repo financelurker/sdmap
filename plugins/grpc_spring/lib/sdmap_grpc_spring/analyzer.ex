@@ -282,16 +282,14 @@ defmodule SdmapGrpcSpring.Analyzer do
           uniq: true,
           do: SdmapSpec.Id.element_id("component", artifact.source, channel_key(name))
 
-    lines = same |> Enum.flat_map(&Map.get(&1.use, :lines, [])) |> Enum.sort() |> Enum.dedup()
-
     %{}
+    |> Link.join_places(Enum.map(same, &Map.get(&1.use, :found, %{})))
     |> then(
       &if Enum.all?(same, fn u -> u.use.heuristic end),
         do: Map.put(&1, "heuristic", true),
         else: &1
     )
     |> then(&if clients == [], do: &1, else: Map.put(&1, "clients", Enum.sort(clients)))
-    |> then(&if lines == [], do: &1, else: Map.put(&1, "lines", lines))
   end
 
   defp channel_key(name), do: SdmapSdk.Grpc.channel_key("grpc_spring", name)

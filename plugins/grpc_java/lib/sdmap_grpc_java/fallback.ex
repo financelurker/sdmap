@@ -128,12 +128,8 @@ defmodule SdmapGrpcJava.Fallback do
         do: {from, a}
   end
 
-  defp attributes(request) do
-    case request["lines"] do
-      [_ | _] = lines -> %{"heuristic" => true, "lines" => lines}
-      _ -> %{"heuristic" => true}
-    end
-  end
+  defp attributes(request),
+    do: request |> Map.take(["lines", "nodes"]) |> Map.put("heuristic", true)
 
   defp key(address), do: Contract.key("grpc", nil, address)
 

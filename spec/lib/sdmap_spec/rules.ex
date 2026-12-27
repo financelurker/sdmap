@@ -301,7 +301,8 @@ defmodule SdmapSpec.Rules do
         do: {"/links/#{index}/attributes/#{path}", "must be sorted"}
   end
 
-  # The nodes of a contract use: calls in the `control_flow` of the method.
+  # The nodes of a contract use: calls in the `control_flow` of the method, or
+  # objects it creates.
   defp use_nodes_errors(elements, links_of) do
     uses =
       for {%{"attributes" => %{"nodes" => [_ | _] = nodes}} = link, index} <-
@@ -314,14 +315,20 @@ defmodule SdmapSpec.Rules do
     calls =
       for %{"id" => id, "attributes" => attributes} <- elements, id in users, into: %{} do
         nodes = attributes["control_flow"]["nodes"] || []
-        {id, for({%{"kind" => "call"}, i} <- Enum.with_index(nodes), into: MapSet.new(), do: i)}
+
+        {id,
+         for(
+           {%{"kind" => kind}, i} when kind in ["call", "create"] <- Enum.with_index(nodes),
+           into: MapSet.new(),
+           do: i
+         )}
       end
 
     for {from, nodes, path} <- uses,
         error <- [
           nodes != Enum.sort(nodes) && "must be sorted",
           not Enum.all?(nodes, &(&1 in Map.get(calls, from, []))) &&
-            "must name call nodes of the control_flow of the method"
+            "must name call or create nodes of the control_flow of the method"
         ],
         error,
         do: {path, error}

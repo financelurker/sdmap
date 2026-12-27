@@ -183,15 +183,12 @@ defmodule SdmapSpring.Jdbc do
     named? = vias != [] and Enum.any?(attrs, &(&1["via"] == nil))
     heuristic? = Enum.all?(attrs, &(&1["heuristic"] == true))
 
-    lines = attrs |> Enum.flat_map(&(&1["lines"] || [])) |> Enum.uniq() |> Enum.sort()
-
     for {key, value, true} <- [
           {"via", vias, vias != []},
           {"named", true, named?},
-          {"heuristic", true, heuristic?},
-          {"lines", lines, lines != []}
+          {"heuristic", true, heuristic?}
         ],
-        into: %{},
+        into: Link.join_places(%{}, attrs),
         do: {key, value}
   end
 
@@ -292,9 +289,9 @@ defmodule SdmapSpring.Jdbc do
   defp calls(ctx, m, element) do
     by_constant =
       for %{call: {_, name, _}} = site <- ClassFile.call_sites(m, by_class()),
-          {place, line, class} <- CodeValues.entity_classes(ctx.values, element, m, site),
+          {place, at, class} <- CodeValues.entity_classes(ctx.values, element, m, site),
           found <- template_access(ctx, place, class, name),
-          do: at_line(found, line)
+          do: at(found, at)
 
     by_constant ++
       for %{call: {_, _, "(Ljava/lang/Object;" <> _}} = argument <- m.arguments,
@@ -303,15 +300,15 @@ defmodule SdmapSpring.Jdbc do
           o <- objects,
           attrs = if(o.sure, do: %{}, else: %{"heuristic" => true}),
           found <- aggregate(ctx, o.method, o.class, "writes", attrs),
-          do: at_line(found, o.line)
+          do: at(found, {o.line, o.node})
   end
 
-  # An access with the line of the call that makes it, if the control
+  # An access with the place of the call that makes it, if the control
   # flow of the method has it.
-  defp at_line({:access, {type, method, path, attrs}}, line),
-    do: {:access, {type, method, path, Java.with_lines(attrs, List.wrap(line))}}
+  defp at({:access, {type, method, path, attrs}}, place),
+    do: {:access, {type, method, path, Link.put_places(attrs, [place])}}
 
-  defp at_line(found, _line), do: found
+  defp at(found, _place), do: found
 
   defp template_access(ctx, element, class, "delete" <> _),
     do: aggregate(ctx, element, class, "writes", %{})

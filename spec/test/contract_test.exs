@@ -541,7 +541,7 @@ defmodule SdmapSpec.ContractTest do
         "nodes" => [
           %{"kind" => "initial"},
           %{"kind" => "call"},
-          %{"kind" => "call"},
+          %{"kind" => "create"},
           %{"kind" => "final"}
         ],
         "edges" => for(i <- 0..2, do: %{"from" => i, "to" => i + 1}),
@@ -555,8 +555,8 @@ defmodule SdmapSpec.ContractTest do
 
       for {bad, message} <- [
             {[2, 1], "must be sorted"},
-            {[1, 3], "must name call nodes of the control_flow of the method"},
-            {[4], "must name call nodes of the control_flow of the method"}
+            {[1, 3], "must name call or create nodes of the control_flow of the method"},
+            {[4], "must name call or create nodes of the control_flow of the method"}
           ] do
         assert {:error, [{_, ^message}]} = SdmapSpec.validate(:map, put_in(used, at, bad))
       end

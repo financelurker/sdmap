@@ -535,7 +535,7 @@ defmodule SdmapBeamIo.Analyzer do
               if(access == :read, do: "reads", else: "writes"),
               function_id,
               element.id,
-              SdmapFiles.link_attributes(Enum.map(us, & &1.line))
+              SdmapFiles.link_attributes(Enum.map(us, &{&1.line, nil}))
             )
 
     %{

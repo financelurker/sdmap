@@ -203,7 +203,7 @@ defmodule SdmapSpring.Grpc do
           rpc: Map.take(request, ["address", "streaming", "request", "response"]),
           channel: channel,
           heuristic: heuristic,
-          lines: request["lines"] || []
+          found: Map.take(request, ["lines", "nodes"])
         }
   end
 

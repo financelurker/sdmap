@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - A `requests`, `publishes`, `reads`, `writes` or `reads_resource` link can
   name in `nodes` the `call` nodes of the method's `control_flow` that it
-  stands for, which `lines` do not tell where a line holds several calls.
+  stands for (a `create` node where the constructor opens a file), which
+  `lines` do not tell where a line holds several calls.
   See "The order within a method". The attribute is optional.
 - A field value in a `control_flow` (`{"field": f, "of": v}`) names in `in`
   the class that declares the field, where the class of the object hides it
@@ -633,6 +634,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The analyzers of Java code name the calls of a use (`nodes`) wherever they
+  give its `lines`.
 - The specification says which nodes of a `control_flow` have no edges, and
   when the `jar` analyzer shows a lambda as possible. The schemas do not
   change.

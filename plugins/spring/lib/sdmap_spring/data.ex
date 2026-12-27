@@ -269,7 +269,7 @@ defmodule SdmapSpring.Data do
     access = merge_access(access ++ Enum.flat_map(access, &cascades(ctx, &1)))
 
     new_operations =
-      for {:requests, _method, routine, kind, _lines} <- access,
+      for {:requests, _method, routine, kind, _places} <- access,
           not Map.has_key?(ctx.operations, routine),
           do: operation(ctx, routine, kind)
 
@@ -284,8 +284,8 @@ defmodule SdmapSpring.Data do
     links =
       for a <- access do
         case a do
-          {:requests, method, routine, _kind, lines} ->
-            Link.new("requests", method.id, op_ids[routine], Java.with_lines(%{}, lines))
+          {:requests, method, routine, _kind, places} ->
+            Link.new("requests", method.id, op_ids[routine], Link.put_places(%{}, places))
 
           {type, method, table, attrs} ->
             Link.new(type, method.id, table, attrs)
@@ -765,7 +765,7 @@ defmodule SdmapSpring.Data do
   end
 
   defp access_key({type, method, table, attrs}) when is_map(attrs), do: {type, method.id, table}
-  defp access_key({:requests, method, routine, kind, _lines}), do: {method.id, routine, kind}
+  defp access_key({:requests, method, routine, kind, _places}), do: {method.id, routine, kind}
   defp access_key(other), do: other
 
   defp merge_attrs({type, method, table, a}, {_, _, _, b}) when is_map(a) do
@@ -778,7 +778,7 @@ defmodule SdmapSpring.Data do
     attrs = if heuristic?, do: Map.put(attrs, "heuristic", true), else: attrs
     attrs = if vias == [], do: attrs, else: Map.put(attrs, "via", vias)
     attrs = if named?, do: Map.put(attrs, "named", true), else: attrs
-    attrs = Java.with_lines(attrs, Map.get(a, "lines", []) ++ Map.get(b, "lines", []))
+    attrs = Link.join_places(attrs, [a, b])
     {type, method, table, Lifecycle.merge(attrs, b["lifecycle"])}
   end
 
@@ -787,26 +787,21 @@ defmodule SdmapSpring.Data do
 
   defp merge_attrs(first, _other), do: first
 
-  # An access with the line of the call that makes it (a call site or an
+  # An access with the place of the call that makes it (a call site or an
   # argument of `SdmapJavaArchive.ClassFile`), if the control flow of the
   # method has it.
   defp at(access, site) do
     method = elem(access, 1)
-    at_line(access, is_map(method) and Java.call_line(method, site))
+    if is_map(method), do: at_place(access, Java.call_place(method, site)), else: access
   end
 
-  defp at_line(access, line) do
-    case {access, line} do
-      {{type, method, table, attrs}, line} when is_map(attrs) and is_integer(line) ->
-        {type, method, table, Map.put(attrs, "lines", [line])}
+  defp at_place({type, method, table, attrs}, place) when is_map(attrs),
+    do: {type, method, table, Link.put_places(attrs, [place])}
 
-      {{:requests, method, routine, kind, lines}, line} when is_integer(line) ->
-        {:requests, method, routine, kind, [line | lines]}
+  defp at_place({:requests, method, routine, kind, places}, place),
+    do: {:requests, method, routine, kind, [place | places]}
 
-      _ ->
-        access
-    end
-  end
+  defp at_place(access, _place), do: access
 
   defp names?(attrs), do: attrs["named"] == true or not Map.has_key?(attrs, "via")
 
@@ -891,12 +886,12 @@ defmodule SdmapSpring.Data do
     do: for(t <- @jdbc_templates, n <- @jdbc_methods, do: {t, n}) ++ [{@jdbc_client, "sql"}]
 
   # What `read` finds in the texts of a query that the code assembles, with
-  # the method that decides it and the line there
+  # the method that decides it and the place there
   # (`SdmapSpring.CodeValues.placed/5`). Unknown parts are `{}`; a text
   # without a constant part says nothing.
   defp assembled(ctx, element, site, value, read) do
-    line = Java.call_line(element, site)
-    CodeValues.placed(ctx.values, element, line, value, &query_facts(&1, read))
+    at = Java.call_place(element, site)
+    CodeValues.placed(ctx.values, element, at, value, &query_facts(&1, read))
   end
 
   defp query_facts(text, read),
@@ -915,7 +910,7 @@ defmodule SdmapSpring.Data do
         {type, attrs} <- inherited_types(ctx, repo, name),
         table <- repo.tables,
         uniq: true,
-        do: {type, element, table, Java.with_lines(attrs, Java.call_lines(element, call))}
+        do: {type, element, table, Link.put_places(attrs, Java.call_places(element, call))}
   end
 
   # A base class's interface is implemented by a class of the artifact
@@ -966,10 +961,10 @@ defmodule SdmapSpring.Data do
 
     for site <- ClassFile.call_sites(m, targets) ++ references,
         value = jdbc_text(EntityManager.assembled(m, site), site.strings),
-        {place, line, {type, table}} <-
+        {place, at, {type, table}} <-
           assembled(ctx, element, site, value, &jdbc_tables(ctx, &1)),
         uniq: true,
-        do: at_line({type, place, table, %{"heuristic" => true}}, line)
+        do: at_place({type, place, table, %{"heuristic" => true}}, at)
   end
 
   # The SQL of a JDBC call: what the code assembles, else a constant of
@@ -1074,17 +1069,17 @@ defmodule SdmapSpring.Data do
     for(
       o <- objects,
       access <- jpa_use(ctx, o.method, {:entity, type, [o.class], not o.sure}, call),
-      do: at_line(access, o.line)
+      do: at_place(access, {o.line, o.node})
     ) ++ if all?, do: [], else: [{:unresolved, element, type}]
   end
 
   # The entity whose class the callers give, where they do.
   defp by_class(ctx, m, element, type, site) do
     found =
-      for {place, line, class} <- CodeValues.classes(ctx.values, element, m, site),
+      for {place, at, class} <- CodeValues.classes(ctx.values, element, m, site),
           is_map_key(ctx.entities, class),
           access <- jpa_use(ctx, place, {:entity, type, [class], false}, site.call),
-          do: at_line(access, line)
+          do: at_place(access, at)
 
     if found == [], do: [{:unresolved, element, type}], else: found
   end
@@ -1097,8 +1092,8 @@ defmodule SdmapSpring.Data do
           do: {type, table, attrs}
     end
 
-    for {place, line, {type, table, attrs}} <- assembled(ctx, element, site, value, read),
-        do: at_line({type, place, table, attrs}, line)
+    for {place, at, {type, table, attrs}} <- assembled(ctx, element, site, value, read),
+        do: at_place({type, place, table, attrs}, at)
   end
 
   defp jpa_use(ctx, element, {:query, text, native?}) do

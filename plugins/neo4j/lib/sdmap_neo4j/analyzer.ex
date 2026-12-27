@@ -235,8 +235,8 @@ defmodule SdmapNeo4j.Analyzer do
   defp queried(code, method, line, argument) do
     attrs = if(match?([{:text, _}], argument), do: %{}, else: %{"heuristic" => true})
 
-    for {place, line, found} <-
-          Texts.placed(code.texts, method, line, argument, &cypher(&1, attrs)),
+    for {place, {line, _node}, found} <-
+          Texts.placed(code.texts, method, {line, nil}, argument, &cypher(&1, attrs)),
         do: found(found, place, line)
   end
 

@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `SdmapCypher.Contracts.contribution/3` keeps the `nodes` of the accesses it
+  joins.
+
 ### Added
 
 - `SdmapCypher.Contracts.contribution/3` keeps the `lines` of the links

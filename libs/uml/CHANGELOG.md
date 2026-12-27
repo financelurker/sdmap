@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapUml.Requests.place/2` joins the calls of a fluent chain to the one
+  that a link names, on both sides of it.
 - `SdmapUml.Requests.place/2` places a link with `nodes` at the calls that it
   names, whatever else their lines hold. A call that does more, of a method
   of the application or one that runs a function, keeps its place and the
