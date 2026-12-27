@@ -93,6 +93,9 @@ defmodule SdmapAspectJ.TypePattern do
 
   @type outcome :: :yes | :maybe | :no
 
+  @typedoc "A name with wildcards that `glob/1` has read."
+  @type glob :: :one | String.t() | {String.t(), [String.t()], String.t()}
+
   ## Tokens
 
   @typedoc "A token: a word (name with wildcards), a quoted text, or a sign."
@@ -404,8 +407,8 @@ defmodule SdmapAspectJ.TypePattern do
     |> Enum.map(&if &1 == "\0", do: :some, else: glob(&1))
   end
 
-  @doc false
-  # A name with `*`: a text, or the texts between the stars.
+  @doc "Reads a name with `*` for any text, for `glob?/2`."
+  @spec glob(String.t()) :: glob()
   def glob(text) do
     case String.split(text, "*") do
       [text] -> text
@@ -414,7 +417,8 @@ defmodule SdmapAspectJ.TypePattern do
     end
   end
 
-  @doc false
+  @doc "Whether a name is one that `glob/1` has read."
+  @spec glob?(glob(), String.t()) :: boolean()
   def glob?(:one, _text), do: true
   def glob?(text, text) when is_binary(text), do: true
   def glob?(glob, _text) when is_binary(glob), do: false

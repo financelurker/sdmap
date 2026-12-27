@@ -63,6 +63,7 @@ defmodule SdmapSpring.Java do
     others: [],
     xml_beans: %{},
     xml_ids: %{},
+    xml_aop: [],
     prefix: "",
     switches: %{},
     constraints: nil
@@ -82,6 +83,8 @@ defmodule SdmapSpring.Java do
   * `xml_beans`: beans declared in Spring XML files (`SdmapSpring.War`), by
     class name, and `xml_ids`: their classes by bean id and name; those of
     the artifact and, behind them, those of the other `jar` sources
+  * `xml_aop`: the elements about AOP in the artifact's own Spring XML
+    files, for `SdmapSpring.Aop`
   * `prefix`: the servlet path that `web.xml` maps Spring MVC to, or `""`
   * `switches`: what the applications that bundle the artifact switch on
     (see `SdmapSpring.Aspects.switches/3`)
@@ -97,6 +100,7 @@ defmodule SdmapSpring.Java do
           by_id: %{SdmapSpec.Id.t() => Element.t()},
           xml_beans: %{String.t() => [SdmapSpring.War.bean()]},
           xml_ids: %{String.t() => String.t()},
+          xml_aop: [SdmapSpring.XmlAop.found()],
           prefix: String.t(),
           switches: %{atom() => SdmapSpring.Aspects.reach() | nil},
           constraints: Constraints.t() | nil

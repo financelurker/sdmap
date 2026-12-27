@@ -39,9 +39,20 @@ defmodule SdmapAspectJ.Advice do
   }
   @join_points ~w(org.aspectj.lang.JoinPoint org.aspectj.lang.ProceedingJoinPoint
                   org.aspectj.lang.JoinPoint$StaticPart)
-  @proceeding "org.aspectj.lang.ProceedingJoinPoint"
-  # What the advice of an `aspect` gets from AspectJ's compiler instead.
-  @closure "org.aspectj.runtime.internal.AroundClosure"
+  # What `around` advice gets, and the methods of it that go on: of an
+  # `@Aspect` class, of an `aspect` by AspectJ's compiler, and of an
+  # interceptor of the AOP Alliance.
+  @proceeding %{
+    "org.aspectj.lang.ProceedingJoinPoint" => ["org.aspectj.lang.ProceedingJoinPoint#proceed("],
+    "org.aspectj.runtime.internal.AroundClosure" => [
+      "org.aspectj.runtime.internal.AroundClosure#run("
+    ],
+    "org.aopalliance.intercept.MethodInvocation" => [
+      "org.aopalliance.intercept.MethodInvocation#proceed(",
+      "org.aopalliance.intercept.Joinpoint#proceed("
+    ]
+  }
+  @proceed @proceeding |> Map.values() |> Enum.concat()
 
   @typedoc """
   An advice method of an aspect: when it runs (`phase`), its pointcut as
@@ -110,6 +121,20 @@ defmodule SdmapAspectJ.Advice do
   end
 
   @doc """
+  Advice that is declared elsewhere than in an annotation, such as in XML,
+  with its pointcut: `advice` is as `t:t/0`, without `pointcut`, `scope` and
+  `proceeds`, and has the `arg_names` of its method as `argNames` gives
+  them, or nil. Without a `method`, its pointcut binds nothing. Names in the
+  pointcut are looked up from nowhere, so they must be complete.
+  """
+  @spec declared(Classes.t(), map(), finder()) :: {:ok, t()} | {:error, {unread(), String.t()}}
+  def declared(java, advice, find) do
+    {names, advice} = Map.pop(advice, :arg_names)
+    bindings = if advice.method, do: bindings(advice.method, names), else: %{}
+    prepare(java, Map.put(advice, :scope, %{bindings: bindings, package: "", scope: ""}), find)
+  end
+
+  @doc """
   The advice with `proceeds`: what its code says about going on to the
   method it intercepts, or `nil` if it always does; and the nodes of the
   control flow where it goes on, by the id of the method.
@@ -119,12 +144,12 @@ defmodule SdmapAspectJ.Advice do
   def proceeds(java, types, advices) do
     asked =
       for %{phase: "around", method: m} <- advices,
-          index = Enum.find_index(parameter_types(m), &(&1 in [@proceeding, @closure])),
+          index = Enum.find_index(parameter_types(m), &is_map_key(@proceeding, &1)),
           index != nil,
           uniq: true,
           do: {m, index}
 
-    proceed? = &String.starts_with?(&1, [@proceeding <> "#proceed(", @closure <> "#run("])
+    proceed? = &String.starts_with?(&1, @proceed)
     {outcomes, places} = Reaching.parameters(java, types, asked, proceed?)
     around = Map.new(outcomes, fn {{id, _}, outcome} -> {id, outcome} end)
     {for(a <- advices, do: %{a | proceeds: proceeds(a, around)}), places}
@@ -144,7 +169,8 @@ defmodule SdmapAspectJ.Advice do
 
   # Where a pointcut stands: named ones are looked up from the aspect.
   defp scope(aspect, class, method, annotation) do
-    %{bindings: bindings(method, annotation), package: package(class.key), scope: aspect.key}
+    names = Classes.string(annotation, "argNames")
+    %{bindings: bindings(method, names), package: package(class.key), scope: aspect.key}
   end
 
   defp prepare(java, advice, find) do
@@ -164,13 +190,13 @@ defmodule SdmapAspectJ.Advice do
     if pointcut in [nil, ""], do: value, else: pointcut
   end
 
-  # Parameter names by `argNames`, or from the class file, as types; `nil`
+  # Parameter names by `arg_names`, or from the class file, as types; `nil`
   # if they are not known.
-  defp bindings(method, annotation) do
+  defp bindings(method, arg_names) do
     types = parameter_types(method)
 
     names =
-      case Classes.string(annotation, "argNames") do
+      case arg_names do
         text when is_binary(text) and text != "" ->
           text |> String.split(",") |> Enum.map(&String.trim/1)
 

@@ -30,6 +30,10 @@ defmodule SdmapSpring.War do
   the beans it refers to (`ref` attributes, `<ref bean>`, `p:…-ref`), and
   the configuration keys its values read (`${…}` placeholders).
 
+  ## Aspects
+
+  Each `<aop:config>` and `<tx:advice>`, for `SdmapSpring.XmlAop`.
+
   ## Filters
 
   Each `<filter>` with a `filter-class`, and the `url-pattern`s and
@@ -49,6 +53,7 @@ defmodule SdmapSpring.War do
   """
 
   alias SdmapJavaArchive.Zip
+  alias SdmapSpring.XmlAop
   alias SdmapSpringConfig, as: Config
 
   @dispatcher "org.springframework.web.servlet.DispatcherServlet"
@@ -86,10 +91,11 @@ defmodule SdmapSpring.War do
           dispatcher: boolean()
         }
 
-  @typedoc "What the WAR declares: servlet prefix, beans, filters, view resolvers, and warnings."
+  @typedoc "What the WAR declares: servlet prefix, beans, aspects, filters, view resolvers, and warnings."
   @type t :: %{
           prefix: String.t(),
           beans: [bean()],
+          aop: [XmlAop.found()],
           filters: [filter()],
           views: [view()],
           diagnostics: [SdmapSdk.Diagnostic.t()]
@@ -113,16 +119,17 @@ defmodule SdmapSpring.War do
         %{
           prefix: prefix,
           beans: beans,
+          aop: XmlAop.elements(files),
           filters: filters(web),
           views: views,
           diagnostics: prefix_warnings ++ file_warnings
         }
 
       :missing ->
-        %{prefix: "", beans: [], filters: [], views: [], diagnostics: []}
+        %{prefix: "", beans: [], aop: [], filters: [], views: [], diagnostics: []}
 
       {:error, d} ->
-        %{prefix: "", beans: [], filters: [], views: [], diagnostics: [d]}
+        %{prefix: "", beans: [], aop: [], filters: [], views: [], diagnostics: [d]}
     end
   end
 
@@ -165,7 +172,7 @@ defmodule SdmapSpring.War do
     do: SdmapSdk.Diagnostic.warning(code, message, Map.put(loc, "entry", entry))
 
   @doc """
-  The beans of the Spring XML files at `locations`, as an
+  The beans and aspects of the Spring XML files at `locations`, as an
   `@ImportResource` names them, and of the files these `<import>`. `root`
   is where the classpath of the archive starts: `""` in a plain JAR,
   `BOOT-INF/classes/` with Spring Boot, `WEB-INF/classes/` in a WAR.
@@ -177,7 +184,11 @@ defmodule SdmapSpring.War do
   other archives.
   """
   @spec imported(binary(), [Zip.entry()], map(), [String.t()], String.t()) ::
-          %{beans: [bean()], diagnostics: [SdmapSdk.Diagnostic.t()]}
+          %{
+            beans: [bean()],
+            aop: [XmlAop.found()],
+            diagnostics: [SdmapSdk.Diagnostic.t()]
+          }
   def imported(bytes, entries, loc, locations, root) do
     by_name = Map.new(entries, &{&1.name, &1})
 
@@ -193,6 +204,7 @@ defmodule SdmapSpring.War do
 
     %{
       beans: for({file, xml} <- files, bean <- beans(xml, file), do: bean),
+      aop: XmlAop.elements(files),
       diagnostics: Enum.reject(warnings, &(&1.code == :missing_context_file))
     }
   end
