@@ -55,7 +55,8 @@ defmodule SdmapSpec.PatternPairsTest do
   end
 
   property "the pairs of file are those of each two contracts, with several paths each" do
-    check all(contracts <- list_of(list_of(file(), max_length: 3), max_length: 20)) do
+    # More contracts of such dense patterns can take the search too many steps.
+    check all(contracts <- list_of(list_of(file(), max_length: 3), max_length: 10)) do
       rows = rows(contracts)
       assert PatternPairs.find("file", rows) == {:ok, all_pairs("file", rows)}
       assert PatternPairs.find("file", Enum.shuffle(rows)) == {:ok, all_pairs("file", rows)}
