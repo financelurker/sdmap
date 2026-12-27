@@ -85,7 +85,7 @@ defmodule SdmapReach.CallTargets do
   end
 
   @doc """
-  What each method leads to, for `SdmapReach.Origins.find/4`: the ids of
+  What each method leads to, for `SdmapReach.Chains.new/4`: the ids of
   the methods that it calls, and keys that lead on:
 
     * `{to, number}`, to the methods to follow for a dispatched call (see

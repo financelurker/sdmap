@@ -21,10 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   handlers, and where a way ends. `SdmapReach.Condition` holds under which
   decisions a step runs, and `SdmapReach.Words` puts it into words.
 - `SdmapReach.Order.last_calls/1` gives the last call of each source line.
-- `SdmapReach.Origins` finds the nearest entries that set off each of many
-  methods, with the calls between, in one search for all of them, whose
-  work grows with the calls. `SdmapReach.CallTargets.steps/4` gives the
-  calls it goes over.
+- `SdmapReach.Origins` finds the entries that set off a method, each with a
+  shortest chain. `SdmapReach.Chains` has the steps it goes over: the calls
+  (`SdmapReach.CallTargets.steps/4`), and from code that sends to a contract to
+  the code that receives it. The calls that an entry names and the application
+  that a chain is in are part of the steps, so that a search visits each
+  method once.
 - `SdmapReach.Interceptions` finds what sets off code that intercepts
   places, such as an aspect, a filter, an interceptor of a client or a
   callback: which calls pass a proxy, which methods use the client or

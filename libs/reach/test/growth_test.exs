@@ -7,7 +7,7 @@ defmodule SdmapReach.GrowthTest do
   # Counts the calls of the functions of a module, in every process.
   use ExUnit.Case, async: false
 
-  alias SdmapReach.{CallTargets, Dispatch, Interceptions, Origins, Passing, Returns}
+  alias SdmapReach.{CallTargets, Chains, Dispatch, Interceptions, Origins, Passing, Returns}
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapTest.CallCount
 
@@ -29,8 +29,12 @@ defmodule SdmapReach.GrowthTest do
     assert growth(&inherited/1, Passing, find) < 2.5
   end
 
-  test "the entries of n methods that n callers share grow with n" do
-    assert origins(&shared/1) < 2.5
+  test "the entries of a method that n callers share grow with n" do
+    one = fn n ->
+      with {methods, steps, entries} <- shared(n), do: {[hd(methods)], steps, entries}
+    end
+
+    assert origins(one) < 2.5
   end
 
   test "the entries of n methods that each serve one of n callers grow with n" do
@@ -42,19 +46,14 @@ defmodule SdmapReach.GrowthTest do
     [small, large] =
       for n <- [100, 200] do
         {elements, links} = proxied(n)
-        by_id = Map.new(elements, &{&1.id, &1})
         targets = CallTargets.find(elements, links)
 
-        CallCount.total([Interceptions, CallTargets, Origins], fn ->
-          places = Interceptions.places(by_id, links)
-          steps = CallTargets.steps(targets, links, by_id, places)
+        CallCount.total([Interceptions, CallTargets, Chains, Origins], fn ->
           [aspect] = for %{key: "x.Aspect#" <> _, id: id} <- elements, do: id
           entries = for %{key: "x.Caller" <> _} = e <- elements, e.type == "function", do: e
           entries = for e <- entries, do: %{entry: e.key, method: e.id, calls: nil}
-          limits = %{entries: 50, depth: 12, waiting: 1000}
-
-          assert %{found: [_ | _], cut: true} =
-                   Origins.find([aspect], steps, entries, limits)[aspect]
+          chains = Chains.new(elements, links, targets, entries)
+          assert %{found: [_ | _], cut: false} = Origins.find(chains, aspect, 20_000)
         end)
       end
 
@@ -133,14 +132,13 @@ defmodule SdmapReach.GrowthTest do
 
   # As `growth/3`, for the entries that methods are set off from.
   defp origins(calls) do
-    limits = %{entries: 50, depth: 12, waiting: 1000}
-
     [small, large] =
       for n <- [200, 400] do
         {methods, steps, entries} = calls.(n)
 
-        CallCount.total(Origins, fn ->
-          assert map_size(Origins.find(methods, steps, entries, limits)) == n
+        CallCount.total([Chains, Origins], fn ->
+          chains = Chains.of_calls(steps, entries, [])
+          assert Enum.sum_by(methods, &length(Origins.find(chains, &1, 20_000).found)) == n
         end)
       end
 

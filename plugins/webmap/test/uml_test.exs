@@ -1304,11 +1304,11 @@ defmodule SdmapWebmap.UmlTest do
     assert req_flow["element"]["name"] == "Req"
     assert req_flow["produced"] == []
 
-    assert req_flow["consumed"] == [
-             ["exposes", [number.(endpoint), "GET /x"], [[number.(serve), "serve()"]]]
-           ]
-
-    refute req_flow["truncated"]
+    # The entry and the last step, each a place in the lists of the file.
+    assert req_flow["consumed"] == [["exposes", 0, 0]]
+    assert req_flow["names"] == [[number.(endpoint), "GET /x"], [number.(serve), "serve()"]]
+    assert req_flow["steps"] == [[1, nil, 0]]
+    assert req_flow["limit"] == nil
     assert flow.(endpoint)["consumed"] == req_flow["consumed"]
     assert flow.(bean_a)["used_in"] == [[number.(x), "x(a: A)"]]
 

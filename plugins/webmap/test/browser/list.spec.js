@@ -61,6 +61,22 @@ test("a long list is folded into groups, which the filter looks into", async ({ 
   await expect(page.locator(".filter")).toBeHidden();
 });
 
+test("what more there is to say of an entry is folded in a long list only", async ({ page }) => {
+  await panel(page, 120, 60);
+  await page.evaluate(() => {
+    const items = Array.from({ length: 51 }, (_, i) => "GET /" + i);
+    const list = { title: "Read by", items, text: (it) => it, html: (it) => it, more: (it) => "<p>calls of " + it + "</p>" };
+    const lists = SDMAP_LIST.create(document.getElementById("uml-panel"), document.getElementById("uml-filter"), document.getElementById("uml-panel-body"));
+    lists.show("B", () => lists.list(list));
+  });
+  await expect(page.locator("li > details")).toHaveCount(51);
+  await expect(page.locator("li p")).toHaveCount(0);
+  await page.locator("summary").nth(7).click();
+  await expect(page.locator("li p")).toHaveText(["calls of GET /7"]);
+  await page.fill("#uml-filter", "/50");
+  expect(await texts(page, "li")).toEqual(["GET /50calls of GET /50"]);
+});
+
 test("20,000 entries in one group come in portions, each reachable", async ({ page }) => {
   await panel(page, 20000, 20000);
   expect(await texts(page, "h3")).toEqual(["Used in (20000)", "Properties (2)"]);

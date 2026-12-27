@@ -2192,28 +2192,58 @@ defmodule SdmapWebmap.Uml do
 
   # The file of an element's data flow: the element itself (the page may
   # not have loaded the diagram that holds it), its producers and
-  # consumers (see `SdmapWebmap.Lineage`) as `[link, entry, chain]`, a
+  # consumers (see `SdmapWebmap.Lineage`) as `[link, entry, step]`, a
   # `reads` item with `[direct?, via]` as a fourth, and the structures it
-  # is used in. Each element named is `[number, label]`,
-  # the number `nil` for one the output does not show.
+  # is used in. Each element named is `[number, label]`, the number `nil`
+  # for one the output does not show. A chain is a list of `steps`, each
+  # `[name, next step, possible]` (the last one without a next step; 1 if
+  # the chain only may come to it), and `names` has the elements of the
+  # entries and steps: what chains share is written once.
   defp element_flow(id, flow, used_in, ctx) do
     ref = fn other -> [ctx.numbers[other], label_of(ctx.by_id[other])] end
+    flow = flow || %{produced: [], consumed: [], limit: nil}
 
-    item = fn i ->
-      [i.link, i.entry && ref.(i.entry), Enum.map(i.chain, ref)] ++
-        if i.access, do: [[i.access.direct, i.access.via]], else: []
-    end
-
-    flow = flow || %{produced: [], consumed: [], truncated: false}
+    {[produced, consumed], {names, steps}} =
+      Enum.map_reduce([flow.produced, flow.consumed], {%{}, %{}}, fn items, parts ->
+        Enum.map_reduce(items, parts, &flow_item/2)
+      end)
 
     %{
       "element" => element_json(id, ctx.numbers[id], ctx),
-      "produced" => Enum.map(flow.produced, item),
-      "consumed" => Enum.map(flow.consumed, item),
-      "truncated" => flow.truncated,
+      "produced" => produced,
+      "consumed" => consumed,
+      "names" => Enum.map(in_order(names), ref),
+      "steps" => in_order(steps),
+      "limit" => flow.limit,
       "used_in" => Enum.map(used_in, ref)
     }
   end
+
+  defp flow_item(item, {names, steps}) do
+    {entry, names} = if item.entry, do: numbered(names, item.entry), else: {nil, names}
+
+    {step, {names, steps}} =
+      item.chain
+      |> Enum.reverse()
+      |> Enum.reduce({nil, {names, steps}}, fn {id, possible}, {next, {names, steps}} ->
+        {name, names} = numbered(names, id)
+        {step, steps} = numbered(steps, [name, next, if(possible, do: 1, else: 0)])
+        {step, {names, steps}}
+      end)
+
+    access = if item.access, do: [[item.access.direct, item.access.via]], else: []
+    {[item.link, entry, step] ++ access, {names, steps}}
+  end
+
+  # The place of a value among the distinct ones, in the order they come.
+  defp numbered(known, value) do
+    case known do
+      %{^value => n} -> {n, known}
+      _ -> {map_size(known), Map.put(known, value, map_size(known))}
+    end
+  end
+
+  defp in_order(known), do: known |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
 
   defp label_of(nil), do: "…"
   defp label_of(%SdmapSdk.Element{} = e), do: SdmapUml.Signature.label(e)

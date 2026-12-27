@@ -28,35 +28,35 @@ defmodule SdmapWebmap.Lineage do
   An entry whose link names the calls that serve it, by method (attribute
   `calls`, for methods that serve several entries in branches of their
   own), reaches down from each method it names only through the calls it
-  names, and is not listed as served by a method it names for another
-  entry element of that method.
+  names.
 
   The chains follow `calls` links backwards, also from a method to those
-  that a dispatched call of it runs, and from code that intercepts a place,
-  such as an aspect or a filter, to what sets it off
-  (`SdmapReach.Interceptions`). See `SdmapReach.Origins`: each entry
-  is reached by a shortest chain that serves it, the same in every build.
-  They go at most 12 calls up and to the 50 nearest entries of a method; a
-  method that no entry reaches is listed with no entry.
+  that a dispatched call of it runs, from code that intercepts a place,
+  such as an aspect or a filter, to what sets it off, and from code that
+  receives a contract, such as an event, to the code that sends to it (see
+  `SdmapReach.Chains`). Each entry is reached by a shortest chain that serves
+  it, the same in every build. Each element has all its entries, up to
+  #{20_000}. A method that no entry reaches is listed with no entry.
   """
 
-  alias SdmapReach.{CallTargets, Interceptions, Origins}
+  alias SdmapReach.{CallTargets, Chains, Origins}
   alias SdmapSdk.{Element, Link}
 
-  @limits %{entries: 50, depth: 12, waiting: 1000}
-  @entry_links ["exposes", "listens", "handles"]
+  @most 20_000
+  @offers ["exposes", "listens", "handles"]
 
   @typedoc """
   One producer or consumer: the link that makes it one, the method, the
   entry element it is reached from (`nil` if none), the methods from the
-  entry's method down to `method`, and for a `reads` link how it reaches
-  the table (`nil` for other links).
+  entry's method down to `method`, with the contracts between them, each with
+  whether the step to it is only possible, and for a `reads` link how it
+  reaches the table (`nil` for other links).
   """
   @type item :: %{
           link: String.t(),
           method: String.t(),
           entry: String.t() | nil,
-          chain: [String.t()],
+          chain: [{String.t(), boolean()}],
           access: access() | nil
         }
 
@@ -64,10 +64,14 @@ defmodule SdmapWebmap.Lineage do
   @type access :: %{direct: boolean(), via: [String.t()]}
 
   @typedoc """
-  The data flow of an element: its producers and consumers, and whether
-  the limits left out an entry of either.
+  The data flow of an element: its producers and consumers, and the limit
+  if that left out an entry of either.
   """
-  @type flow :: %{produced: [item()], consumed: [item()], truncated: boolean()}
+  @type flow :: %{
+          produced: [item()],
+          consumed: [item()],
+          limit: pos_integer() | nil
+        }
 
   @produce %{
     "writes" => true,
@@ -92,28 +96,38 @@ defmodule SdmapWebmap.Lineage do
           Map.has_key?(@produce, type),
           match?(%Element{type: "function"}, by_id[from]),
           Map.has_key?(by_id, to),
-          do: {to, @produce[type], type, from, access(l)}
+          do: {to, @produce[type], type, from, to, access(l)}
 
     by_contract = Enum.group_by(direct, &elem(&1, 0))
 
     carried =
       for %Link{type: "carries", from: contract, to: message} = l <- links,
           Map.has_key?(by_id, message),
-          {_contract, produce, type, method, _} <- Map.get(by_contract, contract, []),
-          do: {message, if(response?(l), do: not produce, else: produce), type, method, nil}
+          {_, produce, type, method, _, _} <- Map.get(by_contract, contract, []),
+          do:
+            {message, if(response?(l), do: not produce, else: produce), type, method, contract,
+             nil}
 
     pairs = Enum.uniq(direct ++ carried)
-    places = Interceptions.places(by_id, links)
-    entries = entries(elements, links, places)
-    named = for %{calls: %{}} = e <- entries, into: %{}, do: {{e.entry, e.method}, e.calls}
-    methods = pairs |> Enum.map(&elem(&1, 3)) |> Enum.uniq()
+    points = entries(elements, links)
+    served = MapSet.new(points, &{&1.method, &1.entry})
+    chains = Chains.new(elements, links, targets, points)
 
+    uses =
+      for {id, produce, type, method, contract, access} <- pairs do
+        at = if type in @offers, do: {method, contract}, else: Chains.at(chains, method, contract)
+        {id, {produce, type, method, at, access}}
+      end
+
+    # A method that uses several contracts has the same entries for each.
     origins =
-      Origins.find(methods, CallTargets.steps(targets, links, by_id, places), entries, @limits)
+      for {_id, {_, type, _, at, _}} <- uses, type not in @offers, reduce: %{} do
+        origins -> Map.put_new_lazy(origins, at, fn -> Origins.find(chains, at, @most) end)
+      end
 
-    pairs
-    |> Enum.group_by(&elem(&1, 0))
-    |> Map.new(fn {id, list} -> {id, flow(id, list, origins, named, by_id)} end)
+    uses
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {id, list} -> {id, flow(list, origins, served, by_id)} end)
   end
 
   defp response?(%Link{attributes: %{"role" => "response"}}), do: true
@@ -132,32 +146,32 @@ defmodule SdmapWebmap.Lineage do
 
   defp simple_name(class), do: class |> String.split(".") |> List.last()
 
-  # `named`: the calls that serve an entry, where its link names them, by
-  # the entry and its method.
-  defp flow(id, list, origins, named, by_id) do
+  defp flow(list, origins, served, by_id) do
     items =
-      for {_id, produce, type, method, access} <- list,
-          %{entry: entry, chain: chain} <- found(origins[method], method),
-          # Another branch of the method serves another entry.
-          not (type in @entry_links and entry != id and
-                 Map.has_key?(Map.get(named, {entry, hd(chain)}, %{}), method)),
+      for {produce, type, method, at, access} <- list |> Enum.uniq() |> Enum.sort(),
+          %{entry: entry, chain: chain} <- found(type, method, at, origins, served),
           do: {produce, %{link: type, method: method, entry: entry, chain: chain, access: access}}
 
-    side = fn p ->
-      items
-      |> Enum.filter(&(elem(&1, 0) == p))
-      |> Enum.map(&elem(&1, 1))
-      |> Enum.uniq()
-      |> Enum.sort_by(&sort_key(&1, by_id))
-    end
+    {items, more} = Enum.split(items, @most)
+    cut? = more != [] or Enum.any?(list, &match?(%{cut: true}, origins[elem(&1, 3)]))
+    sides = Enum.group_by(items, &elem(&1, 0), &elem(&1, 1))
 
-    truncated = Enum.any?(list, fn {_, _, _, m, _} -> origins[m].cut end)
-    %{produced: side.(true), consumed: side.(false), truncated: truncated}
+    side =
+      &(sides |> Map.get(&1, []) |> Enum.sort_by(fn i -> sort_key(i, by_id) end) |> Enum.dedup())
+
+    %{produced: side.(true), consumed: side.(false), limit: if(cut?, do: @most)}
   end
 
+  defp found(type, method, {_, contract} = at, _origins, served) when type in @offers,
+    do: [%{entry: if(at in served, do: contract), chain: [{method, false}]}]
+
   # A method that no entry reaches is listed on its own.
-  defp found(%{found: []}, method), do: [%{entry: nil, chain: [method]}]
-  defp found(%{found: found}, _method), do: found
+  defp found(_type, method, at, origins, _served) do
+    case origins[at].found do
+      [] -> [%{entry: nil, chain: [{method, false}]}]
+      found -> found
+    end
+  end
 
   defp sort_key(item, by_id) do
     entry = item.entry && by_id[item.entry]
@@ -166,20 +180,9 @@ defmodule SdmapWebmap.Lineage do
      item.access}
   end
 
-  # The entries with the methods that serve them, and with the code that
-  # intercepts them, such as a filter.
-  defp entries(elements, links, places) do
-    points = SdmapUml.Sequence.entry_points(elements, links)
-
-    served =
-      for p <- points,
-          do: %{entry: p.element.id, method: p.method.id, calls: if(is_map(p.calls), do: p.calls)}
-
-    intercepted =
-      for id <- points |> Enum.map(& &1.element.id) |> Enum.uniq(),
-          code <- Map.get(places.entered, id, []),
-          do: %{entry: id, method: code, calls: nil}
-
-    served ++ intercepted
+  # The entries with the methods that serve them.
+  defp entries(elements, links) do
+    for p <- SdmapUml.Sequence.entry_points(elements, links),
+        do: %{entry: p.element.id, method: p.method.id, calls: if(is_map(p.calls), do: p.calls)}
   end
 end

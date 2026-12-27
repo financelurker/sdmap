@@ -316,10 +316,12 @@ its tables with their columns, types and primary keys.
   other way round). Each is listed with the entry it is reached from (an
   endpoint, a gRPC method, a job, a listener) and the chain of calls from
   the entry's method down to it, every name a link; "no entry in the
-  map" where no entry reaches it. The search goes at most 12 calls up and
-  to the 50 nearest entries of a method, and keeps at most 1,000 at a
-  method where each entry takes calls of its own; a note says where this
-  leaves out an entry. A class lists the messages and methods whose
+  map" where no entry reaches it. Where a chain goes on from a message,
+  an event or a call to the code that sends it, the chain names that
+  contract, and `possibly` stands before a step that may not run, such as
+  one of several implementations. All entries are listed, up to 20,000 for
+  an element; a note says where this leaves some out. A method that serves
+  or receives the element is listed with the element itself as its entry. A class lists the messages and methods whose
   data structure it is used in. These come from a file of the element's
   own (`uml/e/<number>.js`), loaded when it is selected, which also holds
   the element, so that the panel shows it even where its diagram is not
