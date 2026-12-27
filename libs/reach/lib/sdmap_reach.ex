@@ -91,7 +91,8 @@ defmodule SdmapReach do
   the elements other than contracts with an `exposes`, `listens` or
   `handles` link to one of those contracts, each once, with that link and
   whether it is only possible (its contract has another contract id, joined
-  by a `matches` link). Sorted by possible, link type, key and id.
+  by a `matches` link, or it is a listener with `heuristic`: whether it
+  receives anything is not known). Sorted by possible, link type, key and id.
   """
   @spec offerers(Element.t(), access()) :: [{Link.t(), Element.t(), boolean()}]
   def offerers(%Element{} = contract, access) do
@@ -102,11 +103,19 @@ defmodule SdmapReach do
         {l, m} <- access.offers.(c),
         l.type in @offer_links,
         m != nil and Contract.concept(m.type) == nil do
-      {l, m, contract_id(c) != own}
+      {l, m, contract_id(c) != own or unsure?(l)}
     end
     |> Enum.sort_by(fn {l, m, possible} -> {possible, l.type, m.key, m.id} end)
     |> Enum.uniq_by(fn {_, m, _} -> m.id end)
   end
+
+  @doc """
+  Whether a link that offers a contract leaves open if the code receives
+  anything: that of a listener with `heuristic`. For the others,
+  `heuristic` only says how the code was found.
+  """
+  @spec unsure?(Link.t()) :: boolean()
+  def unsure?(link), do: link.type == "listens" and link.attributes["heuristic"] == true
 
   @doc """
   The access for a map given as lists of elements and links, for readers

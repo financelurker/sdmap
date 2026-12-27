@@ -2279,6 +2279,36 @@ defmodule SdmapWebmap.ActivityTest do
     refute Enum.any?(a["effects"], &match?([_, "grpc", "message" | _], &1))
   end
 
+  test "a message to a listener that may not receive it says so" do
+    m = method(straight([call("org.web.Client#reserve()V", 4)]))
+    e = with_requests(m)
+
+    [op, a, b] =
+      for name <- ~w(shop.v1.Warehouse/Reserve com.a.Store com.b.Store), do: named(e, name)
+
+    labels = fn listeners ->
+      sends = SdmapSdk.Link.new("publishes", m.id, op, %{"lines" => [4]})
+
+      heard =
+        for l <- listeners, do: SdmapSdk.Link.new("listens", l, op, %{"heuristic" => l == b})
+
+      e = %{e | requests: SdmapUml.Requests.index(Map.values(e.by_id), [sends | heard])}
+      for ["action", 4, label | _] <- Activity.build(m, e, 10)["nodes"], do: label
+    end
+
+    sure = "Warehouse/Reserve → Store.reserve()"
+    assert labels.([a]) == [sure]
+    assert labels.([b]) == [sure <> " (possible)"]
+    assert labels.([a, b]) == [sure, sure <> " (possible)"]
+  end
+
+  # The id of a contract by its name, or of the method of a class.
+  defp named(e, name) do
+    Enum.find_value(e.by_id, fn {id, x} ->
+      if x.name == name or String.starts_with?(x.key, name <> "#"), do: id
+    end)
+  end
+
   test "a request that nothing in the map serves says so" do
     flow = straight([call("org.web.Client#reserve()V", 4)])
     m = method(flow)

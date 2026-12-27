@@ -262,7 +262,8 @@ defmodule SdmapUml.Sequence do
   The contracts each method uses: a map from a method's id to the
   contracts it requests or publishes to, each with whether its messages
   are asynchronous, the methods that offer it, and the ids of those that
-  receive a message synchronously (all of them for a request), the
+  receive a message synchronously (all of them for a request) and of
+  those that may not receive it (`possible`), the
   clients the calls go through (`clients` of the links, sorted), the
   applications in which the method uses another contract instead
   (`others`, see `SdmapReach.others/2`), and where the use stands in the
@@ -277,6 +278,7 @@ defmodule SdmapUml.Sequence do
               async: boolean(),
               handlers: [SdmapSdk.Element.t()],
               synchronous: MapSet.t(String.t()),
+              possible: MapSet.t(String.t()),
               clients: [String.t()],
               others: [String.t()],
               at: non_neg_integer()
@@ -431,7 +433,9 @@ defmodule SdmapUml.Sequence do
         acc -> Map.update(acc, contract_id.(contract), [method], &[method | &1])
       end
 
-    synchronous = synchronous_listeners(links, by_id, contract_id)
+    listeners = &listeners(links, by_id, contract_id, &1)
+    synchronous = listeners.(&(&1.attributes["synchronous"] == true))
+    possible = listeners.(&SdmapReach.unsure?/1)
 
     used =
       for l <- links,
@@ -456,6 +460,7 @@ defmodule SdmapUml.Sequence do
         use =
           contract
           |> crossing(@uses[l.type], handlers, listening)
+          |> Map.put(:possible, Map.get(possible, contract_id.(contract), MapSet.new()))
           |> Map.put(:clients, Map.get(l.attributes, "clients", []))
           |> Map.put(:others, SdmapReach.others(steps[l.from], contract))
           |> Map.put(:at, places[l])
@@ -505,10 +510,10 @@ defmodule SdmapUml.Sequence do
     end
   end
 
-  # The methods that listen synchronously, by contract id.
-  defp synchronous_listeners(links, by_id, contract_id) do
+  # The methods that listen by links that `fits?` holds for, by contract id.
+  defp listeners(links, by_id, contract_id, fits?) do
     for l <- links,
-        l.type == "listens" and l.attributes["synchronous"] == true,
+        l.type == "listens" and fits?.(l),
         contract = by_id[l.to],
         contract != nil,
         reduce: %{} do
@@ -914,12 +919,21 @@ defmodule SdmapUml.Sequence do
         contract: use.contract,
         async: use.async,
         synchronous: use.synchronous,
-        calls: handlers
+        calls: for(h <- handlers, do: likely(h, use))
       }
       |> with_frames(frames)
 
     {[crossed | acc], count}
   end
+
+  # A listener that may not receive the message.
+  defp likely(%{method: %{id: id}} = call, %{possible: possible}) do
+    if MapSet.member?(possible, id) and Map.get(call, :runs, :always) == :always,
+      do: Map.put(call, :runs, :possible),
+      else: call
+  end
+
+  defp likely(call, _use), do: call
 
   # The frames round a call that leaves code (see `outgoing/2`).
   defp leaving(_use, _depth, _path, _by_id, {_, _, _, _, nil, _}, count), do: {[], count}

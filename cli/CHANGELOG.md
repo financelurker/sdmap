@@ -343,6 +343,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `diagram` marks the message to a listener that may not receive it as
+  `(possible)`, and `query impact` marks more effects of aspects and
+  listeners as possible (see the changelog of `sdmap_core`).
 - `sdmap query impact`: `triggered by` names the entries that set off an
   aspect, a filter, a callback of stored data or an interceptor of a client,
   the same that name it under `effects`. The last two were missing, and calls

@@ -1055,19 +1055,19 @@
         // several handlers, an alt fragment with a ref for each; with none
         // in the map, a note that says so.
         if (c[0] === "request") {
-          var hs = c[3];
+          var hs = c[3], may = function (k) { return c[4] && c[4][k] ? " (possible)" : ""; };
           if (!hs.length) { push({ kind: "note", to: own, text: c[1] + " → no provider in the map" }); continue; }
           if (hs.length > 1) {
             push({ kind: "alt", to: own, alt: { text: c[1], head: true, last: false } });
             for (var q = 0; q < hs.length && !more; q++) {
-              push({ kind: "ref", to: lane(has(hs[q][2]) ? hs[q][2] : hs[q][1]), method: hs[q][0],
+              push({ kind: "ref", to: lane(has(hs[q][2]) ? hs[q][2] : hs[q][1]), method: hs[q][0], mark: may(q),
                 alt: { guard: hs[q][1], first: q === 0, last: q === hs.length - 1 } });
             }
             continue;
           }
           var h = hs[0], at = lane(has(h[2]) ? h[2] : h[1]);
           push({ kind: "msg", to: at, text: c[1], method: h[0] });
-          push({ kind: "ref", to: at, method: h[0] });
+          push({ kind: "ref", to: at, method: h[0], mark: may(0) });
           push({ kind: "reply", to: at, text: c[2] });
           continue;
         }

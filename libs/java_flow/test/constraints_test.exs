@@ -215,10 +215,10 @@ defmodule SdmapJavaFlow.ConstraintsTest do
       flow = %{"control_flow" => %{"nodes" => nodes}}
       check = method("Check", "isValid", [@string, "Context"], flow)
       validated = a("jakarta.validation.Constraint", %{"validatedBy" => [%{"class" => "Check"}]})
+      index = index([class("Check"), check, class("Ok", %{"annotations" => [validated]})])
 
-      [class("Check"), check, class("Ok", %{"annotations" => [validated]})]
-      |> index()
-      |> Constraints.rejects?(check)
+      assert Constraints.rejects?(index, check) == Constraints.rejects?(check)
+      Constraints.rejects?(check)
     end
 
     assert rejects?.([%{"constant" => "0"}, %{"constant" => "0"}])

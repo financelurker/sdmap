@@ -591,6 +591,111 @@ defmodule SdmapCore.QueryAspectsTest do
   ## Store.save writes orders through the life of an Order; Store.bulk
   ## writes it with SQL. Order.stamp runs before an Order is stored,
   ## Listener.logged after, and logged writes order_log.
+  # POST /orders → handle() of the interface Port, which runs One or Two;
+  # `advised`: which of their methods, by name, an advice runs before.
+  defp dispatched_map(advised) do
+    class = &el("unit", "o." <> &1, name: &1)
+    [port, one, two] = units = Enum.map(~w(Port One Two), class)
+    declared = method(port, "run")
+    m = map()
+    [post, audit_log] = named(m, ["POST /orders", "audit_log"])
+
+    targets =
+      for unit <- [one, two],
+          table = sql("by_" <> unit.name),
+          do: {method(unit, "run"), table}
+
+    runs = Enum.map(targets, &elem(&1, 0))
+
+    links =
+      for({run, table} <- targets, do: Link.new("writes", run.id, table.id)) ++
+        for(run <- runs, do: Link.new("implements", run.id, declared.id)) ++
+        for unit <- [one, two],
+            unit.name in advised,
+            do: Aspect.intercepts(m.audit.id, unit.id, phase: "before", mechanism: "proxy")
+
+    links = [
+      Link.new("exposes", m.handle.id, post.id),
+      Link.new("calls", m.handle.id, declared.id, %{"dispatch" => true}),
+      Link.new("writes", m.audit.id, audit_log.id) | links
+    ]
+
+    tables = Enum.map(targets, &elem(&1, 1))
+    elements = [m.handle, post, m.audit, audit_log, declared] ++ units ++ runs ++ tables
+    %{elements: elements, links: links}
+  end
+
+  defp named(m, names),
+    do: for(name <- names, do: Enum.find(m.elements, &(&1.name == name)))
+
+  defp effects(m, start) do
+    {:ok, r} = both(m, &Query.impact(&1, &2, start, []))
+    for e <- r.downstream, into: %{}, do: {e.element.name, e.possible}
+  end
+
+  test "what intercepts one of several possible targets is possible, what intercepts all is sure" do
+    assert %{"audit_log" => true, "by_One" => true, "by_Two" => true} =
+             effects(dispatched_map(["One"]), "POST /orders")
+
+    assert %{"audit_log" => false, "by_One" => true, "by_Two" => true} =
+             effects(dispatched_map(["One", "Two"]), "POST /orders")
+
+    refute is_map_key(effects(dispatched_map([]), "POST /orders"), "audit_log")
+  end
+
+  test "an effect is as sure from the method as from what calls it" do
+    ask = fn opts ->
+      m = map()
+      table = sql("orders")
+
+      links =
+        for l <- m.links, l.type != "intercepts" or l.from not in [m.audit.id, m.tx.id], do: l
+
+      advice = Aspect.intercepts(m.audit.id, m.place.id, [mechanism: "proxy"] ++ opts)
+      links = [Link.new("writes", m.place.id, table.id), advice | links]
+      m = %{m | elements: [table | m.elements], links: links}
+      {effects(m, "POST /orders"), effects(m, "o.Service#place()V")}
+    end
+
+    sure = %{"audit_log" => false, "orders" => false}
+    assert ask.(phase: "before") == {sure, sure}
+
+    possible = %{sure | "audit_log" => true}
+    assert ask.(phase: "before", heuristic: true) == {possible, possible}
+    assert ask.(phase: "after_throwing") == {possible, possible}
+
+    behind = %{sure | "orders" => true}
+    assert ask.(phase: "around", proceeds: "possible") == {behind, behind}
+    # A call within the class still runs it.
+    assert ask.(phase: "around", proceeds: "never") == {%{"audit_log" => false}, behind}
+  end
+
+  test "a listener that may not receive is possible, and still named on the way" do
+    m = map()
+    [post, audit_log] = named(m, ["POST /orders", "audit_log"])
+    event = contract("channel", "spring_event", "app", "o.Placed")
+    listen = &Link.new("listens", &1.id, event.id, Map.merge(%{"synchronous" => true}, &2))
+
+    links = [
+      Link.new("exposes", m.handle.id, post.id),
+      Link.new("publishes", m.handle.id, event.id),
+      Link.new("writes", m.audit.id, audit_log.id),
+      Link.new("calls", m.check.id, m.audit.id),
+      listen.(m.audit, %{"heuristic" => true}),
+      listen.(m.check, %{})
+    ]
+
+    m = %{m | elements: [event | m.elements], links: List.delete_at(links, 3)}
+    assert effects(m, "POST /orders") == %{"o.Placed" => false, "audit_log" => true}
+
+    m = %{m | links: links}
+    assert effects(m, "POST /orders") == %{"o.Placed" => false, "audit_log" => false}
+
+    {:ok, r} = both(m, &Query.impact(&1, &2, "audit_log", []))
+    via = for t <- r.upstream, t.entry.id == event.id, do: Enum.map(t.via, & &1.name)
+    assert via in [[], [["audit()", "check()"]], [["check()", "audit()"]]]
+  end
+
   defp callbacks_map do
     package = el("namespace", "o", name: "o")
     class = &el("unit", "o." <> &1, name: &1, parent: package.id)

@@ -1667,7 +1667,9 @@ defmodule SdmapWebmap.Activity do
     mark =
       if Enum.all?(links, &(&1.attributes["heuristic"] == true)), do: " (heuristic)", else: ""
 
-    request = fn h ->
+    request = fn {h, possible} ->
+      mark = if possible and mark == "", do: SdmapUml.Aspects.mark(:possible), else: mark
+
       {:request, line, contract <> " → " <> handler_label(h, env) <> mark, env.numbers[h.id],
        effects}
     end
@@ -1676,12 +1678,12 @@ defmodule SdmapWebmap.Activity do
       [] ->
         {:request, line, contract <> " → no provider in the map" <> mark, nil, effects}
 
-      [{h, _}] ->
-        request.(h)
+      [handler] ->
+        request.(handler)
 
       handlers ->
         {:dispatch, line, contract <> mark,
-         for({h, _} <- handlers, do: {class_label(h, env), request.(h), nil})}
+         for({h, _} = handler <- handlers, do: {class_label(h, env), request.(handler), nil})}
     end
   end
 

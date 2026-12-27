@@ -779,6 +779,19 @@ defmodule SdmapUml.SequenceTest do
     assert "p3->>p4: on#40;#41;" in messages(d.text)
   end
 
+  test "the message to a listener that may not receive it says so" do
+    {elements, links} = across()
+
+    links =
+      for l <- links do
+        if l.type == "listens", do: %{l | attributes: %{"heuristic" => true}}, else: l
+      end
+
+    [d | _] = SdmapUml.sequences(elements, links, 5)
+    assert "p1-)p3: orders" in messages(d.text)
+    assert "p3-)p4: on#40;#41; #40;possible#41;" in messages(d.text)
+  end
+
   test "an entry whose link names the calls that serve it shows only these" do
     {elements, links} = sample_app()
     endpoint = Enum.find(elements, &(&1.name == "GET /owners/{id}"))

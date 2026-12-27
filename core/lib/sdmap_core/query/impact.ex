@@ -246,13 +246,14 @@ defmodule SdmapCore.Query.Impact do
   end
 
   # The methods on the way that receive an entry: those that offer it
-  # themselves, or else those a `matches` link joins to it.
+  # themselves (also as a listener that may not receive it), or else those
+  # a `matches` link joins to it.
   defp receiving(entry, ids, access) do
     {sure, possible} =
       for {link, method, possible} <- received(entry, access),
           link.type != "intercepts",
           MapSet.member?(ids, method.id) do
-        {method, possible}
+        {method, possible and link.attributes["heuristic"] != true}
       end
       |> Enum.split_with(&(not elem(&1, 1)))
 
@@ -282,7 +283,7 @@ defmodule SdmapCore.Query.Impact do
   # behind another contract (`behind`: the elements by contract).
   defp search(starts, access, possible, wanted) do
     level = %{through: nil, depth: 0, later: nil, again: false, home: nil}
-    stack = stacked(starts, [], true, fn _link, e -> %{level | home: access.home.(e)} end)
+    stack = stacked(starts, [], possible, fn _link, e -> %{level | home: access.home.(e)} end)
     state = %{seen: %{}, effects: %{}, visits: 0, cut: false, wanted: wanted}
     state = Map.merge(state, %{made: %{}, behind: %{}, extra: 0})
 

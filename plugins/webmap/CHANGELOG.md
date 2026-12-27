@@ -254,6 +254,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Activities and sequences mark the code that may get a request or a message
+  as `(possible)`, such as a listener with `@Profile`, unless the call is
+  marked as heuristic already.
 - An activity shows a call before or after a `try` block outside of the block.
   Before, it was part of the same internal step as the calls in the block, as
   if the `catch` caught its exceptions, too.

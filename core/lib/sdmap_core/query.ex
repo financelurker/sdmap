@@ -670,8 +670,11 @@ defmodule SdmapCore.Query do
 
   # A start with the methods that intercept it when it is called from
   # outside (rule 7): their effects are the start's too.
-  defp entered(start, index),
-    do: start |> Aspects.entered(Index.aspect_access(index))
+  defp entered(start, index) do
+    start
+    |> Aspects.entered(Index.aspect_access(index))
+    |> Aspects.likely(fn _link, _target, _dispatch -> false end)
+  end
 
   @doc """
   The paths from one element to another, as `SdmapCore.Query.Impact.path/4`
@@ -854,12 +857,39 @@ defmodule SdmapCore.Query do
         _ -> served(link, index, home, known?)
       end
 
-    steps
-    |> Enum.filter(fn {_link, target, _dispatch} -> target != nil end)
-    |> Aspects.nested(method, aspects, &scoped(&1, index))
-    |> Aspects.likely(fn l, target, dispatch ->
-      (dispatch and target.id not in sure) or l.attributes["handed"] == true
+    found =
+      for {_link, target, dispatch} = step when target != nil <- steps,
+          do: {
+            Aspects.nested([step], method, aspects, &scoped(&1, index)),
+            dispatch and target.id not in sure
+          }
+
+    # What intercepts a target that is only possible is as sure as a call
+    # that passes it at every target.
+    everywhere =
+      if Enum.any?(found, fn {tree, possible} -> possible and intercepted?(tree) end),
+        do: link |> served(index, home) |> running() |> Aspects.everywhere(method, aspects),
+        else: MapSet.new()
+
+    Enum.flat_map(found, &likely(&1, everywhere))
+  end
+
+  defp likely({tree, possible}, everywhere) do
+    Aspects.likely(tree, fn link, target, _dispatch ->
+      link.attributes["handed"] == true or
+        (possible and not (link.type == "intercepts" and target.id in everywhere))
     end)
+  end
+
+  defp intercepted?(tree), do: Enum.any?(tree, fn {l, _, _, _} -> l.type == "intercepts" end)
+
+  # Of the methods a call may run, those that can: a declaration without
+  # code stands for the others.
+  defp running(steps) do
+    case Enum.reject(steps, fn {_link, target, dispatch} -> not dispatch and not code?(target) end) do
+      [] -> steps
+      running -> running
+    end
   end
 
   # The methods that receive a contract, each with the code that
