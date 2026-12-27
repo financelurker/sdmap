@@ -12,6 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- More decisions of a control flow have a `condition`: comparisons with
+  `double` and `float` numbers, elements of arrays (`counts[i] > 3`), `i++`
+  and `i--`, shifts, conversions (`(int) l > i`), a value that the condition
+  assigns (`(n = read()) != -1`) and an `instanceof` with a pattern.
+- A condition shows characters and truth values as such: `c == 'a'` instead
+  of `c == 97`.
+
 ### Fixed
 
 - A `throw` leads past a `catch` that does nothing or only leaves a loop.
@@ -20,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A switch has only the cases of its source. Before, `case 1` and `case 3`
   showed a `case 2` as well, which led where `default` leads.
 - A loop that only an exception leads to starts with a `merge`, as any other.
+- A condition with numbers that may be NaN says what the code does:
+  `!(d < 2.0)` where it said `d >= 2.0`, which is not the same.
 
 ### Added
 

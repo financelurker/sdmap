@@ -176,8 +176,8 @@ defmodule SdmapJavaArchive.Cleanups do
   # that the copies store in.
   defp same({:store, a}, {:store, b}, slots), do: Map.put(slots, a, b)
 
-  defp same({kind, a}, {kind, b}, slots) when kind in [:load, :iinc],
-    do: Map.get(slots, a, a) == b && slots
+  defp same({:load, a}, {:load, b}, slots), do: Map.get(slots, a, a) == b && slots
+  defp same({:iinc, a, by}, {:iinc, b, by}, slots), do: Map.get(slots, a, a) == b && slots
 
   defp same({:if, on, relation, _}, {:if, on, relation, _}, slots), do: slots
   defp same({:goto, _}, {:goto, _}, slots), do: slots

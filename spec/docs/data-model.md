@@ -560,10 +560,12 @@ guard `true`, written as the source most likely states it, such as
 `owner == null`, `isNew()`, `i < limit`, `i < counts.length` or
 `value instanceof Owner`, and
 after a switch the value switched on. It is named only where the values
-compared come straight from calls (written `name()`, or `name(…)` with
-arguments), fields, named local variables, the length of an array
-(written `counts.length`), or number or string constants (written as in
-`arguments` above). Where the
+compared come from calls (written `name()`, or `name(…)` with
+arguments), fields, named local variables, elements and lengths of arrays
+(`counts[i]`, `counts.length`), constants (written as in `arguments`
+above, characters as `'a'`), and what the code computes of these, such as
+`i++ < 3`, `(int) total > limit` or `(n = read()) != -1`. With numbers
+that may be NaN, `!(d < 2.0)` is not written as `d >= 2.0`. Where the
 code computes the condition in another way, the decision has
 `computed: true` instead, and its `line` shows where to look. A
 condition is cut after 200 characters with `…` at the end.
