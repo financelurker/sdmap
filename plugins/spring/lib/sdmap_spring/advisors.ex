@@ -12,6 +12,7 @@ defmodule SdmapSpring.Advisors do
 
     * `{:expression, text}`: AspectJ's language (`AspectJExpressionPointcut`,
       `AspectJExpressionPointcutAdvisor`);
+    * `{:beans, names}`: names of beans, with `*`;
     * `{:names, names}`: names of methods, with `*` (`NameMatch…`);
     * `{:regexp, patterns, excluded}`: matched with the name of the class
       and the method (`Regexp…`, `JdkRegexpMethodPointcut`);
@@ -26,9 +27,20 @@ defmodule SdmapSpring.Advisors do
   alias SdmapAspectJ.TypePattern
   alias SdmapJavaFlow.Classes
   alias SdmapSdk.Element
-  alias SdmapSpring.{Beans, BuiltObjects, Java, Proxied, WebAspects, XmlAop}
+
+  alias SdmapSpring.{
+    Beans,
+    BuiltObjects,
+    HandMadeProxies,
+    Java,
+    Proxied,
+    Registrations,
+    WebAspects,
+    XmlAop
+  }
 
   @aop "org.springframework.aop."
+  @interceptor "org.aopalliance.intercept.MethodInterceptor"
   @support @aop <> "support."
   @annotation @support <> "annotation.AnnotationMatchingPointcut"
   @names ~w(<init> setPointcut setAdvice setAdviceBeanName setOrder setExpression setMappedName
@@ -44,78 +56,175 @@ defmodule SdmapSpring.Advisors do
   @typedoc "A pointcut (see the module documentation)."
   @type pointcut ::
           {:expression, String.t()}
-          | {:names, [String.t()]}
+          | {:beans | :names, [String.t()]}
           | {:regexp, [String.t()], [String.t()]}
           | {:class_annotation | :method_annotation, String.t(), boolean()}
           | {:and | :or, pointcut(), pointcut()}
           | :all
           | {:code, String.t()}
 
+  @typedoc "Where a bean is made, a class or a file, and its name."
+  @type place :: {Element.t() | String.t(), String.t() | nil}
+
   @typedoc """
   What `read/4` finds: the advice as `SdmapSpring.XmlAop` gives it, with the
-  `pointcut` as a tree and as text in `expression`; `problems` as `{place,
-  code, message}`; the `places` of all advisors, each a class or a file,
-  with the name there; and the kind of proxy of a bean that creates proxies
-  for all advisors.
+  `pointcut` as a tree and as text in `expression`, of `advisors` that are
+  applied to all beans, with their `places`, and `by_hand`
+  (`SdmapSpring.HandMadeProxies`); `problems` of both as `{place, message}`,
+  those with a computed pointcut as `computed`; the kind of proxy of a bean
+  that creates proxies for all advisors; the `interceptors`, which are
+  no advice before an advisor or a proxy has them, with their methods; and
+  the beans `proxied`, with what the proxies made by hand tell about them.
   """
   @type found :: %{
-          advices: [map()],
-          problems: [{Element.t() | String.t(), atom(), String.t()}],
-          places: [{Element.t() | String.t(), String.t() | nil}],
-          creator: :class | :jdk | nil
+          proxied: Proxied.t(),
+          advisors: [map()],
+          by_hand: [map()],
+          problems: [{place(), String.t()}],
+          computed: [{place(), String.t()}],
+          places: [place()],
+          creator: :class | :jdk | nil,
+          interceptors: [{place(), [String.t()]}]
         }
 
-  @doc "The advice of the advisors among the beans."
+  @nothing %{
+    advisors: [],
+    by_hand: [],
+    problems: [],
+    computed: [],
+    places: [],
+    creator: nil,
+    interceptors: []
+  }
+
+  @doc "The advice of the advisors and of the proxies made by hand among the beans."
   @spec read(Java.t(), [Element.t()], Proxied.t(), WebAspects.reader()) :: found()
   def read(java, classes, proxied, read) do
-    methods = for c <- classes, m <- Java.methods(java, c), builds?(java, m), do: {c, m}
-    own = Enum.filter(Proxied.classes(proxied), &advisor?(java, &1.key))
-    xml = Enum.filter(java.xml_aop, fn {_, e, _} -> e.name == "bean" and xml?(java, e) end)
+    methods = made(java, classes)
+    own = for c <- Proxied.classes(proxied), kind = kind(java, c.key), do: {kind, c}
+    xml = in_xml(java)
 
     if methods == [] and own == [] and xml == [] do
-      %{advices: [], problems: [], places: [], creator: nil}
+      Map.put(@nothing, :proxied, proxied)
     else
       # Its own classes may be pointcuts and advisors, too.
       parts = Enum.filter(classes, &String.starts_with?(&1.attributes["super"] || "", @aop))
-      building = Enum.uniq(Enum.map(methods, &elem(&1, 0)) ++ own ++ parts)
-      ctx = BuiltObjects.context(java, classes, proxied, {building, @names}, read)
-      ctx |> objects(methods, own, xml) |> found(ctx)
+      building = Enum.map(methods ++ own, &elem(&1, 1)) ++ parts
+      names = @names ++ HandMadeProxies.setters()
+      ctx = BuiltObjects.context(java, classes, proxied, {Enum.uniq(building), names}, read)
+      ctx |> objects(methods, own, xml) |> found(ctx, proxied)
     end
   end
 
-  # Each with its place, and whether it is only possible.
-  defp objects(ctx, methods, own, xml) do
-    in_xml = MapSet.new(xml, fn {_, e, _} -> e.attrs["class"] end)
-    own = Enum.reject(own, &(&1.key in in_xml))
+  # The `@Bean` methods for the proxies, each with its class.
+  defp made(java, classes) do
+    for c <- classes,
+        m <- Java.methods(java, c),
+        Beans.bean_method?(java, m),
+        kind = kind(java, m.attributes["returns"]) || (HandMadeProxies.makes?(m) && :proxy),
+        do: {kind, c, m}
+  end
 
-    Enum.map(methods, fn {c, m} ->
-      {{c, Java.method_name(m)}, BuiltObjects.returned(ctx, m), false}
+  # An interceptor there is also among the beans.
+  defp in_xml(java) do
+    for {_, %{name: "bean", attrs: %{"class" => class}}, _} = bean <- java.xml_aop,
+        kind = kind(java, class),
+        kind != :interceptor,
+        do: {kind, bean}
+  end
+
+  # What a class of a bean is for the proxies.
+  defp kind(java, type) do
+    cond do
+      type in @creators or advisor?(java, type) -> :advisor
+      HandMadeProxies.type?(type) -> :proxy
+      interceptor?(java, type) -> :interceptor
+      true -> nil
+    end
+  end
+
+  # Each as its kind, its place, and whether it is only possible.
+  defp objects(ctx, methods, own, xml) do
+    in_xml = MapSet.new(xml, fn {_, {_, e, _}} -> e.attrs["class"] end)
+
+    Enum.map(methods, fn {kind, c, m} ->
+      {kind, {c, Registrations.bean_name(m)}, BuiltObjects.returned(ctx, m), false}
     end) ++
-      Enum.map(own, &{{&1, nil}, BuiltObjects.of_class(ctx, &1), false}) ++
-      Enum.map(xml, fn {file, e, conditional?} ->
-        {{file, e.attrs["id"] || e.attrs["class"]}, BuiltObjects.of_xml(ctx, e), conditional?}
+      for {kind, c} <- own, c.key not in in_xml do
+        {kind, {c, nil}, BuiltObjects.of_class(ctx, c), false}
+      end ++
+      Enum.map(xml, fn {kind, {file, e, conditional?}} ->
+        {kind, {file, e.attrs["id"] || e.attrs["class"]}, BuiltObjects.of_xml(ctx, e),
+         conditional?}
       end)
   end
 
-  defp found(objects, ctx) do
-    {creators, advisors} = Enum.split_with(objects, fn {_, object, _} -> creator?(object) end)
-    {advices, problems} = advisors |> Enum.map(&advisor(ctx, &1)) |> Enum.unzip()
+  defp found(objects, ctx, proxied) do
+    {creators, objects} = Enum.split_with(objects, fn {_, _, object, _} -> creator?(object) end)
+
+    of =
+      Map.merge(%{proxy: [], advisor: [], interceptor: []}, Enum.group_by(objects, &elem(&1, 0)))
+
+    proxied = Proxied.refined(proxied, ctx.java, wrapped(ctx, of.proxy))
+    ctx = Map.put(ctx, :names, names(proxied))
+    {by_hand, unknown, used} = by_hand(ctx, of.proxy)
+    advisors = Enum.map(of.advisor, fn {_, place, o, c?} -> {place, advised(ctx, o, c?)} end)
 
     %{
-      advices: List.flatten(advices),
-      problems: List.flatten(problems),
-      places: for({place, _, _} <- advisors, do: place),
-      creator: proxies(for {_, {:built, _, calls}, _} <- creators, do: calls)
+      proxied: proxied,
+      advisors: Enum.flat_map(advisors, &elem(&1, 1)),
+      by_hand: by_hand,
+      problems: unknown ++ without_advice(advisors),
+      computed: computed(advisors),
+      # Those that a proxy names need no other to be applied.
+      places: advisors |> Enum.map(&elem(&1, 0)) |> Enum.reject(&(elem(&1, 1) in used)),
+      creator: proxies(creators),
+      interceptors:
+        Enum.map(of.interceptor, fn {_, place, object, _} ->
+          {place, Enum.map(advice_methods(ctx.java, object), & &1.method.id)}
+        end)
     }
   end
 
-  defp builds?(java, method) do
-    type = method.attributes["returns"]
-    Beans.bean_method?(java, method) and (type in @creators or advisor?(java, type))
+  # The classes of the objects behind the proxies, by the names of the beans.
+  defp wrapped(ctx, proxies) do
+    for {_, {_, name}, object, _} <- proxies,
+        class = HandMadeProxies.object(ctx, object),
+        into: %{},
+        do: {name, class}
   end
 
-  defp xml?(java, %{attrs: %{"class" => class}}), do: class in @creators or advisor?(java, class)
-  defp xml?(_java, _bean), do: false
+  # The names of the beans of each class, by its key.
+  defp names(proxied) do
+    for(%{kind: :class} = b <- proxied.beans, {name, _} <- b.names, do: {b.class.key, name})
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  defp without_advice(advisors),
+    do: for({place, []} <- advisors, do: {place, "has an advice that is not known"})
+
+  defp computed(advisors) do
+    for {place, [%{pointcut: pointcut} | _]} <- advisors, computed?(pointcut) do
+      {place, "has a pointcut that the code computes; its advice is possible at every bean"}
+    end
+  end
+
+  defp by_hand(ctx, proxies) do
+    read =
+      for {_, {_, name} = place, object, conditional?} <- proxies do
+        {advices, problems, used} =
+          HandMadeProxies.read(ctx, name, object, &advised(ctx, &1, conditional?))
+
+        advices = for a <- advices, do: %{a | expression: print(a.pointcut)}
+        {advices, Enum.map(problems, &{place, &1}), used}
+      end
+
+    {
+      Enum.flat_map(read, &elem(&1, 0)),
+      Enum.flat_map(read, &elem(&1, 1)),
+      read |> Enum.flat_map(&elem(&1, 2)) |> MapSet.new()
+    }
+  end
 
   # Whether a type is an advisor: one of Spring's AOP, or a class below one.
   defp advisor?(java, type) do
@@ -128,71 +237,63 @@ defmodule SdmapSpring.Advisors do
   defp library_advisor?(type),
     do: is_binary(type) and String.starts_with?(type, @aop) and String.ends_with?(type, "Advisor")
 
+  # Its own types too, whatever they are called.
+  defp interceptor?(java, type) do
+    type == @interceptor or
+      (is_map_key(java.types, type) and
+         @interceptor in WebAspects.supertypes(java, java.types[type]))
+  end
+
   defp creator?({:built, class, _calls}), do: class in @creators
   defp creator?(_object), do: false
 
   defp proxies([]), do: nil
 
   defp proxies(creators) do
-    class? = fn calls -> last(calls, ["setProxyTargetClass"]) in [{:int, 1}, {:text, "true"}] end
+    class? = fn {_, _, {:built, _, calls}, _} ->
+      BuiltObjects.true?(calls, "setProxyTargetClass")
+    end
+
     if Enum.any?(creators, class?), do: :class, else: :jdk
   end
 
   ## An advisor
 
-  defp advisor(ctx, {place, {:built, class, calls}, conditional?}) do
-    pointcut = pointcut_of(ctx, class, calls)
+  # The advice that an advisor has, or that an interceptor is.
+  defp advised(ctx, {:built, class, calls} = object, conditional?) do
+    if advisor?(ctx.java, class) do
+      advice = advice_of(ctx, class, calls)
+      pointcut = pointcut_of(ctx, class, calls)
 
-    advice =
-      case advice_of(ctx, class, calls) do
-        nil -> :unknown
-        argument -> BuiltObjects.object(ctx, argument)
-      end
+      order =
+        case BuiltObjects.last(calls, ["setOrder"]) do
+          {:int, n} -> n
+          {:text, text} -> XmlAop.integer(text)
+          _ -> nil
+        end
 
-    order =
-      case last(calls, ["setOrder"]) do
-        {:int, n} -> n
-        {:text, text} -> XmlAop.integer(text)
-        _ -> nil
-      end
-
-    common = %{
-      expression: print(pointcut),
-      pointcut: pointcut,
-      returning: nil,
-      arg_names: nil,
-      order: order,
-      conditional: conditional?
-    }
-
-    case advice_methods(ctx.java, advice) do
-      [] ->
-        {[], problem(place, "has an advice that is not known#{called(advice)}; it is not linked")}
-
-      methods ->
-        {Enum.map(methods, &Map.merge(common, &1)), computed(place, pointcut)}
+      ctx
+      |> BuiltObjects.object(advice || :unknown)
+      |> advices(ctx, pointcut, order, conditional?)
+    else
+      advices(object, ctx, :all, nil, conditional?)
     end
   end
 
-  defp advisor(_ctx, {place, _object, _conditional?}),
-    do: {[], problem(place, "is an advisor that the code computes; its advice is not linked")}
+  defp advised(ctx, object, conditional?), do: advices(object, ctx, :all, nil, conditional?)
 
-  defp called({:built, class, _calls}), do: " (#{class})"
-  defp called(_advice), do: ""
-
-  defp problem({place, name}, why), do: [{place, :aspect_not_supported, said(name, why)}]
-
-  defp computed({place, name}, pointcut) do
-    if computed?(pointcut),
-      do: [
-        {place, :unresolved_pointcut,
-         said(name, "has a pointcut that the code computes; its advice is possible at every bean")}
-      ],
-      else: []
+  defp advices(object, ctx, pointcut, order, conditional?) do
+    for advice <- advice_methods(ctx.java, object) do
+      Map.merge(advice, %{
+        expression: print(pointcut),
+        pointcut: pointcut,
+        returning: nil,
+        arg_names: nil,
+        order: order,
+        conditional: conditional?
+      })
+    end
   end
-
-  defp said(nil, why), do: why
-  defp said(name, why), do: "#{name} #{why}"
 
   defp computed?({op, a, b}) when op in [:and, :or], do: computed?(a) or computed?(b)
   defp computed?(pointcut), do: pointcut == {:code, nil}
@@ -205,7 +306,7 @@ defmodule SdmapSpring.Advisors do
           object?(argument),
           do: argument
 
-    case last(calls, ["setAdvice", "setAdviceBeanName"]) do
+    case BuiltObjects.last(calls, ["setAdvice", "setAdviceBeanName"]) do
       {:text, name} -> {:ref, name}
       nil -> List.last(given) || overridden(ctx, class, "getAdvice")
       argument -> argument
@@ -239,12 +340,6 @@ defmodule SdmapSpring.Advisors do
   defp object?({kind, _}) when kind in [:xml, :ref], do: true
   defp object?({:origin, _, _}), do: true
   defp object?(_argument), do: false
-
-  defp last(calls, names) do
-    Enum.reduce(calls, nil, fn {name, arguments}, found ->
-      if name in names, do: List.first(arguments, :unknown), else: found
-    end)
-  end
 
   defp advice_methods(java, {:built, class, _calls}) do
     case java.types[class] do
@@ -281,7 +376,7 @@ defmodule SdmapSpring.Advisors do
   # An advisor has its pointcut built in, or holds one.
   defp pointcut_of(ctx, class, calls) do
     cond do
-      expression = last(calls, ["setExpression"]) -> expression(expression)
+      expression = BuiltObjects.last(calls, ["setExpression"]) -> expression(expression)
       class?(ctx, class, "NameMatchMethodPointcutAdvisor") -> by_name(ctx, calls)
       class?(ctx, class, "RegexpMethodPointcutAdvisor") -> regexp(calls)
       own = matches(ctx, class) -> own
@@ -293,7 +388,8 @@ defmodule SdmapSpring.Advisors do
     given = for {"<init>", [pointcut, _advice]} <- calls, do: pointcut
 
     held =
-      last(calls, ["setPointcut"]) || List.last(given) || overridden(ctx, class, "getPointcut")
+      BuiltObjects.last(calls, ["setPointcut"]) || List.last(given) ||
+        overridden(ctx, class, "getPointcut")
 
     cond do
       held -> given(ctx, held)
@@ -345,7 +441,7 @@ defmodule SdmapSpring.Advisors do
   defp pointcut({:built, class, calls}, ctx) do
     case class do
       @aop <> "aspectj.AspectJExpressionPointcut" ->
-        calls |> last(["setExpression"]) |> expression()
+        calls |> BuiltObjects.last(["setExpression"]) |> expression()
 
       @annotation ->
         annotations(calls)
@@ -384,9 +480,11 @@ defmodule SdmapSpring.Advisors do
   # A filter for classes narrows it further, by code.
   defp by_name(ctx, calls) do
     names =
-      calls |> texts(~w(setMappedName setMappedNames addMethodName)) |> texts_as(&{:names, &1})
+      calls
+      |> BuiltObjects.texts(~w(setMappedName setMappedNames addMethodName))
+      |> texts_as(&{:names, &1})
 
-    case last(calls, ["setClassFilter"]) do
+    case BuiltObjects.last(calls, ["setClassFilter"]) do
       nil -> names
       filter -> {:and, names, given(ctx, filter)}
     end
@@ -394,34 +492,14 @@ defmodule SdmapSpring.Advisors do
 
   defp regexp(calls) do
     given = for {"<init>", [patterns, _advice]} <- calls, do: {"setPatterns", [patterns]}
-    excluded = texts(calls, ~w(setExcludedPattern setExcludedPatterns))
+    excluded = BuiltObjects.texts(calls, ~w(setExcludedPattern setExcludedPatterns))
 
-    case texts_as(texts(given ++ calls, ~w(setPattern setPatterns)), & &1) do
+    case texts_as(BuiltObjects.texts(given ++ calls, ~w(setPattern setPatterns)), & &1) do
       {:code, _} = unknown -> unknown
       _ when excluded == nil -> {:code, nil}
       patterns -> {:regexp, patterns, excluded}
     end
   end
-
-  # All texts that the calls are given: each setter replaces those before,
-  # `add…` adds one; nil if the code computes one of them.
-  defp texts(calls, names) do
-    for {name, [argument | _]} <- calls, name in names, reduce: [] do
-      before ->
-        given = given_texts(name, argument)
-        if String.starts_with?(name, "add"), do: before && given && before ++ given, else: given
-    end
-  end
-
-  defp given_texts(_name, {:texts, texts}), do: texts
-
-  # XML writes several with commas between them.
-  defp given_texts(name, {:text, text}),
-    do: if(String.ends_with?(name, "s"), do: split(text), else: [text])
-
-  defp given_texts(_name, _argument), do: nil
-
-  defp split(text), do: text |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
 
   defp texts_as(nil, _make), do: {:code, nil}
   defp texts_as(texts, make), do: make.(texts)
@@ -461,9 +539,9 @@ defmodule SdmapSpring.Advisors do
   that is none here is possible everywhere.
   """
   @spec prepare(pointcut()) :: term()
-  def prepare({:names, names}) do
+  def prepare({kind, names}) when kind in [:beans, :names] do
     {patterns, exact} = Enum.split_with(names, &String.contains?(&1, "*"))
-    {:names, {MapSet.new(exact), Enum.map(patterns, &TypePattern.glob/1)}}
+    {kind, {MapSet.new(exact), Enum.map(patterns, &TypePattern.glob/1)}}
   end
 
   def prepare({:regexp, patterns, excluded}),
@@ -493,10 +571,21 @@ defmodule SdmapSpring.Advisors do
     for m <- target.methods, outcome = all[m], do: {m, outcome}
   end
 
-  def select({:names, {exact, patterns}}, target, _java, _expressions) do
+  # Possible where not every bean that the target may be has such a name.
+  def select({:beans, names}, target, _java, _expressions) do
+    case for {name, sure?} <- target.names, named?(names, name), do: sure? do
+      [] ->
+        []
+
+      found ->
+        sure? = length(found) == length(target.names) and Enum.all?(found)
+        Enum.map(target.methods, &{&1, if(sure?, do: :yes, else: :maybe)})
+    end
+  end
+
+  def select({:names, names}, target, _java, _expressions) do
     for {_, declared, _} = m <- target.methods,
-        name = Java.method_name(declared),
-        name in exact or Enum.any?(patterns, &TypePattern.glob?(&1, name)),
+        named?(names, Java.method_name(declared)),
         do: {m, :yes}
   end
 
@@ -540,6 +629,9 @@ defmodule SdmapSpring.Advisors do
   def select({:code, _}, target, _java, _expressions), do: Enum.map(target.methods, &{&1, :maybe})
   def select({:prepared, pointcut}, _target, _java, expressions), do: expressions.(pointcut)
 
+  defp named?({exact, patterns}, name),
+    do: name in exact or Enum.any?(patterns, &TypePattern.glob?(&1, name))
+
   defp any?(patterns, name), do: Enum.any?(patterns, &(name =~ &1))
 
   # The method's name with that of the bean's class, and of its own.
@@ -562,6 +654,7 @@ defmodule SdmapSpring.Advisors do
   @doc "The pointcut as text, or nil for one that says nothing."
   @spec print(pointcut()) :: String.t() | nil
   def print({:expression, text}), do: text
+  def print({:beans, names}), do: Enum.map_join(names, " || ", &"bean(#{&1})")
   def print({:names, names}), do: Enum.join(names, ", ")
   def print({:regexp, patterns, _excluded}), do: Enum.join(patterns, ", ")
   def print({:code, name}), do: name

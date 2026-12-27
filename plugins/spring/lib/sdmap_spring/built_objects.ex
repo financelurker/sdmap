@@ -49,12 +49,14 @@ defmodule SdmapSpring.BuiltObjects do
 
   @typedoc """
   An object: of a class with the calls made on it, in order; what a static
-  method or field of a library gives; or a lambda, as its function.
+  method or field of a library gives; a lambda, as its function; or what a
+  method of an object of Spring's AOP gives, such as `getProxy`.
   """
   @type object ::
           {:built, String.t(), [{String.t(), [argument()]}]}
           | {:static, String.t(), [argument()]}
           | {:lambda, Element.t()}
+          | {:result, String.t(), object()}
           | :unknown
 
   @typedoc "What `context/5` makes."
@@ -220,6 +222,53 @@ defmodule SdmapSpring.BuiltObjects do
   defp item(%{name: "value", text: text}), do: String.trim(text)
   defp item(%{attrs: attrs}), do: attrs["bean"] || ""
 
+  @doc """
+  Whether an argument is an object that is made just there, by `new` or by a
+  `<bean>` within the property, and not one that is known elsewhere.
+  """
+  @spec inline?(argument()) :: boolean()
+  def inline?({:xml, _bean}), do: true
+
+  def inline?({:origin, {method, _}, %{"node" => n}}),
+    do: match?(%{"kind" => "create"}, Enum.at(nodes(method), n))
+
+  def inline?(_argument), do: false
+
+  @doc "The first argument of the last call with one of the names."
+  @spec last([{String.t(), [argument()]}], [String.t()]) :: argument() | nil
+  def last(calls, names) do
+    Enum.reduce(calls, nil, fn {name, arguments}, found ->
+      if name in names, do: List.first(arguments, :unknown), else: found
+    end)
+  end
+
+  @doc "Whether the setter is given `true`."
+  @spec true?([{String.t(), [argument()]}], String.t()) :: boolean()
+  def true?(calls, setter), do: last(calls, [setter]) in [{:int, 1}, {:text, "true"}]
+
+  @doc """
+  All texts that the calls with one of the names are given: each setter
+  replaces those before, `add…` adds one; nil if the code computes one.
+  """
+  @spec texts([{String.t(), [argument()]}], [String.t()]) :: [String.t()] | nil
+  def texts(calls, names) do
+    for {name, [argument | _]} <- calls, name in names, reduce: [] do
+      before ->
+        given = given_texts(name, argument)
+        if String.starts_with?(name, "add"), do: before && given && before ++ given, else: given
+    end
+  end
+
+  defp given_texts(_name, {:texts, texts}), do: texts
+
+  # XML writes several with commas between them.
+  defp given_texts(name, {:text, text}),
+    do: if(String.ends_with?(name, "s"), do: split(text), else: [text])
+
+  defp given_texts(_name, _argument), do: nil
+
+  defp split(text), do: text |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+
   @doc "The object that an argument is."
   @spec object(context(), argument()) :: object()
   def object(ctx, argument), do: object(ctx, argument, @max_steps)
@@ -316,7 +365,7 @@ defmodule SdmapSpring.BuiltObjects do
         object(ctx, {:origin, frame, node["on"]}, steps - 1)
 
       {nil, false} when is_map_key(node, "on") ->
-        :unknown
+        given_by(ctx, frame, node, steps)
 
       {nil, false} ->
         {:static, key |> String.split("(") |> hd(), arguments(ctx, frame, node, n)}
@@ -324,6 +373,11 @@ defmodule SdmapSpring.BuiltObjects do
   end
 
   defp made(_ctx, _frame, _node, _n, _steps), do: :unknown
+
+  defp given_by(ctx, frame, %{"method" => @aop <> _, "on" => %{} = on} = node, steps),
+    do: {:result, called(node), object(ctx, {:origin, frame, on}, steps - 1)}
+
+  defp given_by(_ctx, _frame, _node, _steps), do: :unknown
 
   # A method of Spring's AOP that returns the object it is called on.
   defp fluent?(%{"method" => @aop <> _ = key, "on" => %{}}) do
