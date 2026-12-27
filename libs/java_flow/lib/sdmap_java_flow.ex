@@ -88,14 +88,16 @@ defmodule SdmapJavaFlow do
   @typedoc """
   What `sites/4` reads: the classes and their methods, the ids of the
   methods that call each method, the methods of all `jar` sources by id,
-  and the `wrappers`: classes whose objects stand for the argument of
-  their constructor at the given position (from 0).
+  the `wrappers`: classes whose objects stand for the argument of their
+  constructor at the given position (from 0), and whether `lambdas` count
+  as objects.
   """
   @type context :: %{
           java: Classes.t(),
           callers: %{String.t() => [String.t()]},
           methods: %{String.t() => Element.t()},
-          wrappers: %{String.t() => non_neg_integer()}
+          wrappers: %{String.t() => non_neg_integer()},
+          lambdas: boolean()
         }
 
   @typedoc """
@@ -120,8 +122,15 @@ defmodule SdmapJavaFlow do
           context()
   def context(java, callers, wrappers \\ %{}) do
     methods = for {_class, methods} <- java.methods_of, m <- methods, into: %{}, do: {m.id, m}
-    %{java: java, callers: callers, methods: methods, wrappers: wrappers}
+    %{java: java, callers: callers, methods: methods, wrappers: wrappers, lambdas: false}
   end
+
+  @doc """
+  The context where a lambda or method reference counts as an object, too,
+  whose class is given as the key of its function (`com.shop.Config#lambda$keys$0(…)…`).
+  """
+  @spec with_lambdas(context()) :: context()
+  def with_lambdas(ctx), do: %{ctx | lambdas: true}
 
   @doc """
   The places where the argument at `index` of the call `node` (a `call`
@@ -531,6 +540,9 @@ defmodule SdmapJavaFlow do
 
   defp produced(%{"kind" => "create", "class" => class}, _ctx, _deeper?),
     do: [{:class, class, true}]
+
+  defp produced(%{"kind" => "call", "lambda" => true, "method" => key}, %{lambdas: true}, _),
+    do: [{:class, key, true}]
 
   defp produced(%{"kind" => "call", "method" => key} = call, ctx, deeper?)
        when not is_map_key(call, "lambda") do

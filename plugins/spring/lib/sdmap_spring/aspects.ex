@@ -102,16 +102,32 @@ defmodule SdmapSpring.Aspects do
   `@PostAuthorize` 500, `@PostFilter` 600; the first of several), and is
   left out otherwise.
 
-  A bean method that a pre/post annotation calls (`@guard.mayRead(#id)`)
-  runs where the rule does: a link from it to the same place, `before` or
-  `after_returning`, with the `order` after that of the rule
-  (`SdmapSpring.RuleBeans`). A call whose bean or method is not found, or
-  not only one, gets the warning `rule_bean_not_found`.
+  `@Cacheable` and `@CacheResult` skip the method if the cache has its
+  value (`proceeds: possible`), unless a `@CachePut` without `condition`
+  beside them runs it anyway; so does a handler that `@PreAuthorize` has
+  (`@HandleAuthorizationDenied`), which answers in place of the method.
+
+  The application's own methods that Spring calls for an annotation run
+  at the same place (`SdmapSpring.AnnotationCode`), each with a link of its
+  own, `before` or `after_returning`:
+
+    * those that a pre/post annotation calls (`@guard.mayRead(#id)`), the
+      `PermissionEvaluator` behind `hasPermission(…)`, and the handler of
+      a denied call, which only may run. Their `order` is the one after
+      that of the rule, or before it where the rule may skip the method;
+    * those in the `key`, `condition` and `unless` of a caching
+      annotation, its `KeyGenerator` and its `CacheResolver`: named by the
+      annotation, by `@CacheConfig` or by a `CachingConfigurer`. What
+      `@Cacheable` calls to look into the cache runs `before`, outside of
+      the interceptor; what a condition guards only may run.
+
+  A bean or method that is not found gets the warning
+  `rule_bean_not_found`; where several fit, each is possible.
   """
 
   alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
   alias SdmapSdk.Aspect.Index
-  alias SdmapSpring.{Beans, Data, Java, Proxied, RuleBeans}
+  alias SdmapSpring.{AnnotationCode, Beans, Data, Java, Proxied}
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   @spring_tx "org.springframework.transaction.annotation.Transactional"
@@ -137,6 +153,19 @@ defmodule SdmapSpring.Aspects do
   @prepost "org.springframework.security.access.prepost."
   @secured "org.springframework.security.access.annotation.Secured"
   @jsr250 ["jakarta.annotation.security.", "javax.annotation.security."]
+  @denied_handler "org.springframework.security.authorization.method.HandleAuthorizationDenied"
+
+  # The rules, with their phase and the order of their interceptors in
+  # Spring Security (`AuthorizationInterceptorsOrder`).
+  @rule_orders %{
+    "pre_filter" => {"before", 100},
+    "pre_authorize" => {"before", 200},
+    "post_authorize" => {"after_returning", 500},
+    "post_filter" => {"after_returning", 600}
+  }
+
+  # The order of an interceptor whose switch names none: the last one.
+  @last 2_147_483_647
   @method_security "org.springframework.security.config.annotation.method.configuration."
 
   @validated "org.springframework.validation.annotation.Validated"
@@ -202,14 +231,20 @@ defmodule SdmapSpring.Aspects do
   The interceptors, links and warnings of the declarative cross-cutting
   behaviour of the artifact's `classes`, with `values` the configuration
   of the application (for `spring.aop.proxy-target-class` and
-  `spring.autoconfigure.exclude`). `extra` adds links that other readers
+  `spring.autoconfigure.exclude`), and `code` what finds the methods that
+  the annotations call. `extra` adds links that other readers
   found, as `{concern, target id, options}` (such as the URL rules of
   `SdmapSpring.SecurityRules`), so that each concern has one interceptor.
   """
-  @spec analyze(Java.t(), [Element.t()], Proxied.t(), ConfigValues.t(), [
-          {String.t(), SdmapSpec.Id.t(), keyword()}
-        ]) :: result()
-  def analyze(java, classes, %{beans: beans}, values, extra \\ []) do
+  @spec analyze(
+          Java.t(),
+          [Element.t()],
+          Proxied.t(),
+          AnnotationCode.context(),
+          ConfigValues.t(),
+          [{String.t(), SdmapSpec.Id.t(), keyword()}]
+        ) :: result()
+  def analyze(java, classes, %{beans: beans}, code, values, extra \\ []) do
     setups = switches(java, classes, values)
     repositories = Enum.filter(classes, &Data.jpa_repository?(java, &1))
     concerned = concerned(beans, repositories)
@@ -222,7 +257,12 @@ defmodule SdmapSpring.Aspects do
         setup -> Enum.flat_map(repositories, &repository_links(java, &1, setup))
       end
 
-    {rule_links, missing} = rule_links(java, classes, found)
+    {called, missing} =
+      Enum.unzip(
+        for {_concern, to, opts} <- found,
+            runs = opts[:runs],
+            do: AnnotationCode.links(code, java.by_id[to], runs, called_options(opts))
+      )
 
     diagnostics =
       for {concern, rule} <- rules(),
@@ -232,39 +272,18 @@ defmodule SdmapSpring.Aspects do
           uniq: true,
           do: not_enabled(java, class, concern, rule)
 
-    result(java, found ++ repository_links ++ extra, rule_links, diagnostics ++ missing)
+    result(
+      java,
+      found ++ repository_links ++ extra,
+      Enum.concat(called),
+      diagnostics ++ Enum.concat(missing)
+    )
   end
 
-  # The links of the bean methods that the rules of the security links in
-  # `found` call, and the warnings of calls that were not found.
-  defp rule_links(java, classes, found) do
-    beans = RuleBeans.beans(java, classes)
+  # Of an interceptor's options, those for the methods it calls.
+  defp called_options(opts), do: Keyword.take(opts, ~w(mechanism binding stage heuristic scope)a)
 
-    guarded =
-      for {"security", to, opts} <- found, settings = opts[:settings]["security"] do
-        {calls, missing} = RuleBeans.calls(java, beans, settings)
-
-        links =
-          for call <- calls, call.method.id != to do
-            Aspect.intercepts(call.method.id, to, call_options(call, opts, settings))
-          end
-
-        {links, Enum.map(missing, &rule_bean_not_found(java, to, &1))}
-      end
-
-    {Enum.flat_map(guarded, &elem(&1, 0)), Enum.flat_map(guarded, &elem(&1, 1))}
-  end
-
-  # The options of a security link for a method its rule calls, right after
-  # the rule, also where the switch names the order.
-  defp call_options(call, opts, settings) do
-    order =
-      if opts[:order] == RuleBeans.order(settings), do: call.order, else: opts[:order] + 1
-
-    opts |> Keyword.delete(:settings) |> Keyword.merge(phase: call.phase, order: order)
-  end
-
-  defp result(java, targets, rule_links, diagnostics) do
+  defp result(java, targets, called, diagnostics) do
     concerns = Map.new(concerns(), &{&1.concern, &1})
 
     used =
@@ -287,7 +306,7 @@ defmodule SdmapSpring.Aspects do
       |> Enum.map(fn {concern, to, opts} ->
         Aspect.intercepts(Aspect.id(java.artifact, "spring", concern), to, opts)
       end)
-      |> Enum.concat(rule_links)
+      |> Enum.concat(called)
       |> Enum.sort_by(&Link.sort_key/1)
 
     %{
@@ -349,8 +368,18 @@ defmodule SdmapSpring.Aspects do
         name: "Security",
         phase: &security_phase/1,
         rules: [
-          %{switch: :pre_post, label: "@PreAuthorize", read: rule(@prepost <> "PreAuthorize")},
-          %{switch: :pre_post, label: "@PostAuthorize", read: rule(@prepost <> "PostAuthorize")},
+          %{
+            switch: :pre_post,
+            label: "@PreAuthorize",
+            read: rule(@prepost <> "PreAuthorize"),
+            refine: &denied/4
+          },
+          %{
+            switch: :pre_post,
+            label: "@PostAuthorize",
+            read: rule(@prepost <> "PostAuthorize"),
+            refine: &denied/4
+          },
           %{switch: :pre_post, label: "@PreFilter", read: rule(@prepost <> "PreFilter")},
           %{switch: :pre_post, label: "@PostFilter", read: rule(@prepost <> "PostFilter")},
           %{switch: :secured, label: "@Secured", read: &secured/2},
@@ -869,20 +898,44 @@ defmodule SdmapSpring.Aspects do
     Index.places(index, link) == Enum.sort(ids)
   end
 
-  defp options(concern, settings, setup, scope) do
+  # Besides its settings, an annotation's reader gives what Spring calls for
+  # it (`:runs`) and whether it may skip the method (`:proceeds`).
+  defp options(concern, read, setup, scope) do
+    {inner, settings} = Map.split(read, [:runs, :proceeds])
     phase = if concern[:phase], do: concern.phase.(settings), else: "around"
-    order = setup.order || RuleBeans.order(settings)
 
     [
       phase: phase,
       mechanism: if(setup.proxy == :woven, do: "weaving", else: "proxy"),
       binding: "annotation",
-      stage: "invocation"
-    ] ++
-      if(order, do: [order: order], else: []) ++
-      if(setup.heuristic, do: [heuristic: true], else: []) ++
-      if(settings == %{}, do: [], else: [settings: %{concern.concern => settings}]) ++
-      if(scope, do: [scope: scope], else: [])
+      stage: "invocation",
+      order: setup.order || rule_order(settings),
+      heuristic: setup.heuristic,
+      settings: if(settings == %{}, do: %{}, else: %{concern.concern => settings}),
+      scope: scope,
+      proceeds: if(inner[:proceeds], do: "possible"),
+      runs: for(run <- inner[:runs] || [], do: ordered(run, setup.order))
+    ]
+  end
+
+  # The order of the interceptor of the outermost of the rules, or nil
+  # without a pre/post annotation.
+  defp rule_order(settings) do
+    for({key, {_phase, order}} <- @rule_orders, Map.has_key?(settings, key), do: order)
+    |> Enum.min(fn -> nil end)
+  end
+
+  # What Spring calls for an annotation, `offset` places beside its
+  # interceptor, whose order is that of the switch or else `default`.
+  defp call(what, phase, default, offset, possible \\ false),
+    do: %{what: what, phase: phase, default: default, offset: offset, possible: possible}
+
+  defp ordered(%{default: default, offset: offset} = call, order) do
+    order = order || default
+
+    call
+    |> Map.drop([:default, :offset])
+    |> Map.put(:order, if(order, do: order + offset))
   end
 
   ## Reading annotations: each returns the settings (a map) or nil
@@ -940,11 +993,18 @@ defmodule SdmapSpring.Aspects do
         single
 
       many ->
+        kept = ["operation", "cache", "all_entries", :runs]
+        kept = if Enum.any?(many, &put?/1), do: kept, else: [:proceeds | kept]
+
         many
-        |> Enum.map(&Map.take(&1, ~w(operation cache all_entries)))
+        |> Enum.map(&Map.take(&1, kept))
         |> Enum.reduce(&Map.merge(&2, &1, fn k, a, b -> merge(k, a, b) end))
     end
   end
+
+  # Whether the method runs for this operation in any case.
+  defp put?(operation),
+    do: operation["operation"] == ["put"] and not Map.has_key?(operation, "condition")
 
   defp nested_operations(java, annotation) do
     for caching <- Java.find(java, [annotation], @cache <> "Caching"),
@@ -975,30 +1035,88 @@ defmodule SdmapSpring.Aspects do
         "all_entries" =>
           if(Java.values(a, "allEntries") == [true] or type == @jcache <> "CacheRemoveAll",
             do: true
-          )
+          ),
+        runs: cache_calls(operation, a),
+        proceeds: if(operation == "cacheable", do: true)
       })
     end
   end
 
-  # Operations without a cache name use the class's `@CacheConfig`.
-  defp caches(java, class, _method, settings) do
-    if Map.has_key?(settings, "cache") do
-      settings
-    else
-      defaults =
-        Enum.find_value(Java.super_classes(java, class), &cache_config(java, &1))
+  # What a caching annotation calls. A `@Cacheable` asks before the method,
+  # outside of what may skip it; `unless` only after the method ran.
+  defp cache_calls(operation, a) do
+    condition = Java.string(a, "condition")
 
-      compact(Map.put(settings, "cache", defaults || []))
+    {phase, default, offset} =
+      if operation == "cacheable" or Java.values(a, "beforeInvocation") == [true],
+        do: {"before", @last, -1},
+        else: {"after_returning", nil, 0}
+
+    guarded = &call(&1, phase, default, offset, condition != nil)
+    resolver = cache_resolver(a)
+
+    [
+      condition && call({:expression, condition, :caching}, phase, default, offset),
+      resolver && call(resolver, "before", @last, -1),
+      with(key when key != nil <- cache_key(a), do: guarded.(key)),
+      with(
+        text when text != nil <- Java.string(a, "unless"),
+        do: call({:expression, text, :caching}, "after_returning", nil, 0, condition != nil)
+      )
+    ]
+    |> Enum.reject(&is_nil/1)
+  end
+
+  # A cleared cache needs no key.
+  defp cache_key(a) do
+    key = Java.string(a, "key")
+    generator = Java.string(a, "keyGenerator")
+
+    cond do
+      Java.values(a, "allEntries") == [true] or a["type"] == @jcache <> "CacheRemoveAll" -> nil
+      key -> {:expression, key, :caching}
+      generator -> {:bean, generator, "generate", 3}
+      true -> {:configured, "keyGenerator", "generate", 3}
     end
   end
 
-  defp cache_config(java, class) do
-    names =
-      for a <- Java.find(java, Java.annotations(class), @cache <> "CacheConfig"),
-          name <- strings(a, "cacheNames"),
-          do: name
+  defp cache_resolver(a) do
+    resolver = Java.string(a, "cacheResolver")
 
-    if names != [], do: names
+    cond do
+      resolver -> {:bean, resolver, "resolveCaches", 1}
+      Java.string(a, "cacheManager") -> nil
+      true -> {:configured, "cacheResolver", "resolveCaches", 1}
+    end
+  end
+
+  # Operations without a cache name, key generator or resolver use those of
+  # the class's `@CacheConfig`.
+  defp caches(java, class, _method, settings) do
+    config =
+      &Enum.find_value(Java.super_classes(java, class), fn c -> cache_config(java, c, &1) end)
+
+    runs =
+      for %{what: what} = run <- settings[:runs] || [] do
+        with {:configured, name, method, arity} <- what,
+             [bean | _] <- config.(name),
+             do: %{run | what: {:bean, bean, method, arity}},
+             else: (_ -> run)
+      end
+
+    settings
+    |> Map.put_new_lazy("cache", fn -> config.("cacheNames") end)
+    |> Map.put(:runs, runs)
+    |> compact()
+  end
+
+  defp cache_config(java, class, name) do
+    found =
+      for a <- Java.find(java, Java.annotations(class), @cache <> "CacheConfig"),
+          value <- strings(a, name),
+          do: value
+
+    if found != [], do: found
   end
 
   defp spring_retry(java, annotations) do
@@ -1060,10 +1178,56 @@ defmodule SdmapSpring.Aspects do
 
     fn java, annotations ->
       case Java.find(java, annotations, type) do
-        [a | _] -> compact(%{key => Java.string(a, "value") || ""})
+        [a | _] -> compact(%{key => Java.string(a, "value") || "", runs: rule_calls(key, a)})
         [] -> nil
       end
     end
+  end
+
+  # What a rule calls runs right after it.
+  defp rule_calls(key, a) do
+    {phase, order} = @rule_orders[key]
+
+    for text <- [Java.string(a, "value")],
+        text != nil,
+        do: call({:expression, text, :security}, phase, order, 1)
+  end
+
+  # The handler of a denied call, on the method or its class. The one of
+  # `@PreAuthorize` answers in place of the method.
+  defp denied(java, class, method, settings) do
+    handler =
+      Enum.find_value([method, class], fn element ->
+        java
+        |> Java.find(Java.annotations(element), @denied_handler)
+        |> Enum.find_value(&List.first(classes(&1, "handlerClass")))
+      end)
+
+    case {handler, settings} do
+      {nil, _} ->
+        settings
+
+      {_, %{"pre_authorize" => _}} ->
+        {phase, order} = @rule_orders["pre_authorize"]
+        run = call({:class, handler, "handleDeniedInvocation", 2}, phase, order, 1, true)
+        outside = Enum.map(settings[:runs] || [], &%{&1 | offset: -1})
+        Map.merge(settings, %{runs: Enum.sort([run | outside]), proceeds: true})
+
+      {_, %{"post_authorize" => _}} ->
+        {phase, order} = @rule_orders["post_authorize"]
+        run = call({:class, handler, after_result(java, handler), 2}, phase, order, 1, true)
+        Map.update(settings, :runs, [run], &Enum.sort([run | &1]))
+    end
+  end
+
+  # Spring's own `handleDeniedInvocationResult` calls the other method.
+  defp after_result(java, handler) do
+    own = "handleDeniedInvocationResult"
+    methods = for %Element{} = c <- [java.types[handler]], do: Java.methods(java, c)
+
+    if methods |> Enum.concat() |> Enum.any?(&(Java.method_name(&1) == own)),
+      do: own,
+      else: "handleDeniedInvocation"
   end
 
   defp secured(java, annotations) do
@@ -1208,14 +1372,6 @@ defmodule SdmapSpring.Aspects do
       :aspect_not_enabled,
       "#{class.key}: #{rule.label} has no effect: #{@hints[rule.switch]}",
       %{"source" => java.artifact.source, "item" => "artifact", "element" => class.id}
-    )
-  end
-
-  defp rule_bean_not_found(java, id, call) do
-    Diagnostic.warning(
-      :rule_bean_not_found,
-      "#{java.by_id[id].key}: the security rule calls #{call}, but not exactly one such bean method is in the map",
-      %{"source" => java.artifact.source, "item" => "artifact", "element" => id}
     )
   end
 end

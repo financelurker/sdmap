@@ -340,6 +340,33 @@ defmodule SdmapSpelTest do
   end
 
   describe "references" do
+    test "calls/1 finds the methods with the steps before them" do
+      calls = fn text ->
+        {:ok, node} = SdmapSpel.parse(text)
+        Tree.calls(node)
+      end
+
+      assert calls.("@b.a(1).c().d") == [
+               {[bean: "b"], "a", 1},
+               {[{:bean, "b"}, {:method, "a", 1}], "c", 0}
+             ]
+
+      assert calls.("T(a.B).k(#x?.y(), new a.C().z())") == [
+               {[type: "a.B"], "k", 2},
+               {[variable: "x"], "y", 0},
+               {[new: "a.C"], "z", 0}
+             ]
+
+      assert calls.("list.?[ok(@b.a())].size() + #a[0].k()") == [
+               {[:other], "ok", 1},
+               {[bean: "b"], "a", 0},
+               {[{:property, "list"}, :other], "size", 0},
+               {[{:variable, "a"}, :other], "k", 0}
+             ]
+
+      assert calls.("'@b.a()'") == []
+    end
+
     test "roots, not steps or items" do
       {:ok, node} = SdmapSpel.parse("owner.pets.?[age > minAge].![name] + #x + ${p}")
 

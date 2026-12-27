@@ -1,0 +1,397 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapSpring.AnnotationCode do
+  @moduledoc """
+  The application's own methods that Spring calls for an annotation, such
+  as `mayRead` for `@PreAuthorize("@guard.mayRead(#id)")` or the
+  `KeyGenerator` that `@Cacheable` names: they run with each call of the
+  annotated method, though no code there calls them.
+
+  `SdmapSpring.Aspects` says what each annotation calls (`t:request/0`);
+  this module finds the methods:
+
+    * of an expression (SpEL), the methods it calls on a bean
+      (`@guard.mayRead(#id)`), a class (`T(com.shop.Keys).of(#id)`), the
+      annotated method's object (`#root.target.key()`), its parameters
+      (`#order.key()`, `#p0.key()`), its result (`#result.key()`), and on
+      what these give (`#order.customer.key()`);
+    * of a bean with a name, or of all beans of an interface, the method
+      that Spring calls, also where a `@Bean` method makes the bean as a
+      lambda;
+    * what a `CachingConfigurer` sets for the whole application.
+
+  A method is found by its name and number of arguments, in the class or
+  the nearest super type that has one. Where the object may be of several
+  classes, or several methods fit, each is possible; for a type with more
+  than eight below it, only the method that it declares. Code that is not in
+  the map, such as that of the JDK or of a library, is left out. A bean, a
+  method or a variable that is not found is named, never guessed.
+  """
+
+  alias SdmapJavaFlow.Types
+  alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
+  alias SdmapSpel.Tree
+  alias SdmapSpring.{Java, Proxied}
+
+  @permission_evaluator "org.springframework.security.access.PermissionEvaluator"
+  @caching_configurer "org.springframework.cache.annotation.CachingConfigurer"
+
+  # The classes below a type whose methods are named one by one: more would
+  # give links for each pair of an annotation and a class.
+  @most 8
+
+  @typedoc """
+  What an annotation calls:
+
+    * `{:expression, text, root}`: the methods that an expression calls;
+      `root` tells what the names in it mean;
+    * `{:bean, name, method, arity}`: a method of the bean;
+    * `{:class, name, method, arity}`: a method of an object of the class;
+    * `{:configured, getter, method, arity}`: a method of what the getter
+      of a `CachingConfigurer` returns, if there is one.
+  """
+  @type what ::
+          {:expression, String.t(), :security | :caching | :event}
+          | {:bean | :class | :configured, String.t(), String.t(), arity()}
+
+  @typedoc """
+  A call: `what`, when it runs, its `order` among what runs at the same
+  place (nil for the last), and whether it only may run.
+  """
+  @type request :: %{
+          what: what(),
+          phase: String.t(),
+          order: integer() | nil,
+          possible: boolean()
+        }
+
+  @typedoc "The beans and types that calls are looked up in."
+  @opaque context :: %{
+            java: Java.t(),
+            beans: %{String.t() => [{Proxied.bean(), boolean()}]},
+            library: %{String.t() => String.t()},
+            types: Types.t(),
+            configured: %{String.t() => [String.t()]},
+            evaluators: [String.t()]
+          }
+
+  @doc "The context for the beans of an artifact."
+  @spec context(Java.t(), Proxied.t()) :: context()
+  def context(java, %{beans: beans, library: library}) do
+    %{
+      java: java,
+      beans:
+        for(bean <- beans, {name, sure?} <- bean.names, do: {name, {bean, sure?}})
+        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)),
+      library: Map.new(library, &{&1.name, &1.type}),
+      types: Types.new(java),
+      configured: configured(java, beans),
+      evaluators:
+        for(b <- beans, implements?(java, b.class, @permission_evaluator), do: b.class.key)
+    }
+  end
+
+  # The classes, or lambdas, of what the application's `CachingConfigurer`
+  # returns, by the getter.
+  defp configured(java, beans) do
+    flow = java |> SdmapJavaFlow.context(%{}) |> SdmapJavaFlow.with_lambdas()
+
+    for %{class: class} <- beans,
+        implements?(java, class, @caching_configurer),
+        m <- Java.methods(java, class),
+        "bridge" not in access(m),
+        {name, _sure?} <- SdmapJavaFlow.returned(flow, m, false),
+        uniq: true do
+      {Java.method_name(m), name}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  defp implements?(java, class, interface) do
+    Enum.any?(Java.hierarchy(java, class), fn %{attributes: a} ->
+      interface in [a["super"] | a["interfaces"] || []]
+    end)
+  end
+
+  @doc """
+  The links from the methods that the `requests` call to the annotated
+  `element`, a method or a class, with the options `opts` of
+  `SdmapSdk.Aspect.intercepts/3`: one for each method (`around` if it runs
+  before and after), and a warning (`rule_bean_not_found`) for each call
+  that was not found.
+  """
+  @spec links(context(), Element.t(), [request()], [Aspect.option()]) ::
+          {[Link.t()], [Diagnostic.t()]}
+  def links(context, element, requests, opts) do
+    found =
+      for request <- requests, found <- find(context, element, request.what) do
+        with {%Element{} = method, sure?} <- found do
+          %{
+            method: method,
+            phase: request.phase,
+            order: request.order,
+            possible: request.possible or not sure?
+          }
+        end
+      end
+
+    {missing, calls} = Enum.split_with(found, &is_binary/1)
+
+    links =
+      for {id, same} <- calls |> Enum.group_by(& &1.method.id) |> Enum.sort(), id != element.id do
+        call = merged(same)
+
+        Aspect.intercepts(
+          id,
+          element.id,
+          Keyword.merge(opts,
+            phase: call.phase,
+            order: call.order,
+            heuristic: opts[:heuristic] || call.possible
+          )
+        )
+      end
+
+    {links,
+     for(text <- missing |> Enum.uniq() |> Enum.sort(), do: not_found(context, element, text))}
+  end
+
+  defp not_found(%{java: java}, element, call) do
+    Diagnostic.warning(
+      :rule_bean_not_found,
+      "#{element.key}: an annotation calls #{call}, but no such method is in the map",
+      %{"source" => java.artifact.source, "item" => "artifact", "element" => element.id}
+    )
+  end
+
+  # Without an order, `nil` sorts behind every number.
+  defp merged(same) do
+    first = Enum.min_by(same, & &1.order)
+    phases = same |> Enum.map(& &1.phase) |> Enum.uniq()
+
+    %{
+      first
+      | phase: if(match?([_], phases), do: first.phase, else: "around"),
+        possible: Enum.all?(same, & &1.possible)
+    }
+  end
+
+  ## Finding methods: each as `{method, sure?}`, or the text of a call that
+  ## is not found
+
+  defp find(ctx, element, {:expression, text, root}) do
+    case SdmapSpel.parse(text) do
+      {:ok, node} ->
+        node |> Tree.calls() |> Enum.flat_map(&called(ctx, element, root, &1)) |> Enum.uniq()
+
+      _ ->
+        []
+    end
+  end
+
+  defp find(ctx, _element, {:bean, name, method, arity}),
+    do: of_bean(ctx, name, method, arity)
+
+  defp find(ctx, _element, {:class, name, method, arity}),
+    do: of_object(ctx, name, method, arity, true)
+
+  defp find(ctx, _element, {:configured, getter, method, arity}) do
+    names = Map.get(ctx.configured, getter, [])
+
+    for name <- names,
+        {m, sure?} <- of_object(ctx, name, method, arity, true),
+        do: {m, sure? and match?([_], names)}
+  end
+
+  # `hasPermission(…)` in a rule asks the application's own evaluator.
+  defp called(ctx, _element, :security, {[], "hasPermission", arity}) do
+    for key <- ctx.evaluators,
+        {m, sure?} <- of_object(ctx, key, "hasPermission", arity + 1, true),
+        do: {m, sure? and match?([_], ctx.evaluators)}
+  end
+
+  defp called(ctx, _element, _root, {[{:bean, name}], method, arity}),
+    do: of_bean(ctx, name, method, arity)
+
+  defp called(ctx, element, root, {on, method, arity}) do
+    case type_of(ctx, element, root, on) do
+      {:unknown, text} -> ["#{text}.#{method}"]
+      {name, exact?} -> of_object(ctx, name, method, arity, exact?)
+      nil -> []
+    end
+  end
+
+  # The type of what the steps give, and whether an object is of just this
+  # class; nil if the map does not tell and it is not the application's.
+  defp type_of(ctx, element, root, [{:variable, v} | [_ | _] = steps]) when v in ~w(root this),
+    do: of_root(ctx, element, root, steps)
+
+  defp type_of(ctx, %{type: "function"} = m, :caching, [{:variable, "result"} | steps]),
+    do: follow(ctx, {m.attributes["returns"], false}, steps)
+
+  # The event is what the listener takes.
+  defp type_of(ctx, element, :event, [{:variable, "event"} | steps]),
+    do: follow(ctx, {List.first(element.attributes["parameters"] || []), false}, steps)
+
+  defp type_of(ctx, element, _root, [{:variable, name} | steps]) do
+    case parameter(element, name) do
+      nil -> {:unknown, "##{name}"}
+      type -> follow(ctx, {type, false}, steps)
+    end
+  end
+
+  defp type_of(ctx, _element, _root, [{kind, name} | steps]) when kind in [:type, :new],
+    do: follow(ctx, {name, true}, steps)
+
+  defp type_of(ctx, _element, _root, [{:bean, name} | steps]) do
+    case ctx.beans[name] do
+      [{%{class: class}, _sure?}] -> follow(ctx, {class.key, true}, steps)
+      _ -> nil
+    end
+  end
+
+  defp type_of(ctx, element, root, steps), do: of_root(ctx, element, root, steps)
+
+  # What the names that Spring gives an expression stand for.
+  defp of_root(ctx, element, root, [{:property, name} | steps]) do
+    case {root, name} do
+      {:caching, "target"} -> follow(ctx, {class_key(element), false}, steps)
+      {:security, "this"} -> follow(ctx, {class_key(element), false}, steps)
+      {:security, "returnObject"} -> follow(ctx, {element.attributes["returns"], false}, steps)
+      {:event, "event"} -> type_of(ctx, element, :event, [{:variable, name} | steps])
+      _ -> nil
+    end
+  end
+
+  defp of_root(_ctx, _element, _root, _steps), do: nil
+
+  defp class_key(%{key: key}), do: key |> String.split("#", parts: 2) |> hd()
+
+  # The declared type of a parameter by its name, that of `@P` or `@Param`,
+  # or its place (`p0`, `a0`).
+  defp parameter(%{type: "function", attributes: a}, name) do
+    types = a["parameters"] || []
+    named = a["parameter_annotations"] || []
+
+    given =
+      Enum.find_index(named, fn annotations ->
+        Enum.any?(annotations, fn annotation ->
+          annotation["type"] =~ ~r/\.(P|Param)\z/ and Java.string(annotation, "value") == name
+        end)
+      end)
+
+    index =
+      given || Enum.find_index(a["parameter_names"] || [], &(&1 == name)) ||
+        with([_, n] <- Regex.run(~r/\A[pa](\d{1,3})\z/, name), do: String.to_integer(n))
+
+    if index, do: Enum.at(types, index)
+  end
+
+  defp parameter(_class, _name), do: nil
+
+  # The type at the end of a chain of properties and calls.
+  defp follow(_ctx, {nil, _exact?}, _steps), do: nil
+  defp follow(_ctx, type, []), do: type
+
+  defp follow(ctx, {name, _exact?}, [step | steps]) do
+    with %Element{} = class <- ctx.java.types[name],
+         type when is_binary(type) <- given(ctx.java, class, step) do
+      follow(ctx, {type, false}, steps)
+    else
+      _ -> nil
+    end
+  end
+
+  defp given(java, class, {:method, name, arity}) do
+    java |> fitting(class, name, arity) |> Enum.find_value(& &1.attributes["returns"])
+  end
+
+  defp given(java, class, {:property, name}) do
+    upper = String.replace_prefix(name, String.first(name), String.upcase(String.first(name)))
+
+    Enum.find_value(["get" <> upper, "is" <> upper, name], &given(java, class, {:method, &1, 0})) ||
+      get_in(Java.fields(java, class), [name, "type"])
+  end
+
+  defp given(_java, _class, _step), do: nil
+
+  defp of_bean(ctx, name, method, arity) do
+    case {ctx.beans[name], ctx.library[name]} do
+      {nil, nil} ->
+        ["@#{name}.#{method}"]
+
+      {nil, type} ->
+        of_object(ctx, type, method, arity, true)
+
+      {beans, _library} ->
+        found = Enum.flat_map(beans, &on_bean(ctx, &1, method, arity))
+        if found == [], do: ["@#{name}.#{method}"], else: found
+    end
+  end
+
+  defp on_bean(ctx, {%{kind: :class, class: class}, sure?}, method, arity) do
+    for {m, only?} <- several(fitting(ctx.java, class, method, arity)), do: {m, only? and sure?}
+  end
+
+  # Known by its interface: the code is that of a lambda or a fragment.
+  defp on_bean(_ctx, {%{methods: methods}, sure?}, method, arity) do
+    found = for {code, declared} <- methods, fits?(declared, method, arity), do: code
+    for {m, only?} <- several(found), do: {m, only? and sure?}
+  end
+
+  # The methods that run on an object of a class of the map, or of one
+  # below it if it need not be of just this class; the code of a lambda.
+  defp of_object(ctx, name, method, arity, exact?) do
+    case {ctx.java.types[name], Java.method(ctx.java, name)} do
+      {nil, nil} -> []
+      {nil, lambda} -> [{lambda, true}]
+      {class, _} -> of_class(ctx, class, method, arity, exact?)
+    end
+  end
+
+  defp of_class(ctx, class, method, arity, exact?) do
+    below = if exact?, do: [], else: Types.get(ctx.types, class.key).subtypes
+    declared = fitting(ctx.java, class, method, arity)
+
+    # The declared method stands for those of more classes than that.
+    found =
+      if declared == [] or length(below) > @most,
+        do: [],
+        else: implementations(ctx, [class.key | below], method, arity)
+
+    if found == [], do: for(m <- declared, do: {m, false}), else: several(found)
+  end
+
+  defp implementations(ctx, names, method, arity) do
+    for name <- names,
+        type = ctx.java.types[name],
+        "abstract" not in access(type),
+        m <- fitting(ctx.java, type, method, arity),
+        uniq: true,
+        do: m
+  end
+
+  defp several(methods), do: for(m <- methods, do: {m, match?([_], methods)})
+
+  # The methods with this name and number of parameters in the class or the
+  # nearest super type that has one with code, else those without.
+  defp fitting(java, class, name, arity) do
+    found =
+      for type <- Java.hierarchy(java, class),
+          methods = Enum.filter(Java.methods(java, type), &fits?(&1, name, arity)),
+          methods != [],
+          do: methods
+
+    Enum.find(found, List.first(found) || [], fn methods ->
+      Enum.any?(methods, &("abstract" not in access(&1)))
+    end)
+  end
+
+  defp fits?(m, name, arity) do
+    Java.method_name(m) == name and length(m.attributes["parameters"] || []) == arity and
+      "bridge" not in access(m)
+  end
+
+  defp access(element), do: element.attributes["access"] || []
+end
