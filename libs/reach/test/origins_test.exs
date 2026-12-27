@@ -5,17 +5,37 @@ defmodule SdmapReach.OriginsTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmapReach.Origins
-
-  @limits %{entries: 50, depth: 12, waiting: 1000}
+  alias SdmapReach.{Chains, Origins}
+  alias SdmapSdk.Link
 
   defp entry(entry, method, calls \\ nil), do: %{entry: entry, method: method, calls: calls}
 
-  defp found(methods, steps, entries, limits \\ @limits) do
-    for {m, o} <- Origins.find(methods, steps, entries, limits), into: %{} do
-      {m, {for(f <- o.found, do: {f.entry, f.chain}), o.cut}}
+  # Each method reads a table: what sets that off is what sets off the method.
+  defp chains(steps, entries),
+    do:
+      Chains.of_calls(
+        steps,
+        entries,
+        for(m <- methods(steps, entries), do: Link.new("reads", m, "t"))
+      )
+
+  defp methods(steps, entries) do
+    called = for {from, to} <- steps, id <- [from | to], is_binary(id), do: id
+    Enum.uniq(called ++ Enum.map(entries, & &1.method))
+  end
+
+  defp at(chains, method), do: Chains.at(chains, method, "t")
+
+  defp found(methods, steps, entries) do
+    chains = chains(steps, entries)
+
+    for m <- methods, o = Origins.find(chains, at(chains, m), 50), into: %{} do
+      {m, {found(o), o.cut}}
     end
   end
+
+  defp found(origins),
+    do: for(f <- origins.found, do: {f.entry, Enum.map(f.chain, &elem(&1, 0))})
 
   test "each entry comes by a shortest chain, the nearest first" do
     steps = %{"a" => ["b", "c"], "b" => ["d"], "c" => ["d", "a"], "e" => ["d"]}
@@ -46,13 +66,6 @@ defmodule SdmapReach.OriginsTest do
     assert length(all) == 50
     assert {[_ | _] = some, true} = found(["m"], steps, entries.(51))["m"]
     assert length(some) == 50
-
-    # Thirteen calls up: an entry there is left out, a method is not.
-    line = for i <- 1..20, into: %{}, do: {"l#{i}", ["l#{i - 1}"]}
-    assert {[], false} = found(["l0"], line, [])["l0"]
-    assert {[{"near", _}], false} = found(["l0"], line, [entry("near", "l12")])["l0"]
-    assert {[], true} = found(["l0"], line, [entry("far", "l13")])["l0"]
-    assert {[], true} = found(["l0"], line, [entry("far", "l20")])["l0"]
   end
 
   test "an entry goes on from a method only through the calls it names there" do
@@ -82,7 +95,7 @@ defmodule SdmapReach.OriginsTest do
            }
   end
 
-  test "each of many entries that name their calls gets to them, up to a bound" do
+  test "each of many entries that name their calls gets to them" do
     n = 80
     ids = Enum.map(1..n, &String.pad_leading("#{&1}", 2, "0"))
 
@@ -96,31 +109,56 @@ defmodule SdmapReach.OriginsTest do
     methods = Enum.map(ids, &"s#{&1}")
     all = found(methods, steps, entries)
     for i <- ids, do: assert(all["s#{i}"] == {[{"e#{i}", ["c#{i}", "run", "s#{i}"]}], false})
+  end
 
-    some = found(methods, steps, entries, %{@limits | waiting: 60})
-    assert some["s60"] == {[{"e60", ["c60", "run", "s60"]}], true}
-    assert some["s61"] == {[], true}
+  test "a step is possible where a dispatched call may run something else" do
+    steps = %{"a" => [{"port", 1}, "c"], "c" => [{"own", 2}], {"port", 1} => ["one", "two"]}
+    steps = Map.put(steps, {"own", 2}, ["two"])
+
+    chain = fn entries, m ->
+      chains = chains(steps, entries)
+      Origins.find(chains, at(chains, m), 9).found
+    end
+
+    assert chain.([entry("A", "a")], "one") ==
+             [%{entry: "A", chain: [{"a", false}, {"one", true}]}]
+
+    assert chain.([entry("C", "c")], "two") ==
+             [%{entry: "C", chain: [{"c", false}, {"two", false}]}]
+
+    # The entry says which one runs.
+    assert chain.([entry("A", "a", %{"a" => ["one"]})], "one") ==
+             [%{entry: "A", chain: [{"a", false}, {"one", false}]}]
   end
 
   property "it finds what a search for each method alone finds, in any order of the input" do
     check all(
             seed <- StreamData.integer(1..1_000_000),
-            limits <-
-              StreamData.fixed_map(%{
-                entries: StreamData.integer(1..6),
-                depth: StreamData.integer(0..5),
-                waiting: StreamData.constant(1000)
-              }),
+            limit <- StreamData.integer(1..6),
             max_runs: 300
           ) do
       :rand.seed(:exsss, {seed, 0, 0})
       {steps, entries} = random()
       methods = for i <- 1..12, do: "m#{i}"
-      expected = Map.new(methods, &{&1, alone(&1, steps, entries, limits)})
-      assert found(methods, steps, entries, limits) == expected
+      chains = chains(steps, entries)
+
+      found =
+        for m <- methods, into: %{} do
+          shortest = alone(m, steps, entries)
+          lengths = shortest |> Enum.map(fn {_entry, [way | _]} -> length(way) end) |> Enum.sort()
+
+          origins = Origins.find(chains, at(chains, m), limit)
+          assert origins.cut == length(lengths) > limit
+          assert Enum.map(origins.found, &length(&1.chain)) == Enum.take(lengths, limit)
+          found = found(origins)
+          for {entry, chain} <- found, do: assert(chain in shortest[entry])
+          assert found == Enum.uniq_by(found, &elem(&1, 0))
+          {m, origins}
+        end
 
       shuffled = Map.new(steps, fn {id, to} -> {id, Enum.shuffle(to)} end)
-      assert found(Enum.shuffle(methods), shuffled, Enum.shuffle(entries), limits) == expected
+      again = chains(shuffled, Enum.shuffle(entries))
+      for m <- methods, do: assert(Origins.find(again, at(again, m), limit) == found[m])
     end
   end
 
@@ -146,19 +184,15 @@ defmodule SdmapReach.OriginsTest do
     {steps, entries}
   end
 
-  # The same question answered simply: for each entry, every way up without
-  # a loop, the least by length and then by its methods from below.
-  defp alone(method, steps, entries, limits) do
-    all =
-      for e <- entries,
-          [_ | _] = ways <- [ways(e.method, method, steps, e.calls || %{}, [])] do
-        {length, up} = ways |> Enum.map(&{length(&1), &1}) |> Enum.min()
-        {length, up, e.entry}
-      end
-      |> Enum.sort()
-
-    near = all |> Enum.filter(&(elem(&1, 0) - 1 <= limits.depth)) |> Enum.take(limits.entries)
-    {for({_, up, id} <- near, do: {id, Enum.reverse(up)}), length(near) < length(all)}
+  # The same question answered simply: for each entry, all of its shortest
+  # ways among those without a loop.
+  defp alone(method, steps, entries) do
+    for e <- entries,
+        [_ | _] = ways <- [ways(e.method, method, steps, e.calls || %{}, [])],
+        into: %{} do
+      least = ways |> Enum.map(&length/1) |> Enum.min()
+      {e.entry, for(way <- ways, length(way) == least, do: Enum.reverse(way))}
+    end
   end
 
   defp ways(to, to, _steps, _calls, above), do: [[to | above]]

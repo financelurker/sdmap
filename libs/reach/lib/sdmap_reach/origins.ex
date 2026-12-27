@@ -3,106 +3,46 @@
 
 defmodule SdmapReach.Origins do
   @moduledoc """
-  From which entries methods are set off, and by which calls: for many
-  methods at once, the nearest entries of each.
+  From which entries a method is set off, and by which steps
+  (`SdmapReach.Chains`): every entry, nearest first, each by a shortest
+  chain that serves it.
 
-  One search serves all methods. It goes up in rounds: each method hands
-  the entries that it finds first in a round on to the methods that it
-  calls, once over each call. An entry that is among the nearest of a
-  method is also among the nearest of the caller it comes through, so each
-  method needs to keep only as many as an answer may hold, and what
-  several methods share is found once. The work grows with the calls, not
-  with the methods asked for times their callers.
-
-  An entry may name the calls that serve it (`calls`, by method; see
-  "Following a chain" in the specification): then it goes on from such a
-  method only through the calls it names. Above such a method, entries that
-  name different calls cannot stand in for each other, so each kind is
-  kept apart there, up to a bound of its own (`waiting`).
+  The search goes up from the method. It visits each method that leads there
+  once, which keeps only the next step down, so that the chains share what
+  they have in common.
   """
 
-  @typedoc "The id of a method, or a key that leads on (see `SdmapReach.CallTargets.steps/4`)."
-  @type node_id :: String.t() | tuple()
-
-  # A node that stands for a method, not for what one of its calls may run.
-  defguardp is_method(id) when not is_tuple(id) or elem(id, 0) == :outer
-
-  @typedoc "What each node leads to (see `SdmapReach.CallTargets.steps/4`)."
-  @type steps :: %{node_id() => [node_id()]}
-
-  @typedoc "An entry, the method that serves it, and the calls that serve it, if it names them."
-  @type entry :: %{
-          entry: String.t(),
-          method: String.t(),
-          calls: %{String.t() => [String.t()]} | nil
-        }
+  alias SdmapReach.Chains
 
   @typedoc """
-  How many `entries` an answer holds, how many calls up they may lie
-  (`depth`), and how many entries a method keeps that name calls further
-  down (`waiting`).
+  The entries (`found`), nearest first, each with its `chain` from the
+  entry's method down: the ids of the methods and of the contracts between,
+  each with whether the step to it is only possible
+  (`SdmapReach.Chains.possible?/3`). `cut` says whether an entry is left out.
   """
-  @type limits :: %{
-          entries: pos_integer(),
-          depth: non_neg_integer(),
-          waiting: pos_integer()
+  @type origins :: %{
+          found: [%{entry: String.t(), chain: [{String.t(), boolean()}]}],
+          cut: boolean()
         }
 
-  @typedoc """
-  The entries (`found`), nearest first, then by the ids of the methods from
-  the one asked for upwards, then by the id of the entry; each with a
-  shortest `chain` of calls that serves it, from the entry's method down.
-  `cut` says whether an entry is left out.
-  """
-  @type origins :: %{found: [%{entry: String.t(), chain: [String.t()]}], cut: boolean()}
+  @doc "The entries that lead to a node, at most `limit`."
+  @spec find(Chains.t(), Chains.node_id(), pos_integer()) :: origins()
+  def find(chains, node, limit) do
+    {level, next} =
+      if Chains.key?(node),
+        do: up([{node, nil}], chains, [], %{}),
+        else: {[node], %{node => nil}}
 
-  @doc "The nearest entries of each of `methods`."
-  @spec find([String.t()], steps(), [entry()], limits()) :: %{String.t() => origins()}
-  def find(methods, all, entries, limits) do
-    callers = callers(all)
-    relevant = leading(methods, callers)
+    {found, _count, next} = levels(level, next, chains, limit + 1, {[], 0, MapSet.new()})
+    {found, more} = found |> Enum.reverse() |> Enum.split(limit)
 
-    steps =
-      for {from, to} <- all, is_map_key(relevant, from), into: %{} do
-        {from, Enum.filter(to, &is_map_key(relevant, &1))}
-      end
+    {found, _tails} =
+      Enum.map_reduce(found, %{}, fn {node, {_method, entry}}, tails ->
+        tails = tails(node, next, chains, tails)
+        {%{entry: entry, chain: [{Chains.id(node), false} | tails[node]]}, tails}
+      end)
 
-    outer =
-      for({:outer, _id, _gate} = node <- Map.keys(steps), do: node) |> Enum.group_by(&elem(&1, 1))
-
-    # An entry calls its method from outside: the code round it runs.
-    nodes = &Enum.filter([&1 | Map.get(outer, &1, [])], fn id -> is_map_key(relevant, id) end)
-    entries = Enum.filter(entries, &(nodes.(&1.method) != []))
-    calls = for %{calls: %{} = calls} = e <- entries, into: %{}, do: {{e.method, e.entry}, calls}
-    deciding = for {_entry, named} <- calls, {id, _to} <- named, uniq: true, do: id
-
-    ctx = %{
-      steps: steps,
-      relevant: relevant,
-      # Also of methods that lead to none of those asked for: an entry may
-      # name one whose surrounding code does.
-      sets: sets(deciding, all),
-      # The methods where code round them runs, by their id.
-      outer: outer,
-      calls: calls,
-      # Where it still matters which calls an entry names: what leads to a
-      # method where one names some.
-      waiting: leading(deciding, callers),
-      most: limits.entries + 1,
-      most_waiting: limits.waiting
-    }
-
-    own =
-      for(%{method: id, entry: entry} <- entries, uniq: true, do: {id, entry})
-      |> Enum.sort()
-      |> Enum.flat_map(fn {id, _} = e -> for node <- nodes.(id), do: {node, e} end)
-      |> Enum.group_by(&elem(&1, 0), &{nil, 0, elem(&1, 1)})
-
-    state = own |> Enum.reduce(%{found: %{}, fresh: %{}, full: %{}}, &keep(&1, &2, 0, ctx))
-    state = rounds(state, 1, ctx)
-    full = leading(Map.keys(state.full), steps)
-
-    Map.new(methods, &{&1, origins(&1, state.found, is_map_key(full, &1), limits)})
+    %{found: found, cut: more != []}
   end
 
   @doc "The nodes `ids` and all that `steps` lead to from them, as the keys of a map."
@@ -117,193 +57,50 @@ defmodule SdmapReach.Origins do
       else: leading(Map.get(steps, id, []) ++ rest, steps, Map.put(seen, id, true))
   end
 
-  defp callers(steps) do
-    for({from, to} <- steps, id <- to, do: {id, from})
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-  end
+  # Up from the nodes of a level, until none is left or enough entries are
+  # found. `next` has for each node the next one down.
+  defp levels([], next, _chains, _most, {found, count, _seen}), do: {found, count, next}
 
-  # What each method leads to by its calls: a set of what it calls
-  # directly, and one for each dispatched call, which its callers share, with
-  # the key of the code that intercepts that call in the method.
-  defp sets(ids, steps) do
-    dispatched =
-      for id <- ids, step <- Map.get(steps, id, []), called?(step), uniq: true, do: step
+  defp levels(_level, next, _chains, most, {found, count, _seen}) when count >= most,
+    do: {found, count, next}
 
-    sets = Map.new(dispatched, &{&1, MapSet.new(Map.get(steps, &1, []))})
-
-    Map.new(ids, fn id ->
-      {shared, own} = steps |> Map.get(id, []) |> Enum.split_with(&called?/1)
-      own = MapSet.new(own)
-
-      shared =
-        for step <- shared,
-            at = {:at, id, elem(step, 0)},
-            do: {sets[step], if(MapSet.member?(own, at), do: [at], else: [])}
-
-      {id, {own, shared}}
-    end)
-  end
-
-  defp called?({:at, _id, _to}), do: false
-  defp called?(id), do: not is_method(id)
-
-  # ---- The rounds ----
-
-  # `found`: for each node its entries, each with the round, its place
-  # among them and the method called through; `fresh`: those of the last
-  # round. An entry is the pair of its method and its id. On its way it
-  # goes with the caller that hands it on and its place there, which sort
-  # it.
-  defp rounds(%{fresh: fresh} = state, _round, _ctx) when fresh == %{}, do: state
-
-  defp rounds(%{fresh: fresh} = state, round, ctx) do
-    inbox =
-      for {id, new} <- fresh, reduce: %{}, do: (acc -> hand_on({id, from(id, new)}, acc, ctx))
-
-    {dispatched, called} = Map.split_with(inbox, fn {id, _} -> not is_method(id) end)
-
-    # A key that leads on is no call further up: it hands on in the same
-    # round.
-    state = Enum.reduce(dispatched, %{state | fresh: %{}}, &keep(&1, &2, round, ctx))
-    called = Enum.reduce(state.fresh, called, &hand_on(&1, &2, ctx))
-
-    state = Enum.reduce(called, %{state | fresh: %{}}, &keep(&1, &2, round, ctx))
-    rounds(state, round + 1, ctx)
-  end
-
-  defp from(id, new),
-    do: new |> Enum.with_index() |> Enum.map(fn {{_, _, entry}, i} -> {id, i, entry} end)
-
-  # An entry that names calls of the caller goes only to those and to the
-  # code round them, past what stands for a dispatched call: there, it could
-  # take the place of the same entry from another caller, where it names
-  # none.
-  defp hand_on({id, entries}, inbox, ctx) do
-    # Behind a key, an entry has gone on from its caller already.
-    {named, free} = Enum.split_with(entries, &(is_method(id) and named(&1, ctx) != nil))
-    to = if free == [], do: [], else: Map.get(ctx.steps, id, [])
-    inbox = Enum.reduce(to, inbox, &put(&2, &1, free))
-
-    for entry <- named, to <- along(id, named(entry, ctx), ctx), reduce: inbox do
-      acc -> put(acc, to, [entry])
-    end
-  end
-
-  # What a method leads to if it makes only the calls of the methods `named`.
-  defp along(id, named, ctx) do
-    {own, shared} = ctx.sets[id]
-    here = &Enum.filter(&1, fn node -> MapSet.member?(own, node) end)
-
-    calls =
-      for to <- named, nodes = [to | Map.get(ctx.outer, to, [])] do
-        dispatched =
-          for {set, at} <- shared, MapSet.member?(set, to) do
-            at ++ Enum.filter(nodes, &MapSet.member?(set, &1))
-          end
-
-        [here.([{:at, id, to} | nodes]) | dispatched]
+  defp levels(level, next, chains, most, state) do
+    state =
+      for node <- level, entry <- Map.get(chains.entries, node, []), reduce: state do
+        {found, count, seen} ->
+          if MapSet.member?(seen, entry),
+            do: {found, count, seen},
+            else: {[{node, entry} | found], count + 1, MapSet.put(seen, entry)}
       end
 
-    (here.([{:at, id, nil}]) ++ List.flatten(calls))
-    |> Enum.uniq()
-    |> Enum.filter(&is_map_key(ctx.relevant, &1))
+    {level, next} = level |> Enum.map(&{&1, &1}) |> up(chains, [], next)
+    levels(level, next, chains, most, state)
   end
 
-  defp put(inbox, id, entries), do: Map.update(inbox, id, [entries], &[entries | &1])
+  # The methods that lead to nodes, each given with the next node down for
+  # them. A key that leads on is no step of its own.
+  defp up([], _chains, level, next), do: {Enum.reverse(level), next}
 
-  defp named({caller, _place, entry}, ctx) do
-    case ctx.calls do
-      %{^entry => %{^caller => to}} -> to
-      _ -> nil
+  defp up([{node, below} | rest], chains, level, next) do
+    callers = for c <- Map.get(chains.callers, node, []), not is_map_key(next, c), do: c
+    next = Enum.reduce(callers, next, &Map.put(&2, &1, below))
+    {keys, methods} = Enum.split_with(callers, &Chains.key?/1)
+    up(Enum.map(keys, &{&1, below}) ++ rest, chains, Enum.reverse(methods, level), next)
+  end
+
+  # The chain below each node, which the chains of all above it share.
+  defp tails(node, next, chains, tails) do
+    case {tails, next[node]} do
+      {%{^node => _}, _} ->
+        tails
+
+      {_, nil} ->
+        Map.put(tails, node, [])
+
+      {_, below} ->
+        tails = tails(below, next, chains, tails)
+        step = {Chains.id(below), Chains.possible?(chains, node, below)}
+        Map.put(tails, node, [step | tails[below]])
     end
   end
-
-  # Adds what reaches a node to what it has found: of each kind, as many as
-  # an answer needs.
-  defp keep({id, lists}, state, round, ctx) do
-    known = Map.get(state.found, id, %{entries: %{}, kinds: %{}, waiting: 0})
-    entries = sorted(lists)
-
-    {known, new, full?} =
-      if is_map_key(ctx.waiting, id),
-        do: keep_waiting(entries, known, round, ctx, [], false),
-        else: keep_nearest(entries, known, round, ctx, [])
-
-    state = if full?, do: put_in(state.full[id], true), else: state
-
-    if new == [],
-      do: state,
-      else: %{
-        state
-        | found: Map.put(state.found, id, known),
-          fresh: Map.put(state.fresh, id, Enum.reverse(new))
-      }
-  end
-
-  # Each list comes from one caller, in order; an entry's own are one.
-  defp sorted([{_, _, _} | _] = own), do: own
-  defp sorted([entries]), do: entries
-  defp sorted(lists), do: lists |> Enum.concat() |> Enum.sort()
-
-  defp keep_nearest([{_, _, entry} = e | rest], %{entries: entries} = known, round, ctx, new)
-       when map_size(entries) < ctx.most do
-    if is_map_key(entries, entry),
-      do: keep_nearest(rest, known, round, ctx, new),
-      else: keep_nearest(rest, add(known, e, round), round, ctx, [e | new])
-  end
-
-  defp keep_nearest(_entries, known, _round, _ctx, new), do: {known, new, false}
-
-  defp keep_waiting([], known, _round, _ctx, new, full?), do: {known, new, full?}
-
-  defp keep_waiting([{_, _, entry} = e | rest], known, round, ctx, new, full?) do
-    kind = ctx.calls[entry]
-    count = Map.get(known.kinds, kind, 0)
-
-    cond do
-      count >= ctx.most or is_map_key(known.entries, entry) ->
-        keep_waiting(rest, known, round, ctx, new, full?)
-
-      kind != nil and known.waiting >= ctx.most_waiting ->
-        keep_waiting(rest, known, round, ctx, new, true)
-
-      true ->
-        known = add(%{known | kinds: Map.put(known.kinds, kind, count + 1)}, e, round)
-        known = if kind, do: %{known | waiting: known.waiting + 1}, else: known
-        keep_waiting(rest, known, round, ctx, [e | new], full?)
-    end
-  end
-
-  defp add(%{entries: entries} = known, {caller, _place, entry}, round),
-    do: %{known | entries: Map.put(entries, entry, {round, map_size(entries), caller})}
-
-  # ---- The answers ----
-
-  defp origins(method, found, full?, limits) do
-    entries = if known = found[method], do: known.entries, else: %{}
-
-    near =
-      for({entry, {round, place, _}} <- entries, round <= limits.depth, do: {place, entry})
-      |> Enum.sort()
-      |> Enum.take(limits.entries)
-
-    %{
-      found:
-        for(
-          {_, {_, id} = entry} <- near,
-          do: %{entry: id, chain: chain(method, entry, found, [])}
-        ),
-      cut: full? or length(near) < map_size(entries)
-    }
-  end
-
-  defp chain(method, entry, found, below) do
-    case found[method].entries[entry] do
-      {_round, _place, nil} -> [name(method) | below]
-      {_round, _place, caller} -> chain(caller, entry, found, [name(method) | below])
-    end
-  end
-
-  defp name({:outer, id, _gate}), do: id
-  defp name(id), do: id
 end

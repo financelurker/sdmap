@@ -78,7 +78,7 @@ defmodule SdmapWebmap.LineageTest do
 
   defp items(items, ids) do
     names = Map.new(ids, fn {k, v} -> {v, k} end)
-    for i <- items, do: {i.link, names[i.entry], Enum.map(i.chain, &names[&1])}
+    for i <- items, do: {i.link, names[i.entry], for({id, _possible} <- i.chain, do: names[id])}
   end
 
   test "an entry whose link names its calls reaches only through them" do
@@ -125,7 +125,7 @@ defmodule SdmapWebmap.LineageTest do
              {"reads", "POST /import", ["import", "check", "query"]}
            ]
 
-    refute owners.truncated
+    assert owners.limit == nil
   end
 
   test "a read says whether it reaches the table directly, via joins, or both" do
@@ -145,7 +145,7 @@ defmodule SdmapWebmap.LineageTest do
     ]
 
     flow = flows([owners, direct, joined, both, save], links)[owners.id]
-    access = Map.new(flow.consumed, &{hd(&1.chain), &1.access})
+    access = Map.new(flow.consumed, &{&1.method, &1.access})
 
     assert access == %{
              direct.id => %{direct: true, via: []},
@@ -228,37 +228,119 @@ defmodule SdmapWebmap.LineageTest do
            ]
   end
 
-  test "stops at the limits and says so" do
-    entry = contract("operation", "GET /deep", "http")
+  test "an element has all its entries, however far away and many" do
     data = contract("dataset", "t", "sql")
-    ms = for i <- 0..20, do: method("m#{String.pad_leading("#{i}", 2, "0")}")
-    calls = for [a, b] <- Enum.chunk_every(ms, 2, 1, :discard), do: Link.new("calls", a.id, b.id)
+    call = contract("operation", "Library.call()", "java")
+    target = method("target")
+    many = for i <- 0..59, do: contract("operation", "GET /e#{i}", "http")
+
+    {elements, links} =
+      many
+      |> Enum.with_index(fn entry, i ->
+        # The method of each entry calls the target through i others.
+        ms = for j <- 0..i, do: method("m#{i}.#{j}")
+
+        {[entry | ms],
+         [
+           Link.new("exposes", hd(ms).id, entry.id)
+           | for(
+               [a, b] <- Enum.chunk_every(ms ++ [target], 2, 1, :discard),
+               do: Link.new("calls", a.id, b.id)
+             )
+         ]}
+      end)
+      |> Enum.unzip()
 
     links = [
-      Link.new("exposes", hd(ms).id, entry.id),
-      Link.new("reads", List.last(ms).id, data.id) | calls
+      Link.new("reads", target.id, data.id),
+      Link.new("requests", target.id, call.id) | links
     ]
 
-    flow = flows([entry, data | ms], links)[data.id]
-    assert [%{entry: nil}] = flow.consumed
-    assert flow.truncated
+    flows = flows([data, call, target | Enum.concat(elements)], List.flatten(links))
 
-    # Nothing is left out where no entry lies further up.
-    refute flows([data | ms], tl(links))[data.id].truncated
+    assert %{limit: nil, consumed: all} = flows[data.id]
+    assert all |> Enum.map(&length(&1.chain)) |> Enum.sort() == Enum.to_list(2..61)
+    assert %{limit: nil, produced: ^all} = flows[call.id] |> Map.update!(:produced, &as_reads/1)
+  end
 
-    many = for i <- 0..59, do: contract("operation", "GET /e#{i}", "http")
-    callers = for i <- 0..59, do: method("c#{i}")
-    target = method("target")
+  defp as_reads(items),
+    do: for(i <- items, do: %{i | link: "reads", access: %{direct: true, via: []}})
 
-    links =
-      [Link.new("reads", target.id, data.id)] ++
-        for {e, c} <- Enum.zip(many, callers),
-            l <- [Link.new("exposes", c.id, e.id), Link.new("calls", c.id, target.id)],
-            do: l
+  # DELETE /options publishes an event; its listener writes the prices.
+  # What a listener with a condition receives is only possible.
+  test "a chain goes on from the code that receives an event to the code that sends it" do
+    delete = contract("operation", "DELETE /options", "http")
+    event = contract("channel", "OptionDeleted", "spring")
+    prices = contract("dataset", "prices", "sql")
+    [remove, send, on_event, store] = ms = Enum.map(~w(remove send onEvent store), &method/1)
+    elements = [delete, event, prices | ms]
 
-    flow = flows([data, target | many ++ callers], links)[data.id]
-    assert length(flow.consumed) == 50
-    assert flow.truncated
+    links = fn listens ->
+      [
+        Link.new("exposes", remove.id, delete.id),
+        Link.new("calls", remove.id, send.id),
+        Link.new("publishes", send.id, event.id),
+        Link.new("listens", on_event.id, event.id, listens),
+        Link.new("calls", on_event.id, store.id),
+        Link.new("writes", store.id, prices.id)
+      ]
+    end
+
+    chains = fn links ->
+      for i <- flows(elements, links)[prices.id].produced, do: {i.entry, i.chain}
+    end
+
+    listener = [{on_event.id, false}, {store.id, false}]
+    sender = [{remove.id, false}, {send.id, false}, {event.id, false}]
+
+    assert chains.(links.(%{})) == [{delete.id, sender ++ listener}, {event.id, listener}]
+
+    assert [{_, chain}, {_, ^listener}] = chains.(links.(%{"condition" => "#e.big"}))
+    assert chain == sender ++ [{on_event.id, true}, {store.id, false}]
+  end
+
+  test "a listener of two events consumes each as itself" do
+    [added, removed] = for n <- ~w(Added Removed), do: contract("channel", n, "spring")
+    [on_event, send] = ms = Enum.map(~w(onEvent send), &method/1)
+
+    links = [
+      Link.new("listens", on_event.id, added.id),
+      Link.new("listens", on_event.id, removed.id),
+      Link.new("publishes", send.id, added.id)
+    ]
+
+    flows = flows([added, removed | ms], links)
+    entries = fn e -> for i <- flows[e.id].consumed, do: i.entry end
+    assert {entries.(added), entries.(removed)} == {[added.id], [removed.id]}
+    assert flows[removed.id].produced == []
+  end
+
+  # Two applications contain the class that saves; each has its own table.
+  test "an entry reaches the table of its own application in shared code" do
+    [shop, admin] =
+      for app <- ~w(shop admin) do
+        at = &%{&1 | id: "#{app} #{&1.id}", source: app}
+        {at.(contract("operation", "POST /save", "http")), at.(contract("dataset", "t", "sql"))}
+      end
+
+    address = &put_in(&1.attributes["contract"]["address"], "t")
+    [{a, table_a}, {b, table_b}] = for {e, t} <- [shop, admin], do: {e, address.(t)}
+    [on_a, on_b, save] = ms = Enum.map(~w(onA onB save), &method/1)
+
+    links = [
+      Link.new("exposes", on_a.id, a.id),
+      Link.new("exposes", on_b.id, b.id),
+      Link.new("calls", on_a.id, save.id),
+      Link.new("calls", on_b.id, save.id),
+      Link.new("writes", save.id, table_a.id),
+      Link.new("writes", save.id, table_b.id)
+    ]
+
+    flows = flows([a, b, table_a, table_b | ms], links)
+    assert [%{entry: entry}] = flows[table_a.id].produced
+    assert entry == a.id
+    assert [%{entry: entry}] = flows[table_b.id].produced
+    assert entry == b.id
   end
 
   test "code that intercepts comes from what sets it off" do
@@ -276,7 +358,11 @@ defmodule SdmapWebmap.LineageTest do
     ]
 
     flows = flows([get, log, requests | ms], links)
-    chain = fn data -> for i <- flows[data.id].produced, do: {i.entry, i.chain} end
+
+    chain = fn data ->
+      for i <- flows[data.id].produced, do: {i.entry, Enum.map(i.chain, &elem(&1, 0))}
+    end
+
     assert chain.(log) == [{get.id, [list.id, find.id, audit.id]}]
     assert chain.(requests) == [{get.id, [filter.id]}]
   end

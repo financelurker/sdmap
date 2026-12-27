@@ -30,7 +30,8 @@ diagrams).
 | `SdmapReach.Dispatch.followed/4` | The methods to follow for a `calls` link, given that |
 | `SdmapReach.CallTargets.steps/4` | What each method leads to by its calls and the code that intercepts these, where calls that may run the same methods share one step |
 | `SdmapReach.Interceptions.find/2`, `SdmapReach.Interceptions.places/2` | What sets off the code that intercepts places (rules 7 and 8, backwards), by the code and by the place |
-| `SdmapReach.Origins.find/4` | The nearest entries that set off each of many methods, each with its chain of calls, in one search for all |
+| `SdmapReach.Chains.new/4` | The steps of all chains of a map, for searches backwards: calls, and from code that sends to a contract to the code that receives it |
+| `SdmapReach.Origins.find/3` | The entries that set off a method, nearest first, each with its chain |
 | `SdmapReach.Origins.leading/2` | All that a graph leads to from some nodes |
 | `SdmapReach.Order.in_order/3` | The steps out of a method (its calls and what it uses) in the order of its code, as "The order within a method" says |
 | `SdmapReach.Order.calls_to/2` | The places in a method's code that call a method |

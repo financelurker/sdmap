@@ -2413,29 +2413,38 @@
     if (!f) return '<h3>Data flow</h3><p class="hint">Loading…</p>';
     if (!searchIndex) { loadSearch(); return '<h3>Data flow</h3><p class="hint">Loading…</p>'; }
     var t = FLOW_TITLES[e.type] || ["Produced by", "Consumed by"];
-    var html = flowList(t[0], f.produced, "produced") + flowList(t[1], f.consumed, "consumed");
+    var html = flowList(t[0], f, f.produced, "produced") + flowList(t[1], f, f.consumed, "consumed");
     html += usedIn(f);
-    if (f.truncated) html += '<p class="hint">Some are left out: the search stops 12 calls up and after 50 entries, or 1,000 where each takes calls of its own.</p>';
+    if (f.limit) html += '<p class="hint">Some entries are left out: only ' + f.limit.toLocaleString("en") + " are listed.</p>";
     return html;
   }
 
   // Producers or consumers: each entry, how it is linked (a read also how
   // it reaches the table: directly, via joins, or both), and the chain of
   // calls from the entry's method down to the element.
-  function flowList(title, items, cls) {
+  function flowList(title, f, items, cls) {
     if (!items.length) return "";
     return lists.list({
       title: title, head: "flow-dir " + cls, cls: "flow-items " + cls, items: items,
-      groups: [function (it) { return it[2].length ? classOf(it[2][0][0]) : ""; }],
+      groups: [function (it) { return classOf(f.names[f.steps[it[2]][0]][0]); }],
       text: function (it) {
-        return [it[0], it[1] ? it[1][1] : "", it[3] ? it[3][1].join(" ") : ""].concat(it[2].map(function (r) { return r[1] + " " + classOf(r[0]); })).join(" ");
+        return [it[0], it[1] === null ? "" : f.names[it[1]][1], it[3] ? it[3][1].join(" ") : ""].concat(chainOf(f, it).map(function (s) { return s.ref[1] + " " + classOf(s.ref[0]); })).join(" ");
       },
       html: function (it) {
-        return (it[1] ? refLink(it[1]) : '<span class="type">no entry in the map</span>') +
-          ' <span class="type">' + escapeHtml(it[0]) + "</span>" + accessText(it[3]) + '<div class="chain">' +
-          it[2].map(refLink).join(" › ") + "</div>";
+        return (it[1] === null ? '<span class="type">no entry in the map</span>' : refLink(f.names[it[1]])) +
+          ' <span class="type">' + escapeHtml(it[0]) + "</span>" + accessText(it[3]);
+      },
+      more: function (it) {
+        return '<div class="chain">' + chainOf(f, it).map(function (s) { return (s.possible ? '<span class="type">possibly</span> ' : "") + refLink(s.ref); }).join(" › ") + "</div>";
       }
     });
+  }
+
+  // The methods and contracts from an entry down to the element.
+  function chainOf(f, item) {
+    var chain = [];
+    for (var s = f.steps[item[2]]; s; s = s[1] === null ? null : f.steps[s[1]]) chain.push({ ref: f.names[s[0]], possible: s[2] === 1 });
+    return chain;
   }
 
   // The structures that a class is used in, by the class of the method.

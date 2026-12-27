@@ -57,37 +57,44 @@ defmodule SdmapCliImpactTest do
   end
 
   # The panel "Data flow" of the web map and `query impact` answer from which
-  # entries data is read and written. Only the query goes on from an entry
-  # to the code that requests it, which this app has nowhere.
-  test "the web map and the query name the same entries for each dataset", %{config: path} do
-    dir = Path.join(Path.dirname(path), "jdbc")
-    File.mkdir_p!(dir)
-    app = Path.expand("../../plugins/jar/test/fixtures/jdbc-app/jdbc-app.jar", __DIR__)
-    File.cp!(app, Path.join(dir, "app.jar"))
-    config = path |> File.read!() |> JSON.decode!()
-    config = %{config | "outputs" => [%{"type" => "webmap", "path" => "map"}]}
-    path = Path.join(dir, "sdmap.json")
-    File.write!(path, JSON.encode!(config))
-    {0, _, _} = run(["acquire", "--config", path])
-    {0, _, _} = run(["build", "--config", path])
-    {:ok, _, built} = SdmapCore.build_map(path, SdmapCli.plugins(), cache: :only)
+  # entries data is read and written, also where a chain goes on from an
+  # event to the code that sends it.
+  for {name, app, least} <- [
+        {"tables", "../../plugins/jar/test/fixtures/jdbc-app/jdbc-app.jar", 11},
+        {"events", "../../plugins/jar/test/fixtures/order-app/order-app.jar", 1}
+      ] do
+    test "the web map and the query name the same entries for each dataset: #{name}", context do
+      dir = Path.join(Path.dirname(context.config), unquote(name))
+      File.mkdir_p!(dir)
+      File.cp!(Path.expand(unquote(app), __DIR__), Path.join(dir, "app.jar"))
+      config = context.config |> File.read!() |> JSON.decode!()
+      config = %{config | "outputs" => [%{"type" => "webmap", "path" => "map"}]}
+      path = Path.join(dir, "sdmap.json")
+      File.write!(path, JSON.encode!(config))
+      {0, _, _} = run(["acquire", "--config", path])
+      {0, _, _} = run(["build", "--config", path])
+      {:ok, _, built} = SdmapCore.build_map(path, SdmapCli.plugins(), cache: :only)
 
-    shown =
-      for file <- Path.wildcard(Path.join(dir, "map/uml/e/*.js")),
-          [_, json] = Regex.run(~r/^[^(]*\(\d+,(.*)\);?\s*$/s, File.read!(file)),
-          %{"element" => %{"type" => "dataset", "key" => key}} = flow <- [JSON.decode!(json)] do
-        entries = for [_, [_, name] | _] <- flow["produced"] ++ flow["consumed"], do: name
+      shown =
+        for file <- Path.wildcard(Path.join(dir, "map/uml/e/*.js")),
+            [_, json] = Regex.run(~r/^[^(]*\(\d+,(.*)\);?\s*$/s, File.read!(file)),
+            %{"element" => %{"type" => "dataset", "key" => key}} = flow <- [JSON.decode!(json)] do
+          entries =
+            for [_, entry | _] <- flow["produced"] ++ flow["consumed"], entry != nil do
+              flow["names"] |> Enum.at(entry) |> List.last()
+            end
 
-        {:ok, impact} =
-          SdmapCore.Query.impact(built.elements, built.links, "dataset:" <> key, [])
+          {:ok, impact} =
+            SdmapCore.Query.impact(built.elements, built.links, "dataset:" <> key, [])
 
-        assert Enum.sort(Enum.uniq(entries)) ==
-                 Enum.sort(for t <- impact.upstream, do: t.entry.name)
+          assert Enum.sort(Enum.uniq(entries)) ==
+                   Enum.sort(for t <- impact.upstream, do: t.entry.name)
 
-        entries
-      end
+          entries
+        end
 
-    assert shown |> List.flatten() |> length() > 10
+      assert shown |> List.flatten() |> length() >= unquote(least)
+    end
   end
 
   defp query(args, config), do: run(["query" | args] ++ ["--config", config])

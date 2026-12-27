@@ -59,12 +59,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The details of a unit show fields without a type, such as those of an
   Elixir struct, by their names (`id, type, key`).
 
-- "Served by" of a contract follows an entry whose link names the calls
-  that serve it (attribute `calls`) only through these calls from each
-  method it names: in SDMap's own map, `sdmap build` is served by `sdmap
-  build` alone, not by all 14 commands that its command line function
-  reads.
-
 - The details of a command of a command line show its program, words and
   options.
 
@@ -244,6 +238,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   field.
 
 ### Changed
+
+- The data flow of a table, file, topic or message lists every entry it is
+  reached from, as `sdmap query impact` does. The search no longer stops 12
+  calls up and after 50 entries, and it goes on from an event, a message or a
+  call to the code that sends it. A chain says which of its steps are only
+  possible. More than 20,000 entries of one element are cut, with a note.
+- "Served by" and "Consumed by" list a method with the contract itself as its
+  entry, not with what else sets the method off.
 
 - The web map is written in about half of the time: class names are shortened
   faster, each class of the class diagrams is prepared once, and the

@@ -13,7 +13,9 @@
 // groups that say how many they hold, and a group whose entries are again
 // too many into the groups of the next level. Only what is unfolded is in
 // the page, a long list in portions of PORTION as one scrolls to its end,
-// so that the work depends on what is seen, not on how much there is.
+// so that the work depends on what is seen, not on how much there is. What
+// a list says more of an entry, such as its chain of calls, is folded, too,
+// where there are more than OPEN, until the filter leaves the few of it.
 (function () {
   "use strict";
 
@@ -46,11 +48,12 @@
     }, { root: aside, rootMargin: "800px" });
 
     // A list as a place in the content that show() fills: its heading, a
-    // class for it and for the heading, the `items`, an item as HTML and as
-    // the text that the filter searches, and the levels it is grouped by,
-    // each a function that gives an item's group.
+    // class for it and for the heading, the `items`, an item as HTML, what
+    // more there is to say of it (`more`, HTML, if anything) and as the text
+    // that the filter searches, and the levels it is grouped by, each a
+    // function that gives an item's group.
     function list(o) {
-      o.rows = o.items.map(function (item) { return { item: item, text: null, keys: [] }; });
+      o.rows = o.items.map(function (item, n) { return { n: n, item: item, text: null, keys: [] }; });
       lists.push(o);
       return '<section class="list" data-list="' + (lists.length - 1) + '"></section>';
     }
@@ -103,6 +106,7 @@
         head.className = o.head || "";
         head.textContent = o.title + " (" + count + ")";
         o.place.appendChild(head);
+        o.brief = hits.length > OPEN;
         o.place.appendChild(entries(o, hits, 0, String(i)));
       });
     }
@@ -121,11 +125,17 @@
       ul.className = o.cls || "";
       for (; rows.length > OPEN && level < levels && !groups; level++) groups = grouped(o, rows, level);
       portion(ul, groups || rows, 0, groups ? function (g) { return fold(o, g, level, path + "|" + g.key); } : function (row) {
-        var li = document.createElement("li");
-        li.innerHTML = o.html(row.item);
-        return li;
+        return entry(o, row, path + "#" + row.n);
       });
       return ul;
+    }
+
+    // An entry, with what more there is to say of it.
+    function entry(o, row, path) {
+      var li = document.createElement("li"), html = o.html(row.item);
+      if (o.more && o.brief) li.appendChild(folded(html, path, function (details) { details.insertAdjacentHTML("beforeend", o.more(row.item)); }));
+      else li.innerHTML = html + (o.more ? o.more(row.item) : "");
+      return li;
     }
 
     // The groups of the rows by their names, or null if all are in one.
@@ -142,17 +152,26 @@
       return Array.from(groups.values()).sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
     }
 
-    // A group, whose entries are made when it is unfolded.
+    // A group of entries.
     function fold(o, group, level, path) {
-      var li = document.createElement("li"), details = document.createElement("details");
+      var li = document.createElement("li");
       li.className = "group";
-      details.innerHTML = '<summary title="' + escapeHtml(group.key) + '">' + escapeHtml(group.name) + ' <span class="type">' + group.rows.length + "</span></summary>";
-      function unfold() { if (details.open && !details.children[1]) details.appendChild(entries(o, group.rows, level, path)); }
+      li.appendChild(folded(escapeHtml(group.name) + ' <span class="type">' + group.rows.length + "</span>", path, function (details) {
+        details.appendChild(entries(o, group.rows, level, path));
+      }));
+      li.querySelector("summary").title = group.key;
+      return li;
+    }
+
+    // What `add` puts below `summary` (HTML) when it is unfolded.
+    function folded(summary, path, add) {
+      var details = document.createElement("details");
+      details.innerHTML = "<summary>" + summary + "</summary>";
+      function unfold() { if (details.open && !details.children[1]) add(details); }
       details.open = !!unfolded[path];
       unfold();
       details.addEventListener("toggle", function () { unfolded[path] = details.open; unfold(); });
-      li.appendChild(details);
-      return li;
+      return details;
     }
 
     // Fills `ul` with the rows from `from` on; those of the next portion

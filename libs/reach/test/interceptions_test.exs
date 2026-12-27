@@ -4,7 +4,7 @@
 defmodule SdmapReach.InterceptionsTest do
   use ExUnit.Case, async: true
 
-  alias SdmapReach.{CallTargets, Interceptions, Origins}
+  alias SdmapReach.{CallTargets, Chains, Interceptions, Origins}
   alias SdmapSdk.{Aspect, Element, Link}
 
   defp class(key), do: Element.new("unit", "s", key, name: key)
@@ -82,7 +82,6 @@ defmodule SdmapReach.InterceptionsTest do
   defp origins(code, entries, elements, links) do
     by_id = by_id(elements)
     targets = CallTargets.find(elements, links)
-    steps = CallTargets.steps(targets, links, by_id, Interceptions.places(by_id, links))
 
     entries =
       for e <- entries do
@@ -90,9 +89,10 @@ defmodule SdmapReach.InterceptionsTest do
         %{entry: elem(e, 0), method: elem(e, 1).id, calls: named}
       end
 
-    limits = %{entries: 50, depth: 12, waiting: 1000}
-    found = Origins.find([code.id], steps, entries, limits)[code.id].found
-    for f <- found, do: {f.entry, Enum.map(f.chain, &by_id[&1].name)}
+    %{found: found} = Origins.find(Chains.new(elements, links, targets, entries), code.id, 50)
+
+    for f <- Enum.sort_by(found, &{length(&1.chain), &1.entry}),
+        do: {f.entry, for({id, _possible} <- f.chain, do: by_id[id].name)}
   end
 
   test "a call that does not pass the proxy leads to the method, not to the code round it" do
