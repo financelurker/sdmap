@@ -571,11 +571,11 @@ defmodule SdmapWebmap.Activity do
 
         # Only the methods that reach one with effects matter.
         callers = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
-        relevant = upward(Map.keys(direct), callers, MapSet.new(Map.keys(direct)))
+        relevant = SdmapReach.Origins.leading(Map.keys(direct), callers)
 
         succ =
           for {f, t} <- edges,
-              MapSet.member?(relevant, f) and MapSet.member?(relevant, t),
+              is_map_key(relevant, f) and is_map_key(relevant, t),
               reduce: %{} do
             acc -> Map.update(acc, f, [t], &[t | &1])
           end
@@ -802,21 +802,6 @@ defmodule SdmapWebmap.Activity do
   end
 
   defp accessing(%{from: from}, _runs), do: [from]
-
-  # The methods that call those in `ids`, directly or through others,
-  # with `seen`.
-  defp upward([], _callers, seen), do: seen
-
-  defp upward(ids, callers, seen) do
-    next =
-      for id <- ids,
-          c <- Map.get(callers, id, []),
-          not MapSet.member?(seen, c),
-          uniq: true,
-          do: c
-
-    upward(next, callers, Enum.reduce(next, seen, &MapSet.put(&2, &1)))
-  end
 
   # The method that serves each operation (the first by id of those that
   # expose it), for operations that carry no messages the map knows: a

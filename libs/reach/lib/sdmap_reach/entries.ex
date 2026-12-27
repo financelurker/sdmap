@@ -25,7 +25,7 @@ defmodule SdmapReach.Entries do
   visited, up to a number of methods; an entry with more gets no `calls`.
   """
 
-  alias SdmapReach.{CallTargets, Dispatch}
+  alias SdmapReach.{CallTargets, Dispatch, Origins}
   alias SdmapSdk.{Element, Link}
 
   @entries ["exposes", "listens", "handles"]
@@ -174,7 +174,7 @@ defmodule SdmapReach.Entries do
     steps = for l <- calls, to <- [l.to | below(index, l)], do: {l.from, to}
     callers = Enum.group_by(steps, &elem(&1, 1), &elem(&1, 0))
     called = Enum.group_by(steps, &elem(&1, 0), &elem(&1, 1))
-    behind = leading(entered, called, %{})
+    behind = Origins.leading(entered, called)
 
     ctx = %{
       index: index,
@@ -184,7 +184,7 @@ defmodule SdmapReach.Entries do
         end),
       open: open,
       types: types,
-      relevant: leading(Map.keys(open) ++ stores, callers, %{}),
+      relevant: Origins.leading(Map.keys(open) ++ stores, callers),
       calls: Enum.group_by(calls, & &1.from)
     }
 
@@ -236,15 +236,6 @@ defmodule SdmapReach.Entries do
     do: for(m <- Map.get(index.implementations, to, []), do: m.id)
 
   defp below(_index, _link), do: []
-
-  # The methods, and those that `steps` lead to from them.
-  defp leading([], _steps, seen), do: seen
-
-  defp leading([id | rest], steps, seen) do
-    if is_map_key(seen, id),
-      do: leading(rest, steps, seen),
-      else: leading(Map.get(steps, id, []) ++ rest, steps, Map.put(seen, id, true))
-  end
 
   defp of_interest?(ctx, type),
     do: is_map_key(ctx.types, type) or several_classes?(ctx.index, type)

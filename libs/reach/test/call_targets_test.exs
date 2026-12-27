@@ -44,6 +44,42 @@ defmodule SdmapReach.CallTargetsTest do
     {[port, run, app, base, below, step, own, on] ++ ports ++ runs ++ callers, links}
   end
 
+  test "calls that may run the same methods lead to them by one key" do
+    {elements, links} = map(3)
+    by_key = Map.new(elements, &{&1.key, &1.id})
+    id = fn part -> Enum.find_value(by_key, fn {k, id} -> String.contains?(k, part) && id end) end
+    [go, first, run] = Enum.map(["App#go", "App#first", "x.Port#run"], id)
+    runs = for i <- 1..3, do: id.("x.Port#{i}#run")
+    other = Element.new("function", "s", "x.Other#go()V", name: "go()")
+
+    calls = [
+      Link.new("calls", go, run, %{"dispatch" => true}),
+      Link.new("calls", first, run, %{"dispatch" => true}),
+      Link.new("calls", other.id, run, %{"dispatch" => true}),
+      Link.new("calls", other.id, go),
+      Link.new("calls", other.id, go)
+    ]
+
+    links = links ++ calls
+
+    # Only methods with code can be ruled out.
+    elements =
+      for e <- [other | elements] do
+        if e.id in runs, do: %{e | attributes: flow([])}, else: e
+      end
+
+    targets = CallTargets.find(elements, links)
+    steps = CallTargets.steps(targets, links, Map.new(elements, &{&1.id, &1}))
+
+    assert [all] = steps[go]
+    assert Enum.sort(steps[all]) == Enum.sort([run | runs])
+    assert [one] = steps[first]
+    assert Enum.sort(steps[one]) == Enum.sort([run, hd(runs)])
+    # What this call runs is not known: any of them.
+    assert [^go, any] = Enum.sort_by(steps[other.id], &is_tuple/1)
+    assert Enum.sort(steps[any]) == Enum.sort([run | runs])
+  end
+
   test "what is kept says the same as the index of the whole map" do
     {elements, links} = map(3)
     index = Dispatch.index(elements, links, Dispatch.implementations(elements, links))

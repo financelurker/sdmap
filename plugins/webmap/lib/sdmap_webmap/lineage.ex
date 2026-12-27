@@ -31,19 +31,17 @@ defmodule SdmapWebmap.Lineage do
   names, and is not listed as served by a method it names for another
   entry element of that method.
 
-  The chains follow `calls` links backwards, also from a method to the
-  methods that implement it, or where that is known, those that the calls
-  reach (dispatch, see `SdmapReach.Dispatch.followed/4`): a breadth first search, callers
-  in the order of their ids, so that each entry is reached by a shortest
-  chain, the same in every build. It goes at most 12 calls up and stops
-  after 50 entries for a method; a method that no entry reaches is
-  listed with no entry.
+  The chains follow `calls` links backwards, also from a method to those
+  that a dispatched call of it runs (see `SdmapReach.Origins`): each entry
+  is reached by a shortest chain that serves it, the same in every build.
+  They go at most 12 calls up and to the 50 nearest entries of a method; a
+  method that no entry reaches is listed with no entry.
   """
 
+  alias SdmapReach.{CallTargets, Origins}
   alias SdmapSdk.{Element, Link}
 
-  @max_depth 12
-  @max_entries 50
+  @limits %{entries: 50, depth: 12, waiting: 1000}
   @entry_links ["exposes", "listens", "handles"]
 
   @typedoc """
@@ -65,7 +63,7 @@ defmodule SdmapWebmap.Lineage do
 
   @typedoc """
   The data flow of an element: its producers and consumers, and whether
-  either was cut at the limits.
+  the limits left out an entry of either.
   """
   @type flow :: %{produced: [item()], consumed: [item()], truncated: boolean()}
 
@@ -81,17 +79,10 @@ defmodule SdmapWebmap.Lineage do
 
   @doc """
   The data flow of each data element that a link of `links` produces or
-  consumes, by element id. `implementations` maps a method's id to the
-  methods that implement it, `reached` holds what dispatched calls reach
-  (`SdmapReach.Dispatch.reached/2`).
+  consumes, by element id; `targets` is what the calls of the map run.
   """
-  @spec flows(
-          [Element.t()],
-          [Link.t()],
-          %{String.t() => [Element.t()]},
-          %{{String.t(), String.t()} => [String.t()]}
-        ) :: %{String.t() => flow()}
-  def flows(elements, links, implementations, reached \\ %{}) do
+  @spec flows([Element.t()], [Link.t()], CallTargets.t()) :: %{String.t() => flow()}
+  def flows(elements, links, targets) do
     by_id = Map.new(elements, &{&1.id, &1})
 
     direct =
@@ -101,21 +92,23 @@ defmodule SdmapWebmap.Lineage do
           Map.has_key?(by_id, to),
           do: {to, @produce[type], type, from, access(l)}
 
+    by_contract = Enum.group_by(direct, &elem(&1, 0))
+
     carried =
       for %Link{type: "carries", from: contract, to: message} = l <- links,
           Map.has_key?(by_id, message),
-          {^contract, produce, type, method, _} <- direct,
+          {_contract, produce, type, method, _} <- Map.get(by_contract, contract, []),
           do: {message, if(response?(l), do: not produce, else: produce), type, method, nil}
 
     pairs = Enum.uniq(direct ++ carried)
-    callers = callers(links, by_id, implementations, reached)
     entries = entries(elements, links)
-    methods = pairs |> Enum.map(&elem(&1, 3)) |> Enum.uniq() |> Enum.sort()
-    reached = Map.new(methods, &{&1, upward(&1, callers, entries)})
+    named = for %{calls: %{}} = e <- entries, into: %{}, do: {{e.entry, e.method}, e.calls}
+    methods = pairs |> Enum.map(&elem(&1, 3)) |> Enum.uniq()
+    origins = Origins.find(methods, CallTargets.steps(targets, links, by_id), entries, @limits)
 
     pairs
     |> Enum.group_by(&elem(&1, 0))
-    |> Map.new(fn {id, list} -> {id, flow(id, list, reached, entries, by_id)} end)
+    |> Map.new(fn {id, list} -> {id, flow(id, list, origins, named, by_id)} end)
   end
 
   defp response?(%Link{attributes: %{"role" => "response"}}), do: true
@@ -134,13 +127,15 @@ defmodule SdmapWebmap.Lineage do
 
   defp simple_name(class), do: class |> String.split(".") |> List.last()
 
-  defp flow(id, list, reached, {_by_method, only}, by_id) do
+  # `named`: the calls that serve an entry, where its link names them, by
+  # the entry and its method.
+  defp flow(id, list, origins, named, by_id) do
     items =
       for {_id, produce, type, method, access} <- list,
-          {entry, chain} <- elem(reached[method], 0),
+          %{entry: entry, chain: chain} <- found(origins[method], method),
           # Another branch of the method serves another entry.
           not (type in @entry_links and entry != id and
-                 Map.has_key?(Map.get(only, {entry, hd(chain)}, %{}), method)),
+                 Map.has_key?(Map.get(named, {entry, hd(chain)}, %{}), method)),
           do: {produce, %{link: type, method: method, entry: entry, chain: chain, access: access}}
 
     side = fn p ->
@@ -151,9 +146,13 @@ defmodule SdmapWebmap.Lineage do
       |> Enum.sort_by(&sort_key(&1, by_id))
     end
 
-    truncated = Enum.any?(list, fn {_, _, _, m, _} -> elem(reached[m], 1) end)
+    truncated = Enum.any?(list, fn {_, _, _, m, _} -> origins[m].cut end)
     %{produced: side.(true), consumed: side.(false), truncated: truncated}
   end
+
+  # A method that no entry reaches is listed on its own.
+  defp found(%{found: []}, method), do: [%{entry: nil, chain: [method]}]
+  defp found(%{found: found}, _method), do: found
 
   defp sort_key(item, by_id) do
     entry = item.entry && by_id[item.entry]
@@ -162,100 +161,8 @@ defmodule SdmapWebmap.Lineage do
      item.access}
   end
 
-  # For each method, the methods that call it: also through dispatch, the
-  # callers of a method it implements. Each list sorted.
-  defp callers(links, by_id, implementations, reached) do
-    code? = &match?(%{attributes: %{"control_flow" => %{}}}, by_id[&1])
-
-    for %Link{type: "calls", from: f, to: t} = l <- links,
-        below = Enum.map(Map.get(implementations, t, []), & &1.id),
-        to <- SdmapReach.Dispatch.followed(l, reached[{f, t}], below, code?),
-        reduce: %{} do
-      acc -> Map.update(acc, to, [f], &[f | &1])
-    end
-    |> Map.new(fn {id, fs} -> {id, fs |> Enum.uniq() |> Enum.sort()} end)
-  end
-
-  # The entry elements of each method that serves one, sorted by id, and
-  # the calls that serve an entry where its link names them (by method), by
-  # entry and its method.
   defp entries(elements, links) do
-    points = SdmapUml.Sequence.entry_points(elements, links)
-
-    by_method =
-      points
-      |> Enum.group_by(& &1.method.id, & &1.element.id)
-      |> Map.new(fn {m, es} -> {m, es |> Enum.uniq() |> Enum.sort()} end)
-
-    only =
-      for %{calls: calls} = p <- points,
-          is_map(calls),
-          into: %{},
-          do: {{p.element.id, p.method.id}, Map.new(calls, fn {m, cs} -> {m, MapSet.new(cs)} end)}
-
-    {by_method, only}
+    for p <- SdmapUml.Sequence.entry_points(elements, links),
+        do: %{entry: p.element.id, method: p.method.id, calls: if(is_map(p.calls), do: p.calls)}
   end
-
-  # Whether an entry of method `m` reaches down `chain`: from each method
-  # its link names, through a call it names.
-  defp serves?(only, entry, m, chain) do
-    case only[{entry, m}] do
-      nil ->
-        true
-
-      calls ->
-        chain
-        |> Enum.chunk_every(2, 1, :discard)
-        |> Enum.all?(fn [a, b] -> not Map.has_key?(calls, a) or MapSet.member?(calls[a], b) end)
-    end
-  end
-
-  # The entries that reach `method`, each by a shortest chain of calls
-  # (from the entry's method down to `method`), and whether the search
-  # was cut at the limits. Without any: one with no entry.
-  defp upward(method, callers, entries) do
-    {found, cut} = search([method], %{method => nil}, 0, callers, entries, [])
-
-    case found do
-      [] -> {[{nil, [method]}], cut}
-      _ -> {found, cut}
-    end
-  end
-
-  defp search([], _parent, _depth, _callers, _entries, found), do: {Enum.reverse(found), false}
-
-  defp search(level, parent, depth, callers, {by_method, only} = entries, found) do
-    found =
-      for m <- level,
-          e <- Map.get(by_method, m, []),
-          chain = chain(m, parent),
-          serves?(only, e, m, chain),
-          reduce: found,
-          do: (acc -> [{e, chain} | acc])
-
-    next =
-      for m <- level,
-          c <- Map.get(callers, m, []),
-          not Map.has_key?(parent, c),
-          uniq: true,
-          do: {c, m}
-
-    cond do
-      length(found) >= @max_entries ->
-        {found |> Enum.reverse() |> Enum.take(@max_entries), true}
-
-      depth >= @max_depth ->
-        {Enum.reverse(found), next != []}
-
-      true ->
-        # The first caller found names the parent: callers in order.
-        parent = Enum.reduce(next, parent, fn {c, m}, acc -> Map.put_new(acc, c, m) end)
-        level = next |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
-        search(level, parent, depth + 1, callers, entries, found)
-    end
-  end
-
-  # The methods from `m` down to where the search started.
-  defp chain(nil, _parent), do: []
-  defp chain(m, parent), do: [m | chain(parent[m], parent)]
 end

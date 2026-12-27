@@ -56,6 +56,40 @@ defmodule SdmapCliImpactTest do
     {code, stdout, stderr}
   end
 
+  # The panel "Data flow" of the web map and `query impact` answer from which
+  # entries data is read and written. Only the query goes on from an entry
+  # to the code that requests it, which this app has nowhere.
+  test "the web map and the query name the same entries for each dataset", %{config: path} do
+    dir = Path.join(Path.dirname(path), "jdbc")
+    File.mkdir_p!(dir)
+    app = Path.expand("../../plugins/jar/test/fixtures/jdbc-app/jdbc-app.jar", __DIR__)
+    File.cp!(app, Path.join(dir, "app.jar"))
+    config = path |> File.read!() |> JSON.decode!()
+    config = %{config | "outputs" => [%{"type" => "webmap", "path" => "map"}]}
+    path = Path.join(dir, "sdmap.json")
+    File.write!(path, JSON.encode!(config))
+    {0, _, _} = run(["acquire", "--config", path])
+    {0, _, _} = run(["build", "--config", path])
+    {:ok, _, built} = SdmapCore.build_map(path, SdmapCli.plugins(), cache: :only)
+
+    shown =
+      for file <- Path.wildcard(Path.join(dir, "map/uml/e/*.js")),
+          [_, json] = Regex.run(~r/^[^(]*\(\d+,(.*)\);?\s*$/s, File.read!(file)),
+          %{"element" => %{"type" => "dataset", "key" => key}} = flow <- [JSON.decode!(json)] do
+        entries = for [_, [_, name] | _] <- flow["produced"] ++ flow["consumed"], do: name
+
+        {:ok, impact} =
+          SdmapCore.Query.impact(built.elements, built.links, "dataset:" <> key, [])
+
+        assert Enum.sort(Enum.uniq(entries)) ==
+                 Enum.sort(for t <- impact.upstream, do: t.entry.name)
+
+        entries
+      end
+
+    assert shown |> List.flatten() |> length() > 10
+  end
+
   defp query(args, config), do: run(["query" | args] ++ ["--config", config])
 
   # The snapshot id depends on the time of acquire. Escapes of colors are
