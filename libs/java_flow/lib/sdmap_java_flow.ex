@@ -144,6 +144,33 @@ defmodule SdmapJavaFlow do
       ctx |> passed(method, node, index, {@max_callers, nil}, MapSet.new([method.id])) |> sorted()
 
   @doc """
+  The objects in the array or collection that the call `node` of `method`
+  is given as the argument at `index`, where the method builds it: in place
+  (`List.of(new A(), new B())`, or the arguments of a method with a
+  variable number of them) or with calls of `add`. For each, the places
+  where it comes from (`sites/4`). An argument that is no such array or
+  collection counts as one object.
+  """
+  @spec elements(context(), Element.t(), map(), non_neg_integer()) :: [[site()]]
+  def elements(ctx, method, node, index) do
+    given = origin(node, index)
+
+    for origin <-
+          with([] <- elements(given, method), [] <- added(given, method), do: [given]),
+        do: sites(ctx, method, Map.put(node, "from", [origin]), 0)
+  end
+
+  # What the method adds one by one to the collection that it creates.
+  defp added(%{"node" => _} = collection, method) do
+    for %{"kind" => "call", "method" => "java.util." <> _ = key, "from" => [origin]} = call <-
+          nodes(method),
+        call["on"] == collection and String.contains?(key, "#add("),
+        do: origin
+  end
+
+  defp added(_origin, _method), do: []
+
+  @doc """
   The places where the call or method reference `node` of `method` gets the
   object that it takes as its first parameter: `sites/4` or `handed/3`.
   """

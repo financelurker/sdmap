@@ -380,16 +380,19 @@ defmodule SdmapCli.Growth.Apps do
                void find(String id) { stub.getOrder(GetOrderRequest.of(id)); }
                void place(#{stub} s, PlaceOrderRequest q) { s.placeOrder(q); }
              }
-             """}
+             """},
+            {"app.Audit#{i}", "public class Audit#{i} implements io.grpc.ServerInterceptor {}"}
           ]
       end)
 
     servers =
       for group <- Enum.chunk_every(1..n, 10), first = hd(group) do
-        added = for i <- group, do: ".addService(new Service#{i}())"
+        added =
+          for i <- group,
+              do: ".addService(ServerInterceptors.intercept(new Service#{i}(), new Audit#{i}()))"
 
         {"app.Server#{first}",
-         "public class Server#{first} { public static void main(String[] a) throws Exception " <>
+         "import io.grpc.*; public class Server#{first} { public static void main(String[] a) throws Exception " <>
            "{ io.grpc.ServerBuilder.forPort(#{first})#{added}.build().start(); } }"}
       end
 

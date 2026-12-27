@@ -124,6 +124,26 @@ defmodule SdmapJavaFlowTest do
     assert SdmapJavaFlow.Classes.stored(java, loop, 0) == []
   end
 
+  test "the elements of an argument are those built in place, those added, or the argument" do
+    a = class("A")
+    add = &call("java.util.List#add(Ljava/lang/Object;)Z", [at(&1)], %{"on" => at(&2)})
+    list = %{"kind" => "create", "class" => "java.util.ArrayList"}
+    nodes = [create("Placed"), create("Paid"), list, add.(0, 2), add.(1, 2)]
+    m = method(a, "all()V", nodes)
+    ctx = [a, m] |> index() |> SdmapJavaFlow.context(%{})
+
+    elements = fn origin ->
+      node = @publish |> call([origin], %{"line" => 7}) |> Map.put("at", 9)
+      for sites <- SdmapJavaFlow.elements(ctx, m, node, 0), do: Enum.map(sites, & &1.class)
+    end
+
+    both = [[@p <> "Placed"], [@p <> "Paid"]]
+    assert elements.(%{"computed" => [at(0), at(1)]}) == both
+    assert elements.(at(2)) == both
+    assert elements.(at(1)) == [[@p <> "Paid"]]
+    assert elements.(parameter()) == [[nil]]
+  end
+
   test "an object created in the method has its class; one of two has each, not for sure" do
     a = class("A")
     one = method(a, "one()V", [create("Placed"), call(@publish, [at(0)], %{"line" => 7})])

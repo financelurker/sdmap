@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.elements/4`: where each object in an array or collection
+  comes from that a call is given, built in place or filled with `add`.
 - `SdmapJavaFlow.Constraints` finds the `isValid` methods of the
   application that check a method's parameters and result, or an object
   with `@Valid`.

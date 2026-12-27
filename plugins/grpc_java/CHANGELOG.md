@@ -105,6 +105,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An interceptor given to `ServerInterceptors.intercept` applies only to the
+  service of that call, no longer also to the services that the method
+  creates before it. One interceptor given with several services applies to
+  each of them, and a helper method that applies interceptors is followed to
+  its callers (`SdmapGrpcJava.Interceptions`).
 - The target of a channel is followed through helpers, branches, results
   and fields, and belongs to the class that decides it, such as the caller
   of `ManagedChannel open(String target)`. Before, only a constant at the
