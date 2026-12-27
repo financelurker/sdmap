@@ -1257,8 +1257,7 @@ defmodule SdmapWebmap.UmlTest do
     assert req["title"] == "Req"
     request_n = number.(request)
 
-    assert [[0, 0, _w, _h, "message", "Req", ["id: string"], 1, [], ^request_n, []]] =
-             req["boxes"]
+    assert [["message", "Req", ["id: string"], [], ^request_n, []]] = req["boxes"]
 
     assert req["edges"] == [] and req["more"] == 0
 
@@ -1278,8 +1277,8 @@ defmodule SdmapWebmap.UmlTest do
     a_n = number.(bean_a)
 
     assert [
-             [_, _, _, _, "parameters", "x", ["a: A"], 1, [0], _, [[0, ^a_n]]],
-             [_, _, _, _, _, "A", _, 0, [], ^a_n, []]
+             ["parameters", "x", ["a: A"], [0], _, [[0, ^a_n]]],
+             [_, "A", _, [], ^a_n, []]
            ] = xs["boxes"]
 
     # The data flow of each data element, and where a class is used, in
@@ -1307,7 +1306,7 @@ defmodule SdmapWebmap.UmlTest do
     assert flow.(endpoint)["consumed"] == req_flow["consumed"]
     assert flow.(bean_a)["used_in"] == [[number.(x), "x(a: A)"]]
 
-    assert [["association", _, ["a 1", _, _]]] = xs["edges"]
+    assert [[0, 1, "association", 0, "a 1"]] = xs["edges"]
     # A method without one has neither.
     refute Map.has_key?(elements["#{number.(work)}"], "structure")
     refute Map.has_key?(elements["#{number.(work)}"], "label")

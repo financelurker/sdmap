@@ -108,8 +108,14 @@
     map: function (d) { data = d; flowFiles = null; elementFlows = {}; if (!started) start(); },
     diagram: function (h, d) { if (loading[h]) received(h, d); },
     search: function (index) { searchIndex = index; searchLoaded(); },
-    flows: function (h, d, t) { receivedStructures(t); receivedActivities(h, d); },
-    structure: function (h, d) { receivedStructure(h, d); },
+    flows: function (h, d, t) {
+      var keys = Object.keys(t || {}).filter(function (k) { return !structures[k]; });
+      layOut(h, keys.map(function (k) { return t[k]; }), function (laid) {
+        keys.forEach(function (k, i) { structures[k] = laid[i]; });
+        receivedActivities(h, d);
+      });
+    },
+    structure: function (h, d) { layOut(h, [d], function (laid) { receivedStructure(h, laid[0]); }); },
     element: function (n, d) { receivedFlow(n, d); },
     // For tests: the class diagram of a data structure by its key.
     structureOf: function (k) { return structures[k] || null; },
@@ -1882,7 +1888,7 @@
       var b = selected && has(selected.member) ? boxOf(selected.h) : null;
       if (b && b.cf === h) renderPanel();
     };
-    script.onload = finish;
+    script.onload = function () { whenLaidOut(h, finish); };
     script.onerror = function () { activityFailed[h] = true; finish(); };
     document.head.appendChild(script);
   }
@@ -2113,8 +2119,8 @@
   // ---- Data structures ----
 
   // The data structure that a message carries, or that a method takes and
-  // gives (SdmapUml.Structure), is one flat class diagram, laid out on the
-  // server (SdmapUml.Structure.Layout, see SdmapWebmap.Uml.structure_json/2):
+  // gives (SdmapUml.Structure), is one flat class diagram, laid out when
+  // its file has arrived (uml-structure.js):
   // every class of the map it reaches once, all at one size, with
   // associations (role and multiplicity at the target; one line without
   // arrow heads for one that runs both ways), generalizations and dashed
@@ -2148,9 +2154,24 @@
   var structureLoading = {};
   var structureFailed = {};
 
-  function receivedStructures(t) {
-    if (!t) return;
-    Object.keys(t).forEach(function (k) { structures[k] = t[k]; });
+  // The files whose structures are being laid out (uml-structure.js), each
+  // with what to do once it has arrived, if its script is through.
+  var layingOut = {};
+
+  function layOut(h, list, done) {
+    if (!list.length) { done(list); return; }
+    layingOut[h] = function () {};
+    window.SDMAP_STRUCTURES.lay(list, function (laid) {
+      var arrived = layingOut[h];
+      delete layingOut[h];
+      done(laid);
+      arrived();
+    });
+  }
+
+  // `arrived` now, or once the structures of the file are laid out.
+  function whenLaidOut(h, arrived) {
+    if (layingOut[h]) layingOut[h] = arrived; else arrived();
   }
 
   function receivedStructure(h, d) {
@@ -2164,7 +2185,7 @@
     var script = document.createElement("script");
     script.src = base + "s/" + h + ".js";
     var finish = function () { script.remove(); delete structureLoading[h]; dirty = true; refresh(); if (paramNote && selected) renderPanel(); };
-    script.onload = finish;
+    script.onload = function () { whenLaidOut(h, finish); };
     script.onerror = function () { structureFailed[h] = true; finish(); };
     document.head.appendChild(script);
   }

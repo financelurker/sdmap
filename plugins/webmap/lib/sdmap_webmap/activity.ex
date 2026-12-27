@@ -168,7 +168,8 @@ defmodule SdmapWebmap.Activity do
       key]` in the file of a class (`uml/c/…`), or `nil`; `effects` are
       `[name, technology, shape, direction, deep]` each (see `effect()`),
       with the key of the message's structure as a sixth field if the map
-      knows it (see `SdmapWebmap.Uml.structure_json/4`), `deep` 1 for those further in, the direct ones first, then each
+      knows it (see `SdmapWebmap.Uml.structure_json/3`), `deep` 1 for those
+      further in, the direct ones first, then each
       sorted; at most six, then the number of all if there are more. A
       table that a query only joins counts as a join of the effect of its
       root's table where that is among them: that effect has the number of

@@ -22,8 +22,9 @@ defmodule SdmapWebmap do
     * `assets/`: the page's scripts and style
 
   Data files are scripts because browsers do not let pages opened from disk
-  fetch JSON files. Layouts are computed here, in the build, so the page
-  shows every element in the same place each time. The output has no
+  fetch JSON files. Layouts are computed here, in the build, but for those
+  of class diagrams, which the page computes from the data alone. So it shows
+  every element in the same place each time. The output has no
   options.
   """
 
@@ -36,6 +37,7 @@ defmodule SdmapWebmap do
   @assets [
     {"assets/uml-lod.js", "app/uml-lod.js"},
     {"assets/uml-draw.js", "app/uml-draw.js"},
+    {"assets/uml-structure.js", "app/uml-structure.js"},
     {"assets/uml.js", "app/uml.js"},
     {"assets/map.css", "app/map.css"}
   ]

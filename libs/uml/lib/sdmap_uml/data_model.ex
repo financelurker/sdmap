@@ -26,32 +26,24 @@ defmodule SdmapUml.DataModel do
       from them (`derives` links): each a box with the stereotype
       `projection` and its derived properties (`/number: String`).
 
-  Between the sides, a `maps` edge leads from the head of each entity to
-  the right side of its table, routed around the boxes of both sides
-  (`SdmapUml.Structure.Route`, with the lines already drawn as lines to
-  cross only at a cost), straight where the two face each other. A
-  projection's edge to its entity has the kind `derive` and points to
-  the entity.
+  Between the sides, `maps` joins each entity to the tables that it stores
+  its objects in (not those of its collections). An edge to a projection has
+  the role `«derive»`.
 
   Its `chains` join the members that stand for the same data: a column
   and the field that maps to it, and the properties derived from that
   field (a computed property is in the chain of each field it reads), for
   the page to highlight together.
 
-  Each side is laid out by `SdmapUml.Structure.Layout`, upright rather than
-  wide; the right side is placed right of the left one. The result is a pure function of the
-  elements and links.
+  The result is a pure function of the elements and links. Viewers lay it
+  out, the tables left of the classes.
   """
 
   alias SdmapSdk.Element
   alias SdmapSpec.Contract
   alias SdmapUml.{Build, Structure}
-  alias SdmapUml.Structure.Layout
   alias SdmapUml.Structure.Node
-  alias SdmapUml.Structure.Route
 
-  @f 20
-  @corridor 9 * @f
   @max_tables 30
   @start "«start»"
 
@@ -72,17 +64,6 @@ defmodule SdmapUml.DataModel do
           map_links: %{String.t() => [{String.t(), [map()]}]},
           derived: %{String.t() => [{String.t(), [map()]}]},
           resolve: Structure.resolver()
-        }
-
-  @typedoc """
-  The boxes of both sides, their layout, and the chains of members that
-  stand for the same data: each a list of `{node id, member index}`.
-  """
-  @type t :: %{
-          nodes: [Node.t()],
-          edges: [map()],
-          layout: Layout.t(),
-          chains: [[{String.t(), non_neg_integer()}]]
         }
 
   @doc "Indexes the elements and links of a map for `of/2`."
@@ -195,7 +176,7 @@ defmodule SdmapUml.DataModel do
   end
 
   @doc "The data model of a table or of a kind of graph data, or `nil` for any other element."
-  @spec of(String.t(), index()) :: t() | nil
+  @spec of(String.t(), index()) :: Structure.t() | nil
   def of(id, index) do
     case index.by_id[id] do
       %Element{} = table -> if table?(table) or graph?(table), do: build(table, index)
@@ -217,9 +198,32 @@ defmodule SdmapUml.DataModel do
 
   defp build(table, index) do
     left = if graph?(table), do: graph(table, index), else: database(table, index)
-    right = application(table, index)
-    model = compose(left, right, index)
-    Map.put(model, :chains, chains(model.nodes, index))
+    right = application(table, index) || %{nodes: [], edges: [], omitted: 0}
+    nodes = left.nodes ++ right.nodes
+
+    %Structure{
+      left
+      | nodes: nodes,
+        edges: left.edges ++ right.edges,
+        sides: {length(left.nodes), if(graph?(table), do: :graph, else: :tables)},
+        maps: maps(left.nodes, right.nodes, index),
+        chains: chains(nodes, index)
+    }
+  end
+
+  # Each class with each table that it stores its objects in (not the
+  # tables of its collections).
+  defp maps(tables, classes, index) do
+    ids = MapSet.new(tables, & &1.id)
+
+    for(
+      c <- classes,
+      t <- Map.get(index.maps_all, c.id, []),
+      MapSet.member?(ids, t),
+      do: {c.id, t}
+    )
+    |> Enum.uniq()
+    |> Enum.sort()
   end
 
   ## Chains
@@ -371,8 +375,8 @@ defmodule SdmapUml.DataModel do
         }
       end
 
-    # Edges point the way the walk found them (for the layout); `fk`
-    # says which end holds the foreign key.
+    # Edges point the way the walk found them (for the layout); `reverse`
+    # says that the foreign key is at the other end.
     edges =
       for {parent, child, holder} <- links do
         target = if holder == parent, do: child, else: parent
@@ -388,8 +392,7 @@ defmodule SdmapUml.DataModel do
         }
       end
 
-    {%Structure{root: root.id, nodes: nodes, edges: Enum.map(edges, &Map.delete(&1, :reverse))},
-     edges}
+    %Structure{root: root.id, nodes: nodes, edges: edges}
   end
 
   # The kinds of nodes and relationships, breadth first. Edges point from
@@ -432,8 +435,7 @@ defmodule SdmapUml.DataModel do
         }
       end
 
-    {%Structure{root: root.id, nodes: nodes, edges: Enum.map(edges, &Map.delete(&1, :reverse))},
-     edges}
+    %Structure{root: root.id, nodes: nodes, edges: edges}
   end
 
   # A column as an attribute: its type, marked `{PK}` and `{FK}`.
@@ -594,143 +596,4 @@ defmodule SdmapUml.DataModel do
   defp accessor_type(%Element{key: key, attributes: a}, accessors) do
     if Enum.any?(accessors, &String.contains?(key, &1)), do: a["generic_returns"] || a["returns"]
   end
-
-  ## Composition
-
-  defp compose({left_s, left_edges}, right_s, index) do
-    # A node's relationships read best side by side.
-    aspect = if graph?(index.by_id[left_s.root]), do: 1.6, else: 0.8
-    l = Layout.layout(left_s, aspect: aspect)
-    l = %{l | edges: flip(l.edges, left_edges)}
-
-    case right_s do
-      nil ->
-        %{nodes: left_s.nodes, edges: left_s.edges, layout: l}
-
-      right_s ->
-        r = Layout.layout(right_s, aspect: 0.8)
-        dx = l.width + @corridor
-        r_boxes = Enum.map(r.boxes, &%{&1 | x: &1.x + dx})
-
-        r_edges = Enum.map(r.edges, &shift_edge(&1, dx))
-
-        maps = maps_edges(l, r_boxes, l.edges ++ r_edges, index)
-
-        bottom =
-          maps |> Enum.flat_map(& &1.points) |> Enum.map(&elem(&1, 1)) |> Enum.max(fn -> 0 end)
-
-        layout = %{
-          width: dx + r.width,
-          height: Enum.max([l.height, r.height, bottom + @f]),
-          boxes: l.boxes ++ Enum.map(r_boxes, &%{&1 | root: false}),
-          edges: l.edges ++ r_edges ++ maps
-        }
-
-        %{
-          nodes: left_s.nodes ++ right_s.nodes,
-          edges: left_s.edges ++ right_s.edges,
-          layout: layout
-        }
-    end
-  end
-
-  # An edge of the right side, moved right; an edge to a projection
-  # becomes a «derive» that points to the class it is derived from.
-  defp shift_edge(e, dx) do
-    e = %{e | points: Enum.map(e.points, fn {x, y} -> {x + dx, y} end)}
-    e = if e.label, do: %{e | label: %{e.label | x: e.label.x + dx}}, else: e
-
-    if e.label && e.label.text =~ "«derive»",
-      do: %{
-        e
-        | kind: :derive,
-          points: Enum.reverse(e.points),
-          label: %{e.label | text: "«derive»"}
-      },
-      else: e
-  end
-
-  # Edges whose foreign key is at the child point from it to the parent,
-  # as do those of a graph whose relationship leads there.
-  defp flip(edges, walk_edges) do
-    reverse = for(e <- walk_edges, e.reverse, into: MapSet.new(), do: {e.from, e.to})
-
-    Enum.map(edges, fn e ->
-      e = if e.label, do: %{e | label: %{e.label | text: String.trim(e.label.text)}}, else: e
-      e = if e.label && e.label.text == "", do: %{e | label: nil}, else: e
-      e = if e.label && e.label.text == @start, do: %{e | kind: :both, label: nil}, else: e
-
-      if MapSet.member?(reverse, {e.from, e.to}),
-        do: %{e | points: Enum.reverse(e.points)},
-        else: e
-    end)
-  end
-
-  # From each entity of the right side to each table on the left that it
-  # stores its objects in (not the tables of its collections): out of the
-  # entity's left side at its head, into the table's right side near its
-  # head, routed around all boxes (see SdmapUml.Structure.Route).
-  defp maps_edges(l, r_boxes, drawn, index) do
-    tables = Map.new(l.boxes, &{&1.id, &1})
-    head = Layout.head()
-
-    pairs =
-      for(
-        b <- r_boxes,
-        t <- Map.get(index.maps_all, b.id, []),
-        Map.has_key?(tables, t),
-        do: {b, t}
-      )
-      |> Enum.uniq()
-      |> Enum.sort_by(fn {b, t} -> {b.y, b.x, b.id, tables[t].y, t} end)
-
-    # Each line runs from the head of the entity to the side of its table,
-    # straight where the two face each other; the lines at one table at
-    # least 8 apart.
-    finish_y =
-      pairs
-      |> Enum.group_by(&elem(&1, 1))
-      |> Enum.flat_map(fn {t, list} ->
-        t = tables[t]
-
-        Enum.map_reduce(list, t.y, fn {b, _} = pair, prev ->
-          y = (b.y + div(head, 2)) |> max(prev + 8) |> clamp(t.y + 8, t.y + t.h - 8)
-          {{pair_key(pair), y}, y}
-        end)
-        |> elem(0)
-      end)
-      |> Map.new()
-
-    requests =
-      for {b, t} = pair <- pairs do
-        t = tables[t]
-        ty = finish_y[pair_key(pair)]
-        sy = clamp(ty, b.y + 8, b.y + head - 8)
-        %{key: pair_key(pair), start: {b.x, sy, :left}, finish: {t.x + t.w, ty, :right}}
-      end
-
-    routes =
-      Route.route(l.boxes ++ r_boxes, requests,
-        clearance: 20,
-        spacing: 12,
-        avoid: Enum.map(drawn, & &1.points)
-      )
-
-    for {b, t} = pair <- pairs do
-      points = routes[pair_key(pair)]
-      {lx, ly} = List.last(points)
-
-      %{
-        from: b.id,
-        to: t,
-        kind: :maps,
-        points: points,
-        label: %{text: "maps", x: lx + 6, y: ly - 6}
-      }
-    end
-  end
-
-  defp pair_key({b, t}), do: {b.id, t}
-
-  defp clamp(v, lo, hi), do: v |> max(lo) |> min(hi)
 end
