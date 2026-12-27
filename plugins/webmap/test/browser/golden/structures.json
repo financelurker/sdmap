@@ -1,0 +1,139 @@
+[
+  { "structure": {
+    "boxes": [
+      ["parameters","register",["form: OwnerForm","side: Side","→ result: ResponseEntity<OwnerDto>"],[0,1,2],null,[]],
+      ["record","OwnerForm",["-firstName: String","-pets: List<PetForm>"],[1],null,[]],
+      [null,"Side",["-base: Base"],[0],null,[]],
+      ["record","OwnerDto",["-id: long","-pets: List<PetDto>"],[1],null,[]],
+      ["record","PetForm",["-name: String","-type: PetType"],[1],null,[]],
+      [null,"Base",[],[],null,[]],
+      ["record","PetDto",["-type: PetType","-lastVisit: Optional<VisitDto>","-owner: OwnerDto"],[0,1,2],null,[]],
+      ["enumeration","PetType",["CAT"],[],null,[]],
+      ["record","VisitDto",["-date: LocalDate"],[],null,[]]
+    ],
+    "edges": [
+      [0,1,"association",0,"form 1"],
+      [0,2,"association",1,"side 1"],
+      [0,3,"association",2,"result 1"],
+      [1,4,"association",1,"pets 0..*"],
+      [2,5,"association",0,"base 1"],
+      [2,5,"generalization",null,null],
+      [3,6,"association",1,"pets 0..*"],
+      [4,7,"association",1,"type 1"],
+      [6,7,"association",0,"type 1"],
+      [6,8,"association",1,"lastVisit 0..1"],
+      [6,3,"association",2,"owner 1"]
+    ],
+    "more": 0,
+    "title": "register"
+  }, "layout": {
+    "title": "register",
+    "size": [1021,778],
+    "boxes": [
+      [311,0,474,136,"parameters","register",["form: OwnerForm","side: Side","→ result: ResponseEntity<OwnerDto>"],1,[0,1,2],null,[]],
+      [0,236,292,110,"record","OwnerForm",["-firstName: String","-pets: List<PetForm>"],0,[1],null,[]],
+      [425,236,279,110,"record","OwnerDto",["-id: long","-pets: List<PetDto>"],0,[1],null,[]],
+      [846,236,175,84,null,"Side",["-base: Base"],0,[0],null,[]],
+      [39,458,214,110,"record","PetForm",["-name: String","-type: PetType"],0,[1],null,[]],
+      [353,458,422,136,"record","PetDto",["-type: PetType","-lastVisit: Optional<VisitDto>","-owner: OwnerDto"],0,[0,1,2],null,[]],
+      [875,458,116,84,null,"Base",[],0,[],null,[]],
+      [255,694,201,84,"enumeration","PetType",["CAT"],0,[],null,[]],
+      [556,694,240,84,"record","VisitDto",["-date: LocalDate"],0,[],null,[]]
+    ],
+    "edges": [
+      ["association",[321,136,321,176,282,176,282,236],["form 1",292,227]],
+      ["association",[775,136,775,176,856,176,856,236],["side 1",866,227]],
+      ["association",[564,136,564,236],["result 1",574,227]],
+      ["association",[146,346,146,458],["pets 0..*",156,449]],
+      ["association",[933,320,933,458],["base 1",943,449]],
+      ["generalization",[953,320,953,458],null],
+      ["both",[564,346,564,458],["pets 0..*",574,449]],
+      ["association",[243,568,243,608,265,608,265,694],["type 1",275,685]],
+      ["association",[404,594,404,694],["type 1",414,685]],
+      ["association",[665,594,665,694],["lastVisit 0..1",675,685]]
+    ],
+    "more": 0
+  } },
+  { "structure": {
+    "boxes": [
+      ["table","orders",["id: varchar {PK}","number: varchar","customer_id: varchar {FK}"],[2],null,[]],
+      ["table","customers",["id: varchar {PK}","name: varchar"],[],null,[]],
+      ["entity","Order",["-id: long","-number: String","-customer: Customer"],[2],null,[]],
+      ["entity","Customer",["-id: long","-name: String"],[],null,[]],
+      ["projection","OrderSummary",["/number"],[],null,[]]
+    ],
+    "chains": [[[3,0],[1,0]],[[3,1],[1,1]],[[2,0],[0,0]],[[2,1],[4,0],[0,1]],[[2,2],[0,2]]],
+    "edges": [
+      [0,1,"association",2,"customer_id "],
+      [2,3,"association",2,"customer 1"],
+      [2,4,"association",null,"«derive» "]
+    ],
+    "maps": [[3,1],[2,0]],
+    "more": 0,
+    "sides": [2,0],
+    "title": "orders"
+  }, "layout": {
+    "title": "orders",
+    "size": [865,494],
+    "boxes": [
+      [0,0,357,136,"table","orders",["id: varchar {PK}","number: varchar","customer_id: varchar {FK}"],1,[2],null,[]],
+      [59,212,240,110,"table","customers",["id: varchar {PK}","name: varchar"],0,[],null,[]],
+      [558,0,279,136,"entity","Order",["-id: long","-number: String","-customer: Customer"],0,[2],null,[]],
+      [663,224,201,110,"entity","Customer",["-id: long","-name: String"],0,[],null,[]],
+      [537,410,188,84,"projection","OrderSummary",["/number"],0,[],null,[]]
+    ],
+    "edges": [
+      ["association",[179,136,179,212],["customer_id",189,203]],
+      ["association",[750,136,750,224],["customer 1",760,215]],
+      ["derive",[641,410,641,136],["«derive»",651,401]],
+      ["maps",[558,24,357,24],["maps",363,18]],
+      ["maps",[663,248,299,248],["maps",305,242]]
+    ],
+    "more": 0,
+    "chains": [[[0,0],[2,0]],[[0,1],[2,1],[4,0]],[[0,2],[2,2]],[[1,0],[3,0]],[[1,1],[3,1]]]
+  } },
+  { "structure": {
+    "boxes": [
+      ["node","Movie",["tagline: String","title: String {ID}"],[],null,[]],
+      ["relationship","ACTED_IN",["roles: String"],[],null,[]],
+      ["node","Person",["name: String"],[],null,[]],
+      ["relationship","KNOWS",[],[],null,[]],
+      ["entity","Movie",["-title: String","-description: String","-actors: Role"],[2],null,[]],
+      [null,"Role",["-roles: String"],[],null,[]]
+    ],
+    "chains": [[[4,0],[0,1]],[[4,1],[0,0]],[[5,0],[1,0]]],
+    "edges": [
+      [0,1,"association",null," ",1],
+      [1,2,"association",null,"«start» ",1],
+      [2,3,"association",null,"«start» "],
+      [2,3,"association",null," ",1],
+      [4,5,"association",2,"actors 1"]
+    ],
+    "maps": [[4,0],[5,1]],
+    "more": 0,
+    "sides": [4,1],
+    "title": "Movie"
+  }, "layout": {
+    "title": "Movie",
+    "size": [738,602],
+    "boxes": [
+      [0,0,266,110,"node","Movie",["tagline: String","title: String {ID}"],1,[],null,[]],
+      [26,186,214,84,"relationship","ACTED_IN",["roles: String"],0,[],null,[]],
+      [39,346,188,84,"node","Person",["name: String"],0,[],null,[]],
+      [26,518,214,84,"relationship","KNOWS",[],0,[],null,[]],
+      [446,0,292,136,"entity","Movie",["-title: String","-description: String","-actors: Role"],0,[2],null,[]],
+      [485,212,214,84,null,"Role",["-roles: String"],0,[],null,[]]
+    ],
+    "edges": [
+      ["association",[133,186,133,110],null],
+      ["both",[133,346,133,270],null],
+      ["both",[133,518,133,430],null],
+      ["association",[153,518,153,430],null],
+      ["association",[592,136,592,212],["actors 1",602,203]],
+      ["maps",[446,24,266,24],["maps",272,18]],
+      ["maps",[485,236,240,236],["maps",246,230]]
+    ],
+    "more": 0,
+    "chains": [[[0,0],[4,1]],[[0,1],[4,0]],[[1,0],[5,0]]]
+  } }
+]

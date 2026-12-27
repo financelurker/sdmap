@@ -82,66 +82,27 @@ defmodule SdmapUml.DataModelTest do
     {elements, links}
   end
 
-  # One line for the size, one per box and one per edge, so that a change
-  # of a route shows as a change of its line.
-  defp canonical(l) do
-    head = %{"width" => l.width, "height" => l.height}
-
-    boxes =
-      for b <- l.boxes, do: %{"box" => b.id, "x" => b.x, "y" => b.y, "w" => b.w, "h" => b.h}
-
-    edges =
-      for e <- l.edges do
-        label = e[:label] && [e.label.text, e.label.x, e.label.y]
-
-        %{
-          "edge" => [e.from, e.to],
-          "kind" => Atom.to_string(e.kind),
-          "points" => Enum.map(e.points, &Tuple.to_list/1),
-          "label" => label
-        }
-      end
-
-    Enum.map_join([head | boxes ++ edges], &(SdmapSpec.CanonicalJson.encode!(&1) <> "\n"))
-  end
-
-  defp assert_golden(actual, golden) do
-    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(golden, actual)
-
-    assert actual == File.read!(golden),
-           "golden file differs; run with SDMAP_UPDATE_GOLDEN=1 to update it and review the diff"
-  end
-
-  test "matches the golden file" do
-    {elements, links} = world()
-
-    DataModel.of("dataset orders", DataModel.index(elements, links)).layout
-    |> canonical()
-    |> assert_golden(Path.expand("golden/data-model.layout.jsonl", __DIR__))
-  end
-
   test "shows the tables a table reaches and the classes that map to them" do
     {elements, links} = world()
     model = DataModel.of("dataset orders", DataModel.index(elements, links))
 
-    ids = model.layout.boxes |> Enum.map(& &1.id) |> Enum.sort()
+    # The tables first, then the classes.
+    assert model.sides == {2, :tables}
 
-    assert ids == [
-             "class a.Customer",
-             "class a.Order",
-             "class a.OrderSummary",
+    assert Enum.map(model.nodes, & &1.id) == [
+             "dataset orders",
              "dataset customers",
-             "dataset orders"
+             "class a.Order",
+             "class a.Customer",
+             "class a.OrderSummary"
            ]
 
-    kinds = model.layout.edges |> Enum.map(& &1.kind) |> Enum.frequencies()
-    assert kinds[:derive] == 1
-    assert kinds[:maps] == 2
+    assert [%{to: "class a.OrderSummary"}] = Enum.filter(model.edges, &(&1.role == "«derive»"))
 
-    # The database is left of the application.
-    x = Map.new(model.layout.boxes, &{&1.id, &1.x})
-    assert x["dataset orders"] < x["class a.Order"]
-    assert x["dataset customers"] < x["class a.Order"]
+    assert model.maps == [
+             {"class a.Customer", "dataset customers"},
+             {"class a.Order", "dataset orders"}
+           ]
   end
 
   test "shows a derived property once, typed by the projection's field" do
@@ -272,9 +233,8 @@ defmodule SdmapUml.DataModelTest do
     # The subclass's table shows the subclass with its root, and a maps
     # line from each class to each table of it that is shown.
     model = DataModel.of("dataset z_card", index)
-    maps = for e <- model.layout.edges, e.kind == :maps, do: {e.from, e.to}
 
-    assert Enum.sort(maps) == [
+    assert model.maps == [
              {"class a.CardPayment", "dataset payment"},
              {"class a.CardPayment", "dataset z_card"},
              {"class a.Payment", "dataset payment"}
@@ -282,7 +242,7 @@ defmodule SdmapUml.DataModelTest do
 
     # The root's table shows the root, not the subclass.
     model = DataModel.of("dataset payment", index)
-    classes = for b <- model.layout.boxes, String.starts_with?(b.id, "class "), do: b.id
+    classes = for b <- model.nodes, String.starts_with?(b.id, "class "), do: b.id
     assert classes == ["class a.Payment"]
   end
 
@@ -363,25 +323,20 @@ defmodule SdmapUml.DataModelTest do
     assert for(m <- hd(model.nodes).members, do: {m.name, m.type}) ==
              [{"tagline", "String"}, {"title", "String {ID}"}]
 
-    # A line from where a relationship starts, an arrow to where it leads.
-    edges = for e <- model.layout.edges, do: {e.from, e.to, e.kind, e.label && e.label.text}
+    assert model.sides == {4, :graph}
+    assert model.maps == [{"class a.Movie", "graph Movie"}, {"class a.Role", "graph ACTED_IN"}]
 
-    assert Enum.sort(edges) == [
-             {"class a.Movie", "class a.Role", :association, "actors 1"},
-             {"class a.Movie", "graph Movie", :maps, "maps"},
-             {"class a.Role", "graph ACTED_IN", :maps, "maps"},
-             {"graph ACTED_IN", "graph Person", :both, nil},
-             {"graph Movie", "graph ACTED_IN", :association, nil},
-             {"graph Person", "graph KNOWS", :association, nil},
-             {"graph Person", "graph KNOWS", :both, nil}
+    # A line from where a relationship starts, an arrow to where it leads:
+    # that from ACTED_IN to the movie is found the other way around.
+    edges = for e <- model.edges, do: {e.from, e.to, e.role, e[:reverse]}
+
+    assert edges == [
+             {"graph Movie", "graph ACTED_IN", "", true},
+             {"graph ACTED_IN", "graph Person", "«start»", true},
+             {"graph Person", "graph KNOWS", "«start»", false},
+             {"graph Person", "graph KNOWS", "", true},
+             {"class a.Movie", "class a.Role", "actors", nil}
            ]
-
-    # The arrow ends at the movie, above the relationship.
-    arrow =
-      Enum.find(model.layout.edges, &({&1.from, &1.to} == {"graph Movie", "graph ACTED_IN"}))
-
-    movie = Enum.find(model.layout.boxes, &(&1.id == "graph Movie"))
-    assert elem(List.last(arrow.points), 1) == movie.y + movie.h
 
     assert [{"class a.Movie", 1}, {"graph Movie", 0}] in model.chains
     assert [{"class a.Role", 0}, {"graph ACTED_IN", 0}] in model.chains
@@ -421,7 +376,7 @@ defmodule SdmapUml.DataModelTest do
   test "a table without entities shows only the database" do
     {elements, links} = world()
     model = DataModel.of("dataset unrelated", DataModel.index(elements, links))
-    assert Enum.map(model.layout.boxes, & &1.id) == ["dataset unrelated"]
+    assert Enum.map(model.nodes, & &1.id) == ["dataset unrelated"]
   end
 
   property "does not depend on the order of elements and links" do

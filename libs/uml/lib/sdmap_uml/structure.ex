@@ -79,32 +79,38 @@ defmodule SdmapUml.Structure do
   end
 
   @enforce_keys [:root, :nodes, :edges]
-  defstruct [:root, :nodes, :edges, omitted: 0, chains: []]
+  defstruct [:root, :nodes, :edges, omitted: 0, chains: [], sides: nil, maps: []]
 
   @typedoc """
   An edge is an association (`kind: :association`, from the box with the
   field to the box it refers to, with `role` and `multiplicity`) or a
   generalization (`kind: :generalization`, from a class to its super
-  class).
+  class). In a data model, `reverse` says that an edge points from `to` to
+  `from`.
   """
   @type edge :: %{
-          from: String.t(),
-          to: String.t(),
-          kind: :association | :generalization,
-          role: String.t() | nil,
-          multiplicity: String.t() | nil
+          optional(:reverse) => boolean(),
+          required(:from) => String.t(),
+          required(:to) => String.t(),
+          required(:kind) => :association | :generalization,
+          required(:role) => String.t() | nil,
+          required(:multiplicity) => String.t() | nil
         }
 
   @typedoc """
   `chains` are the members that stand for the same data, each a list of
-  `{node id, member index}` (see `SdmapUml.DataModel`); none elsewhere.
+  `{node id, member index}`, `sides` how many of the nodes are tables or
+  kinds of graph data, before the classes, and `maps` the pairs of a class
+  and its table (see `SdmapUml.DataModel`); none elsewhere.
   """
   @type t :: %__MODULE__{
           root: String.t(),
           nodes: [Node.t()],
           edges: [edge()],
           omitted: non_neg_integer(),
-          chains: [[{String.t(), non_neg_integer()}]]
+          chains: [[{String.t(), non_neg_integer()}]],
+          sides: {pos_integer(), :tables | :graph} | nil,
+          maps: [{String.t(), String.t()}]
         }
 
   @typedoc """
@@ -119,6 +125,16 @@ defmodule SdmapUml.Structure do
   @type resolver ::
           ({:key, String.t()} | {:represented, String.t()} | {:container, String.t()} ->
              Element.t() | map() | nil)
+
+  @doc """
+  The text of a member line, as the boxes show it: `name: Type`, an enum
+  constant alone, the result of a method as `→ result: Type`, with its
+  visibility before it.
+  """
+  @spec member_text(map()) :: String.t()
+  def member_text(%{result: true, type: type}), do: "→ result: " <> (type || "?")
+  def member_text(%{name: name, type: nil} = m), do: (m.visibility || "") <> name
+  def member_text(%{name: name, type: t} = m), do: (m.visibility || "") <> name <> ": " <> t
 
   @doc "The most boxes of a structure."
   @spec max_nodes() :: pos_integer()

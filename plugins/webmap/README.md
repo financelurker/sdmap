@@ -304,7 +304,9 @@ its tables with their columns, types and primary keys.
   called method stands in a frame "Data structure of …" under the
   message and in a `ref` frame under its name; in an activity, in the
   envelope of a gRPC message. Text still too small to read is a grey
-  bar.
+  bar. The page lays a class diagram out when it needs it, in a thread of
+  its own, so the camera moves on meanwhile; the same data always gives
+  the same picture.
 - **Data flow:** a table, topic, call or message drawn in an activity is
   picked as a whole with a click, and so is a class in a data structure;
   a double click flies to its own box. The details panel then shows who
@@ -424,7 +426,8 @@ follows these rules:
 | `uml/f/<id>.js` | The activities of the behaviours of one bean and of the helpers they reach, loaded when one of them is drawn |
 | `uml/c/<id>.js` | The activities of the methods of one class that is no bean and that the behaviours reach, loaded when one of them is drawn |
 | `uml/search.js` | The search index, loaded on first search; also names the ends of links |
-| `assets/uml-lod.js`, `assets/uml-draw.js`, `assets/uml.js`, `assets/map.css` | The page's scripts and style: what shows at which zoom, the pieces it is drawn of, the diagrams |
+| `uml/s/<key>.js` | One data structure or data model, loaded when it is drawn |
+| `assets/uml-lod.js`, `assets/uml-draw.js`, `assets/uml-structure.js`, `assets/uml.js`, `assets/map.css` | The page's scripts and style: what shows at which zoom, the pieces it is drawn of, the layout of class diagrams, the diagrams |
 
 Data files are scripts rather than JSON, because browsers do not let pages
 opened from disk fetch files. The page shows every

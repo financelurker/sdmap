@@ -25,8 +25,8 @@ defmodule SdmapCli.Growth.Check do
   # A line to a part of a diagram looks at the boxes of its row, and a row
   # can be as wide as the diagram has parts.
   @layout for f <- ~w(clear? gap_above gap_beside), do: {SdmapUml.Layout, f}
-  # The class diagrams are laid out once per method that shows them.
-  @structure [SdmapUml.Structure, SdmapUml.Structure.Layout, SdmapUml.Structure.Route]
+  # The class diagram of each method that has one is a structure of its own.
+  @structure [SdmapUml.Structure]
   @known %{
     # The effects of an action are a bit set: a byte for eight effects of the
     # whole map.

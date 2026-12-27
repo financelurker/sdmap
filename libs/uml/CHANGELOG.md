@@ -48,6 +48,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names, whatever else their lines hold. A call that does more, of a method
   of the application or one that runs a function, keeps its place and the
   link stands `behind` it.
+- `SdmapUml.Structure.Layout` and `SdmapUml.Structure.Route` are gone: the
+  web map lays out class diagrams and data models itself, when it shows
+  them. `SdmapUml.DataModel.of/2` gives a `SdmapUml.Structure` without a
+  layout, with how many of its boxes are tables (`sides`) and which class
+  belongs to which table (`maps`). `SdmapUml.Structure.member_text/1` gives
+  the text of a member.
 - A sequence diagram places a use at its `nodes`, where it has them, and not
   by its line.
 - The overview of a part with many beans and the diagrams of tables take

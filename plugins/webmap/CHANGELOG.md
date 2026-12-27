@@ -237,6 +237,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as part of an internal step, also where it calls a library or reads a
   field.
 
+### Changed
+
+- The page lays out class diagrams and data models when it needs them, in a
+  thread of its own, instead of the build. They look the same. A build of
+  Shopizer writes its outputs in a fifth of the time, and the map is a
+  quarter smaller. A diagram takes a few milliseconds, one of the largest
+  about 30.
+
 ### Removed
 
 - The tile view (the map as nested tiles, drawn with Leaflet) and with it
