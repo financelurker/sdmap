@@ -74,6 +74,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The analyzers `grpc_java` and `grpc_fallback` take far less time for
+  applications with many generated classes: they look up the classes of a
+  message, the stub calls of a request and the registered services instead of
+  searching all of them each time, and read the application's own classes in
+  parallel. The result does not change.
 - Requests name the stub calls that make them (`nodes`).
 - A gRPC method is named without the package of its service
   (`Greeter/Chat` instead of `io.sdmap.greeter.v1.Greeter/Chat`), as its

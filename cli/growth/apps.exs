@@ -16,6 +16,9 @@ defmodule SdmapCli.Growth.Apps do
   @bean "@org.springframework.context.annotation.Bean"
   @configuration "@org.springframework.context.annotation.Configuration"
 
+  @grpc Path.expand("../../plugins/jar/test/fixtures/grpc-app", __DIR__)
+  @api "com.example.orders.api"
+
   @doc "The shapes with the sizes to compare."
   def shapes do
     [
@@ -25,14 +28,15 @@ defmodule SdmapCli.Growth.Apps do
       valid: {50, 100},
       conditional: {50, 100},
       plain: {100, 200},
-      arguments: {50, 100}
+      arguments: {50, 100},
+      grpc: {20, 40}
     ]
   end
 
   @doc "Writes and compiles the application of `shape` with size `n` into `dir`."
   def build(shape, n, dir) do
     files =
-      for {class, code} <- frameworks() ++ sources(shape, n) do
+      for {class, code} <- frameworks(shape) ++ sources(shape, n) do
         path = Path.join([dir, "src", String.replace(class, ".", "/") <> ".java"])
         File.mkdir_p!(Path.dirname(path))
         [_, package] = Regex.run(~r/^(.*)\.[^.]+$/, class)
@@ -330,6 +334,58 @@ defmodule SdmapCli.Growth.Apps do
     ]
   end
 
+  # gRPC services with what protoc generates for them (the order API of the
+  # fixture of the `jar` analyzer under other names, of the same length for
+  # the descriptor), an implementation, a client that builds its channel and
+  # a method that gets the stub from elsewhere.
+  defp sources(:grpc, n) do
+    api = java_files(Path.join(@grpc, "api/src"))
+
+    services =
+      Enum.flat_map(1..n, fn i ->
+        name = "ord" <> String.pad_leading("#{i}", 3, "0")
+        rename = &String.replace(&1, "orders", name)
+        stub = "OrderServiceGrpc.OrderServiceBlockingStub"
+        uses = "import io.grpc.*; import io.grpc.stub.*; import #{rename.(@api)}.*;"
+        target = "ManagedChannelBuilder.forTarget(\"dns:///#{name}.shop:80\").build()"
+
+        for({class, code} <- api, do: {rename.(class), rename.(code)}) ++
+          [
+            {"app.Service#{i}",
+             ~s"""
+             #{uses}
+             public class Service#{i} extends OrderServiceGrpc.OrderServiceImplBase {
+               final Client#{other(i)} client = new Client#{other(i)}();
+               @Override public void getOrder(GetOrderRequest q, StreamObserver<PlaceOrderReply> o) {
+                 #{if other(i) != i, do: "client.find(\"1\");"}
+                 o.onCompleted();
+               }
+             }
+             """},
+            {"app.Client#{i}",
+             ~s"""
+             #{uses}
+             public class Client#{i} {
+               final #{stub} stub = OrderServiceGrpc.newBlockingStub(#{target});
+               void find(String id) { stub.getOrder(GetOrderRequest.of(id)); }
+               void place(#{stub} s, PlaceOrderRequest q) { s.placeOrder(q); }
+             }
+             """}
+          ]
+      end)
+
+    servers =
+      for group <- Enum.chunk_every(1..n, 10), first = hd(group) do
+        added = for i <- group, do: ".addService(new Service#{i}())"
+
+        {"app.Server#{first}",
+         "public class Server#{first} { public static void main(String[] a) throws Exception " <>
+           "{ io.grpc.ServerBuilder.forPort(#{first})#{added}.build().start(); } }"}
+      end
+
+    servers ++ services
+  end
+
   # What the i-th entity and service refer to: the one before, or the first
   # of the ten before. The first of ten refers to itself, so that no chain
   # gets longer with the application.
@@ -337,8 +393,20 @@ defmodule SdmapCli.Growth.Apps do
   defp other(i) when rem(i, 3) == 0, do: max(1, i - rem(i, 10) - 10)
   defp other(i), do: max(1, i - 1)
 
+  # The classes of a source folder without their package, a string literal
+  # over several lines as one.
+  defp java_files(dir) do
+    for path <- dir |> Path.join("**/*.java") |> Path.wildcard() do
+      class = path |> Path.relative_to(dir) |> Path.rootname() |> String.replace("/", ".")
+      code = path |> File.read!() |> String.replace(~r/^package .*$/m, "")
+      {class, String.replace(code, ~r/" \+\s*"/, "")}
+    end
+  end
+
   # What the shapes use of the frameworks, as far as SDMap reads it.
-  defp frameworks do
+  defp frameworks(:grpc), do: java_files(Path.join(@grpc, "stubs"))
+
+  defp frameworks(_shape) do
     simple =
       for {package, names} <- [
             {"#{@spring}.stereotype", ~w(Service)},

@@ -137,7 +137,7 @@ defmodule SdmapGrpcJava.Code do
 
   defp registered_in([{:call, {owner, "addService", _}} | rest], pending, found) do
     if String.ends_with?(owner, "ServerBuilder"),
-      do: registered_in(rest, pending, pending ++ found),
+      do: registered_in(rest, [], pending ++ found),
       else: registered_in(rest, pending, found)
   end
 
