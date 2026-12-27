@@ -487,13 +487,8 @@ defmodule SdmapCore.Query.Abstract do
   end
 
   defp direct_use(method, %{flow: flow}, link, contract, prefix) do
-    lines =
-      case link.attributes["lines"] do
-        lines when is_list(lines) -> Enum.map(lines, &Flow.calls_at(flow, &1))
-        _ -> []
-      end
-
-    nodes = lines |> List.flatten() |> Enum.sort()
+    calls = Flow.uses(flow, link)
+    nodes = calls |> List.flatten() |> Enum.sort()
     condition = use_condition(link, method, flow, nodes)
 
     %{
@@ -501,9 +496,9 @@ defmodule SdmapCore.Query.Abstract do
       via: method,
       contract: contract,
       condition: combine(prefix, condition),
-      # One use for each line: of its calls, the last has the conditions of
+      # One use for each node or line: of its calls, the last has the conditions of
       # those before it.
-      path: [%{method: method, nodes: last_calls(lines), condition: condition}],
+      path: [%{method: method, nodes: last_calls(calls), condition: condition}],
       pos: first(nodes),
       behind: false,
       open: false,
@@ -511,7 +506,7 @@ defmodule SdmapCore.Query.Abstract do
     }
   end
 
-  defp last_calls(lines), do: for([_ | _] = calls <- lines, uniq: true, do: List.last(calls))
+  defp last_calls(uses), do: for([_ | _] = calls <- uses, uniq: true, do: List.last(calls))
 
   # A use found at calls has their condition. Reading, writing or requiring
   # a contract without lines belongs to the method as a whole (a

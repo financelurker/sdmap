@@ -57,6 +57,13 @@ defmodule SdmapJavaFlowTest do
     do: method(owner, signature, [create(event), call(callee.key, [at(0)], %{"line" => line})])
 
   # The places as {method, line, class, sure}, without the package.
+  # The call that publishes, with its number as `at`.
+  defp published(method) do
+    nodes = method.attributes["control_flow"]["nodes"]
+    at = Enum.find_index(nodes, &(&1["method"] == @publish))
+    nodes |> Enum.at(at) |> Map.put("at", at)
+  end
+
   defp sites(elements, publisher) do
     java = index(elements)
     by_key = Map.new(elements, &{&1.key, &1})
@@ -70,8 +77,7 @@ defmodule SdmapJavaFlowTest do
         acc -> Map.update(acc, callee.id, [m.id], &[m.id | &1])
       end
 
-    nodes = publisher.attributes["control_flow"]["nodes"]
-    call = Enum.find(nodes, &(&1["method"] == @publish))
+    call = published(publisher)
     ctx = SdmapJavaFlow.context(java, callers, %{@wrapper => 1})
 
     # A method reference to `publishEvent` is asked what it is handed.
@@ -235,9 +241,8 @@ defmodule SdmapJavaFlowTest do
     guesses = fn name, key, more ->
       m = method(a, "run()V", from.(key, with_class.(name)))
       java = index([a, mapper, map, class("Placed"), inner, m | more])
-      [publish] = Enum.filter(m.attributes["control_flow"]["nodes"], &(&1["method"] == @publish))
 
-      for s <- SdmapJavaFlow.sites(SdmapJavaFlow.context(java, %{}), m, publish, 0),
+      for s <- SdmapJavaFlow.sites(SdmapJavaFlow.context(java, %{}), m, published(m), 0),
           do: {s.class, s[:guess]}
     end
 

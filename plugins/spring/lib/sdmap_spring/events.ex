@@ -192,15 +192,17 @@ defmodule SdmapSpring.Events do
   @typedoc """
   A publisher: the event class, the publishing method, whether the class
   was found by a heuristic, whether it is a declared type, so that the
-  event may be of a class below it, and the source line of the call (`nil`
-  for a listener's return value, or where the line is not known).
+  event may be of a class below it, and the source line of the call and its
+  node in the `control_flow` (`nil` for a listener's return value, or where
+  they are not known).
   """
   @type publisher :: %{
           event: String.t(),
           method: SdmapSdk.Element.t(),
           heuristic: boolean(),
           below: boolean(),
-          line: pos_integer() | nil
+          line: pos_integer() | nil,
+          node: non_neg_integer() | nil
         }
 
   @typedoc "A call of `publishEvent` whose event class is not known: the method and the line."
@@ -724,8 +726,8 @@ defmodule SdmapSpring.Events do
 
     publishers =
       for({:ok, p} <- found, do: p)
-      |> Enum.uniq_by(&{&1.event, &1.method.id, &1.heuristic, &1.below, &1.line})
-      |> Enum.sort_by(&{&1.event, &1.method.key, &1.heuristic, &1.below, &1.line || 0})
+      |> Enum.uniq_by(&{&1.event, &1.method.id, &1.heuristic, &1.below, &1.line, &1.node})
+      |> Enum.sort_by(&{&1.event, &1.method.key, &1.heuristic, &1.below, &1.line || 0, &1.node})
 
     unresolved =
       for({:unresolved, m, line} <- found, do: {m, line})
@@ -748,7 +750,15 @@ defmodule SdmapSpring.Events do
 
   defp followed(sites) do
     for %{class: class} = s <- sites, class != nil and class not in @unspecific do
-      {:ok, %{event: class, method: s.method, heuristic: not s.sure, below: false, line: s.line}}
+      {:ok,
+       %{
+         event: class,
+         method: s.method,
+         heuristic: not s.sure,
+         below: false,
+         line: s.line,
+         node: s.node
+       }}
     end
   end
 
@@ -781,7 +791,7 @@ defmodule SdmapSpring.Events do
     for {saving, methods} <- aggregates,
         {event, below} <- registered(flow, methods) ++ declared_events(flow.java, methods),
         m <- saving,
-        do: {:ok, %{event: event, method: m, heuristic: true, below: below, line: nil}}
+        do: {:ok, %{event: event, method: m, heuristic: true, below: below, line: nil, node: nil}}
   end
 
   defp registered(flow, methods) do
@@ -828,13 +838,21 @@ defmodule SdmapSpring.Events do
   # it is not exact where the flow of the values says otherwise.
   defp declared(element, %{call: {_class, _name, descriptor}} = argument, flow?) do
     line = Java.call_line(element, argument)
+    node = Java.call_node(element, argument)["at"]
 
     case {argument.type, Descriptor.method(descriptor)} do
       {{kind, event}, {:ok, {[_], _}}} when event not in @unspecific ->
         below = kind != :exact
 
         {:ok,
-         %{event: event, method: element, heuristic: below or flow?, below: below, line: line}}
+         %{
+           event: event,
+           method: element,
+           heuristic: below or flow?,
+           below: below,
+           line: line,
+           node: node
+         }}
 
       _ ->
         {:unresolved, element, line}
@@ -876,11 +894,11 @@ defmodule SdmapSpring.Events do
   # What a listener publishes by what it returns: its declared type as a
   # heuristic, or the classes of the objects or elements its code returns.
   defp returned_events(_flow, {m, {:event, event}}),
-    do: [{:ok, %{event: event, method: m, heuristic: true, below: true, line: nil}}]
+    do: [{:ok, %{event: event, method: m, heuristic: true, below: true, line: nil, node: nil}}]
 
   defp returned_events(flow, {m, {:open, elements?}}) do
     for {class, sure} <- SdmapJavaFlow.returned(flow, m, elements?), class not in @unspecific do
-      {:ok, %{event: class, method: m, heuristic: not sure, below: false, line: nil}}
+      {:ok, %{event: class, method: m, heuristic: not sure, below: false, line: nil, node: nil}}
     end
   end
 
@@ -916,7 +934,7 @@ defmodule SdmapSpring.Events do
           m <- methods,
           kind <- set_off(java, m, entity) do
         event = of(@relational <> kind <> "Event", entity)
-        %{event: event, method: m, heuristic: false, below: false, line: nil}
+        %{event: event, method: m, heuristic: false, below: false, line: nil, node: nil}
       end
       |> Enum.sort_by(&{&1.event, &1.method.key})
     else

@@ -71,9 +71,18 @@ defmodule SdmapCore.Query.Flow do
         when step: tuple()
   defdelegate in_order(steps, flow, key), to: Order
 
-  @doc "The call nodes on source line `line`, in the order of the code."
-  @spec calls_at(t(), integer()) :: [non_neg_integer()]
-  def calls_at(read, line), do: Map.get(read.lines, line, [])
+  @doc """
+  The call nodes that a use of a contract stands for, in the order of the
+  code: each of its `nodes` by itself, or else the calls on each of its
+  `lines`.
+  """
+  @spec uses(t(), SdmapSdk.Link.t()) :: [[non_neg_integer()]]
+  def uses(_read, %{attributes: %{"nodes" => nodes}}), do: Enum.map(nodes, &[&1])
+
+  def uses(read, %{attributes: %{"lines" => lines}}) when is_list(lines),
+    do: Enum.map(lines, &Map.get(read.lines, &1, []))
+
+  def uses(_read, _link), do: []
 
   @doc """
   When any of `nodes` runs: `:always` if one of them always runs, else the

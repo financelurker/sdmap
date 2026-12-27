@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query impact`, `query chain` and `query path` show an event behind what
+  runs before it on the same line, such as the write of a publisher of the
+  application's own (`outbox.publish(new Shipped(id()))`).
 - A build checks the map against its schema and rules in about a sixth of the
   time, which was most of "Built map". The map and the errors stay the same.
 - The query index takes less than half of the space: a view refers to the

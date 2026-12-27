@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A place where an object comes from names the `node` of its call
+  (`t:SdmapJavaFlow.site/0`); the call that `sites/4`, `given/3` and
+  `handed/3` are given has its number as `at`.
 - A field of `this` that a class above declares and this one hides
   (`super.orders`) is that of the class above.
 - `SdmapJavaFlow.Classes.t/0` has the methods by class and key, too

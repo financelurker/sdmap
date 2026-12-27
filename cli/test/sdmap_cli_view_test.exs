@@ -148,6 +148,9 @@ defmodule SdmapCliViewTest do
     by_id = Map.new(elements, &{&1.id, &1.name})
     lines = for l <- shown_links, do: {by_id[l.from], l.type, by_id[l.to], l.attributes["lines"]}
 
+    # So do the nodes, of which the call is the first.
+    for l <- shown_links, l.attributes["lines"] != nil, do: assert(l.attributes["nodes"] == [0])
+
     # run() calls plan() on line 3; its own call and its own link have no
     # such lines. The lambda's line 7 is one of go() too, where it is made.
     assert Enum.sort(lines) == [

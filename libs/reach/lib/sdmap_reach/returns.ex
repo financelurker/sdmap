@@ -457,6 +457,8 @@ defmodule SdmapReach.Returns do
   # The nodes that a link stands for.
   defp at(%Link{type: "calls", to: to}, places, by_id), do: Map.get(places.key, by_id[to].key, [])
 
+  defp at(%Link{attributes: %{"nodes" => nodes}}, _places, _by_id), do: nodes
+
   defp at(%Link{attributes: %{"lines" => lines}}, places, _by_id),
     do: Enum.flat_map(lines, &Map.get(places.line, &1, []))
 

@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- A `requests`, `publishes`, `reads`, `writes` or `reads_resource` link can
+  name in `nodes` the `call` nodes of the method's `control_flow` that it
+  stands for, which `lines` do not tell where a line holds several calls.
+  See "The order within a method". The attribute is optional.
 - A field value in a `control_flow` (`{"field": f, "of": v}`) names in `in`
   the class that declares the field, where the class of the object hides it
   with one of the same name. The attribute is optional.

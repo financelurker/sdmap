@@ -764,23 +764,16 @@ defmodule SdmapCore.Query.Impact do
     {[item], grow(ctx, 1)}
   end
 
-  # The nodes of a use: its calls by line. Reading or writing without
-  # lines belongs to the method as a whole (a repository method and its
+  # The nodes of a use: the calls that make it. Reading or writing without
+  # such belongs to the method as a whole (a repository method and its
   # table), so it happens when the method runs. Where the method goes on to
   # what it intercepts, it uses nothing itself.
   defp use_nodes(%{type: "intercepts", attributes: %{"at" => node}}, _here), do: {[node], false}
 
   defp use_nodes(link, here) do
-    nodes =
-      case link.attributes["lines"] do
-        lines when is_list(lines) ->
-          at = SdmapReach.Order.proceeds(here.method.attributes)
-          nodes = lines |> Enum.flat_map(&Flow.calls_at(here.analysis, &1)) |> Enum.sort()
-          if nodes == [at], do: nodes, else: nodes -- [at]
-
-        _ ->
-          []
-      end
+    at = SdmapReach.Order.proceeds(here.method.attributes)
+    nodes = here.analysis |> Flow.uses(link) |> Enum.concat() |> Enum.sort()
+    nodes = if nodes == [at], do: nodes, else: nodes -- [at]
 
     {nodes, nodes == [] and link.type in ["reads", "writes"]}
   end

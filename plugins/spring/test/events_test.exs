@@ -21,8 +21,25 @@ defmodule SdmapSpring.EventsTest do
     {c, names}
   end
 
+  # Without the `nodes`, which a test of their own reads.
   defp links(c, n, type) do
-    for l <- c.links, l.type == type, do: {n[l.from], n[l.to], l.attributes}
+    for l <- c.links, l.type == type, do: {n[l.from], n[l.to], Map.delete(l.attributes, "nodes")}
+  end
+
+  test "a publication names the calls that make it" do
+    {c, n} = analyze()
+    flows = Map.new(events_elements(), &{&1.id, &1.attributes["control_flow"]})
+
+    found =
+      for l <- c.links, l.type == "publishes", nodes = l.attributes["nodes"], nodes != nil do
+        calls = for i <- nodes, do: Enum.at(flows[l.from]["nodes"], i)
+        assert Enum.uniq(for %{"line" => line} <- calls, do: line) == l.attributes["lines"]
+        {n[l.from], n[l.to], for(%{"method" => key} <- calls, do: key)}
+      end
+
+    pay = {@o <> "Checkout#pay(J)V", channel(@o <> "OrderPlaced")}
+    bus = @o <> "OrderBus#publish(Lio/sdmap/events/order/OrderEvent;)V"
+    assert {elem(pay, 0), elem(pay, 1), [bus]} in found
   end
 
   defp channel(class), do: class |> String.split(".") |> List.last()

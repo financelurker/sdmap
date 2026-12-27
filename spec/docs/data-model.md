@@ -1435,6 +1435,15 @@ not made at a call of the method (a repository method with its query, an
 HTTP interface method, a reply by `@SendTo`) or whose method has no
 control flow has none.
 
+Such a link may also carry the attribute `nodes`: the numbers of the
+`call` nodes in the method's `control_flow` that make the request, send
+the message or access the file, sorted, without repeats. A line can hold
+several calls, so `lines` alone does not tell which of them it is
+(`outbox.publish(new Shipped(ids.next()))`). A link has `nodes` only if
+they stand for all it was found at; without them, a reader takes the call
+from the `lines`. The `spring` analyzer sets it for the application events
+of `ApplicationEventPublisher`.
+
 A `calls`, `requests`, `publishes`, `reads`, `writes` or
 `reads_resource` link has `runs: possible` if everything it stands for in
 the method's `control_flow` lies behind a call that aspects may keep from
@@ -2251,7 +2260,8 @@ has one:
   that node as its `on` or among its `from`, if there is one, since the code writes a lambda where it hands
   it over, not where it runs. A node that lists the method as `handed`
   counts as a call of it, behind what the node does itself;
-- a link with `lines` at the first place they give. On a line, that is
+- a link with `nodes` at the first of them, counted as for a `calls` link;
+- any other link with `lines` at the first place they give. On a line, that is
   the first `call` node that is not the node of one of the method's
   `calls` links: the call that does it, not one in its arguments. If
   every node of the line is such a node, it is the first one;

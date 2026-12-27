@@ -144,6 +144,18 @@ defmodule SdmapReach.ReturnsTest do
     assert runs(map(@ends, [])) == %{"Other" => :yes, "Log" => :yes}
   end
 
+  test "a use whose nodes never run is gone, whatever else its line holds" do
+    {elements, links} = map(@ends, [])
+    [from] = for %{key: "o.C#" <> _} = e <- elements, do: e.id
+
+    uses =
+      for {to, nodes} <- [{"before", [1]}, {"behind", [3]}, {"both", [1, 3]}],
+          do: Link.new("publishes", from, to, %{"lines" => [5], "nodes" => nodes})
+
+    {_, settled} = Returns.settle(elements, links ++ uses, CallTargets.find(elements, links))
+    assert for(%{type: "publishes"} = l <- settled, do: l.to) == ["before", "both"]
+  end
+
   test "advice that catches the very exception lets the caller go on" do
     # Nothing else throws in the try, but the handler may still run.
     assert %{"Next" => :yes, "Log" => :yes} = runs(map(@ends, [{catching(@ends), %{}}]))

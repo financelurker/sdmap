@@ -162,6 +162,39 @@ defmodule SdmapReach.OrderTest do
                ~w(a b through +t1 c +t2 through2 d e through3 f +t3 g)
     end
 
+    test "a use with nodes stands at the first of them, whatever its line holds" do
+      flow = %{
+        "nodes" => [
+          %{"kind" => "initial"},
+          %{"kind" => "call", "method" => "Id#random()", "line" => 7},
+          %{"kind" => "call", "method" => "Outbox#publish(E)", "line" => 7},
+          %{"kind" => "call", "method" => "Log#info()", "line" => 7},
+          %{"kind" => "call", "method" => "Outbox#publish(E)", "line" => 9},
+          %{"kind" => "call", "method" => "Outbox#publish(E)", "line" => 9}
+        ]
+      }
+
+      publishes = &%Link{type: "publishes", from: "m", to: &1, attributes: &2}
+      call = %Link{type: "calls", from: "m", to: "Outbox#publish(E)", attributes: %{}}
+
+      order = fn links ->
+        for {l} <- Order.in_order(Enum.map(links, &{&1}), flow, & &1), do: l.to
+      end
+
+      by_line = publishes.("event", %{"lines" => [7]})
+      assert order.([call, by_line]) == ["event", "Outbox#publish(E)"]
+
+      by_node = publishes.("event", %{"lines" => [7], "nodes" => [2]})
+      assert order.([call, by_node]) == ["Outbox#publish(E)", "event"]
+
+      # Two calls of a method on one line are told apart; of what the
+      # compiler repeats for one use, the last copy counts.
+      a = publishes.("a", %{"lines" => [9], "nodes" => [5]})
+      b = publishes.("b", %{"lines" => [9], "nodes" => [4]})
+      assert order.([a, b]) == ["b", "a"]
+      assert order.([publishes.("b", %{"lines" => [9], "nodes" => [4, 5]}), a]) == ["b", "a"]
+    end
+
     test "the body of a lambda stands where the lambda is used, also as one of several values" do
       used = %{"on" => %{"node" => 1}}
       given = %{"from" => [nil, %{"one_of" => [%{"node" => 2}, %{"constant" => nil}]}]}

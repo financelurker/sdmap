@@ -80,7 +80,9 @@ defmodule SdmapSpring.EventsModulesTest do
   defp links(c, names, type) do
     for l <- c.links, l.type == type do
       to = names[l.to].attributes["contract"]
-      {names[l.from].key, {to["namespace"], String.replace(to["address"], @o, "")}, l.attributes}
+
+      {names[l.from].key, {to["namespace"], String.replace(to["address"], @o, "")},
+       Map.delete(l.attributes, "nodes")}
     end
   end
 

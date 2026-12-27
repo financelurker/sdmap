@@ -381,7 +381,7 @@ defmodule SdmapSpring.Java do
   @doc """
   The `call` node of the method's `control_flow` that stands for a call
   site, or an argument of `t:SdmapJavaArchive.ClassFile.argument/0`, or
-  `nil` (see `call_line/2`).
+  `nil` (see `call_line/2`), with its number among the nodes as `at`.
   """
   @spec call_node(
           Element.t(),
@@ -427,14 +427,10 @@ defmodule SdmapSpring.Java do
     {class, name} = {elem(call, 0), elem(call, 1)}
     prefix = "#" <> name <> if(tuple_size(call) == 3, do: elem(call, 2), else: "(")
 
-    Enum.filter(nodes, fn
-      %{"kind" => "call", "method" => key} = node ->
-        [owner, rest] = String.split(key, "#", parts: 2)
-        (node["receiver"] || owner) == class and String.starts_with?("#" <> rest, prefix)
-
-      _ ->
-        false
-    end)
+    for {%{"kind" => "call", "method" => key} = node, at} <- Enum.with_index(nodes),
+        [owner, rest] = String.split(key, "#", parts: 2),
+        (node["receiver"] || owner) == class and String.starts_with?("#" <> rest, prefix),
+        do: Map.put(node, "at", at)
   end
 
   defp calls_of(_method, _call), do: []

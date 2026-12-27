@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The `publishes` links of application events name the calls that publish
+  them (`nodes`).
 - The code of the application that runs before a handler method is linked to
   it (`intercepts`, `before`): its own `HandlerMethodArgumentResolver`s,
   `@ModelAttribute` methods of controllers and controller advice, and, as
