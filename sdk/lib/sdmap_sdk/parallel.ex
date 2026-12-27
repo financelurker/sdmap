@@ -45,6 +45,77 @@ defmodule SdmapSdk.Parallel do
   @spec await(task()) :: term()
   def await(task), do: task |> Task.await(:infinity) |> unwrap()
 
+  @doc """
+  Calls `fun` with a function like `stream/2`, whose processes, one for
+  each scheduler, are the same at every call and hold `data`: they copy it
+  only once, and get it as a second argument. What the mapped function
+  itself holds is copied at each call. Read a stream before the next call.
+
+      iex> SdmapSdk.Parallel.with_workers(%{by: 2}, fn map ->
+      ...>   Enum.sum(map.([1, 2, 3], fn i, data -> i * data.by end))
+      ...> end)
+      12
+  """
+  @spec with_workers(data, ((Enumerable.t(), (term(), data -> term()) -> Enumerable.t()) ->
+                              result)) :: result
+        when data: term(), result: term()
+  def with_workers(data, fun) do
+    # Linked, so that they end with this process, however it ends.
+    workers =
+      for _ <- 1..System.schedulers_online(),
+          into: %{},
+          do: :erlang.spawn_opt(fn -> work(data) end, [:link, :monitor])
+
+    try do
+      fun.(&ask(workers, &1, &2))
+    after
+      for {pid, monitor} <- workers do
+        Process.demonitor(monitor, [:flush])
+        Process.unlink(pid)
+        Process.exit(pid, :kill)
+      end
+    end
+  end
+
+  # Each worker gets an item, and the next one when it is done; the results
+  # wait until it is their turn.
+  defp ask(workers, items, fun) do
+    ref = make_ref()
+    items = Enum.with_index(items)
+    {first, rest} = Enum.split(items, map_size(workers))
+    for {{pid, _}, item} <- Enum.zip(workers, first), do: send(pid, {self(), ref, item, fun})
+
+    items
+    |> Stream.transform({rest, %{}}, fn {_, i}, {rest, done} ->
+      {rest, done} = wait(i, rest, done, workers, ref, fun)
+      {result, done} = Map.pop!(done, i)
+      {[unwrap(result)], {rest, done}}
+    end)
+  end
+
+  defp wait(i, rest, done, _workers, _ref, _fun) when is_map_key(done, i), do: {rest, done}
+
+  defp wait(i, rest, done, workers, ref, fun) do
+    receive do
+      {^ref, pid, j, result} ->
+        {next, rest} = Enum.split(rest, 1)
+        for item <- next, do: send(pid, {self(), ref, item, fun})
+        wait(i, rest, Map.put(done, j, result), workers, ref, fun)
+
+      {:DOWN, _, :process, pid, reason} when is_map_key(workers, pid) ->
+        exit(reason)
+    end
+  end
+
+  defp work(data) do
+    receive do
+      {from, ref, {item, i}, fun} ->
+        send(from, {ref, self(), i, caught(fn -> fun.(item, data) end)})
+    end
+
+    work(data)
+  end
+
   defp caught(fun) do
     {:done, fun.()}
   catch

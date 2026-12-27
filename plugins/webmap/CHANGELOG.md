@@ -239,6 +239,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The web map is written in about half of the time: class names are shortened
+  faster, each class of the class diagrams is prepared once, and the
+  processes that make the files no longer copy the whole map. Its files stay
+  the same.
 - The page lays out class diagrams and data models when it needs them, in a
   thread of its own, instead of the build. They look the same. A build of
   Shopizer writes its outputs in a fifth of the time, and the map is a

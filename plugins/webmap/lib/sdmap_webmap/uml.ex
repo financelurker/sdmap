@@ -143,6 +143,12 @@ defmodule SdmapWebmap.Uml do
     step = &input.progress.(&1, @steps, "steps")
     step.(0)
 
+    # The data flows need nothing of the diagrams.
+    lineage =
+      beside(input.shared, fn ->
+        SdmapWebmap.Lineage.flows(full_elements, full_links, targets)
+      end)
+
     roots = SdmapUml.diagrams(input.elements, input.links, others.full)
 
     layout = Layout.layout(roots)
@@ -177,10 +183,10 @@ defmodule SdmapWebmap.Uml do
 
     beans = beans(full_links, numbers, by_id)
     builders = SdmapUml.Prepare.builders(full_elements)
-    resolve = SdmapUml.Structure.resolver(full_elements, full_links)
+    resolve = resolver(full_elements, full_links, input.shared)
     data_models = SdmapUml.DataModel.index(full_elements, full_links)
     structure_env = {resolve, data_models, by_id}
-    structures = structures(numbers, boxes, structure_env)
+    structures = structures(numbers, boxes, structure_env, input.shared)
     used_in = used_in(numbers, by_id, resolve, structures)
     requests = SdmapUml.Requests.index(Map.values(by_id), full_links)
     elements = Map.values(by_id)
@@ -188,7 +194,7 @@ defmodule SdmapWebmap.Uml do
 
     dispatch = CallTargets.index(targets, elements)
     reached = CallTargets.reached(targets)
-    lineage = SdmapWebmap.Lineage.flows(full_elements, full_links, targets)
+    lineage = lineage.()
     variants = CallTargets.variants(targets, by_id)
 
     aspects = Activity.Aspects.index(full_links, by_id, CallTargets.object(targets, by_id))
@@ -231,7 +237,7 @@ defmodule SdmapWebmap.Uml do
       flow_boxes: MapSet.new(),
       class_flows: %{},
       builders: builders,
-      structures: Map.new(structures, fn {key, {hash, _}} -> {key, hash} end),
+      structures: Map.new(structures, fn {key, s} -> {key, s.hash} end),
       aspects: aspects,
       proceeds: proceeds,
       beans: beans,
@@ -239,7 +245,7 @@ defmodule SdmapWebmap.Uml do
       requests: requests
     }
 
-    {flows, classes} = flows(boxes, ctx, beans, full_links)
+    {flows, classes} = flows(boxes, ctx, beans, full_links, input.shared)
     with_activities = for {file, _} <- classes, into: MapSet.new(), do: file
 
     ctx = %{
@@ -275,103 +281,89 @@ defmodule SdmapWebmap.Uml do
     }
 
     step.(6)
-    shown = shown_structures(flows ++ classes, structures, structure_env, numbers)
+    shown = shown_structures(flows ++ classes, structure_env, numbers, input.shared)
     step.(7)
 
     unlisted = unlisted(others.shadows, full_links, by_id)
 
-    # The files are made on all schedulers. What they read is shared as a
-    # persistent term, so that each task does not copy it; each function
-    # of `file_list/2` takes it from there. Too large to share, it is read
-    # by one file after another in this process.
     data = %{
       ctx: ctx,
       shown: shown,
       lineage: lineage,
       used_in: used_in,
-      search: fn -> search(by_id, numbers, locations, unlisted) end
+      map: map,
+      locations: locations,
+      unlisted: unlisted
     }
 
     parts = %{
       boxes: boxes,
-      hashes: hashes,
       flows: flows,
       classes: classes,
       structures: structures,
-      elements: for(n <- element_numbers(lineage, used_in, numbers), do: {n, ctx.ids[n]})
+      elements: element_numbers(lineage, used_in, numbers)
     }
 
-    with_shared(data, fn source ->
-      make_files(
-        [
-          {@map_file, fn -> script("map", [map]) end},
-          {"uml/search.js", fn -> script("search", [shared(source).search.()]) end}
-          | file_list(source, parts)
-        ],
-        source,
-        input.progress
-      )
-    end)
+    with_data(data, input.shared, &make_files(file_list(hashes, parts), &1, input.progress))
   end
 
-  # The files of the diagrams, activities, structures and elements, sorted
-  # by path, each with the function that makes it.
-  defp file_list(source, parts) do
-    %{boxes: boxes, hashes: hashes, flows: flows, classes: classes} = parts
-
+  # Each file as its path and what `content/2` makes it from: the map, the
+  # search index, and sorted by path those of the diagrams, activities,
+  # structures and elements.
+  defp file_list(hashes, parts) do
     diagrams =
-      for {%Box{inner: inner} = box, _chain} <- boxes, inner != nil do
+      for {%Box{inner: inner} = box, _chain} <- parts.boxes, inner != nil do
         hash = hashes[box.id]
-
-        {"uml/d/#{hash}.js",
-         fn -> script("diagram", [hash, diagram(box, shared(source).ctx)]) end}
+        {"uml/d/#{hash}.js", {:diagram, hash, box}}
       end
 
-    flow_files =
-      for {id, activities} <- flows do
-        hash = hashes[id]
+    flows =
+      for {id, activities} <- parts.flows,
+          hash = hashes[id],
+          do: {"uml/f/#{hash}.js", {:flows, hash, activities}}
 
-        {"uml/f/#{hash}.js",
-         fn -> script("flows", flows_args(hash, activities, shared(source).shown)) end}
-      end
+    classes =
+      for {"c-" <> hash = file, activities} <- parts.classes,
+          do: {"uml/c/#{hash}.js", {:flows, file, activities}}
 
-    class_files =
-      for {"c-" <> hash = file, activities} <- classes do
-        {"uml/c/#{hash}.js",
-         fn -> script("flows", flows_args(file, activities, shared(source).shown)) end}
-      end
+    structures = for {_key, s} <- parts.structures, do: {"uml/s/#{s.hash}.js", {:made, s.script}}
+    elements = for n <- parts.elements, do: {"uml/e/#{n}.js", {:element, n}}
 
-    structure_files =
-      for {s_key, {hash, _found}} <- parts.structures do
-        {"uml/s/#{hash}.js", fn -> script("structure", [hash, shared(source).shown[s_key]]) end}
-      end
-
-    element_files =
-      for {n, id} <- parts.elements do
-        {"uml/e/#{n}.js",
-         fn ->
-           %{lineage: lineage, used_in: used_in, ctx: ctx} = shared(source)
-           json = element_flow(id, Map.get(lineage, id), Map.get(used_in, id, []), ctx)
-           script("element", [n, json])
-         end}
-      end
-
-    Enum.sort_by(
-      diagrams ++ flow_files ++ class_files ++ structure_files ++ element_files,
-      &elem(&1, 0)
-    )
+    [
+      {@map_file, :map},
+      {"uml/search.js", :search}
+      | Enum.sort_by(diagrams ++ flows ++ classes ++ structures ++ elements, &elem(&1, 0))
+    ]
   end
 
-  # Makes the files, each from its function, on all schedulers if what
-  # they read is shared, else in turn, reporting the files done after each
+  defp content(:map, data), do: script("map", [data.map])
+
+  defp content(:search, %{ctx: ctx} = data),
+    do: script("search", [search(ctx.by_id, ctx.numbers, data.locations, data.unlisted)])
+
+  defp content({:diagram, hash, box}, data),
+    do: script("diagram", [hash, diagram(box, data.ctx)])
+
+  defp content({:flows, name, activities}, data),
+    do: script("flows", flows_args(name, activities, data.shown))
+
+  defp content({:made, script}, _data), do: script
+
+  defp content({:element, n}, %{ctx: ctx} = data) do
+    id = ctx.ids[n]
+    flow = element_flow(id, Map.get(data.lineage, id), Map.get(data.used_in, id, []), ctx)
+    script("element", [n, flow])
+  end
+
+  # Makes the files of `file_list/2`, reporting the files done after each
   # chunk, in order.
-  defp make_files(files, source, progress) do
+  defp make_files(files, map, progress) do
     total = length(files)
     progress.(0, total, "files")
 
     files
     |> chunks()
-    |> map_chunks(source, fn chunk -> Enum.map(chunk, fn {path, make} -> {path, make.()} end) end)
+    |> map.(fn chunk, data -> for {path, from} <- chunk, do: {path, content(from, data)} end)
     |> Enum.map_reduce(0, fn made, done ->
       done = done + length(made)
       progress.(done, total, "files")
@@ -395,30 +387,35 @@ defmodule SdmapWebmap.Uml do
     if structures == %{}, do: [name, activities], else: [name, activities, structures]
   end
 
-  # Each structure that a file of its own or the effects of an activity
-  # show, as JSON by key (`nil` for a key that names none), so that each is
-  # made only once, however many files show it.
-  defp shown_structures(files, structures, env, numbers) do
+  # Each structure that the effects of an activity name, as JSON by key
+  # (`nil` for a key that names none), so that each is made only once,
+  # however many files show it.
+  defp shown_structures(files, env, numbers, shared?) do
     keys =
       files
-      |> Enum.reduce(MapSet.new(Map.keys(structures)), fn {_, activities}, acc ->
-        structure_keys(activities, acc)
-      end)
-
-    keys = Enum.sort(keys)
+      |> Enum.reduce(MapSet.new(), fn {_, activities}, acc -> structure_keys(activities, acc) end)
+      |> Enum.sort()
 
     json =
-      shared_map(keys, {structures, env, numbers}, fn key, {structures, env, numbers} ->
-        found =
-          case structures do
-            %{^key => {_hash, found}} -> found
-            _ -> key_structure(key, env)
-          end
-
-        with {s, title} <- found, do: structure_json(s, title, numbers)
+      map_once(keys, {env, numbers}, shared?, fn key, {env, numbers} ->
+        with {s, title} <- key_structure(key, env), do: structure_json(s, title, numbers)
       end)
 
     keys |> Enum.zip(json) |> Map.new()
+  end
+
+  # The resolver of structures, with what each class and data type adds to
+  # those that show it.
+  defp resolver(elements, links, shared?) do
+    resolve = SdmapUml.Structure.resolver(elements, links)
+
+    parts =
+      elements
+      |> Enum.filter(&(&1.type in ["unit", "data_type"]))
+      |> map_once(resolve, shared?, &{&1.id, SdmapUml.Structure.part(&1, &2)})
+      |> Map.new()
+
+    SdmapUml.Structure.with_parts(resolve, parts)
   end
 
   # The structure a key names, with its title: a table's data model
@@ -449,10 +446,12 @@ defmodule SdmapWebmap.Uml do
   end
 
   # The structures that the page loads from files of their own, by key,
-  # each with the name of its file (a digest of the key): those of the
-  # methods and the data models of the tables shown, and those that the
-  # contracts in the regions of beans carry (see SdmapUml.Use).
-  defp structures(numbers, boxes, env) do
+  # each as the name of its file (a digest of the key), the script in it and
+  # the elements it shows: those of the methods and the data models of the
+  # tables shown, and those that the contracts in the regions of beans carry
+  # (see SdmapUml.Use). The script is made here, as the structures are far
+  # larger than their text to hand from one process to another.
+  defp structures(numbers, boxes, env, shared?) do
     contracts =
       for {%Box{regions: %{} = regions}, _} <- boxes,
           region <- [regions.left, regions.right],
@@ -463,80 +462,55 @@ defmodule SdmapWebmap.Uml do
 
     keys = contracts ++ for({id, _} <- numbers, p <- ["method:", "table:"], do: p <> id)
 
-    for {key, found} <- Enum.zip(keys, shared_map(keys, env, &key_structure/2)),
-        found != nil,
-        into: %{},
-        do: {key, {binary_part(SdmapSpec.Id.digest(key), 0, 20), found}}
+    found =
+      map_once(keys, {env, numbers}, shared?, fn key, {env, numbers} ->
+        with {s, title} <- key_structure(key, env) do
+          hash = binary_part(SdmapSpec.Id.digest(key), 0, 20)
+
+          %{
+            hash: hash,
+            script: script("structure", [hash, structure_json(s, title, numbers)]),
+            elements: for(%{element: id} when id != nil <- s.nodes, do: id)
+          }
+        end
+      end)
+
+    for {key, s} when s != nil <- Enum.zip(keys, found), into: %{}, do: {key, s}
   end
 
-  # Each item stands alone, so they are mapped side by side, in a few long
-  # chunks (each task copies what the function needs, the whole map); the
-  # results come in the order of the list, whatever the number of
-  # schedulers.
-  defp parallel_map([], _fun), do: []
+  # Calls `fun` with a function that maps the chunks of a list with `data`:
+  # on all schedulers if the input is shared, since a process then copies
+  # what `data` adds but not the elements and links in it, which are nearly
+  # all; else one after another in this process. The results come in order.
+  defp with_data(data, true, fun), do: SdmapSdk.Parallel.with_workers(data, fun)
 
-  defp parallel_map(list, fun) do
+  defp with_data(data, false, fun),
+    do: fun.(fn chunks, f -> Stream.map(chunks, &f.(&1, data)) end)
+
+  # Starts `fun` beside this process if the input is shared; the function
+  # returned waits for its result, else makes it.
+  defp beside(true, fun) do
+    task = SdmapSdk.Parallel.async(fun)
+    fn -> SdmapSdk.Parallel.await(task) end
+  end
+
+  defp beside(false, fun), do: fun
+
+  # `fun` of each item of `list` and the data of `map` (see `with_data/3`).
+  defp map_items(list, map, fun) do
     list
     |> chunks()
-    |> SdmapSdk.Parallel.stream(&Enum.map(&1, fun))
+    |> map.(fn chunk, data -> Enum.map(chunk, &fun.(&1, data)) end)
     |> Enum.concat()
   end
 
-  # `parallel_map/2` with `shared` as a second argument, which the tasks
-  # read as a persistent term instead of copying it; too large to share,
-  # it is read by one item after another in this process.
-  defp shared_map(list, shared, fun), do: with_shared(shared, &map_shared(list, &1, fun))
-
-  # `fun` of each item of `list` and the data of `source`: on all
-  # schedulers if it is shared, else one item after another.
-  defp map_shared(list, {:persistent, _} = source, fun),
-    do: parallel_map(list, &fun.(&1, shared(source)))
-
-  defp map_shared(list, {:own, data}, fun), do: Enum.map(list, &fun.(&1, data))
-
-  # Calls `fun` with the source of `data`: `{:persistent, key}` if it is
-  # shared as a persistent term for the call, else `{:own, data}`. It is
-  # shared if it fits into the VM's literal area (whose size the release
-  # sets), leaving room for what is shared while it is; a term that does
-  # not fit would abort the VM.
-  defp with_shared(data, fun) do
-    sizes = literal_area()
-
-    if :erts_debug.flat_size(data) * :erlang.system_info(:wordsize) <=
-         div(sizes[:total] - sizes[:used], 2) do
-      key = {__MODULE__, make_ref()}
-      :persistent_term.put(key, data)
-
-      try do
-        fun.({:persistent, key})
-      after
-        :persistent_term.erase(key)
-      end
-    else
-      fun.({:own, data})
-    end
-  end
-
-  defp literal_area do
-    with {:literal_mmap, literal} <-
-           List.keyfind(:erlang.system_info({:allocator, :erts_mmap}), :literal_mmap, 0),
-         {:supercarrier, carrier} <- List.keyfind(literal, :supercarrier, 0),
-         {:sizes, sizes} <- List.keyfind(carrier, :sizes, 0) do
-      sizes
-    else
-      _ -> [total: 0, used: 0]
-    end
-  end
-
-  defp shared({:persistent, key}), do: :persistent_term.get(key)
-  defp shared({:own, data}), do: data
-
-  # The chunks mapped on all schedulers if their data is shared, else in
-  # turn; in order either way.
-  defp map_chunks(chunks, {:persistent, _}, fun), do: SdmapSdk.Parallel.stream(chunks, fun)
-  defp map_chunks(chunks, {:own, _}, fun), do: Stream.map(chunks, fun)
+  # `map_items/3` with data for this one list.
+  defp map_once(list, data, shared?, fun),
+    do: with_data(data, shared?, &map_items(list, &1, fun))
 
   # About four chunks for each scheduler.
+  defp chunks([]), do: []
+
   defp chunks(list) do
     workers = System.schedulers_online()
     Enum.chunk_every(list, max(div(length(list) + 4 * workers - 1, 4 * workers), 1))
@@ -651,7 +625,7 @@ defmodule SdmapWebmap.Uml do
   # methods that are no behaviours but that code outside the bean calls.
   # Beans without any are left out. And the activities of the methods of
   # classes that are no beans that they reach, by the file of each class.
-  defp flows(boxes, ctx, beans, full_links) do
+  defp flows(boxes, ctx, beans, full_links, shared?) do
     behaviours =
       for {%Box{behaviours: %{items: items}}, _} <- boxes,
           item <- items,
@@ -710,12 +684,11 @@ defmodule SdmapWebmap.Uml do
         {box.id, items, extra, own}
       end
 
-    # The activities of the beans, then those of the classes they reach,
-    # read `env` and `ctx` as one shared term.
-    with_shared({env, ctx}, fn source ->
+    # The activities of the beans, then those of the classes they reach.
+    with_data({env, ctx}, shared?, fn map ->
       found =
         with_activities
-        |> map_shared(source, fn {id, items, extra, own}, {env, ctx} ->
+        |> map_items(map, fn {id, items, extra, own}, {env, ctx} ->
           {activities, outside} = activities(items, extra, own, env, ctx)
           {id, activities, outside}
         end)
@@ -728,17 +701,15 @@ defmodule SdmapWebmap.Uml do
         |> Enum.uniq_by(& &1.id)
         |> Enum.sort_by(& &1.id)
 
-      classes = Activity.classes(outside, env, class_mapper(source))
+      classes = Activity.classes(outside, env, class_mapper(map))
 
       {Enum.map(found, fn {id, activities, _} -> {id, activities} end), Enum.sort(classes)}
     end)
   end
 
-  # Builds the methods of classes for `Activity.classes/3` with the
-  # environment of `source` (see `flows/4`).
-  defp class_mapper(source) do
-    fn methods, fun -> map_shared(methods, source, fn m, {env, _ctx} -> fun.(m, env) end) end
-  end
+  # Builds the methods of classes for `Activity.classes/3` (see `flows/5`).
+  defp class_mapper(map),
+    do: fn methods, fun -> map_items(methods, map, fn m, {env, _ctx} -> fun.(m, env) end) end
 
   # The methods with a control flow of the classes that no bean
   # represents, other than synthetic ones (a lambda's body opens from the
@@ -2190,10 +2161,10 @@ defmodule SdmapWebmap.Uml do
   # data types, sorted.
   defp used_in(numbers, by_id, resolve, structures) do
     of_methods =
-      for {"method:" <> method, {_, {s, _title}}} <- structures,
-          node <- s.nodes,
-          node.element != nil and node.element != method,
-          do: {node.element, method}
+      for {"method:" <> method, s} <- structures,
+          element <- s.elements,
+          element != method,
+          do: {element, method}
 
     of_types =
       for {id, _} <- numbers,

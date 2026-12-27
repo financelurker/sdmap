@@ -71,6 +71,11 @@ defmodule SdmapSdk.Output do
     SDK and to outputs: only SDMap's library `sdmap_reach` reads it. It is
     `nil` from a core that does not give it.
 
+    `shared` says that the elements, links and call targets are held where
+    any process reads them without a copy of its own, so that an output can
+    spread its work over processes cheaply. The result MUST NOT depend on
+    it.
+
     `progress` is a function the output MAY call to say how far it has
     got, with the rules of `progress` in `SdmapSdk.Analyzer.Input`: the items
     done, their total and their unit (such as `"files"`); the result MUST
@@ -87,6 +92,7 @@ defmodule SdmapSdk.Output do
       inferencers: nil,
       inferences: [],
       views: [],
+      shared: false,
       progress: &SdmapSdk.Analyzer.no_progress/3
     ]
 
@@ -117,6 +123,7 @@ defmodule SdmapSdk.Output do
             inferencers: [%{type: String.t(), version: String.t(), status: :ran | :failed}] | nil,
             inferences: [SdmapSdk.Inference.t()],
             views: [view()],
+            shared: boolean(),
             progress: SdmapSdk.Analyzer.progress()
           }
   end

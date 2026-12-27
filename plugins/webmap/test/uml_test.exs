@@ -49,10 +49,16 @@ defmodule SdmapWebmap.UmlTest do
     }
   end
 
+  # The files are the same whether one process makes them or several.
   defp files(input) do
-    input
-    |> SdmapWebmap.Uml.files()
-    |> Enum.map(fn {path, content} -> {path, IO.iodata_to_binary(content)} end)
+    [files, same] =
+      for shared <- [false, true] do
+        for {path, content} <- SdmapWebmap.Uml.files(%{input | shared: shared}),
+            do: {path, IO.iodata_to_binary(content)}
+      end
+
+    assert files == same
+    files
   end
 
   # Each file calls one function of SDMAP_UML with JSON arguments.

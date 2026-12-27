@@ -420,6 +420,9 @@ defmodule SdmapCli.Diagram do
 
         {:container, name} ->
           Index.containers(index)[name]
+
+        {:part, _id} ->
+          nil
       end,
       element: &Index.element(index, &1)
     }

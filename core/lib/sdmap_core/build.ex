@@ -1357,8 +1357,8 @@ defmodule SdmapCore.Build do
   defp prepare_output(output, config, plugins, shared, use_cache, progress) do
     built =
       case shared do
-        {:shared, key} -> :persistent_term.get(key)
-        {:own, built} -> built
+        {:shared, key} -> Map.put(:persistent_term.get(key), :shared, true)
+        {:own, built} -> Map.put(built, :shared, false)
       end
 
     module = Map.fetch!(plugins.outputs, output.type)
@@ -1488,6 +1488,7 @@ defmodule SdmapCore.Build do
 
     %SdmapSdk.Output.Input{
       name: config.name,
+      shared: built.shared,
       sources:
         for s <- map["sources"] do
           %{

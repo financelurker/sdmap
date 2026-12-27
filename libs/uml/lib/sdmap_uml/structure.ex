@@ -114,17 +114,27 @@ defmodule SdmapUml.Structure do
         }
 
   @typedoc """
+  The box of a class or data type, and each element it refers to with the
+  edge to it, still without its start.
+  """
+  @type part :: {Node.t(), [{Element.t(), map()}]}
+
+  @typedoc """
   How a structure reads the map: `{:key, key}` gives the element with that
   key (a Java class by its binary name, a `data_type` by its technology
   and the `ref` of a field, such as `grpc <full name>` or
   `json_schema <$id>#/$defs/line`), `{:represented, id}` the `data_type`
   that represents the class with that id, `{:container, name}` what the generic
   type `name` holds, an entry of an attribute `containers`; `nil` where
-  there is none.
+  there is none. `{:part, id}` gives what the class or data type with that
+  id adds to a structure, if the resolver knows it (see `with_parts/2`).
   """
   @type resolver ::
-          ({:key, String.t()} | {:represented, String.t()} | {:container, String.t()} ->
-             Element.t() | map() | nil)
+          ({:key, String.t()}
+           | {:represented, String.t()}
+           | {:container, String.t()}
+           | {:part, String.t()} ->
+             Element.t() | map() | part() | nil)
 
   @doc """
   The text of a member line, as the boxes show it: `name: Type`, an enum
@@ -167,6 +177,27 @@ defmodule SdmapUml.Structure do
       {:key, key} -> by_key[key]
       {:container, name} -> containers[name]
       {:represented, id} -> represented[id]
+      {:part, _id} -> nil
+    end
+  end
+
+  @doc """
+  What a class or data type adds to every structure it is in: its box and
+  what it refers to. See `with_parts/2`.
+  """
+  @spec part(Element.t(), resolver()) :: part()
+  def part(element, resolve), do: {box(element), element |> refs() |> targets(resolve)}
+
+  @doc """
+  The resolver that also knows parts, by the id of their element, so that
+  many structures share them: `of/2` makes those it does not know anew for
+  each structure.
+  """
+  @spec with_parts(resolver(), %{String.t() => part()}) :: resolver()
+  def with_parts(resolve, parts) do
+    fn
+      {:part, id} -> parts[id]
+      query -> resolve.(query)
     end
   end
 
@@ -177,34 +208,32 @@ defmodule SdmapUml.Structure do
   """
   @spec of(Element.t(), resolver()) :: t() | nil
   def of(%Element{type: "function"} = method, resolve) do
-    root = method_node(method)
-    refs = method_refs(method)
-
-    if Enum.any?(refs, &(target(&1.type, resolve) != nil)),
-      do: expand(root, refs, resolve),
-      else: nil
+    case method |> method_refs() |> targets(resolve) do
+      [] -> nil
+      targets -> expand({method_node(method), targets}, resolve)
+    end
   end
 
-  def of(%Element{type: type} = element, resolve) when type in ["unit", "data_type"] do
-    element = shown(element, resolve)
-    expand(box(element), refs(element), resolve)
-  end
+  def of(%Element{type: type} = element, resolve) when type in ["unit", "data_type"],
+    do: element |> shown(resolve) |> known_part(resolve) |> expand(resolve)
 
   def of(_element, _resolve), do: nil
+
+  defp known_part(element, resolve),
+    do: resolve.({:part, element.id}) || part(element, resolve)
 
   ## Traversal
 
   # Breadth first from the root: each box once, in the order reached.
-  defp expand(root, refs, resolve) do
+  defp expand({root, _targets} = part, resolve) do
     state = %{
       nodes: [root],
       seen: MapSet.new([root.id]),
       edges: [],
       omitted: MapSet.new(),
-      queue: :queue.new()
+      queue: :queue.from_list([part])
     }
 
-    state = follow(refs, root.id, state, resolve)
     state = drain(state, resolve)
 
     %__MODULE__{
@@ -220,48 +249,31 @@ defmodule SdmapUml.Structure do
       {:empty, _} ->
         state
 
-      {{:value, element}, queue} ->
-        state = follow(refs(element), element.id, %{state | queue: queue}, resolve)
-        drain(state, resolve)
+      {{:value, {box, targets}}, queue} ->
+        targets
+        |> Enum.reduce(%{state | queue: queue}, &follow(&1, box.id, &2, resolve))
+        |> drain(resolve)
     end
   end
 
-  defp follow(refs, from, state, resolve) do
-    Enum.reduce(refs, state, fn ref, state ->
-      case target(ref.type, resolve) do
-        nil -> state
-        {element, multiplicity} -> edge(state, from, element, ref, multiplicity)
-      end
-    end)
+  defp follow({element, edge}, from, state, resolve) do
+    case visit(state, element, resolve) do
+      {state, true} -> %{state | edges: [Map.put(edge, :from, from) | state.edges]}
+      {state, false} -> state
+    end
   end
 
-  defp edge(state, from, element, ref, multiplicity) do
-    {state, added?} = visit(state, element)
+  defp targets(refs, resolve) do
+    for ref <- refs, {element, multiplicity} <- [target(ref.type, resolve)] do
+      multiplicity =
+        if ref.kind == :association, do: combine(ref.multiplicity, multiplicity)
 
-    if added? do
-      edge =
-        case ref.kind do
-          :generalization ->
-            %{from: from, to: element.id, kind: :generalization, role: nil, multiplicity: nil}
-
-          :association ->
-            %{
-              from: from,
-              to: element.id,
-              kind: :association,
-              role: ref.role,
-              multiplicity: combine(ref.multiplicity, multiplicity)
-            }
-        end
-
-      %{state | edges: [edge | state.edges]}
-    else
-      state
+      {element, %{to: element.id, kind: ref.kind, role: ref.role, multiplicity: multiplicity}}
     end
   end
 
   # Adds the element's box if there is room; whether it is (now) a box.
-  defp visit(state, element) do
+  defp visit(state, element, resolve) do
     cond do
       MapSet.member?(state.seen, element.id) ->
         {state, true}
@@ -270,11 +282,13 @@ defmodule SdmapUml.Structure do
         {%{state | omitted: MapSet.put(state.omitted, element.id)}, false}
 
       true ->
+        {box, _targets} = part = known_part(element, resolve)
+
         {%{
            state
-           | nodes: [box(element) | state.nodes],
+           | nodes: [box | state.nodes],
              seen: MapSet.put(state.seen, element.id),
-             queue: :queue.in(element, state.queue)
+             queue: :queue.in(part, state.queue)
          }, true}
     end
   end
