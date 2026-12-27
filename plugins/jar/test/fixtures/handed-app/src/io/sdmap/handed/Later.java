@@ -102,6 +102,25 @@ class Later {
     all.add(future);
   }
 
+  private final CompletableFuture<String> neverDone = new CompletableFuture<>();
+  private final CompletableFuture<String> doneLater = new CompletableFuture<>();
+
+  void openField() {
+    neverDone.thenApply(text -> text + "a").thenAccept(text -> work());
+    neverDone.isDone();
+  }
+
+  void doneField() {
+    CompletableFuture<String> future = doneLater;
+    future.thenRun(() -> work());
+  }
+
+  void finish() {
+    CompletableFuture<String> future = doneLater;
+    future.isDone();
+    future.complete("a");
+  }
+
   private CompletableFuture<String> pending() {
     return new CompletableFuture<>();
   }

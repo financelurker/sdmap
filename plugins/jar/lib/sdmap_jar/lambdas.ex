@@ -524,6 +524,10 @@ defmodule SdmapJar.Lambdas do
     do: Enum.all?(at, &(Later.only_on(key, &1) == :result)) and pending?(node["on"], ctx)
 
   defp pending?(%{"node" => i}, ctx), do: MapSet.member?(ctx.pending, i)
+
+  defp pending?(%{"field" => name}, ctx),
+    do: Unread.all?(ctx.fields.pending, ctx.classes_of, name)
+
   defp pending?(_value, _ctx), do: false
 
   # Adds node `i` if it gives such a future. The nodes before it are known.
