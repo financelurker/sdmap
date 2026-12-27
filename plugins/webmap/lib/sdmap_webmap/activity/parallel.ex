@@ -468,9 +468,8 @@ defmodule SdmapWebmap.Activity.Parallel do
     end
   end
 
-  @doc "The graph without node `i`: what leads to it leads to what it leads to."
-  @spec bypass(graph(), number()) :: graph()
-  def bypass(graph, i) do
+  # The graph without node `i`: what leads to it leads to what it leads to.
+  defp bypass(graph, i) do
     ins = for {f, ^i, g} <- graph.edges, f != i, do: {f, g}
     outs = for {^i, t, _} <- graph.edges, t != i, do: t
     rest = for {f, t, _} = e <- graph.edges, f != i and t != i, do: e

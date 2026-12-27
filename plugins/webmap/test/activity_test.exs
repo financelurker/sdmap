@@ -2811,6 +2811,37 @@ defmodule SdmapWebmap.ActivityTest do
     assert count.(200) / count.(100) < 2.5
   end
 
+  test "a field read before another is written belongs to the step after both" do
+    write = %{"kind" => "write", "class" => "com.x.Svc", "field" => "count", "line" => 2}
+
+    flow =
+      straight([%{write | "kind" => "read", "line" => 1}, write, call("com.x.Repo#save()V", 3)])
+
+    assert [_, ["object", _, "count : int", _, _, _, "out"], save, _] =
+             Activity.build(method(flow), env(), 10)["nodes"]
+
+    assert ["count : int"] = Enum.at(save, 4)
+  end
+
+  test "taking fields and what the source does not say out of the flow grows with the method" do
+    read = %{"kind" => "read", "class" => "com.x.Svc", "field" => "count", "line" => 1}
+    save = call("com.x.Repo#save()V", 1)
+
+    for nodes <- [&List.duplicate(read, &1), &Enum.flat_map(1..&1, fn _ -> [read, save] end)],
+        left_out <- [[], [1]] do
+      count = fn n ->
+        flow = straight(nodes.(n) ++ [save])
+        last = length(flow["nodes"]) - 1
+        region = %{"nodes" => Enum.to_list(1..(last - 2)), "handler" => last - 1}
+        attributes = %{"steps" => [%{"kind" => "mechanics", "nodes" => left_out}]}
+        method = method(%{flow | "regions" => [region]}, attributes)
+        calls(Activity, fn -> Activity.build(method, env(), 10) end)
+      end
+
+      assert count.(200) / count.(100) < 2.5
+    end
+  end
+
   # How often functions of `module` are called while `fun` runs.
   defp calls(module, fun) do
     :erlang.trace_pattern({module, :_, :_}, true, [:local, :call_count])

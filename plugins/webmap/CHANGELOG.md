@@ -366,6 +366,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The time to prepare an activity grows linearly with the fields that a method
+  reads and writes, no longer with their square or cube.
 - The frame of an aspect on an inherited method is there only for calls on
   objects it holds for, as possible where their class is not known, and
   names these classes (`on objects of …`).
