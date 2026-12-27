@@ -144,7 +144,7 @@ defmodule SdmapSpring.Aspects do
   alias SdmapJavaFlow.Constraints
   alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
   alias SdmapSdk.Aspect.Index
-  alias SdmapSpring.{AnnotationCode, Beans, Data, Java, Proxied, Recovery, XmlAop}
+  alias SdmapSpring.{AnnotationCode, Beans, Data, Java, Proxied, XmlAop}
   alias SdmapSpringConfig.Values, as: ConfigValues
 
   @spring_tx "org.springframework.transaction.annotation.Transactional"
@@ -1236,8 +1236,8 @@ defmodule SdmapSpring.Aspects do
   # The recovery methods: the one named, else the class's `@Recover`
   # methods, of which those that fit the method may run after its failure.
   defp recover(java, class, method, settings) do
-    case Recovery.methods(java, class) do
-      [] ->
+    case java.recoveries[class.key] do
+      nil ->
         settings
 
       methods ->
@@ -1426,7 +1426,10 @@ defmodule SdmapSpring.Aspects do
     before =
       for {check, sure?} <- found.before do
         run = call({:method, check.key}, "before", nil, 1, not sure?)
-        if Constraints.rejects?(check), do: Map.put(run, :proceeds, "never"), else: run
+
+        if Constraints.rejects?(java.constraints, check),
+          do: Map.put(run, :proceeds, "never"),
+          else: run
       end
 
     Enum.sort(

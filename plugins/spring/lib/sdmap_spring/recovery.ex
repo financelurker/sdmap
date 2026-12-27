@@ -31,39 +31,66 @@ defmodule SdmapSpring.Recovery do
   @unchecked ["java.lang.RuntimeException", "java.lang.Error"]
   @primitive ~w(boolean byte char double float int long short void)
 
-  @doc "The `@Recover` methods of a class and its super classes."
-  @spec methods(Java.t(), Element.t()) :: [Element.t()]
-  def methods(java, class) do
-    for type <- Java.super_classes(java, class),
-        m <- Java.methods(java, type),
-        Java.find(java, Java.annotations(m), @recover) != [],
-        uniq: true,
-        do: m
+  @typedoc "The `@Recover` methods of a class and its super classes, by its key."
+  @type index :: %{String.t() => [Element.t()]}
+
+  @doc "Reads the `@Recover` methods of all types; a type without any is left out."
+  @spec index(Java.t()) :: index()
+  def index(java) do
+    own =
+      for {key, type} <- java.types,
+          methods = Enum.filter(Java.methods(java, type), &recover?(java, &1)),
+          methods != [],
+          into: %{},
+          do: {key, methods}
+
+    for {key, type} <- java.types,
+        own != %{},
+        methods = Enum.flat_map(Java.super_classes(java, type), &(own[&1.key] || [])),
+        methods != [],
+        into: %{},
+        do: {key, Enum.uniq(methods)}
   end
+
+  defp recover?(java, method), do: Java.find(java, Java.annotations(method), @recover) != []
+
+  @doc """
+  The exceptions that the methods of each class with `@Recover` methods
+  declare, by its key and their signature. `read` gives the bytes of a class.
+  """
+  @spec thrown(Java.t(), (Element.t() -> {:ok, binary()} | term())) :: thrown()
+  def thrown(java, read) do
+    for {key, _methods} <- java.recoveries, {:ok, bytes} <- [read.(java.types[key])], into: %{} do
+      {key, ClassFile.throws(bytes)}
+    end
+  end
+
+  @typedoc "What `thrown/2` gives."
+  @type thrown :: %{String.t() => %{String.t() => [String.t()]}}
 
   @doc """
   Those that may run after a failure of `method`, by their key; with
-  `name`, only those with this name. `read` gives the bytes of a class.
+  `name`, only those with this name. `thrown` is that of `thrown/2`.
   """
   @spec of(
           Java.t(),
           Types.t(),
-          (Element.t() -> {:ok, binary()} | term()),
+          thrown(),
           Element.t(),
           String.t() | nil
         ) ::
           [Element.t()]
-  def of(java, types, read, method, name) do
+  def of(java, types, thrown, method, name) do
     returns = method.attributes["returns"]
     class = Java.owner(java, method)
 
     fitting =
-      for m <- methods(java, class),
+      for m <- java.recoveries[class.key] || [],
           name == nil or Java.method_name(m) == name,
           related?(types, m.attributes["returns"], returns),
           {exception, parameters} = taken(types, m, method),
           takes?(types, parameters, method.attributes["parameters"] || []),
-          exception == nil or thrown?(java, types, read, class, method, exception),
+          exception == nil or thrown?(java, types, thrown, class, method, exception),
           do: m
 
     exact = Enum.filter(fitting, &(&1.attributes["returns"] == returns))
@@ -102,23 +129,16 @@ defmodule SdmapSpring.Recovery do
   end
 
   # Whether the method may fail with the exception or one below it.
-  defp thrown?(java, types, read, class, method, exception) do
+  defp thrown?(java, types, thrown, class, method, exception) do
+    declared = thrown[class.key][Java.signature(method)] || []
     above = supertypes(types, exception)
 
     cond do
       not complete?(types, exception) -> true
       Enum.any?(@unchecked, &(&1 in above or exception in supertypes(types, &1))) -> true
       Java.has?(java, Java.annotations(class), "kotlin.Metadata") -> true
-      true -> Enum.any?(declared(read, class, method), &related?(types, &1, exception))
+      true -> Enum.any?(declared, &related?(types, &1, exception))
     end
-  end
-
-  defp declared(read, class, method) do
-    with {:ok, bytes} <- read.(class),
-         %{} = throws <- ClassFile.throws(bytes),
-         [_ | _] = declared <- throws[Java.signature(method)],
-         do: declared,
-         else: (_ -> [])
   end
 
   defp supertypes(types, name), do: (Types.get(types, name) || %{supertypes: []}).supertypes

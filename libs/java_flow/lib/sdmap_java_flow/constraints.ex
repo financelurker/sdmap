@@ -54,6 +54,7 @@ defmodule SdmapJavaFlow.Constraints do
             java: Classes.t(),
             types: Types.t() | nil,
             validators: %{String.t() => [[Element.t()]]},
+            rejecting: MapSet.t(String.t()),
             own: %{String.t() => [rule()]},
             behind: %{String.t() => [rule()]}
           }
@@ -64,7 +65,18 @@ defmodule SdmapJavaFlow.Constraints do
   @doc "Reads the rules of all types."
   @spec index(Classes.t()) :: t()
   def index(java) do
-    index = %{java: java, types: nil, validators: validators(java), own: %{}, behind: %{}}
+    validators = validators(java)
+    checks = for {_, several} <- validators, m <- Enum.concat(several), do: m
+    rejecting = for m <- Enum.uniq(checks), rejects?(m), into: MapSet.new(), do: m.key
+
+    index = %{
+      java: java,
+      types: nil,
+      validators: validators,
+      rejecting: rejecting,
+      own: %{},
+      behind: %{}
+    }
 
     if index.validators == %{} do
       index
@@ -137,8 +149,10 @@ defmodule SdmapJavaFlow.Constraints do
   end
 
   @doc "Whether a check never lets a value pass: each way through it ends with `false`."
-  @spec rejects?(Element.t()) :: boolean()
-  def rejects?(check) do
+  @spec rejects?(t(), Element.t()) :: boolean()
+  def rejects?(index, check), do: check.key in index.rejecting
+
+  defp rejects?(check) do
     returns =
       for %{"kind" => "return"} = n <- get_in(check.attributes, ["control_flow", "nodes"]) || [],
           do: n["value"]

@@ -66,7 +66,8 @@ defmodule SdmapSpring.Java do
     xml_aop: [],
     prefix: "",
     switches: %{},
-    constraints: nil
+    constraints: nil,
+    recoveries: %{}
   ]
 
   @typedoc """
@@ -90,6 +91,7 @@ defmodule SdmapSpring.Java do
     (see `SdmapSpring.Aspects.switches/3`)
   * `constraints`: the validation rules of its types, for
     `SdmapSpring.Aspects` and `SdmapSpring.WebAspects`
+  * `recoveries`: the `@Recover` methods of its types, by class
   """
   @type t :: %__MODULE__{
           artifact: Element.t(),
@@ -103,7 +105,8 @@ defmodule SdmapSpring.Java do
           xml_aop: [SdmapSpring.XmlAop.found()],
           prefix: String.t(),
           switches: %{atom() => SdmapSpring.Aspects.reach() | nil},
-          constraints: Constraints.t() | nil
+          constraints: Constraints.t() | nil,
+          recoveries: SdmapSpring.Recovery.index()
         }
 
   @doc """
@@ -140,7 +143,7 @@ defmodule SdmapSpring.Java do
       |> Enum.group_by(& &1.parent)
       |> Map.new(fn {parent, methods} -> {parent, Enum.sort_by(methods, & &1.key)} end)
 
-    %__MODULE__{
+    java = %__MODULE__{
       artifact: artifact,
       classes: classes,
       types: Map.merge(other_classes, known),
@@ -148,6 +151,8 @@ defmodule SdmapSpring.Java do
       methods_of: methods_of,
       by_id: Map.new(own, &{&1.id, &1})
     }
+
+    %{java | recoveries: SdmapSpring.Recovery.index(java)}
   end
 
   # Elements of other sources below the artifact that carry the attribute

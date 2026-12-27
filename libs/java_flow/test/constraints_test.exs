@@ -210,14 +210,20 @@ defmodule SdmapJavaFlow.ConstraintsTest do
   end
 
   test "a check that never lets a value pass" do
-    check = fn values ->
+    rejects? = fn values ->
       nodes = for v <- values, do: %{"kind" => "return", "value" => v}
-      method("Check", "isValid", [@string, "Context"], %{"control_flow" => %{"nodes" => nodes}})
+      flow = %{"control_flow" => %{"nodes" => nodes}}
+      check = method("Check", "isValid", [@string, "Context"], flow)
+      validated = a("jakarta.validation.Constraint", %{"validatedBy" => [%{"class" => "Check"}]})
+
+      [class("Check"), check, class("Ok", %{"annotations" => [validated]})]
+      |> index()
+      |> Constraints.rejects?(check)
     end
 
-    assert Constraints.rejects?(check.([%{"constant" => "0"}, %{"constant" => "0"}]))
-    refute Constraints.rejects?(check.([%{"constant" => "0"}, %{"constant" => "1"}]))
-    refute Constraints.rejects?(check.([%{"parameter" => 0}]))
-    refute Constraints.rejects?(check.([]))
+    assert rejects?.([%{"constant" => "0"}, %{"constant" => "0"}])
+    refute rejects?.([%{"constant" => "0"}, %{"constant" => "1"}])
+    refute rejects?.([%{"parameter" => 0}])
+    refute rejects?.([])
   end
 end
