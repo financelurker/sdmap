@@ -948,6 +948,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A Kafka send of a `Message` goes to the topic of its header `kafka_topic`,
+  else to the default topic, and one of a `ProducerRecord` to the topic of
+  the record, also where another method makes them. Before, it went to the
+  first text of the statement, such as the payload. One whose topic the code
+  does not say gets the warning `unresolved_channel`.
 - A handler interceptor whose `preHandle` always returns `false` has
   `proceeds: never`: the handler behind it never runs.
 - An aspect that `META-INF/aop.xml` names no longer gets the warning that

@@ -206,6 +206,8 @@ defmodule SdmapJavaArchive.TextFlow do
   defp object({:array, a}, {:array, b}, one),
     do: {:array, Map.merge(a, b, fn _, x, y -> one.(x, y) end)}
 
+  defp object({:map, a}, {:map, b}, _one), do: {:map, one_of(a, b)}
+
   defp object(_a, b, _one), do: b
 
   defp either(same, same, _heap_a, _heap_b), do: same

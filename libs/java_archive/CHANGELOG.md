@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The texts of calls (`SdmapJavaArchive.Addresses`, `TextFlow`) have the topic
+  that a Kafka `ProducerRecord` or a Spring `Message` names, by the header
+  `kafka_topic` of `MessageBuilder`, `Map.of` or a `HashMap`.
 - More decisions of a control flow have a `condition`: comparisons with
   `double` and `float` numbers, elements of arrays (`counts[i] > 3`), `i++`
   and `i--`, shifts, conversions (`(int) l > i`), a value that the condition
