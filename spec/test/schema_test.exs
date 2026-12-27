@@ -49,6 +49,24 @@ defmodule SdmapSpec.SchemaTest do
     assert Schema.validate(schema, "x") == {:error, [{"", "must be of type integer"}]}
   end
 
+  test "checks many values against a schema read once, and says where they fail" do
+    tree = %{
+      "type" => "object",
+      "additionalProperties" => %{"type" => "array", "items" => %{"$ref" => "#/$defs/tree"}}
+    }
+
+    checker = Schema.compile(%{"$ref" => "#/$defs/tree", "$defs" => %{"tree" => tree}})
+
+    assert Schema.check(checker, %{"a" => [%{}, %{"b" => []}]}) == :ok
+
+    assert Schema.check(checker, %{"a/b" => [%{}, %{"c~" => [%{"d" => [1]}]}], "e" => 2}) ==
+             {:error,
+              [
+                {"/a~1b/1/c~0/0/d/0", "must be of type object"},
+                {"/e", "must be of type array"}
+              ]}
+  end
+
   test "counts code points, not bytes" do
     assert Schema.validate(%{"minLength" => 2}, "ü") ==
              {:error, [{"", "must have at least 2 characters"}]}

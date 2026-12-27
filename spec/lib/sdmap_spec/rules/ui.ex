@@ -15,6 +15,7 @@ defmodule SdmapSpec.Rules.Ui do
   @structure ~w(screen area ui_element)
   @offerers ~w(screen area ui_element function)
   @states ~w(screen area)
+  @links ~w(offers includes leads_to presents carries)
   @data_holders ~w(unit data_type)
 
   @doc """
@@ -24,7 +25,9 @@ defmodule SdmapSpec.Rules.Ui do
   @spec errors([map()], [map()]) :: [SdmapSpec.error()]
   def errors(elements, links) do
     by_id = Map.new(elements, &{&1["id"], &1})
-    indexed_links = Enum.with_index(links)
+
+    indexed_links =
+      for {%{"type" => type}, _} = link <- Enum.with_index(links), type in @links, do: link
 
     link_errors(indexed_links, by_id) ++
       includes_cycle_errors(indexed_links, by_id) ++
@@ -78,8 +81,6 @@ defmodule SdmapSpec.Rules.Ui do
 
   defp link_error(%{"type" => "carries", "attributes" => attributes}, from, to, path),
     do: carries_error(from["type"], to["type"], attributes, path)
-
-  defp link_error(_link, _from, _to, _path), do: []
 
   defp carries_error("operation", "data_type", attributes, path) do
     if Map.has_key?(attributes, "role"),

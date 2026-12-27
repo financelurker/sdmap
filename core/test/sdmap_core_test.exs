@@ -418,6 +418,30 @@ defmodule SdmapCoreTest do
     end
   end
 
+  test "a map that breaks its schema fails the build and says where", %{tmp_dir: dir} do
+    plugins = plugins() ++ [SdmapCore.Test.Flows, SdmapCore.Test.MoreSteps]
+
+    config = fn nodes ->
+      write_config(dir, %{
+        "analyzers" => [
+          %{"type" => "fake"},
+          %{"type" => "flows"},
+          %{"type" => "more_steps", "options" => %{"nodes" => nodes}}
+        ]
+      })
+    end
+
+    {:ok, _} = SdmapCore.acquire(config.([1, 2]), plugins, now: now())
+    {:ok, report} = SdmapCore.build(config.([1, 2]), plugins)
+    at = Enum.find_index(report.map["elements"], &(&1["type"] == "function"))
+
+    error = assert_raise RuntimeError, fn -> SdmapCore.build(config.([-1]), plugins) end
+    assert error.message =~ "violates the specification"
+
+    assert error.message =~
+             ~r|"/elements/#{at}/attributes/steps/\d/nodes/0", "must be at least 0"|
+  end
+
   test "enrichments add containers; what contradicts them is left out; an entity stays one", %{
     tmp_dir: dir
   } do
