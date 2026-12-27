@@ -131,30 +131,64 @@ defmodule SdmapCli.Diagram.Abstract do
   # Code that runs after a step joins the step before it; other code waits
   # for the step after it.
   defp intercepting({%{link: link}, _} = code, {[{last, uses, round} | rest] = acc, []}) do
-    if Aspects.before?(link),
+    if before?(link),
       do: {acc, [code]},
       else: {[{last, uses, [code | round]} | rest], []}
   end
 
   defp intercepting(code, {acc, pending}), do: {acc, [code | pending]}
 
+  # What runs round code is where that code is (`SdmapCore.Query.Aspects`).
+  defp before?(%{attributes: %{"round" => [_code, behind?]}}), do: not behind?
+  defp before?(link), do: Aspects.before?(link)
+
   defp frames([]), do: []
 
   defp frames(intercepting) do
     below = Map.new(intercepting, fn {step, below} -> {step.link, below} end)
 
-    intercepting
-    |> Enum.map(fn {%{element: code, link: link} = step, _} ->
-      class = Map.get(step, :shown)
-      by_id = if class, do: %{code.id => code, code.parent => class}, else: %{code.id => code}
-      Aspects.entry(link, by_id)
-    end)
+    by_id =
+      for {%{element: code} = step, _} <- intercepting, reduce: %{} do
+        by_id ->
+          class = Map.get(step, :shown, code)
+          by_id = Map.put(by_id, code.id, code)
+          if class.id == code.id, do: by_id, else: Map.put(by_id, code.parent, class)
+      end
+
+    # What runs round each code, by its id; round the step itself, by nil.
+    round =
+      Enum.group_by(
+        intercepting,
+        fn {%{link: link}, _} -> with [code, _] <- link.attributes["round"], do: code end,
+        fn {%{link: link}, _} -> link end
+      )
+
+    round |> Map.get(nil, []) |> Enum.map(&entry(&1, round, by_id)) |> frames(below)
+  end
+
+  defp entry(link, round, by_id), do: link |> nested(round) |> Aspects.entry(by_id)
+
+  # Two that intercept each other stand round each other once.
+  defp nested(%{from: code} = link, round) do
+    {here, round} = Map.pop(round, code, [])
+    {link, Enum.map(here, &nested(&1, round))}
+  end
+
+  defp frames(entries, below) do
+    entries
     |> Aspects.frames()
-    |> Enum.map(fn %{json: [name, _, detail], entries: entries} ->
-      {before, later} = Enum.split_with(entries, &Aspects.before?(&1.link))
-      uses = fn entries -> Enum.flat_map(entries, &below[&1.link]) end
+    |> Enum.map(fn %{json: [name, _, detail]} = frame ->
+      {before, later} = Aspects.code(frame)
+      uses = fn entries -> Enum.flat_map(entries, &uses_of(&1, below)) end
       %{note: name <> " " <> detail, before: uses.(before), after: uses.(later)}
     end)
+  end
+
+  # The uses of code, with those of what runs round it.
+  defp uses_of(%{link: link, round: round}, below) do
+    {before, later} = Enum.split_with(round, &Aspects.before?(&1.link))
+    uses = &Enum.flat_map(&1, fn entry -> uses_of(entry, below) end)
+    uses.(before) ++ below[link] ++ uses.(later)
   end
 
   # Lines inside the frames of a step, the first outermost.

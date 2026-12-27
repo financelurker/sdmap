@@ -260,14 +260,19 @@ defmodule SdmapCli.Growth.Apps do
   end
 
   # Controllers, each with a parameter that a resolver of its own gives and
-  # one that is converted, and with methods that run before.
+  # one that is converted, and with methods that run before, which an aspect
+  # intercepts.
   defp sources(:arguments, n) do
     web = "#{@spring}.web.bind.annotation"
     resolver = "#{@spring}.web.method.support.HandlerMethodArgumentResolver"
     configurer = "#{@spring}.web.servlet.config.annotation.WebMvcConfigurer"
 
     [
-      {"app.Main", "@#{@spring}.boot.autoconfigure.SpringBootApplication public class Main {}"}
+      {"app.Main", "@#{@spring}.boot.autoconfigure.SpringBootApplication public class Main {}"},
+      {"app.Audit",
+       "@org.aspectj.lang.annotation.Aspect #{@service} public class Audit { " <>
+         "@org.aspectj.lang.annotation.Before(\"@annotation(#{web}.ModelAttribute)\") " <>
+         "public void log() {} }"}
       | Enum.flat_map(1..n, fn i ->
           [
             {"app.T#{i}", "public class T#{i} {}"},
@@ -317,7 +322,8 @@ defmodule SdmapCli.Growth.Apps do
             {"#{@spring}.web.bind.annotation",
              ~w(RestController RequestBody ModelAttribute InitBinder)},
             {"jakarta.persistence", ~w(Entity Id ManyToOne)},
-            {"jakarta.validation", ~w(Valid)}
+            {"jakarta.validation", ~w(Valid)},
+            {"org.aspectj.lang.annotation", ~w(Aspect)}
           ],
           name <- names,
           do: annotation("#{package}.#{name}", "")
@@ -331,6 +337,7 @@ defmodule SdmapCli.Growth.Apps do
       [
         annotation("#{@spring}.context.annotation.Profile", "String[] value();"),
         annotation("#{@spring}.web.bind.annotation.PathVariable", ~s|String value() default "";|),
+        annotation("org.aspectj.lang.annotation.Before", "String value();"),
         annotation("jakarta.persistence.Table", ~s|String name() default "";|),
         annotation("jakarta.validation.Constraint", "Class<?>[] validatedBy();"),
         {"jakarta.validation.ConstraintValidatorContext",

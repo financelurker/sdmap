@@ -418,6 +418,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `query impact` names a gRPC method without the package of its
   service (`Pricing/GetQuote`), as the diagrams do; the key that
   `--details` prints keeps the full name.
+- `sdmap query` and `sdmap diagram sequence` show aspects round code that
+  itself intercepts, such as an `@ExceptionHandler` method, with what they
+  do. A code that the view names by itself is no longer named twice in its
+  frame.
 
 ### Added
 

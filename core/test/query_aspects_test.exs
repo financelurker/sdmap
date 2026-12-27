@@ -990,4 +990,74 @@ defmodule SdmapCore.QueryAspectsTest do
                ]
     end
   end
+
+  describe "code that intercepts and is intercepted itself" do
+    # GET /x → place(), which writes orders. on() writes errors where place
+    # runs (`phase`); before() and after() run round on(), and write.
+    defp advised(phase, more \\ []) do
+      [service, handlers, audit] =
+        Enum.map(~w(Service Handlers Audit), &el("unit", "o." <> &1, name: &1))
+
+      [place, on] = [method(service, "place"), method(handlers, "on")]
+      [first, last] = for n <- ~w(before after), do: method(audit, n)
+      get = contract("operation", "http", nil, "GET /x")
+      tables = for t <- ~w(orders errors first last), do: sql(t)
+
+      links =
+        for(
+          {m, t} <- Enum.zip([place, on, first, last], tables),
+          do: Link.new("writes", m.id, t.id)
+        ) ++
+          [
+            Link.new("exposes", place.id, get.id),
+            Aspect.intercepts(on.id, place.id, phase: phase, mechanism: "pipeline"),
+            Aspect.intercepts(first.id, on.id, [phase: "before", mechanism: "proxy"] ++ more),
+            Aspect.intercepts(last.id, on.id, phase: "after", mechanism: "proxy")
+          ]
+
+      %{elements: [service, handlers, audit, place, on, first, last, get | tables], links: links}
+    end
+
+    test "has the effects of what runs round it, in their order" do
+      order = fn phase ->
+        {:ok, r} = phase |> advised() |> both(&Query.impact(&1, &2, "GET /x", []))
+        for e <- r.downstream, do: {e.element.name, e.possible}
+      end
+
+      assert order.("before") == for(t <- ~w(first errors last orders), do: {t, false})
+      assert order.("after") == for(t <- ~w(orders first errors last), do: {t, false})
+
+      assert order.("after_throwing") == [
+               {"orders", false},
+               {"first", true},
+               {"errors", true},
+               {"last", true}
+             ]
+    end
+
+    test "may keep it from running, and with it the place" do
+      m = advised("before", proceeds: "never")
+      assert effects(m, "GET /x") == %{"first" => false, "last" => true, "orders" => true}
+    end
+
+    test "is found from what sets it off, and on the way" do
+      m = advised("after_throwing")
+      {:ok, r} = both(m, &Query.impact(&1, &2, "first", []))
+      assert "GET /x" in Enum.map(r.upstream, & &1.entry.name)
+    end
+
+    test "stands round it in the chain" do
+      for {phase, names} <- [
+            {"before", ~w[before() on() after() place()]},
+            {"after", ~w[place() before() on() after()]}
+          ] do
+        m = advised(phase)
+        {:ok, _, page} = both(m, &Query.chain(&1, &2, "GET /x", []))
+        assert for(s <- page.items, s.depth == 1, do: s.element.name) == names
+
+        {:ok, _, page} = both(m, &Query.chain(&1, &2, "GET /x", abstract: fn _ -> nil end))
+        assert for(s <- page.items, s.depth == 1, do: s.element.name) == names
+      end
+    end
+  end
 end

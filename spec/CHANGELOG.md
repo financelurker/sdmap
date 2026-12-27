@@ -140,6 +140,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   element that holds its document's file (the artifact or a `library`),
   and represents the `template` of its file, or else the
   `resource_file`. `ui.location.path` is the file's `path`.
+- Following a chain (rule 7): code that intercepts a place passes what
+  intercepts that code itself. The schemas do not change.
 
 ### Added
 - An `intercepts` link to a method may have `scope.objects`: the classes for

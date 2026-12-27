@@ -255,6 +255,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the calls before a use (it is the request), and a use of an abstract
   method, such as a Feign client's, happens whenever it is called instead
   of under an unknown condition.
+- `Query.chain/4`, `Query.impact/4` and the ways to an entry follow what
+  intercepts code that itself intercepts, such as an aspect on an
+  `@ExceptionHandler` method. Its effects were missing.
 
 ### Added
 

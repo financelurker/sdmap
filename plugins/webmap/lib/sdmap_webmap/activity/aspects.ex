@@ -33,7 +33,7 @@ defmodule SdmapWebmap.Activity.Aspects do
   these steps instead, outside those of the method that a step calls.
   """
 
-  alias SdmapReach.{Concurrent, Passing}
+  alias SdmapReach.{Concurrent, Interceptions, Passing}
   alias SdmapSdk.Aspect.Index
   alias SdmapUml.Aspects
 
@@ -47,7 +47,8 @@ defmodule SdmapWebmap.Activity.Aspects do
           intercepted: %{String.t() => {[String.t()], non_neg_integer()}},
           at_steps: SdmapUml.Sequence.at_steps(),
           elements: %{String.t() => SdmapSdk.Element.t()},
-          object: (String.t(), String.t() -> Passing.at())
+          object: (String.t(), String.t() -> Passing.at()),
+          access: Interceptions.access()
         }
 
   @typedoc "One frame, as `SdmapUml.Aspects` describes a link."
@@ -82,7 +83,8 @@ defmodule SdmapWebmap.Activity.Aspects do
         intercepted: %{},
         at_steps: %{},
         elements: %{},
-        object: object
+        object: object,
+        access: %{element: fn _id -> nil end, resolve: fn _id -> [] end}
       }
     else
       intercepts |> build(links, by_id) |> Map.put(:object, object)
@@ -91,6 +93,14 @@ defmodule SdmapWebmap.Activity.Aspects do
 
   defp build(intercepts, links, by_id) do
     places = Index.new(by_id, links)
+    intercepts_to = Enum.group_by(intercepts, & &1.to)
+
+    access = %{
+      element: &Map.get(by_id, &1),
+      intercepts_to: &Map.get(intercepts_to, &1, []),
+      represented_by: &Map.get(places.represented_by, &1, []),
+      resolve: &Index.interceptors(places, &1)
+    }
 
     {to_contracts, to_code} =
       Enum.split_with(intercepts, fn l ->
@@ -100,7 +110,7 @@ defmodule SdmapWebmap.Activity.Aspects do
     methods =
       for l <- to_code,
           Index.execution?(l),
-          entry = entry(l, by_id),
+          entry = entry(l, by_id, access),
           m <- Index.places(places, l),
           reduce: %{},
           do: (acc -> Map.update(acc, m, [entry], &[entry | &1]))
@@ -108,7 +118,7 @@ defmodule SdmapWebmap.Activity.Aspects do
     contracts =
       for l <- to_contracts,
           l.attributes["side"] == "in",
-          entry = entry(l, by_id),
+          entry = entry(l, by_id, access),
           reduce: %{},
           do: (acc -> Map.update(acc, l.to, [entry], &[entry | &1]))
 
@@ -124,10 +134,11 @@ defmodule SdmapWebmap.Activity.Aspects do
       contracts: contracts,
       offered: offered,
       callbacks: Aspects.callbacks(by_id, links),
-      leaving: leaving_frames(intercepts, links, by_id, places),
+      leaving: leaving_frames(links, by_id, access),
       intercepted: intercepted(methods, by_id),
       at_steps: SdmapUml.Sequence.at_steps(Map.values(by_id), intercepts_and_calls(links)),
-      elements: by_id
+      elements: by_id,
+      access: access
     }
   end
 
@@ -183,29 +194,23 @@ defmodule SdmapWebmap.Activity.Aspects do
 
   # The frames of each call that leaves code and passes any, by the ids
   # of the calling method and the contract.
-  defp leaving_frames(intercepts, links, by_id, places) do
-    intercepts_to = Enum.group_by(intercepts, & &1.to)
-
-    access = %{
-      element: &Map.get(by_id, &1),
-      intercepts_to: &Map.get(intercepts_to, &1, []),
-      represented_by: &Map.get(places.represented_by, &1, [])
-    }
-
+  defp leaving_frames(links, by_id, access) do
     for %SdmapSdk.Link{type: t} = l <- Enum.sort_by(links, &SdmapSdk.Link.sort_key/1),
         t in @leaving,
         {contract, clients} =
           access |> Index.outgoing(l) |> Enum.split_with(&Map.has_key?(&1.attributes, "side")),
         frames =
-          frames(Enum.map(clients, &entry(&1, by_id))) ++
-            frames(Enum.map(contract, &entry(&1, by_id))),
+          frames(Enum.map(clients, &entry(&1, by_id, access))) ++
+            frames(Enum.map(contract, &entry(&1, by_id, access))),
         frames != [],
         reduce: %{} do
       acc -> Map.put_new(acc, {l.from, l.to}, frames)
     end
   end
 
-  defp entry(link, by_id), do: Aspects.entry(link, by_id)
+  # A link with what intercepts its code.
+  defp entry(link, by_id, access),
+    do: link |> Interceptions.nested(access) |> Aspects.entry(by_id)
 
   @doc """
   The frames of a method's activity, outermost first: what intercepts the
@@ -218,8 +223,16 @@ defmodule SdmapWebmap.Activity.Aspects do
   @doc "The ids of the code that those frames stand for, without what never runs."
   @spec own_code(t(), String.t()) :: [String.t()]
   def own_code(index, method_id) do
-    {links, _place} = index |> own_entries(method_id) |> Enum.map(& &1.link) |> Index.runs()
-    for {link, runs} <- links, runs != :never, do: link.from
+    {ids, _place} = index |> own_entries(method_id) |> code()
+    ids
+  end
+
+  # The ids of the code of entries at one place, with that round it, without
+  # what never runs, and whether the place itself runs.
+  defp code(entries) do
+    by_link = Map.new(entries, &{&1.link, &1})
+    {runs, place} = by_link |> Map.keys() |> Index.runs()
+    {for({link, runs} <- runs, runs != :never, id <- Aspects.ids(by_link[link]), do: id), place}
   end
 
   defp own_entries(index, method_id) do
@@ -258,7 +271,7 @@ defmodule SdmapWebmap.Activity.Aspects do
         at_step \\ []
       ) do
     entries =
-      Enum.map(at_step, &entry(&1, index.elements)) ++
+      Enum.map(at_step, &entry(&1, index.elements, index.access)) ++
         passed(index, callee, callee_class, caller, class)
 
     {_links, runs} = entries |> Enum.map(& &1.link) |> Index.runs()
@@ -271,8 +284,9 @@ defmodule SdmapWebmap.Activity.Aspects do
   """
   @spec step(t(), [SdmapSdk.Link.t()], (Aspects.frame() -> list())) :: {[list()], Index.runs()}
   def step(index, at_step, json) do
-    {_links, runs} = Index.runs(at_step)
-    {at_step |> Enum.map(&entry(&1, index.elements)) |> frames(json), runs}
+    entries = Enum.map(at_step, &entry(&1, index.elements, index.access))
+    {_links, runs} = entries |> Enum.map(& &1.link) |> Index.runs()
+    {frames(entries, json), runs}
   end
 
   @doc """
@@ -300,13 +314,32 @@ defmodule SdmapWebmap.Activity.Aspects do
     {before, later} =
       entries |> Enum.reject(&(&1.runs == :never)) |> Enum.split_with(&Aspects.before?(&1.link))
 
-    split? = fn %{link: %{from: id}} ->
-      is_map_key(effects, {:ahead, id}) or is_map_key(effects, {:behind, id})
-    end
+    before = Enum.map(before, &sides_of(&1, effects))
+    later = Enum.map(later, &sides_of(&1, effects))
 
-    {for(e <- before, do: {e, if(split?.(e), do: {:ahead, e.link.from}, else: e.link.from)}),
-     for(e <- before, split?.(e), do: {e, {:behind, e.link.from}}) ++
-       for(e <- later, do: {e, e.link.from})}
+    {Enum.flat_map(before, &elem(&1, 0)),
+     Enum.flat_map(before, &elem(&1, 1)) ++ Enum.flat_map(later, fn {a, b} -> a ++ b end)}
+  end
+
+  # What code does up to where it goes on, and behind that, each with what
+  # the code round it does.
+  defp sides_of(%{link: %{from: id}} = entry, effects) do
+    {before, later} = Enum.split_with(entry.round, &Aspects.before?(&1.link))
+
+    before = Enum.map(before, &sides_of(&1, effects))
+    first = Enum.flat_map(before, &elem(&1, 0))
+    last = before |> Enum.reverse() |> Enum.flat_map(&elem(&1, 1))
+
+    last =
+      last ++
+        Enum.flat_map(later, fn e ->
+          {a, b} = sides_of(e, effects)
+          a ++ b
+        end)
+
+    if is_map_key(effects, {:ahead, id}) or is_map_key(effects, {:behind, id}),
+      do: {first ++ [{entry, {:ahead, id}}], [{entry, {:behind, id}} | last]},
+      else: {first ++ [{entry, id} | last], []}
   end
 
   defp passed(index, callee, callee_class, caller, class \\ nil) do
@@ -334,17 +367,15 @@ defmodule SdmapWebmap.Activity.Aspects do
           [String.t()] | nil
   def running(index, callee, callee_class, caller) do
     round = if caller, do: round(index, caller.id, callee), else: []
+    round = Enum.map(round, &entry(&1, index.elements, index.access))
 
-    case round ++ Enum.map(passed(index, callee, callee_class, caller), & &1.link) do
+    case round ++ passed(index, callee, callee_class, caller) do
       [] ->
         nil
 
-      links ->
-        {links, place} = Index.runs(links)
-
-        for {id, runs} <- [{callee, place} | Enum.map(links, fn {l, r} -> {l.from, r} end)],
-            runs != :never,
-            do: id
+      entries ->
+        {ids, place} = code(entries)
+        if place == :never, do: ids, else: [callee | ids]
     end
   end
 

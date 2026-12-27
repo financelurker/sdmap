@@ -1137,7 +1137,9 @@
       return (ring[i] || []).filter(function (m) {
         var list = calls(m[0], m[1]);
         if (list === null && missing.indexOf(m[0]) < 0) missing.push(m[0]);
-        return list && list.some(function (c) { return c[0] !== "proceed"; }) && inside.indexOf(m[0]) < 0;
+        if (inside.indexOf(m[0]) >= 0) return false;
+        return list && list.some(function (c) { return c[0] !== "proceed"; }) ||
+          (m[3] || []).some(function (r) { return stepsOf(r, inside.concat([m[0]])).length > 0; });
       });
     }
     // The steps of `inner` in the frames `rings`, outermost first, each
@@ -1159,7 +1161,9 @@
         else code(list[0], inside, function () { wrap(list.slice(1), then); });
       }
     }
+    // What intercepts the code itself (m[3]) has its frames round it.
     function code(m, inside, then) {
+      if (m[3]) { frame(m[3], inside.concat([m[0]]), function () { code(m.slice(0, 3), inside, then); }); return; }
       var gone = false, run = { own: has(m[2]) ? m[2] : m[1], followed: {}, inside: inside.concat([m[0]]) };
       run.followed[m[0]] = true;
       run.proceed = function () { if (!gone) { gone = true; then(); } };

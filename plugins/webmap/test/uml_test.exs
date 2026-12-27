@@ -545,6 +545,7 @@ defmodule SdmapWebmap.UmlTest do
       )
 
     late = method.("B#late", parent: b.id)
+    ahead = method.("B#ahead", parent: b.id)
 
     intercepts =
       &SdmapSdk.Aspect.intercepts(&1.id, run.id, [mechanism: "weaving", phase: &2] ++ &3)
@@ -553,13 +554,14 @@ defmodule SdmapWebmap.UmlTest do
       Link.new("calls", call.id, run.id),
       Link.new("calls", round.id, log.id),
       intercepts.(round, "around", []),
-      intercepts.(late, "after", [])
+      intercepts.(late, "after", []),
+      SdmapSdk.Aspect.intercepts(ahead.id, late.id, mechanism: "weaving", phase: "before")
     ]
 
     files =
       files(%{
         input
-        | elements: [log, call, round, late | input.elements],
+        | elements: [log, call, round, late, ahead | input.elements],
           links: links ++ input.links
       })
 
@@ -571,14 +573,16 @@ defmodule SdmapWebmap.UmlTest do
         acc -> Map.merge(acc, d["elements"])
       end
 
-    [n_run, n_log, n_round, n_late] = Enum.map([run, log, round, late], number)
+    [n_run, n_log, n_round, n_late, n_ahead] = Enum.map([run, log, round, late, ahead], number)
     [n_a, n_b] = Enum.map([a, b], number)
 
     assert elements["#{n_round}"]["calls"] ==
              [[n_log, n_b], ["proceed", [[n_run, n_a]], 1], [n_log, n_b]]
 
-    # Both are methods of B: one frame.
-    frame = ["B", "code", "B#round around · B#late after", [[n_round, n_b]], [[n_late, n_b]]]
+    # Both are methods of B: one frame. What intercepts late frames it there.
+    inner = ["B.B#ahead", "code", "before", [[n_ahead, n_b]], []]
+    detail = "B#round around · B#late after, before B.B#ahead"
+    frame = ["B", "code", detail, [[n_round, n_b]], [[n_late, n_b, nil, [inner]]]]
     assert elements["#{n_run}"]["aspects"]["own"] == [frame]
     assert elements["#{number.(call)}"]["aspects"]["calls"] == [[n_run, [frame]]]
   end

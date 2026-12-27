@@ -124,7 +124,7 @@ defmodule SdmapUml.Sequence do
   map does not contain is not shown.
   """
 
-  alias SdmapReach.{CallTargets, Concurrent, Order, Passing}
+  alias SdmapReach.{CallTargets, Concurrent, Interceptions, Order, Passing}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
   alias SdmapUml.{Aspects, Mermaid, Signature}
@@ -235,7 +235,9 @@ defmodule SdmapUml.Sequence do
   (`SdmapSdk.Aspect.Index.outgoing/2`), and where the code that intercepts
   goes on (`t:proceeds/0`), what runs at steps of methods
   (`t:at_steps/0`), and the object that a method calls another on
-  (`SdmapReach.Passing.lookup/2`). The interceptors alone stand for a
+  (`SdmapReach.Passing.lookup/2`), and `access`, which reads what
+  intercepts the code that intercepts
+  (`SdmapReach.Interceptions.nested/2`). The interceptors alone stand for a
   map without callbacks or outgoing calls.
   """
   @type aspects ::
@@ -246,7 +248,8 @@ defmodule SdmapUml.Sequence do
               optional(:outgoing) => (SdmapSdk.Link.t() -> [SdmapSdk.Link.t()]),
               optional(:proceeds) => proceeds(),
               optional(:at_steps) => at_steps(),
-              optional(:object) => (String.t(), String.t() -> SdmapReach.Passing.at())
+              optional(:object) => (String.t(), String.t() -> SdmapReach.Passing.at()),
+              optional(:access) => Interceptions.access()
             }
 
   @typedoc """
@@ -564,7 +567,8 @@ defmodule SdmapUml.Sequence do
         outgoing: &Index.outgoing(access, &1),
         proceeds: proceeds(elements, links),
         at_steps: at_steps(elements, links),
-        object: CallTargets.object(targets || CallTargets.find(elements, links), by_id)
+        object: CallTargets.object(targets || CallTargets.find(elements, links), by_id),
+        access: Map.put(access, :resolve, &Index.interceptors(index, &1))
       }
     end
   end
@@ -713,6 +717,14 @@ defmodule SdmapUml.Sequence do
 
   defp interceptors(%{interceptors: interceptors}), do: interceptors
   defp interceptors(interceptors) when is_function(interceptors, 1), do: interceptors
+
+  # A link with what intercepts its code.
+  defp nested(link, %{access: access}), do: Interceptions.nested(link, access)
+  defp nested(link, _interceptors), do: {link, []}
+
+  # Whether what intercepts a place lets it run.
+  defp runs(links, aspects),
+    do: links |> Enum.map(&elem(nested(&1, aspects), 0)) |> Index.runs() |> elem(1)
 
   defp callbacks_of(%{callbacks: callbacks}, id), do: Map.get(callbacks, id, [])
   defp callbacks_of(_interceptors, _id), do: []
@@ -1098,7 +1110,7 @@ defmodule SdmapUml.Sequence do
     if links == [] and callbacks == [] do
       {node, count}
     else
-      {_links, runs} = Index.runs(links)
+      runs = runs(links, aspects)
       {node, count} = if runs == :never, do: stopped(node, count), else: {node, count}
       {frames, count} = frames(links, depth, path, by_id, graph, count)
       {inner, count} = callback_frames(callbacks, depth, path, by_id, graph, count)
@@ -1149,9 +1161,9 @@ defmodule SdmapUml.Sequence do
     {inner, count} = called_callbacks(called, depth, path, by_id, graph, count)
     node = %{alternatives: alternatives, called: called}
 
-    case {outer ++ inner, Index.runs(links)} do
-      {[], _} -> {node, count}
-      {frames, {_, runs}} -> {Map.merge(node, %{frames: frames, runs: runs}), count}
+    case outer ++ inner do
+      [] -> {node, count}
+      frames -> {Map.merge(node, %{frames: frames, runs: runs(links, aspects)}), count}
     end
   end
 
@@ -1173,8 +1185,8 @@ defmodule SdmapUml.Sequence do
   # provides and their phases, then the calls of the callback methods.
   defp callback_frames(callbacks, depth, path, by_id, graph, count) do
     Enum.map_reduce(callbacks, count, fn cb, count ->
-      {before, count} = advice(ids(cb.before), depth, path, by_id, graph, count)
-      {later, count} = advice(ids(cb.after), depth, path, by_id, graph, count)
+      {before, count} = advice(cb.before, depth, path, by_id, graph, count)
+      {later, count} = advice(cb.after, depth, path, by_id, graph, count)
 
       framework =
         for e <- cb.before ++ cb.after,
@@ -1190,7 +1202,12 @@ defmodule SdmapUml.Sequence do
   # the advice methods it holds.
   defp frames(links, depth, path, by_id, graph, count) do
     links
-    |> Enum.map(&Aspects.entry(&1, by_id))
+    |> Enum.map(&(&1 |> nested(elem(graph, 4)) |> Aspects.entry(by_id)))
+    |> framed_by(depth, path, by_id, graph, count)
+  end
+
+  defp framed_by(entries, depth, path, by_id, graph, count) do
+    entries
     |> Aspects.frames()
     |> Enum.map_reduce(count, fn %{json: [label, _, detail]} = frame, count ->
       {before, later} = Aspects.code(frame)
@@ -1200,29 +1217,32 @@ defmodule SdmapUml.Sequence do
     end)
   end
 
-  defp ids(entries), do: Enum.map(entries, & &1.link.from)
-
-  # The calls of the advice methods among the code with these ids.
-  defp advice(ids, depth, path, by_id, graph, count) do
+  # The calls of the advice methods among the entries, each with the frames
+  # of what intercepts it.
+  defp advice(entries, depth, path, by_id, graph, count) do
     {acc, count} =
-      ids
-      |> Enum.map(&by_id[&1])
-      |> Enum.filter(&match?(%Element{type: "function"}, &1))
-      |> Enum.reduce({[], count}, &advise(&1, depth, path, by_id, graph, &2))
+      Enum.reduce(entries, {[], count}, fn %{link: %{from: id}} = entry, state ->
+        case by_id[id] do
+          %Element{type: "function"} = m -> advise(m, entry, depth, path, by_id, graph, state)
+          _ -> state
+        end
+      end)
 
     {Enum.reverse(acc), count}
   end
 
-  defp advise(_method, _depth, _path, _by_id, _graph, {acc, count})
+  defp advise(_method, _entry, _depth, _path, _by_id, _graph, {acc, count})
        when count >= @max_messages,
        do: {acc, @max_messages + 1}
 
-  defp advise(%Element{id: id} = m, depth, path, by_id, graph, {acc, count}) do
+  defp advise(%Element{id: id} = m, entry, depth, path, by_id, graph, {acc, count}) do
     if id in path do
       {[%{method: m, recursion: true, calls: []} | acc], count + 1}
     else
       {below, count} = expand(id, depth - 1, [id | path], by_id, graph, count + 1)
-      {[%{method: m, recursion: false, calls: below} | acc], count}
+      {frames, count} = framed_by(entry.round, depth, [id | path], by_id, graph, count)
+      node = with_frames(%{method: m, recursion: false, calls: below}, frames)
+      {[node | acc], count}
     end
   end
 
@@ -1393,9 +1413,8 @@ defmodule SdmapUml.Sequence do
     links =
       Passing.through(interceptors.(method.id), at, nil, class_id(method, by_id)) ++ contract
 
-    {_links, runs} = Index.runs(links)
     {frames, _} = frames(links, depth, [method.id], by_id, graph, 0)
-    {frames, runs}
+    {frames, runs(links, aspects)}
   end
 
   defp called(tree) do
@@ -1548,9 +1567,12 @@ defmodule SdmapUml.Sequence do
       to = class_of(call.method, by_id)
       line = "  #{from_id}->>#{ids[to]}: #{label(Signature.label(call.method))}"
 
-      if call.recursion,
-        do: [line, "  Note right of #{ids[to]}: recursion"],
-        else: [line | messages(call.calls, to, ids, by_id)]
+      inner =
+        if call.recursion,
+          do: [line, "  Note right of #{ids[to]}: recursion"],
+          else: [line | messages(call.calls, to, ids, by_id)]
+
+      frame_lines(Map.get(call, :frames, []), from_id, to, ids, by_id, inner)
     end)
   end
 

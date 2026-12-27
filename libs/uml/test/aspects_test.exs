@@ -51,4 +51,18 @@ defmodule SdmapUml.AspectsTest do
              ["Check", "code", "post (possible) before · pre around, may not proceed"]
            ]
   end
+
+  test "a frame names what intercepts its code" do
+    link = &Link.new("intercepts", &1, "t", &2)
+
+    nested =
+      {link.("m", %{"phase" => "after_throwing"}), [{link.("n", %{"phase" => "before"}), []}]}
+
+    entry = Aspects.entry(nested, @by_id)
+
+    assert [%{json: ["Check.pre", "code", "after_throwing · before Check.post"]}] =
+             Aspects.frames([entry])
+
+    assert Aspects.ids(entry) == ["m", "n"]
+  end
 end

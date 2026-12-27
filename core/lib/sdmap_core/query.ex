@@ -935,16 +935,20 @@ defmodule SdmapCore.Query do
   # 8), what runs it there, each with the gate its own callers have to pass.
   defp callers(method, gate, index) do
     calls =
-      if gate == nil do
-        for(l <- calls_of(method, index), do: l.from) ++ Index.reaching(index, method.id)
-      else
-        for l <- calls_of(method, index) ++ reaching(method, index),
-            passes?(l, method, gate, index),
-            do: l.from
+      case gate do
+        nil ->
+          for(l <- calls_of(method, index), do: l.from) ++ Index.reaching(index, method.id)
+
+        :set_off ->
+          []
+
+        gate ->
+          for l <- calls_of(method, index) ++ reaching(method, index),
+              passes?(l, method, gate, index),
+              do: l.from
       end
 
-    # Nothing intercepts code that runs because it intercepts a place.
-    set_off = if gate == nil, do: Index.set_off(index, method.id), else: []
+    set_off = if gate in [nil, :set_off], do: Index.set_off(index, method.id), else: []
     (Enum.map(calls, &{&1, nil}) ++ set_off) |> Enum.uniq() |> Enum.sort()
   end
 

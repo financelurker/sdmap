@@ -404,7 +404,12 @@ defmodule SdmapCore.Query.Abstract do
         state = running(link, code, {place.to, false}, put_elem(state, 0, []), walk)
         {tail, first} = Enum.split_with(elem(state, 0), & &1.behind)
         tail = Enum.map(tail, &%{&1 | behind: false})
-        {put_elem(state, 0, first ++ done), [tail | tails]}
+        # What ran round this code alone ends with it.
+        round = &(&1 == code.id and not Aspects.goes_on?(code))
+        {ended, tails} = Enum.split_with(tails, fn {of, _tail} -> round.(of) end)
+        first = Enum.reduce(ended, first, fn {_of, tail}, first -> tail ++ first end)
+        of = with [id, _behind?] <- link.attributes["round"], do: id
+        {put_elem(state, 0, first ++ done), [{of, tail} | tails]}
       end)
 
     walk_running = fn {link, code, _}, state ->
@@ -414,7 +419,10 @@ defmodule SdmapCore.Query.Abstract do
     async? = Enum.any?(before, &Concurrent.async?(elem(&1, 1)))
     state = running(place, target, {place.to, async?}, state, walk)
     state = Enum.reduce(later, state, walk_running)
-    Enum.reduce(tails, state, &put_elem(&2, 0, &1 ++ elem(&2, 0)))
+
+    Enum.reduce(tails, state, fn {_of, tail}, state ->
+      put_elem(state, 0, tail ++ elem(state, 0))
+    end)
   end
 
   # What a step does, if it runs; where only the run decides whether it

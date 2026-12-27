@@ -2082,6 +2082,9 @@ A chain of interactions is followed like this:
    leads nowhere, such as a field or a method that the map does not have.
    Within a stage, what intercepts a call as a step of the caller is outside of
    what intercepts the called method.
+   Code that intercepts a place is itself reached like a called method: it
+   first passes what intercepts it, and a proxy unless a proxy runs it on the
+   object of the place; in a circle, each code counts once.
 8. Where code `reads` or `writes` data with a `lifecycle`, the callbacks
    of each entity it names run there: the `from` of each `intercepts`
    link with `mechanism: callback` to that entity's class whose `event`

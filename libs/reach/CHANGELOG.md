@@ -42,6 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapReach.Order.round_calls/2` and `apart/3`: what intercepts the calls
   of a method at the caller, and what intercepts its other steps.
   `in_order/3` places the latter by their node.
+- `SdmapReach.Interceptions.nested/2`: what intercepts the code of an
+  `intercepts` link, from the outside in. `find/2` and `places/2` lead from
+  code that intercepts to what intercepts that.
 
 ### Fixed
 

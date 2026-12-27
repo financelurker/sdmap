@@ -81,7 +81,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
              intercepted: %{},
              at_steps: %{},
              elements: %{},
-             object: index.object
+             object: index.object,
+             access: index.access
            }
 
     assert Aspects.own(index, c.run.id) == []
@@ -405,6 +406,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       Aspect.intercepts(filter.id, c.run.id, [mechanism: "proxy", binding: "pattern"] ++ link)
     ]
 
+    links = links ++ Keyword.get(opts, :links, [])
+
     elements = Map.values(by_id)
     targets = SdmapReach.CallTargets.find(elements, links)
     index = Aspects.index(links, by_id, SdmapReach.CallTargets.object(targets, by_id))
@@ -504,6 +507,44 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     # Where code never goes on, the method does not run.
     assert labels.(round_run(c, %{}, phase: "around", proceeds: "never")) ==
              [{"Service.run() (never runs)", []}, {"before proceed()", all}]
+  end
+
+  test "what runs round the code of a frame has its own steps there", c do
+    guard = %{c.filter | id: "guard", key: "com.shop.Filter#guard()V", name: "guard()"}
+    seen = Element.new("dataset", "app", "sql app seen", name: "seen")
+    c = %{c | by_id: Map.merge(c.by_id, %{guard.id => guard, seen.id => seen})}
+
+    round = fn phase, attributes, link ->
+      links = [
+        Link.new("writes", guard.id, seen.id),
+        Aspect.intercepts(guard.id, c.filter.id, phase: phase, mechanism: "weaving")
+      ]
+
+      {steps, activity} = round_run(c, attributes, link, links: links)
+      [[1, [[_, _, detail | _]]]] = activity["aspects"]["nodes"]
+      {detail, for({label, _, _, effects} <- steps, do: {label, effects})}
+    end
+
+    all = ["flags", "log", "orders"]
+    run = {"Service.run()", ["orders"]}
+
+    assert round.("before", %{}, phase: "after") ==
+             {"after · before Filter.guard",
+              [
+                run,
+                {"Filter.guard() after proceed()", ["seen"]},
+                {"Filter.doFilter() after proceed()", all}
+              ]}
+
+    # Behind code that goes on comes what runs behind it.
+    assert round.("after", @goes_on, phase: "around") ==
+             {"around · after Filter.guard",
+              [
+                run,
+                {"Filter.doFilter() before proceed()", ["flags", "log"]},
+                {"Filter.doFilter() after proceed()", ["log", "orders"]},
+                {"Filter.guard() after proceed()", ["seen"]}
+              ]}
   end
 
   test "where code goes on, it and what it calls to do so lead to the methods", c do

@@ -6,7 +6,7 @@ defmodule SdmapCli.Diagram.AbstractTest do
 
   alias SdmapCli.Diagram.Abstract
   alias SdmapCore.Query
-  alias SdmapSdk.{Element, Link}
+  alias SdmapSdk.{Aspect, Element, Link}
 
   defp contract(type, concept, technology, namespace, address, source) do
     Element.new(type, source, SdmapSpec.Contract.key(technology, namespace, address),
@@ -180,6 +180,8 @@ defmodule SdmapCli.Diagram.AbstractTest do
     {elements, links, &Map.get(shown, &1)}
   end
 
+  defp by_id(elements), do: Map.new(elements, &{&1.id, &1})
+
   defp diagram(elements, links, owner) do
     {:ok, start, page} = Query.chain(elements, links, "http shop POST /orders", abstract: owner)
     Abstract.mermaid(start, owner.(start.id) || start, page.items, page.total)
@@ -225,6 +227,39 @@ defmodule SdmapCli.Diagram.AbstractTest do
     text = diagram(elements, links, owner)
     assert text =~ "    p1->>p4: publish\n"
     assert text =~ "    p4->>p5: message\n"
+  end
+
+  test "the frame of code has the uses of what intercepts that code" do
+    {elements, links, owner} = shop()
+
+    [place] =
+      for %{type: "exposes"} = l <- links,
+          l.to != nil,
+          k = by_id(elements)[l.from],
+          k.key =~ "place",
+          do: k
+
+    filters = Element.new("unit", "shop", "shop.Filters", name: "Filters")
+
+    code =
+      for n <- ~w(on guard),
+          do: method("shop", "shop.Filters##{n}()V", n <> "()", nil, filters.id)
+
+    [on, guard] = code
+    tables = for t <- ~w(errors seen), do: contract("dataset", "data", "sql", "shop", t, "shop")
+
+    links =
+      for({c, t} <- Enum.zip(code, tables), do: Link.new("writes", c.id, t.id)) ++
+        [
+          Aspect.intercepts(on.id, place.id, phase: "after", mechanism: "pipeline"),
+          Aspect.intercepts(guard.id, on.id, phase: "before", mechanism: "proxy") | links
+        ]
+
+    owner = fn id -> if id in [on.id, guard.id], do: filters, else: owner.(id) end
+    text = diagram([filters | code] ++ tables ++ elements, links, owner)
+    assert text =~ "Note over p0: Filters.on after #183; before Filters.guard\n"
+
+    assert [_, _] = String.split(text, ~r/p0->>p\d+: write\n  p0->>p\d+: write\n  end/)
   end
 
   test "the message to a listener that may not receive it says so" do

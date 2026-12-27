@@ -21,9 +21,16 @@ defmodule SdmapCore.Query.Aspects do
   that intercepts the called method, outside of it. Where a chain follows
   no call at that step, such as a field or a method outside the map, it
   is a step of its own (`apart/3`).
+
+  Code that intercepts a place is intercepted itself
+  (`SdmapReach.Interceptions.nested/2`): what runs round it stands round its
+  step, and its link says so in `round`, an attribute that only the steps
+  of a chain have, not the map: `[id, behind]`, the id of that code and
+  whether that runs behind the place.
   """
 
   alias SdmapCore.Query.Flow
+  alias SdmapReach.Interceptions
   alias SdmapSdk.Aspect.Index, as: Resolver
   alias SdmapSdk.{Element, Link}
 
@@ -121,7 +128,10 @@ defmodule SdmapCore.Query.Aspects do
 
         for {node, links} <- SdmapReach.Order.apart(a["control_flow"], at_steps, followed),
             {runs, _place} = Resolver.runs(links),
-            {link, code, false} <- interceptions(runs, access),
+            {link, runs} <- runs,
+            code = access.element.(link.from),
+            code != nil,
+            link = marked(link, runs),
             do: {%{link | attributes: Map.put(link.attributes, "at", node)}, code, false}
     end
   end
@@ -144,24 +154,50 @@ defmodule SdmapCore.Query.Aspects do
   def around(steps, from, access) do
     Enum.flat_map(steps, fn {link, target, _} = step ->
       case interceptors(link, target, from, access) do
-        [] ->
-          [step]
-
-        links ->
-          {first, place, later} = framed(step, links, access)
-          first ++ [place | later]
+        [] -> [step]
+        links -> step |> framed(links, access) |> enclosed() |> flat()
       end
     end)
   end
 
-  # The code in front of a step, the step, and the code behind it.
-  defp framed({link, target, dispatch}, links, access) do
-    {links, place} = Resolver.runs(links)
-    {first, later} = Enum.split_with(links, &before?(elem(&1, 0)))
+  defp flat(trees),
+    do: Enum.flat_map(trees, fn {l, t, d, inner} -> [{l, t, d} | flat(inner)] end)
 
-    {interceptions(first, access), {marked(link, place), target, dispatch},
-     interceptions(later, access)}
+  # The code in front of a step, the step, and the code behind it: each code
+  # as a step with what intercepts it (`t:framed/0`).
+  @typep framed :: {[framed()], step(), [framed()]}
+
+  @spec framed(step(), [Link.t()], access()) :: framed()
+  defp framed({link, target, dispatch}, links, access) do
+    nested = for l <- links, do: Interceptions.nested(l, access)
+    {first, place, later} = framed(nested, access, nil, :always)
+    {first, {marked(link, place), target, dispatch}, later}
   end
+
+  # For what runs round code, `round` has the id of that code and whether it
+  # is behind the place, and `outer` whether it runs.
+  defp framed(nested, access, round, outer) do
+    of = Map.new(nested)
+    {links, place} = nested |> Enum.map(&elem(&1, 0)) |> Resolver.runs()
+
+    steps =
+      for {link, runs} <- links,
+          code = access.element.(link.from),
+          code != nil do
+        runs = if outer == :always or runs == :never, do: runs, else: outer
+        behind? = if round, do: elem(round, 1), else: not before?(link)
+        {first, own, later} = framed(of[link], access, {code.id, behind?}, runs)
+        runs = if own == :always or runs == :never, do: runs, else: own
+        {before?(link), {first, {round(marked(link, runs), round), code, false}, later}}
+      end
+
+    {for({true, step} <- steps, do: step), place, for({false, step} <- steps, do: step)}
+  end
+
+  defp round(link, nil), do: link
+
+  defp round(link, {id, behind?}),
+    do: %{link | attributes: Map.put(link.attributes, "round", [id, behind?])}
 
   @doc """
   The steps along one link from `from`, as `woven/5` puts them, but where
@@ -182,11 +218,14 @@ defmodule SdmapCore.Query.Aspects do
   @spec everywhere([step()], Element.t(), access()) :: MapSet.t(String.t())
   def everywhere(steps, from, access) do
     steps
-    |> Enum.map(fn {link, target, _} ->
-      {links, _place} =
-        if target, do: Resolver.runs(interceptors(link, target, from, access)), else: {[], nil}
+    |> Enum.map(fn {link, target, _} = step ->
+      links = if target, do: interceptors(link, target, from, access), else: []
+      {first, _step, later} = framed(step, links, access)
 
-      for {l, :always} <- links, into: MapSet.new(), do: l.from
+      for {l, _, _} <- (first ++ later) |> Enum.flat_map(&enclosed/1) |> flat(),
+          runs(l) == :always,
+          into: MapSet.new(),
+          do: l.from
     end)
     |> Enum.reduce(&MapSet.intersection/2)
   end
@@ -207,7 +246,7 @@ defmodule SdmapCore.Query.Aspects do
 
     {first, {link, _, _}, later} = framed({link, target, false}, links, access)
     link = if runs(link) == :never, do: marked(link, :possible), else: link
-    enclosed([{link, target, false, []}], first, later)
+    enclosed({first, {link, target, false}, later})
   end
 
   defp wrapped(step, links, access, scoped) do
@@ -216,14 +255,18 @@ defmodule SdmapCore.Query.Aspects do
     enclosed(place, first, later)
   end
 
+  # Code and what intercepts it, with `inside` where the code goes on.
+  defp enclosed({first, {link, code, dispatch}, later}, inside \\ []),
+    do: enclosed([{link, code, dispatch, inside}], first, later)
+
   # A place inside the code in front of it that goes on to it.
   defp enclosed(place, first, later) do
     inside =
-      List.foldr(first, place, fn {l, code, d}, inner ->
-        if goes_on?(code), do: [{l, code, d, inner}], else: [{l, code, d, []} | inner]
+      List.foldr(first, place, fn {_, {_, code, _}, _} = step, inner ->
+        if goes_on?(code), do: enclosed(step, inner), else: enclosed(step) ++ inner
       end)
 
-    inside ++ for {l, code, d} <- later, do: {l, code, d, []}
+    inside ++ Enum.flat_map(later, &enclosed/1)
   end
 
   @doc """
@@ -333,13 +376,6 @@ defmodule SdmapCore.Query.Aspects do
     with nil <- keys[id], %Element{key: key} <- access.element.(id), do: key
   end
 
-  defp interceptions(links, access) do
-    for {l, runs} <- links,
-        code = access.element.(l.from),
-        code != nil,
-        do: {marked(l, runs), code, false}
-  end
-
   # The link of a step that may not run says so in the attribute `runs`,
   # which only the steps of a chain have, not the map.
   defp marked(link, :always), do: link
@@ -387,6 +423,8 @@ defmodule SdmapCore.Query.Aspects do
       else: {[{first, place, [step | later]} | rest], []}
   end
 
+  # What runs round code is where that code is.
+  defp before?(%Link{attributes: %{"round" => [_code, behind?]}}), do: not behind?
   defp before?(%Link{attributes: a}), do: (a["phase"] || "around") in ["before", "around"]
 
   @doc "The steps without those that never run (`runs/1`)."
@@ -398,7 +436,8 @@ defmodule SdmapCore.Query.Aspects do
   reaches `target`, from the outside in.
   """
   @spec interceptors(Link.t(), Element.t(), Element.t(), access()) :: [Link.t()]
-  def interceptors(%Link{type: "intercepts"}, _target, _from, _access), do: []
+  def interceptors(%Link{type: "intercepts"} = link, _target, _from, access),
+    do: for({l, _} <- link |> Interceptions.nested(access) |> elem(1), do: l)
 
   def interceptors(link, %Element{type: "function"} = target, from, access) do
     offered =
@@ -472,8 +511,24 @@ defmodule SdmapCore.Query.Aspects do
     for l <- links,
         code = access.element.(l.from),
         code != nil,
-        step <- [{l, code, possible} | for_entities(scoped.(code.id), entities, possible)],
+        step <-
+          round_callback({l, code, possible}, access) ++
+            for_entities(scoped.(code.id), entities, possible),
         do: step
+  end
+
+  # A callback with what intercepts it, as likely as the callback.
+  defp round_callback({link, code, possible} = step, access) do
+    case Interceptions.nested(link, access) do
+      {_link, []} ->
+        [step]
+
+      {_link, nested} ->
+        {first, place, later} = framed(nested, access, {code.id, not before?(link)}, :always)
+
+        for {l, c, _} <- flat(enclosed({first, {marked(link, place), code, possible}, later})),
+            do: {l, c, possible}
+    end
   end
 
   defp for_entities(steps, entities, possible) do
