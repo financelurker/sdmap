@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Calls that aspects end otherwise". The attribute is optional.
 
 ### Changed
+- `SdmapSpec.CanonicalJson` encodes a large document in about a quarter of the
+  time, with the same bytes and the same errors.
 - `SdmapSpec.validate/2` takes about a fifth of the time on a large map. The errors stay
   the same. New: `SdmapSpec.Schema.compile/1` reads a schema once, to check
   many values with `SdmapSpec.Schema.check/2`. The schemas do not change.

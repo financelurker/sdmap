@@ -42,7 +42,7 @@ defmodule SdmapSpec.CanonicalJson do
   """
   @spec encode(term()) :: {:ok, binary()} | {:error, reason()}
   def encode(value) do
-    {:ok, IO.iodata_to_binary(do_encode(value, []))}
+    {:ok, append(<<>>, value, [])}
   catch
     {:canonical_json, reason} -> {:error, reason}
   end
@@ -56,56 +56,67 @@ defmodule SdmapSpec.CanonicalJson do
     end
   end
 
-  # `path` is the way to the value, innermost first: array indexes and
-  # object keys. The JSON Pointer is only built for an error, since most
-  # values encode fine.
-  defp do_encode(nil, _), do: "null"
-  defp do_encode(true, _), do: "true"
-  defp do_encode(false, _), do: "false"
+  # The document is one binary that grows at its end, which the VM does in
+  # place: parts kept apart until the end would be read again by each garbage
+  # collection. `path` is the way to the value, innermost first: array
+  # indexes and object keys. The JSON Pointer is only built for an error,
+  # since most values encode fine.
+  defp append(json, string, path) when is_binary(string), do: string(json, string, path)
+  defp append(json, nil, _path), do: <<json::binary, "null">>
+  defp append(json, true, _path), do: <<json::binary, "true">>
+  defp append(json, false, _path), do: <<json::binary, "false">>
 
-  defp do_encode(int, path) when is_integer(int) do
+  defp append(json, int, path) when is_integer(int) do
     if int in -@max_int..@max_int,
-      do: Integer.to_string(int),
+      do: <<json::binary, Integer.to_string(int)::binary>>,
       else: fail(:integer_out_of_range, path)
   end
 
-  defp do_encode(string, path) when is_binary(string), do: string(string, path)
-  defp do_encode([], _path), do: "[]"
+  defp append(json, [], _path), do: <<json::binary, "[]">>
 
-  defp do_encode([item | rest], path),
-    do: ["[", do_encode(item, [0 | path]) | items(rest, 1, path)]
+  defp append(json, [item | rest], path),
+    do: <<json::binary, "[">> |> append(item, [0 | path]) |> items(rest, 1, path)
 
-  defp do_encode(map, path) when is_map(map) and not is_struct(map) do
-    members =
-      map
-      |> Enum.map(fn {key, value} -> {key_string(key, path), value} end)
-      |> Enum.sort_by(&elem(&1, 0))
-      |> check_unique_keys(path)
-
-    case members do
-      [] -> "{}"
-      [{key, value} | rest] -> ["{", member(key, value, path) | members(rest, path)]
+  defp append(json, map, path) when is_map(map) and not is_struct(map) do
+    case map |> :maps.to_list() |> by_key(path) do
+      [] -> <<json::binary, "{}">>
+      [first | rest] -> <<json::binary, "{">> |> member(first, path) |> members(rest, path)
     end
   end
 
-  defp do_encode(_other, path), do: fail(:unsupported_value, path)
+  defp append(_json, _other, path), do: fail(:unsupported_value, path)
 
-  defp items([], _index, _path), do: ["]"]
+  defp items(json, [], _index, _path), do: <<json::binary, "]">>
 
-  defp items([item | rest], index, path),
-    do: [",", do_encode(item, [index | path]) | items(rest, index + 1, path)]
+  defp items(json, [item | rest], index, path),
+    do: <<json::binary, ",">> |> append(item, [index | path]) |> items(rest, index + 1, path)
 
-  defp members([], _path), do: ["}"]
+  defp members(json, [], _path), do: <<json::binary, "}">>
 
-  defp members([{key, value} | rest], path),
-    do: [",", member(key, value, path) | members(rest, path)]
+  defp members(json, [member | rest], path),
+    do: <<json::binary, ",">> |> member(member, path) |> members(rest, path)
 
-  defp member(key, value, path), do: [string(key, path), ":" | do_encode(value, [key | path])]
+  defp member(json, {key, value}, path) do
+    json = string(json, key, path)
+    append(<<json::binary, ":">>, value, [key | path])
+  end
+
+  # Only a key that is an atom can equal another one once it is a string.
+  defp by_key(members, path) do
+    if Enum.all?(members, fn {key, _value} -> is_binary(key) end) do
+      :lists.keysort(1, members)
+    else
+      members
+      |> Enum.map(fn {key, value} -> {key_string(key, path), value} end)
+      |> List.keysort(0)
+      |> check_unique_keys(path)
+    end
+  end
 
   defp key_string(key, _path) when is_binary(key), do: key
 
-  defp key_string(key, path) when is_atom(key) and key not in [nil, true, false],
-    do: key_string(Atom.to_string(key), path)
+  defp key_string(key, _path) when is_atom(key) and key not in [nil, true, false],
+    do: Atom.to_string(key)
 
   defp key_string(_key, path), do: fail(:unsupported_value, path)
 
@@ -119,27 +130,19 @@ defmodule SdmapSpec.CanonicalJson do
     members
   end
 
-  defp string(string, path) do
+  defp string(json, string, path) do
     cond do
-      not String.valid?(string) -> fail(:invalid_utf8, path)
-      :binary.match(string, escapes()) == :nomatch -> [?", string, ?"]
-      true -> [?", escape(string), ?"]
+      plain?(string) -> <<json::binary, ?", string::binary, ?">>
+      String.valid?(string) -> <<json::binary, ?", escape(string)::binary, ?">>
+      true -> fail(:invalid_utf8, path)
     end
   end
 
-  # The bytes that need escaping, as a compiled pattern, which cannot be a
-  # module attribute; kept in a persistent term after the first use.
-  defp escapes do
-    case :persistent_term.get({__MODULE__, :escapes}, nil) do
-      nil ->
-        pattern = :binary.compile_pattern(["\"", "\\" | for(byte <- 0..0x1F, do: <<byte>>)])
-        :persistent_term.put({__MODULE__, :escapes}, pattern)
-        pattern
+  # Most strings are ASCII without anything to escape, and are taken as they are.
+  defp plain?(<<byte, rest::binary>>) when byte in 0x20..0x7F and byte not in [?", ?\\],
+    do: plain?(rest)
 
-      pattern ->
-        pattern
-    end
-  end
+  defp plain?(rest), do: rest == <<>>
 
   @short_escapes %{
     ?" => "\\\"",
