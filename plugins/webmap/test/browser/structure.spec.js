@@ -33,7 +33,21 @@ test("lays out the structures of the golden file as before", () => {
     fs.writeFileSync(golden, "[\n" + now.map((c) => `  { "structure": {\n${text(c.structure)}\n  }, "layout": {\n${text(c.layout)}\n  } }`).join(",\n") + "\n]\n");
   }
   expect(now).toEqual(JSON.parse(fs.readFileSync(golden, "utf8")));
+  now.forEach((c) => labelsFree(c.layout));
 });
+
+// No label lies on a box or on another label. The page draws a label with
+// 0.62 of the font size (20), so a character is 0.62 of 13 wide.
+function labelsFree(l) {
+  const texts = l.edges.filter((e) => e[2]).map(([, , [text, x, y]]) => ({ text, x, y: y - 9, w: Array.from(text).length * 13 * 0.62, h: 10 }));
+  const placed = l.boxes.map(([x, y, w, h, , name]) => ({ text: name, x, y, w, h })), covered = [];
+  for (const a of texts) {
+    for (const b of placed) if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) covered.push([a.text, b.text]);
+    placed.push(a);
+    expect(a.x >= 0 && a.y >= 0 && a.x + a.w <= l.size[0] && a.y + a.h <= l.size[1]).toBe(true);
+  }
+  expect(covered).toEqual([]);
+}
 
 // A structure of `n` classes with a field for each [from, to].
 function structure(n, refs) {
@@ -80,6 +94,7 @@ function drawnWell(d) {
       expect(boxes.some((b) => inside(b, p, q))).toBe(false);
     });
   }
+  labelsFree(l);
 }
 
 test("any structure: boxes apart, lines orthogonal from border to border and around the boxes", () => {
@@ -96,6 +111,30 @@ test("a line stays orthogonal where a part of it shrinks to nothing", () => {
 
 test("a class with two fields of its own type is laid out", () => {
   drawnWell(structure(10, [[0, 9], [9, 4], [4, 4], [3, 9], [0, 3], [4, 4], [4, 0]]));
+});
+
+test("the label of a line from a class to itself has room beside the next class", () => {
+  const d = structure(3, [[0, 1], [0, 2], [1, 1]]);
+  d.edges.find((e) => e[0] === e[1])[4] = "commonJoinColumnsFilter 0..*";
+  drawnWell(d);
+});
+
+test("the labels of many lines to one class lie apart", () => {
+  const refs = [];
+  for (let c = 1; c < 25; c++) refs.push([0, c], [c, 0], [c, 0]);
+  const d = structure(25, refs);
+  d.edges.forEach((e) => { e[4] = "aFieldWithALongName 0..*"; });
+  drawnWell(d);
+});
+
+test("the maps labels of a data model lie apart", () => {
+  const box = (name) => [null, name, ["id: int"], [], null, []], n = 6;
+  const names = (kind) => Array.from({ length: n }, (_, i) => box(kind + i));
+  const star = (from) => Array.from({ length: n - 1 }, (_, i) => [from, from + i + 1, "association", 0, "id 1"]);
+  // Every class maps to the first two tables.
+  const maps = [];
+  for (let c = n; c < 2 * n; c++) maps.push([c, 0], [c, 1]);
+  labelsFree(layout({ title: "t0", more: 0, boxes: [...names("t"), ...names("C")], edges: [...star(0), ...star(n)], sides: [n, 0], maps }));
 });
 
 // A diagram may take 20 ms at most. Times vary from machine to machine, so

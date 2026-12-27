@@ -642,13 +642,14 @@
 
     // ---- Layers, order and places ----
 
+    function textWidth(label) { return Math.ceil(chars(label) * CHAR * LABEL); }
     function labelWidth(text) { return text === null ? 1.2 * FONT : chars(text) * CHAR * LABEL + 1.2 * FONT; }
 
     // The layout of the boxes `ns` (their stereotype, name and members)
     // and the edges `es` ({ from, to, kind, row, label }, with the indices
     // of their boxes); the first box is the root. Gives { width, height,
     // boxes: [{ n, x, y, w, h }], edges: [{ from, to, kind, points, label:
-    // { text, x, y } }] }.
+    // { text } }] }; placeLabels gives the labels their places.
     function layout(ns, es, aspect) {
       var edges = es.map(function (e, i) { return { i: i, from: e.from, to: e.to, kind: e.kind, row: e.row, label: e.label }; });
       var graph = walk(ns, edges), rank = [];
@@ -657,7 +658,7 @@
       var layer = wrap(layersOf(ns.length, graph), graph.order, texts, aspect);
       var chain = chains(ns.length, graph, layer);
       orderRows(chain, rank);
-      var size = sizes(ns.length, texts, chain), x = place(ns.length, chain, size);
+      var size = sizes(ns.length, texts, chain), x = place(ns.length, chain, size, gaps(ns.length, edges));
       return output(ns.length, graph, chain, size, x);
     }
 
@@ -805,10 +806,18 @@
       return size;
     }
 
+    // The room to the right of each box: more where the label of a line from
+    // the box to itself, which stands there, needs it.
+    function gaps(N, edges) {
+      var gap = new Array(N).fill(GAP);
+      edges.forEach(function (e) { if (e.from === e.to && e.label !== null) gap[e.to] = Math.max(gap[e.to], textWidth(e.label) + FONT); });
+      return gap;
+    }
+
     // Places each row left to right, each box below the middle of those
     // above that refer to it; then moves boxes right towards those they
     // refer to, from the bottom up, where there is room.
-    function place(N, chain, size) {
+    function place(N, chain, size, gap) {
       var x = [], rows = chain.rows, centre = [], n;
       function mean(ns) { return ns.reduce(function (sum, n) { return sum + centre[n]; }, 0) / ns.length; }
       function put(n, at) { x[n] = at; centre[n] = at + size[n][0] / 2; }
@@ -817,15 +826,15 @@
         row.forEach(function (n) {
           var w = size[n][0];
           put(n, chain.up[n].length ? Math.max(next, mean(chain.up[n]) - w / 2) : next);
-          next = x[n] + w + (n >= N ? 1.6 * FONT : GAP);
+          next = x[n] + w + (n >= N ? 1.6 * FONT : gap[n]);
         });
       });
       for (var r = rows.length - 2; r >= 0; r--) {
         for (var row = rows[r], k = row.length - 1; k >= 0; k--) {
           n = row[k];
           if (n >= N || !chain.down[n].length) continue;
-          var w = size[n][0], right = k + 1 < row.length ? x[row[k + 1]] - GAP : 1e9;
-          var left = k > 0 ? x[row[k - 1]] + size[row[k - 1]][0] + GAP : -1e9;
+          var w = size[n][0], right = k + 1 < row.length ? x[row[k + 1]] - gap[n] : 1e9;
+          var left = k > 0 ? x[row[k - 1]] + size[row[k - 1]][0] + (row[k - 1] < N ? gap[row[k - 1]] : GAP) : -1e9;
           var to = Math.min(Math.max(mean(chain.down[n]) - w / 2, left), right - w);
           if (to > x[n]) put(n, to);
         }
@@ -858,9 +867,8 @@
       boxes.sort(function (a, b) { return a.y - b.y || a.x - b.x; });
       var routes = route(boxes, ports(edges, byNode), []);
       var lines = edges.map(function (e, i) {
-        return { from: e.from, to: e.to, kind: e.kind, points: routes[i], label: labelAt(e.label, routes[i]) };
+        return { from: e.from, to: e.to, kind: e.kind, points: routes[i], label: e.label === null ? null : { text: e.label } };
       });
-      spreadLabels(lines);
       return frame(boxes, lines);
     }
 
@@ -1012,24 +1020,86 @@
       return found;
     }
 
-    // A label stands at the end of its line, beside the last part.
-    function labelAt(text, points) {
-      if (text === null) return null;
-      var end = points[points.length - 1], before = points[points.length - 2];
-      if (before[0] === end[0]) return { text: text, x: end[0] + 10, y: before[1] < end[1] ? end[1] - 9 : end[1] + 22 };
-      return { text: text, x: before[0] < end[0] ? end[0] - round(labelWidth(text)) : end[0] + 10, y: end[1] - 9 };
-    }
+    // ---- Labels ----
+    //
+    // A label belongs to the end of its line, beside the last part. Where a
+    // box or another label is there, or a line runs through it, it takes the
+    // best of the places along the line: never one on a box or a label if
+    // another is free, then one near the end that few lines run through (it
+    // goes up to APART places further to avoid one). The labels whose first
+    // place is free are placed before the others.
+    var TALL = 16, UNDER = 3, CELL = 256, STEPS = 150, APART = 3, OTHER = 1000, COVERED = 1e6;
 
-    // Labels that would overlap move up, one above the other.
-    function spreadLabels(lines) {
-      var placed = [], h = round(LINE * LABEL);
+    function placeLabels(boxes, lines) {
+      var area = around(boxes.map(function (b) { return [b.x, b.y]; }));
+      around(boxes.map(function (b) { return [b.x + b.w, b.y + b.h]; }), area);
+      lines.forEach(function (l) { around(l.points, area); });
+      // What lies in each cell of a grid; what is outside of it counts to
+      // the cells at its edge.
+      var W = cellOf(area[1], area[0], Infinity) + 1, H = cellOf(area[3], area[2], Infinity) + 1, cells = new Array(W * H).fill(null), looked = 0;
+      function cellOf(v, from, last) { return clamp(Math.floor((v - from) / CELL), 0, last); }
+      function add(x1, y1, x2, y2, line) {
+        var r = { x1: x1, y1: y1, x2: x2, y2: y2, line: line, seen: 0 };
+        var i2 = cellOf(x2, area[0], W - 1), j1 = cellOf(y1, area[2], H - 1), j2 = cellOf(y2, area[2], H - 1);
+        for (var i = cellOf(x1, area[0], W - 1); i <= i2; i++) {
+          for (var j = j1; j <= j2; j++) {
+            var cell = cells[i * H + j];
+            if (cell) cell.push(r); else cells[i * H + j] = [r];
+          }
+        }
+      }
+      // What a label of the width `w` costs at (x, y): `sum`, and `through`
+      // for each line through it; anything above `most` is as good as that.
+      function cost(x, y, w, sum, through, most) {
+        var y1 = y + UNDER - TALL, x2 = x + w, y2 = y + UNDER;
+        var i2 = cellOf(x2, area[0], W - 1), j1 = cellOf(y1, area[2], H - 1), j2 = cellOf(y2, area[2], H - 1);
+        looked++;
+        for (var i = cellOf(x, area[0], W - 1); i <= i2; i++) {
+          for (var j = j1; j <= j2; j++) {
+            var cell = cells[i * H + j];
+            for (var k = 0; cell && k < cell.length && sum < most; k++) {
+              var r = cell[k];
+              if (r.x1 >= x2 || r.x2 <= x || r.y1 >= y2 || r.y2 <= y1 || r.seen === looked) continue;
+              r.seen = looked;
+              sum += r.line ? through : COVERED + (Math.min(r.x2, x2) - Math.max(r.x1, x)) * (Math.min(r.y2, y2) - Math.max(r.y1, y1));
+            }
+          }
+        }
+        return sum;
+      }
+      // Puts the label of a line at the best place; if `first`, only if the
+      // first one is free. The places lie along the line from its end on:
+      // beside its upright parts, right before left, and above and below
+      // its level ones. On the other side a label is next to the line only
+      // if no other line runs through it.
+      function put(l, first) {
+        var points = l.points, w = textWidth(l.label.text), far = 0, least = first ? 1 : Infinity;
+        var n = points.length - 1, at = l.label.start ? 0 : n, on = at ? -1 : 1;
+        function attempt(x, y, through) {
+          var c = cost(x, y, w, far, through, least);
+          if (c < least) { least = c; l.label.x = x; l.label.y = y; }
+        }
+        for (; n > 0 && far < Math.min(least, STEPS); n--, at += on) {
+          var end = points[at], before = points[at + on], upright = end[0] === before[0];
+          var way = upright ? up(end[1], before[1]) : up(end[0], before[0]), long = Math.abs(way);
+          for (var d = 0; far < Math.min(least, STEPS) && (!d || d + (upright ? TALL : w) <= long); d += TALL, far++) {
+            var x = way > 0 ? end[0] - 12 - w - d : end[0] + 10 + d, y = way > 0 ? end[1] - 9 - d : end[1] + 22 + d;
+            attempt(upright ? end[0] + 10 : x, upright ? y : end[1] - 9, APART);
+            if (first && l.label.x === undefined) return true;
+            attempt(upright ? end[0] - 10 - w : x, upright ? y : end[1] + 19, OTHER);
+          }
+        }
+        add(l.label.x, l.label.y + UNDER - TALL, l.label.x + w, l.label.y + UNDER, false);
+        return false;
+      }
+      boxes.forEach(function (b) { add(b.x, b.y, b.x + b.w, b.y + b.h, false); });
       lines.forEach(function (l) {
-        if (!l.label) return;
-        var w = round(labelWidth(l.label.text)), x = l.label.x;
-        function taken(p) { return x < p.x + p.w && p.x < x + w && Math.abs(p.y - l.label.y) < h; }
-        while (placed.some(taken)) l.label.y -= h;
-        placed.push({ x: x, w: w, y: l.label.y });
+        for (var i = 1; i < l.points.length; i++) {
+          var p = l.points[i - 1], q = l.points[i];
+          add(Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1]), true);
+        }
       });
+      lines.filter(function (l) { return l.label && put(l, true); }).forEach(function (l) { put(l, false); });
     }
 
     // Everything moved to start at the margin; the size around it.
@@ -1037,21 +1107,18 @@
       var area = around(boxes.map(function (b) { return [b.x, b.y]; }));
       around(boxes.map(function (b) { return [b.x + b.w, b.y + b.h]; }), area);
       lines.forEach(function (l) { around(l.points, area); });
-      var dx = -area[0], right = area[1], dy, bottom = area[3];
-      dy = -lines.reduce(function (top, l) { return l.label ? Math.min(top, l.label.y - FONT) : top; }, area[2]);
       lines.forEach(function (l) {
-        if (!l.label) return;
-        bottom = Math.max(bottom, l.label.y - FONT);
-        right = Math.max(right, l.label.x + round(labelWidth(l.label.text)));
+        if (l.label && l.label.x !== undefined) around([[l.label.x, l.label.y - FONT], [l.label.x + textWidth(l.label.text), l.label.y + UNDER]], area);
       });
+      var dx = -area[0], dy = -area[2];
       boxes.forEach(function (b) { b.x += dx; b.y += dy; });
       lines.forEach(function (l) { shift(l, dx, dy); });
-      return { width: right + dx, height: bottom + dy, boxes: boxes, edges: lines };
+      return { width: area[1] + dx, height: area[3] + dy, boxes: boxes, edges: lines };
     }
 
     function shift(line, dx, dy) {
       line.points = line.points.map(function (p) { return [p[0] + dx, p[1] + dy]; });
-      if (line.label) { line.label.x += dx; line.label.y += dy; }
+      if (line.label && line.label.x !== undefined) { line.label.x += dx; line.label.y += dy; }
     }
 
     // ---- Whole diagrams ----
@@ -1077,6 +1144,8 @@
         tableEdges(all.edges, d.edges);
         if (count < d.boxes.length) all = beside(all, side(d, count, d.boxes.length, 0.8), d.maps);
       }
+      placeLabels(all.boxes, all.edges);
+      all = frame(all.boxes, all.edges);
       var at = [];
       all.boxes.forEach(function (b, i) { at[b.n] = i; });
       var out = {
@@ -1124,27 +1193,31 @@
         if (l.label) l.label.text = l.label.text.trim();
         if (l.label && l.label.text === "«start»") { l.kind = "both"; l.label = null; }
         if (l.label && !l.label.text) l.label = null;
-        if (reverse.has(l.from + ":" + l.to)) l.points.reverse();
+        if (reverse.has(l.from + ":" + l.to)) turn(l);
       });
+    }
+
+    // The line the other way round; its label stays where it is.
+    function turn(line) {
+      line.points.reverse();
+      if (line.label) line.label.start = true;
     }
 
     // The classes `r` to the right of the tables `l`, with a line from each
     // class to its tables.
     function beside(l, r, pairs) {
-      var dx = l.width + CORRIDOR, bottom = 0;
+      var dx = l.width + CORRIDOR;
       r.boxes.forEach(function (b) { b.x += dx; });
       r.edges.forEach(function (e) {
         shift(e, dx, 0);
         if (!e.label || e.label.text.indexOf("«derive»") < 0) return;
         // To a projection: points to the class that it is derived from.
         e.kind = "derive";
-        e.points.reverse();
+        turn(e);
         e.label.text = "«derive»";
       });
       var edges = l.edges.concat(r.edges), boxes = l.boxes.concat(r.boxes);
-      var maps = mapsEdges(boxes, pairs, edges.map(function (e) { return e.points; }));
-      maps.forEach(function (e) { bottom = Math.max(bottom, around(e.points)[3]); });
-      return { width: dx + r.width, height: Math.max(l.height, r.height, bottom + FONT), boxes: boxes, edges: edges.concat(maps) };
+      return { boxes: boxes, edges: edges.concat(mapsEdges(boxes, pairs, edges.map(function (e) { return e.points; }))) };
     }
 
     // From each class to each table that it stores its objects in: out of
@@ -1163,10 +1236,7 @@
         m.finish = [t.x + t.w, y, RIGHT];
       });
       route(boxes, lines, drawn).forEach(function (points, i) { lines[i].points = points; });
-      return sorted.map(function (m) {
-        var end = m.points[m.points.length - 1];
-        return { kind: "maps", points: m.points, label: { text: "maps", x: end[0] + 6, y: end[1] - 6 } };
-      });
+      return sorted.map(function (m) { return { kind: "maps", points: m.points, label: { text: "maps" } }; });
     }
 
     return structure;

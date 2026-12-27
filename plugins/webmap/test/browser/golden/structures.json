@@ -45,7 +45,7 @@
       ["association",[775,136,775,176,856,176,856,236],["side 1",866,227]],
       ["association",[564,136,564,236],["result 1",574,227]],
       ["association",[146,346,146,458],["pets 0..*",156,449]],
-      ["association",[933,320,933,458],["base 1",943,449]],
+      ["association",[933,320,933,458],["base 1",874,449]],
       ["generalization",[953,320,953,458],null],
       ["both",[564,346,564,458],["pets 0..*",574,449]],
       ["association",[243,568,243,608,265,608,265,694],["type 1",275,685]],
@@ -74,20 +74,20 @@
     "title": "orders"
   }, "layout": {
     "title": "orders",
-    "size": [865,494],
+    "size": [864,499],
     "boxes": [
-      [0,0,357,136,"table","orders",["id: varchar {PK}","number: varchar","customer_id: varchar {FK}"],1,[2],null,[]],
-      [59,212,240,110,"table","customers",["id: varchar {PK}","name: varchar"],0,[],null,[]],
-      [558,0,279,136,"entity","Order",["-id: long","-number: String","-customer: Customer"],0,[2],null,[]],
-      [663,224,201,110,"entity","Customer",["-id: long","-name: String"],0,[],null,[]],
-      [537,410,188,84,"projection","OrderSummary",["/number"],0,[],null,[]]
+      [0,5,357,136,"table","orders",["id: varchar {PK}","number: varchar","customer_id: varchar {FK}"],1,[2],null,[]],
+      [59,217,240,110,"table","customers",["id: varchar {PK}","name: varchar"],0,[],null,[]],
+      [558,5,279,136,"entity","Order",["-id: long","-number: String","-customer: Customer"],0,[2],null,[]],
+      [663,229,201,110,"entity","Customer",["-id: long","-name: String"],0,[],null,[]],
+      [537,415,188,84,"projection","OrderSummary",["/number"],0,[],null,[]]
     ],
     "edges": [
-      ["association",[179,136,179,212],["customer_id",189,203]],
-      ["association",[750,136,750,224],["customer 1",760,215]],
-      ["derive",[641,410,641,136],["«derive»",651,401]],
-      ["maps",[558,24,357,24],["maps",363,18]],
-      ["maps",[663,248,299,248],["maps",305,242]]
+      ["association",[179,141,179,217],["customer_id",189,208]],
+      ["association",[750,141,750,229],["customer 1",760,220]],
+      ["derive",[641,415,641,141],["«derive»",651,406]],
+      ["maps",[558,29,357,29],["maps",367,20]],
+      ["maps",[663,253,299,253],["maps",309,244]]
     ],
     "more": 0,
     "chains": [[[0,0],[2,0]],[[0,1],[2,1],[4,0]],[[0,2],[2,2]],[[1,0],[3,0]],[[1,1],[3,1]]]
@@ -115,23 +115,23 @@
     "title": "Movie"
   }, "layout": {
     "title": "Movie",
-    "size": [738,602],
+    "size": [738,607],
     "boxes": [
-      [0,0,266,110,"node","Movie",["tagline: String","title: String {ID}"],1,[],null,[]],
-      [26,186,214,84,"relationship","ACTED_IN",["roles: String"],0,[],null,[]],
-      [39,346,188,84,"node","Person",["name: String"],0,[],null,[]],
-      [26,518,214,84,"relationship","KNOWS",[],0,[],null,[]],
-      [446,0,292,136,"entity","Movie",["-title: String","-description: String","-actors: Role"],0,[2],null,[]],
-      [485,212,214,84,null,"Role",["-roles: String"],0,[],null,[]]
+      [0,5,266,110,"node","Movie",["tagline: String","title: String {ID}"],1,[],null,[]],
+      [26,191,214,84,"relationship","ACTED_IN",["roles: String"],0,[],null,[]],
+      [39,351,188,84,"node","Person",["name: String"],0,[],null,[]],
+      [26,523,214,84,"relationship","KNOWS",[],0,[],null,[]],
+      [446,5,292,136,"entity","Movie",["-title: String","-description: String","-actors: Role"],0,[2],null,[]],
+      [485,217,214,84,null,"Role",["-roles: String"],0,[],null,[]]
     ],
     "edges": [
-      ["association",[133,186,133,110],null],
-      ["both",[133,346,133,270],null],
-      ["both",[133,518,133,430],null],
-      ["association",[153,518,153,430],null],
-      ["association",[592,136,592,212],["actors 1",602,203]],
-      ["maps",[446,24,266,24],["maps",272,18]],
-      ["maps",[485,236,240,236],["maps",246,230]]
+      ["association",[133,191,133,115],null],
+      ["both",[133,351,133,275],null],
+      ["both",[133,523,133,435],null],
+      ["association",[153,523,153,435],null],
+      ["association",[592,141,592,217],["actors 1",602,208]],
+      ["maps",[446,29,266,29],["maps",276,20]],
+      ["maps",[485,241,240,241],["maps",250,232]]
     ],
     "more": 0,
     "chains": [[[0,0],[4,1]],[[0,1],[4,0]],[[1,0],[5,0]]]
