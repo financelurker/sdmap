@@ -277,6 +277,24 @@ defmodule SdmapCore.Query.FlowTest do
              [{1, "true"}, {2, "false"}, {4, "true"}]
   end
 
+  test "a condition of more than four parts says that outer ones are left out" do
+    # if (1?) if (2?) … if (n?) a();
+    deep = fn n ->
+      ifs = for i <- 1..n, edge <- [{i, i + 1, "true"}, {i, n + 2, "false"}], do: edge
+
+      flow(
+        for(i <- 1..n, do: "#{i}?") ++ ["a", "return"],
+        ifs ++ [{n + 1, n + 2, nil}, {n + 2, n + 3, nil}]
+      )
+    end
+
+    assert conditions(deep.(4), ["a"]) == [["if 1?", "if 2?", "if 3?", "if 4?"]]
+    assert conditions(deep.(5), ["a"]) == [["…", "if 2?", "if 3?", "if 4?", "if 5?"]]
+
+    # For the way to a step, all of them count.
+    assert Flow.dependence(Flow.analyze(deep.(40)), [41]) == for(i <- 1..40, do: {i, "true"})
+  end
+
   test "a missing or truncated flow tells nothing" do
     assert Flow.condition(Flow.read(nil), [1]) == nil
     assert Flow.condition(Flow.read(nested()), []) == nil
@@ -396,10 +414,13 @@ defmodule SdmapCore.Query.FlowTest do
       true ->
         case slow_guards(g, t, [t]) do
           [] -> nil
-          guards -> guards |> Enum.uniq() |> Enum.take(-4)
+          guards -> slow_innermost(Enum.uniq(guards))
         end
     end
   end
+
+  defp slow_innermost([_, _, _, _, _ | _] = all), do: ["…" | Enum.take(all, -4)]
+  defp slow_innermost(all), do: all
 
   defp slow_guards(all, t, seen) do
     g = side(all, t)
