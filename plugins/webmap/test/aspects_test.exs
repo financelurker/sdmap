@@ -79,6 +79,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
              callbacks: %{},
              leaving: %{},
              intercepted: %{},
+             at_steps: %{},
+             elements: %{},
              object: index.object
            }
 
@@ -569,5 +571,94 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     assert names == ["orders", "orders_aud", "revinfo"]
     # Its own write and the audit of orders, then REVINFO through Envers.
     assert effects.by_method[c.run.id] == {0b011, 0b111}
+  end
+
+  # `helper` reads a field, calls a library and calls `run`; `filter`, which
+  # writes log, runs at each of these steps as the links say.
+  defp at_steps(c, phases) do
+    [orders, log] =
+      for t <- ~w(orders log), do: Element.new("dataset", "app", "sql app " <> t, name: t)
+
+    nodes = [
+      %{"kind" => "initial"},
+      %{"kind" => "read", "class" => c.class.key, "field" => "total", "line" => 3},
+      %{"kind" => "call", "method" => "x.Library#run()V", "line" => 4},
+      %{"kind" => "call", "method" => c.run.key, "line" => 5},
+      %{"kind" => "final"}
+    ]
+
+    edges = for i <- 0..3, do: %{"from" => i, "to" => i + 1}
+    helper = %{c.helper | attributes: %{"control_flow" => %{"nodes" => nodes, "edges" => edges}}}
+    by_id = Map.merge(c.by_id, Map.new([orders, log, helper], &{&1.id, &1}))
+
+    links =
+      [
+        Link.new("calls", helper.id, c.run.id),
+        Link.new("writes", c.run.id, orders.id),
+        Link.new("writes", c.filter.id, log.id)
+      ] ++
+        for {node, phase} <- phases do
+          Aspect.intercepts(c.filter.id, helper.id,
+            phase: phase,
+            mechanism: "weaving",
+            scope: %{"nodes" => [node]}
+          )
+        end
+
+    index = Aspects.index(links, by_id)
+    intercepted = &Aspects.running(index, &2, by_id[&2].parent, by_id[&1])
+    numbers = by_id |> Map.keys() |> Enum.sort() |> Enum.with_index() |> Map.new()
+
+    env = %{
+      by_key: Map.new(Map.values(by_id), &{&1.key, &1}),
+      by_id: by_id,
+      numbers: numbers,
+      ids: Map.new(numbers, fn {id, n} -> {n, id} end),
+      beans: %{},
+      behaviours: MapSet.new(),
+      roots: MapSet.new(),
+      calls: %{},
+      links: %{},
+      files: %{},
+      aspects: index,
+      effects: SdmapWebmap.Activity.effects(links, by_id, %{}, %{}, intercepted)
+    }
+
+    {SdmapWebmap.Activity.build(helper, env, nil), env.effects.by_method[helper.id]}
+  end
+
+  test "a step that something intercepts stands alone in its frame, whatever it does", c do
+    frame = &["Filter.doFilter", "code", &1, &2, &3]
+    {activity, effects} = at_steps(c, [{1, "before"}, {2, "after"}, {3, "before"}])
+
+    assert [
+             ["initial" | _],
+             ["internal", 3, nil, nil, _, _, [["read Service.total"] | _]],
+             ["internal", 4, nil, nil, _, _, [["Library.run()"] | _]],
+             ["action", 5, "Service.run()", _, _, _, [_, [["orders" | _]]]],
+             ["final" | _],
+             ["action", nil, "before proceed()", _, _, _, [_, [["log" | _]]]],
+             ["action", nil, "after proceed()", _, _, _, [_, [["log" | _]]]],
+             ["action", nil, "before proceed()", _, _, _, [_, [["log" | _]]]]
+           ] = activity["nodes"]
+
+    assert activity["aspects"] == %{
+             "own" => [],
+             "nodes" => [
+               [1, [frame.("before", [5], [])]],
+               [2, [frame.("after", [], [6])]],
+               [3, [frame.("before", [7], [])]]
+             ]
+           }
+
+    # The advice is what the method does, too.
+    assert effects == {0, 0b11}
+  end
+
+  test "without what intercepts them, the steps are joined as before", c do
+    assert %{"nodes" => [["initial" | _], ["internal" | _], ["final" | _]]} =
+             activity = c |> at_steps([]) |> elem(0)
+
+    refute Map.has_key?(activity, "aspects")
   end
 end

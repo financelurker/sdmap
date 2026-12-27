@@ -231,6 +231,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A browser test clicks every kind of drawn shape at Fit and at several
   zoom levels of all test maps and checks that each click selects
   something, and a line the line itself.
+- An aspect at a place within a method (a call, a read or write of a field,
+  the creation of an object, an exception handler) has its frame round that
+  step in the activity and in the sequence. The step stands alone, no longer
+  as part of an internal step, also where it calls a library or reads a
+  field.
 
 ### Removed
 

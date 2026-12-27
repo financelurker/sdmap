@@ -457,6 +457,69 @@ defmodule SdmapWebmap.UmlTest do
     assert [["alt", _, [_, _], ["A", "C"]], ["alt", _, [], []]] = json["calls"]
   end
 
+  test "a step that something intercepts is a frame with its calls or what it does" do
+    input = input()
+
+    [a, b, run] =
+      for key <- ["com.x.A", "com.x.B", "com.x.A#run()V"],
+          do: Enum.find(input.elements, &(&1.key == key))
+
+    [go, log] =
+      for name <- ~w(go log) do
+        Element.new("function", "s", "com.x.B##{name}()V",
+          name: "B#{name}",
+          parent: b.id,
+          layers: ["java"]
+        )
+      end
+
+    nodes = [
+      %{"kind" => "initial"},
+      %{"kind" => "write", "class" => a.key, "field" => "total"},
+      %{"kind" => "call", "method" => go.key}
+    ]
+
+    run = %{run | attributes: %{"control_flow" => %{"nodes" => nodes, "edges" => []}}}
+
+    at = fn node, more ->
+      SdmapSdk.Aspect.intercepts(
+        log.id,
+        run.id,
+        [mechanism: "weaving", scope: %{"nodes" => [node]}] ++ more
+      )
+    end
+
+    links = [
+      Link.new("calls", run.id, go.id),
+      at.(1, phase: "before"),
+      at.(2, phase: "around", proceeds: "possible")
+    ]
+
+    others = Enum.reject(input.elements, &(&1.id == run.id))
+    files = files(%{input | elements: [run, go, log | others], links: links ++ input.links})
+    {"search", [index]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn e -> Enum.find_index(index["entries"], &(hd(&1) == e.name)) end
+
+    elements =
+      for {"uml/d/" <> _, content} <- files, {_, [_, d]} = call(content), reduce: %{} do
+        acc -> Map.merge(acc, d["elements"])
+      end
+
+    [n_go, n_log, n_b] = Enum.map([go, log, b], number)
+    frame = &["B.Blog", "code", &1, [[n_log, n_b]], []]
+
+    assert elements["#{number.(run)}"]["calls"] == [
+             ["step", [frame.("before")], "write A.total", [], ""],
+             [
+               "step",
+               [frame.("around · may not proceed")],
+               "B.go() (possible)",
+               [[n_go, n_b]],
+               " (possible)"
+             ]
+           ]
+  end
+
   test "a frame names its code, and that code where it goes on to what it frames" do
     input = input()
 

@@ -12,7 +12,35 @@ defmodule SdmapJavaArchive.WeavingTest do
   @options [control_flow: true, copies: true, paths: [], text_flow: true]
 
   setup_all do
-    %{plain: classes("plain.jar", @options), woven: classes("woven.jar", @options)}
+    woven = classes("woven.jar", [advice: &decide/1] ++ @options)
+    %{plain: classes("plain.jar", @options), woven: woven}
+  end
+
+  @within %{
+    "shop.aspect.Limits" => %{
+      "call" => :before,
+      "handled" => :handler,
+      "read" => :before,
+      "written" => :before
+    },
+    "shop.aspect.Steps" => %{
+      "behind" => :after,
+      "caught" => :handler,
+      "counted" => :before,
+      "created" => :before,
+      "failed" => :after
+    }
+  }
+
+  # What the pointcuts of the aspects say.
+  defp decide(%{method: {:copy, _, _} = copy, place: place}),
+    do: if(place == :within, do: {:within, copy, :around}, else: {:execution, copy})
+
+  defp decide(%{aspect: aspect, method: {_, name, _} = method}) do
+    case @within[aspect][name] do
+      nil -> {:execution, method}
+      side -> {:within, method, side}
+    end
   end
 
   defp classes(jar, options) do
@@ -32,20 +60,45 @@ defmodule SdmapJavaArchive.WeavingTest do
     do: for({_, called, _} <- method(classes, class, name).call_order, do: called)
 
   defp advice(classes, class, name) do
-    m = method(classes, class, name)
+    for a <- woven(classes, class, name), do: called(a.method)
+  end
 
-    for a <- Map.get(classes[class].woven.advice, {m.name, m.descriptor}, []) do
-      case a.method do
-        {:copy, _descriptor, _lines} -> :copy
-        {_class, called, _descriptor} -> Weaving.source_name(called)
-      end
+  defp woven(classes, class, name) do
+    m = method(classes, class, name)
+    Map.get(classes[class].woven.advice, {m.name, m.descriptor}, [])
+  end
+
+  defp called({:copy, _descriptor, _lines}), do: :copy
+  defp called({_class, called, _descriptor}), do: Weaving.source_name(called)
+
+  # The advice at steps of a method of `Places`: whether it runs in front of
+  # the step, and the step as the kind and the line of its node, and whether
+  # the node is that step or the next one.
+  defp steps(classes, name) do
+    nodes = method(classes, "shop.Places", name).control_flow["nodes"]
+
+    for %{step: %{at: at, front: front?}} = a <- woven(classes, "shop.Places", name) do
+      [step] =
+        for %{"woven" => places} = n <- nodes, [^at, at?] <- places do
+          {n["kind"], n["line"], at?}
+        end
+
+      {called(a.method), if(front?, do: :front, else: :at), step}
     end
   end
 
+  defp without_places(%{control_flow: %{"nodes" => nodes} = flow} = method) do
+    nodes = Enum.map(nodes, &Map.delete(&1, "woven"))
+    %{method | control_flow: %{flow | "nodes" => nodes}}
+  end
+
+  defp without_places(method), do: method
+
   test "a method with advice round its execution reads as before weaving", ctx do
-    for name <- ~w(shop.Orders shop.Session shop.Store) do
-      added = ctx.woven[name].methods -- ctx.plain[name].methods
-      assert ctx.plain[name].methods -- ctx.woven[name].methods == []
+    for name <- ~w(shop.Orders shop.Session shop.Store shop.Places) do
+      methods = Enum.map(ctx.woven[name].methods, &without_places/1)
+      added = methods -- ctx.plain[name].methods
+      assert ctx.plain[name].methods -- methods == []
       # The aspect declares it for the class.
       assert Enum.map(added, & &1.name) == if(name == "shop.Orders", do: ["declared"], else: [])
 
@@ -63,7 +116,7 @@ defmodule SdmapJavaArchive.WeavingTest do
   test "the advice of a method comes from the outside in", ctx do
     assert advice(ctx.woven, "shop.Orders", "layers") == ["logged", "counted", "limited", :copy]
     assert advice(ctx.woven, "shop.Orders", "before") == ["before", "before"]
-    assert advice(ctx.woven, "shop.Orders", "after") == ["done", "failed", "returned"]
+    assert advice(ctx.woven, "shop.Orders", "after") == ["done", "failed", "returned", "caught"]
     assert advice(ctx.woven, "shop.Orders", "<init>") == ["created"]
     assert advice(ctx.woven, "shop.Orders", "inClosure") == ["later"]
     assert advice(ctx.woven, "shop.Orders", "hidden") == ["hidden"]
@@ -83,19 +136,52 @@ defmodule SdmapJavaArchive.WeavingTest do
     assert conditional.("shop.Session") == []
   end
 
-  test "advice within a method stays a call there, without what prepares it", ctx do
-    assert calls(ctx.woven, "shop.Places", "beforeCall") == ~w(save call target)
-    assert calls(ctx.woven, "shop.Places", "handler") == ~w(save handled)
+  test "advice within a method is at the step of the method's own code", ctx do
+    assert steps(ctx.woven, "beforeCall") == [{"call", :at, {"call", 12, true}}]
+    assert steps(ctx.woven, "onlyCall") == [{"call", :at, {"call", 17, true}}]
+    assert steps(ctx.woven, "aroundCall") == [{:copy, :at, {"call", 22, true}}]
+
+    assert steps(ctx.woven, "fields") == [
+             {"written", :at, {"write", 26, true}},
+             {"read", :at, {"read", 28, true}}
+           ]
+
+    assert steps(ctx.woven, "created") == [{"created", :at, {"create", 63, true}}]
+    assert steps(ctx.woven, "both") == [{"call", :at, {"call", 42, true}}]
+    assert advice(ctx.woven, "shop.Places", "both") == ["both", "call"]
+  end
+
+  test "several advices at one step come from the outside in", ctx do
+    at = {"call", 56, true}
+
+    assert steps(ctx.woven, "several") == [
+             {:copy, :at, at},
+             {"failed", :at, at},
+             {"behind", :at, at}
+           ]
+  end
+
+  test "a place that is no step names the next one", ctx do
+    assert steps(ctx.woven, "handler") == [{"handled", :front, {"call", 35, false}}]
+    assert steps(ctx.woven, "counted") == [{"counted", :at, {"call", 70, false}}]
+    # Behind the empty handler, where the ways join.
+    assert steps(ctx.woven, "handlers") == [{"caught", :front, {"merge", nil, false}}]
+  end
+
+  test "advice that the caller does not know stays a call, without what prepares it" do
+    woven = classes("woven.jar", @options)
+    assert calls(woven, "shop.Places", "beforeCall") == ~w(save call target)
+    assert calls(woven, "shop.Places", "handler") == ~w(save handled)
     # Round the execution: not in the code; before the call: in the code.
-    assert calls(ctx.woven, "shop.Places", "both") == ~w(save call target)
-    assert advice(ctx.woven, "shop.Places", "both") == ["both"]
+    assert calls(woven, "shop.Places", "both") == ~w(save call target)
+    assert advice(woven, "shop.Places", "both") == ["both"]
     # The advice may keep the call from being made: its copy shows it.
-    assert calls(ctx.woven, "shop.Places", "aroundCall") == ["save", "wrapped_aroundBody1$advice"]
-    assert "wrapped_aroundBody0" in calls(ctx.woven, "shop.Places", "wrapped_aroundBody1$advice")
+    assert calls(woven, "shop.Places", "aroundCall") == ["save", "wrapped_aroundBody1$advice"]
+    assert "wrapped_aroundBody0" in calls(woven, "shop.Places", "wrapped_aroundBody1$advice")
   end
 
   test "the caller decides which advice stands for the execution" do
-    woven = classes("woven.jar", advice: fn _advice -> :within end)
+    woven = classes("woven.jar", advice: fn _advice -> :unknown end)
     assert advice(woven, "shop.Orders", "before") == []
 
     assert calls(woven, "shop.Orders", "before") == [

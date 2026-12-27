@@ -117,4 +117,79 @@ defmodule SdmapCliAspectsTest do
       assert List.last(lines) == "end"
     end
   end
+
+  describe "aspects at places within methods, woven by the compiler of AspectJ" do
+    setup do
+      dir = Path.join(System.tmp_dir!(), "sdmap-steps-#{System.unique_integer([:positive])}")
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      jar = "../../libs/java_archive/test/fixtures/weaving/woven.jar"
+      File.cp!(Path.expand(jar, __DIR__), Path.join(dir, "app.jar"))
+      path = Path.join(dir, "sdmap.json")
+
+      config = %{
+        "config_version" => "0.1.0",
+        "name" => "Woven",
+        "snapshot" => "sdmap/snapshot",
+        "sources" => [
+          %{
+            "id" => "app",
+            "type" => "jar",
+            "mode" => "refreshed",
+            "options" => %{"path" => "app.jar"}
+          }
+        ],
+        "analyzers" => [%{"type" => "jar"}],
+        "outputs" => [%{"type" => "json", "path" => "sdmap/json"}]
+      }
+
+      File.write!(path, JSON.encode!(config))
+      {0, _, _} = run(["acquire", "--config", path])
+      {0, _, _} = run(["build", "--config", path])
+      %{steps: path}
+    end
+
+    test "the queries name the step and follow the advice there", %{steps: config} do
+      assert {0, out, _} = query(["aspects", "shop.Places#fields()I"], config)
+      assert [written, read] = String.split(out, "\n", trim: true)
+      assert written =~ "Limits#written()V" and String.ends_with?(written, "\tat line 26")
+      assert read =~ "Limits#read()V" and String.ends_with?(read, "\tat line 28")
+
+      # One advice, round the method and at two of its steps.
+      assert {0, out, _} = query(["aspects", "shop.Places#nested()V"], config)
+      everywhere = for line <- String.split(out, "\n"), line =~ "everywhere()V", do: line
+      assert [method, call, field] = everywhere
+      refute method =~ "at line"
+      assert call =~ "(invocation, after)" and String.ends_with?(call, "\tat line 85")
+      assert field =~ "(invocation, before)" and String.ends_with?(field, "\tat line 87")
+
+      assert {0, out, _} = query(["chain", "shop.Places#several()V", "--view", "code"], config)
+
+      names =
+        for line <- String.split(out, "\n", trim: true),
+            do: line |> String.split("\t") |> Enum.at(3)
+
+      assert names ==
+               ["save(String)", "round(ProceedingJoinPoint)", "ended()", "failed()", "behind()"]
+    end
+
+    test "a sequence diagram has a frame at the step", %{steps: config} do
+      args = [
+        "diagram",
+        "sequence",
+        "shop.Places#fields()I",
+        "--view",
+        "code",
+        "--config",
+        config
+      ]
+
+      assert {0, out, _} = run(args)
+
+      assert [_, written, read] = String.split(out, "rect rgba")
+      assert written =~ "Limits.written before" and written =~ "p1->>p2: written"
+      assert read =~ "Limits.read before" and read =~ "p1->>p2: read"
+      assert written =~ ~r/end\n  p1->>p3: save/
+    end
+  end
 end

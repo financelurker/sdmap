@@ -764,6 +764,8 @@ defmodule SdmapCore.Query.Impact do
   # lines belongs to the method as a whole (a repository method and its
   # table), so it happens when the method runs. Where the method goes on to
   # what it intercepts, it uses nothing itself.
+  defp use_nodes(%{type: "intercepts", attributes: %{"at" => node}}, _here), do: {[node], false}
+
   defp use_nodes(link, here) do
     nodes =
       case link.attributes["lines"] do

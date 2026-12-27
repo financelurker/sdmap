@@ -22,7 +22,9 @@ defmodule SdmapSdk.Aspect.Index do
   package; with `methods`, to the methods that `counts?/2` keeps, such as
   those a proxy reaches. With `objects`, a link stands for its method only
   where that runs on objects of these classes, which the place that runs
-  it decides, not this index.
+  it decides, not this index. With `nodes`, a link stands for steps of its
+  method, which `at_steps/2` gives; for the method as a whole, and so in
+  `interceptors/2` and `resolve/2`, only with `execution`.
 
   `resolve/2` answers the backward question through an `t:access/0`, for
   readers that do not hold the whole map, the same as `interceptors/2`.
@@ -77,6 +79,7 @@ defmodule SdmapSdk.Aspect.Index do
     {methods, contracts, objects} =
       Enum.reduce(intercepts, {%{}, %{}, %{}}, fn l, {methods, contracts, objects} ->
         cond do
+          not execution?(l) -> {methods, contracts, objects}
           contract?(by_id[l.to]) -> {methods, add(contracts, l.to, l), objects}
           objects?(l, by_id[l.to]) -> {methods, contracts, add(objects, l.to, l)}
           true -> {Enum.reduce(places(index, l), methods, &add(&2, &1, l)), contracts, objects}
@@ -131,7 +134,8 @@ defmodule SdmapSdk.Aspect.Index do
           required(:element) => (String.t() -> Element.t() | nil),
           required(:intercepts_to) => (String.t() -> [Link.t()]),
           required(:represented_by) => (String.t() -> [String.t()]),
-          optional(:mapped_by) => (String.t() -> [String.t()])
+          optional(:mapped_by) => (String.t() -> [String.t()]),
+          optional(atom()) => term()
         }
 
   @doc """
@@ -165,6 +169,63 @@ defmodule SdmapSdk.Aspect.Index do
         []
     end
   end
+
+  @doc """
+  The `intercepts` links that apply at steps of a method (`scope.nodes`),
+  by the number of the node in its `control_flow`, each from the outside in.
+  What intercepts the method that a node calls runs inside them. Each link
+  has what holds at its `nodes`, and names those where the same holds.
+  """
+  @spec at_steps(access() | %{:intercepts_to => (String.t() -> [Link.t()])}, String.t()) :: %{
+          non_neg_integer() => [Link.t()]
+        }
+  def at_steps(access, id) do
+    for l <- access.intercepts_to.(id),
+        at_steps?(l),
+        {differing, nodes} <- by_differing(l.attributes["scope"]["nodes"]),
+        link = at(l, differing, nodes),
+        node <- nodes do
+      {node, link}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {node, links} -> {node, outside_in(links)} end)
+  end
+
+  # A step is a number, or an object with what differs from the link there.
+  defp by_differing(steps) do
+    Enum.group_by(
+      steps,
+      &if(is_map(&1), do: Map.delete(&1, "node"), else: %{}),
+      &if(is_map(&1), do: &1["node"], else: &1)
+    )
+  end
+
+  defp at(link, differing, nodes) do
+    attributes = Map.put(link.attributes, "scope", %{"nodes" => nodes})
+    # What it runs in front of instead is nothing that it goes on to.
+    attributes = if differing["phase"], do: Map.delete(attributes, "proceeds"), else: attributes
+    attributes = Map.merge(attributes, differing)
+
+    attributes =
+      if attributes["heuristic"], do: attributes, else: Map.delete(attributes, "heuristic")
+
+    %{link | attributes: attributes}
+  end
+
+  @doc """
+  Whether an `intercepts` link stands for all that its `to` does, not only
+  for steps of it (`at_steps/2`).
+  """
+  @spec execution?(Link.t()) :: boolean()
+  def execution?(%Link{attributes: %{"scope" => %{"nodes" => _} = scope}}),
+    do: scope["execution"] == true
+
+  def execution?(%Link{}), do: true
+
+  @doc "Whether an `intercepts` link stands for steps of its method."
+  @spec at_steps?(Link.t()) :: boolean()
+  def at_steps?(%Link{attributes: %{"scope" => %{"nodes" => [_ | _]}}}), do: true
+  def at_steps?(%Link{}), do: false
 
   @doc """
   The `intercepts` links that apply where a call along `link` (such as a
@@ -210,10 +271,10 @@ defmodule SdmapSdk.Aspect.Index do
        when to != id,
        do: false
 
-  defp covers?(access, method, %Link{attributes: a}) do
+  defp covers?(access, method, %Link{attributes: a} = link) do
     case a["scope"] do
       nil -> true
-      scope -> scope_holds?(access.element, access, method, scope)
+      scope -> execution?(link) and scope_holds?(access.element, access, method, scope)
     end
   end
 
@@ -293,7 +354,8 @@ defmodule SdmapSdk.Aspect.Index do
 
   @doc """
   `intercepts` links from the outside in, as they run round a place: by
-  stage (`stage/1`), then by `order` (links without one last), then by
+  stage (`stage/1`), those at a step (`at_steps/2`) before those of what it
+  calls, then by `order` (links without one last), then by
   the id of the code that runs, then by `SdmapSdk.Link.sort_key/1`.
   """
   @spec outside_in([Link.t()]) :: [Link.t()]
@@ -305,7 +367,9 @@ defmodule SdmapSdk.Aspect.Index do
 
   defp rank(link) do
     order = link.attributes["order"]
-    {@stages[stage(link)], if(is_integer(order), do: {0, order}, else: {1, 0})}
+
+    {@stages[stage(link)], if(execution?(link), do: 1, else: 0),
+     if(is_integer(order), do: {0, order}, else: {1, 0})}
   end
 
   @typedoc "Whether something runs: surely, possibly or never."
@@ -415,7 +479,7 @@ defmodule SdmapSdk.Aspect.Index do
 
   # Whether a scope names something that this version knows.
   defp narrows?(scope),
-    do: Enum.any?(["represented_by", "methods", "objects"], &(scope[&1] != nil))
+    do: Enum.any?(["represented_by", "methods", "objects", "nodes"], &(scope[&1] != nil))
 
   defp represented?(index, method, wanted) when map_size(wanted) > 0 do
     case index.by_id[method] do

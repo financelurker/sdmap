@@ -320,7 +320,7 @@ defmodule SdmapJavaArchive.ClassFile do
 
   def parse(_bytes, _opts), do: {:error, :not_a_class_file}
 
-  defp not_within(%{place: :within}), do: :within
+  defp not_within(%{place: :within}), do: :unknown
   defp not_within(%{method: method}), do: {:execution, method}
 
   @typedoc """
@@ -554,7 +554,8 @@ defmodule SdmapJavaArchive.ClassFile do
 
     fields = Enum.map(fields, &field(&1, pool))
 
-    parsed = Enum.map(methods, &method(&1, pool, bootstrap, name, options))
+    parsed =
+      Enum.map(methods, &method(&1, pool, bootstrap, name, options, woven_places(&1, woven)))
 
     methods = with_paths(parsed, methods, pool, bootstrap, name, paths)
 
@@ -620,18 +621,32 @@ defmodule SdmapJavaArchive.ClassFile do
     end
   end
 
+  # The instructions within a method that advice is woven round.
+  defp woven_places(m, %{advice: %{} = advice}) do
+    for %{step: %{at: at}} <- Map.get(advice, {m.name, m.descriptor}, []), uniq: true, do: at
+  end
+
+  defp woven_places(_method, nil), do: []
+
   # The instructions of a method as SdmapJavaArchive.Weaving reads them,
-  # and the lines of the source that they are from.
+  # the lines of the source that they are from, and where its handlers
+  # start, with what each catches.
   defp woven_code(%{attrs: %{"Code" => code}}, pool) do
-    <<_::32, len::32, code::binary-size(len), n::16, _::binary-size(n * 8), acount::16,
+    <<_::32, len::32, code::binary-size(len), n::16, table::binary-size(n * 8), acount::16,
       rest::binary>> = code
 
     {attrs, _} = attributes(rest, acount, pool, [])
     lines = for {_, line} <- line_numbers(attrs["LineNumberTable"]), uniq: true, do: line
-    {woven_decode(code, 0, pool, []), lines}
+
+    handlers =
+      for <<_::32, handler::16, type::16 <- table>>,
+        uniq: true,
+        do: {handler, catch_type(pool, type)}
+
+    %{code: woven_decode(code, 0, pool, []), lines: lines, handlers: handlers}
   end
 
-  defp woven_code(_method, _pool), do: {[], []}
+  defp woven_code(_method, _pool), do: %{code: [], lines: [], handlers: []}
 
   defp woven_decode(<<>>, _pc, _pool, acc), do: Enum.reverse(acc)
 
@@ -646,6 +661,9 @@ defmodule SdmapJavaArchive.ClassFile do
 
   defp woven_instruction(<<op, i::16, _::binary>>, _pc, pool) when op in [0xB2, 0xB3],
     do: {:static, member_ref(pool, i)}
+
+  defp woven_instruction(<<op, i::16, _::binary>>, _pc, pool) when op in [0xB4, 0xB5],
+    do: {:field, member_ref(pool, i)}
 
   defp woven_instruction(<<0xBB, i::16, _::binary>>, _pc, pool),
     do: {:new, pool |> class_ref(i) |> Descriptor.class_name()}
@@ -754,7 +772,7 @@ defmodule SdmapJavaArchive.ClassFile do
     }
   end
 
-  defp method(m, pool, bootstrap, class, options) do
+  defp method(m, pool, bootstrap, class, options, places) do
     {control_flow?, targets, copies?, address_targets, text_flow?} = options
     access = flags(m.access, @method_flags)
 
@@ -778,7 +796,7 @@ defmodule SdmapJavaArchive.ClassFile do
     control_flow =
       case Map.fetch(m.attrs, "Code") do
         {:ok, code} when control_flow? ->
-          control_flow(code, pool, bootstrap, {class, m.descriptor, "static" in access})
+          control_flow(code, pool, bootstrap, {class, m.descriptor, "static" in access}, places)
 
         _ ->
           nil
@@ -2058,7 +2076,8 @@ defmodule SdmapJavaArchive.ClassFile do
            table::binary-size(n * 8), acount::16, rest::binary>>,
          pool,
          bootstrap,
-         {class, descriptor, static?}
+         {class, descriptor, static?},
+         places
        ) do
     {attrs, _} = attributes(rest, acount, pool, [])
 
@@ -2074,13 +2093,14 @@ defmodule SdmapJavaArchive.ClassFile do
       code: path_decode(code, 0, pool, bootstrap, %{}),
       descriptor: descriptor,
       static: static?,
-      class: class
+      class: class,
+      places: places
     }
 
     ControlFlow.build(instructions, len, handlers, lines, locals, not static?, flow)
   end
 
-  defp control_flow(_code, _pool, _bootstrap, _method), do: fail(:invalid_bytecode)
+  defp control_flow(_code, _pool, _bootstrap, _method, _places), do: fail(:invalid_bytecode)
 
   defp catch_type(_pool, 0), do: nil
   defp catch_type(pool, i), do: Descriptor.class_name(class_ref(pool, i))

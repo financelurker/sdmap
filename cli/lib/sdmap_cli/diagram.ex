@@ -474,6 +474,15 @@ defmodule SdmapCli.Diagram do
       |> Map.new(&{&1, SdmapSdk.Aspect.Index.resolve(access, &1)})
       |> Map.reject(fn {_, l} -> l == [] end)
 
+    # What intercepts steps of the methods that the diagrams show.
+    at_steps =
+      links
+      |> Enum.map(& &1.from)
+      |> Enum.concat(Enum.map(starts, & &1.method.id))
+      |> Enum.uniq()
+      |> Enum.flat_map(access.intercepts_to)
+      |> Enum.filter(&SdmapSdk.Aspect.Index.at_steps?/1)
+
     # What calls that leave code pass: what intercepts their clients and
     # their contracts with side "out" (rule 7).
     leaving =
@@ -482,7 +491,7 @@ defmodule SdmapCli.Diagram do
           o <- SdmapSdk.Aspect.Index.outgoing(access, l),
           do: o
 
-    links = Enum.uniq(links ++ Enum.concat(Map.values(interceptors)) ++ leaving)
+    links = Enum.uniq(links ++ Enum.concat(Map.values(interceptors)) ++ leaving ++ at_steps)
 
     ends =
       links
@@ -520,13 +529,14 @@ defmodule SdmapCli.Diagram do
       end)
 
     aspects =
-      if interceptors == %{} and callbacks == %{} and leaving == [],
+      if interceptors == %{} and callbacks == %{} and leaving == [] and at_steps == [],
         do: nil,
         else: %{
           interceptors: &Map.get(interceptors, &1, []),
           callbacks: callbacks,
           outgoing: &SdmapSdk.Aspect.Index.outgoing(access, &1),
           proceeds: Sequence.proceeds(elements, links),
+          at_steps: Sequence.at_steps(elements, links),
           object: object(index, links, implementations, reached)
         }
 
@@ -652,9 +662,12 @@ defmodule SdmapCli.Diagram do
         do: target.id
   end
 
-  # The methods that intercept the method `id`: they run at its level.
+  # The methods that intercept the method `id`, which run at its level, and
+  # those that intercept its steps.
   defp advice(index, access, id) do
-    for l <- SdmapSdk.Aspect.Index.resolve(access, id),
+    at_steps = Enum.filter(access.intercepts_to.(id), &SdmapSdk.Aspect.Index.at_steps?/1)
+
+    for l <- SdmapSdk.Aspect.Index.resolve(access, id) ++ at_steps,
         target = Index.element(index, l.from),
         target != nil and target.type == "function",
         do: target.id

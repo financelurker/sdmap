@@ -445,8 +445,7 @@ defmodule SdmapCore.Query.Abstract do
     if contract?(target) do
       {[direct_use(method, code, link, target, :always) | uses], internal, visited, known}
     else
-      key = key_of(place, target, access)
-      nodes = Flow.calls_to(code.flow, key)
+      {key, nodes} = nodes(link, place, target, code, access)
       pos = first(nodes)
       visited = {MapSet.put(visited, target.id), known}
       {below, {visited, known}} = walk(target, Flow.condition(code.flow, nodes), access, visited)
@@ -536,8 +535,7 @@ defmodule SdmapCore.Query.Abstract do
         {acc, state}
 
       true ->
-        key = key_of(place, target, access)
-        nodes = Flow.calls_to(code.flow, key)
+        {key, nodes} = nodes(link, place, target, code, access)
         inner = combine(prefix, Flow.condition(code.flow, nodes))
         {below, state} = walk(target, inner, access, {MapSet.put(visited, target.id), known})
         pos = first(nodes)
@@ -546,6 +544,16 @@ defmodule SdmapCore.Query.Abstract do
         below = Enum.map(below, &%{&1 | pos: pos, open: (&1.open or open) and not waited})
         {Enum.reverse(below, acc), state}
     end
+  end
+
+  # The nodes at which a step is, and the key of the method they call: for
+  # code at a step of the method, its node.
+  defp nodes(%Link{attributes: %{"at" => node}}, _place, target, _code, _access),
+    do: {target.key, [node]}
+
+  defp nodes(_link, place, target, code, access) do
+    key = key_of(place, target, access)
+    {key, Flow.calls_to(code.flow, key)}
   end
 
   # The key of the method a call node names: the called method, also when

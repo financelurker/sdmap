@@ -2223,6 +2223,29 @@ test.describe("frames", () => {
     await shot(page, "frames", "activity");
     expect(errors).toEqual([]);
   });
+
+  test("frames a step within a method, whether it calls something or not", async ({ page }) => {
+    const errors = await open(page, "frames");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    const box = '#uml g.behaviour:has(> text.behaviour:text-is("refund()"))', flow = box + " > g.flow";
+    expect(await flyTo(page, await numberOf(page, "SaleService", "component"))).toBe(true);
+    await zoomToNode(page, box);
+    await zoomToNode(page, flow);
+    // Without the calls of the aspect round it, the step itself.
+    await expect.poll(async () => (await texts(page, flow + " > text.flow-ref-text")).join(" ")).toBe(
+      "Clock.now() Clock.now() Plain.trim() (possible)");
+    expect(await texts(page, flow + " > text.flow-note-text")).toEqual(["read SaleService.total"]);
+    expect(await page.locator(flow + " > rect.act-aspect").count()).toBe(2);
+    await expectClean(page, "sequence with frames at steps");
+    await shot(page, "frames", "steps-sequence");
+
+    await page.selectOption("#uml-flow-mode", "activity");
+    await zoomToNode(page, box);
+    await expect.poll(() => page.locator(box + " rect.act-aspect").count()).toBe(2);
+    await expectClean(page, "activity with frames at steps");
+    await shot(page, "frames", "steps-activity");
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe("plain-java", () => {

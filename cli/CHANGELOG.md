@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sdmap query chain` says `while audit runs` where a method has started
   `audit` in parallel and not waited for it (`while` in JSON), instead of
   `then, after audit`.
+- `sdmap query aspects` lists what intercepts single steps of a method, with
+  their lines (`at line 12`), and `sdmap diagram sequence` draws it as a frame
+  round the call or at the step.
 
 ### Changed
 

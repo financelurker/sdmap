@@ -1030,6 +1030,17 @@
           if (ms.length && rest > 0) push({ kind: "note", to: own, text: "… " + rest + " more methods" });
           continue;
         }
+        // A step that something intercepts (see SdmapWebmap.Uml): its calls
+        // in the frames, or what it does.
+        if (c[0] === "step") {
+          frame(c[1], run.inside, function () {
+            var at = steps.length, inner = Object.create(run);
+            inner.step = { mark: c[4] };
+            walk(c[3], method, depth, inner);
+            if (steps.length === at) push({ kind: "note", to: own, text: c[2] || "…" });
+          });
+          continue;
+        }
         // Code that runs in parallel, a part each with what it is.
         if (c[0] === "par") {
           fragment("par", c[1].map(function (part) { return ["[" + part[0] + "]", function () { walk(part[1], method, depth, run); }]; }));
@@ -1068,15 +1079,15 @@
         // A call that something intercepts is a ref with its frames, also
         // one of a class that is no bean, or of the bean's own helper.
         var call = callAspects(method, c[0]);
-        if (!has(c[2]) && !(call && has(c[1]))) continue;
-        if (!call && c[2] === run.own && !(run.own === own && behaviours[c[0]])) {
+        if (!has(c[2]) && !((call || run.step) && has(c[1]))) continue;
+        if (!call && !run.step && c[2] === run.own && !(run.own === own && behaviours[c[0]])) {
           if (depth < FLOW_INLINE_DEPTH && !run.followed[c[0]]) { run.followed[c[0]] = true; follow(c[0], depth + 1, undefined, run); }
           continue;
         }
         // The lanes stand in the order of the steps.
         var ref = { kind: "ref", to: has(c[2]) ? c[2] : c[1], method: c[0], cls: c[1] };
         var add = function (st) { lane(st.to); push(st); }.bind(null, ref);
-        if (call) ref.mark = call[2];
+        ref.mark = call && call[2] || run.step && run.step.mark;
         if (call && call[1].some(function (r) { return stepsOf(r, run.inside).length > 0; })) {
           frame(call[1], run.inside, add);
           continue;

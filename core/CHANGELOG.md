@@ -112,6 +112,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unless the chain reaches them for sure another way. The specification
   says that such code runs only if the place fails; before, its effects
   stood at every place it intercepts as if they always happened.
+- `chain`, `impact`, `path` and `aspects` follow an aspect that intercepts a
+  step within a method: round the call there, outside of the aspects of the
+  called method, or as a step of its own where the chain follows no call.
+  The query index has a new format, so the first query after the update
+  reads the map again.
 
 ### Added
 

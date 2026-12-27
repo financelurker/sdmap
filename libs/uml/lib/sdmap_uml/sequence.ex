@@ -182,6 +182,7 @@ defmodule SdmapUml.Sequence do
               optional(:frames) => [frame()]
             }
           | %{proceed: true}
+          | %{step: true, frames: [frame()]}
           | %{prepare: [SdmapUml.Prepare.prepared()]}
           | %{parallel: [{:task | :several | :rest, [call()]}]}
           | %{note: :waits | :starts, for: [call()]}
@@ -205,6 +206,21 @@ defmodule SdmapUml.Sequence do
         }
 
   @typedoc """
+  What intercepts steps of methods, by the id of the method: `nodes`, by
+  the number of the node (`SdmapSdk.Aspect.Index.at_steps/2`), `round` its
+  calls, by the id of the method they call, and `behind`, what intercepts
+  its other steps, each with the node, by how many of its calls, as
+  `calls/1` orders them, come before.
+  """
+  @type at_steps :: %{
+          String.t() => %{
+            nodes: %{non_neg_integer() => [SdmapSdk.Link.t()]},
+            round: %{String.t() => [SdmapSdk.Link.t()]},
+            behind: %{non_neg_integer() => [{non_neg_integer(), [SdmapSdk.Link.t()]}]}
+          }
+        }
+
+  @typedoc """
   The `intercepts` links that apply to a method or a contract, by its id,
   from the outside in, as `SdmapSdk.Aspect.Index.interceptors/2` or
   `SdmapSdk.Aspect.Index.resolve/2` give them.
@@ -217,7 +233,8 @@ defmodule SdmapUml.Sequence do
   through the life of entity objects (`SdmapUml.Aspects.callbacks/2`) and
   `outgoing`, what a call that leaves code along a link passes
   (`SdmapSdk.Aspect.Index.outgoing/2`), and where the code that intercepts
-  goes on (`t:proceeds/0`), and the object that a method calls another on
+  goes on (`t:proceeds/0`), what runs at steps of methods
+  (`t:at_steps/0`), and the object that a method calls another on
   (`SdmapReach.Passing.lookup/2`). The interceptors alone stand for a
   map without callbacks or outgoing calls.
   """
@@ -228,6 +245,7 @@ defmodule SdmapUml.Sequence do
               required(:callbacks) => %{String.t() => [Aspects.callbacks()]},
               optional(:outgoing) => (SdmapSdk.Link.t() -> [SdmapSdk.Link.t()]),
               optional(:proceeds) => proceeds(),
+              optional(:at_steps) => at_steps(),
               optional(:object) => (String.t(), String.t() -> SdmapReach.Passing.at())
             }
 
@@ -540,9 +558,57 @@ defmodule SdmapUml.Sequence do
         callbacks: Aspects.callbacks(by_id, links),
         outgoing: &Index.outgoing(access, &1),
         proceeds: proceeds(elements, links),
+        at_steps: at_steps(elements, links),
         object: CallTargets.object(targets || CallTargets.find(elements, links), by_id)
       }
     end
+  end
+
+  @doc "What intercepts steps of the methods among `elements`."
+  @spec at_steps([SdmapSdk.Element.t()], [SdmapSdk.Link.t()]) :: at_steps()
+  def at_steps(elements, links) do
+    intercepts =
+      links
+      |> Enum.filter(&(&1.type == "intercepts" and Index.at_steps?(&1)))
+      |> Enum.group_by(& &1.to)
+
+    if intercepts == %{} do
+      %{}
+    else
+      keys = Map.new(elements, &{&1.id, &1.key})
+      access = %{intercepts_to: &Map.get(intercepts, &1, [])}
+
+      calls =
+        links
+        |> Enum.filter(&(&1.type == "calls" and is_map_key(intercepts, &1.from)))
+        |> Enum.group_by(& &1.from)
+
+      for %Element{id: id, attributes: a} when is_map_key(intercepts, id) <- elements,
+          into: %{},
+          do: {id, at_steps_of(a["control_flow"], Map.get(calls, id, []), keys, access, id)}
+    end
+  end
+
+  defp at_steps_of(flow, calls, keys, access, id) do
+    at_steps = Index.at_steps(access, id)
+    round = Order.round_calls(flow, at_steps)
+    round = for %{to: to} <- calls, links = round[keys[to]], into: %{}, do: {to, links}
+    followed = MapSet.new(calls, &keys[&1.to])
+
+    apart =
+      for {node, [first | _]} = step <- Order.apart(flow, at_steps, followed),
+          do: {%{first | attributes: Map.put(first.attributes, "at", node)}, step}
+
+    {steps, _n} =
+      (Enum.map(Enum.sort_by(calls, &call_order/1), &{&1}) ++ apart)
+      |> Order.in_order(flow, &keys[&1])
+      |> Enum.flat_map_reduce(0, fn
+        {_call}, n -> {[], n + 1}
+        {_first, step}, n -> {[{n, step}], n}
+      end)
+
+    behind = Enum.group_by(steps, &elem(&1, 0), &elem(&1, 1))
+    %{nodes: at_steps, round: round, behind: behind}
   end
 
   @doc "Where the methods among `elements` go on to what they intercept."
@@ -635,6 +701,11 @@ defmodule SdmapUml.Sequence do
   defp proceeds_of(%{proceeds: proceeds}, id), do: proceeds[id]
   defp proceeds_of(_interceptors, _id), do: nil
 
+  defp at_steps_of(%{at_steps: at_steps}, id),
+    do: Map.get(at_steps, id, %{round: %{}, behind: %{}})
+
+  defp at_steps_of(_interceptors, _id), do: %{round: %{}, behind: %{}}
+
   defp interceptors(%{interceptors: interceptors}), do: interceptors
   defp interceptors(interceptors) when is_function(interceptors, 1), do: interceptors
 
@@ -719,7 +790,12 @@ defmodule SdmapUml.Sequence do
       calls
       |> Map.get(id, [])
       |> with_proceed(proceeds)
+      |> with_at_steps(at_steps_of(aspects, id).behind)
       |> Enum.reduce({0, uses, {[], count}}, fn
+        {:at_step, _node, links}, {done, uses, state} ->
+          at_step = &at_step(links, depth, path, by_id, graph, &1)
+          {done, uses, step(state, nil, false, at_step)}
+
         :proceed, {done, uses, state} ->
           {here, later} = Enum.split_with(uses, &before_place?(&1, proceeds))
           {steps, count} = Enum.reduce(here, state, use)
@@ -737,6 +813,33 @@ defmodule SdmapUml.Sequence do
 
     {steps, count} = Enum.reduce(rest, state, use)
     {steps |> Enum.reverse() |> Concurrent.arrange(concurrent) |> arranged(), count}
+  end
+
+  @doc """
+  The calls of a method, as `with_proceed/2` gives them, with
+  `{:at_step, node, links}` for what intercepts its other steps (`behind` of
+  its entry in `t:at_steps/0`), each behind the calls before it.
+  """
+  @spec with_at_steps(list(), map()) :: list()
+  def with_at_steps(calls, at_steps) when at_steps == %{}, do: calls
+
+  def with_at_steps(calls, at_steps) do
+    here = fn n -> for {node, links} <- Map.get(at_steps, n, []), do: {:at_step, node, links} end
+
+    {calls, _n} =
+      Enum.flat_map_reduce(calls, 0, fn
+        id, n when is_binary(id) -> {[id | here.(n + 1)], n + 1}
+        other, n -> {[other], n}
+      end)
+
+    here.(0) ++ calls
+  end
+
+  # The frames at a step of a method that the diagram does not show, such
+  # as a field or a method outside the map.
+  defp at_step(links, depth, path, by_id, graph, {acc, count}) do
+    {frames, count} = frames(links, depth, path, by_id, graph, count)
+    {[%{step: true, frames: frames} | acc], count}
   end
 
   # What `expand` gives, as a step before the others, if it gives anything.
@@ -974,6 +1077,8 @@ defmodule SdmapUml.Sequence do
       |> interceptors(aspects).()
       |> Passing.through(object(aspects, caller, node.method), caller_class, callee_class)
 
+    links = at_call(aspects, caller, node.method) ++ links
+
     callbacks = callbacks_of(aspects, node.method.id)
 
     if links == [] and callbacks == [] do
@@ -1000,6 +1105,12 @@ defmodule SdmapUml.Sequence do
     {Map.delete(node, :method), count}
   end
 
+  # What intercepts the step at which a method calls another.
+  defp at_call(_aspects, nil, _method), do: []
+
+  defp at_call(aspects, %{id: from}, %{id: to}),
+    do: Map.get(at_steps_of(aspects, from).round, to, [])
+
   defp object(%{object: object}, %Element{id: from}, %Element{id: to}), do: object.(from, to)
   defp object(_aspects, _caller, _method), do: nil
 
@@ -1015,11 +1126,25 @@ defmodule SdmapUml.Sequence do
   end
 
   defp dispatched(methods, called, depth, path, by_id, graph, count) do
-    {alternatives, count} = alternatives(methods, depth, path, by_id, graph, count)
-    {frames, count} = called_callbacks(called, depth, path, by_id, graph, count)
+    aspects = elem(graph, 4)
+    links = at_call(aspects, by_id[hd(path)], called)
+    # Round the call, whichever method it reaches.
+    inside = put_elem(graph, 4, without_at_steps(aspects, hd(path)))
+    {alternatives, count} = alternatives(methods, depth, path, by_id, inside, count)
+    {outer, count} = frames(links, depth, path, by_id, graph, count)
+    {inner, count} = called_callbacks(called, depth, path, by_id, graph, count)
     node = %{alternatives: alternatives, called: called}
-    {if(frames == [], do: node, else: Map.put(node, :frames, frames)), count}
+
+    case {outer ++ inner, Index.runs(links)} do
+      {[], _} -> {node, count}
+      {frames, {_, runs}} -> {Map.merge(node, %{frames: frames, runs: runs}), count}
+    end
   end
+
+  defp without_at_steps(%{at_steps: at_steps} = aspects, id),
+    do: %{aspects | at_steps: Map.delete(at_steps, id)}
+
+  defp without_at_steps(aspects, _id), do: aspects
 
   # The callback frames round a dispatched call, such as of a repository
   # method that a framework implements.
@@ -1105,6 +1230,7 @@ defmodule SdmapUml.Sequence do
       %{body: _, calls: calls} = body, acc -> acc + size(calls) + framed_size(body)
       %{prepare: _}, acc -> acc + 1
       %{proceed: true}, acc -> acc
+      %{step: true} = step, acc -> acc + framed_size(step)
       %{note: _}, acc -> acc
       %{parallel: parts}, acc -> acc + size(parts(parts))
       call, acc -> acc + 1 + size(call.calls) + framed_size(call)
@@ -1280,6 +1406,9 @@ defmodule SdmapUml.Sequence do
       %{proceed: true} ->
         [:proceed]
 
+      %{step: true, frames: frames} ->
+        around(frames, [], &called/1)
+
       %{contract: _} = use ->
         frames = Map.get(use, :frames, [])
 
@@ -1335,6 +1464,9 @@ defmodule SdmapUml.Sequence do
 
       %{proceed: true} ->
         [:proceed]
+
+      %{step: true, frames: frames} ->
+        frame_lines(frames, ids[from], from, ids, by_id, [])
 
       %{contract: contract} = use ->
         arrow = if use.async, do: "-)", else: "->>"
@@ -1522,6 +1654,9 @@ defmodule SdmapUml.Sequence do
 
       %{proceed: true} ->
         [:proceed]
+
+      %{step: true, frames: frames} ->
+        around(frames, [], &classes(&1, by_id))
 
       %{contract: contract} = use ->
         frames = Map.get(use, :frames, [])

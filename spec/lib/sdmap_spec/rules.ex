@@ -553,18 +553,47 @@ defmodule SdmapSpec.Rules do
     {"represented_by", {~w(artifact library namespace), "an artifact, a library or a namespace"}},
     {"methods",
      {~w(artifact library namespace unit), "an artifact, a library, a namespace or a unit"}},
-    {"objects", {~w(function), "a function"}}
+    {"objects", {~w(function), "a function"}},
+    {"nodes", {~w(function), "a function"}}
   ]
 
   defp intercepts_errors(elements, links) do
     types = Map.new(elements, &{&1["id"], &1["type"]})
+    steps = steps(elements, links)
 
     for {%{"type" => "intercepts"} = link, index} <- Enum.with_index(links),
         from = types[link["from"]],
         to = types[link["to"]],
         from != nil and to != nil,
-        error <- intercepts_link_errors(from, to, link["attributes"]),
+        error <-
+          intercepts_link_errors(from, to, link["attributes"]) ++
+            nodes_errors(link["attributes"]["scope"]["nodes"], steps[link["to"]]),
         do: {"/links/#{index}", error}
+  end
+
+  # How many nodes the methods have whose steps an `intercepts` link names.
+  defp steps(elements, links) do
+    named =
+      for %{"type" => "intercepts", "to" => to, "attributes" => %{"scope" => %{"nodes" => _}}} <-
+            links,
+          into: MapSet.new(),
+          do: to
+
+    for %{"id" => id, "attributes" => attributes} <- elements, id in named, into: %{} do
+      {id, length(attributes["control_flow"]["nodes"] || [])}
+    end
+  end
+
+  defp nodes_errors(nil, _count), do: []
+
+  defp nodes_errors(steps, count) do
+    nodes = for step <- steps, do: if(is_map(step), do: step["node"], else: step)
+
+    cond do
+      nodes != Enum.sort(nodes) -> ["must sort scope.nodes"]
+      List.last(nodes) >= count -> ["must name nodes of the method's control_flow in scope.nodes"]
+      true -> []
+    end
   end
 
   defp intercepts_link_errors(from, to, attributes) do
@@ -596,7 +625,7 @@ defmodule SdmapSpec.Rules do
 
   defp scope_error(to, scope) do
     if Enum.all?(@scopes, fn {key, _} -> scope[key] == nil end),
-      do: "must name scope.represented_by, scope.methods or scope.objects",
+      do: "must name scope.represented_by, scope.methods, scope.objects or scope.nodes",
       else: scope_place_error(to, scope) || scope_value_error(scope)
   end
 

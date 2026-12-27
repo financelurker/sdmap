@@ -21,7 +21,7 @@ defmodule SdmapJar.LoadTimeTest do
   defp advice(%{elements: elements, links: links}) do
     keys = Map.new(elements, &{&1.id, &1.key})
 
-    for %{type: "intercepts"} = l <- links, into: %{} do
+    for %{type: "intercepts"} = l <- links, not is_map_key(l.attributes, "scope"), into: %{} do
       "shop.aspect." <> from = keys[l.from] |> String.split("(") |> hd()
 
       {{from, keys[l.to] |> String.split("(") |> hd()},

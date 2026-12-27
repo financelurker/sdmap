@@ -23,6 +23,7 @@ defmodule SdmapJar.WovenTest do
     found =
       for %{type: "intercepts"} = link <- map.links,
           String.starts_with?(keys[link.to], method <> "("),
+          not is_map_key(link.attributes, "scope"),
           do: link
 
     assert Enum.all?(found, &(&1.attributes["mechanism"] == "weaving"))
@@ -33,6 +34,25 @@ defmodule SdmapJar.WovenTest do
 
       {name, link.attributes["phase"],
        link.attributes |> Map.take(["heuristic", "proceeds"]) |> Map.values()}
+    end
+  end
+
+  # The advice at steps of a method of `Places`: its name, phase and what is
+  # not as usual, with the kinds and lines of the steps.
+  defp steps(%{woven: map, keys: keys}, method) do
+    %{id: id, attributes: %{"control_flow" => %{"nodes" => nodes}}} =
+      Enum.find(map.elements, &String.starts_with?(&1.key, "shop.Places##{method}("))
+
+    links =
+      for %{type: "intercepts", to: ^id, attributes: %{"scope" => %{"nodes" => _}}} = l <-
+            map.links,
+          do: l
+
+    for %{attributes: a} = l <-
+          Enum.sort_by(links, &{&1.attributes["scope"], &1.attributes["order"]}) do
+      [_, name] = Regex.run(~r/#(\w+)/, keys[l.from])
+      at = for i <- a["scope"]["nodes"], n = Enum.at(nodes, i), do: {n["kind"], n["line"]}
+      {name, a["phase"], a |> Map.take(["heuristic", "proceeds"]) |> Map.values(), at}
     end
   end
 
@@ -67,21 +87,73 @@ defmodule SdmapJar.WovenTest do
 
   test "the pointcut tells the execution of a method from a place within it", ctx do
     assert advice(ctx, "shop.Places#onlyCall") == []
-    assert calls(ctx, "onlyCall") == ["shop.aspect.Limits#call", "shop.Places#target"]
+    assert calls(ctx, "onlyCall") == ["shop.Places#target"]
+    assert steps(ctx, "onlyCall") == [{"call", "before", [], [{"call", 17}]}]
     assert advice(ctx, "shop.Places#both") == [{"Limits", "before", []}]
-    assert calls(ctx, "both") == ~w(shop.Store#save shop.aspect.Limits#call shop.Places#target)
-    assert calls(ctx, "handler") == ~w(shop.Store#save shop.aspect.Limits#handled)
+    assert calls(ctx, "both") == ~w(shop.Store#save shop.Places#target)
+    assert steps(ctx, "both") == [{"call", "before", [], [{"call", 42}]}]
+  end
 
-    assert calls(ctx, "fields") ==
-             ~w(shop.aspect.Limits#written shop.Store#save shop.aspect.Limits#read)
+  test "advice at a call, a field, a new object or a handler intercepts that step", ctx do
+    assert steps(ctx, "beforeCall") == [{"call", "before", [], [{"call", 12}]}]
+    assert steps(ctx, "aroundCall") == [{"wrapped", "around", ["possible"], [{"call", 22}]}]
+    assert steps(ctx, "created") == [{"created", "before", [], [{"create", 63}]}]
+    assert steps(ctx, "handler") == [{"handled", "before", [], [{"call", 35}]}]
+
+    assert steps(ctx, "fields") == [
+             {"written", "before", [], [{"write", 26}]},
+             {"read", "before", [], [{"read", 28}]}
+           ]
+
+    assert steps(ctx, "several") == [
+             {"round", "around", [], [{"call", 56}]},
+             {"failed", "after_throwing", [], [{"call", 56}]},
+             {"behind", "after", [], [{"call", 56}]}
+           ]
+  end
+
+  test "a place that is no step names the next one, possible if that is reached another way",
+       ctx do
+    assert steps(ctx, "counted") == [{"counted", "before", [], [{"call", 70}]}]
+    assert steps(ctx, "handlers") == [{"caught", "before", [true], [{"merge", nil}]}]
+  end
+
+  test "one link stands for the execution and the steps, with what differs there", ctx do
+    everywhere =
+      for %{type: "intercepts", attributes: a} = l <- ctx.woven.links,
+          ctx.keys[l.from] =~ "#everywhere(",
+          do: Map.take(a, ~w(phase order scope))
+
+    assert everywhere == [
+             %{
+               "phase" => "after",
+               "scope" => %{
+                 "execution" => true,
+                 "nodes" => [
+                   %{"node" => 1, "order" => 2},
+                   # Behind the static field, which is no step.
+                   %{"node" => 2, "order" => 2, "phase" => "before"}
+                 ]
+               }
+             }
+           ]
+
+    for map <- [ctx.woven, ctx.plain] do
+      links = Enum.filter(map.links, &(&1.type == "intercepts"))
+      assert links == Enum.uniq_by(links, &{&1.from, &1.to})
+    end
+  end
+
+  test "the places of the compiler are not in the map", ctx do
+    for %{attributes: %{"control_flow" => %{"nodes" => nodes}}} <- ctx.woven.elements,
+        do: refute(Enum.any?(nodes, &is_map_key(&1, "woven")))
   end
 
   test "the classes are as before weaving, without what the compiler added", ctx do
     woven = Map.new(ctx.woven.elements, &{&1.key, &1})
 
     for %{key: "shop." <> _ = key} = element <- ctx.plain.elements,
-        element.type in ["unit", "function"],
-        not String.starts_with?(key, "shop.Places") do
+        element.type in ["unit", "function"] do
       assert woven[key] == element
     end
 
@@ -124,7 +196,8 @@ defmodule SdmapJar.WovenTest do
              "shop.aspect.Inner#ajc$around$shop_aspect_Inner$1$efd69536",
              "shop.aspect.Inner#ajc$around$shop_aspect_Inner$1$efd69536proceed",
              "shop.aspect.Limits#limited",
-             "shop.aspect.Limits#wrapped"
+             "shop.aspect.Limits#wrapped",
+             "shop.aspect.Steps#round"
            ]
   end
 

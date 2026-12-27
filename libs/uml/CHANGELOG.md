@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapUml.Sequence.sides/2` says whether a method follows a link before or
   after it goes on to what it intercepts, or both.
+- `SdmapUml.Sequence` draws the frames of what intercepts a step of a method
+  (`at_steps/2`): round the call, or alone at a step that the diagram does
+  not show, such as a read of a field.
 
 ### Changed
 

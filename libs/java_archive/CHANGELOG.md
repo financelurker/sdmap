@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which advice stands for the execution of a method.
 - `SdmapJavaArchive.Concurrent` finds what a method starts in parallel and
   where it waits for it.
+- `ClassFile.parse/2` gives in `woven` also the advice that the compiler of
+  AspectJ put at a place within a method (`call`, `get`, `set`, `handler`,
+  constructor calls), with the nodes of the control flow it runs at, and
+  the method has its own code again there.
 
 ### Removed
 

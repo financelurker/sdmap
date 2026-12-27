@@ -543,7 +543,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   # lambda), rounds it in a class that no bean represents, does the same in
   # another that nothing intercepts, and saves in a repository without
   # code. Audit.log(), which calls Clock.now(), intercepts them, but not
-  # Fixed.rate() and Plain.trim().
+  # Fixed.rate() and Plain.trim(). refund() reads a field and calls
+  # Plain.trim(): Audit.log() intercepts these steps.
   defp frames_map do
     artifact = Element.new("artifact", "app", "artifact", name: "shop 1.0")
     package = Element.new("namespace", "app", "com.shop", parent: artifact.id, layers: ["java"])
@@ -586,12 +587,25 @@ defmodule SdmapWebmap.BrowserFixturesTest do
           ])
       })
 
+    read = %{"kind" => "read", "class" => sale.key, "field" => "total", "line" => 20}
+
+    refund =
+      fixture_method(sale, "refund()", "public", %{
+        "control_flow" => flow([read, call_node(trim.key, 21)])
+      })
+
+    woven = &SdmapSdk.Aspect.intercepts(log.id, &1.id, [mechanism: "weaving"] ++ &2)
+
     intercepts =
-      for m <- [in_daily, lambda, round, save],
-          do: SdmapSdk.Aspect.intercepts(log.id, m.id, phase: "before", mechanism: "weaving")
+      for(m <- [in_daily, lambda, round, save], do: woven.(m, phase: "before")) ++
+        [
+          woven.(refund, phase: "before", scope: %{"nodes" => [1]}),
+          woven.(refund, phase: "around", proceeds: "possible", scope: %{"nodes" => [2]})
+        ]
 
     links =
       fixture_calls(sell, [round, trim]) ++
+        fixture_calls(refund, [trim]) ++
         fixture_calls(log, [now]) ++
         for(
           {m, i} <- [{ask, 0}, {save, 3}],
@@ -600,7 +614,21 @@ defmodule SdmapWebmap.BrowserFixturesTest do
         for(m <- [in_fixed, in_daily, lambda], do: Link.new("implements", m.id, ask.id)) ++
         for({b, c} <- beans, do: Link.new("represents", b.id, c.id)) ++ intercepts
 
-    {[artifact, package, sell, ask, save, in_fixed, in_daily, lambda, round, trim, log, now] ++
+    {[
+       artifact,
+       package,
+       sell,
+       refund,
+       ask,
+       save,
+       in_fixed,
+       in_daily,
+       lambda,
+       round,
+       trim,
+       log,
+       now
+     ] ++
        classes ++ Enum.map(beans, &elem(&1, 0)), links}
   end
 

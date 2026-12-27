@@ -267,4 +267,43 @@ defmodule SdmapReach.OrderTest do
       end
     end
   end
+
+  describe "what intercepts steps" do
+    defp advice(name, phase),
+      do: Link.new("intercepts", name, "from", %{"phase" => phase, "scope" => %{"nodes" => [1]}})
+
+    test "round the calls of a method if all of them have it, else apart" do
+      create = %{"kind" => "create", "class" => "C", "method" => "C.new"}
+      flow = flow([call("a", 1), call("b", 2), call("a", 3), create, %{"kind" => "read"}])
+      [every, one, made, read] = for n <- ~w(every one made read), do: advice(n, "before")
+      at_steps = %{1 => [every, one], 3 => [every], 4 => [made], 5 => [read]}
+
+      assert Order.round_calls(flow, at_steps) == %{"a" => [every], "C.new" => [made]}
+      assert Order.round_calls(flow, %{}) == %{}
+      assert Order.round_calls(nil, at_steps) == %{}
+
+      followed = MapSet.new(["a", "C.new"])
+      assert Order.apart(flow, at_steps, followed) == [{1, [one]}, {5, [read]}]
+      # Nothing follows these calls: all of it is apart.
+      assert Order.apart(flow, at_steps, MapSet.new()) == Enum.sort(at_steps)
+    end
+
+    test "stands before its node, or behind what runs there" do
+      flow = flow([call("a", 1), call("b", 2)])
+      at = fn link, node -> put_in(link.attributes["at"], node) end
+
+      links = [
+        link("calls", "a", %{"order" => 0}),
+        link("calls", "b", %{"order" => 1}),
+        at.(advice("after", "after"), 1),
+        at.(advice("before", "before"), 2),
+        at.(advice("first", "around"), 1)
+      ]
+
+      steps = Order.in_order(Enum.map(links, &{&1}), flow, & &1)
+
+      assert Enum.map(steps, fn {l} -> if l.type == "calls", do: l.to, else: l.from end) ==
+               ~w(first a after before b)
+    end
+  end
 end

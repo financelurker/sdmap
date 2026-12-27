@@ -335,6 +335,11 @@ defmodule SdmapCore.Query.Index.Files do
   defp valid?({:going_on, _id}, value),
     do: match?({n, h} when is_integer(n) and is_boolean(h), value)
 
+  defp valid?({:round_calls, _id}, value),
+    do:
+      is_map(value) and
+        Enum.all?(value, fn {key, links} -> is_binary(key) and Enum.all?(links, &link?/1) end)
+
   defp valid?(:intercepts, value), do: is_boolean(value)
   defp valid?(:containers, value), do: is_map(value)
   defp valid?(:homes, value), do: ids?(value)
