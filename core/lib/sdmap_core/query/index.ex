@@ -62,7 +62,8 @@ defmodule SdmapCore.Query.Index do
       * `{:homes, sources}`: the applications that share code (see
         `homes/1`),
       * `{{:places, id}, ids}`: where the code `id` intercepts (see
-        `places/2`),
+        `places/2`), and `{{:set_off, id}, origins}`: what sets the code off
+        (see `set_off/2`),
       * `{{:intercepted, id}, links}`: the `intercepts` links to the
         element, sorted as `in`, and `{{:represented, id}, ids}`: the
         `from` of its `represents` links, in that order; only these of all
@@ -170,6 +171,9 @@ defmodule SdmapCore.Query.Index do
         do: {{:exposed, id}, true}
       ),
       place_rows(known, by_id),
+      for({code, origins} <- SdmapReach.Interceptions.find(by_id, known)) do
+        {{:set_off, code}, origins}
+      end,
       aspect_rows(known),
       {:entry_links, Enum.filter(known, &(&1.type in ["exposes", "listens", "handles"]))}
     ]
@@ -500,6 +504,13 @@ defmodule SdmapCore.Query.Index do
   """
   @spec places(t(), String.t()) :: [String.t()]
   def places(index, id), do: lookup(index, {:places, id}, [])
+
+  @doc """
+  What sets off the method `id` where it intercepts places
+  (`SdmapReach.Interceptions.find/2`).
+  """
+  @spec set_off(t(), String.t()) :: [SdmapReach.Interceptions.origin()]
+  def set_off(index, id), do: lookup(index, {:set_off, id}, [])
 
   @doc """
   How `SdmapSdk.Aspect.Index.resolve/2` reads the index: what intercepts a

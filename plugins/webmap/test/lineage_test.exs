@@ -6,7 +6,7 @@ defmodule SdmapWebmap.LineageTest do
   use ExUnitProperties
 
   alias SdmapReach.CallTargets
-  alias SdmapSdk.{Element, Link}
+  alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapWebmap.Lineage
 
   defp flows(elements, links),
@@ -259,6 +259,26 @@ defmodule SdmapWebmap.LineageTest do
     flow = flows([data, target | many ++ callers], links)[data.id]
     assert length(flow.consumed) == 50
     assert flow.truncated
+  end
+
+  test "code that intercepts comes from what sets it off" do
+    get = contract("operation", "GET /owners", "http")
+    [log, requests] = for f <- ~w(audit.log requests.log), do: contract("dataset", f, "file")
+    [list, find, audit, filter] = ms = Enum.map(~w(list find audit filter), &method/1)
+
+    links = [
+      Link.new("exposes", list.id, get.id),
+      Link.new("calls", list.id, find.id),
+      Link.new("writes", audit.id, log.id),
+      Link.new("writes", filter.id, requests.id),
+      Aspect.intercepts(audit.id, find.id, phase: "before", mechanism: "proxy"),
+      Aspect.intercepts(filter.id, get.id, phase: "around", mechanism: "pipeline", side: "in")
+    ]
+
+    flows = flows([get, log, requests | ms], links)
+    chain = fn data -> for i <- flows[data.id].produced, do: {i.entry, i.chain} end
+    assert chain.(log) == [{get.id, [list.id, find.id, audit.id]}]
+    assert chain.(requests) == [{get.id, [filter.id]}]
   end
 
   property "the order of the input does not change the result" do

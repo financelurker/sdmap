@@ -14,7 +14,7 @@ defmodule SdmapReach.CallTargets do
   the elements back.
   """
 
-  alias SdmapReach.{Dispatch, Passing}
+  alias SdmapReach.{Dispatch, Interceptions, Passing}
   alias SdmapSdk.{Element, Link}
 
   @enforce_keys [:index, :calls, :methods, :certain, :variants, :passing]
@@ -85,37 +85,142 @@ defmodule SdmapReach.CallTargets do
   end
 
   @doc """
-  What each method leads to by its calls: the ids of the called methods,
-  and for dispatched calls a key, which leads to the methods to follow for
-  them (see `SdmapReach.Dispatch.followed/4`). Calls that may run the same
-  methods share the key, so the steps do not grow with callers times
-  implementations.
+  What each method leads to, for `SdmapReach.Origins.find/4`: the ids of
+  the methods that it calls, and keys that lead on:
+
+    * `{to, number}`, to the methods to follow for a dispatched call (see
+      `SdmapReach.Dispatch.followed/4`). Calls that may run the same
+      methods share the key, so the steps do not grow with callers times
+      implementations;
+    * `{:outer, id, gate}`, for the method `id` where it is called so that
+      the code behind this gate runs (`t:SdmapReach.Interceptions.gate/0`), to
+      that code;
+    * `{:at, id, to}`, to the code that intercepts the call of the method
+      `to` in the method `id`, or, with nil, that runs there whatever the
+      method calls.
+
+  `places` is what intercepts the methods.
   """
-  @spec steps(t(), [Link.t()], %{String.t() => Element.t()}) ::
+  @spec steps(t(), [Link.t()], %{String.t() => Element.t()}, Interceptions.places()) ::
           %{(String.t() | tuple()) => [String.t() | tuple()]}
-  def steps(%__MODULE__{} = targets, links, by_id) do
-    implementations = implementations(targets, by_id)
-    code? = &match?(%{attributes: %{"control_flow" => %{}}}, by_id[&1])
+  def steps(%__MODULE__{} = targets, links, by_id, places) do
+    ctx = %{
+      targets: targets,
+      by_id: by_id,
+      outer: places.outer,
+      within: places.within,
+      implementations: implementations(targets, by_id)
+    }
 
-    {steps, dispatched} =
-      for %Link{type: "calls", from: from, to: to} = l <- links, reduce: {%{}, %{}} do
-        {steps, dispatched} ->
-          number = targets.calls[{from, to}]
-          dispatched? = l.attributes["dispatch"] == true
-          step = if dispatched?, do: {to, number}, else: to
-          steps = Map.update(steps, from, [step], &[step | &1])
+    behind =
+      for {id, gates} <- places.outer, {gate, codes} <- gates, do: {{:outer, id, gate}, codes}
 
-          if not dispatched? or is_map_key(dispatched, step) do
-            {steps, dispatched}
-          else
-            below = Enum.map(Map.get(implementations, to, []), & &1.id)
-            followed = Dispatch.followed(l, targets.methods[number], below, code?)
-            {steps, Map.put(dispatched, step, followed)}
-          end
+    within = for {id, %{nil => codes}} <- places.within, do: {id, {:at, id, nil}, codes}
+    steps = Map.new(within, fn {id, at, _codes} -> {id, [at]} end)
+    known = Map.new(behind ++ for({_id, at, codes} <- within, do: {at, codes}))
+
+    {steps, {known, _classes}} =
+      for %Link{type: "calls"} = l <- links, reduce: {steps, {known, %{}}} do
+        {steps, keys} ->
+          {own, keys} = call(l, keys, ctx)
+          {Map.update(steps, l.from, own, &(own ++ &1)), keys}
       end
 
-    steps |> Map.merge(dispatched) |> Map.new(fn {id, to} -> {id, Enum.uniq(to)} end)
+    steps |> Map.merge(known) |> Map.new(fn {id, to} -> {id, Enum.uniq(to)} end)
   end
+
+  # The steps along a call; `known` has what the keys lead to, `classes`
+  # those of the methods with code round them, by the key of a dispatched call.
+  defp call(%Link{attributes: %{"dispatch" => true}} = link, keys, ctx) do
+    {step, {known, classes}} = dispatched(link, keys, ctx)
+    {round, known} = round(link, known, ctx)
+    {[step | round], {known, classes}}
+  end
+
+  defp call(link, {known, classes}, ctx) do
+    {round, known} = round(link, known, ctx)
+    {[link.to | outer(link, ctx)] ++ round, {known, classes}}
+  end
+
+  # The code that intercepts the call as a step of the caller.
+  defp round(%Link{from: from, to: to}, known, ctx) do
+    with %{^from => codes} <- ctx.within,
+         %Element{key: key} <- ctx.by_id[to],
+         %{^key => codes} <- codes do
+      {[{:at, from, to}], Map.put(known, {:at, from, to}, codes)}
+    else
+      _ -> {[], known}
+    end
+  end
+
+  # A call that does not pass all code round the methods has a key of its
+  # own, with what decides that: the object that the call is made on, or the
+  # class of the caller, where that has one of the methods.
+  defp dispatched(%Link{from: from, to: to} = link, {known, classes}, ctx) do
+    number = ctx.targets.calls[{from, to}]
+    all = {to, number}
+
+    {known, classes} =
+      if is_map_key(known, all) do
+        {known, classes}
+      else
+        steps = every(link, number, ctx)
+        of = for {:outer, id, _gate} <- steps, into: MapSet.new(), do: class(id, ctx)
+        {Map.put(known, all, steps), Map.put(classes, all, of)}
+      end
+
+    case inside(link, classes[all], ctx) do
+      nil ->
+        {all, {known, classes}}
+
+      inside ->
+        step = {to, number, inside}
+        {step, {Map.put_new_lazy(known, step, fn -> passed(known[all], link, ctx) end), classes}}
+    end
+  end
+
+  # The methods that a dispatched call may run, with all code round them.
+  defp every(link, number, ctx) do
+    below = ctx.implementations |> Map.get(link.to, []) |> Enum.map(& &1.id)
+    code? = &match?(%{attributes: %{"control_flow" => %{}}}, ctx.by_id[&1])
+    methods = Dispatch.followed(link, ctx.targets.methods[number], below, code?)
+    methods ++ for id <- methods, gate <- gates(id, ctx), do: {:outer, id, gate}
+  end
+
+  # What keeps a call from some of the code round methods of these classes,
+  # or nil.
+  defp inside(%Link{from: from, to: to}, classes, ctx) do
+    if MapSet.size(classes) > 0 do
+      at = ctx.targets.passing[{from, to}]
+      {object, held} = if is_tuple(at), do: at, else: {at, %{}}
+      by = by_proxy(object, class(from, ctx), classes)
+      no = for {link, :no} <- held, do: link
+      if by != nil or no != [], do: {by, Enum.sort(no)}
+    end
+  end
+
+  defp by_proxy(:inside, _class, _classes), do: :inside
+  defp by_proxy(nil, class, classes), do: if(MapSet.member?(classes, class), do: class)
+  defp by_proxy(_object, _class, _classes), do: nil
+
+  defp passed(steps, link, ctx) do
+    Enum.filter(steps, fn
+      {:outer, id, gate} -> passes?(gate, link, id, ctx)
+      _id -> true
+    end)
+  end
+
+  defp outer(%Link{to: to} = link, ctx),
+    do: for(gate <- gates(to, ctx), passes?(gate, link, to, ctx), do: {:outer, to, gate})
+
+  defp gates(id, ctx), do: ctx.outer |> Map.get(id, %{}) |> Map.keys() |> Enum.sort()
+
+  defp passes?(gate, %Link{from: from, to: to}, id, ctx) do
+    at = ctx.targets.passing[{from, to}]
+    Interceptions.passes?(gate, at, class(from, ctx), class(id, ctx))
+  end
+
+  defp class(id, ctx), do: with(%Element{parent: class} <- ctx.by_id[id], do: class)
 
   @doc "The methods that a call reaches for sure, as `SdmapReach.Dispatch.certain/2` has them."
   @spec certain(t()) :: %{{String.t(), String.t()} => [String.t()]}

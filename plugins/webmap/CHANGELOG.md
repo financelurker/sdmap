@@ -254,6 +254,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The data flow of a table, file, topic, call or message names the entries
+  that set off an aspect, a filter, an interceptor of a client or a callback
+  which reads or writes it. It said "no entry in the map".
 - The data flow of a table, topic, call or message names an entry also where
   its shortest way there does not serve it, but a longer one does. Before,
   the entry was missing. It says that some are left out only where an entry

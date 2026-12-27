@@ -16,8 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapReach.Origins` finds the nearest entries that set off each of many
   methods, with the calls between, in one search for all of them, whose
-  work grows with the calls. `SdmapReach.CallTargets.steps/3` gives the
+  work grows with the calls. `SdmapReach.CallTargets.steps/4` gives the
   calls it goes over.
+- `SdmapReach.Interceptions` finds what sets off code that intercepts
+  places, such as an aspect, a filter, an interceptor of a client or a
+  callback: which calls pass a proxy, which methods use the client or
+  access the data.
 - `SdmapReach.Dominators` finds which nodes of a graph lie on every way to
   a node, in nearly linear time, so that whether one always runs before
   another is a lookup.

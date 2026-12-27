@@ -23,6 +23,7 @@ defmodule SdmapCore.Query do
 
   alias SdmapCore.Query.{Abstract, Aspects, Chain, Impact, Index, Information, Scan}
   alias SdmapReach, as: Reach
+  alias SdmapReach.Interceptions
   alias SdmapSdk.{Element, Link}
 
   # Contracts through which behaviour is reached or reaches out: operations,
@@ -787,7 +788,7 @@ defmodule SdmapCore.Query do
       outgoing: &outgoing(&1, index, aspects, &2, &3),
       receivers: &receivers(&1, reach, aspects),
       ends?: &Reach.ends?(&1, reach),
-      callers: &callers(&1, index),
+      callers: &callers(&1, &2, index),
       users: fn contract ->
         for c <- Reach.to(contract, reach),
             l <- Index.links(index, :in, c.id),
@@ -898,16 +899,46 @@ defmodule SdmapCore.Query do
   defp aspect_access(index),
     do: index |> Index.aspect_access() |> Map.put(:object, &Index.object(index, &1, &2))
 
-  # The ids of the methods that call a method, directly or by dispatch
-  # (through a `calls` link with `dispatch: true` to a method it overrides
-  # or implements, directly or further up), sorted: those `followed/2`
-  # leads from to the method.
-  defp callers(method, index) do
+  # What sets a method off, sorted by id: the methods that call it so that
+  # they pass the `gate`, directly or by dispatch (those `followed/2` leads
+  # from to the method), and, as code that intercepts places (rules 7 and
+  # 8), what runs it there, each with the gate its own callers have to pass.
+  defp callers(method, gate, index) do
+    calls =
+      if gate == nil do
+        for(l <- calls_of(method, index), do: l.from) ++ Index.reaching(index, method.id)
+      else
+        for l <- calls_of(method, index) ++ reaching(method, index),
+            passes?(l, method, gate, index),
+            do: l.from
+      end
+
+    # Nothing intercepts code that runs because it intercepts a place.
+    set_off = if gate == nil, do: Index.set_off(index, method.id), else: []
+    (Enum.map(calls, &{&1, nil}) ++ set_off) |> Enum.uniq() |> Enum.sort()
+  end
+
+  defp passes?(link, method, gate, index) do
+    caller = Index.element(index, link.from)
+
+    Interceptions.passes?(
+      gate,
+      Index.object(index, link.from, link.to),
+      caller && caller.parent,
+      method.parent
+    )
+  end
+
+  # The `calls` links that may run a method: those to it, and those with
+  # `dispatch: true` to a method it overrides or implements, directly or
+  # further up. Those of which the index knows what they reach are in
+  # `reaching/2`.
+  defp calls_of(method, index) do
     direct =
       for l <- Index.links(index, :in, method.id),
           l.type == "calls",
           l.attributes["dispatch"] != true or not code?(method) or all?(index, l),
-          do: l.from
+          do: l
 
     dispatched =
       for up <- overridden(method.id, index, MapSet.new([method.id])),
@@ -915,13 +946,17 @@ defmodule SdmapCore.Query do
           l <- Index.links(index, :in, up),
           l.type == "calls" and l.attributes["dispatch"] == true,
           not code?(method) or all?(index, l),
-          do: l.from
+          do: l
 
-    # Code that intercepts runs where it intercepts (rule 7), so those
-    # places lead to it as a call would.
-    (direct ++ dispatched ++ Index.reaching(index, method.id) ++ Index.places(index, method.id))
-    |> Enum.uniq()
-    |> Enum.sort()
+    direct ++ dispatched
+  end
+
+  defp reaching(method, index) do
+    for from <- Index.reaching(index, method.id),
+        l <- Index.links(index, :out, from),
+        l.type == "calls" and l.attributes["dispatch"] == true,
+        method.id in (Index.reaches(index, from, l.to) || []),
+        do: l
   end
 
   # The methods that a dispatched call reaches for sure, as far as the map

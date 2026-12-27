@@ -32,13 +32,15 @@ defmodule SdmapWebmap.Lineage do
   entry element of that method.
 
   The chains follow `calls` links backwards, also from a method to those
-  that a dispatched call of it runs (see `SdmapReach.Origins`): each entry
+  that a dispatched call of it runs, and from code that intercepts a place,
+  such as an aspect or a filter, to what sets it off
+  (`SdmapReach.Interceptions`). See `SdmapReach.Origins`: each entry
   is reached by a shortest chain that serves it, the same in every build.
   They go at most 12 calls up and to the 50 nearest entries of a method; a
   method that no entry reaches is listed with no entry.
   """
 
-  alias SdmapReach.{CallTargets, Origins}
+  alias SdmapReach.{CallTargets, Interceptions, Origins}
   alias SdmapSdk.{Element, Link}
 
   @limits %{entries: 50, depth: 12, waiting: 1000}
@@ -101,10 +103,13 @@ defmodule SdmapWebmap.Lineage do
           do: {message, if(response?(l), do: not produce, else: produce), type, method, nil}
 
     pairs = Enum.uniq(direct ++ carried)
-    entries = entries(elements, links)
+    places = Interceptions.places(by_id, links)
+    entries = entries(elements, links, places)
     named = for %{calls: %{}} = e <- entries, into: %{}, do: {{e.entry, e.method}, e.calls}
     methods = pairs |> Enum.map(&elem(&1, 3)) |> Enum.uniq()
-    origins = Origins.find(methods, CallTargets.steps(targets, links, by_id), entries, @limits)
+
+    origins =
+      Origins.find(methods, CallTargets.steps(targets, links, by_id, places), entries, @limits)
 
     pairs
     |> Enum.group_by(&elem(&1, 0))
@@ -161,8 +166,20 @@ defmodule SdmapWebmap.Lineage do
      item.access}
   end
 
-  defp entries(elements, links) do
-    for p <- SdmapUml.Sequence.entry_points(elements, links),
-        do: %{entry: p.element.id, method: p.method.id, calls: if(is_map(p.calls), do: p.calls)}
+  # The entries with the methods that serve them, and with the code that
+  # intercepts them, such as a filter.
+  defp entries(elements, links, places) do
+    points = SdmapUml.Sequence.entry_points(elements, links)
+
+    served =
+      for p <- points,
+          do: %{entry: p.element.id, method: p.method.id, calls: if(is_map(p.calls), do: p.calls)}
+
+    intercepted =
+      for id <- points |> Enum.map(& &1.element.id) |> Enum.uniq(),
+          code <- Map.get(places.entered, id, []),
+          do: %{entry: id, method: code, calls: nil}
+
+    served ++ intercepted
   end
 end

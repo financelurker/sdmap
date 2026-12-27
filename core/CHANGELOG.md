@@ -174,6 +174,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SdmapCore.Query.impact/4` names the entries that trigger code which
+  intercepts places as its effects do: also those of a callback of stored
+  data and of an interceptor of a client, which were missing, and for a
+  proxy no longer those whose calls do not pass it.
 - An analyzer that finds an element without a name is reported with the key
   of the element and its result left out. It ended the whole run.
 - `query chain` and sequence diagrams show that a condition is cut: of more

@@ -342,6 +342,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sdmap query impact`: `triggered by` names the entries that set off an
+  aspect, a filter, a callback of stored data or an interceptor of a client,
+  the same that name it under `effects`. The last two were missing, and calls
+  that pass no proxy counted.
 - `sdmap query chain`, `impact`, `path` and `sdmap diagram`: a call
   passes a proxy if it is made on an injected object, also in the same
   class (`self.save()`), and not on `this` or on an object made with

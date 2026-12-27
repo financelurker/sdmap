@@ -21,10 +21,13 @@ defmodule SdmapReach.Origins do
   kept apart there, up to a bound of its own (`waiting`).
   """
 
-  @typedoc "The id of a method, or a key that stands for what a dispatched call may run."
+  @typedoc "The id of a method, or a key that leads on (see `SdmapReach.CallTargets.steps/4`)."
   @type node_id :: String.t() | tuple()
 
-  @typedoc "What each node leads to (see `SdmapReach.CallTargets.steps/3`)."
+  # A node that stands for a method, not for what one of its calls may run.
+  defguardp is_method(id) when not is_tuple(id) or elem(id, 0) == :outer
+
+  @typedoc "What each node leads to (see `SdmapReach.CallTargets.steps/4`)."
   @type steps :: %{node_id() => [node_id()]}
 
   @typedoc "An entry, the method that serves it, and the calls that serve it, if it names them."
@@ -55,22 +58,32 @@ defmodule SdmapReach.Origins do
 
   @doc "The nearest entries of each of `methods`."
   @spec find([String.t()], steps(), [entry()], limits()) :: %{String.t() => origins()}
-  def find(methods, steps, entries, limits) do
-    callers = callers(steps)
+  def find(methods, all, entries, limits) do
+    callers = callers(all)
     relevant = leading(methods, callers)
 
     steps =
-      for {from, to} <- steps, is_map_key(relevant, from), into: %{} do
+      for {from, to} <- all, is_map_key(relevant, from), into: %{} do
         {from, Enum.filter(to, &is_map_key(relevant, &1))}
       end
 
-    entries = Enum.filter(entries, &is_map_key(relevant, &1.method))
+    outer =
+      for({:outer, _id, _gate} = node <- Map.keys(steps), do: node) |> Enum.group_by(&elem(&1, 1))
+
+    # An entry calls its method from outside: the code round it runs.
+    nodes = &Enum.filter([&1 | Map.get(outer, &1, [])], fn id -> is_map_key(relevant, id) end)
+    entries = Enum.filter(entries, &(nodes.(&1.method) != []))
     calls = for %{calls: %{} = calls} = e <- entries, into: %{}, do: {{e.method, e.entry}, calls}
     deciding = for {_entry, named} <- calls, {id, _to} <- named, uniq: true, do: id
 
     ctx = %{
       steps: steps,
-      sets: sets(deciding, steps),
+      relevant: relevant,
+      # Also of methods that lead to none of those asked for: an entry may
+      # name one whose surrounding code does.
+      sets: sets(deciding, all),
+      # The methods where code round them runs, by their id.
+      outer: outer,
       calls: calls,
       # Where it still matters which calls an entry names: what leads to a
       # method where one names some.
@@ -80,11 +93,10 @@ defmodule SdmapReach.Origins do
     }
 
     own =
-      entries
-      |> Enum.map(&{&1.method, &1.entry})
-      |> Enum.uniq()
+      for(%{method: id, entry: entry} <- entries, uniq: true, do: {id, entry})
       |> Enum.sort()
-      |> Enum.group_by(&elem(&1, 0), &{nil, 0, &1})
+      |> Enum.flat_map(fn {id, _} = e -> for node <- nodes.(id), do: {node, e} end)
+      |> Enum.group_by(&elem(&1, 0), &{nil, 0, elem(&1, 1)})
 
     state = own |> Enum.reduce(%{found: %{}, fresh: %{}, full: %{}}, &keep(&1, &2, 0, ctx))
     state = rounds(state, 1, ctx)
@@ -110,19 +122,30 @@ defmodule SdmapReach.Origins do
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
-  # The methods that each method calls: a set of those called directly, and
-  # one for each dispatched call, which its callers share.
+  # What each method leads to by its calls: a set of what it calls
+  # directly, and one for each dispatched call, which its callers share, with
+  # the key of the code that intercepts that call in the method.
   defp sets(ids, steps) do
     dispatched =
-      for id <- ids, step <- Map.get(steps, id, []), is_tuple(step), uniq: true, do: step
+      for id <- ids, step <- Map.get(steps, id, []), called?(step), uniq: true, do: step
 
     sets = Map.new(dispatched, &{&1, MapSet.new(Map.get(steps, &1, []))})
 
     Map.new(ids, fn id ->
-      {shared, own} = steps |> Map.get(id, []) |> Enum.split_with(&is_tuple/1)
-      {id, [MapSet.new(own) | Enum.map(shared, &sets[&1])]}
+      {shared, own} = steps |> Map.get(id, []) |> Enum.split_with(&called?/1)
+      own = MapSet.new(own)
+
+      shared =
+        for step <- shared,
+            at = {:at, id, elem(step, 0)},
+            do: {sets[step], if(MapSet.member?(own, at), do: [at], else: [])}
+
+      {id, {own, shared}}
     end)
   end
+
+  defp called?({:at, _id, _to}), do: false
+  defp called?(id), do: not is_method(id)
 
   # ---- The rounds ----
 
@@ -137,10 +160,10 @@ defmodule SdmapReach.Origins do
     inbox =
       for {id, new} <- fresh, reduce: %{}, do: (acc -> hand_on({id, from(id, new)}, acc, ctx))
 
-    {dispatched, called} = Map.split_with(inbox, fn {id, _} -> is_tuple(id) end)
+    {dispatched, called} = Map.split_with(inbox, fn {id, _} -> not is_method(id) end)
 
-    # What a dispatched call may run is no call further up: it hands on in
-    # the same round.
+    # A key that leads on is no call further up: it hands on in the same
+    # round.
     state = Enum.reduce(dispatched, %{state | fresh: %{}}, &keep(&1, &2, round, ctx))
     called = Enum.reduce(state.fresh, called, &hand_on(&1, &2, ctx))
 
@@ -151,19 +174,39 @@ defmodule SdmapReach.Origins do
   defp from(id, new),
     do: new |> Enum.with_index() |> Enum.map(fn {{_, _, entry}, i} -> {id, i, entry} end)
 
-  # An entry that names calls of the caller goes only to those, past what
-  # stands for a dispatched call: there, it could take the place of the
-  # same entry from another caller, where it names none.
+  # An entry that names calls of the caller goes only to those and to the
+  # code round them, past what stands for a dispatched call: there, it could
+  # take the place of the same entry from another caller, where it names
+  # none.
   defp hand_on({id, entries}, inbox, ctx) do
-    {named, free} = Enum.split_with(entries, &(named(&1, ctx) != nil))
+    # Behind a key, an entry has gone on from its caller already.
+    {named, free} = Enum.split_with(entries, &(is_method(id) and named(&1, ctx) != nil))
     to = if free == [], do: [], else: Map.get(ctx.steps, id, [])
     inbox = Enum.reduce(to, inbox, &put(&2, &1, free))
 
-    for entry <- named,
-        to <- named(entry, ctx),
-        Enum.any?(ctx.sets[id], &MapSet.member?(&1, to)),
-        reduce: inbox,
-        do: (acc -> put(acc, to, [entry]))
+    for entry <- named, to <- along(id, named(entry, ctx), ctx), reduce: inbox do
+      acc -> put(acc, to, [entry])
+    end
+  end
+
+  # What a method leads to if it makes only the calls of the methods `named`.
+  defp along(id, named, ctx) do
+    {own, shared} = ctx.sets[id]
+    here = &Enum.filter(&1, fn node -> MapSet.member?(own, node) end)
+
+    calls =
+      for to <- named, nodes = [to | Map.get(ctx.outer, to, [])] do
+        dispatched =
+          for {set, at} <- shared, MapSet.member?(set, to) do
+            at ++ Enum.filter(nodes, &MapSet.member?(set, &1))
+          end
+
+        [here.([{:at, id, to} | nodes]) | dispatched]
+      end
+
+    (here.([{:at, id, nil}]) ++ List.flatten(calls))
+    |> Enum.uniq()
+    |> Enum.filter(&is_map_key(ctx.relevant, &1))
   end
 
   defp put(inbox, id, entries), do: Map.update(inbox, id, [entries], &[entries | &1])
@@ -256,8 +299,11 @@ defmodule SdmapReach.Origins do
 
   defp chain(method, entry, found, below) do
     case found[method].entries[entry] do
-      {_round, _place, nil} -> [method | below]
-      {_round, _place, caller} -> chain(caller, entry, found, [method | below])
+      {_round, _place, nil} -> [name(method) | below]
+      {_round, _place, caller} -> chain(caller, entry, found, [name(method) | below])
     end
   end
+
+  defp name({:outer, id, _gate}), do: id
+  defp name(id), do: id
 end
