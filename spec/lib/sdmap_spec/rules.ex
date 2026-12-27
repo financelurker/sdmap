@@ -141,6 +141,9 @@ defmodule SdmapSpec.Rules do
     source_ids = MapSet.new(sources, & &1["id"])
     element_ids = MapSet.new(elements, & &1["id"])
     parents = Map.new(elements, &{&1["id"], &1["parent"]})
+    types = Map.new(elements, &{&1["id"], &1["type"]})
+    # The links with their index, by type: each rule reads only its own.
+    links_of = links |> Enum.with_index() |> Enum.group_by(fn {link, _} -> link["type"] end)
 
     element_errors =
       for {element, index} <- Enum.with_index(elements),
@@ -159,29 +162,29 @@ defmodule SdmapSpec.Rules do
       sorted(links, "/links", &{&1["from"], &1["type"], &1["to"]}) ++
       element_errors ++
       link_errors ++
-      represents_errors(links, Map.new(elements, &{&1["id"], &1["type"]})) ++
+      represents_errors(links_of, types) ++
       contract_errors(elements) ++
-      realization_errors(elements, links) ++
-      typed_errors(elements, links, "binds", "config_property", "config_source") ++
-      depends_on_errors(elements, links) ++
-      typed_errors(elements, links, "maps", "unit", "dataset") ++
-      typed_errors(elements, links, "reads_resource", ["function", "unit"], "resource_file") ++
-      typed_errors(elements, links, "copies", "unit", "unit") ++
-      typed_errors(elements, links, "derives", "unit", "unit") ++
-      matches_errors(elements, links) ++
-      intercepts_errors(elements, links) ++
+      realization_errors(links_of, types) ++
+      typed_errors(links_of, types, "binds", "config_property", "config_source") ++
+      depends_on_errors(links_of, types) ++
+      typed_errors(links_of, types, "maps", "unit", "dataset") ++
+      typed_errors(links_of, types, "reads_resource", ["function", "unit"], "resource_file") ++
+      typed_errors(links_of, types, "copies", "unit", "unit") ++
+      typed_errors(links_of, types, "derives", "unit", "unit") ++
+      matches_errors(elements, links_of) ++
+      intercepts_errors(elements, links_of, types) ++
       aspect_errors(elements) ++
       graph_errors(elements) ++
       Ui.errors(elements, links) ++
-      typed_errors(elements, links, "overrides", "function", "function") ++
-      typed_errors(elements, links, "implements", "function", "function") ++
-      overrides_errors(links) ++
-      lines_errors(links) ++
-      calls_errors(links) ++
-      field_pair_errors(links) ++
-      lifecycle_errors(links) ++
-      entities_errors(links) ++
-      clients_errors(links) ++
+      typed_errors(links_of, types, "overrides", "function", "function") ++
+      typed_errors(links_of, types, "implements", "function", "function") ++
+      overrides_errors(links_of) ++
+      lines_errors(links_of) ++
+      calls_errors(links_of) ++
+      field_pair_errors(links_of) ++
+      lifecycle_errors(links_of) ++
+      entities_errors(links_of) ++
+      clients_errors(links_of) ++
       sorted(Map.get(doc, "inferencers", []), "/inferencers", & &1["type"]) ++
       inference_errors(Map.get(doc, "inferences", []), element_ids)
   end
@@ -220,6 +223,8 @@ defmodule SdmapSpec.Rules do
       unique(Map.get(doc, "views", []), "/views", "name") ++ path_errors
   end
 
+  defp links_of(links_of, types), do: Enum.flat_map(types, &Map.get(links_of, &1, []))
+
   defp contract_errors(elements) do
     for {element, index} <- Enum.with_index(elements),
         concept = SdmapSpec.Contract.concept(element["type"]),
@@ -240,12 +245,9 @@ defmodule SdmapSpec.Rules do
     end
   end
 
-  defp realization_errors(elements, links) do
-    types = Map.new(elements, &{&1["id"], &1["type"]})
-    realizations = SdmapSpec.Contract.realization_links()
-
-    for {link, index} <- Enum.with_index(links),
-        {concept, _role} <- [Map.get(realizations, link["type"])],
+  defp realization_errors(links_of, types) do
+    for {type, {concept, _role}} <- SdmapSpec.Contract.realization_links(),
+        {link, index} <- links_of(links_of, [type]),
         error <- realization_error(types[link["from"]], types[link["to"]], concept),
         do: {"/links/#{index}", error}
   end
@@ -267,9 +269,8 @@ defmodule SdmapSpec.Rules do
   end
 
   # A link type that joins elements of one type to elements of another.
-  defp overrides_errors(links) do
-    for {%{"type" => type} = link, index} <- Enum.with_index(links),
-        type in ["overrides", "implements"],
+  defp overrides_errors(links_of) do
+    for {link, index} <- links_of(links_of, ["overrides", "implements"]),
         error <- overrides_error(link, "/links/#{index}"),
         do: error
   end
@@ -291,8 +292,8 @@ defmodule SdmapSpec.Rules do
 
   # The source lines of a contract use, in the order of the code, and the
   # calls of each method that serves an entry, by id.
-  defp lines_errors(links) do
-    for {link, index} <- Enum.with_index(links),
+  defp lines_errors(links_of) do
+    for {link, index} <- links_of(links_of, ~w(requests publishes exposes listens handles)),
         {path, list} <- sorted_lists(link) ++ beans(link),
         is_list(list),
         list != Enum.sort(list),
@@ -317,9 +318,10 @@ defmodule SdmapSpec.Rules do
   defp beans(_link), do: []
 
   # The calls of an entry link are keyed by the ids of methods.
-  defp calls_errors(links) do
-    for {%{"type" => type, "attributes" => %{"calls" => calls}}, index} <- Enum.with_index(links),
-        type in ["exposes", "listens", "handles"] and is_map(calls),
+  defp calls_errors(links_of) do
+    for {%{"attributes" => %{"calls" => calls}}, index} <-
+          links_of(links_of, ["exposes", "listens", "handles"]),
+        is_map(calls),
         not Enum.all?(Map.keys(calls), &id?/1),
         do: {"/links/#{index}/attributes/calls", "must have ids as keys"}
   end
@@ -364,9 +366,10 @@ defmodule SdmapSpec.Rules do
   # The field pairs of `maps`, `copies` and `derives` links, the methods
   # of `copies` links, the `via` of `reads` links and the `runs` of
   # `represents` links are sorted, so that equal maps are equal bytes.
-  defp field_pair_errors(links) do
-    for {link, index} <- Enum.with_index(links),
-        {key, sort_key} <- pair_lists(link["type"]),
+  defp field_pair_errors(links_of) do
+    for {type, links} <- links_of,
+        {key, sort_key} <- pair_lists(type),
+        {link, index} <- links,
         list = get_in(link, ["attributes", key]),
         is_list(list),
         list != Enum.sort_by(list, sort_key),
@@ -392,10 +395,9 @@ defmodule SdmapSpec.Rules do
 
   # The `lifecycle` of a `reads` or `writes` link: sorted by entity, each
   # once, with sorted events.
-  defp lifecycle_errors(links) do
-    for {%{"type" => type, "attributes" => %{"lifecycle" => list}}, index} <-
-          Enum.with_index(links),
-        type in ["reads", "writes"],
+  defp lifecycle_errors(links_of) do
+    for {%{"attributes" => %{"lifecycle" => list}}, index} <-
+          links_of(links_of, ["reads", "writes"]),
         is_list(list),
         not lifecycle_sorted?(list),
         do:
@@ -420,19 +422,17 @@ defmodule SdmapSpec.Rules do
         do: {"/elements/#{index}/attributes/graph/#{key}", "must be sorted, each once"}
   end
 
-  defp entities_errors(links) do
-    for {%{"type" => type, "attributes" => %{"entities" => list}}, index} <-
-          Enum.with_index(links),
-        type in ["reads", "writes"],
+  defp entities_errors(links_of) do
+    for {%{"attributes" => %{"entities" => list}}, index} <-
+          links_of(links_of, ["reads", "writes"]),
         is_list(list),
         list != list |> Enum.uniq() |> Enum.sort(),
         do: {"/links/#{index}/attributes/entities", "must be sorted, each once"}
   end
 
-  defp clients_errors(links) do
-    for {%{"type" => type, "attributes" => %{"clients" => list}}, index} <-
-          Enum.with_index(links),
-        type in ["requests", "publishes"],
+  defp clients_errors(links_of) do
+    for {%{"attributes" => %{"clients" => list}}, index} <-
+          links_of(links_of, ["requests", "publishes"]),
         is_list(list),
         list != list |> Enum.uniq() |> Enum.sort(),
         do: {"/links/#{index}/attributes/clients", "must be sorted, each once"}
@@ -451,14 +451,14 @@ defmodule SdmapSpec.Rules do
   defp pair_sort_key(pair, keys) when is_map(pair), do: Enum.map(keys, &(pair[&1] || ""))
   defp pair_sort_key(pair, _keys), do: pair
 
-  defp matches_errors(elements, links) do
+  defp matches_errors(elements, links_of) do
     contracts =
       for e <- elements,
           SdmapSpec.Contract.concept(e["type"]) != nil,
           into: %{},
           do: {e["id"], e["attributes"]["contract"]}
 
-    for {%{"type" => "matches"} = link, index} <- Enum.with_index(links),
+    for {link, index} <- links_of(links_of, ["matches"]),
         from = Map.get(contracts, link["from"], :none),
         to = Map.get(contracts, link["to"], :none),
         error <- matches_error(link, from, to),
@@ -522,12 +522,11 @@ defmodule SdmapSpec.Rules do
 
   # Links of `type` that lead from another type than `from_type` (one
   # type or a list of them) or to another type than `to_type`.
-  defp typed_errors(elements, links, type, from_type, to_type) do
-    types = Map.new(elements, &{&1["id"], &1["type"]})
+  defp typed_errors(links_of, types, type, from_type, to_type) do
     from_types = List.wrap(from_type)
     froms = Enum.map_join(from_types, " or ", &article/1)
 
-    for {%{"type" => ^type} = link, index} <- Enum.with_index(links),
+    for {link, index} <- links_of(links_of, [type]),
         from = types[link["from"]],
         to = types[link["to"]],
         from != nil and to != nil,
@@ -535,10 +534,8 @@ defmodule SdmapSpec.Rules do
         do: {"/links/#{index}", "must lead from #{froms} to #{article(to_type)}"}
   end
 
-  defp depends_on_errors(elements, links) do
-    types = Map.new(elements, &{&1["id"], &1["type"]})
-
-    for {%{"type" => "depends_on"} = link, index} <- Enum.with_index(links),
+  defp depends_on_errors(links_of, types) do
+    for {link, index} <- links_of(links_of, ["depends_on"]),
         ends = Enum.reject([types[link["from"]], types[link["to"]]], &is_nil/1),
         Enum.any?(ends, &(&1 not in ["artifact", "library"])),
         do:
@@ -557,11 +554,11 @@ defmodule SdmapSpec.Rules do
     {"nodes", {~w(function), "a function"}}
   ]
 
-  defp intercepts_errors(elements, links) do
-    types = Map.new(elements, &{&1["id"], &1["type"]})
+  defp intercepts_errors(elements, links_of, types) do
+    links = links_of(links_of, ["intercepts"])
     steps = steps(elements, links)
 
-    for {%{"type" => "intercepts"} = link, index} <- Enum.with_index(links),
+    for {link, index} <- links,
         from = types[link["from"]],
         to = types[link["to"]],
         from != nil and to != nil,
@@ -574,8 +571,7 @@ defmodule SdmapSpec.Rules do
   # How many nodes the methods have whose steps an `intercepts` link names.
   defp steps(elements, links) do
     named =
-      for %{"type" => "intercepts", "to" => to, "attributes" => %{"scope" => %{"nodes" => _}}} <-
-            links,
+      for {%{"to" => to, "attributes" => %{"scope" => %{"nodes" => _}}}, _} <- links,
           into: MapSet.new(),
           do: to
 
@@ -673,10 +669,9 @@ defmodule SdmapSpec.Rules do
   defp article(<<vowel, _::binary>> = type) when vowel in ~c"aeiou", do: "an " <> type
   defp article(type), do: "a " <> type
 
-  defp represents_errors(links, types) do
+  defp represents_errors(links_of, types) do
     represents =
-      for {%{"type" => "represents"} = link, index} <- Enum.with_index(links),
-          do: {link, "/links/#{index}"}
+      for {link, index} <- links_of(links_of, ["represents"]), do: {link, "/links/#{index}"}
 
     # The fragments of a document all stand for its file.
     fragment? = fn {link, _} ->

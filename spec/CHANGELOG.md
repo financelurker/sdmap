@@ -33,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attributes are optional.
 
 ### Changed
+- `SdmapSpec.validate/2` takes about a fifth of the time on a large map. The errors stay
+  the same. New: `SdmapSpec.Schema.compile/1` reads a schema once, to check
+  many values with `SdmapSpec.Schema.check/2`. The schemas do not change.
 - An `update` node also stands for a path that only sets a static field of
   another class, and names it in `variables` (`Shop.open`).
 - The `condition` of a decision may name elements of arrays, updates such as

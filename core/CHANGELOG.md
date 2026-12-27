@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A build checks the map against its schema and rules in about a sixth of the
+  time, which was most of "Built map". The map and the errors stay the same.
 - A build after reading unchanged sources again writes only the files of an
   output that name the new snapshot, if the output implements
   `update_sources/3`. The outputs are the same as before.

@@ -1213,26 +1213,34 @@ defmodule SdmapCore.Build do
   defp validate_map(map, progress) do
     schema = SdmapSpec.schema(:map)
 
-    items =
-      for key <- ["elements", "links"],
-          item_schema = Map.put(schema["properties"][key]["items"], "$defs", schema["$defs"]),
-          {item, index} <- Enum.with_index(map[key]),
-          do: {"/#{key}/#{index}", item_schema, item}
+    checkers =
+      for key <- ["elements", "links"], into: %{} do
+        items = Map.put(schema["properties"][key]["items"], "$defs", schema["$defs"])
+        {key, SdmapSpec.Schema.compile(items)}
+      end
 
-    total = length(items)
+    total = length(map["elements"]) + length(map["links"])
     if total > 0, do: progress.({:map, {:checking, 0, total}})
 
     # In about a hundred chunks, checked on all schedulers and reported in
     # order as each is done.
+    size = max(div(total + 99, 100), 1)
+
+    chunks =
+      for key <- ["elements", "links"],
+          {chunk, n} <- map[key] |> Enum.chunk_every(size) |> Enum.with_index(),
+          do: {key, n * size, chunk}
+
     item_errors =
-      items
-      |> Enum.chunk_every(max(div(total + 99, 100), 1))
+      chunks
       |> Task.async_stream(
-        fn chunk ->
+        fn {key, start, chunk} ->
           {length(chunk),
-           Enum.flat_map(chunk, fn {pointer, item_schema, item} ->
-             schema_errors(item_schema, item, pointer)
-           end)}
+           for(
+             {item, index} <- Enum.with_index(chunk, start),
+             error <- schema_errors(checkers[key], item, "/#{key}/#{index}"),
+             do: error
+           )}
         end,
         ordered: true,
         timeout: :infinity
@@ -1244,7 +1252,8 @@ defmodule SdmapCore.Build do
       |> elem(0)
       |> Enum.concat()
 
-    errors = schema_errors(schema, %{map | "elements" => [], "links" => []}, "") ++ item_errors
+    whole = SdmapSpec.Schema.compile(schema)
+    errors = schema_errors(whole, %{map | "elements" => [], "links" => []}, "") ++ item_errors
 
     case errors do
       [] -> SdmapSpec.Rules.check(:map, map)
@@ -1252,8 +1261,8 @@ defmodule SdmapCore.Build do
     end
   end
 
-  defp schema_errors(schema, value, pointer) do
-    case SdmapSpec.Schema.validate(schema, value) do
+  defp schema_errors(checker, value, pointer) do
+    case SdmapSpec.Schema.check(checker, value) do
       :ok -> []
       {:error, errors} -> for {path, message} <- errors, do: {pointer <> path, message}
     end
