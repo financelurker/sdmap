@@ -82,6 +82,27 @@ defmodule SdmapWebmapTest do
     assert render.() == render.()
   end
 
+  test "update_sources gives the file that names the snapshots as render does" do
+    old = input()
+    new = %{old | sources: Enum.map(old.sources, &%{&1 | snapshot: String.duplicate("b", 64)})}
+
+    whole = fn input ->
+      input
+      |> SdmapWebmap.render(%{})
+      |> elem(1)
+      |> Map.new(fn {p, c} -> {p, IO.iodata_to_binary(c)} end)
+    end
+
+    before = whole.(old)
+    {:ok, files} = SdmapWebmap.update_sources(new, %{}, &Map.fetch(before, &1))
+    changed = Map.new(files, fn {p, c} -> {p, IO.iodata_to_binary(c)} end)
+
+    assert Map.keys(changed) == ["uml/map.js"]
+    assert changed != Map.take(before, Map.keys(changed))
+    assert Map.merge(before, changed) == whole.(new)
+    assert SdmapWebmap.update_sources(new, %{}, fn _path -> :error end) == :render
+  end
+
   test "has no options" do
     assert SdmapWebmap.validate_options(%{}) == :ok
     assert {:error, [{"/x", _}]} = SdmapWebmap.validate_options(%{"x" => 1})

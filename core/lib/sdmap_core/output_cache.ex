@@ -6,10 +6,14 @@ defmodule SdmapCore.OutputCache do
   Remembers what each output wrote, so that a build that would write the
   same files again leaves them as they are.
 
+  Reading an unchanged source again gives a new snapshot of the same content.
+  Then only the files that name the snapshots change: the entry also has the
+  digest without them (`t:keys/0`), and `check/4` says so.
+
   An output's files depend only on the map, the head of the map document
   (name, sources with their snapshots, analyzers), the configured views,
   the output's own configuration and the code that renders it. Their
-  digest is the output's key (`key/5`). After writing an output, the build
+  digest is the output's key (`keys/5`). After writing an output, the build
   records the key and the files it wrote, with their size and SHA-256, in
   the cache directory:
 
@@ -19,7 +23,7 @@ defmodule SdmapCore.OutputCache do
 
   The next build with the same key checks the output directory: if it
   holds exactly these files (and the marker `.sdmap-output`) with these
-  digests, the output is not rendered again (`fresh?/4`). Any other
+  digests, the output is not rendered again (`check/4`). Any other
   content, a file changed by hand, removed or added, renders it again, as
   does a different key. The digests are computed from the files each
   time, so a change is found whatever the file times say.
@@ -32,29 +36,44 @@ defmodule SdmapCore.OutputCache do
   alias SdmapCore.{Config, MapCache}
   alias SdmapSpec.{CanonicalJson, Id}
 
-  @format 1
+  @format 2
   @marker ".sdmap-output"
 
   @typedoc "A file an output wrote: its path in the directory, its size and SHA-256."
   @type file :: %{path: String.t(), size: non_neg_integer(), sha256: String.t()}
 
+  @typedoc """
+  The key of an output (`all`), and its key without the snapshots of the
+  sources (`content`).
+  """
+  @type keys :: %{all: Id.t(), content: Id.t()}
+
   @doc """
-  The key of `output`: the digest of the canonical JSON of the entry
+  The keys of `output`. `all` is the digest of the canonical JSON of the entry
   format, the map's cache key `map_key`, the `head` of the map document
   (`name`, `sources`, `analyzers`), the configured views, the output's
   type, path and options, and the code of SDMap's core and of the output's
   plugin (`code/1`).
   """
-  @spec key(Config.t(), Config.output(), String.t(), map(), module()) :: Id.t()
-  def key(config, output, map_key, head, module) do
-    Id.value_id(%{
-      "format" => @format,
-      "map" => map_key,
-      "head" => Map.take(head, ["name", "sources", "analyzers"]),
-      "views" => views(config.views),
-      "output" => %{"type" => output.type, "path" => output.path, "options" => output.options},
-      "code" => code(module)
-    })
+  @spec keys(Config.t(), Config.output(), String.t(), map(), module()) :: keys()
+  def keys(config, output, map_key, head, module) do
+    {snapshots, sources} = Enum.map(head["sources"], &Map.pop(&1, "snapshot")) |> Enum.unzip()
+
+    content =
+      Id.value_id(%{
+        "format" => @format,
+        "map" => map_key,
+        "head" => %{
+          "name" => head["name"],
+          "sources" => sources,
+          "analyzers" => head["analyzers"]
+        },
+        "views" => views(config.views),
+        "output" => %{"type" => output.type, "path" => output.path, "options" => output.options},
+        "code" => code(module)
+      })
+
+    %{all: Id.value_id(%{"content" => content, "snapshots" => snapshots}), content: content}
   end
 
   defp views(nil), do: nil
@@ -88,31 +107,36 @@ defmodule SdmapCore.OutputCache do
   end
 
   @doc """
-  Whether the output at `pointer`, with the key `key`, can stay as it is in
-  `dir`: the entry in `cache_dir` has this key, and `dir` holds exactly its
-  files and the marker, with the same sizes and digests.
+  Whether the output at `pointer`, with the keys `keys`, can stay as it is
+  in `dir`: `:fresh` if the entry in `cache_dir` has these keys, and `dir`
+  holds exactly its files and the marker, with the same sizes and digests.
+  `{:sources, files}` if all of this holds except for the snapshots of the
+  sources, else `:stale`.
   """
-  @spec fresh?(Path.t(), String.t(), Id.t(), Path.t()) :: boolean()
-  def fresh?(cache_dir, pointer, key, dir) do
-    case read(cache_dir, pointer) do
-      {:ok, ^key, files} -> same_files?(dir, files)
-      _ -> false
+  @spec check(Path.t(), String.t(), keys(), Path.t()) :: :fresh | {:sources, [file()]} | :stale
+  def check(cache_dir, pointer, %{content: content} = keys, dir) do
+    with {:ok, %{content: ^content} = found, files} <- read(cache_dir, pointer),
+         true <- same_files?(dir, files) do
+      if found == keys, do: :fresh, else: {:sources, files}
+    else
+      _ -> :stale
     end
   end
 
   @doc """
   Records in `cache_dir` that the output at `pointer` wrote `files` with
-  the key `key`. Written under a temporary name and renamed, like the map
+  the keys `keys`. Written under a temporary name and renamed, like the map
   cache. A failure is ignored: the next build renders the output again.
   """
-  @spec put(Path.t(), String.t(), Id.t(), [file()]) :: :ok
-  def put(cache_dir, pointer, key, files) do
+  @spec put(Path.t(), String.t(), keys(), [file()]) :: :ok
+  def put(cache_dir, pointer, keys, files) do
     path = entry_path(cache_dir, pointer)
     tmp = path <> ".#{System.unique_integer([:positive])}.tmp"
 
     entry = %{
       "format" => @format,
-      "key" => key,
+      "key" => keys.all,
+      "content" => keys.content,
       "files" => for(f <- files, do: %{"path" => f.path, "size" => f.size, "sha256" => f.sha256})
     }
 
@@ -143,10 +167,10 @@ defmodule SdmapCore.OutputCache do
 
   defp read(cache_dir, pointer) do
     with {:ok, data} <- File.read(entry_path(cache_dir, pointer)),
-         {:ok, %{"format" => @format, "key" => key, "files" => files}} when is_list(files) <-
-           JSON.decode(data),
+         {:ok, %{"format" => @format, "key" => key, "content" => content, "files" => files}}
+         when is_list(files) <- JSON.decode(data),
          {:ok, files} <- entry_files(files) do
-      {:ok, key, files}
+      {:ok, %{all: key, content: content}, files}
     else
       _ -> :none
     end

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An output may implement `update_sources/3`: it gives the files that change
+  when only the snapshots of the sources are new, and SDMap keeps the
+  others. Outputs without it are rendered whole, as before.
 - `SdmapSdk.ClassName`: the names of classes as they are shown, `short/1`
   without packages and `dotted/1` with them. Nested classes are joined by
   dots; a `$` at the beginning or the end of a name stays.

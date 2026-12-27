@@ -376,6 +376,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- When only the snapshots of the sources are new, a build writes only
+  `uml/map.js` again, the file that names them.
 - The time to prepare an activity grows linearly with the fields that a method
   reads and writes, no longer with their square or cube.
 - The frame of an aspect on an inherited method is there only for calls on

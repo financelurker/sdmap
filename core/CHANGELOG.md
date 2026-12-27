@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A build after reading unchanged sources again writes only the files of an
+  output that name the new snapshot, if the output implements
+  `update_sources/3`. The outputs are the same as before.
 - `query chain` in a view with abstractions takes far less time for long
   methods: its time grows with the steps of the methods instead of with
   their cube. It reads the control flow and the steps of each method once per

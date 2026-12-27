@@ -1305,7 +1305,9 @@ defmodule SdmapCore.Build do
   end
 
   # Each output is rendered and written, unless the output cache finds it
-  # unchanged; then its directory stays as it is. With a shared map the
+  # unchanged; then its directory stays as it is, or if only the snapshots
+  # of the sources are new, an output that can replaces just the files that
+  # name them. With a shared map the
   # outputs render at the same time, else in turn; they are written one
   # after another in the configured order, so directories are replaced as
   # if they rendered in turn.
@@ -1343,19 +1345,51 @@ defmodule SdmapCore.Build do
 
     module = Map.fetch!(plugins.outputs, output.type)
     loc = %{"output" => output.type, "pointer" => output.pointer}
-    key = output_key(config, output, built, module)
+    keys = output_keys(config, output, built, module)
     progress.({:output, output.dir, :started})
 
     prepared =
-      if use_cache and key != nil and
-           OutputCache.fresh?(config.cache_dir, output.pointer, key, output.dir) do
-        Logger.info("output #{output.type} unchanged, kept #{output.dir}")
-        {:kept, output.dir}
-      else
-        render_output(config, output, module, built, key, loc, progress)
+      case check_output(config, output, keys, use_cache) do
+        :fresh ->
+          Logger.info("output #{output.type} unchanged, kept #{output.dir}")
+          {:kept, output.dir}
+
+        {:sources, files} ->
+          with :render <- update_sources(config, output, module, built, keys, files),
+               do: render_output(config, output, module, built, keys, loc, progress)
+
+        :stale ->
+          render_output(config, output, module, built, keys, loc, progress)
       end
 
     {output, prepared}
+  end
+
+  defp check_output(_config, _output, keys, use_cache) when keys == nil or not use_cache,
+    do: :stale
+
+  defp check_output(config, output, keys, _use_cache),
+    do: OutputCache.check(config.cache_dir, output.pointer, keys, output.dir)
+
+  # The files of an output that name the snapshots of the sources, as the
+  # output gives them; `:render` if it cannot, or gives others than it wrote.
+  defp update_sources(config, output, module, built, keys, files) do
+    paths = MapSet.new(files, & &1.path)
+
+    read = fn path ->
+      if MapSet.member?(paths, path), do: File.read(Path.join(output.dir, path)), else: :error
+    end
+
+    update = &module.update_sources(&1, output.options, read)
+
+    with true <- function_exported?(module, :update_sources, 3),
+         {:ok, {:ok, changed}} when is_list(changed) <-
+           Isolated.run(output_input(config, built), update),
+         true <- Enum.all?(changed, fn {path, _content} -> MapSet.member?(paths, path) end) do
+      {:updated, changed, files, keys}
+    else
+      _ -> :render
+    end
   end
 
   # The query index, if the caller says how views project the map.
@@ -1385,24 +1419,36 @@ defmodule SdmapCore.Build do
   defp output_status({:kept, _dir}), do: :kept
   defp output_status({:error, _diagnostics}), do: :failed
 
-  defp output_key(%Config{cache_dir: nil}, _output, _built, _module), do: nil
-  defp output_key(_config, _output, %{key: nil}, _module), do: nil
+  defp output_keys(%Config{cache_dir: nil}, _output, _built, _module), do: nil
+  defp output_keys(_config, _output, %{key: nil}, _module), do: nil
 
-  defp output_key(config, output, built, module),
-    do: OutputCache.key(config, output, built.key, built.map, module)
+  defp output_keys(config, output, built, module),
+    do: OutputCache.keys(config, output, built.key, built.map, module)
 
-  defp render_output(config, output, module, built, key, loc, progress) do
-    if key, do: OutputCache.delete(config.cache_dir, output.pointer)
+  defp render_output(config, output, module, built, keys, loc, progress) do
+    if keys, do: OutputCache.delete(config.cache_dir, output.pointer)
 
     input = %{output_input(config, built) | progress: output_report(output, progress)}
 
     with {:ok, files} <- call_output(module, input, output.options, loc),
-         do: {:rendered, files, key, loc}
+         do: {:rendered, files, keys, loc}
   end
 
-  defp finish_output({:rendered, files, key, loc}, config, output, progress) do
+  # The entry goes first: what a build leaves half replaced is rendered whole.
+  defp finish_output({:updated, changed, files, keys}, config, output, _progress) do
+    OutputCache.delete(config.cache_dir, output.pointer)
+    Writer.replace(output.dir, changed)
+    new = Map.new(OutputCache.files(changed), &{&1.path, &1})
+    files = Enum.map(files, &Map.get(new, &1.path, &1))
+    OutputCache.put(config.cache_dir, output.pointer, keys, files)
+    {:ok, output.dir}
+  end
+
+  defp finish_output({:rendered, files, keys, loc}, config, output, progress) do
     with :ok <- Writer.write(output.dir, files, loc, output_report(output, progress)) do
-      if key, do: OutputCache.put(config.cache_dir, output.pointer, key, OutputCache.files(files))
+      if keys,
+        do: OutputCache.put(config.cache_dir, output.pointer, keys, OutputCache.files(files))
+
       {:ok, output.dir}
     end
   end

@@ -71,6 +71,9 @@ defmodule SdmapWebmap do
     {:ok, [{"index.html", index} | Uml.files(input) ++ @asset_contents]}
   end
 
+  @impl true
+  def update_sources(input, _options, read), do: Uml.update_sources(input.sources, read)
+
   defp html_escape(text) do
     text
     |> String.replace("&", "&amp;")

@@ -10,6 +10,36 @@ defmodule SdmapCore.OutputCacheTest do
 
   @moduletag :tmp_dir
 
+  # The output of the tests, which gives `sources.txt` alone when only the
+  # snapshots of the sources are new, or what the option `update` says.
+  defmodule Updating do
+    @moduledoc false
+    @behaviour SdmapSdk.Output
+    alias SdmapCore.Test.Output
+
+    @impl true
+    def type, do: "updating"
+    @impl true
+    defdelegate sdk_version, to: Output
+    @impl true
+    defdelegate validate_options(options), to: Output
+    @impl true
+    defdelegate render(input, options), to: Output
+
+    @impl true
+    def update_sources(input, options, read) do
+      {:ok, _} = read.("sources.txt")
+      :error = read.("../two/sources.txt")
+
+      case options["update"] do
+        "render" -> :render
+        "other" -> {:ok, [{"other.txt", "x"}]}
+        "raise" -> raise "no update"
+        _ -> {:ok, Enum.filter(elem(render(input, options), 1), &(elem(&1, 0) == "sources.txt"))}
+      end
+    end
+  end
+
   defp acquired(dir, overrides \\ %{}) do
     path = write_config(dir, overrides)
     {:ok, _} = SdmapCore.acquire(path, plugins(), now: now())
@@ -96,6 +126,50 @@ defmodule SdmapCore.OutputCacheTest do
     {:ok, _} = SdmapCore.acquire(path, plugins(), now: fn -> ~U[2026-12-14 10:00:00Z] end)
     assert {:ok, %{kept: []}} = SdmapCore.build(path, plugins())
     assert File.read!(Path.join(one, "sources.txt")) != sources
+  end
+
+  test "a new snapshot of the same content replaces only the files that name it", %{tmp_dir: dir} do
+    plugins = [Updating | plugins()]
+    one = Path.join(dir, "out/one")
+
+    for update <- [nil, "render", "other", "raise"] do
+      output = %{"type" => "updating", "path" => "out/one", "options" => %{"update" => update}}
+      path = write_config(dir, %{"outputs" => [output]})
+      {:ok, _} = SdmapCore.acquire(path, plugins, now: now())
+      {:ok, _} = SdmapCore.build(path, plugins, cache: false)
+      for file <- Map.keys(tree(one)), do: File.touch!(Path.join(one, file), 0)
+
+      {:ok, _} = SdmapCore.acquire(path, plugins, now: fn -> ~U[2026-12-14 10:00:00Z] end)
+      assert {:ok, %{kept: []}} = SdmapCore.build(path, plugins)
+      updated = tree(one)
+
+      written =
+        for file <- Map.keys(updated),
+            File.stat!(Path.join(one, file), time: :posix).mtime != 0,
+            do: file
+
+      if update,
+        do: assert(length(written) == map_size(updated)),
+        else: assert(written == ["sources.txt"])
+
+      # The next build keeps them, and they are what a whole rendering gives.
+      assert {:ok, %{kept: [^one]}} = SdmapCore.build(path, plugins)
+      {:ok, _} = SdmapCore.build(path, plugins, cache: false)
+      assert tree(one) == updated
+    end
+  end
+
+  test "a changed file and a new snapshot render the output whole", %{tmp_dir: dir} do
+    plugins = [Updating | plugins()]
+    path = write_config(dir, %{"outputs" => [%{"type" => "updating", "path" => "out/one"}]})
+    {:ok, _} = SdmapCore.acquire(path, plugins, now: now())
+    {:ok, _} = SdmapCore.build(path, plugins)
+    elements = Path.join(dir, "out/one/elements.txt")
+    content = File.read!(elements)
+    File.write!(elements, "changed\n")
+    {:ok, _} = SdmapCore.acquire(path, plugins, now: fn -> ~U[2026-12-14 10:00:00Z] end)
+    {:ok, _} = SdmapCore.build(path, plugins)
+    assert File.read!(elements) == content
   end
 
   test "a broken entry counts as none, and clean removes the entries", %{tmp_dir: dir} do
