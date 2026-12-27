@@ -390,6 +390,10 @@ follows these rules:
 - The gate keeps dashes where they were: it moves the cut edges of a rect
   by whole dash periods and starts the dashes of a cut line where they
   stood.
+- The dashed border of a frame that can lie inside many others is drawn
+  with `D.border`, as four lines and its corners: a browser works out all
+  dashes of a rect, but only the visible ones of a line. Frames inside
+  ten others of their colour get no fill, which would not show.
 - Text goes through the gate too (`D.label`, `D.text`). It cannot be cut:
   a text whose letters are taller than the screen is hidden. Browsers
   painted such letters as smears, and Firefox ran out of memory on them.

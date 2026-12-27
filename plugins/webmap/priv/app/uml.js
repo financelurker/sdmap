@@ -2629,6 +2629,11 @@
   // The text of a frame: what runs, then its phase and settings.
   function ringText(t) { return t[0] + (t[2] ? " · " + t[2] : ""); }
 
+  // So many fills of one colour over each other are the colour itself: a
+  // share of 0.45^10 of what is below still shows, less than one step of
+  // a screen's 256. A frame further inside needs no fill of its own.
+  var FILLS = 10;
+
   // Draws the frames of cross-cutting behaviour (see
   // SdmapWebmap.Activity.Aspects), outermost first, each with its label at
   // its top left: dashed, purple for code of the application, orange for
@@ -2636,10 +2641,16 @@
   // detail (phase and settings) follows it where there is room.
   function drawRings(list, g, showText, pick) {
     var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size, cw = metrics.char_width;
+    var last = null, same = 0;
     list.forEach(function (r) {
       var b = r.box, kind = r.a[1] === "framework" ? " framework" : callbacksRing(r.a) ? " callbacks" : "";
-      var rect = D.rect(g, b[0], b[1], b[2], b[3], { rx: p, "class": "act-aspect" + kind });
-      if (pick) rect.__pick = pick;
+      same = kind === last ? same + 1 : 0;
+      last = kind;
+      if (same < FILLS) {
+        var rect = D.rect(g, b[0], b[1], b[2], b[3], { rx: p, "class": "act-aspect" + kind });
+        if (pick) rect.__pick = pick;
+      }
+      D.border(g, b[0], b[1], b[2], b[3], p, "act-aspect-border" + kind);
       if (!showText) return;
       var cols = Math.max(4, Math.floor((b[2] - 2 * p) / cw));
       var text = ringText(r.a), before = ringBefore(r.a), after = ringAfter(r.a);

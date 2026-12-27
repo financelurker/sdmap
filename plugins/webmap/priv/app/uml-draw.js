@@ -173,6 +173,22 @@
       return el("rect", a, parent, key);
     }
 
+    // The dashed border of a rect with corners of radius `r`: its sides
+    // as single lines, and the corners that can be seen. A browser works
+    // out every dash of a rect or path before it draws, also those beside
+    // the view, but only the visible ones of a line; with many frames
+    // inside each other, zooming stuttered.
+    function border(parent, x, y, w, h, r, cls) {
+      var x1 = x + w, y1 = y + h, a = area(parent);
+      [[x + r, y, x1 - r, y], [x1, y + r, x1, y1 - r], [x1 - r, y1, x + r, y1], [x, y1 - r, x, y + r]].forEach(function (l) {
+        segment(parent, l[0], l[1], l[2], l[3], cls);
+      });
+      [[x, y + r, r, -r, x, y], [x1 - r, y, r, r, x1 - r, y], [x1, y1 - r, -r, r, x1 - r, y1 - r], [x + r, y1, -r, -r, x, y1 - r]].forEach(function (c) {
+        if (a && !visible(c[4], c[5], r, r, a)) return;
+        curve(parent, "M" + c[0] + "," + c[1] + "a" + r + "," + r + " 0 0 1 " + c[2] + "," + c[3], [c[4], c[5], r, r], { "class": cls });
+      });
+    }
+
     // Many rects [x, y, w, h] as one path, each cut like a rect.
     function rects(parent, list, attrs, key) {
       var a = copy(attrs);
@@ -465,7 +481,7 @@
     return {
       points: points, pathOf: pathOf, flat: flat, rectPath: rectPath, unit: unit,
       visible: visible, covers: covers, inView: inView,
-      area: area, label: label, bounds: bounds, rect: rect, rects: rects, poly: poly, circle: circle, curve: curve,
+      area: area, label: label, bounds: bounds, rect: rect, border: border, rects: rects, poly: poly, circle: circle, curve: curve,
       cut: cut, text: text, bars: bars,
       line: line, path: path, segment: segment, head: head, markers: markers,
       port: port, dot: dot, shape: shape

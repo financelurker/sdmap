@@ -2079,6 +2079,9 @@ test.describe("aspects", () => {
     expect(await labels(page, activity + " > text.act-aspect-label")).toEqual(["AuditFilter.doFilter", "«security»", "«transaction»", "TracingInterceptor.interceptCall"]);
     expect(await page.locator(activity + " > rect.act-aspect").count()).toBe(4);
     expect(await page.locator(activity + " > rect.act-aspect.framework").count()).toBe(2);
+    // Each with a border of single dashed lines (see "Drawing rules" in the README).
+    expect(await page.locator(activity + " > line.act-aspect-border").count()).toBe(16);
+    expect(await page.locator(activity + " > path.act-aspect-border").count()).toBe(16);
     expect(errors).toEqual([]);
   });
 
