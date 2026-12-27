@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 financelurker
+     SPDX-License-Identifier: AGPL-3.0-only -->
+<beans xmlns="http://www.springframework.org/schema/beans">
+  <bean id="advice" class="io.sdmap.advisors.Advices$InXml"/>
+  <bean class="org.springframework.aop.support.DefaultPointcutAdvisor">
+    <constructor-arg index="1" ref="advice"/>
+    <constructor-arg index="0">
+      <bean class="org.springframework.aop.aspectj.AspectJExpressionPointcut">
+        <property name="expression" value="execution(* io.sdmap.advisors.Orders.save(..))"/>
+      </bean>
+    </constructor-arg>
+    <property name="order" value="3"/>
+  </bean>
+</beans>
