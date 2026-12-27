@@ -110,10 +110,11 @@ defmodule SdmapSpring.AnnotationCode do
             beans: %{String.t() => [{Proxied.bean(), boolean()}]},
             library: %{String.t() => String.t()},
             types: Types.t(),
-            read: (Element.t() -> {:ok, binary()} | term()),
+            thrown: Recovery.thrown(),
             configured: %{String.t() => [String.t()]},
             decorators: %{String.t() => [{String.t(), boolean()}]},
-            beans_of: %{String.t() => [{String.t(), boolean()}]}
+            beans_of: %{String.t() => [{String.t(), boolean()}]},
+            only_executor: [{Element.t(), boolean()} | String.t()]
           }
 
   @doc "The context for the beans of an artifact; `read` gives the bytes of a class."
@@ -133,14 +134,14 @@ defmodule SdmapSpring.AnnotationCode do
             do: {"getAsyncExecutor()", Executors.decorators_in(flow, m)}
       )
 
-    %{
+    context = %{
       java: java,
       beans:
         for(bean <- beans, {name, sure?} <- bean.names, do: {name, {bean, sure?}})
         |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)),
       library: Map.new(library, &{&1.name, &1.type}),
       types: Types.new(java),
-      read: read,
+      thrown: Recovery.thrown(java, read),
       configured: configured(flow, getters),
       decorators: decorators,
       beans_of:
@@ -153,6 +154,9 @@ defmodule SdmapSpring.AnnotationCode do
            )}
         end)
     }
+
+    # The same for each `@Async` method that names no executor.
+    Map.put(context, :only_executor, only_executor(context))
   end
 
   # The classes, or lambdas, of what the getters of the application's
@@ -281,7 +285,7 @@ defmodule SdmapSpring.AnnotationCode do
 
   defp find(ctx, _element, {:recover, name, key}) do
     method = Java.method(ctx.java, key)
-    ctx.java |> Recovery.of(ctx.types, ctx.read, method, name) |> several()
+    ctx.java |> Recovery.of(ctx.types, ctx.thrown, method, name) |> several()
   end
 
   defp find(ctx, element, {:executor, nil}) do
@@ -294,7 +298,7 @@ defmodule SdmapSpring.AnnotationCode do
         find(ctx, element, {:executor, "taskExecutor"})
 
       true ->
-        only_executor(ctx)
+        ctx.only_executor
     end
   end
 

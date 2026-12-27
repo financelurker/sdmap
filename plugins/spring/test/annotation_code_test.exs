@@ -457,6 +457,8 @@ defmodule SdmapSpring.AnnotationCodeTest do
       annotation("org.springframework.resilience.annotation.EnableResilientMethods")
     ]
 
+  defp retry_mark, do: %{"annotations" => retry("Retryable")}
+
   # A `@Recover` method of the service.
   defp recover(name, parameters, returns \\ "a.Item"),
     do: method("Shop", name, parameters, returns, %{"annotations" => retry("Recover")})
@@ -483,6 +485,22 @@ defmodule SdmapSpring.AnnotationCodeTest do
 
       broken = class("Broken", %{"super" => "java.lang.Exception"})
       assert recovered([broken, recover("own", ["a.Broken", "a.Order"])]) == []
+    end
+
+    test "reads a class with @Recover methods once, and no other" do
+      retried = for i <- 1..5, do: method("Shop", "m#{i}", [], "a.Item", retry_mark())
+      io = recover("io", ["java.io.IOException"])
+      {java, classes} = world([shop(retry("Retryable")), retried, io, class("Other")], retries())
+      proxied = Proxied.find(java, classes)
+
+      read = fn class ->
+        send(self(), {:read, class.id})
+        {:ok, "no class file"}
+      end
+
+      code = AnnotationCode.context(java, proxied, read)
+      Aspects.analyze(java, classes, proxied, code, Values.read([]))
+      assert {:messages, [{:read, "Shop"}]} = Process.info(self(), :messages)
     end
 
     test "may end in each of several, or in the one that it names" do

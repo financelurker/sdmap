@@ -826,7 +826,12 @@ defmodule SdmapSpring.WebAspects do
   defp checks(java, handler, version) do
     %{before: before, after: returned} = method_checks(java, handler, version)
     known = is_integer(version) and version > 6
-    before = for {check, sure?} <- before, into: %{}, do: {check, before(check, sure? and known)}
+
+    before =
+      for {check, sure?} <- before,
+          into: %{},
+          do: {check, before(java, check, sure? and known)}
+
     before = Map.merge(before, object_checks(java, handler))
 
     returned
@@ -837,8 +842,8 @@ defmodule SdmapSpring.WebAspects do
     |> Enum.sort_by(fn {check, _} -> check.key end)
   end
 
-  defp before(check, sure?),
-    do: {"before", sure?, if(Constraints.rejects?(check), do: "never")}
+  defp before(java, check, sure?),
+    do: {"before", sure?, if(Constraints.rejects?(java.constraints, check), do: "never")}
 
   defp object_checks(java, handler) do
     for m <- Constraints.declarations(java, handler),
@@ -849,7 +854,7 @@ defmodule SdmapSpring.WebAspects do
         reduce: %{} do
       found ->
         errors? = Enum.at(m.attributes["parameters"], i + 1) in @errors
-        own = if errors?, do: {"before", sure?, nil}, else: before(check, sure?)
+        own = if errors?, do: {"before", sure?, nil}, else: before(java, check, sure?)
         Map.update(found, check, own, &max(&1, own))
     end
   end
