@@ -74,6 +74,28 @@ defmodule SdmapSdk.Aspect.IndexTest do
              Enum.sort(for k <- [:place, :pay, :round, :audit], do: f.m[k].id)
   end
 
+  test "a link to a component stands for the methods of its class, but not where it is created" do
+    f = fixture()
+    init = Element.new("function", "s", f.order.key <> "#<init>()V", parent: f.order.id)
+    by_id = Map.put(f.by_id, init.id, init)
+    bean = Enum.find(f.represents, &(&1.to == f.order.id)).from
+
+    for {to, expected} <- [{bean, [f.m.place.id]}, {f.order.id, [f.m.place.id, init.id]}] do
+      l = link(f, to)
+      index = Index.new(by_id, [l | f.represents])
+      assert Index.places(index, l) == Enum.sort(expected)
+
+      access = %{
+        element: &by_id[&1],
+        intercepts_to: &if(&1 == to, do: [l], else: []),
+        represented_by: &Map.get(index.represented_by, &1, [])
+      }
+
+      for m <- [f.m.place, init],
+          do: assert(Index.resolve(access, m.id) == Index.interceptors(index, m.id))
+    end
+  end
+
   test "a scope narrows a package link to the classes that matching components represent" do
     f = fixture()
     l = link(f, f.pkg.id, binding: "pattern", scope: @spring)

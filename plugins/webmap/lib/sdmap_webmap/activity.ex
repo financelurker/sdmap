@@ -3524,10 +3524,11 @@ defmodule SdmapWebmap.Activity do
   defp kind_name(:end), do: "return"
   defp kind_name(kind), do: Atom.to_string(kind)
 
-  # An action of a bean on a method it inherits: its activity is in the
-  # file of the method's class.
-  defp calling_json({:action, line, label, n, effects, {:class, file, _method}}, ins, outs, env),
-    do: ["action", line, label, n, ins, outs, [file, action_effects_json(effects, env)]]
+  # An action on a method whose activity is in another file: that of the
+  # class it is inherited from, or of the bean it belongs to.
+  defp calling_json({:action, line, label, n, effects, {kind, file, _method}}, ins, outs, env)
+       when kind in [:class, :bean],
+       do: ["action", line, label, n, ins, outs, [file, action_effects_json(effects, env)]]
 
   # An action of the bean's own helper: its activity is in the bean's file.
   defp calling_json(

@@ -661,6 +661,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- "Cross-cutting behaviour" says that an `intercepts` link to a `component`
+  does not stand for the constructors and static initializers of its class.
 - The analyzers of Java code name the calls of a use (`nodes`) wherever they
   give its `lines`.
 - The specification says which nodes of a `control_flow` have no edges, and
