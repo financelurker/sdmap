@@ -17,21 +17,32 @@ defmodule SdmapJar.LoadTimeTest do
   defp analyze(jar),
     do: @fixtures |> Path.join(jar) |> File.read!() |> TestHelper.input() |> Analyzer.analyze()
 
-  # The advice and the methods it runs round, with phase and `proceeds`.
+  # The advice and the methods it intercepts, with phase, `proceeds` and the
+  # steps, without their order, which only the compiler tells.
   defp advice(%{elements: elements, links: links}) do
     keys = Map.new(elements, &{&1.id, &1.key})
 
-    for %{type: "intercepts"} = l <- links, not is_map_key(l.attributes, "scope"), into: %{} do
+    for %{type: "intercepts"} = l <- links, into: %{} do
       "shop.aspect." <> from = keys[l.from] |> String.split("(") |> hd()
 
       {{from, keys[l.to] |> String.split("(") |> hd()},
-       {l.attributes["phase"], l.attributes["proceeds"]}}
+       {l.attributes["phase"], l.attributes["proceeds"], scope(l.attributes["scope"])}}
     end
+  end
+
+  defp scope(nil), do: nil
+
+  defp scope(%{"nodes" => steps} = scope) do
+    steps =
+      for step <- steps,
+          do: if(is_map(step), do: {step["node"], step["phase"]}, else: {step, nil})
+
+    {scope["execution"], steps}
   end
 
   defp messages(diagnostics, code), do: for(d <- diagnostics, d.code == code, do: d.message)
 
-  test "aop.xml names the aspects that the compiler would weave at the same methods", ctx do
+  test "aop.xml names the aspects that the compiler would weave at the same places", ctx do
     {:ok, woven} = analyze("woven.jar")
     # Inner.aj is only for the compiler of AspectJ, the others only for aop.xml.
     compiled = Map.reject(advice(woven), fn {{from, _}, _} -> from =~ "Inner" end)
@@ -40,6 +51,7 @@ defmodule SdmapJar.LoadTimeTest do
       Map.split_with(advice(ctx.loaded), fn {{f, _}, _} -> f =~ ~r/Every|Temp/ end)
 
     assert both == compiled
+    assert Enum.count(both, fn {_, {_, _, scope}} -> scope != nil end) == 20
 
     assert Map.keys(defined) == [
              {"Everywhere#entered", "shop.Session#use"},
@@ -53,16 +65,17 @@ defmodule SdmapJar.LoadTimeTest do
     assert Enum.all?(links, &(&1.attributes["mechanism"] == "weaving"))
 
     assert [message] = messages(ctx.loaded.diagnostics, :aspect_load_time)
-    assert message =~ "META-INF/aop.xml names 5 aspects"
+    assert message =~ "META-INF/aop.xml names 6 aspects"
   end
 
-  test "advice at places within methods and unknown aspects get a warning", ctx do
+  test "advice at places that are no step and unknown aspects get a warning", ctx do
     messages = messages(ctx.loaded.diagnostics, :aspect_not_linked)
 
-    within =
-      for m <- messages, [_, name] <- [Regex.run(~r/: (\w+) has .* selects places/, m)], do: name
+    for %{type: "function"} = e <- ctx.loaded.elements,
+        node <- e.attributes["control_flow"]["nodes"] || [],
+        do: refute(is_map_key(node, "woven"))
 
-    assert Enum.sort(within) == ~w(audited call handled read wrapped written)
+    refute Enum.any?(messages, &(&1 =~ "selects places"))
     assert Enum.any?(messages, &(&1 =~ "com.library.Metrics"))
     assert messages(ctx.loaded.diagnostics, :unresolved_pointcut) == []
   end
@@ -83,7 +96,7 @@ defmodule SdmapJar.LoadTimeTest do
             end
           end
 
-        {_, links, diagnostics} = LoadTime.links(elements, files, read, %{"source" => "app"})
+        {_, links, diagnostics} = LoadTime.links(elements, files, read, [], %{"source" => "app"})
         keys = Map.new(elements, &{&1.id, &1.key})
         possible = for l <- links, l.attributes["heuristic"], do: keys[l.to]
         {length(links), Enum.sort(possible), messages(diagnostics, :aspect_load_time)}
@@ -115,7 +128,7 @@ defmodule SdmapJar.LoadTimeTest do
   end
 
   test "nothing changes without aop.xml", ctx do
-    assert LoadTime.links(ctx.loaded.elements, [], fn _ -> :none end, %{}) ==
+    assert LoadTime.links(ctx.loaded.elements, [], fn _ -> :none end, [], %{}) ==
              {ctx.loaded.elements, [], []}
   end
 end

@@ -28,7 +28,8 @@ SdmapAspectJ.Pointcut.match(in_class, SdmapAspectJ.Pointcut.method(method))
 
 `SdmapAspectJ.LoadTime` reads `META-INF/aop.xml`, which names the aspects
 that AspectJ weaves while classes load, and finds the methods that they
-run round.
+run round, and the calls, new objects, fields and exception handlers within
+methods (`call`, `get`, `set`, `handler`).
 
 The outcomes of `on_class/4` are those of Spring AOP. `test/fixtures/spring-pointcuts.json`
 holds pointcuts with the methods for which Spring ran each of them.

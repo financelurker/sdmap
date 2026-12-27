@@ -7,7 +7,7 @@ defmodule SdmapJar.LoadTime do
   they load, as its `META-INF/aop.xml` names them: `intercepts` links with
   `mechanism: weaving`, as for those that the compiler wove
   (`SdmapJar.Woven`). `SdmapAspectJ.LoadTime` reads the file and finds the
-  methods.
+  methods, and the places within them.
 
   Weaving is on only if the application is started with AspectJ's agent
   (`-javaagent`), which the artifact does not tell. So the links are
@@ -15,9 +15,9 @@ defmodule SdmapJar.LoadTime do
   `@EnableLoadTimeWeaving`.
 
   Warnings: `aspect_load_time` once for the artifact, where the aspects are
-  only possible; `aspect_not_linked` for advice at places within methods
-  (`call`, `get`, `set`, `handler`), for an aspect whose class the artifact
-  does not hold, and for what is not read; `unresolved_pointcut` for a
+  only possible; `aspect_not_linked` for advice at places that are no step
+  of a method (`staticinitialization`, `lock`), for an aspect whose class
+  the artifact does not hold, and for what is not read; `unresolved_pointcut` for a
   pointcut that cannot be read or resolved.
   """
 
@@ -31,35 +31,47 @@ defmodule SdmapJar.LoadTime do
   @doc """
   The links and warnings for the `files` (path and content), and the
   elements with the steps at which the advice goes on to the method;
-  `read` gives the bytes of a class.
+  `read` gives the bytes of a class, and the `classes` have the places
+  within their methods.
   """
   @spec links(
           [Element.t()],
           [{String.t(), binary()}],
           (Element.t() -> {:ok, binary()} | term()),
+          [SdmapJavaArchive.ClassFile.t()],
           map()
         ) :: {[Element.t()], [Link.t()], [Diagnostic.t()]}
-  def links(elements, [], _read, _loc), do: {elements, [], []}
+  def links(elements, [], _read, _classes, _loc), do: {elements, [], []}
 
-  def links(elements, files, read, loc) do
+  def links(elements, files, read, classes, loc) do
     config = LoadTime.read(files)
-    result = LoadTime.select(config, elements, read)
+    result = LoadTime.select(config, elements, read, places(classes))
     on? = Enum.any?(elements, &switch?/1)
     {advices, elements} = Woven.proceeding(elements, Enum.map(result.selected, & &1.advice))
 
     links =
-      for {%{methods: methods}, advice} <- Enum.zip(result.selected, advices),
-          {method, sure?} <- methods,
-          do: Woven.link(advice, method.id, heuristic: not (on? and sure?))
-
-    # Two aspects may have the same advice of a super class.
-    links =
-      links
-      |> Enum.sort_by(&{&1.attributes["heuristic"] == true, Link.sort_key(&1)})
-      |> Enum.uniq_by(&Link.sort_key/1)
+      for {%{methods: methods, steps: steps}, advice} <- Enum.zip(result.selected, advices),
+          {method, step, sure?} <- for({m, sure?} <- methods, do: {m, nil, sure?}) ++ steps do
+        {method, {advice, step, nil, not (on? and sure?)}}
+      end
+      |> Enum.group_by(&elem(&1, 0).id)
+      |> Enum.sort()
+      |> Enum.flat_map(fn {_id, [{method, _} | _] = places} ->
+        Woven.links_to(method, Enum.map(places, &elem(&1, 1)))
+      end)
 
     warn = &Diagnostic.warning(&1, &2, Map.merge(loc, &3))
     {elements, links, possible(result, files, on?, warn) ++ warnings(config, result, warn)}
+  end
+
+  defp places(classes) do
+    places =
+      for class <- classes,
+          %{join_points: [_ | _] = places} = m <- class.methods,
+          into: %{},
+          do: {class.name <> "#" <> m.name <> m.descriptor, places}
+
+    &Map.get(places, &1.key, [])
   end
 
   defp switch?(%Element{type: "unit"} = class) do
@@ -97,9 +109,9 @@ defmodule SdmapJar.LoadTime do
           do:
             "#{name}: the aspect is not among the classes of the artifact; its advice is not linked"
 
-    within =
+    without =
       for %{advice: a} <- result.selected,
-          text = within(Pointcut.selects(a.pointcut)),
+          text = without_step(Pointcut.without_step(a.pointcut)),
           do: {"#{name(a)} has the pointcut #{inspect(a.expression)}, which #{text}", a}
 
     failed = for {a, reason} <- result.failed, do: {pointcut(a, "does not parse: #{reason}"), a}
@@ -110,18 +122,20 @@ defmodule SdmapJar.LoadTime do
           do: {pointcut(a, reason), a}
 
     Enum.map(unread ++ unknown, &warn.(:aspect_not_linked, &1, %{})) ++
-      at(:aspect_not_linked, within, warn) ++ at(:unresolved_pointcut, failed ++ open, warn)
+      at(:aspect_not_linked, without, warn) ++ at(:unresolved_pointcut, failed ++ open, warn)
   end
 
-  defp within(:execution), do: nil
+  defp without_step(:none), do: nil
 
-  defp within(:within),
-    do: "selects places within methods, such as a call or a field; its advice is not linked"
+  defp without_step(:only),
+    do:
+      "selects places that are no step of a method, such as the initialization of a class; " <>
+        "its advice is not linked"
 
-  defp within(:any) do
-    "also selects places within methods, such as a call; its advice is linked only where it " <>
-      "runs round a method"
-  end
+  defp without_step(:also),
+    do:
+      "also selects places that are no step of a method, such as the initialization of a " <>
+        "class; its advice is linked only at the others"
 
   defp at(code, messages, warn),
     do:

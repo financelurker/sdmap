@@ -20,12 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `SdmapAspectJ.LoadTime`: the aspects that `META-INF/aop.xml` names for
-  AspectJ to weave while classes load, and the methods they run round.
+  AspectJ to weave while classes load, the methods they run round, and the
+  places within methods.
 - `SdmapAspectJ.Pointcut` reads the execution of constructors
   (`execution(com.shop.Order.new(..))`) and, with `on_code/3`, reduces a
   pointcut to what the code of a class leaves open, as AspectJ weaves it.
 - `SdmapAspectJ.Pointcut.selects/1`: whether a pointcut can select the
   execution of methods, places within them, or both.
+- `SdmapAspectJ.Pointcut` reads `call`, `withincode`, `get`, `set` and
+  `handler`, and with `on_place/3` reduces a pointcut to what a place within
+  a method leaves open.
 - `SdmapAspectJ.Advice` reads aspects written in AspectJ's own language
   (`aspect`), as its compiler leaves them in the class files.
 - `SdmapAspectJ.Advice`: reads the advice of `@Aspect` classes with their

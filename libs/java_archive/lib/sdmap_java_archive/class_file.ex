@@ -119,7 +119,8 @@ defmodule SdmapJavaArchive.ClassFile do
           text_flow: TextFlow.t() | nil,
           signature: Signature.method_signature() | nil,
           parameter_names: [String.t()] | nil,
-          throws: [String.t()]
+          throws: [String.t()],
+          join_points: [Weaving.join_point()]
         }
 
   @typedoc """
@@ -296,6 +297,10 @@ defmodule SdmapJavaArchive.ClassFile do
   round each method, by name and descriptor, and the closures that its code
   still uses. The option `advice` decides which advice stands for the
   execution of a method; without it, all that is not within the method.
+
+  With the option `join_points: true`, each method gets, in `join_points`,
+  the places within it at which AspectJ can weave advice; the nodes of its
+  `control_flow` have them in `"woven"`. Otherwise it is empty.
   """
   @spec parse(binary(), keyword()) :: {:ok, t()} | {:error, atom()}
   def parse(bytes, opts \\ [])
@@ -309,7 +314,8 @@ defmodule SdmapJavaArchive.ClassFile do
        Keyword.get(opts, :text_flow, false)}
 
     paths = if Keyword.has_key?(opts, :paths), do: MapSet.new(Keyword.get(opts, :paths))
-    {:ok, body(rest, pool, major, options, paths, Keyword.get(opts, :advice, &not_within/1))}
+    weaving = {Keyword.get(opts, :advice, &not_within/1), Keyword.get(opts, :join_points, false)}
+    {:ok, body(rest, pool, major, options, paths, weaving)}
   rescue
     # Structural mismatches in untrusted bytes surface as match errors.
     _ in [MatchError, CaseClauseError, FunctionClauseError, KeyError, ArgumentError] ->
@@ -543,7 +549,7 @@ defmodule SdmapJavaArchive.ClassFile do
 
   ## Class body
 
-  defp body(bin, pool, major, options, paths, decide) do
+  defp body(bin, pool, major, options, paths, {decide, points?}) do
     raw = structure(bin, pool)
 
     {%{access: access, name: name, super: super, attrs: attrs} = raw, woven, own_pool} =
@@ -554,8 +560,13 @@ defmodule SdmapJavaArchive.ClassFile do
 
     fields = Enum.map(fields, &field(&1, pool))
 
+    points = join_points(methods, name, pool, points?)
+
     parsed =
-      Enum.map(methods, &method(&1, pool, bootstrap, name, options, woven_places(&1, woven)))
+      Enum.zip_with(methods, points, fn m, points ->
+        places = Enum.uniq(woven_places(m, woven) ++ Enum.map(points, & &1.at))
+        m |> method(pool, bootstrap, name, options, places) |> Map.put(:join_points, points)
+      end)
 
     methods = with_paths(parsed, methods, pool, bootstrap, name, paths)
 
@@ -621,6 +632,12 @@ defmodule SdmapJavaArchive.ClassFile do
     end
   end
 
+  # The places of each method where AspectJ can weave advice, if asked for.
+  defp join_points(methods, name, pool, true),
+    do: Enum.map(methods, &Weaving.join_points(woven_code(&1, pool), name))
+
+  defp join_points(methods, _name, _pool, false), do: Enum.map(methods, fn _ -> [] end)
+
   # The instructions within a method that advice is woven round.
   defp woven_places(m, %{advice: %{} = advice}) do
     for %{step: %{at: at}} <- Map.get(advice, {m.name, m.descriptor}, []), uniq: true, do: at
@@ -656,14 +673,16 @@ defmodule SdmapJavaArchive.ClassFile do
     woven_decode(skip(here, len), pc + len, pool, [instruction | acc])
   end
 
+  @calls %{0xB7 => :special, 0xB8 => :static}
+
   defp woven_instruction(<<op, i::16, _::binary>>, _pc, pool) when op in 0xB6..0xB9,
-    do: {:call, member_ref(pool, i), op == 0xB8}
+    do: {:call, member_ref(pool, i), @calls[op] || :object}
 
   defp woven_instruction(<<op, i::16, _::binary>>, _pc, pool) when op in [0xB2, 0xB3],
-    do: {:static, member_ref(pool, i)}
+    do: {:static, member_ref(pool, i), if(op == 0xB2, do: :get, else: :set)}
 
   defp woven_instruction(<<op, i::16, _::binary>>, _pc, pool) when op in [0xB4, 0xB5],
-    do: {:field, member_ref(pool, i)}
+    do: {:field, member_ref(pool, i), if(op == 0xB4, do: :get, else: :set)}
 
   defp woven_instruction(<<0xBB, i::16, _::binary>>, _pc, pool),
     do: {:new, pool |> class_ref(i) |> Descriptor.class_name()}

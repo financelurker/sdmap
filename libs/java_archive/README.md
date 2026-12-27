@@ -17,7 +17,7 @@ analyzer or output of its own.
 | `SdmapJavaArchive.Descriptor` | Decodes field and method descriptors into Java types |
 | `SdmapJavaArchive.ModifiedUtf8` | Decodes the modified UTF-8 of class files |
 | `SdmapJavaArchive.Properties` | Reads `.properties` files and JAR manifests |
-| `SdmapJavaArchive.Weaving` | Reads a class that the compiler of AspectJ wove aspects into as it was before, with the advice round each method |
+| `SdmapJavaArchive.Weaving` | Reads a class that the compiler of AspectJ wove aspects into as it was before, with the advice round each method; finds the places within a method where AspectJ can weave |
 
 Nothing is executed or loaded, and nothing is unpacked to disk.
 

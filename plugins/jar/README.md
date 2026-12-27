@@ -56,10 +56,12 @@ methods of the compiler that show what it may skip.
 
 `META-INF/aop.xml` names aspects that AspectJ weaves while classes load
 (`SdmapJar.LoadTime`). Their pointcuts are checked against all methods of
-the classes that the file includes. The links are heuristic, because only
+the classes that the file includes, and against the calls, new objects,
+fields and exception handlers within them (`scope.nodes`). The links are heuristic, because only
 the start command (`-javaagent`) tells whether weaving is on, unless the
-application has `@EnableLoadTimeWeaving`. Advice at places within a method
-is not linked here; a warning names it.
+application has `@EnableLoadTimeWeaving`. Advice at places that are no step
+of a method (`staticinitialization`, `lock`) is not linked; a warning names
+it.
 
 Each method with code gets the attribute `control_flow`: its control flow
 read from the bytecode, as a graph in the terms of a UML activity (calls,

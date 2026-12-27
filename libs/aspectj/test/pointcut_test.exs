@@ -497,12 +497,44 @@ defmodule SdmapAspectJ.PointcutTest do
           {"call(* *(..)) || execution(* *(..))", :any},
           {"(get(* *) || set(* *)) && within(com.shop..*)", :within},
           {"handler(java.io.IOException)", :within},
+          {"withincode(* *(..)) && @annotation(com.shop.Audited)", :within},
           {"execution(* *(..)) && cflow(call(* *(..)))", :execution}
         ] do
       {:ok, pointcut} = Pointcut.parse(expression)
 
       assert {expression, pointcut |> Pointcut.prepare() |> Pointcut.selects()} ==
                {expression, selects}
+    end
+  end
+
+  test "patterns of places within methods are written back as they were" do
+    for text <- [
+          "call(public * com.shop.Store+.save(String, ..) throws java.io.IOException)",
+          "call(com.shop.Order.new(..))",
+          "withincode(* com.shop..*.save(..))",
+          "get(@com.shop.Secret private !static String com.shop.Order.name)",
+          "set(* *) && !handler(java.lang.Exception+)"
+        ] do
+      assert {:ok, pointcut} = Pointcut.parse(text)
+      assert Pointcut.print(pointcut) == text
+    end
+
+    assert {:error, _} = Pointcut.parse("get(int total())")
+    assert {:error, _} = Pointcut.parse("get(total)")
+  end
+
+  test "without_step/1 tells places that are no step of a method" do
+    for {expression, expected} <- [
+          {"staticinitialization(com.shop.*)", :only},
+          {"lock() || call(* *(..))", :also},
+          {"within(com.shop..*)", :also},
+          {"within(com.shop..*) && call(* *(..))", :none},
+          {"@annotation(com.shop.Audited)", :none}
+        ] do
+      {:ok, pointcut} = Pointcut.parse(expression)
+
+      assert {expression, pointcut |> Pointcut.prepare() |> Pointcut.without_step()} ==
+               {expression, expected}
     end
   end
 

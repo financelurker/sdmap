@@ -17,6 +17,8 @@ defmodule SdmapAspectJ.Pointcut do
     * `this(type)`, `target(type)`, `args(params)`, `@args(types)`
     * references to named pointcuts, such as `service()` or
       `com.shop.Pointcuts.audited(audited)`
+    * `call(…)` and `withincode(…)`, as `execution`; `get(…)` and `set(…)`
+      (`annotations? modifiers? type declaring-type?.name`); `handler(type)`
     * `&&`, `||`, `!` (also `and`, `or`, `not`) and parentheses
 
   Types are patterns, see `SdmapAspectJ.TypePattern`. A type in
@@ -35,6 +37,10 @@ defmodule SdmapAspectJ.Pointcut do
       is selected.
     * `{:unresolved, reason}` where nothing limits it.
 
+  AspectJ also selects places within a method, such as a call: `place/1`
+  readies one, `on_place/3` reduces a pointcut to what it leaves open, and
+  `on_code/4` to what the class of the code around it does.
+
   `unsupported/1` names the designators that Spring AOP does not support:
   `cflow`, `cflowbelow`, `if`, `call`, `get`, `set`, `handler`,
   `initialization` and other AspectJ designators. Spring never runs an
@@ -50,21 +56,21 @@ defmodule SdmapAspectJ.Pointcut do
   @max_depth 32
 
   @runtime ~w(cflow cflowbelow if)
-  @places ~w(call get set handler initialization preinitialization staticinitialization
-             adviceexecution lock unlock)
-  @aspectj_only ["withincode" | @places]
+  # Places that are no step of a method.
+  @others ~w(initialization preinitialization staticinitialization adviceexecution lock unlock)
+  @steps [:call, :get, :set, :handler]
   @max_parts 10_000
   @above_arrays ~w(java.lang.Object java.lang.Cloneable java.io.Serializable)
   @modifiers ~w(public protected private static final synchronized native abstract
-                default strictfp)
+                default strictfp transient volatile)
 
   @typedoc "A pointcut, as `parse/1` reads it."
   @type t ::
           {:and, t(), t()}
           | {:or, t(), t()}
           | {:not, t()}
-          | {:execution, signature()}
-          | {:within, TypePattern.t()}
+          | {:execution | :call | :withincode | :get | :set, signature()}
+          | {:within | :handler, TypePattern.t()}
           | {:at_annotation, TypePattern.t()}
           | {:at_within, TypePattern.t()}
           | {:at_target, TypePattern.t()}
@@ -83,8 +89,9 @@ defmodule SdmapAspectJ.Pointcut do
   @type param :: :any | TypePattern.t() | {:param, [TypePattern.annotation()], TypePattern.t()}
 
   @typedoc """
-  The method pattern of `execution`, or of a constructor (`returns: nil`);
-  a modifier has whether it is negated.
+  The method pattern of `execution`, or of a constructor (`returns: nil`),
+  or the pattern of a field, without parameters, of which `returns` is the
+  type; a modifier has whether it is negated.
   """
   @type signature :: %{
           annotations: [TypePattern.annotation()],
@@ -101,13 +108,15 @@ defmodule SdmapAspectJ.Pointcut do
   modifiers, and annotations (`type` and `values`) of the method. Types
   are fully qualified, with type arguments if they have any, arrays end in
   `[]`. Optional: `parameter_annotations`, a list for each parameter, and
-  `throws`, the types it declares to throw (not known if left out).
+  `throws`, the types it declares to throw (not known if left out). Of a
+  method that is not among the code, only some modifiers are known
+  (`{:some, modifiers}`).
   """
   @type method :: %{
           required(:name) => String.t(),
           required(:parameters) => [String.t()],
           required(:returns) => String.t(),
-          required(:modifiers) => [String.t()],
+          required(:modifiers) => [String.t()] | {:some, [String.t()]},
           required(:annotations) => [map()],
           optional(:parameter_annotations) => [[map()]],
           optional(:throws) => [String.t()] | nil
@@ -115,6 +124,25 @@ defmodule SdmapAspectJ.Pointcut do
 
   @typedoc "A method that `method/1` readied for `match/2`."
   @opaque prepared_method :: map()
+
+  @typedoc """
+  A place within a method: a call, a field that is read (`:get`) or written
+  (`:set`), or the start of a handler. `owner` is the type that the code
+  names: that of the method or field, or of the exceptions; `member` is
+  the method, or the field as a method without parameters. `declares`
+  tells of a field which types from `owner` upwards have it; `nil` if that
+  is not known.
+  """
+  @type place :: %{
+          required(:kind) => :call | :get | :set | :handler,
+          required(:owner) => String.t(),
+          required(:static) => boolean(),
+          required(:member) => prepared_method() | nil,
+          optional(:declares) => [String.t()] | nil
+        }
+
+  @typedoc "A place that `place/1` readied for `on_place/3`."
+  @opaque prepared_place :: map()
 
   @typedoc "A pointcut that `prepare/2` or `on_class/4` made."
   @opaque prepared :: %{tree: term(), limited: boolean(), class: map() | nil}
@@ -285,7 +313,12 @@ defmodule SdmapAspectJ.Pointcut do
   defp describe(:close), do: ")"
   defp describe(token), do: Atom.to_string(token)
 
-  defp primitive("execution", text), do: signature(text)
+  defp primitive("execution", text), do: signature(:execution, text)
+  defp primitive("call", text), do: signature(:call, text)
+  defp primitive("withincode", text), do: signature(:withincode, text)
+  defp primitive("get", text), do: field(:get, text)
+  defp primitive("set", text), do: field(:set, text)
+  defp primitive("handler", text), do: type_argument(:handler, text)
   defp primitive("within", text), do: type_argument(:within, text)
   defp primitive("@annotation", text), do: type_argument(:at_annotation, text)
   defp primitive("@within", text), do: type_argument(:at_within, text)
@@ -297,7 +330,7 @@ defmodule SdmapAspectJ.Pointcut do
   defp primitive("args", text), do: types(:args, text)
   defp primitive("@args", text), do: types(:at_args, text)
 
-  defp primitive(name, _text) when name in @runtime or name in @aspectj_only,
+  defp primitive(name, _text) when name in @runtime or name in @others,
     do: {:ok, {:unsupported, name}}
 
   defp primitive("@" <> _ = name, _text), do: {:ok, {:unsupported, name}}
@@ -366,7 +399,7 @@ defmodule SdmapAspectJ.Pointcut do
   end
 
   # execution(annotations? modifiers? return-type declaring.name(params) throws?)
-  defp signature(text) do
+  defp signature(tag, text) do
     with {:ok, tokens} <- TypePattern.tokenize(text),
          {:ok, annotations, rest} <- TypePattern.annotations(tokens, 0),
          {modifiers, rest} = modifiers(rest, []),
@@ -375,7 +408,7 @@ defmodule SdmapAspectJ.Pointcut do
          {:ok, params, rest} <- params(rest, []),
          {:ok, throws} <- throws(rest) do
       {:ok,
-       {:execution,
+       {tag,
         %{
           annotations: annotations,
           modifiers: modifiers,
@@ -388,6 +421,29 @@ defmodule SdmapAspectJ.Pointcut do
     else
       {:params, _} -> {:error, "missing parameters in #{inspect(text)}"}
       _ -> {:error, "cannot read the method pattern #{inspect(text)}"}
+    end
+  end
+
+  # get(annotations? modifiers? type declaring.name)
+  defp field(tag, text) do
+    with {:ok, tokens} <- TypePattern.tokenize(text),
+         {:ok, annotations, rest} <- TypePattern.annotations(tokens, 0),
+         {modifiers, rest} = modifiers(rest, []),
+         {:ok, type, rest} <- TypePattern.one(rest, 0),
+         {:ok, type, declaring, name, []} <- returning(type, rest) do
+      {:ok,
+       {tag,
+        %{
+          annotations: annotations,
+          modifiers: modifiers,
+          returns: type,
+          declaring: declaring,
+          name: name,
+          params: [],
+          throws: []
+        }}}
+    else
+      _ -> {:error, "cannot read the field pattern #{inspect(text)}"}
     end
   end
 
@@ -474,7 +530,11 @@ defmodule SdmapAspectJ.Pointcut do
   def print({:and, a, b}), do: "#{group(a, :and)} && #{right(b, :and)}"
   def print({:or, a, b}), do: "#{group(a, :or)} || #{right(b, :or)}"
   def print({:not, a}), do: "!" <> group(a, :not)
-  def print({:execution, s}), do: "execution(#{print_signature(s)})"
+
+  def print({tag, s}) when tag in [:execution, :call, :withincode],
+    do: "#{tag}(#{print_signature(s, "(#{print_params(s.params)})")})"
+
+  def print({tag, s}) when tag in [:get, :set], do: "#{tag}(#{print_signature(s, "")})"
   def print({:args, list}), do: "args(#{print_params(list)})"
   def print({:at_args, list}), do: "@args(#{print_params(list)})"
   def print({:ref, name, args}), do: "#{name}(#{Enum.join(args, ", ")})"
@@ -493,7 +553,7 @@ defmodule SdmapAspectJ.Pointcut do
   defp group({op, _, _} = p, :not) when op in [:and, :or], do: "(" <> print(p) <> ")"
   defp group(p, _parent), do: print(p)
 
-  defp print_signature(s) do
+  defp print_signature(s, params) do
     declaring = if s.declaring, do: TypePattern.operand(s.declaring) <> ".", else: ""
 
     annotations =
@@ -505,7 +565,7 @@ defmodule SdmapAspectJ.Pointcut do
     (annotations ++
        modifiers ++
        if(s.returns, do: [TypePattern.operand(s.returns)], else: []) ++
-       ["#{declaring}#{s.name}(#{print_params(s.params)})"] ++
+       ["#{declaring}#{s.name}#{params}"] ++
        throws)
     |> Enum.join(" ")
   end
@@ -548,14 +608,35 @@ defmodule SdmapAspectJ.Pointcut do
 
   defp unsupported_leaf({:open, :unsupported, name}), do: [name]
   defp unsupported_leaf({:execution, %{returns: nil}}), do: ["new"]
+  defp unsupported_leaf({tag, _}) when tag in [:withincode | @steps], do: [Atom.to_string(tag)]
   defp unsupported_leaf(_leaf), do: []
 
-  @doc "Whether a pointcut asks for a bean name (`:bean`) or for declared exceptions (`:throws`)."
+  @doc """
+  Whether a pointcut asks for a bean name (`:bean`) or for declared
+  exceptions (`:throws`).
+  """
   @spec uses?(prepared(), :bean | :throws) :: boolean()
   def uses?(prepared, :bean), do: Enum.any?(leaves(prepared.tree), &match?({:bean, _}, &1))
 
   def uses?(prepared, :throws),
-    do: Enum.any?(leaves(prepared.tree), &match?({:execution, %{throws: [_ | _]}}, &1))
+    do: Enum.any?(leaves(prepared.tree), &match?({_, %{throws: [_ | _]}}, &1))
+
+  @doc """
+  Whether a pointcut asks for annotations of the methods and fields that
+  the code names, of a type that `lookup` does not know: those of a library
+  may have them too.
+  """
+  @spec library_annotations?(prepared(), TypePattern.lookup()) :: boolean()
+  def library_annotations?(prepared, lookup) do
+    Enum.any?(leaves(prepared.tree), fn
+      {:at_annotation, annotations} -> unknown?(annotations, lookup)
+      {tag, %{annotations: annotations}} when tag in @steps -> unknown?(annotations, lookup)
+      _leaf -> false
+    end)
+  end
+
+  defp unknown?(annotations, lookup),
+    do: Enum.any?(annotations, fn {_, type, _} -> info(type, lookup) == nil end)
 
   @doc """
   Which join points a pointcut can select, by its designators: only the
@@ -569,23 +650,43 @@ defmodule SdmapAspectJ.Pointcut do
   @spec selects(prepared()) :: :execution | :within | :any
   def selects(prepared) do
     case kinds(prepared.tree) do
-      {true, false} -> :execution
-      {false, true} -> :within
+      {true, false, false} -> :execution
+      {false, _, _} -> :within
       _ -> :any
     end
   end
 
-  # Whether it can select executions, and whether other places.
+  @doc """
+  Whether a pointcut can select places that are no step of a method, such
+  as the initialization of a class (`staticinitialization`): `:none`,
+  `:also`, or `:only` those.
+
+      iex> {:ok, pointcut} = SdmapAspectJ.Pointcut.parse("lock() && within(com.shop..*)")
+      iex> pointcut |> SdmapAspectJ.Pointcut.prepare() |> SdmapAspectJ.Pointcut.without_step()
+      :only
+  """
+  @spec without_step(prepared()) :: :none | :also | :only
+  def without_step(prepared) do
+    case kinds(prepared.tree) do
+      {_, _, false} -> :none
+      {false, false, true} -> :only
+      _ -> :also
+    end
+  end
+
+  # Whether it can select executions, steps of methods, and other places.
   defp kinds({:and, a, b}), do: both(a, b, &(&1 and &2))
   defp kinds({:or, a, b}), do: both(a, b, &(&1 or &2))
-  defp kinds({:execution, _}), do: {true, false}
-  defp kinds({:open, :unsupported, name}) when name in @places, do: {false, true}
-  defp kinds(_any), do: {true, true}
+  defp kinds({:execution, _}), do: {true, false, false}
+  defp kinds({tag, _}) when tag in [:withincode | @steps], do: {false, true, false}
+  defp kinds({:open, :unsupported, name}) when name in @others, do: {false, false, true}
+  defp kinds({:at_annotation, _}), do: {true, true, false}
+  defp kinds(_any), do: {true, true, true}
 
   defp both(a, b, op) do
-    {execution_a, within_a} = kinds(a)
-    {execution_b, within_b} = kinds(b)
-    {op.(execution_a, execution_b), op.(within_a, within_b)}
+    {execution_a, step_a, other_a} = kinds(a)
+    {execution_b, step_b, other_b} = kinds(b)
+    {op.(execution_a, execution_b), op.(step_a, step_b), op.(other_a, other_b)}
   end
 
   defp leaves({op, a, b}) when op in [:and, :or], do: leaves(a) ++ leaves(b)
@@ -634,13 +735,13 @@ defmodule SdmapAspectJ.Pointcut do
   defp ready_leaf({:unsupported, name}, _scope), do: {:open, :unsupported, name}
   defp ready_leaf({:bean, name}, _scope), do: {:bean, TypePattern.glob(name)}
 
-  defp ready_leaf({:within, type}, scope),
-    do: {:within, TypePattern.prepare(type, scope[:package])}
+  defp ready_leaf({tag, type}, scope) when tag in [:within, :handler],
+    do: {tag, TypePattern.prepare(type, scope[:package])}
 
-  defp ready_leaf({:execution, s}, scope) do
+  defp ready_leaf({tag, %{name: _} = s}, scope) do
     package = scope[:package]
 
-    {:execution,
+    {tag,
      %{
        annotations: TypePattern.prepare_annotations(s.annotations, package),
        modifiers: s.modifiers,
@@ -665,7 +766,7 @@ defmodule SdmapAspectJ.Pointcut do
   defp ready_leaf({tag, type}, scope) do
     case bound(type, scope) do
       {:open, _, _} = open -> open
-      type when tag in [:this, :target] -> {:target, TypePattern.prepare(type, scope[:package])}
+      type when tag in [:this, :target] -> {tag, TypePattern.prepare(type, scope[:package])}
       type -> {tag, [{false, TypePattern.prepare(type, scope[:package]), []}]}
     end
   end
@@ -702,11 +803,11 @@ defmodule SdmapAspectJ.Pointcut do
   defp limited?({:or, a, b}), do: limited?(a) and limited?(b)
   defp limited?({:not, _}), do: false
   defp limited?({:open, _, _}), do: false
-  defp limited?({:within, type}), do: type != {:any}
+  defp limited?({tag, type}) when tag in [:within, :handler], do: type != {:any}
   defp limited?({:bean, name}), do: name != :one
   defp limited?({tag, params}) when tag in [:args, :at_args], do: params != [:any]
 
-  defp limited?({:execution, s}),
+  defp limited?({_tag, %{returns: _} = s}),
     do:
       s.returns != {:any} or s.declaring not in [nil, {:any}] or s.name != :one or
         s.params != [:any] or s.annotations != [] or s.throws != []
@@ -747,16 +848,60 @@ defmodule SdmapAspectJ.Pointcut do
 
   @doc """
   As `on_class/4`, for the code of a class that AspectJ weaves instead of
-  a bean of Spring. A pointcut stands for the execution of its methods:
+  a bean of Spring. A pointcut stands for the `:execution` of its methods:
   `call`, `get` and the like select none, a test that only the run decides
   (`cflow`, `if()`) is possible, and so is `this` or `target` of a type
-  that an object of the class may have.
+  that an object of the class may have. Or it stands for a `:step` of
+  them, of which `on_place/3` decides the rest, before or after.
   """
-  @spec on_code(prepared(), String.t(), TypePattern.lookup()) :: prepared()
-  def on_code(prepared, class, lookup) do
+  @spec on_code(prepared(), String.t(), TypePattern.lookup(), :execution | :step) :: prepared()
+  def on_code(prepared, class, lookup, at \\ :execution) do
     type = TypePattern.type(class)
-    ctx = %{type: type, declared: type, object: type, bean: nil, lookup: lookup, woven: true}
+    ctx = %{type: type, declared: type, object: type, bean: nil, lookup: lookup, woven: at}
     %{prepared | tree: reduce(prepared.tree, ctx), class: ctx}
+  end
+
+  @doc "Readies a place within a method for `on_place/3`."
+  @spec place(place()) :: prepared_place()
+  def place(%{kind: kind, owner: owner, static: static, member: member} = place) do
+    type = TypePattern.type(owner)
+
+    arguments =
+      case kind do
+        :call -> member.parameters
+        :get -> []
+        :set -> [{member.returns, []}]
+        :handler -> [{type, []}]
+      end
+
+    %{
+      kind: kind,
+      owner: type,
+      member: member,
+      # The object that has the method or field; there is none yet for a
+      # constructor.
+      target: if(not static and kind != :handler and not member.constructor, do: type),
+      arguments: arguments,
+      declares: place[:declares]
+    }
+  end
+
+  @doc """
+  Reduces a prepared pointcut to what a place within a method leaves open:
+  the class and the method that it is in (see `on_code/4` and `match/2`).
+
+      iex> alias SdmapAspectJ.Pointcut
+      iex> {:ok, p} = Pointcut.parse("call(* com.shop.Store.save(..)) && within(com.shop..*)")
+      iex> save = Pointcut.method(%{name: "save", parameters: [], returns: "void", modifiers: [], annotations: []})
+      iex> place = Pointcut.place(%{kind: :call, owner: "com.shop.Store", static: false, member: save})
+      iex> p = p |> Pointcut.prepare() |> Pointcut.on_place(place, fn _ -> nil end)
+      iex> p |> Pointcut.on_code("com.shop.Orders", fn _ -> nil end, :step) |> Pointcut.match(save)
+      :yes
+  """
+  @spec on_place(prepared(), prepared_place(), TypePattern.lookup()) :: prepared()
+  def on_place(prepared, place, lookup) do
+    ctx = %{type: place.owner, lookup: lookup, place: place}
+    %{prepared | tree: reduce(prepared.tree, ctx)}
   end
 
   @doc "Whether a pointcut that `on_class/4` reduced selects no method of the class."
@@ -782,20 +927,83 @@ defmodule SdmapAspectJ.Pointcut do
     if decided?(a), do: negate(a), else: {:not, a}
   end
 
-  defp reduce({:open, :unsupported, name}, %{woven: true}) when name in @places, do: :no
-  defp reduce({:open, :unsupported, _name}, %{woven: true}), do: :maybe
+  ## Of a place within a method (`on_place/3`)
+
+  defp reduce({:execution, _}, %{place: _}), do: :no
+
+  defp reduce({:handler, type}, %{place: place} = ctx),
+    do:
+      if(place.kind == :handler, do: TypePattern.match(type, place.owner, ctx.lookup), else: :no)
+
+  defp reduce({tag, s}, %{place: place} = ctx) when tag in @steps do
+    with true <- place.kind == tag,
+         {:execution, s} <- reduce({:execution, s}, in_type(ctx, place)) do
+      execution(s, place.member, ctx.lookup)
+    else
+      _ -> :no
+    end
+  end
+
+  defp reduce({:args, params}, %{place: place} = ctx),
+    do: sequence(params, place.arguments, &argument(&1, &2, ctx))
+
+  defp reduce({:at_args, params}, %{place: place} = ctx),
+    do: sequence(params, place.arguments, &annotated_argument(&1, &2, ctx))
+
+  defp reduce({:at_annotation, annotations}, %{place: %{kind: :handler} = place} = ctx),
+    do: annotated(annotations, place.owner, ctx)
+
+  defp reduce({:at_annotation, annotations}, %{place: place} = ctx),
+    do: TypePattern.annotated(annotations, place.member.annotations, ctx.lookup)
+
+  # The object that runs a handler is its target too.
+  defp reduce({:target, type}, %{place: %{kind: :handler}}), do: {:this, type}
+  defp reduce({:at_target, _}, %{place: %{kind: :handler}}), do: :maybe
+  defp reduce({tag, _}, %{place: %{target: nil}}) when tag in [:target, :at_target], do: :no
+
+  defp reduce({:target, type}, %{place: place} = ctx),
+    do: argument(type, {place.target, []}, ctx)
+
+  defp reduce({:at_target, annotations}, %{place: place} = ctx),
+    do: of_object(annotations, place.target, ctx)
+
+  defp reduce({:open, :unsupported, name}, %{place: _}),
+    do: if(name in @others, do: :no, else: :maybe)
+
+  defp reduce(other, %{place: _}), do: other
+
+  ## Of the code of a class (`on_code/4`)
+
+  # What the place decides (`on_place/3`).
+  defp reduce({tag, _} = leaf, %{woven: :step})
+       when tag in [:target, :at_target, :args, :at_args, :at_annotation | @steps],
+       do: leaf
+
+  defp reduce({:execution, _}, %{woven: :step}), do: :no
+
+  defp reduce({:withincode, s}, %{woven: :step} = ctx),
+    do: reduce({:execution, s}, Map.delete(ctx, :woven))
+
+  defp reduce({tag, _}, %{woven: _}) when tag in [:withincode | @steps], do: :no
+
+  defp reduce({:open, :unsupported, name}, %{woven: _}),
+    do: if(name in @others, do: :no, else: :maybe)
 
   # A static method has no object.
-  defp reduce({:target, type}, %{woven: true} = ctx) do
+  defp reduce({tag, type}, %{woven: _} = ctx) when tag in [:this, :target] do
     with outcome when outcome != :no <- argument(type, {ctx.object, []}, ctx),
          do: {:object, outcome}
   end
 
-  defp reduce({:at_target, annotations}, %{woven: true} = ctx) do
-    known = ctx.lookup.(ctx.object.binary)
-    exact? = known != nil and (known.final or known.subtypes == [])
-    {:object, if(exact?, do: annotated(annotations, ctx.object, ctx), else: :maybe)}
-  end
+  defp reduce({:at_target, annotations}, %{woven: _} = ctx),
+    do: {:object, of_object(annotations, ctx.object, ctx)}
+
+  ## Of the class of a bean (`on_class/5`), and in general
+
+  defp reduce({tag, _}, _ctx) when tag in [:withincode | @steps],
+    do: {:open, :unsupported, Atom.to_string(tag)}
+
+  defp reduce({:this, type}, ctx), do: reduce({:target, type}, ctx)
 
   # The class of a nested class counts too.
   defp reduce({:within, type}, ctx) do
@@ -829,6 +1037,13 @@ defmodule SdmapAspectJ.Pointcut do
   end
 
   defp reduce(other, _ctx), do: other
+
+  # An object of the class may have the annotations of one below it.
+  defp of_object(annotations, type, ctx) do
+    known = ctx.lookup.(type.binary)
+    exact? = known != nil and (known.final or known.subtypes == [])
+    if exact?, do: annotated(annotations, type, ctx), else: :maybe
+  end
 
   defp annotated(annotations, type, ctx),
     do:
@@ -883,10 +1098,26 @@ defmodule SdmapAspectJ.Pointcut do
           name != ctx.type.binary,
           matched = TypePattern.match(pattern, TypePattern.type(name), ctx.lookup),
           matched != :no,
-          do: {matched, methods(name, ctx.lookup)}
+          do: {matched, members(name, ctx)}
 
     if own == :no, do: above, else: [{own, :all} | above]
   end
+
+  # What `execution` goes by, for a method or field that the code names.
+  defp in_type(ctx, %{kind: :call}), do: Map.delete(ctx, :place)
+
+  defp in_type(ctx, %{declares: nil}),
+    do: ctx |> Map.delete(:place) |> Map.put(:lookup, &without_methods(ctx.lookup.(&1)))
+
+  defp in_type(ctx, %{declares: names}),
+    do: ctx |> Map.delete(:place) |> Map.put(:declares, names)
+
+  defp without_methods(nil), do: nil
+  defp without_methods(known), do: Map.put(known, :methods, nil)
+
+  # A field is known by the types that have it.
+  defp members(name, %{declares: names}), do: if(name in names, do: :all, else: {[], true})
+  defp members(name, ctx), do: methods(name, ctx.lookup)
 
   # The methods that a type declares or inherits, and whether these are all.
   defp methods(type, lookup) do
@@ -928,7 +1159,8 @@ defmodule SdmapAspectJ.Pointcut do
   @spec method(method()) :: prepared_method()
   def method(m) do
     last = length(m.parameters) - 1
-    varargs = "varargs" in m.modifiers
+    {modifiers, all?} = modifiers(m.modifiers)
+    varargs = "varargs" in modifiers
 
     types =
       for {p, i} <- Enum.with_index(m.parameters), do: TypePattern.type(p, varargs and i == last)
@@ -942,11 +1174,15 @@ defmodule SdmapAspectJ.Pointcut do
       erased: Enum.map(types, &erased/1),
       parameters: Enum.zip(types, Stream.concat(annotations, Stream.cycle([[]]))),
       returns: TypePattern.type(m.returns),
-      modifiers: m.modifiers,
+      modifiers: modifiers,
+      all_modifiers: all?,
       annotations: Enum.map(m.annotations, &TypePattern.annotation/1),
       throws: m[:throws] && Enum.map(m.throws, &TypePattern.type/1)
     }
   end
+
+  defp modifiers({:some, list}), do: {list, false}
+  defp modifiers(list), do: {list, true}
 
   defp erased(type), do: type.binary <> String.replace(type.suffix, "…", "[]")
 
@@ -1013,10 +1249,10 @@ defmodule SdmapAspectJ.Pointcut do
   end
 
   defp execution(s, m, lookup) do
-    if s.returns != nil and not m.constructor and TypePattern.glob?(s.name, m.name) and
-         Enum.all?(s.modifiers, fn {negated, name} -> name in m.modifiers != negated end) do
+    if s.returns != nil and not m.constructor and TypePattern.glob?(s.name, m.name) do
       TypePattern.every(
         [
+          fn -> TypePattern.every(s.modifiers, &modifier(&1, m)) end,
           fn -> declared(s, m, lookup) end,
           fn -> TypePattern.match(s.returns, m.returns, lookup) end,
           fn -> TypePattern.annotated(s.annotations, m.annotations, lookup) end,
@@ -1027,6 +1263,12 @@ defmodule SdmapAspectJ.Pointcut do
     else
       :no
     end
+  end
+
+  defp modifier({negated, name}, m) do
+    if m.all_modifiers or name == "static" or name in m.modifiers,
+      do: yes_no(name in m.modifiers != negated),
+      else: :maybe
   end
 
   # The parameters, and whether a matching type declares the method. A
