@@ -55,6 +55,7 @@ defmodule SdmapWebmap.Uml do
   # The steps of preparing the files, for the progress of the output;
   # making the files then reports one per file.
   @steps 7
+  @map_file "uml/map.js"
 
   @doc "The files of the UML view, as `{path, iodata}` pairs."
   @spec files(SdmapSdk.Output.Input.t()) :: [{String.t(), iodata()}]
@@ -69,6 +70,22 @@ defmodule SdmapWebmap.Uml do
       similar: similar(input.inferences),
       full: {input.elements, input.links, targets}
     })
+  end
+
+  @doc """
+  `uml/map.js`, the only file that names the snapshots of the sources, with
+  those of `sources`; `read` gives its last content.
+  """
+  @spec update_sources([map()], (String.t() -> {:ok, binary()} | :error)) ::
+          {:ok, [{String.t(), iodata()}]} | :render
+  def update_sources(sources, read) do
+    with {:ok, "SDMAP_UML.map(" <> call} <- read.(@map_file),
+         {:ok, %{} = map} <- call |> String.trim_trailing(");\n") |> JSON.decode() do
+      map = %{map | "sources" => Enum.map(sources, &source/1)}
+      {:ok, [{@map_file, script("map", [map])}]}
+    else
+      _ -> :render
+    end
   end
 
   # The augmented view: all layers, and all representing elements in
@@ -287,7 +304,7 @@ defmodule SdmapWebmap.Uml do
     with_shared(data, fn source ->
       make_files(
         [
-          {"uml/map.js", fn -> script("map", [map]) end},
+          {@map_file, fn -> script("map", [map]) end},
           {"uml/search.js", fn -> script("search", [shared(source).search.()]) end}
           | file_list(source, parts)
         ],

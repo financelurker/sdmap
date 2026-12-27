@@ -488,6 +488,34 @@ defmodule SdmapCliTest do
     assert tree(Path.join(dir, "sdmap")) == first
   end
 
+  # A new output that is rendered whole here does not say which of its files
+  # name the snapshots (see `c:SdmapSdk.Output.update_sources/3`).
+  test "reading an unchanged source again writes only the files that name its snapshot", %{
+    tmp_dir: dir
+  } do
+    config = setup_project(dir)
+    {0, _, _} = run(["run", "--config", config])
+    outputs = fn -> for out <- ~w(map mermaid json), do: tree(Path.join(dir, "sdmap/" <> out)) end
+    first = outputs.()
+    files = for path <- Path.wildcard(Path.join(dir, "sdmap/{map,mermaid,json}/**/*")), do: path
+    for path <- files, do: File.touch!(path, 0)
+
+    later = fn -> ~U[2100-01-01 00:00:00Z] end
+    {:ok, _} = SdmapCore.acquire(config, SdmapCli.plugins(), now: later)
+    {0, _, _} = run(["build", "--config", config])
+
+    written =
+      for path <- files,
+          File.regular?(path) and File.stat!(path, time: :posix).mtime != 0,
+          do: Path.relative_to(path, Path.join(dir, "sdmap"))
+
+    assert Enum.sort(written) == ["json/map.json", "map/uml/map.js", "mermaid/README.md"]
+    second = outputs.()
+    assert second != first
+    {0, _, _} = run(["build", "--config", config, "--no-cache"])
+    assert outputs.() == second
+  end
+
   test "a build from the map cache gives the same output as an analysis", %{tmp_dir: dir} do
     config = setup_project(dir)
     {0, _, _} = run(["acquire", "--config", config])

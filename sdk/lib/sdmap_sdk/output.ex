@@ -29,6 +29,28 @@ defmodule SdmapSdk.Output do
   @callback render(SdmapSdk.Output.Input.t(), options :: map()) ::
               {:ok, [{path :: String.t(), iodata()}]} | {:error, SdmapSdk.Diagnostic.t()}
 
+  @doc """
+  The files that change when only the snapshots of the sources have.
+
+  Reading an unchanged source again gives a new snapshot, but the same
+  elements and links. SDMap then calls this instead of `c:render/2`: `input`
+  and `options` are those of the last rendering except for the `snapshot`
+  of each source, and `read` gives the content of a file that it wrote.
+  SDMap replaces the files that are returned, each one that the last
+  rendering wrote, and keeps the others. All files together MUST be the
+  same as those of `c:render/2`.
+
+  Optional. An output without it, or one that returns `:render`, is rendered
+  whole.
+  """
+  @callback update_sources(
+              SdmapSdk.Output.Input.t(),
+              options :: map(),
+              read :: (path :: String.t() -> {:ok, binary()} | :error)
+            ) :: {:ok, [{path :: String.t(), iodata()}]} | :render
+
+  @optional_callbacks update_sources: 3
+
   defmodule Input do
     @moduledoc """
     The map as an output gets it: its name, sources, analyzers, elements and

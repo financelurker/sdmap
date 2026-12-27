@@ -54,6 +54,11 @@ defmodule SdmapCore.Writer do
     end
   end
 
+  @doc "Replaces the content of `files`, which an earlier build wrote into `dir`."
+  @spec replace(Path.t(), [{String.t(), iodata()}]) :: :ok
+  def replace(dir, files),
+    do: Enum.each(files, fn {path, content} -> File.write!(Path.join(dir, path), content) end)
+
   defp check_paths(files, loc) do
     paths = Enum.map(files, &elem(&1, 0))
 

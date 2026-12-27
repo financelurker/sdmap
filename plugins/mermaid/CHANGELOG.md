@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- When only the snapshots of the sources are new, a build writes only
+  `README.md` again, the file that names them.
 - Sequence diagrams show for a call through an interface only the methods
   that it can reach, as `sdmap query impact` and the web map do, instead of
   every implementation. The labels of narrow frames show no garbage.

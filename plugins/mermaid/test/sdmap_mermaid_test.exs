@@ -99,6 +99,27 @@ defmodule SdmapMermaidTest do
     refute readme =~ "## code"
   end
 
+  test "update_sources gives the file that names the snapshots as render does" do
+    old = sample()
+    new = %{old | sources: Enum.map(old.sources, &%{&1 | snapshot: String.duplicate("b", 64)})}
+
+    whole = fn input ->
+      input
+      |> SdmapMermaid.render(%{})
+      |> elem(1)
+      |> Map.new(fn {p, c} -> {p, IO.iodata_to_binary(c)} end)
+    end
+
+    before = whole.(old)
+    {:ok, files} = SdmapMermaid.update_sources(new, %{}, &Map.fetch(before, &1))
+    changed = Map.new(files, fn {p, c} -> {p, IO.iodata_to_binary(c)} end)
+
+    assert Map.keys(changed) == ["README.md"]
+    assert changed != Map.take(before, Map.keys(changed))
+    assert Map.merge(before, changed) == whole.(new)
+    assert SdmapMermaid.update_sources(new, %{}, fn _path -> :error end) == :render
+  end
+
   test "rendering twice gives the same bytes" do
     assert render(sample()) == render(sample())
   end

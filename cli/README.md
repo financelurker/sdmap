@@ -146,8 +146,11 @@ with their SHA-256. If an output would get the same map, configuration,
 views and SDMap code again, and its directory still holds exactly those
 files, it is not rendered again: the build reports it as
 `kept sdmap/map (unchanged)` and leaves the directory as it is. A file
-changed, removed or added by hand renders the output again. `--no-cache`
-renders every output.
+changed, removed or added by hand renders the output again. Reading an
+unchanged source again (`run`, `acquire`) gives a new snapshot of the same
+content: then only the files that name the snapshot are written, such as
+`map.json`, and the others stay as they are. `--no-cache` renders every
+output.
 
 `clean` removes what SDMap wrote: every output directory that carries SDMap's
 marker file `.sdmap-output` (one without it is reported as `[not_removed]`
