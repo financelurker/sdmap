@@ -77,6 +77,7 @@ defmodule SdmapSpring.AnnotationCode do
       bean may leave the method out;
     * `{:executor, name}`: what runs around a task in the executor bean, or
       in the one that Spring takes without a name (nil);
+    * `{:method, key}`: the method with the key;
     * `{:recover, name, key}`: the `@Recover` methods for the method with
       the key (`SdmapSpring.Recovery`), with a name or nil.
 
@@ -87,17 +88,20 @@ defmodule SdmapSpring.AnnotationCode do
           {:expression, String.t(), :security | :caching | :event | :retry}
           | {:bean | :class | :configured | :every | :listener, String.t(), String.t(), arity()}
           | {:executor, String.t() | nil}
+          | {:method, String.t()}
           | {:recover, String.t() | nil, String.t()}
 
   @typedoc """
   A call: `what`, when it runs, its `order` among what runs at the same
-  place (nil for the last), and whether it only may run.
+  place (nil for the last), whether it only may run, and, if it never lets
+  the annotated method run, `proceeds: "never"`.
   """
   @type request :: %{
-          what: what(),
-          phase: String.t(),
-          order: integer() | nil,
-          possible: boolean()
+          required(:what) => what(),
+          required(:phase) => String.t(),
+          required(:order) => integer() | nil,
+          required(:possible) => boolean(),
+          optional(:proceeds) => String.t()
         }
 
   @typedoc "The beans and types that calls are looked up in."
@@ -186,6 +190,7 @@ defmodule SdmapSpring.AnnotationCode do
             method: method,
             phase: request.phase,
             order: request.order,
+            proceeds: request[:proceeds],
             possible: request.possible or not sure?
           }
         end
@@ -203,6 +208,7 @@ defmodule SdmapSpring.AnnotationCode do
           Keyword.merge(opts,
             phase: call.phase,
             order: call.order,
+            proceeds: call.proceeds || opts[:proceeds],
             heuristic: opts[:heuristic] || call.possible
           )
         )
@@ -224,10 +230,12 @@ defmodule SdmapSpring.AnnotationCode do
   defp merged(same) do
     first = Enum.min_by(same, & &1.order)
     phases = same |> Enum.map(& &1.phase) |> Enum.uniq()
+    proceeds = if Enum.all?(same, & &1.proceeds), do: first.proceeds
 
     %{
       first
       | phase: if(match?([_], phases), do: first.phase, else: "around"),
+        proceeds: proceeds,
         possible: Enum.all?(same, & &1.possible)
     }
   end
@@ -268,6 +276,8 @@ defmodule SdmapSpring.AnnotationCode do
         {m, sure?} <- of_object(ctx, key, method, arity, true),
         do: {m, sure? and bean?}
   end
+
+  defp find(ctx, _element, {:method, key}), do: [{Java.method(ctx.java, key), true}]
 
   defp find(ctx, _element, {:recover, name, key}) do
     method = Java.method(ctx.java, key)

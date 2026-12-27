@@ -183,6 +183,7 @@ defmodule SdmapSpring.Analyzer do
 
   alias SdmapAspectJ.LoadTime
   alias SdmapJavaArchive.{ClassFile, Containers, Descriptor, Properties, Zip}
+  alias SdmapJavaFlow.Constraints
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link, Parallel}
   alias SdmapSpec.Contract
 
@@ -802,6 +803,7 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(21)
 
+    java = %{java | constraints: Constraints.index(java)}
     aspects = Aspects.analyze(java, classes, proxied, called, values, security.targets)
     archive.step.(22)
     aop = Aop.analyze(java, classes, proxied, &class_bytes(archive, &1), files, values)

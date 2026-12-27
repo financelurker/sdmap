@@ -72,7 +72,8 @@ defmodule SdmapSpring.Aspects do
   pointcut does, and only for methods with a constraint (a
   `jakarta.validation` or `javax.validation` constraint, `@Valid`, or an
   annotation of the artifact marked `@Constraint`) on a parameter
-  (`parameters: true`) or on the method (`return_value: true`); not on a
+  (`parameters: true`) or on the method (`return_value: true`), also as an
+  interface or super class declares it; not on a
   `@ConfigurationProperties` class, whose `@Validated` is for binding, as
   Spring Boot excludes it.
 
@@ -130,10 +131,17 @@ defmodule SdmapSpring.Aspects do
       `after_throwing` its `AsyncUncaughtExceptionHandler`, for a method
       without a result.
 
+    * for `@Validated`, the application's own rules: `isValid` of the
+      `ConstraintValidator`s of the parameters before the method, and of
+      what it returns after it, also those that `@Valid` leads to inside an
+      object (`SdmapJavaFlow.Constraints`). One that never lets a value
+      pass has `proceeds: never`.
+
   A bean or method that is not found gets the warning
   `rule_bean_not_found`; where several fit, each is possible.
   """
 
+  alias SdmapJavaFlow.Constraints
   alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
   alias SdmapSdk.Aspect.Index
   alias SdmapSpring.{AnnotationCode, Beans, Data, Java, Proxied, Recovery}
@@ -593,10 +601,13 @@ defmodule SdmapSpring.Aspects do
   defp library?(java, artifact_id),
     do: Enum.any?(libraries(java), fn {artifact, _version} -> artifact == artifact_id end)
 
-  # The major version of Spring's core libraries (`spring-core`,
-  # `spring-context`, `spring-tx` …, not Spring Boot's or Spring Data's),
-  # the lowest if they differ, if any says it.
-  defp spring_version(java) do
+  @doc """
+  The major version of Spring's core libraries (`spring-core`,
+  `spring-context`, `spring-tx` …, not Spring Boot's or Spring Data's),
+  the lowest if they differ, or nil if none says it.
+  """
+  @spec spring_version(Java.t()) :: non_neg_integer() | nil
+  def spring_version(java) do
     java
     |> libraries()
     |> Enum.filter(fn {artifact, _} ->
@@ -1379,21 +1390,50 @@ defmodule SdmapSpring.Aspects do
     end
   end
 
-  # Only methods with a constraint on a parameter or on the method.
+  # Only methods with a constraint on a parameter or on the method, with
+  # the application's own checks for them.
   defp constrained(java, _class, method, settings) do
+    constraints = constrained(java, method)
+
+    if constraints != %{} do
+      settings
+      |> Map.merge(constraints)
+      |> Map.merge(compact(%{runs: checks(java, method, settings["groups"] || [])}))
+    end
+  end
+
+  defp constrained(java, method) do
+    methods = Constraints.declarations(java, method)
+
     parameters? =
-      Enum.any?(method.attributes["parameter_annotations"] || [], fn annotations ->
-        Enum.any?(annotations, &constraint?(java, &1))
+      Enum.any?(methods, fn m ->
+        Enum.any?(Constraints.parameters(m), fn {annotations, _type, _generic} ->
+          Enum.any?(annotations, &constraint?(java, &1))
+        end)
       end)
 
-    return? = Enum.any?(Java.annotations(method), &constraint?(java, &1))
+    return? =
+      Enum.any?(methods, fn m -> Enum.any?(Java.annotations(m), &constraint?(java, &1)) end)
 
-    if parameters? or return? do
-      settings
-      |> Map.merge(
-        compact(%{"parameters" => parameters? || nil, "return_value" => return? || nil})
-      )
-    end
+    compact(%{"parameters" => parameters? || nil, "return_value" => return? || nil})
+  end
+
+  defp checks(java, method, groups) do
+    found = Constraints.of_method(java.constraints, method, groups)
+
+    before =
+      for {check, sure?} <- found.before do
+        run = call({:method, check.key}, "before", nil, 1, not sure?)
+        if Constraints.rejects?(check), do: Map.put(run, :proceeds, "never"), else: run
+      end
+
+    Enum.sort(
+      before ++
+        for(
+          {check, sure?} <- found.after,
+          do: call({:method, check.key}, "after_returning", nil, 1, not sure?)
+        )
+    )
   end
 
   defp constraint?(java, annotation) do
@@ -1407,7 +1447,7 @@ defmodule SdmapSpring.Aspects do
   # `@ConfigurationProperties` class, whose `@Validated` is for binding.
   defp validates?(java, class) do
     Java.find(java, Java.annotations(class), @configuration_properties) == [] and
-      Enum.any?(Java.methods(java, class), &(constrained(java, class, &1, %{}) != nil))
+      Enum.any?(Java.methods(java, class), &(constrained(java, &1) != %{}))
   end
 
   defp validation_phase(settings),
