@@ -41,7 +41,7 @@ defmodule SdmapJavaFlow.Texts do
   """
 
   alias SdmapJavaArchive.{Addresses, ClassFile, TextFlow}
-  alias SdmapJavaFlow.Classes
+  alias SdmapJavaFlow.{CallPlaces, Classes}
   alias SdmapSdk.{ControlFlow, Element}
 
   @max_texts 1_000
@@ -262,7 +262,7 @@ defmodule SdmapJavaFlow.Texts do
         {caller, arguments, site} <- calls(ctx, at.method),
         passed = passed_on(at, caller, arguments),
         passed != nil,
-        place = if(lambda?(at.method), do: at.place, else: {caller, place(caller, site)}),
+        place = if(lambda?(at.method), do: at.place, else: {caller, place(ctx, caller, site)}),
         value <- alternatives(passed),
         do: %{method: caller, value: value, place: place, way: [caller.id | at.way]}
   end
@@ -593,56 +593,24 @@ defmodule SdmapJavaFlow.Texts do
   # The calls of a method that never run, as the bytecode names and counts
   # them.
   defp unreached(method) do
-    flow = method.attributes["control_flow"]
-    never = ControlFlow.never(flow)
+    never = ControlFlow.never(method.attributes["control_flow"])
 
     if Enum.empty?(never) do
       %{}
     else
-      calls =
-        for {%{"method" => key} = node, i} when is_binary(key) <- Enum.with_index(flow["nodes"]),
-            node["lambda"] == nil,
-            do: {named(node, key), i}
-
-      for {call, places} <- Enum.group_by(calls, &elem(&1, 0), &elem(&1, 1)),
-          {i, n} <- Enum.with_index(places),
+      for {{call, false}, nodes} <- CallPlaces.read(method),
+          {{i, _node}, n} <- nodes |> Tuple.to_list() |> Enum.with_index(),
           i in never,
           into: %{},
           do: {{call, n}, true}
     end
   end
 
-  # What the bytecode calls: a node names the method where it is declared,
-  # and as `receiver` the class that it is called on.
-  defp named(node, key) do
-    [owner, signature] = String.split(key, "#", parts: 2)
-    [name, arguments] = String.split(signature, "(", parts: 2)
-    {node["receiver"] || owner, name, "(" <> arguments}
+  # The place of a call, or of a lambda (no `occurrence`).
+  defp place(ctx, method, site) do
+    places = cached(ctx, {:places, method.id}, fn -> CallPlaces.read(method) end)
+    CallPlaces.place(places, site)
   end
-
-  # The place of a call, or of a lambda (no `occurrence`), as the control
-  # flow of the method has it. A node names the method where it is
-  # declared, and as `receiver` the class that it is called on.
-  defp place(method, %{call: {class, name, descriptor}} = site) do
-    occurrence = site[:occurrence]
-
-    nodes =
-      for {%{"kind" => "call", "method" => key} = node, i} <-
-            Enum.with_index(nodes(method.attributes["control_flow"])),
-          [owner, signature] = String.split(key, "#", parts: 2),
-          signature == name <> descriptor and (node["receiver"] || owner) == class,
-          node["lambda"] != nil == (occurrence == nil),
-          do: {node["line"], i}
-
-    case Enum.at(nodes, occurrence || 0) do
-      {line, i} when is_integer(line) and line > 0 -> {line, i}
-      {_none, i} -> {nil, i}
-      nil -> {nil, nil}
-    end
-  end
-
-  defp nodes(%{"nodes" => nodes}) when is_list(nodes), do: nodes
-  defp nodes(_none), do: []
 
   # Whether a call names the method: in its class, or in one below that
   # inherits it.

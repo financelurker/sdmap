@@ -64,7 +64,7 @@ defmodule SdmapJavaIo.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapJavaArchive.{Addresses, ClassFile, Zip}
-  alias SdmapJavaFlow.{Classes, Texts}
+  alias SdmapJavaFlow.{CallPlaces, Classes, Texts}
   alias SdmapJavaIo.Apis
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpringConfig.Values
@@ -146,7 +146,6 @@ defmodule SdmapJavaIo.Analyzer do
   ## Which methods
 
   # Calls and constructor calls (`create`) in the control flow.
-  @call_kinds ["call", "create"]
   @prefixes for {class, name} <- Apis.targets(), do: "#{class}##{name}("
 
   defp calls_files?(%Element{type: "function"} = method), do: call_nodes(method) != []
@@ -156,7 +155,7 @@ defmodule SdmapJavaIo.Analyzer do
     case method.attributes["control_flow"] do
       %{"nodes" => nodes} when is_list(nodes) ->
         for %{"kind" => kind, "method" => key} = node <- nodes,
-            kind in @call_kinds,
+            kind in ["call", "create"],
             is_binary(key),
             String.starts_with?(key, @prefixes),
             do: node
@@ -311,7 +310,13 @@ defmodule SdmapJavaIo.Analyzer do
         value != nil,
         read = &paths(archive, key, &1, use.form, site),
         {place, at, path} <-
-          Texts.placed(archive.texts, method, call_place(method, site), value, read),
+          Texts.placed(
+            archive.texts,
+            method,
+            method |> CallPlaces.read() |> CallPlaces.place(site),
+            value,
+            read
+          ),
         access <- accesses(archive, place, use),
         do: %{method: place, at: at, access: access, paths: [path]}
   end
@@ -356,30 +361,6 @@ defmodule SdmapJavaIo.Analyzer do
 
   defp value_of(site, {:arg, i}), do: Enum.at(site.arguments, i)
   defp value_of(site, :receiver), do: site.receiver
-
-  defp call_place(method, %{call: {class, name, descriptor}, occurrence: occurrence} = site) do
-    key = "#{class}##{name}#{descriptor}"
-
-    same? =
-      &(&1["kind"] in @call_kinds and &1["method"] == key and
-          is_map_key(&1, "lambda") == is_map_key(site, :lambda))
-
-    case method.attributes["control_flow"] do
-      %{"nodes" => nodes} when is_list(nodes) ->
-        nodes
-        |> Enum.with_index()
-        |> Enum.filter(fn {node, _i} -> same?.(node) end)
-        |> Enum.at(occurrence)
-        |> case do
-          {%{"line" => line}, i} when is_integer(line) and line > 0 -> {line, i}
-          {_node, i} -> {nil, i}
-          nil -> {nil, nil}
-        end
-
-      _ ->
-        {nil, nil}
-    end
-  end
 
   # What a traced value stands for, per distinct resolved value: a file
   # contract {address, patterns, sources}, the resource files it reads

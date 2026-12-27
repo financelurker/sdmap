@@ -1,0 +1,108 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapJavaFlow.CallPlaces do
+  @moduledoc """
+  Where a call that the bytecode names stands in the code of its method: the
+  node of the method's `control_flow`, looked up instead of searched.
+
+  A call site (`t:SdmapJavaArchive.Addresses.site/0` and the like) says
+  which method it calls and how many calls of the same one come before it.
+  A node names the method where it is declared, and as `receiver` the class
+  that it is called on, which is the one that the bytecode has.
+  """
+
+  alias SdmapSdk.{Element, Link}
+
+  @typedoc "A method as the bytecode names it: class, name and descriptor."
+  @type call :: {String.t(), String.t(), String.t()}
+
+  @typedoc """
+  The nodes of a method by what they call, and whether they are lambdas or
+  method references, each with its number, in the order of the code.
+  """
+  @type t :: %{{call(), boolean()} => tuple()}
+
+  @typedoc """
+  A call site. One without `occurrence` is the first lambda of its method,
+  unless it says otherwise.
+  """
+  @type site :: %{
+          :call => call(),
+          optional(:occurrence) => non_neg_integer(),
+          optional(:lambda) => boolean(),
+          optional(atom()) => term()
+        }
+
+  @doc """
+  The calls of a method. Those of the method last asked for are kept in the
+  process: who asks for one call mostly asks for the others next.
+  """
+  @spec read(Element.t()) :: t()
+  def read(%Element{attributes: %{"control_flow" => %{"nodes" => nodes}}}) when is_list(nodes) do
+    case Process.get(__MODULE__) do
+      {^nodes, places} ->
+        places
+
+      _ ->
+        places = index(nodes)
+        Process.put(__MODULE__, {nodes, places})
+        places
+    end
+  end
+
+  def read(_method), do: %{}
+
+  defp index(nodes) do
+    calls =
+      for {%{"kind" => kind, "method" => key} = node, at} <- Enum.with_index(nodes),
+          kind in ["call", "create"] and is_binary(key),
+          do: {{named(node, key), is_map_key(node, "lambda")}, {at, node}}
+
+    calls
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {call, nodes} -> {call, List.to_tuple(nodes)} end)
+  end
+
+  defp named(node, key) do
+    [owner, signature] = String.split(key, "#", parts: 2)
+    [name, arguments] = String.split(signature, "(", parts: 2)
+    {node["receiver"] || owner, name, "(" <> arguments}
+  end
+
+  @doc "The node of a call site with its number, or `nil`."
+  @spec node(t(), site()) :: {non_neg_integer(), map()} | nil
+  def node(places, %{call: call} = site) do
+    occurrence = site[:occurrence]
+    nodes = Map.get(places, {call, Map.get(site, :lambda, occurrence == nil)}, {})
+    n = occurrence || 0
+    if n < tuple_size(nodes), do: elem(nodes, n)
+  end
+
+  @doc "The place of a call site, or `{nil, nil}`."
+  @spec place(t(), site()) :: Link.place()
+  def place(places, site) do
+    case node(places, site) do
+      nil -> {nil, nil}
+      node -> at(node)
+    end
+  end
+
+  @doc """
+  The places of all calls of a method, or of all methods of a class with a
+  name, lambdas and method references included, in the order of the code.
+  """
+  @spec all(t(), call() | {String.t(), String.t()}) :: [Link.place()]
+  def all(places, call) do
+    found =
+      case call do
+        {_, _, _} -> for lambda? <- [false, true], do: Map.get(places, {call, lambda?}, {})
+        {class, name} -> for {{{^class, ^name, _}, _}, nodes} <- places, do: nodes
+      end
+
+    found |> Enum.flat_map(&Tuple.to_list/1) |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&at/1)
+  end
+
+  defp at({at, %{"line" => line}}) when is_integer(line) and line > 0, do: {line, at}
+  defp at({at, _node}), do: {nil, at}
+end

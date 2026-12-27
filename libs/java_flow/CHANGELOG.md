@@ -40,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.CallPlaces`: the node of a method's control flow where a
+  call of its bytecode stands, looked up. Many calls in a long method no longer
+  search it once each.
 - `SdmapJavaFlow.elements/4`: where each object in an array or collection
   comes from that a call is given, built in place or filled with `add`.
 - `SdmapJavaFlow.Constraints` finds the `isValid` methods of the
