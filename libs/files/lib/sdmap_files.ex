@@ -299,14 +299,12 @@ defmodule SdmapFiles do
 
   @doc """
   The attributes of a `reads` or `writes` link found in code:
-  `heuristic: true` and the source `lines` of the calls, if known.
+  `heuristic: true` and the source `lines` and `nodes` of the calls, if
+  known (`SdmapSdk.Link.put_places/2`).
 
-      iex> SdmapFiles.link_attributes([12, nil, 7, 12])
-      %{"heuristic" => true, "lines" => [7, 12]}
+      iex> SdmapFiles.link_attributes([{12, 3}, {7, 1}])
+      %{"heuristic" => true, "lines" => [7, 12], "nodes" => [1, 3]}
   """
-  @spec link_attributes([pos_integer() | nil]) :: map()
-  def link_attributes(lines) do
-    lines = lines |> Enum.filter(&is_integer/1) |> Enum.sort() |> Enum.dedup()
-    if lines == [], do: %{"heuristic" => true}, else: %{"heuristic" => true, "lines" => lines}
-  end
+  @spec link_attributes([SdmapSdk.Link.place()]) :: map()
+  def link_attributes(places), do: SdmapSdk.Link.put_places(%{"heuristic" => true}, places)
 end

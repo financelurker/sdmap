@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaFlow.Texts.placed/5` takes and gives the place of a call, its line
+  and its number in the control flow, instead of the line alone.
 - A place where an object comes from names the `node` of its call
   (`t:SdmapJavaFlow.site/0`); the call that `sites/4`, `given/3` and
   `handed/3` are given has its number as `at`.

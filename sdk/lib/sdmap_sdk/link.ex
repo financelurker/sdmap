@@ -19,6 +19,47 @@ defmodule SdmapSdk.Link do
   def new(type, from, to, attributes \\ %{}),
     do: %__MODULE__{type: type, from: from, to: to, attributes: attributes}
 
+  @typedoc """
+  Where in a method a link was found: the source line of a call and the
+  number of its `call` node in the `control_flow`, each `nil` if unknown.
+  """
+  @type place :: {pos_integer() | nil, non_neg_integer() | nil}
+
+  @doc """
+  The attributes with the source `lines` of all `places` a link was found
+  at, as far as they are known, and their `nodes` if all are known.
+
+      iex> SdmapSdk.Link.put_places(%{}, [{12, 4}, {7, 1}, {12, 5}])
+      %{"lines" => [7, 12], "nodes" => [1, 4, 5]}
+
+      iex> SdmapSdk.Link.put_places(%{}, [{12, 4}, {7, nil}])
+      %{"lines" => [7, 12]}
+  """
+  @spec put_places(map(), [place()]) :: map()
+  def put_places(attributes, places) do
+    {lines, nodes} = Enum.unzip(places)
+    put_numbers(attributes, Enum.reject(lines, &is_nil/1), if(nil in nodes, do: [], else: nodes))
+  end
+
+  @doc """
+  The attributes with the `lines` and `nodes` of a link that stands for all
+  that `found`, the attributes of several links, do: `nodes` only if each
+  of them has some.
+  """
+  @spec join_places(map(), [map()]) :: map()
+  def join_places(attributes, found) do
+    nodes = if Enum.all?(found, &is_map_key(&1, "nodes")), do: found, else: []
+    put_numbers(attributes, numbers(found, "lines"), numbers(nodes, "nodes"))
+  end
+
+  defp numbers(found, key), do: Enum.flat_map(found, &Map.get(&1, key, []))
+
+  defp put_numbers(attributes, lines, nodes) do
+    for {key, [_ | _] = numbers} <- [{"lines", lines}, {"nodes", nodes}],
+        into: Map.drop(attributes, ["lines", "nodes"]),
+        do: {key, numbers |> Enum.sort() |> Enum.dedup()}
+  end
+
   @doc "The sort key of a link in a map: `from`, then `type`, then `to`."
   @spec sort_key(t()) :: {String.t(), String.t(), String.t()}
   def sort_key(%__MODULE__{from: from, type: type, to: to}), do: {from, type, to}

@@ -16,7 +16,9 @@ defmodule SdmapUml.Requests do
        does more than that stays a step of its own, and the link stands
        behind it: a call of a method of the application, and one that
        runs a function (`forEach`), also where the link names the
-       function (see `SdmapReach.Order.runs/1`).
+       function (see `SdmapReach.Order.runs/1`). The calls of the same
+       outer class right before and after it on its line join it, past
+       calls of the standard library for an argument.
     3. **By `lines`:** on each line of the link's `lines`, the call into a
        client library (not code of the application, no call that prepares
        a message, no plain getter or setter), the first one outside the
@@ -100,6 +102,7 @@ defmodule SdmapUml.Requests do
       exact = Map.merge(stubs, named, fn _i, a, b -> a ++ b end)
       taken = MapSet.new(Map.keys(exact))
       {by_line, joined} = by_lines(calls, rest, taken, index)
+      joined = Map.merge(joined, around(calls, named, index))
 
       result = Map.merge(exact, by_line, fn _i, a, b -> a ++ b end)
       done = for {_i, ls} <- Enum.concat(result, behind), l <- ls, into: MapSet.new(), do: l
@@ -175,6 +178,35 @@ defmodule SdmapUml.Requests do
     |> Map.split_with(fn {i, _links} ->
       i in running or not is_map_key(keys, i) or code?(keys[i], index)
     end)
+  end
+
+  # The calls of the fluent chain of each call that a link names, each with
+  # that call: another use of the same method starts a chain of its own.
+  defp around(_calls, named, _index) when named == %{}, do: %{}
+
+  defp around(calls, named, index) do
+    clients =
+      for {i, key, _, _} <- calls, is_map_key(named, i), into: MapSet.new(), do: outer(key)
+
+    calls
+    |> Enum.reject(fn {_i, key, _line, standard} ->
+      application?(key, index) or (standard and not MapSet.member?(clients, outer(key)))
+    end)
+    |> Enum.chunk_by(fn {_i, key, line, _standard} -> {line, outer(key)} end)
+    |> Enum.flat_map(&(chained(&1, named) ++ chained(Enum.reverse(&1), named)))
+    |> Map.new()
+  end
+
+  # The calls of a chain that follow one that `named` has, up to the next.
+  defp chained(calls, named) do
+    calls
+    |> Enum.flat_map_reduce(nil, fn
+      {i, key, _line, _standard}, _last when is_map_key(named, i) -> {[], {i, key}}
+      {_i, key, _line, _standard}, {_named, key} -> {[], nil}
+      _call, nil -> {[], nil}
+      {i, _key, _line, _standard}, {named, _} = last -> {[{i, named}], last}
+    end)
+    |> elem(0)
   end
 
   # Rule 3: the call into a client library on each line of `lines`.

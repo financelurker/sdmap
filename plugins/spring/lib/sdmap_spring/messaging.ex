@@ -146,7 +146,7 @@ defmodule SdmapSpring.Messaging do
           channel: String.t() | :unresolved,
           method: SdmapSdk.Element.t(),
           heuristic: boolean(),
-          line: pos_integer() | nil,
+          at: SdmapSdk.Link.place(),
           sent: {String.t(), pos_integer() | nil} | nil
         }
 
@@ -163,7 +163,7 @@ defmodule SdmapSpring.Messaging do
             channel: topic,
             method: method,
             heuristic: false,
-            line: nil,
+            at: {nil, nil},
             sent: nil
           }
 
@@ -177,7 +177,9 @@ defmodule SdmapSpring.Messaging do
 
     (replies ++ calls)
     |> Enum.uniq()
-    |> Enum.sort_by(&{&1.system, &1.channel, &1.method.key, &1.heuristic, &1.line || 0, &1.sent})
+    |> Enum.sort_by(
+      &{&1.system, &1.channel, &1.method.key, &1.heuristic, elem(&1.at, 0) || 0, &1.sent}
+    )
   end
 
   defp sends(java, class, parsed, context) do
@@ -188,16 +190,16 @@ defmodule SdmapSpring.Messaging do
         element != nil,
         site <- CodeValues.followed(context, element, m).addresses,
         {system, value, heuristic} <- channel(site),
-        line = Java.call_line(element, site),
+        sent = Java.call_place(element, site),
         read = &[channel_text(system, java, class, context, &1)],
-        {place, at, channel} <- CodeValues.placed(context, element, line, value, read),
+        {place, at, channel} <- CodeValues.placed(context, element, sent, value, read),
         do: %{
           system: system,
           channel: channel,
           method: place,
           heuristic: heuristic,
-          line: at,
-          sent: {element.id, line}
+          at: at,
+          sent: {element.id, sent}
         }
   end
 

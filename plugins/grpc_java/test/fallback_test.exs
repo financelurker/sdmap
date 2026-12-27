@@ -21,6 +21,7 @@ defmodule SdmapGrpcJava.FallbackTest do
       %{
         "address" => @quote,
         "lines" => [21],
+        "nodes" => [4],
         "request" => "shop.v1.Basket",
         "response" => "shop.v1.Quote",
         "streaming" => "unary",
@@ -79,7 +80,8 @@ defmodule SdmapGrpcJava.FallbackTest do
     assert Enum.map(c.links, &{&1.type, &1.from, &1.to, &1.attributes}) ==
              Enum.sort_by(
                [
-                 {"requests", method.id, op.id, %{"heuristic" => true, "lines" => [21]}},
+                 {"requests", method.id, op.id,
+                  %{"heuristic" => true, "lines" => [21], "nodes" => [4]}},
                  {"carries", op.id, Enum.find(input.elements, &(&1.type == "data_type")).id,
                   %{"role" => "request"}}
                ],

@@ -800,15 +800,23 @@ defmodule SdmapCore.QueryTest do
         attributes: %{"access" => ["abstract"]}
       )
 
+    # A plain getter does nothing that a use could come after.
+    getter =
+      el("function", "shop.Orders#getItem()Ljava/lang/String;",
+        name: "getItem()",
+        parent: place.parent,
+        attributes: %{"property" => %{"name" => "item", "access" => "read"}}
+      )
+
     nodes =
       [%{"kind" => "initial"}] ++
         for(
-          {m, l} <- [{validate.key, 40}, {stub_key, 41}, {api.key, 42}],
+          {m, l} <- [{validate.key, 40}, {getter.key, 41}, {stub_key, 41}, {api.key, 42}],
           do: %{"kind" => "call", "method" => m, "line" => l}
         ) ++
         [%{"kind" => "final"}]
 
-    flow = %{"nodes" => nodes, "edges" => for(i <- 0..3, do: %{"from" => i, "to" => i + 1})}
+    flow = %{"nodes" => nodes, "edges" => for(i <- 0..4, do: %{"from" => i, "to" => i + 1})}
 
     buy =
       el("function", "shop.Orders#buy()V",
@@ -821,13 +829,14 @@ defmodule SdmapCore.QueryTest do
       links ++
         [
           Link.new("calls", buy.id, validate.id, %{"order" => 0}),
-          Link.new("calls", buy.id, stub.id, %{"order" => 1}),
-          Link.new("calls", buy.id, api.id, %{"order" => 2}),
+          Link.new("calls", buy.id, getter.id, %{"order" => 1}),
+          Link.new("calls", buy.id, stub.id, %{"order" => 2}),
+          Link.new("calls", buy.id, api.id, %{"order" => 3}),
           Link.new("requests", buy.id, quote_op.id, %{"lines" => [41]}),
           Link.new("requests", api.id, stock.id)
         ]
 
-    elements = [buy, stub, api, quote_op, stock | elements]
+    elements = [buy, getter, stub, api, quote_op, stock | elements]
     {:ok, _, page} = Query.chain(elements, links, "buy()", abstract: owner, depth: 1)
 
     assert Enum.map(page.items, &{&1.element.key, &1.condition, &1.after}) == [

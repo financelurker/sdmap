@@ -79,7 +79,7 @@ defmodule SdmapSpring.EventsTest do
 
     publishes =
       for {from, to, attrs} <- links(c, n, "publishes"),
-          do: {from, to, Map.delete(attrs, "lines")}
+          do: {from, to, Map.drop(attrs, ["lines", "nodes"])}
 
     assert {@o <> "OrderService#place(J)V", channel(@o <> "OrderPlaced"), %{}} in publishes
 

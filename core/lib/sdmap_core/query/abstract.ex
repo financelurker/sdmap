@@ -275,6 +275,7 @@ defmodule SdmapCore.Query.Abstract do
   defp names_before(items, internal, parallel) do
     done =
       for {call, i} <- Enum.with_index(internal),
+          not call.accessor,
           at = done(call, parallel),
           do: {at, i, call.name}
 
@@ -479,11 +480,16 @@ defmodule SdmapCore.Query.Abstract do
       # A call of a gRPC stub makes the request it stands for.
       internal =
         if below == [] and SdmapReach.stub_address(method, target.key, target) == nil,
-          do: [%{pos: pos, name: name(target, access), open: open} | internal],
+          do: [internal(target, pos, open, access) | internal],
           else: internal
 
       {Enum.reverse(below, uses), internal, visited, known}
     end
+  end
+
+  defp internal(target, pos, open, access) do
+    accessor = is_map(target.attributes["property"])
+    %{pos: pos, name: name(target, access), open: open, accessor: accessor}
   end
 
   defp direct_use(method, %{flow: flow}, link, contract, prefix) do

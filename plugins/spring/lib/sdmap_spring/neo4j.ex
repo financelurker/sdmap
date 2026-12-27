@@ -30,7 +30,7 @@ defmodule SdmapSpring.Neo4j do
 
   alias SdmapCypher.{Contracts, Model}
   alias SdmapJavaArchive.{Addresses, ClassFile}
-  alias SdmapSdk.{Diagnostic, Element, Enrichment}
+  alias SdmapSdk.{Diagnostic, Element, Enrichment, Link}
   alias SdmapSpring.{CodeValues, Data, DerivedQueries, EntityManager, Java, Lifecycle, Neo4jModel}
 
   @query "org.springframework.data.neo4j.repository.query.Query"
@@ -206,18 +206,16 @@ defmodule SdmapSpring.Neo4j do
             CodeValues.objects(ctx.values, element, argument, &Model.node?(ctx.model, &1)),
           o <- objects,
           found <- entity(ctx, o.method, o.class, :save, heuristic(not o.sure)),
-          do: found(found, o.method, o.line)
+          do: found(found, o.method, {o.line, o.node})
   end
 
-  # An access with the line of the call that makes it, if the control
-  # flow of the method has it. One that a caller decides has its line.
+  # An access with the place of the call that makes it, if the control
+  # flow of the method has it. One that a caller decides has its place.
   defp at({:access, {_, %{id: caller}, _, _}} = found, %{id: id}, _site) when caller != id,
     do: found
 
-  defp at({:access, {type, method, ref, attrs}}, element, site) do
-    lines = List.wrap(Java.call_line(element, site))
-    {:access, {type, method, ref, Java.with_lines(attrs, lines)}}
-  end
+  defp at({:access, {type, method, ref, attrs}}, element, site),
+    do: {:access, {type, method, ref, Link.put_places(attrs, [Java.call_place(element, site)])}}
 
   defp at(found, _element, _site), do: found
 
@@ -227,10 +225,10 @@ defmodule SdmapSpring.Neo4j do
     else
       m = CodeValues.followed(ctx.values, element, m)
 
-      for {place, line, class} <- CodeValues.entity_classes(ctx.values, element, m, site),
+      for {place, at, class} <- CodeValues.entity_classes(ctx.values, element, m, site),
           Model.node?(ctx.model, class),
           found <- entity(ctx, place, class, how(name), %{}),
-          do: found(found, place, line)
+          do: found(found, place, at)
     end
   end
 
@@ -241,16 +239,16 @@ defmodule SdmapSpring.Neo4j do
 
   # The Cypher that the code assembles, else a constant of the statement.
   defp texts(ctx, m, element, site) do
-    line = Java.call_line(element, site)
+    {line, _node} = at = Java.call_place(element, site)
 
     case {assembled_argument(ctx, m, element, site), site.strings} do
       {[{:text, text}], _} ->
         cypher(element, line, text, %{})
 
       {[_ | _] = value, _} ->
-        for {place, line, found} <-
-              CodeValues.placed(ctx.values, element, line, value, &assembled/1),
-            do: found(found, place, line)
+        for {place, at, found} <-
+              CodeValues.placed(ctx.values, element, at, value, &assembled/1),
+            do: found(found, place, at)
 
       {_, [text | _]} ->
         cypher(element, line, text, %{})
@@ -270,11 +268,11 @@ defmodule SdmapSpring.Neo4j do
   end
 
   # What an assembled query says, at the method that decides it.
-  defp found({:access, {type, _, ref, attrs}}, method, line),
-    do: {:access, {type, method, ref, Java.with_lines(attrs, List.wrap(line))}}
+  defp found({:access, {type, _, ref, attrs}}, method, at),
+    do: {:access, {type, method, ref, Link.put_places(attrs, [at])}}
 
-  defp found({:unresolved, _, _}, method, line), do: {:unresolved, method, line}
-  defp found(fact, _method, _line), do: fact
+  defp found({:unresolved, _, _}, method, {line, _node}), do: {:unresolved, method, line}
+  defp found(fact, _method, _at), do: fact
 
   defp heuristic(true), do: %{"heuristic" => true}
   defp heuristic(false), do: %{}

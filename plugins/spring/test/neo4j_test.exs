@@ -25,7 +25,7 @@ defmodule SdmapSpring.Neo4jTest do
     do:
       for(
         {type, to, attributes} <- lined(context, from),
-        do: {type, to, Map.delete(attributes, "lines")}
+        do: {type, to, Map.drop(attributes, ["lines", "nodes"])}
       )
 
   defp lined(%{contribution: c, names: names}, from) do
@@ -152,7 +152,9 @@ defmodule SdmapSpring.Neo4jTest do
     assert uses(context, "Catalog#people") == [{"reads", "(:Person)", %{}}]
 
     # What the code does has the line of the call, a repository's method none.
-    assert [{"reads", "(:Person)", %{"lines" => [line]}}] = lined(context, "Catalog#people")
+    assert [{"reads", "(:Person)", %{"lines" => [line], "nodes" => [_]}}] =
+             lined(context, "Catalog#people")
+
     assert is_integer(line) and line > 0
 
     for {_, _, attributes} <- lined(context, "MovieRepository#findTitlesByReleased"),

@@ -71,31 +71,31 @@ defmodule SdmapSpring.CodeValues do
   constant of its statement, else what the callers give (`classes/4`).
   """
   @spec entity_classes(context(), SdmapSdk.Element.t(), map(), ClassFile.call_site()) ::
-          [{SdmapSdk.Element.t(), pos_integer() | nil, String.t()}]
+          [{SdmapSdk.Element.t(), SdmapSdk.Link.place(), String.t()}]
   def entity_classes(context, method, m, %{classes: classes} = site) do
     case List.last(classes) do
       nil -> classes(context, method, m, site)
-      class -> [{method, Java.call_line(method, site), class}]
+      class -> [{method, Java.call_place(method, site), class}]
     end
   end
 
   @doc """
   The classes that a call site of `method`, parsed as `m` with that call in
   its `followed/3` addresses, gets as its `Class` parameter from the callers
-  of `method`, each with the method that names the class and the line there.
+  of `method`, each with the method that names the class and the place there.
 
       <T> T load(Class<T> type) { return em.find(type, 1L); }
       Order order() { return load(Order.class); }
   """
   @spec classes(context(), SdmapSdk.Element.t(), map(), map()) ::
-          [{SdmapSdk.Element.t(), pos_integer() | nil, String.t()}]
+          [{SdmapSdk.Element.t(), SdmapSdk.Link.place(), String.t()}]
   def classes(context, method, m, %{call: {_, _, descriptor} = call} = site) do
     with {:ok, {types, _}} <- Descriptor.method(descriptor),
          index when index != nil <- Enum.find_index(types, &(&1 == "java.lang.Class")),
          %{arguments: arguments} <-
            Enum.find(m.addresses, &(&1.call == call and &1.occurrence == site.occurrence)),
          [_ | _] = value <- Enum.at(arguments, index) do
-      placed(context, method, Java.call_line(method, site), value, fn
+      placed(context, method, Java.call_place(method, site), value, fn
         [{:class, class}] -> [class]
         _ -> []
       end)
@@ -113,13 +113,13 @@ defmodule SdmapSpring.CodeValues do
   @spec placed(
           context(),
           SdmapSdk.Element.t(),
-          pos_integer() | nil,
+          SdmapSdk.Link.place(),
           SdmapJavaArchive.TextFlow.value(),
           (SdmapJavaArchive.Addresses.value() -> [fact])
-        ) :: [{SdmapSdk.Element.t(), pos_integer() | nil, fact}]
+        ) :: [{SdmapSdk.Element.t(), SdmapSdk.Link.place(), fact}]
         when fact: term()
-  def placed(context, method, line, value, read),
-    do: Texts.placed(context.texts, method, line, value, read)
+  def placed(context, method, at, value, read),
+    do: Texts.placed(context.texts, method, at, value, read)
 
   @doc """
   The objects of the classes that count (`known?`) which a call or method

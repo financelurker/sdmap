@@ -31,7 +31,7 @@ defmodule SdmapSpring.JdbcTest do
     do:
       for(
         {type, to, attributes} <- lined(context, from),
-        do: {type, to, Map.delete(attributes, "lines")}
+        do: {type, to, Map.drop(attributes, ["lines", "nodes"])}
       )
 
   defp lined(%{contribution: c}, from) do
@@ -151,7 +151,7 @@ defmodule SdmapSpring.JdbcTest do
   test "what the code does through the template has the line of the call", context do
     for from <- ~w(Purchases#load Purchases#clear Purchases#insert),
         {_type, _to, attributes} <- lined(context, from) do
-      assert [line] = attributes["lines"]
+      assert %{"lines" => [line], "nodes" => [_ | _]} = attributes
       assert is_integer(line) and line > 0
     end
 

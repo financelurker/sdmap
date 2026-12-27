@@ -187,6 +187,15 @@ defmodule SdmapReach.OrderTest do
       by_node = publishes.("event", %{"lines" => [7], "nodes" => [2]})
       assert order.([call, by_node]) == ["Outbox#publish(E)", "event"]
 
+      # An object that is created stands at its own node.
+      opens = %{"kind" => "create", "method" => "FileReader#<init>(F)", "line" => 7}
+      file = put_in(flow, ["nodes", Access.at(1)], opens)
+      read = %Link{type: "reads", from: "m", to: "file", attributes: %{"lines" => [7]}}
+      named = %{read | attributes: Map.put(read.attributes, "nodes", [1])}
+      ordered = &for {l} <- Order.in_order([{by_node}, {&1}], file, fn to -> to end), do: l.to
+      assert ordered.(read) == ["event", "file"]
+      assert ordered.(named) == ["file", "event"]
+
       # Two calls of a method on one line are told apart; of what the
       # compiler repeats for one use, the last copy counts.
       a = publishes.("a", %{"lines" => [9], "nodes" => [5]})

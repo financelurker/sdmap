@@ -1437,12 +1437,12 @@ control flow has none.
 
 Such a link may also carry the attribute `nodes`: the numbers of the
 `call` nodes in the method's `control_flow` that make the request, send
-the message or access the file, sorted, without repeats. A line can hold
+the message or access the file (a `create` node where the constructor does,
+as in `new FileReader(path)`), sorted, without repeats. A line can hold
 several calls, so `lines` alone does not tell which of them it is
 (`outbox.publish(new Shipped(ids.next()))`). A link has `nodes` only if
 they stand for all it was found at; without them, a reader takes the call
-from the `lines`. The `spring` analyzer sets it for the application events
-of `ApplicationEventPublisher`.
+from the `lines`. The analyzers of Java code set it wherever they set `lines`.
 
 A `calls`, `requests`, `publishes`, `reads`, `writes` or
 `reads_resource` link has `runs: possible` if everything it stands for in

@@ -204,13 +204,13 @@ defmodule SdmapSpring.HttpClients do
         element = methods["#{class.key}##{m.name}#{m.descriptor}"],
         element != nil,
         {http, site, on} <- template_calls(m) ++ fluent_calls(m),
-        line = Java.call_line(element, site),
+        at = Java.call_place(element, site),
         receiver = receiver(m, on),
         value = context |> CodeValues.followed(element, m) |> EntityManager.assembled(site),
         value != nil,
         read = &url_requests(http, url_text(context, &1), base_texts, values, class),
-        {place, line, result} <- CodeValues.placed(context, element, line, value, read),
-        do: request(result, place, line, class, receiver)
+        {place, at, result} <- CodeValues.placed(context, element, at, value, read),
+        do: request(result, place, at, class, receiver)
   end
 
   # The client a call is made on: the receiver of the call itself, or of
@@ -223,20 +223,20 @@ defmodule SdmapSpring.HttpClients do
 
   # A request belongs to the method that decides its URL; its client is
   # found in the class that makes the call.
-  defp request(%{} = request, method, line, class, receiver) do
+  defp request(%{} = request, method, at, class, receiver) do
     Map.merge(request, %{
       method: method,
       heuristic: true,
-      line: line,
+      at: at,
       class: class,
       receiver: receiver
     })
   end
 
-  defp request(:unresolved, method, line, _class, _receiver),
+  defp request(:unresolved, method, {line, _node}, _class, _receiver),
     do: {:unresolved_url, %{method: method, line: line}}
 
-  defp request(problem, _method, _line, _class, _receiver), do: problem
+  defp request(problem, _method, _at, _class, _receiver), do: problem
 
   # The requests to what the code assembles as the first argument of a
   # call; :unresolved for one without a constant part.

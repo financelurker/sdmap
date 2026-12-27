@@ -429,13 +429,13 @@ defmodule SdmapSpring.AnalyzerTest do
                 "grpc greeter io.sdmap.greeter.v1.Greeter/CollectNames", %{}},
                {"OrderGateway.place", "requests",
                 "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder",
-                %{"lines" => [21]}},
+                %{"lines" => [21], "nodes" => [5]}},
                {"PricingClient.quote", "requests",
                 "grpc pricing io.sdmap.greeter.v1.Greeter/SayHello",
-                %{"heuristic" => true, "lines" => [21]}},
+                %{"heuristic" => true, "lines" => [21], "nodes" => [3]}},
                {"PricingClient.quote", "requests",
                 "grpc pricing.prod.svc io.sdmap.greeter.v1.Greeter/SayHello",
-                %{"heuristic" => true, "lines" => [21]}}
+                %{"heuristic" => true, "lines" => [21], "nodes" => [3]}}
              ]
     end
 
@@ -717,19 +717,24 @@ defmodule SdmapSpring.AnalyzerTest do
       # the stub bean warehouseStub built on shopChannel. QuoteService gets
       # one of three channels, unnamed, and StockService a channel whose
       # target the code reads from the environment: no link.
-      attributes = fn line ->
-        %{"clients" => [channel.id], "heuristic" => true, "lines" => [line]}
+      attributes = fn line, node ->
+        %{
+          "clients" => [channel.id],
+          "heuristic" => true,
+          "lines" => [line],
+          "nodes" => [node]
+        }
       end
 
       assert Enum.sort(requests) == [
                {"io.sdmap.shop.client.RefundService#refund", "grpc shop shop.v1.Pricing/GetQuote",
-                attributes.(22)},
+                attributes.(22, 6)},
                {"io.sdmap.shop.client.RefundService#refund",
-                "grpc shop-staging shop.v1.Pricing/GetQuote", attributes.(22)},
+                "grpc shop-staging shop.v1.Pricing/GetQuote", attributes.(22, 6)},
                {"io.sdmap.shop.client.ReturnService#restock",
-                "grpc shop shop.v1.Warehouse/Reserve", attributes.(18)},
+                "grpc shop shop.v1.Warehouse/Reserve", attributes.(18, 6)},
                {"io.sdmap.shop.client.ReturnService#restock",
-                "grpc shop-staging shop.v1.Warehouse/Reserve", attributes.(18)}
+                "grpc shop-staging shop.v1.Warehouse/Reserve", attributes.(18, 6)}
              ]
     end
 
@@ -1307,7 +1312,7 @@ defmodule SdmapSpring.AnalyzerTest do
     # their attributes; the lines of the calls are a test of their own.
     defp data_links(c, input, type) do
       for {from, to, attributes} <- lined_links(c, input, type),
-          do: {from, to, Map.delete(attributes, "lines")}
+          do: {from, to, Map.drop(attributes, ["lines", "nodes"])}
     end
 
     # A table or routine with its schema, as SQL names it; the element's
@@ -1447,6 +1452,12 @@ defmodule SdmapSpring.AnalyzerTest do
       # A method that the repository inherits, and one of a generic DAO.
       assert lines[{"reads", "OrderService#require", "shop.orders"}] == [55]
       assert lines[{"reads", "CatalogAdmin#tag", "tag"}] == [30]
+
+      # Each names the calls themselves, too.
+      for type <- ~w(reads writes requests),
+          {from, _to, attributes} <- lined_links(c, input, type) do
+        assert is_map_key(attributes, "nodes") == is_map_key(attributes, "lines"), from
+      end
 
       # What belongs to a method as a whole has no line: a repository's
       # method, a declarative client's.

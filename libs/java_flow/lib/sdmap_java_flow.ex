@@ -184,7 +184,7 @@ defmodule SdmapJavaFlow do
           do: %{s | class: class}
 
     all? = own != [] or (found != [] and length(found) == length(given))
-    {Enum.uniq_by(own ++ found, &{&1.method.id, &1.line, &1.class}), all?}
+    {Enum.uniq_by(own ++ found, &{&1.method.id, &1.line, &1.node, &1.class}), all?}
   end
 
   @doc """

@@ -310,10 +310,10 @@ defmodule SdmapJavaIo.Analyzer do
         value = value_of(site, use.where),
         value != nil,
         read = &paths(archive, key, &1, use.form, site),
-        {place, line, path} <-
-          Texts.placed(archive.texts, method, call_line(method, site), value, read),
+        {place, at, path} <-
+          Texts.placed(archive.texts, method, call_place(method, site), value, read),
         access <- accesses(archive, place, use),
-        do: %{method: place, line: line, access: access, paths: [path]}
+        do: %{method: place, at: at, access: access, paths: [path]}
   end
 
   # A folder that a scheduled method lists is also where files arrive that
@@ -357,7 +357,7 @@ defmodule SdmapJavaIo.Analyzer do
   defp value_of(site, {:arg, i}), do: Enum.at(site.arguments, i)
   defp value_of(site, :receiver), do: site.receiver
 
-  defp call_line(method, %{call: {class, name, descriptor}, occurrence: occurrence} = site) do
+  defp call_place(method, %{call: {class, name, descriptor}, occurrence: occurrence} = site) do
     key = "#{class}##{name}#{descriptor}"
 
     same? =
@@ -367,15 +367,17 @@ defmodule SdmapJavaIo.Analyzer do
     case method.attributes["control_flow"] do
       %{"nodes" => nodes} when is_list(nodes) ->
         nodes
-        |> Enum.filter(same?)
+        |> Enum.with_index()
+        |> Enum.filter(fn {node, _i} -> same?.(node) end)
         |> Enum.at(occurrence)
         |> case do
-          %{"line" => line} when is_integer(line) and line > 0 -> line
-          _ -> nil
+          {%{"line" => line}, i} when is_integer(line) and line > 0 -> {line, i}
+          {_node, i} -> {nil, i}
+          nil -> {nil, nil}
         end
 
       _ ->
-        nil
+        {nil, nil}
     end
   end
 
@@ -572,7 +574,7 @@ defmodule SdmapJavaIo.Analyzer do
   defp link_type(:read), do: "reads"
   defp link_type(:write), do: "writes"
 
-  defp link_attributes(uses), do: SdmapFiles.link_attributes(Enum.map(uses, & &1.line))
+  defp link_attributes(uses), do: SdmapFiles.link_attributes(Enum.map(uses, & &1.at))
 
   defp dataset(artifact, address, group) do
     patterns = Enum.flat_map(group, & &1.patterns)
@@ -588,10 +590,11 @@ defmodule SdmapJavaIo.Analyzer do
 
   defp warnings(unresolved, loc) do
     unresolved
-    |> Enum.uniq_by(&{&1.method.id, &1.line})
-    |> Enum.sort_by(&{&1.method.key, &1.line || 0})
+    |> Enum.uniq_by(&{&1.method.id, elem(&1.at, 0)})
+    |> Enum.sort_by(&{&1.method.key, elem(&1.at, 0) || 0})
     |> Enum.map(fn u ->
-      at = if u.line, do: " (line #{u.line})", else: ""
+      line = elem(u.at, 0)
+      at = if line, do: " (line #{line})", else: ""
 
       Diagnostic.warning(
         :unresolved_file_path,

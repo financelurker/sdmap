@@ -151,6 +151,20 @@ defmodule SdmapJavaIo.AnalyzerTest do
       for l <- c.links, names[l.to] == "file - /var/reports/daily.txt", do: l
 
     assert report.attributes["lines"] == [25]
+    assert [_node] = report.attributes["nodes"]
+  end
+
+  test "a use names the call or the constructor that opens the file", %{input: input, c: c} do
+    flows = Map.new(input.elements, &{&1.id, &1.attributes["control_flow"]})
+
+    kinds =
+      for l <- c.links, i <- Map.get(l.attributes, "nodes", []), uniq: true do
+        node = Enum.at(flows[l.from]["nodes"], i)
+        assert node["line"] in l.attributes["lines"]
+        node["kind"]
+      end
+
+    assert Enum.sort(kinds) == ["call", "create"]
   end
 
   test "a path without a constant part is a warning, not a contract", %{c: c} do

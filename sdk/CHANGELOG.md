@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The input of an output (`SdmapSdk.Output.Input`) has `shared`: whether
   processes can read the elements, links and call targets without a copy of
   their own. It is `false` from a core that does not give it.
+- `SdmapSdk.Link.put_places/2` and `join_places/2` write the `lines` and
+  `nodes` of a link from the places where it was found.
 - `SdmapSdk.ControlFlow`: which nodes of a `control_flow` never run,
   as no way leads to them (`unreached/1`), which would not even if an aspect caught the exception
   of a call (`never/1`), and which may (`nodes/1`).

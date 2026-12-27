@@ -69,13 +69,13 @@ defmodule SdmapSpring.Authentication do
             {target, operation} <- asked,
             target.id != method.id and not MapSet.member?(called, {method.id, target.id}) do
           [owner, _signature] = String.split(through, "#", parts: 2)
-          lines = Java.call_lines(method, {owner, "authenticate"})
+          places = Java.call_places(method, {owner, "authenticate"})
 
           Link.new(
             "requests",
             method.id,
             operation.id,
-            Java.with_lines(%{"heuristic" => true}, lines)
+            Link.put_places(%{"heuristic" => true}, places)
           )
         end
     end

@@ -125,12 +125,8 @@ defmodule SdmapCypher.Contracts do
   defp join_attributes(type, attrs) do
     base = if Enum.all?(attrs, &(&1["heuristic"] == true)), do: %{"heuristic" => true}, else: %{}
 
-    # The source lines of the calls that the accesses were found at.
-    base =
-      case joined(attrs, "lines", & &1) do
-        [] -> base
-        lines -> Map.put(base, "lines", lines)
-      end
+    # The calls that the accesses were found at.
+    base = Link.join_places(base, attrs)
 
     direct? = Enum.any?(attrs, &(not Map.has_key?(&1, "via")))
 

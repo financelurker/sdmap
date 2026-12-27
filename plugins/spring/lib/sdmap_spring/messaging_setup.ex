@@ -288,7 +288,7 @@ defmodule SdmapSpring.MessagingSetup do
 
   @doc """
   The receivers of the Kafka sends of `classes`: a map from `{method id,
-  line}` of a call that sends to its receiver.
+  place}` of a call that sends to its receiver.
   """
   @spec send_receivers(Java.t(), [SdmapSdk.Element.t()], read()) :: %{
           {String.t(), pos_integer() | nil} => term()
@@ -306,7 +306,7 @@ defmodule SdmapSpring.MessagingSetup do
         site <- m.addresses,
         registration(site) in @sends,
         into: %{},
-        do: {{element.id, Java.call_line(element, site)}, Map.get(site, :receiver)}
+        do: {{element.id, Java.call_place(element, site)}, Map.get(site, :receiver)}
   end
 
   @doc """

@@ -158,9 +158,9 @@ defmodule SdmapJavaFlow.Texts do
 
   @doc """
   What the texts of `value` say, each with the method that decides it and
-  the line there: `read` gives what an analyzer makes of a text, such as
-  the table of a statement, and `line` is that of the call that takes the
-  value.
+  the place there: `read` gives what an analyzer makes of a text, such as
+  the table of a statement, and `at` is the place of the call that takes the
+  value (`t:SdmapSdk.Link.place/0`).
 
       List<String> read(String file) { return Files.readAllLines(Path.of(file)); }
       List<String> orders() { return read("orders.csv"); }
@@ -172,15 +172,15 @@ defmodule SdmapJavaFlow.Texts do
   @spec placed(
           context(),
           Element.t(),
-          pos_integer() | nil,
+          SdmapSdk.Link.place(),
           TextFlow.value(),
           ([Addresses.part()] -> [fact])
-        ) :: [{Element.t(), pos_integer() | nil, fact}]
+        ) :: [{Element.t(), SdmapSdk.Link.place(), fact}]
         when fact: term()
-  def placed(ctx, method, line, value, read) do
+  def placed(ctx, method, at, value, read) do
     start =
       for value <- alternatives(value),
-          do: %{method: method, value: value, place: {method, line}, way: [method.id]}
+          do: %{method: method, value: value, place: {method, at}, way: [method.id]}
 
     places = places(ctx, start, %{})
     texts = for {_, {_, own, _}} <- places, text <- own, uniq: true, do: text
@@ -206,11 +206,11 @@ defmodule SdmapJavaFlow.Texts do
     for {fact, ends} <- ends,
         ways = reached(ends, &Map.get(below, &1, [])),
         key <- first(start, ways, places, &(fact in says[&1])),
-        {{place, line}, _, _} = places[key],
+        {{place, at}, _, _} = places[key],
         uniq: true do
-      {place, line, fact}
+      {place, at, fact}
     end
-    |> Enum.sort_by(fn {place, line, fact} -> {place.id, line || 0, fact} end)
+    |> Enum.sort_by(fn {place, {line, node}, fact} -> {place.id, line || 0, fact, node} end)
   end
 
   # From the call up, on the ways to where a text ends, the first places
@@ -233,8 +233,8 @@ defmodule SdmapJavaFlow.Texts do
     reached(new ++ rest, next, Enum.into(new, seen))
   end
 
-  defp key(%{method: method, value: value, place: {place, line}}),
-    do: {method.id, value, place.id, line}
+  defp key(%{method: method, value: value, place: {place, at}}),
+    do: {method.id, value, place.id, at}
 
   # The places that a value comes from: the call, and the calls further up
   # that pass what it is made of, with the texts that each gives without its
@@ -262,7 +262,7 @@ defmodule SdmapJavaFlow.Texts do
         {caller, arguments, site} <- calls(ctx, at.method),
         passed = passed_on(at, caller, arguments),
         passed != nil,
-        place = if(lambda?(at.method), do: at.place, else: {caller, line(caller, site)}),
+        place = if(lambda?(at.method), do: at.place, else: {caller, place(caller, site)}),
         value <- alternatives(passed),
         do: %{method: caller, value: value, place: place, way: [caller.id | at.way]}
   end
@@ -620,22 +620,24 @@ defmodule SdmapJavaFlow.Texts do
     {node["receiver"] || owner, name, "(" <> arguments}
   end
 
-  # The line of a call, or of a lambda (no `occurrence`), as the control
+  # The place of a call, or of a lambda (no `occurrence`), as the control
   # flow of the method has it. A node names the method where it is
   # declared, and as `receiver` the class that it is called on.
-  defp line(method, %{call: {class, name, descriptor}} = site) do
+  defp place(method, %{call: {class, name, descriptor}} = site) do
     occurrence = site[:occurrence]
 
     nodes =
-      for %{"kind" => "call", "method" => key} = node <- nodes(method.attributes["control_flow"]),
+      for {%{"kind" => "call", "method" => key} = node, i} <-
+            Enum.with_index(nodes(method.attributes["control_flow"])),
           [owner, signature] = String.split(key, "#", parts: 2),
           signature == name <> descriptor and (node["receiver"] || owner) == class,
           node["lambda"] != nil == (occurrence == nil),
-          do: node
+          do: {node["line"], i}
 
     case Enum.at(nodes, occurrence || 0) do
-      %{"line" => line} when is_integer(line) and line > 0 -> line
-      _ -> nil
+      {line, i} when is_integer(line) and line > 0 -> {line, i}
+      {_none, i} -> {nil, i}
+      nil -> {nil, nil}
     end
   end
 

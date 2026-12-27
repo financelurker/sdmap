@@ -655,7 +655,7 @@ defmodule SdmapGrpcJava.Analyzer do
           uniq: true do
         attributes =
           %{"heuristic" => true}
-          |> Map.merge(lines(type, element, rpc, facts.calls))
+          |> Link.put_places(places(type, element, rpc, facts.calls))
           |> Map.merge(clients(artifact, channels))
 
         Link.new(type, element.id, operations[{ns, rpc.address}].id, attributes)
@@ -673,35 +673,28 @@ defmodule SdmapGrpcJava.Analyzer do
     {operations |> Map.values() |> Enum.filter(&MapSet.member?(used, &1.id)), links ++ carries}
   end
 
-  # The source lines of the stub calls behind a request, from the calling
-  # method's control flow (left out if it has none).
-  defp lines("requests", element, rpc, calls) do
+  # The places of the stub calls behind a request, from the calling
+  # method's control flow.
+  defp places("requests", element, rpc, calls) do
     refs =
       for {method, %{address: address}, _, {owner, name, descriptor}} <- calls,
           method_key(method) == element.key and address == rpc.address,
           into: MapSet.new(),
           do: owner <> "#" <> name <> descriptor
 
-    case call_lines(element, refs) do
-      [] -> %{}
-      lines -> %{"lines" => lines}
-    end
+    call_places(element, refs)
   end
 
-  defp lines(_type, _element, _rpc, _calls), do: %{}
+  defp places(_type, _element, _rpc, _calls), do: []
 
-  # The sorted source lines of the calls of `refs` (owner#name descriptor)
-  # in the control flow of a method.
-  defp call_lines(element, refs) do
+  # The places of the calls of `refs` (owner#name descriptor) in the
+  # control flow of a method.
+  defp call_places(element, refs) do
     nodes = get_in(element.attributes, ["control_flow", "nodes"]) || []
 
-    lines =
-      for %{"kind" => "call", "method" => m, "line" => line} <- nodes,
-          MapSet.member?(refs, m),
-          uniq: true,
-          do: line
-
-    Enum.sort(lines)
+    for {%{"kind" => "call", "method" => m} = node, i} <- Enum.with_index(nodes),
+        MapSet.member?(refs, m),
+        do: {node["line"], i}
   end
 
   # Implementations in classes that the code registers, or that a
@@ -949,7 +942,7 @@ defmodule SdmapGrpcJava.Analyzer do
     implementing_classes ++ implementing_methods
   end
 
-  # Each request with the source lines of its stub calls (`lines`, left
+  # Each request with the source `lines` and `nodes` of its stub calls (left
   # out if the method has no control flow), so that outputs can place it.
   defp calling(facts) do
     facts.calls
@@ -969,10 +962,7 @@ defmodule SdmapGrpcJava.Analyzer do
       fn {_, _, _, {owner, name, descriptor}} -> owner <> "#" <> name <> descriptor end
     )
     |> Enum.map(fn {request, refs} ->
-      case call_lines(element, MapSet.new(refs)) do
-        [] -> request
-        lines -> Map.put(request, "lines", lines)
-      end
+      Link.put_places(request, call_places(element, MapSet.new(refs)))
     end)
     |> Enum.sort_by(&{&1["address"], &1["stub"]})
   end

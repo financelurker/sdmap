@@ -78,24 +78,26 @@ defmodule SdmapGrpcSpring.AnalyzerTest do
               %{
                 "clients" => ["grpc_spring channel mirror-a"],
                 "heuristic" => true,
-                "lines" => [25]
+                "lines" => [25],
+                "nodes" => [6]
               }},
              {"MirrorClient.mirror", "requests",
               "grpc mirror-b io.sdmap.greeter.v1.Greeter/SayHello",
               %{
                 "clients" => ["grpc_spring channel mirror-b"],
                 "heuristic" => true,
-                "lines" => [25]
+                "lines" => [25],
+                "nodes" => [6]
               }},
              {"OrderGateway.place", "requests",
               "grpc orders.shop.svc shop.orders.v1.OrderService/PlaceOrder",
-              %{"clients" => ["grpc_spring channel orders"], "lines" => [20]}},
+              %{"clients" => ["grpc_spring channel orders"], "lines" => [20], "nodes" => [3]}},
              {"PricingClient.quote", "requests",
               "grpc pricing io.sdmap.greeter.v1.Greeter/SayHello",
-              %{"clients" => ["grpc_spring channel pricing"], "lines" => [18]}},
+              %{"clients" => ["grpc_spring channel pricing"], "lines" => [18], "nodes" => [3]}},
              {"PricingClient.quote", "requests",
               "grpc pricing.prod.svc io.sdmap.greeter.v1.Greeter/SayHello",
-              %{"clients" => ["grpc_spring channel pricing"], "lines" => [18]}}
+              %{"clients" => ["grpc_spring channel pricing"], "lines" => [18], "nodes" => [3]}}
            ]
   end
 

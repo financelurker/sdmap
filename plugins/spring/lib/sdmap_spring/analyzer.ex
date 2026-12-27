@@ -1520,14 +1520,14 @@ defmodule SdmapSpring.Analyzer do
     uses =
       for(
         {system, channel, m} <- Messaging.listeners(java, classes),
-        do: {system, channel, m, "listens", false, nil}
+        do: {system, channel, m, "listens", false, {nil, nil}}
       ) ++
-        for s <- senders, do: {s.system, s.channel, s.method, "publishes", s.heuristic, s.line}
+        for s <- senders, do: {s.system, s.channel, s.method, "publishes", s.heuristic, s.at}
 
     class_of = Map.new(classes, &{&1.key, &1})
 
     found =
-      for {system, text, m, link, heuristic, line} <- uses,
+      for {system, text, m, link, heuristic, at} <- uses,
           profile <- ConfigValues.profiles(values),
           uniq: true do
         {address, sources, problem} = channel_address(values, profile, text)
@@ -1537,7 +1537,7 @@ defmodule SdmapSpring.Analyzer do
         %{
           key: {system, namespace, address},
           from: resolved_from("address", sources) ++ resolved_from("namespace", ns_sources),
-          link: {link, m, heuristic, line},
+          link: {link, m, heuristic, at},
           problem: problem && {class, text, problem}
         }
       end
@@ -1567,7 +1567,7 @@ defmodule SdmapSpring.Analyzer do
 
     links =
       for {key, group} <- groups,
-          {type, m, heuristic, lines} <-
+          {type, m, heuristic, places} <-
             group |> Enum.map(& &1.link) |> Enum.uniq() |> merge_heuristic(),
           do:
             Link.new(
@@ -1575,8 +1575,8 @@ defmodule SdmapSpring.Analyzer do
               m.id,
               elements[key].id,
               heuristic
-              |> use_attributes(lines)
-              |> with_templates(java, type, m, lines, publish_templates)
+              |> use_attributes(places)
+              |> with_templates(java, type, m, places, publish_templates)
             )
 
     problems = for %{problem: {class, _, _} = p} <- found, class != nil, uniq: true, do: p
@@ -1683,7 +1683,7 @@ defmodule SdmapSpring.Analyzer do
     publishes =
       for namespace <- own,
           {event, group} <- Enum.group_by(publishers, & &1.event),
-          {type, m, heuristic, lines} <-
+          {type, m, heuristic, places} <-
             group
             |> Enum.filter(&(namespace in reach[&1.method.source]))
             |> Enum.map(&{"publishes", &1.method, &1.heuristic, {&1.line, &1.node}})
@@ -1693,7 +1693,7 @@ defmodule SdmapSpring.Analyzer do
               type,
               m.id,
               channels[{namespace, event}].id,
-              use_attributes(heuristic, lines)
+              use_attributes(heuristic, places)
             )
 
     {channels, listens, publishes}
@@ -1773,7 +1773,7 @@ defmodule SdmapSpring.Analyzer do
   end
 
   # A link found both exactly and by a heuristic is exact; it holds the
-  # lines of all the calls it was found at.
+  # places of all the calls it was found at.
   defp merge_heuristic(links) do
     links
     |> Enum.group_by(fn {type, m, _, _} -> {type, m.id} end)
@@ -1784,24 +1784,12 @@ defmodule SdmapSpring.Analyzer do
   end
 
   # The attributes of a link from a method to a contract it uses: whether
-  # it was found by a heuristic, and the source lines of the calls that use
-  # it, sorted, if they are known; for calls given as `{line, node}`, also
-  # their nodes, if all are known.
-  defp use_attributes(heuristic, calls) do
-    {lines, nodes} =
-      calls |> Enum.map(&if(is_tuple(&1), do: &1, else: {&1, nil})) |> Enum.unzip()
+  # it was found by a heuristic, and the places of the calls that use it.
+  defp use_attributes(heuristic, places),
+    do: Link.put_places(heuristic_attribute(heuristic), places)
 
-    lines = Enum.filter(lines, &is_integer/1)
-
-    %{}
-    |> then(&if(heuristic, do: Map.put(&1, "heuristic", true), else: &1))
-    |> then(&if(lines != [], do: Map.put(&1, "lines", sorted(lines)), else: &1))
-    |> then(
-      &if(nodes != [] and nil not in nodes, do: Map.put(&1, "nodes", sorted(nodes)), else: &1)
-    )
-  end
-
-  defp sorted(numbers), do: numbers |> Enum.sort() |> Enum.dedup()
+  defp heuristic_attribute(true), do: %{"heuristic" => true}
+  defp heuristic_attribute(_exact), do: %{}
 
   defp channel_address(values, profile, text) do
     case ConfigValues.resolve_profile(values, profile, text) do
@@ -1887,10 +1875,10 @@ defmodule SdmapSpring.Analyzer do
               same
               |> Enum.flat_map(&Map.get(&1.use, :clients, []))
               |> clients_attribute(
-                use_attributes(
-                  Enum.all?(same, & &1.use.heuristic),
-                  Enum.flat_map(same, &Map.get(&1.use, :lines, []))
-                )
+                same
+                |> Enum.all?(& &1.use.heuristic)
+                |> heuristic_attribute()
+                |> Link.join_places(Enum.map(same, &Map.get(&1.use, :found, %{})))
               )
             )
 
@@ -1933,7 +1921,7 @@ defmodule SdmapSpring.Analyzer do
           rpc: u.rpc,
           channel: nil,
           heuristic: true,
-          lines: u.lines,
+          found: u.found,
           target: u.channel.target,
           clients: [
             SdmapSpec.Id.element_id(
@@ -2155,7 +2143,7 @@ defmodule SdmapSpring.Analyzer do
     for {_, [r | _] = rs} <- group |> Enum.group_by(& &1.method.id) |> Enum.sort() do
       heuristic = Enum.all?(rs, & &1.heuristic)
       clients = rs |> Enum.flat_map(&Map.get(&1, :clients, [])) |> Enum.uniq() |> Enum.sort()
-      attributes = use_attributes(heuristic, Enum.map(rs, &Map.get(&1, :line)))
+      attributes = use_attributes(heuristic, Enum.map(rs, &Map.get(&1, :at, {nil, nil})))
 
       attributes =
         if clients == [],
@@ -2365,7 +2353,7 @@ defmodule SdmapSpring.Analyzer do
   ## Messaging setup
 
   # The setup keys of the templates that each send is made on, by the
-  # method that decides its channel and the line there.
+  # method that decides its channel and the place there.
   defp publish_templates(java, by_system, receivers, senders) do
     found =
       for %{sent: {method_id, _} = sent} = send <- senders,
@@ -2374,23 +2362,23 @@ defmodule SdmapSpring.Analyzer do
           {system, templates} <- by_system,
           bean <- MessagingSetup.templates_of(java, templates, class, receiver),
           uniq: true,
-          do: {{send.method.id, send.line}, MessagingSetup.template_key(system, bean)}
+          do: {{send.method.id, send.at}, MessagingSetup.template_key(system, bean)}
 
     Enum.group_by(found, &elem(&1, 0), &elem(&1, 1))
   end
 
   # A `publishes` link names the templates its sends are made on.
-  defp with_templates(attributes, java, "publishes", method, lines, publish_templates) do
+  defp with_templates(attributes, java, "publishes", method, places, publish_templates) do
     ids =
-      for line <- List.wrap(lines),
-          key <- Map.get(publish_templates, {method.id, line}, []),
+      for place <- places,
+          key <- Map.get(publish_templates, {method.id, place}, []),
           uniq: true,
           do: setup_id(java, key)
 
     if ids == [], do: attributes, else: Map.put(attributes, "clients", Enum.sort(ids))
   end
 
-  defp with_templates(attributes, _java, _type, _method, _lines, _publish_templates),
+  defp with_templates(attributes, _java, _type, _method, _places, _publish_templates),
     do: attributes
 
   defp setup_id(java, key), do: SdmapSpec.Id.element_id("component", java.artifact.source, key)
@@ -2523,8 +2511,9 @@ defmodule SdmapSpring.Analyzer do
   end
 
   defp channel_warnings(java, unresolved) do
-    for s <- unresolved |> Enum.uniq_by(&{&1.method.key, &1.line}) do
-      at = if s.line, do: " (line #{s.line})", else: ""
+    for s <- unresolved |> Enum.uniq_by(&{&1.method.key, elem(&1.at, 0)}) do
+      line = elem(s.at, 0)
+      at = if line, do: " (line #{line})", else: ""
 
       Diagnostic.warning(
         :unresolved_channel,

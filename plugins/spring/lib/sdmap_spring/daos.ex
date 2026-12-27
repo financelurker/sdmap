@@ -29,7 +29,7 @@ defmodule SdmapSpring.Daos do
       parameters) takes the entity from the field's type arguments.
   """
 
-  alias SdmapSdk.Element
+  alias SdmapSdk.{Element, Link}
   alias SdmapSpring.Java
 
   @max_depth 5
@@ -87,7 +87,7 @@ defmodule SdmapSpring.Daos do
         uniq: true,
         do:
           {type, caller, table,
-           Java.with_lines(%{"heuristic" => true}, Java.call_lines(caller, {owner, name}))}
+           Link.put_places(%{"heuristic" => true}, Java.call_places(caller, {owner, name}))}
   end
 
   defp class_of(method), do: method.key |> String.split("#", parts: 2) |> hd()

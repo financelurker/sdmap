@@ -125,6 +125,26 @@ defmodule SdmapUml.RequestsTest do
     assert {placement.behind, placement.joined, placement.unplaced} == {%{}, %{}, []}
   end
 
+  test "by nodes: the fluent chain round the call joins it, on both sides" do
+    op = operation("http", "orders", "POST /orders")
+    spec = "org.web.RestClient$Spec#"
+
+    m =
+      method("app.Placer#place()V", [
+        call("org.web.RestClient#post()Lorg/web/RestClient$Spec;", 5),
+        Map.put(call("java.lang.Long#valueOf(J)Ljava/lang/Long;", 5), "standard_library", true),
+        call(spec <> "uri(Ljava/lang/String;)Lorg/web/RestClient$Spec;", 5),
+        call(spec <> "retrieve()Lorg/web/RestClient$Response;", 5),
+        call("org.log.Log#log()V", 5),
+        call(spec <> "retrieve()Lorg/web/RestClient$Response;", 6)
+      ])
+
+    link = Link.new("requests", m.id, op.id, %{"lines" => [5], "nodes" => [2]})
+    placement = Requests.place(m, Requests.index([op, m], [link]))
+    assert placed(placement) == %{2 => [op.id]}
+    assert placement.joined == %{0 => 2, 3 => 2}
+  end
+
   test "by nodes: a request stands behind the call of a method of the application" do
     event = operation("spring-events", "app", "app.Shipped")
     publish = element("function", "app.Outbox#publish(Ljava/lang/Object;)V")
