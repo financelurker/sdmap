@@ -9,7 +9,8 @@ defmodule SdmapWebmap.Structures do
   `uml-structure.js`).
 
     * `uml/s/<n>.js`: #{256} diagrams, each `[title, more, boxes]`: its title,
-      how many classes were left out, and its boxes, the root first, each the
+      how many classes that it refers to were left out, and its boxes, the root
+      first and the nearest to it before the others, each the
       number of a class or a box of its own. A diagram has the lines of its
       boxes to boxes in it. A table's data model names its lines
       instead, as `[title, more, boxes, model]`, with `model` as

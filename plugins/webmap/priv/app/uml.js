@@ -195,7 +195,7 @@
     // What a click on it acts on is set anew by whoever draws it: a node
     // can be reused for another part (a group of ports as the group of a
     // box's text), and a click must not act on what it was before.
-    node.__pick = node.__line = node.__box = node.__port = node.__outline = node.__flowSwitch = node.__edge = node.__member = null;
+    node.__pick = node.__line = node.__box = node.__port = node.__outline = node.__flowSwitch = node.__edge = node.__member = node.__structure = null;
     made.push(node);
     setAttrs(node, attrs);
     var next = parent.__last ? parent.__last.nextSibling : parent.firstChild;
@@ -653,6 +653,7 @@
     var model = b.model && detail.text === "text" ? methodStructures[b.model] : null;
     if (model && model.boxes.length < 2) model = null;
     if (b.model && detail.text === "text" && !model) loadStructure(b.model);
+    if (model) model = shownStructure(model);
     var head = b.separators.length ? b.separators[0] : 0;
     var body = model && [r[0], r[1] + head, r[2], r[3] - head];
     var fit = model && structureFit(model, body, s * cam.k);
@@ -2151,6 +2152,8 @@
   var STRUCT_PAD = 20;
   var STRUCT_TITLE = 40;
   var STRUCT_LABEL = 0.62;
+  var STRUCT_NEAREST = 60;
+  var STRUCT_SWITCH = 14;
   var structures = {};
   var methodStructures = {};
   var structureLoading = {};
@@ -2160,16 +2163,21 @@
   // with what to do once it has arrived, if its script is through.
   var layingOut = {};
 
-  // The structures with these numbers, laid out; null for one that could not
-  // be loaded.
-  function layOut(h, numbers, done) {
+  // The structures with these numbers, laid out, with their nearest classes or
+  // with `all`; null for one that could not be loaded.
+  function layOut(h, numbers, done, all) {
     if (!numbers.length) { done([]); return; }
     layingOut[h] = function () {};
-    wholeStructures(numbers, function (list) {
+    wholeStructures(numbers, all ? 0 : STRUCT_NEAREST, function (list) {
       window.SDMAP_STRUCTURES.lay(list.filter(Boolean), function (laid) {
         var arrived = layingOut[h];
         delete layingOut[h];
-        done(list.map(function (d) { return d && laid.shift(); }));
+        done(list.map(function (d, i) {
+          var s = d && laid.shift();
+          if (s) s.number = numbers[i];
+          if (s && (s.hidden || all)) s.size[1] += switchRoom(s);
+          return s;
+        }));
         arrived();
       });
     });
@@ -2213,7 +2221,7 @@
     });
   }
 
-  function wholeStructures(numbers, done) {
+  function wholeStructures(numbers, most, done) {
     loadWritten("s", numbers, function (items) {
       var used = {};
       items.forEach(function (item) {
@@ -2225,7 +2233,7 @@
         used.forEach(function (n, i) { classes[n] = boxes[i]; });
         done(items.map(function (item) {
           var there = item && item[2].every(function (b) { return typeof b !== "number" || classes[b]; });
-          return there ? window.SDMAP_STRUCTURES.whole(item, classes) : null;
+          return there ? window.SDMAP_STRUCTURES.whole(item, classes, most) : null;
         }));
       });
     });
@@ -2246,6 +2254,44 @@
       refresh();
       if (paramNote && selected) renderPanel();
     });
+  }
+
+  // A structure opens with its STRUCT_NEAREST nearest classes, which are laid
+  // out fast. A click on the line below them lays out all of them, once, and
+  // switches between the two. The shapes round it keep their size.
+  function shownStructure(s) { return s.open ? s.all : s; }
+
+  function switchStructure(s) {
+    var key = "all" + s.number;
+    if (s.all) { s.open = !s.open; dirty = true; refresh(); return; }
+    if (structureLoading[key]) return;
+    structureLoading[key] = true;
+    layOut(key, [s.number], function (laid) {
+      delete structureLoading[key];
+      if (!laid[0]) return;
+      s.all = laid[0];
+      s.all.nearest = s;
+      switchStructure(s);
+    }, true);
+  }
+
+  // The height below a structure for the line that switches it.
+  function switchRoom(s) { return s.size[0] / 20; }
+
+  // That line below the structure `s` as it is shown, STRUCT_SWITCH pixels
+  // large where there is room, and how many classes are in neither diagram:
+  // only the largest leave any out.
+  function drawStructureSwitch(g, s, px) {
+    var room = switchRoom(s), fs = Math.min(room / 2, Math.max(metrics.font_size, STRUCT_SWITCH / px));
+    if (LOD.text(fs * px) !== "text") return;
+    var y = s.size[1] - room / 2 + 0.35 * fs;
+    var text = s.nearest ? "Show only the nearest " + STRUCT_NEAREST + " classes" : "Show " + s.hidden + " more classes";
+    var w = (text.length + 2) * metrics.char_width * fs / metrics.font_size;
+    var sg = el("g", { "class": "struct-switch" }, g);
+    sg.__structure = s.nearest || s;
+    D.rect(sg, 0, y - 1.15 * fs, w, 1.6 * fs, {});
+    structLine(sg, w / 2, y, [[text, ""]], fs, "struct-switch", px, "middle");
+    if (s.more) structLine(g, w + fs, y, [["at least " + s.more + " more are left out", ""]], fs, "struct-more", px);
   }
 
   // The structure an effect names, or null.
@@ -2280,10 +2326,11 @@
   // The structure `s` in the body r of its shape, px pixels per unit of g
   // (see structureFit): a badge with how many classes it has, or itself.
   function drawStructureBody(g, s, r, px) {
+    s = shownStructure(s);
     var f = metrics.font_size, fit = structureFit(s, r, px), k = fit.k, x = fit.x, y = fit.y, shows = fit.shows;
     if (shows === "badge") {
-      var n = s.boxes.length + (s.more || 0);
-      structLine(g, r[0] + r[2] / 2, r[1] + (r[3] + 0.7 * STRUCT_BADGE * f) / 2, [["◇ " + n + (n === 1 ? " class" : " classes"), ""]], STRUCT_BADGE * f, "struct-badge", px, "middle");
+      var n = s.boxes.length + s.hidden + s.more;
+      structLine(g, r[0] + r[2] / 2, r[1] + (r[3] + 0.7 * STRUCT_BADGE * f) / 2, [["◇ " + (s.more ? "over " : "") + n + (n === 1 ? " class" : " classes"), ""]], STRUCT_BADGE * f, "struct-badge", px, "middle");
     } else {
       drawStructure(g, s, x, y, k, px);
     }
@@ -2345,6 +2392,17 @@
     return !!chainSel && chainSel.s === s && chainsOf(s, b, i).some(function (n) { return chainSel.chains.indexOf(n) >= 0; });
   }
 
+  // The rect round an edge of a structure, its arrow head and its label.
+  function edgeRoom(e, f) {
+    if (!e.room) {
+      var xs = e[1].filter(function (v, i) { return i % 2 === 0; }), ys = e[1].filter(function (v, i) { return i % 2 === 1; });
+      if (e[2]) { xs.push(e[2][1], e[2][1] + e[2][0].length * STRUCT_LABEL * f); ys.push(e[2][2] - f, e[2][2]); }
+      var x = Math.min.apply(null, xs) - f, y = Math.min.apply(null, ys) - f;
+      e.room = [x, y, Math.max.apply(null, xs) + f - x, Math.max.apply(null, ys) + f - y];
+    }
+    return e.room;
+  }
+
   // A laid out structure, its top left at (x, y) of g, k units of g per
   // unit of the structure, px pixels per unit of g.
   function drawStructure(g, s, x, y, k, px) {
@@ -2352,18 +2410,23 @@
     if (s.size[0] * q < T.structure.min || flowNodes >= FLOW_MAX_NODES) return;
     var sg = el("g", { transform: "translate(" + x + "," + y + ") scale(" + k + ")", "class": "struct" }, g);
     var membersRead = LOD.text(f * q) === "text";
+    // Only what meets the drawn area, as every redraw draws its own.
+    var area = D.area(sg);
+    var meets = function (x, y, w, h) { return !area || D.visible(x, y, w, h, area); };
     s.edges.forEach(function (e) {
       // The maps lines between entities and tables only once members
       // read: before, they join boxes that show only their names.
       if (e[0] === "maps" && !membersRead) return;
+      var room = edgeRoom(e, f);
+      if (!meets(room[0], room[1], room[2], room[3])) return;
       flowNodes++;
       D.line(sg, e[1], "struct-edge " + e[0], { end: e[0] === "generalization" ? "m-triangle" : e[0] === "both" ? null : "m-arrow" });
       if (e[2] && membersRead) structLine(sg, e[2][1], e[2][2], [[e[2][0], ""]], STRUCT_LABEL * f, "struct-label " + e[0], q);
     });
     s.boxes.forEach(function (b, bi) {
-      if (flowNodes >= FLOW_MAX_NODES) return;
-      flowNodes += 3;
       var bx = b[0], by = b[1], bw = b[2], bh = b[3], head = 2.4 * f;
+      if (flowNodes >= FLOW_MAX_NODES || !meets(bx, by, bw, bh)) return;
+      flowNodes += 3;
       // A class of the map is picked as itself (see "Data flow").
       var pick = has(b[9]) ? pickOf("data:" + b[9], b[9], "jump") : null;
       var bg = el("g", { "class": "struct-class" }, sg);
@@ -2383,12 +2446,13 @@
         var at = m.indexOf(": "), ref = b[8].indexOf(i) >= 0;
         var parts = at < 0 ? [[m, "struct-member-name"]] : [[m.slice(0, at + 2), "struct-member-name"], [m.slice(at + 2), ref ? "struct-type ref" : "struct-type"]];
         var on = chained(s, bi, i), top = by + head + lh * i;
+        if (!meets(bx, top, bw, lh)) return;
         if (on) D.rect(bg, bx + 1, top + 2, bw - 2, lh, { "class": "struct-chain" });
         var t = structLine(bg, bx + 0.5 * f, top + lh - 7, parts, f, "struct-member" + (on ? " chained" : ""), q);
         if (t && chainsOf(s, bi, i).length) t.__member = { s: s, box: bi, member: i };
       });
     });
-    if (s.more) structLine(sg, 0, s.size[1] + 1.4 * f, [["+" + s.more + " more classes not shown", ""]], f, "struct-more", q);
+    if (s.hidden || s.nearest) drawStructureSwitch(sg, s, q);
   }
 
   // The frame of a method's structure under a message to it, in the area
@@ -2405,6 +2469,7 @@
     if (!e || !e.structure || area[2] * px < T.structure.frame || area[3] * px < T.structure.min) return;
     var s = methodStructures[e.structure];
     if (!s) { loadStructure(e.structure); return; }
+    s = shownStructure(s);
     var fw = s.size[0] + 2 * STRUCT_PAD, fh = s.size[1] + STRUCT_TITLE + STRUCT_PAD;
     var k = Math.min(area[2] / fw, area[3] / fh);
     var X = place.x + area[0] * place.k, Y = place.y + area[1] * place.k;
@@ -5517,6 +5582,7 @@
     var target = deepAt(e.clientX, e.clientY) || document.elementFromPoint(e.clientX, e.clientY);
     var line = null, boxG = null, port = null, picks = null, edge = null, member = null;
     for (var n = target; n && n !== svg; n = n.parentNode) {
+      if (n.__structure) { switchStructure(n.__structure); return; }
       if (n.__flowSwitch) { switchFlow(n.__flowSwitch.box, n.__flowSwitch.member); return; }
       if (!member && n.__member) member = n.__member;
       if (n.__edge && !line && !picks && !port) { edge = n.__edge; break; }

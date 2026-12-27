@@ -299,8 +299,9 @@ its tables with their columns, types and primary keys.
   every class it reaches, once, with its fields, associations (role and
   multiplicity next to the arrow head), enum constants and
   generalizations. A class that refers back up has a dashed edge right of
-  the diagram, marked `↻`. At most 60 classes are shown, with a note on
-  how many more there are. In a sequence diagram the class diagram of a
+  the diagram, marked `↻`. It opens with the 60 classes nearest to the top; a
+  click on "Show N more classes" below them shows all, and another one goes
+  back. At most 400 are in a diagram, with a note if there are more. In a sequence diagram the class diagram of a
   called method stands in a frame "Data structure of …" under the
   message and in a `ref` frame under its name; in an activity, in the
   envelope of a gRPC message. Text still too small to read is a grey

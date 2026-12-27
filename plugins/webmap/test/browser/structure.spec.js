@@ -42,7 +42,7 @@ test("puts a structure together from its numbers and the classes", () => {
   const classes = { 7: ["entity", "A", ["-b: B", "-c: C"], 70, [[8, 0, "b 1"], [9, 1, "c 0..*"]]], 8: [null, "B", [], null, [[7]]] };
   const root = ["parameters", "m", ["a: A", "b: B"], 5, [[7, 0, "a 1"], [8, 1, "b 1"]]];
   expect(whole(["m", 1, [root, 7, 8]], classes)).toEqual({
-    title: "m", more: 1,
+    title: "m", more: 1, hidden: 0,
     boxes: [
       ["parameters", "m", ["a: A", "b: B"], [0, 1], 5, [[0, 70]]],
       ["entity", "A", ["-b: B", "-c: C"], [0], 70, []],
@@ -53,9 +53,30 @@ test("puts a structure together from its numbers and the classes", () => {
   // A data model names its lines.
   const model = { edges: [[0, 1, "association", 0, "x ", 1]], sides: [1, 0], maps: [[1, 0]], chains: [[[0, 0], [1, 0]]] };
   expect(whole(["t", 0, [8, 7], model], classes)).toEqual({
-    title: "t", more: 0, ...model,
+    title: "t", more: 0, hidden: 0, ...model,
     boxes: [[null, "B", [], [0], null, [[0, 70]]], ["entity", "A", ["-b: B", "-c: C"], [], 70, []]]
   });
+});
+
+test("the nearest classes of a structure are its first ones, and say how many it leaves out", () => {
+  const { whole } = window.SDMAP_STRUCTURES;
+  const classes = {}, n = 100;
+  for (let i = 1; i <= n; i++) classes[i] = [null, "C" + i, ["-a: X"], i, i < n ? [[i + 1, 0, "a 1"]] : []];
+  const all = Array.from({ length: n }, (_, i) => i + 1);
+  const near = whole(["C1", 0, all], classes, 60);
+  expect([near.boxes.length, near.edges.length, near.hidden]).toEqual([60, 59, 40]);
+  // The last one refers to a class that is left out.
+  expect(near.boxes[59].slice(3)).toEqual([[], 60, []]);
+  expect(whole(["C1", 0, all], classes).hidden).toBe(0);
+  // In a data model, the tables stay, and what is derived from a shown class.
+  const own = (name) => ["projection", name, [], null, []];
+  const model = {
+    edges: [[1, 2, "association", 0, "a 1"], [1, 3, "association", null, "«derive»"], [2, 4, "association", null, "«derive»"]],
+    sides: [1, 0], maps: [[1, 0], [2, 0]], chains: [[[0, 0], [1, 0], [2, 0]], [[0, 0], [2, 0]]]
+  };
+  const d = whole(["t", 0, [1, 2, 3, own("P"), own("Q")], model], classes, 1);
+  expect(d.boxes.map((b) => b[1])).toEqual(["C1", "C2", "P"]);
+  expect([d.hidden, d.edges, d.maps, d.chains]).toEqual([2, [[1, 2, "association", null, "«derive»"]], [[1, 0]], [[[0, 0], [1, 0]]]]);
 });
 
 // No label lies on a box or on another label. The page draws a label with

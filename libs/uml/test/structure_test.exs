@@ -446,16 +446,30 @@ defmodule SdmapUml.StructureTest do
            ]
   end
 
-  test "at most #{Structure.max_nodes()} boxes; the rest is counted" do
+  test "at most #{Structure.max_nodes()} boxes; what they refer to is counted" do
     chain =
-      for i <- 0..69 do
+      for i <- 0..(Structure.max_nodes() + 9) do
         class("a.C#{i}", "class", [field("next", "a.C#{i + 1}"), field("other", "a.D#{i}")])
       end
 
     s = Structure.of(hd(chain), Structure.resolver(chain, []))
     assert length(s.nodes) == Structure.max_nodes()
     assert s.omitted == 1
-    assert Mermaid.structure(s) =~ ~s(note "1 more classes not shown")
+    assert Mermaid.structure(s) =~ ~s(note "at least 1 more classes not shown")
+  end
+
+  test "Mermaid text shows as many classes as Mermaid draws, and counts the others" do
+    fields = for i <- 1..40, do: field("field#{i}", "java.lang.String")
+    chain = for i <- 0..99, do: class("a.C#{i}", "class", [field("next", "a.C#{i + 1}") | fields])
+
+    s = Structure.of(hd(chain), Structure.resolver(chain, []))
+    assert length(s.nodes) == 100
+    text = Mermaid.structure(s)
+    assert byte_size(text) <= Mermaid.max_text()
+    shown = length(Regex.scan(~r/^  class /m, text))
+    assert shown in 50..99
+    assert text =~ ~s(note "#{100 - shown} more classes not shown")
+    assert length(Regex.scan(~r/-->/, text)) == shown - 1
   end
 
   test "type texts that are too long or too deep are not parsed" do
