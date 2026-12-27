@@ -118,9 +118,9 @@ defmodule SdmapJar.Analyzer do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapJar.{Across, Files, Handed, Kept, Lambdas, LoadTime, Woven}
-  alias SdmapJavaArchive.{Chains, ClassFile, Concurrent, Creation, Descriptor, Endings, Fields}
-  alias SdmapJavaArchive.{Hierarchy, Implied, Objects, Properties, Reflection, Switches, Weaving}
-  alias SdmapJavaArchive.Zip
+  alias SdmapJavaArchive.{Chains, ClassFile, Concurrent, Constants, Creation, Descriptor}
+  alias SdmapJavaArchive.{Endings, Fields, Hierarchy, Implied, Objects, Properties}
+  alias SdmapJavaArchive.{Reflection, Switches, Weaving, Zip}
   alias SdmapSdk.{Analyzer.Contribution, ClassName, Diagnostic, Element, Link, Parallel}
   alias SdmapSpec.Contract
 
@@ -230,7 +230,7 @@ defmodule SdmapJar.Analyzer do
 
     {:ok,
      %Contribution{
-       elements: elements |> with_steps() |> with_containers(),
+       elements: elements |> Constants.only_final() |> with_steps() |> with_containers(),
        links: links,
        diagnostics: Enum.flat_map(results, & &1.diagnostics)
      }}

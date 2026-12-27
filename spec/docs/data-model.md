@@ -270,9 +270,9 @@ activity diagram. It holds:
   |---|---|---|
   | `initial` | initial node; always the first node | |
   | `final` | activity final node; the last node, unless the graph is truncated | |
-  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function, and then `runs`, the number of the node where it runs, if that is not the first that uses it, or `kept: true` if nothing in the method is known to run it (see [Lambdas](#lambdas)); `constructor: true` if the method is a constructor, called on an object that another node creates (`super(…)`, `this(…)`) or referred to (`Item::new`); `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `parallel` and `waits_for` (see [Code that runs in parallel](#code-that-runs-in-parallel)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `indirect: true` if the call runs code chosen only at run time, such as by reflection, unless the code names it plainly (see [Calls by reflection](#calls-by-reflection)); `standard_library: true` if the method belongs to the standard library of the language, such as the packages below `java`; `plain_result: true` (see [Plain values](#plain-values)); `objects` and `receives` (see [Data flow](#data-flow-of-calls)); `text`, for a reference to a named function: how the language writes it (`&Repo.save/1`) |
+  | `call` | call behavior action | `method`: the key of the method or function the call resolves to, as for `calls` links; `lambda: true` for the body of a lambda, method reference or anonymous function, and then `runs`, the number of the node where it runs, if that is not the first that uses it, or `kept: true` if nothing in the method is known to run it (see [Lambdas](#lambdas)); `constructor: true` if the method is a constructor, called on an object that another node creates (`super(…)`, `this(…)`) or referred to (`Item::new`); `dispatch: true` if the method's `calls` link to it has `dispatch: true`, and then `receiver`, the class the code names, where that is not the class of the method: the object is of that class or below it, so only methods there can run; `heuristic: true` if the analyzer pairs the call with the method by name; `dynamic`: the name and arity (`run/2`) of a call in Erlang or Elixir on a module known only at run time, with `method` only where the call has a link (see [Attributes of BEAM elements](#attributes-of-beam-elements)); `this: true` if the call is made on the object that runs the method (`this`), where the code shows it plainly, so that a dispatched call runs the method of that object's class; `handed`: the keys of the methods that the call hands to code outside the map, sorted (see [Objects handed to code outside the map](#objects-handed-to-code-outside-the-map)); `parallel` and `waits_for` (see [Code that runs in parallel](#code-that-runs-in-parallel)); `arguments` (see below); `on` and `from` (see [Data flow](#data-flow-of-calls)); `same_as` and `throws_if` (see [What a value is on a way](#what-a-value-is-on-a-way)); `indirect: true` if the call runs code chosen only at run time, such as by reflection, unless the code names it plainly (see [Calls by reflection](#calls-by-reflection)); `standard_library: true` if the method belongs to the standard library of the language, such as the packages below `java`; `plain_result: true` (see [Plain values](#plain-values)); `objects` and `receives` (see [Data flow](#data-flow-of-calls)); `text`, for a reference to a named function: how the language writes it (`&Repo.save/1`) |
   | `create` | create object action | `class`; `method`: the constructor, if known; `parallel` and `waits_for` (see [Code that runs in parallel](#code-that-runs-in-parallel)); `from` and `objects` (see [Data flow](#data-flow-of-calls)) |
-  | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field`; on a `write`, `value`: what it stores, if known (see [Data flow](#data-flow-of-calls)) |
+  | `read`, `write` | read and add structural feature value action: data flow from or to a field of an instance | `class`, `field`; `of`: the object that has the field, if known; on a `write`, `value`: what it stores, if known (see [Data flow](#data-flow-of-calls)) |
   | `update` | opaque action: code that only computes and changes local variables, where a path would otherwise have no node (see below) | `variables`: the names of the local variables it changes, where the code names them |
   | `decision` | decision node | `condition`, or `computed: true`; `for_each` at the head of a loop over elements (see below) |
   | `merge` | merge node, where flows join, such as the head of a loop | |
@@ -295,6 +295,8 @@ activity diagram. It holds:
   and, if it has a timeout, `after` and the time in milliseconds
   (`after 5000`, or `after …` where the code computes it); a message that
   no clause matches leads back to the `receive`.
+  `when` tells what is known of a value on that way (see
+  [What a value is on a way](#what-a-value-is-on-a-way)).
   A `throw` has an edge to each `handler` (see `regions`) that may catch
   its exception, the innermost first, up to the one that surely does, and
   none if nothing in the method catches it; without these edges, an
@@ -335,6 +337,42 @@ language writes it, cut after 200 characters with `…` at the end, and is
 `"…"` where it is no valid UTF-8 or holds characters that are not
 printable (other than line feed, tab and carriage return, which are
 escaped).
+
+##### What a value is on a way
+
+A `condition` is a text to read. Where a decision compares a value with
+`null` or with a constant in a static field, such as one of an enum, the
+edges out of it have the same as data in `when`:
+
+- `tests`: the value that is compared (see [Data flow](#data-flow-of-calls)).
+  A value that came from a field is `{"node": n}`, the `read` that gave it:
+  the field may hold another value by the time it is compared,
+- `in`: on this way it is one of these values, or
+- `not_in`: on this way it is none of these values.
+
+After `if (order.status != OrderStatus.NEW)`, where node 3 reads `status`:
+
+```json
+{"from": 4, "to": 5, "guard": "true",
+ "when": {"tests": {"node": 3}, "not_in": [{"static": "shop.OrderStatus#NEW"}]}}
+```
+
+A static field is a constant only where the map has its class and says that
+it is final (or it is one of the JDK's). An edge without `when` says nothing
+about a value: the decision compares something else (numbers, texts, two
+values that are not constants, `equals`), is a `switch`, or its value is not
+known. The two edges of a decision both have it or both do not.
+
+A `call` that hands on what a container holds and throws if it holds nothing
+has two fields. Java's `Optional.orElseThrow` and `Optional.get` have them:
+
+- `same_as`: the value that the call hands on, here the `Optional`. An
+  `Optional` counts as what it holds, and an empty one as `null`. An
+  `Optional` that a field holds has neither, as it may be another one by then,
+- `throws_if`: when the call throws instead of returning, as `when`:
+  `{"tests": {"node": 1}, "in": [{"constant": "null"}]}`.
+
+SDMap sets these for Java.
 
 ##### Calls that aspects end otherwise
 
@@ -491,14 +529,14 @@ data flow; a plain value cannot be where it comes from. For
 `on` is the object a call of an instance method is made on, and `from`
 lists, for a call or for the constructor of a `create`, what each
 parameter is given, in order; `value` of a `return` is what the method
-returns. They hold what the code proves, following
+returns, and `of` of a `read` or `write` the object that has the field. They hold what the code proves, following
 the values through local variables and joining them where paths meet,
 so that viewers can tell which value goes into which object, such as the
 fields of an object a builder fills. Each is a value:
 
 | Value | Means |
 |---|---|
-| `{"node": n}` | the result of node `n` (a `call` or `create`) |
+| `{"node": n}` | the result of node `n` (a `call` or `create`; in `when`, also a `read`) |
 | `{"parameter": i}` | the method's parameter `i`, from `0` |
 | `{"this": true}` | the object that runs the method |
 | `{"constant": c}` | a constant: an `int` number, a string as the language writes it (`"open"`, written as in `arguments` above), or `null`; `…` for any other constant |

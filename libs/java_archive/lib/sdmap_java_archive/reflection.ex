@@ -524,15 +524,21 @@ defmodule SdmapJavaArchive.Reflection do
     do: class |> inherited(at, &({&1.name, &1.descriptor} == @handles)) |> List.first()
 
   # The flow without the names of class constants.
-  defp plain(%{"nodes" => nodes} = flow),
-    do: %{flow | "nodes" => for(node <- nodes, do: Map.new(node, &plain_value/1))}
+  defp plain(%{"nodes" => nodes, "edges" => edges} = flow) do
+    plain = fn named -> for(at <- named, do: Map.new(at, &plain_value/1)) end
+    %{flow | "nodes" => plain.(nodes), "edges" => plain.(edges)}
+  end
 
-  defp plain_value({at, value}) when at in ["on", "value", "from"], do: {at, unnamed(value)}
+  defp plain_value({at, value})
+       when at in ["on", "of", "value", "from", "same_as", "throws_if", "when"],
+       do: {at, unnamed(value)}
+
   defp plain_value(entry), do: entry
 
   defp unnamed(values) when is_list(values), do: Enum.map(values, &unnamed/1)
   defp unnamed(%{"constant" => text, "class" => _}), do: %{"constant" => text}
   defp unnamed(%{"of" => of} = value), do: %{value | "of" => unnamed(of)}
+  defp unnamed(%{"tests" => tested} = asked), do: %{asked | "tests" => unnamed(tested)}
   defp unnamed(%{"computed" => values} = value), do: %{value | "computed" => unnamed(values)}
 
   defp unnamed(%{"one_of" => values}) do

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A control flow says as data what code asks of a value: `when` on the edges
+  out of a decision that compares with `null` or a constant in a static
+  field, `of` on the reads and writes of fields, and `same_as` and
+  `throws_if` on `Optional.orElseThrow` and `Optional.get`.
 - The texts of calls (`SdmapJavaArchive.Addresses`, `TextFlow`) have the topic
   that a Kafka `ProducerRecord` or a Spring `Message` names, by the header
   `kafka_topic` of `MessageBuilder`, `Map.of` or a `HashMap`.

@@ -184,6 +184,20 @@ defmodule SdmapSpecTest do
       assert {:error, [{"/elements/0/attributes/control_flow/nodes/2/error", _}]} =
                SdmapSpec.validate(:map, with_flow.(update.(%{"kind" => "throw", "error" => ""})))
 
+      # What the code asks of a value, on an edge and on a call.
+      null = %{"constant" => "null"}
+      asks = &with_flow.(put_in(flow, ["edges", Access.at(1), "when"], &1))
+      throws = &with_flow.(update.(%{"kind" => "call", "method" => "x", "throws_if" => &1}))
+
+      for with_test <- [asks, throws], key <- ["in", "not_in"] do
+        assert SdmapSpec.validate(:map, with_test.(%{"tests" => null, key => [null]})) == :ok
+        assert {:error, _} = SdmapSpec.validate(:map, with_test.(%{"tests" => null, key => []}))
+        assert {:error, _} = SdmapSpec.validate(:map, with_test.(%{key => [null]}))
+      end
+
+      both = %{"tests" => null, "in" => [null], "not_in" => [null]}
+      assert {:error, _} = SdmapSpec.validate(:map, asks.(both))
+
       cleanups = &with_flow.(Map.put(flow, "cleanups", [%{"copies" => &1}]))
       assert SdmapSpec.validate(:map, cleanups.([[1], [2]])) == :ok
       assert {:error, _} = SdmapSpec.validate(:map, cleanups.([[1]]))

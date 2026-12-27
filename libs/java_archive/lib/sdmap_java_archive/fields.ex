@@ -39,7 +39,9 @@ defmodule SdmapJavaArchive.Fields do
 
   defp marked(%{control_flow: %{"nodes" => _} = flow} = method, class, ctx) do
     flow =
-      for key <- ["nodes", "static_writes", "thrown"], is_map_key(flow, key), reduce: flow do
+      for key <- ["nodes", "edges", "static_writes", "thrown"],
+          is_map_key(flow, key),
+          reduce: flow do
         flow -> %{flow | key => for(at <- flow[key], do: uses(at, class, ctx))}
       end
 
@@ -48,9 +50,11 @@ defmodule SdmapJavaArchive.Fields do
 
   defp marked(method, _class, _ctx), do: method
 
-  # A node, or a store or `throw`, with its values.
+  # A node, an edge, or a store or `throw`, with its values.
   defp uses(at, class, ctx) do
-    for key <- ["on", "from", "value"], is_map_key(at, key), reduce: at do
+    for key <- ["on", "of", "from", "value", "same_as", "throws_if", "when"],
+        is_map_key(at, key),
+        reduce: at do
       at -> %{at | key => value(at[key], class, ctx)}
     end
   end
@@ -72,6 +76,9 @@ defmodule SdmapJavaArchive.Fields do
       several -> %{value | "one_of" => several}
     end
   end
+
+  defp value(%{"tests" => tested} = asked, class, ctx),
+    do: %{asked | "tests" => value(tested, class, ctx)}
 
   defp value(%{"computed" => values} = value, class, ctx),
     do: %{value | "computed" => value(values, class, ctx)}
