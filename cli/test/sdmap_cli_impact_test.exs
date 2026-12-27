@@ -88,7 +88,7 @@ defmodule SdmapCliImpactTest do
             SdmapCore.Query.impact(built.elements, built.links, "dataset:" <> key, [])
 
           assert Enum.sort(Enum.uniq(entries)) ==
-                   Enum.sort(for t <- impact.upstream, do: t.entry.name)
+                   Enum.sort(for t <- impact.upstream.items, do: t.entry.name)
 
           entries
         end

@@ -138,6 +138,34 @@ defmodule SdmapCore.QueryConcurrentTest do
     assert requests.([waits([1]), b], later) == [{"b", "ask", []}]
   end
 
+  test "impact calls a request without waiting for the answer asynchronous, and what serves it" do
+    contract = fn type, technology, name ->
+      attribute = Contract.attribute(Contract.concept(type), technology, nil, name)
+      attributes = %{"contract" => attribute}
+      Element.new(type, "app", Contract.key(technology, nil, name), attributes: attributes)
+    end
+
+    ask = contract.("operation", "grpc", "S/Ask")
+    table = contract.("dataset", "sql", "a")
+    serve = method("serve", [call("jdbc")])
+
+    later = fn nodes ->
+      place = method("place", [call("stub") | nodes])
+
+      links = [
+        Link.new("requests", place.id, ask.id, %{"synchronous" => false, "nodes" => [1]}),
+        Link.new("exposes", serve.id, ask.id),
+        Link.new("writes", serve.id, table.id)
+      ]
+
+      {:ok, r} = Query.impact([place, ask, table, serve], links, place.key, [])
+      for e <- r.downstream, do: {e.link.type, e.later}
+    end
+
+    assert later.([]) == [{"requests", "asynchronous"}, {"writes", "asynchronous"}]
+    assert later.([waits([1])]) == [{"requests", nil}, {"writes", nil}]
+  end
+
   test "a call that a framework runs asynchronously runs beside its caller" do
     async =
       Element.new("component", "app", "aspect async",

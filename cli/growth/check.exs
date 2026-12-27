@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# Checks that a whole build grows linearly: see "Checking a change" in
+# Checks that a whole build and what `query impact` and `query path` read of
+# it grow linearly: see "Checking a change" in
 # the root AGENTS.md.
 #
 #   mix run growth/check.exs
@@ -13,6 +14,8 @@ defmodule SdmapCli.Growth.Check do
   @moduledoc false
 
   alias SdmapCli.Growth.Apps
+  alias SdmapCore.Query
+  alias SdmapCore.Query.Index
 
   # Twice the size may take this many times the calls, links and bytes.
   @limit 2.5
@@ -124,12 +127,30 @@ defmodule SdmapCli.Growth.Check do
       SdmapTest.CallCount.by_function(modules(), fn ->
         {:ok, _} = SdmapCore.acquire(config, plugins)
         {:ok, _} = SdmapCore.build(config, plugins)
+        {:ok, _config, built} = SdmapCore.build_map(config, plugins)
+        ask(built.elements, built.links)
       end)
 
     map = dir |> Path.join("out/json/map.json") |> File.read!() |> JSON.decode!()
     files = dir |> Path.join("out/**/*") |> Path.wildcard() |> Enum.filter(&File.regular?/1)
     bytes = files |> Enum.map(&File.stat!(&1).size) |> Enum.sum()
     Map.merge(counts, %{links: length(map["links"]), bytes: bytes})
+  end
+
+  # What an entry has to do with a contract that others share, both ways.
+  defp ask(elements, links) do
+    index = Index.new(elements, links)
+    entry = Enum.find(elements, &(&1.type == "operation"))
+    shared = Enum.frequencies_by(links, & &1.to)
+
+    effects =
+      for e <- elements, e.type in ~w(dataset channel message), do: {-(shared[e.id] || 0), e.id}
+
+    for {_, id} <- effects |> Enum.sort() |> Enum.take(1), entry != nil do
+      {:ok, _} = Query.impact(index, [], entry.id, [])
+      {:ok, _} = Query.impact(index, [], id, [])
+      {:ok, _} = Query.path(index, [], entry.id, id, depth: 20)
+    end
   end
 
   defp modules do

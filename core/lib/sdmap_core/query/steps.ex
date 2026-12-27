@@ -1,0 +1,281 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapCore.Query.Steps do
+  @moduledoc """
+  Where a chain goes on from code and from a contract, read from an index
+  (`SdmapCore.Query.Index`), for the questions that follow chains.
+  """
+
+  alias SdmapCore.Query.{Aspects, Impact, Index}
+  alias SdmapReach, as: Reach
+  alias SdmapReach.Concurrent
+  alias SdmapSdk.{Element, Link}
+
+  @effect_links ~w(requests publishes writes reads)
+
+  @doc """
+  How `SdmapReach` reads the index.
+  """
+  @spec reach(Index.t()) :: SdmapReach.access()
+  def reach(index) do
+    %{
+      same: &Index.contracts(index, &1),
+      matched: fn contract ->
+        for l <- Index.links(index, :out, contract.id) ++ Index.links(index, :in, contract.id),
+            l.type == "matches",
+            other = Index.element(index, if(l.from == contract.id, do: l.to, else: l.from)),
+            other != nil,
+            do: other
+      end,
+      offers: fn contract ->
+        for l <- Index.links(index, :offered, contract.id), do: {l, Index.element(index, l.from)}
+      end
+    }
+  end
+
+  @doc """
+  The steps of code along `reads` and `writes` links with `entities`.
+  """
+  @spec scoped(String.t(), Index.t()) :: [Aspects.step()]
+  def scoped(id, index) do
+    for l <- Index.links(index, :uses, id),
+        Map.has_key?(l.attributes, "entities"),
+        do: {l, Index.element(index, l.to), false}
+  end
+
+  @doc "The links of code that a chain in the application `home` follows (rule 9)."
+  @spec own([Link.t()], SdmapReach.home(), Index.t()) :: [Link.t()]
+  def own(links, nil, _index), do: links
+  def own(links, home, index), do: Reach.own(links, home, &{&1, Index.element(index, &1.to)})
+
+  @doc """
+  Where a link leads a chain in `home`: of a method that the entry of the
+  chain names, only to what serves this entry.
+  """
+  @spec served(Link.t(), Index.t(), SdmapReach.home()) :: [Aspects.step()]
+  def served(%Link{from: from} = link, index, {_, calls} = home) when is_map_key(calls, from),
+    do: link |> followed(index) |> Reach.serving(home)
+
+  def served(link, index, _home), do: followed(link, index)
+
+  # Where a link leads: to its element, and for a call marked
+  # `dispatch: true` to the methods it may reach instead (see
+  # `SdmapReach.Dispatch.followed/4`): those overriding the called method,
+  # directly or further down, and of those with code only the ones that
+  # the places of the call reach, where the index knows them.
+  defp followed(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, index) do
+    reached = Index.reaches(index, link.from, link.to)
+    below = Index.memo(index, {:below, link.to}, fn -> below(link.to, index) end)
+    code? = &code?(Index.element(index, &1))
+
+    link
+    |> SdmapReach.Dispatch.followed(reached, below, code?)
+    |> Enum.flat_map(&List.wrap(Index.element(index, &1)))
+    |> Enum.sort_by(&{&1.id != link.to, &1.key, &1.id})
+    |> Enum.map(&{link, &1, &1.id != link.to})
+  end
+
+  defp followed(link, index), do: [{link, Index.element(index, link.to), false}]
+
+  defp code?(%Element{attributes: attributes}), do: is_map(attributes["control_flow"])
+  defp code?(nil), do: false
+
+  defp below(id, index),
+    do: id |> overriders(index, MapSet.new([id])) |> MapSet.delete(id) |> MapSet.to_list()
+
+  defp overriders(id, index, seen) do
+    index
+    |> Index.overriders(id)
+    |> Enum.reduce(seen, fn from, seen ->
+      if MapSet.member?(seen, from),
+        do: seen,
+        else: overriders(from, index, MapSet.put(seen, from))
+    end)
+  end
+
+  @doc "The methods that use a contract, or one that leads to it (`SdmapReach.to/2`), with that."
+  @spec users(Element.t(), Index.t()) :: [{Element.t(), Element.t()}]
+  def users(contract, index) do
+    for c <- Reach.to(contract, reach(index)),
+        l <- Index.links(index, :in, c.id),
+        l.type in @effect_links,
+        m = Index.element(index, l.from),
+        m != nil and m.type == "function",
+        do: {m, c}
+  end
+
+  @doc """
+  Whether a method ends without waiting for what a link starts; only this
+  needs its control flow, read once.
+  """
+  @spec open?(Link.t(), Index.t()) :: boolean()
+  def open?(link, index) do
+    Concurrent.goes_on?(link) and
+      Concurrent.open?(
+        link,
+        Index.memo(index, {:concurrent, link.from}, fn ->
+          code = Index.element(%{index | brief: false}, link.from)
+          Concurrent.read(code.attributes["control_flow"])
+        end)
+      )
+  end
+
+  @doc """
+  How `SdmapCore.Query.Impact` reads the index (`t:SdmapCore.Query.Impact.access/0`).
+  """
+  @spec access(Index.t()) :: Impact.access()
+  def access(index) do
+    reach = reach(index)
+    aspects = memoized_aspects(index)
+    homes = Index.homes(index)
+
+    %{
+      element: &Index.element(index, &1),
+      home: &Reach.home(&1, homes),
+      behind: &Reach.behind(&1, &2, fn id -> Index.element(index, id) end, homes),
+      outgoing: &outgoing(&1, index, aspects, &2),
+      receivers: &receivers(&1, reach, aspects),
+      ends?: &Reach.ends?(&1, reach)
+    }
+  end
+
+  # What a method does (`t:SdmapCore.Query.Aspects.out/0`), each step with
+  # whether it is only possible, read in the order the index holds.
+  defp outgoing(method, index, aspects, home) do
+    index
+    |> Index.steps(method.id)
+    |> Aspects.out(Index.going_on(index, method.id), fn links ->
+      for link <- own(links, home, index),
+          link.type in ["calls", "intercepts"] or link.type in @effect_links,
+          steps = onward(link, method, index, aspects, home),
+          steps != [],
+          do: {link, steps}
+    end)
+  end
+
+  # What a method does along one of its links: the step, or for a
+  # dispatched call the steps, with the code that intercepts them (rule 7)
+  # and the callbacks of their data (rule 8).
+  defp onward(link, method, index, aspects, home) do
+    sure = sure(index, link, home)
+
+    steps =
+      case link.type do
+        "reads" -> [{link, Index.element(index, link.to), false}]
+        # Code at a step of the method (`Aspects.apart/3`).
+        "intercepts" -> [{link, Index.element(index, link.from), false}]
+        _ -> served(link, index, home)
+      end
+
+    if aspects.none?,
+      do:
+        for(
+          {l, target, dispatch} when target != nil <- steps,
+          do: plain(l, target, dispatch, sure)
+        ),
+      else: intercepted(steps, link, method, index, aspects, {sure, home})
+  end
+
+  defp plain(link, target, dispatch, sure) do
+    possible = dispatch and target.id not in sure
+    {link, target, possible or Aspects.runs(link) == :possible, []}
+  end
+
+  defp intercepted(steps, link, method, index, aspects, {sure, home}) do
+    found =
+      for {_link, target, dispatch} = step when target != nil <- steps,
+          do: {
+            Aspects.nested([step], method, aspects, &scoped(&1, index)),
+            dispatch and target.id not in sure
+          }
+
+    # What intercepts a target that is only possible is as sure as a call
+    # that passes it at every target.
+    everywhere =
+      if Enum.any?(found, fn {tree, possible} -> possible and intercepted?(tree) end),
+        do: link |> served(index, home) |> running() |> Aspects.everywhere(method, aspects),
+        else: MapSet.new()
+
+    Enum.flat_map(found, &likely(&1, everywhere))
+  end
+
+  defp likely({tree, possible}, everywhere) do
+    Aspects.likely(tree, fn link, target, _dispatch ->
+      link.attributes["handed"] == true or
+        (possible and not (link.type == "intercepts" and target.id in everywhere))
+    end)
+  end
+
+  defp intercepted?(tree), do: Enum.any?(tree, fn {l, _, _, _} -> l.type == "intercepts" end)
+
+  # Of the methods a call may run, those that can: a declaration without
+  # code stands for the others.
+  defp running(steps) do
+    case Enum.reject(steps, fn {_link, target, dispatch} -> not dispatch and not code?(target) end) do
+      [] -> steps
+      running -> running
+    end
+  end
+
+  # The methods that receive a contract, each with the code that
+  # intercepts it there (rule 7). Those that
+  # run while the sender waits come before the listeners that run later
+  # (`Impact.later/1`), as they run: what both do is found at the first.
+  defp receivers(contract, reach, aspects) do
+    contract
+    |> Reach.offerers(reach)
+    |> Enum.sort_by(fn {link, _method, possible} -> {possible, Impact.later(link) != nil} end)
+    |> Enum.map(fn {link, _method, possible} = receiver ->
+      {link,
+       [receiver]
+       |> Aspects.nested(contract, aspects, fn _id -> [] end)
+       |> Aspects.likely(fn l, code, _dispatch ->
+         if l.type != "intercepts" or code.type == "function", do: possible
+       end)}
+    end)
+    |> Enum.reject(fn {_link, steps} -> steps == [] end)
+  end
+
+  # The aspect access of the index, which resolves what intercepts an
+  # element once per question; without `intercepts` links in the map,
+  # nothing does.
+  defp memoized_aspects(index) do
+    access = Index.aspect_access(index)
+
+    resolve =
+      if Index.intercepts?(index),
+        do:
+          &Index.memo(index, {:aspects, &1}, fn -> SdmapSdk.Aspect.Index.resolve(access, &1) end),
+        else: fn _id -> [] end
+
+    index
+    |> aspect_access()
+    |> Map.merge(%{resolve: resolve, none?: not Index.intercepts?(index)})
+  end
+
+  @doc "How `SdmapCore.Query.Aspects` reads the index."
+  @spec aspect_access(Index.t()) :: Aspects.access()
+  def aspect_access(index),
+    do: index |> Index.aspect_access() |> Map.put(:object, &Index.object(index, &1, &2))
+
+  # The methods that a dispatched call reaches for sure, as far as the map
+  # proves it: the one it reaches alone, also for the entry of the chain,
+  # or those it runs for each bean that its method is entered on.
+  defp sure(index, %Link{type: "calls", attributes: %{"dispatch" => true}} = link, home) do
+    reached = Index.reaches(index, link.from, link.to) || []
+
+    named =
+      case home do
+        {_, calls} -> Map.get(calls, link.from, reached)
+        _ -> reached
+      end
+
+    case Enum.filter(reached, &(&1 in named)) do
+      [one] -> [one]
+      _ -> Index.certain(index, link.from, link.to)
+    end
+  end
+
+  defp sure(_index, _link, _home), do: []
+end

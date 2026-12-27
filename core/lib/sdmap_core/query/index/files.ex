@@ -487,6 +487,16 @@ defmodule SdmapCore.Query.Index.Files do
   @spec info_count(t()) :: non_neg_integer()
   def info_count(files), do: div(files.sizes.starts, 8)
 
+  @doc """
+  The index with the hash table and the ids in memory, for a question that
+  reads many rows: finding one takes many short reads of these two.
+  """
+  @spec found_faster(t()) :: t()
+  def found_faster(files) do
+    whole = for name <- [:hash, :ids], do: {name, read(files, name, 0, files.sizes[name])}
+    %{files | fds: Enum.into(whole, files.fds)}
+  end
+
   defp read(files, name, offset, size) do
     if offset + size > Map.fetch!(files.sizes, name), do: invalid("an offset past the end")
 
@@ -530,15 +540,8 @@ defmodule SdmapCore.Query.Index.Files do
   defp valid?({:object, _from, _to}, value), do: object?(value)
 
   defp valid?({kind, _id}, value)
-       when kind in [:overriders, :contract, :places, :represented, :reaching],
+       when kind in [:overriders, :contract, :places, :represented],
        do: ids?(value)
-
-  defp valid?({:set_off, _id}, value) do
-    is_list(value) and
-      Enum.all?(value, fn {id, gate} ->
-        is_binary(id) and (gate in [nil, :set_off] or link?(gate))
-      end)
-  end
 
   defp valid?({:going_on, _id}, value),
     do: match?({n, h} when is_integer(n) and is_boolean(h), value)
@@ -548,10 +551,19 @@ defmodule SdmapCore.Query.Index.Files do
       is_map(value) and
         Enum.all?(value, fn {key, links} -> is_binary(key) and Enum.all?(links, &link?/1) end)
 
+  defp valid?({:ways, _kind}, {starts, data}), do: is_binary(starts) and is_binary(data)
+  defp valid?({:effect, _n}, value), do: link?(value)
+
+  defp valid?({:nodes, _id}, {nodes, round, uses}),
+    do: is_list(nodes) and Enum.all?(nodes ++ round, &is_integer/1) and is_map(uses)
+
+  defp valid?({:trigger, _n}, {id, called, sure, possible}),
+    do: is_binary(id) and is_boolean(called) and ids?(sure) and ids?(possible)
+
   defp valid?(:intercepts, value), do: is_boolean(value)
   defp valid?(:containers, value), do: is_map(value)
   defp valid?(:homes, value), do: ids?(value)
-  defp valid?({:exposed, _id}, value), do: is_boolean(value)
+  defp valid?({:exposed, _id}, value), do: is_integer(value)
   defp valid?({:shadow, _id}, value), do: is_binary(value)
   defp valid?(:entry_links, value), do: is_list(value) and Enum.all?(value, &link?/1)
 

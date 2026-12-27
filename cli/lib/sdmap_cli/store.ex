@@ -21,6 +21,8 @@ defmodule SdmapCli.Store do
   """
   @spec answer(Path.t(), [module()], (QueryStore.t() -> result()), (-> result())) :: result()
   def answer(config_path, plugins, with_store, without) do
+    make_room()
+
     with {:ok, config} <- Config.load(config_path),
          {:ok, store} <- QueryStore.open(config, Plugins.new(plugins)) do
       case QueryStore.with_store(store, with_store) do
@@ -31,6 +33,16 @@ defmodule SdmapCli.Store do
       {:error, %SdmapSdk.Diagnostic{} = warning} -> warned(warning, without)
       _no_store -> without.()
     end
+  end
+
+  @doc """
+  Gives the process that answers a question 16 MB of memory at once: to grow
+  up to that step by step takes longer than most answers.
+  """
+  @spec make_room() :: :ok
+  def make_room do
+    Process.flag(:min_heap_size, 2_000_000)
+    :ok
   end
 
   defp warned(warning, without) do

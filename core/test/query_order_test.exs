@@ -464,8 +464,8 @@ defmodule SdmapCore.QueryOrderTest do
                   e.through && e.through.name, e.later, e.possible}
              ) == expected |> Enum.sort() |> Enum.map(&elem(&1, 1))
 
-      # The methods are those of the map, with their control flow.
-      assert Enum.all?(r.downstream, &(&1.via -- elements == []))
+      ids = fn elements -> Enum.map(elements, & &1.id) end
+      assert Enum.all?(r.downstream, &(ids.(&1.via) -- ids.(elements) == []))
 
       # Repeated: what the code right behind an event makes that stands
       # elsewhere, in the order of the code.

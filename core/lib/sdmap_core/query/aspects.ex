@@ -54,8 +54,9 @@ defmodule SdmapCore.Query.Aspects do
   How the index is read (`t:SdmapSdk.Aspect.Index.access/0`), with an
   optional `resolve` that stands for `SdmapSdk.Aspect.Index.resolve/2`,
   such as one that keeps what it resolved, `object`, which gives the
-  object that a method calls another on (`SdmapReach.Passing.find/2`), and
-  `round_calls`, which stands for `round_calls/2`.
+  object that a method calls another on (`SdmapReach.Passing.find/2`),
+  `round_calls`, which stands for `round_calls/2`, and `none?`, whether
+  nothing in the map intercepts a place.
   """
   @type access :: %{
           required(:element) => (String.t() -> Element.t() | nil),
@@ -64,7 +65,8 @@ defmodule SdmapCore.Query.Aspects do
           optional(:mapped_by) => (String.t() -> [String.t()]),
           optional(:resolve) => (String.t() -> [Link.t()]),
           optional(:object) => (String.t(), String.t() -> SdmapReach.Passing.at()),
-          optional(:round_calls) => (Element.t() -> %{String.t() => [Link.t()]})
+          optional(:round_calls) => (Element.t() -> %{String.t() => [Link.t()]}),
+          optional(:none?) => boolean()
         }
 
   @doc """

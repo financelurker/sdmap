@@ -337,7 +337,8 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   and given in full with their method and line under `conditions`.
   `--depth` (1 to 20, default 8) counts the links followed, calls
   included. If there is no path, standard output is empty and standard
-  error says so (`[no_path]`), and whether there is one the other way.
+  error says so (`[no_path]`), with the least `--depth` that one takes if
+  only the depth is too small, and whether there is one the other way.
 
   The text of `impact` and `path` has ANSI colors (section headings bold
   cyan, writes red, reads blue, requests and messages magenta, decisions

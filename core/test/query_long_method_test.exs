@@ -157,6 +157,124 @@ defmodule SdmapCore.QueryLongMethodTest do
     end
   end
 
+  # n loops, each with a check that leaves it, a write behind a decision and
+  # a check that throws.
+  defp loops(n) do
+    nodes =
+      Enum.flat_map(1..n, fn i ->
+        decide = &%{"kind" => "decision", "condition" => "#{&1}#{i}"}
+
+        [decide.("more"), decide.("left"), decide.("write"), {:write, i}, decide.("bad")] ++
+          [%{"kind" => "throw"}]
+      end)
+
+    edges =
+      Enum.flat_map(0..(n - 1), fn i ->
+        [more, left, write, call, bad, throw] = for j <- 1..6, do: 6 * i + j
+        next = 6 * i + 7
+
+        yes_no = fn from, yes, no ->
+          [Map.put(edge(from, yes), "guard", "true"), Map.put(edge(from, no), "guard", "false")]
+        end
+
+        yes_no.(more, left, next) ++
+          yes_no.(left, next, write) ++
+          yes_no.(write, call, bad) ++ [edge(call, bad)] ++ yes_no.(bad, throw, more)
+      end)
+
+    shop(nodes, [edge(0, 1) | edges])
+  end
+
+  test "a path through a method grows with its decisions and loops" do
+    [one, two] =
+      for n <- [60, 120] do
+        {_place, elements, links} = loops(n)
+        ask = fn -> Query.path(elements, links, "POST /orders", "t#{n}", []) end
+        {:ok, %{paths: [%{items: [_ | _]}], least: nil}} = ask.()
+
+        SdmapTest.CallCount.total(
+          [Query, Impact, Index, Flow, Dominators, Enum, Map, MapSet],
+          ask
+        )
+      end
+
+    assert two / one < 2.5
+  end
+
+  test "a path that needs more links says how many" do
+    {_place, elements, links} = shop([{:write, 1}], [edge(0, 1), edge(1, 2)])
+    ask = &Query.path(elements, links, &1, &2, depth: 1)
+    assert {:ok, %{paths: [], least: 3, reverse: false}} = ask.("POST /orders", "t1")
+    assert {:ok, %{paths: [], least: nil}} = ask.("t1", "POST /orders")
+  end
+
+  # What `Flow.decision/2` says of how a branch ends, with a search each.
+  defp ends(kinds, edges, final, d, guard) do
+    ways = Enum.map(edges, fn {f, t, _} -> {f, t} end)
+    on = Enum.reject(ways, fn {f, _} -> elem(kinds, f) == "throw" end)
+
+    [mine, others] =
+      for same <- [true, false], do: for({^d, t, g} <- edges, g != nil, g == guard == same, do: t)
+
+    reached = fn edges, from, avoid -> reached(edges, from -- [avoid, avoid], avoid, []) end
+    seen = reached.(ways, mine, d)
+    kinds = Enum.map(seen, &elem(kinds, &1))
+    shared = Enum.filter(reached.(on, others, d) -- [final], &(&1 in seen))
+
+    [again?, others_again?] = for from <- [mine, others], do: d in reached.(on, from, nil)
+
+    case {"throw" in kinds and "return" not in kinds, again?, others_again?, shared} do
+      {true, _, _, _} -> :throw
+      {_, false, true, []} -> :return
+      _ -> nil
+    end
+  end
+
+  defp reached(_edges, [], _avoid, seen), do: Enum.uniq(seen)
+
+  defp reached(edges, [x | rest], avoid, seen) do
+    next = for {^x, t} <- edges, x not in seen, t != avoid, do: t
+    reached(edges, next ++ rest, avoid, [x | seen])
+  end
+
+  property "how a branch ends is what a search from it finds" do
+    kinds = StreamData.member_of(~w(decision decision call throw return))
+
+    check all(
+            inner <- StreamData.list_of(kinds, min_length: 2, max_length: 12),
+            to <- StreamData.list_of(StreamData.integer(1..13), length: 24),
+            max_runs: 300
+          ) do
+      final = length(inner) + 1
+      kinds = List.to_tuple(["initial"] ++ inner ++ ["final"])
+
+      # Each node leads back or on; every way on leads to the final node.
+      edges =
+        inner
+        |> Enum.with_index(1)
+        |> Enum.flat_map(fn
+          {"decision", i} -> [{i, i + 1, "true"}, {i, min(Enum.at(to, i), final), "false"}]
+          {"throw", i} -> if rem(Enum.at(to, i), 3) == 0, do: [{i, i + 1, nil}], else: []
+          {"return", i} -> [{i, final, nil}]
+          {"call", i} -> [{i, i + 1, nil}]
+        end)
+
+      edges = [{0, 1, nil} | edges]
+      nodes = for i <- 0..final, do: %{"kind" => elem(kinds, i)}
+
+      flow = %{
+        "nodes" => nodes,
+        "edges" => for({f, t, g} <- edges, do: %{"from" => f, "to" => t, "guard" => g})
+      }
+
+      read = Flow.analyze(flow)
+
+      for {"decision", d} <- Enum.with_index(inner, 1),
+          {guard, found} <- Flow.decision(read, d).ends,
+          do: assert(found == ends(kinds, edges, final, d, guard))
+    end
+  end
+
   test "the effects of a call grow with the methods it may run and what intercepts them" do
     modules = [Query, Aspects, Impact, Index, SdmapReach.Interceptions, SdmapSdk.Aspect.Index]
 

@@ -353,17 +353,17 @@ defmodule SdmapCore.QueryImpactTest do
     assert [
              %{entry: %{name: "cart.checked-out"}, via: [%{name: "on(String)"}], self: false},
              %{entry: %{name: "POST /orders"}, via: [%{name: "place(String)"}], self: false}
-           ] = r.upstream
+           ] = r.upstream.items
   end
 
   test "an entry that is the element itself comes first, with whether code uses it" do
     {elements, links} = map()
     {:ok, r} = Query.impact(elements, links, "POST /orders", [])
-    assert [%{self: true, called: false}] = r.upstream
+    assert [%{self: true, called: false}] = r.upstream.items
     assert hd(flat(r.downstream)) == "writes audit_log via record(String)"
 
     {:ok, r} = Query.impact(elements, links, "orders.placed", [])
-    assert [%{self: true, called: true} | rest] = r.upstream
+    assert [%{self: true, called: true} | rest] = r.upstream.items
     assert Enum.map(rest, & &1.entry.name) == ["cart.checked-out", "POST /orders"]
     assert flat(r.downstream) == ["writes shipments via on(String)"]
   end
@@ -372,7 +372,7 @@ defmodule SdmapCore.QueryImpactTest do
     {elements, links} = map()
     {:ok, r} = Query.impact(elements, links, "shipments", [])
 
-    assert Enum.map(r.upstream, &{&1.entry.name, &1.called}) ==
+    assert Enum.map(r.upstream.items, &{&1.entry.name, &1.called}) ==
              [{"cart.checked-out", false}, {"orders.placed", true}, {"POST /orders", false}]
 
     {:ok, r} = Query.impact(elements, links, service_key(), [])
@@ -462,12 +462,12 @@ defmodule SdmapCore.QueryImpactTest do
       {:ok, r} = Query.impact(elements, links, ref, [])
       assert Enum.map(r.starts, & &1.name) == ["place(String)"]
       assert r.downstream == method.downstream
-      assert Enum.map(r.upstream, & &1.entry.name) == ["cart.checked-out", "POST /orders"]
+      assert Enum.map(r.upstream.items, & &1.entry.name) == ["cart.checked-out", "POST /orders"]
     end
 
     {:ok, r} = Query.impact(elements, links, "OrderRequest", [])
     assert Enum.map(r.starts, & &1.name) == ["POST /orders"]
-    assert [%{self: true, entry: %{name: "POST /orders"}}] = r.upstream
+    assert [%{self: true, entry: %{name: "POST /orders"}}] = r.upstream.items
     assert hd(flat(r.downstream)) == "writes audit_log via record(String)"
 
     {:ok, r} = Query.path(elements, links, "OrderRequest", "component:o.Service", [])
@@ -567,7 +567,7 @@ defmodule SdmapCore.QueryImpactTest do
       assert p.paths != [], "no path to #{e.element.name}"
     end
 
-    for t <- r.upstream do
+    for t <- r.upstream.items do
       {:ok, p} = Query.path(elements, links, t.entry.key, service_key(), [])
       assert p.paths != [], "no path from #{t.entry.name}"
     end

@@ -33,13 +33,13 @@ defmodule SdmapCliDataFlowTest do
     names = Map.new(elements, &{&1.id, &1.name})
     data = for %{type: "dataset"} = e <- elements, do: e.id
     index = Query.Index.new(elements, links)
-    entries = for e <- elements, Query.Index.exposed?(index, e.id), do: e.id
+    entries = for e <- elements, Query.Index.exposed(index, e.id) != nil, do: e.id
     impact = fn id -> index |> Query.impact([], id, []) |> elem(1) end
 
     effects =
       for e <- entries, x <- impact.(e).downstream, x.element.id in data, do: {e, x.element.id}
 
-    triggers = for d <- data, t <- impact.(d).upstream, do: {t.entry.id, d}
+    triggers = for d <- data, t <- impact.(d).upstream.items, do: {t.entry.id, d}
     Query.Index.delete(index)
 
     targets = SdmapReach.CallTargets.find(elements, links)

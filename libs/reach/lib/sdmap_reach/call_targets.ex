@@ -35,17 +35,31 @@ defmodule SdmapReach.CallTargets do
   def find(elements, links) do
     index = Dispatch.index(elements, links, Dispatch.implementations(elements, links))
     reached = Dispatch.reached(index, elements)
+
+    variants =
+      Map.new(Dispatch.variants(index), fn {id, classes} -> {id, Enum.map(classes, & &1.id)} end)
+
+    targets = of(reached, Dispatch.certain(index, links), Passing.find(index, links), %{})
+    %{targets | index: Dispatch.pack(index), variants: variants}
+  end
+
+  @doc """
+  What `reached/1`, `certain/1` and `passing/1` gave, for `steps/4`;
+  `implementations` has, by the id of a method, the ids of those that
+  override or implement it, directly or further down.
+  """
+  @spec of(map(), map(), Passing.t(), %{String.t() => [String.t()]}) :: t()
+  def of(reached, certain, passing, implementations) do
     methods = reached |> Map.values() |> Enum.uniq() |> Enum.sort() |> Enum.with_index()
     numbers = Map.new(methods)
 
     %__MODULE__{
-      index: Dispatch.pack(index),
+      index: %{implementations: implementations},
       calls: Map.new(reached, fn {call, ids} -> {call, numbers[ids]} end),
       methods: Map.new(methods, fn {ids, n} -> {n, ids} end),
-      certain: Dispatch.certain(index, links),
-      variants:
-        Map.new(Dispatch.variants(index), fn {id, classes} -> {id, Enum.map(classes, & &1.id)} end),
-      passing: Passing.find(index, links)
+      certain: certain,
+      variants: %{},
+      passing: passing
     }
   end
 

@@ -144,7 +144,7 @@ defmodule SdmapCore.QueryAspectsTest do
 
     triggers = fn m ->
       {:ok, r} = both(m, &Query.impact(&1, &2, audited, []))
-      for t <- r.upstream, do: {t.entry.name, Enum.map(t.via, fn m -> m.name end)}
+      for t <- r.upstream.items, do: {t.entry.name, Enum.map(t.via, fn m -> m.name end)}
     end
 
     assert triggers.(m) == [{"POST /orders", ["handle()"]}]
@@ -692,7 +692,7 @@ defmodule SdmapCore.QueryAspectsTest do
     assert effects(m, "POST /orders") == %{"o.Placed" => false, "audit_log" => false}
 
     {:ok, r} = both(m, &Query.impact(&1, &2, "audit_log", []))
-    via = for t <- r.upstream, t.entry.id == event.id, do: Enum.map(t.via, & &1.name)
+    via = for t <- r.upstream.items, t.entry.id == event.id, do: Enum.map(t.via, & &1.name)
     assert via in [[], [["audit()", "check()"]], [["check()", "audit()"]]]
   end
 
@@ -834,7 +834,7 @@ defmodule SdmapCore.QueryAspectsTest do
   test "the code that intercepts is set off by the entries of its places" do
     m = map()
     {:ok, r} = both(m, &Query.impact(&1, &2, "o.AuditAspect#audit()V", []))
-    assert [%{entry: %{name: "POST /orders"}}] = r.upstream
+    assert [%{entry: %{name: "POST /orders"}}] = r.upstream.items
   end
 
   test "a path leads through the code that intercepts" do
@@ -1043,7 +1043,7 @@ defmodule SdmapCore.QueryAspectsTest do
     test "is found from what sets it off, and on the way" do
       m = advised("after_throwing")
       {:ok, r} = both(m, &Query.impact(&1, &2, "first", []))
-      assert "GET /x" in Enum.map(r.upstream, & &1.entry.name)
+      assert "GET /x" in Enum.map(r.upstream.items, & &1.entry.name)
     end
 
     test "stands round it in the chain" do

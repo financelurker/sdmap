@@ -38,13 +38,6 @@ defmodule SdmapReach.Interceptions do
   """
   @type gate :: Link.t() | nil
 
-  @typedoc """
-  A method or contract that sets code off, by its id, with the gate for its
-  callers, or `:set_off` where the method does so because it intercepts a
-  place itself, not where it is called.
-  """
-  @type origin :: {String.t(), gate() | :set_off}
-
   @typedoc "An `intercepts` link with what intercepts the code it runs, from the outside in."
   @type nested :: {Link.t(), [nested()]}
 
@@ -122,17 +115,6 @@ defmodule SdmapReach.Interceptions do
       else: link
   end
 
-  @doc """
-  What sets off each method that intercepts places, by its id; sorted.
-  """
-  @spec find(%{String.t() => Element.t()}, [Link.t()]) :: %{String.t() => [origin()]}
-  def find(by_id, links) do
-    for({code, id, gate, _callees} <- all(by_id, links), do: {code, {id, gate}})
-    |> Enum.uniq()
-    |> Enum.sort()
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-  end
-
   @typedoc """
   `outer`: by the id of a method, its gates and the code behind each;
   `within`: by the id of a method, the code that runs in it, by the key of the
@@ -145,7 +127,7 @@ defmodule SdmapReach.Interceptions do
           entered: %{String.t() => [String.t()]}
         }
 
-  @doc "The same as `find/2` gives, by what sets the code off."
+  @doc "What sets off the methods that intercept places, by what does; sorted."
   @spec places(%{String.t() => Element.t()}, [Link.t()]) :: places()
   def places(by_id, links) do
     {entered, methods} =
@@ -186,7 +168,8 @@ defmodule SdmapReach.Interceptions do
   def passes?(gate, at, caller_class, callee_class),
     do: Passing.passes(gate, at, caller_class, callee_class) != :no
 
-  # The code, what sets it off, its gate, and within a method the keys of
+  # The code, what sets it off, its gate (`:set_off` where that does so because
+  # it intercepts a place itself, not where it is called), and within a method the keys of
   # the methods round whose calls it runs (nil: whatever the method calls).
   defp all(by_id, links) do
     intercepts =
