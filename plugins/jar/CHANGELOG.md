@@ -293,7 +293,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Optional` with a value, `computeIfPresent` on an empty map, a step put
   into a map under a key that is never read, a task that is cancelled or
   comes after `shutdown()`, a stream that nothing ends, or a list whose
-  size alone is read.
+  size alone is read. A callback on a future in a private field that no code
+  completes or gives away does not run. In a package whose code looks up
+  fields by reflection, no field counts as unread or as never completed.
 - Calls that were missing are linked: on a field that a class below hides
   with one of the same name (`((Base) order).port.run()`), the static
   initializer of a class of which the code only sets a static field

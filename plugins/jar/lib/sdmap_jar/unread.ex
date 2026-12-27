@@ -12,28 +12,41 @@ defmodule SdmapJar.Unread do
   write must be a new one of the JDK that the method uses for nothing
   else, so that no other code has it.
 
+  A private field may also hold futures that never have a result
+  (`pending`): each write is a new one that the method uses for nothing
+  else, and all that the class does with the field is to read the future or
+  to add callbacks to it.
+
   In doubt a field counts as read: if a class of its package has a method
-  whose control flow is cut, or if a method reads a field of that name
-  through another class.
+  whose control flow is cut or that looks up fields by reflection, or if a
+  method reads a field of that name through another class.
   """
+
+  alias SdmapJavaArchive.Later
 
   # Calls that put something in a collection, and give nothing of it back.
   @adders ~w(add addAll addFirst addLast offer push put putAll putIfAbsent set)
 
+  # Calls that give access to fields by their names.
+  @lookups ~w(java.lang.Class#getDeclaredField java.lang.invoke.MethodHandles$Lookup#findVarHandle
+              java.lang.invoke.MethodHandles$Lookup#findStaticVarHandle)
+
   @typedoc """
-  The fields, by class and name, that no code reads (`unread`), and those of
-  them whose collection no other code has (`own`).
+  The fields, by class and name, that no code reads (`unread`), those of
+  them whose collection no other code has (`own`), and those whose future
+  no code gives a result (`pending`).
   """
   @type t :: %{
           unread: MapSet.t({String.t(), String.t()}),
-          own: MapSet.t({String.t(), String.t()})
+          own: MapSet.t({String.t(), String.t()}),
+          pending: MapSet.t({String.t(), String.t()})
         }
 
   @doc "Names of the methods that add to a collection."
   @spec adders() :: [String.t()]
   def adders, do: @adders
 
-  @doc "The unread fields of the classes, in one pass over their methods."
+  @doc "These fields of the classes, in one pass over their methods."
   @spec read([map()]) :: t()
   def read(classes) do
     facts =
@@ -43,7 +56,7 @@ defmodule SdmapJar.Unread do
           into: MapSet.new(),
           do: fact
 
-    declared = for class <- classes, f <- class.fields, do: {{class.name, f.name}, hidden?(f)}
+    declared = for class <- classes, f <- class.fields, do: {{class.name, f.name}, f}
     known = Map.new(declared)
 
     # Through a class that does not declare it, any field of that name.
@@ -57,14 +70,24 @@ defmodule SdmapJar.Unread do
     end
 
     unread =
-      for {{class, _} = field, true} <- declared,
+      for {{class, _} = field, f} <- declared,
+          hidden?(f),
           none?.(:read, field),
+          {:cut, package(class)} not in facts,
+          do: field
+
+    pending =
+      for {{class, _} = field, f} <- declared,
+          hidden?(f) and "private" in f.access,
+          {:future, field} in facts,
+          none?.(:used, field),
           {:cut, package(class)} not in facts,
           do: field
 
     %{
       unread: MapSet.new(unread),
-      own: unread |> Enum.filter(&none?.(:shared, &1)) |> MapSet.new()
+      own: unread |> Enum.filter(&none?.(:shared, &1)) |> MapSet.new(),
+      pending: MapSet.new(pending)
     }
   end
 
@@ -94,11 +117,18 @@ defmodule SdmapJar.Unread do
   defp facts(_class, %{control_flow: nil}), do: []
   defp facts(class, %{control_flow: %{"truncated" => true}}), do: [{:cut, package(class)}]
 
-  defp facts(_class, %{control_flow: %{"nodes" => nodes}}) do
+  defp facts(class, %{control_flow: %{"nodes" => nodes}}) do
+    if Enum.any?(nodes, &lookup?/1), do: [{:cut, package(class)}], else: facts(nodes)
+  end
+
+  defp facts(nodes) do
     reads = for %{"kind" => "read"} = n <- nodes, do: {n["class"], n["field"]}
     writes = for %{"kind" => "write"} = n <- nodes, do: n
     if reads == [] and writes == [], do: [], else: facts(nodes, reads, writes)
   end
+
+  defp lookup?(%{"method" => key}) when is_binary(key), do: String.starts_with?(key, @lookups)
+  defp lookup?(_node), do: false
 
   defp facts(nodes, reads, writes) do
     used = Enum.frequencies(for n <- nodes, i <- given(n), do: i)
@@ -119,8 +149,57 @@ defmodule SdmapJar.Unread do
         n <- writes,
         not fresh?(n["value"], nodes, used),
         do: {:shared, {n["class"], n["field"]}}
-      )
+      ) ++ futures(nodes, names, reads, writes, used)
   end
+
+  # The fields that get a future without a result (`:future`), and those
+  # that the method uses for more than to read one or to add callbacks.
+  defp futures(nodes, names, reads, writes, used) do
+    {asked, given} =
+      nodes
+      |> Tuple.to_list()
+      |> Enum.flat_map(&uses/1)
+      |> Enum.split_with(&match?({:asked, _}, &1))
+
+    asked = Enum.frequencies(asked)
+    given = MapSet.new(given)
+
+    for(
+      {_, name} = field <- reads,
+      asked[{:asked, name}] != names[name] or name in given,
+      do: {:used, field}
+    ) ++
+      for n <- writes, field = {n["class"], n["field"]} do
+        if future?(n["value"], nodes, used), do: {:future, field}, else: {:used, field}
+      end
+  end
+
+  # The names of the fields that a node gets: `asked` those of futures that
+  # it gives no result.
+  defp uses(node) do
+    {asked, on} =
+      with %{"method" => "java.util.concurrent.Complet" <> _ = key, "on" => %{"field" => name}} <-
+             node,
+           true <- node["lambda"] != true and Later.resultless?(key) do
+        {[{:asked, name}], nil}
+      else
+        _ -> {[], node["on"]}
+      end
+
+    asked ++ fields([on, node["from"], node["value"]])
+  end
+
+  defp fields(values) when is_list(values), do: Enum.flat_map(values, &fields/1)
+  defp fields(%{"field" => name} = value), do: [name | fields(value["of"])]
+  defp fields(%{"one_of" => values}), do: fields(values)
+  defp fields(%{"computed" => values}), do: fields(values)
+  defp fields(%{"of" => value}), do: fields(value)
+  defp fields(_value), do: []
+
+  defp future?(%{"node" => i}, nodes, used),
+    do: nodes |> elem(i) |> Later.open?() and used[i] == 1
+
+  defp future?(_value, _nodes, _used), do: false
 
   # A new collection of the JDK that nothing else in the method gets.
   defp fresh?(%{"node" => i}, nodes, used),

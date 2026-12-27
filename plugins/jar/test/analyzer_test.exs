@@ -1308,6 +1308,10 @@ defmodule SdmapJar.AnalyzerTest do
     test "a callback of a future that never has a result does not run" do
       assert later("open") == [:never, :never]
       assert later("openFromMethod") == [:never]
+      assert later("openField") == [:never, :never]
+      assert later("doneField") == [false]
+      # Reflection may complete it.
+      assert {_, [false]} = lambdas_of("open", "io.sdmap.handed.mirror.Mirrored#")
       assert later("failed") == [:never, true]
       assert later("completed") == [false]
       assert later("completedElsewhere") == [false]
