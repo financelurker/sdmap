@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `maps` links mark the key of a class, whether it is generated, and its
   version field, and name the text stored for each constant of an enum mapped
   with `@Enumerated(STRING)`, from annotations and XML mapping files.
+- `maps` links say which fields a save writes only to a new record or only to
+  one that exists, or never (`written_on`), from `insertable` and `updatable` of a
+  column, `@Immutable`, and `insert`, `update` and `mutable` of Hibernate's
+  mapping files.
 - `own_delete` of an entity: a delete may leave its row where it is, by
   `@SQLDelete`, `@SoftDelete` or `<sql-delete>` in an XML mapping file.
 - `shape` on tables, for viewers.

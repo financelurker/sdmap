@@ -8,6 +8,14 @@ defmodule SdmapSpecTest do
 
   defp example(kind), do: @examples |> Path.join("#{kind}.json") |> File.read!() |> JSON.decode!()
 
+  # The errors of a map at a place or below it.
+  defp errors(map, at) do
+    case SdmapSpec.validate(:map, map) do
+      :ok -> []
+      {:error, errors} -> for {place, _} = e <- errors, String.starts_with?(place, at), do: e
+    end
+  end
+
   test "the schemas are drafts 2020-12 of spec version 0.1.0" do
     for kind <- SdmapSpec.kinds() do
       schema = SdmapSpec.schema(kind)
@@ -535,6 +543,65 @@ defmodule SdmapSpecTest do
       assert with_beans.("calls", ["b", "a"]) == []
     end
 
+    test "check what entries do to stored data" do
+      %{"elements" => [first | elements], "links" => [link | links]} = map = example(:map)
+      entry = first["id"]
+
+      usage = fn usage ->
+        dataset = %{first | "type" => "dataset", "attributes" => %{"usage" => usage}}
+        errors(%{map | "elements" => [dataset | elements]}, "/elements/0/attributes/usage")
+      end
+
+      paid = %{"static" => "shop.Status#PAID"}
+      any = %{"any" => true, "except" => [paid]}
+
+      why = %{
+        "runs" => "possible",
+        "reason" => "loop",
+        "at" => %{"function" => entry, "line" => 3}
+      }
+
+      read = %{"entry" => entry, "operations" => ["read"]}
+      change = %{"entry" => entry, "from" => any, "to" => paid}
+      need = %{"entry" => entry, "not_in" => [paid]}
+      open = %{"entry" => entry, "sets" => [%{"unknown" => true}, paid], "reason" => "unsaved"}
+      field = &%{"accesses" => [read], "fields" => [Map.put(&1, "field", "status")]}
+
+      for good <- [
+            %{"accesses" => [read, Map.merge(%{read | "operations" => []}, why)]},
+            field.(%{"changes" => [change, Map.merge(change, why)]}),
+            field.(%{"changes" => [%{change | "from" => %{"absent" => true}}]}),
+            field.(%{"changes" => [%{change | "from" => paid, "to" => %{"absent" => true}}]}),
+            field.(%{"needs" => [need], "open" => [open]})
+          ],
+          do: assert(usage.(good) == [])
+
+      for wrong <- [
+            %{},
+            %{"accesses" => []},
+            %{"accesses" => [%{read | "operations" => ["drop"]}]},
+            %{"accesses" => [Map.put(read, "reason", "whatever")]},
+            field.(%{"changes" => [%{change | "from" => %{"unknown" => true}}]}),
+            field.(%{"changes" => [%{change | "to" => any}]}),
+            field.(%{"needs" => [Map.put(need, "in", [paid])]}),
+            field.(%{"open" => [Map.delete(open, "reason")]})
+          ],
+          do: assert([_ | _] = usage.(wrong))
+
+      after_ = fn type, needs ->
+        link = %{link | "type" => type, "attributes" => %{"runs_after" => needs}}
+        errors(%{map | "links" => [link | links]}, "/links/0/attributes/runs_after")
+      end
+
+      need = %{"dataset" => entry, "field" => "status", "in" => [paid]}
+
+      for type <- ~w(exposes listens handles offers) do
+        assert after_.(type, [%{"dataset" => entry}, need]) == []
+        assert [_ | _] = after_.(type, [])
+        assert [_ | _] = after_.(type, [Map.delete(need, "dataset")])
+      end
+    end
+
     test "check the graph data of datasets" do
       map = example(:map)
       contract = SdmapSpec.Contract.attribute("data", "neo4j", "a:b", "(:Movie)")
@@ -603,6 +670,11 @@ defmodule SdmapSpecTest do
       marks = %{"key" => true, "generated" => true, "version" => true, "values" => [stored]}
       marked = &%{"fields" => [Map.merge(column.("id", "id"), &1)]}
       assert errors.("maps", marked.(marks)) == []
+
+      for on <- [[], ["create"], ["update"]],
+          do: assert(errors.("maps", marked.(%{"written_on" => on})) == [])
+
+      assert [_ | _] = errors.("maps", marked.(%{"written_on" => ["delete"]}))
       assert [_ | _] = errors.("maps", marked.(%{"key" => false}))
       assert [_ | _] = errors.("maps", marked.(%{"values" => [%{"stored" => "NEW"}]}))
 

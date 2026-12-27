@@ -298,6 +298,50 @@ defmodule SdmapJpa.AnalyzerTest do
     assert fields_with.(constants.(for i <- 1..33, do: "C#{i}"))["status"] == %{}
   end
 
+  test "says which operations write a column, if not each save does" do
+    ann = &%{"type" => "jakarta.persistence." <> &1, "values" => &2}
+    column = &ann.("Column", &1)
+    field = &%{"name" => &1, "type" => "int", "access" => [], "annotations" => [&2]}
+    immutable = %{"type" => "org.hibernate.annotations.Immutable", "values" => %{}}
+
+    fields = [
+      field.("made", column.(%{"updatable" => false})),
+      field.("sum", column.(%{"insertable" => false, "updatable" => false})),
+      field.("later", column.(%{"insertable" => false})),
+      field.("renamed", column.(%{})),
+      field.("plain", column.(%{"updatable" => true}))
+    ]
+
+    override =
+      ann.("AttributeOverride", %{
+        "name" => "renamed",
+        "column" => column.(%{"name" => "other", "updatable" => false})
+      })
+
+    written_on = fn annotations ->
+      input = input()
+      order = Enum.find(input.elements, &(&1.key == "io.sdmap.shop.order.PurchaseOrder"))
+
+      changed =
+        order
+        |> put_in([Access.key!(:attributes), "fields"], fields)
+        |> update_in([Access.key!(:attributes), "annotations"], &(&1 ++ annotations))
+
+      c = analyze(%{input | elements: [changed | List.delete(input.elements, order)]})
+      [link] = for l <- c.links, l.type == "maps", l.from == order.id, do: l
+      Map.new(link.attributes["fields"], &{&1["field"], &1["written_on"]})
+    end
+
+    on = %{"made" => ["create"], "sum" => [], "later" => ["update"], "plain" => nil}
+    assert written_on.([]) == Map.put(on, "renamed", nil)
+    assert written_on.([override]) == Map.put(on, "renamed", ["create"])
+
+    # Changes of the objects of an immutable entity are ignored.
+    assert written_on.([immutable]) ==
+             Map.new(on, fn {f, by} -> {f, (by || ["create"]) -- ["update"]} end)
+             |> Map.put("renamed", ["create"])
+  end
+
   test "applies to an artifact with an entity or a JPA library, whose XML may map entities" do
     assert Analyzer.applies?(input())
     plain = Enum.reject(shop_elements(), &(&1.type == "unit"))

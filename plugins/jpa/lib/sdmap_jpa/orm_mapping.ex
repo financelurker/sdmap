@@ -383,7 +383,13 @@ defmodule SdmapJpa.OrmMapping do
   defp column_values(element) do
     case SdmapXml.children(element, "column") do
       [c | _] ->
-        ann("Column", %{"name" => text(c.attrs["name"]), "table" => text(c.attrs["table"])})
+        ann(
+          "Column",
+          Map.merge(written_on(c.attrs, "insertable", "updatable"), %{
+            "name" => text(c.attrs["name"]),
+            "table" => text(c.attrs["table"])
+          })
+        )
 
       [] ->
         ann("Column", %{})
@@ -542,7 +548,15 @@ defmodule SdmapJpa.OrmMapping do
 
   defp columns(element, tag) do
     for c <- SdmapXml.children(element, tag),
-        do: ann("JoinColumn", %{"name" => text(c.attrs["name"])})
+        do:
+          ann(
+            "JoinColumn",
+            Map.put(
+              written_on(c.attrs, "insertable", "updatable"),
+              "name",
+              text(c.attrs["name"])
+            )
+          )
   end
 
   @doc """
@@ -554,6 +568,15 @@ defmodule SdmapJpa.OrmMapping do
     for {tag, simple} <- [{"sql-delete", "SQLDelete"}, {"soft-delete", "SoftDelete"}],
         SdmapXml.children(element, tag) != [],
         do: %{"type" => "org.hibernate.annotations." <> simple, "values" => %{}}
+  end
+
+  @doc "What a column of a mapping file says of whether a save writes it."
+  @spec written_on(map(), String.t(), String.t()) :: map()
+  def written_on(attrs, insertable, updatable) do
+    for {name, attribute} <- [{"insertable", insertable}, {"updatable", updatable}],
+        String.trim(attrs[attribute] || "") == "false",
+        into: %{},
+        do: {name, false}
   end
 
   ## Overlay

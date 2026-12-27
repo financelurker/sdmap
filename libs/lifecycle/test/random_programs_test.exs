@@ -1,0 +1,255 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapLifecycle.RandomProgramsTest do
+  # Random programs, played through from every state of the record and with
+  # every answer that the map does not tell, against what the map says.
+  use ExUnit.Case, async: true
+  use ExUnitProperties
+
+  alias SdmapLifecycle.TestMap
+
+  @statuses ~w(NEW PAID SHIPPED)
+
+  property "every run of a program is one that the map tells" do
+    on = member_of([nil, nil, ["create"], ["update"], []])
+
+    check all(program <- program(), on <- on, max_runs: 1_500) do
+      {usage, needs} = TestMap.usage(program, status: if(on, do: %{"written_on" => on}))
+      runs = for start <- [:absent | @statuses], run <- runs(program, start, on), do: {start, run}
+
+      for {start, run} <- runs, do: assert_told(start, run, usage || %{}, needs)
+      if usage, do: assert_sure(runs, usage)
+    end
+  end
+
+  property "the order of the map does not matter" do
+    check all(program <- program(), seed <- integer(), max_runs: 50) do
+      shuffled = fn list -> Enum.sort_by(list, &:erlang.phash2({seed, &1})) end
+      assert TestMap.usage(program, order: shuffled) == TestMap.usage(program)
+    end
+  end
+
+  # ---- What the map says of a run ----
+
+  defp assert_told(start, run, usage, needs) do
+    for kind <- run.did do
+      assert Enum.any?(usage["accesses"], &(&1["operations"] == [] or kind in &1["operations"])),
+             "#{kind} is missing"
+    end
+
+    if run.ends == :returned do
+      for need <- needs, do: assert(fits?(need, start), "#{start} is no value it runs after")
+      if run.record != start, do: assert(changes?(usage, start, run.record), inspect(run))
+    end
+  end
+
+  defp fits?(_need, :absent), do: false
+  defp fits?(%{"in" => values}, start), do: TestMap.constant(start) in values
+  defp fits?(%{"not_in" => values}, start), do: TestMap.constant(start) not in values
+  defp fits?(_need, _start), do: true
+
+  defp changes?(usage, from, to) do
+    fields = usage["fields"] || []
+    changes = Enum.flat_map(fields, &(&1["changes"] || []))
+    opens = Enum.flat_map(fields, &(&1["open"] || []))
+
+    Enum.any?(changes, &(from?(&1["from"], from) and to?(&1["to"], to))) or
+      Enum.any?(opens, &open?(&1, to)) or (to == :absent and possible?(usage, "delete"))
+  end
+
+  defp open?(open, to), do: to == :absent or Enum.any?(open["sets"] || [], &to?(&1, to))
+
+  defp possible?(usage, kind),
+    do: Enum.any?(usage["accesses"], &(kind in &1["operations"] and &1["runs"] == "possible"))
+
+  defp from?(%{"any" => true} = any, from),
+    do: from != :absent and TestMap.constant(from) not in (any["except"] || [])
+
+  defp from?(%{"absent" => true}, from), do: from == :absent
+  defp from?(value, from), do: from != :absent and value == TestMap.constant(from)
+
+  defp to?(%{"unknown" => true}, _to), do: true
+  defp to?(%{"absent" => true}, to), do: to == :absent
+  defp to?(value, to), do: to != :absent and value == TestMap.constant(to)
+
+  # What is not said to be only possible holds for every run that returns.
+  defp assert_sure(runs, usage) do
+    returned = for {start, %{ends: :returned} = run} <- runs, do: {start, run}
+
+    for %{"operations" => kinds} = access <- usage["accesses"], access["runs"] == nil do
+      assert Enum.all?(returned, fn {_, run} -> Enum.any?(kinds, &(&1 in run.did)) end),
+             "#{inspect(kinds)} is not sure"
+    end
+
+    for field <- usage["fields"] || [],
+        %{"from" => from, "to" => to} = change <- field["changes"] || [],
+        change["runs"] == nil,
+        start <- [:absent | @statuses],
+        from?(from, start) do
+      ends = for {^start, run} <- returned, do: run.record
+      assert from["any"] == nil or ends != [], "does not run from #{start}"
+      assert Enum.all?(ends, &to?(to, &1)), "#{start} does not always become #{inspect(to)}"
+    end
+  end
+
+  # ---- Programs ----
+
+  defp program do
+    before = [[], [], [{:merge, :b}], [{:call, :help, :b}], [{:loop, [{:save, :b}]}]]
+
+    gen all(
+          before <- member_of(before),
+          main <- steps([:a, :b], [:help], 3),
+          help <- steps([:given], [], 2)
+        ) do
+      # Each object is there from the start, whatever the steps do with it.
+      %{main: [{:make, :b, "NEW"}] ++ before ++ [{:find, :a} | main], help: help}
+    end
+  end
+
+  defp steps(vars, functions, depth) do
+    v = member_of(vars)
+    status = member_of(@statuses)
+
+    simple = [
+      {3, tuple({constant(:set), v, status})},
+      {3, tuple({constant(:save), v})},
+      {1, tuple({constant(:merge), v})},
+      {1, tuple({constant(:delete), v})},
+      {1, constant(:delete_id)},
+      {1, member_of([:throw, :return])}
+    ]
+
+    finds = if :a in vars, do: [{1, tuple({constant(:find), v})}], else: []
+    calls = for f <- functions, do: {3, tuple({constant(:call), constant(f), v})}
+
+    nested =
+      if depth > 0 do
+        inner = steps(vars, functions, depth - 1)
+        tested = member_of([["NEW"], ["PAID"], ["SHIPPED"], ["NEW", "PAID"]])
+
+        [
+          {4, tuple({constant(:if), v, member_of([:in, :not_in]), tested, inner, inner})},
+          {1, tuple({constant(:hidden), inner, inner})},
+          {1, tuple({constant(:loop), inner})}
+        ]
+      else
+        []
+      end
+
+    list_of(frequency(simple ++ finds ++ calls ++ nested), max_length: 4)
+  end
+
+  # ---- Playing them ----
+
+  # All runs from a state of the record, with the objects of one session or not.
+  # `on` tells which operations write the status, nil for both.
+  defp runs(program, start, on) do
+    for session? <- [true, false],
+        run <- play(program.main, world(start, session?, on), program),
+        uniq: true do
+      %{
+        record: run.record,
+        did: run.did,
+        ends: if(run.ends == :thrown, do: :thrown, else: :returned)
+      }
+    end
+  end
+
+  defp world(start, session?, on),
+    do: %{
+      record: start,
+      objects: %{},
+      vars: %{},
+      did: [],
+      ends: nil,
+      loaded: nil,
+      session?: session?,
+      on: on || ["create", "update"]
+    }
+
+  # Step by step from all worlds at once, so that equal ones are played once.
+  defp play(steps, world, program) do
+    Enum.reduce(steps, [world], fn step, worlds ->
+      worlds |> Enum.flat_map(&play_on(&1, step, program)) |> Enum.uniq()
+    end)
+  end
+
+  defp play_on(%{ends: nil} = world, step, program) do
+    # Names given in a branch or loop end with it.
+    for next <- play_step(step, world, program),
+        do: if(elem_of(step) in [:find, :make], do: next, else: %{next | vars: world.vars})
+  end
+
+  defp play_on(world, _step, _program), do: [world]
+
+  defp elem_of(step), do: if(is_tuple(step), do: elem(step, 0))
+
+  defp play_step({:find, v}, world, _program) do
+    world = did(world, "read")
+
+    cond do
+      world.record == :absent -> [%{world | ends: :thrown}]
+      world.session? and world.loaded != nil -> [put_in(world.vars[v], world.loaded)]
+      true -> [object(world, v, world.record, &%{&1 | loaded: &2})]
+    end
+  end
+
+  defp play_step({:make, v, status}, world, _program),
+    do: [object(world, v, status, fn world, _ -> world end)]
+
+  defp play_step({:set, v, status}, world, _program),
+    do: [put_in(world.objects[world.vars[v]], status)]
+
+  defp play_step({save, v}, world, _program) when save in [:save, :merge] do
+    kind = if world.record == :absent, do: "create", else: "update"
+
+    record =
+      cond do
+        kind in world.on -> world.objects[world.vars[v]]
+        kind == "create" -> :whatever_the_table_gives
+        true -> world.record
+      end
+
+    [%{did(world, kind) | record: record}]
+  end
+
+  defp play_step({:delete, _v}, world, _program), do: [%{did(world, "delete") | record: :absent}]
+  defp play_step(:delete_id, world, _program), do: [%{did(world, "delete") | record: :absent}]
+  defp play_step(:throw, world, _program), do: [%{world | ends: :thrown}]
+  defp play_step(:return, world, _program), do: [%{world | ends: :returned}]
+
+  defp play_step({:if, v, how, statuses, yes, no}, world, program) do
+    taken = world.objects[world.vars[v]] in statuses == (how == :in)
+    play(if(taken, do: yes, else: no), world, program)
+  end
+
+  defp play_step({:hidden, yes, no}, world, program),
+    do: play(yes, world, program) ++ play(no, world, program)
+
+  # None, one or two times: more do nothing new to one record.
+  defp play_step({:loop, steps}, world, program) do
+    once = play(steps, world, program)
+    twice = for w <- once, w.ends == nil, done <- play(steps, w, program), do: done
+    Enum.uniq([world | once] ++ twice)
+  end
+
+  defp play_step({:call, function, v}, world, program) do
+    inner = %{world | vars: %{given: world.vars[v]}}
+
+    for done <- play(program[function], inner, program),
+        do: %{done | ends: if(done.ends == :thrown, do: :thrown)}
+  end
+
+  defp did(world, kind), do: %{world | did: Enum.uniq([kind | world.did])}
+
+  defp object(world, v, status, loaded) do
+    ref = map_size(world.objects)
+
+    loaded.(
+      %{world | objects: Map.put(world.objects, ref, status), vars: Map.put(world.vars, v, ref)},
+      ref
+    )
+  end
+end

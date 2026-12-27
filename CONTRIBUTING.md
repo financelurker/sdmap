@@ -54,6 +54,7 @@ lockfile, license and changelog, and is released on its own.
 | [`libs/spel/`](libs/spel/) | `sdmap_spel` | Parser of the Spring Expression Language with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
 | [`libs/js/`](libs/js/) | `sdmap_js` | Parser of JavaScript expressions and statement lists, as in event handler attributes, with source positions and limits (parses, never evaluates), shared by plugins | AGPL-3.0-only |
 | [`libs/spring_config/`](libs/spring_config/) | `sdmap_spring_config` | Readers of Spring configuration files and values, shared by plugins | AGPL-3.0-only |
+| [`libs/lifecycle/`](libs/lifecycle/) | `sdmap_lifecycle` | What the entries of a map do to stored data, for the core and the outputs | AGPL-3.0-only |
 | [`libs/reach/`](libs/reach/) | `sdmap_reach` | Where a chain goes on from a contract and the code that offers it, shared by the query and outputs | AGPL-3.0-only |
 | [`libs/uml/`](libs/uml/) | `sdmap_uml` | UML diagrams of a map and their Mermaid text, shared by outputs | AGPL-3.0-only |
 | [`plugins/jar/`](plugins/jar/) | `sdmap_jar` | Connector and analyzer for Java JARs | AGPL-3.0-only |

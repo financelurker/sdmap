@@ -110,8 +110,8 @@ an element SHOULD show all of them, also those it does not know, so that a
 new analyzer needs no new viewer. A few are **internal**: they hold data
 for tools to work with, which a viewer draws in a way of its own or leaves
 out. These are `containers`, `control_flow`, `descriptor`, `diagnostics`,
-`embedded_code`, `fluent`, `parameter_annotations`, `property`, `steps`
-and `stores` (`$defs/internal_attributes` in the schema).
+`embedded_code`, `fluent`, `parameter_annotations`, `property`, `steps`,
+`stores` and `usage` (`$defs/internal_attributes` in the schema).
 
 #### Attributes for viewers
 
@@ -1247,7 +1247,10 @@ that declares it.
 
 A field that is part of the key has `key: true`, and `generated: true` if the
 persistence framework sets it. The field that counts the changes of an object
-(`@Version`) has `version: true`. A field that stores a constant of an enum by
+(`@Version`) has `version: true`. Where not each save writes the column
+(`@Column(updatable = false)`, `insertable = false`, `@Immutable`),
+`written_on` lists the operations that do: `["create"]`, `["update"]` or none
+(`[]`). A field that stores a constant of an enum by
 its name (`@Enumerated(STRING)`) has `values`: each constant (`value`, see
 [Data flow](#data-flow-of-calls)) with the text in the column (`stored`), as
 `{"value": {"static": "shop.Status#NEW"}, "stored": "NEW"}`. They are left out
@@ -2343,6 +2346,73 @@ A compiler repeats the body of a `finally` on every way out of the
 `try`, the first copy before the `catch` blocks. Such code is placed at
 its last copy, where the source has it: the last node on the same line
 that calls the same method.
+
+### What entries do to stored data
+
+An entry is a contract through which something outside the application runs
+its code, such as an HTTP request, a message or a schedule. SDMap follows
+each entry down its chain, puts together what the code asks of a value
+([`when`](#what-a-value-is-on-a-way)), what it does to an object or record
+(`operations`, see [Links](#links)) and which column stores a field (`maps`),
+and writes down the result: on the dataset, as `usage`, and on the link from
+the code to the contract of the entry, as `runs_after`. It leaves out the
+public methods of a library, which are no entries of an application, unless
+the map has no others.
+
+`usage` has:
+
+- `accesses`: for each `entry` (the id of its contract), what it does to one
+  record: `operations` lists all that this one access may do, so
+  `["create", "update"]` creates the record or updates it. An empty list
+  means: it writes, and the map does not tell what,
+- `fields`: for each field (a column of the dataset) that holds one of a
+  list of values, such as a status, any of:
+  - `changes`: `from` which value `to` which an `entry` takes it,
+  - `needs`: which values it must have (`in`) or must not have (`not_in`), or
+    else the `entry` ends with an exception,
+  - `open`: which values the code of the `entry` `asks` for and `sets`
+    where the map does not tell which leads to which, with the `reason`.
+
+A value is a constant as in [Data flow](#data-flow-of-calls), such as
+`{"static": "shop.Status#PAID"}`. `{"absent": true}` stands for no record:
+before a change, the entry creates it, after it, the entry deletes it.
+`{"any": true}` before a change is any value, but for those in `except`, and
+`{"unknown": true}` is one that the map does not tell, such as one from the
+request.
+
+```json
+{"accesses": [{"entry": "3f…", "operations": ["read"]}, {"entry": "3f…", "operations": ["update"]}],
+ "fields": [{"field": "status",
+   "changes": [{"entry": "3f…", "from": {"static": "shop.Status#NEW"}, "to": {"static": "shop.Status#PAID"}}],
+   "needs": [{"entry": "3f…", "in": [{"static": "shop.Status#NEW"}]}]}]}
+```
+
+An access or change with `runs: "possible"` may happen or not when the
+entry gets to its end. Where one thing is the cause, `reason` names it, and
+`at` the `function` and `line`:
+
+| `reason` | Cause |
+|---|---|
+| `calls` | the code runs at some time in or beside the function (a lambda, an aspect), or one of many implementations runs |
+| `catch` | the function catches exceptions |
+| `condition` | the entry may also end with an exception, by a condition that the map does not have as data |
+| `loop` | the function has a loop that reads, writes or changes stored data |
+| `object` | the map does not tell which object or record the code means |
+| `outside` | code outside the map gets the object, and may change it |
+| `recursion` | the function calls itself, by itself or through others |
+| `rejected` | the entry writes and then may end with an exception; without a transaction, what it wrote stays |
+| `size` | the function is too large to follow, or touches too much |
+| `unsaved` | the code sets the value on the object, and nothing in the map saves it |
+
+`runs_after` lists the records that the entry needs before it can get to its
+end: the `dataset`, and, for a field with `needs`, the `field` with `in` or
+`not_in`. Which entries come before follows from the `changes` of these
+datasets. A map never says that an entry cannot run: a value that no entry
+sets may come from elsewhere.
+
+The results assume that the same key means the same record. They hold for
+accesses with `operations`; for others, they only say that data is read
+or written.
 
 ## Cross-cutting behaviour
 

@@ -25,8 +25,8 @@ defmodule SdmapTools.Neutral do
   leave the list too.
   """
 
-  @scopes ~w(cli/lib core/lib libs/reach/lib libs/uml/lib plugins/json/lib plugins/mermaid/lib
-             plugins/webmap/lib plugins/webmap/priv/app)
+  @scopes ~w(cli/lib core/lib libs/lifecycle/lib libs/reach/lib libs/uml/lib plugins/json/lib
+             plugins/mermaid/lib plugins/webmap/lib plugins/webmap/priv/app)
 
   # The names of packages, or the start of one (`"java."`). `org.example`
   # stands for the user's own code in help texts.

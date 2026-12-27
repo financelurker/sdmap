@@ -356,6 +356,49 @@ defmodule SdmapCore.Test.Nodes do
   end
 end
 
+defmodule SdmapCore.Test.Reader do
+  @moduledoc false
+  # A request whose code reads the datasets of the nodes analyzer.
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Element, Link}
+  alias SdmapSpec.Contract
+
+  @impl true
+  def type, do: "reader"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["nodes"]
+  @impl true
+  def provides, do: ["operation", "function", "exposes:http", "reads:neo4j"]
+  @impl true
+  def reads, do: ["dataset"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(input) do
+    [first | _] = datasets = for e <- input.elements, e.type == "dataset", do: e
+
+    request =
+      Element.new("operation", first.source, Contract.key("http", "app", "GET /movies"),
+        name: "GET /movies",
+        parent: first.parent,
+        attributes: %{"contract" => Contract.attribute("call", "http", "app", "GET /movies")}
+      )
+
+    code = Element.new("function", first.source, "movies", name: "movies", parent: first.parent)
+    read = %{"operations" => [%{"operation" => "read"}]}
+
+    links = [
+      Link.new("exposes", code.id, request.id)
+      | for(d <- datasets, do: Link.new("reads", code.id, d.id, read))
+    ]
+
+    {:ok, %Contribution{elements: [request, code], links: links}}
+  end
+end
+
 defmodule SdmapCore.Test.MoreNodes do
   @moduledoc false
   # Adds to the graph data of the nodes analyzer; the option "kind" gives

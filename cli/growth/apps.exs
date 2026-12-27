@@ -86,6 +86,10 @@ defmodule SdmapCli.Growth.Apps do
            public String getName() { return name; }
            public void setName(String n) { name = n; }
            public void setCount(int c) { count = c; }
+           public enum State { NEW, PAID }
+           State state = State.NEW;
+           public State getState() { return state; }
+           public void setState(State s) { state = s; }
          }
          """},
         {"#{p}.D#{i}",
@@ -114,6 +118,11 @@ defmodule SdmapCli.Growth.Apps do
              return e;
            }
            public void touch(Long id, int x) { E#{i} e = one(id); e.setCount(x); repo.save(e); }
+           public void pay(Long id) {
+             E#{i} e = one(id);
+             if (e.getState() != E#{i}.State.NEW) throw new IllegalStateException();
+             e.setState(E#{i}.State.PAID); repo.save(e);
+           }
            void check(E#{i} e, int x) {
              if (e.getName() == null) throw new IllegalArgumentException();
              #{if o != i, do: "other.touch(1L, x - 1);"}
@@ -129,6 +138,7 @@ defmodule SdmapCli.Growth.Apps do
            @GetMapping public java.util.List<E#{i}> list(String n) { return svc.all(n); }
            @GetMapping("/{id}") public E#{i} one(@PathVariable("id") Long id) { return svc.one(id); }
            @PostMapping public E#{i} add(@RequestBody D#{i} d, int x) { return svc.save(d, x); }
+           @PostMapping("/{id}/pay") public void pay(@PathVariable("id") Long id) { svc.pay(id); }
          }
          """}
       ]

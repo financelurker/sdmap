@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A build says on each dataset which entries of the application create, read,
+  update or delete its records, from which value to which they take a field
+  such as a status, and which value they need before (`usage` and
+  `runs_after` in the map).
 - An output is told whether the map is shared between processes (`shared` of
   `SdmapSdk.Output.Input`).
 - A step of `chain` with abstractions has `while`: the earlier uses that may

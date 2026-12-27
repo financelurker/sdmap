@@ -80,8 +80,8 @@ defmodule SdmapJpa.OrmMappingTest do
         <named-native-query name="Parcel.all"><query>select * from parcels</query></named-native-query>
         <attributes>
           <id name="id"><column name="parcel_id"/></id>
-          <basic name="note"><column name="text" table="parcel_notes"/></basic>
-          <many-to-one name="carrier"><join-column name="carrier_ref"/></many-to-one>
+          <basic name="note"><column name="text" table="parcel_notes" updatable="false"/></basic>
+          <many-to-one name="carrier"><join-column name="carrier_ref" insertable="false" updatable="false"/></many-to-one>
           <many-to-many name="tags">
             <join-table name="parcel_tags">
               <join-column name="parcel_ref"/>
@@ -137,12 +137,13 @@ defmodule SdmapJpa.OrmMappingTest do
     assert field_annotations(parcel, "id") == [{"Id", %{}}, {"Column", %{"name" => "parcel_id"}}]
 
     assert field_annotations(parcel, "note") == [
-             {"Column", %{"name" => "text", "table" => "parcel_notes"}}
+             {"Column", %{"name" => "text", "table" => "parcel_notes", "updatable" => false}}
            ]
 
     assert field_annotations(parcel, "carrier") == [
              {"ManyToOne", %{}},
-             {"JoinColumn", %{"name" => "carrier_ref"}}
+             {"JoinColumn",
+              %{"name" => "carrier_ref", "insertable" => false, "updatable" => false}}
            ]
 
     assert field_annotations(parcel, "tags") == [
