@@ -49,14 +49,7 @@ defmodule SdmapTools.Neutral do
 
   @known_file Path.expand("../../priv/neutral.txt", __DIR__)
   @external_resource @known_file
-  @known (for line <- @known_file |> File.read!() |> String.split("\n", trim: true),
-              not String.starts_with?(line, "#"),
-              [path, name, count] = String.split(line, " "),
-              reduce: %{} do
-            acc ->
-              names = List.duplicate(name, String.to_integer(count))
-              Map.update(acc, path, names, &(&1 ++ names))
-          end)
+  @known @known_file |> File.read!() |> SdmapTools.Known.parse()
 
   @doc "The folders whose code is checked, relative to the repository root."
   @spec scopes() :: [String.t()]
@@ -105,13 +98,7 @@ defmodule SdmapTools.Neutral do
   def check(files, words, known) do
     found = Map.new(files, fn {path, content} -> {path, names(path, content, words)} end)
 
-    for path <- Enum.sort(Map.keys(Map.merge(found, known))),
-        {kind, names} <- [
-          new: Map.get(found, path, []) -- Map.get(known, path, []),
-          gone: Map.get(known, path, []) -- Map.get(found, path, [])
-        ],
-        name <- Enum.uniq(names),
-        do: {path, kind, name}
+    SdmapTools.Known.compare(found, known)
   end
 
   @doc """

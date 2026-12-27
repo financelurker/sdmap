@@ -324,6 +324,7 @@ defmodule SdmapJpa.Analyzer do
       default_schema: default_schema(config, bundling, mapping)
     }
 
+    ctx = Map.put(ctx, :inherited, inherited(entities, ctx))
     total = map_size(entities)
 
     by_class =
@@ -825,11 +826,12 @@ defmodule SdmapJpa.Analyzer do
     end
   end
 
-  defp hierarchy?(root, ctx),
-    do:
-      Enum.any?(ctx.entities, fn {_, e} ->
-        e != root and root in lineage(e, ctx)
-      end)
+  defp hierarchy?(root, ctx), do: MapSet.member?(ctx.inherited, root.key)
+
+  # The keys of the classes that an entity of the artifact inherits from.
+  defp inherited(entities, ctx) do
+    for {_, e} <- entities, c <- tl(lineage(e, ctx)), into: MapSet.new(), do: c.key
+  end
 
   ## Collections
 

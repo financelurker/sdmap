@@ -619,10 +619,19 @@ defmodule SdmapJar.Analyzer do
   # The providers that `META-INF/services` names for interfaces of the
   # artifact: the lines of a file without their comments.
   defp services(jar, prefix, classes) do
+    # An EAR has no prefix, and no classes either.
+    folder = "#{prefix}META-INF/services/"
+    # Of entries of the same name the first, as in `read_entry/3`.
+    files =
+      for e <- Enum.reverse(jar.entries),
+          String.starts_with?(e.name, folder),
+          into: %{},
+          do: {e.name, e}
+
     for %{name: interface, kind: "interface"} <- classes,
-        {:ok, bytes} <- [
-          read_entry(jar.bytes, jar.entries, prefix <> "META-INF/services/" <> interface)
-        ],
+        entry = files[folder <> interface],
+        entry != nil,
+        {:ok, bytes} <- [Zip.read(jar.bytes, entry)],
         String.valid?(bytes),
         into: %{} do
       lines = for line <- String.split(bytes, ["\r", "\n"]), do: line |> String.split("#") |> hd()

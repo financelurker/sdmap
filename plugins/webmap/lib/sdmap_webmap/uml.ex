@@ -573,8 +573,10 @@ defmodule SdmapWebmap.Uml do
     alias SdmapUml.Structure.Layout, as: StructureLayout
     nodes = Map.new(s.nodes, &{&1.id, &1})
 
-    roles =
-      s.edges |> Enum.filter(&(&1.kind == :association)) |> Enum.group_by(& &1.from, & &1.role)
+    associations =
+      s.edges
+      |> Enum.filter(&(&1.kind == :association))
+      |> Enum.group_by(& &1.from, &{&1.role, &1.to})
 
     %{
       "title" => title,
@@ -582,7 +584,7 @@ defmodule SdmapWebmap.Uml do
       "boxes" =>
         for b <- layout.boxes do
           n = nodes[b.id]
-          own = Map.get(roles, b.id, [])
+          own = associations |> Map.get(b.id, []) |> Map.new()
 
           [
             b.x,
@@ -593,9 +595,9 @@ defmodule SdmapWebmap.Uml do
             n.name,
             Enum.map(n.members, &((&1.visibility || "") <> StructureLayout.member_text(&1))),
             if(b.root, do: 1, else: 0),
-            for({m, i} <- Enum.with_index(n.members), role(m) in own, do: i),
+            for({m, i} <- Enum.with_index(n.members), is_map_key(own, role(m)), do: i),
             n.element && numbers[n.element],
-            targets(n, s, nodes, numbers)
+            targets(n, own, nodes, numbers)
           ]
         end,
       "edges" =>
@@ -627,13 +629,7 @@ defmodule SdmapWebmap.Uml do
 
   # The member and the element number of each association of a box, by
   # the index of its member: [[index, number]], for targets with a number.
-  defp targets(node, s, nodes, numbers) do
-    to =
-      for %{kind: :association, from: f, role: r, to: t} <- s.edges,
-          f == node.id,
-          into: %{},
-          do: {r, t}
-
+  defp targets(node, to, nodes, numbers) do
     for {m, i} <- Enum.with_index(node.members),
         t = to[role(m)],
         t != nil,

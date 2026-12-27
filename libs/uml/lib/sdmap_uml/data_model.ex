@@ -61,7 +61,9 @@ defmodule SdmapUml.DataModel do
   @typedoc "What `of/2` needs of the map, built once by `index/2`."
   @type index :: %{
           by_id: %{String.t() => Element.t()},
-          tables: %{String.t() => String.t()},
+          tables: %{{String.t() | nil, String.t()} => String.t()},
+          suffixes: %{{String.t() | nil, String.t()} => [String.t()]},
+          referred_by: %{String.t() => [String.t()]},
           halves: %{String.t() => [{String.t(), half()}]},
           maps_to: %{String.t() => String.t()},
           maps_all: %{String.t() => [String.t()]},
@@ -94,6 +96,8 @@ defmodule SdmapUml.DataModel do
           into: %{},
           do: {table_key(e, e.attributes["contract"]["address"]), e.id}
 
+    named = %{by_id: by_id, tables: tables, suffixes: suffixes(tables)}
+
     maps = links |> Enum.filter(&(&1.type == "maps")) |> Enum.sort_by(&{&1.from, &1.to})
 
     derives =
@@ -101,9 +105,8 @@ defmodule SdmapUml.DataModel do
       |> Enum.filter(&(&1.type == "derives" and by_id[&1.from] != nil))
       |> Enum.sort_by(&{&1.to, &1.from})
 
-    %{
-      by_id: by_id,
-      tables: tables,
+    Map.merge(named, %{
+      referred_by: referred_by(named),
       halves: halves(elements),
       maps_to: own_tables(maps),
       maps_all:
@@ -115,7 +118,22 @@ defmodule SdmapUml.DataModel do
       map_links: Enum.group_by(maps, & &1.from, &{&1.to, List.wrap(&1.attributes["fields"])}),
       derived: Enum.group_by(derives, & &1.to, &{&1.from, List.wrap(&1.attributes["fields"])}),
       resolve: Structure.resolver(elements, links)
-    }
+    })
+  end
+
+  # The tables by each end of their address after a dot, such as `orders` of
+  # `shop.orders`, with their namespace.
+  defp suffixes(tables) do
+    for {{ns, address}, id} <- tables, {at, 1} <- :binary.matches(address, ".") do
+      {{ns, binary_part(address, at + 1, byte_size(address) - at - 1)}, id}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  # The tables that refer to each table.
+  defp referred_by(index) do
+    for({_, id} <- index.tables, ref <- out_refs(id, index), ref != id, do: {ref, id})
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
   @typedoc "The label of a kind of nodes, and its element's id if the map has it."
@@ -329,7 +347,8 @@ defmodule SdmapUml.DataModel do
   # The tables, breadth first through foreign keys both ways.
   defp database(root, index) do
     refs = fn id ->
-      Enum.map(out_refs(id, index), &{&1, id}) ++ Enum.map(in_refs(id, index), &{&1, &1})
+      Enum.map(out_refs(id, index), &{&1, id}) ++
+        Enum.map(Map.get(index.referred_by, id, []), &{&1, &1})
     end
 
     {order, links} = reach([root.id], MapSet.new([root.id]), [root.id], [], refs)
@@ -468,14 +487,10 @@ defmodule SdmapUml.DataModel do
   end
 
   defp only_named(index, ns, name) do
-    case for({{^ns, a}, id} <- index.tables, String.ends_with?(a, "." <> name), do: id) do
+    case index.suffixes[{ns, name}] do
       [only] -> only
       _ -> nil
     end
-  end
-
-  defp in_refs(id, index) do
-    for {_, other} <- index.tables, other != id, id in out_refs(other, index), do: other
   end
 
   # The foreign key columns of a table by the table they refer to, from

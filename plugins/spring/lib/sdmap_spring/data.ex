@@ -261,7 +261,8 @@ defmodule SdmapSpring.Data do
     ctx = Map.put(ctx, :dynamic, dynamic_methods(all))
     repos = Enum.filter(all, &(&1.store == nil))
     repo_access = Enum.flat_map(repos, &repository_access(ctx, &1))
-    found = Enum.flat_map(classes, &code_access(ctx, &1, repos, read))
+    by_name = Map.new(repos, &{&1.class.key, &1})
+    found = Enum.flat_map(classes, &code_access(ctx, &1, by_name, read))
     {code_access, unresolved, calls, projections} = split_found(found)
     dao_access = Daos.access(ctx.java, ctx.entities, unresolved, calls)
     access = repo_access ++ code_access ++ dao_access
@@ -851,9 +852,7 @@ defmodule SdmapSpring.Data do
 
   ## Calls in the code
 
-  defp code_access(ctx, class, repos, read) do
-    by_name = Map.new(repos, &{&1.class.key, &1})
-
+  defp code_access(ctx, class, by_name, read) do
     with true <- class.attributes["kind"] != "interface",
          {:ok, bytes} <- read.(class),
          jpa? = EntityManager.candidate?(bytes),

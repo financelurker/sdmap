@@ -22,30 +22,21 @@ defmodule SdmapCli.Growth.Check do
   # What is known to grow faster, by shape: modules, functions, :links or
   # :bytes. Remove an entry with its cause; a new one needs a reason.
   #
-  # What is in the way of a line is searched among all parts of a diagram.
-  @layout for f <- ~w(clear? fed_items gap_above gap_beside part_feeds), do: {SdmapUml.Layout, f}
+  # A line to a part of a diagram looks at the boxes of its row, and a row
+  # can be as wide as the diagram has parts.
+  @layout for f <- ~w(clear? gap_above gap_beside), do: {SdmapUml.Layout, f}
   # The class diagrams are laid out once per method that shows them.
   @structure [SdmapUml.Structure, SdmapUml.Structure.Layout, SdmapUml.Structure.Route]
   @known %{
-    # Searches that are repeated per element, to be replaced by an index.
+    # The effects of an action are a bit set: a byte for eight effects of the
+    # whole map.
     web: [
-      {SdmapUml.DataModel, "in_refs"},
-      {SdmapUml.DataModel, "out_refs"},
-      {SdmapUml.DataModel, "own"},
-      {SdmapWebmap.Activity, "count"},
-      {SdmapSpring.Data, "code_access"},
-      {SdmapJar.Analyzer, "read_entry"},
-      {SdmapJpa.Analyzer, "lineage"},
-      {SdmapJpa.Analyzer, "hierarchy?"}
-      | @layout ++ @structure
+      {SdmapWebmap.Activity, "bytes"},
+      {SdmapWebmap.Activity, "count"} | @layout ++ @structure
     ],
-    retry: [{SdmapJavaFlow.Classes, "method"}],
     # Each method is linked to every rule of the objects it takes, so the
     # links grow with methods times rules. Functions may grow as the links.
-    valid: [:links, :bytes, {SdmapWebmap.Uml, "targets"} | @structure],
-    # As for :web.
-    conditional: [{SdmapJar.Analyzer, "read_entry"}],
-    plain: [{SdmapJar.Analyzer, "read_entry"}],
+    valid: [:links, :bytes | @structure],
     # The diagram of an interface's method shows all that implement it.
     arguments: @layout
   }

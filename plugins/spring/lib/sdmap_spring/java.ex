@@ -60,6 +60,7 @@ defmodule SdmapSpring.Java do
     :types,
     :methods_of,
     :by_id,
+    method_by_key: %{},
     others: [],
     xml_beans: %{},
     xml_ids: %{},
@@ -80,7 +81,8 @@ defmodule SdmapSpring.Java do
     injected types
   * `others`: the classes of the other `jar` sources among them, sorted
     by name
-  * `methods_of`: the methods of all of them, by class id
+  * `methods_of`: the methods of all of them, by class id, and
+    `method_by_key`: each by class id and key
   * `by_id`: the artifact's own elements
   * `xml_beans`: beans declared in Spring XML files (`SdmapSpring.War`), by
     class name, and `xml_ids`: their classes by bean id and name; those of
@@ -102,6 +104,7 @@ defmodule SdmapSpring.Java do
           types: %{String.t() => Element.t()},
           others: [Element.t()],
           methods_of: %{SdmapSpec.Id.t() => [Element.t()]},
+          method_by_key: %{{SdmapSpec.Id.t(), String.t()} => Element.t()},
           by_id: %{SdmapSpec.Id.t() => Element.t()},
           xml_beans: %{String.t() => [SdmapSpring.War.bean()]},
           xml_ids: %{String.t() => String.t()},
@@ -141,18 +144,18 @@ defmodule SdmapSpring.Java do
         acc -> Map.put_new(acc, e.key, e)
       end
 
-    methods_of =
+    methods =
       (own ++ bundled ++ others)
       |> Enum.filter(&(&1.type == "function"))
-      |> Enum.group_by(& &1.parent)
-      |> Map.new(fn {parent, methods} -> {parent, Enum.sort_by(methods, & &1.key)} end)
+      |> SdmapJavaFlow.Classes.index_methods()
 
     java = %__MODULE__{
       artifact: artifact,
       classes: classes,
       types: Map.merge(other_classes, known),
       others: other_classes |> Map.values() |> Enum.sort_by(& &1.key),
-      methods_of: methods_of,
+      methods_of: methods.methods_of,
+      method_by_key: methods.method_by_key,
       by_id: Map.new(own, &{&1.id, &1})
     }
 

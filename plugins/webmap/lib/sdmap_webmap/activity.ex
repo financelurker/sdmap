@@ -339,7 +339,8 @@ defmodule SdmapWebmap.Activity do
 
   defp in_turn(env), do: fn list, fun -> Enum.map(list, &fun.(&1, env)) end
 
-  defp reach([], _env, _own, acc, _seen, _map), do: acc
+  # What is outside is collected in reverse.
+  defp reach([], _env, _own, {acc, outside}, _seen, _map), do: {acc, Enum.reverse(outside)}
 
   defp reach(methods, env, own, {acc, outside}, seen, map) do
     seen = Enum.reduce(methods, seen, &Map.put(&2, &1.id, true))
@@ -366,11 +367,13 @@ defmodule SdmapWebmap.Activity do
           {inside, more} =
             Enum.split_with(refs, &(in_classes? or not match?({:class, _, _}, &1)))
 
-          {acc, next ++ Enum.map(inside, &target/1), outside ++ Enum.map(more, &target/1)}
+          {acc, Enum.reduce(inside, next, &[target(&1) | &2]),
+           Enum.reduce(more, outside, &[target(&1) | &2])}
       end)
 
     next =
       next
+      |> Enum.reverse()
       |> Enum.reject(&Map.has_key?(seen, &1.id))
       |> Enum.uniq_by(& &1.id)
       |> Enum.sort_by(& &1.id)
@@ -1083,26 +1086,34 @@ defmodule SdmapWebmap.Activity do
     joined = set &&& Map.get(effects, :joined, 0)
 
     {hidden, by_root} =
-      for i <- bit_indexes(joined, 0),
+      for i <- bit_indexes(joined),
           root = Enum.find(effects.roots[i], &((set &&& &1) != 0)),
           root != nil,
           reduce: {0, %{}} do
         {hidden, acc} ->
           {:joined, {_, _, _, _, _, id}, _} = elem(effects.all, i)
-          r = bit_index(root, 0)
+          r = bit_index(root)
           {hidden ||| 1 <<< i, Map.update(acc, r, MapSet.new([id]), &MapSet.put(&1, id))}
       end
 
     {hidden, Map.new(by_root, fn {r, ids} -> {r, MapSet.size(ids)} end)}
   end
 
-  defp bit_indexes(0, _i), do: []
-
-  defp bit_indexes(set, i) do
-    low = set &&& -set
-    at = bit_index(low, i)
-    [at | bit_indexes(bxor(set, low) >>> (at - i + 1), at + 1)]
+  defp bit_indexes(set) do
+    for {byte, k} <- set |> :binary.encode_unsigned(:little) |> bytes(),
+        bit <- 0..7,
+        (byte >>> bit &&& 1) == 1,
+        do: 8 * k + bit
   end
+
+  # The bytes that are not zero, with their index.
+  defp bytes(binary),
+    do:
+      for(
+        {byte, k} <- binary |> :binary.bin_to_list() |> Enum.with_index(),
+        byte != 0,
+        do: {byte, k}
+      )
 
   # The effects of the `n` lowest bits of a bit set, as JSON.
   defp lowest(0, _n, _deep, _ctx), do: []
@@ -1110,7 +1121,7 @@ defmodule SdmapWebmap.Activity do
 
   defp lowest(set, n, deep, {all, numbers, joins} = ctx) do
     low = set &&& -set
-    i = bit_index(low, 0)
+    i = bit_index(low)
 
     [
       effect_json(elem(all, i), deep, numbers, Map.get(joins, i, 0))
@@ -1118,9 +1129,13 @@ defmodule SdmapWebmap.Activity do
     ]
   end
 
-  defp bit_index(1, i), do: i
-  defp bit_index(b, i) when (b &&& 0xFFFFFFFF) == 0, do: bit_index(b >>> 32, i + 32)
-  defp bit_index(b, i), do: bit_index(b >>> 1, i + 1)
+  # The index of the only bit of `b`, from its size: shifting a large number
+  # bit by bit copies it each time.
+  defp bit_index(b) do
+    <<top, rest::binary>> = :binary.encode_unsigned(b)
+    [i] = bit_indexes(top)
+    8 * byte_size(rest) + i
+  end
 
   # The number of bits set.
   defp count(set) do

@@ -376,6 +376,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Building the activities of an application with many effects and methods
+  takes less time. The files stay the same.
 - When only the snapshots of the sources are new, a build writes only
   `uml/map.js` again, the file that names them.
 - The time to prepare an activity grows linearly with the fields that a method

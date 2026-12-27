@@ -87,6 +87,9 @@ jobs:
       - name: Technology names in outputs
         working-directory: tools
         run: mix sdmap.check.neutral
+      - name: Lists that grow at their end
+        working-directory: tools
+        run: mix sdmap.check.appends
       - name: Dependency licenses
         working-directory: tools
         run: mix sdmap.check.licenses

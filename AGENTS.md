@@ -63,7 +63,8 @@ CLI bundles plugins and libraries. Siblings are declared with
   pairs, a search or a rebuilt index per element, and appending to the end of
   a list in a loop. Work after a change depends on the size of the change
   where the step allows it. Where growth cannot be linear, bound it, and let
-  the output say when the bound cut something.
+  the output say when the bound cut something. `mix sdmap.check.appends`
+  finds lists that grow at their end in a loop.
 - A fact about the map (call targets, callers, entries, effects) is computed
   in one place, and every output and query reads it from there.
 - A change removes what it makes unused: functions, options, and the tests

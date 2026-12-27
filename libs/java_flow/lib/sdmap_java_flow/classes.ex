@@ -11,23 +11,30 @@ defmodule SdmapJavaFlow.Classes do
 
   @typedoc """
   The classes by name (`types`) and their methods, sorted by key, by the
-  id of their class (`methods_of`). An analyzer's own index with these two
-  keys will do.
+  id of their class (`methods_of`) and singly by that id and their key
+  (`method_by_key`). An analyzer's own index with these keys will do.
   """
   @type t :: %{
           :types => %{String.t() => Element.t()},
           :methods_of => %{SdmapSpec.Id.t() => [Element.t()]},
+          :method_by_key => %{{SdmapSpec.Id.t(), String.t()} => Element.t()},
           optional(atom()) => term()
         }
 
   @doc "Indexes the classes among `units`, of equal names the last, and the methods among `functions`."
   @spec index([Element.t()], [Element.t()]) :: t()
   def index(units, functions) do
-    methods = Enum.group_by(functions, & &1.parent)
+    functions |> index_methods() |> Map.put(:types, Map.new(units, &{&1.key, &1}))
+  end
+
+  @doc "Indexes methods: the part of `t:t/0` about them. Of one key in a class the first counts."
+  @spec index_methods([Element.t()]) :: %{methods_of: map(), method_by_key: map()}
+  def index_methods(functions) do
+    sorted = Enum.sort_by(functions, & &1.key)
 
     %{
-      types: Map.new(units, &{&1.key, &1}),
-      methods_of: Map.new(methods, fn {id, ms} -> {id, Enum.sort_by(ms, & &1.key)} end)
+      methods_of: Enum.group_by(sorted, & &1.parent),
+      method_by_key: sorted |> Enum.reverse() |> Map.new(&{{&1.parent, &1.key}, &1})
     }
   end
 
@@ -123,7 +130,7 @@ defmodule SdmapJavaFlow.Classes do
   def method(java, key) do
     with [class_key, _] <- String.split(key, "#", parts: 2),
          %Element{} = class <- java.types[class_key] do
-      Enum.find(methods(java, class), &(&1.key == key))
+      java.method_by_key[{class.id, key}]
     else
       _ -> nil
     end

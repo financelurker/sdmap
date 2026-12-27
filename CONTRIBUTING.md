@@ -110,7 +110,7 @@ Each project runs `mix format --check-formatted`, `mix credo --strict`,
 
 ```sh
 cd tools
-mix sdmap.check.spdx && mix sdmap.check.deps && mix sdmap.check.licenses
+mix sdmap.check.spdx && mix sdmap.check.deps && mix sdmap.check.appends && mix sdmap.check.licenses
 ```
 
 Sibling projects are path dependencies during development. Publishing a
