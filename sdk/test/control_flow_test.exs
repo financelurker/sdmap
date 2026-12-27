@@ -19,6 +19,7 @@ defmodule SdmapSdk.ControlFlowTest do
     assert ControlFlow.unreached(Map.put(flow, "regions", regions)) == MapSet.new([4])
 
     assert flow |> Map.put("truncated", true) |> ControlFlow.nodes() == nodes
+    assert ControlFlow.nodes(%{"nodes" => nodes, "edges" => []}) == nodes
     assert ControlFlow.nodes(nil) == []
   end
 

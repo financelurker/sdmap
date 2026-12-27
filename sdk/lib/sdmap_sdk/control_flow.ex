@@ -37,7 +37,7 @@ defmodule SdmapSdk.ControlFlow do
   The numbers of the nodes that run under no circumstances. An aspect
   around a method that always throws may catch its exception, so that its
   caller goes on. Where a call never returns, this gives no node, as it
-  gives none for a truncated flow.
+  gives none for a flow that is truncated or has no edges.
 
       iex> nodes = [%{"kind" => "initial"}, %{"kind" => "throw"}, %{"kind" => "call"}]
       iex> flow = %{"nodes" => nodes, "edges" => [%{"from" => 0, "to" => 1}], "regions" => []}
@@ -49,6 +49,7 @@ defmodule SdmapSdk.ControlFlow do
   """
   @spec never(map() | nil) :: MapSet.t(non_neg_integer())
   def never(%{"truncated" => true}), do: MapSet.new()
+  def never(%{"edges" => []}), do: MapSet.new()
 
   def never(flow) do
     unreached = unreached(flow)
