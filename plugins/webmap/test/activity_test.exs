@@ -543,6 +543,45 @@ defmodule SdmapWebmap.ActivityTest do
     Map.put(env, :dispatch, index)
   end
 
+  # a(); try { b(); c(); } catch (E e) { d(); throw e; } e();
+  test "an internal step ends where a try block starts and ends" do
+    calls =
+      for {name, line} <- Enum.with_index(~w(a b c e d)), do: call("com.y.Z##{name}()V", line)
+
+    flow = straight(calls)
+
+    flow = %{
+      flow
+      | "nodes" => flow["nodes"] ++ [%{"kind" => "throw"}],
+        "edges" =>
+          for(
+            {f, t} <- [{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 6}, {5, 7}],
+            do: %{"from" => f, "to" => t}
+          ),
+        "regions" => [%{"nodes" => [2, 3], "handler" => 5, "exception" => "com.y.E"}]
+    }
+
+    a = Activity.build(method(flow), dispatch_env(), 10)
+
+    assert steps(a) == [["Z.a()"], ["Z.b()", "Z.c()"], ["Z.e()"], ["Z.d()"]]
+    assert a["regions"] == [[[2], 4, "E"]]
+  end
+
+  # try { a(); } catch (E e) { while (true) { b(); c(); } }
+  test "a loop that only an exception leads to is one step" do
+    flow = straight(for name <- ~w(a b c), do: call("com.y.Z##{name}()V", 1))
+    ways = for {f, t} <- [{0, 1}, {1, 4}, {2, 3}, {3, 2}], do: %{"from" => f, "to" => t}
+    region = %{"nodes" => [1], "handler" => 2, "exception" => "com.y.E"}
+
+    a =
+      Activity.build(method(%{flow | "edges" => ways, "regions" => [region]}), dispatch_env(), 10)
+
+    assert steps(a) == [["Z.a()"], ["Z.b()", "Z.c()"]]
+    assert a["regions"] == [[[1], 2, "E"]]
+  end
+
+  defp steps(a), do: for(["internal", _, _, _, _, _, [names | _]] <- a["nodes"], do: names)
+
   # try { a(); } finally { b(); }
   test "a finally block shows once, with a way on for each way in" do
     [a, b] = for {name, line} <- [{"a", 1}, {"b", 2}], do: call("com.y.Z##{name}()V", line)
