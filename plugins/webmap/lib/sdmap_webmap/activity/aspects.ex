@@ -48,7 +48,8 @@ defmodule SdmapWebmap.Activity.Aspects do
           at_steps: SdmapUml.Sequence.at_steps(),
           elements: %{String.t() => SdmapSdk.Element.t()},
           object: (String.t(), String.t() -> Passing.at()),
-          access: Interceptions.access()
+          access: Interceptions.access(),
+          possible: MapSet.t({String.t(), String.t()})
         }
 
   @typedoc "One frame, as `SdmapUml.Aspects` describes a link."
@@ -84,7 +85,8 @@ defmodule SdmapWebmap.Activity.Aspects do
         at_steps: %{},
         elements: %{},
         object: object,
-        access: %{element: fn _id -> nil end, resolve: fn _id -> [] end}
+        access: %{element: fn _id -> nil end, resolve: fn _id -> [] end},
+        possible: MapSet.new()
       }
     else
       intercepts |> build(links, by_id) |> Map.put(:object, object)
@@ -138,7 +140,8 @@ defmodule SdmapWebmap.Activity.Aspects do
       intercepted: intercepted(methods, by_id),
       at_steps: SdmapUml.Sequence.at_steps(Map.values(by_id), intercepts_and_calls(links)),
       elements: by_id,
-      access: access
+      access: access,
+      possible: SdmapReach.Returns.possible(links)
     }
   end
 
@@ -245,7 +248,8 @@ defmodule SdmapWebmap.Activity.Aspects do
   @doc """
   The frames around a call of `callee` from the method `caller` (nil for
   code outside the map), outermost first, and whether the code they stand for lets it run
-  (`SdmapSdk.Aspect.Index.runs/1`). Only what the call passes is there
+  (`SdmapSdk.Aspect.Index.runs/1`), or a call before it that may not
+  return (`SdmapReach.Returns`). Only what the call passes is there
   (`SdmapReach.Passing.passes/4`): a call on the same object does not pass
   a proxy. The callbacks of the callee's accesses come last.
   `json` writes each frame but these. With the key of a `class`, the call
@@ -275,7 +279,8 @@ defmodule SdmapWebmap.Activity.Aspects do
         passed(index, callee, callee_class, caller, class)
 
     {_links, runs} = entries |> Enum.map(& &1.link) |> Index.runs()
-    {frames(entries, json) ++ callbacks(index, callee), runs}
+    may? = runs == :always and caller != nil and {caller.id, callee} in index.possible
+    {frames(entries, json) ++ callbacks(index, callee), if(may?, do: :possible, else: runs)}
   end
 
   @doc """

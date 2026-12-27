@@ -121,6 +121,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   another contract instead (`others`).
 - Class diagrams call only a `dataset` with the `shape` `table` a table, any
   other one a dataset.
+- `SdmapUml.Sequence` marks a call as `(possible)` that runs only if an
+  aspect round a call before it lets the method go on.
 
 ### Added
 

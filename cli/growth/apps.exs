@@ -204,6 +204,34 @@ defmodule SdmapCli.Growth.Apps do
       {"app.R",
        "#{@service} public class R { #{methods} @#{retry}.Recover " <>
          "public String back(java.io.IOException e, int x) { return \"\"; } }"}
+      | failing(n)
+    ]
+  end
+
+  # Methods that always throw, advice that catches their exceptions, and
+  # callers that go on after it.
+  defp failing(n) do
+    aspectj = "org.aspectj.lang"
+    throw = "throw new IllegalStateException();"
+
+    fails = for i <- 1..n, do: "public void f#{i}() { #{throw} }\n"
+
+    calls =
+      for i <- 1..n do
+        "public void c#{i}() { try { fails.f#{i}(); fails.log(#{i}); } " <>
+          "catch (IllegalStateException e) { fails.log(-1); } }\n"
+      end
+
+    [
+      {"app.Fails", "#{@service} public class Fails { #{fails} public void log(int x) {} }"},
+      {"app.Calls",
+       "#{@service} public class Calls { private final Fails fails; " <>
+         "public Calls(Fails fails) { this.fails = fails; } #{calls} }"},
+      {"app.Caught",
+       "@#{aspectj}.annotation.Aspect #{@service} public class Caught { " <>
+         "@#{aspectj}.annotation.Around(\"execution(* app.Fails.f*(..))\") " <>
+         "public Object go(#{aspectj}.ProceedingJoinPoint p) throws Throwable { " <>
+         "try { return p.proceed(); } catch (IllegalStateException e) { return null; } } }"}
     ]
   end
 
@@ -338,6 +366,9 @@ defmodule SdmapCli.Growth.Apps do
         annotation("#{@spring}.context.annotation.Profile", "String[] value();"),
         annotation("#{@spring}.web.bind.annotation.PathVariable", ~s|String value() default "";|),
         annotation("org.aspectj.lang.annotation.Before", "String value();"),
+        annotation("org.aspectj.lang.annotation.Around", "String value();"),
+        {"org.aspectj.lang.ProceedingJoinPoint",
+         "public interface ProceedingJoinPoint { Object proceed() throws Throwable; }"},
         annotation("jakarta.persistence.Table", ~s|String name() default "";|),
         annotation("jakarta.validation.Constraint", "Class<?>[] validatedBy();"),
         {"jakarta.validation.ConstraintValidatorContext",

@@ -254,7 +254,9 @@ defmodule SdmapUml.Sequence do
   (`t:at_steps/0`), and the object that a method calls another on
   (`SdmapReach.Passing.lookup/2`), and `access`, which reads what
   intercepts the code that intercepts
-  (`SdmapReach.Interceptions.nested/2`). The interceptors alone stand for a
+  (`SdmapReach.Interceptions.nested/2`), and the calls behind a call
+  that aspects may keep from returning (`possible`, see
+  `SdmapReach.Returns.possible/1`). The interceptors alone stand for a
   map without callbacks or outgoing calls.
   """
   @type aspects ::
@@ -266,7 +268,8 @@ defmodule SdmapUml.Sequence do
               optional(:proceeds) => proceeds(),
               optional(:at_steps) => at_steps(),
               optional(:object) => (String.t(), String.t() -> SdmapReach.Passing.at()),
-              optional(:access) => Interceptions.access()
+              optional(:access) => Interceptions.access(),
+              optional(:possible) => MapSet.t({String.t(), String.t()})
             }
 
   @typedoc """
@@ -597,7 +600,8 @@ defmodule SdmapUml.Sequence do
         proceeds: proceeds(elements, links),
         at_steps: at_steps(elements, links),
         object: CallTargets.object(targets || CallTargets.find(elements, links), by_id),
-        access: Map.put(access, :resolve, &Index.interceptors(index, &1))
+        access: Map.put(access, :resolve, &Index.interceptors(index, &1)),
+        possible: SdmapReach.Returns.possible(links)
       }
     end
   end
@@ -1270,10 +1274,12 @@ defmodule SdmapUml.Sequence do
 
     callbacks = callbacks_of(aspects, node.method.id)
 
+    may? = possible?(aspects, caller, node.method)
+
     if links == [] and callbacks == [] do
-      {node, count}
+      {if(may?, do: Map.put(node, :runs, :possible), else: node), count}
     else
-      runs = runs(links, aspects)
+      runs = if may?, do: may(runs(links, aspects)), else: runs(links, aspects)
       {node, count} = if runs == :never, do: stopped(node, count), else: {node, count}
       {frames, count} = frames(links, depth, path, by_id, graph, count)
       {inner, count} = callback_frames(callbacks, depth, path, by_id, graph, count)
@@ -1303,6 +1309,12 @@ defmodule SdmapUml.Sequence do
   defp object(%{object: object}, %Element{id: from}, %Element{id: to}), do: object.(from, to)
   defp object(_aspects, _caller, _method), do: nil
 
+  defp possible?(%{possible: possible}, %{id: from}, %{id: to}), do: {from, to} in possible
+  defp possible?(_aspects, _caller, _called), do: false
+
+  defp may(:always), do: :possible
+  defp may(runs), do: runs
+
   # A call that never runs, without the calls below it.
   defp stopped(node, count), do: {%{node | calls: []}, count - size(node.calls)}
 
@@ -1320,6 +1332,12 @@ defmodule SdmapUml.Sequence do
     # Round the call, whichever method it reaches.
     inside = put_elem(graph, 4, without_at_steps(aspects, hd(path)))
     {alternatives, count} = alternatives(methods, depth, path, by_id, inside, count)
+
+    alternatives =
+      if possible?(aspects, by_id[hd(path)], called),
+        do: Enum.map(alternatives, &Map.update(&1, :runs, :possible, fn r -> may(r) end)),
+        else: alternatives
+
     {outer, count} = frames(links, depth, path, by_id, graph, count)
     {inner, count} = called_callbacks(called, depth, path, by_id, graph, count)
     node = %{alternatives: alternatives, called: called}

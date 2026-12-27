@@ -44,13 +44,16 @@ defmodule SdmapCliFramesTest.Analyzer do
   # Store.save(), which nothing implements. Audit.log() intercepts
   # Daily.of() and Store.save(). Shop.adopt() calls find() of
   # Finder on the bean Pets, which runs the code of PetsCode, a bean too.
+  # Shop.close() and Shop.check() call Vault.shut() and Vault.lock(), then
+  # Vault.leave(). Audit.deny(), which always throws, intercepts shut(), and
+  # maybe lock().
   @impl true
   def analyze(_input) do
     artifact = Element.new("artifact", "app", "shop", name: "shop")
 
-    [shop, rate, fixed, daily, store, audit, finder, pets, code] =
+    [shop, rate, fixed, daily, store, audit, finder, pets, code, vault] =
       classes =
-      for n <- ~w(Shop Rate Fixed Daily Store Audit Finder Pets PetsCode),
+      for n <- ~w(Shop Rate Fixed Daily Store Audit Finder Pets PetsCode Vault),
           do:
             Element.new("unit", "app", "p." <> n,
               name: n,
@@ -70,6 +73,15 @@ defmodule SdmapCliFramesTest.Analyzer do
     in_code = method(code, "find", %{})
     adopt = method(shop, "adopt", flow([Map.put(call.(find), "receiver", pets.key)]))
 
+    [shut, lock, leave] = for n <- ~w(shut lock leave), do: method(vault, n, flow([]))
+
+    [close, check] =
+      callers =
+      for {n, m} <- [{"close", shut}, {"check", lock}],
+          do: method(shop, n, flow([plain(m), plain(leave)]))
+
+    deny = method(audit, "deny", flow([%{"kind" => "throw"}], 0))
+
     table =
       Element.new("dataset", "app", "sql pets",
         name: "pets",
@@ -81,9 +93,25 @@ defmodule SdmapCliFramesTest.Analyzer do
     {:ok,
      %Contribution{
        elements:
-         [artifact, of, save, log, run, find, in_code, adopt, table] ++
+         [artifact, of, save, log, run, find, in_code, adopt, table, shut, lock, leave, deny] ++
+           callers ++
            methods ++ classes ++ beans,
        links: [
+         Link.new("calls", close.id, shut.id, %{"order" => 0}),
+         Link.new("calls", close.id, leave.id, %{"order" => 1}),
+         Link.new("calls", check.id, lock.id, %{"order" => 0}),
+         Link.new("calls", check.id, leave.id, %{"order" => 1}),
+         Link.new("writes", leave.id, table.id),
+         Aspect.intercepts(deny.id, shut.id,
+           phase: "before",
+           mechanism: "weaving",
+           proceeds: "never"
+         ),
+         Aspect.intercepts(deny.id, lock.id,
+           phase: "before",
+           mechanism: "weaving",
+           heuristic: true
+         ),
          Link.new("calls", run.id, of.id, %{"order" => 0, "dispatch" => true}),
          Link.new("calls", run.id, save.id, %{"order" => 1, "dispatch" => true}),
          Link.new("implements", in_fixed.id, of.id),
@@ -100,8 +128,14 @@ defmodule SdmapCliFramesTest.Analyzer do
      }}
   end
 
-  defp flow(calls) do
-    nodes = [%{"kind" => "initial"}] ++ calls ++ [%{"kind" => "final"}]
+  defp plain(method), do: %{"kind" => "call", "method" => method.key}
+
+  # The nodes in a row; without the last `left` edge if the flow ends there.
+  defp flow(calls, left \\ 1) do
+    nodes =
+      ([%{"kind" => "initial"}] ++
+         calls ++ [%{"kind" => "return"} |> List.duplicate(left), %{"kind" => "final"}])
+      |> List.flatten()
 
     %{
       "control_flow" => %{
@@ -187,5 +221,29 @@ defmodule SdmapCliFramesTest do
     # The activity of the web map has the step, too.
     activities = Path.wildcard(Path.join(dir, "webmap/uml/c/*.js"))
     assert Enum.any?(activities, &(File.read!(&1) =~ "PetsCode.find()"))
+  end
+
+  @tag :tmp_dir
+  test "what comes after a call that an aspect may end is possible or gone, in every output",
+       %{path: path, tmp_dir: dir} do
+    refute Enum.any?(sequence(path, "p.Shop#close()"), &(&1 =~ "leave"))
+    assert Enum.any?(sequence(path, "p.Shop#check()"), &(&1 =~ "leave#40;#41; #40;possible#41;"))
+
+    impact = fn method ->
+      {:ok, query} = SdmapCli.Query.check([config: path, view: "code"], ["impact", method])
+      {0, impact, _} = SdmapCli.Query.execute(query, SdmapCli.Query.direct(@plugins))
+      IO.iodata_to_binary(impact)
+    end
+
+    refute impact.("p.Shop#close()") =~ "pets"
+    assert impact.("p.Shop#check()") =~ "pets"
+
+    map = dir |> Path.join("json/map.json") |> File.read!() |> JSON.decode!()
+
+    assert [%{"type" => "calls"}] =
+             for(%{"attributes" => %{"runs" => "possible"}} = l <- map["links"], do: l)
+
+    activities = Path.wildcard(Path.join(dir, "webmap/uml/c/*.js"))
+    assert Enum.any?(activities, &(File.read!(&1) =~ "(possible)"))
   end
 end

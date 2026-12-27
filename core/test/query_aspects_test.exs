@@ -426,7 +426,7 @@ defmodule SdmapCore.QueryAspectsTest do
 
     assert ask.(proceeds: "possible") == [
              {"first", :always},
-             {"orders", ["if the code round it goes on"]},
+             {"orders", ["if intercepting code lets it run"]},
              {"audit_log", nil},
              {"last", :always}
            ]

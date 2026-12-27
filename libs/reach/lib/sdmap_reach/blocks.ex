@@ -100,13 +100,16 @@ defmodule SdmapReach.Blocks do
 
   # The ways on from each node, each with where it leads. An exception in a
   # protected range is a way of each of its nodes; where a `throw` goes, the
-  # edges say. A node that `ends` the method has no other.
+  # edges say. A node that `ends` the method has no other. The edges of a
+  # call that only throws are ways of the range already.
   defp ways(nodes, edges, regions, ends) do
     handlers = Map.new(regions, fn {{_, _, handler} = way, _on} -> {handler, way} end)
     throws = for {%{"kind" => "throw"}, i} <- Enum.with_index(nodes), into: MapSet.new(), do: i
 
     given =
-      for %{"from" => from, "to" => to} = edge <- edges, not is_map_key(ends, from) do
+      for %{"from" => from, "to" => to} = edge <- edges,
+          edge["guard"] != "exception",
+          not is_map_key(ends, from) do
         next = if from in throws, do: Map.get(handlers, to, :next), else: :next
         {from, {edge["guard"] || next, to}}
       end

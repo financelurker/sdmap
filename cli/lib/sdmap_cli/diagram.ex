@@ -539,7 +539,8 @@ defmodule SdmapCli.Diagram do
           proceeds: Sequence.proceeds(elements, links),
           at_steps: Sequence.at_steps(elements, links),
           object: object(index, links, implementations, reached),
-          access: Map.put(access, :resolve, &Map.get(interceptors, &1, []))
+          access: Map.put(access, :resolve, &Map.get(interceptors, &1, [])),
+          possible: SdmapReach.Returns.possible(links)
         }
 
     {by_id, Sequence.calls(links), Sequence.crossings(elements, links),

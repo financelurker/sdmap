@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapReach.Interceptions.nested/2`: what intercepts the code of an
   `intercepts` link, from the outside in. `find/2` and `places/2` lead from
   code that intercepts to what intercepts that.
+- `SdmapReach.Returns` corrects the control flow and the links of methods
+  for calls that aspects end otherwise than the called method does.
 
 ### Fixed
 

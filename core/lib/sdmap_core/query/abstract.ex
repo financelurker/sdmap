@@ -454,7 +454,7 @@ defmodule SdmapCore.Query.Abstract do
     do: ["if the call fails"]
 
   defp may(%Link{type: "intercepts"}), do: nil
-  defp may(%Link{}), do: ["if the code round it goes on"]
+  defp may(%Link{}), do: ["if intercepting code lets it run"]
 
   defp top_step({link, target, {place, async?}}, state, {method, code}, access) do
     {uses, internal, visited, known} = state

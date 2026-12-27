@@ -1383,7 +1383,7 @@ defmodule SdmapWebmap.Uml do
     write = &frame_json(&1, %{by_id: env.by_id, numbers: env.numbers, beans: beans})
 
     case Activity.Aspects.call(env.aspects, method.id, method.parent, env.caller, write, class) do
-      {[], _runs} -> nil
+      {[], :always} -> nil
       {frames, :always} -> [frames]
       {frames, runs} -> [frames, SdmapUml.Aspects.mark(runs)]
     end
@@ -1720,9 +1720,10 @@ defmodule SdmapWebmap.Uml do
 
     framed =
       for {n, callee} <- Enum.sort(called),
-          {[_ | _] = frames, runs} <- [
+          {frames, runs} <- [
             Activity.Aspects.call(index, callee, parent(callee, ctx), e, write)
           ],
+          frames != [] or runs != :always,
           do: if(runs == :always, do: [n, frames], else: [n, frames, SdmapUml.Aspects.mark(runs)])
 
     if own == [] and framed == [],

@@ -7,7 +7,7 @@ defmodule SdmapReach.GrowthTest do
   # Counts the calls of the functions of a module, in every process.
   use ExUnit.Case, async: false
 
-  alias SdmapReach.{CallTargets, Dispatch, Interceptions, Origins, Passing}
+  alias SdmapReach.{CallTargets, Dispatch, Interceptions, Origins, Passing, Returns}
   alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapTest.CallCount
 
@@ -59,6 +59,54 @@ defmodule SdmapReach.GrowthTest do
       end
 
     assert large / small < 2.5
+  end
+
+  test "where n callers go on after calls that an aspect ends grows with n" do
+    [small, large] =
+      for n <- [100, 200] do
+        {elements, links} = denied(n)
+        targets = CallTargets.find(elements, links)
+
+        CallCount.total(Returns, fn ->
+          {_elements, left} = Returns.settle(elements, links, targets)
+          assert length(links) - length(left) == n
+        end)
+      end
+
+    assert large / small < 2.5
+  end
+
+  # n methods, each called by one that then calls another, which advice
+  # that always throws keeps from it.
+  defp denied(n) do
+    [service, caller, aspect] = for c <- ~w(x.Service x.Caller x.Aspect), do: class(c)
+
+    flow = fn nodes ->
+      edges = for i <- 1..(length(nodes) - 1), do: %{"from" => i - 1, "to" => i}
+      flow = %{"nodes" => nodes, "edges" => edges, "regions" => [], "truncated" => false}
+      %{"control_flow" => flow}
+    end
+
+    deny = method(aspect, "deny", flow.([%{"kind" => "initial"}, %{"kind" => "throw"}]))
+    last = method(service, "last")
+
+    {elements, links} =
+      Enum.map(1..n, fn i ->
+        run = method(service, "run#{i}")
+        calls = for m <- [run, last], do: %{"kind" => "call", "method" => m.key}
+        nodes = [%{"kind" => "initial"}] ++ calls ++ [%{"kind" => "return"}, %{"kind" => "final"}]
+        call = method(caller, "call#{i}", flow.(nodes))
+
+        {[run, call],
+         [
+           Link.new("calls", call.id, run.id),
+           Link.new("calls", call.id, last.id),
+           Aspect.intercepts(deny.id, run.id, phase: "before", mechanism: "weaving")
+         ]}
+      end)
+      |> Enum.unzip()
+
+    {[service, caller, aspect, deny, last | Enum.concat(elements)], Enum.concat(links)}
   end
 
   # The interface of `interface/1`, with an aspect round each implementation, and
