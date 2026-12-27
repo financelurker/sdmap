@@ -49,7 +49,8 @@ The grammar and precedence of Spring's `SpelExpressionParser`:
 `}` (other delimiters as options) and placeholders, and goes on after a
 broken expression. `SdmapSpel.Tree` walks a tree, gives the names of a
 chain of properties (`owner.lastName`) and what an expression refers to
-(root properties, variables, beans, types, placeholders).
+(root properties, variables, beans, types, placeholders), and which
+methods it calls on what (`@guard.mayRead(#order.owner())`).
 
 ## Untrusted input
 

@@ -193,6 +193,7 @@ defmodule SdmapSpring.Analyzer do
   @numbers ~w(float double java.lang.Float java.lang.Double java.math.BigDecimal)
 
   alias SdmapSpring.{
+    AnnotationCode,
     Aop,
     Aspects,
     Authentication,
@@ -687,6 +688,7 @@ defmodule SdmapSpring.Analyzer do
     archive.step.(3)
     {jobs, job_links} = jobs(java, classes)
     proxied = Proxied.find(java, classes)
+    called = AnnotationCode.context(java, proxied)
     startup = Startup.analyze(java, classes, proxied, homes)
     injects = Injection.injects(java, classes)
     archive.step.(4)
@@ -744,7 +746,8 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(12)
 
-    {events, event_links, event_warnings, event_facts} = events(java, classes, archive, callers)
+    {events, event_links, event_warnings, event_facts} =
+      events(java, classes, archive, callers, called)
 
     archive.step.(13)
 
@@ -799,7 +802,7 @@ defmodule SdmapSpring.Analyzer do
 
     archive.step.(21)
 
-    aspects = Aspects.analyze(java, classes, proxied, values, security.targets)
+    aspects = Aspects.analyze(java, classes, proxied, called, values, security.targets)
     archive.step.(22)
     aop = Aop.analyze(java, classes, proxied, &class_bytes(archive, &1), files, values)
     archive.step.(23)
@@ -1583,7 +1586,7 @@ defmodule SdmapSpring.Analyzer do
   # every class above that is published as a declared type.
   # `heard_across/1` does the same between the sources, with the last part
   # of the result.
-  defp events(java, classes, archive, callers) do
+  defp events(java, classes, archive, callers, called) do
     {read, elements} = {&class_bytes(archive, &1), archive.elements}
     {deciding, undecided} = Events.deciding_listeners(java, classes, read)
     listeners = Events.listeners(java, classes) ++ deciding
@@ -1627,10 +1630,18 @@ defmodule SdmapSpring.Analyzer do
           )
         end
 
+    {conditions, missing} =
+      listeners
+      |> Enum.filter(& &1.condition)
+      |> Enum.uniq_by(& &1.method.id)
+      |> Enum.map(&Events.asked(called, &1))
+      |> Enum.unzip()
+
     used = MapSet.new(listens ++ publishes, & &1.to)
     elements = for {_key, channel} <- channels, channel.id in used, do: channel
     facts = event_facts(java, channels, publishes, listeners, publishers, supers)
-    {Enum.sort_by(elements, & &1.key), listens ++ publishes, warnings, facts}
+    links = listens ++ publishes ++ Enum.concat(conditions)
+    {Enum.sort_by(elements, & &1.key), links, warnings ++ Enum.concat(missing), facts}
   end
 
   # The channels of the events by namespace and event class, and the

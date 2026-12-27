@@ -1,0 +1,487 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapSpring.AnnotationCodeTest do
+  use ExUnit.Case, async: true
+
+  alias SdmapSdk.Element
+  alias SdmapSpring.{AnnotationCode, Aspects, Events, Java, Proxied}
+  alias SdmapSpringConfig.Values
+
+  @cache "org.springframework.cache.annotation."
+  @jcache "javax.cache.annotation."
+  @security "org.springframework.security."
+  @prepost "org.springframework.security.access.prepost."
+  @component "org.springframework.stereotype.Component"
+  @string "java.lang.String"
+  @object "java.lang.Object"
+
+  defp annotation(type, values \\ %{}), do: %{"type" => type, "values" => values}
+
+  defp class(name, attributes \\ %{}) do
+    %Element{
+      id: name,
+      type: "unit",
+      key: "a." <> name,
+      name: name,
+      source: "s",
+      parent: "artifact",
+      attributes:
+        Map.merge(
+          %{"kind" => "class", "access" => ["public"], "interfaces" => [], "annotations" => []},
+          attributes
+        )
+    }
+  end
+
+  defp component(name, bean \\ nil, attributes \\ %{}) do
+    values = if bean, do: %{"value" => bean}, else: %{}
+    class(name, Map.merge(%{"annotations" => [annotation(@component, values)]}, attributes))
+  end
+
+  # A method, whose id is `Class#name` with the number of its parameters.
+  defp method(class, name, parameters \\ [], returns \\ @string, attributes \\ %{}) do
+    descriptor = "(#{Enum.map_join(parameters, &"L#{&1};")})L#{returns};"
+
+    %Element{
+      id: "#{class}##{name}/#{length(parameters)}",
+      type: "function",
+      key: "a.#{class}##{name}#{descriptor}",
+      name: name,
+      source: "s",
+      parent: class,
+      attributes:
+        Map.merge(
+          %{
+            "kind" => "method",
+            "access" => ["public"],
+            "annotations" => [],
+            "descriptor" => descriptor,
+            "parameters" => parameters,
+            "returns" => returns
+          },
+          attributes
+        )
+    }
+  end
+
+  # The service with one annotated method `Shop#get(order)`.
+  defp shop(annotations, class_annotations \\ []) do
+    [
+      class("Shop", %{"annotations" => [annotation(@component) | class_annotations]}),
+      method("Shop", "get", ["a.Order"], "a.Item", %{
+        "annotations" => annotations,
+        "parameter_names" => ["order"]
+      }),
+      method("Shop", "key"),
+      class("Order"),
+      method("Order", "key"),
+      method("Order", "customer", [], "a.Customer"),
+      class("Customer"),
+      method("Customer", "key"),
+      class("Item"),
+      method("Item", "key"),
+      component("Guard", "guard"),
+      method("Guard", "ok", [@object])
+    ]
+  end
+
+  defp world(elements, switches) do
+    config =
+      class("Config", %{
+        "annotations" => [
+          annotation("org.springframework.context.annotation.Configuration") | switches
+        ]
+      })
+
+    artifact = %Element{id: "artifact", type: "artifact", key: "a", name: "a", source: "s"}
+    java = Java.index(artifact, List.flatten([artifact, config | elements]))
+    {java, Java.classes(java)}
+  end
+
+  defp caching(values \\ %{}), do: [annotation(@cache <> "EnableCaching", values)]
+
+  defp security,
+    do: [
+      annotation(@security <> "config.annotation.method.configuration.EnableMethodSecurity")
+    ]
+
+  # The links to the annotated method: `{from, phase, order, possible?}`,
+  # and the calls that were not found.
+  defp called(elements, switches) do
+    {java, classes} = world(elements, switches)
+    proxied = Proxied.find(java, classes)
+    code = AnnotationCode.context(java, proxied)
+    found = Aspects.analyze(java, classes, proxied, code, Values.read([]))
+
+    {interceptors, called} =
+      Enum.split_with(found.links, &(java.by_id[&1.from] == nil))
+
+    missing =
+      for %{code: :rule_bean_not_found, message: message} <- found.diagnostics,
+          do: message |> String.split(~r/ calls |, but/) |> Enum.at(1)
+
+    %{
+      calls: called |> Enum.map(&call/1) |> Enum.sort(),
+      missing: missing,
+      proceeds: for(l <- interceptors, do: l.attributes["proceeds"])
+    }
+  end
+
+  defp call(%{from: from, attributes: a}),
+    do: {from, a["phase"], a["order"], a["heuristic"] == true}
+
+  defp cacheable(values), do: [annotation(@cache <> "Cacheable", Map.put(values, "value", "c"))]
+  defp by_key(text), do: called(shop(cacheable(%{"key" => text})), caching())
+
+  @before 2_147_483_646
+
+  describe "an expression" do
+    test "calls a bean, the object, a parameter and what these give" do
+      for {text, from} <- [
+            {"@guard.ok(#order)", "Guard#ok/1"},
+            {"#root.target.key()", "Shop#key/0"},
+            {"target.key()", "Shop#key/0"},
+            {"#order.key()", "Order#key/0"},
+            {"#p0.key() + '-'", "Order#key/0"},
+            {"#a0?.key()", "Order#key/0"},
+            {"T(a.Order).key()", "Order#key/0"},
+            {"new a.Order().key()", "Order#key/0"},
+            {"#order.customer().key()", "Customer#key/0"},
+            {"#order.customer.key()", "Customer#key/0"}
+          ] do
+        %{calls: calls, missing: []} = by_key(text)
+        assert {from, "before", @before, false} in calls, text
+      end
+    end
+
+    test "follows fields and getters, and stops where the map ends" do
+      elements = [
+        class("Order", %{
+          "fields" => [
+            %{"name" => "customer", "type" => "a.Customer", "access" => ["public"]},
+            %{"name" => "note", "type" => @string, "access" => []}
+          ]
+        }),
+        method("Order", "getItem", [], "a.Item")
+      ]
+
+      elements =
+        shop(cacheable(%{"key" => "#order.customer.key() + #order.item.key()"})) ++ elements
+
+      elements = Enum.reject(elements, &(&1.id == "Order#customer/0"))
+      elements = elements |> Enum.reverse() |> Enum.uniq_by(& &1.id)
+
+      assert %{calls: [{"Customer#key/0", _, _, _}, {"Item#key/0", _, _, _}], missing: []} =
+               called(elements, caching())
+
+      for text <- [
+            "#order.note.trim()",
+            "T(java.util.Objects).hash(1)",
+            "#root.args.size()",
+            "key("
+          ],
+          do: assert(%{calls: [], missing: []} = by_key(text))
+    end
+
+    test "names what is not found, and does not guess" do
+      assert by_key("@none.ok(1)").missing == ["@none.ok"]
+      assert by_key("@guard.ok()").missing == ["@guard.ok"]
+      assert by_key("#ordr.key()").missing == ["#ordr.key"]
+    end
+
+    test "finds a parameter by the name that @P or @Param gives it" do
+      named = annotation("org.springframework.data.repository.query.Param", %{"value" => "o"})
+
+      elements =
+        for e <- shop([annotation(@prepost <> "PreAuthorize", %{"value" => "#o.key() != null"})]) do
+          if e.id == "Shop#get/1",
+            do: put_in(e.attributes["parameter_annotations"], [[named]]),
+            else: e
+        end
+
+      assert %{calls: [{"Order#key/0", "before", 201, false}], missing: []} =
+               called(elements, security())
+    end
+
+    test "may call each implementation of an interface, or the declared method for many" do
+      elements = fn count ->
+        [
+          shop(cacheable(%{"key" => "#order.key()"}))
+          |> Enum.reject(&(&1.id in ["Order", "Order#key/0"])),
+          class("Order", %{"kind" => "interface", "access" => ["public", "abstract"]}),
+          method("Order", "key", [], @string, %{"access" => ["public", "abstract"]}),
+          for(
+            i <- 1..count,
+            do: [class("O#{i}", %{"interfaces" => ["a.Order"]}), method("O#{i}", "key")]
+          )
+        ]
+      end
+
+      assert called(elements.(1), caching()).calls == [{"O1#key/0", "before", @before, false}]
+
+      assert called(elements.(2), caching()).calls == [
+               {"O1#key/0", "before", @before, true},
+               {"O2#key/0", "before", @before, true}
+             ]
+
+      assert called(elements.(9), caching()).calls == [{"Order#key/0", "before", @before, true}]
+    end
+  end
+
+  describe "caching" do
+    test "@Cacheable may skip the method, its unless follows it, a condition guards the key" do
+      values = %{
+        "condition" => "@guard.ok(1)",
+        "key" => "#order.key()",
+        "unless" => "#result.key() == null"
+      }
+
+      assert called(shop(cacheable(values)), caching()) == %{
+               calls: [
+                 {"Guard#ok/1", "before", @before, false},
+                 {"Item#key/0", "after_returning", nil, true},
+                 {"Order#key/0", "before", @before, true}
+               ],
+               missing: [],
+               proceeds: ["possible"]
+             }
+    end
+
+    test "the order of the switch holds for what it calls" do
+      elements = shop(cacheable(%{"key" => "#order.key()", "unless" => "#result.key() == null"}))
+
+      assert called(elements, caching(%{"order" => 5})).calls == [
+               {"Item#key/0", "after_returning", 5, false},
+               {"Order#key/0", "before", 4, false}
+             ]
+    end
+
+    test "@CachePut and @CacheEvict ask after the method, unless beforeInvocation" do
+      call = fn type, values ->
+        found = called(shop([annotation(@cache <> type, values)]), caching())
+        {found.calls, found.proceeds}
+      end
+
+      values = %{"value" => "c", "key" => "#order.key()"}
+      assert {[{_, "after_returning", nil, false}], [nil]} = call.("CachePut", values)
+      assert {[{_, "after_returning", nil, false}], [nil]} = call.("CacheEvict", values)
+
+      assert {[{_, "before", @before, false}], [nil]} =
+               call.("CacheEvict", Map.put(values, "beforeInvocation", true))
+
+      assert {[], [nil]} = call.("CacheEvict", Map.put(values, "allEntries", true))
+    end
+
+    test "a @CachePut without condition runs the method in any case" do
+      proceeds = fn put ->
+        put = annotation(@cache <> "CachePut", Map.put(put, "value", "c"))
+        called(shop([put | cacheable(%{})]), caching()).proceeds
+      end
+
+      assert proceeds.(%{}) == [nil]
+      assert proceeds.(%{"condition" => "true"}) == ["possible"]
+    end
+
+    test "JSR-107's @CacheResult may skip the method" do
+      assert called(shop([annotation(@jcache <> "CacheResult")]), caching()).proceeds == [
+               "possible"
+             ]
+    end
+
+    # Beans of the key generator and the cache resolver, and an application's
+    # configuration that returns others.
+    defp generators do
+      [
+        for {name, interface, method, arity} <- [
+              {"Keys", "KeyGenerator", "generate", 3},
+              {"OtherKeys", "KeyGenerator", "generate", 3},
+              {"Caches", "CacheResolver", "resolveCaches", 1}
+            ] do
+          interfaces = ["org.springframework.cache.interceptor." <> interface]
+
+          [
+            component(name, Macro.underscore(name), %{"interfaces" => interfaces}),
+            method(name, method, List.duplicate(@object, arity))
+          ]
+        end,
+        component("Setup", nil, %{"interfaces" => [@cache <> "CachingConfigurer"]}),
+        method(
+          "Setup",
+          "keyGenerator",
+          [],
+          "org.springframework.cache.interceptor.KeyGenerator",
+          %{
+            "control_flow" => %{
+              "nodes" => [
+                %{"kind" => "create", "class" => "a.OtherKeys"},
+                %{"kind" => "return", "value" => %{"node" => 0}}
+              ]
+            }
+          }
+        )
+      ]
+    end
+
+    test "asks the key generator and the cache resolver: named, of the class, or the default" do
+      call = fn values, config ->
+        [shop(cacheable(values), config), generators()] |> called(caching()) |> Map.get(:calls)
+      end
+
+      other = {"OtherKeys#generate/3", "before", @before, false}
+      keys = {"Keys#generate/3", "before", @before, false}
+      caches = {"Caches#resolveCaches/1", "before", @before, false}
+
+      config = [
+        annotation(@cache <> "CacheConfig", %{
+          "keyGenerator" => "keys",
+          "cacheResolver" => "caches"
+        })
+      ]
+
+      assert call.(%{}, []) == [other]
+      assert call.(%{"keyGenerator" => "keys", "cacheResolver" => "caches"}, []) == [caches, keys]
+      assert call.(%{}, config) == [caches, keys]
+      assert call.(%{"key" => "1", "cacheManager" => "m"}, config) == []
+    end
+
+    test "the default key generator may be a lambda" do
+      lambda = "a.Setup#lambda$keyGenerator$0()L#{@string};"
+
+      nodes = [
+        %{"kind" => "call", "lambda" => true, "method" => lambda},
+        %{"kind" => "return", "value" => %{"node" => 0}}
+      ]
+
+      elements = [
+        component("Setup", nil, %{"interfaces" => [@cache <> "CachingConfigurer"]}),
+        method("Setup", "keyGenerator", [], @object, %{"control_flow" => %{"nodes" => nodes}}),
+        method("Setup", "lambda$keyGenerator$0")
+      ]
+
+      assert called([shop(cacheable(%{})), elements], caching()).calls == [
+               {"Setup#lambda$keyGenerator$0/0", "before", @before, false}
+             ]
+    end
+
+    test "a generator that is no bean is named" do
+      assert called(shop(cacheable(%{"keyGenerator" => "nope"})), caching()).missing ==
+               ["@nope.generate"]
+    end
+  end
+
+  describe "security" do
+    defp evaluator(name) do
+      [
+        component(name, nil, %{"interfaces" => [@security <> "access.PermissionEvaluator"]}),
+        method(name, "hasPermission", List.duplicate(@object, 3)),
+        method(name, "hasPermission", List.duplicate(@object, 4))
+      ]
+    end
+
+    defp pre(text), do: annotation(@prepost <> "PreAuthorize", %{"value" => text})
+    defp post(text), do: annotation(@prepost <> "PostAuthorize", %{"value" => text})
+
+    test "hasPermission asks the application's evaluator" do
+      rule = shop([pre("hasPermission(#order, 'read')"), post("hasPermission(1, 'x', 'read')")])
+
+      assert called([rule, evaluator("Access")], security()).calls == [
+               {"Access#hasPermission/3", "before", 201, false},
+               {"Access#hasPermission/4", "after_returning", 501, false}
+             ]
+
+      assert [
+               {"Access#hasPermission/3", _, _, true},
+               {_, _, _, true},
+               {_, _, _, true},
+               {_, _, _, true}
+             ] =
+               called([rule, evaluator("Access"), evaluator("Second")], security()).calls
+
+      assert called(rule, security()).calls == []
+    end
+
+    test "calls what the result and the object give" do
+      rule = shop([post("returnObject.key() == this.key()")])
+
+      assert called(rule, security()).calls == [
+               {"Item#key/0", "after_returning", 501, false},
+               {"Shop#key/0", "after_returning", 501, false}
+             ]
+    end
+
+    test "the handler of a denied call may answer in place of the method" do
+      handler =
+        annotation(@security <> "authorization.method.HandleAuthorizationDenied", %{
+          "handlerClass" => %{"class" => "a.Denied"}
+        })
+
+      denied = [
+        component("Denied"),
+        method("Denied", "handleDeniedInvocation", [@object, @object])
+      ]
+
+      result = method("Denied", "handleDeniedInvocationResult", [@object, @object])
+
+      for {method, class} <- [{[handler], []}, {[], [handler]}] do
+        assert called([shop([pre("@guard.ok(1)") | method], class), denied], security()) == %{
+                 calls: [
+                   {"Denied#handleDeniedInvocation/2", "before", 201, true},
+                   {"Guard#ok/1", "before", 199, false}
+                 ],
+                 missing: [],
+                 proceeds: ["possible"]
+               }
+      end
+
+      after_it = shop([post("false"), handler])
+
+      assert %{
+               calls: [{"Denied#handleDeniedInvocation/2", "after_returning", 501, true}],
+               proceeds: [nil]
+             } = called([after_it, denied], security())
+
+      assert %{calls: [{"Denied#handleDeniedInvocationResult/2", _, _, true}]} =
+               called([after_it, denied, result], security())
+    end
+  end
+
+  test "the condition of an event listener runs before it, and may keep it from running" do
+    {java, classes} = world(shop([]), [])
+    code = AnnotationCode.context(java, Proxied.find(java, classes))
+    listener = &%{method: java.by_id["Shop#get/1"], condition: &1}
+
+    for {text, from} <- [
+          {"@guard.ok(#order)", "Guard#ok/1"},
+          {"#event.key() != null", "Order#key/0"},
+          {"#root.event.key() != null", "Order#key/0"},
+          {"event.key() != null", "Order#key/0"}
+        ] do
+      assert {[link], []} = Events.asked(code, listener.(text))
+      assert {link.from, link.to} == {from, "Shop#get/1"}
+
+      assert link.attributes == %{
+               "phase" => "before",
+               "mechanism" => "pipeline",
+               "binding" => "annotation",
+               "stage" => "dispatch",
+               "proceeds" => "possible"
+             }
+    end
+
+    assert {[], [%{message: message}]} = Events.asked(code, listener.("@none.ok()"))
+    assert message =~ "@none.ok"
+  end
+
+  test "the order of the elements does not change the links" do
+    elements =
+      List.flatten([
+        shop(cacheable(%{"unless" => "#result.key() == @guard.ok(1)"})),
+        generators(),
+        evaluator("Access")
+      ])
+
+    expected = called(elements, caching())
+    for _ <- 1..5, do: assert(called(Enum.shuffle(elements), caching()) == expected)
+  end
+end

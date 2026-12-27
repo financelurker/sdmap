@@ -717,6 +717,19 @@ defmodule SdmapJavaFlowTest do
     assert returned(called, false, [b, make]) == [{"Sent", true}]
   end
 
+  test "a lambda is an object only where the context says so" do
+    a = class("A")
+    code = method(a, "lambda$next$0()V", [])
+    lambda = %{"kind" => "call", "lambda" => true, "method" => code.key}
+    m = method(a, "next()Ljava/lang/Object;", [lambda, returns(at(0))])
+    flow = SdmapJavaFlow.context(index([a, m, code]), %{})
+
+    assert SdmapJavaFlow.returned(flow, m, false) == []
+
+    assert flow |> SdmapJavaFlow.with_lambdas() |> SdmapJavaFlow.returned(m, false) ==
+             [{code.key, true}]
+  end
+
   test "the elements of an array or of a collection built in place are returned" do
     filled = [create("Placed"), create("Paid"), returns(%{"computed" => [at(0), at(1)]})]
     assert returned(filled, true) == [{"Paid", true}, {"Placed", true}]

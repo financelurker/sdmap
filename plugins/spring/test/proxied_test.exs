@@ -5,7 +5,7 @@ defmodule SdmapSpring.ProxiedTest do
   use ExUnit.Case, async: true
 
   alias SdmapSdk.Element
-  alias SdmapSpring.{Aop, Aspects, Java, Proxied}
+  alias SdmapSpring.{AnnotationCode, Aop, Aspects, Java, Proxied}
   alias SdmapSpringConfig.Values
 
   @context "org.springframework.context.annotation."
@@ -307,8 +307,9 @@ defmodule SdmapSpring.ProxiedTest do
 
       {java, classes} = world(elements, [annotation(@tx <> "EnableTransactionManagement")])
 
-      %{links: links} =
-        Aspects.analyze(java, classes, Proxied.find(java, classes), Values.read([]))
+      proxied = Proxied.find(java, classes)
+      code = AnnotationCode.context(java, proxied)
+      %{links: links} = Aspects.analyze(java, classes, proxied, code, Values.read([]))
 
       for l <- links, l.type == "intercepts", l.attributes["transaction"]["implicit"] != true do
         {l.to, l.attributes["heuristic"] == true}

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A method with `@Cacheable` or `@CacheResult` is only possible, as the
+  cache may have its value (`proceeds: possible`).
+- Where several methods fit a call in a security rule, each is possible
+  now, instead of a warning (`rule_bean_not_found`).
 - Security rules, servlet filters and handler interceptors look only at the
   endpoints that their patterns meet, instead of comparing each pattern with
   each endpoint. Applications with many rules or filters are analyzed much
@@ -155,6 +159,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `intercepts` links from the application's own methods that Spring calls
+  for an annotation: methods in the `key`, `condition` and `unless` of
+  caching annotations and in the `condition` of an event listener, the
+  `KeyGenerator` and `CacheResolver` of a cached method, the
+  `PermissionEvaluator` behind `hasPermission(…)`, and the handler of
+  `@HandleAuthorizationDenied`. Expressions may call them on a bean, a
+  class (`T(…)`), the object, a parameter (`#order.key()`) or the result.
 - A bean that is injected into itself (`@Lazy Service self`) has an `injects`
   link to its own class, so that calls on it are known to pass its proxy.
 - `@Around` advice says where it calls `proceed()` (step `proceed`), also in

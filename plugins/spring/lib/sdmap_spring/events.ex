@@ -115,7 +115,7 @@ defmodule SdmapSpring.Events do
   """
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
-  alias SdmapSpring.{Beans, Data, Java, Libraries}
+  alias SdmapSpring.{AnnotationCode, Beans, Data, Java, Libraries}
 
   @event_listener "org.springframework.context.event.EventListener"
   @transactional "org.springframework.transaction.event.TransactionalEventListener"
@@ -205,6 +205,24 @@ defmodule SdmapSpring.Events do
 
   @typedoc "A call of `publishEvent` whose event class is not known: the method and the line."
   @type unresolved :: {SdmapSdk.Element.t(), pos_integer() | nil}
+
+  @doc """
+  The links from the methods that the `condition` of a listener calls to
+  the listener, which runs only if the condition holds, and the warnings
+  of those not found (`SdmapSpring.AnnotationCode`).
+  """
+  @spec asked(AnnotationCode.context(), listener()) ::
+          {[SdmapSdk.Link.t()], [SdmapSdk.Diagnostic.t()]}
+  def asked(called, %{method: method, condition: text}) do
+    run = %{what: {:expression, text, :event}, phase: "before", order: nil, possible: false}
+
+    AnnotationCode.links(called, method, [run],
+      mechanism: "pipeline",
+      stage: "dispatch",
+      binding: "annotation",
+      proceeds: "possible"
+    )
+  end
 
   @doc "The event listeners among the methods of `classes`, sorted by event class and method key."
   @spec listeners(Java.t(), [SdmapSdk.Element.t()]) :: [listener()]

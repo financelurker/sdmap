@@ -340,7 +340,9 @@ defmodule SdmapSpring.AspectsTest do
                    "cache" => ["prices"],
                    "key" => "#id",
                    "unless" => "#result == null"
-                 }
+                 },
+                 # The cache may have the value.
+                 "proceeds" => "possible"
                }),
              (@a <> "PriceService#clear()V") =>
                at(cached, %{
@@ -529,7 +531,7 @@ defmodule SdmapSpring.AspectsTest do
     test "is not guessed: an unknown bean warns, a string or a broken rule names none" do
       assert {none, [message]} = rule_calls(with_rules("@guard.mayRead(#id)"))
       assert none == %{}
-      assert message =~ "purge()V: the security rule calls @guard.mayRead"
+      assert message =~ "purge()V: an annotation calls @guard.mayRead"
 
       assert rule_calls(with_rules("'@adminService.audit()' == #x", "@adminService.audit(")) ==
                {%{}, []}

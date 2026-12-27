@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.with_lambdas/1`: a context where lambdas and method
+  references count as objects.
 - `SdmapJavaFlow.Classes.annotations/1`, `values/2`, `string/2` and
   `method_name/1`, which were a part of `sdmap_spring`.
 - `SdmapJavaFlow.Classes.inherited/2`: the methods with code that a class
