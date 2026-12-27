@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   configuration names a path in the project folder.
 - Without `--config`, a command also finds `sdmap.json` in a folder above
   the current one.
+- `sdmap add [FOLDER]` makes a folder a project: from its `sdmap.json`,
+  from `--source TYPE:PATH`, or from the Maven project or OTP release that
+  SDMap finds there. `sdmap init --engine podman|docker|native` notes the
+  engine of the shell function in the user configuration.
 - `sdmap diagram sequence --view code` draws the frames of aspects round each
   alternative of a dispatched call, lambdas included, and round calls of
   methods without code, such as of a repository.

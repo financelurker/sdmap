@@ -26,7 +26,7 @@
 # per shell to start the server.
 
 # The commands of sdmap; a test checks that they match the CLI.
-_SDMAP_COMMANDS="acquire build run clean query diagram server diagnose update version help"
+_SDMAP_COMMANDS="init add acquire build run clean query diagram server diagnose update version help"
 
 # The options of acquire.
 _SDMAP_OPTIONS="--config --verbose --details --help"
@@ -36,6 +36,10 @@ _SDMAP_BUILD_OPTIONS="--config --verbose --details --no-cache --help"
 
 # The options of clean.
 _SDMAP_CLEAN_OPTIONS="--config --help"
+
+# The options of init and add.
+_SDMAP_INIT_OPTIONS="--engine --help"
+_SDMAP_ADD_OPTIONS="--name --source --help"
 
 # The options of diagram sequence and structure.
 _SDMAP_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --view --structures --similar --help"
@@ -305,6 +309,8 @@ _sdmap_complete() {
   elif [ "$prev" = --browser ]; then
     compopt -o filenames 2>/dev/null
     mapfile -t COMPREPLY < <(compgen -f -- "$cur")
+  elif [ "$prev" = --engine ]; then
+    mapfile -t COMPREPLY < <(compgen -W "podman docker native" -- "$cur")
   elif [ "$prev" = --format ]; then
     mapfile -t COMPREPLY < <(compgen -W "text json" -- "$cur")
   elif [ "$prev" = --view ]; then
@@ -313,13 +319,15 @@ _sdmap_complete() {
     mapfile -t COMPREPLY < <(compgen -W "in out both" -- "$cur")
   elif [ "$prev" = --color ]; then
     mapfile -t COMPREPLY < <(compgen -W "auto always never" -- "$cur")
-  elif [[ "$prev" == --idle-timeout || "$prev" == --max-memory || "$prev" == --output || "$prev" == --seed || "$prev" == --steps || "$prev" == --slowdown || "$prev" == --limit || "$prev" == --type || "$prev" == --technology ]]; then
+  elif [[ "$prev" == --idle-timeout || "$prev" == --max-memory || "$prev" == --output || "$prev" == --seed || "$prev" == --steps || "$prev" == --slowdown || "$prev" == --limit || "$prev" == --type || "$prev" == --technology || "$prev" == --name || "$prev" == --source ]]; then
     return
   elif [[ "$cur" == -* ]]; then
     case "$command" in
       acquire | "") mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_OPTIONS" -- "$cur") ;;
       build | run) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_BUILD_OPTIONS" -- "$cur") ;;
       clean) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_CLEAN_OPTIONS" -- "$cur") ;;
+      init) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_INIT_OPTIONS" -- "$cur") ;;
+      add) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_ADD_OPTIONS" -- "$cur") ;;
       query) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_QUERY_OPTIONS" -- "$cur") ;;
       diagram) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_DIAGRAM_OPTIONS" -- "$cur") ;;
       server) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_SERVER_OPTIONS" -- "$cur") ;;
@@ -337,6 +345,17 @@ _sdmap_complete() {
     esac
   elif [ -z "$command" ]; then
     mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_COMMANDS" -- "$cur")
+  elif [ "$command" = add ]; then
+    # The folder to add, once.
+    for ((j = i + 1; j < COMP_CWORD; j++)); do
+      case "${COMP_WORDS[j]}" in
+        --name | --source) j=$((j + 1)) ;;
+        -*) ;;
+        *) return ;;
+      esac
+    done
+    compopt -o filenames 2>/dev/null
+    mapfile -t COMPREPLY < <(compgen -d -- "$cur")
   elif [ "$command" = help ]; then
     # The command to explain, once.
     if [ "$((i + 1))" -eq "$COMP_CWORD" ]; then

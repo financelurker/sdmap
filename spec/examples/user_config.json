@@ -1,1 +1,1 @@
-{"config_version":"0.1.0","projects":[{"name":"petclinic","path":"/home/dev/src/spring-petclinic"},{"name":"shop","path":"/home/dev/src/shop"}]}
+{"config_version":"0.1.0","engine":"podman","projects":[{"name":"petclinic","path":"/home/dev/src/spring-petclinic"},{"name":"shop","path":"/home/dev/src/shop"}]}

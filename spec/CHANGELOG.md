@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "What entries do to stored data". Both are optional.
 - `user_config.schema.json`: the user configuration, which lists the
   projects an implementation knows and their folders.
+- The user configuration names how the user runs SDMap (`engine`).
 - A `control_flow` says as data what code asks of a value: an edge out of a
   decision that compares a value with `null` or a constant in a static field
   has `when` (`tests`, and `in` or `not_in`), a `call` that hands on what an

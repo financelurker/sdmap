@@ -343,6 +343,14 @@ defmodule SdmapCompletionTest do
                "sdmap server start\nsdmap query show own" <> "OwnerService\n"
   end
 
+  test "init completes the engine and add a folder, once", %{tmp_dir: dir} do
+    File.mkdir_p!(Path.join(dir, "shop"))
+    assert complete("sdmap init --engine ", dir) == ~w(docker native podman)
+    assert complete("sdmap add sh", dir) == ["shop"]
+    assert complete("sdmap add --name x sh", dir) == ["shop"]
+    assert complete("sdmap add shop ", dir) == []
+  end
+
   test "help completes the command to explain, once", %{tmp_dir: dir} do
     assert complete("sdmap help ", dir) == Enum.sort(SdmapCli.commands())
     assert complete("sdmap help q", dir) == ["query"]

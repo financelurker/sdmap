@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSdk.Connector.detect/1`, optional: whether a project folder holds a
+  source of the connector's type, with a name for the project and the
+  options of the source.
 - `SdmapSdk.Parallel.with_workers/2`: maps several lists on processes that
   stay the same and copy the data that they all need only once.
 - The input of an output (`SdmapSdk.Output.Input`) has `shared`: whether

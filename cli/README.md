@@ -47,6 +47,10 @@ sdmap builds a map of a software release from its sources.
 
 Usage: sdmap <command> [options]
 
+Set up
+  init       Choose how the shell function runs SDMap
+  add        Make a folder a project of SDMap
+
 Build the map
   acquire    Read the configured sources into the snapshot
   build      Build the map and its outputs from the snapshot, offline
@@ -87,6 +91,14 @@ The format of a configuration is described in the specification's
 [configuration.md](../spec/docs/configuration.md).
 
 ### Projects and their folders
+
+`sdmap add [FOLDER]` makes a folder a project: it takes over its
+`sdmap.json`, or the sources given with `--source TYPE:PATH`, or else what
+the connectors find there (`c:SdmapSdk.Connector.detect/1`), such as a
+Maven project or a built OTP release, and names the project after it or
+the folder (`--name` picks another). `sdmap init --engine
+podman|docker|native` notes how the shell function runs SDMap
+(`SdmapCli.Setup`).
 
 A project of SDMap has its configuration in `projects/<name>.json` of the
 configuration folder, and its folder in `config.json` there, as the

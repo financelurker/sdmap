@@ -58,5 +58,25 @@ defmodule SdmapSdk.Connector do
   """
   @callback file_reader(read_item()) :: {:ok, file_reader()} | {:error, SdmapSdk.Diagnostic.t()}
 
-  @optional_callbacks file_reader: 1
+  @typedoc """
+  What a connector found in a project folder: a `name` for the project, as
+  the source names it, such as the `artifactId` of a POM, and the `options`
+  of a source of the connector's type that reads it, with paths relative to
+  the folder.
+  """
+  @type detection :: %{name: String.t(), options: map()}
+
+  @doc """
+  Looks whether the project folder `root` (an absolute path) holds a source
+  of this connector's type, such as a Maven project or a built release, so
+  that a project can be set up without writing its configuration by hand.
+
+  Like `c:acquire/1`, it only reads: files of `root`, never outside it,
+  following no symbolic link, and never runs or loads what it reads. It
+  returns `:none` for a folder that holds no such source or that it cannot
+  read. Without this callback, the connector finds nothing.
+  """
+  @callback detect(root :: Path.t()) :: {:ok, detection()} | :none
+
+  @optional_callbacks file_reader: 1, detect: 1
 end

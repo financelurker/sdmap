@@ -174,4 +174,24 @@ defmodule SdmapMavenAnalyzer.ConnectorTest do
       refute Enum.any?(acquisition.items, &(&1.key =~ "repository:"))
     end
   end
+
+  describe "detect/1" do
+    test "finds the Maven project of a folder, named by its artifact", %{tmp_dir: dir} do
+      assert Connector.detect(Path.join(dir, "shop")) ==
+               {:ok, %{name: "shop", options: %{"path" => "."}}}
+    end
+
+    test "finds nothing without pom.xml, in a POM it cannot read or through a link",
+         %{tmp_dir: dir} do
+      assert Connector.detect(dir) == :none
+
+      File.mkdir_p!(Path.join(dir, "broken"))
+      File.write!(Path.join(dir, "broken/pom.xml"), "<project>")
+      assert Connector.detect(Path.join(dir, "broken")) == :none
+
+      File.mkdir_p!(Path.join(dir, "linked"))
+      File.ln_s!(Path.join(dir, "shop/pom.xml"), Path.join(dir, "linked/pom.xml"))
+      assert Connector.detect(Path.join(dir, "linked")) == :none
+    end
+  end
 end

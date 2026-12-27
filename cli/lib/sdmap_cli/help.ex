@@ -41,12 +41,54 @@ defmodule SdmapCli.Help do
   @help {"-h, --help", "Print this help"}
 
   @groups [
+    {"Set up", ~w(init add)},
     {"Build the map", ~w(acquire build run clean)},
     {"Use the map", ~w(query diagram server)},
     {"Check and maintain", ~w(diagnose update version help)}
   ]
 
   @commands %{
+    "init" => %{
+      summary: "Choose how the shell function runs SDMap",
+      usage: ["sdmap init [options]"],
+      about: [
+        "Writes the engine that the shell function `sdmap` of `cli/shell/sdmap.sh` " <>
+          "runs SDMap with into the user configuration, `config.json` in the " <>
+          "configuration folder (`$XDG_CONFIG_HOME/sdmap`, by default " <>
+          "`~/.config/sdmap`). In a terminal, it asks if `--engine` is not given."
+      ],
+      options: [
+        {"--engine ENGINE",
+         "`podman` or `docker` for the container image, `native` for the release of a checkout"},
+        @help
+      ],
+      examples: ["sdmap init", "sdmap init --engine native"]
+    },
+    "add" => %{
+      summary: "Make a folder a project of SDMap",
+      usage: ["sdmap add [FOLDER] [options]"],
+      about: [
+        "Makes `FOLDER` (default: the current one) a project of SDMap, so that every " <>
+          "command works on it from the folder and any folder below it. Its " <>
+          "configuration goes to `projects/NAME.json` in the configuration folder; " <>
+          "its snapshot, map cache and outputs go to the user's folders, not into " <>
+          "the project.",
+        "The configuration comes from `sdmap.json` in the folder, which it takes " <>
+          "over; else from `--source`; else from what the connectors of SDMap find " <>
+          "in the folder, such as the project of a build tool or a built release " <>
+          "(see docs/usage.md). The name comes from there too, or from the folder."
+      ],
+      options: [
+        {"--name NAME", "The project's name: lowercase letters, digits and `-`"},
+        {"--source TYPE:PATH",
+         "A source of the type, with the path relative to the folder; repeatable"},
+        @help
+      ],
+      examples: [
+        "sdmap add",
+        "sdmap add ~/src/shop --name shop"
+      ]
+    },
     "acquire" => %{
       summary: "Read the configured sources into the snapshot",
       usage: ["sdmap acquire [options]"],

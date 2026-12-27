@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The connector finds a Maven project in a folder (`detect/1`), which
+  `sdmap add` uses.
 - Libraries are linked to what they need in turn and have the licenses that
   their POMs name. A bundled library in another version than the POMs give
   is the warning `other_version`.
