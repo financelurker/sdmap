@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   blocks that a sequence diagram draws: branches, loops, `try` with its
   handlers, and where a way ends. `SdmapReach.Condition` holds under which
   decisions a step runs, and `SdmapReach.Words` puts it into words.
+- `SdmapReach.Order.last_calls/1` gives the last call of each source line.
 - `SdmapReach.Origins` finds the nearest entries that set off each of many
   methods, with the calls between, in one search for all of them, whose
   work grows with the calls. `SdmapReach.CallTargets.steps/4` gives the

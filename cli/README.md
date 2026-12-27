@@ -420,7 +420,7 @@ starts in parallel stands in `par` beside what it does meanwhile, up to
 where it waits. There,
 `--depth` is how many contracts the diagram follows further. In a view
 without abstractions (`--view code`), the diagram shows every call as
-above.
+above, in the same blocks of the code.
 
 Messages to methods show the names and types of the parameters and the
 result, such as `findById(id: long): Optional<Owner>`, where the class

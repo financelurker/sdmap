@@ -388,7 +388,9 @@ defmodule SdmapUml.SequenceAspectsTest do
 
     frames = fn objects ->
       nodes = for on <- objects, do: %{"kind" => "call", "method" => check.key, "on" => on}
-      flow = %{"control_flow" => %{"nodes" => [%{"kind" => "initial"} | nodes]}}
+      edges = for i <- 1..length(nodes), do: %{"from" => i - 1, "to" => i}
+      flow = %{"nodes" => [%{"kind" => "initial"} | nodes], "edges" => edges}
+      flow = %{"control_flow" => flow}
       place = %{place | attributes: flow}
       elements = [place | List.delete(elements, named(elements, "place()"))]
       {_, _, text} = diagram(elements, [injects | links], 3)
@@ -400,7 +402,7 @@ defmodule SdmapUml.SequenceAspectsTest do
     # The transaction round place, and the one round check.
     assert frames.([this]) == [false]
     assert frames.([self]) == [false, false]
-    assert frames.([self, this]) == [false, true]
+    assert frames.([self, this]) == [false, true, true]
   end
 
   test "a frame names the classes it holds for, and is possible for unknown objects" do
@@ -566,7 +568,8 @@ defmodule SdmapUml.SequenceAspectsTest do
       %{"kind" => "call", "method" => send.key}
     ]
 
-    flow = %{"nodes" => nodes, "edges" => []}
+    edges = for i <- 0..2, do: %{"from" => i, "to" => i + 1}
+    flow = %{"nodes" => nodes, "edges" => edges}
     place = %{place | attributes: Map.put(place.attributes, "control_flow", flow)}
     elements = [place | Enum.reject(elements, &(&1.id == place.id))]
 

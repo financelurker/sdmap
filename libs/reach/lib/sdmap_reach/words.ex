@@ -18,7 +18,7 @@ defmodule SdmapReach.Words do
   #{@words} decisions. `nil` if the condition has too many decisions.
   """
   @spec text(Condition.t(), [map()]) :: String.t() | nil
-  def text(:unknown, _nodes), do: nil
+  def text(unknown, _nodes) when unknown in [:unknown, false], do: nil
   def text(true, _nodes), do: "always"
 
   def text(condition, nodes) do

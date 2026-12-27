@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap diagram sequence --view code` draws the calls in the branches, loops
+  and `catch`es of the code, at each place that makes them, instead of each
+  once in a row.
 - `sdmap diagram sequence` in a view with abstractions draws the uses in the
   blocks of the code: `loop` with its condition, `alt` and `opt` nested as
   the branches are, `critical` with an `option` for each `catch`, and a note

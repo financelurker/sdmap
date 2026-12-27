@@ -570,7 +570,6 @@ flowchart TB
 
 ```mermaid
 sequenceDiagram
-  %% Calls in the order of the code: branches and loops are not shown.
   participant p0 as CleanupJob.run #40;schedule#41;
   participant p1 as CleanupJob
   p0->>p1: run#40;#41;
@@ -582,7 +581,6 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-  %% Calls in the order of the code: branches and loops are not shown.
   participant p0 as GET /api/owners #40;http#41;
   participant p1 as OwnerApi
   participant p2 as OwnerService
@@ -596,7 +594,6 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-  %% Calls in the order of the code: branches and loops are not shown.
   participant p0 as GET /api/ping #40;http#41;
   participant p1 as OwnerApi
   p0->>p1: ping#40;#41;: String
@@ -608,7 +605,6 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-  %% Calls in the order of the code: branches and loops are not shown.
   participant p0 as GET /owners/#123;id#125; #40;http#41;
   participant p1 as OwnerController
   participant p2 as OwnerService
@@ -622,7 +618,6 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-  %% Calls in the order of the code: branches and loops are not shown.
   participant p0 as POST /api/owners/archive #40;http#41;
   participant p1 as OwnerApi
   participant p2 as OwnerService

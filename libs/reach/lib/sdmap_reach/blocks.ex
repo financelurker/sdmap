@@ -78,6 +78,18 @@ defmodule SdmapReach.Blocks do
 
   def read(_flow, _shown), do: nil
 
+  @doc "The nodes that stand in blocks, in their order; one may stand at several places."
+  @spec nodes([block()]) :: [non_neg_integer()]
+  def nodes(blocks) do
+    Enum.flat_map(blocks, fn
+      {:node, i} -> [i]
+      {:choice, ways} -> Enum.flat_map(ways, fn {_, on} -> nodes(on) end)
+      {:loop, _, _, on} -> nodes(on)
+      {:try, on, options} -> nodes(on) ++ Enum.flat_map(options, fn {_, on} -> nodes(on) end)
+      _end -> []
+    end)
+  end
+
   # The protected ranges, each with the way to its handler. A handler of
   # several exceptions has a range for each.
   defp regions(regions) do
