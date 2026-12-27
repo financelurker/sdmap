@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSdk.ClassName`: the names of classes as they are shown, `short/1`
+  without packages and `dotted/1` with them. Nested classes are joined by
+  dots; a `$` at the beginning or the end of a name stays.
 - A dialect may implement `prepare/1`: it builds once what it needs of the
   map for every document and finds it in the context's `prepared`. A base
   analyzer calls `SdmapSdk.Dialect.prepare/2` before its first document;

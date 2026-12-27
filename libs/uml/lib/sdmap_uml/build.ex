@@ -115,6 +115,7 @@ defmodule SdmapUml.Build do
   """
 
   alias SdmapReach.CallTargets
+  alias SdmapSdk.ClassName
   alias SdmapUml.{Edge, Member, Node}
 
   @link_labels %{
@@ -1221,7 +1222,7 @@ defmodule SdmapUml.Build do
 
   defp class_name(key, package) do
     prefix = if package.key == "(default package)", do: "", else: package.key <> "."
-    key |> String.replace_prefix(prefix, "") |> String.replace("$", ".")
+    key |> String.replace_prefix(prefix, "") |> ClassName.dotted()
   end
 
   defp kind_stereotypes(kind) when kind in ~w(interface enum record annotation behaviour),
@@ -1299,9 +1300,6 @@ defmodule SdmapUml.Build do
     end
   end
 
-  # A qualified Java name: identifiers joined by dots.
-  @qualified_name ~r/[\p{L}_$][\p{L}\p{N}_$]*(?:\.[\p{L}_$][\p{L}\p{N}_$]*)*/u
-
   @doc """
   The simple name of a Java type: without package, nested classes joined
   with a dot, array brackets and type arguments kept, each with its simple
@@ -1315,12 +1313,7 @@ defmodule SdmapUml.Build do
   """
   @spec simple_type(String.t() | nil) :: String.t() | nil
   def simple_type(nil), do: nil
-
-  def simple_type(type) do
-    Regex.replace(@qualified_name, type, fn name ->
-      name |> String.split(".") |> List.last() |> String.replace("$", ".")
-    end)
-  end
+  def simple_type(type), do: ClassName.short(type)
 
   ## Database
 

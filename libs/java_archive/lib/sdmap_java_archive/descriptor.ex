@@ -87,8 +87,6 @@ defmodule SdmapJavaArchive.Descriptor do
 
   def class_name(internal), do: internal_to_dotted(internal)
 
-  @qualified_name ~r/[\p{L}_$][\p{L}\p{N}_$]*(?:\.[\p{L}_$][\p{L}\p{N}_$]*)*/u
-
   @doc """
   The name of a dotted Java type as the source writes it, without
   packages: a nested class with the classes around it, and type arguments
@@ -101,11 +99,7 @@ defmodule SdmapJavaArchive.Descriptor do
       "AfterSaveEvent<Order>"
   """
   @spec simple_name(String.t()) :: String.t()
-  def simple_name(type) do
-    Regex.replace(@qualified_name, type, fn name ->
-      name |> String.split(".") |> List.last() |> String.replace("$", ".")
-    end)
-  end
+  def simple_name(type), do: SdmapSdk.ClassName.short(type)
 
   defp internal_to_dotted(name), do: String.replace(name, "/", ".")
 

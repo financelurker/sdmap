@@ -2149,6 +2149,7 @@ defmodule SdmapUml.BuildTest do
              "Outer<T>.Inner<List<?>>"
 
     assert Build.simple_type("java.util.Map$Entry<K, V>[]") == "Map.Entry<K, V>[]"
+    assert Build.simple_type("com.x.Order$") == "Order$"
   end
 
   test "shows the generic types of fields, parameters and results" do

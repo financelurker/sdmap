@@ -138,7 +138,7 @@ defmodule SdmapGrpcJava.Analyzer do
   alias SdmapGrpcJava.{Code, Descriptors, Generated, Messages}
   alias SdmapJavaArchive.{ClassFile, Zip}
   alias SdmapJavaFlow.{Classes, Texts}
-  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
+  alias SdmapSdk.{Analyzer.Contribution, ClassName, Diagnostic, Element, Enrichment, Link}
   alias SdmapSpec.Contract
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
@@ -579,7 +579,7 @@ defmodule SdmapGrpcJava.Analyzer do
               do: {k, v}
 
         Element.new("data_type", artifact.source, SdmapSdk.Grpc.data_type_key(t.name),
-          name: t.java_class |> String.split(".") |> List.last() |> String.replace("$", "."),
+          name: ClassName.short(t.java_class),
           parent: artifact.id,
           layers: ["grpc"],
           attributes: %{

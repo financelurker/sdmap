@@ -259,6 +259,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the entry was missing. It says that some are left out only where an entry
   is, and no longer takes time that grows with the square of the
   application where many methods share callers.
+- A class whose name ends with `$`, such as the object of a Scala class, is
+  named `Order$`, not `Order.`, as in the search.
 - The guards of an activity, such as `[true]`, stand where nothing covers them,
   inside the frame.
   Ways of a condition that lead to the same step are one edge with all their
