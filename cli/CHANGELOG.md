@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the current folder.
 - `acquire`, `build` and `run` on an `sdmap.json` found without `--config`
   note that `sdmap add` makes its folder a project of SDMap.
+- `sdmap query impact` shows what the entries do to a table: which creates,
+  updates, deletes or reads its records (`accesses`) and from which value to
+  which it takes a field such as a status (`values of status`). For an entry,
+  `runs after` names the data it needs first and the entries that store it.
 - `sdmap diagram sequence --view code` draws the frames of aspects round each
   alternative of a dispatched call, lambdas included, and round calls of
   methods without code, such as of a repository.

@@ -74,6 +74,55 @@ defmodule SdmapWebmap.UmlTest do
     {function, JSON.decode!("[" <> args <> "]")}
   end
 
+  test "the file of a table says what the entries do to it, that of an entry what it runs after" do
+    base = input()
+    [new, paid] = for name <- ["NEW", "PAID"], do: %{"static" => "x.Status##{name}"}
+    run = Enum.find(base.elements, &(&1.name == "run()"))
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+
+    pay =
+      Element.new("operation", "s", "pay",
+        name: "POST /pay",
+        parent: artifact.id,
+        attributes: %{"contract" => %{"technology" => "http"}}
+      )
+
+    usage = %{
+      "accesses" => [%{"entry" => pay.id, "operations" => ["update"]}],
+      "fields" => [
+        %{"field" => "status", "changes" => [%{"entry" => pay.id, "from" => new, "to" => paid}]}
+      ]
+    }
+
+    orders =
+      Element.new("dataset", "s", "orders",
+        name: "orders",
+        parent: artifact.id,
+        attributes: %{"usage" => usage, "contract" => %{"technology" => "sql"}}
+      )
+
+    needs = [%{"dataset" => orders.id, "field" => "status", "in" => [new]}]
+    link = Link.new("exposes", run.id, pay.id, %{"runs_after" => needs})
+    files = files(%{base | elements: [pay, orders | base.elements], links: [link | base.links]})
+
+    shown =
+      for {"uml/e/" <> _, content} <- files,
+          {"element", [n, json]} = call(content),
+          json["lifecycle"] != [],
+          into: %{},
+          do: {json["element"]["name"], {n, json["lifecycle"]}}
+
+    assert %{"orders" => {_, of_orders}, "POST /pay" => {n, of_pay}} = shown
+
+    assert of_orders == [
+             ["accesses", [["update", [n, "POST /pay"], [], []]], nil],
+             ["values of status", [["NEW → PAID", [n, "POST /pay"], [], []]], nil]
+           ]
+
+    assert [["runs after", [[need, nil, [], []]], "the data" <> _]] = of_pay
+    assert need == "orders.status = NEW: no entry in the map sets it"
+  end
+
   test "writes the start file, the search index and one file per inner diagram" do
     files = files(input())
     paths = Enum.map(files, &elem(&1, 0))

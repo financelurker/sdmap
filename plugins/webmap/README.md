@@ -322,7 +322,13 @@ its tables with their columns, types and primary keys.
   contract, and `possibly` stands before a step that may not run, such as
   one of several implementations. All entries are listed, up to 20,000 for
   an element; a note says where this leaves some out. A method that serves
-  or receives the element is listed with the element itself as its entry. A class lists the messages and methods whose
+  or receives the element is listed with the element itself as its entry.
+  For a table, the panel also says which entry creates, updates, deletes
+  or reads its records, and from which value to which it takes a field
+  such as a status; for an entry, what it runs after: the data it needs
+  first and the entries that store it (see
+  [`libs/lifecycle`](../../libs/lifecycle/README.md)). A class lists the
+  messages and methods whose
   data structure it is used in. These come from a file of the element's
   own (`uml/e/<number>.js`), loaded when it is selected, which also holds
   the element, so that the panel shows it even where its diagram is not

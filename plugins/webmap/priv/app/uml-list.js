@@ -50,8 +50,8 @@
     // A list as a place in the content that show() fills: its heading, a
     // class for it and for the heading, the `items`, an item as HTML, what
     // more there is to say of it (`more`, HTML, if anything) and as the text
-    // that the filter searches, and the levels it is grouped by, each a
-    // function that gives an item's group.
+    // that the filter searches, the levels it is grouped by, each a
+    // function that gives an item's group, and the items `below` an item.
     function list(o) {
       o.rows = o.items.map(function (item, n) { return { n: n, item: item, text: null, keys: [] }; });
       lists.push(o);
@@ -135,7 +135,21 @@
       var li = document.createElement("li"), html = o.html(row.item);
       if (o.more && o.brief) li.appendChild(folded(html, path, function (details) { details.insertAdjacentHTML("beforeend", o.more(row.item)); }));
       else li.innerHTML = html + (o.more ? o.more(row.item) : "");
+      if (o.below) below(li, o, o.below(row.item));
       return li;
+    }
+
+    // Appends `items` as a list, each with those below it.
+    function below(li, o, items) {
+      if (!items.length) return;
+      var ul = document.createElement("ul");
+      items.forEach(function (item) {
+        var inner = document.createElement("li");
+        inner.innerHTML = o.html(item);
+        below(inner, o, o.below(item));
+        ul.appendChild(inner);
+      });
+      li.appendChild(ul);
     }
 
     // The groups of the rows by their names, or null if all are in one.

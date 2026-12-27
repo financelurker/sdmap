@@ -27,6 +27,9 @@ defmodule SdmapMermaid do
   structure, interactions and diagnostics, and a table of the group's
   interactions with what they request and where they lead.
 
+  At the end of `README.md`, each dataset lists what the entries do to its
+  records, and each entry what it runs after (see `SdmapLifecycle.Report`).
+
   Names come from the analyzed software and are untrusted: inside the
   Mermaid text `SdmapUml.Mermaid` writes them as entity codes; in the
   Markdown headings every character that means something to Markdown or
@@ -52,6 +55,8 @@ defmodule SdmapMermaid do
   """
 
   @behaviour SdmapSdk.Output
+
+  alias SdmapLifecycle.Report
 
   @impl true
   def type, do: "mermaid"
@@ -189,9 +194,36 @@ defmodule SdmapMermaid do
       " — UML diagrams\n\n",
       generated(input.sources),
       if(diagrams == [], do: "\nThe map has no diagrams.\n", else: []),
-      Enum.map(diagrams, &section/1)
+      Enum.map(diagrams, &section/1),
+      lifecycle(input)
     ]
   end
+
+  # What the entries do to each dataset, and what each entry runs after.
+  defp lifecycle(input) do
+    access = Report.access(Map.new(input.elements, &{&1.id, &1}), input.links)
+
+    for element <- Enum.sort_by(input.elements, &{&1.type, &1.key, &1.id}),
+        section <- Report.sections(element, access) do
+      note = if section.note, do: ["\n", markdown(section.note), "\n"], else: []
+      lines = Report.lines(section.items, &markdown/1, &named/1)
+
+      [
+        "\n## ",
+        named(element),
+        " › ",
+        markdown(section.title),
+        "\n\n",
+        Enum.map(lines, &[&1, "\n"]),
+        note
+      ]
+    end
+  end
+
+  defp named(%{attributes: %{"contract" => %{"technology" => technology}}, name: name}),
+    do: "«#{markdown(technology)}» #{markdown(name)}"
+
+  defp named(element), do: markdown(element.name)
 
   defp generated(sources) do
     [

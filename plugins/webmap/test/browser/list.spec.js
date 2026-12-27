@@ -77,6 +77,23 @@ test("what more there is to say of an entry is folded in a long list only", asyn
   expect(await texts(page, "li")).toEqual(["GET /50calls of GET /50"]);
 });
 
+test("the items below an item stand under it, and the filter finds them", async ({ page }) => {
+  await panel(page, 1, 1);
+  await page.evaluate(() => {
+    const body = document.getElementById("uml-panel-body");
+    const lists = SDMAP_LIST.create(document.getElementById("uml-panel"), document.getElementById("uml-filter"), body);
+    const all = (it) => [it[0]].concat(it[1].map(all)).join(" ");
+    lists.show("tree", () => lists.list({
+      title: "runs after", items: [["pay", [["order", [["customer", []]]]]], ["ship", []]],
+      text: all, html: (it) => "<b>" + it[0] + "</b>", below: (it) => it[1]
+    }));
+  });
+  expect(await texts(page, "section > ul > li > ul > li > ul b")).toEqual(["customer"]);
+  await page.fill("#uml-filter", "customer");
+  expect(await texts(page, "h3")).toEqual(["runs after (1 of 2)"]);
+  expect(await texts(page, "li b")).toEqual(["pay", "order", "customer"]);
+});
+
 test("20,000 entries in one group come in portions, each reachable", async ({ page }) => {
   await panel(page, 20000, 20000);
   expect(await texts(page, "h3")).toEqual(["Used in (20000)", "Properties (2)"]);

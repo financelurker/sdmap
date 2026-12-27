@@ -47,6 +47,7 @@ defmodule SdmapWebmap.Uml do
   column, key, endpoint or job) rather than the box itself.
   """
 
+  alias SdmapLifecycle.Report
   alias SdmapReach.{CallTargets, Concurrent, Order}
   alias SdmapSpec.CanonicalJson
   alias SdmapUml.Layout
@@ -198,6 +199,7 @@ defmodule SdmapWebmap.Uml do
     reached = CallTargets.reached(targets)
     lineage = lineage.()
     variants = CallTargets.variants(targets, by_id)
+    lifecycle = lifecycle(numbers, by_id, full_links)
 
     aspects = Activity.Aspects.index(full_links, by_id, CallTargets.object(targets, by_id))
     proceeds = SdmapUml.Sequence.proceeds(elements, full_links)
@@ -279,7 +281,7 @@ defmodule SdmapWebmap.Uml do
       "activities" => flows != [],
       "elements" => elements(layout.boxes, ctx),
       "mermaid" => leaf_mermaid(layout.boxes, ctx),
-      "element_files" => element_numbers(lineage, used_in, numbers)
+      "element_files" => element_numbers([lineage, used_in, lifecycle], numbers)
     }
 
     step.(6)
@@ -296,6 +298,7 @@ defmodule SdmapWebmap.Uml do
       structures: structure_numbers(structures),
       lineage: lineage,
       used_in: used_in,
+      lifecycle: lifecycle,
       map: map,
       locations: locations,
       unlisted: unlisted
@@ -306,7 +309,7 @@ defmodule SdmapWebmap.Uml do
       flows: flows,
       classes: classes,
       structures: structure_files(structures, env, input.shared),
-      elements: element_numbers(lineage, used_in, numbers)
+      elements: element_numbers([lineage, used_in, lifecycle], numbers)
     }
 
     with_data(data, input.shared, &make_files(file_list(hashes, parts), &1, input.progress))
@@ -359,7 +362,28 @@ defmodule SdmapWebmap.Uml do
   defp content({:element, n}, %{ctx: ctx} = data) do
     id = ctx.ids[n]
     flow = element_flow(id, Map.get(data.lineage, id), Map.get(data.used_in, id, []), ctx)
-    script("element", [n, flow])
+    lifecycle = for s <- Map.get(data.lifecycle, id, []), do: section_json(s, ctx)
+    script("element", [n, Map.put(flow, "lifecycle", lifecycle)])
+  end
+
+  # What the entries do to a dataset, or what an entry runs after, each line
+  # as `[text, entry, notes, lines below]`.
+  defp section_json(section, ctx),
+    do: [section.title, Enum.map(section.items, &item_json(&1, ctx)), section.note]
+
+  defp item_json(item, ctx) do
+    entry = item.entry && [ctx.numbers[item.entry.id], label_of(item.entry)]
+    [item.text, entry, item.notes, Enum.map(item.items, &item_json(&1, ctx))]
+  end
+
+  defp lifecycle(numbers, by_id, links) do
+    access = Report.access(by_id, links)
+
+    for {id, _} <- numbers,
+        sections = Report.sections(by_id[id], access),
+        sections != [],
+        into: %{},
+        do: {id, sections}
   end
 
   # Makes the files of `file_list/2`, reporting the files done after each
@@ -2084,8 +2108,9 @@ defmodule SdmapWebmap.Uml do
 
   # The numbers of the elements that have a file of their data flow
   # (`uml/e/<number>.js`), sorted.
-  defp element_numbers(lineage, used_in, numbers) do
-    (Map.keys(lineage) ++ Map.keys(used_in))
+  defp element_numbers(parts, numbers) do
+    parts
+    |> Enum.flat_map(&Map.keys/1)
     |> Enum.map(&numbers[&1])
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()

@@ -161,6 +161,45 @@ defmodule SdmapMermaidTest do
     for text <- blocks(readme), do: refute(text =~ "<img")
   end
 
+  test "lists what the entries do to a dataset, and what an entry runs after" do
+    contract = &%{"contract" => %{"technology" => &1}}
+
+    pay =
+      Element.new("operation", "app", "pay",
+        name: "POST /pay/{id}",
+        attributes: contract.("http")
+      )
+
+    new = %{"static" => "x.Status#NEW"}
+    paid = %{"static" => "x.Status#PAID"}
+
+    usage = %{
+      "accesses" => [%{"entry" => pay.id, "operations" => ["update"]}],
+      "fields" => [
+        %{"field" => "status", "changes" => [%{"entry" => pay.id, "from" => new, "to" => paid}]}
+      ]
+    }
+
+    orders =
+      Element.new("dataset", "app", "orders",
+        name: "orders",
+        attributes: Map.put(contract.("sql"), "usage", usage)
+      )
+
+    needs = [%{"dataset" => orders.id, "field" => "status", "in" => [new]}]
+    link = Link.new("exposes", "code", pay.id, %{"runs_after" => needs})
+    [{"README.md", readme} | _] = render(input([orders, pay], [link]))
+
+    assert readme =~ "\n## «sql» orders › accesses\n\n- update: «http» POST /pay/\\{id\\}\n"
+
+    assert readme =~
+             "\n## «sql» orders › values of status\n\n- NEW → PAID: «http» POST /pay/\\{id\\}\n"
+
+    assert readme =~
+             "\n## «http» POST /pay/\\{id\\} › runs after\n\n" <>
+               "- orders.status = NEW: no entry in the map sets it\n\nthe data that"
+  end
+
   test "says so when there are no diagrams" do
     [{"README.md", readme}] = render(input([], [], "Empty"))
     assert readme =~ "The map has no diagrams."

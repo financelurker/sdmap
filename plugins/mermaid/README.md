@@ -17,7 +17,7 @@ same diagrams the web map shows.
 
 | Path | Content |
 |---|---|
-| `README.md` | Every diagram in a ```` ```mermaid ```` block under a heading that names where it sits, in depth-first order; GitHub and GitLab draw the blocks when they show the file |
+| `README.md` | Every diagram in a ```` ```mermaid ```` block under a heading that names where it sits, in depth-first order; GitHub and GitLab draw the blocks when they show the file. At its end, what the entries do to the records of each dataset, and what each entry runs after |
 | `diagrams/<name>-<id>.mmd` | Each diagram on its own, for Mermaid tools and for embedding elsewhere |
 
 `<name>` is the diagram's name reduced to ASCII letters, digits and dashes;

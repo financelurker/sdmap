@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after a click on "Show N more classes", which gives their right number: before,
   the others could not be shown, and the note counted only some of them. "Used in"
   lists every structure that a class is in.
+- The panel of a table lists what the entries do to its records and how they
+  change a field such as a status, and the panel of an entry what it runs
+  after.
 - All lists of the panel work alike: one field at its top filters them all,
   also what is folded away, and each heading counts its entries. Up to 50
   entries stand open; more are folded into groups by class or, for links, by
