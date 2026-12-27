@@ -11,16 +11,18 @@ defmodule SdmapJavaArchive.EndingsTest do
 
   setup_all do
     jar = File.read!(@jar)
+    classes = parsed(jar, "Endings")
+    %{jar: jar, classes: classes, methods: classes |> apply_endings() |> methods()}
+  end
+
+  defp parsed(jar, name) do
     {:ok, entries, _} = Zip.entries(jar)
 
-    classes =
-      for entry <- entries, String.starts_with?(entry.name, "io/sdmap/flow/Endings") do
-        {:ok, bytes} = Zip.read(jar, entry)
-        {:ok, class} = ClassFile.parse(bytes, control_flow: true)
-        class
-      end
-
-    %{classes: classes, methods: classes |> apply_endings() |> methods()}
+    for entry <- entries, String.starts_with?(entry.name, "io/sdmap/flow/" <> name) do
+      {:ok, bytes} = Zip.read(jar, entry)
+      {:ok, class} = ClassFile.parse(bytes, control_flow: true)
+      class
+    end
   end
 
   defp apply_endings(classes) do
@@ -30,8 +32,8 @@ defmodule SdmapJavaArchive.EndingsTest do
     Endings.apply(classes, Map.new(refs, &{&1, Hierarchy.resolve(hierarchy, &1)}), hierarchy)
   end
 
-  defp methods(classes) do
-    class = Enum.find(classes, &(&1.name == "io.sdmap.flow.Endings"))
+  defp methods(classes, name \\ "Endings") do
+    class = Enum.find(classes, &(&1.name == "io.sdmap.flow." <> name))
     Map.new(class.methods, &{&1.name, &1})
   end
 
@@ -153,6 +155,21 @@ defmodule SdmapJavaArchive.EndingsTest do
       for e <- flow["edges"], do: assert(e["from"] < n and e["to"] < n)
       for r <- flow["regions"], i <- [r["handler"] | r["nodes"]], do: assert(i < n)
     end
+  end
+
+  test "what an edge says of a value names the node by its new number", %{jar: jar} do
+    methods = jar |> parsed("Asks") |> apply_endings() |> methods("Asks")
+    %{"nodes" => nodes, "edges" => edges} = methods["failing"].control_flow
+
+    for %{"when" => %{"tests" => %{"node" => read}}} <- edges do
+      assert %{"kind" => "read", "of" => %{"node" => i}} = Enum.at(nodes, read)
+      assert %{"method" => "java.util.Optional#orElseThrow" <> _} = node = Enum.at(nodes, i)
+      assert node["same_as"] == node["on"]
+      assert node["throws_if"]["tests"] == node["on"]
+      assert [i] == for(%{"kind" => "write", "of" => %{"node" => i}} <- nodes, do: i)
+    end
+
+    assert Enum.count(edges, & &1["when"]) == 2
   end
 
   test "does not depend on the order of the classes", %{classes: classes, methods: m} do

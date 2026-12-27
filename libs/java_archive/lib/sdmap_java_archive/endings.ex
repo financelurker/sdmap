@@ -457,7 +457,7 @@ defmodule SdmapJavaArchive.Endings do
     %{
       flow
       | "nodes" => Enum.map(order, &renumbered(&1, raw, at)),
-        "edges" => sorted(edges),
+        "edges" => edges |> Enum.map(&renumbered(&1, at)) |> sorted(),
         "regions" => regions
     }
     |> Map.drop(["thrown", "tested"])
@@ -532,10 +532,16 @@ defmodule SdmapJavaArchive.Endings do
   defp renumbered({:throw, call}, raw, _at),
     do: raw |> elem(call) |> Map.take(["line"]) |> Map.put("kind", "throw")
 
-  defp renumbered(i, raw, at) do
-    Map.new(elem(raw, i), fn
-      {k, v} when k in ["on", "value", "from"] -> {k, value(v, at)}
-      kv -> kv
+  defp renumbered(i, raw, at), do: raw |> elem(i) |> renumbered(at)
+
+  # The values of a node or an edge.
+  defp renumbered(%{} = named, at) do
+    Map.new(named, fn
+      {k, v} when k in ["on", "of", "value", "from", "same_as", "throws_if", "when"] ->
+        {k, value(v, at)}
+
+      kv ->
+        kv
     end)
   end
 

@@ -35,8 +35,9 @@ defmodule SdmapJavaArchive.ControlFlow do
       * `"create"`: a `new` of `"class"`, with `"method"`, the constructor,
         when the call of the constructor follows in the same block;
       * `"read"` and `"write"`: a `getfield` or `putfield` of the field
-        `"field"` of `"class"`; a write has the `"value"` it stores, as a
-        return has;
+        `"field"` of `"class"`, with the object that has the field as
+        `"of"` where the data flow proves it; a write has the `"value"` it
+        stores, as a return has;
       * `"decision"`: a branch, with the `"condition"` that the edge with
         the guard `"true"` stands for, or `"computed": true` when the
         bytecode computes it in a way that is not named here, and
@@ -56,7 +57,17 @@ defmodule SdmapJavaArchive.ControlFlow do
       if the class file has line numbers.
     * `"edges"`: the control flow, `"from"` and `"to"` node numbers, with a
       `"guard"` on the edges out of a decision: `"true"` and `"false"`, or
-      `"case 1, 2"` and `"default"` for a switch.
+      `"case 1, 2"` and `"default"` for a switch. Where a decision asks
+      whether a value is `null` or a constant that a static field holds
+      (`status == Status.NEW`), both edges say with `"when"` what holds on
+      them: the value (`"tests"`) and what it is there, one of `"in"` or
+      none of `"not_in"`. A value that came from a field names the node that
+      read it, as the field may hold another one since. Whether the static
+      field is final, see `SdmapJavaArchive.Constants`;
+    * `"same_as"` and `"throws_if"` of a call that gives what an `Optional`
+      holds (`orElseThrow`): the value that it hands on, and, as `"when"`
+      of an edge, for which value it throws instead. An empty `Optional`
+      counts as `null`;
     * `"text"` of a return: the condition, where that is what it returns;
     * `"cast"` of a call, if any: the class that the code casts its result
       to, for `SdmapJavaArchive.Implied`;
@@ -114,6 +125,10 @@ defmodule SdmapJavaArchive.ControlFlow do
   @max_nodes 5_000
   @max_text 200
   @max_operand_depth 8
+  @null {:constant, "null"}
+
+  # The calls that give what an `Optional` holds, or throw where it is empty.
+  @unwrapping ["java.util.Optional#orElseThrow(", "java.util.Optional#get("]
 
   @typedoc "A field or method reference: class (dotted), name, descriptor."
   @type ref :: {String.t(), String.t(), String.t()}
@@ -896,7 +911,10 @@ defmodule SdmapJavaArchive.ControlFlow do
 
     nodes = Enum.reverse([{nil, %{"kind" => "final"}} | nodes])
     nodes = nodes |> with_uses(ctx.uses) |> plain_results()
-    ctx = Map.merge(ctx, %{ids: ids, per_block: per_block, final: length(nodes) - 1})
+    final = length(nodes) - 1
+
+    ctx =
+      Map.merge(ctx, %{ids: ids, per_block: per_block, final: final, index: node_index(nodes)})
 
     edges =
       [edge(0, entry_of(ctx, ctx.entry), nil) | Enum.flat_map(ctx.real, &block_edges(ctx, &1))]
@@ -1019,10 +1037,11 @@ defmodule SdmapJavaArchive.ControlFlow do
     Enum.map(nodes, fn {pc, n} -> {pc, with_use(n, Map.get(uses, pc), index)} end)
   end
 
-  # The number of the node that gives the result of the call at each pc.
+  # The number of the node that gives the result of the call or the read of a
+  # field at each pc.
   defp node_index(nodes) do
     for {{pc, %{"kind" => kind}}, i} <- Enum.with_index(nodes),
-        kind in ["call", "create"],
+        kind in ["call", "create", "read"],
         reduce: %{},
         do: (acc -> Map.put_new(acc, pc, i))
   end
@@ -1155,7 +1174,8 @@ defmodule SdmapJavaArchive.ControlFlow do
        when kind in ["call", "create"] and not is_map_key(n, "lambda") do
     n = if cast = use[:cast], do: Map.put(n, "cast", cast), else: n
     n = if on == nil, do: n, else: Map.put(n, "on", value(on, index))
-    if from == [], do: n, else: Map.put(n, "from", Enum.map(from, &value(&1, index)))
+    n = if from == [], do: n, else: Map.put(n, "from", Enum.map(from, &value(&1, index)))
+    unwrapping(n)
   end
 
   # A lambda's body gets the values it captures as its first arguments
@@ -1175,15 +1195,29 @@ defmodule SdmapJavaArchive.ControlFlow do
     end
   end
 
-  defp with_use(%{"kind" => kind} = n, %{returns: value}, index)
-       when kind in ["return", "write"] do
-    case value(value, index) do
-      nil -> n
-      v -> Map.put(n, "value", v)
-    end
+  defp with_use(%{"kind" => kind} = n, use, index) when kind in ["return", "read", "write"] do
+    for {key, name} <- [returns: "value", object: "of"],
+        value = value(use[key], index),
+        into: n,
+        do: {name, value}
   end
 
   defp with_use(n, _use, _index), do: n
+
+  # An `Optional` in a field may be another one than when it was read.
+  defp unwrapping(%{"on" => %{"field" => _}} = n), do: n
+
+  defp unwrapping(%{"method" => key, "on" => %{} = on} = n) do
+    if String.starts_with?(key, @unwrapping),
+      do:
+        Map.merge(n, %{
+          "same_as" => on,
+          "throws_if" => %{"tests" => on, "in" => [value(@null, %{})]}
+        }),
+      else: n
+  end
+
+  defp unwrapping(n), do: n
 
   defp value({:parameter, i}, _index), do: %{"parameter" => i}
   defp value(:this, _index), do: %{"this" => true}
@@ -1224,12 +1258,48 @@ defmodule SdmapJavaArchive.ControlFlow do
           []
 
         _ ->
-          for {t, guard} <- elem(ctx.succs, i),
-              do: edge(last, entry_of(ctx, Map.get(ctx.resolved, t)), guard)
+          asked = asked(List.last(elem(ctx.blocks, i).instrs), ctx)
+
+          for {t, guard} <- elem(ctx.succs, i) do
+            last
+            |> edge(entry_of(ctx, Map.get(ctx.resolved, t)), guard)
+            |> Map.merge(asked[guard] || %{})
+          end
       end
 
     inner ++ out
   end
+
+  # What holds on the ways out of a jump that asks whether a value is `null`
+  # or a constant in a static field, by their guards. The flow that falls
+  # through has the guard `"true"`.
+  defp asked({pc, {:if, kind, rel, _}}, ctx) when kind != :zero and rel in [:eq, :ne] do
+    with %{tests: tests} <- ctx.uses[pc],
+         {tested, constant} <- against(kind, tests),
+         %{} = tested <- value(tested, ctx.index) do
+      constants = [value(constant, ctx.index)]
+      is = %{"when" => %{"tests" => tested, "in" => constants}}
+      is_not = %{"when" => %{"tests" => tested, "not_in" => constants}}
+
+      if rel == :eq,
+        do: %{"true" => is_not, "false" => is},
+        else: %{"true" => is, "false" => is_not}
+    else
+      _ -> %{}
+    end
+  end
+
+  defp asked(_last, _ctx), do: %{}
+
+  defp against(:null, [tested]), do: named(tested, @null)
+  defp against(:compare, [tested, {:static, _, _} = constant]), do: named(tested, constant)
+  defp against(:compare, [{:static, _, _} = constant, tested]), do: named(tested, constant)
+  defp against(_kind, _tests), do: nil
+
+  # Only a value that the code gets from somewhere is asked for.
+  defp named({kind, _}, _constant) when kind in [:constant, :class, :computed], do: nil
+  defp named({:static, _, _}, {:static, _, _}), do: nil
+  defp named(tested, constant), do: {tested, constant}
 
   defp edge(from, to, nil), do: %{"from" => from, "to" => to}
   defp edge(from, to, guard), do: %{"from" => from, "to" => to, "guard" => guard}
@@ -1332,7 +1402,8 @@ defmodule SdmapJavaArchive.ControlFlow do
 
     %{
       "nodes" => nodes |> Enum.take(keep) |> Enum.map(&cut_refs(&1, keep)),
-      "edges" => Enum.filter(edges, &(kept?.(&1["from"]) and kept?.(&1["to"]))),
+      "edges" =>
+        for(e <- edges, kept?.(e["from"]) and kept?.(e["to"]), do: cut_asked(e, "when", keep)),
       "regions" =>
         for r <- regions, kept?.(r["handler"]) do
           %{r | "nodes" => Enum.filter(r["nodes"], kept?)}
@@ -1344,10 +1415,22 @@ defmodule SdmapJavaArchive.ControlFlow do
   defp cut_refs(node, keep) do
     node
     |> Map.new(fn
-      {k, v} when k in ["on", "value"] -> {k, cut_value(v, keep)}
+      {k, v} when k in ["on", "value", "of", "same_as"] -> {k, cut_value(v, keep)}
       {"from", vs} -> {"from", Enum.map(vs, &cut_value(&1, keep))}
       kv -> kv
     end)
+    |> cut_asked("throws_if", keep)
+  end
+
+  # What is asked of a value that a cut node gives is left out.
+  defp cut_asked(at, key, keep) do
+    case at do
+      %{^key => %{"tests" => tested}} ->
+        if cut_value(tested, keep) == tested, do: at, else: Map.delete(at, key)
+
+      _ ->
+        at
+    end
   end
 
   defp cut_value(%{"node" => i}, keep) when i >= keep, do: nil

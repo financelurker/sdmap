@@ -60,10 +60,19 @@ defmodule SdmapJavaArchive.DataFlow do
   What a call is given: its object (nil for a static call) and its
   arguments, and the class that the code casts its result to; or, for a return of a value, the value it returns, and for
   a store to a field, the value it stores, with the field if it is static.
+  For a read of or a store to a field of an object, that `object`; for a
+  conditional jump, the values that it `tests`, where a field that was read
+  is the result of the read: it may hold another value since.
   """
   @type use ::
           %{:on => value() | nil, :from => [value()], optional(:cast) => String.t()}
-          | %{:returns => value(), optional(:static) => {String.t(), String.t()}}
+          | %{
+              :returns => value(),
+              optional(:static) => {String.t(), String.t()},
+              optional(:object) => value()
+            }
+          | %{object: value()}
+          | %{tests: [value()]}
 
   @typedoc """
   The blocks of a method: for each, the pcs of its instructions and the
@@ -75,7 +84,8 @@ defmodule SdmapJavaArchive.DataFlow do
   The uses of the calls in `blocks` by the pc of the call; a constructor's
   is filed under the pc of its `new`, the values that a lambda or method
   reference captures under its pc as arguments, and what a return of a
-  value returns or a store to a field stores under its pc. `code` maps each pc to its
+  value returns, a store to a field stores and a jump tests under its pc,
+  as the object whose field is read or stored to. `code` maps each pc to its
   instruction, `handlers` start blocks whose stack holds an exception, and
   `descriptor` and `static?` give the parameters' slots.
   """
@@ -84,16 +94,38 @@ defmodule SdmapJavaArchive.DataFlow do
 
   def uses(blocks, code, handlers, descriptor, static?) do
     blocks = List.to_tuple(blocks)
-    entry = %{locals: parameters(descriptor, static?), stack: [], arrays?: true}
+    entry = %{locals: parameters(descriptor, static?), stack: [], arrays?: true, reads?: false}
     uses = uses(blocks, code, handlers, entry)
 
     # An array in a variable that other code may change is unknown.
-    uses =
-      if uses[:array] && uses[:changed],
-        do: uses(blocks, code, handlers, %{entry | arrays?: false}),
-        else: uses
+    {uses, entry} =
+      if uses[:array] && uses[:changed] do
+        entry = %{entry | arrays?: false}
+        {uses(blocks, code, handlers, entry), entry}
+      else
+        {uses, entry}
+      end
 
-    Map.drop(uses, [:array, :changed])
+    uses
+    |> Map.drop([:array, :changed])
+    |> tested(fn -> uses(blocks, code, handlers, %{entry | reads?: true}) end)
+  end
+
+  # The uses with the values of jumps by the reads that gave them (`reads`).
+  defp tested(uses, reads) do
+    if Enum.any?(uses, &(match?({_pc, %{tests: [_ | _]}}, &1) and field?(elem(&1, 1).tests))) do
+      for {pc, %{tests: _} = use} <- reads.(), into: uses, do: {pc, use}
+    else
+      uses
+    end
+  end
+
+  defp field?(values) do
+    Enum.any?(values, fn
+      {:field, _named, _of} -> true
+      {:one_of, values} -> field?(values)
+      _ -> false
+    end)
   end
 
   defp uses(blocks, code, handlers, entry) do
@@ -224,9 +256,10 @@ defmodule SdmapJavaArchive.DataFlow do
   defp step({:get, {class, name, _}, :static}, _pc, s, u),
     do: {push(s, {:static, class, name}), u}
 
-  defp step({:get, {class, name, _}, :instance}, _pc, s, u) do
+  defp step({:get, {class, name, _}, :instance}, pc, s, u) do
     {of, s} = pop(s)
-    {push(s, {:field, {name, class}, of}), u}
+    value = if s.reads?, do: {:result, pc}, else: {:field, {name, class}, of}
+    {push(s, value), Map.put(u, pc, %{object: given(of)})}
   end
 
   # A store to a field, filed like a return of the value.
@@ -238,7 +271,8 @@ defmodule SdmapJavaArchive.DataFlow do
 
   defp step({:put, _, :instance}, pc, s, u) do
     {value, s} = pop(s)
-    {elem(pop(s), 1), u |> Map.put(pc, %{returns: given(value)}) |> handed([value])}
+    {object, s} = pop(s)
+    {s, u |> Map.put(pc, %{returns: given(value), object: given(object)}) |> handed([value])}
   end
 
   defp step({:invoke, {_, name, descriptor}, kind}, pc, s, u) do
@@ -317,7 +351,11 @@ defmodule SdmapJavaArchive.DataFlow do
     {if(out == 1, do: push(s, computed(args)), else: s), u}
   end
 
-  defp step({:if, n, _, _}, _pc, s, u), do: {elem(pop_many(s, n), 1), u}
+  defp step({:if, n, _, _}, pc, s, u) do
+    {values, s} = pop_many(s, n)
+    {s, Map.put(u, pc, %{tests: Enum.map(values, &given/1)})}
+  end
+
   defp step({:switch, _, _}, _pc, s, u), do: {elem(pop(s), 1), u}
 
   defp step({:return, :value}, pc, s, u) do

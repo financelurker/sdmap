@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The control flow of a method in `map.json` says as data which value a
+  decision compares with `null` or a constant, and what it is on each way
+  (`when`), whose field a step reads or writes (`of`), and when
+  `Optional.orElseThrow` and `Optional.get` throw (`throws_if`).
 - Aspects that `META-INF/aop.xml` names for AspectJ to weave while classes
   load intercept the methods that their pointcuts select, also private,
   static and self-called ones and constructors. They are possible, as only

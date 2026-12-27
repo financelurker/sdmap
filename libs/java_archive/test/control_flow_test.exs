@@ -36,7 +36,8 @@ defmodule SdmapJavaArchive.ControlFlowTest do
           |> Enum.sort()
           |> Enum.map_join(" ", fn
             {"from", v} -> "from=#{Enum.map_join(v, ",", &value/1)}"
-            {k, v} when k in ["on", "value"] -> "#{k}=#{value(v)}"
+            {k, v} when k in ["on", "of", "value", "same_as"] -> "#{k}=#{value(v)}"
+            {"throws_if", v} -> "throws_if=(#{asked(v)})"
             {k, v} when is_list(v) -> "#{k}=#{Enum.map_join(v, ",", &(&1 || "_"))}"
             {k, v} -> "#{k}=#{v}"
           end)
@@ -44,7 +45,11 @@ defmodule SdmapJavaArchive.ControlFlowTest do
         "  #{i} #{n["kind"]} #{attrs}"
       end)
 
-    edges = Enum.map(flow["edges"], &"  #{&1["from"]} -> #{&1["to"]} #{&1["guard"]}")
+    edges =
+      for e <- flow["edges"] do
+        holds = if e["when"], do: " when #{asked(e["when"])}"
+        "  #{e["from"]} -> #{e["to"]} #{e["guard"]}#{holds}"
+      end
 
     regions =
       Enum.map(
@@ -56,6 +61,12 @@ defmodule SdmapJavaArchive.ControlFlowTest do
     |> Enum.map_join("\n", &String.trim_trailing/1)
     |> Kernel.<>("\n")
   end
+
+  # What is asked of a value.
+  defp asked(%{"tests" => v, "in" => vs}), do: "#{value(v)} in #{value(%{"one_of" => vs})}"
+
+  defp asked(%{"tests" => v, "not_in" => vs}),
+    do: "#{value(v)} not in #{value(%{"one_of" => vs})}"
 
   # A value of `on`, `from` and `value`, short.
   defp value(nil), do: "_"
@@ -99,6 +110,75 @@ defmodule SdmapJavaArchive.ControlFlowTest do
     assert %{"computed" => true, "line" => line} = decision.("arrays")
     assert is_integer(line)
     refute Map.has_key?(decision.("arrays"), "condition")
+  end
+
+  describe "what code asks of values" do
+    setup do
+      {:ok, c} = ClassFile.parse(class("Asks"), control_flow: true)
+
+      holds = fn name ->
+        flow = Enum.find(c.methods, &(&1.name == name)).control_flow
+        for %{"when" => _} = e <- flow["edges"], do: "#{e["guard"]}: #{asked(e["when"])}"
+      end
+
+      nodes = fn name, kind ->
+        flow = Enum.find(c.methods, &(&1.name == name)).control_flow
+        for %{"kind" => ^kind} = n <- flow["nodes"], do: n
+      end
+
+      %{holds: holds, nodes: nodes}
+    end
+
+    test "both ways out say what holds after a test for null or a constant", %{holds: holds} do
+      open = "one_of(io.sdmap.flow.Asks$State#OPEN)"
+      paid = "one_of(io.sdmap.flow.Asks$State#PAID)"
+
+      # `!=` and the constant on the left.
+      assert holds.("pay") == ["true: #3 not in #{open}", "false: #3 in #{open}"]
+      assert holds.("turned") == ["true: #4 in #{paid}", "false: #4 not in #{paid}"]
+
+      # `found == null || …` jumps where it holds; `count == 3` is not told.
+      assert holds.("chosen") == [
+               "true: one_of(p0|p1) not in one_of(null)",
+               "false: one_of(p0|p1) in one_of(null)"
+             ]
+    end
+
+    test "the value of a field is that of the step that read it", %{holds: holds, nodes: nodes} do
+      open = "one_of(io.sdmap.flow.Asks$State#OPEN)"
+
+      assert [%{"of" => %{"parameter" => 0}}, %{"of" => %{"this" => true}}] =
+               nodes.("earlier", "read")
+
+      assert holds.("earlier") == [
+               "true: #1 in #{open}",
+               "false: #1 not in #{open}",
+               "true: one_of(#3|io.sdmap.flow.Asks$State#OPEN) in #{open}",
+               "false: one_of(#3|io.sdmap.flow.Asks$State#OPEN) not in #{open}"
+             ]
+    end
+
+    test "nothing is said where the constant or the value is not known", %{holds: holds} do
+      assert holds.("unclear") == []
+    end
+
+    test "a read and a write name the object of the field", %{nodes: nodes} do
+      assert [%{"of" => %{"node" => 3}}, %{"of" => %{"node" => 3}, "field" => "next"}] =
+               nodes.("turned", "read")
+
+      assert [%{"of" => %{"field" => "next", "of" => %{"node" => 3}}}] = nodes.("turned", "write")
+      assert [%{"of" => %{"one_of" => [_, _]}}] = nodes.("chosen", "write")
+    end
+
+    test "orElseThrow hands on what the Optional holds, and throws without it", %{nodes: nodes} do
+      for name <- ["pay", "turned"] do
+        call = Enum.find(nodes.(name, "call"), &is_map_key(&1, "same_as"))
+        assert call["method"] =~ "java.util.Optional#orElseThrow("
+        assert call["same_as"] == call["on"]
+
+        assert call["throws_if"] == %{"tests" => call["on"], "in" => [%{"constant" => "null"}]}
+      end
+    end
   end
 
   test "gives the number, string and class constants of a call" do
