@@ -58,7 +58,7 @@ defmodule SdmapSpring.Views do
   """
 
   alias SdmapJavaArchive.{Addresses, ClassFile}
-  alias SdmapSpring.{Java, Web, WebAspects}
+  alias SdmapSpring.{Arguments, Java, Web, WebAspects}
 
   @model_attribute "org.springframework.web.bind.annotation.ModelAttribute"
   @models ~w(org.springframework.ui.Model org.springframework.ui.ModelMap
@@ -79,28 +79,6 @@ defmodule SdmapSpring.Views do
                {@model_and_view, "setViewName"},
                {@redirect_attributes, "addFlashAttribute"}
              ] ++ for(e <- @errors, n <- @rejects, do: {e, n})
-
-  @simple_prefixes ~w(java.lang. java.math. java.time. java.net. java.util.concurrent.atomic.)
-  @simple ~w(java.util.Date java.util.Locale java.util.UUID java.util.TimeZone java.util.Currency
-             java.util.Optional java.nio.charset.Charset java.nio.file.Path
-             java.util.regex.Pattern)
-  # What makes a class of the artifact simple (`BeanUtils.isSimpleValueType`)
-  # or resolved by its type, as a super type.
-  @simple_supers ~w(java.lang.Enum java.lang.CharSequence java.lang.Number java.util.Date
-                    java.time.temporal.Temporal java.time.ZoneId java.util.TimeZone)
-  @resolved_supers ~w(java.security.Principal java.util.Map java.io.InputStream java.io.Reader
-                      java.io.OutputStream java.io.Writer java.io.File
-                      org.springframework.security.core.Authentication
-                      org.springframework.web.context.request.WebRequest
-                      org.springframework.validation.Errors org.springframework.ui.Model)
-  # Annotations of Spring that do not say where a parameter comes from.
-  @neutral ~w(org.springframework.validation. org.springframework.lang.
-              org.springframework.format.)
-  @resolved_prefixes ~w(org.springframework. jakarta.servlet. javax.servlet. java.io.
-                        java.security. java.util.Map java.util.function. reactor.)
-  @collections ~w(java.util.List java.util.Collection java.util.Set java.util.SortedSet
-                  java.util.Iterable java.lang.Iterable java.util.ArrayList java.util.LinkedList
-                  java.util.HashSet java.util.LinkedHashSet java.util.TreeSet)
 
   @doc """
   The facts of each handler method of the view controllers among
@@ -229,8 +207,10 @@ defmodule SdmapSpring.Views do
         parameter(annotation, type, generic, true)
 
       [] ->
-        sure? = not own_resolver? and java.types[component(type)] != nil
-        if implicit?(java, annotations, type, generic), do: parameter(%{}, type, generic, sure?)
+        sure? = not own_resolver? and java.types[Arguments.component(type)] != nil
+
+        if Arguments.implicit?(java, annotations, type, generic),
+          do: parameter(%{}, type, generic, sure?)
     end
   end
 
@@ -238,41 +218,6 @@ defmodule SdmapSpring.Views do
   defp parameter(annotation, type, generic, sure?) do
     with %{} = entry <- named(annotation, type, generic),
          do: entry |> Map.delete("heuristic") |> put_if(not sure?, "heuristic", true)
-  end
-
-  # A parameter that Spring binds as a model attribute without
-  # @ModelAttribute: no other annotation binds it, and its type is neither
-  # simple nor one that Spring resolves otherwise.
-  defp implicit?(java, annotations, type, generic) do
-    not bound?(java, annotations, []) and not simple?(java, type) and
-      not resolved?(java, item(type, generic))
-  end
-
-  # Whether an annotation, or one on the artifact's own annotation class,
-  # tells Spring where the parameter comes from.
-  defp bound?(java, annotations, seen) do
-    Enum.any?(annotations, fn %{"type" => type} ->
-      own = java.types[type]
-
-      (String.starts_with?(type, "org.springframework.") and
-         not String.starts_with?(type, @neutral)) or
-        (own != nil and type not in seen and bound?(java, Java.annotations(own), [type | seen]))
-    end)
-  end
-
-  defp simple?(java, type) do
-    type = component(type)
-
-    type in ~w(boolean byte char short int long float double) or type in @simple or
-      String.starts_with?(type, @simple_prefixes) or extends?(java, type, @simple_supers)
-  end
-
-  defp resolved?(java, type),
-    do: String.starts_with?(type, @resolved_prefixes) or extends?(java, type, @resolved_supers)
-
-  defp extends?(java, type, supers) do
-    class = java.types[type]
-    class != nil and Enum.any?(WebAspects.supertypes(java, class), &(&1 in supers))
   end
 
   # An argument resolver of the artifact itself, which Spring asks before
@@ -286,17 +231,6 @@ defmodule SdmapSpring.Views do
             String.ends_with?(&1, "ArgumentResolver"))
       )
     end)
-  end
-
-  defp component(type), do: String.replace_suffix(type, "[]", "")
-
-  # The type itself, or that of the items of an array or collection, such
-  # as `MultipartFile` in a list.
-  defp item(type, generic) do
-    case type in @collections and Java.type_arguments(generic || type) do
-      {_, [item]} -> item
-      _ -> component(type)
-    end
   end
 
   # An entry with the annotation's name, or else the name Spring derives
@@ -395,7 +329,7 @@ defmodule SdmapSpring.Views do
       String.ends_with?(type, "[]") ->
         list(String.replace_suffix(type, "[]", ""))
 
-      type in @collections ->
+      Arguments.collection?(type) ->
         case generic && Java.type_arguments(generic) do
           {_, [element]} -> list(element)
           _ -> nil

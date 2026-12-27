@@ -22,6 +22,8 @@ defmodule SdmapCli.Growth.Check do
   # What is known to grow faster, by shape: modules, functions, :links or
   # :bytes. Remove an entry with its cause; a new one needs a reason.
   #
+  # What is in the way of a line is searched among all parts of a diagram.
+  @layout for f <- ~w(clear? fed_items gap_above gap_beside part_feeds), do: {SdmapUml.Layout, f}
   # The class diagrams are laid out once per method that shows them.
   @structure [SdmapUml.Structure, SdmapUml.Structure.Layout, SdmapUml.Structure.Route]
   @known %{
@@ -30,17 +32,12 @@ defmodule SdmapCli.Growth.Check do
       {SdmapUml.DataModel, "in_refs"},
       {SdmapUml.DataModel, "out_refs"},
       {SdmapUml.DataModel, "own"},
-      {SdmapUml.Layout, "clear?"},
-      {SdmapUml.Layout, "fed_items"},
-      {SdmapUml.Layout, "gap_above"},
-      {SdmapUml.Layout, "gap_beside"},
-      {SdmapUml.Layout, "part_feeds"},
       {SdmapWebmap.Activity, "count"},
       {SdmapSpring.Data, "code_access"},
       {SdmapJar.Analyzer, "read_entry"},
       {SdmapJpa.Analyzer, "lineage"},
       {SdmapJpa.Analyzer, "hierarchy?"}
-      | @structure
+      | @layout ++ @structure
     ],
     retry: [{SdmapJavaFlow.Classes, "method"}],
     # Each method is linked to every rule of the objects it takes, so the
@@ -48,7 +45,9 @@ defmodule SdmapCli.Growth.Check do
     valid: [:links, :bytes, {SdmapWebmap.Uml, "targets"} | @structure],
     # As for :web.
     conditional: [{SdmapJar.Analyzer, "read_entry"}],
-    plain: [{SdmapJar.Analyzer, "read_entry"}]
+    plain: [{SdmapJar.Analyzer, "read_entry"}],
+    # The diagram of an interface's method shows all that implement it.
+    arguments: @layout
   }
 
   def run do
