@@ -1,0 +1,101 @@
+// SPDX-FileCopyrightText: 2026 financelurker
+// SPDX-License-Identifier: AGPL-3.0-only
+
+// The lists of the panel (uml-list.js): the filter, the groups, and that the
+// page holds only what is seen of a long list.
+
+const fs = require("fs");
+const path = require("path");
+const { test, expect } = require("@playwright/test");
+
+const app = path.join(__dirname, "..", "..", "priv", "app");
+const mapsDir = process.env.SDMAP_BROWSER_MAPS;
+const texts = (page, selector) => page.locator(selector).allTextContents();
+
+// A panel as in index.html, with a list of `n` methods m0(), m1() … in
+// classes of `per` methods, and a list of two properties.
+async function panel(page, n, per) {
+  await page.setContent('<aside id="uml-panel" class="panel" style="height:600px;width:340px"><div class="filter" hidden><input id="uml-filter"></div><div id="uml-panel-body"></div></aside>');
+  await page.addStyleTag({ path: path.join(app, "map.css") });
+  await page.addScriptTag({ path: path.join(app, "uml-list.js") });
+  await page.evaluate(([n, per]) => {
+    const body = document.getElementById("uml-panel-body");
+    const lists = SDMAP_LIST.create(document.getElementById("uml-panel"), document.getElementById("uml-filter"), body);
+    const items = Array.from({ length: n }, (_, i) => ["m" + i + "()", "shop.C" + Math.floor(i / per)]);
+    const html = (it) => "<b>" + it[0] + "</b>";
+    window.show = (about) => lists.show(about, () => about === null ? "<p>nothing</p>" : "<h2>" + about + "</h2>" +
+      lists.list({ title: "Used in", items, text: (it) => it.join(" "), html, groups: [(it) => it[1]] }) +
+      lists.list({ title: "Properties", items: [["id"], ["name"]], text: (it) => it[0], html }));
+    window.show("A");
+  }, [n, per]);
+}
+
+test("a short list stands open, and the filter searches it all the same", async ({ page }) => {
+  await panel(page, 50, 10);
+  expect(await texts(page, "h3")).toEqual(["Used in (50)", "Properties (2)"]);
+  await expect(page.locator("section").first().locator("ul > li")).toHaveCount(50);
+  await expect(page.locator("details")).toHaveCount(0);
+  await page.fill("#uml-filter", "c4 M4");
+  expect(await texts(page, "h3")).toEqual(["Used in (10 of 50)"]);
+  await page.fill("#uml-filter", "");
+  expect(await texts(page, "h3")).toEqual(["Used in (50)", "Properties (2)"]);
+});
+
+test("a long list is folded into groups, which the filter looks into", async ({ page }) => {
+  await panel(page, 120, 60);
+  expect(await texts(page, "summary")).toEqual(["C0 60", "C1 60"]);
+  await expect(page.locator("details li")).toHaveCount(0);
+  await page.locator("summary").first().click();
+  await expect(page.locator("details li")).toHaveCount(60);
+  // The panel is made anew while its files arrive: what is unfolded stays,
+  // until something else is selected.
+  await page.evaluate(() => show("A"));
+  await expect(page.locator("details li")).toHaveCount(60);
+  await page.fill("#uml-filter", "m11");
+  expect(await texts(page, "h3")).toEqual(["Used in (11 of 120)"]);
+  await expect(page.locator("section").first().locator("ul > li")).toHaveCount(11);
+  await page.evaluate(() => show("B"));
+  await expect(page.locator("#uml-filter")).toHaveValue("");
+  await expect(page.locator("details li")).toHaveCount(0);
+  await page.evaluate(() => show(null));
+  await expect(page.locator(".filter")).toBeHidden();
+});
+
+test("20,000 entries in one group come in portions, each reachable", async ({ page }) => {
+  await panel(page, 20000, 20000);
+  expect(await texts(page, "h3")).toEqual(["Used in (20000)", "Properties (2)"]);
+  const count = () => page.locator("section").first().locator("li").count();
+  expect(await count()).toBeLessThanOrEqual(200);
+  const before = await count();
+  await page.locator("section").first().locator("li").last().scrollIntoViewIfNeeded();
+  await expect.poll(count).toBeGreaterThan(before);
+  // The last one, by the filter, whose field stays in view.
+  await page.fill("#uml-filter", "m19999");
+  expect(await texts(page, "li b")).toEqual(["m19999()"]);
+  await expect(page.locator("#uml-filter")).toBeInViewport();
+  await expect(page.locator("li b")).toBeInViewport();
+});
+
+// 20,000 entries block the page for 50 ms at most. Times vary from machine to
+// machine, so the test counts the entries that are made.
+test("what the page makes does not grow with the list", async ({ page }) => {
+  await panel(page, 20000, 7);
+  expect(await page.locator("li").count()).toBeLessThanOrEqual(202);
+  await page.fill("#uml-filter", "m1");
+  expect(await page.locator("li").count()).toBeLessThanOrEqual(200);
+});
+
+test("in a page, the filter finds the links of the element selected", async ({ page }) => {
+  test.skip(!fs.existsSync(path.join(mapsDir, "sample-app", "index.html")), "no sample-app map");
+  await page.goto("file://" + path.join(mapsDir, "sample-app", "index.html"));
+  await page.locator("#uml-search").fill("OwnerService");
+  await page.locator("#uml-results li").filter({ hasText: /component/ }).first().click();
+  const out = page.locator("#uml-panel h3", { hasText: "Links out" }), all = await out.textContent();
+  await page.fill("#uml-filter", "calls");
+  await expect(out).toHaveText(/^Links out \(\d+ of \d+\)$/);
+  for (const t of await texts(page, "#uml-panel .list li")) expect(t).toMatch(/calls/i);
+  await page.fill("#uml-filter", "nothing is named so");
+  await expect(page.locator("#uml-panel .list h3")).toHaveCount(0);
+  await page.fill("#uml-filter", "");
+  await expect(out).toHaveText(all);
+});

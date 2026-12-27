@@ -759,7 +759,7 @@ test.describe("sample-app activities", () => {
     await settle(page);
     await expect(page.locator("#uml-panel h2")).toHaveText("id");
     expect(await texts(page, "#uml-panel h2 + .type")).toEqual(["parameter · long"]);
-    expect(await texts(page, "#uml-panel h3")).toEqual(["Belongs to", "Comes from"]);
+    expect(await texts(page, "#uml-panel h3")).toEqual(["Belongs to", "Comes from (1)"]);
     expect(await texts(page, "#uml-panel h3.pin-flow + ul li")).toEqual(["GET /owners/{id} path variable {id} by name"]);
     expect(await texts(page, "#uml-panel .pin-type")).toEqual(["long is a built-in type: its uses across the project are not listed."]);
     await expect(page.locator(show + " > rect.act-param.selected")).toHaveCount(1);
@@ -769,7 +769,7 @@ test.describe("sample-app activities", () => {
     await pin("String").click();
     await settle(page);
     await expect(page.locator("#uml-panel h2")).toHaveText("result");
-    expect(await texts(page, "#uml-panel h3.pin-flow")).toEqual(["Goes to"]);
+    expect(await texts(page, "#uml-panel h3.pin-flow")).toEqual(["Goes to (1)"]);
     expect(await texts(page, "#uml-panel h3.pin-flow + ul li")).toEqual(["GET /owners/{id} response body"]);
 
     // A result of a class of the map: findById() gives an Optional<Owner>,
@@ -2326,9 +2326,9 @@ test.describe("hostile", () => {
 
     // Nothing in the names became markup.
     expect(await page.locator("img, foreignObject, #uml script, .panel script, iframe").count()).toBe(0);
-    // Only the page's own scripts (uml-lod.js, uml-draw.js, uml.js, the
-    // map's uml/map.js) and at most one data script still loading.
-    expect(await page.evaluate(() => document.querySelectorAll("script").length)).toBeLessThanOrEqual(5);
+    // Only the page's own scripts: those in assets/, and the map's
+    // uml/map.js.
+    expect(await page.evaluate(() => document.querySelectorAll("script").length)).toBeLessThanOrEqual(6);
     expect(errors).toEqual([]);
   });
 });
@@ -2666,11 +2666,11 @@ test("a graph's data model joins nodes and relationships with the classes stored
   // The panel lists the properties, and the relationships as links.
   const list = (title) => page.locator(`#uml-panel h3:text-is("${title}") + ul > li`);
   await page.locator(node + " > g.text > text.name").first().click();
-  await expect(list("Properties")).toHaveText(["released: String", "tagline: String", "title: String"]);
-  await expect(list("Relationships")).toHaveText(["ACTED_IN ← Person"]);
-  await list("Relationships").locator("a.jump").first().click();
+  await expect(list("Properties (3)")).toHaveText(["released: String", "tagline: String", "title: String"]);
+  await expect(list("Relationships (1)")).toHaveText(["ACTED_IN ← Person"]);
+  await list("Relationships (1)").locator("a.jump").first().click();
   await settle(page);
-  await expect(list("Joins")).toHaveText(["Person → Movie"]);
+  await expect(list("Joins (1)")).toHaveText(["Person → Movie"]);
   expect(errors).toEqual([]);
 });
 

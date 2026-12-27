@@ -83,7 +83,7 @@
   var dirty = true;
   var idleTimer = null;
 
-  var svg, viewport, overlay, panel, status;
+  var svg, viewport, overlay, panel, lists, status;
   // The layer of activities drawn inside nodes (see "Zooming into calls"):
   // its own SVG over the map, in screen units.
   var deepSvg, deep;
@@ -271,7 +271,8 @@
     svg = document.getElementById("uml");
     drawing = svg.parentNode;
     stageBox = document.getElementById("uml-stage");
-    panel = document.getElementById("uml-panel");
+    panel = document.getElementById("uml-panel-body");
+    lists = window.SDMAP_LIST.create(document.getElementById("uml-panel"), document.getElementById("uml-filter"), panel);
     status = document.getElementById("uml-status");
     defs();
     svg.setAttribute("preserveAspectRatio", "xMinYMin meet");
@@ -2413,10 +2414,7 @@
     if (!searchIndex) { loadSearch(); return '<h3>Data flow</h3><p class="hint">Loading…</p>'; }
     var t = FLOW_TITLES[e.type] || ["Produced by", "Consumed by"];
     var html = flowList(t[0], f.produced, "produced") + flowList(t[1], f.consumed, "consumed");
-    if (f.used_in.length) {
-      html += '<h3 class="flow-used">Used in (' + f.used_in.length + ")</h3><ul>" +
-        f.used_in.map(function (r) { return "<li>" + refLink(r) + "</li>"; }).join("") + "</ul>";
-    }
+    html += usedIn(f);
     if (f.truncated) html += '<p class="hint">Some are left out: the search stops 12 calls up and after 50 entries, or 1,000 where each takes calls of its own.</p>';
     return html;
   }
@@ -2426,12 +2424,29 @@
   // calls from the entry's method down to the element.
   function flowList(title, items, cls) {
     if (!items.length) return "";
-    return '<h3 class="flow-dir ' + cls + '">' + escapeHtml(title) + " (" + items.length + ')</h3><ul class="flow-items ' + cls + '">' +
-      items.map(function (it) {
-        return "<li>" + (it[1] ? refLink(it[1]) : '<span class="type">no entry in the map</span>') +
+    return lists.list({
+      title: title, head: "flow-dir " + cls, cls: "flow-items " + cls, items: items,
+      groups: [function (it) { return it[2].length ? classOf(it[2][0][0]) : ""; }],
+      text: function (it) {
+        return [it[0], it[1] ? it[1][1] : "", it[3] ? it[3][1].join(" ") : ""].concat(it[2].map(function (r) { return r[1] + " " + classOf(r[0]); })).join(" ");
+      },
+      html: function (it) {
+        return (it[1] ? refLink(it[1]) : '<span class="type">no entry in the map</span>') +
           ' <span class="type">' + escapeHtml(it[0]) + "</span>" + accessText(it[3]) + '<div class="chain">' +
-          it[2].map(refLink).join(" › ") + "</div></li>";
-      }).join("") + "</ul>";
+          it[2].map(refLink).join(" › ") + "</div>";
+      }
+    });
+  }
+
+  // The structures that a class is used in, by the class of the method.
+  function usedIn(f) {
+    if (!f.used_in.length) return "";
+    return lists.list({
+      title: "Used in", head: "flow-used", items: f.used_in,
+      groups: [function (r) { return classOf(r[0]); }],
+      text: function (r) { return r[1] + " " + classOf(r[0]); },
+      html: refLink
+    });
   }
 
   // How a read reaches its table ([direct?, via]), as text; "" for others.
@@ -2439,6 +2454,13 @@
     if (!a) return "";
     var parts = (a[0] ? ["direct"] : []).concat(a[1].length ? ["via " + a[1].join(", ")] : []);
     return ' <span class="flow-access">' + escapeHtml(parts.join(" and ")) + "</span>";
+  }
+
+  // The class or module that a member, such as a method, is in: its key up
+  // to the "#"; of another element its type.
+  function classOf(n) {
+    var e = has(n) ? searchIndex.entries[n] : null, at = e && e[4] ? e[2].indexOf("#") : -1;
+    return !e ? "" : at > 0 ? e[2].slice(0, at) : e[1];
   }
 
   // An element named in a data flow ([number, label]): a link to it, or
@@ -2500,15 +2522,17 @@
     // The entries the method serves: where the value comes from or goes.
     var ops = m ? m.links.filter(function (l) { return l[0] === "out" && l[2] === "exposes"; }).map(function (l) { return l[1]; }) : [];
     if (ops.length) {
-      html += '<h3 class="pin-flow">' + (result ? "Goes to" : "Comes from") + "</h3><ul>";
-      ops.forEach(function (op) {
+      ops.forEach(function (op) { if (!elementOf(op) && hasFlowFile(op)) loadFlow(op); });
+      var how = function (op) {
         var oe = elementOf(op) || (elementFlows[op] ? elementFlows[op].element : null);
-        if (!oe && hasFlowFile(op)) loadFlow(op);
         var a = (oe && oe.attributes) || {}, path = a.contract && (a[a.contract.technology] || {}).path;
-        var how = result ? "response body" : path && name && path.indexOf("{" + name + "}") >= 0 ? "path variable {" + name + '} <span class="heuristic">by name</span>' : "request";
-        html += "<li>" + link(op) + ' <span class="type">' + how + "</span></li>";
+        return result ? "response body" : path && name && path.indexOf("{" + name + "}") >= 0 ? "path variable {" + name + '} <span class="heuristic">by name</span>' : "request";
+      };
+      html += lists.list({
+        title: result ? "Goes to" : "Comes from", head: "pin-flow", items: ops,
+        text: function (op) { return searchIndex ? searchIndex.entries[op][0] : ""; },
+        html: function (op) { return link(op) + ' <span class="type">' + how(op) + "</span>"; }
       });
-      html += "</ul>";
     }
     var cls = pinClass(m, q.i);
     if (has(cls)) {
@@ -2516,10 +2540,7 @@
       if (hasFlowFile(cls)) {
         var cf = elementFlows[cls];
         if (!cf) loadFlow(cls);
-        else if (cf.used_in.length) {
-          html += '<h3 class="flow-used">Used in (' + cf.used_in.length + ")</h3><ul>" +
-            cf.used_in.map(function (r) { return "<li>" + (searchIndex ? refLink(r) : escapeHtml(r[1])) + "</li>"; }).join("") + "</ul>";
-        }
+        else if (searchIndex) html += usedIn(cf);
       }
     } else {
       html += '<p class="hint pin-type">' + escapeHtml(q.type) + (BUILT_IN.test(q.type) ? " is a built-in type: its uses across the project are not listed." : " is not in the map.") + "</p>";
@@ -5613,12 +5634,15 @@
     var rels = relationsOf(selected, true).filter(function (r) { return r[1] === out; });
     if (!rels.length) return "";
     var parentPath = selected.path.slice(0, -1);
-    var items = rels.map(function (r) {
-      var b = boxOf(r[0]);
-      return "<li>" + jump(b ? nameOf(b) : "…", [parentPath.concat([r[0]]), null]) +
-        ' <span class="type">' + escapeHtml(r[2]) + (r[3] ? " (heuristic)" : "") + "</span></li>";
+    return lists.list({
+      title: title, items: rels,
+      groups: [function (r) { return r[2]; }],
+      text: function (r) { return nameOrDots(r[0]) + " " + r[2]; },
+      html: function (r) {
+        return jump(nameOrDots(r[0]), [parentPath.concat([r[0]]), null]) +
+          ' <span class="type">' + escapeHtml(r[2]) + (r[3] ? " (heuristic)" : "") + "</span>";
+      }
     });
-    return "<h3>" + title + " (" + rels.length + ")</h3><ul>" + items.join("") + "</ul>";
   }
 
   function jump(name, location) {
@@ -5628,10 +5652,16 @@
 
   function renderPanel() {
     locations = [];
-    if (!selected) { panel.innerHTML = panel.dataset.hint || panel.innerHTML; writeHash(); return; }
     if (!panel.dataset.hint) panel.dataset.hint = panel.innerHTML;
-    if (paramNote && paramNote.node === picked) { panel.innerHTML = paramPanel(paramNote.param); writeHash(); return; }
-    if (selected.edge) { panel.innerHTML = edgePanel(selected.edge); writeHash(); return; }
+    var param = selected && paramNote && paramNote.node === picked ? paramNote.param : null;
+    var about = selected && JSON.stringify([selected.path, selected.element, selected.edge, param]);
+    lists.show(about, function () {
+      return !selected ? panel.dataset.hint : param ? paramPanel(param) : selected.edge ? edgePanel(selected.edge) : elementPanel();
+    });
+    writeHash();
+  }
+
+  function elementPanel() {
     var html = "";
     var e = kept.element;
     if (e) {
@@ -5686,8 +5716,7 @@
         '<button type="button" class="mermaid-copy">Copy</button>' +
         '<pre class="mermaid-text" hidden>' + escapeHtml(mermaid) + "</pre>";
     }
-    panel.innerHTML = html;
-    writeHash();
+    return html;
   }
 
   // ---- The link ----
@@ -5819,15 +5848,20 @@
       (maven.built ? "" : "<br><b>Not built</b>: its code is not in the map") +
       (maven.only_in_profiles ? "<br>Only with the profile " + escapeHtml(maven.only_in_profiles.join(" or ")) : "") + "</p>";
     if (!maven.profiles.length) return html;
-    return html + "<h3>Maven profiles</h3><ul>" + maven.profiles.map(function (p) {
+    var text = function (p) {
       var when = Object.keys(p.activation).sort().map(function (k) {
         return k === "default" ? "active by default" : "if " + k + " " + p.activation[k];
       });
       if (!when.length) when = ["only with -P " + p.id];
       var notes = (p.applied ? ["applied"] : []).concat(when, p.changes.length ? ["changes " + p.changes.join(", ")] : [],
         ["in " + p.declared_in]);
-      return "<li><b>" + escapeHtml(p.id) + "</b>: " + escapeHtml(notes.join("; ")) + "</li>";
-    }).join("") + "</ul>";
+      return notes.join("; ");
+    };
+    return html + lists.list({
+      title: "Maven profiles", items: maven.profiles,
+      text: function (p) { return p.id + " " + text(p); },
+      html: function (p) { return "<b>" + escapeHtml(p.id) + "</b>: " + escapeHtml(text(p)); }
+    });
   }
 
   // Of nodes and relationships of a graph database: their properties, and
@@ -5839,24 +5873,27 @@
     var ids = graph.identifier || [];
     var html = "";
     if ((graph.properties || []).length) {
-      html += "<h3>Properties</h3><ul>" + graph.properties.map(function (p) {
-        return "<li>" + escapeHtml(p.type ? value(p) : p.name) + (ids.indexOf(p.name) < 0 ? "" : " {ID}") + "</li>";
-      }).join("") + "</ul>";
+      var property = function (p) { return (p.type ? value(p) : p.name) + (ids.indexOf(p.name) < 0 ? "" : " {ID}"); };
+      html += lists.list({ title: "Properties", items: graph.properties, text: property, html: function (p) { return escapeHtml(property(p)); } });
     }
     if (!e.joins) return html;
     var node = graph.kind === "node";
-    html += "<h3>" + (node ? "Relationships" : "Joins") + "</h3>";
-    if (!searchIndex) { loadSearch(); return html + '<p class="hint">Loading…</p>'; }
+    var title = node ? "Relationships" : "Joins";
+    if (!searchIndex) { loadSearch(); return html + "<h3>" + title + '</h3><p class="hint">Loading…</p>'; }
     // The label or type of an element, without the pattern around it.
-    var link = function (n) {
-      if (typeof n !== "number") return escapeHtml(n || "any node");
-      return jump(searchIndex.entries[n][0].replace(/^\(:(.*)\)$|^\[:(.*)\]$/, "$1$2"), place(n));
+    var name = function (n) {
+      return typeof n !== "number" ? n || "any node" : searchIndex.entries[n][0].replace(/^\(:(.*)\)$|^\[:(.*)\]$/, "$1$2");
     };
-    return html + "<ul>" + e.joins.map(function (j) {
-      if (!node) return "<li>" + link(j[0]) + " → " + link(j[2]) + "</li>";
-      var out = j[0] === selected.element;
-      return "<li>" + link(j[1]) + (out ? " → " + link(j[2]) : " ← " + link(j[0])) + "</li>";
-    }).join("") + "</ul>";
+    var join = function (j, show) {
+      if (!node) return show(j[0]) + " → " + show(j[2]);
+      return show(j[1]) + (j[0] === selected.element ? " → " + show(j[2]) : " ← " + show(j[0]));
+    };
+    return html + lists.list({
+      title: title, items: e.joins,
+      groups: [function (j) { return name(node ? j[1] : j[0]); }],
+      text: function (j) { return join(j, name); },
+      html: function (j) { return join(j, function (n) { return typeof n !== "number" ? escapeHtml(name(n)) : jump(name(n), place(n)); }); }
+    });
   }
 
   // Data structures: those that facts join to this one (maps, copies,
@@ -5881,23 +5918,31 @@
     });
     var html = "";
     if (proven.length) {
-      html += "<h3>Same data, proven (" + proven.length + ")</h3><ul>" + proven.map(function (l) {
-        var other = searchIndex.entries[l[1]];
-        return "<li>" + jump(other[0], place(l[1])) + ' <span class="type">' + escapeHtml(other[1]) +
-          " · " + escapeHtml(l[2]) + "</span></li>";
-      }).join("") + "</ul>";
+      html += lists.list({
+        title: "Same data, proven", items: proven,
+        groups: [function (l) { return l[2]; }],
+        text: function (l) { return entryText(l[1]) + " " + l[2]; },
+        html: function (l) {
+          var other = searchIndex.entries[l[1]];
+          return jump(other[0], place(l[1])) + ' <span class="type">' + escapeHtml(other[1]) + " · " + escapeHtml(l[2]) + "</span>";
+        }
+      });
     }
     if (similar.length) {
-      html += '<h3>Similar, estimated (' + similar.length + ")</h3><ul class=\"similar\">" +
-        similar.slice(0, 50).map(function (s) {
+      html += lists.list({
+        title: "Similar, estimated", cls: "similar", items: similar,
+        groups: [function (s) { return classOf(s[0]); }],
+        text: function (s) { return entryText(s[0]) + " " + s[2].map(function (p) { return p.join(" "); }).join(" "); },
+        html: function (s) {
           var other = searchIndex.entries[s[0]];
           var pairs = s[2].map(function (p) {
             return escapeHtml(p[0]) + (p[0] === p[1] ? "" : " = " + escapeHtml(p[1]));
           }).join(", ");
-          return '<li><span class="estimate" title="Estimated: how well the fields match, not a probability">' +
+          return '<span class="estimate" title="Estimated: how well the fields match, not a probability">' +
             approx(s[1]) + "</span> " + jump(other[0], place(s[0])) + ' <span class="type">' +
-            escapeHtml(other[1]) + "</span>" + (pairs ? '<div class="pairs">' + pairs + "</div>" : "") + "</li>";
-        }).join("") + "</ul>";
+            escapeHtml(other[1]) + "</span>" + (pairs ? '<div class="pairs">' + pairs + "</div>" : "");
+        }
+      });
     }
     return html;
   }
@@ -5910,19 +5955,21 @@
   function linkList(title, links, dir) {
     var list = links.filter(function (l) { return l[0] === dir; });
     if (!list.length) return "";
-    var head = "<h3>" + title + " (" + list.length + ")</h3>";
-    if (!searchIndex) { loadSearch(); return head + '<p class="hint">Loading…</p>'; }
-    var html = head + "<ul>";
-    list.slice(0, 200).forEach(function (l) {
-      var e = searchIndex.entries[l[1]];
-      // A member, such as a method, with the class or module it is in:
-      // its key up to the "#".
-      var owner = e[4] && e[2].indexOf("#") > 0 ? " " + escapeHtml(e[2].split("#")[0]) : "";
-      html += "<li>" + escapeHtml(l[2]) + (l[3] ? " (heuristic)" : "") + " " + jump(e[0], place(l[1])) + owner +
-        ' <span class="type">' + escapeHtml(e[1]) + "</span></li>";
+    if (!searchIndex) { loadSearch(); return "<h3>" + title + " (" + list.length + ')</h3><p class="hint">Loading…</p>'; }
+    return lists.list({
+      title: title, items: list,
+      groups: [function (l) { return l[2]; }, function (l) { return classOf(l[1]); }],
+      text: function (l) { return l[2] + (l[3] ? " (heuristic) " : " ") + entryText(l[1]); },
+      html: function (l) {
+        var e = searchIndex.entries[l[1]], owner = classOf(l[1]);
+        return escapeHtml(l[2]) + (l[3] ? " (heuristic)" : "") + " " + jump(e[0], place(l[1])) +
+          (owner === e[1] ? "" : " " + escapeHtml(owner)) + ' <span class="type">' + escapeHtml(e[1]) + "</span>";
+      }
     });
-    return html + "</ul>";
   }
+
+  // What the filter of the panel finds an element by.
+  function entryText(n) { return searchIndex.entries[n].slice(0, 3).join(" "); }
 
   // [box path, member element or null] of an element number.
   function place(n) {

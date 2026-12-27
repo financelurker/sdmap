@@ -25,4 +25,10 @@ defmodule SdmapWebmap.DrawingRulesTest do
            "draw these through D.rect, D.poly, D.circle, D.curve or D.label:\n" <>
              Enum.join(direct, "\n")
   end
+
+  # A list of its own would lack the filter, and would show everything at
+  # once or cut it: all lists of the panel come from uml-list.js.
+  test "uml.js makes no list of its own, only through lists.list" do
+    refute @app |> Path.join("uml.js") |> File.read!() =~ ~r/<[uo]l\b/
+  end
 end

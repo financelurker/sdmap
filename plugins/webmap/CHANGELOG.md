@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- All lists of the panel work alike: one field at its top filters them all,
+  also what is folded away, and each heading counts its entries. Up to 50
+  entries stand open; more are folded into groups by class or, for links, by
+  kind and class. The panel shows all links and similar structures, no longer
+  only the first 200 and 50.
+
 - A sequence shows code that a method runs in parallel as a frame `par` with
   a part for each task and for what the method does meanwhile, and says
   where the method waits for it.
