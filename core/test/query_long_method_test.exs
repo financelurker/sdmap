@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapCore.QueryLongMethodTest do
   # Counts the calls of the functions of the modules, in every process.
   use ExUnit.Case, async: false
@@ -155,23 +157,6 @@ defmodule SdmapCore.QueryLongMethodTest do
 
   defp calls(run) do
     modules = [Abstract, Flow, Latest, Concurrent, Dominators, Order]
-
-    for m <- modules do
-      Code.ensure_loaded!(m)
-      :erlang.trace_pattern({m, :_, :_}, true, [:call_count, :local])
-    end
-
-    try do
-      run.()
-
-      Enum.sum(
-        for m <- modules, {name, arity} <- m.module_info(:functions) do
-          {:call_count, n} = :erlang.trace_info({m, name, arity}, :call_count)
-          n
-        end
-      )
-    after
-      for m <- modules, do: :erlang.trace_pattern({m, :_, :_}, false, [:call_count, :local])
-    end
+    SdmapTest.CallCount.total(modules, run)
   end
 end

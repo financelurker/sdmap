@@ -98,6 +98,13 @@ request still runs the full suite, including the browser tests, the fixture
 rebuilds and the petclinic check, which `--run` leaves out.
 
 For a new or changed algorithm, also check its growth: run it on inputs of
-size N and 2N and count the function calls (`:erlang.trace_pattern/3` with
-`:call_count`). Counts that quadruple are quadratic. Unlike times, counts
-hardly depend on the machine.
+size N and 2N and count the function calls. Counts that quadruple are
+quadratic. Unlike times, counts hardly depend on the machine. A test does it
+with `SdmapTest.CallCount` (`spec/test/support/call_count.ex`). Say in
+the pull request what N is, and give the counts for N and 2N.
+
+CI also builds generated applications of size N and 2N and fails if a function
+is called more than 2.5 times as often (`mix run growth/check.exs` in `cli/`,
+about 25 seconds). It finds only what these applications contain: a change
+that reads a new annotation or technology adds it to `cli/growth/apps.exs`.
+What is known to grow faster is listed in `cli/growth/check.exs`.

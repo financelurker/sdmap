@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapSpring.PathPatternsTest do
   # Counts the calls of the functions of modules, in every process.
   use ExUnit.Case, async: false
@@ -53,24 +55,12 @@ defmodule SdmapSpring.PathPatternsTest do
     patterns = PathPatterns.new(for i <- 1..n, do: {"ANY /api/r#{i}/**", i})
     addresses = for i <- 1..n, do: "GET /api/r#{i}/{}"
     modules = [PathPatterns, PatternPairs, Pattern]
-    # Only the functions of a loaded module are counted.
-    for m <- modules, do: Code.ensure_loaded!(m)
-    for m <- modules, do: :erlang.trace_pattern({m, :_, :_}, true, [:call_count])
 
-    try do
+    SdmapTest.CallCount.total(modules, fn ->
       meeting = PathPatterns.meeting([patterns], addresses)
 
       for {a, i} <- Enum.with_index(addresses, 1),
           do: {:covers, ^i} = PathPatterns.fit(patterns, a, meeting)
-
-      Enum.sum(
-        for m <- modules, {name, arity} <- m.module_info(:functions) do
-          {:call_count, n} = :erlang.trace_info({m, name, arity}, :call_count)
-          n
-        end
-      )
-    after
-      for m <- modules, do: :erlang.trace_pattern({m, :_, :_}, false, [:call_count])
-    end
+    end)
   end
 end

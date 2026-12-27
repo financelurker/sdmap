@@ -1,11 +1,14 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapWebmap.ActivityTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
   alias SdmapSdk.Element
+  alias SdmapTest.CallCount
   alias SdmapWebmap.Activity
   alias SdmapWebmap.Activity.{Aspects, Parallel}
 
@@ -2844,7 +2847,7 @@ defmodule SdmapWebmap.ActivityTest do
       assert Enum.count(nodes, &match?({:fold, _, ["run() (in parallel)"], _, _, _}, &1)) ==
                n - 12
 
-      calls(Parallel, fn -> Parallel.draw(graph, flow, Enum.to_list(1..n)) end)
+      CallCount.total(Parallel, fn -> Parallel.draw(graph, flow, Enum.to_list(1..n)) end)
     end
 
     assert count.(200) / count.(100) < 2.5
@@ -2874,28 +2877,10 @@ defmodule SdmapWebmap.ActivityTest do
         region = %{"nodes" => Enum.to_list(1..(last - 2)), "handler" => last - 1}
         attributes = %{"steps" => [%{"kind" => "mechanics", "nodes" => left_out}]}
         method = method(%{flow | "regions" => [region]}, attributes)
-        calls(Activity, fn -> Activity.build(method, env(), 10) end)
+        CallCount.total(Activity, fn -> Activity.build(method, env(), 10) end)
       end
 
       assert count.(200) / count.(100) < 2.5
     end
-  end
-
-  # How often functions of `module` are called while `fun` runs.
-  defp calls(module, fun) do
-    :erlang.trace_pattern({module, :_, :_}, true, [:local, :call_count])
-    fun.()
-
-    total =
-      for {f, a} <- module.module_info(:functions), reduce: 0 do
-        sum ->
-          case :erlang.trace_info({module, f, a}, :call_count) do
-            {:call_count, n} when is_integer(n) -> sum + n
-            _ -> sum
-          end
-      end
-
-    :erlang.trace_pattern({module, :_, :_}, false, [:local, :call_count])
-    total
   end
 end

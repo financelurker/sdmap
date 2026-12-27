@@ -14,6 +14,8 @@ defmodule SdmapSpec.MixProject do
       elixir: "~> 1.18",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
+      # Read by the tests that count calls, also those of other projects.
+      test_ignore_filters: [~r{^test/support/}],
       description:
         "Open specification of the Software Documentation Map data model and map-to-map references.",
       package: package(),
