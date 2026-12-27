@@ -41,6 +41,7 @@ defmodule SdmapCore.Query.Impact do
   """
 
   alias SdmapCore.Query.{Aspects, Flow}
+  alias SdmapReach.Interceptions
   alias SdmapSdk.{Element, Link}
 
   @max_expansions 100_000
@@ -59,7 +60,9 @@ defmodule SdmapCore.Query.Impact do
   application a chain is in at an element (`SdmapReach.home/2`), `behind`
   the one it is in at the code a link leads to from a contract
   (`SdmapReach.behind/4`), and `others` the applications it is not in if
-  a method uses a contract (`SdmapReach.others/2`).
+  a method uses a contract (`SdmapReach.others/2`). `callers` gives the ids
+  of what sets a method off, each with the gate that its own callers have
+  to pass (`t:SdmapReach.Interceptions.gate/0`), given the method's gate.
   """
   @type access :: %{
           element: (String.t() -> Element.t() | nil),
@@ -67,7 +70,7 @@ defmodule SdmapCore.Query.Impact do
                        [{Link.t(), Element.t(), boolean()}]),
           receivers: (Element.t() -> [{Link.t(), Element.t(), boolean()}]),
           ends?: (Element.t() -> boolean()),
-          callers: (Element.t() -> [String.t()]),
+          callers: (Element.t(), Interceptions.gate() -> [Interceptions.origin()]),
           users: (Element.t() -> [Element.t()]),
           offered: (Element.t() -> [Element.t()]),
           entry?: (Element.t() -> boolean()),
@@ -989,12 +992,13 @@ defmodule SdmapCore.Query.Impact do
   # targets is not in (rule 9): the search leaves out the code of those
   # applications and what a method receives there.
   defp backward(targets, access) do
-    frontier = Enum.map(targets, &{&1, []})
+    frontier = Enum.map(targets, &{&1, [], nil})
     {found, cut} = walk_back(frontier, access, MapSet.new(frontier, &at/1), frontier, 0)
     {found |> Enum.map(&elem(&1, 0)) |> Enum.uniq_by(& &1.id), cut}
   end
 
-  defp at({element, not_in}), do: {element.id, not_in}
+  # A method is visited for all its callers, and for those that pass a gate.
+  defp at({element, not_in, gate}), do: {element.id, not_in, gate}
 
   defp walk_back([], _access, _seen, acc, _visits), do: {acc, false}
 
@@ -1004,14 +1008,14 @@ defmodule SdmapCore.Query.Impact do
   defp walk_back(frontier, access, seen, acc, visits) do
     next =
       frontier
-      |> Enum.flat_map(fn {x, not_in} ->
+      |> Enum.flat_map(fn {x, not_in, _gate} = node ->
         if contract?(x),
           do: users(x, not_in, access),
-          else: unseen_callers(x, not_in, access, seen) ++ offered(x, not_in, access)
+          else: unseen_callers(node, access, seen) ++ offered(x, not_in, access)
       end)
-      |> Enum.reject(fn {x, not_in} -> access.home.(x) in not_in end)
+      |> Enum.reject(fn {x, not_in, _gate} -> access.home.(x) in not_in end)
       |> Enum.uniq_by(&at/1)
-      |> Enum.sort_by(fn {x, not_in} -> {x.key, x.id, not_in} end)
+      |> Enum.sort_by(fn {x, not_in, gate} -> {x.key, x.id, not_in, gate} end)
       |> Enum.reject(&MapSet.member?(seen, at(&1)))
 
     seen = Enum.into(Enum.map(next, &at/1), seen)
@@ -1019,23 +1023,23 @@ defmodule SdmapCore.Query.Impact do
   end
 
   # The callers (ids, see `t:access/0`) not seen yet: only these are read.
-  defp unseen_callers(method, not_in, access, seen) do
-    for id <- access.callers.(method),
-        not MapSet.member?(seen, {id, not_in}),
+  defp unseen_callers({method, not_in, gate}, access, seen) do
+    for {id, gate} <- access.callers.(method, gate),
+        not MapSet.member?(seen, {id, not_in, gate}),
         caller = access.element.(id),
         caller != nil,
-        do: {caller, not_in}
+        do: {caller, not_in, gate}
   end
 
   # The code that uses a contract, each with the applications a chain is
   # not in if it does (rule 9).
   defp users(contract, not_in, access),
-    do: for(m <- access.users.(contract), do: {m, also(not_in, access.others.(m, contract))})
+    do: for(m <- access.users.(contract), do: {m, also(not_in, access.others.(m, contract)), nil})
 
   # The contracts a method offers, without those of the applications the
   # chain is not in; before a contract, it may be in any application.
   defp offered(method, not_in, access),
-    do: for(c <- access.offered.(method), access.home.(c) not in not_in, do: {c, []})
+    do: for(c <- access.offered.(method), access.home.(c) not in not_in, do: {c, [], nil})
 
   defp also(not_in, []), do: not_in
   defp also(not_in, more), do: Enum.sort(Enum.uniq(not_in ++ more))

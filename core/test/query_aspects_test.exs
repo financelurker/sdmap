@@ -138,6 +138,31 @@ defmodule SdmapCore.QueryAspectsTest do
            ]
   end
 
+  test "what triggers data that code writes round a method: only calls that pass the proxy" do
+    m = map()
+    audited = m.elements |> Enum.find(&(&1.name == "audit_log")) |> Map.fetch!(:key)
+
+    triggers = fn m ->
+      {:ok, r} = both(m, &Query.impact(&1, &2, audited, []))
+      for t <- r.upstream, do: {t.entry.name, Enum.map(t.via, fn m -> m.name end)}
+    end
+
+    assert triggers.(m) == [{"POST /orders", ["handle()"]}]
+
+    # An endpoint of Service itself, whose call of check passes no proxy; the
+    # audit runs round the method of the endpoint.
+    [own, hidden] =
+      for n <- ["GET /own", "GET /hidden"], do: contract("operation", "http", nil, n)
+
+    call = Link.new("calls", m.hidden.id, m.check.id)
+    links = [Link.new("exposes", m.hidden.id, hidden.id), call | m.links]
+    m = %{m | elements: [own, hidden | m.elements], links: links}
+    assert triggers.(m) == [{"POST /orders", ["handle()"]}]
+
+    m = %{m | links: [Link.new("exposes", m.check.id, own.id) | m.links]}
+    assert triggers.(m) == [{"GET /own", ["check()"]}, {"POST /orders", ["handle()"]}]
+  end
+
   test "a call passes a proxy if its object is one that was injected" do
     m = map()
     call = &%{"kind" => "call", "method" => m.check.key, "on" => &1}

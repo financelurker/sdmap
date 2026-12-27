@@ -69,7 +69,8 @@ defmodule SdmapReach.CallTargetsTest do
       end
 
     targets = CallTargets.find(elements, links)
-    steps = CallTargets.steps(targets, links, Map.new(elements, &{&1.id, &1}))
+    nothing = %{outer: %{}, within: %{}, entered: %{}}
+    steps = CallTargets.steps(targets, links, Map.new(elements, &{&1.id, &1}), nothing)
 
     assert [all] = steps[go]
     assert Enum.sort(steps[all]) == Enum.sort([run | runs])

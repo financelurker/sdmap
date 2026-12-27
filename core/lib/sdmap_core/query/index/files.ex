@@ -332,6 +332,11 @@ defmodule SdmapCore.Query.Index.Files do
        when kind in [:overriders, :contract, :places, :represented, :reaching],
        do: ids?(value)
 
+  defp valid?({:set_off, _id}, value) do
+    is_list(value) and
+      Enum.all?(value, fn {id, gate} -> is_binary(id) and (gate == nil or link?(gate)) end)
+  end
+
   defp valid?({:going_on, _id}, value),
     do: match?({n, h} when is_integer(n) and is_boolean(h), value)
 

@@ -5,8 +5,8 @@ defmodule SdmapReach.GrowthTest do
   # Counts the calls of the functions of a module, in every process.
   use ExUnit.Case, async: false
 
-  alias SdmapReach.{Dispatch, Origins, Passing}
-  alias SdmapSdk.{Element, Link}
+  alias SdmapReach.{CallTargets, Dispatch, Interceptions, Origins, Passing}
+  alias SdmapSdk.{Aspect, Element, Link}
 
   test "the targets of n callers of an interface with n implementations grow with n" do
     assert growth(&interface/1) < 2.5
@@ -32,6 +32,52 @@ defmodule SdmapReach.GrowthTest do
 
   test "the entries of n methods that each serve one of n callers grow with n" do
     assert origins(&narrowed/1) < 2.5
+  end
+
+  test "what sets off an aspect round n methods, each called by n others, grows with n" do
+    # Half of the callers call the method on `this`, past the proxy.
+    [small, large] =
+      for n <- [100, 200] do
+        {elements, links} = proxied(n)
+        by_id = Map.new(elements, &{&1.id, &1})
+        targets = CallTargets.find(elements, links)
+
+        counted([Interceptions, CallTargets, Origins], fn ->
+          places = Interceptions.places(by_id, links)
+          steps = CallTargets.steps(targets, links, by_id, places)
+          [aspect] = for %{key: "x.Aspect#" <> _, id: id} <- elements, do: id
+          entries = for %{key: "x.Caller" <> _} = e <- elements, e.type == "function", do: e
+          entries = for e <- entries, do: %{entry: e.key, method: e.id, calls: nil}
+          limits = %{entries: 50, depth: 12, waiting: 1000}
+
+          assert %{found: [_ | _], cut: true} =
+                   Origins.find([aspect], steps, entries, limits)[aspect]
+        end)
+      end
+
+    assert large / small < 2.5
+  end
+
+  # The interface of `interface/1`, with an aspect round each implementation, and
+  # n methods of its first class that call it on `this`.
+  defp proxied(n) do
+    {elements, links} = interface(n)
+    [run] = for %{key: "x.Port#run" <> _} = e <- elements, do: e
+
+    [first | _] =
+      for %{key: "x.Port" <> _, type: "unit"} = e <- elements, e.key != "x.Port", do: e
+
+    own = for i <- 1..n, do: method(first, "own#{i}", calls(run, %{"on" => %{"this" => true}}))
+    aspect = class("x.Aspect")
+    audit = method(aspect, "audit")
+    callers = own ++ for %{key: "x.Caller" <> _, type: "function"} = e <- elements, do: e
+
+    {elements ++ [aspect, audit | own],
+     links ++
+       for(m <- callers, do: Link.new("calls", m.id, run.id, %{"dispatch" => true})) ++
+       for %{type: "implements", from: id} <- links do
+         Aspect.intercepts(audit.id, id, phase: "before", mechanism: "proxy")
+       end}
   end
 
   # As `growth/3`, for the entries that methods are set off from.
@@ -78,21 +124,27 @@ defmodule SdmapReach.GrowthTest do
     end)
   end
 
-  defp counted(module, fun) do
+  defp counted(modules, fun) do
+    modules = List.wrap(modules)
     # Only the functions of a loaded module are counted.
-    Code.ensure_loaded!(module)
-    functions = {module, :_, :_}
-    :erlang.trace_pattern(functions, true, [:call_count])
+    Enum.each(modules, &Code.ensure_loaded!/1)
+
+    count = fn on ->
+      for m <- modules, do: :erlang.trace_pattern({m, :_, :_}, on, [:call_count])
+    end
+
+    count.(true)
 
     try do
       fun.()
 
-      Enum.sum_by(module.module_info(:functions), fn {name, arity} ->
-        {:call_count, n} = :erlang.trace_info({module, name, arity}, :call_count)
-        n
-      end)
+      for m <- modules, {name, arity} <- m.module_info(:functions), reduce: 0 do
+        sum ->
+          {:call_count, n} = :erlang.trace_info({m, name, arity}, :call_count)
+          sum + n
+      end
     after
-      :erlang.trace_pattern(functions, false, [:call_count])
+      count.(false)
     end
   end
 
