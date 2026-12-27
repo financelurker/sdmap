@@ -1,0 +1,295 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapLifecycleTest do
+  use ExUnit.Case, async: true
+
+  alias SdmapLifecycle.TestMap
+  alias SdmapSdk.{Element, Link}
+
+  @entry "POST /main"
+  @pay [{:find, :a}, {:if, :a, :not_in, ["NEW"], [:throw], []}, {:set, :a, "PAID"}, {:save, :a}]
+
+  defp usage(steps, opts \\ []), do: TestMap.usage(%{main: steps}, opts)
+  defp status(name), do: TestMap.constant(name)
+  defp access(kinds), do: %{"entry" => @entry, "operations" => kinds}
+
+  defp possible(kinds, reason, function, line),
+    do:
+      Map.merge(access(kinds), %{
+        "runs" => "possible",
+        "reason" => reason,
+        "at" => %{"function" => function, "line" => line}
+      })
+
+  test "an entry takes a status from one value to another, and needs the first" do
+    {usage, needs} = usage(@pay)
+    assert usage["accesses"] == [access(["read"]), access(["update"])]
+
+    assert usage["fields"] == [
+             %{
+               "field" => "status",
+               "changes" => [
+                 %{"entry" => @entry, "from" => status("NEW"), "to" => status("PAID")}
+               ],
+               "needs" => [%{"entry" => @entry, "in" => [status("NEW")]}]
+             }
+           ]
+
+    assert needs == [%{"dataset" => "orders", "field" => "status", "in" => [status("NEW")]}]
+  end
+
+  test "the same steps in functions of their own give the same" do
+    split = %{
+      main: [{:find, :a}, {:call, :check, :a}, {:call, :store, :a}],
+      check: [{:if, :given, :not_in, ["NEW"], [:throw], []}],
+      store: [{:set, :given, "PAID"}, {:save, :given}]
+    }
+
+    assert TestMap.usage(split) == usage(@pay)
+  end
+
+  test "any link of an entry counts, a call from inside does not" do
+    for role <- ~w(listens handles offers),
+        do: assert(usage(@pay, role: role) == usage(@pay))
+
+    assert {nil, []} = usage(@pay, role: "requests")
+  end
+
+  test "what a value may be before, and which are left out" do
+    steps = [{:find, :a}, {:if, :a, :in, ["PAID", "NEW"], [:throw], []}, {:delete, :a}]
+    {%{"fields" => [field]}, needs} = usage(steps)
+    but = [status("NEW"), status("PAID")]
+    any = %{"any" => true, "except" => but}
+
+    assert field["changes"] == [
+             %{"entry" => @entry, "from" => any, "to" => %{"absent" => true}}
+           ]
+
+    assert field["needs"] == [%{"entry" => @entry, "not_in" => but}]
+    assert [%{"not_in" => ^but}] = needs
+  end
+
+  describe "to save an object" do
+    @both ["create", "update"]
+
+    test "that is new creates a record, unless its key is set" do
+      new = [{:make, :a, "NEW", :no_id}, {:save, :a}]
+      {usage, []} = usage(new)
+      assert usage["accesses"] == [access(["create"])]
+
+      assert [%{"changes" => [%{"from" => %{"absent" => true}, "to" => to}]}] = usage["fields"]
+      assert to == status("NEW")
+
+      {usage, []} = usage([{:make, :a, "NEW"}, {:save, :a}])
+      assert usage["accesses"] == [access(@both)]
+
+      assert [%{"changes" => [%{"from" => %{"absent" => true}}, %{"from" => %{"any" => true}}]}] =
+               usage["fields"]
+    end
+
+    test "creates a record if the version decides and is not set, with a key too" do
+      steps = [{:make, :a, "NEW"}, {:save, :a}]
+      {usage, _} = usage(steps, saved: %{"if_unset" => ["version"]})
+      assert usage["accesses"] == [access(["create"])]
+      assert [%{"changes" => [%{"from" => %{"absent" => true}}]}] = usage["fields"]
+    end
+
+    test "is not sure where the framework sets the key, or the map does not say what decides" do
+      steps = [{:make, :a, "NEW"}, {:save, :a}]
+
+      for opts <- [[id: %{"generated" => true}], [saved: %{"if_unset" => nil}]] do
+        {%{"accesses" => accesses, "fields" => [%{"changes" => changes}]}, _} = usage(steps, opts)
+        assert accesses == [access(@both)]
+        assert [_, _] = changes
+        assert Enum.all?(changes, &match?(%{"runs" => "possible", "reason" => "object"}, &1))
+      end
+    end
+
+    test "that comes from the caller of the entry sets values that the map does not tell" do
+      {usage, []} = usage([{:save, :given}])
+      assert [%{"changes" => changes}] = usage["fields"]
+      assert Enum.all?(changes, &(&1["to"] == %{"unknown" => true} and &1["reason"] == "object"))
+    end
+  end
+
+  test "does not write a column that is only written with a new record, or only later" do
+    {usage, needs} = usage(@pay, status: %{"written_on" => ["create"]})
+    assert access(["update"]) in usage["accesses"]
+    assert [%{"in" => [new]}] = needs
+    assert new == status("NEW")
+    assert [%{"open" => [%{"reason" => "unsaved", "sets" => sets}]} = field] = usage["fields"]
+    assert sets == [status("PAID")]
+    refute field["changes"]
+
+    make = [{:make, :a, "NEW", :no_id}, {:save, :a}]
+    {usage, _} = usage(make, status: %{"written_on" => ["update"]})
+    assert [%{"changes" => [%{"to" => %{"unknown" => true}}]}] = usage["fields"]
+  end
+
+  test "names a write of an object that the map does not tell, whatever comes before or after" do
+    open = %{"entry" => @entry, "sets" => [%{"unknown" => true}], "reason" => "object"}
+    {usage, _} = usage([{:make, :a, "PAID"}, {:merge, :a}])
+    assert usage["accesses"] == [access(["create", "update"])]
+    assert [%{"open" => [found]}] = usage["fields"]
+    assert Map.delete(found, "at") == open
+
+    # What is there when it is read later may come from it.
+    {usage, needs} = usage([{:make, :b, "PAID"}, {:merge, :b} | @pay])
+    assert needs == []
+    refute Enum.any?(usage["fields"], & &1["needs"])
+  end
+
+  test "a value that is saved and then changed again was saved" do
+    advance = [
+      {:find, :a},
+      {:if, :a, :in, ["NEW"], [{:call, :put, :a}],
+       [{:if, :a, :in, ["PAID"], [{:set, :a, "SHIPPED"}, {:save, :a}], []}]}
+    ]
+
+    program = %{
+      main: [{:make, :x, "NEW"}, {:call, :advance, :x}, {:call, :advance, :x}],
+      advance: advance,
+      put: [{:set, :given, "PAID"}, {:save, :given}]
+    }
+
+    {%{"fields" => [field]}, _} = TestMap.usage(program)
+
+    assert Enum.map(field["changes"], &{&1["from"], &1["to"]}) == [
+             {status("NEW"), status("SHIPPED")},
+             {status("PAID"), status("SHIPPED")}
+           ]
+
+    refute field["open"]
+  end
+
+  test "names a value that is set, but not saved" do
+    {usage, _} = usage(List.delete(@pay, {:save, :a}))
+    assert usage["accesses"] == [access(["read"])]
+    assert [%{"open" => [open]} = field] = usage["fields"]
+    refute field["changes"]
+    assert %{"sets" => [paid], "reason" => "unsaved", "at" => %{"function" => "main"}} = open
+    assert paid == status("PAID")
+  end
+
+  test "a write before an exception may stay" do
+    {usage, _} = usage([{:find, :a}, {:save, :a}, {:hidden, [:throw], []}])
+
+    assert usage["accesses"] == [
+             access(["read"]),
+             possible(["update"], "rejected", "main", 5)
+           ]
+  end
+
+  test "a condition that the map does not tell makes a change possible, not wrong" do
+    steps = [{:find, :a}, {:hidden, [:throw], []}, {:set, :a, "PAID"}, {:save, :a}]
+    {usage, _} = usage(steps)
+    assert usage["accesses"] == [access(["read"]), access(["update"])]
+    assert [%{"changes" => [change]}] = usage["fields"]
+    assert %{"from" => %{"any" => true}, "runs" => "possible", "reason" => "condition"} = change
+
+    # The one value that it needs is still the one.
+    {before, set} = Enum.split(@pay, 2)
+    {usage, _} = usage(before ++ [{:hidden, [:throw], []}] ++ set)
+    assert [%{"changes" => [change]}] = usage["fields"]
+    refute change["runs"]
+  end
+
+  test "what cannot be followed names the values and why" do
+    steps = [{:set, :a, "PAID"}, {:save, :a}]
+    looped = [{:find, :a}, {:loop, steps}]
+
+    itself = %{
+      main: [{:find, :a}, {:call, :help, :a}],
+      help: [{:set, :given, "PAID"}, {:save, :given}, {:hidden, [{:call, :help, :given}], []}]
+    }
+
+    for {program, reason, function} <- [
+          {%{main: looped}, "loop", "main"},
+          {itself, "recursion", "help"}
+        ] do
+      {%{"accesses" => accesses, "fields" => [field]}, _} = TestMap.usage(program)
+      write = Enum.find(accesses, &("update" in &1["operations"]))
+      assert %{"runs" => "possible", "reason" => ^reason} = write
+      assert [%{"sets" => sets, "reason" => ^reason, "at" => at}] = field["open"]
+      assert status("PAID") in sets and at["function"] == function
+    end
+  end
+
+  test "a loop that does nothing with the data does not matter" do
+    [find | rest] = @pay
+    {usage, _} = usage([find, {:loop, []} | rest])
+    assert Enum.all?(usage["accesses"], &(&1["runs"] == "possible"))
+  end
+
+  test "an access that the map does not tell more of only counts as such" do
+    {elements, links} = TestMap.map(%{main: @pay})
+    links = for l <- links, do: %{l | attributes: Map.delete(l.attributes, "operations")}
+    {elements, links} = TestMap.evaluate({elements, links})
+    table = Enum.find(elements, &(&1.name == "orders"))
+
+    assert [["read"], []] =
+             for(a <- table.attributes["usage"]["accesses"], do: a["operations"])
+             |> Enum.sort(:desc)
+
+    refute Enum.any?(links, & &1.attributes["runs_after"])
+  end
+
+  describe "code that intercepts a call" do
+    # Runs around `find`; it has no code in the map, or the given flow.
+    defp around(attributes) do
+      fn find, _table ->
+        aspect =
+          Element.new("function", "app", "x.Aspect#around()",
+            name: "around",
+            attributes: attributes
+          )
+
+        link =
+          Link.new("intercepts", aspect.id, find.id, %{
+            "mechanism" => "proxy",
+            "phase" => "around"
+          })
+
+        {[aspect], [link]}
+      end
+    end
+
+    test "that surely goes on does not matter" do
+      for concern <- ~w(transaction security),
+          do:
+            assert(
+              usage(@pay, more: around(%{"aspect" => %{"concerns" => [concern]}})) == usage(@pay)
+            )
+    end
+
+    test "that may catch exceptions or answer itself leaves the order open" do
+      {usage, needs} = usage(@pay, more: around(%{"aspect" => %{"concerns" => ["caching"]}}))
+      assert needs == []
+      assert possible(["read"], "calls", "main", 1) in usage["accesses"]
+      refute Enum.any?(List.wrap(usage["fields"]), & &1["changes"])
+    end
+  end
+
+  test "a field with more values than are told apart says less, but nothing wrong" do
+    many = for i <- 1..40, do: "S#{i}"
+    {usage, needs} = usage([{:find, :a}, {:if, :a, :not_in, many, [:throw], []}, {:delete, :a}])
+    assert access(["delete"]) in usage["accesses"]
+    assert needs == [%{"dataset" => "orders"}]
+  end
+
+  test "a function that touches too many records says so" do
+    calls = for i <- 1..40, do: {:make, :"o#{i}", "NEW"}
+    saves = for i <- 1..40, do: {:save, :"o#{i}"}
+    {usage, _} = usage(calls ++ saves)
+    assert [%{"reason" => "size"}] = usage["accesses"]
+  end
+
+  test "a map without entries or stored data stays as it is" do
+    {elements, links} = TestMap.map(%{main: @pay})
+    others = Enum.reject(links, &(&1.type == "exposes"))
+    assert TestMap.evaluate({elements, others}) == {elements, others}
+    others = Enum.reject(links, &(&1.type in ["reads", "writes"]))
+    assert TestMap.evaluate({elements, others}) == {elements, others}
+  end
+end

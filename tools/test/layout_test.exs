@@ -22,6 +22,7 @@ defmodule SdmapTools.LayoutTest do
     refute Layout.dep_allowed?(core, "plugins/jar")
     refute Layout.dep_allowed?(core, "libs/java_archive")
     assert Layout.dep_allowed?(core, "libs/reach")
+    assert Layout.dep_allowed?(core, "libs/lifecycle")
   end
 
   test "lists libraries and plugins as projects" do

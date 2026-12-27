@@ -13,8 +13,8 @@ in the [root `AGENTS.md`](../AGENTS.md).
 
 - License: AGPL-3.0-only. Every source file carries the matching SPDX
   header.
-- May depend on `spec`, `sdk` and `libs/reach`, declared with `sdmap_dep/2`
-  in `mix.exs`.
+- May depend on `spec`, `sdk`, `libs/reach` and `libs/lifecycle`, declared
+  with `sdmap_dep/2` in `mix.exs`.
 - A user-visible change adds an entry under `## [Unreleased]` in
   `CHANGELOG.md`.
 - The core knows no specific source or format: anything specific to a

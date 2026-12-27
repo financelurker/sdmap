@@ -103,6 +103,8 @@ defmodule SdmapJpa.Analyzer do
   @strategy_key "spring.jpa.hibernate.naming.physical-strategy"
   @default_schema_key "spring.jpa.properties.hibernate.default_schema"
 
+  # Hibernate ignores what the code changes in the objects of such an entity.
+  @immutable "org.hibernate.annotations.Immutable"
   @own_delete ~w(org.hibernate.annotations.SQLDelete org.hibernate.annotations.SoftDelete)
   @packages ["jakarta.persistence.", "javax.persistence."]
   @to_one ["ManyToOne", "OneToOne"]
@@ -639,6 +641,7 @@ defmodule SdmapJpa.Analyzer do
     root = lineage |> Enum.filter(&entity?/1) |> List.last()
     strategy = inheritance(root)
     overrides = class_overrides(lineage)
+    ctx = Map.put(ctx, :immutable?, has?(root, [@immutable]))
 
     case strategy do
       "JOINED" ->
@@ -740,8 +743,10 @@ defmodule SdmapJpa.Analyzer do
         do: class.key
   end
 
-  defp own_delete?(class),
-    do: Enum.any?(List.wrap(class.attributes["annotations"]), &(&1["type"] in @own_delete))
+  defp own_delete?(class), do: has?(class, @own_delete)
+
+  defp has?(class, types),
+    do: Enum.any?(List.wrap(class.attributes["annotations"]), &(&1["type"] in types))
 
   # The class, then its super classes that are entities or mapped super
   # classes of the artifact, nearest first.
@@ -823,6 +828,7 @@ defmodule SdmapJpa.Analyzer do
             "version" => mark(f.version),
             "values" => f.values
           })
+          |> Map.merge(if(f.written_on, do: %{"written_on" => f.written_on}, else: %{}))
         end)
         |> Enum.sort_by(&{&1["field"], &1["column"]}),
       primary_key: for(f <- fields, f.id, do: f.column),
@@ -832,6 +838,14 @@ defmodule SdmapJpa.Analyzer do
       collection: false
     }
   end
+
+  # The operations that write a column, if not both.
+  defp written_on(insertable, updatable) when false in [insertable, updatable] do
+    if(insertable == false, do: [], else: ["create"]) ++
+      if updatable == false, do: [], else: ["update"]
+  end
+
+  defp written_on(_insertable, _updatable), do: nil
 
   defp mark(true), do: true
   defp mark(_), do: nil
@@ -1262,9 +1276,17 @@ defmodule SdmapJpa.Analyzer do
       with t when is_binary(t) <- value(annotation(f["annotations"], "Column"), "table"),
            do: Naming.apply(ctx.strategy, t)
 
+    {column, by} =
+      overrides[path] ||
+        {column,
+         annotation(f["annotations"], "Column") || annotation(f["annotations"], "JoinColumn")}
+
+    updatable = if ctx[:immutable?], do: false, else: raw(by, "updatable")
+
     %{
       field: path,
-      column: overrides[path] || column,
+      column: column,
+      written_on: written_on(raw(by, "insertable"), updatable),
       table: table,
       type: f["type"],
       declared_in: owner,
@@ -1298,7 +1320,8 @@ defmodule SdmapJpa.Analyzer do
         annotation(f["annotations"], "EmbeddedId") != nil
 
   # `@AttributeOverride(s)` on the classes of the lineage, nearest first:
-  # inherited fields by name. Column names are already physical.
+  # inherited fields by name, each with the name of its column, already
+  # physical, and its `@Column`.
   defp class_overrides(lineage) do
     lineage
     |> Enum.reverse()
@@ -1324,7 +1347,7 @@ defmodule SdmapJpa.Analyzer do
         column_name = value(column, "name"),
         is_binary(column_name),
         into: %{},
-        do: {prefix <> name, column_name}
+        do: {prefix <> name, {column_name, column}}
   end
 
   defp persistent_fields(class) do

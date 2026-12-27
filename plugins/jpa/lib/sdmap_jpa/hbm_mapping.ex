@@ -126,7 +126,7 @@ defmodule SdmapJpa.HbmMapping do
             discriminator(element) ++
             secondary_tables(element, file) ++
             queries(element) ++
-            SdmapJpa.OrmMapping.own_delete(element)
+            SdmapJpa.OrmMapping.own_delete(element) ++ immutable(element)
 
         mapping = %{
           entry: file.entry,
@@ -139,6 +139,12 @@ defmodule SdmapJpa.HbmMapping do
 
         [{name, mapping} | Enum.flat_map(subclasses, &class(&1, file, own || strategy))]
     end
+  end
+
+  defp immutable(element) do
+    if String.trim(element.attrs["mutable"] || "") == "false",
+      do: [%{"type" => "org.hibernate.annotations.Immutable", "values" => %{}}],
+      else: []
   end
 
   # The strategy a root class gives its hierarchy, by its subclasses.
@@ -274,7 +280,10 @@ defmodule SdmapJpa.HbmMapping do
   defp property(%{name: "property"} = a, _file, table), do: column(a, table)
 
   defp property(%{name: "many-to-one"} = a, _file, _table),
-    do: [ann("ManyToOne", fetch(a)), ann("JoinColumn", %{"name" => column_name(a)})]
+    do: [
+      ann("ManyToOne", fetch(a)),
+      ann("JoinColumn", Map.put(written_on(a), "name", column_name(a)))
+    ]
 
   defp property(%{name: "one-to-one"}, _file, _table), do: [ann("Transient", %{})]
 
@@ -300,21 +309,21 @@ defmodule SdmapJpa.HbmMapping do
       for p <- element.children,
           p.name in ["property", "key-property"],
           name = text(p.attrs["name"]),
-          column = column_name(p),
+          column = column_name(p) || if(written_on(p) != %{}, do: name),
           name != nil and column != nil,
           do:
             ann("AttributeOverride", %{
               "name" => name,
-              "column" => ann("Column", %{"name" => column})
+              "column" => ann("Column", Map.put(written_on(p), "name", column))
             })
 
     if list == [], do: [], else: [ann("AttributeOverrides", %{"value" => list})]
   end
 
   defp column(a, table \\ nil) do
-    case column_name(a) do
-      nil -> []
-      name -> [ann("Column", %{"name" => name, "table" => table})]
+    case {column_name(a), written_on(a)} do
+      {nil, on} when on == %{} -> []
+      {name, on} -> [ann("Column", Map.merge(on, %{"name" => name, "table" => table}))]
     end
   end
 
@@ -370,6 +379,10 @@ defmodule SdmapJpa.HbmMapping do
 
   # The column of an element: its `column` attribute, else its first
   # `<column name>`.
+  # Of a property, or of its `<column>`s; Hibernate reads it at the property.
+  defp written_on(element),
+    do: SdmapJpa.OrmMapping.written_on(element.attrs, "insert", "update")
+
   defp column_name(element) do
     text(element.attrs["column"]) ||
       Enum.find_value(SdmapXml.children(element, "column"), &text(&1.attrs["name"]))

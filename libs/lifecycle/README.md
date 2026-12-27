@@ -1,0 +1,43 @@
+<!--
+SPDX-FileCopyrightText: 2026 financelurker
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
+# Lifecycle library (`sdmap_lifecycle`)
+
+What the entries of an application do to its stored data: which request,
+message or schedule creates, reads, updates or deletes the records of a
+dataset, from which value to which it takes a field such as a status, and
+which value it needs before. The core runs it once for a map and stores the
+result there, as "What entries do to stored data" of the specification
+says, so every output and query reads the same.
+
+`SdmapLifecycle.usage/3` takes the elements and links of a map and what its
+calls run (`SdmapReach.CallTargets.find/2`), and returns them with `usage` on
+the datasets and `runs_after` on the links of the entries.
+
+## How it works
+
+Every function that an entry leads to is walked once, after the functions
+that it calls. The walk keeps the values that a field may have on the way to
+each step, as a table: which value before leads to which now. The result
+is a summary of the function in terms of what its caller hands over, which
+each call then puts together with what the caller knows.
+
+Where that is not possible, the results say less instead of something wrong:
+
+| In the code | The results tell |
+|---|---|
+| A condition that the map does not have as data | both ways |
+| A loop, a recursion, a `catch`, a call that may run several functions | which values are asked for and set, not which leads to which |
+| An access without `operations` | that the entry writes, not what |
+| More than 32 values of a field, or 32 fields or 256 accesses in one function | the same, with the reason `size` |
+
+## Growth
+
+The work grows with the code that the entries lead to and with its calls. A
+test counts the function calls for programs of one and of two times the size.
+
+## License
+
+[AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt)

@@ -1,0 +1,786 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapLifecycle.Code do
+  @moduledoc """
+  What a function does with stored data, step by step: each node of its code
+  is visited once, after all that come before it, with what holds on any way
+  there (`SdmapLifecycle.State`). A call puts in what the called
+  function does, which is known before.
+
+  Where the code cannot be followed so, the result says why
+  (`SdmapLifecycle.Plan`), and what `SdmapLifecycle.Loose` has found counts.
+  """
+
+  alias SdmapLifecycle.{Loose, Model, Plan, Saving, State, Table, Value}
+
+  # The fields and records that a function may touch before it is too much.
+  @max_fields 32
+
+  @typedoc """
+  `state` is what holds where the function returns, nil if it never does, and
+  `value` what it returns. `kept` has the accesses that it may have
+  made before an exception, each with the place.
+  """
+  @type result :: %{
+          state: State.t() | nil,
+          value: Value.t(),
+          rejects?: boolean(),
+          kept: %{{String.t(), [String.t()]} => Loose.place()}
+        }
+
+  @doc """
+  What a function does, or why that is not known. `known` has the results of
+  the functions that it calls, `loose` what these do in any order.
+  """
+  @spec run(
+          Plan.t(),
+          %{String.t() => result() | {:open, State.why()}},
+          %{term() => Loose.t()},
+          Model.t()
+        ) ::
+          result() | {:open, State.why()}
+  def run(%{hinders: {"no_code", _}} = plan, _known, loose, model) do
+    accesses = Map.get(model.accesses, plan.id, [])
+    value = &Value.read(&1, %{}, plan.class, model)
+
+    {state, value} =
+      for access <- accesses, reduce: {%State{}, :unknown} do
+        {nil, last} ->
+          {nil, last}
+
+        {state, last} ->
+          {state, returned} =
+            Saving.access(state, access, value, 0, {"object", {plan.id, nil}}, model)
+
+          {state, if(returned == :unknown, do: last, else: returned)}
+      end
+
+    result = %{state: state, value: value, rejects?: false, kept: %{}}
+    beside(result, %{plan: plan, loose: loose, model: model})
+  end
+
+  def run(%{hinders: {reason, line}} = plan, _known, _loose, _model),
+    do: {:open, {reason, {plan.id, line}}}
+
+  def run(plan, known, loose, model) do
+    nodes = Map.new(plan.nodes)
+    accesses = Map.get(model.accesses, plan.id, [])
+    ctx = %{plan: plan, nodes: nodes, known: known, loose: loose, model: model, at: at(accesses)}
+
+    walk = %{
+      into: %{0 => [%State{}]},
+      values: %{},
+      returns: [],
+      rejected: [],
+      kept: %{},
+      wide: nil
+    }
+
+    walk =
+      if Enum.any?(accesses, &(&1.nodes == [])), do: %{walk | wide: {"calls", nil}}, else: walk
+
+    walk =
+      Enum.reduce_while(plan.order, walk, fn i, walk ->
+        case walk.wide do
+          nil -> {:cont, visit(i, walk, ctx)}
+          _ -> {:halt, walk}
+        end
+      end)
+
+    done(walk, ctx)
+  end
+
+  defp at(accesses),
+    do: for(a <- accesses, i <- a.nodes, do: {i, a}) |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+  defp done(%{wide: {reason, line}}, ctx), do: {:open, {reason, {ctx.plan.id, line}}}
+
+  defp done(walk, ctx) do
+    state = State.join(for({_, state, _} <- walk.returns, do: state), :return, ctx.model)
+    value = returned(walk.returns, state, ctx)
+    state = state && limited(state, Enum.reverse(walk.rejected))
+    beside(%{state: state, value: value, rejects?: walk.rejected != [], kept: walk.kept}, ctx)
+  end
+
+  # Where the function may as well throw as return, for all that is known of
+  # what was before, it asks for something that the map does not tell.
+  defp limited(state, rejected) do
+    place = Enum.find_value(rejected, fn {before, at} -> State.meet?(before, state) && at end)
+    if place, do: %{state | limits: state.limits || {"condition", place}}, else: state
+  end
+
+  # With the code that runs in or round the function at some time, such as a
+  # lambda, an aspect or a callback. If that may change what the function
+  # goes on with, the order counts, and the map does not tell it.
+  defp beside(result, ctx) do
+    why = {"calls", {ctx.plan.id, nil}}
+
+    loose =
+      for step <- ctx.plan.rest, loose = ctx.loose[step], not Loose.none?(loose), do: loose
+
+    cond do
+      loose == [] or result.state == nil ->
+        result
+
+      Enum.any?(loose, &meets?(&1, result.state, ctx.model)) ->
+        {:open, why}
+
+      true ->
+        state = Enum.reduce(loose, result.state, &loosely(&2, &1, why, :beside, ctx.model))
+        %{result | state: state, rejects?: result.rejects? or Enum.any?(loose, & &1.rejects?)}
+    end
+  end
+
+  defp meets?(loose, state, model) do
+    datasets = for {dataset, _} <- Map.keys(state.accesses), into: MapSet.new(), do: dataset
+    datasets = for {_, dataset} <- Map.keys(state.later), into: datasets, do: dataset
+    fields = for {_, field} <- Map.keys(state.memory), into: MapSet.new(), do: field
+    fields = for d <- datasets, field <- Map.get(model.followed, d, []), into: fields, do: field
+
+    Enum.any?(loose.fields, fn {field, {_, set}} -> set != [] and field in fields end) or
+      Enum.any?(loose.accesses, fn {{dataset, kinds}, _} ->
+        kinds != ["read"] and dataset in datasets
+      end)
+  end
+
+  # The one value that the function returns on each way, as the state has it.
+  defp returned(returns, state, ctx) do
+    case returns |> Enum.map(&elem(&1, 2)) |> Enum.uniq() do
+      [{:field, object, field, tag} = value] when state != nil ->
+        if elem(State.field(state, object, field, ctx.model), 1) == tag, do: value, else: :unknown
+
+      [value] ->
+        value
+
+      _ ->
+        :unknown
+    end
+  end
+
+  # ---- Steps ----
+
+  defp visit(i, walk, ctx) do
+    {states, into} = Map.pop(walk.into, i, [])
+    walk = %{walk | into: into}
+
+    case states |> Enum.reverse() |> State.join(i, ctx.model) do
+      nil ->
+        walk
+
+      state ->
+        cond do
+          map_size(state.memory) + map_size(state.data) > 2 * @max_fields ->
+            %{walk | wide: {"size", ctx.nodes[i]["line"]}}
+
+          again?(state, i, ctx) ->
+            %{walk | wide: {"object", ctx.nodes[i]["line"]}}
+
+          true ->
+            step(ctx.nodes[i], i, state, walk, ctx)
+        end
+    end
+  end
+
+  # Whether a dataset is accessed after an object of the caller was saved in
+  # it: only the caller knows whether that is the same record.
+  defp again?(%{later: later}, _i, _ctx) when later == %{}, do: false
+
+  defp again?(state, i, ctx) do
+    called = with {_, step} <- ctx.plan.calls[i], do: ctx.loose[step]
+    own = for access <- Map.get(ctx.at, i, []), do: access.dataset
+    all = if called, do: for({{d, _}, _} <- called.accesses, do: d), else: []
+    Enum.any?(Map.keys(state.later), fn {_, dataset} -> dataset in own or dataset in all end)
+  end
+
+  defp step(%{"kind" => "throw"} = node, _i, state, walk, ctx),
+    do: reject(walk, state, place(node, ctx))
+
+  defp step(%{"kind" => "return"} = node, i, state, walk, ctx),
+    do: %{walk | returns: [{i, state, read(node["value"], state, walk, ctx)} | walk.returns]}
+
+  defp step(node, i, state, walk, ctx) do
+    {state, value, walk} = act(node, i, state, walk, ctx)
+    {state, value, walk} = accesses(state, value, i, node, walk, ctx)
+    state = named(state, value, node)
+    walk = %{walk | values: Map.put(walk.values, i, value)}
+    {state, walk} = passed(state, node["throws_if"], place(node, ctx), walk, ctx)
+
+    for edge <- if(state, do: Map.get(ctx.plan.next, i, []), else: []),
+        now = asked(state, edge["when"], walk, ctx),
+        reduce: walk do
+      walk -> %{walk | into: Map.update(walk.into, edge["to"], [now], &[now | &1])}
+    end
+  end
+
+  defp named(%State{} = state, {:found, row, _}, node) when not is_map_key(node, "same_as"),
+    do: State.name(state, row)
+
+  defp named(state, _value, _node), do: state
+
+  # A call that throws where a value is one of some.
+  defp passed(nil, _test, _place, walk, _ctx), do: {nil, walk}
+  defp passed(state, nil, _place, walk, _ctx), do: {state, walk}
+
+  defp passed(state, test, place, walk, ctx) do
+    thrown = asked(state, test, walk, ctx)
+    walk = if thrown, do: reject(walk, thrown, place), else: walk
+    {asked(state, opposite(test), walk, ctx), walk}
+  end
+
+  defp opposite(%{"in" => values} = test),
+    do: test |> Map.delete("in") |> Map.put("not_in", values)
+
+  defp opposite(%{"not_in" => values} = test),
+    do: test |> Map.delete("not_in") |> Map.put("in", values)
+
+  # What was read or written before an exception leaves the function, and where it does.
+  defp reject(walk, state, place),
+    do: walk |> keep(state, place) |> Map.update!(:rejected, &[{state, place} | &1])
+
+  # What a called function throws, and for which values, its own result has.
+  defp rejected(walk, state, place),
+    do: walk |> keep(state, place) |> Map.update!(:rejected, &[{nil, place} | &1])
+
+  defp keep(walk, state, place) do
+    later = for {{_, dataset}, saved} <- state.later, do: {dataset, saved.access.kinds}
+    done = Map.new(Map.keys(state.accesses) ++ later, &{&1, place})
+    %{walk | kept: Map.merge(done, walk.kept)}
+  end
+
+  defp act(%{"kind" => "read"} = node, _i, state, walk, ctx) do
+    case Value.field(node, walk.values, ctx.plan.class, ctx.model) do
+      {:field, object, field, _} when object != nil ->
+        {state, now(state, object, field, ctx), walk}
+
+      _ ->
+        {state, :unknown, walk}
+    end
+  end
+
+  defp act(%{"kind" => "write"} = node, i, state, walk, ctx) do
+    case Value.field(node, walk.values, ctx.plan.class, ctx.model) do
+      {:field, object, field, _} ->
+        set = node["value"] |> read(state, walk, ctx) |> Value.stored(field, ctx.model)
+        {set(state, object, field, set, i, place(node, ctx), ctx), :unknown, walk}
+
+      :unknown ->
+        {state, :unknown, walk}
+    end
+  end
+
+  defp act(%{"kind" => kind} = node, i, state, walk, ctx) when kind in ["call", "create"] do
+    on = if kind == "create", do: {:obj, {:new, i}}, else: read(node["on"], state, walk, ctx)
+    given = &Value.arguments(node, walk.values, ctx.plan.class, ctx.model).(&1)
+
+    {state, value, walk} = call(ctx.plan.calls[i], node, i, state, on, given, walk, ctx)
+
+    cond do
+      kind == "create" -> {state, on, walk}
+      node["same_as"] -> {state, read(node["same_as"], state, walk, ctx), walk}
+      true -> {state, value, walk}
+    end
+  end
+
+  defp act(_node, _i, state, walk, _ctx), do: {state, :unknown, walk}
+
+  defp accesses(nil, value, _i, _node, walk, _ctx), do: {nil, value, walk}
+
+  defp accesses(state, value, i, node, walk, ctx) do
+    {state, value} =
+      for access <- Map.get(ctx.at, i, []), reduce: {state, value} do
+        {nil, value} ->
+          {nil, value}
+
+        {state, value} ->
+          read = &read(&1, state, walk, ctx)
+
+          {now, returned} =
+            Saving.access(state, access, read, i, {"object", place(node, ctx)}, ctx.model)
+
+          {now, if(returned == :unknown, do: value, else: returned)}
+      end
+
+    {state, value, walk}
+  end
+
+  defp place(node, ctx), do: {ctx.plan.id, node["line"]}
+
+  defp read(value, state, walk, ctx) do
+    case Value.read(value, walk.values, ctx.plan.class, ctx.model) do
+      # It is read here, but where the code did it is not known.
+      {:field, object, field, 0} = found ->
+        if match?({_, 0, _}, State.field(state, object, field, ctx.model)),
+          do: found,
+          else: :unknown
+
+      found ->
+        found
+    end
+  end
+
+  defp now(state, object, field, ctx),
+    do: {:field, object, field, elem(State.field(state, object, field, ctx.model), 1)}
+
+  defp set(state, nil, field, set, _tag, place, _ctx),
+    do: State.put_loose(state, field, {[], set}, {"object", place})
+
+  defp set(state, object, field, set, tag, place, ctx) do
+    {table, _, _} = State.field(state, object, field, ctx.model)
+    # Of several objects of a record, the map does not tell which this is.
+    now = if object in state.doubled, do: Table.add(table, set), else: Table.put(table, set)
+    State.put_field(state, object, field, {now, tag, place})
+  end
+
+  # ---- Tests ----
+
+  # The state where a test passes, or nil if it cannot.
+  defp asked(state, nil, _walk, _ctx), do: state
+
+  defp asked(state, test, walk, ctx) do
+    value = Value.read(test["tests"], walk.values, ctx.plan.class, ctx.model)
+    how = if test["in"], do: :in, else: :not_in
+    test(state, value, {how, test["in"] || test["not_in"]}, ctx.model)
+  end
+
+  defp test(state, {:field, object, field, tag}, {how, constants}, model) when object != nil do
+    constants = Enum.map(constants, &canonical(&1, field, model))
+
+    case State.field(state, object, field, model) do
+      {table, ^tag, place} ->
+        # Several objects of a record may hold different values of these.
+        if object in state.doubled and not Table.single?(table) do
+          state
+        else
+          state
+          |> State.put_field(object, field, {Table.keep(table, {how, constants}), tag, place})
+          |> possible(object, field, model)
+        end
+
+      _ ->
+        state
+    end
+  end
+
+  defp test(state, {:param, i}, {how, constants}, model) do
+    table =
+      Table.keep(State.argument(state, i), {how, Enum.map(constants, &canonical(&1, nil, model))})
+
+    if Table.from?(table, :present), do: %{state | arguments: Map.put(state.arguments, i, table)}
+  end
+
+  defp test(state, {kind, _} = constant, {how, constants}, model)
+       when kind in [:static, :constant] do
+    if constant in Enum.map(constants, &canonical(&1, nil, model)) == (how == :in), do: state
+  end
+
+  defp test(state, value, {how, constants}, model) do
+    null? = Enum.map(constants, &canonical(&1, nil, model)) == [{:constant, "null"}]
+
+    case value do
+      {:obj, _} when null? -> if how == :not_in, do: state
+      {:found, row, there} when null? -> State.there(state, row, there, how == :not_in, model)
+      _ -> state
+    end
+  end
+
+  defp canonical({_, _} = constant, nil, _model), do: constant
+  defp canonical({_, _} = constant, field, model), do: hd(Value.stored(constant, field, model))
+
+  defp canonical(value, field, model),
+    do: List.first(Value.constants([value], field, model)) || :unknown
+
+  defp possible(state, {:row, _, _} = row, _field, model), do: State.agree(state, row, model)
+
+  defp possible(state, object, field, model) do
+    {table, _, _} = State.field(state, object, field, model)
+    if Table.from?(table, :present), do: state
+  end
+
+  # ---- Calls ----
+
+  defp call(nil, node, _i, state, on, given, walk, ctx) do
+    # A class whose constructor the map does not have may set any fields.
+    state =
+      if node["kind"] == "create" or node["constructor"] == true or
+           node["standard_library"] == true,
+         do: state,
+         else:
+           handed(
+             state,
+             [on | Enum.map(0..(length(node["from"] || []) - 1)//1, given)],
+             place(node, ctx)
+           )
+
+    {state, :unknown, walk}
+  end
+
+  defp call({:one, callee}, node, i, state, on, given, walk, ctx) do
+    state = if node["kind"] == "create", do: known(state, {:new, i}), else: state
+
+    case ctx.known[callee] do
+      %{state: _} = result ->
+        put_in_place(result, node, i, state, on, given, walk, ctx)
+
+      {:open, why} ->
+        loosely(Map.get(ctx.loose, callee, %Loose{}), why, node, i, state, given, walk, ctx)
+    end
+  end
+
+  defp call({:any, step}, node, i, state, _on, given, walk, ctx) do
+    loose = ctx.loose |> Map.get(step, %Loose{}) |> Loose.forget(ctx.model)
+    loosely(loose, {"calls", place(node, ctx)}, node, i, state, given, walk, ctx)
+  end
+
+  defp known(state, object), do: %{state | memory: Map.put(state.memory, {object, :known}, true)}
+
+  # Code outside the map may change the objects that it gets.
+  defp handed(state, values, place) do
+    held? =
+      Enum.any?(values, fn value ->
+        object = Value.object(value)
+
+        object != nil and
+          (match?({:row, _, _}, object) or
+             Enum.any?(Map.keys(state.memory), &(elem(&1, 0) == object and elem(&1, 1) != :known)))
+      end)
+
+    if held?, do: %{state | open: state.open || {"outside", place}}, else: state
+  end
+
+  defp loosely(loose, why, node, i, state, given, walk, ctx) do
+    # What it stores of an object holds what the object does here.
+    held =
+      for {dataset, i} <- loose.given,
+          object = Value.object(given.(i)),
+          field <- Map.get(ctx.model.followed, dataset, []),
+          into: %{},
+          do:
+            {field,
+             {[], state |> State.field(object, field, ctx.model) |> elem(0) |> Table.values()}}
+
+    loose =
+      loose
+      |> Loose.resolve(given, place(node, ctx), ctx.model)
+      |> Loose.union(%Loose{fields: held})
+
+    walk = if loose.rejects?, do: reject(walk, state, place(node, ctx)), else: walk
+    {loosely(state, loose, why, i, ctx.model), :unknown, walk}
+  end
+
+  @doc "The state after code that does all this in any order, or not."
+  @spec loosely(State.t(), Loose.t(), State.why(), term(), Model.t()) :: State.t()
+  def loosely(state, loose, why, tag, model) do
+    sets = for {field, {_, [_ | _] = set}} <- loose.fields, into: %{}, do: {field, set}
+
+    datasets =
+      for {{dataset, kinds}, _} <- loose.accesses, kinds != ["read"], reduce: %{} do
+        acc ->
+          ends =
+            if(kinds == ["delete"], do: [], else: [:unknown]) ++
+              if kinds == [] or "delete" in kinds, do: [:absent], else: []
+
+          Map.update(acc, dataset, ends, &(ends ++ &1))
+      end
+
+    state = State.disturb(state, {:loose, tag}, sets, datasets, model)
+    state = if loose.more?, do: %{state | open: state.open || {"size", elem(why, 1)}}, else: state
+
+    state =
+      Enum.reduce(loose.accesses, state, fn {key, _}, state ->
+        State.put_access(state, key, {:possible, why})
+      end)
+
+    Enum.reduce(loose.fields, state, fn {field, found}, state ->
+      State.put_loose(state, field, found, why)
+    end)
+  end
+
+  # ---- What a called function does, at the place of the call ----
+
+  defp put_in_place(result, node, i, before, on, given, walk, ctx) do
+    place = place(node, ctx)
+    walk = if result.rejects?, do: rejected(walk, before, place), else: walk
+    walk = %{walk | kept: Map.merge(result.kept, walk.kept)}
+
+    into = %{
+      on: on,
+      given: given,
+      tag: i,
+      place: place,
+      rows: rows(result.state, given, i),
+      before: before
+    }
+
+    cond do
+      result.state == nil ->
+        {nil, :unknown, walk}
+
+      into.rows |> Map.values() |> Enum.uniq() |> length() < map_size(into.rows) ->
+        # Two of its records are one here.
+        loose = Map.get(ctx.loose, elem(ctx.plan.calls[i], 1), %Loose{})
+        loosely(loose, {"object", place}, node, i, before, given, walk, ctx)
+
+      true ->
+        state = combined(before, result.state, into, ctx.model)
+        {state, state && value(result, state, into, ctx.model), walk}
+    end
+  end
+
+  # The records of the called function, as the caller knows them.
+  defp rows(nil, _given, _tag), do: %{}
+
+  defp rows(state, given, tag) do
+    rows = for({row, nil} <- Map.keys(state.data), do: row) |> Enum.sort()
+
+    for {{:row, dataset, key} = row, n} <- Enum.with_index(rows),
+        into: %{},
+        do: {row, {:row, dataset, key(key, given, {tag, n})}}
+  end
+
+  defp key({kind, _}, _given, tag) when kind in [:fresh, :at], do: {kind, tag}
+  defp key({:constant, _} = constant, _given, _tag), do: constant
+
+  defp key({:param, i}, given, tag) do
+    case given.(i) do
+      {kind, _} = known when kind in [:param, :constant] -> known
+      _ -> {:at, tag}
+    end
+  end
+
+  defp object(:this, into), do: Value.object(into.on)
+  defp object({:param, i}, into), do: Value.object(into.given.(i))
+  defp object({:row, _, _} = row, into), do: into.rows[row]
+  defp object({:new, node}, into), do: {:new, {into.tag, node}}
+
+  defp combined(before, after_, into, model) do
+    stirred = State.stir(before, after_.stirred, Map.values(into.rows), model)
+
+    with %State{} = state <- arguments(stirred, after_, into, model),
+         state = objects(state, after_, into, model),
+         state = fields(state, before, after_, into, model),
+         state = records(state, before, after_, into, model),
+         %State{} = state <-
+           Enum.reduce_while(Map.values(into.rows), state, &agree(&1, &2, model)),
+         %State{} = state <-
+           Enum.reduce_while(Enum.sort(after_.later), state, &later(&1, &2, into, model)) do
+      accesses = Enum.sort(after_.accesses)
+
+      state =
+        Enum.reduce(accesses, state, fn {key, sure}, s -> State.put_access(s, key, sure) end)
+
+      state =
+        Enum.reduce(after_.loose, state, fn {f, {a, s, why}}, acc ->
+          State.put_loose(acc, f, {a, filled(s, f, into, model)}, why)
+        end)
+
+      %{
+        state
+        | open: state.open || located(after_.open, into),
+          limits: state.limits || after_.limits
+      }
+    end
+  end
+
+  # The objects that the caller holds stay as they are, but what the called
+  # function reads again may be the same object, or a new one.
+  defp objects(state, after_, into, model) do
+    for {row, here} <- Enum.sort(into.rows), here in state.loaded, reduce: state do
+      state ->
+        state = State.hold(state, here, model)
+
+        if row in after_.loaded,
+          do: state |> State.load(here, {:call, into.tag, 0}, model) |> elem(0),
+          else: state
+    end
+  end
+
+  defp located({reason, {_, nil}}, into), do: {reason, into.place}
+  defp located(why, _into), do: why
+
+  defp agree(row, state, model) do
+    case State.agree(state, row, model) do
+      nil -> {:halt, nil}
+      state -> {:cont, state}
+    end
+  end
+
+  defp arguments(state, after_, into, model) do
+    Enum.reduce_while(Enum.sort(after_.arguments), state, fn {i, table}, state ->
+      case test(state, into.given.(i), passes(table), model) do
+        nil -> {:halt, nil}
+        state -> {:cont, state}
+      end
+    end)
+  end
+
+  # The values of a parameter from which the called function gets to its end.
+  defp passes(table) do
+    if Table.at(table, :else) == [],
+      do: {:in, for(c <- Table.constants(table), Table.at(table, c) != [], do: c)},
+      else: {:not_in, for(c <- Table.constants(table), Table.at(table, c) == [], do: c)}
+  end
+
+  defp filled(values, field, into, model) do
+    values
+    |> Enum.flat_map(fn
+      {:param, i} -> Value.stored(into.given.(i), field, model)
+      value -> [value]
+    end)
+    |> :ordsets.from_list()
+  end
+
+  defp filled_table(table, field, into, model),
+    do: Table.map(table, &filled(&1, field, into, model))
+
+  defp fields(state, before, after_, into, model) do
+    for {{object, field}, found} <- Enum.sort(after_.memory), reduce: state do
+      state ->
+        case {object(object, into), field} do
+          {nil, :known} -> state
+          {object, :known} -> known(state, object)
+          {nil, field} -> unheld(state, field, found, into, model)
+          {here, field} -> held(state, before, {object, here}, field, found, into, model)
+        end
+    end
+  end
+
+  # What is set on an object that the caller does not know.
+  defp unheld(state, _field, {_, _, nil}, _into, _model), do: state
+
+  defp unheld(state, field, {table, _, _}, into, model) do
+    set = table |> Table.values() |> filled(field, into, model)
+    State.put_loose(state, field, {[], set}, {"object", into.place})
+  end
+
+  defp held(state, before, {object, here}, field, {table, tag, place}, into, model) do
+    table = filled_table(table, field, into, model)
+    tag = &if(tag == 0, do: &1, else: {:call, into.tag, tag})
+
+    found =
+      case object do
+        {:new, _} ->
+          {table, tag.(0), place && into.place}
+
+        {:row, _, _} ->
+          {now, known?} = loaded(before, here, field, table, model)
+          {now, if(known?, do: {:call, into.tag, 0}, else: tag.(0)), place}
+
+        _ ->
+          {held, last, set} = State.field(state, here, field, model)
+          now = Table.compose(held, table)
+          now = if here in state.doubled, do: Table.union(held, now), else: now
+          {now, tag.(last), if(place, do: into.place, else: set)}
+      end
+
+    State.put_field(state, here, field, found)
+  end
+
+  # What the object of a record holds that the function loads, and whether
+  # the caller may hold an object of this record already.
+  defp loaded(before, {:row, dataset, _} = row, field, table, model) do
+    now = Table.compose(State.data(before, row, model.columns[{dataset, field}]), table)
+
+    if row in before.loaded do
+      {held, _, _} = State.field(before, row, field, model)
+      {Table.union(held, now), true}
+    else
+      {now, false}
+    end
+  end
+
+  defp records(state, before, after_, into, model) do
+    state =
+      for {{{:row, dataset, _} = row, column}, table} <- after_.data, reduce: state do
+        state ->
+          here = into.rows[row]
+
+          table =
+            if column,
+              do: filled_table(table, model.stored_in[{dataset, column}], into, model),
+              else: table
+
+          State.put_data(
+            state,
+            here,
+            column,
+            Table.compose(State.data(before, here, column), table)
+          )
+      end
+
+    loaded = for row <- after_.loaded, into: state.loaded, do: into.rows[row]
+
+    saved =
+      for {object, row} <- after_.records,
+          here = object(object, into),
+          into: state.records,
+          do: {here, into.rows[row]}
+
+    %{state | loaded: loaded, records: saved}
+  end
+
+  # What the called function saves of an object that it got.
+  defp later({{object, _}, saved}, state, into, model) do
+    here = object(object, into)
+    save = saved.access
+    why = {"object", into.place}
+    tag = {into.tag, :later}
+
+    now =
+      if here == nil do
+        Saving.unknown(state, save.dataset, save.kinds, tag, why, model)
+      else
+        # The object as it was when it was saved, then as it is at the end.
+        ended = for {{^here, _}, _} = held <- state.memory, into: %{}, do: held
+
+        fields = for {{_, field}, _} <- ended, field != :known, do: field
+
+        with %State{} = then_ <- as_saved(state, here, saved.fields, fields, tag, into, model),
+             %State{} = done <- Saving.save(then_, here, save, tag, why, model) do
+          %{done | memory: Map.merge(done.memory, ended, &saved/3)}
+        end
+      end
+
+    now = if saved.sure?, do: now, else: State.join(Enum.filter([state, now], & &1), tag, model)
+    if now, do: {:cont, now}, else: {:halt, nil}
+  end
+
+  # What was saved and has not changed since is not left to save.
+  defp saved(_key, {table, _, nil}, {table, tag, _}), do: {table, tag, nil}
+  defp saved(_key, _saved, now), do: now
+
+  # The state where an object holds what the called function saved of it, or
+  # `nil` if it cannot get there.
+  defp as_saved(state, here, saved, fields, tag, into, model) do
+    Enum.reduce_while(fields, state, fn field, state ->
+      table = saved |> Map.get(field, Table.field()) |> filled_table(field, into, model)
+      {held, _, _} = State.field(into.before, here, field, model)
+      now = Table.compose(held, table)
+
+      if Table.values(now) == [],
+        do: {:halt, nil},
+        else: {:cont, State.put_field(state, here, field, {now, tag, into.place})}
+    end)
+  end
+
+  defp value(%{value: {:param, i}}, _state, into, _model), do: into.given.(i)
+
+  defp value(%{value: {:obj, object}}, _state, into, _model),
+    do: if(here = object(object, into), do: {:obj, here}, else: :unknown)
+
+  defp value(%{value: {:found, row, there}} = result, state, into, _model) do
+    here = into.rows[row]
+    same? = State.data(result.state, row, nil) == there
+    {:found, here, if(same?, do: State.data(state, here, nil), else: :before)}
+  end
+
+  defp value(%{value: {:field, object, field, tag}} = result, state, into, model) do
+    here = object(object, into)
+
+    if here != nil and elem(State.field(result.state, object, field, model), 1) == tag,
+      do: {:field, here, field, elem(State.field(state, here, field, model), 1)},
+      else: :unknown
+  end
+
+  defp value(%{value: value}, _state, _into, _model), do: value
+end

@@ -25,7 +25,8 @@ defmodule SdmapTools.Layout do
 
   Dependencies between projects point one way only:
   `spec <- sdk <- core <- cli`. The core may also depend on `libs/reach`,
-  which holds the chain rules it shares with the outputs. Libraries in
+  which holds the chain rules it shares with the outputs, and on
+  `libs/lifecycle`, which finds what entries do to stored data. Libraries in
   `libs/` hold parsing code that
   several plugins share and depend on `spec`, `sdk` and other libraries,
   without cycles (`SdmapTools.DepGraph` checks them). Plugins depend
@@ -40,7 +41,7 @@ defmodule SdmapTools.Layout do
   @allowed_deps %{
     "spec" => [],
     "sdk" => ["spec"],
-    "core" => ["spec", "sdk", "libs/reach"],
+    "core" => ["spec", "sdk", "libs/reach", "libs/lifecycle"],
     "cli" => ["spec", "sdk", "core", "plugins/*", "libs/*"],
     "tools" => []
   }

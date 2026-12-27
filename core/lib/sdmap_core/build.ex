@@ -563,6 +563,7 @@ defmodule SdmapCore.Build do
     targets = SdmapReach.CallTargets.find(elements, links)
     {elements, links, targets} = settled(elements, links, targets)
     links = SdmapReach.Entries.calls(elements, links, targets)
+    {elements, links} = SdmapLifecycle.usage(elements, links, targets)
     {elements, links, targets, analyzers, state.diagnostics}
   end
 

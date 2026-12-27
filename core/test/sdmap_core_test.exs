@@ -418,6 +418,22 @@ defmodule SdmapCoreTest do
     end
   end
 
+  test "a dataset says what the entries of the application do to it", %{tmp_dir: dir} do
+    plugins = plugins() ++ [SdmapCore.Test.Nodes, SdmapCore.Test.Reader]
+    analyzers = for type <- ~w(fake nodes reader), do: %{"type" => type}
+    config = write_config(dir, %{"analyzers" => analyzers})
+    {:ok, _} = SdmapCore.acquire(config, plugins, now: now())
+    {:ok, report} = SdmapCore.build(config, plugins)
+    assert for(%{severity: :error} = d <- report.diagnostics, do: d) == []
+    elements = report.map["elements"]
+
+    assert %{"id" => entry} = Enum.find(elements, &(&1["name"] == "GET /movies"))
+    assert [_ | _] = datasets = Enum.filter(elements, &(&1["type"] == "dataset"))
+
+    usage = %{"accesses" => [%{"entry" => entry, "operations" => ["read"]}]}
+    assert Enum.all?(datasets, &(&1["attributes"]["usage"] == usage))
+  end
+
   test "a map that breaks its schema fails the build and says where", %{tmp_dir: dir} do
     plugins = plugins() ++ [SdmapCore.Test.Flows, SdmapCore.Test.MoreSteps]
 

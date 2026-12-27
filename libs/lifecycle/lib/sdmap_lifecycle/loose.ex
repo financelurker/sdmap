@@ -1,0 +1,219 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapLifecycle.Loose do
+  @moduledoc """
+  All that a function may do with stored data, with all that it calls, in
+  whatever order: its accesses, and the values that it asks fields for and
+  sets, without which leads to which. This holds for any code, such as loops,
+  recursion and code that catches exceptions.
+
+  The caller knows more of what it hands over: values that a function gets are
+  known by the parameter, and `given` says as which parameters it gets
+  objects that it saves in a dataset.
+  """
+
+  alias SdmapLifecycle.{Model, Plan, Table, Value}
+
+  # A function that reaches more names the first ones, and `more?` says so.
+  @max_accesses 256
+  @max_fields 32
+
+  defstruct accesses: %{}, fields: %{}, given: [], rejects?: false, more?: false
+
+  @typedoc "Where an access is made: the id of a function and a line."
+  @type place :: {String.t(), non_neg_integer() | nil} | nil
+
+  @type t :: %__MODULE__{
+          accesses: %{{String.t(), [String.t()]} => place()},
+          fields: %{Model.field() => {[Table.value()], [Table.value()]}},
+          given: [{String.t(), non_neg_integer()}],
+          rejects?: boolean(),
+          more?: boolean()
+        }
+
+  @doc "Whether the code does nothing with stored data."
+  @spec none?(t()) :: boolean()
+  def none?(loose), do: loose.accesses == %{} and loose.fields == %{}
+
+  @doc "What either does."
+  @spec union(t(), t()) :: t()
+  def union(loose, loose), do: loose
+
+  def union(one, other) do
+    {accesses, more?} =
+      one.accesses
+      |> Map.merge(other.accesses, fn _, a, b -> if(a && b, do: min(a, b), else: a || b) end)
+      |> cut(@max_accesses)
+
+    {fields, more_fields?} =
+      one.fields
+      |> Map.merge(other.fields, fn _, {a1, s1}, {a2, s2} ->
+        {values(a1 ++ a2), values(s1 ++ s2)}
+      end)
+      |> cut(@max_fields)
+
+    %__MODULE__{
+      accesses: accesses,
+      fields: fields,
+      given: :ordsets.union(one.given, other.given),
+      rejects?: one.rejects? or other.rejects?,
+      more?: more? or more_fields? or one.more? or other.more?
+    }
+  end
+
+  defp cut(map, max) when map_size(map) <= max, do: {map, false}
+  defp cut(map, max), do: {map |> Enum.sort() |> Enum.take(max) |> Map.new(), true}
+
+  defp values(list) do
+    values = :ordsets.from_list(list)
+    if length(values) > 32, do: [:unknown], else: values
+  end
+
+  @doc "What code does whose caller the map does not tell: it gets any values and objects."
+  @spec forget(t(), Model.t()) :: t()
+  def forget(loose, model), do: resolve(loose, fn _ -> :unknown end, nil, model)
+
+  @doc "What code does that gets these values, called at a place."
+  @spec resolve(t(), (non_neg_integer() -> Value.t()), place(), Model.t()) :: t()
+  def resolve(%{given: given} = loose, argument, place, model) do
+    fields =
+      Map.new(loose.fields, fn {field, {asked, set}} ->
+        {field, {asked, set |> Enum.flat_map(&filled(&1, field, argument, model)) |> values()}}
+      end)
+
+    loose = %{
+      loose
+      | fields: fields,
+        given: [],
+        accesses: Map.new(loose.accesses, fn {key, at} -> {key, at || place} end)
+    }
+
+    Enum.reduce(given, loose, fn {dataset, i}, loose ->
+      case argument.(i) do
+        {:param, j} -> %{loose | given: :ordsets.add_element({dataset, j}, loose.given)}
+        {:obj, _} -> loose
+        {:found, _, _} -> loose
+        _ -> union(loose, %__MODULE__{fields: anything(dataset, model)})
+      end
+    end)
+  end
+
+  # An object that the map does not know may hold any values.
+  defp anything(dataset, model),
+    do:
+      for(field <- Map.get(model.followed, dataset, []), into: %{}, do: {field, {[], [:unknown]}})
+
+  defp filled({:param, i}, field, argument, model), do: Value.stored(argument.(i), field, model)
+  defp filled(value, _field, _argument, _model), do: [value]
+
+  @doc "What a function does by itself and with what it calls, of which `known` has what that does."
+  @spec of(Plan.t(), %{term() => t()}, (String.t() -> Value.t() | nil), Model.t()) :: t()
+  def of(plan, known, returned, model) do
+    start =
+      for step <- plan.rest, loose = known[step], reduce: %__MODULE__{} do
+        acc -> union(acc, forget(loose, model))
+      end
+
+    accesses = Map.get(model.accesses, plan.id, [])
+    lines = Map.new(plan.nodes, fn {i, node} -> {i, node["line"]} end)
+
+    start =
+      for access <- accesses, does <- access.does, reduce: start do
+        acc ->
+          place = if access.nodes != [], do: {plan.id, lines[hd(access.nodes)]}
+          add_access(acc, access.dataset, does, place, model)
+      end
+
+    {loose, values} =
+      Enum.reduce(plan.nodes, {start, %{}}, fn {i, node}, {loose, values} ->
+        {more, value} = node(node, i, values, plan, known, returned, model)
+        {union(loose, more), Map.put(values, i, value)}
+      end)
+
+    tests =
+      for({_, edges} <- plan.next, %{"when" => test} <- edges, do: test) ++
+        for {_, %{"throws_if" => test}} <- plan.nodes, do: test
+
+    Enum.reduce(tests, loose, &union(&2, asked(&1, values, plan, model)))
+  end
+
+  defp add_access(loose, dataset, does, place, model) do
+    given = if i = does.object["parameter"], do: [{dataset, i}], else: []
+
+    union(loose, %__MODULE__{
+      accesses: %{{dataset, does.kinds} => place},
+      fields: stored(does, dataset, model),
+      given: given
+    })
+  end
+
+  # The fields that an access gives values that only the framework or the
+  # database knows, or that the map does not tell.
+  defp stored(%{kinds: kinds}, _dataset, _model) when kinds in [["read"], ["delete"]], do: %{}
+  defp stored(%{object: nil}, dataset, model), do: anything(dataset, model)
+
+  defp stored(%{kinds: kinds}, dataset, model) do
+    if kinds == ["update"],
+      do: %{},
+      else:
+        Map.reject(anything(dataset, model), fn {field, _} ->
+          Model.writes?(model, "create", dataset, field)
+        end)
+  end
+
+  defp asked(test, values, plan, model) do
+    with {:field, _, field, _} <- Value.read(test["tests"], values, plan.class, model),
+         [_ | _] = constants <- Value.constants(test["in"] || test["not_in"], field, model) do
+      %__MODULE__{fields: %{field => {:ordsets.from_list(constants), []}}}
+    else
+      _ -> %__MODULE__{}
+    end
+  end
+
+  defp node(%{"kind" => "throw"}, _i, _values, _plan, _known, _returned, _model),
+    do: {%__MODULE__{rejects?: true}, :unknown}
+
+  defp node(%{"kind" => "read"} = node, _i, values, plan, _known, _returned, model),
+    do: {%__MODULE__{}, Value.field(node, values, plan.class, model)}
+
+  defp node(%{"kind" => "write"} = node, _i, values, plan, _known, _returned, model) do
+    case Value.field(node, values, plan.class, model) do
+      {:field, _, field, _} ->
+        set = node["value"] |> Value.read(values, plan.class, model) |> Value.stored(field, model)
+        {%__MODULE__{fields: %{field => {[], set}}}, :unknown}
+
+      _ ->
+        {%__MODULE__{}, :unknown}
+    end
+  end
+
+  defp node(%{"kind" => kind} = node, i, values, plan, known, returned, model)
+       when kind in ["call", "create"] do
+    on =
+      if kind == "create",
+        do: {:obj, {:new, i}},
+        else: Value.read(node["on"], values, plan.class, model)
+
+    argument = Value.arguments(node, values, plan.class, model)
+    place = {plan.id, node["line"]}
+
+    {loose, value} =
+      case plan.calls[i] do
+        {:one, callee} ->
+          {resolve(Map.get(known, callee, %__MODULE__{}), argument, place, model),
+           Value.returned(returned.(callee), on, argument)}
+
+        {:any, step} ->
+          loose = known |> Map.get(step, %__MODULE__{}) |> forget(model)
+          {resolve(loose, argument, place, model), :unknown}
+
+        nil ->
+          {%__MODULE__{}, Value.read(node["same_as"], values, plan.class, model)}
+      end
+
+    {loose, if(kind == "create", do: on, else: value)}
+  end
+
+  defp node(_node, _i, _values, _plan, _known, _returned, _model), do: {%__MODULE__{}, :unknown}
+end

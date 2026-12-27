@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- A dataset can say what the entries of the application do to it (`usage`):
+  which create, read, update or delete its records, from which value to which
+  they take a field, and which value they need before. The link of an entry
+  to its code names in `runs_after` the records that have to be there. See
+  "What entries do to stored data". Both are optional.
 - A `control_flow` says as data what code asks of a value: an edge out of a
   decision that compares a value with `null` or a constant in a static field
   has `when` (`tests`, and `in` or `not_in`), a `call` that hands on what an
@@ -25,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The fields of a `maps` link can say that they are the key (`key`), are set
   by the framework (`generated`) or count changes (`version`), and which text
   they store for each constant of an enum (`values`).
+- The fields of a `maps` link can say which operations write them
+  (`written_on`), where not each save does.
 - A `requests`, `publishes`, `reads`, `writes` or `reads_resource` link can
   name in `nodes` the `call` nodes of the method's `control_flow` that it
   stands for (a `create` node where the constructor opens a file), which

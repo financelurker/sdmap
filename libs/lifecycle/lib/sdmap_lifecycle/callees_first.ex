@@ -1,0 +1,49 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapLifecycle.CalleesFirst do
+  @moduledoc """
+  The nodes that a graph leads to from some of them, each after all that it
+  leads to. Nodes that lead to each other come together (the strongly
+  connected components, found as Tarjan does, 1972). The work grows with
+  the nodes and steps.
+  """
+
+  @doc "The groups, each with whether its nodes lead back to themselves."
+  @spec order([node], %{node => [node]}) :: [{[node], boolean()}] when node: term()
+  def order(from, steps) do
+    state = %{steps: steps, number: %{}, low: %{}, stack: [], closed: %{}, groups: []}
+    from |> Enum.reduce(state, &visit/2) |> Map.fetch!(:groups) |> Enum.reverse()
+  end
+
+  defp visit(node, %{number: number} = s) when is_map_key(number, node), do: s
+
+  defp visit(node, s) do
+    n = map_size(s.number)
+    next = Map.get(s.steps, node, [])
+
+    s = %{
+      s
+      | number: Map.put(s.number, node, n),
+        low: Map.put(s.low, node, n),
+        stack: [node | s.stack]
+    }
+
+    s =
+      Enum.reduce(next, s, fn to, s ->
+        s = visit(to, s)
+        if is_map_key(s.closed, to), do: s, else: lower(s, node, s.low[to])
+      end)
+
+    if s.low[node] == n, do: close(s, node, node in next), else: s
+  end
+
+  defp lower(s, node, low), do: %{s | low: Map.update!(s.low, node, &min(&1, low))}
+
+  defp close(s, node, self?) do
+    {inside, [^node | stack]} = Enum.split_while(s.stack, &(&1 != node))
+    group = Enum.sort([node | inside])
+    closed = Enum.reduce(group, s.closed, &Map.put(&2, &1, true))
+    %{s | stack: stack, closed: closed, groups: [{group, self? or inside != []} | s.groups]}
+  end
+end

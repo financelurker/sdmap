@@ -1,0 +1,389 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapLifecycle do
+  @moduledoc """
+  What the entries of a map do to its stored data: which of them create,
+  read, update or delete the records of a dataset, from which value to which
+  they take a field, and which values they need before.
+
+  It reads only what the specification says about code (`control_flow` with
+  `when`, `of`, `same_as` and `throws_if`), accesses (`operations`) and
+  stored fields (`maps`), and knows no technology or language. The core runs
+  it once for a map, when all links are known; every reader finds the
+  results in the map: `usage` of a dataset, and `runs_after` of the link of an
+  entry.
+
+  Each function is evaluated once, after those that it calls
+  (`SdmapLifecycle.CalleesFirst`), so the work grows with the code and
+  the calls. Up to 32 values of a field and 32 fields of a function are told
+  apart; past that, the results say less, and why.
+  """
+
+  alias SdmapLifecycle.{CalleesFirst, Code, Loose, Model, Plan, State, Table}
+  alias SdmapReach.CallTargets
+  alias SdmapSdk.{Element, Link}
+
+  @entries ~w(exposes listens handles offers)
+
+  @doc """
+  The elements and links with what entries do to stored data. `targets` is
+  what the calls of the whole map run.
+  """
+  @spec usage([Element.t()], [Link.t()], CallTargets.t()) :: {[Element.t()], [Link.t()]}
+  def usage(elements, links, targets) do
+    entries = entries(elements, links)
+
+    if entries == [] or not Enum.any?(links, &(&1.type in ["reads", "writes"])) do
+      {elements, links}
+    else
+      model = Model.new(elements, links, targets)
+      {results, loose} = evaluate(entries |> Enum.map(& &1.from) |> Enum.uniq(), model)
+
+      done =
+        Map.new(entries, &{Link.sort_key(&1), entry(&1, results[&1.from], loose[&1.from], model)})
+
+      {with_usage(elements, done), with_needs(links, done)}
+    end
+  end
+
+  # The links of the entries that the map shows (`SdmapSpec.Contract.exposed/2`).
+  defp entries(elements, links) do
+    contracts =
+      for %{attributes: %{"contract" => contract}} = e <- elements,
+          into: %{},
+          do: {e.id, contract}
+
+    code = for %{type: "function", id: id} <- elements, into: MapSet.new(), do: id
+
+    entries =
+      for l <- links, l.type in @entries, is_map_key(contracts, l.to), l.from in code, do: l
+
+    entries
+    |> SdmapSpec.Contract.exposed(&contracts[&1.to]["technology"])
+    |> Enum.sort_by(&Link.sort_key/1)
+  end
+
+  # What each function does that the entries lead to.
+  defp evaluate(from, model) do
+    for {group, circle?} <- CalleesFirst.order(from, model.steps), reduce: {%{}, %{}} do
+      {results, loose} ->
+        functions = for id <- group, is_binary(id), function = model.by_id[id], do: function
+        plans = Map.new(functions, &{&1.id, Plan.new(&1, model)})
+
+        returned = &returned(results[&1])
+        own = for id <- group, do: loosely(id, plans[id], loose, returned, model)
+        all = Enum.reduce(own, %Loose{}, &Loose.union/2)
+
+        loose =
+          if circle?,
+            do: Map.merge(loose, Map.new(group, &{&1, Loose.forget(all, model)})),
+            else: Map.put(loose, hd(group), all)
+
+        found =
+          Map.new(plans, fn {id, plan} -> {id, run(plan, circle?, results, loose, model)} end)
+
+        {Map.merge(results, found), loose}
+    end
+  end
+
+  defp returned(%{value: value}), do: value
+  defp returned(_result), do: nil
+
+  defp run(plan, true, _results, _loose, _model),
+    do: {:open, {"recursion", {plan.id, line(plan)}}}
+
+  defp run(plan, false, results, loose, model), do: Code.run(plan, results, loose, model)
+
+  # A step that is no function stands for all that it leads to.
+  defp loosely(step, nil, loose, _returned, model) do
+    for id <- Map.get(model.steps, step, []), known = loose[id], reduce: %Loose{} do
+      all -> Loose.union(all, Loose.forget(known, model))
+    end
+  end
+
+  defp loosely(_id, plan, loose, returned, model), do: Loose.of(plan, loose, returned, model)
+
+  defp line(plan), do: Enum.find_value(plan.nodes, fn {_, node} -> node["line"] end)
+
+  # ---- One entry ----
+
+  # What an entry does, by dataset: its accesses, and by field how it changes
+  # the values, which it needs, and what is not known more closely.
+  defp entry(link, result, loose, model) do
+    {state, kept} =
+      case result do
+        %{state: state, kept: kept} ->
+          {state && finished(state, model), kept}
+
+        {:open, why} ->
+          {Code.loosely(%State{}, Loose.forget(loose, model), why, :entry, model), %{}}
+      end
+
+    %{
+      link: link,
+      accesses: accesses(state, kept),
+      fields: fields(state, model),
+      needs: needs(state, model)
+    }
+  end
+
+  # The caller of an entry is not in the map, so any object that it hands
+  # over is unknown.
+  defp finished(state, model) do
+    Enum.reduce(Enum.sort(state.later), state, fn {{object, _}, saved}, state ->
+      %{dataset: dataset, kinds: kinds} = saved.access
+      row = {:row, dataset, {:at, {:entry, object}}}
+      sure = if saved.sure?, do: :sure, else: {:possible, nil}
+      state = State.put_access(state, {dataset, kinds}, sure)
+      ends = if kinds == ["delete"], do: [:absent], else: [:unknown]
+      state = State.put_data(state, row, nil, %{else: ends, absent: ends})
+
+      for field <- Map.get(model.followed, dataset, []),
+          kinds != ["delete"],
+          reduce: %{state | open: state.open || {"object", {nil, nil}}} do
+        state ->
+          values = saved.fields |> Map.get(field, %{else: [:unknown]}) |> Table.values()
+          on = &Model.writes?(model, &1, dataset, field)
+
+          State.put_data(state, row, model.columns[{dataset, field}], %{
+            else: if(on.("update"), do: values, else: [:same]),
+            absent: if(on.("create"), do: values, else: [:unknown])
+          })
+      end
+    end)
+  end
+
+  defp accesses(state, kept) do
+    returned = if state, do: state.accesses, else: %{}
+
+    for({{dataset, kinds}, sure} <- returned, do: {dataset, kinds, sure}) ++
+      for {{dataset, kinds}, place} <- kept,
+          do: {dataset, kinds, {:possible, if(kinds != ["read"], do: {"rejected", place})}}
+  end
+
+  # ---- The fields ----
+
+  defp fields(nil, _model), do: []
+
+  defp fields(state, model) do
+    changes =
+      for {{{:row, dataset, _}, column}, table} <- state.data,
+          is_map_key(model.stored_in, {dataset, column}),
+          change <- changes(table, state),
+          do: {dataset, column, change}
+
+    needs =
+      for {{{:row, dataset, _}, column}, table} <- state.data,
+          is_map_key(model.stored_in, {dataset, column}),
+          need = need(table),
+          do: {dataset, column, need}
+
+    unsaved =
+      for {{{:row, dataset, _} = row, {_, _} = field}, {table, _, {_, _} = place}} <- state.memory,
+          field in Map.get(model.followed, dataset, []),
+          column = model.columns[{dataset, field}],
+          set = unsaved(table, State.data(state, row, column)),
+          set != [],
+          do: {dataset, column, {:open, [], set, unsaved_why(state.loose[field], place)}}
+
+    # An object of a dataset that the entry neither reads nor writes is none of it.
+    loose =
+      for dataset <- state.accesses |> Map.keys() |> Enum.map(&elem(&1, 0)) |> Enum.uniq(),
+          field <- Map.get(model.followed, dataset, []),
+          {asked, set, why} <- List.wrap(state.loose[field]),
+          do: {dataset, model.columns[{dataset, field}], {:open, asked, set, why}}
+
+    changes ++ needs ++ unsaved ++ loose
+  end
+
+  # An object that is saved, but the map does not tell which, may be this one.
+  defp unsaved_why({_, set, why}, place),
+    do: if(:unknown in set, do: why, else: {"unsaved", place})
+
+  defp unsaved_why(nil, place), do: {"unsaved", place}
+
+  # What the object of a record holds, but not the record.
+  defp unsaved(table, stored) do
+    for(
+      {from, values} <- table,
+      v <- values -- Table.at(stored, from),
+      v not in [:same, :absent],
+      do: v
+    )
+    |> Enum.uniq()
+    |> Enum.sort()
+  end
+
+  defp changes(table, state) do
+    # Which of several values the entry gets on from, another test may limit.
+    from = for {from, [_ | _]} <- table, from != :absent, do: from
+    limits = if match?([_, _ | _], from) or from == [:else], do: state.limits
+
+    for {from, values} <- table,
+        to <- values,
+        to != :same and to != from,
+        do:
+          {:change, from(from, table), to,
+           possible(values, state.open || (from != :absent && limits) || nil)}
+  end
+
+  defp from(:else, table), do: {:any, Table.constants(table)}
+  defp from(from, _table), do: from
+
+  defp possible([_], nil), do: :sure
+  defp possible(_values, open), do: {:possible, open}
+
+  # The values that a record has to hold before, if not any will do.
+  defp need(table) do
+    constants = Table.constants(table)
+    passing = Enum.reject(constants, &(Table.at(table, &1) == []))
+
+    cond do
+      Table.at(table, :absent) != [] -> nil
+      Table.at(table, :else) == [] and passing != [] -> {:need, "in", passing}
+      passing != constants -> {:need, "not_in", constants -- passing}
+      true -> nil
+    end
+  end
+
+  # What has to be there before the entry gets to its end.
+  defp needs(nil, _model), do: []
+
+  defp needs(state, model) do
+    fields =
+      for {dataset, column, {:need, how, values}} <- fields(state, model),
+          do: %{"dataset" => dataset, "field" => column, how => Enum.map(values, &value/1)}
+
+    of = MapSet.new(fields, & &1["dataset"])
+
+    records =
+      for {{{:row, dataset, _}, nil}, table} <- state.data,
+          Table.at(table, :absent) == [],
+          dataset not in of,
+          do: %{"dataset" => dataset}
+
+    Enum.sort(Enum.uniq(fields ++ records))
+  end
+
+  # ---- The map ----
+
+  defp with_needs(links, done) do
+    Enum.map(links, fn link ->
+      case link.type in @entries && done[Link.sort_key(link)] do
+        %{needs: [_ | _] = needs} ->
+          %{link | attributes: Map.put(link.attributes, "runs_after", needs)}
+
+        _ ->
+          link
+      end
+    end)
+  end
+
+  defp with_usage(elements, done) do
+    done = done |> Map.values() |> Enum.sort_by(&Link.sort_key(&1.link))
+
+    accesses =
+      for(
+        %{link: link, accesses: accesses} <- done,
+        {dataset, kinds, sure} <- accesses,
+        do: {dataset, {link.to, kinds, sure}}
+      )
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    fields =
+      for(
+        %{link: link, fields: fields} <- done,
+        {dataset, column, found} <- fields,
+        do: {dataset, {column, link.to, found}}
+      )
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    Enum.map(elements, fn
+      %Element{id: id} = dataset when is_map_key(accesses, id) ->
+        usage = %{"accesses" => accesses(accesses[id])}
+        fields = fields |> Map.get(id, []) |> by_field()
+        usage = if fields == [], do: usage, else: Map.put(usage, "fields", fields)
+        %{dataset | attributes: Map.put(dataset.attributes, "usage", usage)}
+
+      element ->
+        element
+    end)
+  end
+
+  defp accesses(found) do
+    for {{contract, kinds}, sure} <-
+          Enum.group_by(found, &{elem(&1, 0), elem(&1, 1)}, &elem(&1, 2)) do
+      # Of a write that stays after an exception, the reader learns too.
+      kept = Enum.find(sure, &match?({:possible, {"rejected", _}}, &1))
+      base = %{"entry" => contract, "operations" => kinds}
+
+      if :sure in sure and kept == nil,
+        do: base,
+        else: Map.merge(base, possibly(kept || Enum.min_by(sure, &{&1 == {:possible, nil}, &1})))
+    end
+    |> Enum.uniq()
+    |> Enum.sort_by(&{&1["entry"], &1["operations"]})
+  end
+
+  defp possibly(:sure), do: %{}
+  defp possibly({:possible, nil}), do: %{"runs" => "possible"}
+
+  defp possibly({:possible, why}), do: Map.put(why(why), "runs", "possible")
+
+  defp why({reason, {function, line}}) when function != nil,
+    do: %{
+      "reason" => reason,
+      "at" =>
+        if(line, do: %{"function" => function, "line" => line}, else: %{"function" => function})
+    }
+
+  defp why({reason, _}), do: %{"reason" => reason}
+
+  defp by_field(found) do
+    found
+    |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
+    |> Enum.sort()
+    |> Enum.map(fn {column, found} ->
+      %{
+        "field" => column,
+        "changes" =>
+          for({entry, {:change, from, to, sure}} <- found, do: change(entry, from, to, sure)),
+        "needs" =>
+          for(
+            {entry, {:need, how, values}} <- found,
+            do: %{"entry" => entry, how => Enum.map(values, &value/1)}
+          ),
+        "open" =>
+          for({entry, {:open, asked, set, why}} <- found, do: open(entry, asked, set, why))
+      }
+      |> Map.new(fn
+        {key, list} when is_list(list) -> {key, list |> Enum.uniq() |> Enum.sort()}
+        other -> other
+      end)
+      |> Map.reject(&match?({_, []}, &1))
+    end)
+  end
+
+  defp change(entry, from, to, sure) do
+    Map.merge(%{"entry" => entry, "from" => from_value(from), "to" => value(to)}, possibly(sure))
+  end
+
+  defp from_value({:any, []}), do: %{"any" => true}
+
+  defp from_value({:any, constants}),
+    do: %{"any" => true, "except" => Enum.map(constants, &value/1)}
+
+  defp from_value(value), do: value(value)
+
+  defp open(entry, asked, set, why) do
+    %{"entry" => entry, "asks" => Enum.map(asked, &value/1), "sets" => Enum.map(set, &value/1)}
+    |> Map.merge(why(why))
+    |> Map.reject(&match?({_, []}, &1))
+  end
+
+  defp value({:static, name}), do: %{"static" => name}
+  defp value({:constant, text}), do: %{"constant" => text}
+  defp value(:absent), do: %{"absent" => true}
+  defp value(_open), do: %{"unknown" => true}
+end

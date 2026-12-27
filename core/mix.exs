@@ -35,6 +35,7 @@ defmodule SdmapCore.MixProject do
       {:sdmap_spec, sdmap_dep("spec", "~> 0.0.0-dev")},
       {:sdmap_sdk, sdmap_dep("sdk", "~> 0.0.0-dev")},
       {:sdmap_reach, sdmap_dep("libs/reach", "~> 0.0.0-dev")},
+      {:sdmap_lifecycle, sdmap_dep("libs/lifecycle", "~> 0.0.0-dev")},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false},
       {:ex_doc, "~> 0.40", only: :dev, runtime: false},

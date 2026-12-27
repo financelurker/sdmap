@@ -86,6 +86,31 @@ defmodule SdmapJpa.HbmMappingTest do
     refute List.keymember?(short(mapping.classes["p.B"].attributes["id"]), "GeneratedValue", 0)
   end
 
+  test "tells which properties a save does not write" do
+    {mapping, []} =
+      read("""
+      <class name="A" mutable="false"><id name="id"/>
+        <property name="made" update="false"/>
+        <property name="sum" column="total" insert="false" update="false"/>
+        <many-to-one name="owner" column="owner_ref" update="false"/>
+        <component name="place"><property name="city" update="false"/></component>
+        <property name="note" update="true"/>
+      </class>
+      """)
+
+    %{annotations: annotations, attributes: a} = mapping.classes["p.A"]
+    assert List.last(annotations)["type"] == "org.hibernate.annotations.Immutable"
+    assert [{"Column", %{"updatable" => false}}] = short(a["made"])
+
+    assert [{"Column", %{"name" => "total", "insertable" => false, "updatable" => false}}] =
+             short(a["sum"])
+
+    assert {"JoinColumn", %{"name" => "owner_ref", "updatable" => false}} in short(a["owner"])
+    assert [_, {"AttributeOverrides", %{"value" => [%{"values" => city}]}}] = short(a["place"])
+    assert %{"name" => "city", "column" => %{"values" => %{"updatable" => false}}} = city
+    assert short(a["note"]) == []
+  end
+
   test "tells SQL of its own for a delete, of a subclass too" do
     {mapping, []} =
       read("""
