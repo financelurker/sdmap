@@ -38,7 +38,14 @@ defmodule SdmapCli.Growth.Check do
     # links grow with methods times rules. Functions may grow as the links.
     valid: [:links, :bytes | @structure],
     # The diagram of an interface's method shows all that implement it.
-    arguments: @layout
+    arguments: @layout,
+    # One diagram shows all messages of the application, packed in rows; a
+    # box looks at the boxes of the rows above it.
+    grpc:
+      for(
+        f <- ~w(lowest outside raise_sky skyline top),
+        do: {SdmapUml.Layout.Diagram, f}
+      )
   }
 
   def run do

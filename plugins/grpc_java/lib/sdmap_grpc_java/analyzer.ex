@@ -405,14 +405,20 @@ defmodule SdmapGrpcJava.Analyzer do
   # diagnostics.
   defp parse_own(classes, archive) do
     names = Map.new(archive.entries, &{&1.name, &1})
+    paths = for c <- classes, do: archive.prefix <> class_path(c.key) <> ".class"
+    entries = for path <- paths, entry = names[path], entry != nil, do: entry
 
-    for c <- classes,
-        entry = names[archive.prefix <> class_path(c.key) <> ".class"],
-        entry != nil,
-        {:ok, bytes} <- [Zip.read(archive.bytes, entry)],
-        :binary.match(bytes, @markers) != :nomatch,
-        {:ok, parsed} <- [ClassFile.parse(bytes, addresses: Code.channel_targets())],
-        do: parsed
+    # The processes copy what the function holds, so only the bytes.
+    jar = archive.bytes
+
+    parsed =
+      SdmapSdk.Parallel.stream(entries, fn entry ->
+        with {:ok, bytes} <- Zip.read(jar, entry),
+             true <- :binary.match(bytes, @markers) != :nomatch,
+             do: ClassFile.parse(bytes, addresses: Code.channel_targets())
+      end)
+
+    for {:ok, class} <- parsed, do: class
   end
 
   # What follows the targets of channels through the artifact's methods.
@@ -590,22 +596,34 @@ defmodule SdmapGrpcJava.Analyzer do
         )
       end
 
+    nested = numbered(by_key)
+
     links =
       for e <- elements,
-          class = e.attributes["java"]["class"],
-          c <- generated_for(class, by_key),
+          c <- generated_for(e.attributes["java"]["class"], by_key, nested),
           not MapSet.member?(taken, c.id),
           do: Link.new("represents", e.id, c.id)
 
     {elements, links}
   end
 
-  defp generated_for(class, by_key) do
-    for {key, e} <- by_key,
-        e.type == "unit",
-        key == class or key == class <> "OrBuilder" or key == class <> "$Builder" or
-          Regex.match?(~r/\A#{Regex.escape(class)}\$[0-9]+\z/, key),
-        do: e
+  defp generated_for(class, by_key, nested) do
+    named =
+      for suffix <- ["", "OrBuilder", "$Builder"],
+          %{type: "unit"} = e <- [by_key[class <> suffix]],
+          do: e
+
+    named ++ Map.get(nested, class, [])
+  end
+
+  # The anonymous classes by the class they are nested in.
+  defp numbered(by_key) do
+    found =
+      for {key, %{type: "unit"} = e} <- by_key,
+          [_, class] <- [Regex.run(~r/\A(.+)\$[0-9]+\z/s, key)],
+          do: {class, e}
+
+    Enum.group_by(found, &elem(&1, 0), &elem(&1, 1))
   end
 
   # The generated classes of the artifact other than messages, as one
@@ -648,6 +666,8 @@ defmodule SdmapGrpcJava.Analyzer do
     operations =
       Map.new(rpcs, fn {ns, rpc} -> {{ns, rpc.address}, operation(artifact, ns, rpc)} end)
 
+    called = called(facts.calls)
+
     links =
       for {type, method, ns, rpc, channels} <- exposed ++ requested,
           element = facts.by_key[method_key(method)],
@@ -655,7 +675,7 @@ defmodule SdmapGrpcJava.Analyzer do
           uniq: true do
         attributes =
           %{"heuristic" => true}
-          |> Link.put_places(places(type, element, rpc, facts.calls))
+          |> Link.put_places(places(type, element, rpc, called))
           |> Map.merge(clients(artifact, channels))
 
         Link.new(type, element.id, operations[{ns, rpc.address}].id, attributes)
@@ -675,17 +695,20 @@ defmodule SdmapGrpcJava.Analyzer do
 
   # The places of the stub calls behind a request, from the calling
   # method's control flow.
-  defp places("requests", element, rpc, calls) do
-    refs =
-      for {method, %{address: address}, _, {owner, name, descriptor}} <- calls,
-          method_key(method) == element.key and address == rpc.address,
-          into: MapSet.new(),
-          do: owner <> "#" <> name <> descriptor
+  defp places("requests", element, rpc, called),
+    do: call_places(element, MapSet.new(called[{element.key, rpc.address}]))
 
-    call_places(element, refs)
+  defp places(_type, _element, _rpc, _called), do: []
+
+  # The stub methods (owner#name descriptor) that a method calls for a gRPC
+  # method, by the key of the method and the address.
+  defp called(calls) do
+    Enum.group_by(
+      calls,
+      fn {method, rpc, _, _} -> {method_key(method), rpc.address} end,
+      fn {_, _, _, {owner, name, descriptor}} -> owner <> "#" <> name <> descriptor end
+    )
   end
-
-  defp places(_type, _element, _rpc, _calls), do: []
 
   # The places of the calls of `refs` (owner#name descriptor) in the
   # control flow of a method.

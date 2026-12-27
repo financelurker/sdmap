@@ -97,10 +97,12 @@ defmodule SdmapGrpcJava.Fallback do
         Link.new("requests", method.id, op, attributes(request))
       end
 
+    # The first request of each address.
+    requests = found |> Enum.reverse() |> Map.new(fn {_, _, r} -> {r["address"], r} end)
+
     carries =
       for op <- operations,
-          address = op.attributes["contract"]["address"],
-          request = Enum.find_value(found, fn {_, _, r} -> r["address"] == address && r end),
+          request = requests[op.attributes["contract"]["address"]],
           link <- SdmapSdk.Grpc.carries(op, request["request"], request["response"], by_id),
           do: link
 
