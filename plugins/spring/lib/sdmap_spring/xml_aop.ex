@@ -23,6 +23,7 @@ defmodule SdmapSpring.XmlAop do
   (`SdmapSpring.War`), `read/3` gives the advice they declare.
   """
 
+  alias SdmapAspectJ.TypePattern
   alias SdmapSdk.{Diagnostic, Element}
   alias SdmapSpring.{Java, Proxied, WebAspects}
 
@@ -273,17 +274,14 @@ defmodule SdmapSpring.XmlAop do
   defp by_length(patterns) do
     patterns
     |> Enum.sort_by(fn {name, _} -> {-byte_size(name), name} end)
-    |> Enum.map(fn {name, settings} -> {glob(name), settings} end)
+    |> Enum.map(fn {name, settings} -> {TypePattern.glob(name), settings} end)
   end
 
   defp transaction(name, exact, patterns) do
     exact[name] ||
-      Enum.find_value(patterns, fn {glob, settings} -> if name =~ glob, do: settings end)
-  end
-
-  defp glob(pattern) do
-    parts = pattern |> String.split("*") |> Enum.map_join(".*", &Regex.escape/1)
-    Regex.compile!("\\A" <> parts <> "\\z", "s")
+      Enum.find_value(patterns, fn {glob, settings} ->
+        if TypePattern.glob?(glob, name), do: settings
+      end)
   end
 
   defp settings(own, manager) do
