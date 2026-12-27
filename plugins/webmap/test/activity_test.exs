@@ -2279,6 +2279,35 @@ defmodule SdmapWebmap.ActivityTest do
     refute Enum.any?(a["effects"], &match?([_, "grpc", "message" | _], &1))
   end
 
+  test "a request behind a call of the application's own is a step after this call" do
+    own = "com.b.Store#reserve()V"
+
+    m =
+      method(%{
+        straight([call("org.web.Ids#next()V", 4), call(own, 4), call("org.web.Log#log()V", 5)])
+        | "regions" => [%{"nodes" => [2], "handler" => 3, "exception" => "any"}]
+      })
+
+    e = with_requests(m)
+    op = named(e, "shop.v1.Pricing/GetQuote")
+    pkg = Element.new("namespace", "s", "com.b")
+
+    build = fn attributes ->
+      sends = SdmapSdk.Link.new("publishes", m.id, op, attributes)
+      serves = SdmapSdk.Link.new("exposes", named(e, "com.s.PricingEndpoint"), op)
+      elements = [pkg | Map.values(e.by_id)]
+      Activity.build(m, %{e | requests: SdmapUml.Requests.index(elements, [sends, serves])}, 10)
+    end
+
+    a = build.(%{"lines" => [4], "nodes" => [2]})
+    at = fn text -> Enum.find_index(a["nodes"], &(inspect(&1, limit: :infinity) =~ text)) end
+    {store, sent} = {at.("reserve()"), at.("Pricing/GetQuote → ")}
+    assert [store, sent, nil] in a["edges"]
+    assert for([^store, to | _] <- a["edges"], do: to) == [sent]
+    assert [[inside | _]] = a["regions"]
+    assert store in inside and sent in inside
+  end
+
   test "a message to a listener that may not receive it says so" do
     m = method(straight([call("org.web.Client#reserve()V", 4)]))
     e = with_requests(m)

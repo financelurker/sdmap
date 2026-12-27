@@ -44,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapUml.Requests.place/2` places a link with `nodes` at the calls that it
+  names, whatever else their lines hold. A call that does more, of a method
+  of the application or one that runs a function, keeps its place and the
+  link stands `behind` it.
 - A sequence diagram places a use at its `nodes`, where it has them, and not
   by its line.
 - The overview of a part with many beans and the diagrams of tables take

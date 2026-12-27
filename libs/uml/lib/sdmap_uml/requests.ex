@@ -12,14 +12,19 @@ defmodule SdmapUml.Requests do
     1. **gRPC, exactly:** a call of a stub method
        (`SdmapReach.stub_address/3`) with address A makes the method's links to the gRPC operations with
        address A (several namespaces stay alternatives).
-    2. **By `lines`:** on each line of the link's `lines`, the call into a
+    2. **By `nodes`:** the calls that the link names make it. A call that
+       does more than that stays a step of its own, and the link stands
+       behind it: a call of a method of the application, and one that
+       runs a function (`forEach`), also where the link names the
+       function (see `SdmapReach.Order.runs/1`).
+    3. **By `lines`:** on each line of the link's `lines`, the call into a
        client library (not code of the application, no call that prepares
        a message, no plain getter or setter), the first one outside the
        standard library of the language if there is one, makes it, together with the calls of the same
        outer class right after it (a fluent chain such as
        `post().uri().body().retrieve()`), which join it. Links on the same
        line go to the same call.
-    3. Without either, the link stays unplaced: the diagram shows it on
+    4. Without any of these, the link stays unplaced: the diagram shows it on
        the method as a whole, as before.
 
   The result depends only on the map, not on the order of its elements
@@ -42,12 +47,14 @@ defmodule SdmapUml.Requests do
 
   @typedoc """
   The placement of a method's links: for each `call` node (by its index
-  in the control flow) the links it makes, sorted; the nodes of a fluent
+  in the control flow) the links it makes, sorted; those that stand
+  behind a step that does more than that; the nodes of a fluent
   chain that join the call before them, each with that call's index; and
   the links that no call makes.
   """
   @type placement :: %{
           calls: %{non_neg_integer() => [Link.t()]},
+          behind: %{non_neg_integer() => [Link.t()]},
           joined: %{non_neg_integer() => non_neg_integer()},
           unplaced: [Link.t()]
         }
@@ -78,27 +85,31 @@ defmodule SdmapUml.Requests do
     nodes = get_in(method.attributes, ["control_flow", "nodes"])
 
     if links == [] or not is_list(nodes) do
-      %{calls: %{}, joined: %{}, unplaced: links}
+      %{calls: %{}, behind: %{}, joined: %{}, unplaced: links}
     else
       calls =
         for {%{"kind" => "call", "method" => key} = n, i} <- Enum.with_index(nodes),
             is_binary(key) and n["lambda"] != true,
             do: {i, key, n["line"], n["standard_library"] == true}
 
-      exact = exact(calls, links, method, index)
-      placed = exact |> Map.values() |> List.flatten() |> MapSet.new()
+      stubs = exact(calls, links, method, index)
+      placed = stubs |> Map.values() |> List.flatten() |> MapSet.new()
       rest = Enum.reject(links, &MapSet.member?(placed, &1))
+      {named, rest} = Enum.split_with(rest, &is_map_key(&1.attributes, "nodes"))
+      {behind, named} = by_nodes(calls, named, method, index)
+      exact = Map.merge(stubs, named, fn _i, a, b -> a ++ b end)
       taken = MapSet.new(Map.keys(exact))
       {by_line, joined} = by_lines(calls, rest, taken, index)
 
       result = Map.merge(exact, by_line, fn _i, a, b -> a ++ b end)
-      done = result |> Map.values() |> List.flatten() |> MapSet.new()
+      done = for {_i, ls} <- Enum.concat(result, behind), l <- ls, into: MapSet.new(), do: l
 
       %{
         calls:
           Map.new(result, fn {i, ls} ->
             {i, ls |> Enum.uniq() |> Enum.sort_by(&{&1.type, &1.to})}
           end),
+        behind: behind,
         joined: joined,
         unplaced: Enum.reject(links, &MapSet.member?(done, &1))
       }
@@ -150,7 +161,23 @@ defmodule SdmapUml.Requests do
     end
   end
 
-  # Rule 2: the call into a client library on each line of `lines`.
+  # Rule 2: the calls that a link names, first those that do more.
+  defp by_nodes(_calls, [], _method, _index), do: {%{}, %{}}
+
+  defp by_nodes(calls, links, method, index) do
+    runs = SdmapReach.Order.runs(method.attributes["control_flow"])
+    running = MapSet.new(Map.values(runs))
+    keys = Map.new(calls, fn {i, key, _line, _standard} -> {i, key} end)
+
+    for(l <- links, i <- l.attributes["nodes"], do: {Map.get(runs, i, i), l})
+    |> Enum.uniq()
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.split_with(fn {i, _links} ->
+      i in running or not is_map_key(keys, i) or code?(keys[i], index)
+    end)
+  end
+
+  # Rule 3: the call into a client library on each line of `lines`.
   defp by_lines(calls, links, taken, index) do
     on_line = Enum.group_by(calls, &elem(&1, 2))
 
@@ -202,12 +229,16 @@ defmodule SdmapUml.Requests do
   # Code of the application, a call that prepares a message, or a plain
   # getter or setter: no call into a client library.
   defp application?(key, index) do
-    {class, _name} = split(key)
-    package = class |> String.split(".") |> Enum.drop(-1) |> Enum.join(".")
-
-    (package != "" and MapSet.member?(index.roots, root(package))) or
+    code?(key, index) or
       SdmapUml.Prepare.step(key, index.builders) != nil or
       match?(%Element{attributes: %{"property" => _}}, index.by_key[key])
+  end
+
+  # A method in a package of the application.
+  defp code?(key, index) do
+    {class, _name} = split(key)
+    package = class |> String.split(".") |> Enum.drop(-1) |> Enum.join(".")
+    package != "" and MapSet.member?(index.roots, root(package))
   end
 
   defp split(key) do

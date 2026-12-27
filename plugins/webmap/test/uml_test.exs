@@ -676,6 +676,12 @@ defmodule SdmapWebmap.UmlTest do
       Element.new("data_type", "s", key, name: name, parent: artifact.id)
     end
 
+    event =
+      Element.new("channel", "s", "spring-events com.x.Shipped",
+        name: "Shipped",
+        parent: artifact.id
+      )
+
     basket = message.("grpc shop.v1.Basket", "Basket")
     reply = message.("grpc shop.v1.Quote", "Quote")
 
@@ -701,7 +707,10 @@ defmodule SdmapWebmap.UmlTest do
         files(%{
           base
           | elements:
-              Enum.sort_by([run, stub, y, handler, contract, basket, reply | others], & &1.id),
+              Enum.sort_by(
+                [run, stub, y, handler, contract, event, basket, reply | others],
+                & &1.id
+              ),
             links: Enum.sort_by(links ++ base.links, &Link.sort_key/1)
         })
 
@@ -730,6 +739,16 @@ defmodule SdmapWebmap.UmlTest do
              ],
              [number.(y), number.(b)]
            ]
+
+    # The event that `y()` publishes for `run()` stands behind this call.
+    sends = Link.new("publishes", run.id, event.id, %{"lines" => [4], "nodes" => [1]})
+    {_files, elements} = built.([sends | links])
+
+    assert [["request" | _], [y_number, _], ["request", sent | _]] =
+             elements["#{number.(run)}"]["calls"]
+
+    assert y_number == number.(y)
+    assert sent =~ "Shipped"
 
     # A listener that may not receive the message is marked.
     listens = Link.new("listens", handler.id, contract.id, %{"heuristic" => true})

@@ -1466,6 +1466,7 @@ defmodule SdmapWebmap.Activity do
           do: {f, t, loop_guard(nodes[f], guard(e))}
 
     {nodes, edges} = own_ends(nodes, edges)
+    {nodes, edges, flow} = behind(nodes, edges, flow, placement.behind, env)
     {nodes, edges, flow, objects} = branch(nodes, edges, flow)
     graph = %{nodes: nodes, edges: edges, ins: ins, outs: %{}, attached: %{}}
     original = graph
@@ -1561,7 +1562,7 @@ defmodule SdmapWebmap.Activity do
   # `SdmapUml.Requests`).
   defp placement(method, env) do
     case Map.get(env, :requests) do
-      nil -> %{calls: %{}, joined: %{}, unplaced: []}
+      nil -> %{calls: %{}, behind: %{}, joined: %{}, unplaced: []}
       index -> SdmapUml.Requests.place(method, index)
     end
   end
@@ -3118,6 +3119,41 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
+  # ---- Requests behind a call ----
+
+  # Puts what stands behind a call (see `SdmapUml.Requests`) into a node of
+  # its own after it, in every region that the call is in.
+  defp behind(nodes, edges, flow, requests, _env) when requests == %{}, do: {nodes, edges, flow}
+
+  defp behind(nodes, edges, flow, requests, env) do
+    lines = Enum.map(flow["nodes"], &line/1) |> List.to_tuple()
+
+    added =
+      for {{i, links}, j} <-
+            requests
+            |> Map.take(Map.keys(nodes))
+            |> Enum.sort()
+            |> Enum.with_index(first_free(nodes)),
+          into: %{},
+          do: {i, {j, request(elem(lines, i), links, env)}}
+
+    edges =
+      Enum.map(edges, fn {f, t, g} -> {after_call(added, f), t, g} end) ++
+        for {i, {j, _}} <- Enum.sort(added), do: {i, j, nil}
+
+    regions =
+      for region <- Map.get(flow, "regions", []) do
+        inside = for i <- region["nodes"], {j, _} <- [added[i]], do: j
+        %{region | "nodes" => region["nodes"] ++ inside}
+      end
+
+    {Map.merge(nodes, Map.new(added, &elem(&1, 1))), edges, Map.put(flow, "regions", regions)}
+  end
+
+  defp after_call(added, i), do: with({j, _node} <- added[i], do: j) || i
+
+  defp first_free(nodes), do: (nodes |> Map.keys() |> Enum.max()) + 1
+
   # ---- Dispatch ----
 
   # Turns each dispatched call into a decision with one branch per method
@@ -3130,7 +3166,7 @@ defmodule SdmapWebmap.Activity do
     |> Enum.sort()
     |> Enum.reduce({nodes, edges, flow, %{}}, fn {i, {:dispatch, line, label, branches}},
                                                  {nodes, edges, flow, objects} ->
-      first = (nodes |> Map.keys() |> Enum.max()) + 1
+      first = first_free(nodes)
       merge = first + length(branches)
       numbered = Enum.with_index(branches, first)
 

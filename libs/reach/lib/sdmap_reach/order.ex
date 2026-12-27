@@ -83,9 +83,19 @@ defmodule SdmapReach.Order do
   `calls_to/2` counts.
   """
   @spec place(map(), non_neg_integer()) :: non_neg_integer()
-  def place(%{"nodes" => nodes}, i) do
-    node = Enum.at(nodes, i)
-    at(node, i, used(nodes, [{node, i}]))
+  def place(%{"nodes" => nodes} = flow, i) do
+    case Enum.at(nodes, i) do
+      %{"lambda" => true} -> runs(flow)[i]
+      _ -> i
+    end
+  end
+
+  @doc "The place (`place/2`) of each node that stands for the body of a lambda."
+  @spec runs(map()) :: %{non_neg_integer() => non_neg_integer()}
+  def runs(%{"nodes" => nodes}) do
+    lambdas = for {%{"lambda" => true} = node, i} <- Enum.with_index(nodes), do: {node, i}
+    used = used(nodes, lambdas)
+    Map.new(lambdas, fn {node, i} -> {i, at(node, i, used)} end)
   end
 
   @doc """
