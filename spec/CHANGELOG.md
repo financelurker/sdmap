@@ -31,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   intercepts, or, with `scope.execution`, besides it. A step may say what
   differs there from the link: `phase`, `order`, `heuristic`. The
   attributes are optional.
+- A `calls`, `requests`, `publishes`, `reads`, `writes` or `reads_resource`
+  link has `runs: possible` if it lies behind a call that aspects may keep
+  from returning, or may let return; an edge of a `control_flow` has the
+  guard `exception` where a call that never returns leads to a handler. See
+  "Calls that aspects end otherwise". The attribute is optional.
 
 ### Changed
 - `SdmapSpec.validate/2` takes about a fifth of the time on a large map. The errors stay

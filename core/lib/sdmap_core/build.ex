@@ -561,8 +561,17 @@ defmodule SdmapCore.Build do
     # What each entry runs is known once every analyzer has found its links.
     links = sorted_links(state)
     targets = SdmapReach.CallTargets.find(elements, links)
+    {elements, links, targets} = settled(elements, links, targets)
     links = SdmapReach.Entries.calls(elements, links, targets)
     {elements, links, targets, analyzers, state.diagnostics}
+  end
+
+  # With calls that aspects end otherwise, some run other methods.
+  defp settled(elements, links, targets) do
+    case SdmapReach.Returns.settle(elements, links, targets) do
+      nil -> {elements, links, targets}
+      {elements, links} -> {elements, links, SdmapReach.CallTargets.find(elements, links)}
+    end
   end
 
   # The steps in their order (`SdmapCore.Order`): the candidates, which are

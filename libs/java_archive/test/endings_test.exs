@@ -106,19 +106,19 @@ defmodule SdmapJavaArchive.EndingsTest do
              "failLater" => ["throw"]
            }
 
-    assert calls(m["fails"]) == ["a", "failLater"]
+    assert calls(m["fails"]) == ["a", "failLater", "b"]
     assert calls(m["afterLoop"]) == ["loops"]
   end
 
   test "leads a call that always throws to its handler", %{methods: m} do
     assert %{"failLater" => ["throw"], "throw" => ["b"]} = ways(m["failsCaught"])
     assert [%{"nodes" => [1, 2], "handler" => 4}] = m["failsCaught"].control_flow["regions"]
-    assert calls(m["failsCaught"]) == ["failLater", "b"]
+    assert calls(m["failsCaught"]) == ["failLater", "a", "b"]
   end
 
   test "goes on after a call where an overriding method returns", %{methods: m} do
     assert %{"go" => ["a"]} = ways(m["dispatched"])
-    assert calls(m["stopped"]) == ["stop"]
+    assert calls(m["stopped"]) == ["stop", "a"]
   end
 
   test "drops a handler that nothing in its region leads to", %{methods: m} do
@@ -129,8 +129,16 @@ defmodule SdmapJavaArchive.EndingsTest do
     assert Enum.sort(calls(m["shadowed"])) == ["a", "b", "c"]
   end
 
-  test "drops a call whose argument never comes", %{methods: m} do
-    assert calls(m["given"]) == ["number"]
+  test "keeps a call that an aspect may let run after a call that always throws", %{methods: m} do
+    assert calls(m["given"]) == ["number", "use"]
+    refute is_map_key(m["quits"].control_flow, "returning")
+
+    # Behind `failLater`, `a` runs, not `b`, which stands in the handler.
+    %{"nodes" => nodes, "returning" => returning} = m["failsCaught"].control_flow
+    named = fn i -> nodes |> Enum.at(i) |> name() end
+
+    assert ["failLater", "a"] ==
+             returning |> Enum.map(&named.(&1["from"])) |> Enum.reject(&(&1 == "return"))
   end
 
   test "leaves the way that the class of a new object goes", %{methods: m} do

@@ -260,6 +260,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Query.chain/4`, `Query.impact/4` and the ways to an entry follow what
   intercepts code that itself intercepts, such as an aspect on an
   `@ExceptionHandler` method. Its effects were missing.
+- The map shows what a method does after a call whose aspects change how it
+  ends: advice that always throws keeps the caller from what comes next, and
+  advice that catches the exception of a method that always throws lets it
+  go on, which the map left out before. What cannot be told is possible
+  (`runs: possible`).
 
 ### Added
 

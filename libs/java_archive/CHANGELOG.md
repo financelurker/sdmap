@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   assigns (`(n = read()) != -1`) and an `instanceof` with a pattern.
 - A condition shows characters and truth values as such: `c == 'a'` instead
   of `c == 97`.
+- `SdmapJavaArchive.Endings` keeps the calls that follow a call that always
+  throws, with the edges to them in `returning`, since an aspect may catch
+  the exception.
 
 ### Fixed
 

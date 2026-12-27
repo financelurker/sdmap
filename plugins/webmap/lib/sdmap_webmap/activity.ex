@@ -1196,6 +1196,9 @@ defmodule SdmapWebmap.Activity do
   defp with_helpers(%SdmapSdk.Element{attributes: attributes} = method, env, own) do
     case Map.get(attributes, "control_flow") do
       %{"nodes" => [_ | _], "edges" => edges} = flow when is_list(edges) ->
+        # The region of a handler shows that a call leads there.
+        flow = %{flow | "edges" => Enum.reject(edges, &(&1["guard"] == "exception"))}
+
         %{"nodes" => nodes} =
           flow =
           flow |> SdmapUml.Lambdas.at_runs(steps(attributes, "chain")) |> SdmapUml.Cleanups.once()
@@ -2269,12 +2272,13 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  # A call that something intercepts is no internal step, also one of a
-  # class that is no bean of the map: it is an action, for its frames.
+  # A call that something intercepts, or that runs only if intercepting code
+  # lets it, is no internal step, also one of a class that is no bean of the
+  # map: it is an action, for its frames and its mark.
   defp intercepted?(_target, %{framed: true}), do: true
 
   defp intercepted?(target, %{aspects: %{} = index, caller: caller}),
-    do: elem(Aspects.call(index, target.id, target.parent, caller), 0) != []
+    do: Aspects.call(index, target.id, target.parent, caller) != {[], :always}
 
   defp intercepted?(_target, _env), do: false
 

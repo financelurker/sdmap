@@ -425,6 +425,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   itself intercepts, such as an `@ExceptionHandler` method, with what they
   do. A code that the view names by itself is no longer named twice in its
   frame.
+- `sdmap diagram sequence` and `sdmap query` show what a method does after a
+  call that an aspect keeps from returning, or whose exception it catches,
+  as it runs: not at all, always, or as possible (`if intercepting code lets
+  it run`).
 
 ### Added
 

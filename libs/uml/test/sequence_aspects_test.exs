@@ -188,6 +188,28 @@ defmodule SdmapUml.SequenceAspectsTest do
            ]
   end
 
+  test "a call that aspects may keep from running is possible, with and without a frame" do
+    {elements, links} = shop()
+
+    marked = fn names ->
+      ids = for n <- names, do: named(elements, n).id
+
+      links =
+        for l <- links do
+          if l.type == "calls" and l.to in ids,
+            do: %{l | attributes: Map.put(l.attributes, "runs", "possible")},
+            else: l
+        end
+
+      {_, _, text} = diagram(elements, links, 3)
+      for line <- body(text), line =~ ">p" or line =~ ")p", line =~ "possible", do: line
+    end
+
+    assert marked.([]) == []
+    assert marked.(["place()"]) == ["p1->>p4: place#40;#41; #40;possible#41;"]
+    assert marked.(["check()"]) == ["p4->>p4: check#40;#41; #40;possible#41;"]
+  end
+
   test "a cut keeps the frames, the order of links does not matter" do
     {elements, links} = shop()
     {entry, by_id, text} = diagram(elements, links, 1)

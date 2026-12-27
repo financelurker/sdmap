@@ -23,8 +23,10 @@ defmodule SdmapJavaArchive.Endings do
 
   The nodes that nothing reaches any more stay in the graph, without
   edges, so that the n-th call of a method is still its n-th node; the
-  calls made only there are none of the method any more. A truncated graph
-  stays as it is.
+  calls made only there are none of the method any more. Those that a call
+  leads to only if it returns stay: an aspect round the called method may
+  catch its exception. For them the graph has `returning`, the edges as
+  they were from such calls on. A truncated graph stays as it is.
 
   Everything is a pure function of the classes.
   """
@@ -101,8 +103,8 @@ defmodule SdmapJavaArchive.Endings do
       nil ->
         method
 
-      {flow, dead} ->
-        dead = MapSet.new(dead)
+      {flow, dead, behind} ->
+        dead = MapSet.new(dead -- behind)
 
         {gone, left} =
           method.control_flow["nodes"]
@@ -150,7 +152,7 @@ defmodule SdmapJavaArchive.Endings do
   end
 
   # Whether a method, or a graph with its dead nodes, still returns.
-  defp returns?({flow, dead}) do
+  defp returns?({flow, dead, _behind}) do
     returns = for {%{"kind" => "return"}, i} <- Enum.with_index(flow["nodes"]), do: i
     returns -- dead != []
   end
@@ -208,12 +210,12 @@ defmodule SdmapJavaArchive.Endings do
   ## The graph of one method
 
   # The graph and the numbers of its nodes, as they were, that nothing
-  # reaches any more.
+  # reaches any more, and those of them that a call leads to if it returns.
   defp connect(method, ended, ctx) do
     closed = closed(method.flow, ctx)
 
     case endings(method, ended) do
-      none when none == %{} and closed == %{} -> {method.flow, []}
+      none when none == %{} and closed == %{} -> {method.flow, [], []}
       endings -> connect_at(method.flow, endings, closed, ctx)
     end
   end
@@ -244,15 +246,36 @@ defmodule SdmapJavaArchive.Endings do
     unreached = MapSet.difference(all(edges, flow), reached(now, flow, ctx))
 
     if ways == [] and MapSet.size(unreached) == 0 and closed == %{},
-      do: {flow, []},
-      else: {rebuild(flow, now, unreached), MapSet.to_list(unreached)}
+      do: {flow, [], []},
+      else: ended(flow, now, unreached, thrown_by_calls(flow, endings))
   end
+
+  defp ended(flow, now, unreached, calls) do
+    ways = Enum.map(flow["edges"], &{&1["from"], &1["to"]}) ++ handled(flow)
+    behind = calls |> reach(MapSet.new(calls), next(ways)) |> MapSet.intersection(unreached)
+    from = Enum.into(calls, behind)
+
+    returning =
+      if MapSet.size(behind) == 0, do: [], else: Enum.filter(flow["edges"], &(&1["from"] in from))
+
+    {rebuild(flow, now, unreached, returning), MapSet.to_list(unreached), MapSet.to_list(behind)}
+  end
+
+  # The calls that always throw. An aspect may go on after one, but not
+  # after one that ends the program.
+  defp thrown_by_calls(flow, endings) do
+    own = throws(flow)
+    for {i, {:throws, _types}} <- endings, i not in own, do: i
+  end
+
+  defp throws(flow),
+    do:
+      for({%{"kind" => "throw"}, i} <- Enum.with_index(flow["nodes"]), into: MapSet.new(), do: i)
 
   # The edges from the endings to where the flow goes on.
   defp ways(%{"nodes" => nodes} = flow, endings, ctx) do
-    own = for {%{"kind" => "throw"}, i} <- Enum.with_index(nodes), into: MapSet.new(), do: i
     # The `throw` after a call that always throws.
-    throws = for {i, {:throws, _}} <- endings, i not in own, into: %{}, do: {i, {:throw, i}}
+    throws = for i <- thrown_by_calls(flow, endings), into: %{}, do: {i, {:throw, i}}
     around = around(flow)
     final = length(nodes) - 1
 
@@ -320,8 +343,9 @@ defmodule SdmapJavaArchive.Endings do
   end
 
   # The nodes that the flow reaches from the start if every node may throw.
-  defp all(edges, flow),
-    do: reach_with(edges, for(r <- flow["regions"], i <- r["nodes"], do: {i, r["handler"]}))
+  defp all(edges, flow), do: reach_with(edges, handled(flow))
+
+  defp handled(flow), do: for(r <- flow["regions"], i <- r["nodes"], do: {i, r["handler"]})
 
   # The nodes that the flow reaches from the start, a handler from each node
   # in its region that may throw what it catches, unless a handler before it
@@ -388,8 +412,10 @@ defmodule SdmapJavaArchive.Endings do
 
   defp reach_with(edges, handlers) do
     ways = Enum.map(edges, &{&1["from"], &1["to"]}) ++ handlers
-    reach([0], MapSet.new([0]), Enum.group_by(ways, &elem(&1, 0), &elem(&1, 1)))
+    reach([0], MapSet.new([0]), next(ways))
   end
+
+  defp next(ways), do: Enum.group_by(ways, &elem(&1, 0), &elem(&1, 1))
 
   defp reach([], seen, _next), do: seen
 
@@ -400,8 +426,8 @@ defmodule SdmapJavaArchive.Endings do
 
   # The graph with these edges: a merge before each handler where flows
   # join now, and none where only one flow is left; and with the throws
-  # after calls.
-  defp rebuild(flow, edges, unreached) do
+  # after calls, and the edges if these returned.
+  defp rebuild(flow, edges, unreached, returning) do
     dead = MapSet.to_list(unreached)
     edges = Enum.reject(edges, &(&1["from"] in unreached))
     raw = List.to_tuple(flow["nodes"])
@@ -409,13 +435,18 @@ defmodule SdmapJavaArchive.Endings do
     merges = for {%{"kind" => "merge"}, i} <- Enum.with_index(flow["nodes"]), do: i
     {edges, gone} = spliced((merges -- handlers) -- dead, edges)
     joins = joins(handlers -- merges, edges)
-    order = order(Enum.to_list(0..(tuple_size(raw) - 1)) -- gone, joins, edges)
+    order = order(Enum.to_list(0..(tuple_size(raw) - 1)) -- Map.keys(gone), joins, edges)
     at = order |> Enum.with_index() |> Map.new()
     entry = &(at[{:merge, &1}] || at[&1])
 
     edges =
       for(e <- edges, do: %{e | "from" => at[e["from"]], "to" => entry.(e["to"])}) ++
         for(h <- joins, do: %{"from" => at[{:merge, h}], "to" => at[h]})
+
+    returning =
+      for e <- returning, not is_map_key(gone, e["from"]) do
+        %{e | "from" => at[e["from"]], "to" => entry.(past(e["to"], gone))}
+      end
 
     regions =
       for %{"handler" => h, "nodes" => nodes} = r <- flow["regions"], h not in unreached do
@@ -426,15 +457,18 @@ defmodule SdmapJavaArchive.Endings do
     %{
       flow
       | "nodes" => Enum.map(order, &renumbered(&1, raw, at)),
-        "edges" =>
-          edges |> Enum.uniq() |> Enum.sort_by(&{&1["from"], &1["to"], &1["guard"] || ""}),
+        "edges" => sorted(edges),
         "regions" => regions
     }
     |> Map.drop(["thrown", "tested"])
+    |> Map.merge(if returning == [], do: %{}, else: %{"returning" => sorted(returning)})
     |> cleanups(at)
     |> static_writes(at)
     |> statics(at)
   end
+
+  defp sorted(edges),
+    do: edges |> Enum.uniq() |> Enum.sort_by(&{&1["from"], &1["to"], &1["guard"] || ""})
 
   # The copies of cleanups with the new merges and throws in them.
   defp cleanups(%{"cleanups" => cleanups} = flow, at) do
@@ -488,7 +522,7 @@ defmodule SdmapJavaArchive.Endings do
           not is_map_key(gone, from),
           do: %{edge | "to" => past(to, gone)}
 
-    {edges, Map.keys(gone)}
+    {edges, gone}
   end
 
   defp past(to, gone), do: if(is_map_key(gone, to), do: past(gone[to], gone), else: to)

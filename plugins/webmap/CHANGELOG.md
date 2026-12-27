@@ -387,6 +387,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The frame of code that intercepts names what intercepts that code itself,
   such as an aspect on an `@ExceptionHandler` method, and has its steps and
   effects. They were missing.
+- An activity and a sequence show what follows a call that an aspect keeps
+  from returning, or whose exception it catches, as it runs: not at all,
+  always, or as `(possible)`.
 
 ### Changed
 

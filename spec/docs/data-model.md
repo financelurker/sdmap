@@ -336,6 +336,30 @@ language writes it, cut after 200 characters with `…` at the end, and is
 printable (other than line feed, tab and carriage return, which are
 escaped).
 
+##### Calls that aspects end otherwise
+
+Code that `intercepts` a function can change how a call of it ends: advice
+before it that always throws keeps the call from returning, and advice
+around it that catches its exception lets the caller go on. SDMap corrects
+the `control_flow` of the callers for this once all analyzers have found
+their links:
+
+- A call that never returns has an edge with the guard `exception` to each
+  `handler` that may catch what the aspect throws, and no edge if none
+  does.
+- Behind a call that always throws, but returns with the aspect, the flow
+  goes on as after any call.
+- Whether advice catches an exception is certain only if it names the very
+  class that the code throws. If not (`catch (Throwable t)`, an aspect that
+  applies only under a condition, an interceptor without code in the map
+  such as that of a transaction), the call has the edges for both, and what
+  comes only after one of them is `runs: possible` at its links.
+
+An analyzer that leaves out what comes after a call that always throws
+gives the graph the edges as they would be if it returned, in `returning`
+(as `edges`), and the links of the calls behind it. SDMap uses `returning`
+for this correction and removes it: no map has it.
+
 ##### Steps of a control flow
 
 A technology often writes one step as several nodes: a for-each loop in
@@ -1410,6 +1434,13 @@ from the `call` node of the control flow; a use that is
 not made at a call of the method (a repository method with its query, an
 HTTP interface method, a reply by `@SendTo`) or whose method has no
 control flow has none.
+
+A `calls`, `requests`, `publishes`, `reads`, `writes` or
+`reads_resource` link has `runs: possible` if everything it stands for in
+the method's `control_flow` lies behind a call that aspects may keep from
+returning, or may let return (see [Calls that aspects end
+otherwise](#calls-that-aspects-end-otherwise)): it may run or not. SDMap
+sets it once all analyzers have found their links.
 
 A `listens` link may carry attributes that say when the listener runs:
 
