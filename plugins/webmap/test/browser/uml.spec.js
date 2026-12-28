@@ -1747,6 +1747,32 @@ test.describe("many classes", () => {
     expect(await classes.count()).toBeLessThan(20);
     expect(errors).toEqual([]);
   });
+
+  test("opens a data model with its nearest tables and shows all of them on a click", async ({ page }) => {
+    const errors = await open(page, "many-classes");
+    const table = '#uml g.box.kind-table:has(> g.text > text.name:text-is("table0"))';
+    const model = table + " > g.table-model", line = model + " g.struct-switch > text", tables = page.locator(model + " g.struct-class");
+    await zoomToNode(page, "#uml g.port.required:has(text:text-matches(\"^Database\"))");
+    for (let i = 0; i < 8 && (await page.locator(table).count()) === 0; i++) await zoomIn(page, 1 / 1.4);
+    await zoomUntil(page, table, line, 8);
+    expect(await texts(page, line)).toEqual(["Show 40 more tables"]);
+    const press = async () => {
+      const b = await page.locator(model + " g.struct-switch").boundingBox();
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+      await settle(page);
+    };
+    await zoomToNode(page, model + " > g.struct");
+    await expect(tables).toHaveCount(30);
+    await press();
+    await zoomToNode(page, model + " > g.struct");
+    await shot(page, "many-classes", "all-tables");
+    await expectClean(page, "all tables of table0");
+    expect(await texts(page, line)).toEqual(["Show only the nearest 30 tables"]);
+    await expect(tables).toHaveCount(70);
+    await press();
+    await expect(tables).toHaveCount(30);
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe("long names", () => {

@@ -53,7 +53,7 @@ test("puts a structure together from its numbers and the classes", () => {
   // A data model names its lines.
   const model = { edges: [[0, 1, "association", 0, "x ", 1]], sides: [1, 0], maps: [[1, 0]], chains: [[[0, 0], [1, 0]]] };
   expect(whole(["t", 0, [8, 7], model], classes)).toEqual({
-    title: "t", more: 0, hidden: 0, ...model,
+    title: "t", more: 0, hidden: 0, tables: 0, ...model,
     boxes: [[null, "B", [], [0], null, [[0, 70]]], ["entity", "A", ["-b: B", "-c: C"], [], 70, []]]
   });
 });
@@ -82,7 +82,7 @@ test("the nearest classes of a structure are its first ones, and say how many it
   // The last one refers to a class that is left out.
   expect(near.boxes[59].slice(3)).toEqual([[], 60, []]);
   expect(whole(["C1", 0, all], classes).hidden).toBe(0);
-  // In a data model, the tables stay, and what is derived from a shown class.
+  // In a data model, the table stays, and what is derived from a shown class.
   const own = (name) => ["projection", name, [], null, []];
   const model = {
     edges: [[1, 2, "association", 0, "a 1"], [1, 3, "association", null, "«derive»"], [2, 4, "association", null, "«derive»"]],
@@ -90,7 +90,11 @@ test("the nearest classes of a structure are its first ones, and say how many it
   };
   const d = whole(["t", 0, [1, 2, 3, own("P"), own("Q")], model], classes, 1);
   expect(d.boxes.map((b) => b[1])).toEqual(["C1", "C2", "P"]);
-  expect([d.hidden, d.edges, d.maps, d.chains]).toEqual([2, [[1, 2, "association", null, "«derive»"]], [[1, 0]], [[[0, 0], [1, 0]]]]);
+  expect([d.hidden, d.tables, d.edges, d.maps, d.chains]).toEqual([2, 0, [[1, 2, "association", null, "«derive»"]], [[1, 0]], [[[0, 0], [1, 0]]]]);
+  // The nearest tables are the first ones: here three of 33 are left out.
+  const many = { edges: [[0, 32, "association", null, "x"]], sides: [33, 0], maps: [[33, 0], [33, 32]] };
+  const t = whole(["t", 0, [...all.slice(0, 34)], many], classes, 60);
+  expect([t.boxes.length, t.hidden, t.tables, t.sides, t.edges, t.maps]).toEqual([31, 3, 3, [30, 0], [], [[30, 0]]]);
 });
 
 // No label lies on a box or on another label. The page draws a label with

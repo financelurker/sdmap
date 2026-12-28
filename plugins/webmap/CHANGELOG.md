@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The data model of a table has all tables that it leads to by foreign keys, up
+  to 400. It opens with the 30 nearest, and a click on "Show N more tables" shows
+  the others: before, they were left out without a word.
 - A class diagram opens with its 60 nearest classes and shows all of them
   after a click on "Show N more classes", which gives their right number: before,
   the others could not be shown, and the note counted only some of them. "Used in"

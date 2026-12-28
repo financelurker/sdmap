@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A data model (`SdmapUml.DataModel`) has up to 400 tables instead of 30, and
+  `omitted` counts the tables and classes that are missing.
 - A class diagram (`SdmapUml.Structure`) has up to 400 classes instead of 60.
   `SdmapUml.Mermaid.structure/1` leaves out the last ones where the text would
   be longer than Mermaid draws (`max_text/0`), and its note says how many
