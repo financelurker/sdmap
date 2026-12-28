@@ -1062,6 +1062,31 @@ defmodule SdmapSpecTest do
     end
   end
 
+  describe "names of the application" do
+    test "a configuration names them by technology, in any order" do
+      config = Map.put(example(:config), "services", %{"http" => ["payments", "pay.internal"]})
+      assert SdmapSpec.validate(:config, config) == :ok
+
+      wrong = fn services ->
+        {:error, errors} = SdmapSpec.validate(:config, Map.put(config, "services", services))
+        Enum.map(errors, &elem(&1, 0))
+      end
+
+      assert wrong.(%{"HTTP" => ["payments"]}) == ["/services/HTTP"]
+      assert wrong.(%{"http" => []}) == ["/services/http"]
+      assert wrong.(%{"http" => ["Payments"]}) == ["/services/http/0"]
+      assert wrong.(%{"http" => ["a", "a"]}) == ["/services/http"]
+    end
+
+    test "a map carries them sorted" do
+      map = Map.put(example(:map), "services", %{"grpc" => ["a", "b"], "http" => ["payments"]})
+      assert SdmapSpec.validate(:map, map) == :ok
+
+      assert {:error, [{"/services/grpc/1", _}]} =
+               SdmapSpec.validate(:map, Map.put(map, "services", %{"grpc" => ["b", "a"]}))
+    end
+  end
+
   describe "places that the implementation chooses" do
     test "a configuration may leave out the snapshot and the paths of outputs" do
       config =

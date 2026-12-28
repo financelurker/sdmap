@@ -41,7 +41,14 @@ defmodule SdmapCore.Config do
     :views
   ]
   defstruct @enforce_keys ++
-              [cache_dir: nil, state_dir: nil, runtime_dir: nil, inferencers: [], dialects: []]
+              [
+                cache_dir: nil,
+                state_dir: nil,
+                runtime_dir: nil,
+                inferencers: [],
+                dialects: [],
+                services: %{}
+              ]
 
   @typedoc "A configured source."
   @type source :: %{source: Source.t(), pointer: String.t()}
@@ -81,6 +88,12 @@ defmodule SdmapCore.Config do
         }
 
   @typedoc """
+  The names under which the application is reached, by technology, each
+  list sorted: what the map carries as `services`.
+  """
+  @type services :: %{String.t() => [String.t()]}
+
+  @typedoc """
   Where a project's files are, as absolute paths, for a configuration that is
   not in the project folder: `root` is the project folder; `snapshot`,
   `cache`, `data`, `state` and `runtime` are the folders SDMap writes to for
@@ -114,7 +127,8 @@ defmodule SdmapCore.Config do
           inferencers: [inferencer()],
           dialects: [dialect()],
           outputs: [output()],
-          views: [view()] | nil
+          views: [view()] | nil,
+          services: services()
         }
 
   @doc """
@@ -231,7 +245,8 @@ defmodule SdmapCore.Config do
       inferencers: inferencers,
       dialects: dialects,
       outputs: outputs,
-      views: views
+      views: views,
+      services: Map.new(Map.get(doc, "services", %{}), fn {t, names} -> {t, Enum.sort(names)} end)
     }
   end
 

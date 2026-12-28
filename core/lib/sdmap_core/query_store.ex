@@ -16,6 +16,8 @@ defmodule SdmapCore.QueryStore do
           manifest.json   format, map cache key, views, and the size and
                           SHA-256 of every file
           meta.bin        the analyzers' status and the diagnostics of the map
+          contracts.bin   the contracts by which flows go on in other maps
+                          (`SdmapCore.Across.contracts/2`)
           whole/          the index of the whole map
           0/, 1/, …       the index of each view, in the order of the views,
                           with the shadows of the view; the rows that it
@@ -34,13 +36,13 @@ defmodule SdmapCore.QueryStore do
   from the map cache instead.
   """
 
-  alias SdmapCore.{Config, MapCache, Plugins, Snapshot}
+  alias SdmapCore.{Across, Config, MapCache, Plugins, Snapshot}
   alias SdmapCore.Query.{Dispatched, Index}
   alias SdmapCore.Query.Index.Files
   alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpec.{CanonicalJson, Id}
 
-  @format 13
+  @format 14
   @dir ~r/\A\.?index-[0-9a-f]{64}(\.\d+\.tmp)?\z/
 
   @typedoc """
@@ -131,7 +133,8 @@ defmodule SdmapCore.QueryStore do
 
     with true <- Enum.all?(elements, &(byte_size(&1.id) == 64)) || {:error, :invalid_ids},
          :ok <- write_indexes(tmp, views, built, project, at_once),
-         :ok <- File.write(Path.join(tmp, "meta.bin"), meta(built)) do
+         :ok <- File.write(Path.join(tmp, "meta.bin"), meta(built)),
+         :ok <- File.write(Path.join(tmp, "contracts.bin"), contracts_bin(elements, links)) do
       File.write(Path.join(tmp, "manifest.json"), manifest(tmp, built.key, views))
     end
   end
@@ -194,6 +197,10 @@ defmodule SdmapCore.QueryStore do
     counts = {length(built.elements), length(built.links)}
     :erlang.term_to_binary({built.map["analyzers"], diagnostics, counts}, [:deterministic])
   end
+
+  # The contracts by which flows go on in other maps (`SdmapCore.Across`).
+  defp contracts_bin(elements, links),
+    do: :erlang.term_to_binary(Across.contracts(elements, links), [:deterministic])
 
   defp manifest(tmp, key, views) do
     files =
@@ -406,6 +413,42 @@ defmodule SdmapCore.QueryStore do
     end
   rescue
     ArgumentError -> {:error, "meta.bin is invalid"}
+  end
+
+  @doc """
+  The map cache key of the configuration's store, and a function that
+  reads the contracts by which flows go on in other maps
+  (`SdmapCore.Across.contracts/2`) from it: `{:ok, contracts}`, or
+  `:miss` if they cannot be read. `:miss` if there is no store. Opens
+  no index.
+  """
+  @spec contracts(Config.t(), Plugins.t(), keyword()) ::
+          {:ok, String.t(), (-> {:ok, [Across.contract()]} | :miss)} | :miss
+  def contracts(config, plugins, opts \\ [])
+  def contracts(%Config{cache_dir: nil}, _plugins, _opts), do: :miss
+
+  def contracts(config, plugins, opts) do
+    with {:ok, snapshot} <- read_manifest(config),
+         key = MapCache.key(config, snapshot, plugins, Keyword.take(opts, [:code])),
+         dir = Path.join(config.cache_dir, dir_name(config, key)),
+         {:ok, manifest} <- read_store_manifest(dir, key),
+         %{"size" => size, "sha256" => digest} <- manifest["files"]["contracts.bin"] do
+      {:ok, key, fn -> read_contracts(Path.join(dir, "contracts.bin"), size, digest) end}
+    else
+      _ -> :miss
+    end
+  end
+
+  defp read_contracts(path, size, digest) do
+    with {:ok, data} <- File.read(path),
+         true <- byte_size(data) == size and sha256([data]) == digest,
+         contracts when is_list(contracts) <- :erlang.binary_to_term(data, [:safe]) do
+      {:ok, contracts}
+    else
+      _ -> :miss
+    end
+  rescue
+    ArgumentError -> :miss
   end
 
   @doc "Closes the files of the store."

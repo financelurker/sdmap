@@ -380,7 +380,7 @@ defmodule SdmapCore.Server do
        %{
          key: store.key,
          config: config,
-         map: Map.take(store.map, ["spec_version", "name", "sources", "analyzers"]),
+         map: Map.take(store.map, ["spec_version", "name", "sources", "analyzers", "services"]),
          diagnostics: store.diagnostics,
          index: store.index,
          views: store.views,

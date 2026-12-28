@@ -51,7 +51,7 @@ defmodule SdmapCore.OutputCache do
   @doc """
   The keys of `output`. `all` is the digest of the canonical JSON of the entry
   format, the map's cache key `map_key`, the `head` of the map document
-  (`name`, `sources`, `analyzers`), the configured views, the output's
+  (`name`, `sources`, `analyzers`, `services`), the configured views, the output's
   type, path and options, and the code of SDMap's core and of the output's
   plugin (`code/1`).
   """
@@ -63,11 +63,12 @@ defmodule SdmapCore.OutputCache do
       Id.value_id(%{
         "format" => @format,
         "map" => map_key,
-        "head" => %{
-          "name" => head["name"],
-          "sources" => sources,
-          "analyzers" => head["analyzers"]
-        },
+        "head" =>
+          Map.merge(Map.take(head, ["services"]), %{
+            "name" => head["name"],
+            "sources" => sources,
+            "analyzers" => head["analyzers"]
+          }),
         "views" => views(config.views),
         "output" => %{"type" => output.type, "path" => output.path, "options" => output.options},
         "code" => code(module)

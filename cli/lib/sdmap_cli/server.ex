@@ -642,7 +642,13 @@ defmodule SdmapCli.Server do
         with_targets(context, query, fn
           [{name, path}] ->
             query = %{query | config: path}
-            SdmapCli.Query.answer_one(query, context.plugins, query_source(context, name, path))
+
+            SdmapCli.Query.answer_one(
+              query,
+              context.plugins,
+              query_source(context, name, path),
+              &query_source(context, &1, &2)
+            )
 
           several ->
             SdmapCli.Query.answer_maps(

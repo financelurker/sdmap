@@ -1,0 +1,13 @@
+## element
+
+- «http» POST /payments/{id}
+- map: payments
+- source: app
+
+## effects
+
+- request «http» GET /items/{id}
+  → one of: map shipping | map warehouse
+  → map shipping: «http» GET /items/{id} (possible)
+    - request «http» GET /orders/{id}/state (no provider among the maps)
+  → map warehouse: «http» GET /items/{id} (possible)

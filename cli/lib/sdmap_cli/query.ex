@@ -122,7 +122,8 @@ defmodule SdmapCli.Query do
       depth: :integer,
       view: :string,
       color: :string,
-      details: :boolean
+      details: :boolean,
+      no_cross: :boolean
     ]
 
   @doc """
@@ -155,7 +156,9 @@ defmodule SdmapCli.Query do
          color: color,
          details: Keyword.get(opts, :details, false),
          config: opts[:config],
-         maps: opts |> Keyword.get_values(:map) |> Enum.uniq()
+         maps: opts |> Keyword.get_values(:map) |> Enum.uniq(),
+         cross: not Keyword.get(opts, :no_cross, false),
+         across: nil
        }}
     end
   end
@@ -200,14 +203,24 @@ defmodule SdmapCli.Query do
   defp command(_), do: {:error, "query needs one of: #{Enum.join(@commands, ", ")}"}
 
   @only %{
-    "show" => [:limit, :type, :direction, :depth, :technology, :exported, :color, :details],
-    "find" => [:direction, :depth, :technology, :exported, :color, :details],
-    "entries" => [:direction, :depth, :color, :details],
-    "links" => [:technology, :exported, :color, :details],
+    "show" => [
+      :limit,
+      :type,
+      :direction,
+      :depth,
+      :technology,
+      :exported,
+      :color,
+      :details,
+      :cross
+    ],
+    "find" => [:direction, :depth, :technology, :exported, :color, :details, :no_cross],
+    "entries" => [:direction, :depth, :color, :details, :no_cross],
+    "links" => [:technology, :exported, :color, :details, :no_cross],
     "chain" => [:type, :direction, :technology, :exported, :color, :details],
     "impact" => [:type, :direction, :depth, :technology, :exported],
     "path" => [:type, :direction, :technology, :exported, :details],
-    "aspects" => [:type, :direction, :depth, :technology, :exported, :color, :details],
+    "aspects" => [:type, :direction, :depth, :technology, :exported, :color, :details, :no_cross],
     "views" => [
       :limit,
       :type,
@@ -217,11 +230,32 @@ defmodule SdmapCli.Query do
       :exported,
       :view,
       :color,
-      :details
+      :details,
+      :cross
     ],
-    "similar" => [:type, :direction, :depth, :technology, :exported, :view, :color, :details],
-    "family" => [:type, :direction, :depth, :technology, :exported, :view, :color, :details],
-    "complete" => [:type, :direction, :depth, :technology, :exported, :color, :details]
+    "similar" => [
+      :type,
+      :direction,
+      :depth,
+      :technology,
+      :exported,
+      :view,
+      :color,
+      :details,
+      :cross
+    ],
+    "family" => [
+      :type,
+      :direction,
+      :depth,
+      :technology,
+      :exported,
+      :view,
+      :color,
+      :details,
+      :cross
+    ],
+    "complete" => [:type, :direction, :depth, :technology, :exported, :color, :details, :no_cross]
   }
 
   defp allowed(command, opts) do
@@ -281,7 +315,7 @@ defmodule SdmapCli.Query do
   """
   @spec run(map(), [module()], (SdmapSdk.Diagnostic.t() -> :ok)) :: non_neg_integer()
   def run(query, plugins, _print) do
-    {code, out, err} = answer(query, plugins)
+    {code, out, err} = answer_one(query, plugins, {:disk, []})
     IO.write(out)
     IO.write(:stderr, err)
     code
@@ -496,6 +530,8 @@ defmodule SdmapCli.Query do
                                                                     map_source())) ::
           {non_neg_integer(), iodata(), iodata()}
   def answer_maps(query, targets, plugins, source_of) do
+    query = crossing(query, plugins, source_of)
+
     outcomes =
       for {name, config} <- targets do
         query = %{query | config: config}
@@ -510,23 +546,183 @@ defmodule SdmapCli.Query do
         {name, outcome}
       end
 
-    combine(query, outcomes)
+    crossed(query, fn -> combine(query, outcomes) end)
   end
 
   @doc """
   The answer to a query on one map, from `source` (see `answer_maps/4`)
   or else from disk: exit code, standard output and standard error.
   """
-  @spec answer_one(map(), [module()], map_source()) :: {non_neg_integer(), iodata(), iodata()}
-  def answer_one(%{command: command} = query, _plugins, {:loaded, source})
-      when command not in @estimates,
-      do: execute(query, source)
+  @spec answer_one(map(), [module()], map_source(), (String.t(), Path.t() -> map_source())) ::
+          {non_neg_integer(), iodata(), iodata()}
+  def answer_one(query, plugins, source, source_of \\ fn _name, _path -> {:disk, []} end) do
+    query = crossing(query, plugins, source_of)
+    crossed(query, fn -> answer_one_map(query, plugins, source) end)
+  end
 
-  def answer_one(query, plugins, {:loaded, _source}), do: answer(query, plugins)
+  defp answer_one_map(%{command: command} = query, _plugins, {:loaded, source})
+       when command not in @estimates,
+       do: execute(query, source)
 
-  def answer_one(query, plugins, {:disk, note}) do
+  defp answer_one_map(query, plugins, {:loaded, _source}), do: answer(query, plugins)
+
+  defp answer_one_map(query, plugins, {:disk, note}) do
     {code, out, err} = answer(query, plugins)
     {code, out, [note, err]}
+  end
+
+  # The questions that follow a flow into other maps.
+  @crossing ["impact", "chain", "path"]
+
+  # With what a question needs to follow its flow into the other maps of
+  # the user (`across`): their pairs (`SdmapCli.Across`), their names by
+  # configuration, and where each answers from. None for --config, with
+  # --no-cross, or where no map meets another.
+  defp crossing(%{command: command, cross: true} = query, plugins, source_of)
+       when command in @crossing do
+    with {:ok, targets} <- SdmapCli.Project.all(),
+         names = Map.new(targets, fn {name, path} -> {path, name} end),
+         true <- Map.has_key?(names, Path.expand(query.config || "")) or query.config == nil,
+         pairs when map_size(pairs) > 0 <- SdmapCli.Across.pairs(plugins) do
+      across = %{
+        pairs: pairs,
+        names: names,
+        paths: Map.new(targets),
+        open: &open_map(&1, &2, plugins, source_of)
+      }
+
+      %{query | across: across}
+    else
+      _ -> query
+    end
+  end
+
+  defp crossing(query, _plugins, _source_of), do: query
+
+  # Runs `fun`, then closes the maps that following the flow opened.
+  defp crossed(%{across: nil}, fun), do: fun.()
+
+  defp crossed(_query, fun) do
+    fun.()
+  after
+    for done <- Process.delete(:sdmap_across_done) || [], do: done.()
+    for {{:sdmap_across, _} = key, _} <- Process.get(), do: Process.delete(key)
+  end
+
+  # The map `name` in the whole, opened once for the question.
+  defp open_map(name, path, plugins, source_of) do
+    case Process.get({:sdmap_across, name}) do
+      nil ->
+        opened = opened(source_of.(name, path), path, plugins)
+        Process.put({:sdmap_across, name}, opened)
+        opened
+
+      opened ->
+        opened
+    end
+  end
+
+  defp opened({:loaded, source}, path, _plugins), do: found(source.(path, nil))
+
+  defp opened({:disk, _note}, path, plugins) do
+    with {:ok, config} <- SdmapCore.Config.load(path),
+         {:ok, store} <- SdmapCore.QueryStore.open(config, SdmapCore.Plugins.new(plugins)) do
+      on_done(fn -> SdmapCore.QueryStore.close(store) end)
+      found(stored(store).(path, nil))
+    else
+      _ -> {:error, :not_built}
+    end
+  end
+
+  defp found({:ok, found}) do
+    on_done(found.done)
+    {:ok, found}
+  end
+
+  defp found(_error), do: {:error, :not_built}
+
+  defp on_done(fun),
+    do: Process.put(:sdmap_across_done, [fun | Process.get(:sdmap_across_done, [])])
+
+  # The answer of `q` in the other map `name` for its element `id`, for
+  # `SdmapCore.Query.Maps`.
+  defp ask_map(q, name, id) do
+    with {:ok, found} <- q.across.open.(name, q.across.paths[name]),
+         {:ok, [result], _total} <-
+           respond(%{q | arg: id, across: nil, config: q.across.paths[name]}, found) do
+      {:ok, result}
+    else
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, :not_built}
+    end
+  end
+
+  defp followed_chain(q, start, items) do
+    name = q.across.names[Path.expand(q.config)]
+
+    ask = fn map, id ->
+      with {:ok, found} <- q.across.open.(map, q.across.paths[map]),
+           {:ok, items, _total} <-
+             respond(%{q | arg: id, across: nil, config: q.across.paths[map]}, found) do
+        {:ok, items}
+      else
+        {:error, reason} -> {:error, reason}
+      end
+    end
+
+    leaves = fn items -> for s <- items, leaves?(s), do: s.element.id end
+    ways = %{pairs: q.across.pairs, leaves: leaves, ask: ask}
+    if name, do: Maps.follow(name, start.id, items, ways), else: %{answer: items, onward: %{}}
+  end
+
+  # The steps of a followed chain, each map's after the step it goes on at,
+  # `depth` deeper.
+  defp flatten(%{answer: items, onward: onward}, depth) do
+    Enum.flat_map(items, fn step ->
+      steps = if leaves?(step), do: Map.get(onward, step.element.id, []), else: []
+      shifted = %{step | depth: step.depth + depth} |> among_maps(steps)
+
+      one_of =
+        if length(steps) > 1 and step.link.type == "requests",
+          do: [%{one_of: Enum.map(steps, & &1.map), depth: shifted.depth + 1}],
+          else: []
+
+      [shifted | one_of] ++ Enum.flat_map(steps, &crossed_steps(&1, shifted.depth))
+    end)
+  end
+
+  # A step that leaves the map through a contract.
+  defp leaves?(%{crossing: _}), do: false
+  defp leaves?(%{one_of: _}), do: false
+  defp leaves?(step), do: step.link.type in ["requests", "publishes"]
+
+  # Where a flow goes on in other maps, it does not end; where it does
+  # not, no map provides the contract.
+  defp among_maps(%{end: "no_provider"} = step, []), do: %{step | end: "no_provider_maps"}
+  defp among_maps(%{end: _} = step, [_ | _]), do: %{step | end: nil}
+  defp among_maps(step, _steps), do: step
+
+  defp crossed_steps(step, depth) do
+    line = %{crossing: step, depth: depth + 1}
+
+    case step.then do
+      %{answer: _} = followed -> [line | flatten(followed, depth + 1)]
+      _ -> [line]
+    end
+  end
+
+  # The flow of `result` in the map of `q`, followed into the other maps.
+  defp followed(%{across: nil}, result, _leaves), do: result
+
+  defp followed(q, result, leaves) do
+    case q.across.names[Path.expand(q.config)] do
+      nil ->
+        result
+
+      name ->
+        ways = %{pairs: q.across.pairs, leaves: leaves, ask: &ask_map(q, &1, &2)}
+        Map.put(result, :across, Maps.follow(name, result.element.id, result, ways))
+    end
   end
 
   defp on_map(%{command: command} = query, plugins) when command in @estimates,
@@ -654,6 +850,9 @@ defmodule SdmapCli.Query do
          "error: #{text(ref(query))} names elements in several maps: " <>
            Enum.join(names, ", ") <> "; name one with --map [ambiguous_element]\n"}
 
+      {:error, {:different_maps, from, to}} when query.across != nil ->
+        across_path(query, from, to)
+
       {:error, {:different_maps, from, to}} ->
         [a, b] = query.arg
 
@@ -668,6 +867,117 @@ defmodule SdmapCli.Query do
         {2, [],
          "error: no element #{text(unknown(query, outcomes))} in any map [unknown_element]\n"}
     end
+  end
+
+  # A path from an element of one map to one of another: the way through
+  # the contracts that meet (`SdmapCore.Query.Maps.route/4`), then the path
+  # within the last map.
+  defp across_path(q, from_map, to_map) do
+    [from_ref, to_ref] = q.arg
+    paths = q.across.paths
+
+    with {:ok, from, _found} <- resolved(q, from_map, from_ref),
+         {:ok, to, found} <- resolved(q, to_map, to_ref),
+         impact = %{q | command: "impact", limit: @max_limit, details: false, color: "never"},
+         ways = %{
+           pairs: q.across.pairs,
+           leaves: fn map, id ->
+             case ask_map(impact, map, id) do
+               {:ok, result} -> impact_leaves(result)
+               {:error, _} -> []
+             end
+           end,
+           arrive: &arrive(q, &1, to.id, paths[to_map], found)
+         },
+         {:ok, route} <- Maps.route({from_map, from.id}, to_map, ways) do
+      # The path within each map that the flow crosses, from where it
+      # enters to the contract it leaves through.
+      entries = [from.id | Enum.map(route.crossings, & &1.step.id)]
+
+      hops =
+        for {c, entry} <- Enum.zip(route.crossings, entries) do
+          {:ok, found} = q.across.open.(c.map, paths[c.map])
+          {c, found, arrive(q, entry, c.id, paths[c.map], found)}
+        end
+
+      {0, across_path_out(q, hops, {to_map, found, route.answer}), []}
+    else
+      {:error, :cut} ->
+        {2, [],
+         "error: no way from #{from_map} into #{to_map} within 16 maps (cut: more maps) [no_path]\n"}
+
+      {:error, :no_way} ->
+        {2, [],
+         "error: no flow leads from #{text(from_ref)} in #{from_map} to #{text(to_ref)} in #{to_map} [no_path]\n"}
+
+      {:error, reason} ->
+        {2, [], error_text(q, reason)}
+    end
+  end
+
+  defp across_path_out(%{format: "json"} = q, hops, {to_map, found, answer}) do
+    crossings =
+      for {c, hop_found, segment} <- hops do
+        hop_q = %{q | config: q.across.paths[c.map]}
+        path = if segment, do: json_doc(hop_q, hop_found.map, [segment], 1, false)["results"]
+        Map.put(crossing_json(c), "path", path)
+      end
+
+    %{q | config: q.across.paths[to_map]}
+    |> json_doc(found.map, [answer], 1, false)
+    |> Map.put("crossings", crossings)
+    |> encode()
+  end
+
+  defp across_path_out(q, hops, {to_map, found, answer}) do
+    for {c, hop_found, segment} <- hops do
+      hop_q = %{q | config: q.across.paths[c.map]}
+      within = if segment, do: render("text", hop_q, hop_found.map, [segment], 1, false), else: ""
+      [grouped(c.map, within), crossing_line(c.step)]
+    end ++
+      [
+        grouped(
+          to_map,
+          render("text", %{q | config: q.across.paths[to_map]}, found.map, [answer], 1, false)
+        )
+      ]
+  end
+
+  defp crossing_line(step) do
+    note = if step.certain, do: "", else: " (possible)"
+    "→ map #{step.map}: «#{text(step.technology)}» #{text(step.name)}#{note}\n"
+  end
+
+  defp resolved(q, map, ref) do
+    with {:ok, found} <- q.across.open.(map, q.across.paths[map]),
+         {:ok, element} <- Query.resolve(found.whole.elements, ref),
+         do: {:ok, element, found}
+  end
+
+  # The path in the last map from where the flow arrives to the target,
+  # if there is one.
+  defp arrive(q, id, to, path, found) do
+    case respond(%{q | arg: [id, to], config: path, across: nil}, found) do
+      {:ok, [%{paths: [_ | _]} = result], 1, _note} -> result
+      _ -> nil
+    end
+  end
+
+  defp crossing_json(c) do
+    s = c.step
+
+    %{
+      "map" => c.map,
+      "contract" => c.id,
+      "to" => %{
+        "map" => s.map,
+        "contract" => s.id,
+        "name" => s.name,
+        "technology" => s.technology
+      },
+      "certain" => s.certain,
+      "basis" => s.basis
+    }
   end
 
   defp ref(%{arg: [from, to]}), do: from <> " " <> to
@@ -773,6 +1083,16 @@ defmodule SdmapCli.Query do
         "the snapshot changed since, and the new map is not loaded yet (run sdmap build " <>
         "with the name of the map if it is not built) [stale_map]\n"
 
+  # A chain that ends at a contract goes on in the maps that meet it: the
+  # steps there follow, one level deeper, under a line that names the map.
+  defp respond(%{command: "chain", across: %{}} = q, found) do
+    with {:ok, items, total} <- respond(%{q | across: nil}, found),
+         {:ok, start} <- Query.resolve(found.whole.elements, q.arg) do
+      flat = q |> followed_chain(start, items) |> flatten(0)
+      {:ok, flat, total + length(flat) - length(items)}
+    end
+  end
+
   # In a view with abstractions, the chain goes from contract to contract
   # through the whole map, since the methods that hold the control flow are
   # shadowed in the view.
@@ -800,7 +1120,7 @@ defmodule SdmapCli.Query do
           lookup: lookup(found)
         })
 
-      {:ok, [result], 1}
+      {:ok, [followed(q, result, &impact_leaves/1)], 1}
     end
   end
 
@@ -840,6 +1160,10 @@ defmodule SdmapCli.Query do
   defp respond(%{command: "similar"} = q, found), do: similar(q, found)
   defp respond(%{command: "family"} = q, found), do: family(q, found)
   defp respond(q, found), do: answer(q, found.elements, found.links)
+
+  # The contracts that the effects of an impact leave the map through.
+  defp impact_leaves(result),
+    do: for(e <- result.downstream, e.link.type in ["requests", "publishes"], do: e.element.id)
 
   defp answer(%{command: "find"} = q, elements, _links) do
     page = Query.find(elements, q.arg, q.types, q.limit)
@@ -1110,6 +1434,28 @@ defmodule SdmapCli.Query do
     }
   end
 
+  defp result_json("chain", %{one_of: maps, depth: depth}),
+    do: %{"depth" => depth, "one_of" => maps}
+
+  defp result_json("chain", %{crossing: step, depth: depth}) do
+    %{
+      "depth" => depth,
+      "across" => %{
+        "map" => step.map,
+        "contract" => %{"id" => step.id, "name" => step.name, "technology" => step.technology},
+        "certain" => step.certain,
+        "basis" => step.basis,
+        "then" =>
+          case step.then do
+            %{answer: _} -> "followed"
+            :above -> "above"
+            :cut -> "cut"
+            {:error, _} -> "not_built"
+          end
+      }
+    }
+  end
+
   defp result_json("chain", step) do
     %{
       "depth" => step.depth,
@@ -1254,6 +1600,22 @@ defmodule SdmapCli.Query do
   end
 
   # One line per step, indented by depth, so that the chain reads as a tree.
+  defp result_text("chain", %{one_of: maps, depth: depth}),
+    do:
+      String.duplicate("  ", depth - 1) <>
+        "→ one of: " <> Enum.map_join(maps, " | ", &"map #{text(&1)}")
+
+  defp result_text("chain", %{crossing: step, depth: depth}) do
+    note =
+      case ImpactOutput.step_notes(step) do
+        [] -> ""
+        notes -> " (" <> Enum.join(notes, ", ") <> ")"
+      end
+
+    String.duplicate("  ", depth - 1) <>
+      "→ map #{text(step.map)}: «#{text(step.technology)}» #{text(step.name)}#{note}"
+  end
+
   defp result_text("chain", %{shown: _} = step) do
     line = [String.duplicate("  ", step.depth - 1) <> step.link.type, element_line(step.shown)]
     Enum.join(line ++ abstract_notes(step), "\t")
@@ -1387,6 +1749,7 @@ defmodule SdmapCli.Query do
   defp end_text(%{seen: true}), do: "(shown above)"
   defp end_text(%{end: "data"}), do: "(ends the chain)"
   defp end_text(%{end: "no_provider"}), do: "(no provider in the map)"
+  defp end_text(%{end: "no_provider_maps"}), do: "(no provider among the maps)"
   defp end_text(_step), do: nil
 
   defp condition_text(nil), do: "(condition unknown)"

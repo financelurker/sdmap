@@ -32,9 +32,15 @@ or a release built with `mix release` or `rebar3 release`
   "sources": [
     {"id": "maven", "type": "maven", "mode": "refreshed", "options": {"path": "."}}
   ],
-  "outputs": [{"type": "webmap"}]
+  "outputs": [{"type": "webmap"}],
+  "services": {"grpc": ["my-app"], "http": ["my-app"]}
 }
 ```
+
+`services` names under which the other applications of your system reach
+this one, so that flows go on from their maps into this one (see
+[Flows across maps](#flows-across-maps)); change it if they call it by
+another host name.
 
 Name the sources yourself with `--source TYPE:PATH`, such as
 `sdmap add --source jar:target/my-app.jar`. Paths in the configuration are
@@ -402,6 +408,39 @@ See the [CLI reference](../cli/README.md#commands).
 [`agents/`](../agents/) has an Agent Skill and an `AGENTS.md` section that
 teach coding agents to use it (Apache-2.0, so you can copy them into any
 repository).
+
+## Flows across maps
+
+When each application of a system is a map of its own, `query chain`,
+`impact` and `path` follow a flow from one map into the next: from a
+request to the map that serves it, from a message to the maps that listen
+to it.
+
+```text
+$ sdmap query impact "POST /orders/{id}/pay" --map orders
+## element
+
+- «http» POST /orders/{id}/pay
+- map: orders
+- source: app
+
+## effects
+
+- request «http» POST /payments/{id}
+  → map payments: «http» POST /payments/{id}
+    - request «http» GET /items/{id}
+      → map shipping: «http» GET /items/{id} (possible)
+        - request «http» GET /orders/{id}/state (no provider among the maps)
+- publish «kafka» orders.paid
+  → map shipping: «kafka» orders.paid (possible)
+    - request «http» GET /orders/{id}/state (no provider among the maps)
+```
+
+A request meets an operation of another map for certain when it names
+the service (the host of its URL) under which that map is reached: the
+name the application gives itself, or one of the map's `services`. Without
+a name on one side, they meet only possibly. `--no-cross` stays in one
+map. The [CLI reference](../cli/README.md#commands) has the details.
 
 ## Clean up
 

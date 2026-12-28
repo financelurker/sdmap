@@ -80,3 +80,67 @@ map:
 Analyzers of the referring project MAY use bundled elements like their own,
 for example to follow a controller's mapping into an interface of another
 module.
+
+## Contracts across maps
+
+The applications of one system each have their own map, and their flows
+continue in each other: an order service requests an operation that a
+payment service offers, or publishes on a channel that a shipping service
+listens to. Their contracts join the maps without a reference: a reader
+that has several maps follows a chain from a contract that code of one map
+leaves through (a realization link with role `out`) to the code of another
+map that the same contract leads into (role `in`), by
+[Following a chain](data-model.md#following-a-chain).
+
+### Names of the application
+
+The code of a serving side does not always name the service it is reached
+as: an application may leave its name to the deployment, or be reached
+under a name of the cluster other than the one it gives itself. A map MAY
+therefore carry `services`, the names under which the application is
+reached, by technology, as the project configuration gives them:
+
+```json
+"services": {"http": ["payments", "payments.internal"], "grpc": ["payments"]}
+```
+
+Across maps, a contract that the map offers (the target of a realization
+link with role `in`) of a technology listed there counts as offered under
+each of these names too: as if its namespace were that name, besides its
+own namespace if it has one. Within the map, `services` changes nothing.
+Names are lower case, as hosts are compared (see [`http`](technologies/http.md)).
+
+### Meeting across maps
+
+A contract that code of one map leaves through and a contract that code of
+another map is reached through **meet across maps**:
+
+- **for certain**, if they have the same contract id, both with a
+  namespace, or if they do once the offering map's `services` are read as
+  its namespace (`basis: id` and `basis: service`);
+- **possibly**, if they would be joined by a `matches` link by the rules of
+  [Matching contracts](data-model.md#matching-contracts) (with the same
+  `basis` as there), once `services` are read as above;
+- **possibly**, if they have the same technology and the same or an
+  overlapping address and one of them has namespace `null`
+  (`basis: namespace`): without a name, the reader cannot tell which
+  application a request reaches, and the same address exists in many
+  of them.
+
+Only contracts of the concepts `call` and `message` meet across maps. A
+`data` contract that two applications share is not recognized across
+maps: its namespace is the source of each map, so that equal tables of two
+applications are not taken for one. A `configuration` contract ends the
+chain as within a map.
+
+A contract may meet contracts of several other maps: an operation that two
+applications offer, or a channel that several listen to. A reader names
+every map that the chain may continue in, and does not pick one. A message
+reaches every listener; for a call, the maps are alternatives, of which the
+reader names each as possible.
+
+What meets across maps depends on which maps the reader has, so it is not
+part of a map: a map does not record the maps its contracts meet. A
+reader MAY keep what it found in an index of its own, which this
+specification does not define. A reader MAY bound how many maps one chain
+crosses, and then says where the bound cut the chain.

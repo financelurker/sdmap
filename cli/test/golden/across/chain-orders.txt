@@ -1,0 +1,15 @@
+exposes                 component  com.orders.Api                    Api                     718d16d8764a  (pay(Long))
+  requests              operation  http payments POST /payments/{}   POST /payments/{id}     4635a19c1a1b  always
+    → map payments: «http» POST /payments/{id}
+      exposes           component  com.payments.Api                  Api                     acaca2a65ad7  (pay(Long))
+        requests        operation  http stock GET /items/{}          GET /items/{id}         8eb5d3154c1d  always
+          → one of: map shipping | map warehouse
+          → map shipping: «http» GET /items/{id} (possible)
+            exposes     component  com.shipping.Api                  Api                     c22a5abe2b94  (item(Long))
+              requests  operation  http orders GET /orders/{}/state  GET /orders/{id}/state  713c3e0b19f4  always  (no provider among the maps)
+          → map warehouse: «http» GET /items/{id} (possible)
+            exposes     component  com.warehouse.Api                 Api                     04bc93ede0aa  (item(Long))
+  publishes             channel    kafka - orders.paid               orders.paid             b7eb5309df29  always
+    → map shipping: «kafka» orders.paid (possible)
+      listens           component  com.shipping.Listener             Listener                4e338d022a69  (on(String))
+        requests        operation  http orders GET /orders/{}/state  GET /orders/{id}/state  713c3e0b19f4  always  (no provider among the maps)

@@ -1,0 +1,16 @@
+## element
+
+- «http» POST /orders/{id}/pay
+- map: orders
+- source: app
+
+## effects
+
+- request «http» POST /payments/{id}
+  → map payments: «http» POST /payments/{id}
+    - request «http» GET /items/{id}
+      → map shipping: «http» GET /items/{id} (possible)
+        - request «http» GET /orders/{id}/state (no provider among the maps)
+- publish «kafka» orders.paid
+  → map shipping: «kafka» orders.paid (possible)
+    - request «http» GET /orders/{id}/state (no provider among the maps)

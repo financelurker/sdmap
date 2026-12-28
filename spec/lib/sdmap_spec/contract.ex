@@ -176,6 +176,17 @@ defmodule SdmapSpec.Contract do
   def open_namespace?(technology), do: technology == "grpc"
 
   @doc """
+  The technologies whose namespace is the service that serves a contract,
+  so that the `services` of a map can name it (see "Contracts across
+  maps").
+
+      iex> SdmapSpec.Contract.service_technologies()
+      ["grpc", "http"]
+  """
+  @spec service_technologies() :: [String.t()]
+  def service_technologies, do: ["grpc", "http"]
+
+  @doc """
   The canonical address of an HTTP operation (technology `http`): the
   method in upper case, a space, and the canonical path.
 
