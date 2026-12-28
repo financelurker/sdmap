@@ -780,10 +780,12 @@ test.describe("sample-app activities", () => {
     await page.locator(find + " > text.act-text").filter({ hasText: /^Optional$/ }).first().click();
     await settle(page);
     await expect(page.locator("#uml-panel h2")).toHaveText("result");
-    expect(await texts(page, "#uml-panel h3")).toEqual(["Belongs to", "Type", "Used in (4)"]);
-    // Only signatures that pass an Owner on, not every use of the class.
+    expect(await texts(page, "#uml-panel h3")).toEqual(["Belongs to", "Type", "Used in (7)"]);
+    // Only signatures whose data structure has an Owner, as that of a bean that
+    // holds some, not every use of the class.
     expect(await texts(page, "#uml-panel h3.flow-used + ul li")).toEqual([
-      "findAll(): List<Owner>", "list(): List<Owner>", "all(): List<Owner>", "findById(id: long): Optional<Owner>"
+      "OwnerApi(service: OwnerService)", "findAll(): List<Owner>", "list(): List<Owner>", "all(): List<Owner>",
+      "OwnerService(repository: OwnerRepository)", "findById(id: long): Optional<Owner>", "OwnerController(service: OwnerService)"
     ]);
     expect(await texts(page, "#uml-panel h3 + p a")).toContain("Owner");
     await expect(page.locator("#uml-panel .pin-type")).toHaveCount(0);

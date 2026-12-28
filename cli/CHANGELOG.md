@@ -436,6 +436,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sdmap diagram` shows the fields of a bean's class in its box, and
+  `sdmap diagram structure` takes a class that a bean represents. Before, it
+  said that such a class "takes and gives no class of the map".
 - Queries and diagrams show a listener with a condition
   (`@EventListener(condition = …)`) and what it does as `(possible)`, and
   `query chain` marks every listener that may not receive the message.

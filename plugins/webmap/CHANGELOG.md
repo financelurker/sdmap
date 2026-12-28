@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The box of a bean in a class diagram shows the fields of its class and what
+  they refer to. Before, it was empty.
 - The links of an element say `(possible)` where what they stand for may run
   or not (`runs: possible`), as `writes (possible)`.
 

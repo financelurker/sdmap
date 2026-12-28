@@ -51,7 +51,7 @@ defmodule SdmapWebmap.StructuresTest do
     resolve = Structure.resolver(elements, links)
 
     parts =
-      for %{type: t} = e when t in ["unit", "data_type"] <- elements,
+      for %{type: t} = e when t in ["unit", "data_type", "component"] <- elements,
           into: %{},
           do: {e.id, Structure.part(e, resolve)}
 
@@ -151,6 +151,16 @@ defmodule SdmapWebmap.StructuresTest do
 
       assert pool |> Map.values() |> Enum.map(&Enum.at(&1, 1)) |> Enum.sort() == names
     end
+  end
+
+  test "a bean's box has the fields of its class, and leads to their classes" do
+    cart = class("Cart", [{"lines", "Line"}])
+    bean = %{element("component", "Cart", %{}) | id: "id bean"}
+    env = env([cart, bean, class("Line", [])], [Link.new("represents", bean.id, cart.id)])
+    {structures, pool, _files} = written(["Cart"], env)
+
+    assert structures[1] == ["Cart", 1]
+    assert %{1 => [_, "Cart", ["~lines: Line"], 1, [[2 | _]]], 2 => [_, "Line", [], 2, []]} = pool
   end
 
   test "a data model names its lines; a projection and a table that is not shown have their own boxes" do

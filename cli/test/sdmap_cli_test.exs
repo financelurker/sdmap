@@ -1463,6 +1463,14 @@ defmodule SdmapCliTest do
     assert {0, owner, ""} = run(["diagram", "structure", "Owner", "--config", config])
     assert owner =~ ~s(classDiagram\n  direction TB\n  class s0["Owner"] {\n    <<record>>\n)
 
+    # A bean has the fields of its class, from the index and from the map alike.
+    assert {0, service, ""} = run(["diagram", "structure", "OwnerService", "--config", config])
+    assert service =~ ~s(class s0["OwnerService"] {\n    -repository : OwnerRepository\n)
+    assert service =~ ~s(  s0 --> "1" s1 : repository\n  s1 --> "0..*" s2 : owners\n)
+
+    assert {0, ^service, ""} =
+             run(["diagram", "structure", "OwnerService", "--no-cache", "--config", config])
+
     assert {2, "", "error: no method, class or data type \"nope\" in the map [unknown_element]\n"} =
              run(["diagram", "structure", "nope", "--config", config])
 

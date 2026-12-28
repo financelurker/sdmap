@@ -100,6 +100,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The box of a bean in a class diagram (`SdmapUml.Structure`) has the fields of
+  the classes that it represents, and their references. Before, it had none.
+  A resolver answers `{:represents, id}` for it.
 - `SdmapUml.Sequence` puts a constructor where the code creates the object,
   not behind the calls that follow it.
 - `SdmapUml.Cleanups`: a `close()` that fails after an exception has a way of
