@@ -17,6 +17,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `db.update(paid ? a : b)`, as an `alt one of 2 texts` with what each does.
   Before, they showed all of it in a row. Queries say of each effect that it
   happens `with some of its texts`.
+- `sdmap query path` finds a way that leaves the map and comes back into
+  it through other maps, where the map has none of its own. `--from-map`
+  and `--to-map` name the map of `FROM` and of `TO` where several maps
+  have them. A `FROM` that is itself a request or message going to
+  another map goes on where it is met. In a map the flow only passes, the
+  path ends at `← leaves the map` instead of `← target`.
 - Queries and diagrams mark a table that only SQL in the code names and nothing in the map defines:
   `invoice (known only from SQL)`.
 - `sdmap query chain`, `impact` and `path` follow a flow into the other
@@ -82,6 +88,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   round the call or at the step.
 
 ### Changed
+- `sdmap diagram` reports an element that names several elements as
+  `query` does, with a line for each and `[ambiguous_element]`.
+- With several maps, `query` and `diagram` say why each map fails, not
+  only the first.
+- `sdmap help --help` prints the help of `help` instead of an error.
+- The help of `query` no longer says that a question does not follow a
+  flow into another map.
 
 - `sdmap server` keeps all maps of the user in memory, or those of
   `--map NAME` (repeatable): one server for the user, started and asked from

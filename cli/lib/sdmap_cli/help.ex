@@ -209,8 +209,10 @@ defmodule SdmapCli.Help do
         "It asks all maps (`sdmap ls` lists them), wherever it runs; `--map` names those " <>
           "to ask. With several maps, a list shows the results of each under its name, and " <>
           "`--limit` holds for each; a question about an element is answered by the one map " <>
-          "that has it, and fails if several have it. A question does not follow a flow into " <>
-          "another map yet. Maps that are not built are skipped."
+          "that has it, and fails if several have it; for `path`, `--from-map` and " <>
+          "`--to-map` name the maps of its two elements. `chain`, `impact` and `path` follow " <>
+          "a flow into the other maps where a contract it leaves through is offered " <>
+          "(`--no-cross` stays in one map). Maps that are not built are skipped."
       ],
       table:
         {"Queries",
@@ -279,7 +281,10 @@ defmodule SdmapCli.Help do
         {"--no-cross",
          "`chain`, `impact`, `path`: stay in the map of `ELEMENT`; without it, a flow goes " <>
            "on in the other maps where a contract it leaves through is offered, under " <>
-           "`→ map NAME`, and `path` finds a way into another map"},
+           "`→ map NAME`, and `path` finds a way into another map, or out of its map and back"},
+        {"--from-map NAME",
+         "`path`: look for `FROM` in this map only, where several maps have it"},
+        {"--to-map NAME", "`path`: look for `TO` in this map only, where several maps have it"},
         {"--view NAME",
          "The view of the map, as in the web map, such as `augmented` or `code` " <>
            "(default: the first view); only public and protected code is shown; not for `views`, " <>

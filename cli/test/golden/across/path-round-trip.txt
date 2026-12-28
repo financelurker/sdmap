@@ -1,0 +1,14 @@
+orders
+  path	http POST /orders/{id}/pay → http POST /payments/{id}
+    requests http POST /payments/{id}	via Client.pay	(condition unknown)	← leaves the map
+  # 0 decisions must hold, 0 loops, 0 effects on the way
+→ map payments: «http» POST /payments/{id}
+payments
+  path	http POST /payments/{id} → kafka payments.done
+    publishes kafka payments.done	via Work.run	← leaves the map
+  # 0 decisions must hold, 0 loops, 0 effects on the way
+→ map orders: «kafka» payments.done (possible)
+orders
+  path	kafka payments.done → kafka payments.done
+    kafka payments.done	← target
+  # 0 decisions must hold, 0 loops, 0 effects on the way

@@ -361,6 +361,8 @@ defmodule SdmapCli do
   defp help_request(["help"]), do: {:help, :overview}
   defp help_request([flag | _]) when flag in @help_flags, do: {:help, :overview}
 
+  defp help_request(["help", flag]) when flag in @help_flags, do: {:help, "help"}
+
   defp help_request(["help", command]) do
     if Help.command?(command),
       do: {:help, command},

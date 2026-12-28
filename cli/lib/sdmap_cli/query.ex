@@ -123,7 +123,9 @@ defmodule SdmapCli.Query do
       view: :string,
       color: :string,
       details: :boolean,
-      no_cross: :boolean
+      no_cross: :boolean,
+      from_map: :string,
+      to_map: :string
     ]
 
   @doc """
@@ -156,7 +158,9 @@ defmodule SdmapCli.Query do
          color: color,
          details: Keyword.get(opts, :details, false),
          config: opts[:config],
-         maps: opts |> Keyword.get_values(:map) |> Enum.uniq(),
+         maps: maps(opts),
+         from_map: opts[:from_map],
+         to_map: opts[:to_map],
          cross: not Keyword.get(opts, :no_cross, false),
          across: nil
        }}
@@ -178,6 +182,15 @@ defmodule SdmapCli.Query do
   def with_color(args, query), do: {args, query}
 
   @deep ["chain", "path"]
+
+  # The maps of --map; with --from-map or --to-map, those maps too, so
+  # that the elements of path are looked for there.
+  defp maps(opts) do
+    case Keyword.get_values(opts, :map) do
+      [] -> []
+      names -> Enum.uniq(names ++ Enum.reject([opts[:from_map], opts[:to_map]], &is_nil/1))
+    end
+  end
 
   defp max_depth(c) when c in @deep, do: @max_chain_depth
   defp max_depth(_command), do: @max_depth
@@ -258,8 +271,13 @@ defmodule SdmapCli.Query do
     "complete" => [:type, :direction, :depth, :technology, :exported, :color, :details, :no_cross]
   }
 
+  # The options of path alone.
+  @path_only [:from_map, :to_map]
+
   defp allowed(command, opts) do
-    case Enum.find(@only[command], &Keyword.has_key?(opts, &1)) do
+    not_here = if command == "path", do: @only[command], else: @only[command] ++ @path_only
+
+    case Enum.find(not_here, &Keyword.has_key?(opts, &1)) do
       nil ->
         :ok
 
@@ -433,8 +451,9 @@ defmodule SdmapCli.Query do
   defp answer_with(query, found) do
     case outcome(query, found) do
       {:ok, query, results, total, note} ->
-        {0, render(query.format, query, found.map, results, total, found.stale),
-         [stale_warning(found.stale), note]}
+        round_trip(query, results) ||
+          {0, render(query.format, query, found.map, results, total, found.stale),
+           [stale_warning(found.stale), note]}
 
       {:error, reason} ->
         {2, [], error_text(query, reason)}
@@ -464,7 +483,14 @@ defmodule SdmapCli.Query do
   defp error_text(_query, {:not_found, ref}),
     do: "error: no element #{text(ref)} in the map [unknown_element]\n"
 
-  defp error_text(_query, {:ambiguous, ref, candidates}),
+  defp error_text(_query, {:ambiguous, ref, candidates}), do: ambiguous_text(ref, candidates)
+
+  @doc """
+  The error for a reference that names several elements of one map, with
+  a line for each, as `query` and `diagram` report it.
+  """
+  @spec ambiguous_text(String.t(), [Element.t()]) :: String.t()
+  def ambiguous_text(ref, candidates),
     do:
       "error: #{text(ref)} names several elements; use TYPE:NAME, TYPE:KEY or an id [ambiguous_element]\n" <>
         Enum.map_join(candidates, "", &("  " <> element_line(&1) <> "\n"))
@@ -476,14 +502,39 @@ defmodule SdmapCli.Query do
   """
   @spec targets(map()) ::
           {:ok, [{String.t() | nil, Path.t()}]} | {:error, SdmapSdk.Diagnostic.t() | String.t()}
-  def targets(%{config: config, maps: []}) when is_binary(config),
-    do: {:ok, [{nil, Path.expand(config)}]}
+  def targets(%{config: config} = query) when is_binary(config) do
+    cond do
+      ends(query) != [] ->
+        {:error, "--config names the map itself; leave out --from-map and --to-map"}
 
-  def targets(%{config: config}) when is_binary(config),
-    do: {:error, "--config names the map itself; leave out --map"}
+      query.maps != [] ->
+        {:error, "--config names the map itself; leave out --map"}
 
-  def targets(%{maps: []}), do: SdmapCli.Project.all()
+      true ->
+        {:ok, [{nil, Path.expand(config)}]}
+    end
+  end
+
+  def targets(%{maps: []} = query) do
+    with {:ok, _} <- named_ends(query), do: SdmapCli.Project.all()
+  end
+
   def targets(%{maps: names}), do: SdmapCli.Project.named(names)
+
+  # The maps of --from-map and --to-map must exist, even when all maps are
+  # asked.
+  defp named_ends(query) do
+    case ends(query) do
+      [] -> {:ok, []}
+      names -> SdmapCli.Project.named(names)
+    end
+  end
+
+  defp ends(query),
+    do:
+      [Map.get(query, :from_map), Map.get(query, :to_map)]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.uniq()
 
   # The queries that list what each map has; the others start from an
   # element (`find` searches, so it lists).
@@ -786,7 +837,8 @@ defmodule SdmapCli.Query do
               {:ok,
                %{
                  out: map_answer(q, found, results, total),
-                 err: [stale_warning(found.stale), note]
+                 err: [stale_warning(found.stale), note],
+                 no_path: no_path?(q, results)
                }}
 
             {:error, reason} ->
@@ -867,10 +919,9 @@ defmodule SdmapCli.Query do
   end
 
   defp picked(query, outcomes) do
-    case Maps.pick(outcomes) do
+    case Maps.pick(outcomes, from: Map.get(query, :from_map), to: Map.get(query, :to_map)) do
       {:ok, name, a} ->
-        out = if query.format == "json", do: encode(a.out), else: grouped(name, a.out)
-        {0, out, a.err}
+        picked_answer(query, name, a)
 
       {:error, {:several, names}} ->
         {2, [],
@@ -887,14 +938,63 @@ defmodule SdmapCli.Query do
          "error: #{text(a)} is in the map #{from} and #{text(b)} in the map #{to}; " <>
            "query path does not cross maps yet [different_maps]\n"}
 
-      {:error, {name, reason}} ->
-        {2, [], prefixed(name, failure_text(query, reason))}
+      # Each map that fails says why, not only the first.
+      {:error, {_name, _reason}} ->
+        {2, [],
+         for(
+           {name, reason} <- failures(outcomes),
+           do: prefixed(name, failure_text(query, reason))
+         )}
 
       {:error, :not_found} ->
         {2, [],
          "error: no element #{text(unknown(query, outcomes))} in any map [unknown_element]\n"}
     end
   end
+
+  defp failures(outcomes) do
+    for {name, outcome} <- outcomes,
+        reason = failure(outcome),
+        do: {name, reason}
+  end
+
+  defp failure({:error, {:not_found, _}, _known}), do: nil
+  defp failure({:error, {:not_found, _}}), do: nil
+  defp failure({:error, reason, _known}), do: reason
+  defp failure({:error, reason}), do: reason
+  defp failure(_outcome), do: nil
+
+  # A map without a path of its own may have one that leaves it and comes
+  # back.
+  defp picked_answer(query, name, %{no_path: true} = a) when query.across != nil do
+    case across_path(query, name, name) do
+      {0, _out, _err} = answer -> answer
+      _ -> picked_answer(%{query | across: nil}, name, a)
+    end
+  end
+
+  defp picked_answer(query, name, a) do
+    out = if query.format == "json", do: encode(a.out), else: grouped(name, a.out)
+    {0, out, a.err}
+  end
+
+  defp no_path?(%{command: "path"}, [%{paths: []}]), do: true
+  defp no_path?(_query, _results), do: false
+
+  # A path within one map that leaves it and comes back: the way through
+  # the other maps (`across_path/3` from the map into itself), if the map
+  # has none of its own. `nil` keeps the answer of the map.
+  defp round_trip(%{command: "path", across: %{} = across} = q, results) do
+    with true <- no_path?(q, results),
+         name when name != nil <- across.names[Path.expand(q.config)],
+         {0, _out, _err} = answer <- across_path(q, name, name) do
+      answer
+    else
+      _ -> nil
+    end
+  end
+
+  defp round_trip(_query, _results), do: nil
 
   # A path from an element of one map to one of another: the way through
   # the contracts that meet (`SdmapCore.Query.Maps.route/4`), then the path
@@ -909,9 +1009,13 @@ defmodule SdmapCli.Query do
          ways = %{
            pairs: q.across.pairs,
            leaves: fn map, id ->
+             # A start that is itself a contract the flow leaves through,
+             # such as a request, goes on where it is met.
+             own = if {map, id} == {from_map, from.id}, do: own_leave(q, map, id), else: []
+
              case ask_map(impact, map, id) do
-               {:ok, result} -> impact_leaves(result)
-               {:error, _} -> []
+               {:ok, result} -> own ++ impact_leaves(result)
+               {:error, _} -> own
              end
            end,
            arrive: &arrive(q, &1, to.id, paths[to_map], found)
@@ -924,7 +1028,8 @@ defmodule SdmapCli.Query do
       hops =
         for {c, entry} <- Enum.zip(route.crossings, entries) do
           {:ok, found} = q.across.open.(c.map, paths[c.map])
-          {c, found, arrive(q, entry, c.id, paths[c.map], found)}
+          segment = arrive(q, entry, c.id, paths[c.map], found)
+          {c, found, segment && Map.put(segment, :mark, "← leaves the map")}
         end
 
       {0, across_path_out(q, hops, {to_map, found, route.answer}), []}
@@ -969,6 +1074,9 @@ defmodule SdmapCli.Query do
         )
       ]
   end
+
+  defp own_leave(q, map, id),
+    do: if(Map.has_key?(q.across.pairs, {map, id}), do: [id], else: [])
 
   defp crossing_line(step) do
     note = if step.certain, do: "", else: " (possible)"

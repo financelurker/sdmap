@@ -49,7 +49,7 @@ _SDMAP_ADD_OPTIONS="--name --source --help"
 _SDMAP_DIAGRAM_OPTIONS="--map --config --verbose --no-cache --depth --view --structures --similar --no-cross --help"
 
 # The options of query (each subcommand takes a part of them).
-_SDMAP_QUERY_OPTIONS="--map --config --format --view --limit --type --technology --exported --direction --depth --color --details --no-cross --help"
+_SDMAP_QUERY_OPTIONS="--map --config --format --view --limit --type --technology --exported --direction --depth --color --details --no-cross --from-map --to-map --help"
 
 # The options of diagnose map.
 _SDMAP_SERVER_OPTIONS="--config --map --idle-timeout --max-memory --help"
@@ -235,7 +235,7 @@ _sdmap_served() {
 }
 
 # The options that take a value, of any command.
-_SDMAP_VALUE_OPTIONS=" --map --config --depth --output --seed --steps --slowdown --browser --format --view --limit --type --technology --direction --color --idle-timeout --max-memory "
+_SDMAP_VALUE_OPTIONS=" --map --from-map --to-map --config --depth --output --seed --steps --slowdown --browser --format --view --limit --type --technology --direction --color --idle-timeout --max-memory "
 
 # Splits $1, the command line up to the cursor, into words as the shell
 # would: _SDMAP_WORDS gets them without quotes and escapes, _SDMAP_RAW as
@@ -379,7 +379,7 @@ _sdmap_complete_element() {
       case "$word" in
         --config) config="${_SDMAP_WORDS[k + 1]}" ;;
         --view) view="${_SDMAP_WORDS[k + 1]}" ;;
-        --map) maps+=("${_SDMAP_WORDS[k + 1]}") ;;
+        --map | --from-map | --to-map) maps+=("${_SDMAP_WORDS[k + 1]}") ;;
       esac
       k=$((k + 1))
     elif [[ "$word" != -* ]]; then
@@ -429,7 +429,7 @@ _sdmap_complete() {
   # value of --config.
   for ((i = 1; i < COMP_CWORD; i++)); do
     case "${COMP_WORDS[i]}" in
-      --map | --config | --depth | --output | --seed | --steps | --slowdown | --browser | --format | --view | --limit | --type | --technology | --direction | --color | --idle-timeout | --max-memory) i=$((i + 1)) ;;
+      --map | --from-map | --to-map | --config | --depth | --output | --seed | --steps | --slowdown | --browser | --format | --view | --limit | --type | --technology | --direction | --color | --idle-timeout | --max-memory) i=$((i + 1)) ;;
       -*) ;;
       *) command="${COMP_WORDS[i]}"; break ;;
     esac
@@ -439,7 +439,7 @@ _sdmap_complete() {
     # Configuration files, and folders to descend into.
     compopt -o filenames 2>/dev/null
     mapfile -t COMPREPLY < <(compgen -f -X '!*.json' -- "$cur"; compgen -d -- "$cur")
-  elif [ "$prev" = --map ]; then
+  elif [[ "$prev" == --map || "$prev" == --from-map || "$prev" == --to-map ]]; then
     mapfile -t COMPREPLY < <(compgen -W "$(_sdmap_dirs && _sdmap_projects | cut -f1)" -- "$cur")
   elif [ "$prev" = --browser ]; then
     compopt -o filenames 2>/dev/null
@@ -526,7 +526,7 @@ _sdmap_complete() {
     # The subcommand, once; then its argument, which is not completed.
     for ((j = i + 1; j < COMP_CWORD; j++)); do
       case "${COMP_WORDS[j]}" in
-        --map | --config | --format | --view | --limit | --type | --technology | --direction | --depth | --color) j=$((j + 1)) ;;
+        --map | --from-map | --to-map | --config | --format | --view | --limit | --type | --technology | --direction | --depth | --color) j=$((j + 1)) ;;
         -*) ;;
         *) return ;;
       esac

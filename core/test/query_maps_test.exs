@@ -30,6 +30,22 @@ defmodule SdmapCore.Query.MapsTest do
     assert Maps.pick([a, b, c]) == {:error, {"a", {:no_path, 1}}}
   end
 
+  test "from and to: what another map knows of an element counts as not known" do
+    # Both maps know both elements of path.
+    a = {"a", {:ok, 1}}
+    b = {"b", {:error, {:no_path, 2}, [true, true]}}
+
+    assert Maps.pick([a, b], from: "a", to: "b") == {:error, {:different_maps, "a", "b"}}
+    assert Maps.pick([a, b], from: "b", to: "a") == {:error, {:different_maps, "b", "a"}}
+    assert Maps.pick([a, b], from: "a", to: "a") == {:ok, "a", 1}
+    assert Maps.pick([a, b], from: "b", to: "b") == {:error, {"b", {:no_path, 2}}}
+    assert Maps.pick([a, b], to: "b") == {:error, {"b", {:no_path, 2}}}
+
+    # A map not named knows nothing: the other one answers.
+    assert Maps.pick([a, {"c", {:ok, 3}}], from: "c") == {:ok, "c", 3}
+    assert Maps.pick([a, b], from: "c") == {:error, :not_found}
+  end
+
   test "otherwise the first reason other than not found, with its map, or not found" do
     assert Maps.pick([{"a", {:error, @not_found}}, {"b", {:error, {:ambiguous, 2}}}]) ==
              {:error, {"b", {:ambiguous, 2}}}
@@ -48,7 +64,11 @@ defmodule SdmapCore.Query.MapsTest do
     counts =
       for n <- [500, 1000] do
         maps = outcomes.(n)
-        SdmapTest.CallCount.total([Maps], fn -> Maps.pick(maps) end)
+
+        SdmapTest.CallCount.total([Maps], fn ->
+          Maps.pick(maps)
+          Maps.pick(maps, from: "m1", to: "m2")
+        end)
       end
 
     [small, large] = counts

@@ -250,7 +250,12 @@ among the maps)` a contract no map offers. Written tables say `(other
 maps not checked)`: data shared between applications is not followed.
 If the two elements of `path` lie in two maps, it finds the way between
 them: the path within each map, from where the flow enters to the
-contract it leaves through. `--no-cross` stays in the map of the element.
+contract it leaves through (`← leaves the map`). If both lie in one map
+and no way leads there within it, `path` looks for one that leaves the
+map and comes back. Where several maps have an element, `--from-map` and
+`--to-map` name the map of `FROM` and of `TO`. A `FROM` that is itself
+a contract the flow leaves through, such as a request, goes on where it
+is met. `--no-cross` stays in the map of the element.
 The pairs of contracts are kept in `across.bin` in the cache folder;
 `run`, `build` and `clean` renew it, and a query checks that it fits the
 maps it was found for.

@@ -1,7 +1,7 @@
 orders
   path	http POST /orders/{id}/pay → kafka orders.paid
     requests http POST /payments/{id}	via Client.pay	(condition unknown)
-    publishes kafka orders.paid	via Work.run	← target
+    publishes kafka orders.paid	via Work.run	← leaves the map
   # 0 decisions must hold, 0 loops, 1 effect on the way
 → map shipping: «kafka» orders.paid (possible)
 shipping
