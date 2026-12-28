@@ -49,7 +49,7 @@ _SDMAP_ADD_OPTIONS="--name --source --help"
 _SDMAP_DIAGRAM_OPTIONS="--map --config --verbose --no-cache --depth --view --structures --similar --help"
 
 # The options of query (each subcommand takes a part of them).
-_SDMAP_QUERY_OPTIONS="--map --config --format --view --limit --type --technology --exported --direction --depth --color --details --help"
+_SDMAP_QUERY_OPTIONS="--map --config --format --view --limit --type --technology --exported --direction --depth --color --details --no-cross --help"
 
 # The options of diagnose map.
 _SDMAP_SERVER_OPTIONS="--config --map --idle-timeout --max-memory --help"

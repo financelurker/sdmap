@@ -694,7 +694,10 @@ defmodule SdmapCli do
       name -> IO.write(:stderr, SdmapCli.Server.notify("forget", name))
     end
 
-    finish(SdmapCore.clean(config_path(opts)), fn report ->
+    cleaned = SdmapCore.clean(config_path(opts))
+    if opts[:map], do: SdmapCli.Across.ensure(plugins())
+
+    finish(cleaned, fn report ->
       if report.removed == [],
         do: "nothing to remove",
         else: "removed " <> Enum.join(report.removed, ", ")
@@ -708,6 +711,10 @@ defmodule SdmapCli do
   defp update_server(2, _opts), do: 2
 
   defp update_server(code, opts) do
+    # The contracts that meet across the user's maps, paired again now
+    # rather than by the next question.
+    if opts[:map], do: SdmapCli.Across.ensure(plugins())
+
     case SdmapCli.Server.replace_outdated(server_of(opts), plugins()) do
       :replaced ->
         IO.puts(:stderr, "note: the server now runs this version of SDMap")

@@ -1,0 +1,312 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapCliAcrossTest do
+  # Changes the environment of the VM.
+  use ExUnit.Case, async: false
+
+  import ExUnit.CaptureIO
+
+  @moduletag :tmp_dir
+  @moduletag timeout: 300_000
+
+  @spring "org.springframework"
+  @variables ~w(HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_RUNTIME_DIR)
+  @golden Path.expand("golden/across", __DIR__)
+
+  setup do
+    saved = Map.new(@variables, &{&1, System.get_env(&1)})
+
+    on_exit(fn ->
+      for {name, value} <- saved,
+          do: if(value, do: System.put_env(name, value), else: System.delete_env(name))
+    end)
+  end
+
+  # Three applications of one system: orders pays at payments over HTTP
+  # and tells shipping by a message; payments asks the stock, which two
+  # applications serve; shipping asks orders back.
+  @apps %{
+    "orders" => %{
+      client: {"payments", ~s|PostExchange("/payments/{id}")|, "void", "pay"},
+      publishes: "orders.paid",
+      listens: nil,
+      endpoint: {"/orders", ~s|PostMapping("/{id}/pay")|, "pay"},
+      services: nil
+    },
+    "payments" => %{
+      client: {"stock", ~s|GetExchange("/items/{id}")|, "Object", "item"},
+      publishes: nil,
+      listens: nil,
+      endpoint: {"/payments", ~s|PostMapping("/{id}")|, "pay"},
+      services: %{"http" => ["payments"]}
+    },
+    "shipping" => %{
+      client: {"orders", ~s|GetExchange("/orders/{id}/state")|, "Object", "state"},
+      publishes: nil,
+      listens: "orders.paid",
+      endpoint: {"/items", ~s|GetMapping("/{id}")|, "item"},
+      services: nil
+    },
+    "warehouse" => %{
+      client: nil,
+      publishes: nil,
+      listens: nil,
+      endpoint: {"/items", ~s|GetMapping("/{id}")|, "item"},
+      services: nil
+    }
+  }
+
+  defp frameworks do
+    annotation = fn class, members ->
+      name = class |> String.split(".") |> List.last()
+
+      {class,
+       "import java.lang.annotation.*; @Retention(RetentionPolicy.RUNTIME) " <>
+         "public @interface #{name} { #{members} }"}
+    end
+
+    [
+      annotation.("#{@spring}.stereotype.Service", ""),
+      annotation.("#{@spring}.web.bind.annotation.RestController", ""),
+      annotation.(
+        "#{@spring}.web.service.annotation.HttpExchange",
+        ~s|String value() default ""; String url() default "";|
+      ),
+      annotation.("#{@spring}.kafka.annotation.KafkaListener", ~s|String[] topics() default {};|),
+      {"#{@spring}.kafka.core.KafkaTemplate",
+       "public class KafkaTemplate<K, V> { public Object send(String t, V v) { return null; } }"}
+    ] ++
+      for(
+        name <- ~w(RequestMapping GetMapping PostMapping PathVariable),
+        do:
+          annotation.("#{@spring}.web.bind.annotation.#{name}", ~s|String[] value() default {};|)
+      ) ++
+      for(
+        name <- ~w(GetExchange PostExchange),
+        do:
+          annotation.("#{@spring}.web.service.annotation.#{name}", ~s|String value() default "";|)
+      )
+  end
+
+  defp sources(map, app) do
+    p = "com.#{map}"
+    path = "@#{@spring}.web.bind.annotation.PathVariable(\"id\") Long id"
+
+    client =
+      case app.client do
+        nil ->
+          []
+
+        {host, exchange, type, verb} ->
+          [
+            {"#{p}.Client",
+             ~s"""
+             @#{@spring}.web.service.annotation.HttpExchange(url = "http://#{host}")
+             public interface Client {
+               @#{@spring}.web.service.annotation.#{exchange} #{type} #{verb}(#{path});
+             }
+             """}
+          ]
+      end
+
+    {base, mapping, method} = app.endpoint
+
+    calls =
+      Enum.join(
+        [
+          if(app.client, do: "client.#{elem(app.client, 3)}(id);"),
+          if(app.publishes, do: ~s|kafka.send("#{app.publishes}", "" + id);|)
+        ]
+        |> Enum.reject(&is_nil/1),
+        " "
+      )
+
+    fields =
+      if(app.client, do: "Client client; ", else: "") <>
+        if(app.publishes,
+          do: "#{@spring}.kafka.core.KafkaTemplate<String, String> kafka; ",
+          else: ""
+        )
+
+    listener =
+      case app.listens do
+        nil ->
+          []
+
+        topic ->
+          [
+            {"#{p}.Listener",
+             ~s"""
+             @#{@spring}.stereotype.Service public class Listener {
+               Work work;
+               @#{@spring}.kafka.annotation.KafkaListener(topics = "#{topic}")
+               public void on(String m) { work.run(Long.valueOf(m)); }
+             }
+             """}
+          ]
+      end
+
+    client ++
+      listener ++
+      [
+        {"#{p}.Work",
+         "@#{@spring}.stereotype.Service public class Work { #{fields}public void run(Long id) { #{calls} } }"},
+        {"#{p}.Api",
+         ~s"""
+         import #{@spring}.web.bind.annotation.*;
+         @RestController @RequestMapping("#{base}") public class Api {
+           Work work;
+           @#{mapping} public void #{method}(#{path}) { work.run(id); }
+         }
+         """}
+      ]
+  end
+
+  defp add_maps(dir) do
+    home = Path.join(dir, "home")
+    for name <- @variables, do: System.delete_env(name)
+    System.put_env("HOME", home)
+    config_dir = Path.join(home, ".config/sdmap")
+    File.mkdir_p!(Path.join(config_dir, "projects"))
+
+    for {map, app} <- @apps do
+      root = Path.join(dir, map)
+
+      files =
+        for {class, code} <- frameworks() ++ sources(map, app) do
+          path = Path.join([root, "src", String.replace(class, ".", "/") <> ".java"])
+          File.mkdir_p!(Path.dirname(path))
+          [_, package] = Regex.run(~r/^(.*)\.[^.]+$/, class)
+          File.write!(path, "package #{package};\n#{code}\n")
+          path
+        end
+
+      classes = Path.join(root, "classes")
+      args = ~w(-nowarn -proc:none -g -parameters --release 17 -d #{classes}) ++ files
+      {_, 0} = System.cmd("javac", args, stderr_to_stdout: true)
+
+      {_, 0} =
+        System.cmd("jar", ["--create", "--file", Path.join(root, "app.jar"), "-C", classes, "."])
+
+      doc =
+        %{
+          "config_version" => "0.1.0",
+          "name" => map,
+          "sources" => [
+            %{
+              "id" => "app",
+              "type" => "jar",
+              "mode" => "refreshed",
+              "options" => %{"path" => "app.jar"}
+            }
+          ],
+          "outputs" => [%{"type" => "json"}]
+        }
+        |> Map.merge(if app.services, do: %{"services" => app.services}, else: %{})
+
+      File.write!(Path.join(config_dir, "projects/#{map}.json"), JSON.encode!(doc))
+    end
+
+    File.write!(
+      Path.join(config_dir, "config.json"),
+      JSON.encode!(%{
+        "config_version" => "0.1.0",
+        "projects" =>
+          for(
+            map <- @apps |> Map.keys() |> Enum.sort(),
+            do: %{"name" => map, "path" => Path.join(dir, map)}
+          )
+      })
+    )
+
+    home
+  end
+
+  defp run(args) do
+    parent = self()
+
+    stderr =
+      capture_io(:stderr, fn ->
+        stdout = capture_io(fn -> send(parent, {:code, SdmapCli.run(args)}) end)
+        send(parent, {:stdout, stdout})
+      end)
+
+    assert_received {:code, code}
+    assert_received {:stdout, stdout}
+    {code, stdout, stderr}
+  end
+
+  defp golden(name, text) do
+    path = Path.join(@golden, name)
+
+    if System.get_env("SDMAP_UPDATE_GOLDEN") do
+      File.mkdir_p!(@golden)
+      File.write!(path, text)
+    end
+
+    assert text == File.read!(path)
+  end
+
+  test "a flow goes on in the maps that offer its contracts", %{tmp_dir: dir} do
+    add_maps(dir)
+    for map <- ["orders", "payments", "shipping"], do: assert({0, _, _} = run(["run", map]))
+
+    # Not built yet: warehouse takes no part.
+    assert {0, text, ""} = run(["query", "impact", "POST /orders/{id}/pay", "--map", "orders"])
+    golden("impact-orders.txt", text)
+
+    # Asked of all maps, the one that has it answers under its name.
+    assert {0, all, "note: not built yet, skipped: warehouse\n"} =
+             run(["query", "impact", "POST /orders/{id}/pay"])
+
+    assert all =~ "\n    → map payments: «http» POST /payments/{id}\n"
+
+    assert {0, alone, ""} =
+             run(["query", "impact", "POST /orders/{id}/pay", "--map", "orders", "--no-cross"])
+
+    assert alone =~ "(no provider in the map)"
+    refute alone =~ "→"
+
+    # Built now: the stock is served twice, and a call reaches one of them.
+    assert {0, _, _} = run(["run", "warehouse"])
+    assert {0, text, ""} = run(["query", "impact", "POST /payments/{id}", "--map", "payments"])
+    golden("impact-payments.txt", text)
+
+    assert {0, json, ""} =
+             run([
+               "query",
+               "impact",
+               "POST /orders/{id}/pay",
+               "--map",
+               "orders",
+               "--format",
+               "json"
+             ])
+
+    %{"results" => [result]} = JSON.decode!(json)
+    assert result["map"] == "orders"
+    [pay] = for e <- result["downstream"], e["across"] != nil, e["link"] == "requests", do: e
+
+    assert [%{"map" => "payments", "certain" => true, "basis" => "service", "then" => then}] =
+             pay["across"]
+
+    assert then["map"] == "payments"
+
+    assert {0, chain, ""} = run(["query", "chain", "POST /orders/{id}/pay", "--map", "orders"])
+    golden("chain-orders.txt", chain)
+
+    assert {0, path, ""} =
+             run(["query", "path", "POST /orders/{id}/pay", "GET /orders/{id}/state"])
+
+    golden("path-orders-shipping.txt", path)
+
+    # The stock is asked in payments and served twice: no map is chosen.
+    assert {2, "", err} = run(["query", "path", "POST /orders/{id}/pay", "GET /items/{id}"])
+    assert err =~ "names elements in several maps: payments, shipping, warehouse"
+
+    # The same answer twice, whatever was paired before.
+    File.rm!(Path.join(dir, "home/.cache/sdmap/across.bin"))
+    assert {0, ^text, ""} = run(["query", "impact", "POST /payments/{id}", "--map", "payments"])
+  end
+end

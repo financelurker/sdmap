@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapCore.AcrossTest do
   use ExUnit.Case, async: true
 
@@ -129,5 +131,39 @@ defmodule SdmapCore.AcrossTest do
     assert Across.read(path, key) == {:ok, pairs}
     assert Across.read(path, Across.key([{"orders", "c", %{}}])) == :miss
     assert onward(pairs, "orders", elem(request, 0).id) == [{"payments", true, "id"}]
+  end
+
+  # n applications in a ring: each requests an operation of the next by
+  # its name, offers one under its services, publishes a message the next
+  # listens to, and asks a stock by an address without a name.
+  defp ring(n) do
+    for i <- 1..n do
+      name = "m#{i}"
+      next = "m#{rem(i, n) + 1}"
+
+      map(name, %{"http" => [name]}, [
+        contract(name, "operation", "http", next, "POST /pay/{}", "requests"),
+        contract(name, "operation", "http", nil, "POST /pay/{}", "exposes"),
+        contract(name, "operation", "http", nil, "GET /stock/#{i}", "requests"),
+        contract(name, "operation", "http", nil, "GET /stock/#{rem(i, n) + 1}", "exposes"),
+        contract(name, "channel", "kafka", nil, "paid.#{i}", "publishes"),
+        contract(name, "channel", "kafka", nil, "paid.#{rem(i + n - 2, n) + 1}", "listens")
+      ])
+    end
+  end
+
+  test "pairs grow linearly with the contracts of all maps" do
+    {_, _, contracts} = hd(ring(3))
+    request = Enum.find(contracts, &(&1.side == :out and &1.namespace == "m2"))
+    assert onward(Across.pairs(ring(3)), "m1", request.id) == [{"m2", true, "service"}]
+
+    # N = 6 contracts in each of 200 maps, 2N in 400.
+    [small, large] =
+      for n <- [200, 400] do
+        maps = ring(n)
+        SdmapTest.CallCount.total([Across, SdmapCore.Matches], fn -> Across.pairs(maps) end)
+      end
+
+    assert large <= 2.5 * small
   end
 end

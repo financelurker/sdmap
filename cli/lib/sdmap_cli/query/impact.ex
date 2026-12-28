@@ -67,7 +67,9 @@ defmodule SdmapCli.Query.Impact do
       |> Map.merge(%{
         details: Map.get(result, :details, false),
         repeated: Map.get(result, :repeated, []),
-        lookup: Map.get(result, :lookup, fn _id -> nil end)
+        lookup: Map.get(result, :lookup, fn _id -> nil end),
+        across: Map.get(result, :across),
+        limit: limit
       })
 
     [
@@ -94,6 +96,7 @@ defmodule SdmapCli.Query.Impact do
     name = if element.type == "function", do: st.label.(element), else: display(element)
 
     ["- «#{stereotype(element)}» " <> paint(st, :heading, name)] ++
+      if(st.across, do: ["- map: #{Query.text(st.across.map)}"], else: []) ++
       if(element.source, do: ["- source: #{Query.text(element.source)}"], else: []) ++
       if st.details do
         ["- key #{quoted(element.key)}", "- id #{quoted(short_id(element))}"] ++
@@ -183,7 +186,7 @@ defmodule SdmapCli.Query.Impact do
     note =
       [
         if(e.possible, do: "possible"),
-        if(not Map.get(e, :received, true), do: unreceived(e.link.type)),
+        if(not Map.get(e, :received, true), do: unreceived(e, st)),
         if(later = Map.get(e, :later), do: String.replace(later, "_", " ")),
         if(Map.has_key?(e, :before), do: "repeated")
       ]
@@ -191,11 +194,83 @@ defmodule SdmapCli.Query.Impact do
 
     verb = paint(st, link_style(e.link.type), verb(e.link.type))
     line = "#{indent}- #{verb} «#{stereotype(e.element)}» #{display(e.element)}#{notes(note)}"
-    [line | detail_lines(e, indent <> "  ", st)]
+    onward = if Map.has_key?(e, :before), do: [], else: onward_lines(e, indent <> "  ", st)
+    [line | detail_lines(e, indent <> "  ", st)] ++ onward
   end
 
-  defp unreceived("publishes"), do: "no listener in the map"
-  defp unreceived(_type), do: "no provider in the map"
+  defp unreceived(e, %{across: nil}), do: missing(e.link.type, "in the map")
+
+  defp unreceived(e, st) do
+    if Map.has_key?(st.across.onward, e.element.id),
+      do: nil,
+      else: missing(e.link.type, "among the maps")
+  end
+
+  defp missing("publishes", where), do: "no listener " <> where
+  defp missing(_type, where), do: "no provider " <> where
+
+  # Where the flow goes on in other maps from the contract of `e`: each
+  # map, with the effects there indented under it. Several maps that offer
+  # one call are alternatives (`one of`); a message reaches them all.
+  defp onward_lines(_e, _indent, %{across: nil}), do: []
+
+  defp onward_lines(e, indent, st) do
+    steps = Map.get(st.across.onward, e.element.id, [])
+
+    one_of =
+      if length(steps) > 1 and e.link.type == "requests",
+        do: ["#{indent}→ one of: " <> Enum.map_join(steps, " | ", &"map #{Query.text(&1.map)}")],
+        else: []
+
+    one_of ++ Enum.flat_map(steps, &step_lines(&1, indent, st))
+  end
+
+  @doc """
+  The notes of a step into another map (see `SdmapCore.Query.Maps`): whether
+  the contracts only possibly meet, and why the flow does not go on there.
+  """
+  @spec step_notes(map()) :: [String.t()]
+  def step_notes(step) do
+    [
+      if(not step.certain, do: "possible"),
+      case step.then do
+        :above -> "already above, not repeated"
+        :cut -> "cut: more maps"
+        {:error, _} -> "map not built"
+        _ -> nil
+      end
+    ]
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp step_lines(step, indent, st) do
+    {target, then} =
+      case step.then do
+        %{answer: answer} = followed ->
+          {"«#{stereotype(answer.element)}» #{display(answer.element)}", followed}
+
+        _ ->
+          {"«#{Query.text(step.technology)}» #{Query.text(step.name)}", step.then}
+      end
+
+    line =
+      "#{indent}#{paint(st, :dim, "→")} map #{Query.text(step.map)}: #{target}#{notes(step_notes(step))}"
+
+    case then do
+      %{answer: answer} = followed ->
+        sub =
+          Map.merge(st, %{
+            repeated: Map.get(answer, :repeated, []),
+            lookup: Map.get(answer, :lookup, fn _id -> nil end),
+            across: followed
+          })
+
+        [line | for(l <- effect_lines(answer, st.limit, sub), do: indent <> "  " <> l)]
+
+      _ ->
+        [line]
+    end
+  end
 
   @verbs %{
     "reads" => "read",
@@ -822,9 +897,14 @@ defmodule SdmapCli.Query.Impact do
       }
     end
 
+    across = Map.get(result, :across)
+
     down =
-      for e <- Enum.take(result.downstream, limit),
-          do: Map.put(effect.(e), "later", Map.get(e, :later))
+      for e <- Enum.take(result.downstream, limit) do
+        effect.(e)
+        |> Map.put("later", Map.get(e, :later))
+        |> Map.merge(onward_json(across, e, limit))
+      end
 
     repeated = Map.get(result, :repeated, [])
 
@@ -841,7 +921,7 @@ defmodule SdmapCli.Query.Impact do
         }
       end
 
-    %{
+    Map.merge(if(across, do: %{"map" => across.map}, else: %{}), %{
       "element" => summary(result.element),
       "starts" => Enum.map(Map.get(result, :starts, [result.element]), &summary/1),
       "upstream" => up,
@@ -854,8 +934,33 @@ defmodule SdmapCli.Query.Impact do
         result.upstream.total > limit or
           [result.downstream, entries, repeated | Enum.map(lifecycle, & &1.items)]
           |> Enum.any?(&(length(&1) > limit))
-    }
+    })
   end
+
+  # Where the flow goes on in other maps from the contract of an effect.
+  defp onward_json(nil, _e, _limit), do: %{}
+
+  defp onward_json(across, e, limit) do
+    steps =
+      for step <- Map.get(across.onward, e.element.id, []) do
+        %{
+          "map" => step.map,
+          "contract" => %{"id" => step.id, "name" => step.name, "technology" => step.technology},
+          "certain" => step.certain,
+          "basis" => step.basis,
+          "then" => then_json(step.then, limit)
+        }
+      end
+
+    %{"across" => steps}
+  end
+
+  defp then_json(%{answer: answer} = followed, limit),
+    do: impact_json(Map.put(answer, :across, followed), limit)
+
+  defp then_json(:above, _limit), do: "above"
+  defp then_json(:cut, _limit), do: "cut"
+  defp then_json({:error, _reason}, _limit), do: "not_built"
 
   defp section_json(section, limit) do
     items = section.items |> Enum.take(limit) |> Enum.map(&report_json/1)

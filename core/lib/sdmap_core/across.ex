@@ -165,13 +165,19 @@ defmodule SdmapCore.Across do
     found(variants, fn _out, inn -> {true, inn.basis} end)
   end
 
-  # One side without a name: by address alone, only possibly.
+  # One side without a name: by address alone, only possibly. Each side
+  # without a name is compared with every other, not two named ones, so
+  # that the work grows with what is found.
   defp unnamed(entries) do
     variants = for e <- entries, do: Map.merge(e, %{namespace: nil, basis: "namespace"})
+    {nameless, named} = Enum.split_with(variants, &(&1.names == []))
+    possibly = fn _out, _in -> {false, "namespace"} end
 
-    found(variants, fn out, inn ->
-      if out.names == [] or inn.names == [], do: {false, "namespace"}
-    end)
+    {nameless_outs, nameless_ins} = Enum.split_with(nameless, &(&1.side == :out))
+    named_outs = Enum.filter(named, &(&1.side == :out))
+    ins = Enum.filter(variants, &(&1.side == :in))
+
+    found(nameless_outs ++ ins, possibly) ++ found(named_outs ++ nameless_ins, possibly)
   end
 
   # The pairs of `variants` from role `out` to role `in` in different maps:

@@ -276,6 +276,10 @@ defmodule SdmapCli.Help do
         {"--details",
          "`impact`: also the methods each item comes through (`via`), its id and its key, " <>
            "in double quotes, to copy into other queries"},
+        {"--no-cross",
+         "`chain`, `impact`, `path`: stay in the map of `ELEMENT`; without it, a flow goes " <>
+           "on in the other maps where a contract it leaves through is offered, under " <>
+           "`→ map NAME`, and `path` finds a way into another map"},
         {"--view NAME",
          "The view of the map, as in the web map, such as `augmented` or `code` " <>
            "(default: the first view); only public and protected code is shown; not for `views`, " <>

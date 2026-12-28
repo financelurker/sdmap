@@ -14,8 +14,9 @@ defmodule SdmapCore.Query.Maps do
       chosen in silence (`{:several, names}`)
     * none answers, but one map knows the first element of a question
       about two (`path`), another map the second and no map both: the two lie in
-      different maps (`{:different_maps, from_map, to_map}`), and `route/3`
-      looks for the way between them
+      different maps (`{:different_maps, from_map, to_map}`), and `route/4`
+      looks for the way between them; if several maps know one of them, it
+      is ambiguous (`{:several, names}`)
     * none answers otherwise: the first reason other than `:not_found` in
       the order of the maps, such as an ambiguous reference within one map,
       with its map; else `:not_found`
@@ -73,13 +74,20 @@ defmodule SdmapCore.Query.Maps do
     end
   end
 
-  # The first map that knows the first element and another that knows the
-  # second, unless one map knows both: then that map's reason stands.
+  # The map that knows the first element and another that knows the
+  # second, unless one map knows both: then that map's reason stands. If
+  # several know one of them, none is chosen in silence.
   defp apart(outcomes) do
-    from = Enum.find_value(outcomes, &knows(&1, 0))
-    to = Enum.find_value(outcomes, &knows(&1, 1))
+    froms = for outcome <- outcomes, name = knows(outcome, 0), do: name
+    tos = for outcome <- outcomes, name = knows(outcome, 1), do: name
     both = Enum.any?(outcomes, &match?({_name, {:error, _reason, [true, true]}}, &1))
-    if from && to && from != to && not both, do: {:error, {:different_maps, from, to}}
+
+    cond do
+      froms == [] or tos == [] or both -> nil
+      length(froms) > 1 -> {:error, {:several, froms}}
+      length(tos) > 1 -> {:error, {:several, tos}}
+      true -> {:error, {:different_maps, hd(froms), hd(tos)}}
+    end
   end
 
   defp knows({name, {:error, _reason, known}}, i), do: if(Enum.at(known, i), do: name)
@@ -222,23 +230,31 @@ defmodule SdmapCore.Query.Maps do
         {:error, if(cut?, do: :cut, else: :no_way)}
 
       {{:value, {map, id, trail}}, queue} ->
-        answer = if map == to_map, do: ways.arrive.(id)
+        answer = map == to_map && ways.arrive.(id)
 
-        if answer do
-          {:ok, %{crossings: Enum.reverse(trail), answer: answer}}
-        else
-          next =
-            for leave <- Enum.uniq(ways.leaves.(map, id)),
-                meet <- Map.get(ways.pairs, {map, leave}, []),
-                not MapSet.member?(seen, {meet.map, meet.id}),
-                do: {meet.map, meet.id, [%{map: map, id: leave, step: meet} | trail]}
-
-          {next, cut} = Enum.split_with(next, fn {_, _, t} -> length(t) <= bound end)
-          next = Enum.uniq_by(next, fn {m, i, _} -> {m, i} end)
-          seen = Enum.reduce(next, seen, fn {m, i, _}, s -> MapSet.put(s, {m, i}) end)
-          queue = Enum.reduce(next, queue, &:queue.in/2)
-          search(queue, seen, to_map, ways, bound, cut? or cut != [])
-        end
+        if answer,
+          do: {:ok, %{crossings: Enum.reverse(trail), answer: answer}},
+          else: search_on({map, id, trail}, queue, seen, to_map, ways, bound, cut?)
     end
+  end
+
+  defp search_on({map, id, trail}, queue, seen, to_map, ways, bound, cut?) do
+    {next, cut} = onward(map, id, trail, seen, ways, bound)
+    seen = Enum.reduce(next, seen, fn {m, i, _}, s -> MapSet.put(s, {m, i}) end)
+    queue = Enum.reduce(next, queue, &:queue.in/2)
+    search(queue, seen, to_map, ways, bound, cut? or cut)
+  end
+
+  # The elements of other maps that the flow from `id` of `map` reaches,
+  # not seen before, within the bound; and whether the bound cut any.
+  defp onward(map, id, trail, seen, ways, bound) do
+    next =
+      for leave <- Enum.uniq(ways.leaves.(map, id)),
+          meet <- Map.get(ways.pairs, {map, leave}, []),
+          not MapSet.member?(seen, {meet.map, meet.id}),
+          do: {meet.map, meet.id, [%{map: map, id: leave, step: meet} | trail]}
+
+    {next, cut} = Enum.split_with(next, fn {_, _, t} -> length(t) <= bound end)
+    {Enum.uniq_by(next, fn {m, i, _} -> {m, i} end), cut != []}
   end
 end
