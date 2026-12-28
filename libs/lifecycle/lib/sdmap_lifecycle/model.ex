@@ -59,9 +59,8 @@ defmodule SdmapLifecycle.Model do
 
   @type t :: %__MODULE__{}
 
-  @spec new([Element.t()], [Link.t()], CallTargets.t()) :: t()
-  def new(elements, links, targets) do
-    by_id = Map.new(elements, &{&1.id, &1})
+  @spec new([Element.t()], [Link.t()], CallTargets.t(), %{String.t() => Element.t()}) :: t()
+  def new(elements, links, targets, by_id) do
     of = Enum.group_by(links, & &1.type)
     maps = for l <- of["maps"] || [], l.attributes["collection"] != true, do: l
     mapped = mapped(maps, by_id)

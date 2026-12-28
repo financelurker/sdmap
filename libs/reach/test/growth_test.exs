@@ -20,7 +20,11 @@ defmodule SdmapReach.GrowthTest do
   end
 
   test "the objects of n calls on what n callers hand over grow with n" do
-    assert growth(&handed/1, Passing, &Passing.find(&1, [])) < 2.5
+    find = fn %{functions: %{"x.Base#step()V" => step}} = index ->
+      Passing.find(index, [Aspect.intercepts("a", step.id, phase: "before", mechanism: "proxy")])
+    end
+
+    assert growth(&handed/1, Passing, find) < 2.5
   end
 
   test "for which of n classes a link holds at n calls grows with n" do
@@ -65,10 +69,11 @@ defmodule SdmapReach.GrowthTest do
       for n <- [100, 200] do
         {elements, links} = denied(n)
         targets = CallTargets.find(elements, links)
+        by_id = Map.new(elements, &{&1.id, &1})
 
         CallCount.total(Returns, fn ->
-          {_elements, left} = Returns.settle(elements, links, targets)
-          assert length(links) - length(left) == n
+          {_elements, _links, _changed, gone} = Returns.settle(elements, links, targets, by_id)
+          assert length(gone) == n
         end)
       end
 

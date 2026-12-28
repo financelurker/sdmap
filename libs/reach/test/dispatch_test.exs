@@ -1006,13 +1006,19 @@ defmodule SdmapReach.DispatchTest do
     |> Map.merge(%{step: step, handle: handle, first: first})
   end
 
+  defp entries(elements, links) do
+    by_id = Map.new(elements, &{&1.id, &1})
+    {_elements, links, targets, index} = CallTargets.settled(elements, links, by_id)
+    Entries.calls(links, targets, index)
+  end
+
   test "an entry that names its beans names the calls that serve it" do
     m = entered()
 
     entry = fn m, attributes ->
       link = Link.new("exposes", m.on.id, "endpoint", attributes)
       links = [link | m.links]
-      [link | rest] = Entries.calls(m.elements, links, CallTargets.find(m.elements, links))
+      [link | rest] = entries(m.elements, links)
       assert rest == m.links
       link.attributes
     end

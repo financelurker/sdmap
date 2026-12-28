@@ -3,6 +3,7 @@
 
 defmodule SdmapSdk.ControlFlowTest do
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   alias SdmapSdk.ControlFlow
 
@@ -30,6 +31,24 @@ defmodule SdmapSdk.ControlFlowTest do
     assert flow |> Map.put("truncated", true) |> ControlFlow.nodes() == nodes
     assert ControlFlow.nodes(%{"nodes" => nodes, "edges" => []}) == nodes
     assert ControlFlow.nodes(nil) == []
+  end
+
+  property "every node that no way leads to is unreached, and no other" do
+    check all(
+            n <- integer(2..7),
+            pairs <- list_of({integer(0..(n - 1)), integer(0..(n - 1))}, max_length: 12)
+          ) do
+      nodes = List.duplicate(%{"kind" => "call"}, n)
+      edges = for {from, to} <- pairs, do: %{"from" => from, "to" => to}
+
+      reached =
+        Enum.reduce(1..n, MapSet.new([0]), fn _, reached ->
+          for {from, to} <- pairs, from in reached, into: reached, do: to
+        end)
+
+      assert ControlFlow.unreached(%{"nodes" => nodes, "edges" => edges}) ==
+               MapSet.difference(MapSet.new(0..(n - 1)), reached)
+    end
   end
 
   test "code behind a call that never returns may run, other unreached code not" do

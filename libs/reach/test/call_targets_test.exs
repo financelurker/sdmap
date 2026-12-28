@@ -87,7 +87,9 @@ defmodule SdmapReach.CallTargetsTest do
     by_id = Map.new(elements, &{&1.id, &1})
     targets = CallTargets.find(elements, links)
 
-    assert CallTargets.index(targets, elements) == index
+    kept = CallTargets.index(targets, elements)
+    assert kept == Map.take(index, Map.keys(kept))
+    assert Map.keys(index) -- Map.keys(kept) == [:dispatching, :handing]
     assert CallTargets.reached(targets) == Dispatch.reached(index, elements)
     assert CallTargets.certain(targets) == Dispatch.certain(index, links)
     assert CallTargets.implementations(targets, by_id) == index.implementations
@@ -121,6 +123,36 @@ defmodule SdmapReach.CallTargetsTest do
       assert CallTargets.index(other, elements).groups |> Map.values() |> Enum.sort() ==
                CallTargets.index(found, elements).groups |> Map.values() |> Enum.sort()
     end
+  end
+
+  test "of the methods with one key in several sources, the last one counts" do
+    {elements, links} = map(1)
+    port = hd(elements)
+    maker = method(class("x.Maker"), "make", %{})
+
+    write = fn class ->
+      %{"kind" => "write", "class" => "x.Maker", "field" => "f", "value" => class}
+    end
+
+    cut = %{maker | id: "0", attributes: flow([write.("old")])}
+    cut = put_in(cut.attributes["control_flow"]["truncated"], true)
+    last = %{maker | id: "1", attributes: flow([write.("new")])}
+    index = &Dispatch.index(&1 ++ elements, links, %{port.id => []})
+
+    assert %{written: written, cut: none} = index.([cut, last])
+    assert written == %{{"x.Maker", "f"} => [{maker.key, "new"}]}
+    assert none == MapSet.new()
+    assert %{written: %{{"x.Maker", "f"} => [{_, "old"}]}, cut: cut} = index.([last, cut])
+    assert cut == MapSet.new(["x.Maker"])
+  end
+
+  test "each of the methods with one key in several sources has targets for its calls" do
+    {elements, links} = map(2)
+    [go] = for %{key: "x.App#go()V"} = e <- elements, do: e
+    [run] = for %{key: "x.Port#run()V"} = e <- elements, do: e
+    reached = [%{go | id: "0"} | elements] |> CallTargets.find(links) |> CallTargets.reached()
+    assert [_, _] = reached[{go.id, run.id}]
+    assert reached[{"0", run.id}] == reached[{go.id, run.id}]
   end
 
   test "it holds no element" do

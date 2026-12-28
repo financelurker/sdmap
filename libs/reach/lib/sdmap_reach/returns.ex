@@ -45,12 +45,12 @@ defmodule SdmapReach.Returns do
   The elements and links as aspects change where callers go on, or nil if
   they change nothing. `targets` is what the calls of the whole map run.
   """
-  @spec settle([Element.t()], [Link.t()], CallTargets.t()) :: {[Element.t()], [Link.t()]} | nil
-  def settle(elements, links, targets) do
+  @spec settle([Element.t()], [Link.t()], CallTargets.t(), %{String.t() => Element.t()}) ::
+          {[Element.t()], [Link.t()], [Element.t()], [Link.t()]} | nil
+  def settle(elements, links, targets, by_id) do
     waiting =
       for %{id: id, attributes: %{"control_flow" => %{"returning" => _}}} <- elements, do: id
 
-    by_id = Map.new(elements, &{&1.id, &1})
     codes = codes(links, by_id)
 
     if waiting != [] or codes != %{} do
@@ -163,6 +163,11 @@ defmodule SdmapReach.Returns do
   # ---- The calls ----
 
   defp context(by_id, links, codes, targets) do
+    if Enum.any?(links, &(&1.type == "intercepts" and changes?(&1, codes[&1.from]))),
+      do: changing(by_id, links, codes, targets)
+  end
+
+  defp changing(by_id, links, codes, targets) do
     index =
       Index.new(by_id, for(%{type: t} = l <- links, t in ["intercepts", "represents"], do: l))
 
@@ -188,6 +193,8 @@ defmodule SdmapReach.Returns do
 
   # The calls that aspects may change, by the caller, with how they end: by
   # the key of the called method. All that a caller waits for is there.
+  defp callers(_links, waiting, nil), do: Map.new(waiting, &{&1, []})
+
   defp callers(links, waiting, ctx) do
     calls =
       for %Link{type: "calls", from: from, to: to} <- links,
@@ -421,13 +428,13 @@ defmodule SdmapReach.Returns do
   # ---- The map ----
 
   defp corrected(elements, links, by_id, changed) do
-    elements =
-      Enum.map(elements, fn %{id: id} = e ->
-        case changed do
-          %{^id => {flow, _, _}} -> %{e | attributes: %{e.attributes | "control_flow" => flow}}
-          _ -> e
-        end
+    new =
+      Map.new(changed, fn {id, {flow, _, _}} ->
+        e = by_id[id]
+        {id, %{e | attributes: %{e.attributes | "control_flow" => flow}}}
       end)
+
+    elements = Enum.map(elements, fn %{id: id} = e -> Map.get(new, id, e) end)
 
     places =
       Map.new(changed, fn {id, {flow, _dead, _possible}} ->
@@ -440,18 +447,19 @@ defmodule SdmapReach.Returns do
          }}
       end)
 
-    links =
-      Enum.flat_map(links, fn %{from: from} = l ->
+    {links, gone} =
+      Enum.flat_map_reduce(links, [], fn %{from: from} = l, gone ->
         case changed do
           %{^from => {_, dead, possible}} ->
-            l |> at(places[from], by_id) |> link(l, dead, possible)
+            left = l |> at(places[from], by_id) |> link(l, dead, possible)
+            {left, if(left == [], do: [l | gone], else: gone)}
 
           _ ->
-            [l]
+            {[l], gone}
         end
       end)
 
-    {elements, links}
+    {elements, links, Map.values(new), gone}
   end
 
   # The nodes that a link stands for.

@@ -205,6 +205,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapSdk.ControlFlow.unreached/1` does not search a flow where each node
+  has a way from an earlier one. The result stays the same.
 - `SdmapSdk.Grpc.representative/2` takes what `representatives/2` found in one
   pass over the elements and links, instead of searching the links itself
   (`representative/3`).

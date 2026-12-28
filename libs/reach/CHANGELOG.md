@@ -161,6 +161,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- What the calls of a map run is found in one pass over its code, for a large
+  application in about a ninth of the time. `SdmapReach.CallTargets.settled/3` finds it together
+  with where aspects let callers go on, a second time only if that changes it.
+  `SdmapReach.Entries.calls/3` and `SdmapReach.Returns.settle/4` take what it
+  has. `SdmapReach.Passing.find/2` leaves out calls of methods without a proxy
+  round them, where the object decides nothing. The maps are the same.
 - A `publishes` or other use with `nodes` stands at the first of them
   (`SdmapReach.Order.in_order/3`) and goes with them (`SdmapReach.Returns`),
   whatever else its line holds.

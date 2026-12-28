@@ -14,7 +14,7 @@ defmodule SdmapReach.CallTargets do
   the elements back.
   """
 
-  alias SdmapReach.{Dispatch, Interceptions, Passing}
+  alias SdmapReach.{Dispatch, Interceptions, Passing, Returns}
   alias SdmapSdk.{Element, Link}
 
   @enforce_keys [:index, :calls, :methods, :certain, :variants, :passing]
@@ -33,7 +33,42 @@ defmodule SdmapReach.CallTargets do
   @doc "What the dispatched calls of the whole map with these elements and links run."
   @spec find([Element.t()], [Link.t()]) :: t()
   def find(elements, links) do
-    index = Dispatch.index(elements, links, Dispatch.implementations(elements, links))
+    elements
+    |> Dispatch.index_of(links, Map.new(elements, &{&1.id, &1}))
+    |> found(elements, links)
+  end
+
+  @doc """
+  The elements and links as aspects change where callers go on
+  (`SdmapReach.Returns.settle/4`), what their calls run, and the index of
+  both (`index/2`), for the steps that follow. `by_id` has the elements.
+
+  Where the change leaves alone what the calls run, that is found once.
+  """
+  @spec settled([Element.t()], [Link.t()], %{String.t() => Element.t()}) ::
+          {[Element.t()], [Link.t()], t(), Dispatch.t()}
+  def settled(elements, links, by_id) do
+    index = Dispatch.index_of(elements, links, by_id)
+    targets = found(index, elements, links)
+
+    case Returns.settle(elements, links, targets, by_id) do
+      nil ->
+        {elements, links, targets, index}
+
+      {elements, links, changed, gone} ->
+        new = Map.new(changed, &{&1.id, &1})
+
+        if Dispatch.same?(index, gone, changed) do
+          index = Dispatch.replace(index, new)
+          {elements, links, %{targets | certain: Dispatch.certain(index, links)}, index}
+        else
+          index = Dispatch.index_of(elements, links, Map.merge(by_id, new))
+          {elements, links, found(index, elements, links), index}
+        end
+    end
+  end
+
+  defp found(index, elements, links) do
     reached = Dispatch.reached(index, elements)
 
     variants =

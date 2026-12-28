@@ -14,6 +14,12 @@ defmodule SdmapReach.EntriesTest do
   @field %{"field" => "port", "of" => @this}
   @first %{"parameter" => 0}
 
+  defp entries(elements, links) do
+    by_id = Map.new(elements, &{&1.id, &1})
+    {_elements, links, targets, index} = CallTargets.settled(elements, links, by_id)
+    Entries.calls(links, targets, index)
+  end
+
   # The classes A and B implement Port.run(). `code` gives the methods of
   # the app: each key with its nodes and, if any, other attributes; the
   # links follow from the nodes. The app has an entry for `App.a()` and one
@@ -33,7 +39,7 @@ defmodule SdmapReach.EntriesTest do
     links =
       Enum.shuffle(entries ++ overrides(methods) ++ Enum.flat_map(methods, &out(&1, methods)))
 
-    found = Entries.calls(elements, links, CallTargets.find(elements, links))
+    found = entries(elements, links)
     assert Enum.map(found, &{&1.from, &1.to}) == Enum.map(links, &{&1.from, &1.to})
 
     for name <- ["a", "b"] do
@@ -242,7 +248,7 @@ defmodule SdmapReach.EntriesTest do
     attributes = %{"contract" => %{"address" => m.key}}
     contract = Element.new("operation", "s", "java x.App#a()V", name: "a", attributes: attributes)
     links = [Link.new("exposes", m.id, contract.id)]
-    assert Entries.calls([m, contract], links, CallTargets.find([m, contract], links)) == links
+    assert entries([m, contract], links) == links
   end
 
   # The entries of three methods: only `one` runs for them alone, and each

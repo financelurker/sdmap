@@ -49,6 +49,7 @@ defmodule SdmapReach.PassingTest do
 
     links = [
       Link.new("overrides", own.id, save.id),
+      Aspect.intercepts("advice", save.id, phase: "around", mechanism: "proxy"),
       injects.(service, "self"),
       injects.(other, "service")
     ]
@@ -107,6 +108,19 @@ defmodule SdmapReach.PassingTest do
 
     either = %{"one_of" => [@this, held("self")]}
     assert found("x.Service", [save(either)]) == :mixed
+  end
+
+  test "without a proxy round a method that may run, nothing is kept of the object" do
+    {elements, links} = map([{"x.Service", "go", [save(@this), save(held("self"))], %{}}])
+    at = Map.new(elements, &{&1.key, &1.id})
+    call = {at["x.Service#go()V"], at["x.Service#save()V"]}
+    {[proxy], links} = Enum.split_with(links, &(&1.type == "intercepts"))
+    passing = &(elements |> CallTargets.find(&1 ++ links) |> CallTargets.passing())
+
+    assert passing.([]) == %{}
+    assert passing.([put_in(proxy.attributes["mechanism"], "weaving")]) == %{}
+    assert passing.([proxy]) == %{call => :mixed}
+    assert passing.([%{proxy | to: at["x.Sub#save()V"]}]) == %{call => :mixed}
   end
 
   test "a call that never runs does not count" do

@@ -231,10 +231,9 @@ defmodule SdmapCore.QueryDispatchedTest do
     elements = Enum.sort_by([other | elements], & &1.id)
     links = [Link.new("listens", on, other.id, %{"beans" => ["b.Second"]}) | links]
 
-    links =
-      elements
-      |> SdmapReach.Entries.calls(links, CallTargets.find(elements, links))
-      |> Enum.sort_by(&Link.sort_key/1)
+    by_id = Map.new(elements, &{&1.id, &1})
+    {_elements, links, targets, reach} = CallTargets.settled(elements, links, by_id)
+    links = links |> SdmapReach.Entries.calls(targets, reach) |> Enum.sort_by(&Link.sort_key/1)
 
     index = Index.new(elements, mark(elements, links))
 

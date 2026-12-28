@@ -16,6 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapLifecycle.Report` says these results in words, the same for every
   output.
-- `SdmapLifecycle.usage/3` finds what the entries of a map do to its stored
+- `SdmapLifecycle.usage/4` finds what the entries of a map do to its stored
   data: the kinds of access, how they change the values of a field, and which
   values they need before.

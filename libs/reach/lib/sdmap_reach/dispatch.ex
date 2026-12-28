@@ -90,6 +90,8 @@ defmodule SdmapReach.Dispatch do
           functions: %{String.t() => Element.t()},
           implementations: %{String.t() => [Element.t()]},
           called: %{String.t() => called()},
+          dispatching: %{String.t() => true},
+          handing: [String.t()],
           places: %{{String.t(), String.t(), map()} => group()},
           groups: %{group() => [{String.t() | nil, String.t()}]},
           created: %{String.t() => {String.t(), non_neg_integer()}},
@@ -129,15 +131,66 @@ defmodule SdmapReach.Dispatch do
   `implementations/2`.
   """
   @spec index([Element.t()], [SdmapSdk.Link.t()], %{String.t() => [Element.t()]}) :: t()
-  def index(elements, links, implementations) do
-    by_id = Map.new(elements, &{&1.id, &1})
-    classes = by_key(elements, "unit")
+  def index(elements, links, implementations),
+    do: index(read(elements), by_type(links), by_id(elements), implementations)
 
-    children = children(classes, by_id, links)
+  @doc """
+  The same index with what `implementations/2` finds, for a caller that has
+  the elements by their ids.
+  """
+  @spec index_of([Element.t()], [SdmapSdk.Link.t()], %{String.t() => Element.t()}) :: t()
+  def index_of(elements, links, by_id) do
+    read = read(elements)
+    links = by_type(links)
+    index(read, links, by_id, implementations(read, links, by_id))
+  end
 
+  defp index(read, links, by_id, implementations) do
+    %{classes: classes, functions: functions} = read
+    # A key that several sources have counts for the last of them.
+    last? = &(functions[&1.key].id == &1.id)
+    counted = &(functions |> Map.take(for m <- &1, last?.(m), do: m.key) |> Map.values())
+
+    {beans, together} = beans(links.represents, by_id, classes)
+    injects = for l <- links.injects, into: MapSet.new(), do: {l.from, l.to}
+
+    points =
+      for %{from: from, attributes: %{"points" => points}} <- links.injects,
+          %{} = point <- List.wrap(points),
+          kind <- ["field", "method"],
+          is_binary(point[kind]),
+          into: %{},
+          do: {{from, kind, point[kind]}, point["beans"]}
+
+    index = %{
+      by_id: by_id,
+      classes: classes,
+      children: children(classes, by_id, links.above),
+      beans: beans,
+      together: together,
+      injects: injects,
+      points: points,
+      functions: functions,
+      implementations: implementations,
+      places: %{},
+      groups: %{},
+      dispatching: Map.new(read.dispatching, &{&1.id, true}),
+      handing: read.handing |> counted.() |> Enum.map(& &1.id),
+      created: read.creating |> counted.() |> created(functions),
+      written: read.writing |> counted.() |> written(),
+      passed: read.own |> counted.() |> passed(links.calls, by_id, beans),
+      cut: read.cut |> counted.() |> cut(),
+      growing: %{}
+    }
+
+    index |> with_called() |> placed()
+  end
+
+  # The classes of the beans, and the other classes that a bean of each
+  # class represents or runs.
+  defp beans(links, by_id, classes) do
     represented =
       for l <- links,
-          l.type == "represents",
           match?(%Element{type: "component"}, by_id[l.from]),
           match?(%Element{type: "unit"}, by_id[l.to]),
           do: {l.from, l.to, for(key <- l.attributes["runs"] || [], classes[key], do: key)}
@@ -162,47 +215,133 @@ defmodule SdmapReach.Dispatch do
         together -> Map.update(together, by_id[id].key, runs, &Enum.uniq(&1 ++ runs))
       end
 
-    injects = for l <- links, l.type == "injects", into: MapSet.new(), do: {l.from, l.to}
+    {beans, together}
+  end
 
-    points =
-      for %{type: "injects", from: from, attributes: %{"points" => points}} <- links,
-          %{} = point <- List.wrap(points),
-          kind <- ["field", "method"],
-          is_binary(point[kind]),
-          into: %{},
-          do: {{from, kind, point[kind]}, point["beans"]}
+  # The links that count here, by what they say.
+  defp by_type(links) do
+    found = %{above: [], represents: [], injects: [], calls: []}
 
-    functions = by_key(elements, "function")
+    links
+    |> Enum.reverse()
+    |> Enum.reduce(found, fn %{type: type} = l, found ->
+      case type do
+        "calls" -> %{found | calls: [l | found.calls]}
+        t when t in ["implements", "overrides"] -> %{found | above: [l | found.above]}
+        "represents" -> %{found | represents: [l | found.represents]}
+        "injects" -> %{found | injects: [l | found.injects]}
+        _ -> found
+      end
+    end)
+  end
 
-    index = %{
-      by_id: by_id,
-      classes: classes,
-      children: children,
-      beans: beans,
-      together: together,
-      injects: injects,
-      points: points,
-      functions: functions,
-      implementations: implementations,
-      places: %{},
-      groups: %{},
-      created: created(functions),
-      written: written(functions),
-      passed: passed(functions, links, by_id, beans),
-      cut: cut(functions),
-      growing: %{}
+  # The classes and functions by key, and which functions have what a step
+  # looks for, so that none goes through all code again: `bridges`, those
+  # that code alone calls (`own`), those with a truncated flow (`cut`), and
+  # those with nodes that make a dispatched call, create a lambda, write a
+  # field, or hand over objects.
+  defp read(elements) do
+    found = %{
+      classes: [],
+      functions: [],
+      bridges: [],
+      own: [],
+      cut: [],
+      dispatching: [],
+      creating: [],
+      writing: [],
+      handing: []
     }
 
-    index |> with_called() |> placed()
+    found = Enum.reduce(elements, found, &read/2)
+
+    %{
+      found
+      | classes: found.classes |> Enum.reverse() |> Map.new(),
+        functions: found.functions |> Enum.reverse() |> Map.new()
+    }
+  end
+
+  defp read(%Element{type: "unit"} = class, found),
+    do: %{found | classes: [{class.key, class} | found.classes]}
+
+  defp read(%Element{type: "function", attributes: a} = m, found) do
+    %{found | functions: [{m.key, m} | found.functions]}
+    |> with_one(:bridges, m, bridge?(m))
+    |> with_one(:own, m, own?(m))
+    |> with_one(:cut, m, a["control_flow"]["truncated"] == true)
+    |> then(&Enum.reduce(flow_nodes(a), &1, fn node, found -> read(node, m, found) end))
+  end
+
+  defp read(_element, found), do: found
+
+  defp read(%{"kind" => "call"} = node, m, found) do
+    found
+    |> with_one(:dispatching, m, node["dispatch"] == true)
+    |> with_one(:creating, m, node["lambda"] == true)
+    |> with_one(:handing, m, match?(%{"handed" => [_, _ | _]}, node))
+  end
+
+  defp read(%{"kind" => "write"}, m, found), do: with_one(found, :writing, m, true)
+  defp read(_node, _m, found), do: found
+
+  defp with_one(found, _what, _m, false), do: found
+
+  defp with_one(found, what, %{id: id} = m, true) do
+    case found do
+      %{^what => [%{id: ^id} | _]} -> found
+      %{^what => methods} -> %{found | what => [m | methods]}
+    end
+  end
+
+  @doc false
+  # The index with these elements in place of those with the same ids, which
+  # differ in nothing that it was built from.
+  @spec replace(t(), %{String.t() => Element.t()}) :: t()
+  def replace(index, elements) do
+    new = fn %{id: id} = m -> Map.get(elements, id, m) end
+
+    %{
+      index
+      | by_id: Map.merge(index.by_id, elements),
+        functions:
+          for(
+            {_, %{id: id, key: key} = m} <- elements,
+            index.functions[key].id == id,
+            do: {key, m}
+          )
+          |> Enum.into(index.functions),
+        implementations:
+          Map.new(index.implementations, fn {id, ms} -> {id, Enum.map(ms, new)} end)
+    }
+    |> with_called()
+  end
+
+  @doc false
+  # Whether the index, and what is found with it but `certain/2`, stays the
+  # same without these links and with the new flows of their callers.
+  @spec same?(t(), [SdmapSdk.Link.t()], [Element.t()]) :: boolean()
+  def same?(index, gone, changed) do
+    Enum.all?(changed, fn %{id: id, attributes: %{"control_flow" => new}} ->
+      old = index.by_id[id].attributes["control_flow"]
+      old["nodes"] == new["nodes"] and ControlFlow.nodes(old) == ControlFlow.nodes(new)
+    end) and
+      Enum.all?(gone, fn
+        %{type: "calls", from: from, to: to} ->
+          not bridge?(index.by_id[from]) and not own?(index.by_id[to])
+
+        %{type: type} ->
+          type not in ["implements", "overrides", "represents", "injects", "intercepts"]
+      end)
   end
 
   @doc false
   # The index without its elements, for `unpack/2`: small, and as small when
-  # it is copied.
+  # it is copied. What only the steps before that ask for is left out.
   @spec pack(t()) :: map()
   def pack(index) do
     index
-    |> Map.drop([:by_id, :classes, :functions, :called])
+    |> Map.drop([:by_id, :classes, :functions, :called, :dispatching, :handing])
     |> Map.update!(:implementations, fn all ->
       Map.new(all, fn {id, methods} -> {id, Enum.map(methods, & &1.id)} end)
     end)
@@ -211,7 +350,7 @@ defmodule SdmapReach.Dispatch do
   @doc false
   @spec unpack(map(), [Element.t()]) :: t()
   def unpack(packed, elements) do
-    by_id = Map.new(elements, &{&1.id, &1})
+    by_id = by_id(elements)
 
     packed
     |> Map.merge(%{
@@ -227,6 +366,8 @@ defmodule SdmapReach.Dispatch do
   @spec implementations_in(map(), %{String.t() => Element.t()}) :: %{String.t() => [Element.t()]}
   def implementations_in(packed, by_id),
     do: Map.new(packed.implementations, fn {id, ids} -> {id, Enum.map(ids, &by_id[&1])} end)
+
+  defp by_id(elements), do: Map.new(elements, &{&1.id, &1})
 
   defp by_key(elements, type),
     do: for(%Element{type: ^type} = e <- elements, into: %{}, do: {e.key, e})
@@ -257,7 +398,8 @@ defmodule SdmapReach.Dispatch do
   # that the map does not place) get one list, built once.
   defp placed(index) do
     {places, found} =
-      for {_id, %Element{type: "function"} = caller} <- index.by_id,
+      for {id, _} <- index.dispatching,
+          caller = index.by_id[id],
           %{"kind" => "call", "dispatch" => true, "method" => key} = node <-
             flow_nodes(caller.attributes),
           %Element{} = target <- [index.functions[key]],
@@ -295,8 +437,8 @@ defmodule SdmapReach.Dispatch do
 
   # What the code writes to each field: the key of the method, and the value.
   defp written(functions) do
-    for {key, m} <- functions,
-        %{"kind" => "write", "class" => class, "field" => name} = n <- flow_nodes(m.attributes) do
+    for %{key: key, attributes: a} <- functions,
+        %{"kind" => "write", "class" => class, "field" => name} = n <- flow_nodes(a) do
       {{class, name}, {key, n["value"]}}
     end
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -307,10 +449,10 @@ defmodule SdmapReach.Dispatch do
   # unless each caller (`calls` links) shows its calls there and hands over
   # the arguments itself.
   defp passed(functions, links, by_id, beans) do
-    own = for {key, m} <- functions, own_parameters?(m, beans), into: %{}, do: {m.id, key}
+    own = for m <- functions, not bean?(m, beans), into: %{}, do: {m.id, m.key}
 
     callers =
-      for %{type: "calls", from: from, to: to} when is_map_key(own, to) <- links, reduce: %{} do
+      for %{from: from, to: to} when is_map_key(own, to) <- links, reduce: %{} do
         acc -> Map.update(acc, to, [from], &[from | &1])
       end
 
@@ -332,17 +474,19 @@ defmodule SdmapReach.Dispatch do
 
   defp calls_of(nil, _key), do: []
 
-  # Whether only code calls the method, and never one that overrides it.
-  defp own_parameters?(%Element{key: key, parent: class, attributes: a}, beans) do
-    a["annotations"] in [nil, []] and not String.contains?(key, "()") and
-      if a["kind"] == "constructor",
-        do: not MapSet.member?(beans, class),
-        else: "private" in (a["access"] || [])
+  # Whether only code calls the method, and never one that overrides it,
+  # unless it makes a bean (`bean?/2`).
+  defp own?(%Element{key: key, attributes: a}) do
+    (a["kind"] == "constructor" or "private" in (a["access"] || [])) and
+      a["annotations"] in [nil, []] and not String.contains?(key, "()")
   end
+
+  defp bean?(%Element{parent: class, attributes: a}, beans),
+    do: a["kind"] == "constructor" and MapSet.member?(beans, class)
 
   # The outermost classes with a method whose flow is not whole.
   defp cut(functions) do
-    for {key, %Element{attributes: %{"control_flow" => %{"truncated" => true}}}} <- functions,
+    for %Element{key: key} <- functions,
         into: MapSet.new(),
         do: key |> String.split("#") |> hd() |> outermost()
   end
@@ -351,11 +495,10 @@ defmodule SdmapReach.Dispatch do
 
   # Where each lambda body is created: the method first by key, and the
   # position of the lambda node in its flow.
-  defp created(functions) do
-    for {creator, m} <- Enum.sort_by(functions, &elem(&1, 0)),
-        nodes = flow_nodes(m.attributes),
-        Enum.any?(nodes, &is_map_key(&1, "lambda")),
-        {%{"kind" => "call", "lambda" => true, "method" => key}, i} <- Enum.with_index(nodes),
+  defp created(creating, functions) do
+    for %Element{key: creator} = m <- Enum.sort_by(creating, & &1.key),
+        {%{"kind" => "call", "lambda" => true, "method" => key}, i} <-
+          Enum.with_index(flow_nodes(m.attributes)),
         is_map_key(functions, key) and lambda?(functions[key]),
         reduce: %{} do
       acc -> Map.put_new(acc, key, {creator, i})
@@ -541,7 +684,8 @@ defmodule SdmapReach.Dispatch do
   """
   @spec variants(t()) :: %{String.t() => [Element.t()]}
   def variants(index) do
-    for {_, %Element{type: "function"} = m} <- index.by_id,
+    for {id, _} <- index.dispatching,
+        m = index.by_id[id],
         calls = this_calls(m, index.functions),
         calls != [],
         classes = variant_classes(index, m, calls),
@@ -614,8 +758,8 @@ defmodule SdmapReach.Dispatch do
   @spec reached(t(), [Element.t()]) :: %{{String.t(), String.t()} => [String.t()]}
   def reached(index, elements) do
     calls =
-      for %Element{type: "function", attributes: %{"control_flow" => %{"nodes" => _} = flow}} =
-            caller <- elements,
+      for %Element{id: id, attributes: %{"control_flow" => flow}} = caller <- elements,
+          is_map_key(index.dispatching, id),
           flow["truncated"] != true,
           {to, groups} <- places(index, caller, ControlFlow.nodes(flow)),
           0 not in groups,
@@ -654,7 +798,7 @@ defmodule SdmapReach.Dispatch do
   def certain(index, links) do
     entered =
       links
-      |> Enum.filter(&(&1.type in @entries))
+      |> Enum.filter(&(&1.type in @entries and is_map_key(index.dispatching, &1.from)))
       |> Enum.group_by(& &1.from, & &1.attributes["beans"])
       |> Enum.filter(fn {_id, lists} -> Enum.all?(lists, &is_list/1) end)
 
@@ -721,18 +865,18 @@ defmodule SdmapReach.Dispatch do
   """
   @spec implementations([Element.t()], [SdmapSdk.Link.t()]) ::
           %{String.t() => [Element.t()]}
-  def implementations(elements, links) do
-    by_id = Map.new(elements, &{&1.id, &1})
+  def implementations(elements, links),
+    do: implementations(read(elements), by_type(links), by_id(elements))
 
+  defp implementations(read, links, by_id) do
     overriders =
-      for l <- links,
-          l.type in ["overrides", "implements"],
+      for l <- links.above,
           Map.has_key?(by_id, l.from) and Map.has_key?(by_id, l.to),
           reduce: %{} do
         acc -> Map.update(acc, l.to, [l.from], &[l.from | &1])
       end
 
-    delegates = delegates(links, by_id)
+    delegates = delegates(links.calls, Map.new(read.bridges, &{&1.id, &1}), by_id)
 
     for {id, _} <- overriders, into: %{} do
       called = by_id[id]
@@ -759,12 +903,11 @@ defmodule SdmapReach.Dispatch do
 
   # The method of its own class that each bridge method calls, by the
   # bridge's id, where there is exactly one.
-  defp delegates(links, by_id) do
-    for l <- links,
-        l.type == "calls",
-        from = by_id[l.from],
+  defp delegates(links, bridges, by_id) do
+    for %{from: id} = l when is_map_key(bridges, id) <- links,
+        from = bridges[id],
         to = by_id[l.to],
-        from != nil and to != nil and bridge?(from),
+        to != nil,
         to.type == "function" and to.parent == from.parent and not bridge?(to),
         reduce: %{} do
       acc -> Map.update(acc, from.id, [to], &[to | &1])
@@ -844,7 +987,6 @@ defmodule SdmapReach.Dispatch do
     # subtype of the other's, also where the class does not name it.
     linked =
       for l <- links,
-          l.type in ["implements", "overrides"],
           sub = class_of(by_id, by_id[l.from]),
           super = class_of(by_id, by_id[l.to]),
           sub != nil and super != nil and sub != super,
