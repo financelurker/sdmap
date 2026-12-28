@@ -18,7 +18,9 @@ defmodule SdmapCore.Query.Abstract do
 
     * `condition`: when it happens, from the `control_flow` of the methods
       on the way (`SdmapCore.Query.Flow`): `:always`, the conditions, or
-      `nil` where the map cannot tell;
+      `nil` where the map cannot tell. Where a call may run one of several
+      methods and the map does not know that it runs this one, `if the call
+      goes to` its class is one of them;
     * `after`: the calls of the method that come before it in the code and
       reach no contract themselves (at most five, then `"…"`);
     * `then`: the contract of an earlier use of the same method that runs
@@ -30,7 +32,8 @@ defmodule SdmapCore.Query.Abstract do
       the code that starts the chain) on, each with the `nodes` where it goes
       on to the next, or uses the contract (`[]` if unknown), and the
       `condition` of these. Where only the run decides whether code round a
-      call lets it run, an entry without a `method` has that condition;
+      call lets it run, or which method it runs, an entry without a `method`
+      has that condition;
     * `parallel`: whether it may still run when the method goes on from
       there.
 
@@ -49,7 +52,8 @@ defmodule SdmapCore.Query.Abstract do
   at a contract (`SdmapReach.ends?/2`), `element` an element by id, and
   `owner` the element that shows an element in the view (a bean for the
   methods of its class), and `label` the text that names a method in
-  `after` and `calls` (its name, or for example its signature). `number`
+  `after` and `calls` (its name, or for example its signature). `sure` gives
+  the ids of the methods that a dispatched call surely runs. `number`
   names an element by id in the marks of `leads?`, which tells whether code
   leads to a contract (`SdmapCore.Query.Ways.leads?/3`), so that the control
   flow of code that does not is never read. Everything is sorted by the order of the code,
@@ -57,7 +61,7 @@ defmodule SdmapCore.Query.Abstract do
   map.
   """
 
-  alias SdmapCore.Query.{Aspects, Flow, Latest}
+  alias SdmapCore.Query.{Aspects, Flow, Latest, Needs}
   alias SdmapReach.Concurrent
   alias SdmapSdk.{Element, Link}
 
@@ -77,6 +81,7 @@ defmodule SdmapCore.Query.Abstract do
           element: (String.t() -> Element.t() | nil),
           owner: (String.t() -> Element.t() | nil),
           label: (Element.t() -> String.t()),
+          sure: (Link.t(), SdmapReach.home() -> [String.t()]),
           ends?: (Element.t() -> boolean()),
           number: (String.t() -> term()),
           leads?: (term(), marks -> {boolean(), marks})
@@ -388,29 +393,88 @@ defmodule SdmapCore.Query.Abstract do
   defp top(method, code, access, known) do
     walk = &top_step(&1, &2, {method, code}, access)
 
-    {uses, internal, _visited, known} =
+    {uses, internal, visited, known} =
       Enum.reduce(
         code.steps,
-        {[], [], %{access.number.(method.id) => :seen}, known},
+        {[], [], %{access.number.(method.id) => :seen}, Map.put(known, :ways, [])},
         &in_place(&1, &2, walk)
       )
 
-    {Enum.reverse(uses), internal |> Enum.reverse() |> Enum.uniq(), known}
+    graph = %{
+      ways: known.ways,
+      leads?: &(visited[access.number.(&1)] in [:past, :seen]),
+      goes_on: &goes_on(&1, known, access),
+      runs?: &runs?(&1, &2, known, access)
+    }
+
+    uses = uses |> Enum.reverse() |> Needs.in_words(method.id, graph)
+    {uses, internal |> Enum.reverse() |> Enum.uniq(), known}
+  end
+
+  # Whether a way runs whatever the calls run.
+  defp runs?(at, {link, target, place}, known, access) do
+    {code, _known} = at |> Needs.id() |> access.element.() |> read(access, known)
+    {_key, nodes} = nodes(link, place, target, code, access)
+    Aspects.runs(link) == :always and Flow.condition(code.flow, nodes) == :always
+  end
+
+  # The ways on from a method that the chain has not gone through because it
+  # only leads to what it had come to before.
+  defp goes_on(at, known, access) do
+    {code, _known} = at |> Needs.id() |> access.element.() |> read(access, known)
+
+    for {before, {place, target, _} = step, later, only} <- code.steps,
+        not contract?(target),
+        {link, code, _} <- [step | before] ++ later,
+        Aspects.runs(link) != :never,
+        do: {at, code.id, only, {link, code, place.to}}
   end
 
   # The steps out of a method, each with the code that intercepts it
-  # before or round it, and after it.
-  defp steps(method, access), do: method |> access.next.(access.home) |> Aspects.by_place()
+  # before or round it, and after it, and for one of several methods what
+  # its call depends on (`dispatched/3`), else nil.
+  defp steps(method, access) do
+    places = method |> access.next.(access.home) |> Aspects.by_place()
+
+    dispatched =
+      places
+      |> Enum.filter(fn {_, {_, _, dispatch}, _} -> dispatch end)
+      |> Enum.group_by(fn {_, {link, _, _}, _} -> link.to end, &elem(&1, 1))
+      |> Enum.flat_map(fn {_to, ways} -> dispatched(ways, method.id, access) end)
+      |> Map.new()
+
+    for {before, {link, target, dispatch} = step, later} <- places,
+        do: {before, step, later, if(dispatch, do: dispatched[{link.to, target.id}])}
+  end
+
+  # Of a call in the method `by` that may run one of several: for each that it
+  # does not surely run, `by`, the method that the call names, the class by the
+  # id of the one it runs, and all of these. The map does not know what else a
+  # call may run beside one method alone (`:other`).
+  defp dispatched([{link, _, _} | _] = ways, by, access) do
+    sure = access.sure.(link, access.home)
+    may = for {_, target, _} <- ways, target.id not in sure, do: target
+    units = Map.new(may, &{&1.id, access.element.(&1.parent) || &1})
+    count = units |> Map.values() |> Enum.frequencies_by(& &1.name)
+    all = units |> Map.keys() |> MapSet.new()
+    all = if sure == [] and match?([_, _ | _], may), do: all, else: MapSet.put(all, :other)
+
+    for {id, unit} <- units do
+      name = if count[unit.name] > 1, do: unit.key, else: unit.name
+      {{link.to, id}, {:goes_to, by, link.to, {[name], MapSet.new([id]), all}}}
+    end
+  end
 
   # Runs `walk` for a step (its link, target, and the id of the place it
   # stands at with whether that runs beside its caller) and the code that intercepts it. What code round the step
   # does where it has gone on to it (`behind`) comes after the step.
   # `state` is a tuple with the uses so far first, the last one first.
-  defp in_place({before, {place, target, _}, later}, state, walk) do
+  defp in_place({before, {place, target, _}, later, may}, state, walk) do
     {state, tails} =
       Enum.reduce(before, {state, []}, fn {link, code, _}, {state, tails} ->
         done = elem(state, 0)
-        state = running(link, code, {place.to, false}, put_elem(state, 0, []), walk)
+
+        state = running(link, code, {place.to, false, may}, put_elem(state, 0, []), walk)
         {tail, first} = Enum.split_with(elem(state, 0), & &1.behind)
         tail = Enum.map(tail, &%{&1 | behind: false})
         # What ran round this code alone ends with it.
@@ -422,11 +486,11 @@ defmodule SdmapCore.Query.Abstract do
       end)
 
     walk_running = fn {link, code, _}, state ->
-      running(link, code, {place.to, false}, state, walk)
+      running(link, code, {place.to, false, may}, state, walk)
     end
 
     async? = Enum.any?(before, &Concurrent.async?(elem(&1, 1)))
-    state = running(place, target, {place.to, async?}, state, walk)
+    state = running(place, target, {place.to, async?, may}, state, walk)
     state = Enum.reduce(later, state, walk_running)
 
     Enum.reduce(tails, state, fn {_of, tail}, state ->
@@ -476,22 +540,29 @@ defmodule SdmapCore.Query.Abstract do
 
   defp may(%Link{}), do: ["if intercepting code lets it run"]
 
-  defp top_step({link, target, {place, async?}}, state, {method, code}, access) do
+  defp top_step({link, target, {place, async?, only}}, state, {method, code}, access) do
     {uses, internal, visited, known} = state
 
     if contract?(target) do
-      {[direct_use(method, code, link, target, :always) | uses], internal, visited, known}
+      {[direct_use(method, [method.id], code, link, target, :always) | uses], internal, visited,
+       known}
     else
       {key, nodes} = nodes(link, place, target, code, access)
       pos = first(nodes)
       condition = Flow.condition(code.flow, nodes)
-      place = %{method: method, nodes: nodes, condition: condition}
-      {below, {visited, known}} = walk(target, condition, access, {visited, known})
+      at = %{method: method, nodes: nodes, condition: condition}
+      inner = combine(condition, way(only))
+      # What the method itself calls stands at each of its calls.
+      to = {place, target.id}
+      ats = if seen?(target, visited, access), do: [to], else: [to, target.id]
+      {below, {visited, known}} = walk(target, ats, inner, access, {visited, known})
+
+      known = %{known | ways: [{method.id, to, only, {link, target, place}} | known.ways]}
       open = async? or Concurrent.starts?(code.parallel, key)
 
       below =
         for use <- below do
-          path = [place | use.path]
+          path = [at | step_way(only) ++ use.path]
           %{use | pos: pos, open: use.open or open, code: target.id, path: path}
         end
 
@@ -505,12 +576,22 @@ defmodule SdmapCore.Query.Abstract do
     end
   end
 
+  defp seen?(method, visited, access), do: visited[access.number.(method.id)] == :seen
+
+  # What a step of one of several methods adds to a condition, and to a path.
+  # `Needs.in_words/3` says it once all ways to the code are known.
+  defp way(nil), do: :always
+  defp way(only), do: [only]
+
+  defp step_way(nil), do: []
+  defp step_way(only), do: [%{method: nil, nodes: [], condition: [only]}]
+
   defp internal(target, pos, open, access) do
     accessor = is_map(target.attributes["property"])
     %{pos: pos, name: name(target, access), open: open, accessor: accessor}
   end
 
-  defp direct_use(method, %{flow: flow}, link, contract, prefix) do
+  defp direct_use(method, ats, %{flow: flow}, link, contract, prefix) do
     calls = Flow.uses(flow, link)
     nodes = calls |> List.flatten() |> Enum.sort()
     condition = use_condition(link, method, flow, nodes)
@@ -518,6 +599,7 @@ defmodule SdmapCore.Query.Abstract do
     %{
       link: link,
       via: method,
+      at: ats,
       contract: contract,
       condition: combine(prefix, condition),
       # One use for each node or line: of its calls, the last has the conditions of
@@ -559,20 +641,22 @@ defmodule SdmapCore.Query.Abstract do
   # to it (`pos`), and whether that is behind the place where the code
   # goes on to what it intercepts (`behind`), and whether the method may
   # end before it does (`open`).
-  # `visited` has the methods visited, and what was read of them. A method that
+  # `visited` has the methods visited, and what was read of them, with the
+  # `ways` between them. `ats` names the method there, first for this way, and
+  # then, if the chain comes to it for the first time, for any. A method that
   # leads to no contract by way of others than these is not read.
-  defp walk(method, prefix, access, {visited, known}) do
+  defp walk(method, ats, prefix, access, {visited, known}) do
     n = access.number.(method.id)
 
     case access.leads?.(n, visited) do
-      {true, visited} -> read_on(method, prefix, access, {Map.put(visited, n, :seen), known})
+      {true, visited} -> read_on(method, ats, prefix, access, {Map.put(visited, n, :seen), known})
       {false, visited} -> {[], {visited, known}}
     end
   end
 
-  defp read_on(method, prefix, access, {visited, known}) do
+  defp read_on(method, ats, prefix, access, {visited, known}) do
     {code, known} = read(method, access, known)
-    walk = &walk_step(&1, &2, {method, code, prefix}, access)
+    walk = &walk_step(&1, &2, {method, ats, code, prefix}, access)
     {uses, visited} = Enum.reduce(code.steps, {[], {visited, known}}, &in_place(&1, &2, walk))
 
     uses =
@@ -583,22 +667,31 @@ defmodule SdmapCore.Query.Abstract do
 
   defp behind?(pos, proceeds), do: is_integer(pos) and proceeds != nil and pos > proceeds
 
-  defp walk_step({link, target, {place, async?}}, {acc, state}, {method, code, prefix}, access) do
-    {visited, _known} = state
+  defp walk_step(
+         {link, target, {place, async?, only}},
+         {acc, state},
+         {method, ats, code, prefix},
+         access
+       ) do
+    {visited, known} = state
+
+    state =
+      {visited, %{known | ways: [{hd(ats), target.id, only, {link, target, place}} | known.ways]}}
 
     cond do
       contract?(target) ->
-        {[method |> direct_use(code, link, target, prefix) |> waited(code) | acc], state}
+        use = direct_use(method, ats, code, link, target, prefix)
+        {[waited(use, code) | acc], {visited, known}}
 
-      visited[access.number.(target.id)] == :seen ->
+      seen?(target, visited, access) ->
         {acc, state}
 
       true ->
         {key, nodes} = nodes(link, place, target, code, access)
         condition = Flow.condition(code.flow, nodes)
         place = %{method: method, nodes: nodes, condition: condition}
-        inner = combine(prefix, condition)
-        {below, state} = walk(target, inner, access, state)
+        inner = prefix |> combine(condition) |> combine(way(only))
+        {below, state} = walk(target, [target.id], inner, access, state)
         pos = first(nodes)
         open = async? or Concurrent.starts?(code.parallel, key)
         waited = Concurrent.ends(code.parallel, pos) != nil
@@ -606,7 +699,7 @@ defmodule SdmapCore.Query.Abstract do
         below =
           for use <- below do
             open = (use.open or open) and not waited
-            %{use | pos: pos, open: open, path: [place | use.path]}
+            %{use | pos: pos, open: open, path: [place | step_way(only) ++ use.path]}
           end
 
         {Enum.reverse(below, acc), state}

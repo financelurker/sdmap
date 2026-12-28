@@ -9,8 +9,8 @@ defmodule SdmapCore.QueryWholeChainTest do
   use ExUnitProperties
 
   alias SdmapCore.Query
-  alias SdmapCore.Query.{Abstract, Flow, Index, Ways}
-  alias SdmapSdk.{Element, Link}
+  alias SdmapCore.Query.{Abstract, Aspects, Flow, Index, Steps, Ways}
+  alias SdmapSdk.{Aspect, Element, Link}
   alias SdmapSpec.Contract
 
   defp contract(type, technology, name) do
@@ -103,5 +103,75 @@ defmodule SdmapCore.QueryWholeChainTest do
       assert calls2 < 2.3 * calls
       if shape == :ring, do: assert(read2 < 1.2 * read)
     end
+  end
+
+  test "the work grows with the methods that one call may run" do
+    [calls, calls2] =
+      for n <- [100, 200] do
+        port = Element.new("function", "app", "Port.run", name: "run")
+
+        go =
+          Element.new("function", "app", "go", name: "go", attributes: calls("Port.run"))
+
+        log = Element.new("function", "app", "log", name: "log")
+        # Half of the methods lead to the same code, over ways of all lengths.
+        audit = Element.new("function", "app", "audit", name: "audit")
+        logs = contract("dataset", "sql", "logs")
+
+        writes = Link.new("writes", audit.id, logs.id)
+
+        {elements, links, _help} =
+          for i <- 1..n, reduce: {[port, go, log, audit, logs], [writes], audit} do
+            {elements, links, next} ->
+              unit = Element.new("unit", "app", "C#{i}", name: "C#{i}")
+
+              help =
+                Element.new("function", "app", "h#{i}", name: "h", attributes: calls(next.key))
+
+              options = [name: "run", parent: unit.id, attributes: calls(help.key)]
+              run = Element.new("function", "app", "C#{i}.run", options)
+              table = contract("dataset", "sql", "t#{i}")
+
+              more = [
+                Link.new("implements", run.id, port.id),
+                Link.new("writes", run.id, table.id),
+                Aspect.intercepts(log.id, run.id, phase: "before", mechanism: "proxy")
+              ]
+
+              ways = [Link.new("calls", run.id, help.id), Link.new("calls", help.id, next.id)]
+              shared = if 2 * i <= n, do: ways, else: []
+              {[unit, run, table, help | elements], shared ++ more ++ links, help}
+          end
+
+        call = Link.new("calls", go.id, port.id, %{"dispatch" => true, "order" => 0})
+        index = Index.new(elements, [call | links])
+        opts = [abstract: fn _ -> nil end, limit: 100_000]
+        run = fn -> Query.chain(index, [], go.id, opts) end
+        {:ok, _, page} = run.()
+        assert length(page.items) == n + 1
+        assert Enum.all?(page.items, &match?(["if the call goes to C" <> _], &1.condition))
+
+        modules = [
+          Abstract,
+          Aspects,
+          Steps,
+          SdmapReach.Dispatch,
+          Enum,
+          Map,
+          MapSet,
+          :maps,
+          :lists
+        ]
+
+        SdmapTest.CallCount.total(modules, run)
+      end
+
+    assert calls2 < 2.3 * calls
+  end
+
+  defp calls(key) do
+    nodes = [%{"kind" => "initial"}, %{"kind" => "call", "method" => key}, %{"kind" => "final"}]
+    edges = for i <- 1..2, do: %{"from" => i - 1, "to" => i}
+    %{"control_flow" => %{"nodes" => nodes, "edges" => edges}}
   end
 end

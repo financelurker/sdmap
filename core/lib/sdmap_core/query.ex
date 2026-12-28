@@ -365,6 +365,7 @@ defmodule SdmapCore.Query do
               element: &Index.element(index, &1),
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
+              sure: &Steps.sure(index, &1, &2),
               ends?: &Reach.ends?(&1, Steps.reach(index)),
               number: &Index.number(index, &1),
               leads?: &Ways.leads?(index, &1, &2)

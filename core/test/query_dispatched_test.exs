@@ -28,7 +28,11 @@ defmodule SdmapCore.QueryDispatchedTest do
     )
   end
 
-  defp code(nodes \\ []), do: %{"control_flow" => %{"nodes" => nodes, "edges" => []}}
+  defp code(nodes \\ []) do
+    nodes = [%{"kind" => "initial"} | nodes] ++ [%{"kind" => "final"}]
+    edges = for i <- 1..(length(nodes) - 1), do: %{"from" => i - 1, "to" => i}
+    %{"control_flow" => %{"nodes" => nodes, "edges" => edges}}
+  end
 
   defp call(method, more),
     do: Map.merge(%{"kind" => "call", "method" => method.key, "dispatch" => true}, more)
@@ -299,6 +303,273 @@ defmodule SdmapCore.QueryDispatchedTest do
     Index.delete(index)
   end
 
+  # The contracts of an entry, each with the condition of its use.
+  defp conditions({elements, links}, entry) do
+    index = Index.new(elements, links)
+    opts = [abstract: fn _id -> nil end]
+    {:ok, _, page} = Query.chain(index, [], entry, opts)
+    assert {:ok, _, ^page} = Query.chain(elements, links, entry, opts)
+    Index.delete(index)
+
+    for %{element: %{type: "dataset", name: name}} = step <- page.items,
+        do: {name, step.condition, for(%{method: nil, condition: c} <- step.path, do: c)}
+  end
+
+  test "with abstractions, what one of several methods does is under a condition" do
+    {elements, links} = map()
+    links = mark(elements, links)
+    may = fn n -> {String.downcase(n), [goes_to(n)], [[goes_to(n)]]} end
+
+    assert conditions({elements, links}, "GET /any") ==
+             for(n <- ~w(Impl Other Proxied Sub), do: may.(n))
+
+    assert conditions({elements, links}, "GET /go") ==
+             for(n <- ~w(Impl Proxied Sub), do: may.(n))
+
+    # The map does not know on what object: `impact` calls it possible too.
+    assert conditions({elements, links}, "GET /pass") == [
+             {"typed", [goes_to("Impl")], [[goes_to("Impl")]]}
+           ]
+  end
+
+  test "classes of the same name are told apart, and a condition is said once" do
+    {elements, links} = map()
+    names = %{"a.Impl" => "Impl", "a.Other" => "Impl", "a.Sub" => "Sub"}
+    elements = for e <- elements, do: %{e | name: names[e.key] || e.name}
+
+    # Sub.run() makes the same call on any Api again.
+    [sub, run, other] = for key <- ~w(a.Sub a.Api a.Other), do: id(elements, "#{key}#run()V")
+    api = Enum.find(elements, &(&1.id == run))
+    again = code([call(api, %{"line" => 9})])
+    elements = for e <- elements, do: if(e.id == sub, do: %{e | attributes: again}, else: e)
+    links = [Link.new("calls", sub, run, %{"order" => 0, "dispatch" => true}) | links]
+
+    # Only it leads to Other.run() now.
+    links = mark(elements, Enum.reject(links, &(&1.from == other and &1.type == "writes")))
+
+    found =
+      for {name, condition, _path} <- conditions({elements, links}, "GET /any"),
+          do: {name, condition}
+
+    # Sub.run() leads to Impl.run() too, and to itself.
+    assert {"impl", ["if the call goes to Sub or a.Impl"]} in found
+    assert {"sub", ["if the call goes to Sub"]} in found
+  end
+
+  test "code round every method that a call may run is as sure as the call" do
+    {elements, links} = map()
+    [round, audit] = for n <- ~w(round audit), do: el("function", "x.Aspect##{n}()V", name: n)
+    logs = for n <- ~w(all_log one_log), do: contract("dataset", "sql", n)
+    runs = for n <- ~w(Impl Other Proxied Sub), do: id(elements, "a.#{n}#run()V")
+    around = &SdmapSdk.Aspect.intercepts(&1.id, &2, phase: "before", mechanism: "proxy")
+    [all, one] = logs
+
+    links =
+      [
+        Link.new("writes", round.id, all.id),
+        Link.new("writes", audit.id, one.id),
+        around.(audit, hd(runs)) | Enum.map(runs, &around.(round, &1))
+      ] ++ links
+
+    elements = [round, audit | logs] ++ elements
+    found = conditions({elements, mark(elements, links)}, "GET /any")
+
+    assert {"all_log", :always, []} in found
+    assert {"one_log", [goes_to("Impl")], [[goes_to("Impl")]]} in found
+  end
+
+  # A map of the methods of `go`: `calls` as `{from, to}`, or `{from, to, :if}`
+  # where the method decides whether it makes the call, `runs` as `{from,
+  # the classes that its call of Port.run() may go to}`, and what writes.
+  defp shared(calls, runs, writes) do
+    port = method(class("s.Port", %{"kind" => "interface"}), "run()V", %{})
+    classes = for {_, to} <- runs, c <- to, uniq: true, do: c
+    units = Map.new(classes, &{&1, %{class("s.#{&1}") | name: &1}})
+
+    names =
+      Enum.uniq(
+        ["go" | writes] ++
+          Enum.map(runs, &elem(&1, 0)) ++
+          Enum.flat_map(calls, &[elem(&1, 0), elem(&1, 1)]) ++ classes
+      )
+
+    key = &if units[&1], do: "s.#{&1}#run()V", else: "s.M##{&1}()V"
+
+    methods =
+      Map.new(names, fn name ->
+        run = for {^name, _} <- runs, do: {call(port, %{}), nil}
+
+        to =
+          for call <- calls, elem(call, 0) == name do
+            {%{"kind" => "call", "method" => key.(elem(call, 1))}, tuple_size(call) == 3}
+          end
+
+        code = decided(run ++ to)
+        parent = if units[name], do: units[name].id
+        {name, el("function", key.(name), name: name, parent: parent, attributes: code)}
+      end)
+
+    tables = Map.new(writes, &{&1, contract("dataset", "sql", "t_#{&1}")})
+    links = links(calls, runs, methods, port) ++ implemented(classes, methods, port)
+    links = for({w, t} <- tables, do: Link.new("writes", methods[w].id, t.id)) ++ links
+    {[port] ++ Enum.flat_map([units, methods, tables], &Map.values/1), links}
+  end
+
+  # Code that makes each call, or only if something holds.
+  defp decided(calls) do
+    {nodes, edges} =
+      for {{call, if?}, i} <- Enum.with_index(calls), reduce: {[%{"kind" => "initial"}], []} do
+        {nodes, edges} ->
+          [at, decision, run, to] = for n <- 0..3, do: 3 * i + n
+
+          kind =
+            if if?, do: %{"kind" => "decision", "condition" => "x"}, else: %{"kind" => "merge"}
+
+          guard = if if?, do: %{"guard" => "true"}, else: %{}
+          past = if if?, do: [%{"from" => decision, "to" => to, "guard" => "false"}], else: []
+
+          {nodes ++ [kind, call, %{"kind" => "merge"}],
+           [
+             %{"from" => at, "to" => decision},
+             Map.merge(%{"from" => decision, "to" => run}, guard)
+           ] ++
+             past ++ [%{"from" => run, "to" => to} | edges]}
+      end
+
+    last = %{"from" => length(nodes) - 1, "to" => length(nodes)}
+    flow = %{"nodes" => nodes ++ [%{"kind" => "final"}], "edges" => [last | edges]}
+    %{"control_flow" => flow}
+  end
+
+  defp links(calls, runs, methods, port) do
+    for(c <- calls, do: Link.new("calls", methods[elem(c, 0)].id, methods[elem(c, 1)].id)) ++
+      for {from, to} <- runs do
+        reaches = to |> Enum.map(&methods[&1].id) |> Enum.sort()
+        more = %{"dispatch" => true, "sdmap.reaches" => reaches}
+        Link.new("calls", methods[from].id, port.id, more)
+      end
+  end
+
+  defp implemented(classes, methods, port),
+    do: for(c <- classes, do: Link.new("implements", methods[c].id, port.id))
+
+  defp said(calls, runs, writes) do
+    map = shared(calls, runs, writes)
+    for {name, condition, _path} <- conditions(map, "s.M#go()V"), do: {name, condition}
+  end
+
+  test "what several of the methods of a call lead to is said of them all" do
+    runs = [{"go", ~w(A B C)}]
+    all = for c <- ~w(A B C), do: {c, "log"}
+
+    # Whichever it runs, it writes.
+    assert said(all, runs, ["log"]) == [{"t_log", :always}]
+
+    # Two of three do, or one by way of another.
+    either = [{"t_log", ["if the call goes to A or B"]}]
+    assert said(tl(Enum.reverse(all)), runs, ["log"]) == either
+    assert said([{"A", "log"}, {"B", "help"}, {"help", "log"}], runs, ["log"]) == either
+
+    # What leads there besides the call.
+    assert said([{"A", "log"}, {"go", "help"}, {"help", "log"}], runs, ["log"]) ==
+             [{"t_log", :always}]
+
+    # A call further in has a condition of its own, also where several methods
+    # make it.
+    runs = [{"go", ~w(A B C)}, {"help", ~w(D E)}]
+    calls = [{"A", "help"}, {"B", "help"}, {"D", "log"}]
+    further = [{"t_log", ["if the call goes to A or B", "if the call goes to D"]}]
+    assert said(calls, runs, ["log"]) == further
+    runs = [{"go", ~w(A B C)}, {"A", ~w(D E)}, {"B", ~w(D E)}]
+    assert said([{"D", "log"}], runs, ["log"]) == further
+
+    many = Enum.map(~w(A B C D E F), &{&1, "log"})
+    text = "if the call goes to A, B, C or 3 others"
+    assert said(many, [{"go", ~w(A B C D E F G)}], ["log"]) == [{"t_log", [text]}]
+  end
+
+  test "code that all classes lead to is not said to run always where one decides it" do
+    runs = [{"go", ~w(A B C)}]
+    log = &said(&1, runs, ["log"])
+    unknown = [{"t_log", nil}]
+
+    assert log.([{"A", "log"}, {"B", "log", :if}, {"C", "log"}]) == unknown
+    assert log.([{"A", "log"}, {"go", "help", :if}, {"help", "log"}]) == unknown
+    # Also where the chain has gone through what the others lead to.
+    assert log.([{"A", "log"}, {"B", "log"}, {"C", "help"}, {"help", "log", :if}]) == unknown
+    calls = [{"A", "log"}, {"B", "log", :if}, {"go", "help"}, {"help", "log"}]
+    assert log.(calls) == [{"t_log", :always}]
+  end
+
+  property "a condition names the classes that lead to it, unless something else does" do
+    classes = ~w(A B C)
+    code = classes ++ ~w(h1 h2 h3 h4 w1 w2)
+    call = {member_of(["go" | code]), member_of(code)}
+
+    check all(
+            calls <- list_of(one_of([call, {elem(call, 0), elem(call, 1), :if}]), max_length: 16),
+            max_runs: 300
+          ) do
+      # The chain shows what `go` calls itself once more there.
+      calls =
+        calls
+        |> Enum.uniq_by(&{elem(&1, 0), elem(&1, 1)})
+        |> Enum.reject(&(elem(&1, 0) == "go" and elem(&1, 1) in ~w(w1 w2)))
+
+      found = calls |> said([{"go", classes}], ~w(w1 w2)) |> Map.new()
+      sure = for {a, b} <- calls, do: {a, b}
+      all = for c <- calls, do: {elem(c, 0), elem(c, 1)}
+
+      for w <- ~w(w1 w2) do
+        by = Enum.filter(classes, &leads?(&1, w, all, []))
+        besides = leads?("go", w, all, [])
+        always = leads?("go", w, sure, []) or Enum.all?(classes, &leads?(&1, w, sure, []))
+        assert is_map_key(found, "t_#{w}") == (besides or by != [])
+        condition = found["t_#{w}"]
+        only = for "if the call" <> _ = text <- List.wrap(condition), do: text
+
+        if besides or by in [[], classes],
+          do: assert(only == []),
+          else: assert(only == [goes_to(by)])
+
+        if condition == :always, do: assert(always)
+        if condition == nil and is_map_key(found, "t_#{w}"), do: refute(always)
+      end
+    end
+  end
+
+  property "what the chain says to run always does, whichever class each call goes to" do
+    code = ~w(A B C D h1 h2 h3 h4 w)
+    call = {member_of(["go" | code]), member_of(code)}
+    sites = [{"go", ~w(A B)}, {"h1", ~w(C D)}, {"h2", ~w(A C)}]
+
+    check all(
+            calls <- list_of(one_of([call, {elem(call, 0), elem(call, 1), :if}]), max_length: 16),
+            max_runs: 300
+          ) do
+      calls = Enum.uniq_by(calls, &{elem(&1, 0), elem(&1, 1)}) -- [{"go", "w"}, {"go", "w", :if}]
+      sure = for {a, b} <- calls, do: {a, b}
+
+      always =
+        for a <- ~w(A B), b <- ~w(C D), c <- ~w(A C) do
+          leads?("go", "w", [{"go", a}, {"h1", b}, {"h2", c} | sure], [])
+        end
+
+      for {"t_w", :always} <- said(calls, sites, ["w"]), do: assert(Enum.all?(always))
+    end
+  end
+
+  defp goes_to(names) when is_list(names), do: "if the call goes to " <> Enum.join(names, " or ")
+  defp goes_to(name), do: "if the call goes to a.#{name}"
+
+  defp leads?(to, to, _calls, _seen), do: true
+
+  defp leads?(from, to, calls, seen) do
+    Enum.any?(calls, fn {a, b} ->
+      a == from and b not in seen and leads?(b, to, calls, [from | seen])
+    end)
+  end
+
   # The controller of each of two services calls update() of their super
   # class, which saves with a repository: an interface of which a framework
   # makes the object, and whose methods the map has no code for.
@@ -359,6 +630,7 @@ defmodule SdmapCore.QueryDispatchedTest do
 
       {:ok, _, page} = Query.chain(first, second, "GET /" <> name, [])
       assert for(%{element: %{type: "dataset", name: n}} <- page.items, do: n) == [name]
+      assert conditions({elements, marked}, "GET /" <> name) == [{name, :always, []}]
     end
 
     # The shared method itself may save either.
@@ -366,6 +638,9 @@ defmodule SdmapCore.QueryDispatchedTest do
 
     assert effects |> Enum.map(&{&1.element.name, &1.possible}) |> Enum.sort() ==
              [{"Orders", true}, {"Tags", true}]
+
+    assert [{"Orders", ["if the call goes to r.Orders"], _}, {"Tags", _, [_]}] =
+             conditions({elements, marked}, "r.Base#update()V")
 
     Index.delete(index)
   end

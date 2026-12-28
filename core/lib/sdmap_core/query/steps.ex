@@ -270,13 +270,19 @@ defmodule SdmapCore.Query.Steps do
   def aspect_access(index),
     do: index |> Index.aspect_access() |> Map.put(:object, &Index.object(index, &1, &2))
 
-  # The methods that a dispatched call reaches for sure, as far as the map
-  # proves it (`SdmapReach.CallTargets.sure/3`).
-  defp sure(index, %Link{type: "calls", attributes: %{"dispatch" => true}} = link, home) do
-    named = if is_tuple(home), do: elem(home, 1)[link.from]
-    certain = Index.certain(index, link.from, link.to)
-    CallTargets.sure(Index.reaches(index, link.from, link.to), named, certain)
+  @doc """
+  The methods that a dispatched call reaches for sure, as far as the map
+  proves it (`SdmapReach.CallTargets.sure/3`).
+  """
+  @spec sure(Index.t(), Link.t(), SdmapReach.home()) :: [String.t()]
+  def sure(index, %Link{type: "calls", attributes: %{"dispatch" => true}} = link, home) do
+    reached = Index.reaches(index, link.from, link.to)
+    CallTargets.sure(reached, named(link, home), Index.certain(index, link.from, link.to))
   end
 
-  defp sure(_index, _link, _home), do: []
+  def sure(_index, _link, _home), do: []
+
+  @doc "The methods that the entry of a chain in `home` names for a call, or nil."
+  @spec named(Link.t(), SdmapReach.home()) :: [String.t()] | nil
+  def named(link, home), do: if(is_tuple(home), do: elem(home, 1)[link.from])
 end

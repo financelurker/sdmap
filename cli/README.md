@@ -314,7 +314,8 @@ own.
   the tables it reads (which the chain of `--view code` does not follow). Each says
   when it happens, read from the methods' control flow: `always`, the
   conditions before it (`if express()`, `if not (stock())`, `if the
-  condition on line 24 holds` where the analyzer could not name it; of
+  condition on line 24 holds` where the analyzer could not name it, `if the
+  call goes to OrderPort` where the call may run one of several classes; of
   more than four in one method, `…` and the innermost four), or
   `(condition unknown)`; `after …` the calls before it that reach no
   contract, without plain getters and setters; `then, after …` an earlier use it always follows;

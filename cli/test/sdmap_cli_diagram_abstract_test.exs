@@ -244,6 +244,32 @@ defmodule SdmapCli.Diagram.AbstractTest do
     assert text =~ "    p4->>p5: message\n"
   end
 
+  test "what one of several classes does that a call may run is a block with a condition" do
+    controller = Element.new("unit", "shop", "shop.Ports", name: "Ports")
+    port = Element.new("function", "shop", "shop.Port#run()V", name: "run()")
+
+    run =
+      method("shop", "shop.Ports#run()V", "run()", straight([call(port.key, 5)]), controller.id)
+
+    {elements, links} =
+      for name <- ["Customer", "Order"], reduce: {[controller, port, run], []} do
+        {elements, links} ->
+          class = "shop.#{name}Port"
+          unit = Element.new("unit", "shop", class, name: "#{name}Port")
+          to = method("shop", class <> "#run()V", "run()", straight([]), unit.id)
+          table = contract("dataset", "sql", "postgresql", "", name, "shop")
+          more = [Link.new("implements", to.id, port.id), Link.new("writes", to.id, table.id)]
+          {[unit, to, table | elements], more ++ links}
+      end
+
+    calls = Link.new("calls", run.id, port.id, %{"dispatch" => true, "order" => 0})
+    {:ok, start, page} = Query.chain(elements, [calls | links], run.id, abstract: fn _ -> nil end)
+    text = Abstract.mermaid(start, start, page.items, page.total)
+
+    assert text =~ "opt if the call goes to CustomerPort\n"
+    assert text =~ "opt if the call goes to OrderPort\n"
+  end
+
   test "the frame of code has the uses of what intercepts that code" do
     {elements, links, owner} = shop()
 

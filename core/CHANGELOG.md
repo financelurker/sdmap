@@ -41,6 +41,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `impact` and `chain` say of what a call does with only one of its texts
   (`choices` of a link) that it does so `with some of its texts`. Before, they
   said that each call does all of it.
+- `chain` with `abstract` gives what one of several methods does that a call
+  may run the condition `if the call goes to OrderPort`, where the map does
+  not know which of them runs. What several of them lead to names them all, and
+  what each of them does has no such condition, or `(condition unknown)` where
+  one of them decides it. Before, the chain said that all of them run,
+  `always`, while `impact` said `possible`.
 - `chain`, `impact` and `path` follow a generic service only to the
   repository that the service of the entry holds. Before, the repositories of
   all services came with it, so that a table was written by entries that never
