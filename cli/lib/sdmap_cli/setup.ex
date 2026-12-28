@@ -320,11 +320,15 @@ defmodule SdmapCli.Setup do
 
   defp write(dirs, user, name, root, doc) do
     # Other maps reach the application under the name of its map, unless
-    # the configuration says otherwise (see `services`).
+    # the configuration says otherwise (see `services`), by each technology
+    # whose namespace names a service.
     doc =
       doc
       |> Map.put_new("name", name)
-      |> Map.put_new("services", %{"http" => [name]})
+      |> Map.put_new(
+        "services",
+        Map.new(SdmapSpec.Contract.service_technologies(), &{&1, [name]})
+      )
 
     file = project_file(dirs, name)
     File.mkdir_p!(Path.dirname(file))

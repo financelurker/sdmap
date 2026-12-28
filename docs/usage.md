@@ -33,7 +33,7 @@ or a release built with `mix release` or `rebar3 release`
     {"id": "maven", "type": "maven", "mode": "refreshed", "options": {"path": "."}}
   ],
   "outputs": [{"type": "webmap"}],
-  "services": {"http": ["my-app"]}
+  "services": {"grpc": ["my-app"], "http": ["my-app"]}
 }
 ```
 

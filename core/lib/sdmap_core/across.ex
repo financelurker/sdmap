@@ -44,7 +44,7 @@ defmodule SdmapCore.Across do
   @typedoc """
   A contract of one map that code leaves through (`:out`) or is reached
   through (`:in`): the element's id and name, the contract and the
-  attributes that patterns read.
+  element's attributes, which patterns read.
   """
   @type contract :: %{
           id: String.t(),
@@ -107,7 +107,7 @@ defmodule SdmapCore.Across do
         technology: technology,
         namespace: c["namespace"],
         address: address,
-        attributes: Map.take(attributes, ["contract", "http"])
+        attributes: attributes
       }
     end
   end
