@@ -4,7 +4,7 @@
 Code.require_file("../../spec/test/support/call_count.ex", __DIR__)
 
 defmodule SdmapCore.Query.MapsTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias SdmapCore.Query.Maps
 
