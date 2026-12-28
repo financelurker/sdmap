@@ -35,7 +35,7 @@ defmodule SdmapCore.Across do
 
   alias SdmapCore.Matches
   alias SdmapSdk.{Element, Link}
-  alias SdmapSpec.{CanonicalJson, Contract, Id}
+  alias SdmapSpec.{Contract, Id}
 
   @format 1
 
@@ -43,11 +43,12 @@ defmodule SdmapCore.Across do
 
   @typedoc """
   A contract of one map that code leaves through (`:out`) or is reached
-  through (`:in`): the element's id, the contract and the attributes that
-  patterns read.
+  through (`:in`): the element's id and name, the contract and the
+  attributes that patterns read.
   """
   @type contract :: %{
           id: String.t(),
+          name: String.t(),
           side: :in | :out,
           concept: String.t(),
           technology: String.t(),
@@ -61,9 +62,17 @@ defmodule SdmapCore.Across do
 
   @typedoc """
   Where a contract that code leaves through goes on in another map: that
-  map, the contract element there, whether they meet for certain, and why.
+  map, the contract element there with its name and technology, whether
+  they meet for certain, and why.
   """
-  @type onward :: %{map: String.t(), id: String.t(), certain: boolean(), basis: String.t()}
+  @type onward :: %{
+          map: String.t(),
+          id: String.t(),
+          name: String.t(),
+          technology: String.t(),
+          certain: boolean(),
+          basis: String.t()
+        }
 
   @typedoc "The contracts of each map that meet contracts of others, by place."
   @type pairs :: %{place() => [onward()]}
@@ -83,7 +92,7 @@ defmodule SdmapCore.Across do
           into: MapSet.new(),
           do: {to, side}
 
-    for %Element{id: id, type: type, attributes: attributes} <- elements,
+    for %Element{id: id, name: name, type: type, attributes: attributes} <- elements,
         concept = Contract.concept(type),
         concept in @concepts,
         %{"technology" => technology, "address" => address} = c <- [attributes["contract"]],
@@ -92,6 +101,7 @@ defmodule SdmapCore.Across do
         MapSet.member?(sides, {id, side}) do
       %{
         id: id,
+        name: name,
         side: side,
         concept: concept,
         technology: technology,
@@ -115,11 +125,23 @@ defmodule SdmapCore.Across do
           c <- contracts,
           do: Map.merge(c, %{map: map, names: names(c, services)})
 
+    offered = for e <- entries, e.side == :in, into: %{}, do: {{e.map, e.id}, e}
+
     (named(entries) ++ unnamed(entries))
     |> Enum.group_by(fn {from, to, _certain, _basis} -> {from, to} end)
-    |> Enum.map(fn {{from, to}, found} ->
+    |> Enum.map(fn {{from, {map, id} = to}, found} ->
       {_, _, certain, basis} = Enum.min_by(found, fn {_, _, c, b} -> {not c, rank(b)} end)
-      {from, %{map: elem(to, 0), id: elem(to, 1), certain: certain, basis: basis}}
+      %{name: name, technology: technology} = offered[to]
+
+      {from,
+       %{
+         map: map,
+         id: id,
+         name: name,
+         technology: technology,
+         certain: certain,
+         basis: basis
+       }}
     end)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {from, onward} -> {from, Enum.sort_by(onward, &{&1.map, &1.id})} end)
@@ -252,16 +274,5 @@ defmodule SdmapCore.Across do
     :erlang.binary_to_term(data, [:safe])
   rescue
     ArgumentError -> nil
-  end
-
-  @doc false
-  @spec canonical(pairs()) :: binary()
-  def canonical(pairs) do
-    pairs
-    |> Enum.sort()
-    |> Enum.map(fn {{map, id}, onward} ->
-      [map, id, Enum.map(onward, &[&1.map, &1.id, &1.certain, &1.basis])]
-    end)
-    |> CanonicalJson.encode!()
   end
 end
