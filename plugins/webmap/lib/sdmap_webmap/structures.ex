@@ -125,6 +125,8 @@ defmodule SdmapWebmap.Structures do
 
     chains = for chain <- s.chains, do: for({id, m} <- chain, do: [index[id], m])
     model = if chains == [], do: model, else: Map.put(model, "chains", chains)
+    # Written at once: the lines take several times as much memory as text.
+    model = {:json, SdmapSpec.CanonicalJson.encode!(model)}
     %{json: [title, s.omitted, boxes, model], table: box(hd(s.nodes), [], env)}
   end
 
@@ -185,7 +187,9 @@ defmodule SdmapWebmap.Structures do
   @doc """
   The files of `diagrams` (in the order of their numbers) and of what is
   `used`, as `{path, function, arguments}`, and the numbers of the classes
-  by their ids. `map` makes a list from another one, item by item.
+  by their ids. An argument is a value, `{:json, written}` for one that is
+  written already, or `{:list, arguments}`. `map` makes a list from another
+  one, item by item.
   """
   @spec files([diagram()], used(), env(), ([term()], (term(), env() -> term()) -> [term()])) ::
           {[{String.t(), String.t(), [term()]}], %{String.t() => pos_integer()}}
@@ -245,13 +249,13 @@ defmodule SdmapWebmap.Structures do
   defp numbered([title, root], numbers), do: [title, numbered(root, numbers)]
 
   defp numbered([title, more, boxes, model], numbers),
-    do: [title, more, Enum.map(boxes, &numbered(&1, numbers)), model]
+    do: {:list, [title, more, Enum.map(boxes, &numbered(&1, numbers)), model]}
 
   defp numbered({:class, id}, numbers), do: numbers[id]
 
   defp in_files(folder, function, items) do
     for {chunk, n} <- [0 | items] |> Enum.chunk_every(@per_file) |> Enum.with_index(),
         items != [],
-        do: {"uml/#{folder}/#{n}.js", function, [n, chunk]}
+        do: {"uml/#{folder}/#{n}.js", function, [n, {:list, chunk}]}
   end
 end

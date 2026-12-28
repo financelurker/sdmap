@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapCore.Query.Maps.pick/1` names every map when several know one of
   the two elements of a question in different maps, instead of taking the
   first.
+- A build no longer keeps a second copy of the map while it writes the outputs.
 
 ### Fixed
 

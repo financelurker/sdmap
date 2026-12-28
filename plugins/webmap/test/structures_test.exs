@@ -81,8 +81,13 @@ defmodule SdmapWebmap.StructuresTest do
     used = keys |> Enum.zip(diagrams) |> Structures.used(env)
     map = fn list, fun -> Enum.map(list, &fun.(&1, env)) end
     {files, _numbers} = Structures.files(diagrams, used, env, map)
+    files = for {path, function, args} <- files, do: {path, function, Enum.map(args, &read/1)}
     {items(files, "structures"), items(files, "classes"), files}
   end
+
+  defp read({:json, written}), do: JSON.decode!(written)
+  defp read({:list, items}), do: Enum.map(items, &read/1)
+  defp read(value), do: value
 
   # The boxes of a diagram, as `SDMAP_STRUCTURES.found` finds them.
   defp found([_title, root], files) do
