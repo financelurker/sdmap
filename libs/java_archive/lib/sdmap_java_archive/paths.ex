@@ -37,7 +37,7 @@ defmodule SdmapJavaArchive.Paths do
   repeats, so that they do not depend on the order of the paths.
   """
 
-  alias SdmapJavaArchive.{Addresses, Descriptor}
+  alias SdmapJavaArchive.{Addresses, Descriptor, SourceLines}
 
   @max_inline 3
   @max_steps 50_000
@@ -179,7 +179,7 @@ defmodule SdmapJavaArchive.Paths do
       methods: methods,
       class: class,
       targets: targets,
-      lines: methods[key].lines,
+      lines: SourceLines.new(methods[key].lines),
       handlers: methods[key].handlers
     }
 
@@ -454,7 +454,7 @@ defmodule SdmapJavaArchive.Paths do
       [] ->
         site = %{
           value: if(value, do: output(value, state.heap)),
-          line: line(ctx.lines, f.pc),
+          line: SourceLines.at(ctx.lines, f.pc),
           steps: Enum.reverse(state.steps),
           caught: state.caught
         }
@@ -507,7 +507,7 @@ defmodule SdmapJavaArchive.Paths do
       call: member,
       receiver: if(receiver, do: output(receiver, state.heap)),
       arguments: Enum.map(args, &output(&1, state.heap)),
-      line: line(ctx.lines, bottom.pc)
+      line: SourceLines.at(ctx.lines, bottom.pc)
     }
   end
 
@@ -652,16 +652,6 @@ defmodule SdmapJavaArchive.Paths do
   end
 
   defp forget(f), do: %{f | stack: []}
-
-  defp line(lines, pc) do
-    lines
-    |> Enum.filter(fn {start, _} -> start <= pc end)
-    |> Enum.max_by(&elem(&1, 0), fn -> nil end)
-    |> case do
-      nil -> nil
-      {_, line} -> line
-    end
-  end
 
   ## Descriptors
 
