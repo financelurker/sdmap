@@ -39,11 +39,18 @@ defmodule SdmapJavaFlow.ClassesTest do
            }
   end
 
-  test "an object runs the nearest method that is not abstract", %{java: java} do
+  test "an object runs the nearest method with code in the map", %{java: java} do
     assert Classes.runs(java, "Paid", "go()V").key == "Order#go()V"
     assert Classes.runs(java, "Open", "go()V") == nil
     assert Classes.runs(java, "Port", "go()V") == nil
     assert Classes.runs(java, "Unknown", "go()V") == nil
+
+    # What a class inherits from a library.
+    paid = class("Paid", "lib.Order")
+    method = method(paid)
+    inherited = %{method | attributes: %{"inherited" => ["lib.Order"]}}
+    assert [paid] |> Classes.index([method]) |> Classes.runs("Paid", "go()V") == method
+    assert [paid] |> Classes.index([inherited]) |> Classes.runs("Paid", "go()V") == nil
   end
 
   test "a call tells where its object comes from" do

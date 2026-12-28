@@ -16,12 +16,14 @@ defmodule SdmapLifecycle do
 
   Each function is evaluated once, after those that it calls
   (`SdmapReach.CalleesFirst`), so the work grows with the code and
-  the calls. Up to 32 values of a field and 32 fields of a function are told
-  apart; past that, the results say less, and why.
+  the calls. Where an entry calls less than others do (`calls` of its link),
+  the functions that lead there are evaluated again for it. Up to 32 values
+  of a field and 32 fields of a function are told apart; past that, the
+  results say less, and why.
   """
 
   alias SdmapLifecycle.{Code, Loose, Model, Plan, State, Table}
-  alias SdmapReach.{CalleesFirst, CallTargets}
+  alias SdmapReach.{CalleesFirst, CallTargets, Origins}
   alias SdmapSdk.{Element, Link}
 
   @entries ~w(exposes listens handles offers)
@@ -40,10 +42,15 @@ defmodule SdmapLifecycle do
       {elements, links}
     else
       model = Model.new(elements, links, targets, by_id)
-      {results, loose} = evaluate(entries |> Enum.map(& &1.from) |> Enum.uniq(), model)
+      from = entries |> Enum.map(& &1.from) |> Enum.uniq()
+      base = evaluate(from, model.steps, model, {%{}, %{}})
+      serving = serving(entries, base, model)
 
       done =
-        Map.new(entries, &{Link.sort_key(&1), entry(&1, results[&1.from], loose[&1.from], model)})
+        Map.new(entries, fn %{from: from} = link ->
+          {results, loose} = Map.get(serving, called(link), base)
+          {Link.sort_key(link), entry(link, results[from], loose[from], model)}
+        end)
 
       {with_usage(elements, done), with_needs(links, done)}
     end
@@ -62,9 +69,36 @@ defmodule SdmapLifecycle do
     |> Enum.sort_by(&Link.sort_key/1)
   end
 
-  # What each function does that the entries lead to.
-  defp evaluate(from, model) do
-    for {group, circle?} <- CalleesFirst.order(from, model.steps), reduce: {%{}, %{}} do
+  # The same for each entry whose link names what methods behind it call for it
+  # (`SdmapReach.Entries`). Only functions that lead to such a method can
+  # do something else there, the others are as in `base`.
+  defp serving(entries, base, model) do
+    called = for l <- entries, {_, %{}} = called <- [called(l)], uniq: true, do: called
+    named = for {_from, calls} <- called, {id, _ids} <- calls, uniq: true, do: id
+    callers = for {id, steps} <- model.steps, to <- steps, do: {to, id}
+    leading = Origins.leading(named, Enum.group_by(callers, &elem(&1, 0), &elem(&1, 1)))
+
+    dispatched = Model.dispatched(model, named)
+    ways = for {id, steps} <- model.steps, is_map_key(leading, id), do: {id, steps}
+    ways = ways(ways, leading)
+
+    for {from, calls} = key <- called,
+        narrowed = Model.narrowed(model, dispatched, calls),
+        narrowed != %{},
+        into: %{} do
+      own = ways(narrowed, Map.merge(leading, narrowed))
+      {key, evaluate([from], Map.merge(ways, own), Model.with_steps(model, narrowed), base)}
+    end
+  end
+
+  defp ways(steps, leading),
+    do: Map.new(steps, fn {id, to} -> {id, Enum.filter(to, &is_map_key(leading, &1))} end)
+
+  defp called(%Link{from: from, attributes: attributes}), do: {from, attributes["calls"]}
+
+  # What each function does that the entries lead to along `ways`.
+  defp evaluate(from, ways, model, known) do
+    for {group, circle?} <- CalleesFirst.order(from, ways), reduce: known do
       {results, loose} ->
         functions = for id <- group, is_binary(id), function = model.by_id[id], do: function
         plans = Map.new(functions, &{&1.id, Plan.new(&1, model)})

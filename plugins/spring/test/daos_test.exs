@@ -11,7 +11,9 @@ defmodule SdmapSpring.DaosTest do
   alias SdmapSpring.{Daos, Injection, Java}
 
   @entities %{"Order" => ["orders"], "Tag" => ["tags"]}
-  @save {"org.springframework.data.repository.CrudRepository", "save", "(LObject;)LObject;"}
+  @crud "org.springframework.data.repository.CrudRepository"
+  @save {@crud, "save", "(LObject;)LObject;"}
+  @simple "org.springframework.data.jpa.repository.support.SimpleJpaRepository"
   @dao %{"type_parameters" => ["T"], "access" => ["abstract"]}
 
   defp class(key, attributes) do
@@ -72,7 +74,7 @@ defmodule SdmapSpring.DaosTest do
         do: {m, type, table, attrs["runs"] != "possible"}
   end
 
-  defp made(elements, open, injects) do
+  defp made(elements, open, injects, entity_of \\ fn _type -> "T" end) do
     artifact = element("artifact", "artifact", nil, %{})
     java = Java.index(artifact, [artifact | elements])
     methods = for e <- elements, e.type == "function", into: %{}, do: {e.key, e}
@@ -95,7 +97,7 @@ defmodule SdmapSpring.DaosTest do
             for({key, type, at} <- open, do: {methods[key], type, at, @save}),
             calls,
             Injection.in_fields(java, injects),
-            fn _type -> "T" end
+            entity_of
           ),
         do: {m.key, type, table, attrs, made}
   end
@@ -253,6 +255,90 @@ defmodule SdmapSpring.DaosTest do
     ]
 
     assert {"Use#made()V", "writes", "orders", true} in world([order_dao() | created])
+  end
+
+  # Dao<T> saves with its field `repo`, of a repository; `beans` are in that
+  # of OrderDao.
+  defp through_field(classes, beans) do
+    save = Map.put(on("repo"), "kind", "call")
+
+    elements =
+      [
+        class("Dao", @dao),
+        method("Dao#save(LObject;)V", [{:node, save}]),
+        order_dao(),
+        class("Use", %{}),
+        method("Use#go()V", [{"OrderDao#save(LObject;)V", on("dao")}]),
+        class("Orders", %{"kind" => "interface", "interfaces" => [@crud]})
+      ] ++ classes
+
+    injects = if beans, do: [injects("OrderDao", "repo", beans)], else: []
+    open = [{"Dao#save(LObject;)V", "writes", 1}]
+    access(elements, open, [injects("Use", "dao", ["OrderDao"]) | injects])
+  end
+
+  test "a repository with code of its own for the call does not do what Spring Data does" do
+    sure = [{"Use#go()V", "writes", "orders", true}]
+    possible = [{"Use#go()V", "writes", "orders", false}]
+    cached = class("Cached", %{"super" => @simple})
+    own = method("Cached#save(LObject;)LObject;")
+    inherited = %{own | attributes: Map.put(own.attributes, "inherited", [@simple])}
+
+    assert through_field([], ["Orders"]) == sure
+    assert through_field([cached, inherited], ["Cached"]) == sure
+    assert through_field([cached, own], ["Cached"]) == []
+    assert through_field([cached, own], ["Orders"]) == sure
+    assert through_field([cached, own], ["Cached", "Orders"]) == possible
+
+    # Where the map does not know the repository, it may be that one.
+    assert through_field([], nil) == sure
+    assert through_field([cached, own], nil) == possible
+
+    # A method of the same name in a class that is no repository.
+    other = [class("Other", %{}), method("Other#save(LObject;)LObject;")]
+    assert through_field(other, nil) == sure
+  end
+
+  test "what a repository calls on `super` is for the entity that its class names" do
+    elements = [
+      extends("Cached", @simple <> "<Order>"),
+      method("Cached#save(LObject;)LObject;", [
+        {:node, Map.merge(@this, %{"kind" => "call", "from" => [%{"parameter" => 0}]})}
+      ])
+    ]
+
+    # The type argument of the class above, as `Data` reads it.
+    entity_of = fn type -> type |> String.split(["<", ">"]) |> Enum.at(1) end
+    open = [{"Cached#save(LObject;)LObject;", "writes", 1}]
+
+    assert [{"Cached#save(LObject;)LObject;", "writes", "orders", attrs, made}] =
+             made(elements, open, [], entity_of)
+
+    refute attrs["runs"]
+    assert %{entity: "Order", given: %{"parameter" => 0}, returned?: true} = made
+
+    # On another object, or without an entity that has a table.
+    assert made(elements, open, [], fn _type -> "Unknown" end) == []
+  end
+
+  test "a class that names the entity in the type of a field says itself what it does" do
+    field = %{"name" => "orders", "type" => @crud, "generic_type" => @crud <> "<Order>"}
+    go = {:node, Map.merge(on("orders"), %{"kind" => "call", "from" => [%{"parameter" => 0}]})}
+    entity_of = fn type -> type |> String.split(["<", ">"]) |> Enum.at(1) end
+
+    ask = fn classes, beans ->
+      elements = [class("Use", %{"fields" => [field]}), method("Use#go()V", [go]) | classes]
+
+      for {m, type, table, attrs, made} <-
+            made(elements, [{"Use#go()V", "writes", 1}], beans, entity_of),
+          do: {m, type, table, attrs["runs"], made.given}
+    end
+
+    cached = [class("Cached", %{"super" => @simple}), method("Cached#save(LObject;)LObject;")]
+    given = %{"parameter" => 0}
+    assert ask.([], []) == [{"Use#go()V", "writes", "orders", nil, given}]
+    assert ask.(cached, []) == [{"Use#go()V", "writes", "orders", "possible", given}]
+    assert ask.(cached, [injects("Use", "orders", ["Cached"])]) == []
   end
 
   test "a call on a field takes the entity of that field" do

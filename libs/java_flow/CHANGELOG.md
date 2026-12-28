@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapJavaFlow.Texts.placed/5` gives a place with its choice
   (`t:SdmapSdk.Link.choice/0`) where a call takes one of several texts, such as
   `paid ? a : b`, and not each of them says the fact.
+- `SdmapJavaFlow.Classes.runs/3` gives only methods with code in the map, not
+  one that a class inherits from a library.
 - `SdmapJavaFlow.Texts` tells the constants of an enum apart:
   `Status.PAID.sql`, `status.sql()` or a constant that a caller passes gives
   the text of that constant, not that of each. Where the code leaves open

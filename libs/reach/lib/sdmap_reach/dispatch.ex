@@ -16,6 +16,11 @@ defmodule SdmapReach.Dispatch do
   `implementations/2`). A lambda or method reference that
   implements the method is a target of its own, with no class.
 
+  An interface that a component represents counts as such a class too, and
+  its methods without code as methods with code: a framework makes the
+  object, such as the repository that Spring Data provides (see `made/2`).
+  Code that another class of the component has for the method comes first.
+
   Where the map shows which object of the caller the call is made on, two
   facts narrow the classes. The object comes from a field of `this`, from
   a getter of `this` or another method of `this` that is an injection
@@ -83,7 +88,9 @@ defmodule SdmapReach.Dispatch do
           by_id: %{String.t() => Element.t()},
           classes: %{String.t() => Element.t()},
           children: %{String.t() => [String.t()]},
+          parents: %{String.t() => [String.t()]},
           beans: MapSet.t(String.t()),
+          made: MapSet.t(String.t()),
           together: %{String.t() => [String.t()]},
           injects: MapSet.t({String.t(), String.t()}),
           points: %{{String.t(), String.t(), String.t()} => [String.t()] | nil},
@@ -152,6 +159,9 @@ defmodule SdmapReach.Dispatch do
     counted = &(functions |> Map.take(for m <- &1, last?.(m), do: m.key) |> Map.values())
 
     {beans, together} = beans(links.represents, by_id, classes)
+    made = made(links.represents, by_id)
+    children = children(classes, by_id, links.above)
+    parents = for {super, subs} <- children, sub <- subs, do: {sub, super}
     injects = for l <- links.injects, into: MapSet.new(), do: {l.from, l.to}
 
     points =
@@ -165,8 +175,10 @@ defmodule SdmapReach.Dispatch do
     index = %{
       by_id: by_id,
       classes: classes,
-      children: children(classes, by_id, links.above),
+      children: children,
+      parents: Enum.group_by(parents, &elem(&1, 0), &elem(&1, 1)),
       beans: beans,
+      made: made,
       together: together,
       injects: injects,
       points: points,
@@ -385,7 +397,8 @@ defmodule SdmapReach.Dispatch do
     %{
       lambdas: lambdas,
       keys: MapSet.new(lambdas, & &1.key),
-      owners: for(m <- methods, code?(m), into: %{}, do: {owner_key(index, m), m}),
+      owners:
+        for(m <- methods, code?(m) or made?(index, m), into: %{}, do: {owner_key(index, m), m}),
       one?: match?([_], implementations) and lambdas == []
     }
   end
@@ -412,9 +425,8 @@ defmodule SdmapReach.Dispatch do
     %{index | places: places, groups: found.groups}
   end
 
-  # The groups of targets found so far, by number and by what was asked, and
-  # the classes above and below each receiver.
-  defp nothing_found, do: %{groups: %{0 => []}, numbers: %{}, related: %{}}
+  # The groups of targets found so far, by number and by what was asked.
+  defp nothing_found, do: %{groups: %{0 => []}, numbers: %{}}
 
   # The group for a question, from `fun` where it is new.
   defp group(found, question, fun) do
@@ -545,7 +557,7 @@ defmodule SdmapReach.Dispatch do
   defp receiver(index, target, node), do: node["receiver"] || owner_key(index, target)
 
   defp by_origin(index, {_, methods} = called, node, caller, {class, receiver}, found) do
-    {refs, points, found} = origins_at(index, methods, node, caller, {class, receiver}, found)
+    {refs, points} = origins_at(index, methods, node, caller, {class, receiver})
     field = origin_field(index, refs, {class, caller}, receiver)
     args = field && type_arguments(field, receiver)
     all = &all(index, called, node, receiver, {&1, args}, &2)
@@ -557,23 +569,14 @@ defmodule SdmapReach.Dispatch do
   end
 
   # Where the object of the call comes from, and the beans there.
-  defp origins_at(index, %{lambdas: lambdas}, node, caller, {class, receiver}, found) do
-    {related, found} = related(index, receiver, found)
-    refs = origins(index, node, caller, class, related, lambdas)
-    {refs, for(ref <- List.wrap(refs), ref != :unknown, do: point(index, class, ref)), found}
+  defp origins_at(index, %{lambdas: lambdas}, node, caller, {class, receiver}) do
+    refs = origins(index, node, caller, class, receiver, lambdas)
+    {refs, for(ref <- List.wrap(refs), ref != :unknown, do: point(index, class, ref))}
   end
 
-  # The classes above and below the receiver, with itself.
-  defp related(index, receiver, found) do
-    case found.related do
-      %{^receiver => related} ->
-        {related, found}
-
-      known ->
-        related = MapSet.new(descendants(index, receiver) ++ ancestors(index, receiver))
-        {related, %{found | related: Map.put(known, receiver, related)}}
-    end
-  end
+  # Whether a class is the receiver, or one above or below it.
+  defp related?(index, class, receiver),
+    do: class in ancestors(index, receiver) or receiver in reached_from(index.parents, class)
 
   # The targets for the classes and lambdas that the object of the call can
   # be, where the map shows each place that makes it and knows what each
@@ -650,11 +653,18 @@ defmodule SdmapReach.Dispatch do
   defp exact(index, key, %{owners: owners, keys: lambdas}) do
     case index.classes[key] do
       %Element{} ->
-        Enum.find_value(with_together(index, [key]), &run(index, &1, owners))
+        index |> with_together([key]) |> Enum.map(&run(index, &1, owners)) |> first()
 
       nil ->
         if MapSet.member?(lambdas, key), do: {nil, index.functions[key]}
     end
+  end
+
+  # Of what the classes of one bean run, its own code comes before a method
+  # that the framework provides.
+  defp first(targets) do
+    targets = Enum.filter(targets, & &1)
+    Enum.find(targets, List.first(targets), fn {_class, m} -> code?(m) end)
   end
 
   # A class with the method among `owners` that its objects run, if any.
@@ -736,6 +746,7 @@ defmodule SdmapReach.Dispatch do
             possible?(index, class, beans?, receiver, args),
             m = nearest(index, class.key, called.owners),
             m != nil,
+            code?(m) or match?({_class, ^m}, exact(index, key, called)),
             do: {class, m}
 
       Enum.sort_by(classes ++ for(m <- lambdas, do: {nil, m}), fn {c, m} ->
@@ -803,8 +814,8 @@ defmodule SdmapReach.Dispatch do
   on `this` then runs the method of each of them, though one object runs
   one alone.
 
-  None (`[]`) for a call of a method without code that reaches one method
-  alone, but at a place where the map does not know the object: it may be of
+  None (`[]`) for a call of a method without code that reaches one other
+  method alone, but at a place where the map does not know the object: it may be of
   a class that the map does not hold, such as one that a `ServiceLoader`
   finds or a caller outside the map passes. The map knows the object of a
   call on `this`, one whose injection point names its beans, and one that is
@@ -817,18 +828,13 @@ defmodule SdmapReach.Dispatch do
     # Many places share a group.
     alone = for {group, targets} <- index.groups, one?(targets), into: MapSet.new(), do: group
 
-    {calls, _found} =
-      for {{from, to, node}, group} <- index.places,
-          group in alone,
-          target = index.by_id[to],
-          not code?(target),
-          reduce: {%{}, nothing_found()} do
-        {calls, found} ->
-          {known?, found} = known?(index, target, node, index.by_id[from], found)
-          {if(known?, do: calls, else: Map.put(calls, {from, to}, [])), found}
-      end
-
-    calls
+    for {{from, to, node}, group} <- index.places,
+        group in alone,
+        target = index.by_id[to],
+        not code?(target) and not match?([{_class, ^to} | _], index.groups[group]),
+        not known?(index, target, node, index.by_id[from]),
+        into: %{},
+        do: {{from, to}, []}
   end
 
   defp one?([]), do: false
@@ -836,12 +842,12 @@ defmodule SdmapReach.Dispatch do
 
   # Whether the map knows each class that the object of a call can be of,
   # and what the call runs for it.
-  defp known?(_index, _target, %{"this" => true}, _caller, found), do: {true, found}
+  defp known?(_index, _target, %{"this" => true}, _caller), do: true
 
-  defp known?(index, target, node, caller, found) do
+  defp known?(index, target, node, caller) do
     class = this_class(index, %{"this" => true}, caller, nil)
     at = {class, receiver(index, target, node)}
-    {_refs, points, found} = origins_at(index, called_of(index, target), node, caller, at, found)
+    {_refs, points} = origins_at(index, called_of(index, target), node, caller, at)
 
     keys =
       if named?(points) do
@@ -851,7 +857,7 @@ defmodule SdmapReach.Dispatch do
         made(index, caller, value, 0)
       end
 
-    {is_list(keys) and run_for(index, target, Enum.uniq(keys)) != [], found}
+    is_list(keys) and run_for(index, target, Enum.uniq(keys)) != []
   end
 
   defp entered(index, links) do
@@ -891,11 +897,10 @@ defmodule SdmapReach.Dispatch do
   the called method and those that override or implement it, directly or
   further down (`below`, asked only for such a call). Where `reached/2` has the methods that its
   places reach (`ids`, nil for none), these take the place of the methods
-  with code (`code?` says whether the method of an id has code in the
-  map). A method without code stays: it stands for classes that the map
-  does not hold (the proxy of a repository interface), which `reached/2`
-  cannot rule out, and what the map says about it holds whichever class
-  runs.
+  that count (`counts?/3`, asked for the id of a method). A method that
+  does not stays: it stands for classes that the map does not hold, which
+  `reached/2` cannot rule out, and what the map says about it holds
+  whichever class runs.
   """
   @spec followed(
           SdmapSdk.Link.t(),
@@ -903,13 +908,51 @@ defmodule SdmapReach.Dispatch do
           (-> [String.t()]),
           (String.t() -> boolean())
         ) :: [String.t()]
-  def followed(%SdmapSdk.Link{attributes: %{"dispatch" => true}, to: to}, nil, below, _code?),
+  def followed(%SdmapSdk.Link{attributes: %{"dispatch" => true}, to: to}, nil, below, _counts?),
     do: [to | below.()]
 
-  def followed(%SdmapSdk.Link{attributes: %{"dispatch" => true}, to: to}, ids, below, code?),
-    do: Enum.uniq(ids ++ Enum.reject([to | below.()], code?))
+  def followed(%SdmapSdk.Link{attributes: %{"dispatch" => true}, to: to}, ids, below, counts?),
+    do: Enum.uniq(ids ++ Enum.reject([to | below.()], counts?))
 
-  def followed(%SdmapSdk.Link{to: to}, _ids, _below, _code?), do: [to]
+  def followed(%SdmapSdk.Link{to: to}, _ids, _below, _counts?), do: [to]
+
+  @doc """
+  Whether a method that `followed/4` gives is one of several that the call
+  may run: any but the called one, and that too where `reached/2` has others
+  besides it.
+  """
+  @spec one_of?(String.t(), SdmapSdk.Link.t(), [String.t()] | nil) :: boolean()
+  def one_of?(to, %SdmapSdk.Link{to: to}, [_, _ | _] = ids), do: to in ids
+  def one_of?(id, %SdmapSdk.Link{to: to}, _ids), do: id != to
+
+  @doc """
+  `followed/4` for a reader that has the elements by id and the
+  `implementations/2`, all of which count, and that unites what a method
+  leads to for all its callers. Of several methods that a framework provides
+  (`counts?/3`), such as `save` of each repository that a generic service may
+  hold, it gives none: a caller uses one of them, and what that does stands
+  at the caller.
+  """
+  @spec followed_in(
+          SdmapSdk.Link.t(),
+          [String.t()] | nil,
+          %{String.t() => [Element.t()]},
+          %{String.t() => Element.t()}
+        ) :: [String.t()]
+  def followed_in(%SdmapSdk.Link{to: to} = link, ids, implementations, by_id) do
+    methods = Map.get(implementations, to, [])
+
+    ids =
+      if match?([_, _ | _], ids),
+        do: Enum.filter(ids, &(&1 == to or counts?(by_id[&1]))),
+        else: ids
+
+    if ids == nil,
+      do: followed(link, nil, fn -> Enum.map(methods, & &1.id) end, & &1),
+      else: followed(link, ids, fn -> [] end, &(counts?(by_id[&1]) or first?(&1, methods)))
+  end
+
+  defp first?(id, methods), do: match?([%{id: ^id} | _], methods)
 
   # ---- Implementations ----
 
@@ -918,6 +961,8 @@ defmodule SdmapReach.Dispatch do
   a call of it marked `dispatch: true` may reach, by the method's id: the
   method itself if it has code, then every method with code that
   overrides or implements it, directly or further down, by key and id.
+  A method of an interface that a component represents counts like one with
+  code (`counts?/3`).
 
   A bridge method (`access` has `bridge`, such as the `handle(Object)`
   that javac adds to a class implementing `Handler<String>`) stands for
@@ -939,6 +984,8 @@ defmodule SdmapReach.Dispatch do
         acc -> Map.update(acc, l.to, [l.from], &[l.from | &1])
       end
 
+    made = made(links.represents, by_id)
+    counts? = &(not abstract?(&1) or MapSet.member?(made, &1.parent))
     delegates = delegates(links.calls, Map.new(read.bridges, &{&1.id, &1}), by_id)
 
     for {id, _} <- overriders, into: %{} do
@@ -950,10 +997,10 @@ defmodule SdmapReach.Dispatch do
         |> Map.delete(id)
         |> Map.keys()
         |> Enum.map(&by_id[&1])
-        |> Enum.reject(&abstract?/1)
+        |> Enum.filter(counts?)
         |> Enum.sort_by(&{&1.key, &1.id})
 
-      first = if abstract?(called), do: [], else: [called]
+      first = if counts?.(called), do: [called], else: []
 
       methods =
         (first ++ others)
@@ -963,6 +1010,35 @@ defmodule SdmapReach.Dispatch do
       {id, methods}
     end
   end
+
+  @doc """
+  The ids of the interfaces that a component represents, from the
+  `represents` links: a framework makes the object, so that each counts as
+  a class, and its methods as methods with code (`counts?/3`).
+  """
+  @spec made([SdmapSdk.Link.t()], %{String.t() => Element.t()}) :: MapSet.t(String.t())
+  def made(represents, by_id) do
+    for %{from: from, to: to} <- represents,
+        provided?(by_id[to], by_id[from]),
+        into: MapSet.new(),
+        do: to
+  end
+
+  defp provided?(%Element{type: "unit", attributes: a}, %Element{type: "component"}),
+    do: a["kind"] == "interface"
+
+  defp provided?(_unit, _component), do: false
+
+  @doc """
+  Whether a method counts as one that a dispatched call may run: it has
+  code, or it is one of an interface that a component represents
+  (`components` are those of its unit). Any other method without code
+  stands for classes outside the map.
+  """
+  @spec counts?(Element.t() | nil, Element.t() | nil, [Element.t() | nil]) :: boolean()
+  def counts?(method, unit \\ nil, components \\ [])
+  def counts?(%Element{attributes: %{"control_flow" => %{}}}, _unit, _components), do: true
+  def counts?(_method, unit, components), do: Enum.any?(components, &provided?(unit, &1))
 
   # The method of its own class that each bridge method calls, by the
   # bridge's id, where there is exactly one.
@@ -1077,22 +1153,24 @@ defmodule SdmapReach.Dispatch do
   end
 
   # The classes below a class, transitively, in the order found.
-  defp descendants(index, key), do: descendants(index, [key], MapSet.new([key]), [])
+  defp descendants(index, key), do: reached_from(index.children, key)
 
-  defp descendants(_index, [], _seen, levels), do: levels |> Enum.reverse() |> Enum.concat()
+  defp reached_from(next, key), do: reached_from(next, [key], MapSet.new([key]), [])
 
-  # Level by level: `keys` are the classes of one, those below them the next.
-  defp descendants(index, keys, seen, levels) do
+  defp reached_from(_next, [], _seen, levels), do: levels |> Enum.reverse() |> Enum.concat()
+
+  # Level by level: `keys` are the classes of one, those next to them the next.
+  defp reached_from(next, keys, seen, levels) do
     {new, seen} =
-      for key <- keys, sub <- Map.get(index.children, key, []), reduce: {[], seen} do
+      for key <- keys, class <- Map.get(next, key, []), reduce: {[], seen} do
         {new, seen} ->
-          if MapSet.member?(seen, sub),
+          if MapSet.member?(seen, class),
             do: {new, seen},
-            else: {[sub | new], MapSet.put(seen, sub)}
+            else: {[class | new], MapSet.put(seen, class)}
       end
 
     new = Enum.reverse(new)
-    descendants(index, new, seen, if(new == [], do: levels, else: [new | levels]))
+    reached_from(next, new, seen, if(new == [], do: levels, else: [new | levels]))
   end
 
   # Whether the object may be of the class: one that may have objects,
@@ -1100,12 +1178,13 @@ defmodule SdmapReach.Dispatch do
   defp possible?(_index, nil, _beans?, _receiver, _args), do: false
 
   defp possible?(index, class, beans?, receiver, args) do
-    instantiable?(class) and (not beans? or MapSet.member?(index.beans, class.id)) and
+    (instantiable?(class) or MapSet.member?(index.made, class.id)) and
+      (not beans? or MapSet.member?(index.beans, class.id)) and
       (args == nil or arguments_match?(index, class, receiver, args))
   end
 
-  # Whether objects of the class may exist: no interface, annotation or
-  # abstract class.
+  # Whether the code may make objects of the class: no interface, annotation
+  # or abstract class.
   defp instantiable?(%Element{attributes: a}) do
     Map.get(a, "kind", "class") in ["class", "enum", "record"] and
       "abstract" not in Map.get(a, "access", [])
@@ -1165,9 +1244,9 @@ defmodule SdmapReach.Dispatch do
 
   # Where the object of the call comes from: fields (`{"field", name}`)
   # and methods (`{"method", key}`) of `this`, or `:unknown`.
-  defp origins(_index, _node, nil, _class, _related, _lambdas), do: :unknown
+  defp origins(_index, _node, nil, _class, _receiver, _lambdas), do: :unknown
 
-  defp origins(index, node, %Element{} = caller, class, related, lambdas) do
+  defp origins(index, node, %Element{} = caller, class, receiver, lambdas) do
     {caller, value} = object(index, node, caller)
 
     context = %{
@@ -1176,7 +1255,7 @@ defmodule SdmapReach.Dispatch do
       parameters: Map.get(caller.attributes, "parameters", []),
       plain: get_in(caller.attributes, ["control_flow", "plain_parameters"]) || [],
       class: class,
-      related: related,
+      receiver: receiver,
       lambdas?: lambdas != []
     }
 
@@ -1535,9 +1614,10 @@ defmodule SdmapReach.Dispatch do
   defp typed(context, type, origins) do
     type = type && erased(type)
 
-    if Map.has_key?(context.index.classes, type) and type not in context.related,
-      do: [],
-      else: origins
+    if Map.has_key?(context.index.classes, type) and
+         not related?(context.index, type, context.receiver),
+       do: [],
+       else: origins
   end
 
   # The class a method returns, from the descriptor in its key; nil for
@@ -1737,6 +1817,8 @@ defmodule SdmapReach.Dispatch do
       _ -> key |> String.split("#", parts: 2) |> hd()
     end
   end
+
+  defp made?(index, %Element{parent: unit}), do: MapSet.member?(index.made, unit)
 
   defp code?(%Element{attributes: a}),
     do: "abstract" not in Map.get(a, "access", []) and not Map.has_key?(a, "inherited")

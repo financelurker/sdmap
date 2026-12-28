@@ -563,9 +563,18 @@ defmodule SdmapCore.Build do
     {elements, links, targets, index} =
       SdmapReach.CallTargets.settled(elements, links, by_id)
 
-    links = SdmapReach.Entries.calls(links, targets, index)
+    {links, cut} = SdmapReach.Entries.calls(links, targets, index)
     {elements, links} = SdmapLifecycle.usage(elements, links, targets, index.by_id)
-    {elements, links, targets, analyzers, state.diagnostics}
+    {elements, links, targets, analyzers, state.diagnostics ++ Enum.map(cut, &cut(&1, by_id))}
+  end
+
+  defp cut(%Link{from: from, to: to}, by_id) do
+    Diagnostic.warning(
+      :entry_not_followed,
+      "#{SdmapSpec.Contract.shown_name(by_id[to])} runs too much code to follow each object there: " <>
+        "it may show calls and data of other entries",
+      %{"source" => by_id[from].source, "element" => to}
+    )
   end
 
   # The steps in their order (`SdmapCore.Order`): the candidates, which are

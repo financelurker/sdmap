@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   also counts what its helpers reach in parallel and by dispatched calls (marked
   as possible where there are several targets), and helpers are followed however
   deep, not only four calls (as in the flows).
+- A call of a method that several repositories share (`save` in a generic
+  service) shows the repository of the object, not an empty alternative, and
+  its transaction and table.
 - Hits of the search that have the same name are told apart: by their class,
   with its package if that does not suffice, or by the artifact they are in.
   The lists of the panel tell nested classes without a name and artifacts of

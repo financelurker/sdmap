@@ -50,7 +50,8 @@ defmodule SdmapLifecycle.TestMap do
   @doc """
   What the map of a program says after the evaluation: `usage` of `orders` and
   `runs_after` of each entry. The function `main` serves the entry; option
-  `role` is its link, `id`, `status` and `saved` add to what the map says of
+  `role` is its link, `calls` a function and the ids of what it calls for that
+  entry, `id`, `status` and `saved` add to what the map says of
   these fields and of saving, and `more` gives further elements and links.
   """
   def usage(program, opts \\ []) do
@@ -120,7 +121,7 @@ defmodule SdmapLifecycle.TestMap do
         ]),
         operations("writes", delete, table, [%{"operation" => "delete", "object" => @id}]),
         operations("writes", delete_id, table, [%{"operation" => "delete", "where" => where}]),
-        Link.new(opts[:role] || "exposes", main[:main].id, entry.id)
+        Link.new(opts[:role] || "exposes", main[:main].id, entry.id, served(opts[:calls], main))
       ] ++
         implements ++ calls(Map.values(main), [made, work | stored] ++ Map.values(main))
 
@@ -129,6 +130,9 @@ defmodule SdmapLifecycle.TestMap do
 
     {elements ++ more, links ++ more_links}
   end
+
+  defp served(nil, _functions), do: %{}
+  defp served({name, ids}, functions), do: %{"calls" => %{functions[name].id => ids}}
 
   # The functions of a program by name, the classes that implement `Port`, and
   # the links of their methods to `work`.

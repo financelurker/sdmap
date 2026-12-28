@@ -1597,8 +1597,10 @@ entry of another branch does not reach the listed methods through it; a
 method it does not list serves the entry with all its calls. Without the
 attribute, all calls of all methods serve the entry. For a call with
 `dispatch: true`, the list names the methods that it reaches for the
-entry instead of the called one (which it names too if that has no code);
-a list that names none of them with code leaves open which one runs.
+entry instead of the called one (which it names too if that stands for
+classes that the map does not hold, see
+[Narrowing a dispatched call](#narrowing-a-dispatched-call)); a list that
+names none of the methods that the call may run leaves open which one runs.
 
 The build derives `calls` for an entry where the code behind it shows the
 objects that a method works on: those that the callers hand to it, that
@@ -2350,16 +2352,25 @@ runs the methods of each of them: where one of them is among the classes
 of a node, so are the others. So it is with the classes that the
 component's `represents` link names in `runs`, but only one way: where
 the link's class is among the classes of a node, so are those in `runs`,
-which other components may run too. They count as classes of beans. The link
-reaches the methods that its nodes reach together. Where a node would be
+which other components may run too. They count as classes of beans.
+
+An interface that a component represents is a class that can have
+objects as well: a framework makes them, such as the repository that
+Spring Data provides for an interface. Its methods without code count like
+methods with code, for a call of a method that several such interfaces
+share (`save` of all repositories) runs that of the interface whose
+object it is made on. Where another class of the same component has the
+method with code, that one runs instead.
+
+The link reaches the methods that its nodes reach together. Where a node would be
 left without a method, nothing is known about the link, and rule 1 of
 [Following a chain](#following-a-chain) holds as it is.
 
-Only methods with code are left out this way. A method without code
+Only these methods, with code or of an interface that a component
+represents, are left out this way. Any other method without code
 that overrides or implements the called one, and the called one itself
-if it has none, are followed in any case: such a method stands for
-classes that the map does not hold, such as the proxy a framework makes
-of a repository interface, and what the map says about it holds
+if it is such a method, are followed in any case: such a method stands for
+classes that the map does not hold, and what the map says about it holds
 whichever class runs.
 
 A link that reaches one method this way reaches it for sure: a reader

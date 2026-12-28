@@ -826,12 +826,9 @@ defmodule SdmapUml.Build do
   # The methods each method calls, with the methods a dispatched call
   # reaches in its place (see `SdmapReach.Dispatch.reached/2`), sorted.
   defp callees(links, by_id, implementations, reached) do
-    code? = &match?(%{attributes: %{"control_flow" => %{}}}, by_id[&1])
-
     for(
       %{type: "calls", from: f, to: t} = l <- links,
-      below = fn -> Enum.map(Map.get(implementations, t, []), & &1.id) end,
-      to <- SdmapReach.Dispatch.followed(l, reached[{f, t}], below, code?),
+      to <- SdmapReach.Dispatch.followed_in(l, reached[{f, t}], implementations, by_id),
       f != to,
       do: {f, to}
     )

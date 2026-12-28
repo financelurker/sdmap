@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A call that all repositories share (`save` in a generic service) no longer
+  counts for the tables of each: its caller says which one it is.
+- Where the link of an entry names what methods behind it call (`calls`),
+  accesses and changes of values are those of the called methods only.
 - A value that code sets on an object that the map does not know, such as one
   from a field, a map or a list, may be set on any object that has this field,
   before or after that is saved: both values are possible, no longer the other

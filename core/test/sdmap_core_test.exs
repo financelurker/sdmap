@@ -523,6 +523,20 @@ defmodule SdmapCoreTest do
     end
   end
 
+  test "an entry that runs too much code to follow its objects is named", %{tmp_dir: dir} do
+    plugins = plugins() ++ [SdmapCore.Test.Endless]
+    analyzers = for type <- ~w(fake endless), do: %{"type" => type}
+    config = write_config(dir, %{"analyzers" => analyzers})
+
+    {:ok, _} = SdmapCore.acquire(config, plugins, now: now())
+    assert {:ok, report} = SdmapCore.build(config, plugins)
+
+    assert [_ | _] = found = for(%{code: :entry_not_followed} = d <- report.diagnostics, do: d)
+    entries = for %{"type" => "operation"} = e <- report.map["elements"], do: e["id"]
+    assert Enum.sort(for d <- found, do: d.location["element"]) == Enum.sort(entries)
+    assert Enum.all?(found, &(&1.severity == :warning and &1.message =~ "GET /long"))
+  end
+
   test "the map records every analyzer with its version and status", %{tmp_dir: dir} do
     config =
       write_config(dir, %{

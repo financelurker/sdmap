@@ -475,6 +475,91 @@ defmodule SdmapCore.Test.Flows do
   end
 end
 
+defmodule SdmapCore.Test.Endless do
+  @moduledoc false
+  # An endpoint under every artifact the fake analyzer found, whose code
+  # calls one method after the other, 2,100 deep; the last one calls a
+  # method that two classes implement.
+  @behaviour SdmapSdk.Analyzer
+  alias SdmapSdk.{Analyzer.Contribution, Element, Link}
+  alias SdmapSpec.Contract
+
+  @impl true
+  def type, do: "endless"
+  @impl true
+  def sdk_version, do: "0.1.0"
+  @impl true
+  def requires, do: ["fake"]
+  @impl true
+  def provides, do: ["function", "unit", "operation", "calls", "implements", "exposes:http"]
+  @impl true
+  def reads, do: ["artifact"]
+  @impl true
+  def validate_options(_), do: :ok
+
+  @impl true
+  def analyze(input) do
+    parts = for %Element{type: "artifact"} = e <- input.elements, do: endpoint(e)
+
+    {:ok,
+     %Contribution{
+       elements: Enum.flat_map(parts, &elem(&1, 0)),
+       links: Enum.flat_map(parts, &elem(&1, 1))
+     }}
+  end
+
+  defp endpoint(artifact) do
+    [port | ab] = units = for name <- ~w(Port A B), do: unit(artifact, name)
+    [run | runs] = for u <- units, do: function(u, "run", if(u == port, do: nil, else: []))
+
+    last = function(port, "last", [%{"method" => run.key, "dispatch" => true}])
+
+    steps =
+      Enum.reduce(1..2_100, [last], fn i, [next | _] = all ->
+        [function(hd(ab), "step#{i}", [%{"method" => next.key}]) | all]
+      end)
+
+    contract = Contract.attribute("call", "http", "app", "GET /long")
+
+    request =
+      Element.new("operation", artifact.source, Contract.key("http", "app", "GET /long"),
+        name: "GET /long",
+        parent: artifact.id,
+        attributes: %{"contract" => contract}
+      )
+
+    links =
+      [Link.new("exposes", hd(steps).id, request.id)] ++
+        for([a, b] <- Enum.chunk_every(steps, 2, 1, :discard), do: Link.new("calls", a.id, b.id)) ++
+        [Link.new("calls", last.id, run.id, %{"dispatch" => true})] ++
+        for(r <- runs, do: Link.new("implements", r.id, run.id))
+
+    {[request, run | units ++ runs ++ steps], links}
+  end
+
+  defp unit(artifact, name) do
+    kind = if name == "Port", do: %{"kind" => "interface"}, else: %{"interfaces" => ["Port"]}
+    Element.new("unit", artifact.source, name, parent: artifact.id, attributes: kind)
+  end
+
+  defp function(unit, name, calls) do
+    attributes =
+      if calls do
+        nodes = [%{"kind" => "initial"} | Enum.map(calls, &Map.put(&1, "kind", "call"))]
+        flow = %{"nodes" => nodes, "edges" => [], "regions" => [], "truncated" => false}
+        %{"control_flow" => flow}
+      else
+        %{"access" => ["abstract"]}
+      end
+
+    Element.new("function", unit.source, "#{unit.key}##{name}()V",
+      name: name,
+      parent: unit.id,
+      attributes: attributes
+    )
+  end
+end
+
 defmodule SdmapCore.Test.MoreSteps do
   @moduledoc false
   # Adds a step of the nodes that the option "nodes" gives to the functions
