@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `sdmap query chain`, `impact` and `path` follow a flow into the other
+  maps of the user, under `→ map NAME`: where several maps offer a request,
+  `→ one of:` names them all; `path` finds the way from one map into
+  another. `--no-cross` stays in one map. The pairs are kept in
+  `across.bin` in the cache folder and renewed by `run`, `build` and
+  `clean`; the server answers across its maps.
+- `sdmap add` writes `services` with the name of the map, under which the
+  other maps reach the application.
 
 - `sdmap diagram structure` and `--structures` print all classes that a
   structure reaches, up to 400, instead of the nearest 60.

@@ -233,9 +233,27 @@ holds for each map; with one map the name line is left out. A question
 about one element (`show`, `links`, `chain`, `impact`, `path` and the
 others) is answered by the one map that has it, under its name; if several
 maps have it, the error names them (`[ambiguous_element]`): pick one with
-`--map`. `path` does not cross from one map into another yet: if its two
-elements lie in two maps, it says so (`[different_maps]`). `--config FILE`
-asks only the map of that file and does not go with `--map`.
+`--map`. `--config FILE` asks only the map of that file and does not go
+with `--map`.
+
+`chain`, `impact` and `path` follow a flow into the other maps of the user:
+where it leaves its map through a request or a message that another map
+offers or listens to (see "Contracts across maps" in the specification),
+a line `→ map NAME: CONTRACT` follows, and under it what happens there,
+indented. `--map` only picks where the question starts. A request that
+several maps offer is preceded by `→ one of: map a | map b`, and each is
+followed; a message reaches them all. `(possible)` marks contracts that
+only may meet, such as an address without the name of a service;
+`(already above, not repeated)` a place the flow reached before;
+`(cut: more maps)` the bound of 16 maps one after the other; `(no provider
+among the maps)` a contract no map offers. Written tables say `(other
+maps not checked)`: data shared between applications is not followed.
+If the two elements of `path` lie in two maps, it finds the way between
+them: the path within each map, from where the flow enters to the
+contract it leaves through. `--no-cross` stays in the map of the element.
+The pairs of contracts are kept in `across.bin` in the cache folder;
+`run`, `build` and `clean` renew it, and a query checks that it fits the
+maps it was found for.
 
 - `find TERM`: elements whose key or name contains `TERM`, ignoring case;
   exact matches first, then those that start with it, then the rest.

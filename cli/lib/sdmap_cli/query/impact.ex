@@ -187,6 +187,8 @@ defmodule SdmapCli.Query.Impact do
       [
         if(e.possible, do: "possible"),
         if(not Map.get(e, :received, true), do: unreceived(e, st)),
+        # Data shared between applications is not followed across maps.
+        if(st.across && e.link.type == "writes", do: "other maps not checked"),
         if(later = Map.get(e, :later), do: String.replace(later, "_", " ")),
         if(Map.has_key?(e, :before), do: "repeated")
       ]

@@ -12,6 +12,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `SdmapCore.Across`: the contracts that meet across maps, from the
+  contracts of each map that the query index now keeps (`contracts.bin`,
+  format 14, so stores are written again), for certain or possibly, near
+  linear in the contracts of all maps.
+- `SdmapCore.Query.Maps.follow/5` follows an answer such as that of
+  `impact` or `chain` into the maps that meet its contracts, each element
+  once and at most 16 maps one after the other; `route/4` finds the way
+  from an element of one map into another.
+- The configuration's `services` go into the map, and `SdmapCore.Config`
+  has them.
+
+### Changed
+- `SdmapCore.Query.Maps.pick/1` names every map when several know one of
+  the two elements of a question in different maps, instead of taking the
+  first.
+
 ### Fixed
 
 - A chain in a view with abstractions follows all code. Before, it stopped after

@@ -78,6 +78,7 @@ defmodule SdmapCliSetupTest do
     assert read(Path.join(config, "projects/shop-service.json")) == %{
              "config_version" => "0.1.0",
              "name" => "shop-service",
+             "services" => %{"http" => ["shop-service"]},
              "sources" => [
                %{
                  "id" => "maven",

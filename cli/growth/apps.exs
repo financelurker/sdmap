@@ -31,6 +31,7 @@ defmodule SdmapCli.Growth.Apps do
       plain: {100, 200},
       arguments: {50, 100},
       messaging: {50, 100},
+      clients: {50, 100},
       security: {50, 100},
       grpc: {20, 40}
     ]
@@ -474,6 +475,32 @@ defmodule SdmapCli.Growth.Apps do
     end)
   end
 
+  # Requests to other services by name, and messages to them: the
+  # contracts that meet those of other maps.
+  defp sources(:clients, n) do
+    exchange = "#{@spring}.web.service.annotation"
+
+    Enum.flat_map(1..n, fn i ->
+      [
+        {"app.Client#{i}",
+         ~s"""
+         @#{exchange}.HttpExchange(url = "http://svc#{i}")
+         public interface Client#{i} {
+           @#{exchange}.PostExchange("/pay/{id}")
+           void pay(@#{@spring}.web.bind.annotation.PathVariable("id") Long id);
+         }
+         """},
+        {"app.Payer#{i}",
+         ~s"""
+         #{@service} public class Payer#{i} {
+           Client#{i} client; #{@spring}.kafka.core.KafkaTemplate<String, String> kafka;
+           public void pay(Long id) { client.pay(id); kafka.send("paid.#{i}", "" + id); }
+         }
+         """}
+      ]
+    end)
+  end
+
   defp sources(:grpc, n) do
     api = java_files(Path.join(@grpc, "api/src"))
 
@@ -599,6 +626,16 @@ defmodule SdmapCli.Growth.Apps do
           "QueueBinding[] bindings() default {};"
         ),
         annotation("#{@spring}.web.bind.annotation.PathVariable", ~s|String value() default "";|),
+        annotation(
+          "#{@spring}.web.service.annotation.HttpExchange",
+          ~s|String value() default ""; String url() default "";|
+        ),
+        annotation(
+          "#{@spring}.web.service.annotation.PostExchange",
+          ~s|String value() default "";|
+        ),
+        {"#{@spring}.kafka.core.KafkaTemplate",
+         "public class KafkaTemplate<K, V> { public Object send(String t, V v) { return null; } }"},
         annotation("org.aspectj.lang.annotation.Before", "String value();"),
         annotation("org.aspectj.lang.annotation.Around", "String value();"),
         {"org.aspectj.lang.ProceedingJoinPoint",
