@@ -190,7 +190,7 @@ defmodule SdmapSpring.SecurityRulesTest do
     assert Enum.map(warnings, & &1.message) == [
              "#{@staff_config}: shift hands its rules to io.sdmap.secure.config.StaffRules#add, " <>
                "which the map cannot read; the rules after it are heuristic",
-             "#{@staff_config}: vendor hands its rules to com.vendor.VendorRules#add, " <>
+             "#{@staff_config}: vendor hands its rules to com.partner.PartnerRules#add, " <>
                "which the map cannot read; the rules after it are heuristic"
            ]
   end

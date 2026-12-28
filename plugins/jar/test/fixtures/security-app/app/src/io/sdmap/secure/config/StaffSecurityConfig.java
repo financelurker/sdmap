@@ -3,7 +3,7 @@
 
 package io.sdmap.secure.config;
 
-import com.vendor.VendorRules;
+import com.partner.PartnerRules;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
@@ -44,7 +44,7 @@ public class StaffSecurityConfig {
         return http.securityMatcher("/staff/vendor/**")
                 .authorizeHttpRequests(auth -> {
                     admins(auth, "/staff/vendor/first");
-                    VendorRules.add(auth);
+                    PartnerRules.add(auth);
                     auth.anyRequest().hasRole("USER");
                 })
                 .build();
