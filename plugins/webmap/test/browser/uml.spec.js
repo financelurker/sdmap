@@ -15,6 +15,7 @@
 //   * parallel: a sequence with code that runs in parallel
 //   * frames: calls of each kind that an aspect intercepts
 //   * namesakes: classes of the same name in one diagram
+//   * effects: a method with more effects than its activity draws
 //   * through: a bean that calls another one through classes that are no beans
 //   * creations: an object created by a builder, as a block in the activity
 //   * plain-java: the activity of a method of a class, without beans
@@ -2488,6 +2489,54 @@ test.describe("calls through classes that are no beans", () => {
     for (let i = 0; i < 6 && !joined(await texts(page, box + " text.flow-ref-text")).includes("Stock.take()"); i++) await zoomIn(page, 2);
     expect(joined(await texts(page, box + " text.flow-ref-text"))).toContain("Stock.take()");
     await shot(page, "through", "sequence");
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("many effects", () => {
+  test.skip(!maps.includes("effects"), "no effects map");
+
+  test("are all in the panel once their step is picked, with a filter and links", async ({ page }) => {
+    const errors = await open(page, "effects");
+    await loadSearch(page);
+    expect(await flyTo(page, await numberOf(page, "build()"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.selected) > g.activity";
+    await zoomToNode(page, box + " > rect.act-node.kind-action");
+    await expectClean(page, "activity of build()");
+    const effects = page.locator("#uml-panel section.list", { has: page.locator("h3", { hasText: /^Effects/ }) });
+    await expect(effects).toHaveCount(0);
+    // As many are drawn as before, then how many more there are.
+    const drawn = await page.locator(box + " > text.act-effect-text").count();
+    expect(joined(await texts(page, box + " > text.act-effect-tech"))).toContain("+ " + (45 - drawn) + " more");
+    // On the step, and on what says how many more there are.
+    const places = [];
+    for (const l of [page.locator(box + " > rect.act-node.kind-action"), page.locator(box + " > text.act-effect-tech", { hasText: "more" })]) places.push(await l.boundingBox());
+    for (const r of places) {
+      await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+      await settle(page);
+      await expect(effects.locator("h3")).toHaveText("Effects (45)");
+      await expect(effects.locator("li")).toHaveCount(45);
+    }
+    await page.fill("#uml-panel input", "topic15");
+    await expect(effects.locator("h3")).toHaveText("Effects (1 of 45)");
+    await expect(effects.locator("li")).toHaveText("topic15 channel · kafka · out");
+    await shot(page, "effects", "panel");
+    await effects.locator("a.jump").click();
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("topic15");
+    expect(errors).toEqual([]);
+  });
+
+  test("of a method are in the panel from the frame of its activity", async ({ page }) => {
+    const errors = await open(page, "effects");
+    expect(await flyTo(page, await numberOf(page, "load()"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.selected) > g.activity";
+    await zoomToNode(page, box + " > rect.act-frame");
+    const r = await page.locator(box + " > text.act-effect-tech", { hasText: "more" }).boundingBox();
+    await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("load()");
+    await expect(page.locator("#uml-panel section.list h3").first()).toHaveText("Effects (45)");
     expect(errors).toEqual([]);
   });
 });

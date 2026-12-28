@@ -200,7 +200,7 @@ defmodule SdmapWebmap.Activity do
   alias SdmapReach.Concurrent
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.{ClassName, ControlFlow}
-  alias SdmapWebmap.Activity.{Aspects, Closure, Parallel, Pipeline}
+  alias SdmapWebmap.Activity.{Aspects, Closure, EffectSets, Parallel, Pipeline}
 
   @type env :: %{
           optional(:namesakes) => MapSet.t(String.t()),
@@ -293,7 +293,8 @@ defmodule SdmapWebmap.Activity do
   @mark <<0>>
   @written_mark "\\u0000"
 
-  # At most this many effects of a call, then their number.
+  # At most this many effects of a call, then their number and the list of all
+  # for the panel (see `SdmapWebmap.Activity.EffectSets`).
   @max_effects 6
   # Elements a helper reaches by a link: those of the map's areas.
   @resource_types ~w(operation config_property config_source dataset template trigger resource_file)
@@ -520,7 +521,7 @@ defmodule SdmapWebmap.Activity do
   A table that a query reaches only through joins of associations is a
   joined effect (see `t:joined/0`): where the effect of its root's table
   is shown too, the page shows it as one of that effect's joins
-  (`effects_json/2`).
+  (`each_effect/2`).
 
   The calls form a graph that may have cycles: the effects are those of
   its strongly connected components, each computed once, in the order
@@ -1100,34 +1101,52 @@ defmodule SdmapWebmap.Activity do
   # The effects of an action as JSON: as `effects_json/2`, but a message
   # from the action's side: what it sends goes in, what it receives comes
   # out.
-  defp action_effects_json(effects, env) do
-    for e <- effects_json(effects, env) do
-      case e do
-        [name, tech, "message", dir | rest] -> [name, tech, "message", opposite(dir) | rest]
-        other -> other
-      end
+  defp action_effects_json(effects, env),
+    do: effects |> each_effect(env) |> listed_json(env, true)
+
+  # Effects as JSON: the first @max_effects (see `effect_json/3`), then, if
+  # there are more, the number of all of them and the list of all, `{:listed,
+  # key, numbers}`, of which the file of the activity has the key.
+  defp effects_json(effects, env), do: effects |> each_effect(env) |> listed_json(env, false)
+
+  defp listed_json(listed, env, action?) do
+    numbers = Enum.map(listed, &effect_number(&1, env, action?))
+
+    case Enum.split(numbers, @max_effects) do
+      {_, []} ->
+        Enum.map(numbers, &effect_json(&1, env.effects.all, env.numbers))
+
+      {first, _others} ->
+        Enum.map(first, &effect_json(&1, env.effects.all, env.numbers)) ++
+          [length(numbers), {:listed, EffectSets.key(numbers), numbers}]
     end
   end
 
-  # Effects as JSON: `[name, technology, shape, direction, deep]` each,
-  # the direct ones first (`deep` 0), then the others (`deep` 1); at most
-  # @max_effects, then the number of all of them if there are more. A
-  # joined table whose root's table is among them is one of its joins.
-  defp effects_json({[], []}, _env), do: []
+  # Each effect as whether it is deeper in the flow (0 or 1), its place among
+  # all and how many tables it joins, the direct ones first. A joined table
+  # whose root's table is among them is one of its joins.
+  defp each_effect({[], []}, _env), do: []
 
-  defp effects_json({direct, all}, env) do
-    table = env.effects.all
+  defp each_effect({direct, all}, env) do
     {hidden, joins} = fold_joins(all, env.effects)
     own = :ordsets.subtract(direct, hidden)
     more = all |> :ordsets.subtract(hidden) |> :ordsets.subtract(own)
-    n = length(own) + length(more)
+    for {list, deep} <- [{own, 0}, {more, 1}], i <- list, do: {deep, i, Map.get(joins, i, 0)}
+  end
 
-    items =
-      for {i, deep} <-
-            Enum.take(Enum.map(own, &{&1, 0}) ++ Enum.map(more, &{&1, 1}), @max_effects),
-          do: effect_json(elem(table, i), deep, env.numbers, Map.get(joins, i, 0))
+  # An effect of a step as a number, in the order of the step's effects:
+  # `each_effect/2`, and whether it is a message seen from an action.
+  defp effect_number({deep, i, joins}, env, action?) do
+    turned = if action? and effect_shape(i, env) == "message", do: 1, else: 0
+    <<number::64>> = <<deep::16, i::32, turned::1, min(joins, 0x7FFF)::15>>
+    number
+  end
 
-    if n > length(items), do: items ++ [n], else: items
+  defp effect_shape(i, env) do
+    case elem(env.effects.all, i) do
+      {:joined, effect, _roots} -> elem(effect, 2)
+      effect -> elem(effect, 2)
+    end
   end
 
   # The joined effects of a set that join a root table of the set (to
@@ -1149,24 +1168,35 @@ defmodule SdmapWebmap.Activity do
      Map.new(tables, fn {r, ids} -> {r, ids |> Enum.uniq() |> length()} end)}
   end
 
-  # `[name, technology, shape, direction, deep]`, then the key of the
-  # message's structure (or `nil`) and the element's number, if the
-  # output shows the element, then the number of tables it joins, if any.
-  defp effect_json(effect, deep, numbers, joins \\ 0)
+  @doc """
+  An effect by its number in a list of a step's effects, as JSON: `[name,
+  technology, shape, direction, deep]`, then the key of the message's
+  structure (or `nil`) and the element's number, if the output shows the
+  element, then the number of tables it joins, if any. `all` are the effects
+  that `effects/6` found.
+  """
+  @spec effect_json(non_neg_integer(), tuple(), %{String.t() => non_neg_integer()}) :: list()
+  def effect_json(number, all, numbers) do
+    <<deep::16, i::32, turned::1, joins::15>> = <<number::64>>
 
-  defp effect_json({:joined, effect, _roots}, deep, numbers, joins),
-    do: effect_json(effect, deep, numbers, joins)
+    {name, tech, shape, dir, data, id} =
+      case elem(all, i) do
+        {:joined, effect, _roots} -> effect
+        effect -> effect
+      end
 
-  defp effect_json({name, tech, shape, dir, data, id}, deep, numbers, 0) do
-    case {data, id && numbers[id]} do
-      {nil, nil} -> [name, tech, shape, dir, deep]
-      {data, nil} -> [name, tech, shape, dir, deep, data]
-      {data, n} -> [name, tech, shape, dir, deep, data, n]
-    end
+    dir = if turned == 1, do: opposite(dir), else: dir
+    written_effect({name, tech, shape, dir, data, id}, deep, numbers, joins)
   end
 
-  defp effect_json({name, tech, shape, dir, data, id}, deep, numbers, joins),
-    do: [name, tech, shape, dir, deep, data, id && numbers[id], joins]
+  defp written_effect({name, tech, shape, dir, data, id}, deep, numbers, joins \\ 0) do
+    case {data, id && numbers[id], joins} do
+      {nil, nil, 0} -> [name, tech, shape, dir, deep]
+      {data, nil, 0} -> [name, tech, shape, dir, deep, data]
+      {data, n, 0} -> [name, tech, shape, dir, deep, data, n]
+      {data, n, joins} -> [name, tech, shape, dir, deep, data, n, joins]
+    end
+  end
 
   # The methods a call leads to: of a dispatched one those its places
   # reach, where that is known, else the called one and all that override or
@@ -1215,7 +1245,7 @@ defmodule SdmapWebmap.Activity do
             {activity, helpers}
 
           list ->
-            {Map.put(activity, "messages", Enum.map(list, &effect_json(&1, 0, env.numbers))),
+            {Map.put(activity, "messages", Enum.map(list, &written_effect(&1, 0, env.numbers))),
              helpers}
         end
 
@@ -3698,13 +3728,10 @@ defmodule SdmapWebmap.Activity do
   defp calling_json({:request, line, label, n, effects}, ins, outs, env) do
     file = if n, do: file(n, env)
     # A request that carries messages shows them instead of its contract.
-    shown = action_effects_json(effects, env)
-    messages? = Enum.any?(shown, &match?([_, _, "message" | _], &1))
-
-    effects_json =
-      if messages?, do: Enum.reject(shown, &match?([_, _, "call" | _], &1)), else: shown
-
-    ["action", line, label, n, ins, outs, [file, effects_json]]
+    listed = effects |> each_effect(env) |> Enum.map(&{&1, effect_shape(elem(&1, 1), env)})
+    messages? = Enum.any?(listed, &match?({_, "message"}, &1))
+    shown = for {e, shape} <- listed, not (messages? and shape == "call"), do: e
+    ["action", line, label, n, ins, outs, [file, listed_json(shown, env, true)]]
   end
 
   defp calling_json({:lambda, line, helper, effects, ends}, ins, outs, env),

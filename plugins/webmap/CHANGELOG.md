@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The panel lists all effects of a step or a method in an activity diagram, with
+  the filter, once the step or its `+ 3 more` is selected. Before, those after
+  the sixth were nowhere, only their number.
 - A sequence diagram shows a call of a class that is no bean where it leads on to
   a bean, data, a request or a message, on a lifeline of that class, with its flow
   inside. The panel says how many other calls of such classes are left out, and

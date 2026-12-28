@@ -1708,6 +1708,63 @@ defmodule SdmapWebmap.ActivityTest do
     assert effects.by_method == %{remote.id => {[0], [0]}}
   end
 
+  # The effects at a call of save(), which publishes to one channel itself and
+  # calls helper(), which writes `n` tables.
+  defp effects_of_save(n) do
+    e = env()
+    save = e.by_key["com.x.Repo#save()V"]
+    helper = e.by_key["com.x.Svc#helper()V"]
+
+    tables =
+      for i <- 1..n do
+        name = "t" <> String.pad_leading("#{i}", 4, "0")
+        contract = %{"contract" => %{"technology" => "sql"}, "shape" => "table"}
+        Element.new("dataset", "s", name, name: name, attributes: contract)
+      end
+
+    channel =
+      Element.new("channel", "s", "saved",
+        name: "saved",
+        attributes: %{"contract" => %{"technology" => "kafka"}}
+      )
+
+    others = [channel | tables]
+    by_id = Map.merge(e.by_id, Map.new(others, &{&1.id, &1}))
+
+    links = [
+      SdmapSdk.Link.new("calls", save.id, helper.id),
+      SdmapSdk.Link.new("publishes", save.id, channel.id)
+      | for(t <- tables, do: SdmapSdk.Link.new("writes", helper.id, t.id))
+    ]
+
+    numbers = for {t, i} <- Enum.with_index(others, 100), into: e.numbers, do: {t.id, i}
+
+    e =
+      Map.merge(e, %{by_id: by_id, numbers: numbers, effects: Activity.effects(links, by_id, %{})})
+
+    flow = straight([call("com.x.Repo#save()V", 1)])
+    [_, ["action", _, _, _, _, _, [_, effects]], _] = Activity.build(method(flow), e, 10)["nodes"]
+    {effects, e}
+  end
+
+  test "a call names all of its effects by their numbers, the direct ones first" do
+    # As many as are drawn: no number and no list.
+    assert {drawn, _e} = effects_of_save(5)
+    assert length(drawn) == 6
+
+    {effects, e} = effects_of_save(45)
+    {drawn, [46, {:listed, key, numbers}]} = Enum.split(effects, 6)
+    assert key == Activity.EffectSets.key(numbers)
+    listed = Enum.map(numbers, &Activity.effect_json(&1, e.effects.all, e.numbers))
+    assert Enum.take(listed, 6) == drawn
+    assert ["saved", "kafka", "channel", "out", 0 | _] = hd(listed)
+
+    assert Enum.map(tl(listed), &hd/1) ==
+             for(i <- 1..45, do: "t" <> String.pad_leading("#{i}", 4, "0"))
+
+    assert numbers == Enum.sort(numbers)
+  end
+
   test "a call of a method that leaves the application by a contract names it and opens nothing" do
     e = env()
     svc = e.by_key["com.x.Svc"]
