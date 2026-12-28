@@ -163,6 +163,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Large artifacts take less time: the processes that read the classes no longer
+  copy the list of all entries of the JAR, and the calls of a long method are
+  looked up instead of searched. The result does not change.
 - A lambda that nothing can run has no `calls` link any more: one given to a method that does not use it
   (`ok.fold(v -> a(), e -> b())`), added to a private or package-private
   collection that no code reads, or in a stream that no call ends. What

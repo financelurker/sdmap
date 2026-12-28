@@ -674,9 +674,12 @@ defmodule SdmapJar.Analyzer do
   end
 
   defp libraries(jar, jars, artifact, report, opts) do
+    # The processes copy what the function holds: not the list of entries.
+    outer = %{jar | entries: []}
+
     {found, warnings} =
       jars
-      |> Parallel.stream(&library(jar, &1), Keyword.take(opts, [:max_concurrency]))
+      |> Parallel.stream(&library(outer, &1), Keyword.take(opts, [:max_concurrency]))
       |> Enum.with_index(1)
       |> Enum.map(fn {result, done} ->
         report.(done)
@@ -790,10 +793,13 @@ defmodule SdmapJar.Analyzer do
   end
 
   defp classes(jar, class_entries, opts, report) do
+    # The processes copy what the function holds, so only the bytes.
+    bytes = jar.bytes
+
     parsed =
       class_entries
       |> Parallel.stream(
-        fn {e, rest} -> {e, rest, parse_class(jar.bytes, e, opts)} end,
+        fn {e, rest} -> {e, rest, parse_class(bytes, e, opts)} end,
         Keyword.take(opts, [:max_concurrency])
       )
       |> Enum.with_index(1)
@@ -847,10 +853,12 @@ defmodule SdmapJar.Analyzer do
               name in woven,
               do: e
 
+        bytes = jar.bytes
+
         again =
           entries
           |> Parallel.stream(
-            &parse_class(jar.bytes, &1, opts),
+            &parse_class(bytes, &1, opts),
             Keyword.take(opts, [:max_concurrency])
           )
           |> Map.new(fn {:ok, class} -> {class.name, class} end)
@@ -1302,12 +1310,13 @@ defmodule SdmapJar.Analyzer do
           target != self,
           do: {target, kind in [:virtual, :interface]}
 
+    virtual = for {target, true} <- calls, into: MapSet.new(), do: target
+
     calls
     |> Enum.map(&elem(&1, 0))
     |> Enum.uniq()
     |> Enum.map(fn target ->
-      virtual? = Enum.any?(calls, fn {t, v} -> t == target and v end)
-      {target, virtual? and Hierarchy.overridable?(hierarchy, target)}
+      {target, target in virtual and Hierarchy.overridable?(hierarchy, target)}
     end)
     |> Enum.with_index()
   end

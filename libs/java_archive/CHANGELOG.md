@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaArchive.Implied` asks once for each method that code names, not
+  once for each call, whether a call of it has an effect and what it runs. The
+  result does not change.
 - A control flow says as data what code asks of a value: `when` on the edges
   out of a decision that compares with `null` or a constant in a static
   field, `of` on the reads and writes of fields, and `same_as` and
