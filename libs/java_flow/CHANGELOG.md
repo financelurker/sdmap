@@ -40,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Classes.lineage/2` gives the super classes of a class with
+  the type arguments that each gets, and `type_arguments/1` takes a generic
+  type apart. Both were in `sdmap_spring`.
 - `SdmapJavaFlow.CallPlaces`: the node of a method's control flow where a
   call of its bytecode stands, looked up. Many calls in a long method no longer
   search it once each.

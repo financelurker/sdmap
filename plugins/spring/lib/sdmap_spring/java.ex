@@ -245,36 +245,9 @@ defmodule SdmapSpring.Java do
     end
   end
 
-  @max_lineage 5
-
-  @doc """
-  The super classes of a class that the index knows, nearest first, at
-  most #{@max_lineage} levels up, each with its type parameters bound to
-  the type arguments the class below gives it (`generic_super`): a class
-  as written there, the name of a type variable that the class itself
-  leaves open, or nil for a parameter that gets no argument.
-  """
+  @doc "See `SdmapJavaFlow.Classes.lineage/2`."
   @spec lineage(t(), String.t()) :: [{Element.t(), %{String.t() => String.t() | nil}}]
-  def lineage(java, key), do: lineage(java, java.types[key], %{}, 0)
-
-  defp lineage(_java, nil, _bound, _depth), do: []
-  defp lineage(_java, _class, _bound, depth) when depth > @max_lineage, do: []
-
-  defp lineage(java, class, bound, depth) do
-    super = class.attributes["generic_super"] || class.attributes["super"]
-
-    case super && java.types[super |> type_arguments() |> elem(0)] do
-      nil ->
-        []
-
-      base ->
-        {_raw, args} = type_arguments(super)
-        args = Enum.map(args, &Map.get(bound, &1, &1))
-        params = base.attributes["type_parameters"] || []
-        bound = Map.new(params, &{&1, nil}) |> Map.merge(Map.new(Enum.zip(params, args)))
-        [{base, bound} | lineage(java, base, bound, depth + 1)]
-    end
-  end
+  defdelegate lineage(java, key), to: Classes
 
   @doc """
   The instance fields of a class and of its super classes that the index
@@ -323,43 +296,9 @@ defmodule SdmapSpring.Java do
     end
   end
 
-  @doc """
-  A generic type as written in the map (`generic_interfaces`,
-  `generic_type` …), `Raw<A, B<C>>`, as its raw class and its type
-  arguments as written; a type without arguments has none.
-
-      iex> SdmapSpring.Java.type_arguments("com.x.Repo<com.x.Owner, java.util.List<java.lang.Long>>")
-      {"com.x.Repo", ["com.x.Owner", "java.util.List<java.lang.Long>"]}
-
-      iex> SdmapSpring.Java.type_arguments("java.lang.String")
-      {"java.lang.String", []}
-  """
+  @doc "See `SdmapJavaFlow.Classes.type_arguments/1`."
   @spec type_arguments(String.t()) :: {String.t(), [String.t()]}
-  def type_arguments(type) do
-    case String.split(type, "<", parts: 2) do
-      [raw, rest] ->
-        if String.ends_with?(rest, ">"),
-          do: {raw, split_arguments(String.slice(rest, 0..-2//1))},
-          else: {raw, []}
-
-      [raw] ->
-        {raw, []}
-    end
-  end
-
-  defp split_arguments(text) do
-    {parts, current, _depth} =
-      text
-      |> String.graphemes()
-      |> Enum.reduce({[], "", 0}, fn
-        ",", {parts, current, 0} -> {[current | parts], "", 0}
-        "<", {parts, current, d} -> {parts, current <> "<", d + 1}
-        ">", {parts, current, d} -> {parts, current <> ">", d - 1}
-        c, {parts, current, d} -> {parts, current <> c, d}
-      end)
-
-    [current | parts] |> Enum.reverse() |> Enum.map(&String.trim/1)
-  end
+  defdelegate type_arguments(type), to: Classes
 
   @doc """
   The source line of a call site (`SdmapJavaArchive.ClassFile.call_sites/2`)
