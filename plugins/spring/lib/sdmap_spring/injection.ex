@@ -98,6 +98,29 @@ defmodule SdmapSpring.Injection do
   @type point :: %{String.t() => term()}
 
   @doc """
+  What the links of `injects/2` put into the fields of a class and of those
+  below it, whose fields its own methods read.
+  """
+  @spec in_fields(Java.t(), [Link.t()]) :: Classes.in_fields()
+  def in_fields(java, injects) do
+    by_id = Map.new(java.classes, fn {_key, c} -> {c.id, c} end)
+
+    for(
+      %Link{attributes: %{"points" => points}} = l <- injects,
+      class = by_id[l.from],
+      class != nil,
+      %{"field" => field} = point <- points,
+      holder <- [class.key | Enum.map(Java.lineage(java, class.key), fn {c, _} -> c.key end)],
+      do: {{holder, field}, point["beans"]}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {field, beans} ->
+      known = beans |> Enum.reject(&(&1 in [nil, []])) |> Enum.concat() |> Enum.uniq()
+      {field, {known, Enum.all?(beans, &(&1 not in [nil, []]))}}
+    end)
+  end
+
+  @doc """
   The `injects` links of the classes: from a class to each class of the
   map whose beans it gets injected, with the attribute `points` where the
   class holds them in a field or gets them from a method: `field` or
