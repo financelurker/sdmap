@@ -26,6 +26,7 @@ defmodule SdmapSpring.Jdbc do
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.Contract
   alias SdmapSpring.{CodeValues, Data, Java, JdbcModel, Lifecycle}
+  alias SdmapSql.Tables
 
   @query "org.springframework.data.jdbc.repository.query.Query"
   @marker "org/springframework/data/jdbc/core/JdbcAggregate"
@@ -63,9 +64,9 @@ defmodule SdmapSpring.Jdbc do
     results =
       for {home, ns} <- homes do
         addresses = datasets.(ns)
-        created = tables(ctx.model, stored, Data.by_name(addresses), home, ns)
+        created = tables(ctx.model, stored, Tables.by_name(addresses), home, ns)
         addresses = Map.merge(addresses, by_address(created))
-        known = Data.by_name(addresses)
+        known = Tables.by_name(addresses)
 
         # Those that only the SQL of a query names.
         named =
@@ -73,13 +74,13 @@ defmodule SdmapSpring.Jdbc do
               address = SdmapSql.Schema.key(path),
               known[address] == nil,
               uniq: true,
-              do: Data.unknown_table(home, ns, address)
+              do: Tables.unknown(home, ns, address)
 
         ambiguous =
           for {:access, {_, method, path, _}} <- found,
               address = SdmapSql.Schema.key(path),
               known[address] == :several,
-              do: Data.ambiguous_table(method, address)
+              do: Tables.ambiguous(method, address)
 
         known = Map.merge(known, by_address(named))
         {created ++ named, mappings(ctx, stored, known) ++ links(found, known), ambiguous}
@@ -119,7 +120,7 @@ defmodule SdmapSpring.Jdbc do
     stored
     |> Enum.group_by(&JdbcModel.table(model, &1))
     |> Enum.sort()
-    |> Enum.reject(fn {table, _} -> Data.table(known, path(table)) != nil end)
+    |> Enum.reject(fn {table, _} -> Tables.table(known, path(table)) != nil end)
     |> Enum.map(fn {table, classes} ->
       columns = Enum.flat_map(classes, &JdbcModel.columns(model, &1))
       named = for c <- columns, do: %{"name" => c.column, "type" => c.type}
@@ -181,13 +182,13 @@ defmodule SdmapSpring.Jdbc do
 
   defp sorted(fields), do: Enum.sort_by(fields, &{&1["field"], &1["column"]})
 
-  defp table_id(model, class, known), do: Data.table(known, path(JdbcModel.table(model, class)))
+  defp table_id(model, class, known), do: Tables.table(known, path(JdbcModel.table(model, class)))
 
   # One link per kind, method and table, with all ways to reach the table.
   defp links(found, known) do
     for(
       {:access, {type, method, path, attrs}} <- found,
-      id = Data.table(known, path),
+      id = Tables.table(known, path),
       id != nil
     ) do
       {{type, method.id, id}, attrs}

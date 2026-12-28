@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SdmapSql.Tables` finds the tables of the map that the names in SQL stand for.
+  It was part of the `spring` plugin.
+
 ### Changed
 
 - `SdmapSql.uses/1` names only tables: no longer the names that `WITH` defines,
