@@ -74,7 +74,7 @@ defmodule SdmapUml.Layout do
   """
 
   alias SdmapUml.{Edge, Member, Node}
-  alias SdmapUml.Layout.{Box, Diagram, Line, Path, Port, Rows, Text}
+  alias SdmapUml.Layout.{Box, Diagram, Line, Path, Port, Rows, Shelves, Text}
 
   @scale 4
   @font_size 20
@@ -1489,7 +1489,7 @@ defmodule SdmapUml.Layout do
 
     {provided, required} = Enum.split_with(with_targets, fn {p, _} -> p.kind == :provided end)
     beans = Map.new(b.children, &{&1.id, &1})
-    boxes = by_height(b.children)
+    boxes = Shelves.new(b.children)
 
     lanes =
       Map.merge(away_x(b, required, length(provided)), away_x(b, provided, length(required)))
@@ -1517,7 +1517,7 @@ defmodule SdmapUml.Layout do
           trunk: trunk,
           entry: entry,
           boxes: boxes,
-          straight: clear?([{trunk, bean.y + y}, {ax, bean.y + y}], bean, boxes)
+          straight: Shelves.clear?(boxes, [{trunk, bean.y + y}, {ax, bean.y + y}])
         }
       end
 
@@ -1701,60 +1701,29 @@ defmodule SdmapUml.Layout do
     gx = far + div((near - far) * (j + 1), m + 1)
     around = [{trunk, gy}, {gx, gy}, {gx, ay}, {ax, ay}]
 
-    if clear?(around, bean, boxes), do: around, else: [{trunk, ay}, {ax, ay}]
+    if Shelves.clear?(boxes, around), do: around, else: [{trunk, ay}, {ax, ay}]
   end
 
   # The room above a bean for lines from `ax` to a trunk: below the boxes
   # above it there (or the margin of the inner diagram, where lines from
   # the top run) and above the bean and the boxes beside it there.
   defp gap_above(bean, ax, trunk, boxes) do
-    {lx, hx} = Enum.min_max([ax, trunk])
-    passed? = &(&1.id != bean.id and &1.x < hx and &1.x + &1.w > lx)
-    top = max(@margin, lowest_above(bean, passed?, boxes)) + @pad
-
-    bottom =
-      between(bean.y, bean.y + bean.h, boxes)
-      |> Enum.filter(&(passed?.(&1) and &1.y + &1.h > bean.y and &1.y < bean.y + bean.h))
-      |> Enum.reduce(bean.y, &min(&1.y, &2))
-      |> Kernel.-(@clearance)
-
-    {top, max(top, bottom)}
-  end
-
-  # Where the lowest box that `passed?` names ends above a bean, else 0.
-  defp lowest_above(bean, passed?, {height, _, ending}) do
-    Enum.find_value(div(bean.y, height)..0//-1, 0, fn row ->
-      for(b <- Map.get(ending, row, []), b.y + b.h <= bean.y, passed?.(b), do: b.y + b.h)
-      |> Enum.max(fn -> nil end)
-    end)
+    between = Enum.min_max([ax, trunk])
+    top = max(@margin, Shelves.lowest_end(boxes, between, bean.y)) + @pad
+    beside = Shelves.highest_start(boxes, between, {bean.y, bean.y + bean.h})
+    {top, max(top, min(bean.y, beside) - @clearance)}
   end
 
   # The room beside a bean on `side` for a line down to `ay`: from beyond
   # the ball of its port (`near`) to before the next box there or the
   # trunk (`far`).
   defp gap_beside(bean, ax, ay, side, trunk, boxes) do
-    beside =
-      between(bean.y - @pad, ay, boxes)
-      |> Enum.filter(&(&1.id != bean.id and &1.y < ay and &1.y + &1.h > bean.y - @pad))
-
     ball = @port_stub + 2 * @port_radius + @pad
+    next = Shelves.next(boxes, side, ax, {bean.y - @pad, ay})
 
     case side do
-      :right ->
-        limit =
-          beside |> Enum.filter(&(&1.x >= ax)) |> Enum.reduce(trunk, &min(&1.x, &2))
-
-        near = ax + ball
-        {near, max(near, limit - @clearance)}
-
-      :left ->
-        limit =
-          beside
-          |> Enum.filter(&(&1.x + &1.w <= ax))
-          |> Enum.reduce(trunk, &max(&1.x + &1.w, &2))
-
-        near = ax - ball
-        {near, min(near, limit + @clearance)}
+      :right -> {ax + ball, max(ax + ball, min(trunk, next || trunk) - @clearance)}
+      :left -> {ax - ball, min(ax - ball, max(trunk, next || trunk) + @clearance)}
     end
   end
 
@@ -1762,43 +1731,6 @@ defmodule SdmapUml.Layout do
   # name, any other in its middle.
   defp contract_middle(%{structure: s}) when is_binary(s), do: div(3 * @line_height, 4)
   defp contract_middle(item), do: div(item.h, 2)
-
-  # The boxes by the rows of equal height that they lie in, and by the one
-  # that they end in, with that height: the average one of the boxes, so
-  # that there are about as many entries as boxes. A line then looks only at
-  # the boxes at its height, not at all of a part.
-  defp by_height(boxes) do
-    height = max(1, div(Enum.sum_by(boxes, & &1.h), max(1, length(boxes))))
-    row = &Integer.floor_div(&1, height)
-    lying = for b <- boxes, r <- row.(b.y)..row.(b.y + b.h), do: {r, b}
-
-    {height, Enum.group_by(lying, &elem(&1, 0), &elem(&1, 1)),
-     Enum.group_by(boxes, &row.(&1.y + &1.h))}
-  end
-
-  # The boxes in the rows from `low` to `high`, some more than once.
-  defp between(low, high, {height, lying, _}) do
-    Enum.flat_map(
-      Integer.floor_div(low, height)..Integer.floor_div(high, height)//1,
-      &Map.get(lying, &1, [])
-    )
-  end
-
-  # Whether no segment of a line of horizontal and vertical segments runs
-  # through a box other than `bean`.
-  defp clear?(points, bean, boxes) do
-    points
-    |> Enum.chunk_every(2, 1, :discard)
-    |> Enum.all?(fn [{x1, y1}, {x2, y2}] ->
-      {lx, hx} = Enum.min_max([x1, x2])
-      {ly, hy} = Enum.min_max([y1, y2])
-
-      between(ly, hy, boxes)
-      |> Enum.all?(
-        &(&1.id == bean.id or hx <= &1.x or lx >= &1.x + &1.w or hy <= &1.y or ly >= &1.y + &1.h)
-      )
-    end)
-  end
 
   # A line without repeated points and without points that lie on the
   # straight segment through their neighbours.
