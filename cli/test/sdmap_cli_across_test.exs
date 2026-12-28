@@ -201,7 +201,7 @@ defmodule SdmapCliAcrossTest do
               "options" => %{"path" => "app.jar"}
             }
           ],
-          "outputs" => [%{"type" => "json"}]
+          "outputs" => [%{"type" => "json"}, %{"type" => "webmap"}]
         }
         |> Map.merge(if app.services, do: %{"services" => app.services}, else: %{})
 
@@ -362,6 +362,14 @@ defmodule SdmapCliAcrossTest do
       assert {0, "server: stopping\n", ""} = run(["server", "stop"])
       assert Task.await(server) == 0
     end
+
+    # The web maps of the maps meet where their flows go on; warehouse's
+    # flows go on in no other map.
+    data = Path.join(dir, "home/.local/share/sdmap")
+    golden("orders-webmap.across.txt", File.read!(Path.join(data, "orders/webmap.across.js")))
+
+    assert File.read!(Path.join(data, "warehouse/webmap.across.js")) ==
+             ~s|SDMAP_ACROSS({"maps":{},"to":{}});\n|
 
     # The same answer twice, whatever was paired before.
     File.rm!(Path.join(dir, "home/.cache/sdmap/across.bin"))

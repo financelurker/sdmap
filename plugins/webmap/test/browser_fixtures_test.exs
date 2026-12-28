@@ -44,6 +44,14 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       of the owner page through a channel with a client interceptor, and
       an aspect with calls of its own round two methods of the repository
 
+    * `across-shop`, `across-stock-a`, `across-stock-b`, `across-ship`:
+      maps of one system whose flows go on into each other. The shop's
+      checkout asks the stock over HTTP, which both stock maps serve, and
+      tells that an order is paid by a message, which the shipping map
+      and the second stock map hear. Beside the shop's web map lies the
+      file that `sdmap` writes for it, built here from the contracts of
+      the four maps
+
   Run with `SDMAP_BROWSER_FIXTURES=<dir> mix test --only browser_fixtures`.
   """
 
@@ -197,6 +205,38 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   end
 
   @tag timeout: :infinity
+  test "writes maps whose flows go on into each other", %{dir: dir} do
+    maps = across_maps()
+
+    for {name, {elements, links}} <- maps,
+        do: write(Path.join(dir, name), name, elements, links)
+
+    # What `sdmap` writes beside a web map: where the other maps lie and,
+    # for each contract the shop leaves by, the code that offers it there.
+    offers =
+      for {name, _} <- maps, into: %{} do
+        {name, dir |> Path.join(name <> "/uml/across.json") |> File.read!() |> JSON.decode!()}
+      end
+
+    to =
+      for {id, [n, []]} <- offers["across-shop"], into: %{} do
+        {"across-shop:#{n}",
+         for(
+           {other, contracts} <- Enum.sort(offers),
+           other != "across-shop",
+           [_, list] <- [contracts[id]],
+           [code, file, key, label, possible] <- list,
+           do: [other, code, file, key, label, possible]
+         )}
+      end
+
+    others =
+      for {name, _} <- maps, name != "across-shop", into: %{}, do: {name, "../#{name}/uml/"}
+
+    across = SdmapSpec.CanonicalJson.encode!(%{"maps" => others, "to" => to})
+    File.write!(Path.join(dir, "across-shop.across.js"), "SDMAP_ACROSS(#{across});\n")
+  end
+
   test "writes a large map", %{dir: dir} do
     {elements, links} = large(400, 50)
     write(Path.join(dir, "large"), "Large map", elements, links)
@@ -239,6 +279,9 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       File.mkdir_p!(Path.dirname(file))
       File.write!(file, content)
     end
+
+    # What `sdmap` writes beside a web map whose flows go on in no other.
+    File.write!(dir <> ".across.js", ~s|SDMAP_ACROSS({"maps":{},"to":{}});\n|)
   end
 
   # The golden files of the plugins, with their enrichments applied
@@ -867,6 +910,99 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
     {[artifact, package, charge, send, handle, op, invoice, receipt] ++
        structures ++ classes ++ beans, links}
+  end
+
+  # The maps of the `across-*` fixture, by name.
+  defp across_maps do
+    items = SdmapSpec.Contract.attribute("call", "http", nil, "GET /items/{}")
+    paid = SdmapSpec.Contract.attribute("message", "kafka", nil, "orders.paid")
+
+    contract = fn artifact, type, key, name, attribute ->
+      Element.new(type, "app", key,
+        name: name,
+        parent: artifact.id,
+        attributes: %{"contract" => attribute}
+      )
+    end
+
+    # A bean with one public method of the given steps.
+    app = fn name, class, method, steps ->
+      artifact = Element.new("artifact", "app", "artifact", name: name <> " 1.0")
+
+      package =
+        Element.new("namespace", "app", "com.#{name}", parent: artifact.id, layers: ["java"])
+
+      unit = fixture_class(package, class, [])
+      bean = fixture_bean(artifact, unit, "service")
+      nodes = for {step, i} <- Enum.with_index(steps, 10), do: call_node(step, i)
+      code = fixture_method(unit, method, "public", %{"control_flow" => flow(nodes)})
+
+      {artifact, [artifact, package, unit, bean, code], code,
+       [Link.new("represents", bean.id, unit.id)]}
+    end
+
+    {shop, shop_elements, checkout, shop_links} =
+      app.("shop", "Checkout", "checkout()", [
+        "com.clinic.Stock#item()",
+        "com.clinic.Events#paid()"
+      ])
+
+    shop_package = Enum.find(shop_elements, &(&1.type == "namespace"))
+    stock = fixture_class(shop_package, "Stock", [])
+    events = fixture_class(shop_package, "Events", [])
+    item = fixture_method(stock, "item()", "public")
+    told = fixture_method(events, "paid()", "public")
+    ask = contract.(shop, "operation", "http - GET /items/{}", "GET /items/{id}", items)
+    topic = contract.(shop, "channel", "kafka - orders.paid", "orders.paid", paid)
+
+    shop_map =
+      {shop_elements ++ [stock, events, item, told, ask, topic],
+       shop_links ++
+         fixture_calls(checkout, [item, told]) ++
+         [Link.new("requests", item.id, ask.id), Link.new("publishes", told.id, topic.id)]}
+
+    offered = %{
+      "exposes" => {"operation", "http - GET /items/{}", "GET /items/{id}", items},
+      "listens" => {"channel", "kafka - orders.paid", "orders.paid", paid}
+    }
+
+    # A map whose method handle() offers the shop's contracts by the given
+    # links ("exposes", "listens") and calls check() of its class, which
+    # loads from a repository.
+    offering = fn name, class, offers ->
+      {artifact, elements, code, links} =
+        app.(name, class, "handle()", ["com.clinic.#{class}#check()"])
+
+      # check() loads from a repository bean of the map.
+      package = Enum.at(elements, 1)
+      store = fixture_class(package, class <> "Store", ["id", "count"])
+      store_bean = fixture_bean(artifact, store, "repository")
+      load = fixture_method(store, "load()", "public")
+      flow = flow([call_node(load.key, 30)])
+      check = fixture_method(Enum.at(elements, 2), "check()", "public", %{"control_flow" => flow})
+      elements = elements ++ [check, store, store_bean, load]
+
+      links =
+        links ++
+          fixture_calls(code, [check]) ++
+          fixture_calls(check, [load]) ++ [Link.new("represents", store_bean.id, store.id)]
+
+      contracts =
+        for type <- offers,
+            {kind, key, name, attribute} = offered[type],
+            do: contract.(artifact, kind, key, name, attribute)
+
+      {elements ++ contracts,
+       links ++
+         for({type, c} <- Enum.zip(offers, contracts), do: Link.new(type, code.id, c.id))}
+    end
+
+    %{
+      "across-shop" => shop_map,
+      "across-stock-a" => offering.("stocka", "StockApi", ["exposes"]),
+      "across-stock-b" => offering.("stockb", "StoreApi", ["exposes", "listens"]),
+      "across-ship" => offering.("ship", "Dispatch", ["listens"])
+    }
   end
 
   # SummaryService.summarize(Order) creates a Summary with its builder:

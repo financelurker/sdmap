@@ -158,7 +158,9 @@ defmodule SdmapWebmap.Activity do
       why the map ends there as a fourth field if it does, and
       `effects` those of all of them, for
       an `action` `[file, effects]` with the file (`uml/f/<file>.js`) that
-      holds the activity of its method or `nil`, for a `lambda`
+      holds the activity of its method or `nil` (a request that nothing in
+      the map handles adds `nil` and the numbers of the contracts it leaves
+      through, where another map may handle it), for a `lambda`
       `[ref, effects]`, with why the map ends there as a third field if
       it does, for a decision whether its condition is computed,
       for an `object` node `"in"` or `"out"`, otherwise `nil`; a `ref`
@@ -1702,7 +1704,10 @@ defmodule SdmapWebmap.Activity do
 
     case SdmapUml.Requests.handlers(links, env.requests) do
       [] ->
-        {:request, line, contract <> " → no provider in the map" <> mark, nil, effects}
+        leaves = for l <- links, n = env.numbers[l.to], uniq: true, do: n
+
+        {:request, line, contract <> " → no provider in the map" <> mark,
+         {:leaves, Enum.sort(leaves)}, effects}
 
       [handler] ->
         request.(handler)
@@ -1724,6 +1729,19 @@ defmodule SdmapWebmap.Activity do
     end)
     |> Enum.uniq()
     |> Enum.join(" | ")
+  end
+
+  @doc """
+  Code that offers a contract, as a flow from another map reaches it:
+  `[number, file, key, label, possible]`, with the number of its element,
+  the file (`uml/f/<file>.js`) and key of its activity (`nil` if it has
+  none), its label as the action of a request names it, and whether it
+  is only possible.
+  """
+  @spec offer(SdmapSdk.Element.t(), boolean(), env()) :: list()
+  def offer(code, possible, env) do
+    file = env.files[code.id]
+    [env.numbers[code.id], file, file && key(code, env), handler_label(code, env), possible]
   end
 
   defp handler_label(h, env) do
@@ -3577,6 +3595,13 @@ defmodule SdmapWebmap.Activity do
     title = "Create " <> (type || "object") <> if(copy?, do: " (copy)", else: "")
     outs = if result, do: Enum.uniq(outs ++ [result]), else: outs
     ["creation", line, title, nil, ins, outs, creation_json(parts, env)]
+  end
+
+  defp calling_json({:request, line, label, {:leaves, contracts}, effects}, ins, outs, env) do
+    ["action", line, label, nil, ins, outs, [file, effects]] =
+      calling_json({:request, line, label, nil, effects}, ins, outs, env)
+
+    ["action", line, label, nil, ins, outs, [file, effects, nil, contracts]]
   end
 
   defp calling_json({:request, line, label, n, effects}, ins, outs, env) do

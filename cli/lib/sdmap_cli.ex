@@ -695,8 +695,9 @@ defmodule SdmapCli do
       name -> IO.write(:stderr, SdmapCli.Server.notify("forget", name))
     end
 
+    :ok = SdmapCli.Across.forget(config_path(opts))
     cleaned = SdmapCore.clean(config_path(opts))
-    if opts[:map], do: SdmapCli.Across.ensure(plugins())
+    across(opts)
 
     finish(cleaned, fn report ->
       if report.removed == [],
@@ -712,9 +713,7 @@ defmodule SdmapCli do
   defp update_server(2, _opts), do: 2
 
   defp update_server(code, opts) do
-    # The contracts that meet across the user's maps, paired again now
-    # rather than by the next question.
-    if opts[:map], do: SdmapCli.Across.ensure(plugins())
+    across(opts)
 
     case SdmapCli.Server.replace_outdated(server_of(opts), plugins()) do
       :replaced ->
@@ -748,6 +747,15 @@ defmodule SdmapCli do
   end
 
   defp config_path(opts), do: Keyword.fetch!(opts, :config)
+
+  # The contracts that meet across the user's maps, paired again now
+  # rather than by the next question, and the files beside the web maps
+  # that link them; a map of --config links to none.
+  defp across(opts) do
+    if opts[:map],
+      do: SdmapCli.Across.ensure(plugins()),
+      else: SdmapCli.Across.alone(config_path(opts))
+  end
 
   defp cache_option(opts), do: [cache: not Keyword.get(opts, :no_cache, false)]
 

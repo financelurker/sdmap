@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Diagrams, lists and the panel mark a table that only SQL in the code names and nothing in the map defines:
   `invoice (known only from SQL)`.
+- Flows go on into the web maps of the user's other maps: a call that leaves
+  the map by a contract that another map offers opens that map's activity,
+  and from there the next map's. A request that several maps offer is a
+  decision (`one of:`), a message that several hear a fork (`each of:`). The
+  page's title names the maps and activities on the way; the panel names code
+  of another map and links to it there. `uml/across.json` lists what offers
+  each contract, for `sdmap` to link the web maps.
 - The links and diagrams of an element say of a write that the framework makes
   later: `writes (at the end of the transaction)`.
 - The data model of a table has all tables that it leads to by foreign keys, up

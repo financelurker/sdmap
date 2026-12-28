@@ -481,6 +481,12 @@ name the application gives itself, or one of the map's `services`. Without
 a name on one side, they meet only possibly. `--no-cross` stays in one
 map. The [CLI reference](../cli/README.md#commands) has the details.
 
+The web maps of your maps are linked the same way: zooming into a call
+that leaves a map opens the activity that serves it in the other map's
+web map, as deep as you zoom, and the page's title names the way, such as
+`orders › pay() › payments › Api.pay(…)`. Keep the web maps where `sdmap`
+writes them, beside each other: each page loads the others from there.
+
 ## Clean up
 
 `sdmap clean MAP` removes the outputs, the cache and the snapshot, from your

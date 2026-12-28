@@ -2394,12 +2394,32 @@ defmodule SdmapWebmap.ActivityTest do
 
     e = %{e | requests: SdmapUml.Requests.index(Map.values(e.by_id), links)}
 
+    # The contract it leaves by (21) is named, for flows into other maps.
     assert [
              _,
-             ["action", 4, "Warehouse/Reserve → no provider in the map (heuristic)", nil | _],
+             [
+               "action",
+               4,
+               "Warehouse/Reserve → no provider in the map (heuristic)",
+               nil,
+               _,
+               _,
+               [_, _, nil, [21]]
+             ],
              _
            ] =
              Activity.build(m, e, 10)["nodes"]
+  end
+
+  test "an offer of a contract names the code's number, file, key and label" do
+    e = Map.put(with_requests(method(straight([]))), :files, %{})
+    handler = Enum.find(Map.values(e.by_id), &(&1.name == "getQuote(Basket)"))
+
+    assert [26, nil, nil, "PricingEndpoint.getQuote(…)", true] = Activity.offer(handler, true, e)
+
+    e = %{e | files: %{handler.id => "f-pricing"}}
+    assert [26, "f-pricing", key, _, false] = Activity.offer(handler, false, e)
+    assert is_binary(key)
   end
 
   test "a request names the messages its contract carries: the request out, the response in" do
