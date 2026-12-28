@@ -3110,6 +3110,42 @@ defmodule SdmapWebmap.ActivityTest do
     end
   end
 
+  test "finding the calls that lead on grows with the calls, however long the chains" do
+    count = fn n ->
+      class = Element.new("unit", "s", "com.x.A", name: "A", layers: ["java"])
+      table = Element.new("dataset", "s", "owners", name: "owners")
+
+      methods =
+        for i <- 1..n do
+          Element.new("function", "s", "com.x.A#m#{i}()V",
+            name: "m#{i}()",
+            parent: class.id,
+            layers: ["java"]
+          )
+        end
+
+      calls =
+        for [a, b] <- Enum.chunk_every(methods, 2, 1, :discard),
+            do: SdmapSdk.Link.new("calls", a.id, b.id, %{"order" => 0})
+
+      links = [SdmapSdk.Link.new("writes", List.last(methods).id, table.id) | calls]
+
+      input = %SdmapSdk.Output.Input{
+        name: "Demo",
+        sources: [%{id: "s", type: "jar", mode: :pinned, snapshot: String.duplicate("a", 64)}],
+        elements: Enum.sort_by([class, table | methods], & &1.id),
+        links: Enum.sort_by(links, &SdmapSdk.Link.sort_key/1)
+      }
+
+      CallCount.total(SdmapWebmap.Uml, fn ->
+        for {_, content} <- SdmapWebmap.Uml.files(input), do: IO.iodata_length(content)
+      end)
+    end
+
+    [once, twice] = for n <- [200, 400], do: count.(n)
+    assert twice / once < 2.2
+  end
+
   test "the effects of the methods take room as what each reaches, not as all of them" do
     count = fn n ->
       # Each method calls the one after it in its group of ten and writes its own table.

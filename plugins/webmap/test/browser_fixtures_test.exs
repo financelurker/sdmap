@@ -199,6 +199,11 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     write(Path.join(dir, "namesakes"), "Namesakes", elements, links)
   end
 
+  test "writes a map of a bean that calls others through classes", %{dir: dir} do
+    {elements, links} = through_map()
+    write(Path.join(dir, "through"), "Through classes", elements, links)
+  end
+
   test "writes a map of a method whose result reaches many classes", %{dir: dir} do
     {elements, links} = many_classes_map()
     write(Path.join(dir, "many-classes"), "Many classes", elements, links)
@@ -1502,6 +1507,43 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
     {[artifact, package, move] ++ takes ++ classes ++ beans,
      fixture_calls(move, takes) ++ represents}
+  end
+
+  # The bean Orders' place() trims a text twice in Words, which is no bean and
+  # calls nothing, and asks Checker, which is none either: the method that
+  # its check() calls calls the bean Stock, and its count() does so 60 times.
+  defp through_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "shop 1.0")
+    package = Element.new("namespace", "app", "com.clinic", parent: artifact.id, layers: ["java"])
+
+    [orders, words, checker, stock] =
+      classes = for n <- ~w(Orders Words Checker Stock), do: fixture_class(package, n, [])
+
+    beans = for c <- [orders, stock], do: {fixture_bean(artifact, c, "service"), c}
+
+    [trim, strip] = for n <- ["trim()", "strip()"], do: fixture_method(words, n, "public")
+    look = fixture_method(checker, "look()", "public")
+    check = fixture_method(checker, "check()", "public")
+    count = fixture_method(checker, "count()", "public")
+    take = fixture_method(stock, "take()", "public")
+    parts = for i <- 1..60, do: fixture_method(stock, "part#{i}()", "public")
+    called = [trim, check, strip, count]
+
+    place =
+      fixture_method(orders, "place()", "public", %{
+        "control_flow" => flow(for {m, i} <- Enum.with_index(called, 1), do: call_node(m.key, i))
+      })
+
+    links =
+      fixture_calls(place, called) ++
+        fixture_calls(check, [look]) ++
+        fixture_calls(look, [take]) ++
+        fixture_calls(count, parts) ++
+        for {b, c} <- beans, do: Link.new("represents", b.id, c.id)
+
+    {[artifact, package, place, trim, strip, look, check, count, take] ++
+       parts ++
+       classes ++ Enum.map(beans, &elem(&1, 0)), links}
   end
 
   # Clinic.open() calls Clinics.find(), whose result reaches 100 classes, each

@@ -1200,7 +1200,7 @@
   // `part` for a part of a fragment (`name`: `par`, or `alt` with frames).
   // `missing` are the methods of frames whose calls are not loaded.
   function flowModel(starts, own, behaviours, bare) {
-    var lanes = [own], steps = [], more = false, complete = true, spans = [], missing = [];
+    var lanes = [own], steps = [], more = false, complete = true, spans = [], missing = [], left = 0;
     // Each helper is followed into once, and the walk stops once the flow
     // is full: helpers that call each other must not make it exponential.
     var known = {};
@@ -1305,7 +1305,9 @@
         // A call that something intercepts is a ref with its frames, also
         // one of a class that is no bean, or of the bean's own helper.
         var call = callAspects(method, c[0]);
-        if (!has(c[2]) && !((call || run.step) && has(c[1]))) continue;
+        // A call of a class that is no bean and leads to nothing that a flow
+        // shows is left out and counted (`left`).
+        if (!has(c[2]) && !((call || run.step) && has(c[1]))) { left++; continue; }
         if (!call && !run.step && c[2] === run.own && !(run.own === own && behaviours[c[0]])) {
           if (!run.followed[c[0]]) { run.followed[c[0]] = true; follow(c[0], undefined, run); }
           continue;
@@ -1407,7 +1409,7 @@
     });
     // A full flow has no steps for the frames that come after it.
     spans = spans.filter(function (sp) { return sp.b >= sp.a; });
-    return { lanes: lanes, names: laneNames(lanes), steps: steps, more: more, complete: complete, spans: spans, missing: missing };
+    return { lanes: lanes, names: laneNames(lanes), steps: steps, more: more, complete: complete, spans: spans, missing: missing, left: left };
   }
 
   // The frames of cross-cutting behaviour (see SdmapWebmap.Activity.Aspects)
@@ -1514,11 +1516,11 @@
   function drawFlow(m, parent, area, unit, at, view, depth, key, owner) {
     var z = flowSize(m);
     var fs = Math.min(area[2] / z.w, area[3] / z.h, 1);
-    if (!(fs > 0)) return;
+    if (!(fs > 0)) return false;
     var x0 = area[0] + (area[2] - z.w * fs) / 2, y0 = area[1];
     var k = unit * fs;
     var sc = scaleOf(k);
-    if (!LOD.rows(z.row, sc.px) || flowNodes >= FLOW_MAX_NODES) return;
+    if (!LOD.rows(z.row, sc.px) || flowNodes >= FLOW_MAX_NODES) return false;
     var g = el("g", { transform: "translate(" + x0 + "," + y0 + ") scale(" + fs + ")", "class": "flow" }, parent);
     g.__pick = pickOf(null, owner, null);
     var showText = LOD.text(sc.font) === "text";
@@ -1606,6 +1608,7 @@
           "… more calls not shown");
       }
     }
+    return true;
   }
 
   // The room that a span takes beside, above and below its steps.
@@ -1728,7 +1731,13 @@
     var inner = c && c.version === flowVersion ? c.model : flowModel([[st.method, st.cls, st.to]], st.to, {}, true);
     flowCache[key] = { version: flowVersion, model: inner };
     if (!inner.steps.length) return;
-    drawFlow(inner, g, area, unit, at, view, depth + 1, key, st.method);
+    if (drawFlow(inner, g, area, unit, at, view, depth + 1, key, st.method) || !showText) return;
+    // Too small to draw yet: the frame says that it holds a flow.
+    var count = inner.steps.filter(function (t) { return t.kind !== "call"; }).length;
+    var room = Math.floor(area[2] / cw);
+    wrap("… " + (inner.more ? "over " : "") + count + (count === 1 ? " step" : " steps"), room).forEach(function (l, q) {
+      D.text({ x: nx, y: top + f * 0.8 + q * lh, "class": "line flow-more" }, g, l, room).__pick = call;
+    });
   }
 
   // The world rect of a bean's behaviour box, and its scale, or null.
@@ -2016,6 +2025,20 @@
     if (!activities[b.cf][String(selected.member)]) return "";
     var shown = opened && opened.h === b.h && opened.member === selected.member;
     return '<h3>Activity</h3><button type="button" class="activity-toggle">' + (shown ? "Hide activity" : "Show activity") + "</button>";
+  }
+
+  // What the sequence of the selected method leaves out: that in its box, or
+  // that inside a ref to a method of a class that is no bean.
+  function sequenceNote(e) {
+    var n = selected.member, b = has(n) ? boxOf(selected.h) : null, own = e["class"];
+    if (!b || !e.calls) return "";
+    var drawn = b.behaviours && b.behaviours.items.some(function (it) { return it[4][6] === n; });
+    if (drawn ? showsActivity(b, n) : flowMode === "activity") return "";
+    var left = (drawn ? behaviourFlow(b, n) : flowModel([[n, own, own]], own, {}, true)).left;
+    if (!left) return "";
+    return '<p class="hint">The sequence leaves out ' + left.toLocaleString("en") +
+      (left === 1 ? " call of a class that is no bean and leads" : " calls of classes that are no beans and lead") +
+      " to no bean, data, request or message.</p>";
   }
 
   // Opens the activity of the selected method, as an address asks.
@@ -5382,14 +5405,14 @@
     flowMode = mode === "sequence" ? "sequence" : "activity";
     flowSwitched = {};
     flowModeControl();
-    writeHash();
+    renderPanel();
     draw();
   }
 
   function switchFlow(b, member) {
     var key = flowKey(b, member);
     if (flowSwitched[key]) delete flowSwitched[key]; else flowSwitched[key] = true;
-    writeHash();
+    renderPanel();
     draw();
   }
 
@@ -6218,7 +6241,7 @@
         html += "</dl>";
       }
       html += flowSection(selected.element, e);
-      html += activitySection();
+      html += activitySection() + sequenceNote(e);
       html += sameData(e);
       html += linkList("Links out", e.links, "out");
       html += linkList("Links in", e.links, "in");

@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A sequence diagram shows a call of a class that is no bean where it leads on to
+  a bean, data, a request or a message, on a lifeline of that class, with its flow
+  inside. The panel says how many other calls of such classes are left out, and
+  a `ref` frame whose flow is still too small to draw how many steps it holds.
+  Before, all of them were left out without a word.
 - Classes of the same name in one activity, sequence, class diagram or group of boxes
   are told apart by their package.
 - The shape of a table says how many tables and how many classes its data model

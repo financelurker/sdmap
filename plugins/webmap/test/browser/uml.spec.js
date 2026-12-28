@@ -15,6 +15,7 @@
 //   * parallel: a sequence with code that runs in parallel
 //   * frames: calls of each kind that an aspect intercepts
 //   * namesakes: classes of the same name in one diagram
+//   * through: a bean that calls another one through classes that are no beans
 //   * creations: an object created by a builder, as a block in the activity
 //   * plain-java: the activity of a method of a class, without beans
 //   * across-shop: flows that go on into the activities of other maps
@@ -2460,6 +2461,33 @@ test.describe("classes of the same name", () => {
     expect(joined(await texts(page, box + " > text.flow-head-text"))).toBe("CallerOrderscom.clinic.store.Stockcom.clinic.web.Stock");
     expect(joined(await texts(page, box + " > text.flow-ref-text"))).toBe("com.clinic.store.Stock.take()com.clinic.web.Stock.take()");
     await shot(page, "namesakes", "sequence");
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("calls through classes that are no beans", () => {
+  test.skip(!maps.includes("through"), "no through map");
+
+  test("are in the sequence where they lead on, and the panel counts the others", async ({ page }) => {
+    const errors = await open(page, "through");
+    const note = page.locator("#uml-panel p", { hasText: "The sequence leaves out" });
+    expect(await flyTo(page, await numberOf(page, "place()"))).toBe(true);
+    // The activity leaves out nothing.
+    await expect(note).toHaveCount(0);
+    await page.selectOption("#uml-flow-mode", "sequence");
+    await expect(note).toHaveText("The sequence leaves out 2 calls of classes that are no beans and lead to no bean, data, request or message.");
+    const box = "#uml g.behaviour:has(> text.selected) > g.flow";
+    for (let i = 0; i < 4 && (await page.locator(box + " > text.flow-head-text").count()) === 0; i++) await zoomIn(page, 2);
+    await zoomToNode(page, box + " > rect.flow-ref");
+    await expectClean(page, "sequence of place()");
+    expect(joined(await texts(page, box + " > text.flow-head-text"))).toBe("CallerOrdersChecker");
+    expect(joined(await texts(page, box + " > text.flow-ref-text"))).toBe("Checker.check()Checker.count()");
+    // A flow too long to draw small says what the frame holds.
+    expect((await texts(page, box + " > text.flow-more")).join(" ").replace(/\s+/g, " ")).toBe("… 60 steps");
+    // The flow inside goes on to the bean behind the class.
+    for (let i = 0; i < 6 && !joined(await texts(page, box + " text.flow-ref-text")).includes("Stock.take()"); i++) await zoomIn(page, 2);
+    expect(joined(await texts(page, box + " text.flow-ref-text"))).toContain("Stock.take()");
+    await shot(page, "through", "sequence");
     expect(errors).toEqual([]);
   });
 });

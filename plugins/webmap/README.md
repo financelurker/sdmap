@@ -93,10 +93,14 @@ its tables with their columns, types and primary keys.
   sequence diagram is drawn in the page from the calls of the map: the
   bean and the beans it calls as lifelines; a call of another bean's
   method, or of one of the bean's own behaviours, as a `ref` frame with
-  that method's flow drawn small inside, to zoom into; the bean's private
+  that method's flow drawn small inside, to zoom into (while it is too
+  small to draw, the frame says how many steps it has); the bean's private
   helpers followed into; getters and setters as marks of the state they
   read (◇) or write (◆), on the lifeline of their bean, or of the bean
-  itself for objects that are no beans. A lambda's body is followed into
+  itself for objects that are no beans. A call of a class that is no bean
+  is a `ref` frame on a lifeline of that class where it leads on to a bean,
+  data, a request or a message, also through other methods; the panel says
+  how many others are left out. A lambda's body is followed into
   too, so a request it makes is an arrow to its handler, as from the
   method itself. Branches and loops are not shown.
   A flow longer than 22 steps goes on in sections side by side, and stops

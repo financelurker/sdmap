@@ -464,6 +464,78 @@ defmodule SdmapWebmap.UmlTest do
     assert elements["#{number.(endpoint)}"]["entry"] == [[number.(run), number.(a)]]
   end
 
+  test "a call of a class that is no bean names the class where it leads on to something shown" do
+    base = input()
+
+    [artifact, a, b, c, run] =
+      for k <- ["artifact", "com.x.A", "com.x.B", "com.x.C", "com.x.A#run()V"],
+          do: Enum.find(base.elements, &(&1.key == k))
+
+    method = fn class, name ->
+      Element.new("function", "s", "#{class.key}##{name}()V",
+        name: name,
+        parent: class.id,
+        layers: ["java"],
+        attributes: %{"access" => ["public"]}
+      )
+    end
+
+    bean =
+      Element.new("component", "s", "c", name: "CBean", parent: artifact.id, layers: ["spring"])
+
+    table = Element.new("dataset", "s", "owners", name: "owners", parent: artifact.id)
+    [far, back, store, trim, loop] = for n <- ~w(far back store trim loop), do: method.(b, n)
+    save = method.(c, "save")
+
+    # far and back call each other, and back calls the bean; loop calls only itself.
+    links =
+      for(
+        {m, i} <- Enum.with_index([trim, far, store, loop]),
+        do: Link.new("calls", run.id, m.id, %{"order" => i})
+      ) ++
+        [
+          Link.new("calls", far.id, back.id, %{"order" => 0}),
+          Link.new("calls", back.id, far.id, %{"order" => 0}),
+          Link.new("calls", back.id, save.id, %{"order" => 1}),
+          Link.new("calls", loop.id, loop.id, %{"order" => 0}),
+          Link.new("writes", store.id, table.id),
+          Link.new("represents", bean.id, c.id)
+        ]
+
+    files =
+      files(%{
+        base
+        | elements:
+            Enum.sort_by(
+              [bean, table, far, back, store, trim, loop, save | base.elements],
+              & &1.id
+            ),
+          links: Enum.sort_by(links ++ base.links, &Link.sort_key/1)
+      })
+
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+
+    elements =
+      for {"uml/d/" <> _, content} <- files, {_, [_, d]} = call(content), reduce: %{} do
+        acc -> Map.merge(acc, d["elements"])
+      end
+
+    calls = &elements["#{number.(&1)}"]["calls"]
+    n = number.(b)
+
+    assert calls.(run) == [
+             [number.(trim), n],
+             [number.(far), n, n],
+             [number.(store), n, n],
+             [number.(loop), n]
+           ]
+
+    assert calls.(far) == [[number.(back), n, n]]
+    assert calls.(back) == [[number.(far), n, n], [number.(save), number.(c), number.(bean)]]
+    assert elements["#{number.(run)}"]["class"] == number.(a)
+  end
+
   test "code in parallel is a part each, with what the method waits for" do
     input = input()
     run = Enum.find(input.elements, &(&1.key == "com.x.A#run()V"))
