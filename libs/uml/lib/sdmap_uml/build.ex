@@ -179,6 +179,7 @@ defmodule SdmapUml.Build do
         ) ::
           [Node.t()]
   def build(elements, links, full \\ nil) do
+    links = to_types(links, SdmapUml.Aspects.at_types(elements))
     by_id = Map.new(elements, &{&1.id, &1})
     children = Enum.group_by(elements, & &1.parent)
     full = full_context(full)
@@ -374,6 +375,23 @@ defmodule SdmapUml.Build do
   defp one_per_name(ops) do
     same = same_operations(ops)
     Enum.reject(ops, &is_map_key(same, &1.id))
+  end
+
+  # What intercepts an interceptor that a framework provides for a type leads
+  # to the type.
+  defp to_types(links, types) when types == %{}, do: links
+
+  defp to_types(links, types) do
+    links
+    |> Enum.map(fn
+      %{type: "intercepts", from: from, to: to} = l when not is_map_key(types, from) ->
+        %{l | to: Map.get(types, to, to)}
+
+      l ->
+        l
+    end)
+    |> Enum.sort_by(&SdmapSdk.Link.sort_key/1)
+    |> Enum.dedup_by(&SdmapSdk.Link.sort_key/1)
   end
 
   # Operations by their names (see `contract_name/1`), unless two of them

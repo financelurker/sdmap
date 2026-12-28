@@ -1,8 +1,10 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapJavaFlow.ConstraintsTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias SdmapJavaFlow.{Classes, Constraints}
   alias SdmapSdk.Element
@@ -54,7 +56,19 @@ defmodule SdmapJavaFlow.ConstraintsTest do
   end
 
   defp names(checks),
-    do: for({m, sure?} <- checks, do: {m.key |> String.split("#") |> hd(), sure?})
+    do: for({m, sure?} <- checks, do: {name(m), sure?})
+
+  defp name({:object, name, _groups}), do: name
+  defp name(method), do: method.key |> String.split("#") |> hd()
+
+  # What the validation of each object that these lead to runs.
+  defp behind(index, checks) do
+    objects = for {{:object, _, _} = object, _sure?} <- checks, do: object
+
+    for {{:object, name, _}, found} <- Constraints.objects(index, objects),
+        into: %{},
+        do: {name, names(found.checks)}
+  end
 
   # The checks before a method with these annotations on its parameter.
   defp before(index, annotations, type, groups \\ []) do
@@ -131,12 +145,17 @@ defmodule SdmapJavaFlow.ConstraintsTest do
 
     own = ~w(OnClassCheck OnFieldCheck OnGetterCheck OnSuperCheck)
 
-    # Null, it is not looked at; that it holds itself does not matter.
-    assert before(index, [@valid], "Order") ==
-             for(n <- Enum.sort(["OnItemCheck" | own]), do: {n, false})
+    # Null, it is not looked at.
+    assert before(index, [@valid], "Order") == [{"Order", false}]
 
-    assert index |> Constraints.of_object("Order", nil, []) |> names() ==
-             Enum.sort([{"OnItemCheck", false} | for(n <- own, do: {n, true})])
+    assert [{{:object, "Order", []}, true}] =
+             found = Constraints.of_object(index, "Order", nil, [])
+
+    # The item holds its order again, which the validation of the order leads to.
+    assert behind(index, found) == %{
+             "Order" => for(n <- own, do: {n, true}) ++ [{"Item", false}],
+             "Item" => [{"OnItemCheck", true}, {"Order", false}]
+           }
 
     assert before(index, [], "Order") == []
   end
@@ -153,8 +172,94 @@ defmodule SdmapJavaFlow.ConstraintsTest do
         class("Order", %{"fields" => [field("p", "Payment", [@valid])]})
       ])
 
-    assert index |> Constraints.of_object("Payment", nil, []) |> names() == [{"Check", false}]
-    assert index |> Constraints.of_object("Order", nil, []) |> names() == [{"Check", false}]
+    order = Constraints.of_object(index, "Order", nil, [])
+    assert names(order) == [{"Order", true}]
+
+    assert behind(index, order) == %{
+             "Order" => [{"Payment", false}],
+             "Payment" => [{"Card", false}],
+             "Card" => [{"Check", true}]
+           }
+  end
+
+  test "a class below that adds nothing is not named, and where one is, its checks are possible" do
+    index =
+      index([
+        constraint("Ok", [{"Check", @string}]),
+        class("Payment", %{"fields" => [field("s", @string, [a("Ok")])]}),
+        class("Card", %{"super" => "Payment"}),
+        class("Plain", %{})
+      ])
+
+    found = Constraints.of_object(index, "Payment", nil, [])
+    assert behind(index, found) == %{"Payment" => [{"Check", false}]}
+    assert Constraints.of_object(index, "Plain", nil, []) == []
+  end
+
+  test "an object is validated for each selection of groups on its own" do
+    on = fn group -> [a("Ok", %{"groups" => [%{"class" => group}]})] end
+
+    index =
+      index([
+        constraint("Ok", [{"Check", @string}]),
+        class("Item", %{"fields" => [field("s", @string, on.("Create"))]}),
+        class("Order", %{"fields" => [field("item", "Item", [@valid])]})
+      ])
+
+    default = ["jakarta.validation.groups.Default"]
+    assert [{{:object, "Order", []}, true}] = Constraints.of_object(index, "Order", nil, default)
+    assert behind(index, Constraints.of_object(index, "Order", nil, default)) == %{}
+
+    assert behind(index, Constraints.of_object(index, "Order", nil, ["Create"])) == %{
+             "Order" => [{"Item", false}],
+             "Item" => [{"Check", true}]
+           }
+  end
+
+  test "whether an object passes" do
+    never = %{
+      "control_flow" => %{"nodes" => [%{"kind" => "return", "value" => %{"constant" => "0"}}]}
+    }
+
+    [annotation, [[check, _is_valid, bridge]]] = constraint("Never", [{"NeverCheck", @string}])
+
+    index =
+      index([
+        annotation,
+        [check, method("NeverCheck", "isValid", [@string, "Context"], never), bridge],
+        class("Item", %{"fields" => [field("s", @string, [a("Never")])]}),
+        class("Order", %{"fields" => [field("item", "Item", [@valid])]})
+      ])
+
+    found = Constraints.objects(index, [{:object, "Order", []}])
+    assert found[{:object, "Item", []}].rejects == :never
+    assert found[{:object, "Order", []}].rejects == :possible
+  end
+
+  test "the work grows with the objects, not with the objects times the rules behind them" do
+    counts =
+      for n <- [100, 200] do
+        elements = [
+          constraint("Ok", [{"Check", @string}]),
+          for i <- 1..n do
+            class("D#{i}", %{
+              "fields" => [
+                field("s", @string, [a("Ok")]),
+                field("next", "D#{i + 1}", [@valid])
+              ]
+            })
+          end
+        ]
+
+        objects = for i <- 1..n, do: {:object, "D#{i}", []}
+
+        SdmapTest.CallCount.total([Constraints, Enum, Map, MapSet], fn ->
+          assert map_size(Constraints.objects(index(elements), objects)) == n
+        end)
+      end
+
+    assert [one, two] = counts
+    assert two <= 2.3 * one, inspect(counts)
   end
 
   test "groups" do

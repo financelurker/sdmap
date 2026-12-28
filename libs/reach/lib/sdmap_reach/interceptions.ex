@@ -15,7 +15,9 @@ defmodule SdmapReach.Interceptions do
     * code that intercepts a contract with `side: out`, or a client, runs in
       the methods that use the contract, or go through the client;
     * a callback runs in the methods that access the data of its class with
-      one of its events.
+      one of its events;
+    * code that intercepts an interceptor of a framework
+      (`SdmapSdk.Aspect.provided?/1`) runs where that does.
 
   Code that intercepts a place is intercepted itself like any other code
   that is called: `nested/2` gives what runs round it, for every reader that
@@ -26,6 +28,7 @@ defmodule SdmapReach.Interceptions do
   """
 
   alias SdmapReach.{Order, Passing}
+  alias SdmapSdk.Aspect
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.{Element, Link}
 
@@ -172,9 +175,13 @@ defmodule SdmapReach.Interceptions do
   # it intercepts a place itself, not where it is called), and within a method the keys of
   # the methods round whose calls it runs (nil: whatever the method calls).
   defp all(by_id, links) do
+    intercepts = for %Link{type: "intercepts"} = l <- links, is_map_key(by_id, l.to), do: l
+    provided = for l <- intercepts, Aspect.provided?(by_id[l.to]), into: MapSet.new(), do: l.to
+
+    # An interceptor without code sets off only what intercepts it.
     intercepts =
-      for %Link{type: "intercepts"} = l <- links,
-          match?(%{type: "function"}, by_id[l.from]) and is_map_key(by_id, l.to),
+      for l <- intercepts,
+          match?(%{type: "function"}, by_id[l.from]) or l.from in provided,
           do: l
 
     if intercepts == [],
@@ -196,15 +203,20 @@ defmodule SdmapReach.Interceptions do
   end
 
   defp at_place(%Link{from: code, to: to, attributes: a} = link, index, by_id, ways) do
-    if SdmapSpec.Contract.concept(by_id[to].type) != nil do
-      if a["side"] == "in", do: [{code, to, nil, [nil]}], else: []
-    else
-      for id <- Index.places(index, link),
-          not is_map_key(a, "side"),
-          match?(%{type: "function"}, by_id[id]),
-          own <- [gate(link)],
-          gate <- [own | set_off(link, own, by_id[id], ways)],
-          do: {code, id, gate, [nil]}
+    cond do
+      SdmapSpec.Contract.concept(by_id[to].type) != nil ->
+        if a["side"] == "in", do: [{code, to, nil, [nil]}], else: []
+
+      Aspect.provided?(by_id[to]) ->
+        [{code, to, nil, [nil]}]
+
+      true ->
+        for id <- Index.places(index, link),
+            not is_map_key(a, "side"),
+            match?(%{type: "function"}, by_id[id]),
+            own <- [gate(link)],
+            gate <- [own | set_off(link, own, by_id[id], ways)],
+            do: {code, id, gate, [nil]}
     end
   end
 

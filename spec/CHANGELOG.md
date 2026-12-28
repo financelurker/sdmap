@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An interceptor that a framework provides may be for one type (`aspect.of`),
+  such as the validation of the objects of a class, and code may intercept it: that
+  runs where the interceptor does. The attribute is optional.
 - A `requests`, `publishes`, `reads`, `writes` or `reads_resource` link has
   `choices` where a call takes one of several texts, such as
   `db.update(paid ? a : b)`, and only some of them lead to it. The attribute is

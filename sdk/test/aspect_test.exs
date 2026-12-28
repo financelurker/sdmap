@@ -89,4 +89,21 @@ defmodule SdmapSdk.AspectTest do
     assert events.([]) == nil
     assert Aspect.events(Aspect.intercepts("a", "b", mechanism: "proxy")) == []
   end
+
+  test "a framework may have one interceptor for each type" do
+    artifact = Element.new("artifact", "s", "app")
+    for_type = &%{framework: "spring", concern: "validation", of: &1, name: &1, mechanism: nil}
+
+    components =
+      Aspect.framework_interceptors(artifact, Enum.map(["a.B", "a.B (a.New)"], for_type), %{})
+
+    assert for(%{attributes: %{"aspect" => %{"of" => of}}} = c <- components, do: {c.key, of})
+           |> Enum.sort() == [
+             {"aspect spring validation a.B", "a.B"},
+             {"aspect spring validation a.B (a.New)", "a.B (a.New)"}
+           ]
+
+    assert components |> Enum.map(&Aspect.provided?/1) |> Enum.sort() == [false, true, true]
+    refute Aspect.provided?(nil)
+  end
 end

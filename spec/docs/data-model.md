@@ -1347,6 +1347,7 @@ a `component` with the layer `aspects` and the attribute `aspect`:
 |---|---|
 | `concerns` | What it is for, sorted, from the list of [concerns](#concerns); only where the mechanism says so (such as `@Transactional`), never guessed from a name |
 | `mechanism` | How it is attached, as for the `intercepts` link, if the same for all its links |
+| `of` | For an interceptor that a framework provides once for each type: the key of the type, with what narrows it in parentheses behind a space, such as `com.shop.Order (com.shop.Create)` for the validation of an `Order` for one group |
 
 An interceptor with code of its own (a Spring `@Aspect` bean, a servlet
 filter, an interceptor class) is the component that represents that code,
@@ -1358,7 +1359,14 @@ provides, with no code in the map (such as Spring's transactions behind
 | Component | Key | Attributes |
 |---|---|---|
 | The aspects of the artifact | `aspects` | `framework: "sdmap"`; layer `aspects`; its `parent` is the artifact |
-| An interceptor that a framework provides | `aspect <framework> <concern>`, such as `aspect spring transaction` | `framework` (the analyzer's type), `aspect`; layer `aspects`; its `parent` is the aspects of the artifact; it represents nothing |
+| An interceptor that a framework provides | `aspect <framework> <concern>`, such as `aspect spring transaction`; with `of`, that behind it, such as `aspect spring validation com.shop.Order` | `framework` (the analyzer's type), `aspect`; layer `aspects`; its `parent` is the aspects of the artifact; it represents nothing |
+
+Code may intercept an interceptor that a framework provides: it runs where that
+does. The checks of a class with `@Valid` intercept the validation of that class,
+as does the validation of each class in it, and the validation intercepts each
+method that takes such an object. So each check is in the map once, whatever the
+number of methods. Where the interceptor has an `of`, what intercepts it runs in
+no fixed order.
 
 As for the setup, their keys are fixed, so every analyzer arrives at the
 same ids. The interceptors of gRPC are part of its [setup](#setup).
@@ -1477,7 +1485,7 @@ follow the code otherwise leave it out.
 | `carries` | `operation` → `data_type` that it takes or gives, with the attribute `role` (`request` or `response`); `interaction` → `unit` or `data_type` that it takes or gives, with the attributes `input` and `output` instead of `role` (see [Information](#information)); `dataset` → `data_type` whose schema its content follows, without attributes (see [Data types of JSON schemas](#data-types-of-json-schemas)); structural, not a realization |
 | `presents` | `screen`, `area` or `ui_element` → `unit` or `data_type` whose fields it shows or edits, with the attributes `shows`, `edits` and `errors` (see [Information](#information)); structural, not a realization |
 | `matches` | contract → contract whose address pattern meets its own (see [Matching contracts](#matching-contracts)); structural, not a realization; always `heuristic: true`, with the attribute `basis` (`pattern`, `suffix` or `namespace`) |
-| `intercepts` | the code that runs (a `function`, or else the interceptor's `component`) → the place where it runs: a `function`; an `artifact`, `library`, `namespace`, `unit` or `component` for all the functions within it that the mechanism reaches; a contract other than a `config_source` (with `side`); or a `component` of the setup, such as a client or a gRPC service; see [Cross-cutting behaviour](#cross-cutting-behaviour) |
+| `intercepts` | the code that runs (a `function`, or else the interceptor's `component`) → the place where it runs: a `function`; an `artifact`, `library`, `namespace`, `unit` or `component` for all the functions within it that the mechanism reaches; a contract other than a `config_source` (with `side`); or a `component` of the setup, such as a client or a gRPC service; or an interceptor that a framework provides; see [Cross-cutting behaviour](#cross-cutting-behaviour) |
 
 There is at most one link of a type between two elements.
 
@@ -2256,7 +2264,8 @@ A chain of interactions is followed like this:
    what intercepts the called method.
    Code that intercepts a place is itself reached like a called method: it
    first passes what intercepts it, and a proxy unless a proxy runs it on the
-   object of the place; in a circle, each code counts once.
+   object of the place; in a circle, each code counts once. An interceptor that a
+   framework provides has no code: the chain goes on to what intercepts it.
 8. Where code `reads` or `writes` data with a `lifecycle`, the callbacks
    of each entity it names run there: the `from` of each `intercepts`
    link with `mechanism: callback` to that entity's class whose `event`
@@ -2500,7 +2509,7 @@ Each `intercepts` link answers four questions:
 | Question | Where it is recorded | Values |
 |---|---|---|
 | What runs? | `from` | the **advice**: the method that runs (an `@Around` method, `doFilter`, `preHandle` …), or, where it is not in the map, the interceptor's [component](#aspects) |
-| Where? | `to`, and `side` for a contract | the **join point**: the execution of a method (the method, or a container for every method within it that the mechanism reaches); a step within a method (the method, with `scope.nodes`): a call, a read or write of a field, the creation of an object, the start of an exception handler; handling or using a contract (`side`: `in` or `out`); everything that goes through a client of the setup; an event in the life of objects of a class (`event`) |
+| Where? | `to`, and `side` for a contract | the **join point**: the execution of a method (the method, or a container for every method within it that the mechanism reaches); a step within a method (the method, with `scope.nodes`): a call, a read or write of a field, the creation of an object, the start of an exception handler; handling or using a contract (`side`: `in` or `out`); everything that goes through a client of the setup; what an interceptor that a framework provides does; an event in the life of objects of a class (`event`) |
 | When? | `phase` | `before`, `after_returning`, `after_throwing`, `after` (in any case, as `finally`), `around` |
 | How is it attached? | `mechanism`, `binding` | `mechanism`: `proxy` (the framework wraps the object; only calls on the object that it hands out pass it), `weaving` (woven into the code; every call passes it), `pipeline` (a chain of filters or interceptors at a contract or client), `callback` (the framework calls it at an event). `binding`: `annotation` (a mark at the place), `registration` (code or configuration names the place), `pattern` (a pointcut or path pattern), `global` (every place the mechanism reaches) |
 

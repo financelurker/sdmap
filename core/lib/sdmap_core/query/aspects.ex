@@ -31,6 +31,7 @@ defmodule SdmapCore.Query.Aspects do
 
   alias SdmapCore.Query.Flow
   alias SdmapReach.Interceptions
+  alias SdmapSdk.Aspect
   alias SdmapSdk.Aspect.Index, as: Resolver
   alias SdmapSdk.{Element, Link}
 
@@ -113,7 +114,9 @@ defmodule SdmapCore.Query.Aspects do
   @doc """
   The code that intercepts steps of `from` at which none of its `links`
   leads on, as steps of their own. Their links have in `at` the number of
-  the node, which only the steps of a chain have, not the map.
+  the node, which only the steps of a chain have, not the map. An interceptor
+  that a framework provides (`SdmapSdk.Aspect.provided?/1`) has no code and no
+  nodes: all code that intercepts it runs in it, with `[]` as `at`.
   """
   @spec apart([Link.t()], Element.t(), access()) :: [step()]
   def apart(links, %Element{type: "function", id: id, attributes: a}, access) do
@@ -138,7 +141,18 @@ defmodule SdmapCore.Query.Aspects do
     end
   end
 
-  def apart(_links, _element, _access), do: []
+  def apart(_links, element, access) do
+    if Aspect.provided?(element) do
+      {runs, _place} = access |> resolve(element.id) |> Resolver.runs()
+
+      for {link, runs} <- runs, code = access.element.(link.from), code != nil do
+        link = marked(link, runs)
+        {%{link | attributes: Map.put(link.attributes, "at", [])}, code, false}
+      end
+    else
+      []
+    end
+  end
 
   @doc """
   The steps from `from`, each with the code that intercepts the place it

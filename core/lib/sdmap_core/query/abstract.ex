@@ -519,6 +519,10 @@ defmodule SdmapCore.Query.Abstract do
   # A choice of texts is one of the call itself (`choices` of the link).
   defp may(use, {:texts, may}), do: %{use | condition: combine(may, use.condition)}
 
+  # Not known once more is no other condition.
+  defp may(%{path: [_first, %{method: nil, condition: nil} | _]} = use, nil),
+    do: %{use | condition: nil}
+
   defp may(%{path: [first | path]} = use, may) do
     may? = %{method: nil, nodes: [], condition: may}
     %{use | condition: combine(may, use.condition), path: [first, may? | path]}
@@ -549,7 +553,7 @@ defmodule SdmapCore.Query.Abstract do
     else
       {key, nodes} = nodes(link, place, target, code, access)
       pos = first(nodes)
-      condition = Flow.condition(code.flow, nodes)
+      condition = condition(link, code.flow, nodes)
       at = %{method: method, nodes: nodes, condition: condition}
       inner = combine(condition, way(only))
       # What the method itself calls stands at each of its calls.
@@ -562,7 +566,7 @@ defmodule SdmapCore.Query.Abstract do
 
       below =
         for use <- below do
-          path = [at | step_way(only) ++ use.path]
+          path = [at | step_way(only) ++ path(target, use)]
           %{use | pos: pos, open: use.open or open, code: target.id, path: path}
         end
 
@@ -585,6 +589,11 @@ defmodule SdmapCore.Query.Abstract do
 
   defp step_way(nil), do: []
   defp step_way(only), do: [%{method: nil, nodes: [], condition: [only]}]
+
+  # The path from a step on. An interceptor that a framework provides has no
+  # code of its own to show.
+  defp path(target, %{path: [_first | rest] = path}),
+    do: if(SdmapSdk.Aspect.provided?(target), do: rest, else: path)
 
   defp internal(target, pos, open, access) do
     accessor = is_map(target.attributes["property"])
@@ -688,7 +697,7 @@ defmodule SdmapCore.Query.Abstract do
 
       true ->
         {key, nodes} = nodes(link, place, target, code, access)
-        condition = Flow.condition(code.flow, nodes)
+        condition = condition(link, code.flow, nodes)
         place = %{method: method, nodes: nodes, condition: condition}
         inner = prefix |> combine(condition) |> combine(way(only))
         {below, state} = walk(target, [target.id], inner, access, state)
@@ -699,7 +708,7 @@ defmodule SdmapCore.Query.Abstract do
         below =
           for use <- below do
             open = (use.open or open) and not waited
-            %{use | pos: pos, open: open, path: [place | step_way(only) ++ use.path]}
+            %{use | pos: pos, open: open, path: [place | step_way(only) ++ path(target, use)]}
           end
 
         {Enum.reverse(below, acc), state}
@@ -710,10 +719,14 @@ defmodule SdmapCore.Query.Abstract do
   defp waited(use, code),
     do: %{use | open: use.open and Concurrent.ends(code.parallel, use.pos) == nil}
 
+  # What an interceptor of a framework runs has no nodes and runs with it.
+  defp condition(%Link{attributes: %{"at" => []}}, _flow, []), do: :always
+  defp condition(_link, flow, nodes), do: Flow.condition(flow, nodes)
+
   # The nodes at which a step is, and the key of the method they call: for
   # code at a step of the method, its node.
   defp nodes(%Link{attributes: %{"at" => node}}, _place, target, _code, _access),
-    do: {target.key, [node]}
+    do: {target.key, List.wrap(node)}
 
   defp nodes(_link, place, target, code, access) do
     key = key_of(place, target, access)

@@ -19,6 +19,7 @@ defmodule SdmapCore.Query.Index do
 
   alias SdmapCore.Query.{Aspects, Dispatched, Ways}
   alias SdmapCore.Query.Index.Files
+  alias SdmapSdk.Aspect
   alias SdmapSdk.Aspect.Index, as: Resolver
   alias SdmapSdk.{Element, Link}
 
@@ -269,11 +270,15 @@ defmodule SdmapCore.Query.Index do
     |> Map.new(fn {from, ls} -> {from, Enum.sort_by(ls, rank)} end)
   end
 
-  # How `SdmapCore.Query.Aspects` reads what intercepts steps of methods.
+  # How `SdmapCore.Query.Aspects` reads what intercepts steps of methods and
+  # the interceptors that a framework provides.
   defp step_access(known, by_id) do
     intercepts =
       known
-      |> Enum.filter(&(&1.type == "intercepts" and Resolver.at_steps?(&1)))
+      |> Enum.filter(
+        &(&1.type == "intercepts" and
+            (Resolver.at_steps?(&1) or Aspect.provided?(by_id[&1.to])))
+      )
       |> Enum.group_by(& &1.to)
 
     %{

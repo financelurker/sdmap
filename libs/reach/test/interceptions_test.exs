@@ -293,4 +293,31 @@ defmodule SdmapReach.InterceptionsTest do
       assert Interceptions.nested(link, access) == {link, [{round_a, []}]}
     end
   end
+
+  test "code that intercepts an interceptor of a framework runs where that does" do
+    [service, checks] = Enum.map(~w(x.Service x.Checks), &class/1)
+    [place, check] = [method(service, "place"), method(checks, "check")]
+    [order, address] = for t <- ~w(Order Address), do: provided(t)
+
+    links = [
+      Aspect.intercepts(order.id, place.id, phase: "before", mechanism: "pipeline"),
+      Aspect.intercepts(address.id, order.id, phase: "before"),
+      Aspect.intercepts(check.id, address.id, phase: "before")
+    ]
+
+    elements = by_id([service, checks, place, check, order, address])
+
+    assert Interceptions.places(elements, links).within == %{
+             place.id => %{nil => [order.id]},
+             order.id => %{nil => [address.id]},
+             address.id => %{nil => [check.id]}
+           }
+
+    # One that nothing intercepts has no code to set off.
+    assert Interceptions.places(elements, [hd(links)]).within == %{}
+  end
+
+  defp provided(type) do
+    Element.new("component", "s", Aspect.key("spring", "validation") <> " " <> type, name: type)
+  end
 end

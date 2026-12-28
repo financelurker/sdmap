@@ -29,10 +29,10 @@ defmodule SdmapSpring.AnnotationCode do
   method or a variable that is not found is named, never guessed.
   """
 
-  alias SdmapJavaFlow.Types
+  alias SdmapJavaFlow.{Constraints, Types}
   alias SdmapSdk.{Aspect, Diagnostic, Element, Link}
   alias SdmapSpel.Tree
-  alias SdmapSpring.{Executors, Java, Proxied, Recovery}
+  alias SdmapSpring.{Executors, Java, Proxied, Recovery, ValidatedObjects}
 
   @permission_evaluator "org.springframework.security.access.PermissionEvaluator"
   @configurers ~w(org.springframework.cache.annotation.CachingConfigurer
@@ -78,6 +78,8 @@ defmodule SdmapSpring.AnnotationCode do
     * `{:executor, name}`: what runs around a task in the executor bean, or
       in the one that Spring takes without a name (nil);
     * `{:method, key}`: the method with the key;
+    * `{:object, type, groups}`: the validation of an object
+      (`SdmapSpring.ValidatedObjects`);
     * `{:recover, name, key}`: the `@Recover` methods for the method with
       the key (`SdmapSpring.Recovery`), with a name or nil.
 
@@ -89,6 +91,7 @@ defmodule SdmapSpring.AnnotationCode do
           | {:bean | :class | :configured | :every | :listener, String.t(), String.t(), arity()}
           | {:executor, String.t() | nil}
           | {:method, String.t()}
+          | Constraints.object()
           | {:recover, String.t() | nil, String.t()}
 
   @typedoc """
@@ -282,6 +285,9 @@ defmodule SdmapSpring.AnnotationCode do
   end
 
   defp find(ctx, _element, {:method, key}), do: [{Java.method(ctx.java, key), true}]
+
+  defp find(ctx, _element, {:object, _, _} = object),
+    do: [{ValidatedObjects.element(ctx.java.artifact, object), true}]
 
   defp find(ctx, _element, {:recover, name, key}) do
     method = Java.method(ctx.java, key)

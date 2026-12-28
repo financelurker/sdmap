@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with its kind, and says which places may miss their call (`:unsure`): each
   method that hands the text on has to get to a call of the kind, or of kinds
   that say the same of the text, on every way.
+- `SdmapJavaFlow.Constraints` gives the objects behind `@Valid` apart
+  (`objects/2`), each with its own checks and the objects in it, once for all
+  methods that take it. Before, each method had all checks of all objects.
 - `SdmapJavaFlow.Texts.placed/3` walks only the callers that decide a text, not
   all callers of a helper for each text. The results do not change.
 - `SdmapJavaFlow.Texts.placed/3` gives a place with its choice

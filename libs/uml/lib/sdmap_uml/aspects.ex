@@ -82,7 +82,8 @@ defmodule SdmapUml.Aspects do
         %{type: "function"} = m ->
           method_label(m, by_id)
 
-        %{attributes: %{"aspect" => %{"concerns" => [c | _]}}} when framework? ->
+        %{attributes: %{"aspect" => %{"concerns" => [c | _]} = aspect}}
+        when framework? and not is_map_key(aspect, "of") ->
           {"«#{c}»", nil, nil}
 
         %{name: name} ->
@@ -93,11 +94,15 @@ defmodule SdmapUml.Aspects do
       end
 
     round = round(nested, by_id)
-    detail = [phase(a) | proceeds(a) ++ names(round) ++ settings(a)] |> Enum.join(" · ")
+    detail = [phase(a) | proceeds(a) ++ names(round) ++ settings(a) ++ unordered(code)]
     runs = if a["heuristic"], do: :possible, else: :always
-    json = [label <> mark(runs), (framework? && "framework") || "code", detail]
+    json = [label <> mark(runs), (framework? && "framework") || "code", Enum.join(detail, " · ")]
     %{link: link, class: class, method: method, runs: runs, round: round, json: json}
   end
+
+  # What code does that intercepts an interceptor for one thing alone.
+  defp unordered(%{attributes: %{"aspect" => %{"of" => _}}}), do: ["in no fixed order"]
+  defp unordered(_code), do: []
 
   defp round(nested, by_id) do
     by_link = Map.new(nested, &{elem(&1, 0), entry(&1, by_id)})
@@ -154,6 +159,29 @@ defmodule SdmapUml.Aspects do
   @doc "Whether an element is an interceptor that a framework provides."
   @spec framework?(SdmapSdk.Element.t() | nil) :: boolean()
   def framework?(code), do: match?(%{type: "component", key: "aspect " <> _}, code)
+
+  @doc """
+  The type of each interceptor that a framework provides for one type
+  (`aspect.of`), such as the validation of a class: where diagrams show it, by
+  its id.
+  """
+  @spec at_types([SdmapSdk.Element.t()]) :: %{String.t() => String.t()}
+  def at_types(elements) do
+    provided =
+      for %{attributes: %{"aspect" => %{"of" => key}}} = e <- elements,
+          framework?(e),
+          do: {e.id, key |> String.split(" ") |> hd()}
+
+    keys = MapSet.new(provided, &elem(&1, 1))
+
+    types =
+      for %{type: "unit", key: key} = e <- Enum.sort_by(elements, & &1.id, :desc),
+          key in keys,
+          into: %{},
+          do: {key, e.id}
+
+    for {id, key} <- provided, type = types[key], into: %{}, do: {id, type}
+  end
 
   @doc "The phase of an `intercepts` link, `around` if it names none."
   @spec phase(map()) :: String.t()

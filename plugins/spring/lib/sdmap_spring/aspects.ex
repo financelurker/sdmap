@@ -229,7 +229,8 @@ defmodule SdmapSpring.Aspects do
   @type result :: %{
           elements: [Element.t()],
           links: [Link.t()],
-          diagnostics: [Diagnostic.t()]
+          diagnostics: [Diagnostic.t()],
+          objects: [Constraints.object()]
         }
 
   # How a switch reaches methods, or nil if it is off.
@@ -277,6 +278,12 @@ defmodule SdmapSpring.Aspects do
             do: AnnotationCode.links(code, java.by_id[to], runs, called_options(opts))
       )
 
+    objects =
+      for {_concern, _to, opts} <- found,
+          %{what: {:object, _, _} = object} <- opts[:runs] || [],
+          uniq: true,
+          do: object
+
     diagnostics =
       for {concern, rule} <- rules(),
           setups[rule.switch] == nil,
@@ -291,6 +298,7 @@ defmodule SdmapSpring.Aspects do
       Enum.concat(called),
       diagnostics ++ Enum.concat(missing)
     )
+    |> Map.put(:objects, objects)
   end
 
   # Of an interceptor's options, those for the methods it calls.
@@ -1417,9 +1425,9 @@ defmodule SdmapSpring.Aspects do
 
     before =
       for {check, sure?} <- found.before do
-        run = call({:method, check.key}, "before", nil, 1, not sure?)
+        run = call(checked(check), "before", nil, 1, not sure?)
 
-        if Constraints.rejects?(java.constraints, check),
+        if rejects?(java, check),
           do: Map.put(run, :proceeds, "never"),
           else: run
       end
@@ -1428,10 +1436,21 @@ defmodule SdmapSpring.Aspects do
       before ++
         for(
           {check, sure?} <- found.after,
-          do: call({:method, check.key}, "after_returning", nil, 1, not sure?)
+          do: call(checked(check), "after_returning", nil, 1, not sure?)
         )
     )
   end
+
+  defp checked({:object, _, _} = object), do: object
+  defp checked(check), do: {:method, check.key}
+
+  @doc """
+  Whether a check lets nothing pass. For an object it may be so until
+  `SdmapSpring.ValidatedObjects.complete/3` has looked at its checks.
+  """
+  @spec rejects?(Java.t(), Element.t() | Constraints.object()) :: boolean()
+  def rejects?(_java, {:object, _, _}), do: true
+  def rejects?(java, check), do: Constraints.rejects?(java.constraints, check)
 
   defp constraint?(java, annotation) do
     type = annotation["type"] || ""

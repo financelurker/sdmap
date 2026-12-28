@@ -34,12 +34,15 @@ defmodule SdmapSdk.Aspect do
     * `name`: the component's name, such as `Transactions`
     * `mechanism`: how it is attached (`proxy`, `weaving`, `pipeline` or
       `callback`), or `nil`
+    * `of`: what it is for, if the framework has one interceptor for each,
+      such as the type whose objects it validates; it ends the key
   """
   @type framework_interceptor :: %{
-          framework: String.t(),
-          concern: String.t(),
-          name: String.t(),
-          mechanism: String.t() | nil
+          required(:framework) => String.t(),
+          required(:concern) => String.t(),
+          required(:name) => String.t(),
+          required(:mechanism) => String.t() | nil,
+          optional(:of) => String.t()
         }
 
   @typedoc """
@@ -89,6 +92,19 @@ defmodule SdmapSdk.Aspect do
     do: SdmapSpec.Id.element_id("component", artifact.source, key(framework, concern))
 
   @doc """
+  Whether an element is an interceptor that a framework provides. It has no
+  code in the map, but code of the application may intercept it in turn, such
+  as the checks that run where the framework validates an object.
+
+      iex> SdmapSdk.Aspect.provided?(SdmapSdk.Element.new("component", "app",
+      ...>   SdmapSdk.Aspect.key("spring", "validation")))
+      true
+  """
+  @spec provided?(Element.t() | nil) :: boolean()
+  def provided?(%Element{type: "component", key: "aspect " <> _}), do: true
+  def provided?(_element), do: false
+
+  @doc """
   The components of `interceptors` that frameworks provide in an
   artifact, sorted by id. The component `aspects` of the artifact comes
   with them if the map (`by_id`, the elements so far) does not have it
@@ -112,11 +128,14 @@ defmodule SdmapSdk.Aspect do
     components =
       for i <- interceptors do
         aspect =
-          if i.mechanism,
-            do: %{"concerns" => [i.concern], "mechanism" => i.mechanism},
-            else: %{"concerns" => [i.concern]}
+          for {name, value} <- [{"mechanism", i.mechanism}, {"of", i[:of]}],
+              value != nil,
+              into: %{"concerns" => [i.concern]},
+              do: {name, value}
 
-        Element.new("component", artifact.source, key(i.framework, i.concern),
+        key = key(i.framework, i.concern)
+
+        Element.new("component", artifact.source, if(i[:of], do: "#{key} #{i.of}", else: key),
           name: i.name,
           parent: group.id,
           layers: ["aspects"],

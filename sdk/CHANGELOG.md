@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapSdk.Aspect.framework_interceptors/3` takes `of` for an interceptor that a
+  framework provides once for each type, and `SdmapSdk.Aspect.provided?/1` tells
+  such interceptors. `SdmapSdk.Aspect.Index` says what intercepts them.
 - A place of `SdmapSdk.Link.put_places/2` may have a choice
   (`t:SdmapSdk.Link.choice/0`): the call takes one of several texts each time
   it runs, and only some of them lead to the link. `put_places/2` and

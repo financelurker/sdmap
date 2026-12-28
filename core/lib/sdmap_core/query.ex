@@ -545,7 +545,9 @@ defmodule SdmapCore.Query do
     * `interceptors`: what intercepts it, by place: for a method or a
       contract, itself; for a class, its objects (callbacks), then its
       methods; for a component, the
-      methods of the class it `represents`. Places are sorted by key and
+      methods of the class it `represents`; for an interceptor that a framework
+      provides, itself. What intercepts such interceptors among these follows
+      them. Places are sorted by key and
       id, the interceptors of each from the outside in
       (`SdmapSdk.Aspect.Index.outside_in/1`), as
       `SdmapSdk.Aspect.Index.resolve/2` finds them, then what intercepts
@@ -569,15 +571,38 @@ defmodule SdmapCore.Query do
       limit = Keyword.get(opts, :limit, 50)
 
       interceptors =
-        for place <- aspect_places(index, element),
-            l <- SdmapSdk.Aspect.Index.resolve(access, place.id) ++ at_steps(access, place),
-            do: %{place: place, link: l, code: Index.element(index, l.from)}
+        index
+        |> aspect_places(element)
+        |> intercepting(index, access, MapSet.new())
+        |> Enum.concat()
 
       places = index |> Index.elements(Index.places(index, element.id)) |> sort()
 
       {:ok,
        %{element: element, interceptors: page(interceptors, limit), places: page(places, limit)}}
     end
+  end
+
+  # What intercepts the places, then what intercepts the interceptors of a
+  # framework among that, each of these once.
+  defp intercepting([], _index, _access, _seen), do: []
+
+  defp intercepting(places, index, access, seen) do
+    found =
+      for place <- places,
+          l <- SdmapSdk.Aspect.Index.resolve(access, place.id) ++ at_steps(access, place),
+          do: %{place: place, link: l, code: Index.element(index, l.from)}
+
+    seen = Enum.reduce(places, seen, &MapSet.put(&2, &1.id))
+
+    provided =
+      for %{code: code} <- found,
+          SdmapSdk.Aspect.provided?(code),
+          code.id not in seen,
+          uniq: true,
+          do: code
+
+    [found | intercepting(provided, index, access, seen)]
   end
 
   # What intercepts steps of a method, in the order of its code.
@@ -598,7 +623,9 @@ defmodule SdmapCore.Query do
         _ -> []
       end
 
-    if element.type == "unit", do: [element | methods], else: methods
+    if element.type == "unit" or SdmapSdk.Aspect.provided?(element),
+      do: [element | methods],
+      else: methods
   end
 
   # A start with the methods that intercept it when it is called from

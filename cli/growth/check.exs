@@ -44,11 +44,7 @@ defmodule SdmapCli.Growth.Check do
 
   # What is known to grow faster, by shape: modules, functions, :links or
   # :bytes. Remove an entry with its cause; a new one needs a reason.
-  @known %{
-    # Each method is linked to every rule of the objects it takes, so the
-    # links grow with methods times rules. Functions may grow as the links.
-    valid: [:links, :bytes]
-  }
+  @known []
 
   def run do
     Logger.configure(level: :warning)
@@ -81,7 +77,7 @@ defmodule SdmapCli.Growth.Check do
 
   defp check([{shape, n, small}, {shape, twice, large}]) do
     {one, two} = {measure(small), measure(large)}
-    known = Map.get(@known, shape, [])
+    known = @known |> Map.new() |> Map.get(shape, [])
     limit = if :links in known, do: @limit * two.links / one.links / 2, else: @limit
 
     grown =

@@ -31,6 +31,10 @@ defmodule SdmapWebmap.Activity.Aspects do
 
   What intercepts steps of a method (`scope.nodes`) has its frames round
   these steps instead, outside those of the method that a step calls.
+
+  An interceptor that a framework provides may be intercepted itself, such as
+  the validation of a class by its checks: `provided` has that once, by the
+  interceptor, and its frames name only the interceptor.
   """
 
   alias SdmapReach.{Concurrent, Interceptions, Passing}
@@ -46,6 +50,7 @@ defmodule SdmapWebmap.Activity.Aspects do
           leaving: %{{String.t(), String.t()} => [list()]},
           intercepted: %{String.t() => {[String.t()], non_neg_integer()}},
           at_steps: SdmapUml.Sequence.at_steps(),
+          provided: %{String.t() => [entry()]},
           elements: %{String.t() => SdmapSdk.Element.t()},
           object: (String.t(), String.t() -> Passing.at()),
           access: Interceptions.access(),
@@ -83,6 +88,7 @@ defmodule SdmapWebmap.Activity.Aspects do
         leaving: %{},
         intercepted: %{},
         at_steps: %{},
+        provided: %{},
         elements: %{},
         object: object,
         access: %{element: fn _id -> nil end, resolve: fn _id -> [] end},
@@ -139,10 +145,22 @@ defmodule SdmapWebmap.Activity.Aspects do
       leaving: leaving_frames(links, by_id, access),
       intercepted: intercepted(methods, by_id),
       at_steps: SdmapUml.Sequence.at_steps(Map.values(by_id), intercepts_and_calls(links)),
+      provided: provided(intercepts, by_id, access),
       elements: by_id,
       access: access,
       possible: SdmapReach.Returns.possible(links)
     }
+  end
+
+  # What intercepts each interceptor that a framework provides, without what
+  # never runs.
+  defp provided(intercepts, by_id, access) do
+    for id <- intercepts |> Enum.map(& &1.to) |> Enum.uniq(),
+        SdmapSdk.Aspect.provided?(by_id[id]),
+        into: %{} do
+      entries = for l <- access.resolve.(id), do: entry(l, by_id, access)
+      {id, for(f <- Aspects.frames(entries), e <- f.entries, e.runs != :never, do: e)}
+    end
   end
 
   defp intercepts_and_calls(links), do: Enum.filter(links, &(&1.type in ~w(intercepts calls)))

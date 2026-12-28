@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - A build writes the outputs of a large application sooner: the query index,
   which is done long before them, gives way to them.
+- `chain`, `impact` and `path` follow an interceptor that a framework provides to
+  the code that intercepts it.
 - A table whose name another table of the map has too is named with its
   schema, such as `archive.invoice`, in every output.
 - `SdmapCore.Query.Maps.pick/1` names every map when several know one of

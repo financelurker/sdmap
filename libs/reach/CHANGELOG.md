@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   implementations. `SdmapReach.CallTargets.counts?/2` says the same as
   `counts?/3` from the calls of a map. `one_of?/3` says whether a method is
   one of several that a call may run, the called one included.
+- `SdmapReach.Interceptions` follows code that intercepts an interceptor of a
+  framework to where that runs.
 - `SdmapReach.deferred/1` says when a write comes that the code does not ask
   for where it stands.
 - `SdmapReach.CalleesFirst`, moved from `sdmap_lifecycle`: the nodes of a graph,
