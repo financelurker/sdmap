@@ -11,6 +11,7 @@ defmodule SdmapSpring.DaosTest do
   alias SdmapSpring.{Daos, Java}
 
   @entities %{"Order" => ["orders"], "Tag" => ["tags"]}
+  @save {"org.springframework.data.repository.CrudRepository", "save", "(LObject;)LObject;"}
   @dao %{"type_parameters" => ["T"], "access" => ["abstract"]}
 
   defp class(key, attributes) do
@@ -67,6 +68,11 @@ defmodule SdmapSpring.DaosTest do
   # `{caller, type, table, sure?}` of each access found; `open` are the
   # accesses that a class leaves open, `{method, type, node}`.
   defp access(elements, open, injects \\ []) do
+    for {m, type, table, attrs, _made} <- made(elements, open, injects),
+        do: {m, type, table, attrs["runs"] != "possible"}
+  end
+
+  defp made(elements, open, injects) do
     artifact = element("artifact", "artifact", nil, %{})
     java = Java.index(artifact, [artifact | elements])
     methods = for e <- elements, e.type == "function", into: %{}, do: {e.key, e}
@@ -82,15 +88,16 @@ defmodule SdmapSpring.DaosTest do
         {m, called}
       end
 
-    for {type, m, table, attrs} <-
+    for {type, m, table, attrs, made} <-
           Daos.access(
             java,
             @entities,
-            for({key, type, at} <- open, do: {methods[key], type, at}),
+            for({key, type, at} <- open, do: {methods[key], type, at, @save}),
             calls,
-            injects
+            injects,
+            fn _type -> "T" end
           ),
-        do: {m.key, type, table, attrs["runs"] != "possible"}
+        do: {m.key, type, table, attrs, made}
   end
 
   # Dao<T> with save(T) and OrderDao extends Dao<Order>, called by Use on
@@ -266,6 +273,89 @@ defmodule SdmapSpring.DaosTest do
              {"Two#given()V", "writes", "tags", false},
              {"Two#tag()V", "writes", "tags", true}
            ]
+  end
+
+  describe "the object that the caller gives" do
+    @order %{"parameter" => 0}
+    @saves %{"from" => [@order]}
+
+    # What `go(order)` gives, which calls the generic `save(e)` with `nodes`.
+    defp given(nodes, type) do
+      at = Enum.find_index(nodes, &match?({:node, %{"method" => "Repo#save()V"}}, &1)) + 1
+
+      elements = [
+        class("HasStatus", %{"kind" => "interface", "access" => ["abstract"]}),
+        class("Port", %{"kind" => "interface", "access" => ["abstract"]}),
+        class("Dao", Map.put(@dao, "interfaces", ["Port"])),
+        method("Dao#save(LHasStatus;)V", nodes),
+        order_dao(),
+        class("Use", %{}),
+        method("Use#go(LOrder;)V", [{type <> "#save(LHasStatus;)V", Map.merge(on("dao"), @saves)}])
+      ]
+
+      found =
+        made(elements, [{"Dao#save(LHasStatus;)V", "writes", at}], [
+          injects("Use", "dao", ["OrderDao"])
+        ])
+
+      assert [{"Use#go(LOrder;)V", "writes", "orders", _, %{given: given}}] = found
+      given
+    end
+
+    @repo {:node, %{"kind" => "call", "method" => "Repo#save()V", "from" => [@order]}}
+    defp sets(on), do: {:node, %{"kind" => "call", "method" => "HasStatus#set(I)V", "on" => on}}
+
+    test "is known if the generic method saves it as it is" do
+      for type <- ["OrderDao", "Port"], do: assert(given([@repo], type) == @order)
+    end
+
+    test "is not known if the generic method may change it before or after" do
+      keeps = {:node, %{"kind" => "write", "field" => "last", "value" => @order}}
+      last = sets(%{"field" => "last", "of" => %{"this" => true}})
+
+      for type <- ["OrderDao", "Port"],
+          nodes <- [
+            [sets(@order), @repo],
+            [@repo, sets(@order)],
+            [@repo, sets(%{"node" => 1})],
+            [keeps, last, @repo],
+            [keeps, @repo, last]
+          ],
+          do: assert(given(nodes, type) == nil)
+    end
+  end
+
+  test "the calls grow linearly with the accesses in one method" do
+    calls = fn n ->
+      # Each saves the object of another parameter, which nothing changes, or
+      # the first one, which the last node changes.
+      saves =
+        for i <- 0..(n - 1),
+            do:
+              {:node,
+               %{
+                 "kind" => "call",
+                 "method" => "Repo#save()V",
+                 "from" => [%{"parameter" => rem(i, 2) * i}]
+               }}
+
+      elements = [
+        class("Dao", @dao),
+        method("Dao#save()V", saves ++ [sets(@order)]),
+        order_dao(),
+        class("Use", %{}),
+        method("Use#go()V", [{"OrderDao#save()V", on("dao")}])
+      ]
+
+      open = for i <- 1..n, do: {"Dao#save()V", "writes", i}
+
+      SdmapTest.CallCount.total(
+        [Daos, SdmapReach.EveryWay, SdmapJavaFlow.Unchanged, SdmapJavaFlow.CallPlaces],
+        fn -> assert [_ | _] = access(elements, open, [injects("Use", "dao", ["OrderDao"])]) end
+      )
+    end
+
+    assert calls.(400) / calls.(200) < 2.2
   end
 
   test "the work grows with the application" do

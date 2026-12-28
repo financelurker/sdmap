@@ -42,6 +42,10 @@ them surely do.
 that it is given (always, possibly or never), and at which nodes, in each
 method that the object gets into.
 
+`SdmapJavaFlow.Unchanged` tells whether an object is, at a node of a
+method, still the one that the method got, or whether a node before or
+after it may change it.
+
 `SdmapJavaFlow.Texts` follows texts in the same ways, such as a URL, a
 statement or a path, and puts together the parts that other methods
 decide. It reads them from the class files, since the map keeps no long
