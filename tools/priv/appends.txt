@@ -50,7 +50,6 @@ plugins/spring/lib/sdmap_spring/built_objects.ex before 1
 plugins/spring/lib/sdmap_spring/derived_queries.ex acc 1
 plugins/spring/lib/sdmap_spring/injection.ex &1 1
 plugins/webmap/lib/sdmap_webmap/activity.ex &1 4
-plugins/webmap/lib/sdmap_webmap/activity.ex acc 1
 plugins/webmap/lib/sdmap_webmap/activity.ex refs 1
 sdk/lib/sdmap_sdk/steps.ex steps 1
 sdk/lib/sdmap_sdk/ui.ex conflicts 1

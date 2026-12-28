@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A step of an activity diagram that calls or reaches more than eight others says
+  how many more, as `+ 3 more`, and the panel lists all of them once the step is
+  selected. Before, the others were left out without a word. What it reaches
+  also counts what its helpers reach in parallel and by dispatched calls (marked
+  as possible where there are several targets), and helpers are followed however
+  deep, not only four calls (as in the flows).
 - Hits of the search that have the same name are told apart: by their class,
   with its package if that does not suffice, or by the artifact they are in.
   The lists of the panel tell nested classes without a name and artifacts of

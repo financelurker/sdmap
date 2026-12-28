@@ -1080,6 +1080,34 @@ test.describe("behaviours dispatch", () => {
     expect(errors).toEqual([]);
   });
 
+  test("a step with many calls names eight of them, and the panel all", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    await page.evaluate(() => {
+      const flows = SDMAP_UML.flows, many = (n, c) => Array.from({ length: n }, (_, i) => c + (i + 1) + "()");
+      const change = (x) => {
+        if (!x || typeof x !== "object") return;
+        if (x[0] === "internal" && Array.isArray(x[6])) { x[6][0] = many(40, "call"); x[6][1] = many(9, "bean"); }
+        Object.values(x).forEach(change);
+      };
+      SDMAP_UML.flows = function (...args) { change(args); return flows.apply(this, args); };
+    });
+    expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
+    await zoomToNode(page, box);
+    await zoomToNode(page, box + " > g.activity > rect.act-frame");
+    const words = (await texts(page, box + " > g.activity > text")).join(" ");
+    expect(words).toContain("call8(), + 32 more");
+    expect(words).toContain("bean8(), + 1 more");
+    expect(words).not.toContain("call9()");
+    const r = await page.locator(box + " > g.activity > rect.act-node.kind-internal").first().boundingBox();
+    await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
+    await settle(page);
+    const lists = page.locator("#uml-panel section.list");
+    await expect(lists.nth(0).locator("h3")).toHaveText("This step calls (40)");
+    await expect(lists.nth(0).locator("li")).toHaveCount(40);
+    await expect(lists.nth(1).locator("h3")).toHaveText("This step reaches (9)");
+    expect(errors).toEqual([]);
+  });
+
   test("marks where the map ends in the activity and says why", async ({ page }) => {
     const errors = await open(page, "behaviours");
     expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);

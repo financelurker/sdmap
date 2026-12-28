@@ -585,7 +585,101 @@ defmodule SdmapWebmap.ActivityTest do
     assert a["regions"] == [[[1], 2, "E"]]
   end
 
+  # helper() calls h1(), which calls h2() and so on, down to one that
+  # calls save() of another bean.
+  defp chained(n) do
+    e = env()
+    [svc] = for {id, 1} <- e.numbers, do: id
+    [helper] = for {id, 4} <- e.numbers, do: id
+
+    helpers =
+      for i <- 1..n do
+        m = Element.new("function", "s", "com.x.Svc#h#{i}()V", name: "h#{i}()", parent: svc)
+        {1000 + i, m}
+      end
+
+    ids = [helper | Enum.map(helpers, fn {_, m} -> m.id end)]
+    called = Enum.map(helpers, fn {i, _} -> [i, 1, 10] end) ++ [[3, 2, 11]]
+
+    %{
+      e
+      | ids: Map.merge(e.ids, Map.new(helpers, fn {i, m} -> {i, m.id} end)),
+        by_id: Map.merge(e.by_id, Map.new(helpers, fn {_, m} -> {m.id, m} end)),
+        numbers: Map.merge(e.numbers, Map.new(helpers, fn {i, m} -> {m.id, i} end)),
+        links: %{},
+        calls: Map.merge(e.calls, Map.new(Enum.zip(ids, called), fn {id, c} -> {id, [c]} end))
+    }
+  end
+
+  defp reaches(env) do
+    a = Activity.build(method(straight([call("com.x.Svc#helper()V", 1)])), env, 10)
+    [names] = for ["internal", _, _, _, _, _, [_, names | _]] <- a["nodes"], do: names
+    names
+  end
+
+  test "an internal step names what its helpers reach however deep, or says where it stops" do
+    assert reaches(chained(1)) == ["RepoBean"]
+    assert reaches(chained(12)) == ["RepoBean"]
+    assert reaches(chained(400)) == ["RepoBean"]
+    assert reaches(chained(600)) == ["… and more: only 500 methods are followed"]
+  end
+
+  test "an internal step names what its helpers reach by dispatch, in parallel and in intercepted steps" do
+    for {wrap, name} <- [
+          {&["alt", "x()", [&1], []], "RepoBean"},
+          {&["alt", "x()", [nil, &1], ["a", "b"]], "RepoBean (possible)"},
+          {&["par", [["part", [&1]]]], "RepoBean"},
+          {&["step", [], "x()", [&1], nil], "RepoBean"}
+        ] do
+      e = chained(2)
+      calls = Map.new(e.calls, fn {id, [c]} -> {id, [wrap.(c)]} end)
+      assert reaches(%{e | calls: calls}) == [name]
+      # Also called directly somewhere, it is sure.
+      [helper] = for {id, 4} <- e.numbers, do: id
+      sure = Map.update!(calls, helper, &[[3, 2, 11] | &1])
+      assert reaches(%{e | calls: sure}) == ["RepoBean"]
+    end
+  end
+
+  test "the work for what a step reaches grows with its helpers, up to a bound" do
+    count = fn n -> CallCount.total(Activity, fn -> reaches(chained(n)) end) end
+    assert count.(400) <= 2.2 * count.(200)
+    assert count.(4000) <= 1.1 * count.(2000)
+  end
+
   defp steps(a), do: for(["internal", _, _, _, _, _, [names | _]] <- a["nodes"], do: names)
+
+  test "an internal step has all names of what it calls and reaches" do
+    for n <- [8, 9, 40] do
+      names = for i <- 1..n, do: "a#{i}"
+      flow = for name <- names, do: call("com.y.Z##{name}()V", 1)
+      assert [calls] = steps(Activity.build(method(straight(flow)), env(), 10))
+      assert length(calls) == n
+
+      # A helper that reaches as many tables.
+      e = env()
+      [helper] = for {id, 4} <- e.numbers, do: id
+      table = Element.new("dataset", "s", "t", name: "t")
+      tables = for i <- 1..n, do: {100 + i, %{table | id: "t#{i}", name: "t#{i}"}}
+
+      e = %{
+        e
+        | ids: Map.merge(e.ids, Map.new(tables, fn {i, t} -> {i, t.id} end)),
+          by_id: Map.merge(e.by_id, Map.new(tables, fn {_, t} -> {t.id, t} end)),
+          numbers: Map.merge(e.numbers, Map.new(tables, fn {i, t} -> {t.id, i} end)),
+          links:
+            Map.put(
+              e.links,
+              e.numbers[helper],
+              for({i, _} <- tables, do: ["out", i, "reads", nil])
+            )
+      }
+
+      a = Activity.build(method(straight([call("com.x.Svc#helper()V", 1)])), e, 10)
+      assert [reaches] = for(["internal", _, _, _, _, _, [_, names | _]] <- a["nodes"], do: names)
+      assert reaches -- ["RepoBean"] == Enum.sort(for {_, t} <- tables, do: t.name)
+    end
+  end
 
   # try { a(); } finally { b(); }
   test "a finally block shows once, with a way on for each way in" do
