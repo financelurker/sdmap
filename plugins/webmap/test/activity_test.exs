@@ -861,6 +861,26 @@ defmodule SdmapWebmap.ActivityTest do
       assert {[_, ["internal", 1, nil], _], []} = transacted(env, calls, [])
     end
 
+    test "opens the activity in the file of its bean" do
+      env = dispatch_env()
+      run = env.by_key["com.x.Item#run()V"]
+      run = %{run | attributes: %{"control_flow" => straight([])}}
+      by_key = Map.put(env.by_key, run.key, run)
+
+      env =
+        %{env | by_key: by_key, by_id: Map.put(env.by_id, run.id, run)}
+        |> Map.put(:files, %{run.id => "f-item"})
+        |> indexed()
+
+      tx = Element.new("component", "s", "tx", name: "tx")
+      link = SdmapSdk.Link.new("intercepts", tx.id, run.id, %{"phase" => "around"})
+      env = Map.put(env, :aspects, Aspects.index([link], Map.put(env.by_id, tx.id, tx)))
+
+      assert ["action", 1, "Item.run()", _, [], [], ["f-item", []]] =
+               Activity.build(method(straight([call(run.key, 1)])), env, 10)["nodes"]
+               |> Enum.at(1)
+    end
+
     test "has the frame on its branch only, and says if it may not run" do
       env = dispatch_env()
       calls = [Map.put(call("com.x.Api#run()V", 1), "dispatch", true)]

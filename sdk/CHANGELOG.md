@@ -304,3 +304,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapSdk.Output.Input` carries `views`: the views an output may offer,
   with their layers and abstractions resolved (empty by default, so
   existing outputs are unaffected).
+
+### Fixed
+
+- `SdmapSdk.Aspect.Index`: a link to a component, such as from a gRPC
+  interceptor to a service, no longer stands for the constructors of its class.

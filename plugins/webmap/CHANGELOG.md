@@ -290,6 +290,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The web map is written again for an application whose code creates or
+  calls something that is intercepted, such as a gRPC service with an
+  interceptor: `new GreeterImpl()` stopped the whole output.
 - The labels of the lines in a class diagram and a data model no longer lie
   under a box or over each other: where the end of its line is taken, a label
   stands on the other side of the line or further along it, and avoids other

@@ -16,7 +16,9 @@ defmodule SdmapSdk.Aspect.Index do
   with `mechanism: callback` to a class: it stands for the objects of the
   class (an event in their life, such as `persist`), not for its methods.
   A link to any other element stands for the methods within it (its descendants) and within
-  what it `represents`, as `represents` does. A `scope` narrows that:
+  what it `represents`, as `represents` does. For a component, such as a
+  gRPC service, constructors do not count: they make the object that the
+  mechanism then stands in front of. A `scope` narrows that:
   with `represented_by`, to the methods of classes that a component with
   all these attribute values represents, such as the Spring beans in a
   package; with `methods`, to the methods that `counts?/2` keeps, such as
@@ -106,7 +108,10 @@ defmodule SdmapSdk.Aspect.Index do
     else
       index
       |> methods_in(to)
-      |> Enum.filter(&in_scope?(index, &1, link.attributes["scope"]))
+      |> Enum.filter(
+        &(reaches?(index.by_id[to], index.by_id[&1]) and
+            in_scope?(index, &1, link.attributes["scope"]))
+      )
       |> Enum.sort()
     end
   end
@@ -271,12 +276,17 @@ defmodule SdmapSdk.Aspect.Index do
        when to != id,
        do: false
 
-  defp covers?(access, method, %Link{attributes: a} = link) do
-    case a["scope"] do
-      nil -> true
-      scope -> execution?(link) and scope_holds?(access.element, access, method, scope)
-    end
+  defp covers?(access, method, %Link{to: to, attributes: a} = link) do
+    reaches?(access.element.(to), method) and
+      case a["scope"] do
+        nil -> true
+        scope -> execution?(link) and scope_holds?(access.element, access, method, scope)
+      end
   end
+
+  # What stands in front of a component does not when it is created.
+  defp reaches?(%Element{type: "component"}, method), do: not initializer?(method)
+  defp reaches?(_to, _method), do: true
 
   defp scope_holds?(lookup, access, method, scope) when is_map(scope) do
     represented_by = scope["represented_by"]

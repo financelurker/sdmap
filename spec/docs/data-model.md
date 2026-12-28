@@ -2515,6 +2515,9 @@ Further attributes of the link:
 
   Without `scope`, the link stands for every method within its `to`, on
   objects of any class.
+  A link to a `component` never stands for the constructors and static
+  initializers of its class: they run before there is an object for the
+  mechanism to stand in front of.
 - Settings that hold for this place only, named after the framework or
   the concern, such as `transaction: {"propagation": "requires_new",
   "read_only": true}`.
