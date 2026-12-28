@@ -74,18 +74,23 @@ defmodule SdmapCli.Query do
   from the map comes from the analyzed code: control characters in it are
   written as `\\u{…}` escapes and long values are cut, so that it cannot
   change the terminal or the line format. `json` prints one canonical JSON
-  document, `{"format": "sdmap-query/1", "map", "sources", "query",
-  "results", "total", "truncated"}`, with elements in the form of the map
-  schema.
+  document, `{"format": "sdmap-query/2", "maps", "query", "results",
+  "total", "truncated"}`, with elements in the form of the map schema;
+  `maps` names each answering map with its title and sources, and each
+  result names its map.
+
+  `run_maps/3` asks several maps (all of them, or those of `--map`): a
+  list gives each map's results under its name, a question about one
+  element is answered by the one map that has it (`SdmapCore.Query.Maps`).
   """
 
   alias SdmapCli.Query.Impact, as: ImpactOutput
   alias SdmapCore.Query
-  alias SdmapCore.Query.{Aspects, Dispatched, Flow, Index}
+  alias SdmapCore.Query.{Aspects, Dispatched, Flow, Index, Maps}
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.CanonicalJson
 
-  @format "sdmap-query/1"
+  @format "sdmap-query/2"
   @commands ~w(find show links entries chain impact path aspects views similar family complete)
   @max_limit 1000
   @max_depth 5
@@ -107,6 +112,7 @@ defmodule SdmapCli.Query do
   def options,
     do: [
       config: :string,
+      map: [:string, :keep],
       format: :string,
       limit: :integer,
       type: [:string, :keep],
@@ -148,7 +154,8 @@ defmodule SdmapCli.Query do
          view: opts[:view],
          color: color,
          details: Keyword.get(opts, :details, false),
-         config: opts[:config]
+         config: opts[:config],
+         maps: opts |> Keyword.get_values(:map) |> Enum.uniq()
        }}
     end
   end
@@ -386,6 +393,17 @@ defmodule SdmapCli.Query do
   end
 
   defp answer_with(query, found) do
+    case outcome(query, found) do
+      {:ok, query, results, total, note} ->
+        {0, render(query.format, query, found.map, results, total, found.stale),
+         [stale_warning(found.stale), note]}
+
+      {:error, reason} ->
+        {2, [], error_text(query, reason)}
+    end
+  end
+
+  defp outcome(query, found) do
     # Asked for a view without abstractions, entries list the API of code too;
     # without --view, a map without abstractions (a library) keeps the
     # fallback and its note.
@@ -393,28 +411,307 @@ defmodule SdmapCli.Query do
     query = Map.merge(query, %{view: found.view.name, code: code})
 
     case respond(query, found) do
-      {:ok, results, total} ->
-        {0, render(query.format, query, found.map, results, total, found.stale),
-         stale_warning(found.stale)}
-
-      {:ok, results, total, note} ->
-        {0, render(query.format, query, found.map, results, total, found.stale),
-         [stale_warning(found.stale), note]}
-
-      {:error, {:no_start, element}} ->
-        {2, [],
-         "error: query #{query.command} cannot start from #{text(element.key)}, a " <>
-           "#{element.type}; name a method, a contract (such as an endpoint, a channel or " <>
-           "a table), a class, a bean or a data type [unsupported_start]\n"}
-
-      {:error, {:not_found, ref}} ->
-        {2, [], "error: no element #{text(ref)} in the map [unknown_element]\n"}
-
-      {:error, {:ambiguous, ref, candidates}} ->
-        {2, [],
-         "error: #{text(ref)} names several elements; use TYPE:NAME, TYPE:KEY or an id [ambiguous_element]\n" <>
-           Enum.map_join(candidates, "", &("  " <> element_line(&1) <> "\n"))}
+      {:ok, results, total} -> {:ok, query, results, total, []}
+      {:ok, results, total, note} -> {:ok, query, results, total, note}
+      {:error, reason} -> {:error, reason}
     end
+  end
+
+  defp error_text(query, {:no_start, element}),
+    do:
+      "error: query #{query.command} cannot start from #{text(element.key)}, a " <>
+        "#{element.type}; name a method, a contract (such as an endpoint, a channel or " <>
+        "a table), a class, a bean or a data type [unsupported_start]\n"
+
+  defp error_text(_query, {:not_found, ref}),
+    do: "error: no element #{text(ref)} in the map [unknown_element]\n"
+
+  defp error_text(_query, {:ambiguous, ref, candidates}),
+    do:
+      "error: #{text(ref)} names several elements; use TYPE:NAME, TYPE:KEY or an id [ambiguous_element]\n" <>
+        Enum.map_join(candidates, "", &("  " <> element_line(&1) <> "\n"))
+
+  @doc """
+  The maps a query asks, as `{name, configuration}`: the configuration of
+  `--config` (with the name `nil`), the maps of `--map`, or else all maps
+  of the user, sorted by name (see `SdmapCli.Project`).
+  """
+  @spec targets(map()) ::
+          {:ok, [{String.t() | nil, Path.t()}]} | {:error, SdmapSdk.Diagnostic.t() | String.t()}
+  def targets(%{config: config, maps: []}) when is_binary(config),
+    do: {:ok, [{nil, Path.expand(config)}]}
+
+  def targets(%{config: config}) when is_binary(config),
+    do: {:error, "--config names the map itself; leave out --map"}
+
+  def targets(%{maps: []}), do: SdmapCli.Project.all()
+  def targets(%{maps: names}), do: SdmapCli.Project.named(names)
+
+  # The queries that list what each map has; the others start from an
+  # element (`find` searches, so it lists).
+  @lists ["find", "entries", "views", "complete"]
+
+  # A map not acquired or not built yet.
+  @not_built [:missing_snapshot, :no_map]
+
+  @doc """
+  Runs a checked query on several maps, `[{name, configuration}]` sorted by
+  name, each from its cache as `run/3` does, without a server. Writes the
+  answer and returns the exit code.
+
+  A list (`find`, `entries`, `views`) has the answer of each map: in text
+  under a line with the map's name, indented, for the maps with results;
+  in JSON as one document with the maps and their results, each result
+  naming its map. `--limit` holds for each map. `complete` gives the
+  references of all maps together, sorted, as one map would.
+
+  A question about an element is answered by the one map that has it
+  (see `SdmapCore.Query.Maps`), under its name; if several have it, or
+  none, the error says so. Maps that are not built are skipped and named.
+  """
+  @spec run_maps(map(), [{String.t(), Path.t()}], [module()]) :: non_neg_integer()
+  def run_maps(query, targets, plugins) do
+    outcomes =
+      for {name, config} <- targets, do: {name, on_map(%{query | config: config}, plugins)}
+
+    {code, out, err} = combine(query, outcomes)
+    IO.write(out)
+    IO.write(:stderr, err)
+    code
+  end
+
+  defp on_map(%{command: command} = query, plugins) when command in @estimates,
+    do: evaluate(query, direct(plugins))
+
+  defp on_map(query, plugins) do
+    # In the shape of a command's result, so that a store that cannot be
+    # used adds its warning as standard error.
+    {0, outcome, warning} =
+      SdmapCli.Store.answer(
+        query.config,
+        plugins,
+        &{0, evaluate(query, stored(&1)), []},
+        fn -> {0, evaluate(query, direct(plugins)), []} end
+      )
+
+    warned(outcome, warning)
+  end
+
+  defp warned({:ok, answer}, warning), do: {:ok, %{answer | err: [warning, answer.err]}}
+
+  defp warned({:error, {:failed, err}, known}, warning),
+    do: {:error, {:failed, [warning, err]}, known}
+
+  defp warned(outcome, _warning), do: outcome
+
+  # The answer of one map, rendered while its map is open.
+  defp evaluate(query, source) do
+    case source.(query.config, query.view) do
+      {:ok, found} ->
+        try do
+          case outcome(query, found) do
+            {:ok, q, results, total, note} ->
+              {:ok,
+               %{
+                 out: map_answer(q, found, results, total),
+                 err: [stale_warning(found.stale), note]
+               }}
+
+            {:error, reason} ->
+              {:error, reason, known(query, found)}
+          end
+        after
+          found.done.()
+        end
+
+      {:error, diagnostics} when is_list(diagnostics) ->
+        if Enum.any?(diagnostics, &(&1.code in @not_built)),
+          do: :skipped,
+          else: {:error, {:failed, Enum.map(diagnostics, &[SdmapCli.format(&1), "\n"])}, []}
+
+      {:error, message} ->
+        {:error, {:failed, ["error: ", message, "\n"]}, []}
+    end
+  end
+
+  defp map_answer(%{format: "json"} = q, found, results, total),
+    do: json_doc(q, found.map, results, total, found.stale)
+
+  defp map_answer(%{command: "complete"}, _found, [completion], _total), do: completion
+
+  defp map_answer(q, found, results, total),
+    do: render("text", q, found.map, results, total, false)
+
+  # Which of the elements of path the map names (once or more), to tell
+  # two maps apart.
+  defp known(%{command: "path", arg: refs}, found),
+    do:
+      for(
+        ref <- refs,
+        do: not match?({:error, {:not_found, _}}, Query.resolve(found.whole.elements, ref))
+      )
+
+  defp known(_query, _found), do: []
+
+  defp combine(query, outcomes) do
+    skipped = for {name, :skipped} <- outcomes, do: name
+
+    note =
+      if skipped == [] or length(skipped) == length(outcomes),
+        do: [],
+        else: ["note: not built yet, skipped: ", Enum.join(skipped, ", "), "\n"]
+
+    {code, out, err} =
+      cond do
+        length(skipped) == length(outcomes) ->
+          {2, [],
+           "error: no map is built yet; sdmap run MAP builds one (sdmap ls lists them) [no_map]\n"}
+
+        query.command in @lists ->
+          listed(query, outcomes)
+
+        true ->
+          picked(query, outcomes)
+      end
+
+    {code, out, [note, err]}
+  end
+
+  defp listed(query, outcomes) do
+    answered = for {name, {:ok, a}} <- outcomes, do: {name, a}
+
+    failed =
+      for {name, {:error, reason, _known}} <- outcomes,
+          do: prefixed(name, failure_text(query, reason))
+
+    err = [Enum.map(answered, fn {name, a} -> prefixed(name, a.err) end), failed]
+
+    cond do
+      answered == [] -> {2, [], err}
+      query.format == "json" -> {0, merged_json(Enum.map(answered, &elem(&1, 1).out)), err}
+      query.command == "complete" -> {0, merged_completion(query, answered), err}
+      true -> {0, Enum.map(answered, fn {name, a} -> grouped(name, a.out) end), err}
+    end
+  end
+
+  defp picked(query, outcomes) do
+    case Maps.pick(outcomes) do
+      {:ok, name, a} ->
+        out = if query.format == "json", do: encode(a.out), else: grouped(name, a.out)
+        {0, out, a.err}
+
+      {:error, {:several, names}} ->
+        {2, [],
+         "error: #{text(ref(query))} names elements in several maps: " <>
+           Enum.join(names, ", ") <> "; name one with --map [ambiguous_element]\n"}
+
+      {:error, {:different_maps, from, to}} ->
+        [a, b] = query.arg
+
+        {2, [],
+         "error: #{text(a)} is in the map #{from} and #{text(b)} in the map #{to}; " <>
+           "query path does not cross maps yet [different_maps]\n"}
+
+      {:error, {name, reason}} ->
+        {2, [], prefixed(name, failure_text(query, reason))}
+
+      {:error, :not_found} ->
+        {2, [],
+         "error: no element #{text(unknown(query, outcomes))} in any map [unknown_element]\n"}
+    end
+  end
+
+  defp ref(%{arg: [from, to]}), do: from <> " " <> to
+  defp ref(%{arg: arg}), do: arg
+
+  # Of the two elements of path, the first that no map knows.
+  defp unknown(%{arg: [_, _] = refs}, outcomes) do
+    known = for {_name, {:error, _reason, [_, _] = k}} <- outcomes, do: k
+
+    refs
+    |> Enum.with_index()
+    |> Enum.find_value(hd(refs), fn {ref, i} ->
+      if not Enum.any?(known, &Enum.at(&1, i)), do: ref
+    end)
+  end
+
+  defp unknown(%{arg: ref}, _outcomes), do: ref
+
+  defp failure_text(_query, {:failed, err}), do: err
+  defp failure_text(query, reason), do: error_text(query, reason)
+
+  # Each line of a map's error, after the map's name.
+  defp prefixed(name, err) do
+    for line <- err |> IO.iodata_to_binary() |> String.split("\n", trim: true),
+        do: [name, ": ", line, "\n"]
+  end
+
+  # A map's text under a line with its name; nothing for a map without
+  # results.
+  defp grouped(name, text) do
+    case text |> IO.iodata_to_binary() |> String.split("\n", trim: true) do
+      [] -> []
+      lines -> [name, "\n", Enum.map(lines, &["  ", &1, "\n"])]
+    end
+  end
+
+  defp merged_json([doc | _] = docs) do
+    %{
+      doc
+      | "maps" => Enum.flat_map(docs, & &1["maps"]),
+        "results" => Enum.flat_map(docs, & &1["results"]),
+        "total" => docs |> Enum.map(& &1["total"]) |> Enum.sum(),
+        "truncated" => Enum.any?(docs, & &1["truncated"])
+    }
+    |> then(
+      &if(Enum.any?(docs, fn d -> d["stale"] end),
+        do: Map.put(&1, "stale", true),
+        else: Map.delete(&1, "stale")
+      )
+    )
+    |> encode()
+  end
+
+  # The references of all maps, each once and sorted, cut to the limit;
+  # the prefix they all share is the one the prefixes of the maps share.
+  defp merged_completion(query, answered) do
+    completions = Enum.map(answered, fn {_name, a} -> a.out end)
+    items = completions |> Enum.flat_map(& &1.items) |> Enum.sort() |> Enum.dedup()
+    # Exact when one map at most has any, or each gave all it has; else a
+    # reference two maps share may be counted twice, so the sum is a bound.
+    sum = completions |> Enum.map(& &1.total) |> Enum.sum()
+    complete = Enum.all?(completions, &(&1.total == length(&1.items)))
+    exact = complete or Enum.count(completions, &(&1.total > 0)) <= 1
+    total = if complete, do: length(items), else: sum
+
+    common =
+      case for(c <- completions, c.total > 0, do: c.common) do
+        [] -> ""
+        commons -> common_prefix(commons)
+      end
+
+    merged = %{
+      items: Enum.take(items, query.limit),
+      total: max(total, length(items)),
+      common: common,
+      bound: not exact
+    }
+
+    render("text", query, nil, [merged], 1, false)
+  end
+
+  defp common_prefix([first | rest]) do
+    prefix =
+      Enum.reduce(rest, first, &binary_part(&2, 0, :binary.longest_common_prefix([&1, &2])))
+
+    valid_prefix(prefix)
+  end
+
+  # A prefix in bytes may end within a character.
+  defp valid_prefix(prefix) do
+    if String.valid?(prefix),
+      do: prefix,
+      else: valid_prefix(binary_part(prefix, 0, byte_size(prefix) - 1))
   end
 
   @doc "The warning for an answer from a stale map, or nothing."
@@ -643,18 +940,7 @@ defmodule SdmapCli.Query do
   ## JSON
 
   defp render("json", query, map, results, total, stale) do
-    %{
-      "format" => @format,
-      "map" => map["name"],
-      "sources" => for(s <- map["sources"], do: %{"id" => s["id"], "snapshot" => s["snapshot"]}),
-      "query" => query_json(query),
-      "results" => Enum.map(results, &result_json(query.command, &1)),
-      "total" => total,
-      "truncated" => total > length(results)
-    }
-    |> then(&if(stale, do: Map.put(&1, "stale", true), else: &1))
-    |> CanonicalJson.encode!()
-    |> Kernel.<>("\n")
+    query |> json_doc(map, results, total, stale) |> encode()
   end
 
   defp render("text", query, _map, results, total, _stale) do
@@ -672,6 +958,32 @@ defmodule SdmapCli.Query do
   # path have their own layout, and those of complete are for the shell.
   defp columns(command, lines) when command in ["complete", "impact", "path"], do: lines
   defp columns(_command, lines), do: SdmapCli.Columns.align_tabbed(lines, @max_column)
+
+  # The answer of one map. Each result names its map, by the name of its
+  # project (see SdmapCli.Project), else, for a configuration given with
+  # --config, by the name in the map.
+  defp json_doc(query, map, results, total, stale) do
+    name = SdmapCli.Project.name_of(query.config) || map["name"]
+
+    %{
+      "format" => @format,
+      "maps" => [
+        %{
+          "name" => name,
+          "title" => map["name"],
+          "sources" =>
+            for(s <- map["sources"], do: %{"id" => s["id"], "snapshot" => s["snapshot"]})
+        }
+      ],
+      "query" => query_json(query),
+      "results" => Enum.map(results, &Map.put(result_json(query.command, &1), "map", name)),
+      "total" => total,
+      "truncated" => total > length(results)
+    }
+    |> then(&if(stale, do: Map.put(&1, "stale", true), else: &1))
+  end
+
+  defp encode(doc), do: CanonicalJson.encode!(doc) <> "\n"
 
   defp query_json(q) do
     base =
@@ -850,7 +1162,10 @@ defmodule SdmapCli.Query do
   defp result_text("complete", %{items: items, total: total} = c) do
     footer =
       if total > length(items),
-        do: ["# #{total} results, showing #{length(items)}; common prefix:\t" <> c.common],
+        do: [
+          "# #{if c[:bound], do: "up to ", else: ""}#{total} results, " <>
+            "showing #{length(items)}; common prefix:\t" <> c.common
+        ],
         else: []
 
     items ++ footer

@@ -164,7 +164,7 @@ defmodule SdmapCli do
       {:ok, {"diagram", kind, entry}, opts} ->
         Logger.configure(level: if(opts[:verbose], do: :info, else: :warning))
 
-        with_config(opts, &served_or(args, &1[:config], fn -> diagram(kind, entry, &1) end))
+        diagram_maps(args, kind, entry, opts)
 
       {:ok, {"query", query}} ->
         Logger.configure(level: :warning)
@@ -241,14 +241,56 @@ defmodule SdmapCli do
 
   defp targets(_command, _config, names, false), do: SdmapCli.Project.named(names)
 
+  # A query asks all maps, those of --map or the configuration of --config
+  # (see SdmapCli.Query.targets/1). One map may be answered by its server.
   defp query(args, query) do
     {args, query} = SdmapCli.Query.with_color(args, query)
 
-    with_config([config: query.config], fn opts ->
-      query = %{query | config: opts[:config]}
-      served_or(args, query.config, fn -> SdmapCli.Query.run(query, plugins(), &print/1) end)
+    with_targets(SdmapCli.Query.targets(query), "query", fn
+      [{_name, path}] ->
+        query = %{query | config: path}
+        served_or(args, path, fn -> SdmapCli.Query.run(query, plugins(), &print/1) end)
+
+      several ->
+        SdmapCli.Query.run_maps(query, several, plugins())
     end)
   end
+
+  # A diagram is drawn from the one map that has its entry: each map is
+  # asked, and the one that draws it answers.
+  defp diagram_maps(args, kind, entry, opts) do
+    names = Keyword.get_values(opts, :map)
+    opts = Keyword.delete(opts, :map)
+
+    targets =
+      SdmapCli.Query.targets(%{config: opts[:config], maps: Enum.uniq(names)})
+
+    with_targets(targets, "diagram", fn
+      [{_name, path}] ->
+        opts = Keyword.put(opts, :config, path)
+        served_or(args, path, fn -> diagram(kind, entry, opts) end)
+
+      several ->
+        {code, out, err} = SdmapCli.Diagram.run_maps(kind, entry, opts, several, plugins())
+        IO.write(out)
+        IO.write(:stderr, err)
+        code
+    end)
+  end
+
+  defp with_targets({:ok, []}, _command, _fun) do
+    IO.puts(:stderr, "error: no maps yet; sdmap add makes a folder a project of SDMap [no_map]")
+    2
+  end
+
+  defp with_targets({:ok, targets}, _command, fun), do: fun.(targets)
+
+  defp with_targets({:error, %SdmapSdk.Diagnostic{} = diagnostic}, _command, _fun) do
+    print(diagnostic)
+    2
+  end
+
+  defp with_targets({:error, message}, command, _fun), do: usage_error(message, command)
 
   # Runs `fun` with `:config` in `opts` set to the configuration to use
   # (see SdmapCli.Project), or says that there is none.
@@ -340,6 +382,7 @@ defmodule SdmapCli do
   def strict("diagram"),
     do: [
       config: :string,
+      map: [:string, :keep],
       verbose: :boolean,
       depth: :integer,
       no_cache: :boolean,

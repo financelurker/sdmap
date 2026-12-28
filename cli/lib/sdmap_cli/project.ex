@@ -125,6 +125,22 @@ defmodule SdmapCli.Project do
     do: "the maps are " <> (projects |> Enum.map(& &1.name) |> Enum.sort() |> Enum.join(", "))
 
   @doc """
+  The name of the project of SDMap whose configuration is at `path`, or
+  `nil` for any other configuration (one given with `--config`).
+  """
+  @spec name_of(Path.t() | nil) :: String.t() | nil
+  def name_of(nil), do: nil
+
+  def name_of(path) do
+    with {:ok, dirs} <- Dirs.current(),
+         true <- Path.dirname(path) == projects_dir(dirs) do
+      Path.basename(path, ".json")
+    else
+      _other -> nil
+    end
+  end
+
+  @doc """
   The locations of the configuration at `path` (see `SdmapCore.Config`):
   for the configuration of a project of SDMap, its folder and the folders
   SDMap keeps for it; for any other configuration, none. The core calls it

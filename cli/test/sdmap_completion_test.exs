@@ -122,6 +122,7 @@ defmodule SdmapCompletionTest do
              "--config",
              "--depth",
              "--help",
+             "--map",
              "--no-cache",
              "--similar",
              "--structures",

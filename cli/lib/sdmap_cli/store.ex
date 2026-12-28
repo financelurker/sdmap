@@ -11,15 +11,14 @@ defmodule SdmapCli.Store do
 
   alias SdmapCore.{Config, Plugins, QueryStore}
 
-  @typedoc "Exit code, standard output and standard error of a command."
-  @type result :: {non_neg_integer(), iodata(), iodata()}
-
   @doc """
   Runs `with_store` with the open store of the configuration at
   `config_path`, or `without` if there is none or it cannot be used. A
-  store that cannot be used adds its warning to standard error.
+  store that cannot be used adds its warning to standard error. Both give
+  an exit code, what to print or keep, and standard error.
   """
-  @spec answer(Path.t(), [module()], (QueryStore.t() -> result()), (-> result())) :: result()
+  @spec answer(Path.t(), [module()], (QueryStore.t() -> answer), (-> answer)) :: answer
+        when answer: {non_neg_integer(), term(), iodata()}
   def answer(config_path, plugins, with_store, without) do
     make_room()
 

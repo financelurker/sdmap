@@ -333,9 +333,11 @@ defmodule SdmapUpdateTest do
       {out, _, 0} = bash(ctx, "cd '#{root}' && sdmap build nope", env)
       assert mounts.(out) == xdg
 
-      # query works on the project here; --config on the folder of its file.
+      # query asks all maps, or those of --map; --config the one of its file.
       {out, _, 0} = bash(ctx, "cd '#{root}/lib' && sdmap query entries", env)
-      assert mounts.(out) == xdg ++ [root]
+      assert mounts.(out) == xdg ++ [root, other]
+      {out, _, 0} = bash(ctx, "cd / && sdmap query entries --map other", env)
+      assert mounts.(out) == xdg ++ [other]
       File.write!(Path.join(other, "pipeline.json"), "{}")
 
       {out, _, 0} =

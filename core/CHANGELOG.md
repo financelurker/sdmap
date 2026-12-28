@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapCore.Query.Maps.pick/1` decides which of several maps answers a
+  question about one element: the one map that has it, or why none does
+  (in several maps, in none, or the two elements of a path in two maps).
 - `SdmapCore.Query.impact/4` gives `lifecycle`: what the entries do to a
   dataset, or what an entry runs after.
 - A build says on each dataset which entries of the application create, read,

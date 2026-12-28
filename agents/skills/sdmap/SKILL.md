@@ -20,10 +20,13 @@ deterministically and offline.
 
 ## Before you query
 
-- Run queries in the project folder or any folder below it; they find the
-  project that `sdmap add` noted (or pass `--config FILE`). Without one, a
-  command fails with `[no_project]`: ask the user to run `sdmap add` in the
-  project folder.
+- Queries ask every map that `sdmap add` noted, from any folder; add
+  `--map NAME` (repeatable) to ask only those, or `--config FILE` for the
+  map of one configuration. With several maps, each map's results come
+  under a line with its name; an element that several maps have fails with
+  `[ambiguous_element]` and names them: repeat with `--map`. Without any
+  map, a query fails with `[no_map]`: ask the user to run `sdmap add` in
+  the project folder.
 - `sdmap ls` lists the maps with their names and folders; `acquire`,
   `build`, `run` and `clean` need the name of the map (`sdmap run shop`).
 - Queries read **only** the map that `sdmap run` or `sdmap build` cached. If a
