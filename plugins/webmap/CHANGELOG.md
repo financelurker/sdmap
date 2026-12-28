@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The shape of a table says how many tables and how many classes its data model
+  has, as `85 tables, 58 classes`, and that of graph data its graph types. Before,
+  it called all of them classes.
 - A step of an activity diagram that calls or reaches more than eight others says
   how many more, as `+ 3 more`, and the panel lists all of them once the step is
   selected. Before, the others were left out without a word. What it reaches

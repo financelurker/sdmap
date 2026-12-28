@@ -1779,6 +1779,15 @@ test.describe("many classes", () => {
     expect(errors).toEqual([]);
   });
 
+  test("counts the tables that a data model does not show, too", async ({ page }) => {
+    const errors = await open(page, "many-classes");
+    expect(await flyTo(page, await numberOf(page, "open()"))).toBe(true);
+    const badges = "#uml text.struct-badge";
+    for (let i = 0; i < 10 && (await page.locator(badges).count()) === 0; i++) await zoomIn(page, 1.3);
+    expect(await texts(page, badges)).toEqual(["◇ 70 tables"]);
+    expect(errors).toEqual([]);
+  });
+
   test("opens a data model with its nearest tables and shows all of them on a click", async ({ page }) => {
     const errors = await open(page, "many-classes");
     const table = '#uml g.box.kind-table:has(> g.text > text.name:text-is("table0"))';
@@ -2835,6 +2844,22 @@ test.describe("shop data model", () => {
     for (let i = 0; i < 6 && (await page.locator(model + " text.struct-member").count()) === 0; i++) await zoomIn(page, 1.4);
     await expect(page.locator(model + " text.struct-member").first()).toBeAttached();
     expect(await page.locator(model + " polyline.struct-edge.maps").count()).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+
+  test("counts the tables and the classes of the data model of a table that code uses", async ({ page }) => {
+    const errors = await open(page, "shop");
+    expect(await flyTo(page, await numberOf(page, "withOrders()"))).toBe(true);
+    const badges = "#uml text.struct-badge";
+    for (let i = 0; i < 10 && (await page.locator(badges).count()) === 0; i++) await zoomIn(page, 1.3);
+    expect((await texts(page, badges)).sort()).toEqual(["◇ 1 table, 2 classes", "◇ 1 table, 2 classes", "◇ 2 tables, 1 class"]);
+    // The text stays in the body of the shape.
+    const inside = await page.locator(badges).evaluateAll((ts) => ts.map((t) => {
+      const r = t.getBoundingClientRect(), y = (r.top + r.bottom) / 2;
+      return [...document.querySelectorAll("#uml rect.struct-body")].map((b) => b.getBoundingClientRect())
+        .some((b) => b.top < y && y < b.bottom && b.left <= r.left && r.right <= b.right);
+    }));
+    expect(inside).toEqual([true, true, true]);
     expect(errors).toEqual([]);
   });
 

@@ -121,7 +121,7 @@
   // How a data structure in the body of its shape (a table, an envelope,
   // a frame) shows when it is `width` px wide on screen: "full" (its
   // classes, by name until their members read) from SHOW px, else
-  // "badge" (how many classes it has).
+  // "badge" (how many tables and classes it has).
   function structure(width) {
     return width >= T.structure.show ? "full" : "badge";
   }

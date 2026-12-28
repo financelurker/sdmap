@@ -2390,7 +2390,7 @@
         delete layingOut[h];
         done(list.map(function (d, i) {
           var s = d && laid.shift();
-          if (s) { s.number = numbers[i]; s.map = m || null; }
+          if (s) { s.number = numbers[i]; s.map = m || null; s.sides = d.sides; }
           if (s && (s.hidden || all)) s.size[1] += switchRoom(s);
           return s;
         }));
@@ -2514,6 +2514,15 @@
   // The height below a structure for the line that switches it.
   function switchRoom(s) { return s.size[0] / 20; }
 
+  // How many tables (or kinds of nodes and relationships of a graph) and
+  // classes `s` has, or has more of (`more`), each only if there are any.
+  function structureCounts(s, tables, classes, more) {
+    var graph = s.sides && s.sides[1] ? "graph type" : "table";
+    return [[tables, graph, graph + "s"], [classes, "class", "classes"]]
+      .filter(function (c) { return c[0]; })
+      .map(function (c) { return c[0] + more + (c[0] === 1 ? c[1] : c[2]); });
+  }
+
   // That line below the structure `s` as it is shown, STRUCT_SWITCH pixels
   // large where there is room, and how many are in neither diagram:
   // only the largest leave any out.
@@ -2521,9 +2530,8 @@
     var room = switchRoom(s), fs = Math.min(room / 2, Math.max(metrics.font_size, STRUCT_SWITCH / px));
     if (LOD.text(fs * px) !== "text") return;
     var y = s.size[1] - room / 2 + 0.35 * fs;
-    var tables = (s.nearest || s).tables, classes = (s.nearest || s).hidden - (tables || 0), what = [];
-    if (tables) what.push((s.nearest ? window.SDMAP_STRUCTURES.TABLES : tables + " more") + (tables === 1 && !s.nearest ? " table" : " tables"));
-    if (classes) what.push((s.nearest ? STRUCT_NEAREST : classes + " more") + " classes");
+    var tables = (s.nearest || s).tables, classes = (s.nearest || s).hidden - (tables || 0);
+    var what = s.nearest ? structureCounts(s, tables && window.SDMAP_STRUCTURES.TABLES, classes && STRUCT_NEAREST, " ") : structureCounts(s, tables, classes, " more ");
     var text = (s.nearest ? "Show only the nearest " : "Show ") + what.join(" and ");
     var w = (text.length + 2) * metrics.char_width * fs / metrics.font_size;
     var sg = el("g", { "class": "struct-switch" }, g);
@@ -2563,13 +2571,16 @@
   }
 
   // The structure `s` in the body r of its shape, px pixels per unit of g
-  // (see structureFit): a badge with how many classes it has, or itself.
+  // (see structureFit): a badge with how many tables and classes it has, or
+  // itself.
   function drawStructureBody(g, s, r, px) {
     s = shownStructure(s);
     var f = metrics.font_size, fit = structureFit(s, r, px), k = fit.k, x = fit.x, y = fit.y, shows = fit.shows;
     if (shows === "badge") {
-      var n = s.boxes.length + s.hidden + s.more;
-      structLine(g, r[0] + r[2] / 2, r[1] + (r[3] + 0.7 * STRUCT_BADGE * f) / 2, [["◇ " + (s.more ? "over " : "") + n + (n === 1 ? " class" : " classes"), ""]], STRUCT_BADGE * f, "struct-badge", px, "middle");
+      var n = s.boxes.length + s.hidden + s.more, tables = s.sides ? s.sides[0] + s.tables : 0;
+      var text = "◇ " + (s.more ? "over " : "") + structureCounts(s, tables, n - tables, " ").join(", ");
+      var fs = Math.min(STRUCT_BADGE * f, r[2] * f / ((text.length + 1) * metrics.char_width));
+      structLine(g, r[0] + r[2] / 2, r[1] + (r[3] + 0.7 * fs) / 2, [[text, ""]], fs, "struct-badge", px, "middle");
     } else {
       drawStructure(g, s, x, y, k, px);
     }
