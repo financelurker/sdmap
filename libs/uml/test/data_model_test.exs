@@ -423,6 +423,18 @@ defmodule SdmapUml.DataModelTest do
     assert large < 2.5 * small
   end
 
+  test "the box of a table is made once for all models that it is in" do
+    index = DataModel.index(tables(100), [])
+
+    count = fn i ->
+      CallCount.total(SdmapUml.Build, fn -> DataModel.of("dataset t#{i}", index) end)
+    end
+
+    # Only whether the first table is of a graph is asked.
+    assert Enum.map(0..3, count) == [count.(99), count.(99), count.(99), count.(99)]
+    assert count.(0) < 10
+  end
+
   test "a table without entities shows only the database" do
     {elements, links} = world()
     model = DataModel.of("dataset unrelated", DataModel.index(elements, links))

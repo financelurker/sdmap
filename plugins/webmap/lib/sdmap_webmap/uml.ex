@@ -153,15 +153,19 @@ defmodule SdmapWebmap.Uml do
         SdmapWebmap.Lineage.flows(full_elements, full_links, targets)
       end)
 
+    in_view = Map.new(input.elements, &{&1.id, &1})
+    # Elements that a representer stands for (such as the class of a bean)
+    # are not in the view, but in the full map.
+    by_id = full_elements |> Map.new(&{&1.id, &1}) |> Map.merge(in_view)
+
+    # Nor do the calls and the effects of methods.
+    code = beside(input.shared, fn -> code(by_id, others.full) end)
+
     roots = SdmapUml.diagrams(input.elements, input.links, others.full)
 
     layout = Layout.layout(roots)
     mermaid = roots |> SdmapUml.mermaid() |> Map.new(&{&1.node, &1.text})
     step.(1)
-    in_view = Map.new(input.elements, &{&1.id, &1})
-    # Elements that a representer stands for (such as the class of a bean)
-    # are not in the view, but in the full map.
-    by_id = full_elements |> Map.new(&{&1.id, &1}) |> Map.merge(in_view)
 
     boxes = Enum.flat_map(layout.boxes, &walk(&1, []))
     hashes = hashes(boxes)
@@ -203,17 +207,13 @@ defmodule SdmapWebmap.Uml do
     structures = numbers |> structure_keys(boxes) |> structures([], env, input.shared)
     used = Structures.used(structures, env)
     requests = SdmapUml.Requests.index(Map.values(by_id), full_links)
-    elements = Map.values(by_id)
     step.(3)
 
-    dispatch = CallTargets.index(targets, elements)
-    reached = CallTargets.reached(targets)
-    lineage = lineage.()
-    variants = CallTargets.variants(targets, by_id)
-    lifecycle = lifecycle(numbers, by_id, full_links)
+    %{dispatch: dispatch, variants: variants, aspects: aspects, proceeds: proceeds} =
+      code = code.()
 
-    aspects = Activity.Aspects.index(full_links, by_id, CallTargets.object(targets, by_id))
-    proceeds = SdmapUml.Sequence.proceeds(elements, full_links)
+    lineage = lineage.()
+    lifecycle = lifecycle(numbers, by_id, full_links)
 
     {calls, calls_on} =
       calls(
@@ -245,7 +245,7 @@ defmodule SdmapWebmap.Uml do
       calls_on: calls_on,
       leading: leading(calls, calls_on, full_links, numbers),
       dispatch: dispatch,
-      reached: reached,
+      effects: code.effects,
       variants: variants,
       entries: entries(full_elements, full_links, numbers, beans),
       similar: others.similar,
@@ -470,6 +470,33 @@ defmodule SdmapWebmap.Uml do
     {SdmapUml.Structure.with_parts(resolve, parts), Structures.refs(parts)}
   end
 
+  # What the calls of the map run, what intercepts them, and what each method
+  # reads and writes.
+  defp code(by_id, {_elements, full_links, targets}) do
+    elements = Map.values(by_id)
+    dispatch = CallTargets.index(targets, elements)
+
+    code = %{
+      by_id: by_id,
+      dispatch: dispatch,
+      variants: CallTargets.variants(targets, by_id),
+      aspects: Activity.Aspects.index(full_links, by_id, CallTargets.object(targets, by_id)),
+      proceeds: SdmapUml.Sequence.proceeds(elements, full_links)
+    }
+
+    effects =
+      Activity.effects(
+        full_links,
+        by_id,
+        dispatch.implementations,
+        CallTargets.reached(targets),
+        &intercepted(&1, &2, code),
+        code.proceeds
+      )
+
+    code |> Map.delete(:by_id) |> Map.put(:effects, effects)
+  end
+
   # The keys of the structures that boxes show: those that the contracts in
   # the regions of beans carry (see SdmapUml.Use), and those of the methods
   # and the data models of the tables shown, in the order of their numbers.
@@ -583,20 +610,6 @@ defmodule SdmapWebmap.Uml do
       |> Enum.sort_by(& &1.id)
       |> Map.new(&{&1.key, &1})
 
-    # Beside this process, since what it leaves behind would stay in memory while
-    # the activities are built.
-    effects =
-      beside(shared?, fn ->
-        Activity.effects(
-          full_links,
-          ctx.by_id,
-          implementations,
-          ctx.reached,
-          &intercepted(&1, &2, ctx),
-          ctx.proceeds
-        )
-      end)
-
     env = %{
       by_key: by_key,
       by_id: ctx.by_id,
@@ -617,7 +630,7 @@ defmodule SdmapWebmap.Uml do
       dispatch: ctx.dispatch,
       variants:
         Map.new(ctx.variants, fn {id, classes} -> {id, Map.new(classes, &{&1.id, &1})} end),
-      effects: effects.(),
+      effects: ctx.effects,
       offered: Activity.offered(full_links, ctx.by_id),
       aspects: ctx.aspects,
       requests: ctx.requests,

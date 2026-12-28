@@ -62,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The data models of tables that are in many of them take about a third of the
+  time: the box of a table is made once for all models.
 - The layout of a wide diagram takes less time, with the same result: a line
   to a box no longer looks at every box of its row (`SdmapUml.Layout.Shelves`),
   and a packed box no longer at all of the free room (`SdmapUml.Layout.Skyline`).

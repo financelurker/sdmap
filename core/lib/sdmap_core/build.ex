@@ -1314,7 +1314,14 @@ defmodule SdmapCore.Build do
     # This process only waits from here on, so it would never let go of its
     # own copy of the map.
     :erlang.garbage_collect()
-    store = Task.async(fn -> put_store(config, :persistent_term.get(shared), true, opts) end)
+
+    # The outputs take longer than the index, so it gives way to them.
+    store =
+      Task.async(fn ->
+        Process.flag(:priority, :low)
+        put_store(config, :persistent_term.get(shared), true, opts)
+      end)
+
     outputs = render_outputs(config, plugins, {:shared, shared}, use_cache, progress(opts))
     put_view_names(config, built)
     {outputs, Task.await(store, :infinity)}
