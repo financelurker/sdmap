@@ -14,7 +14,7 @@ defmodule SdmapUml.NamesTest do
   test "the work grows with the items" do
     count = fn n ->
       items = for i <- 1..n, do: ["get()", "C#{rem(i, 50)}.get()", "p#{i}.C#{rem(i, 50)}.get()"]
-      run = fn -> Enum.map(items, Names.naming(items, & &1)) end
+      run = fn -> Names.apart(items, & &1, fn _item, name -> name end) end
       assert run.() |> Enum.uniq() |> length() == n
       CallCount.total(Names, run)
     end

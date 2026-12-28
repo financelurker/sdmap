@@ -1419,15 +1419,7 @@ defmodule SdmapCli.Query do
   # What a class is called among those of its name.
   defp class_name(class, named) do
     classes = for e <- named.(class.name), e.type in ["unit", "component"], do: e
-    SdmapUml.Names.naming(classes, &class_names/1).(class)
-  end
-
-  # From the shortest to the whole one: `Line`, `Order$Line`,
-  # `shop.Order$Line` and, for the same class of two artifacts, its source.
-  defp class_names(class) do
-    short = class.key |> String.split(".") |> List.last()
-    nested = if String.ends_with?(short, class.name), do: [short], else: []
-    [class.name | nested] ++ [class.key, "#{class.source}: #{class.key}"]
+    SdmapUml.Names.naming(classes, &SdmapUml.Names.of_class/1).(class)
   end
 
   # The structures that hold the same data as the element (see

@@ -225,6 +225,23 @@ defmodule SdmapUml.BuildTest do
     assert edges([root]) |> Enum.map(&{&1.from, &1.to, &1.kind}) |> Enum.sort() == edges
   end
 
+  test "tells components of the same name in one diagram apart by their package" do
+    artifact = element("artifact", "a.jar")
+
+    beans =
+      for {key, name} <- [{"p.Tax", "Tax"}, {"q.Tax", "Tax"}, {"q.Fee", "Fee"}] do
+        element("component", key,
+          name: name,
+          parent: artifact.id,
+          attributes: %{"framework" => "spring", "stereotypes" => ["service"]}
+        )
+      end
+
+    nodes = [artifact | beans] |> Build.build([]) |> all_nodes()
+    shown = for n <- nodes, n.element in Enum.map(beans, & &1.id), do: n.name
+    assert Enum.sort(shown) == ["Fee", "p.Tax", "q.Tax"]
+  end
+
   test "marks a behaviour and its callbacks, optional ones with a property" do
     artifact = element("artifact", "a.jar")
     package = element("namespace", "p", parent: artifact.id)

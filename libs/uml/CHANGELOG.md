@@ -111,6 +111,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Classes and components of the same name in one diagram (`SdmapUml.Build`, sequence
+  diagrams, `SdmapUml.Mermaid.structure/1`) are told apart by their outer class, their
+  package or their source, by the new `SdmapUml.Names.apart/3`. `SdmapUml.Structure.Node`
+  has the name with its package as `whole`.
 - The label of a line between two parts no longer lies on a box when it moves
   back from the margin of the diagram.
 - The box of a bean in a class diagram (`SdmapUml.Structure`) has the fields of

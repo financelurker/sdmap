@@ -477,6 +477,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sdmap diagram` tells classes of the same name in one diagram apart by their package,
+  as `participant p2 as com.shop.web.Orders`.
 - `sdmap query impact` and `sdmap query path` name each method by its own class,
   with the package where another class of the map has the same name:
   `shop.Order.pay` instead of `Order.pay`. The JSON answers are unchanged.

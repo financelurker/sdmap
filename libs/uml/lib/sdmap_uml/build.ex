@@ -116,7 +116,7 @@ defmodule SdmapUml.Build do
 
   alias SdmapReach.CallTargets
   alias SdmapSdk.ClassName
-  alias SdmapUml.{Edge, Member, Node}
+  alias SdmapUml.{Edge, Member, Names, Node}
 
   @link_labels %{
     "calls" => "call",
@@ -214,6 +214,26 @@ defmodule SdmapUml.Build do
     |> Enum.map(&add_edges(&1, owners, listened, relations, types))
     |> Enum.map(&with_layers/1)
     |> Enum.map(&with_users(&1, entry_users))
+    |> Enum.map(&told_apart(&1, by_id))
+  end
+
+  # Classes and components of the same name in one diagram get as much of
+  # their whole name as tells them apart.
+  defp told_apart(%Node{children: []} = node, _by_id), do: node
+
+  defp told_apart(node, by_id) do
+    names = fn child ->
+      case by_id[child.element] do
+        %{type: type} = e when type in ["unit", "component"] ->
+          [child.name | tl(Names.of_class(e))]
+
+        _ ->
+          [child.name]
+      end
+    end
+
+    children = Names.apart(node.children, names, &%{&1 | name: &2})
+    %{node | children: Enum.map(children, &told_apart(&1, by_id))}
   end
 
   ## Roots

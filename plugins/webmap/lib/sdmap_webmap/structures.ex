@@ -26,7 +26,9 @@ defmodule SdmapWebmap.Structures do
   text with visibility, `number` that of the box's element, or `nil`, and
   `lines` what it refers to, as `[class]` for its super class and
   `[class, member, label]` for an association, with the number of the class
-  and the index of the member.
+  and the index of the member. Behind them comes the whole name if other
+  classes of the map have its name, too: the page tells those of one diagram
+  apart by it.
 
   The lines of a data model are `[from, to, kind, member, label]` with
   the indices of the boxes, and a 1 at the end if the line points the other
@@ -47,14 +49,16 @@ defmodule SdmapWebmap.Structures do
   @typedoc """
   What the diagrams read: the resolver with the parts of all classes, the
   classes that each of them refers to (`refs/1`), the
-  data models, the elements by id, and the numbers of the elements shown.
+  data models, the elements by id, the numbers of the elements shown, and the
+  names that several classes have.
   """
   @type env :: %{
           resolve: Structure.resolver(),
           refs: %{String.t() => [String.t()]},
           data_models: DataModel.index(),
           by_id: %{String.t() => SdmapSdk.Element.t()},
-          numbers: %{String.t() => non_neg_integer()}
+          numbers: %{String.t() => non_neg_integer()},
+          namesakes: MapSet.t(String.t())
         }
 
   @typedoc """
@@ -142,7 +146,8 @@ defmodule SdmapWebmap.Structures do
       end
 
     members = Enum.map(node.members, &Structure.member_text/1)
-    [node.stereotype, node.name, members, node.element && env.numbers[node.element], lines]
+    box = [node.stereotype, node.name, members, node.element && env.numbers[node.element], lines]
+    if node.whole && node.name in env.namesakes, do: box ++ [node.whole], else: box
   end
 
   defp edge(e, from, index) do
@@ -241,9 +246,10 @@ defmodule SdmapWebmap.Structures do
   end
 
   # No diagram shows a class without a number, so none has the line to it.
-  defp numbered([stereotype, name, members, number, lines], numbers) when is_list(members) do
+  defp numbered([stereotype, name, members, number, lines | whole], numbers)
+       when is_list(members) do
     lines = for [{:class, id} | rest] <- lines, n = numbers[id], do: [n | rest]
-    [stereotype, name, members, number, lines]
+    [stereotype, name, members, number, lines | whole]
   end
 
   defp numbered([title, root], numbers), do: [title, numbered(root, numbers)]

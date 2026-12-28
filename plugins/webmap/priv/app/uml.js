@@ -1113,7 +1113,7 @@
   var FLOW_NAME_COLS = 24;
   var FLOW_MIN_COLS = 12;
   // Names of elements from the files loaded, for the flows (by number).
-  var knownNames = {};
+  var knownNames = {}, knownKeys = {};
   var flowCache = {};
   // The calls of methods whose diagram is not loaded, and the methods
   // whose calls are being fetched.
@@ -1127,6 +1127,17 @@
     if (has(knownNames[n])) return knownNames[n];
     if (searchIndex && searchIndex.entries[n]) return searchIndex.entries[n][0];
     return null;
+  }
+
+  // What each of the lanes `lanes` is called: classes and beans of the same
+  // name are told apart.
+  function laneNames(lanes) {
+    var short = window.SDMAP_LIST.short, names = {}, called = window.SDMAP_LIST.naming(lanes, function (n) {
+      var e = elementOf(n), name = nameFor(n) || "…", key = e ? e.key : knownKeys[n];
+      return key ? [name].concat(short(key).endsWith(name) ? [short(key)] : [], key) : [name];
+    });
+    lanes.forEach(function (n) { names[n] = called(n); });
+    return names;
   }
 
   // How a flow names a method: as the code reads it (with parameter
@@ -1396,7 +1407,7 @@
     });
     // A full flow has no steps for the frames that come after it.
     spans = spans.filter(function (sp) { return sp.b >= sp.a; });
-    return { lanes: lanes, steps: steps, more: more, complete: complete, spans: spans, missing: missing };
+    return { lanes: lanes, names: laneNames(lanes), steps: steps, more: more, complete: complete, spans: spans, missing: missing };
   }
 
   // The frames of cross-cutting behaviour (see SdmapWebmap.Activity.Aspects)
@@ -1438,21 +1449,21 @@
   function flowSize(m) {
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
     var cols = FLOW_MIN_COLS;
-    m.lanes.forEach(function (l) { cols = Math.max(cols, Math.min(FLOW_NAME_COLS, (nameFor(l) || "").length + 2)); });
+    m.lanes.forEach(function (l) { cols = Math.max(cols, Math.min(FLOW_NAME_COLS, m.names[l].length + 2)); });
     var lw = cols * cw + 2 * p;
     var sections = Math.max(1, Math.ceil(m.steps.length / FLOW_SECTION));
     var rows = Math.min(m.steps.length, FLOW_SECTION) + (m.more ? 1 : 0);
     var title = sections > 1 ? lh : 0;
     // Heads are as high as the longest name needs (see wrap).
     var headLines = 1;
-    m.lanes.forEach(function (l) { headLines = Math.max(headLines, wrap(nameFor(l) || "…", headCols(lw)).length); });
+    m.lanes.forEach(function (l) { headLines = Math.max(headLines, wrap(m.names[l], headCols(lw)).length); });
     var head = headLines * lh + 2 * p;
     var laneW = (m.lanes.length + 1) * lw;
     var gap = lw / 2;
     // Rows are as high as the longest name of a ref frame needs.
     var refLines = 1;
     m.steps.forEach(function (st) {
-      if (st.kind === "ref") refLines = Math.max(refLines, wrap(refLabel(st, m.lanes[0]), refCols(laneW, lw)).length);
+      if (st.kind === "ref") refLines = Math.max(refLines, wrap(refLabel(st, m.lanes[0], m.names), refCols(laneW, lw)).length);
     });
     var row = (refLines + 1) * lh;
     // The frames of cross-cutting behaviour (see SdmapWebmap.Activity.Aspects)
@@ -1490,7 +1501,7 @@
     if (!m.steps.length) h = title + head + lh + row;
     var stride = laneW + 2 * edge + gap;
     return {
-      lw: lw, title: title, head: head, row: row, sections: sections, laneW: laneW, gap: gap,
+      names: m.names, lw: lw, title: title, head: head, row: row, sections: sections, laneW: laneW, gap: gap,
       edge: edge, stride: stride, ys: ys, bands: bands, after: after,
       w: sections * stride - gap,
       h: h
@@ -1516,7 +1527,6 @@
     var visible = function (ux, uy, uw, uh) { return D.visible(wx + ux * k, wy + uy * k, uw * k, uh * k, view); };
     var names = [null].concat(m.lanes);
     var cx = function (i, ox) { return ox + (i + 0.5) * z.lw; };
-    var labelOf = function (n) { return nameFor(n) || "…"; };
     m.missing.forEach(fetchFlowCalls);
     for (var s = 0; s < z.sections; s++) {
       var ox = s * z.stride + z.edge;
@@ -1534,7 +1544,7 @@
         D.rect(g, c - z.lw / 2 + p, top, z.lw - 2 * p, z.head - p, { "class": "flow-head" + mark(head) }).__pick = head;
         D.poly("line", g, [c, top + z.head - p, c, z.h], { "class": "lifeline" + mark(head) }).__pick = head;
         if (showText) {
-          var names = wrap(l === null ? "Caller" : labelOf(l), headCols(z.lw));
+          var names = wrap(l === null ? "Caller" : m.names[l], headCols(z.lw));
           names.forEach(function (name, q) {
             D.text({ x: c, y: top + (z.head - p + f * 0.7) / 2 + (q - (names.length - 1) / 2) * lh, "class": "line flow-head-text", "text-anchor": "middle" }, g,
               name, headCols(z.lw)).__pick = head;
@@ -1664,9 +1674,9 @@
   }
 
   // The name of a ref frame: the method, after its bean unless that is the
-  // flow's own (`own`).
-  function refLabel(st, own) {
-    return (st.to === own ? "" : (nameFor(st.to) || "…") + ".") + (labelFor(st.method) || "…") + (st.mark || "");
+  // flow's own (`own`); `names` are those of the lanes (see laneNames).
+  function refLabel(st, own, names) {
+    return (st.to === own ? "" : names[st.to] + ".") + (labelFor(st.method) || "…") + (st.mark || "");
   }
 
   // How many characters of its name fit in a line of a ref frame: two
@@ -1694,7 +1704,7 @@
     D.curve(g, "M" + x + "," + top + "h" + tag + "v" + (lh * 0.6) + "l-" + (p / 2) + "," + (p / 2) + "h-" + (tag - p / 2) + "z", [x, top, tag, lh * 0.6 + p / 2], { "class": "flow-ref-tag" }).__pick = call;
     // The name takes up to two thirds of the frame, in as many lines as it
     // needs (see wrap and flowSize); the nested flow the rest.
-    var lines = wrap(refLabel(st, names[1]), refCols(z.laneW, z.lw));
+    var lines = wrap(refLabel(st, names[1], z.names), refCols(z.laneW, z.lw));
     var cols = lines.reduce(function (n, l) { return Math.max(n, l.length); }, 0);
     if (showText) {
       var rt = D.label(g, { x: x + p / 2, y: top + f * 0.8, "class": "line flow-ref-tag-text" });
@@ -5805,6 +5815,7 @@
     if (!diagrams[h]) diagramCount++;
     diagrams[h] = { data: d, used: frame };
     if (d.names) for (var k in d.names) knownNames[k] = d.names[k];
+    if (d.keys) for (var n in d.keys) knownKeys[n] = d.keys[n];
     flowVersion++; flowCache = {};
     evict();
     if (keep()) renderPanel();

@@ -41,6 +41,39 @@ defmodule SdmapUml.Names do
     end
   end
 
+  @doc """
+  The `items`, those that share their first name with another one renamed
+  (`rename`) to what they are called among all of them (see `naming/2`).
+
+      iex> SdmapUml.Names.apart([{"Tax", "a.Tax"}, {"Tax", "b.Tax"}, {"Fee", "b.Fee"}],
+      ...>   &Tuple.to_list/1, fn item, name -> put_elem(item, 0, name) end)
+      [{"a.Tax", "a.Tax"}, {"b.Tax", "b.Tax"}, {"Fee", "b.Fee"}]
+  """
+  @spec apart([item], (item -> [String.t(), ...]), (item, String.t() -> item)) :: [item]
+        when item: term()
+  def apart(items, names, rename) do
+    count = Enum.frequencies_by(items, &hd(names.(&1)))
+    shared? = &(count[hd(names.(&1))] > 1)
+
+    if map_size(count) == length(items) do
+      items
+    else
+      name = naming(items, names)
+      Enum.map(items, &if(shared?.(&1), do: rename.(&1, name.(&1)), else: &1))
+    end
+  end
+
+  @doc """
+  The names of a class or component for `naming/2`: `Line`, `Order$Line`,
+  `shop.Order$Line` and, for the same class of two artifacts, with its source.
+  """
+  @spec of_class(SdmapSdk.Element.t()) :: [String.t(), ...]
+  def of_class(class) do
+    short = class.key |> String.split(".") |> List.last()
+    nested = if String.ends_with?(short, class.name), do: [short], else: []
+    [class.name | nested] ++ [class.key, "#{class.source}: #{class.key}"]
+  end
+
   # A name without its parameters.
   defp bare("(" <> _ = name), do: name
   defp bare(name), do: name |> String.split("(", parts: 2) |> hd()

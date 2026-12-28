@@ -62,7 +62,8 @@ defmodule SdmapWebmap.StructuresTest do
       refs: Structures.refs(parts),
       data_models: %{DataModel.index(elements, links) | resolve: resolve},
       by_id: Map.new(elements, &{&1.id, &1}),
-      numbers: elements |> Enum.with_index() |> Map.new(fn {e, i} -> {e.id, i} end)
+      numbers: elements |> Enum.with_index() |> Map.new(fn {e, i} -> {e.id, i} end),
+      namesakes: MapSet.new(["Twin"])
     }
   end
 
@@ -166,6 +167,14 @@ defmodule SdmapWebmap.StructuresTest do
 
     assert structures[1] == ["Cart", 1]
     assert %{1 => [_, "Cart", ["~lines: Line"], 1, [[2 | _]]], 2 => [_, "Line", [], 2, []]} = pool
+  end
+
+  test "a box has its whole name where other classes have its name, too" do
+    twin = class("Twin", [])
+    env = env([class("Use", [{"twin", "Twin"}]), twin], [])
+    {_structures, pool, _files} = written(["Use"], env)
+
+    assert %{1 => [_, "Twin", [], 1, [], "Twin"], 2 => [_, "Use", _, 0, _]} = pool
   end
 
   test "a data model names its lines; a projection and a table that is not shown have their own boxes" do

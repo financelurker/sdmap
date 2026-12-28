@@ -196,7 +196,8 @@ defmodule SdmapWebmap.Uml do
       refs: refs,
       data_models: data_models,
       by_id: by_id,
-      numbers: numbers
+      numbers: numbers,
+      namesakes: namesakes(full_elements)
     }
 
     structures = numbers |> structure_keys(boxes) |> structures([], env, input.shared)
@@ -256,7 +257,8 @@ defmodule SdmapWebmap.Uml do
       proceeds: proceeds,
       beans: beans,
       intercepting: intercepting(full_links, by_id, numbers, beans, calls),
-      requests: requests
+      requests: requests,
+      namesakes: env.namesakes
     }
 
     {flows, classes, across} = flows(boxes, ctx, beans, full_links, input.shared)
@@ -618,7 +620,8 @@ defmodule SdmapWebmap.Uml do
       offered: Activity.offered(full_links, ctx.by_id),
       aspects: ctx.aspects,
       requests: ctx.requests,
-      anonymous: Activity.anonymous_classes(by_key)
+      anonymous: Activity.anonymous_classes(by_key),
+      namesakes: ctx.namesakes
     }
 
     with_activities =
@@ -686,7 +689,7 @@ defmodule SdmapWebmap.Uml do
   # of the memory until all are there.
   defp written(%{} = activity) do
     named = activity |> structure_keys_in(MapSet.new()) |> MapSet.to_list()
-    {CanonicalJson.encode!(activity), named}
+    {activity |> CanonicalJson.encode!() |> Activity.told_apart(), named}
   end
 
   defp written({placed, reached}),
@@ -1775,7 +1778,7 @@ defmodule SdmapWebmap.Uml do
       "elements" => elements,
       "children_mermaid" => leaf_mermaid(box.children, ctx)
     }
-    |> with_names(names(box.children, elements, ctx))
+    |> with_names(names(box.children, elements, ctx), ctx)
   end
 
   # The names of the elements that the flows of the behaviours in these
@@ -1858,8 +1861,17 @@ defmodule SdmapWebmap.Uml do
     helpers(next, own, items, ctx, Enum.into(next, seen), [next | found])
   end
 
-  defp with_names(json, names) when names == %{}, do: json
-  defp with_names(json, names), do: Map.put(json, "names", names)
+  defp with_names(json, names, _ctx) when names == %{}, do: json
+
+  # With the keys of those that others of the map share their name with.
+  defp with_names(json, names, ctx) do
+    keys =
+      for {n, name} <- names, name in ctx.namesakes, into: %{} do
+        {n, ctx.by_id[ctx.ids[String.to_integer(n)]].key}
+      end
+
+    json |> Map.put("names", names) |> put_if("keys", keys, keys != %{})
+  end
 
   # Mermaid text of class-like boxes without an inner diagram of their own.
   defp leaf_mermaid(boxes, ctx) do
@@ -2132,6 +2144,16 @@ defmodule SdmapWebmap.Uml do
     for id <- ids, n = ctx.numbers[id], n != nil, into: %{} do
       {Integer.to_string(n), element_json(id, n, ctx)}
     end
+  end
+
+  # The names that several classes, several data types or several components have.
+  defp namesakes(elements) do
+    names =
+      for %{type: type} = e when type in ["unit", "data_type", "component"] <- elements,
+          name <- Enum.uniq([e.name, SdmapUml.Build.simple_type(e.key)]),
+          do: {type, name}
+
+    for {{_type, name}, n} when n > 1 <- Enum.frequencies(names), into: MapSet.new(), do: name
   end
 
   defp element_json(id, n, ctx) do

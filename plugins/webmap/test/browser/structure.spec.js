@@ -15,6 +15,7 @@ const golden = path.join(__dirname, "golden", "structures.json");
 const mapsDir = process.env.SDMAP_BROWSER_MAPS;
 
 global.window = {};
+require("../../priv/app/uml-list.js");
 require("../../priv/app/uml-structure.js");
 const layout = window.SDMAP_STRUCTURES.layouts();
 
@@ -56,6 +57,15 @@ test("puts a structure together from its numbers and the classes", () => {
     title: "t", more: 0, hidden: 0, tables: 0, ...model,
     boxes: [[null, "B", [], [0], null, [[0, 70]]], ["entity", "A", ["-b: B", "-c: C"], [], 70, []]]
   });
+});
+
+test("classes of the same name in one diagram are told apart by their package", () => {
+  const { whole } = window.SDMAP_STRUCTURES;
+  const classes = { 1: [null, "Tax", [], 1, [], "a.Tax"], 2: [null, "Tax", [], 2, [], "b.Tax"] };
+  const names = (...boxes) => whole(["m", 0, boxes], classes).boxes.map((b) => b[1]);
+  const root = [null, "Fee", ["-x: Tax", "-y: Tax"], 3, [[1, 0, "x"], [2, 1, "y"]]];
+  expect(names(root, 1, 2)).toEqual(["Fee", "a.Tax", "b.Tax"]);
+  expect(names(root, 1)).toEqual(["Fee", "Tax"]);
 });
 
 test("finds the classes of a structure and where one is used as the build does", () => {

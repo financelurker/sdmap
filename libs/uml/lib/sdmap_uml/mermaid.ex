@@ -29,7 +29,7 @@ defmodule SdmapUml.Mermaid do
   replacement character. Mermaid ids are generated (`n0`, `n1`, …).
   """
 
-  alias SdmapUml.{Edge, Member, Node}
+  alias SdmapUml.{Edge, Member, Names, Node}
 
   @type diagram_type :: :class_diagram | :flowchart
 
@@ -304,8 +304,12 @@ defmodule SdmapUml.Mermaid do
   out, and the last ones if the text were longer than `max_text/0`.
   """
   @spec structure(SdmapUml.Structure.t()) :: String.t()
-  def structure(%SdmapUml.Structure{} = structure),
-    do: structure(structure, length(structure.nodes), 0)
+  def structure(%SdmapUml.Structure{nodes: nodes} = structure) do
+    nodes =
+      Names.apart(nodes, &[&1.name | List.wrap(&1.whole)], fn n, name -> %{n | name: name} end)
+
+    structure(%{structure | nodes: nodes}, length(nodes), 0)
+  end
 
   defp structure(structure, count, cut) do
     text = structure_text(structure, cut)

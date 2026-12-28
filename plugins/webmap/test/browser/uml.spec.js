@@ -14,6 +14,7 @@
 //   * aspects: frames of cross-cutting behaviour in activities and sequences
 //   * parallel: a sequence with code that runs in parallel
 //   * frames: calls of each kind that an aspect intercepts
+//   * namesakes: classes of the same name in one diagram
 //   * creations: an object created by a builder, as a block in the activity
 //   * plain-java: the activity of a method of a class, without beans
 //   * across-shop: flows that go on into the activities of other maps
@@ -36,6 +37,9 @@ const maps = fs
   .sort();
 
 if (maps.length === 0) throw new Error("no maps in " + mapsDir);
+
+// Lines of text joined back into one, each broken where it was wrapped.
+const joined = (list) => list.join("");
 
 // The limits the large map must stay under (see uml.js).
 const MAX_DIAGRAMS = 200;
@@ -1818,9 +1822,6 @@ test.describe("many classes", () => {
 test.describe("long names", () => {
   test.skip(!maps.includes("long-names"), "no long-names map");
 
-  // Lines of text joined back into one, each broken where it was wrapped.
-  const joined = (list) => list.join("");
-
   test("shows long names in activities in full, in more lines", async ({ page }) => {
     const errors = await open(page, "long-names");
     expect(await flyTo(page, await numberOf(page, "registerOwnerWithPets()"))).toBe(true);
@@ -2429,6 +2430,36 @@ test.describe("hostile", () => {
     // Only the page's own scripts: those in assets/, and the map's
     // uml/map.js.
     expect(await page.evaluate(() => document.querySelectorAll("script").length)).toBeLessThanOrEqual(6);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("classes of the same name", () => {
+  test.skip(!maps.includes("namesakes"), "no namesakes map");
+
+  test("are told apart in an activity", async ({ page }) => {
+    const errors = await open(page, "namesakes");
+    expect(await flyTo(page, await numberOf(page, "move()"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.selected) > g.activity";
+    await zoomToNode(page, box + " > rect.act-node.kind-action");
+    await expectClean(page, "activity of move()");
+    const words = joined(await texts(page, box + " > text"));
+    expect(words).toContain("com.clinic.store.Stock.take()");
+    expect(words).toContain("com.clinic.web.Stock.take()");
+    expect(errors).toEqual([]);
+  });
+
+  test("are told apart in a sequence, also in its refs", async ({ page }) => {
+    const errors = await open(page, "namesakes");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    expect(await flyTo(page, await numberOf(page, "move()"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.selected) > g.flow";
+    for (let i = 0; i < 4 && (await page.locator(box + " > text.flow-head-text").count()) === 0; i++) await zoomIn(page, 2);
+    await zoomToNode(page, box + " > rect.flow-ref");
+    await expectClean(page, "sequence of move()");
+    expect(joined(await texts(page, box + " > text.flow-head-text"))).toBe("CallerOrderscom.clinic.store.Stockcom.clinic.web.Stock");
+    expect(joined(await texts(page, box + " > text.flow-ref-text"))).toBe("com.clinic.store.Stock.take()com.clinic.web.Stock.take()");
+    await shot(page, "namesakes", "sequence");
     expect(errors).toEqual([]);
   });
 });
