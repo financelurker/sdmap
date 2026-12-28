@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapCore.Query.impact/4` gives `lifecycle`: what the entries do to a
+  dataset, or what an entry runs after.
 - A build says on each dataset which entries of the application create, read,
   update or delete its records, from which value to which they take a field
   such as a status, and which value they need before (`usage` and

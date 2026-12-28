@@ -327,7 +327,16 @@ the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
   screen and the fields they name (`shown by «field» Last Name (screen
   Find owners), edits lastName`). It follows `maps` from a table to its classes and
   `copies` and `derives` to the classes whose values reach them, such as
-  a form object.
+  a form object. For a table, `accesses` says what each entry does to a
+  record (`create or update: «http» POST /orders/{id}`), and `values of
+  status` from which value to which it takes a field that holds one of a
+  list of values (`NEW → PAID: «http» POST /orders/{id}/pay`), or which it
+  needs. For an entry, `runs after` lists the data that it needs before it
+  can get to its end, with the entries that store it and what those need in
+  turn, up to 20 needs and 5 entries for each. A line says `(possible: …)`
+  with the reason where the map does not tell for sure, and `no save of
+  this value was found` where code sets a value that nothing stores. In
+  JSON: `lifecycle`.
 - `path FROM TO`: what lies between two elements (as for `impact`),
   such as a trigger and an effect that `impact` lists: the effects on the
   way, the decisions that `must be` a branch for the flow to reach `TO`

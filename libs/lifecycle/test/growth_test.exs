@@ -13,6 +13,7 @@ defmodule SdmapLifecycle.GrowthTest do
     Loose,
     Model,
     Plan,
+    Report,
     Saving,
     State,
     Table,
@@ -20,6 +21,7 @@ defmodule SdmapLifecycle.GrowthTest do
     Value
   }
 
+  alias SdmapSdk.{Element, Link}
   alias SdmapTest.CallCount
 
   @modules [SdmapLifecycle, CalleesFirst, Code, Loose, Model, Plan, Saving, State, Table, Value]
@@ -55,6 +57,50 @@ defmodule SdmapLifecycle.GrowthTest do
       end,
       [100, 200]
     )
+  end
+
+  test "a report on every element grows with the entries" do
+    [small, large] =
+      for n <- [100, 200] do
+        {elements, links} = entries(n)
+        by_id = Map.new(elements, &{&1.id, &1})
+
+        CallCount.total([Report], fn ->
+          access = Report.access(by_id, links)
+          Enum.each(elements, &Report.sections(&1, access))
+        end)
+      end
+
+    assert large / small < 2.5
+  end
+
+  # Entries that each take the status from NEW to PAID or back.
+  defp entries(n) do
+    [new, paid] = for name <- ["NEW", "PAID"], do: TestMap.constant(name)
+    code = Element.new("function", "app", "run", name: "run")
+    entries = for i <- 1..n, do: Element.new("operation", "app", "e#{i}", name: "e#{i}")
+
+    changes =
+      for {e, i} <- Enum.with_index(entries) do
+        {from, to} = if rem(i, 2) == 0, do: {new, paid}, else: {paid, new}
+        %{"entry" => e.id, "from" => from, "to" => to}
+      end
+
+    usage = %{
+      "accesses" => for(e <- entries, do: %{"entry" => e.id, "operations" => ["update"]}),
+      "fields" => [%{"field" => "status", "changes" => changes}]
+    }
+
+    orders =
+      Element.new("dataset", "app", "orders", name: "orders", attributes: %{"usage" => usage})
+
+    links =
+      for %{"entry" => entry, "from" => from} <- changes do
+        needs = [%{"dataset" => orders.id, "field" => "status", "in" => [from]}]
+        Link.new("exposes", code.id, entry, %{"runs_after" => needs})
+      end
+
+    {[orders, code | entries], links}
   end
 
   defp grows(program, sizes) do

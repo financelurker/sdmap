@@ -2535,10 +2535,29 @@
     if (!f) return '<h3>Data flow</h3><p class="hint">Loading…</p>';
     if (!searchIndex) { loadSearch(); return '<h3>Data flow</h3><p class="hint">Loading…</p>'; }
     var t = FLOW_TITLES[e.type] || ["Produced by", "Consumed by"];
-    var html = flowList(t[0], f, f.produced, "produced") + flowList(t[1], f, f.consumed, "consumed");
+    var html = lifecycleLists(f) + flowList(t[0], f, f.produced, "produced") + flowList(t[1], f, f.consumed, "consumed");
     html += usedIn(f);
     if (f.limit) html += '<p class="hint">Some entries are left out: only ' + f.limit.toLocaleString("en") + " are listed.</p>";
     return html;
+  }
+
+  // What the entries do to a dataset, or what an entry runs after (see
+  // SdmapLifecycle.Report): each line is [text, entry, notes, lines below].
+  function lifecycleLists(f) {
+    return f.lifecycle.map(function (s) {
+      return lists.list({
+        title: s[0], head: "lifecycle", items: s[1],
+        groups: [function (it) { return it[0]; }], text: lifecycleText, html: lifecycleLine,
+        below: function (it) { return it[3]; }
+      }) + (s[2] ? '<p class="hint">' + escapeHtml(s[2]) + "</p>" : "");
+    }).join("");
+  }
+
+  function lifecycleText(it) { return [it[0], it[1] ? it[1][1] : ""].concat(it[2], it[3].map(lifecycleText)).join(" "); }
+
+  function lifecycleLine(it) {
+    return escapeHtml(it[0]) + (it[0] && it[1] ? ": " : "") + (it[1] ? refLink(it[1]) : "") +
+      (it[2].length ? ' <span class="type">(' + escapeHtml(it[2].join("; ")) + ")</span>" : "");
   }
 
   // Producers or consumers: each entry, how it is linked (a read also how

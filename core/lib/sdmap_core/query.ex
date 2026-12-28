@@ -459,6 +459,8 @@ defmodule SdmapCore.Query do
   the way such an effect is made too. Both cover the whole map, without
   a depth; `cut` is `true` if a search stopped at its bound. On a list of
   elements, the query indexes them first, so both give the same result.
+  `lifecycle`: what the entries do to a dataset, or what an entry runs
+  after, in words (`SdmapLifecycle.Report.sections/2`).
 
   The element is a method or a contract, or stands for several (`starts`):
   a class for its methods, a component for the methods of the class it
@@ -475,6 +477,7 @@ defmodule SdmapCore.Query do
              downstream: [Impact.effect()],
              repeated: [Impact.repeated()],
              information: [Information.entry()],
+             lifecycle: [SdmapLifecycle.Report.section()],
              cut: boolean()
            }}
           | {:error, flow_error()}
@@ -508,9 +511,20 @@ defmodule SdmapCore.Query do
          downstream: down.effects,
          repeated: down.repeated,
          information: information,
+         lifecycle: SdmapLifecycle.Report.sections(element, report_access(brief)),
          cut: down.cut
        }}
     end
+  end
+
+  defp report_access(index) do
+    element = &Index.element(index, &1)
+
+    %{
+      element: element,
+      incoming: &Index.links(index, :in, &1),
+      bringing: &SdmapLifecycle.Report.bringing(&1, element)
+    }
   end
 
   @typedoc """

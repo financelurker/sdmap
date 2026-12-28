@@ -33,6 +33,12 @@ Where that is not possible, the results say less instead of something wrong:
 | An access without `operations` | that the entry writes, not what |
 | More than 32 values of a field, or 32 fields or 256 accesses in one function | the same, with the reason `size` |
 
+## In words
+
+`SdmapLifecycle.Report.sections/2` turns `usage` and `runs_after` into the
+sections that `sdmap query impact`, the web map and the Mermaid output show:
+`accesses` and `values of <field>` for a dataset, `runs after` for an entry.
+
 ## Growth
 
 The work grows with the code that the entries lead to and with its calls. A

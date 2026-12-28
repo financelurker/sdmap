@@ -6,7 +6,7 @@ defmodule SdmapCli.Query.Impact do
   The answers of `sdmap query impact` and `sdmap query path` as text and as
   JSON (see `SdmapCore.Query.impact/4` and `SdmapCore.Query.path/5`).
 
-  `impact` gives Markdown in up to four sections, each only if it has
+  `impact` gives Markdown in sections, each only if it has
   items: the `element`; what it is `triggered by`, the entries of the
   map; its `effects`, an effect that lies behind a request, a message or
   written data indented under the effect that leads there, and one that
@@ -14,7 +14,9 @@ defmodule SdmapCli.Query.Impact do
   right behind such an effect makes it too; and, for a
   class, a data type or a table, where it is `shown to users`: the
   interactions that carry it and the parts of the user interface that
-  present it, with the fields they name. Technologies and kinds stand as
+  present it, with the fields they name. Then come the sections of
+  `SdmapLifecycle.Report`: what the entries do to the records of a dataset,
+  or what an entry runs after. Technologies and kinds stand as
   stereotypes (`«sql»`). With `--details`, each item adds the methods it
   comes through (`via`), its id (the first 8 digits) and its key, in
   double quotes, so that they can be copied into other queries.
@@ -35,6 +37,7 @@ defmodule SdmapCli.Query.Impact do
 
   alias SdmapCli.Query
   alias SdmapCore.Query.Flow
+  alias SdmapLifecycle.Report
   alias SdmapReach.Concurrent
   alias SdmapSdk.Element
 
@@ -47,8 +50,9 @@ defmodule SdmapCli.Query.Impact do
 
   @doc """
   The text of an answer of `impact`, as Markdown: the sections
-  `element`, `triggered by`, `effects` and, for data, `shown to users`,
-  each only if it has items, cut to `limit` items each. An effect that
+  `element`, `triggered by`, `effects`, for data `shown to users`, and
+  those of `SdmapLifecycle.Report`, each only if it has items, cut to
+  `limit` items each. An effect that
   lies behind a request, a message or written data stands, indented,
   under the effect that leads there; where the code right behind another
   one makes it too, a line names it there (`repeated`). With `details`
@@ -71,11 +75,19 @@ defmodule SdmapCli.Query.Impact do
       {"triggered by", trigger_lines(result, limit, st)},
       {"effects", effect_lines(result, limit, st)},
       {"shown to users", shown_lines(result, limit, st)}
+      | for(s <- Map.get(result, :lifecycle, []), do: {s.title, lifecycle_lines(s, limit, st)})
     ]
     |> Enum.reject(fn {_heading, lines} -> lines == [] end)
     |> Enum.map(fn {heading, lines} -> [paint(st, :section, "## " <> heading), "" | lines] end)
     |> Enum.intersperse([""])
     |> List.flatten()
+  end
+
+  defp lifecycle_lines(section, limit, st) do
+    entry = &"«#{stereotype(&1)}» #{display(&1)}"
+    lines = section.items |> Enum.take(limit) |> Report.lines(&Query.text/1, entry)
+    note = if section.note, do: [paint(st, :dim, "# " <> section.note)], else: []
+    lines ++ more_line(length(section.items), limit, "- ") ++ note
   end
 
   defp element_lines(element, st) do
@@ -817,6 +829,7 @@ defmodule SdmapCli.Query.Impact do
     repeated = Map.get(result, :repeated, [])
 
     entries = Map.get(result, :information, [])
+    lifecycle = Map.get(result, :lifecycle, [])
 
     information =
       for i <- Enum.take(entries, limit) do
@@ -836,9 +849,25 @@ defmodule SdmapCli.Query.Impact do
       "repeated" => repeated |> Enum.take(limit) |> Enum.map(effect),
       "cut" => Map.get(result, :cut, false),
       "information" => information,
+      "lifecycle" => Enum.map(lifecycle, &section_json(&1, limit)),
       "truncated" =>
-        result.upstream.total > limit or length(result.downstream) > limit or
-          length(entries) > limit or length(repeated) > limit
+        result.upstream.total > limit or
+          [result.downstream, entries, repeated | Enum.map(lifecycle, & &1.items)]
+          |> Enum.any?(&(length(&1) > limit))
+    }
+  end
+
+  defp section_json(section, limit) do
+    items = section.items |> Enum.take(limit) |> Enum.map(&report_json/1)
+    %{"title" => section.title, "items" => items, "note" => section.note}
+  end
+
+  defp report_json(item) do
+    %{
+      "text" => item.text,
+      "entry" => item.entry && summary(item.entry),
+      "notes" => item.notes,
+      "items" => Enum.map(item.items, &report_json/1)
     }
   end
 

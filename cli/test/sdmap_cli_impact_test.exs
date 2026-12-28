@@ -6,6 +6,9 @@ defmodule SdmapCliImpactTest do
 
   import ExUnit.CaptureIO
 
+  alias SdmapCli.Query.Impact
+  alias SdmapSdk.{Element, Link}
+
   # An order flow: POST /orders and the Kafka topic cart.checked-out start
   # OrderService.place, which reads customers, may reject the order,
   # reserves each item in a loop, requests a payment, throws if it fails,
@@ -95,6 +98,55 @@ defmodule SdmapCliImpactTest do
 
       assert shown |> List.flatten() |> length() >= unquote(least)
     end
+  end
+
+  test "impact says what entries do to a table, and what an entry runs after" do
+    [new, paid] = for name <- ["NEW", "PAID"], do: %{"static" => "x.Status##{name}"}
+    http = %{"contract" => %{"technology" => "http"}}
+    entry = &Element.new("operation", "app", &1, name: &1, attributes: http)
+    [post, pay] = [entry.("POST /orders"), entry.("POST /pay")]
+    code = Element.new("function", "app", "x.App#run()", name: "run()")
+    does = &%{"entry" => &1.id, "operations" => [&2]}
+
+    changes = [
+      %{"entry" => post.id, "from" => %{"absent" => true}, "to" => new},
+      %{"entry" => pay.id, "from" => new, "to" => paid}
+    ]
+
+    usage = %{
+      "accesses" => [does.(post, "create"), does.(pay, "read"), does.(pay, "update")],
+      "fields" => [%{"field" => "status", "changes" => changes}]
+    }
+
+    orders =
+      Element.new("dataset", "app", "orders", name: "orders", attributes: %{"usage" => usage})
+
+    needs = [%{"dataset" => orders.id, "field" => "status", "in" => [new]}]
+    links = [Link.new("exposes", code.id, pay.id, %{"runs_after" => needs})]
+
+    text = fn ref, limit ->
+      {:ok, result} = SdmapCore.Query.impact([post, pay, code, orders], links, ref, [])
+      Impact.impact_text(result, & &1.name, limit)
+    end
+
+    assert Enum.drop(text.("orders", 2), 4) == [
+             "",
+             "## accesses",
+             "",
+             "- create: «http» POST /orders",
+             "- update: «http» POST /pay",
+             "- … 1 more; raise --limit for more",
+             "",
+             "## values of status",
+             "",
+             "- (new) → NEW: «http» POST /orders",
+             "- NEW → PAID: «http» POST /pay"
+           ]
+
+    assert ["## runs after", "", need, "# the data that has to be there first" <> _] =
+             Enum.take(text.("POST /pay", 50), -4)
+
+    assert need == "- orders.status = NEW: «http» POST /orders"
   end
 
   defp query(args, config), do: run(["query" | args] ++ ["--config", config])
