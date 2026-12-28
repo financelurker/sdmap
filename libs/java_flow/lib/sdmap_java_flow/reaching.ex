@@ -175,7 +175,7 @@ defmodule SdmapJavaFlow.Reaching do
   end
 
   defp called(ctx, n, what, known) do
-    case runs(ctx, n) do
+    case Types.runs(ctx.types, ctx.java, n["method"], n["dispatch"]) do
       [] ->
         {:possible, known}
 
@@ -187,23 +187,6 @@ defmodule SdmapJavaFlow.Reaching do
           _ -> {:possible, known}
         end
     end
-  end
-
-  # The methods with code that a call may run.
-  defp runs(ctx, %{"method" => key} = n) do
-    [class, signature] = String.split(key, "#", parts: 2)
-
-    below =
-      case n["dispatch"] && Types.get(ctx.types, class) do
-        %{subtypes: [_ | _] = names} -> names
-        _ -> []
-      end
-
-    for name <- [class | below],
-        %Element{attributes: %{"control_flow" => _}} = m <- [
-          Classes.method(ctx.java, name <> "#" <> signature)
-        ],
-        do: m
   end
 
   # How surely the calls `uses` run the lambda of node `i`.

@@ -154,9 +154,13 @@ defmodule SdmapCli.Growth.Apps do
     end)
   end
 
-  # Services that inherit their methods from a generic one, behind interfaces.
+  # Services that inherit their methods from a generic one, behind interfaces,
+  # and change what they load, and what it leads to, without a save.
   defp sources(:generic, n) do
     [
+      {"app.Main",
+       "@#{@spring}.boot.autoconfigure.SpringBootApplication " <>
+         "@#{@spring}.transaction.annotation.EnableTransactionManagement public class Main { }"},
       {"app.Base",
        ~s"""
        public abstract class Base<E> {
@@ -174,7 +178,8 @@ defmodule SdmapCli.Growth.Apps do
           [
             {"app.E#{i}",
              "import jakarta.persistence.*; @Entity @Table(name = \"t#{i}\") " <>
-               "public class E#{i} { @Id Long id; }"},
+               "public class E#{i} { @Id Long id; String status; @ManyToOne E#{other(i)} other; " <>
+               "void setStatus(String s) { status = s; if (s == null) other.setStatus(id + s); } }"},
             {"app.R#{i}",
              "public interface R#{i} extends " <>
                "#{@spring}.data.jpa.repository.JpaRepository<E#{i}, Long> {}"},
@@ -183,7 +188,9 @@ defmodule SdmapCli.Growth.Apps do
                "void maybe(E#{i} e); E#{i} byId(Long id); }"},
             {"app.S#{i}",
              "#{@service} public class S#{i} extends Base<E#{i}> implements P#{i} { " <>
-               "public S#{i}(R#{i} r) { super(r); } #{own} }"},
+               "public S#{i}(R#{i} r) { super(r); } #{own} " <>
+               "@#{@spring}.transaction.annotation.Transactional " <>
+               "public void close(Long id) { byId(id).setStatus(\"closed\"); } }"},
             {"app.C#{i}",
              ~s"""
              import #{@spring}.web.bind.annotation.*;
@@ -579,6 +586,7 @@ defmodule SdmapCli.Growth.Apps do
             {"#{@spring}.context.annotation", ~w(Configuration Bean Primary)},
             {"#{@spring}.boot.autoconfigure", ~w(SpringBootApplication)},
             {"#{@spring}.scheduling.annotation", ~w(Async EnableAsync)},
+            {"#{@spring}.transaction.annotation", ~w(Transactional EnableTransactionManagement)},
             {"#{@spring}.retry.annotation", ~w(Retryable Recover EnableRetry)},
             {"#{@spring}.validation.annotation", ~w(Validated)},
             {"#{@spring}.web.bind.annotation",

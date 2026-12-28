@@ -186,6 +186,7 @@ defmodule SdmapCli.Query.Impact do
     note =
       [
         if(e.possible, do: "possible"),
+        SdmapReach.deferred(e.link),
         if(not Map.get(e, :received, true), do: unreceived(e, st)),
         # Data shared between applications is not followed across maps.
         if(st.across && e.link.type == "writes", do: "other maps not checked"),
@@ -897,6 +898,7 @@ defmodule SdmapCli.Query.Impact do
         "through" => e.through && summary(e.through),
         "possible" => e.possible
       }
+      |> Map.merge(Map.take(e.link.attributes, ["deferred"]))
     end
 
     across = Map.get(result, :across)

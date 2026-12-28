@@ -46,6 +46,10 @@ method that the object gets into.
 method, still the one that the method got, or whether a node before or
 after it may change it.
 
+`SdmapJavaFlow.Changes` finds where methods change the fields of objects
+that a given kind of call returned, such as entities that JPA loaded: in the
+method itself and in each one that it hands the object to.
+
 `SdmapJavaFlow.Texts` follows texts in the same ways, such as a URL, a
 statement or a path, and puts together the parts that other methods
 decide. It reads them from the class files, since the map keeps no long

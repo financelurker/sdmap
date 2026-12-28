@@ -3,7 +3,12 @@
 
 package io.sdmap.cb;
 
-/** The application's start class. */
+import org.springframework.context.annotation.Configuration;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+
+/** The application's start class, with transactions. */
+@Configuration
+@EnableTransactionManagement
 public final class App {
     private App() {}
 

@@ -463,7 +463,9 @@ defmodule SdmapCli.Diagram.Abstract do
 
   defp stored(use, type, from, state) do
     {to, state} = contract_lifeline(state, use)
-    {[message(from, to, arrow(use), Map.get(@verbs, type, type))], state}
+    later = SdmapReach.deferred(use.link)
+    text = Map.get(@verbs, type, type) <> if later, do: " (#{later})", else: ""
+    {[message(from, to, arrow(use), text)], state}
   end
 
   # The method does not wait for a use in parallel.

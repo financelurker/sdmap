@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+
+- A `writes` link has `deferred: transaction` if the data is written when the
+  transaction ends, not where the code asks for it. The attribute is optional.
 - Contracts across maps: how a reader that has the maps of several
   applications continues a flow from the contracts that code of one map
   leaves through to the code of another map, for certain or possibly, and

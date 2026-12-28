@@ -1537,6 +1537,14 @@ not count. The `spring` analyzer sets it for the methods of generic DAOs and
 services, and for entities that a method hands on to the call of an
 `EntityManager`.
 
+A `writes` link has `deferred: transaction` if the data is not written where
+the code asks for it, at every place that the link stands for, but when the
+transaction ends: a persistence framework stores then what the code changed in
+objects that it had loaded. It writes earlier if something in the transaction
+needs the data before, such as a query of the same table, and not at all if the
+transaction is rolled back. The places of the link are those that change the
+object. Without the attribute, the map does not tell when the framework writes.
+
 A `requests` link has `synchronous: false` if the method goes on before
 the answer is there, at every call the link stands for: with an asynchronous
 stub of gRPC, or one that returns a future. What serves the request then

@@ -28,4 +28,8 @@ public class OrderLine {
     void priced() {
         price = 1;
     }
+
+    void setPrice(long price) {
+        this.price = price;
+    }
 }

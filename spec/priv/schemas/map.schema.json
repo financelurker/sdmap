@@ -993,6 +993,10 @@
           }
         },
         {
+          "if": {"properties": {"type": {"const": "writes"}}},
+          "then": {"properties": {"attributes": {"properties": {"deferred": {"const": "transaction"}}}}}
+        },
+        {
           "if": {"properties": {"type": {"const": "requests"}}},
           "then": {"properties": {"attributes": {"properties": {"synchronous": {"const": false}}}}}
         },

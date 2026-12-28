@@ -24,6 +24,7 @@ writes  dataset  sql io.sdmap:callbacks-app orders_aud   orders_AUD   301fc902a3
 $ sdmap query chain io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order; --view code
 calls         function   io.sdmap.cb.Order#<init>()V                      Order()               53110349e89f
   calls       function   io.sdmap.cb.Stamped#<init>()V                    Stamped()             b3c86156094a
+intercepts    component  aspect spring transaction                        Transactions          8bdfee477154  (invocation, around)
 calls         function   io.sdmap.cb.OrderRepository#save(Ljava/lang/Object;)Ljava/lang/Object;  save(Object)          eccbbaae40b3
   intercepts  function   io.sdmap.cb.OrderLine#priced()V                  priced()              94f7452bcca5  (invocation, before)
   writes      dataset    sql io.sdmap:callbacks-app order_lines           order_lines           7aafc0f01bd9  (ends the chain)
@@ -110,6 +111,8 @@ sequenceDiagram
   p0->>p1: place#40;#41;: Order
   p1->>p2: Order#40;#41;
   rect rgba(127, 127, 127, 0.12)
+  Note over p1,p6: «transaction» around #183; implicit
+  rect rgba(127, 127, 127, 0.12)
   Note over p1,p6: Callbacks #183; Order #183; persist, update #183; Spring Data auditing before #183; Hibernate Envers after_returning
   p1->>p3: check#40;order: Order#41;
   p1->>p3: mixed#40;order: Order#41;
@@ -122,6 +125,7 @@ sequenceDiagram
   end
   p1->>p7: stamp#40;entity: Object#41;
   p1->>p3: created#40;order: Order#41;
+  end
   end
 
 $ sdmap diagram sequence io.sdmap.cb.OrderService#closeAll()I --view code
@@ -155,3 +159,74 @@ sequenceDiagram
   alt OrderRepository.total()
   Note over p1: no implementation in the map
   end
+
+$ sdmap query chain io.sdmap.cb.ChangeService#branch(JZ)V
+reads   dataset  sql io.sdmap:callbacks-app orders      orders      d63b6e62ca4f  always               (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app orders      orders      d63b6e62ca4f  if paid              at the end of the transaction  then, after orders  (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app revinfo     REVINFO     78dbe1010829  (condition unknown)  (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app orders_aud  orders_AUD  301fc902a30c  always               (ends the chain)
+
+$ sdmap query chain io.sdmap.cb.ChangeService#branch(JZ)V --view code
+intercepts  component  aspect spring_data audit               Spring Data auditing  d8932c2eed8d  (invocation, before)
+intercepts  function   io.sdmap.cb.OrderListener#check(Lio/sdmap/cb/Order;)V  check(Order)          12c5c5d57286  (invocation, before)
+intercepts  function   io.sdmap.cb.OrderListener#mixed(Lio/sdmap/cb/Order;)V  mixed(Order)          b3f0ff619f45  (invocation, around)
+intercepts  function   io.sdmap.cb.Stamped#touch()V           touch()               1f9b4a7bac43  (invocation, before)
+writes      dataset    sql io.sdmap:callbacks-app orders      orders                d63b6e62ca4f  (at the end of the transaction)  (ends the chain)
+intercepts  component  aspect hibernate_envers audit          Hibernate Envers      2b4f1df61eab  (invocation, after_returning)
+  writes    dataset    sql io.sdmap:callbacks-app revinfo     REVINFO               78dbe1010829  (ends the chain)
+writes      dataset    sql io.sdmap:callbacks-app orders_aud  orders_AUD            301fc902a30c  (ends the chain)
+
+$ sdmap query impact io.sdmap.cb.ChangeService#detached(JZ)V
+## element
+
+- «method» ChangeService.detached
+- source: app
+
+## triggered by
+
+- «java» ChangeService.detached(long, boolean)
+
+## effects
+
+- read «sql» orders
+- write «sql» orders (possible, at the end of the transaction)
+- write «sql» REVINFO (possible)
+- write «sql» orders_AUD (possible)
+
+$ sdmap query impact io.sdmap.cb.ChangeService#setter(J)V --format json
+{"format":"sdmap-query/2","maps":[{"name":"Callbacks app","sources":[{"id":"app","snapshot":"…"}],"title":"Callbacks app"}],"query":{"command":"impact","element":"io.sdmap.cb.ChangeService#setter(J)V","limit":50,"view":"augmented"},"results":[{"cut":false,"downstream":[{"element":{"id":"d63b6e62ca4f5af3ea5aa148dce06ca7d44ac08541942fc70112cc3a16db42d3","key":"sql io.sdmap:callbacks-app orders","name":"orders","type":"dataset"},"later":null,"link":"reads","possible":false,"through":null,"via":[{"id":"55c8ff75af9030ee0c9fce1a102f7c84fb1b95016dad2476e77397fad5f06e2c","key":"io.sdmap.cb.OrderRepository#findById(Ljava/lang/Object;)Ljava/util/Optional;","name":"findById(Object)","type":"function"}]},{"deferred":"transaction","element":{"id":"d63b6e62ca4f5af3ea5aa148dce06ca7d44ac08541942fc70112cc3a16db42d3","key":"sql io.sdmap:callbacks-app orders","name":"orders","type":"dataset"},"later":null,"link":"writes","possible":false,"through":null,"via":[{"id":"11029b05e9d7e9a0e24eeec52c2d152773ad7581842f105e665b5be48b42f35f","key":"io.sdmap.cb.ChangeService#setter(J)V","name":"setter(long)","type":"function"}]},{"element":{"id":"78dbe101082924543c443ae49a96a4620625dce04160b355d97dc7ca6611f5eb","key":"sql io.sdmap:callbacks-app revinfo","name":"REVINFO","type":"dataset"},"later":null,"link":"writes","possible":false,"through":null,"via":[{"id":"2b4f1df61eabdbf8d4970805eb5eb0379e46e26fcb53a8dafb68ec4807f5b88d","key":"aspect hibernate_envers audit","name":"Hibernate Envers","type":"component"}]},{"element":{"id":"301fc902a30c635bbbfb4ffac4d1d14d42bc4104ba1b84b72f688b07cf95ea59","key":"sql io.sdmap:callbacks-app orders_aud","name":"orders_AUD","type":"dataset"},"later":null,"link":"writes","possible":false,"through":null,"via":[{"id":"11029b05e9d7e9a0e24eeec52c2d152773ad7581842f105e665b5be48b42f35f","key":"io.sdmap.cb.ChangeService#setter(J)V","name":"setter(long)","type":"function"}]}],"element":{"id":"11029b05e9d7e9a0e24eeec52c2d152773ad7581842f105e665b5be48b42f35f","key":"io.sdmap.cb.ChangeService#setter(J)V","name":"setter(long)","type":"function"},"information":[],"lifecycle":[],"map":"Callbacks app","repeated":[],"starts":[{"id":"11029b05e9d7e9a0e24eeec52c2d152773ad7581842f105e665b5be48b42f35f","key":"io.sdmap.cb.ChangeService#setter(J)V","name":"setter(long)","type":"function"}],"truncated":false,"upstream":[{"called":false,"entry":{"id":"55fda4f6419cc76382171494e553b2f7af656ffd0ce12915b67130874eea831e","key":"java io.sdmap:callbacks-app io.sdmap.cb.ChangeService#setter(J)V","name":"ChangeService.setter(long)","type":"operation"},"self":false,"via":[{"id":"11029b05e9d7e9a0e24eeec52c2d152773ad7581842f105e665b5be48b42f35f","key":"io.sdmap.cb.ChangeService#setter(J)V","name":"setter(long)","type":"function"}]}]}],"total":1,"truncated":false}
+
+$ sdmap diagram sequence io.sdmap.cb.ChangeService#setter(J)V
+sequenceDiagram
+  actor p0 as Caller
+  participant p1 as ChangeService
+  participant p2 as orders #40;sql#41;
+  participant p3 as REVINFO #40;sql#41;
+  participant p4 as orders_AUD #40;sql#41;
+  p0->>p1: setter#40;id: long#41;
+  p1->>p2: read
+  Note over p1: Transactions
+  p1->>p2: write #40;at the end of the transaction#41;
+  opt condition unknown
+    p1->>p3: write
+  end
+  p1->>p4: write
+
+$ sdmap diagram sequence io.sdmap.cb.ChangeService#persisted()V
+sequenceDiagram
+  actor p0 as Caller
+  participant p1 as ChangeService
+  participant p2 as order_lines #40;sql#41;
+  participant p3 as orders #40;sql#41;
+  participant p4 as order_log #40;sql#41;
+  participant p5 as REVINFO #40;sql#41;
+  participant p6 as orders_AUD #40;sql#41;
+  p0->>p1: persisted#40;#41;
+  p1->>p2: write
+  p1->>p3: write
+  p1->>p3: write
+  opt condition unknown
+    p1->>p4: write
+    p1->>p5: write
+  end
+  p1->>p6: write

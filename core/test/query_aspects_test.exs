@@ -784,6 +784,38 @@ defmodule SdmapCore.QueryAspectsTest do
     assert r.paths != []
   end
 
+  test "the callbacks of a write that is only possible are possible" do
+    m = callbacks_map()
+
+    links =
+      for l <- m.links do
+        if l.attributes["lifecycle"], do: put_in(l.attributes["runs"], "possible"), else: l
+      end
+
+    {:ok, r} = both(%{m | links: links}, &Query.impact(&1, &2, "o.Store#save()V", []))
+
+    assert Enum.map(r.downstream, &{&1.element.name, &1.possible}) ==
+             [{"orders", true}, {"order_log", true}]
+  end
+
+  test "a write at the end of the transaction is the effect only if there is no other" do
+    m = callbacks_map()
+
+    [store, bulk, orders] = named(m, ["Store", "bulk()", "orders"])
+
+    close = method(store, "close")
+    later = Link.new("writes", close.id, orders.id, %{"deferred" => "transaction"})
+
+    deferred = fn links ->
+      m = %{elements: [close | m.elements], links: links ++ m.links}
+      {:ok, r} = both(m, &Query.impact(&1, &2, "o.Store#close()V", []))
+      for e <- r.downstream, do: {e.element.name, SdmapReach.deferred(e.link)}
+    end
+
+    assert deferred.([later]) == [{"orders", "at the end of the transaction"}]
+    assert deferred.([later, Link.new("calls", close.id, bulk.id)]) == [{"orders", nil}]
+  end
+
   # Envers audits Order and Customer: after a write of an Order it writes
   # the audit table of orders and REVINFO, not that of customers.
   defp envers_map do

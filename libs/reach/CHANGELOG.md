@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.deferred/1` says when a write comes that the code does not ask
+  for where it stands.
 - `SdmapReach.CalleesFirst`, moved from `sdmap_lifecycle`: the nodes of a graph,
   each after all that it leads to.
 - `SdmapReach.EveryWay`: whether every way on which a method ends normally
