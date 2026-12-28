@@ -102,6 +102,7 @@ defmodule SdmapSpring.Data do
     Daos,
     EntityManager,
     ForeignEntities,
+    Injection,
     Java,
     Lifecycle,
     RepositoryBase
@@ -193,7 +194,8 @@ defmodule SdmapSpring.Data do
 
     entity_java = with_all_classes(java, class_by_id)
     projection_ctx = projection_context(entity_java, class_by_id, links)
-    values = CodeValues.context(java, read, CodeValues.callers_of(links))
+    injected = Injection.in_fields(java, injects)
+    values = CodeValues.context(java, read, CodeValues.callers_of(links), injected)
     bases = RepositoryBase.bases(java, read)
     entity_keys = entity_keys(class_by_id, links)
     mapped = MapSet.new(entity_keys)
@@ -237,7 +239,7 @@ defmodule SdmapSpring.Data do
 
         ctx = %{
           java: java,
-          injects: injects,
+          injected: injected,
           home: home,
           ns: ns,
           datasets: datasets,
@@ -300,14 +302,21 @@ defmodule SdmapSpring.Data do
     by_entity = Enum.group_by(repos, & &1.entity)
     by_name = Map.new(repos, &{&1.class.key, &1})
     found = Enum.flat_map(classes, &code_access(ctx, &1, by_name, read))
+    {queries, found} = Enum.split_with(found, &match?({:query, _, _}, &1))
     {code_access, unresolved, calls, projections} = split_found(found)
 
     dao_access =
       ctx.java
-      |> Daos.access(ctx.entities, unresolved, calls, ctx.injects, &entity_argument(ctx.java, &1))
+      |> Daos.access(
+        ctx.entities,
+        unresolved,
+        calls,
+        ctx.injected,
+        &entity_argument(ctx.java, &1)
+      )
       |> Enum.map(&through_dao(ctx, by_entity, &1))
 
-    access = repo_access ++ code_access ++ dao_access
+    access = repo_access ++ code_access ++ assembled(ctx, queries) ++ dao_access
 
     access =
       (access ++ Enum.flat_map(access, &cascades(ctx, &1)))
@@ -569,8 +578,8 @@ defmodule SdmapSpring.Data do
           {nil, more} ->
             {link, more}
 
-          {found, more} ->
-            {joined_link([{link.type, %{id: link.from}, link.to, link.attributes} | found]), more}
+          {[{_, method, _, _} | _] = found, more} ->
+            {joined_link([{link.type, method, link.to, link.attributes} | found]), more}
         end
       end)
 
@@ -894,7 +903,7 @@ defmodule SdmapSpring.Data do
 
     case Enum.reduce(found, &merge_attrs(&2, &1)) do
       {type, method, table, attrs} when is_map(attrs) ->
-        {type, method, table, if(attrs["choices"], do: attrs, else: with_runs(attrs, found))}
+        {type, method, table, with_runs(attrs, found, method)}
 
       other ->
         other
@@ -922,21 +931,33 @@ defmodule SdmapSpring.Data do
 
   defp without_objects(access), do: access
 
-  defp with_runs(attrs, found) do
+  defp with_runs(attrs, found, method) do
     attrs = Map.delete(attrs, "runs")
-    if possible?(found), do: Map.put(attrs, "runs", "possible"), else: attrs
+    if possible?(attrs, found, method), do: Map.put(attrs, "runs", "possible"), else: attrs
   end
 
   # A link says one thing of all its places: that they may run, if this
-  # holds for one of them where no other access surely happens.
-  defp possible?(found) do
+  # holds for one of them where no other access surely happens. Of accesses
+  # that tell no object, one that surely happens on every way is enough. An
+  # access with only some of its texts is possible unless the joined choices say
+  # that each text at the call leads to it.
+  defp possible?(attrs, found, method) do
+    {chosen, others} = Enum.split_with(found, &is_map_key(elem(&1, 3), "choices"))
+    open = for %{"node" => node} <- attrs["choices"] || [], do: node
+    nodes = Enum.flat_map(chosen, &elem(&1, 3)["nodes"])
+
     {possible, sure} =
-      found
+      others
       |> Enum.map(fn {_, _, _, attrs} -> {attrs["runs"], attrs["nodes"] || [nil]} end)
+      |> Kernel.++([{"possible", open}, {nil, Enum.reject(nodes, &(&1 in open))}])
       |> Enum.split_with(&match?({"possible", _}, &1))
 
     places = fn found -> for {_, nodes} <- found, node <- nodes, into: MapSet.new(), do: node end
-    not MapSet.subset?(places.(possible), places.(sure))
+    sure = places.(sure)
+
+    not MapSet.subset?(places.(possible), sure) and
+      (Enum.any?(found, fn {_, _, _, attrs} -> is_map_key(attrs, "operations") end) or
+         not passes?(method, MapSet.to_list(sure)))
   end
 
   defp access_key({type, method, table, attrs}) when is_map(attrs), do: {type, method.id, table}
@@ -1214,7 +1235,7 @@ defmodule SdmapSpring.Data do
           access <-
             inherited_calls(ctx, m, element, by_name) ++
               jdbc_calls(m, element) ++
-              jdbc_queries(ctx, m, element) ++
+              jdbc_queries(m, element) ++
               jpa_access(jpa?, ctx, m, element) ++
               dao_calls(ctx, m, element) ++ dynamic_projections(ctx, m),
           do: access
@@ -1237,13 +1258,28 @@ defmodule SdmapSpring.Data do
   defp jdbc_targets,
     do: for(t <- @jdbc_templates, n <- @jdbc_methods, do: {t, n}) ++ [{@jdbc_client, "sql"}]
 
-  # What `read` finds in the texts of a query that the code assembles, with
-  # the method that decides it and the place there
-  # (`SdmapSpring.CodeValues.placed/5`). Unknown parts are `{}`; a text
-  # without a constant part says nothing.
-  defp assembled(ctx, element, site, value, read) do
-    at = Java.call_place(element, site)
-    CodeValues.placed(ctx.values, element, at, value, &query_facts(&1, read))
+  # What the queries read and write that the code assembles for its calls, as
+  # the access of the method that decides the query at the place there
+  # (`SdmapSpring.CodeValues.surely/3`), possible if that may not get to one of
+  # the calls. Unknown parts are `{}`; a text without a constant part says
+  # nothing. An assembled query is no source of projections: its selection may
+  # be one of its unknown parts.
+  defp assembled(ctx, queries) do
+    for {language, calls} <- Enum.group_by(queries, &elem(&1, 1), &elem(&1, 2)),
+        {place, at, {type, table, attrs}, sure?} <-
+          CodeValues.surely(ctx.values, calls, &query_facts(&1, tables(ctx, language))) do
+      attrs = if sure?, do: attrs, else: Map.put(attrs, "runs", "possible")
+      at_place({type, place, table, attrs}, at)
+    end
+  end
+
+  defp tables(ctx, :jdbc), do: &jdbc_tables(ctx, &1)
+
+  defp tables(ctx, {:jpa, native?}) do
+    fn text ->
+      for {type, _, table, attrs} <- jpa_use(ctx, nil, {:query, text, native?}),
+          do: {type, table, attrs}
+    end
   end
 
   defp query_facts(text, read),
@@ -1303,7 +1339,7 @@ defmodule SdmapSpring.Data do
     Enum.reverse(calls)
   end
 
-  defp jdbc_queries(ctx, m, element) do
+  defp jdbc_queries(m, element) do
     targets = jdbc_targets()
 
     references =
@@ -1313,10 +1349,7 @@ defmodule SdmapSpring.Data do
 
     for site <- ClassFile.call_sites(m, targets) ++ references,
         value = jdbc_text(EntityManager.assembled(m, site), site.strings),
-        {place, at, {type, table}} <-
-          assembled(ctx, element, site, value, &jdbc_tables(ctx, &1)),
-        uniq: true,
-        do: at_place({type, place, table, %{"heuristic" => true}}, at)
+        do: {:query, :jdbc, {element, Java.call_place(element, site), value}}
   end
 
   # The SQL of a JDBC call: what the code assembles, else a constant of
@@ -1331,7 +1364,7 @@ defmodule SdmapSpring.Data do
         path <- paths,
         table = Tables.named([ctx.datasets, ctx.elsewhere], path, uses),
         table != nil,
-        do: {type, table}
+        do: {type, table, %{"heuristic" => true}}
   end
 
   # Access, access whose entity the class does not know, calls, and the
@@ -1428,7 +1461,7 @@ defmodule SdmapSpring.Data do
     |> EntityManager.uses()
     |> Enum.flat_map(fn
       {{:assembled, value, native?}, site} ->
-        assembled_query(ctx, element, site, value, native?)
+        [{:query, {:jpa, native?}, {element, Java.call_place(element, site), value}}]
 
       {{:entity, type, _, _}, %{type: _} = argument} ->
         by_argument(ctx, element, type, argument)
@@ -1493,18 +1526,6 @@ defmodule SdmapSpring.Data do
   end
 
   defp passes?(element, nodes), do: EveryWay.passes?(element.attributes["control_flow"], nodes)
-
-  # An assembled query is no source of projections: its selection may be
-  # one of its unknown parts.
-  defp assembled_query(ctx, element, site, value, native?) do
-    read = fn text ->
-      for {type, _, table, attrs} <- jpa_use(ctx, element, {:query, text, native?}),
-          do: {type, table, attrs}
-    end
-
-    for {place, at, {type, table, attrs}} <- assembled(ctx, element, site, value, read),
-        do: at_place({type, place, table, attrs}, at)
-  end
 
   defp jpa_use(ctx, element, {:query, text, native?}) do
     uses = SdmapSql.uses(text)

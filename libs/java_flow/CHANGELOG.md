@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which method an object of a class runs (`runs/3`), where the object of a call
   comes from (`called_on/2`) and which classes it has (`objects/5`). All were in
   `sdmap_spring`.
+- `SdmapJavaFlow.Texts.surely/3` gives what `placed/5` does for many calls at
+  once, and whether each place surely makes one of them: each method that hands
+  the text on gets to its call on every way.
 
 ### Changed
 

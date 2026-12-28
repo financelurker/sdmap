@@ -157,7 +157,7 @@ defmodule SdmapCli.Growth.Apps do
 
   # Services that inherit their methods from a generic one, behind interfaces,
   # and change what they load, and what it leads to, without a save; and SQL
-  # that names tables no one defines.
+  # that names tables no one defines, handed on to a method that all share.
   defp sources(:generic, n) do
     [
       {"app.Main",
@@ -172,6 +172,14 @@ defmodule SdmapCli.Growth.Apps do
          public void update(E e) { save(e); }
          public void maybe(E e) { if (on) repo.save(e); }
          public E byId(Long id) { return repo.findById(id).orElseThrow(); }
+       }
+       """},
+      {"app.Sql",
+       ~s"""
+       public class Sql {
+         static boolean on; static #{@spring}.jdbc.core.JdbcTemplate db;
+         static void run(String sql) { if (on) twice(sql); else db.update(sql); }
+         static void twice(String sql) { if (on) return; db.update(sql); db.update(sql + " "); }
        }
        """}
       | Enum.flat_map(1..n, fn i ->
@@ -194,7 +202,8 @@ defmodule SdmapCli.Growth.Apps do
                "@#{@spring}.transaction.annotation.Transactional " <>
                "public void close(Long id) { byId(id).setStatus(\"closed\"); } " <>
                "public void log(#{@spring}.jdbc.core.JdbcTemplate db) { " <>
-               "db.update(\"insert into log.audit#{i} (id) select id from t#{i}\"); } }"},
+               "db.update(\"insert into log.audit#{i} (id) select id from t#{i}\"); } " <>
+               "public void purge() { Sql.run(\"delete from log.audit#{i}\"); } }"},
             {"app.C#{i}",
              ~s"""
              import #{@spring}.web.bind.annotation.*;

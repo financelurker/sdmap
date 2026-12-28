@@ -53,4 +53,5 @@ method itself and in each one that it hands the object to.
 `SdmapJavaFlow.Texts` follows texts in the same ways, such as a URL, a
 statement or a path, and puts together the parts that other methods
 decide. It reads them from the class files, since the map keeps no long
-constants.
+constants. It also tells whether a method that hands a text on surely gets
+to the call that takes it.

@@ -10,4 +10,6 @@ public interface EntityManager {
     <T> T find(Class<T> entityClass, Object primaryKey);
 
     void detach(Object entity);
+
+    Query createQuery(String qlString);
 }

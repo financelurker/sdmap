@@ -54,7 +54,7 @@ defmodule SdmapSpring.Daos do
   alias SdmapJavaFlow.{Classes, Unchanged}
   alias SdmapReach.EveryWay
   alias SdmapSdk.{Element, Link}
-  alias SdmapSpring.{Injection, Java}
+  alias SdmapSpring.Java
 
   @typedoc """
   Access of a method whose entity its class does not know: the method, the
@@ -101,21 +101,21 @@ defmodule SdmapSpring.Daos do
   @doc """
   The `reads` and `writes` of the callers of generic DAO methods, as
   `{type, caller, table, attributes, made}`. `entities` maps class names to their
-  tables (see `SdmapSpring.Data`), `injects` are the links of
-  `SdmapSpring.Injection.injects/2`, and `entity_of` tells the type argument
-  of a generic type that is the entity of a Spring Data interface.
+  tables (see `SdmapSpring.Data`), `injected` are the beans in fields
+  (`SdmapSpring.Injection.in_fields/2`), and `entity_of` tells the type
+  argument of a generic type that is the entity of a Spring Data interface.
   """
   @spec access(
           Java.t(),
           %{String.t() => [String.t()]},
           [unresolved()],
           [calls()],
-          [Link.t()],
+          Classes.in_fields(),
           (String.t() -> String.t() | nil)
         ) :: [{String.t(), Element.t(), String.t(), map(), made()}]
-  def access(_java, _entities, [], _calls, _injects, _entity_of), do: []
+  def access(_java, _entities, [], _calls, _injected, _entity_of), do: []
 
-  def access(java, entities, unresolved, calls, injects, entity_of) do
+  def access(java, entities, unresolved, calls, injected, entity_of) do
     ctx = %{
       java: java,
       entities: entities,
@@ -124,7 +124,7 @@ defmodule SdmapSpring.Daos do
       calls: Map.new(calls, fn {m, list} -> {m.key, list} end),
       implementers: implementers(java),
       below: below(java),
-      injected: Injection.in_fields(java, injects),
+      injected: injected,
       getters: Unchanged.getters(java)
     }
 

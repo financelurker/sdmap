@@ -45,6 +45,7 @@ defmodule SdmapJavaFlow.Texts do
 
   alias SdmapJavaArchive.{Addresses, ClassFile, TextFlow}
   alias SdmapJavaFlow.{CallPlaces, Choices, Classes}
+  alias SdmapReach.EveryWay
   alias SdmapSdk.{ControlFlow, Element}
 
   @max_texts 1_000
@@ -55,7 +56,8 @@ defmodule SdmapJavaFlow.Texts do
   @typedoc """
   What `trace/3` reads: the classes and their methods, the elements by id,
   the ids of the methods that call each method, a reader of class files,
-  and whether the configuration says what a field holds.
+  whether the configuration says what a field holds, and what a framework puts
+  into fields.
   """
   @type context :: %{
           java: Classes.t(),
@@ -63,6 +65,7 @@ defmodule SdmapJavaFlow.Texts do
           callers: %{String.t() => [String.t()]},
           read: (Element.t() -> {:ok, binary()} | term()),
           known?: (Addresses.member() -> boolean()),
+          in_fields: Classes.in_fields(),
           cache: reference()
         }
 
@@ -75,15 +78,24 @@ defmodule SdmapJavaFlow.Texts do
           %{String.t() => Element.t()},
           %{String.t() => [String.t()]},
           (Element.t() -> {:ok, binary()} | term()),
-          (Addresses.member() -> boolean())
+          (Addresses.member() -> boolean()),
+          Classes.in_fields()
         ) :: context()
-  def context(java, by_id, callers, read, known? \\ fn _ -> false end) do
+  def context(
+        java,
+        by_id,
+        callers,
+        read,
+        known? \\ fn _ -> false end,
+        in_fields \\ %{}
+      ) do
     %{
       java: java,
       by_id: by_id,
       callers: callers,
       read: read,
       known?: known?,
+      in_fields: in_fields,
       cache: make_ref()
     }
   end
@@ -187,58 +199,208 @@ defmodule SdmapJavaFlow.Texts do
         ) :: [{Element.t(), SdmapSdk.Link.place(), fact}]
         when fact: term()
   def placed(ctx, method, at, value, read) do
-    start =
-      for value <- alternatives(value),
-          do: %{method: method, value: value, place: {method, at}, way: [method.id], site: nil}
+    for {place, at, fact, _sure?} <- surely(ctx, [{method, at, value}], read),
+        do: {place, at, fact}
+  end
 
-    places = places(ctx, start, %{})
+  @doc """
+  What `placed/5` gives for all `calls`, each a method, the place of the call
+  there and the value that it takes; and whether the place, if the code gets
+  there and ends normally, surely makes one of the calls.
+
+      void go() { run("delete from orders"); }
+      void run(String sql) { if (on) jdbc.update(sql); }
+
+  `go` decides the statement, but may not run it. It does so for sure if
+  each method on the way gets to a call on every way
+  (`SdmapReach.EveryWay`), be it one of several (`if (on) jdbc.update(sql);
+  else jdbc.execute(sql);`), and each method that a call may run does. Of a
+  method without code (abstract, or of an interface), these are known only
+  where the object is: `this`, one created there, or one that a framework
+  puts into the field; else it may be a lambda or of a class that the map
+  does not have. A lambda may not run. The place of one of `calls` itself is
+  always sure. What only some texts of a call say that is not sure is
+  `:possible` there, and no choice.
+  """
+  @spec surely(
+          context(),
+          [{Element.t(), SdmapSdk.Link.place(), TextFlow.value()}],
+          ([Addresses.part()] -> [fact])
+        ) :: [{Element.t(), SdmapSdk.Link.place(), fact, boolean()}]
+        when fact: term()
+  def surely(ctx, calls, read) do
+    start =
+      for {method, at, value} <- Enum.sort_by(calls, fn {m, at, value} -> {m.id, at, value} end) do
+        for value <- alternatives(value),
+            do: %{method: method, value: value, place: {method, at}, way: [method.id], site: nil}
+      end
+
+    places = Enum.reduce(start, %{}, &places(ctx, &1, &2, map_size(&2) + @max_places))
     texts = for {_, %{own: own}} <- places, text <- own, uniq: true, do: text
     facts = Map.new(texts, &{&1, read.(&1)})
-
-    says =
-      Map.new(places, fn {key, %{own: own}} ->
-        {key, for(text <- own, fact <- facts[text], into: MapSet.new(), do: fact)}
-      end)
+    says = says(places, facts)
 
     below =
       for {key, %{above: above}} <- places, up <- above, reduce: %{} do
         below -> Map.update(below, up, [key], &[key | &1])
       end
 
-    ends =
-      for {key, %{above: []}} <- places, fact <- says[key], reduce: %{} do
-        ends -> Map.update(ends, fact, [key], &[key | &1])
-      end
+    keys = Enum.map(start, fn call -> Enum.map(call, &key/1) end)
+    choices = Choices.read(keys, places, facts)
+    start = keys |> Enum.concat() |> MapSet.new()
+    calls = MapSet.new(start, &places[&1].place)
+    gets_to = gets_to(ctx, %{places: places, below: below, calls: calls})
 
-    start = Enum.map(start, &key/1)
-    choices = Choices.read(start, places, facts)
-
-    for {fact, ends} <- ends,
-        key <- first(start, ends, below, &(fact in says[&1])),
-        %{place: {place, at}} = places[key],
-        uniq: true do
-      {place, at, fact}
+    for {fact, ends} <- ends(places, says),
+        ways = reached(ends, &Map.get(below, &1, [])),
+        first = first(start, ways, below, &(fact in says[&1])),
+        {{place, at} = found, keys} <- Enum.group_by(first, &places[&1].place) do
+      {place, at, fact, runs?(ctx, found, Enum.map(keys, &gets_to[&1]))}
     end
-    |> Enum.sort_by(fn {place, {line, node}, fact} -> {place.id, line || 0, fact, node} end)
-    |> Enum.map(fn {place, at, fact} -> {place, Choices.put(at, choices, place, fact), fact} end)
+    |> Enum.sort_by(fn {place, {line, node}, fact, _} -> {place.id, line || 0, fact, node} end)
+    |> Enum.map(fn {place, at, fact, sure?} ->
+      {place, at |> Choices.put(choices, place, fact) |> possible(sure?), fact, sure?}
+    end)
+  end
+
+  # A call that may do nothing does not do one of its choices each time.
+  defp possible({line, node, _choice}, false), do: {line, node, :possible}
+  defp possible(at, _sure?), do: at
+
+  # The facts that the own texts of each place say.
+  defp says(places, facts) do
+    Map.new(places, fn {key, %{own: own}} ->
+      {key, for(text <- own, fact <- facts[text], into: MapSet.new(), do: fact)}
+    end)
+  end
+
+  # The places without one above that say each fact.
+  defp ends(places, says) do
+    for {key, %{above: []}} <- places, fact <- says[key], reduce: %{} do
+      ends -> Map.update(ends, fact, [key], &[key | &1])
+    end
   end
 
   # From the call up, on the ways to where a text ends, the first places
-  # whose own texts say it. Only the ways are walked, not all callers of a
-  # method on them.
-  defp first(start, ends, below, says?) do
-    ways = reached(ends, &Map.get(below, &1, []))
-
+  # whose own texts say it. A place may have many callers, of which few pass
+  # that text, so the ways are walked along `below`.
+  defp first(start, ways, below, says?) do
     above =
-      for up <- ways, key <- Map.get(below, up, []), reduce: %{} do
-        above -> Map.update(above, key, [up], &[up | &1])
+      for key <- ways, down <- Map.get(below, key, []), reduce: %{} do
+        above -> Map.update(above, down, [key], &[key | &1])
       end
 
-    start
-    |> Enum.filter(&(&1 in ways))
-    |> reached(&if(says?.(&1), do: [], else: Map.get(above, &1, [])))
+    ways
+    |> Enum.filter(&(&1 in start))
+    |> reached(&if says?.(&1), do: [], else: Map.get(above, &1, []))
     |> Enum.filter(says?)
   end
+
+  # For each place the nodes, by method, at which the methods that it calls
+  # surely pass the text on or make the call, or `:itself` for that call.
+  # Each place is asked once, those below it first; one that needs itself
+  # is not sure.
+  defp gets_to(ctx, graph) do
+    Enum.reduce(graph.places, %{}, fn {key, _}, known ->
+      gets_to(ctx, graph, key, known)
+    end)
+  end
+
+  defp gets_to(_ctx, _graph, key, known) when is_map_key(known, key), do: known
+
+  defp gets_to(ctx, graph, key, known) do
+    place = graph.places[key].place
+
+    if place in graph.calls do
+      Map.put(known, key, :itself)
+    else
+      down = passes_to(graph, place, key)
+
+      known =
+        Enum.reduce(down, Map.put(known, key, []), &gets_to(ctx, graph, &1, &2))
+
+      nodes =
+        for {id, _, _, _} = key <- down,
+            {%{id: ^id}, {_, node}} = at <- [graph.places[key].place],
+            runs?(ctx, at, [known[key]]),
+            do: {id, node}
+
+      Map.put(known, key, nodes)
+    end
+  end
+
+  # The places that the call at `place` passes the text on to. What a lambda
+  # captures has the place of its call, too.
+  defp passes_to(graph, place, key) do
+    Enum.flat_map(Map.get(graph.below, key, []), fn down ->
+      if graph.places[down].place == place, do: passes_to(graph, place, down), else: [down]
+    end)
+  end
+
+  defp runs?(ctx, {method, {_, node}}, gets_to) do
+    if :itself in gets_to do
+      true
+    else
+      nodes = gets_to |> Enum.concat() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      targets = targets(ctx, method, node)
+
+      targets != [] and
+        Enum.all?(targets, &(is_map_key(nodes, &1.id) and passes?(ctx, &1, nodes[&1.id])))
+    end
+  end
+
+  defp passes?(ctx, method, nodes) do
+    nodes = Enum.sort(Enum.uniq(nodes))
+
+    cached(ctx, {:passes, method.id, nodes}, fn ->
+      EveryWay.passes?(method.attributes["control_flow"], nodes)
+    end)
+  end
+
+  # The methods that the call at a node may run; none where the map may lack
+  # one. A method without code that the call names may be one of a lambda or of
+  # a class that the map does not have, unless it knows the object.
+  defp targets(_ctx, _method, nil), do: []
+
+  defp targets(ctx, method, node) do
+    nodes =
+      cached(ctx, {:nodes, method.id}, fn ->
+        List.to_tuple(method.attributes["control_flow"]["nodes"])
+      end)
+
+    call = elem(nodes, node)
+    [owner, signature] = String.split(call["method"], "#", parts: 2)
+    class = call["receiver"] || owner
+
+    objects =
+      if call["dispatch"] == true,
+        do: objects(ctx, class_name(method), Classes.called_on(call, nodes), class, signature),
+        else: [class]
+
+    cached(ctx, {:targets, objects, signature}, fn ->
+      methods = Enum.map(objects, &Classes.runs(ctx.java, &1, signature, :all))
+      if nil in methods, do: [], else: Enum.uniq(methods)
+    end)
+  end
+
+  # The classes that the object of a dispatched call may have, none if the map
+  # may lack one.
+  defp objects(ctx, caller, :this, _class, _signature), do: concrete(ctx, caller)
+
+  defp objects(ctx, caller, origin, class, signature) do
+    case Classes.objects(ctx.java, caller, origin, signature, ctx.in_fields, :all) do
+      {classes, true} -> classes
+      {_classes, false} -> []
+      nil -> if Classes.runs(ctx.java, class, signature, :all), do: concrete(ctx, class), else: []
+    end
+  end
+
+  defp concrete(ctx, class) do
+    all = cached(ctx, :concrete, fn -> Classes.concrete(ctx.java, :all) end)
+    Map.get(all, class, [])
+  end
+
+  defp class_name(method), do: method.key |> String.split("#", parts: 2) |> hd()
 
   defp reached(keys, next), do: reached(keys, next, MapSet.new(keys))
 
@@ -256,16 +418,16 @@ defmodule SdmapJavaFlow.Texts do
   # that pass what it is made of, with the texts that each gives without its
   # callers and the keys of the places above, also by the call that passes
   # them (`groups`). A place is there once, however many ways lead to it.
-  defp places(_ctx, [], done), do: done
+  defp places(_ctx, [], done, _max), do: done
 
-  defp places(ctx, now, done) do
+  defp places(ctx, now, done, max) do
     {done, next} =
       for at <- now, key = key(at), reduce: {done, []} do
         {done, next} when is_map_key(done, key) ->
           {done, next}
 
         {done, next} ->
-          above = if map_size(done) < @max_places, do: above(ctx, at), else: []
+          above = if map_size(done) < max, do: above(ctx, at), else: []
           from = %{method: at.method, arguments: [], passed?: above != []}
           own = texts(ctx, at.value, from)
 
@@ -283,7 +445,7 @@ defmodule SdmapJavaFlow.Texts do
           {Map.put(done, key, found), [above | next]}
       end
 
-    places(ctx, next |> Enum.reverse() |> Enum.concat(), done)
+    places(ctx, next |> Enum.reverse() |> Enum.concat(), done, max)
   end
 
   defp above(ctx, at) do
