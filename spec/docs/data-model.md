@@ -122,6 +122,7 @@ attributes. All are optional.
 | Attribute | On | Meaning |
 |---|---|---|
 | `shape` | `dataset` | `table`: rows with the same columns. The attribute named after the technology then has the members `columns` (each with `name` and `type`), `primary_key`, `references` (names of other tables) and `schema_file`, as far as they are known, as [`sql`](technologies/sql.md) defines them. |
+| `known_from` | `dataset` | The language of the statements that name the dataset, such as `sql`, if nothing in the map defines it: it may be a table that another application creates, or a view. Its structure is not known. Without it, something in the map defines the dataset. |
 | `short_name` | `operation` | The operation without the package of its service, such as `Greeter/Chat` for the address `io.sdmap.greeter.v1.Greeter/Chat`. It is the `name` of the operation where an analyzer names it short, and it marks the operations that a viewer shows as one when they have one technology and address in several namespaces. |
 | `shown_in` | `operation`, `data_type`, `library`, `component` | The name of the group in which to show the element, together with the others that have the same: the interface of an operation (`gRPC API`), the package of a data type (`JSON schemas`) or a library (`Erlang/OTP and Elixir`), the frame of a component that serves a technology (`gRPC`). Without it, a viewer makes a name of the technology. |
 

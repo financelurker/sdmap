@@ -390,10 +390,10 @@ defmodule SdmapCli.Query.Impact do
 
   @doc """
   The name of an element as `impact`, `path` and the sequence diagram show
-  it: the name of the map.
+  it: `SdmapSpec.Contract.shown_name/1`.
   """
   @spec display(Element.t()) :: String.t()
-  def display(element), do: Query.text(element.name)
+  def display(element), do: Query.text(SdmapSpec.Contract.shown_name(element))
 
   defp message?(element), do: SdmapSpec.Contract.concept(element.type) == "message"
 
@@ -883,19 +883,19 @@ defmodule SdmapCli.Query.Impact do
     up =
       for t <- Enum.take(result.upstream.items, limit) do
         %{
-          "entry" => summary(t.entry),
+          "entry" => Query.summary(t.entry),
           "self" => t.self,
           "called" => t.called,
-          "via" => Enum.map(t.via, &summary/1)
+          "via" => Enum.map(t.via, &Query.summary/1)
         }
       end
 
     effect = fn e ->
       %{
         "link" => e.link.type,
-        "element" => summary(e.element),
-        "via" => Enum.map(e.via, &summary/1),
-        "through" => e.through && summary(e.through),
+        "element" => Query.summary(e.element),
+        "via" => Enum.map(e.via, &Query.summary/1),
+        "through" => e.through && Query.summary(e.through),
         "possible" => e.possible
       }
       |> Map.merge(Map.take(e.link.attributes, ["deferred"]))
@@ -919,15 +919,15 @@ defmodule SdmapCli.Query.Impact do
       for i <- Enum.take(entries, limit) do
         %{
           "link" => i.link.type,
-          "element" => summary(i.element),
-          "class" => summary(i.class),
+          "element" => Query.summary(i.element),
+          "class" => Query.summary(i.class),
           "attributes" => i.link.attributes
         }
       end
 
     Map.merge(if(across, do: %{"map" => across.map}, else: %{}), %{
-      "element" => summary(result.element),
-      "starts" => Enum.map(Map.get(result, :starts, [result.element]), &summary/1),
+      "element" => Query.summary(result.element),
+      "starts" => Enum.map(Map.get(result, :starts, [result.element]), &Query.summary/1),
       "upstream" => up,
       "downstream" => down,
       "repeated" => repeated |> Enum.take(limit) |> Enum.map(effect),
@@ -974,7 +974,7 @@ defmodule SdmapCli.Query.Impact do
   defp report_json(item) do
     %{
       "text" => item.text,
-      "entry" => item.entry && summary(item.entry),
+      "entry" => item.entry && Query.summary(item.entry),
       "notes" => item.notes,
       "items" => Enum.map(item.items, &report_json/1)
     }
@@ -987,8 +987,8 @@ defmodule SdmapCli.Query.Impact do
       Enum.map_reduce(Enum.take(result.paths, limit), state(nil, false), &path_json/2)
 
     %{
-      "from" => summary(result.from),
-      "to" => summary(result.to),
+      "from" => Query.summary(result.from),
+      "to" => Query.summary(result.to),
       "paths" => paths,
       "reverse" => result.reverse,
       "conditions" => conditions_json(st),
@@ -1000,7 +1000,7 @@ defmodule SdmapCli.Query.Impact do
     {items, st} = items_json(p.items, st)
     {handler, st} = if p.handler, do: item_json(p.handler, st), else: {nil, st}
     json = %{"handler" => handler, "items" => items}
-    {if(p[:from], do: Map.put(json, "from", summary(p.from)), else: json), st}
+    {if(p[:from], do: Map.put(json, "from", Query.summary(p.from)), else: json), st}
   end
 
   defp items_json(items, st), do: Enum.map_reduce(items, st, &item_json/2)
@@ -1011,8 +1011,8 @@ defmodule SdmapCli.Query.Impact do
     {%{
        "kind" => "effect",
        "link" => e.link.type,
-       "element" => summary(e.element),
-       "via" => summary(e.via),
+       "element" => Query.summary(e.element),
+       "via" => Query.summary(e.via),
        "possible" => e.possible,
        "later" => if(open?(e), do: "asynchronous"),
        "receivers" => receivers,
@@ -1026,7 +1026,7 @@ defmodule SdmapCli.Query.Impact do
     {%{
        "kind" => Atom.to_string(kind),
        "link" => c.link.type,
-       "element" => summary(c.element),
+       "element" => Query.summary(c.element),
        "possible" => c.possible,
        "unknown" => Map.get(c, :unknown, false),
        "items" => items
@@ -1035,7 +1035,7 @@ defmodule SdmapCli.Query.Impact do
 
   defp item_json(%{kind: :start} = s, st) do
     {items, st} = items_json(s.items, st)
-    {%{"kind" => "start", "element" => summary(s.element), "items" => items}, st}
+    {%{"kind" => "start", "element" => Query.summary(s.element), "items" => items}, st}
   end
 
   defp item_json(%{kind: :decision} = d, st) do
@@ -1096,7 +1096,7 @@ defmodule SdmapCli.Query.Impact do
 
   defp item_json(%{kind: :target} = t, st) do
     {item, st} = if t.item, do: item_json(t.item, st), else: {nil, st}
-    {%{"kind" => "target", "element" => summary(t.element), "item" => item}, st}
+    {%{"kind" => "target", "element" => Query.summary(t.element), "item" => item}, st}
   end
 
   defp item_json(%{kind: :catch} = c, st) do
@@ -1114,7 +1114,7 @@ defmodule SdmapCli.Query.Impact do
     for d <- Enum.reverse(st.order) do
       %{
         "id" => Map.fetch!(st.ids, decision_key(d)),
-        "method" => summary(d.method),
+        "method" => Query.summary(d.method),
         "node" => d.node,
         "line" => d.line,
         "condition" => d.condition,
@@ -1123,6 +1123,4 @@ defmodule SdmapCli.Query.Impact do
       }
     end
   end
-
-  defp summary(e), do: %{"id" => e.id, "type" => e.type, "key" => e.key, "name" => e.name}
 end

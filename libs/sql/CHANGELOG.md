@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapSql.uses/1` names only tables: no longer the names that `WITH` defines,
+  `dual`, or what follows `FROM` in `EXTRACT(year FROM created)`, `TRIM`,
+  `SUBSTRING` and `IS DISTINCT FROM`, nor `ON DELETE CASCADE`. An alias stands
+  for its table (`UPDATE o SET … FROM orders o`), and tables of `DELETE …
+  USING`, `MERGE … USING`, `FROM ONLY` and `FROM (a JOIN b)` are found. It says
+  which names an unknown part of the text goes on with (`partial`).
 - `SdmapSql.homes/2` also finds the application that bundles an artifact
   by its content: a `library` with the artifact's `sha256`. A JAR that a
   build without Maven coordinates (such as Gradle) puts into an

@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A `dataset` has `known_from: sql` if only SQL in the code names it and nothing
+  in the map defines it. The attribute is optional.
+  `SdmapSpec.Contract.shown_name/1` is the name with that note, for every
+  output.
 - A `writes` link has `deferred: transaction` if the data is written when the
   transaction ends, not where the code asks for it. The attribute is optional.
 - Contracts across maps: how a reader that has the maps of several

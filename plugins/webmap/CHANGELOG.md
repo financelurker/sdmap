@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Diagrams, lists and the panel mark a table that only SQL in the code names and nothing in the map defines:
+  `invoice (known only from SQL)`.
 - The links and diagrams of an element say of a write that the framework makes
   later: `writes (at the end of the transaction)`.
 - The data model of a table has all tables that it leads to by foreign keys, up

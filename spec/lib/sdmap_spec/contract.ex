@@ -68,6 +68,39 @@ defmodule SdmapSpec.Contract do
   @type role :: :in | :out
 
   @doc """
+  The name of an element as every output shows it: with a note where
+  nothing in the map defines the dataset, only statements in the code name
+  it (`known_from`).
+
+      iex> SdmapSpec.Contract.shown_name(%{name: "invoice", attributes: %{"known_from" => "sql"}})
+      "invoice (known only from SQL)"
+
+      iex> SdmapSpec.Contract.shown_name(%{name: "orders", attributes: %{}})
+      "orders"
+  """
+  @spec shown_name(%{:name => String.t(), :attributes => map(), optional(atom()) => term()}) ::
+          String.t()
+  def shown_name(%{name: name} = element) do
+    case known_from(element) do
+      nil -> name
+      note -> "#{name} (#{note})"
+    end
+  end
+
+  @doc """
+  The note of `shown_name/1`, or `nil`: for an output that shows it beside
+  the name, in place of the technology.
+
+      iex> SdmapSpec.Contract.known_from(%{attributes: %{"known_from" => "sql"}})
+      "known only from SQL"
+  """
+  @spec known_from(%{:attributes => map(), optional(atom()) => term()}) :: String.t() | nil
+  def known_from(%{attributes: %{"known_from" => language}}) when is_binary(language),
+    do: "known only from " <> String.upcase(language)
+
+  def known_from(_element), do: nil
+
+  @doc """
   The contract element types, each with its concept.
 
       iex> SdmapSpec.Contract.concepts()["operation"]

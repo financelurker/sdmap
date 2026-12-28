@@ -231,7 +231,8 @@ defmodule SdmapWebmap.Activity do
 
   @typedoc """
   An effect outside the application: the contract's name (or that of a
-  message it carries), its technology (or `nil`), the shape that draws it
+  message it carries), its technology (or `nil`; for a table that nothing in
+  the map defines, how it is known), the shape that draws it
   (`table`, `records`, `file`, `folder`, `call`, `channel`, `message` or
   `other`), whether the code takes from it (`in`) or gives to it
   (`out`), for a message whose structure the map knows, the key of
@@ -869,7 +870,8 @@ defmodule SdmapWebmap.Activity do
         tech = technology(element)
         name = if tech == "file", do: file_name(element), else: name
         shape = shape(element, t, tech)
-        {name, tech, shape, dir, effect_data(shape, id, served), id}
+        about = SdmapSpec.Contract.known_from(element) || tech
+        {name, about, shape, dir, effect_data(shape, id, served), id}
     end
   end
 

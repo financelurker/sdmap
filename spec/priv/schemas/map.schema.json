@@ -282,6 +282,7 @@
         "steps": {"$ref": "#/$defs/steps"},
         "containers": {"$ref": "#/$defs/containers"},
         "shape": {"enum": ["table"]},
+        "known_from": {"$ref": "#/$defs/word"},
         "short_name": {"$ref": "#/$defs/text"},
         "shown_in": {"$ref": "#/$defs/text"},
         "stored_as": {"enum": ["entity", "embedded"]},

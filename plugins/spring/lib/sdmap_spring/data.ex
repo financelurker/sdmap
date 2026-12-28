@@ -174,7 +174,6 @@ defmodule SdmapSpring.Data do
         ) :: result()
   def analyze(java, classes, tables, links, injects, read, elements, named_file \\ nil) do
     class_by_id = for e <- elements, e.type == "unit", into: %{}, do: {e.id, e}
-    known = elements ++ tables
 
     named =
       file_queries(named_file)
@@ -202,13 +201,16 @@ defmodule SdmapSpring.Data do
         entity_java,
         classes,
         homes,
-        &datasets(known, &1),
+        &contracts(elements ++ tables, "dataset", &1),
         values
       )
 
+    known = elements ++ tables ++ aggregates.elements
+    elsewhere = tables_of_used_entities(java, class_by_id, links, known)
+
     results =
       for {home, ns} <- homes do
-        datasets = datasets(known, ns)
+        datasets = known |> contracts("dataset", ns) |> by_name()
         table_ids = MapSet.new(Map.values(datasets))
         collections = collection_tables(class_by_id, links, table_ids)
         entity_tables = entity_tables(class_by_id, links, table_ids)
@@ -219,7 +221,8 @@ defmodule SdmapSpring.Data do
           home: home,
           ns: ns,
           datasets: datasets,
-          operations: operations(known, ns),
+          elsewhere: elsewhere,
+          operations: contracts(known, "operation", ns),
           entities: entity_tables,
           keys: projection_ctx.entities,
           entity_java: entity_java,
@@ -252,7 +255,7 @@ defmodule SdmapSpring.Data do
     diagnostics =
       results
       |> Enum.flat_map(& &1.diagnostics)
-      |> Enum.concat(graph.diagnostics)
+      |> Enum.concat(graph.diagnostics ++ aggregates.diagnostics)
       |> Enum.uniq()
       |> Enum.sort_by(&{&1.location["element"], &1.code})
 
@@ -305,21 +308,33 @@ defmodule SdmapSpring.Data do
         Map.new(new_operations, &{&1.attributes["contract"]["address"], &1.id})
       )
 
-    links =
-      for a <- access do
-        case a do
-          {:requests, method, routine, _kind, places} ->
-            Link.new("requests", method.id, op_ids[routine], Link.put_places(%{}, places))
+    new_tables =
+      for address <- Enum.sort(for {_, _, {:new, a}, _} <- access, uniq: true, do: a),
+          into: %{},
+          do: {address, unknown_table(ctx.home, ctx.ns, address)}
 
-          {type, method, table, attrs} ->
-            Link.new(type, method.id, table, attrs)
-        end
-      end
+    links =
+      Enum.flat_map(access, fn
+        {:requests, method, routine, _kind, places} ->
+          [Link.new("requests", method.id, op_ids[routine], Link.put_places(%{}, places))]
+
+        {_type, _method, {:several, _address}, _attrs} ->
+          []
+
+        {type, method, {:new, address}, attrs} ->
+          [Link.new(type, method.id, new_tables[address].id, attrs)]
+
+        {type, method, table, attrs} ->
+          [Link.new(type, method.id, table, attrs)]
+      end)
+
+    ambiguous =
+      for {_, method, {:several, address}, _} <- access, do: ambiguous_table(method, address)
 
     %{
-      elements: new_operations,
+      elements: new_operations ++ Map.values(new_tables),
       links: links,
-      diagnostics: repository_warnings(ctx, all),
+      diagnostics: repository_warnings(ctx, all) ++ ambiguous,
       projections: projections
     }
   end
@@ -359,12 +374,36 @@ defmodule SdmapSpring.Data do
 
   ## The map so far
 
-  # Tables by address in the namespace: those of the map and those the
-  # analyzer creates.
-  defp datasets(known, ns), do: contracts(known, "dataset", ns)
+  # The tables of other namespaces that map entities whose methods this
+  # artifact calls, by name: a module of entities that it does not bundle.
+  defp tables_of_used_entities(java, class_by_id, links, known) do
+    entities = for %Link{type: "maps", from: class} <- links, uniq: true, do: class
+    entities = MapSet.new(entities)
 
-  defp operations(known, ns), do: contracts(known, "operation", ns)
+    used =
+      for %Link{type: "calls", from: from, to: to} <- links,
+          is_map_key(java.by_id, from),
+          not is_map_key(java.by_id, to),
+          into: MapSet.new(),
+          do: to
 
+    sources =
+      for %Element{type: "function", id: id, parent: class} <- known,
+          id in used,
+          class in entities,
+          into: MapSet.new(),
+          do: class_by_id[class].source
+
+    for %Element{type: "dataset", source: source} = e <- known,
+        source in sources,
+        %{"technology" => "sql", "address" => address} <- [e.attributes["contract"]] do
+      {address, e.id}
+    end
+    |> by_name()
+  end
+
+  # Tables or routines by address in the namespace: those of the map and
+  # those the analyzer creates.
   defp contracts(known, type, ns) do
     for e <- known,
         e.type == type,
@@ -716,12 +755,12 @@ defmodule SdmapSpring.Data do
   defp query_text_access(ctx, repo, method, text, native?, modifying?) do
     uses = SdmapSql.uses(text)
     reads = read_tables(ctx, uses, text, native?)
-    writes = resolve(ctx, uses.writes, native?)
+    writes = resolve(ctx, uses.writes, uses, native?)
 
-    # A query that names no known table uses the entity's tables.
+    # A JPQL query that names no known entity uses the repository's.
     {reads, writes} =
       case {reads, writes} do
-        {[], []} ->
+        {[], []} when not native? ->
           if modifying?, do: {[], repo.tables}, else: {Enum.map(repo.tables, &{&1, []}), []}
 
         found ->
@@ -742,10 +781,10 @@ defmodule SdmapSpring.Data do
   end
 
   # Tables of names in native SQL, or of entity names in JPQL.
-  defp resolve(ctx, paths, true = _native?),
-    do: paths |> Enum.map(&table(ctx.datasets, &1)) |> Enum.reject(&is_nil/1) |> Enum.uniq()
+  defp resolve(ctx, paths, uses, true = _native?),
+    do: paths |> Enum.map(&named_table(ctx, &1, uses)) |> Enum.reject(&is_nil/1) |> Enum.uniq()
 
-  defp resolve(ctx, paths, false),
+  defp resolve(ctx, paths, _uses, false),
     do:
       paths
       |> Enum.flat_map(&Map.get(ctx.entities, Enum.join(&1, "."), []))
@@ -771,7 +810,7 @@ defmodule SdmapSpring.Data do
   # The tables a query reads, each with how it reaches them, sorted: `nil`
   # if it names the table itself, `{root class, path}` for each join.
   defp read_tables(ctx, uses, text, native?) do
-    direct = for t <- resolve(ctx, uses.reads, native?), do: {t, nil}
+    direct = for t <- resolve(ctx, uses.reads, uses, native?), do: {t, nil}
 
     (direct ++ joined(ctx, text, native?))
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -1289,7 +1328,7 @@ defmodule SdmapSpring.Data do
 
     for {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
         path <- paths,
-        table = table(ctx.datasets, path),
+        table = named_table(ctx, path, uses),
         table != nil,
         do: {type, table}
   end
@@ -1475,7 +1514,8 @@ defmodule SdmapSpring.Data do
         {table, vias} <- read_tables(ctx, uses, text, native?),
         do: {"reads", element, table, via(h, vias)}
       ) ++
-        for table <- resolve(ctx, uses.writes, native?), do: {"writes", element, table, h}
+        for table <- resolve(ctx, uses.writes, uses, native?),
+            do: {"writes", element, table, h}
 
     if native?, do: access, else: [{:projection, {:query, text}} | access]
   end
@@ -1594,24 +1634,85 @@ defmodule SdmapSpring.Data do
 
   ## Names
 
-  @doc """
-  The table of a name as written (its parts), of those by address: the one
-  at that address, or the only one of that name in any schema, or nil.
+  @typedoc """
+  Tables by name: the id of the one at an address, or of the only one whose
+  address ends with the name (`orders` of `shop.orders`), or `:several`.
   """
-  @spec table(%{String.t() => String.t()}, [String.t()]) :: String.t() | nil
-  def table(datasets, path) do
-    address = SdmapSql.Schema.key(path)
+  @type names :: %{String.t() => String.t() | :several}
 
-    case datasets do
-      %{^address => id} -> id
-      datasets -> only_suffix(datasets, "." <> address)
+  @doc "The ids of tables by address, to be found by name."
+  @spec by_name(Enumerable.t({String.t(), String.t()})) :: names()
+  def by_name(tables) do
+    ends =
+      for {address, id} <- tables, name <- address |> String.split(".") |> ends(), do: {name, id}
+
+    Map.merge(only(ends), only(tables))
+  end
+
+  defp only(named) do
+    for {name, id} <- named, reduce: %{} do
+      acc -> Map.update(acc, name, id, &if(&1 == id, do: id, else: :several))
     end
   end
 
-  defp only_suffix(datasets, suffix) do
-    case for({a, id} <- datasets, String.ends_with?(a, suffix), do: id) do
-      [only] -> only
-      _ -> nil
+  defp ends([_ | [_ | _] = rest]), do: [Enum.join(rest, ".") | ends(rest)]
+  defp ends(_parts), do: []
+
+  @doc "The table of a name as written (its parts), or nil if it is unknown or not clear."
+  @spec table(names(), [String.t()]) :: String.t() | nil
+  def table(names, path) do
+    case names[SdmapSql.Schema.key(path)] do
+      :several -> nil
+      id -> id
+    end
+  end
+
+  # The table that SQL names: a known one, `{:several, address}`, or, if
+  # nothing in the map defines it, `{:new, address}`. `nil` if the text does
+  # not tell the whole name.
+  defp named_table(ctx, path, uses) do
+    address = SdmapSql.Schema.key(path)
+
+    case ctx.datasets[address] || ctx.elsewhere[address] do
+      :several -> {:several, address}
+      nil -> if path not in uses.partial, do: {:new, address}
+      id -> id
+    end
+  end
+
+  @doc "The warning for an access of `method` to a name that is not clear."
+  @spec ambiguous_table(Element.t(), String.t()) :: Diagnostic.t()
+  def ambiguous_table(method, address) do
+    Diagnostic.warning(
+      :ambiguous_table,
+      "#{method.key}: several schemas have a table #{address}; the access is left out",
+      %{"source" => method.source, "element" => method.id}
+    )
+  end
+
+  @doc "A table that nothing in the map defines, only SQL names."
+  @spec unknown_table(Element.t(), String.t(), String.t()) :: Element.t()
+  def unknown_table(home, ns, address) do
+    {schema, name} = split(address)
+
+    Element.new("dataset", home.source, Contract.key("sql", ns, address),
+      name: name,
+      parent: home.id,
+      layers: ["database"],
+      attributes:
+        %{
+          "contract" => Contract.attribute("data", "sql", ns, address),
+          "known_from" => "sql",
+          "shape" => "table"
+        }
+        |> Map.merge(if(schema, do: %{"sql" => %{"schema" => schema}}, else: %{}))
+    )
+  end
+
+  defp split(address) do
+    case address |> String.split(".") |> Enum.split(-1) do
+      {[], [name]} -> {nil, name}
+      {schema, [name]} -> {Enum.join(schema, "."), name}
     end
   end
 
@@ -1620,18 +1721,18 @@ defmodule SdmapSpring.Data do
 
   # A routine that is not in the map, in the application's namespace.
   defp operation(%{home: home, ns: ns}, address, kind) do
-    schema = address |> String.split(".") |> Enum.drop(-1)
+    {schema, name} = split(address)
 
     Element.new("operation", home.source, Contract.key("sql", ns, address),
-      name: address |> String.split(".") |> List.last(),
+      name: name,
       parent: home.id,
       layers: ["database"],
       attributes: %{
         "contract" => Contract.attribute("call", "sql", ns, address),
         "sql" =>
-          if(schema == [],
-            do: %{"routine" => kind},
-            else: %{"routine" => kind, "schema" => Enum.join(schema, ".")}
+          if(schema,
+            do: %{"routine" => kind, "schema" => schema},
+            else: %{"routine" => kind}
           )
       }
     )

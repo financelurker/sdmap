@@ -536,7 +536,7 @@ defmodule SdmapSpring.Analyzer do
     {graph, others} = Enum.split_with(all, &neo4j?/1)
     known = for e <- known, neo4j?(e), into: %{}, do: {e.id, e}
     {graph, enrichments} = SdmapCypher.Contracts.split(graph, known)
-    others = one_per_table(others)
+    others = others |> one_per_table() |> one_per_contract()
     {others ++ Enum.uniq_by(starts, & &1.id) ++ graph, enrichments}
   end
 
@@ -553,6 +553,18 @@ defmodule SdmapSpring.Analyzer do
       end
 
     others ++ merged
+  end
+
+  # Modules of one application may name the same table or routine in SQL: one
+  # element stays, of what defines the table if any module does.
+  defp one_per_contract(elements) do
+    {named, others} =
+      Enum.split_with(elements, &match?(%{"technology" => "sql"}, &1.attributes["contract"]))
+
+    others ++
+      (named
+       |> Enum.sort_by(&{&1.id, &1.attributes["known_from"] != nil})
+       |> Enum.dedup_by(& &1.id))
   end
 
   # And one enrichment for a table that another analyzer found.

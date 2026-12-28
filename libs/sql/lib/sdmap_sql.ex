@@ -132,36 +132,39 @@ defmodule SdmapSql do
   dots (as written, without duplicates, in order): `FROM` and `JOIN` read,
   and so do the further names of a `FROM` list (`FROM a, b`); `INSERT
   INTO`, `MERGE INTO`, `REPLACE INTO`, `UPDATE`, `DELETE FROM` and
-  `TRUNCATE [TABLE]` write.
+  `TRUNCATE [TABLE]` write. An alias stands for its table (`UPDATE o SET …
+  FROM orders o`). Names that stand for no table are left out: those that
+  `WITH` defines, `dual`, and what follows `FROM` where that is no clause
+  (`EXTRACT(year FROM created)`).
+
   It also works for JPQL and HQL, whose names are entity names: `DELETE`
   without `FROM`, `UPDATE VERSIONED` and `JOIN FETCH`. An `UPDATE` that is
   no statement (`ON CONFLICT DO UPDATE`, `ON DUPLICATE KEY UPDATE`, `FOR
   UPDATE`, a trigger's `BEFORE UPDATE`) writes nothing of its own.
 
+  `partial` are those of the names that an unknown part of the text (`{}`)
+  goes on with: `orders_{}` may be any table whose name begins so.
+
       iex> SdmapSql.uses("SELECT a.id FROM shop.orders a JOIN items i ON i.o = a.id")
-      %{reads: [["shop", "orders"], ["items"]], writes: []}
+      %{reads: [["shop", "orders"], ["items"]], writes: [], partial: []}
 
       iex> SdmapSql.uses("delete from PurchaseOrder o where o.status = 'done'")
-      %{reads: [], writes: [["PurchaseOrder"]]}
+      %{reads: [], writes: [["PurchaseOrder"]], partial: []}
 
       iex> SdmapSql.uses("delete PurchaseOrder where status = 'done'")
-      %{reads: [], writes: [["PurchaseOrder"]]}
+      %{reads: [], writes: [["PurchaseOrder"]], partial: []}
 
       iex> SdmapSql.uses("select o from PurchaseOrder o, Customer c where o.customer = c")
-      %{reads: [["PurchaseOrder"], ["Customer"]], writes: []}
+      %{reads: [["PurchaseOrder"], ["Customer"]], writes: [], partial: []}
 
       iex> SdmapSql.uses("TRUNCATE TABLE shop.audit_log")
-      %{reads: [], writes: [["shop", "audit_log"]]}
-  """
-  @spec uses(binary()) :: %{reads: [path()], writes: [path()]}
-  def uses(text) when is_binary(text) do
-    {reads, writes} = uses(tokens(text), {[], []})
+      %{reads: [], writes: [["shop", "audit_log"]], partial: []}
 
-    %{
-      reads: reads |> Enum.reverse() |> Enum.uniq(),
-      writes: writes |> Enum.reverse() |> Enum.uniq()
-    }
-  end
+      iex> SdmapSql.uses("WITH open AS (SELECT * FROM orders) SELECT * FROM open, log_{}")
+      %{reads: [["orders"], ["log_"]], writes: [], partial: [["log_"]]}
+  """
+  @spec uses(binary()) :: %{reads: [path()], writes: [path()], partial: [path()]}
+  def uses(text) when is_binary(text), do: SdmapSql.Uses.find(text)
 
   @doc "Returns the tables created in `content`, in the order they appear."
   @spec tables(binary()) :: [table()]
@@ -238,7 +241,7 @@ defmodule SdmapSql do
          {:ok, path, [{:punct, ?(} | rest]} <- qualified_name(rest, []),
          {:ok, _params} <- parenthesized(rest, 0, []) do
       body = for {:string, text} <- rest, do: text
-      {reads, writes} = body |> Enum.map(&tokens/1) |> Enum.reduce({[], []}, &uses/2)
+      found = Enum.map(body, &uses/1)
       {schema, name} = split_path(path)
 
       [
@@ -247,8 +250,8 @@ defmodule SdmapSql do
            name: name,
            schema: schema,
            kind: kind,
-           reads: reads |> Enum.uniq() |> Enum.sort(),
-           writes: writes |> Enum.uniq() |> Enum.sort()
+           reads: found |> Enum.flat_map(& &1.reads) |> Enum.uniq() |> Enum.sort(),
+           writes: found |> Enum.flat_map(& &1.writes) |> Enum.uniq() |> Enum.sort()
          }}
       ]
     else
@@ -267,139 +270,6 @@ defmodule SdmapSql do
   end
 
   defp routine_keyword(_tokens), do: :error
-
-  # The words before UPDATE where it is not a statement.
-  @not_update ~w(DO KEY FOR BEFORE AFTER OF OR GRANT REVOKE)
-  # The clauses that end a FROM list.
-  @list_end ~w(WHERE GROUP ORDER HAVING LIMIT OFFSET FETCH UNION INTERSECT EXCEPT MINUS
-               WINDOW SET VALUES RETURNING FOR SELECT START CONNECT QUALIFY)
-
-  # The tables a body writes (INSERT INTO, UPDATE, DELETE [FROM], MERGE
-  # INTO, TRUNCATE) and reads (FROM, JOIN and further names of a FROM list after a
-  # comma), by their names as written. The scan keeps the previous word,
-  # the parenthesis depth and the depths with an open FROM list.
-  defp uses(tokens, acc), do: scan_uses(tokens, %{previous: nil, depth: 0, lists: []}, acc)
-
-  defp scan_uses([], _state, acc), do: acc
-
-  defp scan_uses([{:word, w} | rest], state, acc) do
-    keyword = String.upcase(w)
-    {acc, list?} = use_of(keyword, state.previous, rest, acc)
-
-    lists =
-      cond do
-        list? -> [state.depth | state.lists -- [state.depth]]
-        keyword in @list_end -> state.lists -- [state.depth]
-        true -> state.lists
-      end
-
-    scan_uses(rest, %{state | previous: keyword, lists: lists}, acc)
-  end
-
-  defp scan_uses([{:punct, ?,} | rest], %{lists: [depth | _], depth: depth} = state, acc) do
-    {reads, writes} = acc
-
-    acc =
-      case name_after(rest) do
-        {path, false} -> {[path | reads], writes}
-        _ -> {reads, writes}
-      end
-
-    scan_uses(rest, %{state | previous: nil}, acc)
-  end
-
-  defp scan_uses([{:punct, ?(} | rest], state, acc),
-    do: scan_uses(rest, %{state | previous: nil, depth: state.depth + 1}, acc)
-
-  defp scan_uses([{:punct, ?)} | rest], state, acc) do
-    depth = state.depth - 1
-    lists = Enum.reject(state.lists, &(&1 > depth))
-    scan_uses(rest, %{state | previous: nil, depth: depth, lists: lists}, acc)
-  end
-
-  defp scan_uses([_ | rest], state, acc), do: scan_uses(rest, %{state | previous: nil}, acc)
-
-  # What a keyword reads or writes, and whether it opens a FROM list.
-  defp use_of("INTO", p, rest, {reads, writes}) when p in ["INSERT", "MERGE", "REPLACE"],
-    do: {written(name_after(rest), reads, writes), false}
-
-  # Not a statement: ON CONFLICT DO UPDATE, ON DUPLICATE KEY UPDATE, FOR
-  # UPDATE, a trigger's BEFORE/AFTER UPDATE, INSERT OR UPDATE, GRANT UPDATE.
-  defp use_of("UPDATE", p, _rest, acc) when p in @not_update, do: {acc, false}
-
-  defp use_of("UPDATE", _p, rest, {reads, writes}) do
-    case rest |> skip_words(~w(VERSIONED ONLY)) |> name_after() do
-      {[word], _} = name ->
-        if String.upcase(word) in ["SET", "ON"],
-          do: {{reads, writes}, false},
-          else: {written(name, reads, writes), false}
-
-      name ->
-        {written(name, reads, writes), false}
-    end
-  end
-
-  defp use_of("FROM", "DELETE", rest, {reads, writes}),
-    do: {written(name_after(rest), reads, writes), false}
-
-  # TRUNCATE [TABLE] name empties the table. Not a statement: GRANT
-  # TRUNCATE, a trigger's BEFORE TRUNCATE; a function call: TRUNCATE(n, 2).
-  defp use_of("TRUNCATE", p, _rest, acc) when p in @not_update, do: {acc, false}
-
-  defp use_of("TRUNCATE", _p, rest, {reads, writes}) do
-    case rest |> skip_words(~w(TABLE)) |> name_after() do
-      {_, false} = name -> {written(name, reads, writes), false}
-      _ -> {{reads, writes}, false}
-    end
-  end
-
-  # HQL's DELETE without FROM: `delete Product where …`.
-  defp use_of("DELETE", _p, [{:word, w} | _] = rest, {reads, writes}) do
-    case name_after(rest) do
-      {_, false} = name ->
-        if upcase?(w, "FROM"),
-          do: {{reads, writes}, false},
-          else: {written(name, reads, writes), false}
-
-      _ ->
-        {{reads, writes}, false}
-    end
-  end
-
-  # A name followed by a parenthesis after FROM is a function call.
-  defp use_of("FROM", _p, rest, {reads, writes}) do
-    case name_after(rest) do
-      {path, false} -> {{[path | reads], writes}, true}
-      _ -> {{reads, writes}, false}
-    end
-  end
-
-  defp use_of("JOIN", _p, rest, {reads, writes}) do
-    case rest |> skip_words(~w(FETCH)) |> name_after() do
-      {path, false} -> {{[path | reads], writes}, false}
-      _ -> {{reads, writes}, false}
-    end
-  end
-
-  defp use_of(_keyword, _p, _rest, acc), do: {acc, false}
-
-  defp written({path, _}, reads, writes), do: {reads, [path | writes]}
-  defp written(nil, reads, writes), do: {reads, writes}
-
-  # A name and whether a parenthesis follows it; not a keyword such as
-  # SELECT in a sub-query.
-  defp name_after(tokens) do
-    case qualified_name(tokens, []) do
-      {:ok, path, rest} ->
-        if keyword?(hd(path)), do: nil, else: {path, match?([{:punct, ?(} | _], rest)}
-
-      :error ->
-        nil
-    end
-  end
-
-  @not_tables ~w(SELECT ONLY LATERAL UNNEST)
-  defp keyword?(word), do: String.upcase(word) in @not_tables
 
   ## Alterations
 
@@ -649,14 +519,16 @@ defmodule SdmapSql do
 
   defp skip_if_not_exists(tokens), do: tokens
 
-  defp qualified_name([name | rest], acc) when elem(name, 0) in [:word, :ident] do
+  @doc false
+  @spec qualified_name([tuple()], [String.t()]) :: {:ok, path(), [tuple()]} | :error
+  def qualified_name([name | rest], acc) when elem(name, 0) in [:word, :ident] do
     case rest do
       [{:punct, ?.} | more] -> qualified_name(more, [elem(name, 1) | acc])
       _ -> {:ok, Enum.reverse([elem(name, 1) | acc]), rest}
     end
   end
 
-  defp qualified_name(_tokens, _acc), do: :error
+  def qualified_name(_tokens, _acc), do: :error
 
   # The tokens up to the parenthesis that closes the one already read.
   defp parenthesized([], _depth, _acc), do: :error

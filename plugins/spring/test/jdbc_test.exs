@@ -7,7 +7,8 @@ defmodule SdmapSpring.JdbcTest do
 
   import SdmapSpring.TestHelper
 
-  alias SdmapSdk.Element
+  alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.Contract
   alias SdmapSpring.{Analyzer, Java, JdbcModel}
 
   doctest JdbcModel
@@ -61,7 +62,10 @@ defmodule SdmapSpring.JdbcTest do
     tables = for %{type: "dataset"} = e <- context.contribution.elements, do: e
     assert Enum.frequencies_by(tables, & &1.name)["customer"] == 1
 
-    assert Enum.sort(Enum.map(tables, & &1.name)) ==
+    assert tables
+           |> Enum.reject(& &1.attributes["known_from"])
+           |> Enum.map(& &1.name)
+           |> Enum.sort() ==
              ~w(customer discount line_note order_line payment purchase)
 
     assert %{"contract" => %{"namespace" => "io.sdmap:jdbc-app"}, "sql" => sql} =
@@ -164,6 +168,123 @@ defmodule SdmapSpring.JdbcTest do
     assert [%{code: :unsupported_data_store, message: message}] = context.contribution.diagnostics
     assert message =~ ~r/VisitRepository: a R2DBC repository/
     assert uses(context, "VisitRepository#findByCity") == []
+  end
+
+  # The accesses of the methods of `Invoices`, with the tables by address.
+  defp invoices(c, elements) do
+    names = Map.new(elements ++ c.elements, &{&1.id, &1})
+
+    for l <- c.links,
+        l.type in ["reads", "writes"],
+        "Invoices#" <> method <- [short(names[l.from].key)],
+        table = names[l.to].attributes["contract"],
+        do: {method, l.type, table["address"]}
+  end
+
+  defp table(address, source \\ "app", namespace \\ "io.sdmap:jdbc-app") do
+    Element.new("dataset", source, Contract.key("sql", namespace, address),
+      name: address,
+      attributes: %{
+        "contract" => Contract.attribute("data", "sql", namespace, address),
+        "shape" => "table"
+      }
+    )
+  end
+
+  test "tables that only SQL names are tables of their own, and say so", %{contribution: c} do
+    assert Enum.sort(invoices(c, jdbc_app_elements())) == [
+             {"add", "writes", "invoice"},
+             {"archive", "reads", "invoice"},
+             {"archive", "writes", "archive.invoice"},
+             {"cleanUp", "writes", "archive.invoice"},
+             {"find", "reads", "account"},
+             {"find", "reads", "crm.customer"},
+             {"find", "reads", "invoice"},
+             {"recent", "reads", "invoice"},
+             {"settle", "reads", "purchase"},
+             {"settle", "writes", "invoice"},
+             {"years", "reads", "invoice"}
+           ]
+
+    unknown = for %{attributes: %{"known_from" => "sql"}} = e <- c.elements, do: e
+
+    assert unknown |> Enum.map(&{&1.name, &1.attributes["sql"]}) |> Enum.sort() == [
+             {"account", nil},
+             {"invoice", nil},
+             {"invoice", %{"schema" => "archive"}}
+           ]
+  end
+
+  test "a name that several schemas have is left out with a warning" do
+    elements = jdbc_app_elements() ++ [table("a.account"), table("b.account")]
+    {:ok, c} = Analyzer.analyze(jdbc_app(elements))
+
+    refute Enum.any?(invoices(c, elements), fn {_, _, table} -> table =~ "account" end)
+
+    assert [%{message: message}] = Enum.filter(c.diagnostics, &(&1.code == :ambiguous_table))
+    assert message =~ "Invoices#find()"
+    assert message =~ "several schemas have a table account; the access is left out"
+
+    # One of them is the table.
+    elements = jdbc_app_elements() ++ [table("a.account")]
+    {:ok, c} = Analyzer.analyze(jdbc_app(elements))
+    assert {"find", "reads", "a.account"} in invoices(c, elements)
+  end
+
+  test "the table of an entity in another JAR that the code uses is that table" do
+    app = jdbc_app()
+    entity = Element.new("unit", "model", "model.Account", name: "Account")
+    getter = Element.new("function", "model", "model.Account#getId()J", parent: entity.id)
+    account = table("account", "model", "io.sdmap:model")
+    find = Enum.find(app.elements, &(short(&1.key) == "Invoices#find"))
+    elements = app.elements ++ [entity, getter, account]
+    maps = Link.new("maps", entity.id, account.id, %{"fields" => []})
+    calls = Link.new("calls", find.id, getter.id)
+
+    links = fn links ->
+      {:ok, c} = Analyzer.analyze(%{app | elements: elements, links: app.links ++ links})
+      for %{type: "reads", from: from, to: to} <- c.links, from == find.id, do: to
+    end
+
+    assert account.id in links.([maps, calls])
+    # Without a use of the entity, nothing tells that it is the same table.
+    refute account.id in links.([maps])
+  end
+
+  test "two modules of one application that name the same table share it" do
+    app = jdbc_app()
+
+    boot =
+      Element.new("artifact", "boot", "boot",
+        attributes: %{"group" => "io.sdmap", "artifact" => "boot"}
+      )
+
+    bundled =
+      Element.new("library", "boot", "jdbc-app.jar",
+        parent: boot.id,
+        attributes: %{"group" => "io.sdmap", "artifact" => "jdbc-app"}
+      )
+
+    ids = Map.new(app.elements, &{&1.id, SdmapSpec.Id.element_id(&1.type, "copy", &1.key)})
+
+    copies =
+      for e <- app.elements, do: %{e | id: ids[e.id], source: "copy", parent: ids[e.parent]}
+
+    links = for l <- app.links, do: %{l | from: ids[l.from] || l.from, to: ids[l.to] || l.to}
+    [source] = app.sources
+
+    {:ok, c} =
+      Analyzer.analyze(%{
+        app
+        | elements: [boot, bundled] ++ app.elements ++ copies,
+          links: app.links ++ links,
+          sources: [source, %{source | id: "copy"}],
+          read: fn _id, item -> app.read.(source.id, item) end
+      })
+
+    assert [%{source: "boot"} = account] = Enum.filter(c.elements, &(&1.name == "account"))
+    assert length(for %{type: "reads", to: to} <- c.links, to == account.id, do: to) == 2
+    assert length(c.elements) == length(Enum.uniq_by(c.elements, & &1.id))
   end
 
   test "an entity without annotations needs the library; one that contains itself ends" do

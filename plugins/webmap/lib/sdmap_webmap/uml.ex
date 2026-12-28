@@ -2111,7 +2111,7 @@ defmodule SdmapWebmap.Uml do
 
     %{
       "type" => e.type,
-      "name" => e.name,
+      "name" => SdmapSpec.Contract.shown_name(e),
       "key" => e.key,
       "layers" => e.layers,
       "attributes" => Map.drop(e.attributes, SdmapSpec.internal_attributes()),
@@ -2227,7 +2227,7 @@ defmodule SdmapWebmap.Uml do
         for id <- entries do
           e = by_id[id]
           {path, member} = locations[id]
-          [e.name, e.type, e.key, path_index[path], member]
+          [SdmapSpec.Contract.shown_name(e), e.type, e.key, path_index[path], member]
         end,
       "unlisted" => for(id <- entries, MapSet.member?(unlisted, id), do: numbers[id])
     }

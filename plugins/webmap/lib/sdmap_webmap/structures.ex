@@ -84,7 +84,7 @@ defmodule SdmapWebmap.Structures do
   @spec diagram(String.t(), env()) :: diagram() | nil
   def diagram("table:" <> id, env) do
     with %Structure{} = s <- DataModel.of(id, env.data_models),
-         do: model(s, env.by_id[id].name, env)
+         do: model(s, SdmapSpec.Contract.shown_name(env.by_id[id]), env)
   end
 
   def diagram("method:" <> id, env) do

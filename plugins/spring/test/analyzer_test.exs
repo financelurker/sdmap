@@ -2103,9 +2103,18 @@ defmodule SdmapSpring.AnalyzerTest do
              end)
     end
 
-    test "without the jpa and flyway analyzers, nothing is linked to tables" do
+    test "without the jpa and flyway analyzers, only the tables that SQL names are known" do
       c = analyze(input(shop(), shop_elements()))
-      assert data_links(c, input(shop(), shop_elements()), "writes") == []
+      tables = for %{type: "dataset"} = e <- c.elements, do: {e.name, e.attributes["known_from"]}
+
+      assert Enum.sort(tables) ==
+               for(name <- ~w(order_audit orders product product_tag tag), do: {name, "sql"})
+
+      assert c |> data_links(input(shop(), shop_elements()), "writes") |> Enum.sort() == [
+               {"OrderService#forget()I", "shop.order_audit", %{"heuristic" => true}},
+               {"TagImport#clean()V", "product_tag", %{"heuristic" => true}},
+               {"TagImport#clean()V", "tag", %{"heuristic" => true}}
+             ]
 
       # Named without the schema, which the key and the attributes hold.
       assert [

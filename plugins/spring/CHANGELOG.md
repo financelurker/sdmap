@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A table that only SQL in the code names, such as one that another application
+  creates, is a `dataset` with `known_from: sql`, for the SQL of
+  `JdbcTemplate`, `NamedParameterJdbcTemplate`, `JdbcClient`, native queries
+  and `@Query` of Spring Data JDBC. Before, such an access was missing. A table
+  that a JAR beside this one defines by an entity whose methods this one calls
+  is that table. If several schemas have the name, the access is left out with
+  the warning `ambiguous_table`.
 - A change to an object that JPA loaded in the transaction is a write of its
   table, also without `save` (`order.setStatus(PAID)` in a `@Transactional`
   method), at the line of the change and with `deferred: transaction`, since
@@ -30,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `JdbcTemplate` and native queries also find the tables of Spring Data JDBC's
+  aggregates.
+- A native query that names no table, such as one of a sequence, no longer reads
+  the tables of the repository's entity.
 - Callers of generic DAOs and services read and write by the method that
   runs: one that overrides the generic method replaces it, and has the link
   itself if it calls it (`super.save(e)`). Bridge methods have no links of
