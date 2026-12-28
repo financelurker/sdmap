@@ -464,7 +464,11 @@ defmodule SdmapCore.Query.Scan do
     if SdmapSpec.Contract.concept(element.type) == nil do
       (Map.get(graph.calls, element.id, []) ++ Map.get(graph.out, element.id, []))
       |> Reach.own(home, &{&1, graph.by_id[&1.to]})
-      |> Enum.flat_map(&(&1 |> followed(graph) |> Reach.serving(home)))
+      |> Enum.flat_map(
+        &(&1
+          |> followed(graph)
+          |> Reach.serving(home, fn m -> counts?(m, graph) end))
+      )
     else
       {_ends, contracts} = Reach.from(element, reach(graph))
 
@@ -493,7 +497,8 @@ defmodule SdmapCore.Query.Scan do
   # of those with code only the ones its places reach, where the links
   # say so (see `SdmapCore.Query.Dispatched`).
   defp followed(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, graph) do
-    code? = &match?(%{attributes: %{"control_flow" => %{}}}, graph.by_id[&1])
+    counts? = &counts?(graph.by_id[&1], graph)
+    reached = graph.reaches[{link.from, link.to}]
 
     below =
       link.to
@@ -502,13 +507,20 @@ defmodule SdmapCore.Query.Scan do
       |> MapSet.to_list()
 
     link
-    |> SdmapReach.Dispatch.followed(graph.reaches[{link.from, link.to}], fn -> below end, code?)
+    |> SdmapReach.Dispatch.followed(reached, fn -> below end, counts?)
     |> Enum.flat_map(&List.wrap(graph.by_id[&1]))
     |> Enum.sort_by(&{&1.id != link.to, &1.key, &1.id})
-    |> Enum.map(&{link, &1, &1.id != link.to})
+    |> Enum.map(&{link, &1, SdmapReach.Dispatch.one_of?(&1.id, link, reached)})
   end
 
   defp followed(link, graph), do: [{link, graph.by_id[link.to], false}]
+
+  defp counts?(nil, _graph), do: false
+
+  defp counts?(%{parent: unit} = method, graph) do
+    components = graph.represented_by |> Map.get(unit, []) |> Enum.map(&graph.by_id[&1])
+    SdmapReach.Dispatch.counts?(method, graph.by_id[unit], components)
+  end
 
   defp overriders(id, by_target, seen) do
     by_target

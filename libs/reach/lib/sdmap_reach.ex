@@ -249,18 +249,18 @@ defmodule SdmapReach do
   whether it is reached by dispatch) that a chain in `home` follows: of a
   method that its entry names (attribute `calls`), only the calls that
   serve the entry, and of a dispatched call the methods named, or all if
-  the names say nothing about methods with code.
+  the names say nothing about methods that it may run (`counts?`, see
+  `SdmapReach.Dispatch.counts?/3`).
   """
-  @spec serving([step], home()) :: [step] when step: {Link.t(), Element.t(), boolean()}
-  def serving([{%Link{type: "calls", from: from}, _, _} | _] = steps, {_, calls})
+  @spec serving([step], home(), (Element.t() -> boolean())) :: [step]
+        when step: {Link.t(), Element.t(), boolean()}
+  def serving([{%Link{type: "calls", from: from}, _, _} | _] = steps, {_, calls}, counts?)
       when is_map_key(calls, from) do
     named = for {_, m, _} = step <- steps, m.id in calls[from], do: step
-    if Enum.any?(named, fn {_, m, _} -> code?(m) end) or named == [], do: named, else: steps
+    if Enum.any?(named, fn {_, m, _} -> counts?.(m) end) or named == [], do: named, else: steps
   end
 
-  def serving(steps, _home), do: steps
-
-  defp code?(method), do: is_map(method.attributes["control_flow"])
+  def serving(steps, _home, _counts?), do: steps
 
   @doc """
   The applications that a chain is not in if code follows one of `steps`

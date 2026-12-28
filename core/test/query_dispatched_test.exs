@@ -259,7 +259,12 @@ defmodule SdmapCore.QueryDispatchedTest do
 
     by_id = Map.new(elements, &{&1.id, &1})
     {_elements, links, targets, reach} = CallTargets.settled(elements, links, by_id)
-    links = links |> SdmapReach.Entries.calls(targets, reach) |> Enum.sort_by(&Link.sort_key/1)
+
+    links =
+      links
+      |> SdmapReach.Entries.calls(targets, reach)
+      |> elem(0)
+      |> Enum.sort_by(&Link.sort_key/1)
 
     index = Index.new(elements, mark(elements, links))
 
@@ -290,6 +295,77 @@ defmodule SdmapCore.QueryDispatchedTest do
       {:ok, _, page} = Query.chain(data, links, event, opts)
       assert for(%{element: %{type: "dataset", name: n}} <- page.items, do: n) == [table]
     end
+
+    Index.delete(index)
+  end
+
+  # The controller of each of two services calls update() of their super
+  # class, which saves with a repository: an interface of which a framework
+  # makes the object, and whose methods the map has no code for.
+  defp repositories do
+    repo = class("r.Repo", %{"kind" => "interface"})
+    save = method(repo, "save()V", %{"inherited" => ["r.Repo"]})
+    field = %{"name" => "repo", "type" => "r.Repo", "access" => ["private"]}
+    base = class("r.Base", %{"access" => ["abstract"], "fields" => [field]})
+    on = %{"on" => %{"field" => "repo", "of" => %{"this" => true}}}
+    update = method(base, "update()V", code([call(save, on)]))
+
+    services =
+      for name <- ["Orders", "Tags"] do
+        unit = class("r.#{name}", %{"kind" => "interface", "interfaces" => ["r.Repo"]})
+        own = method(unit, "save()V", %{"inherited" => ["r.Repo"]})
+        service = class("r.#{name}Service", %{"super" => "r.Base"})
+        node = update |> call(%{"this" => true}) |> Map.delete("dispatch")
+        go = method(service, "go()V", code([node]))
+        [bean, made] = for u <- [unit, service], do: el("component", u.key, name: u.key)
+        get = contract("operation", "http", "GET /" <> name)
+        table = contract("dataset", "sql", name)
+        points = [%{"field" => "repo", "beans" => [unit.key]}]
+
+        {[unit, own, service, go, bean, made, get, table],
+         [
+           Link.new("represents", bean.id, unit.id),
+           Link.new("represents", made.id, service.id),
+           Link.new("injects", service.id, unit.id, %{"points" => points}),
+           Link.new("implements", own.id, save.id),
+           Link.new("calls", go.id, update.id),
+           Link.new("exposes", go.id, get.id, %{"beans" => [service.key]}),
+           Link.new("writes", own.id, table.id)
+         ]}
+      end
+
+    {elements, links} = Enum.unzip(services)
+    links = [Link.new("calls", update.id, save.id, %{"dispatch" => true}) | Enum.concat(links)]
+    {[repo, save, base, update | Enum.concat(elements)], links}
+  end
+
+  test "an entry whose service holds one repository runs the methods of that alone" do
+    {elements, links} = repositories()
+    by_id = Map.new(elements, &{&1.id, &1})
+    {_elements, links, targets, reach} = CallTargets.settled(elements, links, by_id)
+    {links, []} = SdmapReach.Entries.calls(links, targets, reach)
+    links = Enum.sort_by(links, &Link.sort_key/1)
+    elements = Enum.sort_by(elements, & &1.id)
+    marked = mark(elements, links)
+    index = Index.new(elements, marked)
+
+    for data <- [{index, []}, {elements, marked}], name <- ["Orders", "Tags"] do
+      {first, second} = data
+      {:ok, %{downstream: effects}} = Query.impact(first, second, "GET /" <> name, [])
+      assert for(e <- effects, do: {e.element.name, e.possible}) == [{name, false}]
+
+      {:ok, %{upstream: %{items: items}}} = Query.impact(first, second, "sql - " <> name, [])
+      assert for(i <- items, do: i.entry.name) == ["GET /" <> name]
+
+      {:ok, _, page} = Query.chain(first, second, "GET /" <> name, [])
+      assert for(%{element: %{type: "dataset", name: n}} <- page.items, do: n) == [name]
+    end
+
+    # The shared method itself may save either.
+    {:ok, %{downstream: effects}} = Query.impact(index, [], "r.Base#update()V", [])
+
+    assert effects |> Enum.map(&{&1.element.name, &1.possible}) |> Enum.sort() ==
+             [{"Orders", true}, {"Tags", true}]
 
     Index.delete(index)
   end

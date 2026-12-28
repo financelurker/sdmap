@@ -97,6 +97,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The `name` of a table has its schema in front if the map has another table of
   the same name.
+- An interface that a component represents is a class that can have objects
+  ("Narrowing a dispatched call"): of a method that several repositories share,
+  a call runs that of the repository it is made on.
 - A dispatched call of a method without code runs the one method that it
   reaches for sure only if the map knows the object (see "Narrowing a
   dispatched call").

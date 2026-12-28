@@ -87,6 +87,49 @@ defmodule SdmapLifecycleTest do
       assert Enum.any?(usage["accesses"], &(&1["reason"] == "dispatch"))
     end
 
+    # Beside the classes of `functions`, x.O implements the called method: an
+    # interface of which a framework makes the object, and which writes the log.
+    defp framework(object, functions) do
+      log = Element.new("dataset", "app", "sql - log", name: "log")
+
+      {elements, links} = TestMap.map(works(object, functions))
+      port = Enum.find(elements, &(&1.key == "x.Port#work()"))
+      above = %{"kind" => "interface", "interfaces" => ["x.Port"]}
+      unit = Element.new("unit", "app", "x.O", name: "O", attributes: above)
+      bean = Element.new("component", "app", "x.O", name: "O")
+      work = Element.new("function", "app", "x.O#work()", name: "work", parent: unit.id)
+
+      more = [
+        Link.new("represents", bean.id, unit.id),
+        Link.new("implements", work.id, port.id),
+        Link.new("writes", work.id, log.id)
+      ]
+
+      {elements, _} = TestMap.evaluate({[log, unit, bean, work | elements], more ++ links})
+
+      for name <- ["log", "orders"] do
+        usage = Enum.find(elements, &(&1.name == name)).attributes["usage"]
+        for(%{"reason" => reason} <- usage["accesses"] || [], do: reason)
+      end
+    end
+
+    test "leaves to the caller what a framework does through one of several interfaces" do
+      assert framework(:unknown, %{first: @first}) == [[], ["dispatch"]]
+    end
+
+    test "says for each entry what the call runs for it" do
+      functions = %{first: @first, second: @second}
+
+      for {name, status} <- [first: "PAID", second: "SHIPPED"] do
+        {elements, _} = TestMap.map(works(:unknown, functions))
+        class = Enum.find(elements, &(&1.key == "x.#{String.capitalize("#{name}")}"))
+        work = Enum.find(elements, &(&1.parent == class.id))
+
+        direct = usage([{:find, :a}, {:set, :a, status}, {:save, :a}])
+        assert TestMap.usage(works(:unknown, functions), calls: {:main, [work.id]}) == direct
+      end
+    end
+
     test "names what runs round the method that it reaches" do
       audit = Element.new("function", "app", "x.Audit#round()", name: "round")
       log = Element.new("dataset", "app", "sql - log", name: "log")

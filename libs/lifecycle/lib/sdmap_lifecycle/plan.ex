@@ -97,10 +97,11 @@ defmodule SdmapLifecycle.Plan do
 
   # The function that a dispatched call surely runs, or nil. One without code
   # that does something in the map, such as the proxy of a repository, counts
-  # as another one that may run.
+  # as another one that may run (`:said`, see `SdmapLifecycle.Model`).
   defp one(step, call, model) do
-    ids = for id <- Map.get(model.steps, step, []), is_binary(id), do: id
-    {code, none} = Enum.split_with(ids, &code?(model.by_id[&1]))
+    steps = Map.get(model.steps, step, [])
+    ids = for id <- steps, :said not in steps, is_binary(id), do: id
+    {code, none} = Enum.split_with(ids, &Model.code?(model.by_id[&1]))
 
     case {code, ids} do
       {_, [one]} ->
@@ -115,11 +116,10 @@ defmodule SdmapLifecycle.Plan do
   end
 
   defp sure?(step, one, call, model) do
+    named = if is_list(elem(step, 1)), do: elem(step, 1)
     reached = if elem(step, 1), do: [one]
-    one in CallTargets.sure(reached, nil, model.certain[call])
+    one in CallTargets.sure(reached, named, model.certain[call])
   end
-
-  defp code?(function), do: match?(%Element{attributes: %{"control_flow" => %{}}}, function)
 
   defp idle?(id, model),
     do:

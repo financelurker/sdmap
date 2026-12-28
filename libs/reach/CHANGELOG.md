@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Dispatch.made/2` finds the interfaces of which a framework makes
+  the object (a component represents them, such as a Spring Data repository).
+  Their methods without code count like methods with code: `counts?/3`
+  says so of one, and `followed_in/4` follows a call for a reader that has the
+  implementations. `SdmapReach.CallTargets.counts?/2` says the same as
+  `counts?/3` from the calls of a map. `one_of?/3` says whether a method is
+  one of several that a call may run, the called one included.
 - `SdmapReach.deferred/1` says when a write comes that the code does not ask
   for where it stands.
 - `SdmapReach.CalleesFirst`, moved from `sdmap_lifecycle`: the nodes of a graph,
@@ -63,8 +70,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapReach.Returns` corrects the control flow and the links of methods
   for calls that aspects end otherwise than the called method does.
 
+### Changed
+
+- `SdmapReach.Entries.calls/3` also gives the entries that run too much code to
+  follow it.
+- `SdmapReach.serving/3` is told which methods count.
+
 ### Fixed
 
+- A call of a method that several repositories share (`save` in a generic
+  service) runs, for an entry, that of the repository its service holds, not
+  those of all.
+- What the calls of an entry run no longer goes through all classes below the
+  type of a field for each entry.
 - `SdmapReach.Passing` and `SdmapReach.Dispatch.reached/2` leave out the
   calls of a method that never run.
 - `SdmapReach.offerers/2` gives a listener with `heuristic`, or with a

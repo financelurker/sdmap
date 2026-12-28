@@ -32,7 +32,8 @@ defmodule SdmapLifecycle.Model do
     :steps,
     :index,
     :certain,
-    :passing
+    :passing,
+    :targets
   ]
   defstruct @enforce_keys
 
@@ -79,6 +80,7 @@ defmodule SdmapLifecycle.Model do
     columns =
       for {field, _, _, e, dataset} <- mapped, into: %{}, do: {{dataset, field}, e["column"]}
 
+    accesses = accesses(Map.get(of, "reads", []) ++ Map.get(of, "writes", []))
     intercepting = Map.get(of, "intercepts", []) ++ Map.get(of, "represents", [])
 
     %__MODULE__{
@@ -97,7 +99,7 @@ defmodule SdmapLifecycle.Model do
       stored: stored(mapped),
       written_on: written_on(mapped),
       keys: marked(mapped),
-      accesses: accesses(Map.get(of, "reads", []) ++ Map.get(of, "writes", [])),
+      accesses: accesses,
       callees:
         for(
           %{to: to} = l <- of["calls"] || [],
@@ -106,12 +108,92 @@ defmodule SdmapLifecycle.Model do
         )
         |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
         |> Map.new(fn {from, of} -> {from, Map.new(of)} end),
-      steps: CallTargets.steps(targets, links, by_id, Interceptions.places(by_id, links)),
+      steps:
+        targets
+        |> CallTargets.steps(links, by_id, Interceptions.places(by_id, links))
+        |> Map.new(&said_at_caller(&1, by_id, accesses)),
       index: Index.new(by_id, intercepting),
       certain: CallTargets.certain(targets),
-      passing: CallTargets.passing(targets)
+      passing: CallTargets.passing(targets),
+      targets: targets
     }
   end
+
+  # What a call of a method shared by several interfaces does through one of
+  # them (the `save` of all repositories) stands at the caller, with the
+  # object. `:said` takes the place of that interface's method: it does not
+  # count again, but other methods are not the only ones that may run.
+  defp said_at_caller({key, steps}, by_id, accesses)
+       when is_tuple(key) and is_binary(elem(key, 0)) do
+    said? = &(&1 != elem(key, 0) and said?(&1, by_id, accesses))
+    {key, steps |> Enum.map(&if(said?.(&1), do: :said, else: &1)) |> Enum.uniq()}
+  end
+
+  defp said_at_caller(step, _by_id, _accesses), do: step
+
+  defp said?(id, by_id, accesses),
+    do: is_map_key(accesses, id) and not code?(by_id[id])
+
+  @doc "Whether the map has code of a function."
+  @spec code?(Element.t() | nil) :: boolean()
+  def code?(function), do: match?(%Element{attributes: %{"control_flow" => %{}}}, function)
+
+  @doc """
+  The methods that the dispatched calls of functions may run, by the step of
+  the call and by their id, for `narrowed/3`.
+  """
+  @spec dispatched(t(), [String.t()]) :: %{tuple() => %{(String.t() | :said) => list()}}
+  def dispatched(model, functions) do
+    for id <- functions,
+        step when is_tuple(step) and is_binary(elem(step, 0)) <- all(model, id),
+        into: %{} do
+      {step,
+       Enum.group_by(model.steps[step], fn
+         {:outer, id, _gate} -> id
+         id -> id
+       end)}
+    end
+  end
+
+  defp all(model, id), do: Map.get(model.steps, id, [])
+
+  @doc """
+  The steps of functions with only what they call for one entry: `calls` of
+  its link has the ids of the called functions by that of the caller. The step
+  of a dispatched call has these ids in place of its number. Functions that call
+  the same as always are left out.
+  """
+  @spec narrowed(t(), map(), %{String.t() => [String.t()]}) ::
+          %{(String.t() | tuple()) => list()}
+  def narrowed(model, dispatched, calls) do
+    for {id, ids} <- calls,
+        {steps, own} =
+          Enum.map_reduce(all(model, id), %{}, &serving(&1, dispatched[&1], ids, &2, model)),
+        own != %{},
+        reduce: %{} do
+      narrowed -> narrowed |> Map.merge(own) |> Map.put(id, steps)
+    end
+  end
+
+  defp serving(step, nil, _ids, acc, _model), do: {step, acc}
+
+  defp serving(step, dispatched, ids, acc, model) do
+    said? = Enum.any?(ids, &(&1 != elem(step, 0) and said?(&1, model.by_id, model.accesses)))
+    said = if said?, do: Map.get(dispatched, :said, []), else: []
+    named = for id <- ids, is_map_key(dispatched, id), do: id
+
+    # The names may say nothing about functions that the call may run.
+    if said != [] or Enum.any?(named, &CallTargets.counts?(model.targets, model.by_id[&1])) do
+      own = put_elem(step, 1, named)
+      {own, Map.put(acc, own, said ++ Enum.flat_map(named, &dispatched[&1]))}
+    else
+      {step, acc}
+    end
+  end
+
+  @doc "The model with other steps for some functions."
+  @spec with_steps(t(), %{(String.t() | tuple()) => list()}) :: t()
+  def with_steps(model, steps), do: %{model | steps: Map.merge(model.steps, steps)}
 
   @doc "Whether an operation writes the field of an object to its record."
   @spec writes?(t(), String.t(), String.t(), field()) :: boolean()

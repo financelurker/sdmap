@@ -273,7 +273,7 @@ defmodule SdmapJavaFlow.Classes do
 
   @doc """
   The method with this name and descriptor that an object of the class runs:
-  the nearest that is not abstract from the class upwards, or `nil`.
+  the nearest with code in the map from the class upwards, or `nil`.
   """
   @spec runs(t(), String.t(), String.t(), above()) :: Element.t() | nil
   def runs(java, class, signature, above \\ :lineage) do
@@ -281,9 +281,14 @@ defmodule SdmapJavaFlow.Classes do
     |> upwards(class, above)
     |> Enum.find_value(fn c ->
       method = method(java, c.key <> "#" <> signature)
-      if method && "abstract" not in (method.attributes["access"] || []), do: method
+      if method && code?(method), do: method
     end)
   end
+
+  # A method that a class inherits from a library stands in the map without
+  # its code.
+  defp code?(%Element{attributes: a}),
+    do: "abstract" not in (a["access"] || []) and not is_map_key(a, "inherited")
 
   defp upwards(java, class, _above) when not is_map_key(java.types, class), do: []
 

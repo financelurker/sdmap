@@ -1171,11 +1171,8 @@ defmodule SdmapWebmap.Activity do
   # The methods a call leads to: of a dispatched one those its places
   # reach, where that is known, else the called one and all that override or
   # implement it.
-  defp called(%{from: f, to: t} = link, by_id, implementations, reached) do
-    code? = &match?(%{attributes: %{"control_flow" => %{}}}, by_id[&1])
-    below = fn -> Enum.map(Map.get(implementations, t, []), & &1.id) end
-    SdmapReach.Dispatch.followed(link, reached[{f, t}], below, code?)
-  end
+  defp called(%{from: f, to: t} = link, by_id, implementations, reached),
+    do: SdmapReach.Dispatch.followed_in(link, reached[{f, t}], implementations, by_id)
 
   @doc """
   The key of a method's activity in the file of its bean: its element

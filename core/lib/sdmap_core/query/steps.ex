@@ -9,7 +9,7 @@ defmodule SdmapCore.Query.Steps do
 
   alias SdmapCore.Query.{Aspects, Impact, Index}
   alias SdmapReach, as: Reach
-  alias SdmapReach.{CallTargets, Concurrent}
+  alias SdmapReach.{CallTargets, Concurrent, Dispatch}
   alias SdmapSdk.{Element, Link}
 
   @effect_links ~w(requests publishes writes reads)
@@ -55,28 +55,39 @@ defmodule SdmapCore.Query.Steps do
   """
   @spec served(Link.t(), Index.t(), SdmapReach.home()) :: [Aspects.step()]
   def served(%Link{from: from} = link, index, {_, calls} = home) when is_map_key(calls, from),
-    do: link |> followed(index) |> Reach.serving(home)
+    do: link |> followed(index) |> Reach.serving(home, &counts?(&1, index))
 
   def served(link, index, _home), do: followed(link, index)
 
   # Where a link leads: to its element, and for a call marked
   # `dispatch: true` to the methods it may reach instead (see
   # `SdmapReach.Dispatch.followed/4`): those overriding the called method,
-  # directly or further down, and of those with code only the ones that
+  # directly or further down, and of those that count only the ones that
   # the places of the call reach, where the index knows them.
   defp followed(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, index) do
     reached = Index.reaches(index, link.from, link.to)
     below = fn -> Index.memo(index, {:below, link.to}, fn -> below(link.to, index) end) end
-    code? = &code?(Index.element(index, &1))
+    counts? = &counts?(Index.element(index, &1), index)
 
     link
-    |> SdmapReach.Dispatch.followed(reached, below, code?)
+    |> Dispatch.followed(reached, below, counts?)
     |> Enum.flat_map(&List.wrap(Index.element(index, &1)))
     |> Enum.sort_by(&{&1.id != link.to, &1.key, &1.id})
-    |> Enum.map(&{link, &1, &1.id != link.to})
+    |> Enum.map(&{link, &1, Dispatch.one_of?(&1.id, link, reached)})
   end
 
   defp followed(link, index), do: [{link, Index.element(index, link.to), false}]
+
+  # Whether a method is one that a dispatched call may run (`SdmapReach.Dispatch.counts?/3`).
+  defp counts?(method, index) do
+    code?(method) or
+      (method != nil and
+         Dispatch.counts?(
+           method,
+           Index.element(index, method.parent),
+           index |> Index.representing(method.parent) |> Enum.map(&Index.element(index, &1))
+         ))
+  end
 
   defp code?(%Element{attributes: attributes}), do: is_map(attributes["control_flow"])
   defp code?(nil), do: false

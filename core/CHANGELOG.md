@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `impact` and `chain` say of what a call does with only one of its texts
   (`choices` of a link) that it does so `with some of its texts`. Before, they
   said that each call does all of it.
+- `chain`, `impact` and `path` follow a generic service only to the
+  repository that the service of the entry holds. Before, the repositories of
+  all services came with it, so that a table was written by entries that never
+  do so.
+- A called method with code is only possible if the call may as well run one that
+  overrides it. Before, `impact` said that it always runs.
 - Callbacks of a read or write that is only possible, and what they write
   (`REVINFO`), are possible as well. Before, `impact` said that they always run.
 - A chain in a view with abstractions follows all code. Before, it stopped after
@@ -51,6 +57,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A build warns with `entry_not_followed` about each entry that runs too much
+  code to follow its objects: it may show calls and data of other entries.
 - `SdmapCore.Query.Maps.pick/1` decides which of several maps answers a
   question about one element: the one map that has it, or why none does
   (in several maps, in none, or the two elements of a path in two maps).

@@ -25,8 +25,8 @@ defmodule SdmapCore.Query.Dispatched do
   whether the call passes a proxy.
   """
 
-  alias SdmapReach.CallTargets
-  alias SdmapSdk.Link
+  alias SdmapReach.{CallTargets, Dispatch}
+  alias SdmapSdk.{Element, Link}
 
   @mark "sdmap.reaches"
   @certain "sdmap.certain"
@@ -94,17 +94,18 @@ defmodule SdmapCore.Query.Dispatched do
 
   @doc """
   What the calls of the map with these `links` run, from the marks that
-  `split/1`, `certain/1` and `objects/1` gave.
+  `split/1`, `certain/1` and `objects/1` gave; `by_id` has its elements.
   """
-  @spec targets([Link.t()], map(), map(), map()) :: CallTargets.t()
-  def targets(links, reaches, certain, objects) do
+  @spec targets([Link.t()], map(), map(), map(), %{String.t() => Element.t()}) :: CallTargets.t()
+  def targets(links, reaches, certain, objects, by_id) do
     overriders =
       links
       |> Enum.filter(&(&1.type in ["overrides", "implements"]))
       |> Enum.group_by(& &1.to, & &1.from)
 
     below = Map.new(overriders, fn {id, _} -> {id, below([id], overriders, %{}, id)} end)
-    CallTargets.of(reaches, certain, objects, below)
+    made = links |> Enum.filter(&(&1.type == "represents")) |> Dispatch.made(by_id)
+    CallTargets.of(reaches, certain, objects, below, made)
   end
 
   defp below([], _overriders, seen, id), do: seen |> Map.delete(id) |> Map.keys()

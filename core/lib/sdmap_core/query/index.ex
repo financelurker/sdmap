@@ -198,7 +198,7 @@ defmodule SdmapCore.Query.Index do
 
     ways =
       if whole?,
-        do: ways(rows, ids, known, Dispatched.targets(known, reaches, certain, objects)),
+        do: ways(rows, ids, known, Dispatched.targets(known, reaches, certain, objects, by_id)),
         else: []
 
     {ways ++ rows, ids, search(by_key)}
@@ -485,6 +485,10 @@ defmodule SdmapCore.Query.Index do
 
   def element(index, id), do: lookup(index, {:e, id}, nil)
 
+  @doc "The ids of the components that represent an element."
+  @spec representing(t(), String.t() | nil) :: [String.t()]
+  def representing(index, id), do: lookup(index, {:represented, id}, [])
+
   @doc "The elements with these ids, in their order; unknown ids are left out."
   @spec elements(t(), [String.t()]) :: [Element.t()]
   def elements(index, ids) do
@@ -587,7 +591,7 @@ defmodule SdmapCore.Query.Index do
     %{
       element: &element(index, &1),
       intercepts_to: &lookup(index, {:intercepted, &1}, []),
-      represented_by: &lookup(index, {:represented, &1}, []),
+      represented_by: &representing(index, &1),
       mapped_by: fn id -> for l <- links(index, :in, id), l.type == "maps", do: l.from end,
       round_calls: &lookup(index, {:round_calls, &1.id}, %{})
     }

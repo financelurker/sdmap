@@ -12,6 +12,7 @@ defmodule SdmapCli.Growth.Apps do
   """
 
   @spring "org.springframework"
+  @simple "#{@spring}.data.jpa.repository.support.SimpleJpaRepository"
   @service "@org.springframework.stereotype.Service"
   @bean "@org.springframework.context.annotation.Bean"
   @configuration "@org.springframework.context.annotation.Configuration"
@@ -158,6 +159,7 @@ defmodule SdmapCli.Growth.Apps do
   # Services that inherit their methods from a generic one, behind interfaces,
   # and change what they load, and what it leads to, without a save; and SQL
   # that names tables no one defines, handed on to a method that all share.
+  # Repositories with code of their own that calls that of Spring Data.
   defp sources(:generic, n) do
     [
       {"app.Main",
@@ -193,6 +195,10 @@ defmodule SdmapCli.Growth.Apps do
             {"app.R#{i}",
              "public interface R#{i} extends " <>
                "#{@spring}.data.jpa.repository.JpaRepository<E#{i}, Long> {}"},
+            {"app.K#{i}",
+             "#{@service} public class K#{i} extends " <>
+               "#{@simple}<E#{i}, Long> { " <>
+               "public <S extends E#{i}> S save(S e) { return super.save(e); } }"},
             {"app.P#{i}",
              "public interface P#{i} { void save(E#{i} e); void update(E#{i} e); " <>
                "void maybe(E#{i} e); E#{i} byId(Long id); }"},
@@ -715,8 +721,14 @@ defmodule SdmapCli.Growth.Apps do
            "#{@spring}.web.method.support.HandlerMethodArgumentResolver> r); }"},
         {"#{@spring}.jdbc.core.JdbcTemplate",
          "public class JdbcTemplate { public int update(String sql, Object... args) { return 0; } }"},
+        {@simple,
+         "public class SimpleJpaRepository<T, I> implements " <>
+           "#{@spring}.data.jpa.repository.JpaRepository<T, I> { " <>
+           "public <S extends T> S save(S t) { return t; } " <>
+           "public java.util.Optional<T> findById(I i) { return null; } " <>
+           "public java.util.List<T> findAll() { return null; } }"},
         {"#{@spring}.data.jpa.repository.JpaRepository",
-         "public interface JpaRepository<T, I> { T save(T t); java.util.Optional<T> findById(I i); " <>
+         "public interface JpaRepository<T, I> { <S extends T> S save(S t); java.util.Optional<T> findById(I i); " <>
            "java.util.List<T> findAll(); }"}
       ]
   end

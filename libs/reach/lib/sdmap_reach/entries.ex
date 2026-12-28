@@ -38,23 +38,28 @@ defmodule SdmapReach.Entries do
   The links, those of the entries with the attribute `calls` where a method
   behind the entry calls less there than it does otherwise. A link that has
   `calls` keeps it. `targets` is what the calls of the whole map run.
+
+  With them the entries that run too much code to follow each object there:
+  they have no `calls`, and show whatever their methods may call.
   """
-  @spec calls([Link.t()], CallTargets.t(), Dispatch.t()) :: [Link.t()]
+  @spec calls([Link.t()], CallTargets.t(), Dispatch.t()) :: {[Link.t()], cut :: [Link.t()]}
   def calls(links, targets, %{by_id: by_id} = index) do
     entered = for l <- links, entry?(l, by_id), uniq: true, do: l.from
 
     if entered == [] do
-      links
+      {links, []}
     else
       ctx = context(targets, index, links, entered)
       entry? = &(is_map_key(ctx.relevant, &1.from) and entry?(&1, by_id))
 
-      links
-      |> Enum.map_reduce(
-        %{},
-        &if(entry?.(&1), do: entry(&1, &2, ctx), else: {&1, &2})
-      )
-      |> elem(0)
+      {links, {_known, cut}} =
+        Enum.map_reduce(
+          links,
+          {%{}, []},
+          &if(entry?.(&1), do: entry(&1, &2, ctx), else: {&1, &2})
+        )
+
+      {links, Enum.reverse(cut)}
     end
   end
 
@@ -254,7 +259,7 @@ defmodule SdmapReach.Entries do
   # `blank` the calls on a value for which no object came up, which in the end
   # count as calls on any object (`opened`). `known` keeps what is so for
   # every entry.
-  defp entry(link, known, ctx) do
+  defp entry(link, {known, cut}, ctx) do
     index = ctx.index
     start = index.by_id[link.from]
 
@@ -280,29 +285,42 @@ defmodule SdmapReach.Entries do
       state |> given({:this, start.id}, if(this == [], do: :any, else: this)) |> visit(start.id)
 
     case run(state, ctx) do
-      %{queue: []} = state -> {with_calls(link, state, ctx), state.known}
-      state -> {link, state.known}
+      %{queue: []} = state ->
+        {link, known} = with_calls(link, state, ctx)
+        {link, {known, cut}}
+
+      state ->
+        {link, {state.known, [link | cut]}}
     end
   end
 
   defp with_calls(link, state, ctx) do
-    lists =
-      for {id, _} <- state.seen,
-          is_map_key(ctx.open, id),
-          links = Map.get(ctx.calls, id, []),
-          here = links |> Enum.flat_map(&here(&1, state, ctx)) |> Enum.uniq() |> Enum.sort(),
-          here != links |> Enum.flat_map(&usual(&1, ctx)) |> Enum.uniq() |> Enum.sort(),
-          into: %{},
-          do: {id, here}
+    ids = for {id, _} <- state.seen, is_map_key(ctx.open, id), do: id
 
-    if lists == %{},
-      do: link,
-      else: %{link | attributes: Map.put(link.attributes, "calls", lists)}
+    {lists, state} =
+      Enum.reduce(ids, {%{}, state}, fn id, {lists, state} ->
+        links = Map.get(ctx.calls, id, [])
+        # The same for every entry.
+        {usual, state} = known(state, {:usual, id}, fn -> called(links, &usual(&1, ctx)) end)
+        here = called(links, &here(&1, state, ctx))
+        {if(here == usual, do: lists, else: Map.put(lists, id, here)), state}
+      end)
+
+    link =
+      if lists == %{},
+        do: link,
+        else: %{link | attributes: Map.put(link.attributes, "calls", lists)}
+
+    {link, state.known}
   end
+
+  defp called(links, called),
+    do: links |> Enum.flat_map(called) |> Enum.uniq() |> Enum.sort()
 
   defp here(%{attributes: %{"dispatch" => true}} = l, state, ctx) do
     case state.to[{l.from, l.to}] do
       nil -> usual(l, ctx)
+      ids when is_map_key(ids, l.to) and map_size(ids) == 1 -> alone(l, ctx)
       ids -> with_abstract(l, Map.keys(ids), ctx)
     end
   end
@@ -325,9 +343,16 @@ defmodule SdmapReach.Entries do
 
   defp usual(l, _ctx), do: [l.to]
 
-  # A method without code stands for classes outside the map.
-  defp with_abstract(l, ids, ctx),
-    do: if(nodes(ctx.index.by_id[l.to]) == [], do: [l.to | ids], else: ids)
+  # The called method alone, or all that it may run where it stands for them.
+  defp alone(l, ctx), do: if(stands?(l.to, ctx), do: usual(l, ctx), else: [l.to])
+
+  defp with_abstract(l, ids, ctx), do: if(stands?(l.to, ctx), do: [l.to | ids], else: ids)
+
+  # A method without code stands for classes outside the map, unless it is one
+  # of those that a call of it may run (`SdmapReach.Dispatch.counts?/3`).
+  defp stands?(id, %{index: index}) do
+    nodes(index.by_id[id]) == [] and not match?([%{id: ^id} | _], index.implementations[id])
+  end
 
   defp run(%{visits: n} = state, _ctx) when n > @max_visits, do: %{state | queue: :too_many}
 

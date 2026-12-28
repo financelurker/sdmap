@@ -125,8 +125,11 @@ defmodule SdmapSpring.Daos do
       implementers: implementers(java),
       below: below(java),
       injected: injected,
+      replaced: replaced(java),
       getters: Unchanged.getters(java)
     }
+
+    named = Enum.flat_map(unresolved, &named(ctx, &1))
 
     {found, _known} =
       for({m, _} = caller <- calls, not bridge?(m), do: caller)
@@ -139,7 +142,36 @@ defmodule SdmapSpring.Daos do
         end)
       end)
 
-    found
+    named ++ found
+  end
+
+  # What a method does itself for an entity that its class names: with a
+  # repository in a field (`JpaRepository<Order, Long> orders`), or with a
+  # method that the class inherits from the framework (`class CachedOrders
+  # extends SimpleJpaRepository<Order, Long>` calls `super.save(order)`).
+  defp named(ctx, {method, type, at, {_, name, descriptor} = call}) when at != nil do
+    class = class_of(method)
+    nodes = nodes(method)
+    node = called_at(nodes, at)
+    on = Classes.called_on(node, nodes)
+    entity = if on == :this, do: extended(ctx, class), else: parameter(ctx, class, on)
+
+    with {:ok, tables} <- Map.fetch(ctx.entities, entity),
+         runs when runs != :never <- framework(ctx, class, on, name <> descriptor) do
+      how = %{entity: entity, call: call, given: List.first(node["from"] || []), returned?: true}
+      attrs = if runs == :always, do: %{}, else: %{"runs" => "possible"}
+      attrs = Link.put_places(attrs, [{node["line"], at}])
+      for table <- tables, do: {type, method, table, attrs, how}
+    else
+      _ -> []
+    end
+  end
+
+  defp named(_ctx, _unresolved), do: []
+
+  defp extended(ctx, class) do
+    with above when is_binary(above) <- ctx.java.types[class].attributes["generic_super"],
+         do: ctx.entity_of.(above)
   end
 
   defp links(caller, site, found) do
@@ -310,7 +342,7 @@ defmodule SdmapSpring.Daos do
         {called, known} =
           if left == 0, do: {[], known}, else: called(ctx, method, passed, object, known, left)
 
-        effects = by_access(method, own(ctx, method, passed) ++ called)
+        effects = by_access(method, own(ctx, method, object, passed) ++ called)
         {effects, Map.put(known, key, effects)}
     end
   end
@@ -345,14 +377,16 @@ defmodule SdmapSpring.Daos do
   end
 
   # What a method does itself for an entity that its class leaves open. The
-  # field of the call tells which type parameter that is.
-  defp own(ctx, method, %{nodes: nodes} = passed) do
+  # field of the call tells which type parameter that is, and for an object
+  # of the class `object`, which beans are there: one with code of its own
+  # for the call does not do what the framework does.
+  defp own(ctx, method, object, %{nodes: nodes} = passed) do
     class = class_of(method)
 
-    for {type, at, call} <- Map.get(ctx.open, method.key, []) do
-      node = if at, do: elem(nodes, at), else: %{}
-      node = if node["lambda"], do: %{}, else: node
-
+    for {type, at, {_, name, descriptor} = call} <- Map.get(ctx.open, method.key, []),
+        node = called_at(nodes, at),
+        framework = framework(ctx, object, Classes.called_on(node, nodes), name <> descriptor),
+        framework != :never do
       how = %{
         call: call,
         parameter: parameter(ctx, class, Classes.called_on(node, nodes)),
@@ -360,8 +394,56 @@ defmodule SdmapSpring.Daos do
         returned?: returns?(passed, at)
       }
 
-      {{type, class}, at, how}
+      {{type, class}, framework == :always && at, how}
     end
+  end
+
+  # The node of a call, without what it says if a lambda makes the call.
+  defp called_at(_nodes, nil), do: %{}
+
+  defp called_at(nodes, at),
+    do: with(%{"lambda" => true} <- elem(nodes, at), do: %{})
+
+  # Whether a call runs the framework's method on its object: on the beans of
+  # the field, or, where these are not all known, on any repository.
+  defp framework(_ctx, _object, :this, _signature), do: :always
+
+  defp framework(ctx, object, on, signature) do
+    case with({:field, name} <- on, do: ctx.injected[{object, name}]) do
+      {[_ | _] = beans, true} ->
+        case Enum.reject(beans, &Classes.runs(ctx.java, &1, signature, :all)) do
+          [] -> :never
+          ^beans -> :always
+          _some -> :sometimes
+        end
+
+      _ ->
+        if MapSet.member?(ctx.replaced, signature), do: :sometimes, else: :always
+    end
+  end
+
+  # The names and descriptors of the methods that classes of the application
+  # below a type of Spring Data have code for.
+  defp replaced(java) do
+    types =
+      for {_key, class} <- java.classes,
+          class.attributes["kind"] != "interface",
+          above = Classes.hierarchy(java, class),
+          Enum.any?(above, &repository?/1),
+          type <- above,
+          uniq: true,
+          do: type
+
+    for type <- types,
+        method <- Java.methods(java, type),
+        "abstract" not in access_of(method) and not is_map_key(method.attributes, "inherited"),
+        into: MapSet.new(),
+        do: method.key |> String.split("#", parts: 2) |> List.last()
+  end
+
+  defp repository?(%{attributes: a}) do
+    [a["super"] | a["interfaces"] || []]
+    |> Enum.any?(&(is_binary(&1) and String.starts_with?(&1, "org.springframework.data.")))
   end
 
   defp parameter(ctx, class, {:field, name}) do

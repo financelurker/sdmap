@@ -17,7 +17,7 @@ defmodule SdmapReach.EntriesTest do
   defp entries(elements, links) do
     by_id = Map.new(elements, &{&1.id, &1})
     {_elements, links, targets, index} = CallTargets.settled(elements, links, by_id)
-    Entries.calls(links, targets, index)
+    links |> Entries.calls(targets, index) |> elem(0)
   end
 
   # The classes A and B implement Port.run(). `code` gives the methods of

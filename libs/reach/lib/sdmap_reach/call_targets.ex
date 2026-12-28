@@ -81,15 +81,16 @@ defmodule SdmapReach.CallTargets do
   @doc """
   What `reached/1`, `certain/1` and `passing/1` gave, for `steps/4`;
   `implementations` has, by the id of a method, the ids of those that
-  override or implement it, directly or further down.
+  override or implement it, directly or further down, and `made` the
+  interfaces that count as classes (`SdmapReach.Dispatch.made/2`).
   """
-  @spec of(map(), map(), Passing.t(), %{String.t() => [String.t()]}) :: t()
-  def of(reached, certain, passing, implementations) do
+  @spec of(map(), map(), Passing.t(), %{String.t() => [String.t()]}, MapSet.t(String.t())) :: t()
+  def of(reached, certain, passing, implementations, made \\ MapSet.new()) do
     methods = reached |> Map.values() |> Enum.uniq() |> Enum.sort() |> Enum.with_index()
     numbers = Map.new(methods)
 
     %__MODULE__{
-      index: %{implementations: implementations},
+      index: %{implementations: implementations, made: made},
       calls: Map.new(reached, fn {call, ids} -> {call, numbers[ids]} end),
       methods: Map.new(methods, fn {ids, n} -> {n, ids} end),
       certain: certain,
@@ -231,10 +232,24 @@ defmodule SdmapReach.CallTargets do
   # The methods that a dispatched call may run, with all code round them.
   defp every(link, number, ctx) do
     below = fn -> ctx.implementations |> Map.get(link.to, []) |> Enum.map(& &1.id) end
-    code? = &match?(%{attributes: %{"control_flow" => %{}}}, ctx.by_id[&1])
-    methods = Dispatch.followed(link, ctx.targets.methods[number], below, code?)
+
+    methods =
+      Dispatch.followed(
+        link,
+        ctx.targets.methods[number],
+        below,
+        &counts?(ctx.targets, ctx.by_id[&1])
+      )
+
     methods ++ for id <- methods, gate <- gates(id, ctx), do: {:outer, id, gate}
   end
+
+  @doc "Whether a method counts as one that a dispatched call may run, see `SdmapReach.Dispatch.counts?/3`."
+  @spec counts?(t(), Element.t() | nil) :: boolean()
+  def counts?(_targets, nil), do: false
+
+  def counts?(%__MODULE__{index: %{made: made}}, %Element{parent: unit} = method),
+    do: Dispatch.counts?(method) or MapSet.member?(made, unit)
 
   # What keeps a call from some of the code round methods of these classes,
   # or nil.

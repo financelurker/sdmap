@@ -43,6 +43,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The warning `unresolved_entity` also comes if no entity of the artifact has a
   table.
+- A generic service whose repository has code of its own for the call
+  (`CachedOrders.save`) does not say itself what Spring Data would do: that
+  code says it, also where it calls `super.save(order)`. Where the map does not
+  know which repository it is, the access is only possible.
+- A call on a field of the type `JpaRepository<Order, Long>` says what it does to
+  the entity. Before, only one on a repository interface of the application did.
 - A change without `save` is also a write if `@Transactional` stands at the
   class. Before, only the one at the method counted.
 - A call that takes one of several texts, such as `db.update(paid ? a : b)` or

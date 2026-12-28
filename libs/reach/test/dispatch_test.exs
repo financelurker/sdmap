@@ -1079,7 +1079,7 @@ defmodule SdmapReach.DispatchTest do
   defp entries(elements, links) do
     by_id = Map.new(elements, &{&1.id, &1})
     {_elements, links, targets, index} = CallTargets.settled(elements, links, by_id)
-    Entries.calls(links, targets, index)
+    links |> Entries.calls(targets, index) |> elem(0)
   end
 
   test "an entry that names its beans names the calls that serve it" do
