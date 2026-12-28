@@ -173,7 +173,7 @@ defmodule SdmapGrpcJava.Code do
   @doc """
   The channels that methods among `classes` build, one per method and
   target: the target that a method passes to a channel builder, followed
-  through the code (`SdmapJavaFlow.Texts.placed/5`), and the class and
+  through the code (`SdmapJavaFlow.Texts.placed/3`), and the class and
   method that decide it, such as the caller of `ManagedChannel open(String
   target)`. A target that the code does not say in full, such as an
   environment variable, gives none. `by_key` has the methods by key; the
@@ -191,16 +191,22 @@ defmodule SdmapGrpcJava.Code do
 
     texts = if calls != [], do: texts.()
 
-    for {{_, m} = located, element} <- calls,
-        %{arguments: [[_ | _] = value | _]} <- Texts.sites(texts, element, m),
-        {place, _line, target} <- Texts.placed(texts, element, {nil, nil}, value, &constant/1),
+    found =
+      for {{{_, m}, element}, i} <- Enum.with_index(calls),
+          %{arguments: [[_ | _] = value | _]} <- Texts.sites(texts, element, m),
+          do: {{i, match?([{:text, _}], value)}, {element, {nil, nil}, value}}
+
+    located = calls |> Enum.map(&elem(&1, 0)) |> List.to_tuple()
+
+    for {{i, constant?}, place, _at, target} <-
+          Texts.placed(texts, found, fn _call, value -> constant(value) end),
         [class, method] = String.split(place.key, "#", parts: 2),
         uniq: true,
         do: %{
-          built: located,
+          built: elem(located, i),
           decided: {class, method},
           target: target,
-          constant?: match?([{:text, _}], value)
+          constant?: constant?
         }
   end
 

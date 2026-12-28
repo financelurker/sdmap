@@ -143,6 +143,15 @@ defmodule SdmapJavaIo.AnalyzerTest do
     assert {"OrderExport#archive", "writes", "file - /data/archive/"} in u
   end
 
+  test "a file handed on is sure only if every way uses it", %{input: input, c: c} do
+    assert handed(input, c, "HandedFiles") == %{
+             {"writes", "sure"} => nil,
+             {"writes", "both"} => nil,
+             {"writes", "possible"} => "possible",
+             {"writes", "caught"} => "possible"
+           }
+  end
+
   test "links are heuristic and carry the lines of the calls", %{input: input, c: c} do
     names = Map.new(input.elements ++ c.elements, &{&1.id, &1.key})
     assert Enum.all?(c.links, &(&1.attributes["heuristic"] == true))

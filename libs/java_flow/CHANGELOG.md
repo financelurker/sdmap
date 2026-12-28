@@ -23,15 +23,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which method an object of a class runs (`runs/3`), where the object of a call
   comes from (`called_on/2`) and which classes it has (`objects/5`). All were in
   `sdmap_spring`.
-- `SdmapJavaFlow.Texts.surely/3` gives what `placed/5` does for many calls at
-  once, and whether each place surely makes one of them: each method that hands
-  the text on gets to its call on every way.
+- `SdmapJavaFlow.Texts.put_places/3` gives a link the places that `placed/3`
+  found, with `runs: possible` if none of them is sure.
 
 ### Changed
 
-- `SdmapJavaFlow.Texts.placed/5` walks only the callers that decide a text, not
+- `SdmapJavaFlow.Texts.placed/3` replaces `placed/5`. It takes many calls, each
+  with its kind, and says which places may miss their call (`:unsure`): each
+  method that hands the text on has to get to a call of the kind, or of kinds
+  that say the same of the text, on every way.
+- `SdmapJavaFlow.Texts.placed/3` walks only the callers that decide a text, not
   all callers of a helper for each text. The results do not change.
-- `SdmapJavaFlow.Texts.placed/5` gives a place with its choice
+- `SdmapJavaFlow.Texts.placed/3` gives a place with its choice
   (`t:SdmapSdk.Link.choice/0`) where a call takes one of several texts, such as
   `paid ? a : b`, and not each of them says the fact.
 - `SdmapJavaFlow.Classes.runs/3` gives only methods with code in the map, not
@@ -40,7 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Status.PAID.sql`, `status.sql()` or a constant that a caller passes gives
   the text of that constant, not that of each. Where the code leaves open
   which constant it is, each of them stays.
-- `SdmapJavaFlow.Texts.placed/5` takes and gives the place of a call, its line
+- `SdmapJavaFlow.Texts.placed/3` takes and gives the place of a call, its line
   and its number in the control flow, instead of the line alone.
 - A place where an object comes from names the `node` of its call
   (`t:SdmapJavaFlow.site/0`); the call that `sites/4`, `given/3` and

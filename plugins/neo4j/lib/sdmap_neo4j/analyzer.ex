@@ -149,6 +149,8 @@ defmodule SdmapNeo4j.Analyzer do
       found =
         methods |> Enum.group_by(& &1.parent) |> Enum.sort() |> Enum.flat_map(&uses(code, &1))
 
+      found = said(code, found) ++ found
+
       used = for {:entity, entity} <- found, do: entity
 
       facts =
@@ -157,9 +159,7 @@ defmodule SdmapNeo4j.Analyzer do
 
       links = for({:link, link} <- found, do: link) ++ mappings(model, entities, own)
 
-      {elements, links} =
-        artifact |> SdmapSql.homes(input.elements) |> Contracts.contribution(facts, links)
-
+      {elements, links} = contributed(artifact, input, facts, links)
       %{elements: elements, links: links, stored: stored, diagnostics: warnings(artifact, found)}
     else
       {:error, reason} ->
@@ -168,6 +168,15 @@ defmodule SdmapNeo4j.Analyzer do
       _nothing ->
         %{elements: [], links: [], stored: stored, diagnostics: []}
     end
+  end
+
+  # Where a query is run only decides whether its link is possible.
+  defp contributed(artifact, input, facts, links) do
+    {elements, links} =
+      artifact |> SdmapSql.homes(input.elements) |> Contracts.contribution(facts, links)
+
+    {elements,
+     for(l <- links, do: %{l | attributes: Map.drop(l.attributes, ["lines", "nodes", "choices"])})}
   end
 
   # What follows the queries through the methods of the artifact.
@@ -221,23 +230,24 @@ defmodule SdmapNeo4j.Analyzer do
         types =
           for(a <- m.arguments, not a.lambda, into: %{}, do: {{a.call, a.occurrence}, a.type}),
         site <- Texts.sites(code.texts, method, m),
-        found <- queried(code, method, site) ++ accessed(code, method, site, types),
+        found <- queried(method, site) ++ accessed(code, method, site, types),
         do: found
   end
 
-  defp queried(code, method, %{call: {_, _, descriptor}} = site) do
+  defp queried(method, %{call: {_, _, descriptor}} = site) do
     case cypher_argument(descriptor) do
       nil -> []
-      index -> queried(code, method, line(method, site), Enum.at(site.arguments, index))
+      index -> [{:query, {method, place(method, site), Enum.at(site.arguments, index)}}]
     end
   end
 
-  defp queried(code, method, line, argument) do
-    attrs = if(match?([{:text, _}], argument), do: %{}, else: %{"heuristic" => true})
+  # What the queries of the code say.
+  defp said(code, found) do
+    calls = for {:query, {_, _, value} = call} <- found, do: {match?([{:text, _}], value), call}
+    read = &cypher(&2, if(&1, do: %{}, else: %{"heuristic" => true}))
 
-    for {place, at, found} <-
-          Texts.placed(code.texts, method, {line, nil}, argument, &cypher(&1, attrs)),
-        do: found(found, place, elem(at, 0))
+    for {_exact?, place, at, found} <- Texts.placed(code.texts, calls, read),
+        do: found(found, place, at)
   end
 
   # Neo4j-OGM also takes the class of the results before the query.
@@ -258,7 +268,7 @@ defmodule SdmapNeo4j.Analyzer do
               do: {:link, {type, method, ref, Map.merge(heuristic, attrs)}}
 
       _unknown ->
-        [{:unresolved_entity, method, line(method, site)}]
+        [{:unresolved_entity, method, elem(place(method, site), 0)}]
     end
   end
 
@@ -279,9 +289,11 @@ defmodule SdmapNeo4j.Analyzer do
   end
 
   # What a query says, at the method that decides it.
-  defp found({:link, {type, ref, attrs}}, method, _line), do: {:link, {type, method, ref, attrs}}
-  defp found(:unresolved_cypher, method, line), do: {:unresolved_cypher, method, line}
-  defp found(fact, _method, _line), do: fact
+  defp found({:link, {type, ref, attrs}}, method, at),
+    do: {:link, {type, method, ref, Texts.put_places(attrs, [at], method)}}
+
+  defp found(:unresolved_cypher, method, at), do: {:unresolved_cypher, method, elem(at, 0)}
+  defp found(fact, _method, _at), do: fact
 
   defp cypher(value, attrs) do
     text = Addresses.render(value, fn _ -> nil end)
@@ -296,8 +308,7 @@ defmodule SdmapNeo4j.Analyzer do
     end
   end
 
-  defp line(method, site),
-    do: method |> CallPlaces.read() |> CallPlaces.place(site) |> elem(0)
+  defp place(method, site), do: method |> CallPlaces.read() |> CallPlaces.place(site)
 
   ## Warnings
 

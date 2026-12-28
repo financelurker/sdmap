@@ -535,7 +535,7 @@ defmodule SdmapCore.Query.Abstract do
 
   defp may(%Link{attributes: %{"choices" => _}}), do: {:texts, ["with some of its texts"]}
 
-  defp may(%Link{type: type}) when type in ["reads", "writes"],
+  defp may(%Link{type: type}) when type in ~w(reads writes requests publishes reads_resource),
     do: ["if intercepting or called code lets it run"]
 
   defp may(%Link{}), do: ["if intercepting code lets it run"]

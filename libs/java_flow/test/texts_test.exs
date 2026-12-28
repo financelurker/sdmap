@@ -198,13 +198,22 @@ defmodule SdmapJavaFlow.TextsTest do
            ]
   end
 
+  # What the texts of calls of one kind say.
+  defp placed(ctx, calls, read) do
+    for {:call, place, at, fact} <-
+          Texts.placed(ctx, for(call <- calls, do: {:call, call}), fn :call, text ->
+            read.(text)
+          end),
+        do: {place, at, fact}
+  end
+
   # The texts that `send` prints, each with the method that decides it.
   defp printed({ctx, methods}, line \\ 1, method \\ "#{@texts}#send(") do
     [{m, send}] = for {_, e} = found <- methods, e.key =~ method, do: found
     [%{arguments: [value]}] = Texts.sites(ctx, send, m)
     render = &[Addresses.render(&1, fn {_, name, _} -> "${#{name}}" end)]
 
-    for {place, at, text} <- Texts.placed(ctx, send, {line, nil}, value, render) do
+    for {place, at, text} <- placed(ctx, [{send, {line, nil}, value}], render) do
       {place.key |> String.split(["#", "("]) |> Enum.at(1), text, elem(at, 0)}
     end
   end
@@ -356,9 +365,15 @@ defmodule SdmapJavaFlow.TextsTest do
     [%{arguments: [value]}] = Texts.sites(ctx, send, m)
     render = &[Addresses.render(&1, fn {_, name, _} -> "${#{name}}" end)]
 
-    for {place, at, text} <- Texts.placed(ctx, send, {1, 0}, value, render) do
-      choice = with {_line, _node, {_name, texts, of}} <- at, do: {texts, of}
-      choice = if tuple_size(at) == 2, do: :always, else: choice
+    for {place, at, text} <- placed(ctx, [{send, {1, 0}, value}], render) do
+      # Whether the call may not come at all is not asked here.
+      choice =
+        case at do
+          {_line, _node, {_name, texts, of}} -> {texts, of}
+          {_line, _node, :possible} -> :possible
+          _ -> :always
+        end
+
       {place.key |> String.split(["#", "("]) |> Enum.at(1), {text, choice}}
     end
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -382,7 +397,7 @@ defmodule SdmapJavaFlow.TextsTest do
     {ctx, methods} = code = context(context.classes)
     [{m, send}] = for {_, e} = found <- methods, e.key =~ "#{@texts}#send(", do: found
     [%{arguments: [value]}] = Texts.sites(ctx, send, m)
-    places = Texts.placed(ctx, send, {1, 0}, value, &[&1])
+    places = placed(ctx, [{send, {1, 0}, value}], &[&1])
     assert length(places) >= length(printed(code))
 
     for {%{id: id} = place, at, _text} <- places, id != send.id do
@@ -397,7 +412,10 @@ defmodule SdmapJavaFlow.TextsTest do
   # that decides them, and whether it surely prints them.
   defp surely(context, order \\ & &1),
     do:
-      for({name, _at, text, sure?} <- handed_on(context, "Sure", order), do: {name, text, sure?})
+      for(
+        {name, at, text} <- handed_on(context, "Sure", order),
+        do: {name, text, not match?({_, _, :unsure}, at)}
+      )
 
   defp handed_on({ctx, methods}, class, order \\ & &1) do
     start = "io.sdmap.texts.#{class}"
@@ -410,8 +428,8 @@ defmodule SdmapJavaFlow.TextsTest do
           place = CallPlaces.place(CallPlaces.read(element), Map.put(site, :call, call)),
           do: {element, place, value}
 
-    for {place, at, [{:text, text}], sure?} <- Texts.surely(ctx, order.(calls), &[&1]),
-        do: {place.key |> String.split(["#", "("]) |> Enum.at(1), at, text, sure?}
+    for {place, at, [{:text, text}]} <- placed(ctx, order.(calls), &[&1]),
+        do: {place.key |> String.split(["#", "("]) |> Enum.at(1), at, text}
   end
 
   test "a place that hands a text on surely makes the call if every way does", context do
@@ -426,12 +444,35 @@ defmodule SdmapJavaFlow.TextsTest do
                ~w(someBeans unknownField unknownObject)
   end
 
+  test "calls of several kinds are sure together if they say the same", context do
+    {ctx, methods} = context(context.classes)
+
+    calls =
+      for {m, element} <- methods,
+          name <- ~w(print printAgain ifOn),
+          String.contains?(element.key, "Sure##{name}("),
+          %{call: {_, "println", _}} = site <- Texts.sites(ctx, element, m),
+          place = CallPlaces.place(CallPlaces.read(element), site),
+          do: {name, {element, place, hd(site.arguments)}}
+
+    unsure = fn read ->
+      for {_kind, place, {_, _, :unsure}, _} <- Texts.placed(ctx, calls, read),
+          uniq: true,
+          do: place.key |> String.split(["#", "("]) |> Enum.at(1)
+    end
+
+    together = unsure.(fn _kind, text -> [text] end)
+    refute "branches" in together
+    assert "condition" in together
+    assert "branches" in unsure.(fn kind, text -> [{kind, text}] end)
+  end
+
   test "one of two texts is a choice only where the call surely takes it", context do
     assert [
-             {"perhaps", {_, node, :possible}, "first", false},
-             {"perhaps", {_, node, :possible}, "second", false},
-             {"printed", {_, other, {name, [0], 2}}, "first", true},
-             {"printed", {_, other, {name, [1], 2}}, "second", true}
+             {"perhaps", {_, node, :possible}, "first"},
+             {"perhaps", {_, node, :possible}, "second"},
+             {"printed", {_, other, {name, [0], 2}}, "first"},
+             {"printed", {_, other, {name, [1], 2}}, "second"}
            ] = Enum.sort(handed_on(context(context.classes), "Chosen"))
   end
 

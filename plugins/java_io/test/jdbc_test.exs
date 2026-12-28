@@ -35,6 +35,15 @@ defmodule SdmapJavaIo.JdbcTest do
     m.attributes["control_flow"]["nodes"] |> Enum.at(node) |> Map.fetch!("method")
   end
 
+  test "SQL handed on is sure only if every way executes it", %{input: input, c: c} do
+    assert handed(input, c, "HandedStatements") == %{
+             {"writes", "sure"} => nil,
+             {"writes", "both"} => nil,
+             {"writes", "possible"} => "possible",
+             {"writes", "caught"} => "possible"
+           }
+  end
+
   test "a prepared statement uses its tables where it is executed", context do
     assert [{"writes", "ledger", %{"heuristic" => true, "nodes" => [node]} = attributes}] =
              uses(context, "add")
@@ -114,7 +123,9 @@ defmodule SdmapJavaIo.JdbcTest do
     {:ok, c} = Jdbc.analyze(input)
 
     # `archive.ledger` is another table.
-    assert Enum.sort(for e <- c.elements, do: e.attributes["contract"]["address"]) ==
+    addresses = for e <- c.elements, do: e.attributes["contract"]["address"]
+
+    assert addresses |> Enum.reject(&(&1 =~ "handed")) |> Enum.sort() ==
              ["archive.ledger", "ledger_line", "reminder"]
 
     assert Enum.all?(c.elements, &(&1.attributes["known_from"] == "sql"))

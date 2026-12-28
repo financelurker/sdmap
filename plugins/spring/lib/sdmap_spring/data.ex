@@ -93,6 +93,7 @@ defmodule SdmapSpring.Data do
   """
 
   alias SdmapJavaArchive.{Addresses, ClassFile, Descriptor}
+  alias SdmapJavaFlow.Texts
   alias SdmapReach.EveryWay
   alias SdmapSdk.{Diagnostic, Element, Enrichment, Link}
   alias SdmapSpec.Contract
@@ -102,7 +103,6 @@ defmodule SdmapSpring.Data do
     Daos,
     EntityManager,
     ForeignEntities,
-    Injection,
     Java,
     Lifecycle,
     RepositoryBase
@@ -165,7 +165,7 @@ defmodule SdmapSpring.Data do
   @doc """
   Finds the database access of the artifact's `classes`. `tables` are the
   datasets the `spring` analyzer creates itself, `links` the links of the
-  map so far (for `maps`), `injects` those of the beans that Spring injects,
+  map so far (for `maps`), `injected` the beans in the fields,
   `read` returns a class's bytes, `elements` are the elements of the map so
   far, and `named_file` is the content of the artifact's
   `META-INF/jpa-named-queries.properties`, if any.
@@ -179,12 +179,12 @@ defmodule SdmapSpring.Data do
           [Element.t()],
           [Element.t()],
           [Link.t()],
-          [Link.t()],
+          SdmapJavaFlow.Classes.in_fields(),
           (Element.t() -> {:ok, binary()} | {:error, term()}),
           [Element.t()],
           binary() | nil
         ) :: result()
-  def analyze(java, classes, tables, links, injects, read, elements, named_file \\ nil) do
+  def analyze(java, classes, tables, links, injected, read, elements, named_file \\ nil) do
     class_by_id = for e <- elements, e.type == "unit", into: %{}, do: {e.id, e}
 
     named =
@@ -194,7 +194,6 @@ defmodule SdmapSpring.Data do
 
     entity_java = with_all_classes(java, class_by_id)
     projection_ctx = projection_context(entity_java, class_by_id, links)
-    injected = Injection.in_fields(java, injects)
     values = CodeValues.context(java, read, CodeValues.callers_of(links), injected)
     bases = RepositoryBase.bases(java, read)
     entity_keys = entity_keys(class_by_id, links)
@@ -990,7 +989,7 @@ defmodule SdmapSpring.Data do
   end
 
   defp at_place({type, method, table, attrs}, place) when is_map(attrs),
-    do: {type, method, table, Link.put_places(attrs, [place])}
+    do: {type, method, table, Texts.put_places(attrs, [place], method)}
 
   defp at_place({:requests, method, routine, kind, places}, place),
     do: {:requests, method, routine, kind, [place | places]}
@@ -1231,17 +1230,16 @@ defmodule SdmapSpring.Data do
 
   # What the queries read and write that the code assembles for its calls, as
   # the access of the method that decides the query at the place there
-  # (`SdmapSpring.CodeValues.surely/3`), possible if that may not get to one of
+  # (`SdmapSpring.CodeValues.placed/3`), possible if that may not get to one of
   # the calls. Unknown parts are `{}`; a text without a constant part says
   # nothing. An assembled query is no source of projections: its selection may
   # be one of its unknown parts.
   defp assembled(ctx, queries) do
-    for {language, calls} <- Enum.group_by(queries, &elem(&1, 1), &elem(&1, 2)),
-        {place, at, {type, table, attrs}, sure?} <-
-          CodeValues.surely(ctx.values, calls, &query_facts(&1, tables(ctx, language))) do
-      attrs = if sure?, do: attrs, else: Map.put(attrs, "runs", "possible")
-      at_place({type, place, table, attrs}, at)
-    end
+    calls = for {:query, language, call} <- queries, do: {language, call}
+    read = &query_facts(&2, tables(ctx, &1))
+
+    for {_language, place, at, {type, table, attrs}} <- CodeValues.placed(ctx.values, calls, read),
+        do: at_place({type, place, table, attrs}, at)
   end
 
   defp tables(ctx, :jdbc), do: &jdbc_tables(ctx, &1)
@@ -1464,6 +1462,8 @@ defmodule SdmapSpring.Data do
     found =
       for {place, at, class} <- CodeValues.classes(ctx.values, element, m, site),
           is_map_key(ctx.entities, class),
+          # What `through/3` says of all calls counts, not of this one alone.
+          at = with({line, node, :unsure} <- at, do: {line, node}),
           access <- jpa_use(ctx, place, {:entity, type, [class], false}, site.call),
           do: access |> at_place(at) |> through(element, site)
 

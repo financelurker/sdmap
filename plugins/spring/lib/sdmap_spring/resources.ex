@@ -36,6 +36,7 @@ defmodule SdmapSpring.Resources do
   """
 
   alias SdmapJavaArchive.{Addresses, ClassFile}
+  alias SdmapJavaFlow.Texts
   alias SdmapSdk.{Element, Link}
   alias SdmapSpring.{CodeValues, Java}
   alias SdmapSpringConfig.Values, as: ConfigValues
@@ -77,7 +78,7 @@ defmodule SdmapSpring.Resources do
   def analyze(java, classes, context, resource_files, values) do
     index = SdmapFiles.resource_files(resource_files, java.artifact)
 
-    uses =
+    calls =
       for class <- classes,
           {:ok, bytes} <- [context.read.(class)],
           :binary.match(bytes, @marker) != :nomatch,
@@ -89,17 +90,14 @@ defmodule SdmapSpring.Resources do
           site <- CodeValues.followed(context, method, m).addresses,
           {access, value} <- access(site),
           value != nil,
-          at = Java.call_place(method, site),
-          read = &targets_of(&1, context, values, index),
-          {place, at, {target, sources}} <-
-            CodeValues.placed(context, method, at, value, read),
-          do: %{
-            method: place,
-            access: access,
-            at: at,
-            target: target,
-            sources: sources
-          }
+          do: {access, {method, Java.call_place(method, site), value}}
+
+    read = &targets_of(&1, &2, context, values, index)
+
+    uses =
+      for {_access, place, at, {access, target, sources}} <-
+            CodeValues.placed(context, calls, read),
+          do: %{method: place, access: access, at: at, target: target, sources: sources}
 
     contribution(java.artifact, uses)
   end
@@ -124,11 +122,11 @@ defmodule SdmapSpring.Resources do
 
   defp access(_site), do: []
 
-  defp targets_of(traced, context, values, index) do
+  defp targets_of(access, traced, context, values, index) do
     for {resolved, sources} <-
           resolve(values, Addresses.render(traced, &CodeValues.field_text(context, &1))),
         target <- target(resolved, index),
-        do: {target, sources}
+        do: {access, target, sources}
   end
 
   defp resolve(values, text) do
@@ -180,10 +178,10 @@ defmodule SdmapSpring.Resources do
       |> Enum.flat_map(fn u ->
         case u.target do
           {:file, address, _} ->
-            [{{link_type(u.access), u.method.id, ids[address]}, u.at}]
+            [{{link_type(u.access), u.method.id, ids[address]}, u}]
 
           {:resource, id} when u.access == :read ->
-            [{{"reads_resource", u.method.id, id}, u.at}]
+            [{{"reads_resource", u.method.id, id}, u}]
 
           {:resource, _id} ->
             []
@@ -191,8 +189,9 @@ defmodule SdmapSpring.Resources do
       end)
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Enum.sort()
-      |> Enum.map(fn {{type, from, to}, places} ->
-        Link.new(type, from, to, SdmapFiles.link_attributes(places))
+      |> Enum.map(fn {{type, from, to}, [%{method: method} | _] = uses} ->
+        places = Enum.map(uses, & &1.at)
+        Link.new(type, from, to, Texts.put_places(%{"heuristic" => true}, places, method))
       end)
 
     %{elements: Enum.map(datasets, &elem(&1, 1)), links: links}

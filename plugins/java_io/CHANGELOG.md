@@ -84,5 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A method that hands a path or an SQL statement on to code that may not use it
+  (`if (on) statement.execute(sql);`) has its `reads`, `writes` and
+  `reads_resource` as `runs: possible`. Before, they looked sure.
 - An artifact without a JAR in the snapshot, such as a Maven module that
   was not built, no longer makes the analyzer report an unreadable JAR.

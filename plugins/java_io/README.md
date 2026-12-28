@@ -43,9 +43,9 @@ read.
 | Element or link | From |
 |---|---|
 | `dataset` (technology `file`, namespace `null`) | The canonical path: a file with a fixed name, such as `/var/reports/daily.txt`; for a varying file name, its folder, such as `/out/orders/`, with the file names in `file.patterns` (`{}.csv`); for a listed folder, the folder with the glob of `newDirectoryStream`. `resolved_from` names the configuration values a path was resolved from |
-| `reads`, `writes` | The calling method → the dataset, `heuristic: true`, with the source `lines` and the `nodes` of the calls. A dataset that the `spring` analyzer already found (through Spring's `Resource`) is linked to, not added again |
+| `reads`, `writes` | The calling method → the dataset, `heuristic: true`, with the source `lines` and the `nodes` of the calls. `runs: possible` where the method hands the path on to code that may not use it, or through an interface (this analyzer does not know the beans that Spring injects). A dataset that the `spring` analyzer already found (through Spring's `Resource`) is linked to, not added again |
 | `trigger` (technology `file`), `handles` | A folder that a method registers with a `WatchService` for `ENTRY_CREATE` or `ENTRY_MODIFY`, or that a scheduled method (`@Scheduled`, found by the `spring` analyzer) lists: files arriving there start the method, `heuristic: true` |
-| `reads_resource` | The calling method → each `resource_file` of the artifact (found by the `spring` analyzer) that a classpath name reads, `heuristic: true`, with the `lines` and `nodes`. A relative name is looked up in the package of the calling class first, then in any package; a name may hold wildcards |
+| `reads_resource` | The calling method → each `resource_file` of the artifact (found by the `spring` analyzer) that a classpath name reads, `heuristic: true`, with the `lines` and `nodes`, and `runs: possible` as above. A relative name is looked up in the package of the calling class first, then in any package; a name may hold wildcards |
 | Warning `unresolved_file_path` | A path without any segment free of wildcards, such as one only passed in from outside |
 
 The path is what the code assembles (`SdmapJavaArchive.Addresses`):
@@ -75,7 +75,7 @@ method that executes a `Statement` or `PreparedStatement` of `java.sql`.
 
 | Element or link | From |
 |---|---|
-| `reads`, `writes` | The method → each table that the SQL names, `heuristic: true`, with the `lines` and `nodes` of the call that executes it (`executeQuery`, `executeUpdate`, `execute`, `executeBatch`), not of the one that prepares it. SQL that a caller passes belongs to the caller. Where one of several statements is executed, each is `runs: possible` |
+| `reads`, `writes` | The method → each table that the SQL names, `heuristic: true`, with the `lines` and `nodes` of the call that executes it (`executeQuery`, `executeUpdate`, `execute`, `executeBatch`), not of the one that prepares it. SQL that a caller passes belongs to the caller, `runs: possible` where it hands it on to code that may not execute it, or through an interface. Where one of several statements is executed, each is `runs: possible` |
 | `dataset` (technology `sql`) | A table that nothing else in the map defines, with `known_from: "sql"` |
 | Warning `unresolved_sql` | The statement comes from a field, a parameter or another method; the SQL, or the table in it, is known only at run time; or a `CallableStatement` calls a routine |
 | Warning `ambiguous_table` | Several schemas have a table of the name; the access is left out |

@@ -32,6 +32,20 @@ defmodule SdmapNeo4j.AnalyzerTest do
     refute Analyzer.applies?(input(Enum.reject(units, &(&1.key =~ ".cinemas."))))
   end
 
+  test "Cypher handed on is sure only if every way runs it", context do
+    runs = fn method ->
+      for {type, _, a} <- uses(context, method, "HandedQueries"),
+          uniq: true,
+          do: {type, a["runs"]}
+    end
+
+    for method <- ["sure", "both"],
+        do: assert(Enum.sort(runs.(method)) == [{"reads", nil}, {"writes", nil}])
+
+    for method <- ["possible", "caught"],
+        do: assert(Enum.sort(runs.(method)) == [{"reads", "possible"}, {"writes", "possible"}])
+  end
+
   test "Cypher in a transaction's lambda, a query of the driver and a query object", context do
     assert Enum.sort(uses(context, "lambda$similar$0")) ==
              for(n <- ~w/(:Movie) (:Person) [:ACTED_IN]/, do: {"reads", n, %{}})

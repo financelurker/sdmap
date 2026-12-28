@@ -12,6 +12,7 @@ defmodule SdmapCypher.Contracts do
   elements and links of these.
   """
 
+  alias SdmapReach.EveryWay
   alias SdmapSdk.{Element, Enrichment, Graph, Link}
   alias SdmapSpec.Contract
 
@@ -111,22 +112,22 @@ defmodule SdmapCypher.Contracts do
     end)
     |> Enum.sort()
     |> Enum.map(fn {{type, _, ref, _}, [{_, from, _, _} | _] = same} ->
-      {type, from, ref, join_attributes(type, Enum.map(same, &elem(&1, 3)))}
+      {type, from, ref, join_attributes(type, Enum.map(same, &elem(&1, 3)), from)}
     end)
   end
 
-  defp join_attributes("maps", [first | _] = attrs) do
+  defp join_attributes("maps", [first | _] = attrs, _class) do
     case joined(attrs, "fields", &{&1["field"], &1["column"]}) do
       [] -> first
       fields -> Map.put(first, "fields", fields)
     end
   end
 
-  defp join_attributes(type, attrs) do
+  defp join_attributes(type, attrs, method) do
     base = if Enum.all?(attrs, &(&1["heuristic"] == true)), do: %{"heuristic" => true}, else: %{}
 
     # The calls that the accesses were found at.
-    base = Link.join_places(base, attrs)
+    base = base |> Link.join_places(attrs) |> EveryWay.put_runs(attrs, method)
 
     direct? = Enum.any?(attrs, &(not Map.has_key?(&1, "via")))
 

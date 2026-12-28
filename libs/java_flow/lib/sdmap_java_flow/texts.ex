@@ -46,12 +46,19 @@ defmodule SdmapJavaFlow.Texts do
   alias SdmapJavaArchive.{Addresses, ClassFile, TextFlow}
   alias SdmapJavaFlow.{CallPlaces, Choices, Classes}
   alias SdmapReach.EveryWay
-  alias SdmapSdk.{ControlFlow, Element}
+  alias SdmapSdk.{ControlFlow, Element, Link}
 
   @max_texts 1_000
   @max_places 2_500
   @max_combined 64
   @max_bodies 4
+
+  @typedoc """
+  The place of a call in the method that decides what it takes, `:unsure` if
+  the method may end normally without it.
+  """
+  @type place ::
+          Link.place() | {pos_integer() | nil, non_neg_integer() | nil, :unsure}
 
   @typedoc """
   What `trace/3` reads: the classes and their methods, the elements by id,
@@ -172,10 +179,10 @@ defmodule SdmapJavaFlow.Texts do
     do: ctx |> expand(value, at) |> Enum.map(&plain/1) |> Enum.uniq() |> Enum.sort()
 
   @doc """
-  What the texts of `value` say, each with the method that decides it and
-  the place there: `read` gives what an analyzer makes of a text, such as
-  the table of a statement, and `at` is the place of the call that takes the
-  value (`t:SdmapSdk.Link.place/0`).
+  What the texts say that calls take, each with the method that decides it and
+  the place there. Each of `calls` has its kind, the method that makes it, the
+  place there and the value that it takes. `read` gives what an analyzer makes
+  of a text at a call of a kind, such as the table of a statement.
 
       List<String> read(String file) { return Files.readAllLines(Path.of(file)); }
       List<String> orders() { return read("orders.csv"); }
@@ -189,46 +196,79 @@ defmodule SdmapJavaFlow.Texts do
   One call takes one of its texts each time it runs. What only some of them
   say has the choice in its place (`t:SdmapSdk.Link.choice/0`). The elements
   of a collection are no choice: a loop takes them all.
-  """
-  @spec placed(
-          context(),
-          Element.t(),
-          SdmapSdk.Link.place(),
-          TextFlow.value(),
-          ([Addresses.part()] -> [fact])
-        ) :: [{Element.t(), SdmapSdk.Link.place(), fact}]
-        when fact: term()
-  def placed(ctx, method, at, value, read) do
-    for {place, at, fact, _sure?} <- surely(ctx, [{method, at, value}], read),
-        do: {place, at, fact}
-  end
-
-  @doc """
-  What `placed/5` gives for all `calls`, each a method, the place of the call
-  there and the value that it takes; and whether the place, if the code gets
-  there and ends normally, surely makes one of the calls.
 
       void go() { run("delete from orders"); }
       void run(String sql) { if (on) jdbc.update(sql); }
 
-  `go` decides the statement, but may not run it. It does so for sure if
-  each method on the way gets to a call on every way
+  `go` decides the statement, but may not run it: its place is `:unsure`. It
+  does so for sure if each method on the way gets to a call on every way
   (`SdmapReach.EveryWay`), be it one of several (`if (on) jdbc.update(sql);
-  else jdbc.execute(sql);`), and each method that a call may run does. Of a
-  method without code (abstract, or of an interface), these are known only
-  where the object is: `this`, one created there, or one that a framework
-  puts into the field; else it may be a lambda or of a class that the map
-  does not have. A lambda may not run. The place of one of `calls` itself is
-  always sure. What only some texts of a call say that is not sure is
+  else jdbc.execute(sql);`) whose kinds say the same of the text, and each
+  method that a call may run does. Of a method without code (abstract, or of an
+  interface), these are known only where the object is: `this`, one created
+  there, or one that a framework puts into the field; else it may be a lambda or
+  of a class that the map does not have. A lambda may not run. The place of one
+  of `calls` itself is always sure. What only some texts of a call say that is not sure is
   `:possible` there, and no choice.
   """
-  @spec surely(
+  @spec placed(
           context(),
-          [{Element.t(), SdmapSdk.Link.place(), TextFlow.value()}],
-          ([Addresses.part()] -> [fact])
-        ) :: [{Element.t(), SdmapSdk.Link.place(), fact, boolean()}]
-        when fact: term()
-  def surely(ctx, calls, read) do
+          [{kind, {Element.t(), Link.place(), TextFlow.value()}}],
+          (kind, [Addresses.part()] -> [fact])
+        ) :: [{kind, Element.t(), place(), fact}]
+        when kind: term(), fact: term()
+  def placed(ctx, calls, read) do
+    kinds = Enum.group_by(calls, &elem(&1, 0), &elem(&1, 1))
+    found = for {kind, calls} <- kinds, do: {kind, of_kind(ctx, calls, &read.(kind, &1))}
+    sure = together(ctx, kinds, found)
+
+    for {kind, {_facts, placed}} <- Enum.sort_by(found, &elem(&1, 0)),
+        {place, at, fact} <- placed,
+        do: {kind, place, Map.get(sure, {place.id, at, fact}, at), fact}
+  end
+
+  # The sure places of facts that no kind surely says there, but several do
+  # together. Of a text, only what all these kinds say counts.
+  defp together(ctx, kinds, found) do
+    unsure =
+      for {kind, {_facts, placed}} <- found,
+          {place, {_, _, how} = at, fact} when how in [:unsure, :possible] <- placed,
+          reduce: %{},
+          do: (all -> Map.update(all, {place.id, at, fact}, [kind], &[kind | &1]))
+
+    several = for {_, [_, _ | _] = kinds} <- unsure, kind <- kinds, into: MapSet.new(), do: kind
+
+    facts =
+      for {kind, {facts, _placed}} <- found, kind in several, reduce: %{} do
+        all -> Map.merge(all, facts, fn _text, one, other -> Enum.filter(one, &(&1 in other)) end)
+      end
+
+    {_, placed} = of_kind(ctx, Enum.flat_map(several, &kinds[&1]), &Map.get(facts, &1, []))
+    sure = for {place, at, fact} <- placed, into: %{}, do: {{place.id, call(at), fact}, at}
+
+    for {{id, at, fact} = key, _} <- unsure,
+        at = sure[{id, call(at), fact}],
+        into: %{},
+        do: {key, at}
+  end
+
+  defp call(at), do: {elem(at, 0), elem(at, 1)}
+
+  @doc """
+  The attributes of a link that `method` has at these `places`
+  (`SdmapSdk.Link.join_places/2`), with `runs: possible` if it may do it at none
+  of them (`SdmapReach.EveryWay.put_runs/3`).
+  """
+  @spec put_places(map(), [place()], Element.t()) :: map()
+  def put_places(attributes, places, method) do
+    found = Enum.map(places, &at/1)
+    attributes |> Link.join_places(found) |> EveryWay.put_runs(found, method)
+  end
+
+  defp at({line, node, :unsure}), do: Map.put(at({line, node}), "runs", "possible")
+  defp at(place), do: Link.put_places(%{}, [place])
+
+  defp of_kind(ctx, calls, read) do
     start =
       for {method, at, value} <- Enum.sort_by(calls, fn {m, at, value} -> {m.id, at, value} end) do
         for value <- alternatives(value),
@@ -259,13 +299,15 @@ defmodule SdmapJavaFlow.Texts do
     end
     |> Enum.sort_by(fn {place, {line, node}, fact, _} -> {place.id, line || 0, fact, node} end)
     |> Enum.map(fn {place, at, fact, sure?} ->
-      {place, at |> Choices.put(choices, place, fact) |> possible(sure?), fact, sure?}
+      {place, at |> Choices.put(choices, place, fact) |> unless_sure(sure?), fact}
     end)
+    |> then(&{facts, &1})
   end
 
   # A call that may do nothing does not do one of its choices each time.
-  defp possible({line, node, _choice}, false), do: {line, node, :possible}
-  defp possible(at, _sure?), do: at
+  defp unless_sure(at, true), do: at
+  defp unless_sure({line, node, _choice}, false), do: {line, node, :possible}
+  defp unless_sure({line, node}, false), do: {line, node, :unsure}
 
   # The facts that the own texts of each place say.
   defp says(places, facts) do

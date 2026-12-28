@@ -25,7 +25,7 @@ reactive, `Driver.executableQuery`, and `new Query(…)`.
 | `dataset` (technology `neo4j`) | Each label and relationship type that the Cypher names, with the attribute `graph`: the properties and, for relationships, the ends that it names. If another analyzer found it too, SDMap joins what both know |
 | `operation` (technology `neo4j`) | Each procedure that the Cypher calls |
 | `maps` | A class of Neo4j-OGM → the nodes and relationships that its objects are stored as, with its fields |
-| `reads`, `writes`, `requests` | The method that holds the call → what the Cypher uses ([`sdmap_cypher`](../../libs/cypher/)); `heuristic: true` where the code assembles the Cypher |
+| `reads`, `writes`, `requests` | The method that holds the call → what the Cypher uses ([`sdmap_cypher`](../../libs/cypher/)); `heuristic: true` where the code assembles the Cypher, `runs: possible` where the method hands it on to code that may not run it, or through an interface (this analyzer does not know the beans that Spring injects) |
 | Warning `unresolved_cypher` | A call whose Cypher the code does not hold, or that cannot be read; without its text |
 
 The Cypher is what the code assembles (`SdmapJavaArchive.Addresses`):

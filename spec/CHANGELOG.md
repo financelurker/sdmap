@@ -32,9 +32,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the application is reached, by technology, which stand for the serving
   namespace across maps. `SdmapSpec.Contract.service_technologies/0` names
   the technologies whose namespace is such a service.
-- `runs: possible` on a `reads` or `writes` link is described for what an
-  analyzer sets it for: calls of code that may end without the access, such as
-  a method that is given a query and runs it only on some ways.
+- `runs: possible` on a `requests`, `publishes`, `reads`, `writes` or
+  `reads_resource` link is described for what an analyzer sets it for: calls of
+  code that may end without the access, such as a method that is given a query
+  or a URL and uses it only on some ways.
 - The reason `dispatch` for an access or change that is only possible: the map
   does not tell which method a dispatched call runs. `calls` now only stands
   for code that runs in or beside a function.
