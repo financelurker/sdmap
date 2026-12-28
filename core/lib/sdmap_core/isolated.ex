@@ -40,13 +40,11 @@ defmodule SdmapCore.Isolated do
   end
 
   @doc """
-  Calls `fun` as `run/2` does with each of the inputs. Several are worked
-  on at the same time, each in a process of its own, as many as there are
-  schedulers. Returns the results in the order of the inputs.
+  Calls `fun` as `run/2` does with each of the inputs, each in a process of
+  its own, as many at the same time as there are schedulers. The memory that
+  one needs is free when it ends. Returns the results in the order of the inputs.
   """
   @spec map([input], (input -> value)) :: [result(value)] when input: term(), value: term()
-  def map([input], fun), do: [run(input, fun)]
-
   def map(inputs, fun) do
     inputs
     |> Task.async_stream(&run(&1, fun), ordered: true, timeout: :infinity)

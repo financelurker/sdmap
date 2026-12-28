@@ -38,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - What follows the last analyzer of a build works out only once what the calls
   of the map run. The map stays the same.
+- A build keeps the map sorted while analyzers add to it (`SdmapCore.Found`),
+  instead of sorting it again after each of them, and reads what they found
+  without copies, also with a single source. It takes less time, for a large
+  application about a tenth after the last analyzer. The progress event
+  `{:map, :started}` comes when the last analyzer is done, so that no analyzer
+  seems to take the time that the whole map needs.
 - `query impact`, `query chain` and `query path` take a request with
   `synchronous: false` as one that runs beside the method until a node waits
   for it: `impact` calls it and what serves it `asynchronous`.

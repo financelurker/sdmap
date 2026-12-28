@@ -69,6 +69,7 @@ defmodule SdmapCore.Build do
 
   alias SdmapCore.{
     Config,
+    Found,
     Infer,
     Isolated,
     MapCache,
@@ -100,7 +101,8 @@ defmodule SdmapCore.Build do
       unit}}` (see `SdmapSdk.Analyzer.Input`), then `{:analyzer, type, {:done,
       diagnostics}}` or `{:analyzer, type, {:failed, diagnostics}}`, with
       the analyzer's own diagnostics;
-    * `{:map, :started}`: the map document is built and checked, with
+    * `{:map, :started}`: what the calls of the whole map run is found, and
+      the map document is built and checked, with
       `{:map, {:checking, done, total}}` over its elements and links (about
       a hundred times at most); then
       `{:map, {:built, elements, links, diagnostics}}` with the numbers of
@@ -180,9 +182,10 @@ defmodule SdmapCore.Build do
     with :ok <- Plugins.check(plugins, config, [:outputs]),
          {:ok, built} <- map(config, plugins, opts) do
       use_cache = Keyword.get(opts, :cache, true) != false
+      {built, shared} = share_built(built, plugins)
 
       {{written, kept, output_diagnostics}, store_diagnostics} =
-        outputs_and_store(config, plugins, built, use_cache, opts)
+        outputs_and_store(config, plugins, built, shared, use_cache, opts)
 
       Logger.info(
         "build finished: #{length(built.elements)} elements, #{length(built.links)} links, " <>
@@ -216,7 +219,7 @@ defmodule SdmapCore.Build do
          {:ok, analysis, origin, cache_diagnostics} <-
            analysis(config, plugins, manifest, sources, opts) do
       %{elements: elements, links: links} = analysis
-      progress(opts).({:map, :started})
+      if match?({:cache, _key}, origin), do: progress(opts).({:map, :started})
 
       map =
         timed("map document", fn ->
@@ -361,7 +364,6 @@ defmodule SdmapCore.Build do
       try do
         analyze(config, plugins, sources, readers, progress)
       after
-        :persistent_term.erase(shared_view())
         :ets.delete(read_cache)
       end
 
@@ -519,20 +521,17 @@ defmodule SdmapCore.Build do
 
     progress.({:analyzers, length(candidates)})
 
-    share? = match?([_, _ | _], sources)
-    if share?, do: load_modules()
+    load_modules()
+    forget_at_end(for c <- candidates, do: shared(self(), c.type))
 
     initial = %{
       dialects: dialects(config, plugins),
       analyzers: Enum.map(candidates, & &1.type),
-      elements: %{},
-      links: [],
+      found: %Found{},
       diagnostics: [],
       done: MapSet.new(),
       status: Map.new(disabled, &{&1.type, :excluded}),
-      progress: progress,
-      share?: share?,
-      view: nil
+      progress: progress
     }
 
     {batches, cycles} = plan(candidates, plugins)
@@ -551,18 +550,17 @@ defmodule SdmapCore.Build do
         |> Enum.reduce(state, &leave_out(&1, &2, listed, plugins))
       end)
 
-    elements = state.elements |> Map.values() |> Enum.sort_by(& &1.id)
-
     analyzers =
       for {type, status} <- Enum.sort(state.status) do
         %{type: type, version: version(Map.fetch!(plugins.analyzers, type)), status: status}
       end
 
     # What each entry runs is known once every analyzer has found its links.
-    links = sorted_links(state)
+    progress.({:map, :started})
+    %Found{elements: elements, links: links, by_id: by_id} = state.found
 
     {elements, links, targets, index} =
-      SdmapReach.CallTargets.settled(elements, links, state.elements)
+      SdmapReach.CallTargets.settled(elements, links, by_id)
 
     links = SdmapReach.Entries.calls(links, targets, index)
     {elements, links} = SdmapLifecycle.usage(elements, links, targets, index.by_id)
@@ -616,8 +614,7 @@ defmodule SdmapCore.Build do
   # The `matches` links between the contracts found so far. Every analyzer
   # that provides contracts has run (`SdmapCore.Order`).
   defp add_matches(state) do
-    {state, input} = view(state)
-    %{state | links: [Matches.links(input.elements) | state.links], view: nil}
+    %{state | found: Found.add(state.found, [], %{}, Matches.links(state.found.elements))}
   end
 
   # Runs an analyzer whose requirements have run and that is listed in the
@@ -628,23 +625,22 @@ defmodule SdmapCore.Build do
   # time; their contributions are merged in the order of the plan, as if
   # they ran one after another.
   defp run_batch(batch, {listed, plugins, sources, readers, source_ids}, state) do
-    {state, view} = view(state)
-
     runs =
       for analyzer <- batch,
           module = Map.fetch!(plugins.analyzers, analyzer.type),
           Enum.all?(module.requires(), &MapSet.member?(state.done, &1)),
-          do: {analyzer, module, runs?(analyzer, module, listed, state, view, sources, readers)}
+          do: {analyzer, module, runs?(analyzer, module, listed, state, sources, readers)}
 
     report = state.progress
+    build = self()
 
     running =
       for {analyzer, module, true} <- runs,
-          do: {analyzer, module, input(state, view, sources, readers, analyzer.options)}
+          do: {analyzer, module, input(state, sources, readers, analyzer.options)}
 
     results =
       running
-      |> Isolated.map(&analyzer_result(&1, report))
+      |> Isolated.map(&analyzer_result(&1, build, report))
       |> Enum.zip_with(running, fn
         {:ok, result}, {analyzer, _, _} -> {analyzer.type, result}
         {:crashed, message}, {analyzer, _, _} -> {analyzer.type, crashed(analyzer, message)}
@@ -660,10 +656,10 @@ defmodule SdmapCore.Build do
     end)
   end
 
-  defp runs?(analyzer, module, listed, state, view, sources, readers),
+  defp runs?(analyzer, module, listed, state, sources, readers),
     do:
       Map.has_key?(listed, analyzer.type) or
-        applies?(module, input(state, view, sources, readers, %{}))
+        applies?(module, input(state, sources, readers, %{}))
 
   # What becomes of a candidate that never got to run: a listed one is
   # skipped and reported, any other one did not apply.
@@ -692,30 +688,29 @@ defmodule SdmapCore.Build do
       function_exported?(module, :applies?, 1) and
         Isolated.run(input, &module.applies?/1) == {:ok, true}
 
-  # The elements and links found so far, sorted as in a map. They are
-  # sorted once after each change and kept for the steps that follow.
-  # With several sources they are read from a persistent term if they fit:
-  # analyzers start a process for each source, and each would copy them.
-  defp view(%{view: nil} = state) do
-    view = %{
-      elements: state.elements |> Map.values() |> Enum.sort_by(& &1.id),
-      links: sorted_links(state)
-    }
+  # What an analyzer found, read from a persistent term if it fits: then no
+  # garbage collection goes through it, and the analyzers that run after it,
+  # which start a process for each source, get no copy. It lies there in the
+  # order in which it is read.
+  defp share({:ok, %Contribution{elements: elements, links: links} = c} = result, key) do
+    whole? =
+      Enum.all?(elements, &is_struct(&1, Element)) and Enum.all?(links, &is_struct(&1, Link))
 
-    view = if state.share? and shareable?(view), do: share_view(view), else: view
-    {%{state | view: view}, view}
+    if whole? and shareable?(c) do
+      elements = Enum.sort_by(elements, & &1.id)
+      links = Enum.sort_by(links, &Link.sort_key/1)
+      :persistent_term.put(key, %{c | elements: elements, links: links})
+      {:ok, :persistent_term.get(key)}
+    else
+      result
+    end
   end
 
-  defp view(state), do: {state, state.view}
-
-  defp share_view(view) do
-    :persistent_term.put(shared_view(), view)
-    :persistent_term.get(shared_view())
-  end
+  defp share(result, _key), do: result
 
   # Loads the modules of the loaded applications before anything is shared.
   # A module loaded later puts its literals into the literal area next to
-  # the shared view, and the VM frees the memory of an erased view only if
+  # what is shared, and the VM frees the memory of an erased term only if
   # nothing else is in it.
   defp load_modules do
     modules =
@@ -726,16 +721,30 @@ defmodule SdmapCore.Build do
     :code.ensure_modules_loaded(modules)
   end
 
-  # The key of the shared view, which `analyze_snapshot/5` erases.
-  defp shared_view, do: {__MODULE__, :view, self()}
+  # The key of what an analyzer found (see `share/2`).
+  defp shared(build, type), do: {__MODULE__, :found, build, type}
 
-  defp input(state, view, sources, {read, file_reader}, options) do
+  # What is shared stays until the process that builds ends, or builds again:
+  # erasing what it still uses makes that process copy it all.
+  defp forget_at_end(keys) do
+    build = self()
+
+    spawn(fn ->
+      ref = Process.monitor(build)
+
+      receive do
+        {:DOWN, ^ref, _, _, _} -> Enum.each(keys, &:persistent_term.erase/1)
+      end
+    end)
+  end
+
+  defp input(state, sources, {read, file_reader}, options) do
     %Input{
       sources: sources,
       read: read,
       file_reader: file_reader,
-      elements: view.elements,
-      links: view.links,
+      elements: state.found.elements,
+      links: state.found.links,
       options: options,
       dialects: state.dialects,
       analyzers: state.analyzers
@@ -752,19 +761,6 @@ defmodule SdmapCore.Build do
     for {type, module} <- Enum.sort(plugins.dialects),
         not MapSet.member?(excluded, type),
         do: {module, Map.get(options, type, %{})}
-  end
-
-  # Where two analyzers found the same link, one that is sure counts.
-  defp sorted_links(state) do
-    {possible, sure} =
-      state.links
-      |> Enum.reverse()
-      |> List.flatten()
-      |> Enum.split_with(&(&1.attributes["heuristic"] == true))
-
-    (sure ++ possible)
-    |> Enum.uniq_by(&Link.sort_key/1)
-    |> Enum.sort_by(&Link.sort_key/1)
   end
 
   # The version of the application that the plugin module belongs to.
@@ -799,7 +795,7 @@ defmodule SdmapCore.Build do
   end
 
   # Runs an analyzer on its input.
-  defp analyzer_result({analyzer, module, input}, report) do
+  defp analyzer_result({analyzer, module, input}, build, report) do
     type = analyzer.type
 
     input = %{
@@ -818,7 +814,7 @@ defmodule SdmapCore.Build do
 
     report.({:analyzer, type, :started})
     started = System.monotonic_time(:millisecond)
-    result = call_analyzer(module, input, location(analyzer))
+    result = module |> call_analyzer(input, location(analyzer)) |> share(shared(build, type))
 
     Logger.info(
       "analyzer #{analyzer.type} took #{System.monotonic_time(:millisecond) - started} ms"
@@ -844,18 +840,21 @@ defmodule SdmapCore.Build do
     loc = location(analyzer)
 
     with {:ok, contribution} <- result,
-         {:ok, new_elements} <- check_contribution(contribution, state.elements, source_ids, loc),
-         {:ok, enriched, left_out} <- enrich(contribution.enrichments, state.elements, loc),
+         :ok <- check_contribution(contribution, state.found.by_id, source_ids, loc),
+         {:ok, enriched, left_out} <- enrich(contribution.enrichments, state.found.by_id, loc),
          :ok <-
-           check_provided(contribution, module.provides() ++ fills(module), state.elements, loc) do
+           check_provided(
+             contribution,
+             module.provides() ++ fills(module),
+             state.found.by_id,
+             loc
+           ) do
       found = Enum.map(contribution.diagnostics, &locate(&1, loc)) ++ left_out
       report.({:analyzer, type, {:done, found}})
 
       %{
         state
-        | elements: state.elements |> Map.merge(enriched) |> Map.merge(new_elements),
-          links: [contribution.links | state.links],
-          view: nil,
+        | found: Found.add(state.found, contribution.elements, enriched, contribution.links),
           diagnostics: state.diagnostics ++ found,
           done: MapSet.put(state.done, analyzer.type),
           status: Map.put(state.status, analyzer.type, :ran)
@@ -989,14 +988,12 @@ defmodule SdmapCore.Build do
              "an element's parent does not exist",
              loc
            ),
-         :ok <-
+         do:
            check(
              Enum.all?(c.links, &(Map.has_key?(all, &1.from) and Map.has_key?(all, &1.to))),
              "a link's end does not exist",
              loc
-           ) do
-      {:ok, new}
-    end
+           )
   end
 
   # Applies the enrichments to the elements of earlier analyzers and returns
@@ -1274,27 +1271,34 @@ defmodule SdmapCore.Build do
 
   ## Outputs
 
-  # The outputs and the query index read the map at the same time, if it
-  # can be shared as a persistent term, so that no task copies it; a larger
-  # map is read by one after another in this process.
-  defp outputs_and_store(config, plugins, built, use_cache, opts) do
+  # The map as a persistent term, if it fits, with its key. It takes the place
+  # of what the analyzers found, which then nothing reads any more.
+  defp share_built(built, plugins) do
     if shareable?(built) do
-      shared = {__MODULE__, make_ref()}
-      :persistent_term.put(shared, built)
-
-      try do
-        store = Task.async(fn -> put_store(config, :persistent_term.get(shared), true, opts) end)
-        outputs = render_outputs(config, plugins, {:shared, shared}, use_cache, progress(opts))
-        put_view_names(config, built)
-        {outputs, Task.await(store, :infinity)}
-      after
-        :persistent_term.erase(shared)
-      end
+      key = {__MODULE__, :built, self()}
+      forget_at_end([key])
+      :persistent_term.put(key, built)
+      for {type, _} <- plugins.analyzers, do: :persistent_term.erase(shared(self(), type))
+      {:persistent_term.get(key), key}
     else
-      outputs = render_outputs(config, plugins, {:own, built}, use_cache, progress(opts))
-      put_view_names(config, built)
-      {outputs, put_store(config, built, false, opts)}
+      {built, nil}
     end
+  end
+
+  # The outputs and the query index read the map at the same time, if it
+  # is shared, so that no task copies it; a larger map is read by one after
+  # another in this process.
+  defp outputs_and_store(config, plugins, built, nil, use_cache, opts) do
+    outputs = render_outputs(config, plugins, {:own, built}, use_cache, progress(opts))
+    put_view_names(config, built)
+    {outputs, put_store(config, built, false, opts)}
+  end
+
+  defp outputs_and_store(config, plugins, built, shared, use_cache, opts) do
+    store = Task.async(fn -> put_store(config, :persistent_term.get(shared), true, opts) end)
+    outputs = render_outputs(config, plugins, {:shared, shared}, use_cache, progress(opts))
+    put_view_names(config, built)
+    {outputs, Task.await(store, :infinity)}
   end
 
   # Whether `term` fits as a persistent term into the VM's literal area
