@@ -50,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   links have `choices` and are `runs: possible`. Before, each of them said that
   it always happens. This holds for SQL, topics, queues, addresses of HTTP
   clients, files and Cypher.
+- A method that hands SQL or JPQL on to another one (`run("delete from orders")`)
+  reads or writes the table for sure only if that code surely runs the query.
+  Where it depends on a condition, may be skipped by a caught exception, runs in
+  a lambda, or an object behind an interface may not do it, the link has
+  `runs: possible`. A bean that Spring injects is known.
 - `JdbcTemplate` and native queries also find the tables of Spring Data JDBC's
   aggregates.
 - A native query that names no table, such as one of a sequence, no longer reads
@@ -62,7 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on some of its ways, or where the map does not know that each object
   the call may be made on does. The same holds for an entity that a method
   hands on to a call of the `EntityManager`.
-- A link for several calls is `runs: possible` if one of them is.
+- A link for several calls is `runs: possible` if one of them is. A query that
+  surely runs on every way makes the link sure.
 
 ### Changed
 

@@ -23,7 +23,7 @@ defmodule SdmapJavaFlow.ChoicesTest do
 
   test "the texts of a call that say different things are a choice" do
     facts = %{"a" => [:invoice, :log], "b" => [:reminder, :log], "c" => [:invoice, :log]}
-    choices = Choices.read([0], %{0 => value(["a", "b", "c"])}, facts)
+    choices = Choices.read([[0]], %{0 => value(["a", "b", "c"])}, facts)
 
     assert {5, 1, {name, [0, 2], 3}} = put(choices, :invoice)
     assert {5, 1, {^name, [1], 3}} = put(choices, :reminder)
@@ -32,7 +32,7 @@ defmodule SdmapJavaFlow.ChoicesTest do
 
   test "texts that share a part of what they say are no choice between them" do
     facts = %{"a" => [:invoice], "b" => [:invoice, :account], "c" => [:account]}
-    choices = Choices.read([0], %{0 => value(["a", "b", "c"])}, facts)
+    choices = Choices.read([[0]], %{0 => value(["a", "b", "c"])}, facts)
 
     assert put(choices, :invoice) == {5, 1, :possible}
     assert put(choices, :account) == {5, 1, :possible}
@@ -40,7 +40,7 @@ defmodule SdmapJavaFlow.ChoicesTest do
 
   test "the values of the branches of an argument are alternatives, too" do
     facts = %{"a" => [:invoice], "b" => [:reminder]}
-    choices = Choices.read([0, 1], %{0 => value(["a"]), 1 => value(["b"])}, facts)
+    choices = Choices.read([[0, 1]], %{0 => value(["a"]), 1 => value(["b"])}, facts)
 
     assert {5, 1, {_, [0], 2}} = put(choices, :invoice)
     assert {5, 1, {_, [1], 2}} = put(choices, :reminder)
@@ -51,15 +51,15 @@ defmodule SdmapJavaFlow.ChoicesTest do
     up = value(["b"], [], 7)
 
     sure = %{0 => value([], [[2]]), 2 => up}
-    assert put(Choices.read([0], sure, facts), :reminder, 7) == {5, 7}
+    assert put(Choices.read([[0]], sure, facts), :reminder, 7) == {5, 7}
 
     either = %{0 => value(["a"]), 1 => value([], [[2]]), 2 => up}
-    assert put(Choices.read([0, 1], either, facts), :reminder, 7) == {5, 7, :possible}
+    assert put(Choices.read([[0, 1]], either, facts), :reminder, 7) == {5, 7, :possible}
   end
 
   test "a call that is not told apart from others has no choice" do
     facts = %{"a" => [:invoice], "b" => [:reminder]}
-    choices = Choices.read([0], %{0 => value(["a", "b"], [], nil)}, facts)
+    choices = Choices.read([[0]], %{0 => value(["a", "b"], [], nil)}, facts)
     assert put(choices, :invoice, nil) == {5, nil}
   end
 
@@ -74,7 +74,7 @@ defmodule SdmapJavaFlow.ChoicesTest do
         end)
 
       SdmapTest.CallCount.total([Choices, Enum, Map, MapSet], fn ->
-        Choices.read([0], values, facts)
+        Choices.read([[0]], values, facts)
       end)
     end
 

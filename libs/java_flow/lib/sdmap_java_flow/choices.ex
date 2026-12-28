@@ -30,10 +30,10 @@ defmodule SdmapJavaFlow.Choices do
 
   @opaque t :: %{{String.t(), Link.place(), term()} => :always | Link.choice()}
 
-  @doc "The choices for the values that a call takes, `start`, and those they come from."
-  @spec read([key], %{key => value()}, %{text => [term()]}) :: t()
-  def read([], _values, _facts), do: %{}
-  def read(start, values, facts), do: read([{start, true}], values, facts, %{}, %{})
+  @doc "The choices for the values that each of the `calls` takes, and those they come from."
+  @spec read([[key]], %{key => value()}, %{text => [term()]}) :: t()
+  def read(calls, values, facts),
+    do: read(for([_ | _] = keys <- calls, do: {keys, true}), values, facts, %{}, %{})
 
   @doc "The place `at` of a fact in the method `place`, with its choice if it has one."
   @spec put(Link.place(), t(), SdmapSdk.Element.t(), term()) :: Link.place()

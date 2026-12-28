@@ -20,7 +20,7 @@ defmodule SdmapSpring.CodeValues do
   """
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
-  alias SdmapJavaFlow.Texts
+  alias SdmapJavaFlow.{Classes, Texts}
   alias SdmapSpring.{Beans, Java}
 
   @value "org.springframework.beans.factory.annotation.Value"
@@ -44,16 +44,20 @@ defmodule SdmapSpring.CodeValues do
     |> Enum.group_by(& &1.to, & &1.from)
   end
 
-  @doc "The context for the artifact's code, a reader of class files, and the callers of each method."
-  @spec context(Java.t(), read(), %{String.t() => [String.t()]}) :: context()
-  def context(java, read, callers) do
+  @doc """
+  The context for the artifact's code, a reader of class files, the callers of
+  each method, and the beans in the fields (`SdmapSpring.Injection.in_fields/2`).
+  """
+  @spec context(Java.t(), read(), %{String.t() => [String.t()]}, Classes.in_fields()) ::
+          context()
+  def context(java, read, callers, beans \\ %{}) do
     known? = &(field_text(%{java: java, read: read}, &1) != nil)
 
     %{
       java: java,
       read: read,
       callers: callers,
-      texts: Texts.context(java, java.by_id, callers, read, known?)
+      texts: Texts.context(java, java.by_id, callers, read, known?, beans)
     }
   end
 
@@ -120,6 +124,15 @@ defmodule SdmapSpring.CodeValues do
         when fact: term()
   def placed(context, method, at, value, read),
     do: Texts.placed(context.texts, method, at, value, read)
+
+  @doc "The same of several calls, and whether the place surely makes one, see `SdmapJavaFlow.Texts.surely/3`."
+  @spec surely(
+          context(),
+          [{SdmapSdk.Element.t(), SdmapSdk.Link.place(), SdmapJavaArchive.TextFlow.value()}],
+          (SdmapJavaArchive.Addresses.value() -> [fact])
+        ) :: [{SdmapSdk.Element.t(), SdmapSdk.Link.place(), fact, boolean()}]
+        when fact: term()
+  def surely(context, calls, read), do: Texts.surely(context.texts, calls, read)
 
   @doc """
   The objects of the classes that count (`known?`) which a call or method

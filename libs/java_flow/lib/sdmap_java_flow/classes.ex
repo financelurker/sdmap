@@ -248,17 +248,24 @@ defmodule SdmapJavaFlow.Classes do
     end
   end
 
+  @typedoc """
+  What counts as above a class: its super classes as far as `lineage/2` binds
+  their type parameters, for what depends on these; or `:all` super classes,
+  then the interfaces with their `default` methods.
+  """
+  @type above :: :lineage | :all
+
   @doc """
   The classes that may have objects, neither interfaces nor abstract, by
-  themselves and by each of their super classes (`lineage/2`), sorted.
+  themselves and by each type above them, sorted.
   """
-  @spec concrete(t()) :: %{String.t() => [String.t()]}
-  def concrete(java) do
+  @spec concrete(t(), above()) :: %{String.t() => [String.t()]}
+  def concrete(java, above \\ :lineage) do
     for(
       {key, %{attributes: %{"kind" => kind} = a}} <- java.types,
       kind not in ["interface", "annotation"] and "abstract" not in (a["access"] || []),
-      type <- [key | Enum.map(lineage(java, key), fn {base, _} -> base.key end)],
-      do: {type, key}
+      type <- upwards(java, key, above),
+      do: {type.key, key}
     )
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {type, keys} -> {type, Enum.sort(keys)} end)
@@ -266,16 +273,30 @@ defmodule SdmapJavaFlow.Classes do
 
   @doc """
   The method with this name and descriptor that an object of the class runs:
-  the nearest that is not abstract from the class upwards (`lineage/2`), or `nil`.
+  the nearest that is not abstract from the class upwards, or `nil`.
   """
-  @spec runs(t(), String.t(), String.t()) :: Element.t() | nil
-  def runs(java, class, signature) do
-    supers = Enum.map(lineage(java, class), &elem(&1, 0))
-
-    Enum.find_value(List.wrap(java.types[class]) ++ supers, fn c ->
+  @spec runs(t(), String.t(), String.t(), above()) :: Element.t() | nil
+  def runs(java, class, signature, above \\ :lineage) do
+    java
+    |> upwards(class, above)
+    |> Enum.find_value(fn c ->
       method = method(java, c.key <> "#" <> signature)
       if method && "abstract" not in (method.attributes["access"] || []), do: method
     end)
+  end
+
+  defp upwards(java, class, _above) when not is_map_key(java.types, class), do: []
+
+  defp upwards(java, class, :lineage),
+    do: [java.types[class] | Enum.map(lineage(java, class), &elem(&1, 0))]
+
+  defp upwards(java, class, :all) do
+    {interfaces, classes} =
+      java
+      |> hierarchy(java.types[class])
+      |> Enum.split_with(&(&1.attributes["kind"] == "interface"))
+
+    classes ++ interfaces
   end
 
   @typedoc "Where the object of a call comes from: `this`, a field of `this`, or created in the method."
@@ -311,16 +332,19 @@ defmodule SdmapJavaFlow.Classes do
   a framework puts it into the field (`in_fields`), and whether these are
   all, each with the called method; `nil` if it comes from elsewhere.
   """
-  @spec objects(t(), String.t(), origin(), String.t(), in_fields()) ::
+  @spec objects(t(), String.t(), origin(), String.t(), in_fields(), above()) ::
           {[String.t()], boolean()} | nil
-  def objects(_java, _class, {:created, created}, _signature, _in_fields), do: {[created], true}
+  def objects(java, class, origin, signature, in_fields, above \\ :lineage)
 
-  def objects(java, class, {:field, field}, signature, in_fields) do
+  def objects(_java, _class, {:created, created}, _signature, _in_fields, _above),
+    do: {[created], true}
+
+  def objects(java, class, {:field, field}, signature, in_fields, above) do
     with {classes, all?} <- in_fields[{class, field}],
-         do: {classes, all? and Enum.all?(classes, &runs(java, &1, signature))}
+         do: {classes, all? and Enum.all?(classes, &runs(java, &1, signature, above))}
   end
 
-  def objects(_java, _class, _origin, _signature, _in_fields), do: nil
+  def objects(_java, _class, _origin, _signature, _in_fields, _above), do: nil
 
   @doc """
   The methods whose code a call of `method` runs: the method, or, of one

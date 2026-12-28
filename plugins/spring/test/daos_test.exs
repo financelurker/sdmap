@@ -8,7 +8,7 @@ defmodule SdmapSpring.DaosTest do
   use ExUnit.Case, async: false
 
   alias SdmapSdk.{Element, Link}
-  alias SdmapSpring.{Daos, Java}
+  alias SdmapSpring.{Daos, Injection, Java}
 
   @entities %{"Order" => ["orders"], "Tag" => ["tags"]}
   @save {"org.springframework.data.repository.CrudRepository", "save", "(LObject;)LObject;"}
@@ -94,7 +94,7 @@ defmodule SdmapSpring.DaosTest do
             @entities,
             for({key, type, at} <- open, do: {methods[key], type, at, @save}),
             calls,
-            injects,
+            Injection.in_fields(java, injects),
             fn _type -> "T" end
           ),
         do: {m.key, type, table, attrs, made}

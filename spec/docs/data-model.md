@@ -1535,8 +1535,8 @@ called method depends on the class of an object and the map does not
 know that each class it may have does it. Without `runs`, a call that
 ends normally has read or written the data. Ways that end with an exception do
 not count. The `spring` analyzer sets it for the methods of generic DAOs and
-services, and for entities that a method hands on to the call of an
-`EntityManager`.
+services, and for entities and queries that a method hands on to the code that
+stores or runs them.
 
 A call that takes one of several texts does one thing each time it runs:
 `db.update(paid ? "update invoice …" : "update reminder …")` writes one of the two

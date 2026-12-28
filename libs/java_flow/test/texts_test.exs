@@ -8,13 +8,19 @@ defmodule SdmapJavaFlow.TextsTest do
   import StreamData, only: [shuffle: 1]
 
   alias SdmapJavaArchive.{Addresses, ClassFile, Endings, Hierarchy, Zip}
-  alias SdmapJavaFlow.{Classes, Texts}
+  alias SdmapJavaFlow.{CallPlaces, Classes, Texts}
   alias SdmapSdk.Element
 
   # Classes built by javac from test/fixtures/texts (build.sh).
   @jar Path.expand("fixtures/texts/texts.jar", __DIR__)
   @texts "io.sdmap.texts.Texts"
   @targets [{@texts, "send"}, {@texts, "find"}, {"java.io.PrintStream", "println"}]
+
+  @sure "io.sdmap.texts.Sure"
+  @beans %{
+    {@sure, "all"} => {[@sure <> "$Printer", @sure <> "$Twice"], true},
+    {@sure, "some"} => {[@sure <> "$Printer", @sure <> "$Silent"], true}
+  }
 
   setup_all do
     bytes = File.read!(@jar)
@@ -52,13 +58,21 @@ defmodule SdmapJavaFlow.TextsTest do
     units =
       for {bytes, c} <- classes do
         fields = for f <- c.fields, do: %{"name" => f.name, "access" => f.access}
-        attributes = %{"super" => c.super, "interfaces" => c.interfaces, "fields" => fields}
+
+        attributes = %{
+          "super" => c.super,
+          "interfaces" => c.interfaces,
+          "fields" => fields,
+          "kind" => c.kind,
+          "access" => c.access
+        }
+
         {bytes, c, Element.new("unit", "app", c.name, attributes: attributes)}
       end
 
     methods =
       for {_, c, unit} <- units, m <- c.methods do
-        attributes = %{"control_flow" => m.control_flow}
+        attributes = %{"control_flow" => dispatched(m.control_flow), "access" => m.access}
 
         {m,
          Element.new("function", "app", key({c.name, m.name, m.descriptor}),
@@ -90,11 +104,27 @@ defmodule SdmapJavaFlow.TextsTest do
         Map.new(elements, &{&1.id, &1}),
         callers,
         &Map.fetch(code, &1.id),
-        &match?({_, "configured", _}, &1)
+        &match?({_, "configured", _}, &1),
+        @beans
       )
 
     {ctx, methods}
   end
+
+  # The calls that may run an overriding method, as the `jar` analyzer marks
+  # them.
+  defp dispatched(%{"nodes" => nodes} = flow) do
+    nodes =
+      for n <- nodes do
+        if String.contains?(n["method"] || "", ["$Port#", "$Template#step"]),
+          do: Map.put(n, "dispatch", true),
+          else: n
+      end
+
+    %{flow | "nodes" => nodes}
+  end
+
+  defp dispatched(nil), do: nil
 
   # What the calls of `send` in the methods with that name pass.
   defp sent({ctx, methods}, name) do
@@ -363,11 +393,54 @@ defmodule SdmapJavaFlow.TextsTest do
     end
   end
 
+  # The texts that the methods of `Sure` hand on to `println`, by the method
+  # that decides them, and whether it surely prints them.
+  defp surely(context, order \\ & &1),
+    do:
+      for({name, _at, text, sure?} <- handed_on(context, "Sure", order), do: {name, text, sure?})
+
+  defp handed_on({ctx, methods}, class, order \\ & &1) do
+    start = "io.sdmap.texts.#{class}"
+
+    calls =
+      for {m, element} <- methods,
+          String.starts_with?(element.key, start),
+          %{call: {_, "println", _} = call, arguments: [value]} = site <-
+            Texts.sites(ctx, element, m),
+          place = CallPlaces.place(CallPlaces.read(element), Map.put(site, :call, call)),
+          do: {element, place, value}
+
+    for {place, at, [{:text, text}], sure?} <- Texts.surely(ctx, order.(calls), &[&1]),
+        do: {place.key |> String.split(["#", "("]) |> Enum.at(1), at, text, sure?}
+  end
+
+  test "a place that hands a text on surely makes the call if every way does", context do
+    surely = surely(context(context.classes))
+    assert Enum.all?(surely, fn {name, text, _} -> name == text end)
+
+    assert Enum.sort(for {_, text, true} <- surely, do: text) ==
+             ~w(allBeans branches created own ownClass plain start thrown)
+
+    assert Enum.sort(for {_, text, false} <- surely, do: text) ==
+             ~w(again caught condition deepAbove deepBelow early inLambda) ++
+               ~w(someBeans unknownField unknownObject)
+  end
+
+  test "one of two texts is a choice only where the call surely takes it", context do
+    assert [
+             {"perhaps", {_, node, :possible}, "first", false},
+             {"perhaps", {_, node, :possible}, "second", false},
+             {"printed", {_, other, {name, [0], 2}}, "first", true},
+             {"printed", {_, other, {name, [1], 2}}, "second", true}
+           ] = Enum.sort(handed_on(context(context.classes), "Chosen"))
+  end
+
   property "the order of the methods and callers does not matter", %{classes: classes} do
     names = ~w(help sendAll collected field dispatched go)
     expected = for name <- names, do: sent(context(classes), name)
     places = printed(context(classes))
     deep = deep(context(classes))
+    surely = surely(context(classes))
 
     check all(seed <- shuffle(Enum.to_list(1..50)), max_runs: 10) do
       order = fn list ->
@@ -380,6 +453,7 @@ defmodule SdmapJavaFlow.TextsTest do
       assert for(name <- names, do: sent(context(classes, order), name)) == expected
       assert printed(context(classes, order)) == places
       assert deep(context(classes, order)) == deep
+      assert surely(context(classes, order), order) == surely
     end
   end
 end
