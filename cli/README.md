@@ -243,7 +243,8 @@ asks only the map of that file and does not go with `--map`.
   number of its links by type.
 - `links ELEMENT`: the elements reached over links, breadth first, up to
   `--depth` steps (1 to 5, default 1); `--direction out` (default) follows
-  links from the element, `in` links to it, `both` either way.
+  links from the element, `in` links to it, `both` either way. `(possible)`
+  marks a link that may run or not (`runs: possible`).
 - `entries`: the HTTP endpoints, scheduled jobs and message channels the
   system offers and the remote endpoints it requests, each with the methods
   that realize it. The public Java API (`java` contracts: public and

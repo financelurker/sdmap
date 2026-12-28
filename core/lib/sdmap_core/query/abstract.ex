@@ -450,12 +450,17 @@ defmodule SdmapCore.Query.Abstract do
   end
 
   # When a step runs that what intercepts it may keep from running, or
-  # that intercepts another one only on a failure; `nil` if unknown.
+  # that intercepts another one only on a failure; `nil` if unknown. Data is
+  # also read or written by code that the map shows only at its caller.
   defp may(%Link{type: "intercepts", attributes: %{"phase" => "after_throwing"}}),
     do: ["if the call fails"]
 
   defp may(%Link{type: "intercepts"}), do: nil
   defp may(%Link{attributes: %{"handed" => true}}), do: ["if what gets the object calls it"]
+
+  defp may(%Link{type: type}) when type in ["reads", "writes"],
+    do: ["if intercepting or called code lets it run"]
+
   defp may(%Link{}), do: ["if intercepting code lets it run"]
 
   defp top_step({link, target, {place, async?}}, state, {method, code}, access) do

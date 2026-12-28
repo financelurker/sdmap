@@ -1198,6 +1198,7 @@ defmodule SdmapCli.Query do
         hop.link.type,
         element_line(hop.element),
         "via " <> short(hop.via.id)
+        | runs_note(hop.link)
       ],
       "\t"
     )

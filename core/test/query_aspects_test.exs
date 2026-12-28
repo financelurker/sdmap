@@ -374,6 +374,22 @@ defmodule SdmapCore.QueryAspectsTest do
            ]
   end
 
+  test "with abstractions, data that code may read or write is under a condition" do
+    m = map()
+    orders = contract("dataset", "sql", "app", "orders")
+    nodes = for kind <- ~w(initial call return final), do: %{"kind" => kind}
+    edges = for i <- 0..2, do: %{"from" => i, "to" => i + 1}
+    flow = %{"nodes" => nodes, "edges" => edges, "regions" => [], "truncated" => false}
+    place = put_in(m.place.attributes["control_flow"], flow).place
+    writes = Link.new("writes", place.id, orders.id, %{"runs" => "possible", "nodes" => [1]})
+    elements = [orders, place | List.delete(m.elements, m.place)]
+    m = %{m | elements: elements, links: [writes | m.links]}
+
+    {:ok, _, page} = both(m, &Query.chain(&1, &2, place.key, abstract: fn _ -> nil end))
+    assert [%{condition: condition}] = Enum.filter(page.items, &(&1.element.name == "orders"))
+    assert condition == ["if intercepting or called code lets it run"]
+  end
+
   test "with abstractions, what code does before and after it goes on is round the place" do
     m = map()
 

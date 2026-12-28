@@ -20,7 +20,8 @@ defmodule SdmapSpring.Fetches do
   its `lifecycle`) adds: of the tables of each entity reached (`tables`,
   by class name), which is loaded too, and of the join and collection
   tables (`collections`, by class name and field); each with the path from
-  the entity loaded (`via`), heuristic if the access is.
+  the entity loaded (`via`), heuristic or possible if
+  the access is.
   """
   @spec accesses(
           Cascades.access(),
@@ -38,7 +39,7 @@ defmodule SdmapSpring.Fetches do
 
       {"reads", method, table,
        attrs
-       |> Map.take(["heuristic", "lines", "nodes"])
+       |> Map.take(["heuristic", "lines", "nodes", "runs"])
        |> Map.merge(extra)
        |> Map.put("via", via)}
     end

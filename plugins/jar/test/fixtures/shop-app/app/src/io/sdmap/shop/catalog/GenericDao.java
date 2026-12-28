@@ -21,4 +21,18 @@ public abstract class GenericDao<T> {
   public void store(T entity) {
     em.persist(entity);
   }
+
+  public void storeIf(T entity, boolean wanted) {
+    if (wanted) {
+      em.persist(entity);
+    }
+  }
+
+  public void storeAs(T entity, boolean fresh) {
+    if (fresh) {
+      em.persist(entity);
+    } else {
+      em.merge(entity);
+    }
+  }
 }

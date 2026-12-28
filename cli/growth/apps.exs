@@ -23,6 +23,7 @@ defmodule SdmapCli.Growth.Apps do
   def shapes do
     [
       web: {40, 80},
+      generic: {50, 100},
       async: {100, 200},
       retry: {100, 200},
       valid: {50, 100},
@@ -50,7 +51,7 @@ defmodule SdmapCli.Growth.Apps do
     classes = Path.join(dir, "classes")
     javac = ~w(-nowarn -proc:none -g -parameters --release 17 -d #{classes} @#{list})
     run!("javac", javac)
-    run!("jar", ["--create", "--file", Path.join(dir, "app.jar"), "-C", classes, "."])
+    run!("jar", ["--create", "--file", Path.join(dir, "app.jar"), "-C", classes, packaged(shape)])
 
     source = %{"id" => "app", "type" => "jar", "mode" => "refreshed"}
 
@@ -65,6 +66,11 @@ defmodule SdmapCli.Growth.Apps do
       })
     )
   end
+
+  # A call of a repository of the generic service would lead to each
+  # repository of the application if Spring Data were in its JAR.
+  defp packaged(:generic), do: "app"
+  defp packaged(_shape), do: "."
 
   defp run!(command, args) do
     {output, code} = System.cmd(command, args, stderr_to_stdout: true)
@@ -144,6 +150,52 @@ defmodule SdmapCli.Growth.Apps do
          """}
       ]
     end)
+  end
+
+  # Services that inherit their methods from a generic one, behind interfaces.
+  defp sources(:generic, n) do
+    [
+      {"app.Base",
+       ~s"""
+       public abstract class Base<E> {
+         final #{@spring}.data.jpa.repository.JpaRepository<E, Long> repo; boolean on;
+         Base(#{@spring}.data.jpa.repository.JpaRepository<E, Long> r) { repo = r; }
+         public void save(E e) { if (e == null) throw new IllegalArgumentException(); repo.save(e); }
+         public void update(E e) { save(e); }
+         public void maybe(E e) { if (on) repo.save(e); }
+         public E byId(Long id) { return repo.findById(id).orElseThrow(); }
+       }
+       """}
+      | Enum.flat_map(1..n, fn i ->
+          own = if rem(i, 2) == 0, do: "public void maybe(E#{i} e) { }", else: ""
+
+          [
+            {"app.E#{i}",
+             "import jakarta.persistence.*; @Entity @Table(name = \"t#{i}\") " <>
+               "public class E#{i} { @Id Long id; }"},
+            {"app.R#{i}",
+             "public interface R#{i} extends " <>
+               "#{@spring}.data.jpa.repository.JpaRepository<E#{i}, Long> {}"},
+            {"app.P#{i}",
+             "public interface P#{i} { void save(E#{i} e); void update(E#{i} e); " <>
+               "void maybe(E#{i} e); E#{i} byId(Long id); }"},
+            {"app.S#{i}",
+             "#{@service} public class S#{i} extends Base<E#{i}> implements P#{i} { " <>
+               "public S#{i}(R#{i} r) { super(r); } #{own} }"},
+            {"app.C#{i}",
+             ~s"""
+             import #{@spring}.web.bind.annotation.*;
+             @RestController @RequestMapping("/api/r#{i}") public class C#{i} {
+               final P#{i} port; final P#{other(i)} other;
+               public C#{i}(P#{i} p, P#{other(i)} o) { port = p; other = o; }
+               @PostMapping("/{id}") public void pay(@PathVariable("id") Long id) {
+                 E#{i} e = port.byId(id); port.update(e); port.maybe(e); other.save(null);
+               }
+             }
+             """}
+          ]
+        end)
+    ]
   end
 
   # Plain Java: proxies whose handlers call their target, fields that hide

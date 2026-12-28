@@ -263,6 +263,14 @@ defmodule SdmapWebmap.UmlTest do
            end)
   end
 
+  test "says of a link whether what it stands for may run or not" do
+    base = input()
+    links = for l <- base.links, do: %{l | attributes: Map.put(l.attributes, "runs", "possible")}
+    says? = fn files -> Enum.any?(files, &(elem(&1, 1) =~ ~s|"references (possible)"|)) end
+    refute says?.(files(base))
+    assert says?.(files(%{base | links: links}))
+  end
+
   test "shows only the augmented view, whatever views are configured" do
     input = with_representers(false)
     files = files(input)

@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The links of an element say `(possible)` where what they stand for may run
+  or not (`runs: possible`), as `writes (possible)`.
+
 ### Added
 
 - A class diagram opens with its 60 nearest classes and shows all of them

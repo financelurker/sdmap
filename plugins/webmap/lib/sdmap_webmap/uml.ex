@@ -851,7 +851,8 @@ defmodule SdmapWebmap.Uml do
     |> Map.new(fn {n, list} -> {n, list |> Enum.sort() |> Enum.uniq()} end)
   end
 
-  # The type of a link, and of a dependency also its scope and when it holds.
+  # The type of a link, of a dependency also its scope and when it holds, and
+  # whether what it stands for may run or not.
   defp link_label(%{type: "depends_on", attributes: %{"scope" => scope} = attributes}) do
     notes =
       [scope] ++
@@ -860,6 +861,9 @@ defmodule SdmapWebmap.Uml do
 
     "depends_on (#{Enum.join(notes, ", ")})"
   end
+
+  defp link_label(%{attributes: %{"runs" => "possible"}} = link),
+    do: link.type <> SdmapUml.Aspects.mark(:possible)
 
   defp link_label(link), do: link.type
 

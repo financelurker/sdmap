@@ -35,6 +35,7 @@ defmodule SdmapSpring.MixProject do
       {:sdmap_java_flow, sdmap_dep("libs/java_flow", "~> 0.0.0-dev")},
       {:sdmap_sql, sdmap_dep("libs/sql", "~> 0.0.0-dev")},
       {:sdmap_cypher, sdmap_dep("libs/cypher", "~> 0.0.0-dev")},
+      {:sdmap_reach, sdmap_dep("libs/reach", "~> 0.0.0-dev")},
       {:sdmap_aspectj, sdmap_dep("libs/aspectj", "~> 0.0.0-dev")},
       {:sdmap_spring_config, sdmap_dep("libs/spring_config", "~> 0.0.0-dev")},
       {:sdmap_spel, sdmap_dep("libs/spel", "~> 0.0.0-dev")},
