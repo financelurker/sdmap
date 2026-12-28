@@ -89,7 +89,7 @@ defmodule SdmapReach.CallTargetsTest do
 
     kept = CallTargets.index(targets, elements)
     assert kept == Map.take(index, Map.keys(kept))
-    assert Map.keys(index) -- Map.keys(kept) == [:dispatching, :handing]
+    assert Enum.sort(Map.keys(index) -- Map.keys(kept)) == [:dispatching, :handing]
     assert CallTargets.reached(targets) == Dispatch.reached(index, elements)
     assert CallTargets.certain(targets) == Dispatch.certain(index, links)
     assert CallTargets.implementations(targets, by_id) == index.implementations
