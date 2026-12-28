@@ -73,8 +73,8 @@ defmodule SdmapJavaArchive.Hierarchy do
 
   @typedoc "The hierarchy of a set of classes."
   @opaque t :: %{
-            classes: %{String.t() => ClassFile.t()},
-            methods: %{ref() => ClassFile.method()},
+            classes: %{String.t() => map()},
+            methods: %{ref() => map()},
             external: %{String.t() => String.t()}
           }
 
@@ -90,7 +90,7 @@ defmodule SdmapJavaArchive.Hierarchy do
   """
   @spec new([ClassFile.t()], [String.t()]) :: t()
   def new(classes, external \\ []) do
-    by_name = classes |> Enum.sort_by(& &1.name) |> Map.new(&{&1.name, &1})
+    by_name = Map.new(classes, &{&1.name, declared(&1)})
 
     methods =
       for {name, class} <- by_name, method <- class.methods, into: %{} do
@@ -109,6 +109,17 @@ defmodule SdmapJavaArchive.Hierarchy do
           do: {type, kind}
 
     %{classes: by_name, methods: methods, external: external}
+  end
+
+  # What a class and its methods declare, without their code: the hierarchy
+  # lives as long as the classes, whose code is replaced meanwhile.
+  defp declared(class) do
+    methods =
+      Enum.map(class.methods, &Map.take(&1, [:name, :descriptor, :access, :property]))
+
+    class
+    |> Map.take([:name, :kind, :access, :super, :interfaces])
+    |> Map.put(:methods, methods)
   end
 
   @doc """

@@ -115,7 +115,7 @@ defmodule SdmapJavaArchive.ControlFlow do
   `SdmapJavaArchive.ClassFile.parse/2` turns into an error.
   """
 
-  alias SdmapJavaArchive.{Cleanups, Switches}
+  alias SdmapJavaArchive.{Cleanups, SourceLines, Switches}
 
   # The types whose values hold no other object.
   @plain ~w(boolean byte char short int long float double java.lang.Boolean java.lang.Byte
@@ -247,7 +247,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       entry: entry,
       incoming: incoming(succs, real, resolved, entry, starts(handlers, block_at)),
       block_at: block_at,
-      lines: lines,
+      lines: SourceLines.new(lines),
       uses: uses
     }
     |> graph(handlers, cleanups, flow || %{})
@@ -1306,23 +1306,13 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   defp with_line(%{"kind" => kind} = node, pc, lines)
        when kind not in ["initial", "final", "merge"] do
-    case line(pc, lines) do
+    case SourceLines.at(lines, pc) do
       nil -> node
       line -> Map.put(node, "line", line)
     end
   end
 
   defp with_line(node, _pc, _lines), do: node
-
-  defp line(pc, lines) do
-    lines
-    |> Enum.filter(fn {start, _} -> start <= pc end)
-    |> Enum.max_by(fn {start, line} -> {start, -line} end, fn -> nil end)
-    |> case do
-      nil -> nil
-      {_, line} -> line
-    end
-  end
 
   defp regions(handlers, nodes, ctx) do
     numbered = nodes |> Enum.map(&elem(&1, 0)) |> numbered()

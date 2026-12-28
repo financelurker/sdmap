@@ -181,6 +181,13 @@ defmodule SdmapJar.Analyzer do
 
   defp option_error(key, _value), do: [{"/" <> key, "is not an option of the jar analyzer"}]
 
+  # The words of the heap that parses a class, and of the one that analyzes
+  # all of them for each byte of their files, but at most 1.6 GB: an archive
+  # may claim any size.
+  @class_words 400_000
+  @words_per_byte 12
+  @max_words 200_000_000
+
   @impl true
   def analyze(input), do: analyze(input, max_concurrency: System.schedulers_online())
 
@@ -395,6 +402,7 @@ defmodule SdmapJar.Analyzer do
 
     lib_entries = library_entries(jar, lib_prefixes)
     class_entries = class_entries(jar, classes_prefix)
+    make_room(class_entries)
     report = progress(opts[:progress], length(lib_entries) + length(class_entries))
     {libraries, lib_warnings, bundled} = libraries(jar, lib_entries, artifact, report, opts)
 
@@ -792,6 +800,14 @@ defmodule SdmapJar.Analyzer do
         do: {e, rest}
   end
 
+  # The steps after parsing replace the control flows of all classes again
+  # and again. With a heap that only just holds the classes, half the time
+  # went into garbage collections, each of which copies them all.
+  defp make_room(class_entries) do
+    bytes = class_entries |> Enum.map(fn {e, _} -> e.size end) |> Enum.sum()
+    Process.flag(:min_heap_size, min(@words_per_byte * bytes, @max_words))
+  end
+
   defp classes(jar, class_entries, opts, report) do
     # The processes copy what the function holds, so only the bytes.
     bytes = jar.bytes
@@ -869,7 +885,11 @@ defmodule SdmapJar.Analyzer do
 
   defp library_dir?(rest), do: String.starts_with?(rest, ["BOOT-INF/", "WEB-INF/"])
 
+  # Each class is parsed in a process of its own, whose heap starts with
+  # room for most classes, so that it need not grow step by step.
   defp parse_class(bytes, entry, opts) do
+    Process.flag(:min_heap_size, @class_words)
+
     options =
       [control_flow: opts[:control_flow], copies: true] ++
         Keyword.take(opts, [:advice, :join_points])

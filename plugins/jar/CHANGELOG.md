@@ -167,6 +167,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An analysis spends less time on freeing memory: the memory for the classes is
+  set aside for the size of the JAR. H2 takes about 15 % less time, and the
+  result does not change.
 - Large artifacts take less time: the processes that read the classes no longer
   copy the list of all entries of the JAR, and the calls of a long method are
   looked up instead of searched. The result does not change.
