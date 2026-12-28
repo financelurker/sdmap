@@ -140,7 +140,9 @@ defmodule SdmapCore.OutputCacheTest do
       for file <- Map.keys(tree(one)), do: File.touch!(Path.join(one, file), 0)
 
       {:ok, _} = SdmapCore.acquire(path, plugins, now: fn -> ~U[2026-12-14 10:00:00Z] end)
-      assert {:ok, %{kept: []}} = SdmapCore.build(path, plugins)
+      me = self()
+      progress = fn event -> send(me, {update, event}) end
+      assert {:ok, %{kept: []}} = SdmapCore.build(path, plugins, progress: progress)
       updated = tree(one)
 
       written =
@@ -148,9 +150,14 @@ defmodule SdmapCore.OutputCacheTest do
             File.stat!(Path.join(one, file), time: :posix).mtime != 0,
             do: file
 
+      assert written == ["sources.txt"]
+      # Only an output rendered whole goes through all its files.
+      whole =
+        {:output, one, {:progress, map_size(updated) - 1, map_size(updated) - 1, "files written"}}
+
       if update,
-        do: assert(length(written) == map_size(updated)),
-        else: assert(written == ["sources.txt"])
+        do: assert_received({^update, ^whole}),
+        else: refute_received({^update, ^whole})
 
       # The next build keeps them, and they are what a whole rendering gives.
       assert {:ok, %{kept: [^one]}} = SdmapCore.build(path, plugins)
