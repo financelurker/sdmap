@@ -576,6 +576,7 @@ defmodule SdmapWebmap.Uml do
     env = %{
       by_key: by_key,
       by_id: ctx.by_id,
+      fields: Activity.fields(by_key),
       numbers: ctx.numbers,
       ids: ctx.ids,
       beans: beans,
@@ -590,7 +591,8 @@ defmodule SdmapWebmap.Uml do
       handed: handed(full_links),
       implementations: implementations,
       dispatch: ctx.dispatch,
-      variants: ctx.variants,
+      variants:
+        Map.new(ctx.variants, fn {id, classes} -> {id, Map.new(classes, &{&1.id, &1})} end),
       effects: effects.(),
       offered: Activity.offered(full_links, ctx.by_id),
       aspects: ctx.aspects,
@@ -696,12 +698,22 @@ defmodule SdmapWebmap.Uml do
       end
     end
 
-    found =
+    # Of the beans that call a method (nil for code of no bean), two tell whether
+    # one is not its own.
+    callers =
       for %{type: "calls", from: from, to: to} <- full_links,
+          bean = [bean_of.(from)],
+          reduce: %{} do
+        acc ->
+          Map.update(acc, to, bean, &(&1 |> Enum.concat(bean) |> Enum.uniq() |> Enum.take(2)))
+      end
+
+    found =
+      for {to, from} <- callers,
           callee <- [ctx.by_id[to] | Map.get(implementations, to, [])],
           callee != nil,
           bean = bean_of.(callee.id),
-          bean != nil and bean != bean_of.(from),
+          bean != nil and from != [bean],
           not MapSet.member?(behaviours, callee.id),
           is_map(Map.get(callee.attributes, "control_flow")),
           do: {bean, callee}

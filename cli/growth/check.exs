@@ -48,32 +48,14 @@ defmodule SdmapCli.Growth.Check do
   # A line to a part of a diagram looks at the boxes of its row, and a row
   # can be as wide as the diagram has parts.
   @layout for f <- ~w(clear? gap_above gap_beside), do: {SdmapUml.Layout, f}
-  # The class diagram of each method that has one is a structure of its own.
-  @structure [SdmapUml.Structure]
   @known %{
-    # The effects of an action are a bit set: a byte for eight effects of the
-    # whole map.
-    web: [
-      {SdmapWebmap.Activity, "bytes"},
-      {SdmapWebmap.Activity, "count"} | @layout ++ @structure
-    ],
-    # The generic service is one class that all services extend: its methods
-    # have an activity for each of them, and each is reached from each call.
-    generic: [
-      {SdmapUml.Build, "callees"},
-      {SdmapWebmap.Activity, "variant"},
-      {SdmapWebmap.Uml, "called_from_outside"}
-    ],
-    # A field is looked for among all of its class: here an enum that grows.
-    # `count` is as in `web`.
-    plain: [{SdmapWebmap.Activity, "field"}, {SdmapWebmap.Activity, "count"}],
+    web: @layout,
     # Each method is linked to every rule of the objects it takes, so the
     # links grow with methods times rules. Functions may grow as the links.
-    valid: [:links, :bytes | @structure],
+    valid: [:links, :bytes],
     # The diagram of an interface's method shows all that implement it.
     arguments: @layout,
     # The diagram of the application shows all beans.
-    messaging: @layout,
     security: @layout,
     # One diagram shows all messages of the application, packed in rows; a
     # box looks at the boxes of the rows above it.

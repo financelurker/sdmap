@@ -889,7 +889,7 @@ defmodule SdmapReach.Dispatch do
   The ids of the methods to follow for a `calls` link: a call that is not
   dispatched reaches the called method alone. A dispatched one reaches
   the called method and those that override or implement it, directly or
-  further down (`below`). Where `reached/2` has the methods that its
+  further down (`below`, asked only for such a call). Where `reached/2` has the methods that its
   places reach (`ids`, nil for none), these take the place of the methods
   with code (`code?` says whether the method of an id has code in the
   map). A method without code stays: it stands for classes that the map
@@ -897,13 +897,17 @@ defmodule SdmapReach.Dispatch do
   cannot rule out, and what the map says about it holds whichever class
   runs.
   """
-  @spec followed(SdmapSdk.Link.t(), [String.t()] | nil, [String.t()], (String.t() -> boolean())) ::
-          [String.t()]
+  @spec followed(
+          SdmapSdk.Link.t(),
+          [String.t()] | nil,
+          (-> [String.t()]),
+          (String.t() -> boolean())
+        ) :: [String.t()]
   def followed(%SdmapSdk.Link{attributes: %{"dispatch" => true}, to: to}, nil, below, _code?),
-    do: [to | below]
+    do: [to | below.()]
 
   def followed(%SdmapSdk.Link{attributes: %{"dispatch" => true}, to: to}, ids, below, code?),
-    do: Enum.uniq(ids ++ Enum.reject([to | below], code?))
+    do: Enum.uniq(ids ++ Enum.reject([to | below.()], code?))
 
   def followed(%SdmapSdk.Link{to: to}, _ids, _below, _code?), do: [to]
 

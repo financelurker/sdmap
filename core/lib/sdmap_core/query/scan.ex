@@ -502,7 +502,7 @@ defmodule SdmapCore.Query.Scan do
       |> MapSet.to_list()
 
     link
-    |> SdmapReach.Dispatch.followed(graph.reaches[{link.from, link.to}], below, code?)
+    |> SdmapReach.Dispatch.followed(graph.reaches[{link.from, link.to}], fn -> below end, code?)
     |> Enum.flat_map(&List.wrap(graph.by_id[&1]))
     |> Enum.sort_by(&{&1.id != link.to, &1.key, &1.id})
     |> Enum.map(&{link, &1, &1.id != link.to})

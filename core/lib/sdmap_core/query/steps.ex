@@ -66,7 +66,7 @@ defmodule SdmapCore.Query.Steps do
   # the places of the call reach, where the index knows them.
   defp followed(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, index) do
     reached = Index.reaches(index, link.from, link.to)
-    below = Index.memo(index, {:below, link.to}, fn -> below(link.to, index) end)
+    below = fn -> Index.memo(index, {:below, link.to}, fn -> below(link.to, index) end) end
     code? = &code?(Index.element(index, &1))
 
     link
