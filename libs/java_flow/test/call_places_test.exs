@@ -1,0 +1,76 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
+defmodule SdmapJavaFlow.CallPlacesTest do
+  # Not async: calls of `Enum` by other tests would count as well.
+  use ExUnit.Case, async: false
+
+  alias SdmapJavaFlow.CallPlaces
+  alias SdmapSdk.Element
+
+  @load {"p.Repo", "load", "(I)V"}
+
+  defp method(nodes) do
+    Element.new("function", "s", "p.A#run()V",
+      attributes: %{"control_flow" => %{"nodes" => nodes, "edges" => []}}
+    )
+  end
+
+  defp node(method, line, attributes \\ %{}),
+    do: Map.merge(%{"kind" => "call", "method" => method, "line" => line}, attributes)
+
+  test "a call site is found by its class, method, number and whether it is a lambda" do
+    places =
+      [
+        %{"kind" => "initial"},
+        node("p.Repo#load(I)V", 3),
+        node("p.Repo#load(I)V", 4, %{"lambda" => true}),
+        node("p.Base#load(I)V", 5, %{"receiver" => "p.Repo"}),
+        node("p.Repo#load(J)V", 6),
+        node("p.Repo#<init>()V", 0, %{"kind" => "create"})
+      ]
+      |> method()
+      |> CallPlaces.read()
+
+    place = &CallPlaces.place(places, &1)
+
+    assert place.(%{call: @load, occurrence: 0}) == {3, 1}
+    # Declared further up, called on `Repo`.
+    assert place.(%{call: @load, occurrence: 1}) == {5, 3}
+    assert place.(%{call: @load, occurrence: 2}) == {nil, nil}
+    assert place.(%{call: {"p.Base", "load", "(I)V"}, occurrence: 0}) == {nil, nil}
+    assert place.(%{call: @load, occurrence: 0, lambda: true}) == {4, 2}
+    # A lambda of the values that a method passes has no number.
+    assert place.(%{call: @load}) == {4, 2}
+    # A node without a line.
+    assert place.(%{call: {"p.Repo", "<init>", "()V"}, occurrence: 0}) == {nil, 5}
+
+    assert CallPlaces.all(places, @load) == [{3, 1}, {4, 2}, {5, 3}]
+    assert CallPlaces.all(places, {"p.Repo", "load"}) == [{3, 1}, {4, 2}, {5, 3}, {6, 4}]
+    assert {3, %{"line" => 5}} = CallPlaces.node(places, %{call: @load, occurrence: 1})
+  end
+
+  test "each method has its own calls, one without control flow has none" do
+    a = method([node("p.Repo#load(I)V", 1)])
+    b = method([node("p.Repo#load(J)V", 2), node("p.Repo#load(I)V", 3)])
+    line = &(&1 |> CallPlaces.read() |> CallPlaces.place(%{call: @load, occurrence: 0}))
+
+    assert Enum.map([a, b, a, b], line) == [{1, 0}, {3, 1}, {1, 0}, {3, 1}]
+    assert line.(Element.new("function", "s", "p.A#none()V")) == {nil, nil}
+  end
+
+  test "the places of all calls of a method grow with their number" do
+    count = fn n ->
+      method = method(for i <- 1..n, do: node("p.Repo#load(I)V", i))
+
+      SdmapTest.CallCount.total([CallPlaces, Enum, String, Map], fn ->
+        for i <- 0..(n - 1),
+            do: method |> CallPlaces.read() |> CallPlaces.place(%{call: @load, occurrence: i})
+      end)
+    end
+
+    assert count.(200) < 2.2 * count.(100)
+  end
+end

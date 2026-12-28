@@ -27,7 +27,7 @@ defmodule SdmapSpring.Java do
   services.
   """
 
-  alias SdmapJavaFlow.{Classes, Constraints}
+  alias SdmapJavaFlow.{CallPlaces, Classes, Constraints}
   alias SdmapSdk.Element
 
   @configuration %{
@@ -378,11 +378,7 @@ defmodule SdmapSpring.Java do
           Element.t(),
           SdmapJavaArchive.ClassFile.call_site() | SdmapJavaArchive.ClassFile.argument()
         ) :: SdmapSdk.Link.place()
-  def call_place(method, site), do: method |> call_node(site) |> place()
-
-  defp place(nil), do: {nil, nil}
-  defp place(%{"line" => line, "at" => at}) when is_integer(line) and line > 0, do: {line, at}
-  defp place(%{"at" => at}), do: {nil, at}
+  def call_place(method, site), do: method |> CallPlaces.read() |> CallPlaces.place(site)
 
   @doc """
   The `call` node of the method's `control_flow` that stands for a call
@@ -393,13 +389,9 @@ defmodule SdmapSpring.Java do
           Element.t(),
           SdmapJavaArchive.ClassFile.call_site() | SdmapJavaArchive.ClassFile.argument()
         ) :: map() | nil
-  def call_node(method, %{call: call, occurrence: occurrence} = site) do
-    lambda? = Map.get(site, :lambda, false)
-
-    method
-    |> calls_of(call)
-    |> Enum.filter(&(Map.get(&1, "lambda", false) == lambda?))
-    |> Enum.at(occurrence)
+  def call_node(method, site) do
+    with {at, node} <- method |> CallPlaces.read() |> CallPlaces.node(site),
+         do: Map.put(node, "at", at)
   end
 
   @doc """
@@ -408,23 +400,7 @@ defmodule SdmapSpring.Java do
   """
   @spec call_places(Element.t(), {String.t(), String.t()} | {String.t(), String.t(), String.t()}) ::
           [SdmapSdk.Link.place()]
-  def call_places(method, call), do: method |> calls_of(call) |> Enum.map(&place/1)
-
-  # The `call` nodes of the method's control flow that call a method as
-  # the bytecode names it: by the class it is called on, which a node has
-  # as `receiver` where the method is declared further up.
-  defp calls_of(%Element{attributes: %{"control_flow" => %{"nodes" => nodes}}}, call)
-       when is_list(nodes) do
-    {class, name} = {elem(call, 0), elem(call, 1)}
-    prefix = "#" <> name <> if(tuple_size(call) == 3, do: elem(call, 2), else: "(")
-
-    for {%{"kind" => "call", "method" => key} = node, at} <- Enum.with_index(nodes),
-        [owner, rest] = String.split(key, "#", parts: 2),
-        (node["receiver"] || owner) == class and String.starts_with?("#" <> rest, prefix),
-        do: Map.put(node, "at", at)
-  end
-
-  defp calls_of(_method, _call), do: []
+  def call_places(method, call), do: method |> CallPlaces.read() |> CallPlaces.all(call)
 
   @doc """
   The annotations on `element` whose type is `type`, directly or through

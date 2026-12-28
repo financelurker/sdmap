@@ -31,7 +31,7 @@ defmodule SdmapNeo4j.Analyzer do
 
   alias SdmapCypher.{Contracts, Model}
   alias SdmapJavaArchive.{Addresses, ClassFile, Zip}
-  alias SdmapJavaFlow.{Classes, Texts}
+  alias SdmapJavaFlow.{CallPlaces, Classes, Texts}
   alias SdmapNeo4j.{Driver, Ogm}
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Enrichment, Link}
 
@@ -296,16 +296,8 @@ defmodule SdmapNeo4j.Analyzer do
     end
   end
 
-  defp line(method, %{call: {class, name, descriptor}, occurrence: occurrence} = site) do
-    key = "#{class}##{name}#{descriptor}"
-
-    same? = &(&1["method"] == key and is_map_key(&1, "lambda") == is_map_key(site, :lambda))
-
-    case method |> call_nodes() |> Enum.filter(same?) |> Enum.at(occurrence) do
-      %{"line" => line} -> line
-      _ -> nil
-    end
-  end
+  defp line(method, site),
+    do: method |> CallPlaces.read() |> CallPlaces.place(site) |> elem(0)
 
   ## Warnings
 
