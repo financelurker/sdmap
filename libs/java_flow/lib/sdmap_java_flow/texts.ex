@@ -26,6 +26,9 @@ defmodule SdmapJavaFlow.Texts do
       only for objects that can have it: `host.getName()` is not what
       `wrapper.setName("jsp")` sets, if no class is both a `Host` and a
       `Wrapper`;
+    * what is read of a constant of an enum (`Status.PAID.sql`) is what that
+      constant is created with, where the code names it; else it is that of
+      each constant;
     * an element of a collection is each of those that the code builds it
       from or adds to it, also in a field.
 
@@ -249,8 +252,8 @@ defmodule SdmapJavaFlow.Texts do
           {done, next}
 
         {done, next} ->
-          own = texts(ctx, at.value, %{method: at.method, arguments: []})
           above = if map_size(done) < @max_places, do: above(ctx, at), else: []
+          own = texts(ctx, at.value, %{method: at.method, arguments: [], passed?: above != []})
           {Map.put(done, key, {at.place, own, Enum.map(above, &key/1)}), [above | next]}
       end
 
@@ -303,12 +306,26 @@ defmodule SdmapJavaFlow.Texts do
   defp substitute(value, arguments) do
     value
     |> Enum.flat_map(fn
-      {:parameter, i} -> Enum.at(arguments, i) || [:unknown]
-      {kind, values} when kind in [:one_of, :list] -> [{kind, each(values, arguments)}]
-      {kind, value} when kind in [:element, :called] -> [{kind, substitute(value, arguments)}]
-      {kind, member, passed} -> [{kind, member, each(passed, arguments)}]
-      {kind, member, passed, class} -> [{kind, member, each(passed, arguments), class}]
-      part -> [part]
+      {:parameter, i} ->
+        Enum.at(arguments, i) || [:unknown]
+
+      {kind, values} when kind in [:one_of, :list] ->
+        [{kind, each(values, arguments)}]
+
+      {kind, value} when kind in [:element, :called] ->
+        [{kind, substitute(value, arguments)}]
+
+      {:of, object, part} ->
+        [{:of, substitute(object, arguments), hd(substitute([part], arguments))}]
+
+      {kind, member, passed} ->
+        [{kind, member, each(passed, arguments)}]
+
+      {kind, member, passed, class} ->
+        [{kind, member, each(passed, arguments), class}]
+
+      part ->
+        [part]
     end)
     |> then(&Addresses.join([], &1))
   end
@@ -321,7 +338,7 @@ defmodule SdmapJavaFlow.Texts do
   defp plain(value) do
     value
     |> Enum.map(
-      &if(is_tuple(&1) and elem(&1, 0) in [:list, :lambda, :class], do: :unknown, else: &1)
+      &if(is_tuple(&1) and elem(&1, 0) in [:list, :lambda, :class, :new], do: :unknown, else: &1)
     )
     |> then(&Addresses.join([], &1))
   end
@@ -353,9 +370,21 @@ defmodule SdmapJavaFlow.Texts do
   defp options(_ctx, {:parameter, _} = open, %{arguments: :open}), do: [[open]]
   defp options(_ctx, {:parameter, i}, at), do: at.arguments |> Enum.at(i) |> found()
 
+  # A method of an enum, run on one of its constants.
+  defp options(
+         ctx,
+         {:field, {class, _, _} = member} = field,
+         %{class: {:constant, constant}} = at
+       ) do
+    if member not in at.others and class in [elem(constant, 0), created_as(ctx, constant)],
+      do: stored_in(ctx, constant, member),
+      else: options(ctx, field, Map.delete(at, :class))
+  end
+
   defp options(ctx, {:field, {class, _, _} = member} = field, at) do
     class = if member in Map.get(at, :others, []), do: class, else: at[:class] || class
-    stored = if configured?(ctx, member), do: [], else: stored(ctx, member, class)
+    fixed? = created(ctx, member) != nil or configured?(ctx, member)
+    stored = if fixed?, do: [], else: stored(ctx, member, class)
     if stored == [], do: [[field]], else: stored
   end
 
@@ -364,6 +393,19 @@ defmodule SdmapJavaFlow.Texts do
 
   defp options(ctx, {:result, member, arguments, class}, at),
     do: result(ctx, member, Enum.map(arguments, &given(ctx, &1, at)), class)
+
+  defp options(ctx, {:of, object, part}, at) do
+    # Which constant it is, the callers say.
+    if at[:passed?] == true and takes?(object),
+      do: [[:unknown]],
+      else:
+        for(
+          value <- expand(ctx, object, at),
+          found <- of(ctx, value, part, at),
+          uniq: true,
+          do: found
+        )
+  end
 
   defp options(ctx, {:list, values}, at), do: [[{:list, all(ctx, values, at)}]]
 
@@ -388,6 +430,22 @@ defmodule SdmapJavaFlow.Texts do
   end
 
   defp options(_ctx, part, _at), do: [[part]]
+
+  # What a constant of an enum has, or, of an object that the code does not
+  # name, what they all have. That of a parameter stays open with it.
+  defp of(ctx, value, part, at) do
+    case {constants(ctx, value), part} do
+      {[], part} ->
+        if takes?(value), do: [[{:of, value, part}]], else: options(ctx, part, at)
+
+      {constants, {:field, member}} ->
+        Enum.flat_map(constants, &stored_in(ctx, &1, member))
+
+      {constants, {:result, member, arguments}} ->
+        arguments = Enum.map(arguments, &given(ctx, &1, at))
+        Enum.flat_map(constants, &result(ctx, member, arguments, {:constant, &1}))
+    end
+  end
 
   # An element of what a caller of the method passes stays open with it.
   defp element([{:list, values}]), do: values
@@ -417,8 +475,8 @@ defmodule SdmapJavaFlow.Texts do
   # reads a field stays a property, which the configuration may name.
   defp returned(ctx, {class, name, descriptor} = member, on) do
     values =
-      for %Element{} = method <- [declared(ctx, member)],
-          bodies = Classes.bodies(ctx.java, method),
+      for %Element{} = method <- [declared(ctx, on_constant(ctx, member, on))],
+          bodies = bodies(ctx, method, on),
           length(bodies) <= @max_bodies,
           body <- bodies,
           %{returns: returns, others: others} <- [flow(ctx, body)],
@@ -434,8 +492,17 @@ defmodule SdmapJavaFlow.Texts do
        else: values
   end
 
+  defp bodies(_ctx, method, {:constant, _}), do: [method]
+  defp bodies(ctx, method, _on), do: Classes.bodies(ctx.java, method)
+
   defp property(class, name, descriptor),
     do: {:property, {class, Addresses.property_name(name), descriptor}}
+
+  # A constant may have a class of its own: `PAID { String sql() { … } }`.
+  defp on_constant(ctx, {_, name, descriptor}, {:constant, constant}),
+    do: {created_as(ctx, constant), name, descriptor}
+
+  defp on_constant(_ctx, member, _on), do: member
 
   # The method that a call names, declared in its class or further up.
   defp declared(ctx, {class, name, descriptor}) do
@@ -472,6 +539,120 @@ defmodule SdmapJavaFlow.Texts do
         Enum.any?(found, &says?(ctx, &1)),
         uniq: true,
         do: found
+  end
+
+  ## Constants of enums
+
+  # The constants of an enum that a value names: itself, or those that the
+  # code stores in a final field.
+  defp constants(ctx, [{:field, {class, _, _} = member}]) do
+    cond do
+      created(ctx, member) != nil -> [member]
+      ctx.java.types[class] == nil or configured?(ctx, member) -> []
+      true -> cached(ctx, {:constants, member}, fn -> held(ctx, member) end)
+    end
+  end
+
+  defp constants(_ctx, _value), do: []
+
+  defp held(ctx, {class, name, _} = member) do
+    type = ctx.java.types[class]
+    field = Enum.find(type.attributes["fields"] || [], &(&1["name"] == name))
+
+    values =
+      for true <- ["final" in (field["access"] || [])],
+          method <- Classes.methods(ctx.java, type),
+          %{writes: writes} <- [flow(ctx, method)],
+          {^member, value} <- writes,
+          uniq: true,
+          do: value
+
+    named = for [{:field, field}] <- values, created(ctx, field) != nil, do: field
+    if length(named) == length(values), do: named, else: []
+  end
+
+  defp created_as(ctx, constant), do: ctx |> created(constant) |> elem(0) |> elem(0)
+
+  # The constructor of a constant, with what it is given.
+  defp created(ctx, {class, _, _} = member) do
+    if enum?(ctx, class),
+      do: Map.get(cached(ctx, {:created, class}, fn -> creations(ctx, class) end), member)
+  end
+
+  defp creations(ctx, class) do
+    for method <- Classes.methods(ctx.java, ctx.java.types[class]),
+        Classes.method_name(method) == "<clinit>",
+        %{writes: writes} <- [flow(ctx, method)],
+        {member, [{:new, constructor, arguments}]} <- writes,
+        into: %{},
+        do: {member, {constructor, arguments}}
+  end
+
+  # What a field of a constant holds, by its constructor; if other code
+  # stores something there too, what those of all do.
+  defp stored_in(ctx, constant, {class, _, _} = member) do
+    entry(ctx, {:stored_in, constant, member}, fn ->
+      {constructor, arguments} = created(ctx, constant)
+
+      values =
+        if constructed?(ctx, member),
+          do:
+            ctx
+            |> given_to(constructor, arguments, member, [])
+            |> Enum.flat_map(&expand(ctx, &1, %{method: nil, arguments: []})),
+          else: []
+
+      if values == [],
+        do: options(ctx, {:field, member}, %{method: nil, arguments: [], class: class}),
+        else: values
+    end)
+  end
+
+  # Whether only constructors write the field.
+  defp constructed?(ctx, {class, _, _} = member) do
+    cached(ctx, {:constructed, member}, fn ->
+      Enum.all?(Classes.methods(ctx.java, ctx.java.types[class]), fn method ->
+        flow = flow(ctx, method)
+
+        Classes.method_name(method) == "<init>" or flow == nil or
+          not Enum.any?(flow.writes, &match?({^member, _}, &1))
+      end)
+    end)
+  end
+
+  # What a constructor stores in the field, or the one that it calls.
+  defp given_to(ctx, {class, "<init>", descriptor} = constructor, arguments, member, seen) do
+    with false <- constructor in seen,
+         %Element{} = method <- Classes.method(ctx.java, "#{class}#<init>#{descriptor}"),
+         %{} = flow <- flow(ctx, method) do
+      own = for {^member, value} <- flow.writes, do: substitute(value, arguments)
+      if own == [], do: given_on(ctx, constructor, flow, arguments, member, seen), else: own
+    else
+      _ -> []
+    end
+  end
+
+  defp given_on(ctx, constructor, flow, arguments, member, seen) do
+    for %{call: {_, "<init>", _} = next, on: :this} = call <- flow.calls,
+        passed = each(call.arguments, arguments),
+        value <- given_to(ctx, next, passed, member, [constructor | seen]),
+        do: value
+  end
+
+  # Whether an object of the class may be a constant of an enum: the enums,
+  # the classes of their constants, and what they extend and implement.
+  defp enum?(ctx, class) do
+    enums =
+      cached(ctx, :enums, fn ->
+        for {_, type} <- ctx.java.types,
+            chain = Classes.hierarchy(ctx.java, type),
+            Enum.any?(chain, &(&1.attributes["super"] == "java.lang.Enum")),
+            t <- chain,
+            into: MapSet.new(),
+            do: t.key
+      end)
+
+    class in enums
   end
 
   # The values that are stored in a field, with the method that has them, by
@@ -529,6 +710,7 @@ defmodule SdmapJavaFlow.Texts do
   # differs by subclass (`super(Order.class)`), so it says nothing.
   defp says?(_ctx, :unknown), do: false
   defp says?(_ctx, {:class, _}), do: false
+  defp says?(_ctx, {:new, _, _}), do: false
   defp says?(ctx, {kind, member}) when kind in [:field, :property], do: configured?(ctx, member)
   defp says?(_ctx, _part), do: true
 
@@ -693,7 +875,7 @@ defmodule SdmapJavaFlow.Texts do
 
   defp read_flows(ctx, class) do
     with {:ok, bytes} <- ctx.read.(class),
-         {:ok, parsed} <- ClassFile.parse(bytes, text_flow: true) do
+         {:ok, parsed} <- ClassFile.parse(bytes, text_flow: &enum?(ctx, &1)) do
       for m <- parsed.methods, m.text_flow, into: %{}, do: {m.name <> m.descriptor, m.text_flow}
     else
       _ -> %{}
