@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapJavaFlow.Unchanged` tells whether an object is, at a node of a
   method, still the one that the method got, and which methods are getters
   that only read fields.
+- `SdmapJavaFlow.Classes` tells which classes may have objects (`concrete/1`),
+  which method an object of a class runs (`runs/3`), where the object of a call
+  comes from (`called_on/2`) and which classes it has (`objects/5`). All were in
+  `sdmap_spring`.
 
 ### Changed
 

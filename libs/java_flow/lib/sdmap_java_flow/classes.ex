@@ -249,6 +249,80 @@ defmodule SdmapJavaFlow.Classes do
   end
 
   @doc """
+  The classes that may have objects, neither interfaces nor abstract, by
+  themselves and by each of their super classes (`lineage/2`), sorted.
+  """
+  @spec concrete(t()) :: %{String.t() => [String.t()]}
+  def concrete(java) do
+    for(
+      {key, %{attributes: %{"kind" => kind} = a}} <- java.types,
+      kind not in ["interface", "annotation"] and "abstract" not in (a["access"] || []),
+      type <- [key | Enum.map(lineage(java, key), fn {base, _} -> base.key end)],
+      do: {type, key}
+    )
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {type, keys} -> {type, Enum.sort(keys)} end)
+  end
+
+  @doc """
+  The method with this name and descriptor that an object of the class runs:
+  the nearest that is not abstract from the class upwards (`lineage/2`), or `nil`.
+  """
+  @spec runs(t(), String.t(), String.t()) :: Element.t() | nil
+  def runs(java, class, signature) do
+    supers = Enum.map(lineage(java, class), &elem(&1, 0))
+
+    Enum.find_value(List.wrap(java.types[class]) ++ supers, fn c ->
+      method = method(java, c.key <> "#" <> signature)
+      if method && "abstract" not in (method.attributes["access"] || []), do: method
+    end)
+  end
+
+  @typedoc "Where the object of a call comes from: `this`, a field of `this`, or created in the method."
+  @type origin :: :this | {:field, String.t()} | {:created, String.t()} | nil
+
+  @doc """
+  Where the object comes from that a node of a `control_flow` calls, as far as
+  the node or one of the `nodes` before it tells.
+  """
+  @spec called_on(map() | nil, tuple()) :: origin()
+  def called_on(%{"on" => %{"node" => i}}, nodes) do
+    case elem(nodes, i) do
+      %{"kind" => "read", "field" => field, "of" => %{"this" => true}} -> {:field, field}
+      %{"kind" => "create", "class" => class} -> {:created, class}
+      _ -> nil
+    end
+  end
+
+  def called_on(%{"on" => %{"field" => field, "of" => %{"this" => true}}}, _nodes),
+    do: {:field, field}
+
+  def called_on(%{"on" => %{"this" => true}}, _nodes), do: :this
+  def called_on(_node, _nodes), do: nil
+
+  @typedoc """
+  The classes of the objects that a framework puts into a field, by class and
+  field, and whether these are all.
+  """
+  @type in_fields :: %{{String.t(), String.t()} => {[String.t()], boolean()}}
+
+  @doc """
+  The classes that the object of a call in `class` has where it is created or
+  a framework puts it into the field (`in_fields`), and whether these are
+  all, each with the called method; `nil` if it comes from elsewhere.
+  """
+  @spec objects(t(), String.t(), origin(), String.t(), in_fields()) ::
+          {[String.t()], boolean()} | nil
+  def objects(_java, _class, {:created, created}, _signature, _in_fields), do: {[created], true}
+
+  def objects(java, class, {:field, field}, signature, in_fields) do
+    with {classes, all?} <- in_fields[{class, field}],
+         do: {classes, all? and Enum.all?(classes, &runs(java, &1, signature))}
+  end
+
+  def objects(_java, _class, _origin, _signature, _in_fields), do: nil
+
+  @doc """
   The methods whose code a call of `method` runs: the method, or, of one
   without code (abstract, or of an interface), those that implement it in
   the classes below, sorted by class.

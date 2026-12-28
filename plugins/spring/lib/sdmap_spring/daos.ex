@@ -51,10 +51,10 @@ defmodule SdmapSpring.Daos do
   as one that the caller makes itself.
   """
 
-  alias SdmapJavaFlow.Unchanged
+  alias SdmapJavaFlow.{Classes, Unchanged}
   alias SdmapReach.EveryWay
   alias SdmapSdk.{Element, Link}
-  alias SdmapSpring.Java
+  alias SdmapSpring.{Injection, Java}
 
   @typedoc """
   Access of a method whose entity its class does not know: the method, the
@@ -124,7 +124,7 @@ defmodule SdmapSpring.Daos do
       calls: Map.new(calls, fn {m, list} -> {m.key, list} end),
       implementers: implementers(java),
       below: below(java),
-      injected: injected(java, injects),
+      injected: Injection.in_fields(java, injects),
       getters: Unchanged.getters(java)
     }
 
@@ -170,7 +170,7 @@ defmodule SdmapSpring.Daos do
         places: List.wrap(place),
         at: if(node && !node["lambda"], do: elem(place, 1)),
         exact?: node != nil and node["dispatch"] != true,
-        on: on(node, nodes),
+        on: Classes.called_on(node, nodes),
         from: if(node && !node["lambda"], do: node["from"]) || []
       }
     end
@@ -183,18 +183,6 @@ defmodule SdmapSpring.Daos do
       places -> places
     end
   end
-
-  defp on(%{"on" => %{"node" => i}}, nodes) do
-    case elem(nodes, i) do
-      %{"kind" => "read", "field" => field, "of" => %{"this" => true}} -> {:field, field}
-      %{"kind" => "create", "class" => class} -> {:created, class}
-      _ -> nil
-    end
-  end
-
-  defp on(%{"on" => %{"field" => field, "of" => %{"this" => true}}}, _nodes), do: {:field, field}
-  defp on(%{"on" => %{"this" => true}}, _nodes), do: :this
-  defp on(_node, _nodes), do: nil
 
   # What a call of the caller reads and writes, by type and table, and
   # whether it surely does.
@@ -270,22 +258,16 @@ defmodule SdmapSpring.Daos do
   # may be one of a class that it does not know, as may one that the map
   # does not find in a bean.
   defp receivers(ctx, class, %{owner: owner, on: on} = site) do
-    case on do
-      {:created, created} ->
-        {[created], nil, true}
+    case Classes.objects(ctx.java, class, on, site.signature, ctx.injected) do
+      {classes, true} ->
+        {classes, nil, true}
 
-      {:field, field} when is_map_key(ctx.injected, {class, field}) ->
-        {beans, all?} = ctx.injected[{class, field}]
+      {beans, false} ->
+        {receivers, others, sure?} = open(ctx, owner, false)
+        {Enum.uniq(beans ++ receivers), others, sure?}
 
-        if all? and Enum.all?(beans, &runs(ctx, &1, site.signature)) do
-          {beans, nil, true}
-        else
-          {receivers, others, sure?} = open(ctx, owner, false)
-          {Enum.uniq(beans ++ receivers), others, sure?}
-        end
-
-      _ ->
-        open(ctx, owner, site.at != nil and runs(ctx, owner, site.signature) != nil)
+      nil ->
+        open(ctx, owner, site.at != nil and Classes.runs(ctx.java, owner, site.signature) != nil)
     end
   end
 
@@ -299,35 +281,8 @@ defmodule SdmapSpring.Daos do
   defp concrete(ctx, class), do: Map.get(ctx.below, class, [class])
 
   defp below(java) do
-    for(
-      {key, %{attributes: %{"kind" => kind} = a}} <- java.types,
-      kind not in ["interface", "annotation"] and "abstract" not in (a["access"] || []),
-      type <- [key | Enum.map(Java.lineage(java, key), fn {base, _} -> base.key end)],
-      do: {type, key}
-    )
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Map.new(fn {type, keys} ->
-      {type, if(length(keys) <= @max_below, do: Enum.sort(keys))}
-    end)
-  end
-
-  # The classes of the beans in the fields of a class and of those below
-  # it, whose fields its own methods read, and whether the map knows all.
-  defp injected(java, injects) do
-    by_id = Map.new(java.classes, fn {_key, c} -> {c.id, c} end)
-
-    for(
-      %Link{attributes: %{"points" => points}} = l <- injects,
-      class = by_id[l.from],
-      class != nil,
-      %{"field" => field} = point <- points,
-      holder <- [class.key | Enum.map(Java.lineage(java, class.key), fn {c, _} -> c.key end)],
-      do: {{holder, field}, point["beans"]}
-    )
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Map.new(fn {field, beans} ->
-      known = beans |> Enum.reject(&(&1 in [nil, []])) |> Enum.concat() |> Enum.uniq()
-      {field, {known, Enum.all?(beans, &(&1 not in [nil, []]))}}
+    Map.new(Classes.concrete(java), fn {type, keys} ->
+      {type, if(length(keys) <= @max_below, do: keys)}
     end)
   end
 
@@ -336,21 +291,10 @@ defmodule SdmapSpring.Daos do
   defp effects_of(ctx, site, object, known, left \\ @max_depth) do
     from = if site.exact?, do: site.owner, else: object
 
-    case runs(ctx, from, site.signature) do
+    case Classes.runs(ctx.java, from, site.signature) do
       nil -> {%{}, known}
       method -> effects(ctx, method, object, known, left)
     end
-  end
-
-  # The nearest method with code from the class upwards: one that overrides
-  # the generic one runs in its place.
-  defp runs(%{java: java}, class, signature) do
-    supers = Enum.map(Java.lineage(java, class), &elem(&1, 0))
-
-    Enum.find_value(List.wrap(java.types[class]) ++ supers, fn c ->
-      method = Java.method(java, c.key <> "#" <> signature)
-      if method && "abstract" not in access_of(method), do: method
-    end)
   end
 
   defp effects(ctx, method, object, known, left) do
@@ -411,7 +355,7 @@ defmodule SdmapSpring.Daos do
 
       how = %{
         call: call,
-        parameter: parameter(ctx, class, on(node, nodes)),
+        parameter: parameter(ctx, class, Classes.called_on(node, nodes)),
         given: handed(passed, at, node["from"] || [], %{"parameter" => 0}),
         returned?: returns?(passed, at)
       }
