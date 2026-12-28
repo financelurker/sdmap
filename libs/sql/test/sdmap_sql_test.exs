@@ -146,6 +146,16 @@ defmodule SdmapSqlTest do
 
       assert uses("select * from t for update nowait") == %{reads: [["t"]], writes: []}
       assert uses("create trigger x before update on t for each row") == %{reads: [], writes: []}
+
+      assert uses("create trigger x after insert, update, delete, rollback on s.t call \"C\"") ==
+               %{reads: [], writes: []}
+
+      assert uses("create or replace trigger x before delete or insert on t; delete from u") ==
+               %{reads: [], writes: [["u"]]}
+
+      assert uses("create view trigger as select * from t join u on t.id = u.id") ==
+               %{reads: [["t"], ["u"]], writes: []}
+
       assert uses("grant select, update on t to u") == %{reads: [], writes: []}
       assert uses("UPDATE ONLY shop.t SET a = 1") == %{reads: [], writes: [["shop", "t"]]}
     end

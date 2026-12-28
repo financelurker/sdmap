@@ -98,6 +98,9 @@ defmodule SdmapSql.Uses do
       keyword in @modifiers and state.previous in ~w(INSERT REPLACE UPDATE DELETE) ->
         scan(rest, state, acc)
 
+      keyword == "CREATE" and state.previous == nil ->
+        scan(after_events(rest), %{state | previous: keyword}, acc)
+
       keyword == "WITH" ->
         common_table(rest, state, acc)
 
@@ -202,6 +205,27 @@ defmodule SdmapSql.Uses do
   end
 
   defp skip_columns(tokens), do: tokens
+
+  # What a trigger waits for is no statement: `CREATE TRIGGER t AFTER INSERT,
+  # DELETE ON orders`.
+  defp after_events(tokens) do
+    with {:ok, rest} <- after_word(tokens, "TRIGGER"),
+         {:ok, rest} <- after_word(rest, "ON"),
+         do: rest,
+         else: (:error -> tokens)
+  end
+
+  defp after_word(tokens, word) do
+    case Enum.drop_while(tokens, &(not (word?(&1, word) or ends?(&1)))) do
+      [found | rest] -> if word?(found, word), do: {:ok, rest}, else: :error
+      [] -> :error
+    end
+  end
+
+  defp ends?({:word, w}), do: String.upcase(w) in ~w(AS TABLE VIEW)
+  defp ends?(token), do: token in [{:punct, ?(}, {:punct, ?;}]
+  defp word?({:word, w}, keyword), do: String.upcase(w) == keyword
+  defp word?(_token, _keyword), do: false
 
   ## Keywords
 

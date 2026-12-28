@@ -9,6 +9,9 @@ defmodule SdmapJavaIo do
       and finds the files and folders that the code reads and writes
       through `java.io` and `java.nio.file.Files`, as `dataset` contracts
       of the technology `file`.
+    * `SdmapJavaIo.Jdbc` (type `java_jdbc`) builds on the `jar` analyzer
+      and finds the tables that the code reads and writes through the
+      JDK's JDBC, as `dataset` contracts of the technology `sql`.
     * `SdmapJavaIo.Cli` (type `java_cli`) builds on the `jar` analyzer
       and finds the commands of command line programs written with
       picocli or Spring Shell, with their options, as `operation`s of the
@@ -21,5 +24,5 @@ defmodule SdmapJavaIo do
 
   @doc "The plugin modules of this package."
   @spec plugins() :: [module()]
-  def plugins, do: [SdmapJavaIo.Analyzer, SdmapJavaIo.Cli]
+  def plugins, do: [SdmapJavaIo.Analyzer, SdmapJavaIo.Cli, SdmapJavaIo.Jdbc]
 end

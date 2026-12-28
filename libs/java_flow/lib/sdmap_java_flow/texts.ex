@@ -214,8 +214,7 @@ defmodule SdmapJavaFlow.Texts do
     choices = Choices.read(start, places, facts)
 
     for {fact, ends} <- ends,
-        ways = reached(ends, &Map.get(below, &1, [])),
-        key <- first(start, ways, places, &(fact in says[&1])),
+        key <- first(start, ends, below, &(fact in says[&1])),
         %{place: {place, at}} = places[key],
         uniq: true do
       {place, at, fact}
@@ -225,13 +224,19 @@ defmodule SdmapJavaFlow.Texts do
   end
 
   # From the call up, on the ways to where a text ends, the first places
-  # whose own texts say it.
-  defp first(start, ways, places, says?) do
+  # whose own texts say it. Only the ways are walked, not all callers of a
+  # method on them.
+  defp first(start, ends, below, says?) do
+    ways = reached(ends, &Map.get(below, &1, []))
+
+    above =
+      for up <- ways, key <- Map.get(below, up, []), reduce: %{} do
+        above -> Map.update(above, key, [up], &[up | &1])
+      end
+
     start
     |> Enum.filter(&(&1 in ways))
-    |> reached(fn key ->
-      if says?.(key), do: [], else: places[key].above |> Enum.filter(&(&1 in ways))
-    end)
+    |> reached(&if(says?.(&1), do: [], else: Map.get(above, &1, [])))
     |> Enum.filter(says?)
   end
 

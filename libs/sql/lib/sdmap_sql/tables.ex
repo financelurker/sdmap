@@ -115,6 +115,23 @@ defmodule SdmapSql.Tables do
     end
   end
 
+  # Where a table stands, a part that is known only at run time: `{}`, or
+  # `{0}` of `MessageFormat` and `%s` of `String.format`.
+  @open ~r/\A\s*\{\}|\b(?:FROM|INTO|JOIN|UPDATE|TABLE)\s+(?:\w+\.)?["`\[]?(?:\{|%s)/i
+
+  @doc """
+  Whether the text of a statement leaves open what it does or which table it
+  is about, other than a name that goes on (`partial` of `SdmapSql.uses/1`).
+
+      iex> SdmapSql.Tables.open?("select * from {} where id = ?")
+      true
+
+      iex> SdmapSql.Tables.open?("select {} from orders")
+      false
+  """
+  @spec open?(String.t()) :: boolean()
+  def open?(sql), do: Regex.match?(@open, sql)
+
   @doc "The warning for an access of `method` to a name that is not clear."
   @spec ambiguous(Element.t(), String.t()) :: Diagnostic.t()
   def ambiguous(method, address) do

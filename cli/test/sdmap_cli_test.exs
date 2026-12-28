@@ -181,6 +181,7 @@ defmodule SdmapCliTest do
              {"jar", "ran"},
              {"java_cli", "not_applicable"},
              {"java_io", "not_applicable"},
+             {"java_jdbc", "not_applicable"},
              {"jpa", "not_applicable"},
              {"js", "not_applicable"},
              {"lognet_grpc", "not_applicable"},
