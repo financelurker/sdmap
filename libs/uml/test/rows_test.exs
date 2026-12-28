@@ -66,6 +66,20 @@ defmodule SdmapUml.Layout.RowsTest do
     assert y < top + 400
   end
 
+  test "keeps a label that moves back from the margin clear of a higher box of the row" do
+    # In the middle of its line, the label is clear of "tall", but reaches
+    # into the margin on the right; moved back from there, it is not.
+    rows = [[{"tall", 700, 400}, {"a", 200, 100}], [{"x", 910, 100}, {"b", 100, 100}]]
+    opts = [label_width: 416, label_margin: 120] ++ @opts
+    arranged = Rows.arrange(rows, [{"a", "b"}], [], opts)
+
+    [%{label_at: {x, y}}] = arranged.edges
+    {left, top} = arranged.positions["tall"]
+    assert x - 208 > left + 700
+    assert arranged.width - 120 - 416 < left + 700
+    assert y >= top + 400 + 2 * @opts[:track]
+  end
+
   test "routes edges that skip a row in lanes on the side nearer their boxes" do
     rows =
       for r <- 1..3, do: for(c <- ~w(l m r), do: {c <> Integer.to_string(r), 200, 100})
