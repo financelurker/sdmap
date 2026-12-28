@@ -116,6 +116,25 @@ defmodule SdmapCore.AcrossTest do
            ]
   end
 
+  test "a gRPC call without a target meets the method in every map, possibly" do
+    call = contract("orders", "operation", "grpc", nil, "shop.Billing/Charge", "requests")
+
+    maps = [
+      map("orders", %{}, [call]),
+      map("billing", %{"grpc" => ["billing"]}, [
+        contract("billing", "operation", "grpc", nil, "shop.Billing/Charge", "exposes")
+      ]),
+      map("legacy", %{}, [
+        contract("legacy", "operation", "grpc", "legacy", "shop.Billing/Charge", "exposes")
+      ])
+    ]
+
+    assert onward(Across.pairs(maps), "orders", elem(call, 0).id) == [
+             {"billing", false, "namespace"},
+             {"legacy", false, "namespace"}
+           ]
+  end
+
   test "keeps pairs under the key of their maps" do
     dir = Path.join(System.tmp_dir!(), "across-#{System.unique_integer([:positive])}")
     path = Path.join(dir, "across.bin")
