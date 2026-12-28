@@ -7,6 +7,26 @@
 #
 #   mix run growth/check.exs
 
+# Erlang (26 to 29) overwrites data of the counted process when it counts a
+# call while exactly three words of the heap are free and a long garbage
+# collection is due: the counting puts two addresses on the stack without
+# looking for room. With frame pointers the heap keeps six words free, which
+# is enough, so the check runs in an Erlang started with them.
+frame_pointers = "+JPperf fp"
+options = System.get_env("ELIXIR_ERL_OPTIONS", "")
+
+if :os.type() == {:unix, :linux} and :erlang.system_info(:emu_flavor) == :jit and
+     not String.contains?(options, frame_pointers) do
+  {_, status} =
+    System.cmd("mix", ["run", "--no-compile", "growth/check.exs"],
+      cd: Path.dirname(__DIR__),
+      env: [{"ELIXIR_ERL_OPTIONS", options <> " " <> frame_pointers}],
+      into: IO.stream()
+    )
+
+  System.halt(status)
+end
+
 Code.require_file("../../spec/test/support/call_count.ex", __DIR__)
 Code.require_file("apps.exs", __DIR__)
 
