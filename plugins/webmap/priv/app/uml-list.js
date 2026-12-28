@@ -16,6 +16,9 @@
 // so that the work depends on what is seen, not on how much there is. What
 // a list says more of an entry, such as its chain of calls, is folded, too,
 // where there are more than OPEN, until the filter leaves the few of it.
+//
+// Entries of the same name that stand together, such as the methods get() of
+// two classes, are told apart by their class (see naming()).
 (function () {
   "use strict";
 
@@ -27,6 +30,25 @@
 
   // What is shown of a qualified name: its last part.
   function short(key) { return /^[\w$.]+$/.test(key) ? key.slice(key.lastIndexOf(".") + 1) : key; }
+
+  // What each of `items` is called among them. `names` gives the names of an
+  // item from the shortest to the whole one: the first that only it has is
+  // used, else the last. Parameters do not count, so that get(id) and
+  // get(name) of two classes are told apart, but not those of one class.
+  function naming(items, names) {
+    var whole = new Map();
+    items.forEach(function (item) {
+      var all = names(item).map(bare), last = all[all.length - 1];
+      all.forEach(function (name) { whole.set(name, !whole.has(name) || whole.get(name) === last ? last : null); });
+    });
+    return function (item) {
+      var all = names(item);
+      return all.find(function (name) { return whole.get(bare(name)) !== null; }) || all[all.length - 1];
+    };
+  }
+
+  // A name without its parameters.
+  function bare(name) { var at = name.indexOf("("); return at > 0 ? name.slice(0, at) : name; }
 
   // The lists of `aside`, which scrolls, with the filter field `field` and
   // the content below it, `body`.
@@ -52,6 +74,8 @@
     // more there is to say of it (`more`, HTML, if anything) and as the text
     // that the filter searches, the levels it is grouped by, each a
     // function that gives an item's group, and the items `below` an item.
+    // With `names` (see naming()), `html` also gets what the item is called
+    // among those it stands with, and the filter finds it by its whole name.
     function list(o) {
       o.rows = o.items.map(function (item, n) { return { n: n, item: item, text: null, keys: [] }; });
       lists.push(o);
@@ -85,7 +109,7 @@
     }
 
     function textOf(o, row) {
-      if (row.text === null) row.text = o.text(row.item).toLowerCase();
+      if (row.text === null) row.text = (o.text(row.item) + (o.names ? " " + o.names(row.item).pop() : "")).toLowerCase();
       return row.text;
     }
 
@@ -107,7 +131,7 @@
         head.textContent = o.title + " (" + count + ")";
         o.place.appendChild(head);
         o.brief = hits.length > OPEN;
-        o.place.appendChild(entries(o, hits, 0, String(i)));
+        o.place.appendChild(entries(o, hits, o.rows, 0, String(i)));
       });
     }
 
@@ -119,20 +143,26 @@
       });
     }
 
-    // The rows, or the groups they are in on the given level.
-    function entries(o, rows, level, path) {
+    // The rows, or the groups they are in on the given level. They are named
+    // among the rows `all`, so that the filter changes no name.
+    function entries(o, rows, all, level, path) {
       var ul = document.createElement("ul"), groups = null, levels = (o.groups || []).length;
       ul.className = o.cls || "";
       for (; rows.length > OPEN && level < levels && !groups; level++) groups = grouped(o, rows, level);
+      var name = all === o.rows && o.name;
+      if (!groups && !name) name = called(o, all.map(function (row) { return row.item; }));
+      if (all === o.rows) o.name = name;
       portion(ul, groups || rows, 0, groups ? function (g) { return fold(o, g, level, path + "|" + g.key); } : function (row) {
-        return entry(o, row, path + "#" + row.n);
+        return entry(o, row, name(row.item), path + "#" + row.n);
       });
       return ul;
     }
 
+    function called(o, items) { return o.names ? naming(items, o.names) : function () {}; }
+
     // An entry, with what more there is to say of it.
-    function entry(o, row, path) {
-      var li = document.createElement("li"), html = o.html(row.item);
+    function entry(o, row, name, path) {
+      var li = document.createElement("li"), html = o.html(row.item, name);
       if (o.more && o.brief) li.appendChild(folded(html, path, function (details) { details.insertAdjacentHTML("beforeend", o.more(row.item)); }));
       else li.innerHTML = html + (o.more ? o.more(row.item) : "");
       if (o.below) below(li, o, o.below(row.item));
@@ -142,10 +172,10 @@
     // Appends `items` as a list, each with those below it.
     function below(li, o, items) {
       if (!items.length) return;
-      var ul = document.createElement("ul");
+      var ul = document.createElement("ul"), name = called(o, items);
       items.forEach(function (item) {
         var inner = document.createElement("li");
-        inner.innerHTML = o.html(item);
+        inner.innerHTML = o.html(item, name(item));
         below(inner, o, o.below(item));
         ul.appendChild(inner);
       });
@@ -171,7 +201,7 @@
       var li = document.createElement("li");
       li.className = "group";
       li.appendChild(folded(escapeHtml(group.name) + ' <span class="type">' + group.rows.length + "</span>", path, function (details) {
-        details.appendChild(entries(o, group.rows, level, path));
+        details.appendChild(entries(o, group.rows, group.rows, level, path));
       }));
       li.querySelector("summary").title = group.key;
       return li;
@@ -216,5 +246,5 @@
     return { list: list, show: show };
   }
 
-  window.SDMAP_LIST = { create: create };
+  window.SDMAP_LIST = { create: create, naming: naming, short: short };
 })();

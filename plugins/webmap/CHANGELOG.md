@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Methods of the same name in a list of the panel, or in a chain of calls, show
+  their class, as `CartApi.get(id: Long)`, with its package where two classes
+  share their name. The filter finds them by it, too.
 - The box of a bean in a class diagram shows the fields of its class and what
   they refer to. Before, it was empty.
 - The links of an element say `(possible)` where what they stand for may run
