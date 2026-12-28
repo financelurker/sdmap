@@ -5,7 +5,8 @@ defmodule SdmapTest.CallCount do
   @moduledoc """
   Counts the calls of functions, for tests of how an algorithm grows: run it
   on inputs of size N and 2N and compare the counts. Unlike times, they do
-  not depend on the machine.
+  not depend on the machine. The calls of all processes count, so a test
+  that uses it is `async: false`: no other test may run beside it.
 
   The tests of all projects load it with `Code.require_file/2`.
   """

@@ -330,7 +330,7 @@ defmodule SdmapWebmap.Uml do
     diagrams =
       for {%Box{inner: inner} = box, _chain} <- parts.boxes, inner != nil do
         hash = hashes[box.id]
-        {"uml/d/#{hash}.js", {:diagram, hash, box}}
+        {"uml/d/#{hash}.js", {:diagram, hash, without_inner(box)}}
       end
 
     flows =
@@ -352,6 +352,20 @@ defmodule SdmapWebmap.Uml do
       {"uml/search.js", {:made, "search", [parts.search]}}
       | Enum.sort_by(diagrams ++ flows ++ classes ++ structures ++ elements, &elem(&1, 0))
     ]
+  end
+
+  # A box without what only the files of the boxes in it show: the process
+  # that makes its file gets a copy of it.
+  defp without_inner(%Box{} = box) do
+    leaf = &%{&1 | children: [], paths: [], relations: []}
+
+    paths =
+      Enum.map(box.paths, fn
+        %Path{card: nil} = p -> p
+        p -> put_in(p.card.box, leaf.(p.card.box))
+      end)
+
+    %{box | children: Enum.map(box.children, leaf), paths: paths}
   end
 
   defp content({:diagram, hash, box}, data),
@@ -782,6 +796,7 @@ defmodule SdmapWebmap.Uml do
   end
 
   defp json({:json, written}), do: written
+  defp json({:list, items}), do: ["[", items |> Enum.map(&json/1) |> Enum.intersperse(","), "]"]
   defp json(value), do: CanonicalJson.encode!(value)
 
   defp source(s),
