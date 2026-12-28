@@ -232,23 +232,6 @@ defmodule SdmapUpdateTest do
     assert complete.("sdmap update --build-arg -") == []
   end
 
-  test "acquire may read the local Maven repository, other commands may not", ctx do
-    home = Path.join(ctx.tmp_dir, "home")
-    project = Path.join(ctx.tmp_dir, "project")
-    File.mkdir_p!(project)
-    File.write!(Path.join(project, "sdmap.json"), "{}")
-    mount = "-v #{home}/.m2/repository:/home/sdmap/.m2/repository:ro"
-
-    {out, _, 0} = bash(ctx, "cd '#{project}' && sdmap acquire", [{"HOME", home}])
-    refute out =~ ".m2"
-
-    File.mkdir_p!(Path.join(home, ".m2/repository"))
-    {out, _, 0} = bash(ctx, "cd '#{project}' && sdmap acquire", [{"HOME", home}])
-    assert out =~ mount
-    {out, _, 0} = bash(ctx, "cd '#{project}' && sdmap build", [{"HOME", home}])
-    refute out =~ ".m2"
-  end
-
   describe "a project of SDMap" do
     @xdg Enum.map(
            ~w(XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_RUNTIME_DIR),
@@ -291,7 +274,7 @@ defmodule SdmapUpdateTest do
       {env, home, root} = added(ctx, "podman")
       File.mkdir_p!(Path.join(home, ".m2/repository"))
 
-      {out, _, 0} = bash(ctx, "cd '#{root}/lib/deep' && sdmap acquire", env)
+      {out, _, 0} = bash(ctx, "cd '#{root}/lib/deep' && sdmap acquire app", env)
 
       for part <- [
             "-e HOME=#{home}",
@@ -309,6 +292,11 @@ defmodule SdmapUpdateTest do
 
       refute out =~ ":/work"
 
+      # Only acquire and run read the local Maven repository.
+      {out, _, 0} = bash(ctx, "cd '#{root}' && sdmap build app", env)
+      assert out =~ "-v #{root}:#{root}"
+      refute out =~ ".m2"
+
       # The server's state file is in the state folder, which a container
       # shares with the shell.
       assert {"#{home}/.local/state/sdmap/app/server.state\n", "", 0} ==
@@ -321,6 +309,67 @@ defmodule SdmapUpdateTest do
 
       assert {"#{runtime}/sdmap/app/server.state\n", "", 0} ==
                bash(ctx, "_sdmap_state_file '#{root}'", env)
+    end
+
+    test "a command mounts the folders of the maps it names, wherever it runs", ctx do
+      {env, home, root} = added(ctx, "podman")
+      other = Path.join(ctx.tmp_dir, "src/other")
+      File.mkdir_p!(other)
+      config = Path.join(home, ".config/sdmap/config.json")
+      projects = ~s([{"name":"app","path":"#{root}"},{"name":"other","path":"#{other}"}])
+      File.write!(config, ~s({"config_version":"0.1.0","engine":"podman","projects":#{projects}}))
+      mounts = &(Regex.scan(~r/-v (\S+):\S+/, &1) |> Enum.map(fn [_, m] -> m end))
+      xdg = Enum.map(~w(.config .cache .local/share .local/state), &"#{home}/#{&1}/sdmap")
+
+      {out, _, 0} = bash(ctx, "cd '#{ctx.tmp_dir}' && sdmap run other", env)
+      assert mounts.(out) == xdg ++ [other]
+      assert out =~ "-w #{ctx.tmp_dir} "
+      assert out =~ " sdmap run other\n"
+
+      {out, _, 0} = bash(ctx, "cd '#{other}' && sdmap clean --all", env)
+      assert mounts.(out) == xdg ++ [root, other]
+
+      # Unknown names are left to sdmap, which reports them.
+      {out, _, 0} = bash(ctx, "cd '#{root}' && sdmap build nope", env)
+      assert mounts.(out) == xdg
+
+      # query works on the project here; --config on the folder of its file.
+      {out, _, 0} = bash(ctx, "cd '#{root}/lib' && sdmap query entries", env)
+      assert mounts.(out) == xdg ++ [root]
+      File.write!(Path.join(other, "pipeline.json"), "{}")
+
+      {out, _, 0} =
+        bash(ctx, "cd '#{other}' && sdmap query entries --config pipeline.json", env)
+
+      assert mounts.(out) == xdg ++ [other]
+
+      # ls needs only the folders of SDMap.
+      {out, _, 0} = bash(ctx, "cd / && sdmap ls", env)
+      assert mounts.(out) == xdg
+    end
+
+    test "open opens the web map that the container names on the host", ctx do
+      {env, _home, root} = added(ctx, "podman")
+      index = Path.join(root, "index.html")
+      opened = Path.join(ctx.tmp_dir, "opened")
+
+      File.write!(Path.join(ctx.bin, "podman"), """
+      #!/bin/sh
+      echo "$*" >>'#{ctx.tmp_dir}/calls'
+      echo '#{index}'
+      """)
+
+      File.write!(Path.join(ctx.bin, "browser"), "#!/bin/sh\necho \"$1\" >'#{opened}'\n")
+      File.chmod!(Path.join(ctx.bin, "browser"), 0o755)
+
+      {"", "", 0} = bash(ctx, "cd / && sdmap open app", [{"BROWSER", "browser"} | env])
+      assert File.read!(opened) == index <> "\n"
+
+      assert File.read!(Path.join(ctx.tmp_dir, "calls")) =~
+               ~r/ -v #{root}:#{root} sdmap open app --print\n$/
+
+      {out, "", 0} = bash(ctx, "cd / && sdmap open app --print", env)
+      assert out == index <> "\n"
     end
 
     test "sdmap add mounts the folder to add", ctx do
@@ -356,15 +405,13 @@ defmodule SdmapUpdateTest do
     out |> String.replace("\r\n", "\n") |> String.trim_trailing("\n")
   end
 
-  defp served(ctx, project, args) do
-    {out, "", 0} = bash(ctx, "#{@served}\ncd '#{project}' && sdmap #{args}")
+  defp served(ctx, project, args, env) do
+    {out, "", 0} = bash(ctx, "#{@served}\ncd '#{project}' && sdmap #{args}", env)
     String.trim_trailing(out, "\n")
   end
 
   test "decides the colors of an answer of the server", ctx do
-    project = Path.join(ctx.tmp_dir, "project")
-    File.mkdir_p!(project)
-    File.write!(Path.join(project, "sdmap.json"), "{}")
+    {env, _home, project} = added(ctx, "podman")
 
     for args <- [
           "query impact A",
@@ -373,15 +420,15 @@ defmodule SdmapUpdateTest do
           "query impact A --color auto",
           "query impact A --color=auto"
         ] do
-      assert served_in_terminal(ctx, project, args, []) == args <> " --color always"
+      assert served_in_terminal(ctx, project, args, env) == args <> " --color always"
 
-      assert served_in_terminal(ctx, project, args, [{"NO_COLOR", "1"}]) ==
+      assert served_in_terminal(ctx, project, args, [{"NO_COLOR", "1"} | env]) ==
                args <> " --color never"
 
-      assert served_in_terminal(ctx, project, args, [{"TERM", "dumb"}]) ==
+      assert served_in_terminal(ctx, project, args, [{"TERM", "dumb"} | env]) ==
                args <> " --color never"
 
-      assert served(ctx, project, args) == args <> " --color never"
+      assert served(ctx, project, args, env) == args <> " --color never"
     end
 
     # A choice of the user stays, and what has no --color gets none.
@@ -394,17 +441,16 @@ defmodule SdmapUpdateTest do
           "query chain A",
           "diagram sequence A"
         ] do
-      assert served_in_terminal(ctx, project, args, []) == args
-      assert served(ctx, project, args) == args
+      assert served_in_terminal(ctx, project, args, env) == args
+      assert served(ctx, project, args, env) == args
     end
   end
 
   test "a build in a container has its outdated server replaced", ctx do
-    project = Path.join(ctx.tmp_dir, "project")
-    state = Path.join(project, "sdmap/cache/server.state")
+    {env, home, project} = added(ctx, "podman")
+    state = Path.join(home, ".local/state/sdmap/app/server.state")
     calls = Path.join(ctx.tmp_dir, "calls")
     File.mkdir_p!(Path.dirname(state))
-    File.write!(Path.join(project, "sdmap.json"), "{}")
 
     # The build asks for the new server; the old one removes its state file,
     # the new one writes its own.
@@ -412,7 +458,7 @@ defmodule SdmapUpdateTest do
     #!/bin/bash
     echo "$*" >>'#{calls}'
     case "$*" in
-      *"SDMAP_SERVER=shell sdmap build"*) echo "$ASKS" >>'#{state}' ;;
+      *"SDMAP_SERVER=shell sdmap build app"*) echo "$ASKS" >>'#{state}' ;;
       *"server serve"*) [ -n "$FAILS" ] && exit 1; echo token=new >'#{state}' ;;
     esac
     exit 0
@@ -425,10 +471,13 @@ defmodule SdmapUpdateTest do
     }
     """
 
-    build = fn asks, env ->
+    build = fn asks, more ->
       File.write!(state, "port=1\ntoken=old\nidle_timeout=5\n")
       File.rm(calls)
-      {_, err, 0} = bash(ctx, "#{served}\ncd '#{project}' && sdmap build", [{"ASKS", asks} | env])
+
+      {_, err, 0} =
+        bash(ctx, "#{served}\ncd / && sdmap build app", [{"ASKS", asks} | more ++ env])
+
       {err, File.read!(calls)}
     end
 
@@ -439,7 +488,7 @@ defmodule SdmapUpdateTest do
     assert [_build, _rm, run] = String.split(calls, "\n", trim: true)
 
     assert run =~
-             ~r/^run -d --rm --name sdmap-server-\d+ --network host -v \S+:\/work sdmap server serve --idle-timeout 5$/
+             ~r/^run -d --rm --name sdmap-server-\d+ --network host .* -v #{project}:#{project} .*sdmap server serve --idle-timeout 5$/
 
     assert File.read!(state) == "token=new\n"
 

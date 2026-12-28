@@ -174,12 +174,12 @@ defmodule SdmapCliProjectTest do
     |> update_in(["sources"], &Enum.map(&1, fn s -> %{s | "snapshot" => "(masked)"} end))
   end
 
-  test "a project of SDMap runs from any of its folders and keeps its files out of it",
+  test "a map runs by its name from any folder and keeps its files out of the project",
        %{tmp_dir: dir} do
     {home, root} = add_project(dir)
-    File.cd!(Path.join(root, "lib/deep"))
+    File.cd!(dir)
 
-    assert {0, "", _err} = run(["run"])
+    assert {0, "", _err} = run(["run", "app"])
 
     # The project folder holds only what it held before.
     assert Enum.sort(files(root)) == ["app.jar"]
@@ -189,6 +189,7 @@ defmodule SdmapCliProjectTest do
     map = Path.join(home, ".local/share/sdmap/app/json/map.json")
     assert File.exists?(map)
 
+    File.cd!(Path.join(root, "lib/deep"))
     assert {0, out, ""} = run(["query", "find", "OwnerController"])
     assert out =~ "OwnerController"
 
@@ -217,7 +218,8 @@ defmodule SdmapCliProjectTest do
     File.rm!(Path.join(root, "sdmap.json"))
 
     # clean leaves the folders of SDMap as they were before the first run.
-    assert {0, "removed " <> _, _} = run(["clean"])
+    File.cd!(dir)
+    assert {0, "removed " <> _, _} = run(["clean", "app"])
     assert files(Path.join(home, ".local/share/sdmap")) == []
     assert files(Path.join(home, ".cache/sdmap")) == []
     refute File.exists?(Path.join(home, ".local/state/sdmap/app/snapshot"))
@@ -232,7 +234,7 @@ defmodule SdmapCliProjectTest do
       })
 
     File.cd!(root)
-    assert {0, "", _} = run(["run"])
+    assert {0, "", _} = run(["run", "app"])
     assert "manifest.json" in files(Path.join(root, "release/snapshot"))
     assert File.exists?(Path.join(root, "docs/map/map.json"))
     assert File.exists?(Path.join(home, ".local/share/sdmap/app/json/map.json"))
@@ -242,40 +244,143 @@ defmodule SdmapCliProjectTest do
     {_home, root} = add_project(dir, %{"outputs" => [%{"type" => "json"}, %{"type" => "json"}]})
     File.cd!(root)
 
-    assert {2, "", err} = run(["build"])
+    assert {2, "", err} = run(["build", "app"])
 
     assert err =~
              "error[invalid_config] /outputs/1/path: is required for a second output of type json"
   end
 
-  test "sdmap.json is found in the folder or above it", %{tmp_dir: dir} do
+  test "sdmap.json is no longer read, and says so", %{tmp_dir: dir} do
     for name <- @variables, do: System.delete_env(name)
     System.put_env("HOME", Path.join(dir, "home"))
-    File.cp!(@fixture, Path.join(dir, "app.jar"))
+    File.write!(Path.join(dir, "sdmap.json"), "{}")
+    File.mkdir_p!(Path.join(dir, "a/b"))
+    File.cd!(Path.join(dir, "a/b"))
+
+    assert {2, "", err} = run(["query", "find", "x"])
+    assert err =~ "error: SDMap no longer reads sdmap.json by itself"
+    assert err =~ "[not_added]"
+  end
+
+  test "acquire, build, run and clean need names or --all, even in the project",
+       %{tmp_dir: dir} do
+    {_home, root} = add_project(dir)
+    File.cd!(root)
+
+    for command <- ["acquire", "build", "run", "clean"] do
+      assert {2, "", err} = run([command])
+      assert err =~ "#{command} needs the names of maps, or --all (sdmap ls lists them)"
+    end
+
+    assert {2, "", err} = run(["run", "app", "--all"])
+    assert err =~ "name maps or pass --all, not both"
+    assert {2, "", err} = run(["run", "app", "--config", "x.json"])
+    assert err =~ "--config names the map itself"
+
+    assert {2, "", err} = run(["build", "app", "nope"])
+    assert err =~ "error: no map is called nope; the maps are app"
+    assert err =~ "[unknown_map]"
+    # Nothing ran: the known name before it neither.
+    refute File.exists?(Path.join(dir, "home/.cache/sdmap/app"))
+  end
+
+  test "--all works on every map, by name, and ls lists them", %{tmp_dir: dir} do
+    {home, root} = add_project(dir, %{"outputs" => [%{"type" => "json"}, %{"type" => "webmap"}]})
+    # A second map, of another folder.
+    other = Path.join(dir, "src/aaa")
+    File.mkdir_p!(other)
+    File.cp!(Path.join(root, "app.jar"), Path.join(other, "app.jar"))
+    config = Path.join(home, ".config/sdmap")
+    File.cp!(Path.join(config, "projects/app.json"), Path.join(config, "projects/aaa.json"))
 
     File.write!(
-      Path.join(dir, "sdmap.json"),
+      Path.join(config, "config.json"),
       JSON.encode!(%{
         "config_version" => "0.1.0",
-        "name" => "Sample app",
-        "snapshot" => "sdmap/snapshot",
-        "sources" => [
-          %{
-            "id" => "app",
-            "type" => "jar",
-            "mode" => "refreshed",
-            "options" => %{"path" => "app.jar"}
-          }
-        ],
-        "outputs" => [%{"type" => "json", "path" => "sdmap/json"}]
+        "projects" => [%{"name" => "aaa", "path" => other}, %{"name" => "app", "path" => root}]
       })
     )
 
-    File.mkdir_p!(Path.join(dir, "a/b"))
-    File.cd!(Path.join(dir, "a/b"))
-    assert {0, "", _} = run(["run"])
-    assert File.exists?(Path.join(dir, "sdmap/json/map.json"))
-    assert File.exists?(Path.join(dir, "sdmap/cache"))
+    File.cd!(dir)
+    assert {0, "no maps" <> _, ""} = with_home(Path.join(dir, "empty"), fn -> run(["ls"]) end)
+
+    assert {0, "", "note: no maps yet" <> _} =
+             with_home(Path.join(dir, "empty"), fn -> run(["run", "--all"]) end)
+
+    assert {0, ls, ""} = run(["ls"])
+
+    assert [header, "aaa " <> _, "app " <> _] = String.split(ls, "\n", trim: true)
+    assert header =~ ~r/^NAME +FOLDER +BUILT +WEB MAP$/
+
+    assert {0, "", err} = run(["run", "--all"])
+    assert [_, _] = Regex.scan(~r/^== (aaa|app)$/m, err)
+    assert err =~ ~r/== aaa.*== app/s
+
+    assert {0, ls, ""} = run(["ls"])
+    webmap = Path.join(home, ".local/share/sdmap/app/webmap/index.html")
+
+    assert ls =~
+             ~r/^app +#{Regex.escape(root)} +\d{4}-\d\d-\d\d \d\d:\d\d +~\/\.local\/share\/sdmap\/app\/webmap\/index\.html$/m
+
+    assert {0, json, ""} = run(["ls", "--format", "json"])
+
+    assert %{
+             "maps" => [
+               %{"name" => "aaa"},
+               %{"name" => "app", "folder" => ^root, "webmap" => ^webmap}
+             ]
+           } =
+             JSON.decode!(json)
+
+    assert {0, out, ""} = run(["open", "app", "--print"])
+    assert out == webmap <> "\n"
+
+    assert {0, removed, "== aaa\n== app\n"} = run(["clean", "--all"])
+    assert [_, _] = String.split(removed, "\n", trim: true)
+    assert {2, "", err} = run(["open", "app"])
+    assert err =~ "error: the web map is not built yet; sdmap run app builds it"
+  end
+
+  test "open opens the web map with the browser of $BROWSER", %{tmp_dir: dir} do
+    {home, _root} = add_project(dir, %{"outputs" => [%{"type" => "webmap"}]})
+    File.cd!(dir)
+    assert {0, "", _} = run(["run", "app"])
+
+    browser = Path.join(dir, "browser")
+    opened = Path.join(dir, "opened")
+    File.write!(browser, "#!/bin/sh\nprintf '%s' \"$1\" > '#{opened}'\n")
+    File.chmod!(browser, 0o755)
+    System.put_env("BROWSER", "no-such-browser:" <> browser)
+
+    try do
+      assert {0, "", ""} = run(["open", "app"])
+    after
+      System.delete_env("BROWSER")
+    end
+
+    assert File.read!(opened) == Path.join(home, ".local/share/sdmap/app/webmap/index.html")
+
+    assert {2, "", err} = run(["open"])
+    assert err =~ "open takes the name of a map"
+    assert {2, "", err} = run(["open", "app", "app"])
+    assert err =~ "open takes one map: app"
+  end
+
+  test "open says when a map has no web map", %{tmp_dir: dir} do
+    add_project(dir)
+    assert {2, "", err} = run(["open", "app"])
+    assert err =~ "error: the map has no output of type webmap"
+  end
+
+  defp with_home(home, fun) do
+    previous = System.get_env("HOME")
+    System.put_env("HOME", home)
+
+    try do
+      fun.()
+    after
+      System.put_env("HOME", previous)
+    end
   end
 
   test "without a project, a command says so", %{tmp_dir: dir} do
@@ -283,7 +388,7 @@ defmodule SdmapCliProjectTest do
     System.put_env("HOME", Path.join(dir, "home"))
     File.cd!(dir)
 
-    assert {2, "", err} = run(["build"])
+    assert {2, "", err} = run(["query", "find", "x"])
     assert err =~ "error: no project of SDMap holds this folder"
     assert err =~ "[no_project]"
   end

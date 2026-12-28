@@ -61,13 +61,13 @@ cd sdmap
 docker build -t sdmap .
 
 cd examples/order-service
-docker run --rm -v "$PWD":/work sdmap run
+docker run --rm -v "$PWD":/work sdmap run --config sdmap.json
 ```
 
 Open `sdmap/map/index.html` in a browser and zoom in. Then ask the map:
 
 ```sh
-docker run --rm -v "$PWD":/work sdmap query impact 'POST /orders'
+docker run --rm -v "$PWD":/work sdmap query impact 'POST /orders' --config sdmap.json
 ```
 
 <details>
@@ -81,11 +81,12 @@ SDMap:
 source cli/shell/sdmap.sh   # in this repository; or link it into ~/.bashrc.d
 cd ~/src/my-app
 sdmap add                   # finds pom.xml or a built OTP release
-sdmap run                   # from this folder or any below it
+sdmap run my-app            # from any folder; sdmap ls lists the maps
+sdmap open my-app           # the web map in your browser
 ```
 
 SDMap keeps the snapshot, cache and web map in your folders, not in the
-project: open `~/.local/share/sdmap/my-app/webmap/index.html`. Name a JAR
+project (`~/.local/share/sdmap/my-app/webmap/index.html`). Name a JAR
 yourself with `sdmap add --source jar:target/my-app.jar`. For SELinux, SDMap
 without a container, or the configuration, see
 [Installation](docs/installation.md) and [Usage](docs/usage.md).

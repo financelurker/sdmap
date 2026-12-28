@@ -5,7 +5,10 @@ defmodule SdmapCli do
   @moduledoc """
   Command line interface of the Software Documentation Map (SDMap).
 
-      sdmap acquire | build | run | clean [options]
+      sdmap init | add [options]
+      sdmap ls [options]
+      sdmap acquire | build | run | clean MAP... | --all [options]
+      sdmap open MAP [options]
       sdmap query find TERM | show ELEMENT | links ELEMENT | entries | chain ELEMENT | views [options]
       sdmap diagram sequence ENTRY | structure ENTRY [options]
       sdmap diagnose map [options]
@@ -19,7 +22,9 @@ defmodule SdmapCli do
 
   `acquire` reads the configured sources into the snapshot; `build` turns
   the snapshot into the map and writes the configured outputs, offline;
-  `run` does both. `build`, `run` and `diagram` take what the analyzers
+  `run` does both. These and `clean` work on the maps they name, or on all
+  with `--all` (see `SdmapCli.Project`); `ls` lists the maps and `open` opens
+  the web map of one (see `SdmapCli.Maps`). `build`, `run` and `diagram` take what the analyzers
   found from the map cache (see `SdmapCore.MapCache`) when nothing changed.
   `clean` removes what SDMap wrote. `query` answers small questions about the
   built map from the cache (see `SdmapCli.Query`). `diagram sequence` prints
@@ -182,22 +187,59 @@ defmodule SdmapCli do
     end
   end
 
-  # acquire, build, run and clean work on a configuration, the other
-  # commands on none.
-  @add_note "note: sdmap add, run in the folder of sdmap.json, makes it a project of SDMap, " <>
-              "whose files then stay out of it"
+  # acquire, build, run and clean work on the maps they name, or on all of
+  # them with --all, one after the other; open on the one it names. The
+  # exit code is the worst of them. The other commands work on no map.
+  defp plain_command(command, opts)
+       when command in ["acquire", "build", "run", "clean", "open"] do
+    names = Keyword.get(opts, :names, [])
 
-  defp plain_command(command, opts) when command in ["acquire", "build", "run", "clean"] do
-    with_config(opts, fn found ->
-      if command != "clean" and opts[:config] == nil and
-           Path.basename(found[:config]) == "sdmap.json",
-         do: IO.puts(:stderr, @add_note)
+    case targets(command, opts[:config], names, opts[:all] == true) do
+      {:ok, targets} ->
+        run_each(command, Keyword.drop(opts, [:names, :all]), targets)
 
-      command(command, found)
-    end)
+      {:error, %SdmapSdk.Diagnostic{} = diagnostic} ->
+        print(diagnostic)
+        2
+
+      {:error, message} ->
+        usage_error(message, command)
+    end
   end
 
   defp plain_command(command, opts), do: command(command, opts)
+
+  defp run_each(_command, _opts, []) do
+    IO.puts(:stderr, "note: no maps yet; sdmap add makes a folder a project of SDMap")
+    0
+  end
+
+  defp run_each(command, opts, [{name, path}]),
+    do: command(command, Keyword.merge(opts, config: path, map: name))
+
+  defp run_each(command, opts, targets) do
+    Enum.reduce(targets, 0, fn {name, path}, code ->
+      IO.puts(:stderr, "== #{name}")
+      max(code, command(command, Keyword.merge(opts, config: path, map: name)))
+    end)
+  end
+
+  # The maps of the configuration `config` (--config), of `names`, or all.
+  defp targets(_command, config, names, all) when is_binary(config) and (names != [] or all),
+    do: {:error, "--config names the map itself; leave out the names and --all"}
+
+  defp targets(_command, config, [], false) when is_binary(config),
+    do: {:ok, [{nil, Path.expand(config)}]}
+
+  defp targets(_command, _config, [_ | _], true),
+    do: {:error, "name maps or pass --all, not both"}
+
+  defp targets(_command, _config, [], true), do: SdmapCli.Project.all()
+
+  defp targets(command, _config, [], false),
+    do: {:error, "#{command} needs the names of maps, or --all (sdmap ls lists them)"}
+
+  defp targets(_command, _config, names, false), do: SdmapCli.Project.named(names)
 
   defp query(args, query) do
     {args, query} = SdmapCli.Query.with_color(args, query)
@@ -318,13 +360,17 @@ defmodule SdmapCli do
 
   def strict("query"), do: SdmapCli.Query.options()
   def strict("server"), do: SdmapCli.Server.options()
-  def strict("clean"), do: [config: :string]
+  def strict("clean"), do: [config: :string, all: :boolean]
+  def strict("ls"), do: [format: :string]
+  def strict("open"), do: [config: :string, print: :boolean]
   def strict("add"), do: [name: :string, source: :keep]
   def strict("init"), do: [engine: :string]
-  def strict("acquire"), do: [config: :string, verbose: :boolean, details: :boolean]
+
+  def strict("acquire"),
+    do: [config: :string, all: :boolean, verbose: :boolean, details: :boolean]
 
   def strict(_build_or_run),
-    do: [config: :string, verbose: :boolean, details: :boolean, no_cache: :boolean]
+    do: [config: :string, all: :boolean, verbose: :boolean, details: :boolean, no_cache: :boolean]
 
   defp diagram_sequence(entry, opts) do
     depth = Keyword.get(opts, :depth, 1)
@@ -443,21 +489,44 @@ defmodule SdmapCli do
 
   defp parse(["clean" | rest]) do
     case OptionParser.parse(rest, strict: strict("clean")) do
-      {opts, [], []} -> {:ok, "clean", opts}
+      {opts, names, []} -> {:ok, "clean", [{:names, names} | opts]}
       {_opts, _args, [{option, _} | _]} -> {:error, "unknown option #{option}"}
-      {_opts, [arg | _], []} -> {:error, "clean takes no arguments: #{arg}"}
+    end
+  end
+
+  defp parse(["ls" | rest]) do
+    case OptionParser.parse(rest, strict: strict("ls")) do
+      {opts, [], []} ->
+        if opts[:format] in [nil, "text", "json"],
+          do: {:ok, "ls", opts},
+          else: {:error, "--format takes text or json"}
+
+      {_opts, _args, [{option, _} | _]} ->
+        {:error, "unknown option #{option}"}
+
+      {_opts, [arg | _], []} ->
+        {:error, "ls takes no arguments: #{arg}"}
+    end
+  end
+
+  defp parse(["open" | rest]) do
+    case OptionParser.parse(rest, strict: strict("open")) do
+      {opts, [name], []} -> {:ok, "open", [{:names, [name]} | opts]}
+      {opts, [], []} -> open_config(opts)
+      {_opts, _args, [{option, _} | _]} -> {:error, "unknown option #{option}"}
+      {_opts, [_, arg | _], []} -> {:error, "open takes one map: #{arg}"}
     end
   end
 
   defp parse(args) do
     case OptionParser.parse(args, strict: strict("build")) do
-      {opts, ["acquire"], []} ->
+      {opts, ["acquire" | names], []} ->
         if opts[:no_cache],
           do: {:error, "unknown option --no-cache"},
-          else: {:ok, "acquire", opts}
+          else: {:ok, "acquire", [{:names, names} | opts]}
 
-      {opts, [command], []} when command in ["build", "run"] ->
-        {:ok, command, opts}
+      {opts, [command | names], []} when command in ["build", "run"] ->
+        {:ok, command, [{:names, names} | opts]}
 
       {_opts, ["version"], []} ->
         {:ok, "version", []}
@@ -474,6 +543,12 @@ defmodule SdmapCli do
       {_opts, [command | _], []} ->
         {:error, "unknown command or extra arguments: #{command}"}
     end
+  end
+
+  defp open_config(opts) do
+    if Keyword.has_key?(opts, :config),
+      do: {:ok, "open", [{:names, []} | opts]},
+      else: {:error, "open takes the name of a map (sdmap ls lists them)"}
   end
 
   defp check_diagnose(opts) do
@@ -516,6 +591,30 @@ defmodule SdmapCli do
     {code, out} = SdmapCli.Setup.init(opts[:engine], if(Help.tty?(:stdio), do: &answer/1))
     IO.write(if(code == 0, do: :stdio, else: :stderr), out)
     code
+  end
+
+  defp command("ls", opts) do
+    case SdmapCli.Maps.list(Keyword.get(opts, :format, "text")) do
+      {:ok, out} ->
+        IO.write(out)
+        0
+
+      {:error, diagnostic} ->
+        print(diagnostic)
+        2
+    end
+  end
+
+  defp command("open", opts) do
+    case SdmapCli.Maps.open(config_path(opts), opts[:map], opts[:print] || false) do
+      {:ok, out} ->
+        IO.write(out)
+        0
+
+      {:error, diagnostic} ->
+        print(diagnostic)
+        2
+    end
   end
 
   defp command("version", _opts) do

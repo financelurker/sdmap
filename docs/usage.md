@@ -48,9 +48,10 @@ the project; on Linux, the web map is in
 macOS too. An output or snapshot with a `path` stays in the project folder,
 such as a `frozen` snapshot that you keep with the release.
 
-A configuration given with `--config FILE`, or found as `sdmap.json` in the
-current folder or above, works as before: its paths, and everything SDMap
-writes, are relative to its own folder.
+SDMap reads configurations only from these folders and no longer looks for
+`sdmap.json` by itself. A configuration given with `--config FILE`, for
+example in a pipeline, takes the place of the project: its paths, and
+everything SDMap writes, are relative to its own folder.
 
 ### A Maven project
 
@@ -74,24 +75,31 @@ you built the project with `-P prod`. See the
 
 ## Run
 
-From the project folder or any folder below it:
+Each project of SDMap is a map with the name that `sdmap add` gave it. From
+any folder:
 
 ```sh
-sdmap acquire   # copies the JAR into the snapshot
-sdmap build     # writes the web map; open its index.html in a browser
+sdmap ls                 # lists the maps: name, folder, last build, web map
+sdmap acquire my-app     # copies the JAR into the snapshot
+sdmap build my-app       # writes the web map
+sdmap open my-app        # opens the web map in the browser
 ```
 
-or both in one go with `sdmap run`.
+or acquire and build in one go with `sdmap run my-app`. Name several maps,
+or pass `--all` for all of them; without names, these commands do nothing,
+even in the project folder.
 
 | Command | What it does |
 |---|---|
 | `sdmap add` | Makes a folder a project of SDMap ([above](#configure-a-project)) |
-| `sdmap acquire` | Reads the configured sources into the snapshot |
-| `sdmap build` | Builds the map and its outputs from the snapshot, offline |
-| `sdmap run` | `acquire`, then `build` |
-| `sdmap query` | Answers questions about the built map ([below](#query-the-map)) |
+| `sdmap ls` | Lists the maps (`--format json` for scripts) |
+| `sdmap acquire MAP...` | Reads the configured sources into the snapshot |
+| `sdmap build MAP...` | Builds the map and its outputs from the snapshot, offline |
+| `sdmap run MAP...` | `acquire`, then `build` |
+| `sdmap open MAP` | Opens the web map in the browser (`--print` prints its path) |
+| `sdmap query` | Answers questions about the built map of the project here ([below](#query-the-map)) |
 | `sdmap server` | Keeps the map in memory, so that queries answer at once ([below](#query-the-map)) |
-| `sdmap clean` | Removes the outputs, the cache and the snapshot ([below](#clean-up)) |
+| `sdmap clean MAP...` | Removes the outputs, the cache and the snapshot ([below](#clean-up)) |
 
 ## Outputs
 
@@ -248,8 +256,8 @@ one module to the other.
 ## Cache
 
 The build keeps what it found in a cache, in `~/.cache/sdmap/<name>` (for
-`sdmap.json`, in `sdmap/cache` next to it; set another folder with
-`"cache"`). As long as the snapshot, the configuration
+a configuration given with `--config`, in `sdmap/cache` next to it; set
+another folder with `"cache"`). As long as the snapshot, the configuration
 and SDMap stay the same, the next `sdmap build` or `sdmap run` skips the analysis
 of the JARs and only renders the outputs; the result is the same.
 `--no-cache` analyzes again in any case.
@@ -393,7 +401,7 @@ repository).
 
 ## Clean up
 
-`sdmap clean` removes the outputs, the cache and the snapshot, from your
+`sdmap clean MAP` removes the outputs, the cache and the snapshot, from your
 folders and from the project folder, so that both are as before the first
 run. It removes only what SDMap wrote,
 never your sources.

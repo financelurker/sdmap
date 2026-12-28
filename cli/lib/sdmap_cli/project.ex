@@ -15,15 +15,12 @@ defmodule SdmapCli.Project do
   Paths in its configuration are relative to that folder, and SDMap keeps
   its files in folders of the user (see `locations/1`).
 
-  A command finds its configuration in this order (`config_path/2`):
-
-    1. the file that `--config` names,
-    2. the project whose folder holds the current folder, the innermost one
-       if they nest,
-    3. `sdmap.json` in the current folder or the nearest one above it.
-
-  A configuration found by `--config` or as `sdmap.json` keeps everything
-  relative to its own folder, as before.
+  `acquire`, `build`, `run` and `clean` work on the maps they name, or on
+  all with `--all` (`named/1`, `all/0`); `query`, `diagram` and `server`
+  on the project whose folder holds the current folder, the innermost one
+  if they nest (`config_path/2`). `--config FILE` takes a configuration
+  file instead, whose paths and files stay relative to its own folder.
+  `sdmap.json` is no longer looked for: `sdmap add` takes it over.
   """
 
   alias SdmapCli.Dirs
@@ -42,17 +39,90 @@ defmodule SdmapCli.Project do
   def config_path(nil, cwd) do
     cwd = Path.expand(cwd)
 
-    with :none <- added(cwd),
-         :none <- nearest(cwd, "sdmap.json") do
-      {:error,
-       Diagnostic.error(
-         :no_project,
-         "no project of SDMap holds this folder, and there is no sdmap.json here or " <>
-           "above; name a configuration with --config",
-         %{"folder" => cwd}
-       )}
+    with :none <- added(cwd) do
+      case nearest(cwd, "sdmap.json") do
+        {:ok, file} ->
+          {:error,
+           Diagnostic.error(
+             :not_added,
+             "SDMap no longer reads sdmap.json by itself; sdmap add #{Path.dirname(file)} " <>
+               "makes its folder a project of SDMap, or name it with --config",
+             %{"file" => file}
+           )}
+
+        :none ->
+          {:error,
+           Diagnostic.error(
+             :no_project,
+             "no project of SDMap holds this folder; sdmap ls lists them, sdmap add adds " <>
+               "this one, or name a configuration with --config",
+             %{"folder" => cwd}
+           )}
+      end
     end
   end
+
+  @typedoc "A map to work on: its name (none for `--config`) and its configuration file."
+  @type target :: {String.t() | nil, Path.t()}
+
+  @doc """
+  The maps called `names`, in that order, each once; an unknown name is an
+  error that lists the known ones.
+  """
+  @spec named([String.t()]) :: {:ok, [target()]} | {:error, Diagnostic.t()}
+  def named(names) do
+    with {:ok, dirs, projects} <- current() do
+      known = MapSet.new(projects, & &1.name)
+
+      case Enum.reject(names, &MapSet.member?(known, &1)) do
+        [] ->
+          {:ok, for(name <- Enum.uniq(names), do: {name, project_file(dirs, name)})}
+
+        [unknown | _] ->
+          {:error,
+           Diagnostic.error(
+             :unknown_map,
+             "no map is called #{unknown}; " <> known_maps(projects),
+             %{"map" => unknown}
+           )}
+      end
+    end
+  end
+
+  @doc "All maps, sorted by name."
+  @spec all() :: {:ok, [target()]} | {:error, Diagnostic.t()}
+  def all do
+    with {:ok, dirs, projects} <- current() do
+      {:ok, for(p <- Enum.sort_by(projects, & &1.name), do: {p.name, project_file(dirs, p.name)})}
+    end
+  end
+
+  @doc "The projects of SDMap of the current user, sorted by name."
+  @spec list() :: {:ok, [project()]} | {:error, Diagnostic.t()}
+  def list do
+    with {:ok, _dirs, projects} <- current(), do: {:ok, Enum.sort_by(projects, & &1.name)}
+  end
+
+  defp current do
+    with {:ok, dirs} <- dirs(),
+         {:ok, projects} <- first_error(projects(dirs)),
+         do: {:ok, dirs, projects}
+  end
+
+  defp dirs do
+    case Dirs.current() do
+      {:ok, dirs} -> {:ok, dirs}
+      {:error, message} -> {:error, Diagnostic.error(:no_folders, message, %{})}
+    end
+  end
+
+  defp first_error({:error, [diagnostic | _]}), do: {:error, diagnostic}
+  defp first_error(ok), do: ok
+
+  defp known_maps([]), do: "there are none yet; sdmap add adds one"
+
+  defp known_maps(projects),
+    do: "the maps are " <> (projects |> Enum.map(& &1.name) |> Enum.sort() |> Enum.join(", "))
 
   @doc """
   The locations of the configuration at `path` (see `SdmapCore.Config`):
@@ -166,7 +236,7 @@ defmodule SdmapCli.Project do
          {:ok, projects} <- projects(dirs),
          [_ | _] = holding <- Enum.filter(projects, &within?(cwd, &1.path)) do
       project = Enum.max_by(holding, &String.length(&1.path))
-      {:ok, Path.join(projects_dir(dirs), project.name <> ".json")}
+      {:ok, project_file(dirs, project.name)}
     else
       {:error, [%Diagnostic{} = diagnostic | _]} -> {:error, diagnostic}
       _none -> :none
@@ -187,5 +257,6 @@ defmodule SdmapCli.Project do
     do: dir == root or String.starts_with?(dir, String.trim_trailing(root, "/") <> "/")
 
   defp projects_dir(dirs), do: Path.join(dirs.config, "projects")
+  defp project_file(dirs, name), do: Path.join(projects_dir(dirs), name <> ".json")
   defp config_file(dirs), do: Path.join(dirs.config, "config.json")
 end

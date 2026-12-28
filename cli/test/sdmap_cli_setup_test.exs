@@ -59,7 +59,7 @@ defmodule SdmapCliSetupTest do
     )
   end
 
-  test "adds a Maven project that SDMap finds, and runs it from a subfolder",
+  test "adds a Maven project that SDMap finds, and acquires it by its name",
        %{tmp_dir: dir, config: config} do
     root = folder(dir, "checkout")
     maven(root, "Shop_Service")
@@ -95,8 +95,8 @@ defmodule SdmapCliSetupTest do
     assert {2, "", err} = run(["add", root])
     assert err =~ "is already the project shop-service"
 
-    File.cd!(Path.join(root, "src/main/java"))
-    assert {0, _, _} = run(["acquire"])
+    File.cd!(dir)
+    assert {0, _, _} = run(["acquire", "shop-service"])
     assert File.ls!(root) |> Enum.sort() == ~w(pom.xml src)
   end
 

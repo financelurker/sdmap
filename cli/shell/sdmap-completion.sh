@@ -26,16 +26,20 @@
 # per shell to start the server.
 
 # The commands of sdmap; a test checks that they match the CLI.
-_SDMAP_COMMANDS="init add acquire build run clean query diagram server diagnose update version help"
+_SDMAP_COMMANDS="init add ls acquire build run clean open query diagram server diagnose update version help"
 
 # The options of acquire.
-_SDMAP_OPTIONS="--config --verbose --details --help"
+_SDMAP_OPTIONS="--all --config --verbose --details --help"
 
 # The options of build and run.
-_SDMAP_BUILD_OPTIONS="--config --verbose --details --no-cache --help"
+_SDMAP_BUILD_OPTIONS="--all --config --verbose --details --no-cache --help"
 
 # The options of clean.
-_SDMAP_CLEAN_OPTIONS="--config --help"
+_SDMAP_CLEAN_OPTIONS="--all --config --help"
+
+# The options of ls and open.
+_SDMAP_LS_OPTIONS="--format --help"
+_SDMAP_OPEN_OPTIONS="--config --print --help"
 
 # The options of init and add.
 _SDMAP_INIT_OPTIONS="--engine --help"
@@ -69,11 +73,7 @@ _sdmap_views() {
   if [ -n "$config" ]; then
     file="$(dirname -- "$config")/sdmap/cache/views.txt"
   elif _sdmap_project; then
-    if [ -n "$_SDMAP_NAME" ]; then
-      file="$_SDMAP_CACHE/$_SDMAP_NAME/views.txt"
-    else
-      file="$(_sdmap_cache_dir "$_SDMAP_ROOT")/views.txt"
-    fi
+    file="$_SDMAP_CACHE/$_SDMAP_NAME/views.txt"
   fi
   if [ -f "$file" ]; then
     names="$(head -c 65536 -- "$file")"
@@ -138,37 +138,31 @@ _sdmap_projects() {
 
 # Finds the project that a command run here works on, as SdmapCli.Project
 # does: the project of SDMap whose folder holds the current one (the
-# innermost), else the nearest folder, from here upwards, that holds
-# sdmap.json. Sets _SDMAP_ROOT to its folder and _SDMAP_NAME to its name
-# (empty for sdmap.json); returns 1 if there is none.
+# innermost). Sets _SDMAP_ROOT to its folder and _SDMAP_NAME to its name;
+# returns 1 if there is none.
 _sdmap_project() {
   local here name path
   _SDMAP_ROOT=""
   _SDMAP_NAME=""
   here="$(pwd -P)"
-  if _sdmap_dirs; then
-    while IFS=$'\t' read -r name path; do
-      case "$here/" in
-        "${path%/}/"*)
-          if [ "${#path}" -gt "${#_SDMAP_ROOT}" ]; then
-            _SDMAP_ROOT="$path"
-            _SDMAP_NAME="$name"
-          fi
-          ;;
-      esac
-    done < <(_sdmap_projects)
-    [ -n "$_SDMAP_ROOT" ] && return 0
-  fi
-  here="$PWD"
-  while [ "$here" != / ] && [ ! -f "$here/sdmap.json" ]; do here="$(dirname "$here")"; done
-  [ -f "$here/sdmap.json" ] || return 1
-  _SDMAP_ROOT="$here"
+  _sdmap_dirs || return 1
+  while IFS=$'\t' read -r name path; do
+    case "$here/" in
+      "${path%/}/"*)
+        if [ "${#path}" -gt "${#_SDMAP_ROOT}" ]; then
+          _SDMAP_ROOT="$path"
+          _SDMAP_NAME="$name"
+        fi
+        ;;
+    esac
+  done < <(_sdmap_projects)
+  [ -n "$_SDMAP_ROOT" ]
 }
 
-# Prints the state file of the server of the project in folder $1. For a
-# project of SDMap, it is in the runtime folder, or in the state folder
-# with a container engine, which leaves out the runtime folder (see
-# sdmap.sh); for sdmap.json, it is in its map cache.
+# Prints the state file of the server of the project in folder $1: in the
+# runtime folder, or in the state folder with a container engine, which
+# leaves out the runtime folder (see sdmap.sh). Returns 1 if no project of
+# SDMap is in that folder.
 _sdmap_state_file() {
   local name path
   if _sdmap_dirs; then
@@ -182,20 +176,7 @@ _sdmap_state_file() {
       return 0
     done < <(_sdmap_projects)
   fi
-  path="$(_sdmap_cache_dir "$1")" || return 1
-  printf '%s\n' "$path/server.state"
-}
-
-# Prints the cache folder of the project whose sdmap.json is in folder $1: the
-# "cache" of sdmap.json (relative to it), else sdmap/cache.
-_sdmap_cache_dir() {
-  local cache
-  cache="$(sed -n 's/.*"cache"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$1/sdmap.json" | head -n 1)"
-  case "$cache" in
-    "") printf '%s\n' "$1/sdmap/cache" ;;
-    /*) return 1 ;;
-    *) printf '%s\n' "$1/$cache" ;;
-  esac
+  return 1
 }
 
 # Sends the command line after $1 (the project folder) to the project's map
@@ -394,6 +375,24 @@ _sdmap_complete_element() {
   _sdmap_references "${_SDMAP_WORDS[n - 1]}" "$config" "$view"
 }
 
+# Prints the names of the maps (the projects of SDMap) that the words from
+# $1 up to the one being completed do not name yet; none after --all or
+# --config, which take the place of names.
+_sdmap_map_names() {
+  local k name path
+  local -A taken=()
+  for ((k = $1; k < COMP_CWORD; k++)); do
+    case "${COMP_WORDS[k]}" in
+      --all | --config | --config=*) return ;;
+      *) taken["${COMP_WORDS[k]}"]=1 ;;
+    esac
+  done
+  _sdmap_dirs || return
+  while IFS=$'\t' read -r name path; do
+    [ -n "${taken[$name]:-}" ] || printf '%s\n' "$name"
+  done < <(_sdmap_projects)
+}
+
 _sdmap_complete() {
   local cur="${COMP_WORDS[COMP_CWORD]}" prev="" command="" i j
   if [ "$COMP_CWORD" -gt 0 ]; then prev="${COMP_WORDS[COMP_CWORD - 1]}"; fi
@@ -433,9 +432,12 @@ _sdmap_complete() {
     return
   elif [[ "$cur" == -* ]]; then
     case "$command" in
-      acquire | "") mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_OPTIONS" -- "$cur") ;;
+      "") mapfile -t COMPREPLY < <(compgen -W "--config --help" -- "$cur") ;;
+      acquire) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_OPTIONS" -- "$cur") ;;
       build | run) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_BUILD_OPTIONS" -- "$cur") ;;
       clean) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_CLEAN_OPTIONS" -- "$cur") ;;
+      ls) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_LS_OPTIONS" -- "$cur") ;;
+      open) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_OPEN_OPTIONS" -- "$cur") ;;
       init) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_INIT_OPTIONS" -- "$cur") ;;
       add) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_ADD_OPTIONS" -- "$cur") ;;
       query) mapfile -t COMPREPLY < <(compgen -W "$_SDMAP_QUERY_OPTIONS" -- "$cur") ;;
@@ -466,6 +468,19 @@ _sdmap_complete() {
     done
     compopt -o filenames 2>/dev/null
     mapfile -t COMPREPLY < <(compgen -d -- "$cur")
+  elif [[ "$command" == acquire || "$command" == build || "$command" == run || "$command" == clean ]]; then
+    # The names of the maps, each once.
+    mapfile -t COMPREPLY < <(compgen -W "$(_sdmap_map_names "$((i + 1))")" -- "$cur")
+  elif [ "$command" = open ]; then
+    # The name of one map.
+    for ((j = i + 1; j < COMP_CWORD; j++)); do
+      case "${COMP_WORDS[j]}" in
+        --config) return ;;
+        -*) ;;
+        *) return ;;
+      esac
+    done
+    mapfile -t COMPREPLY < <(compgen -W "$(_sdmap_map_names "$((i + 1))")" -- "$cur")
   elif [ "$command" = help ]; then
     # The command to explain, once.
     if [ "$((i + 1))" -eq "$COMP_CWORD" ]; then

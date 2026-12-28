@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: Apache-2.0
 name: sdmap
-description: Answers questions about the structure of a built Java application with the Software Documentation Map CLI (sdmap query, sdmap diagram sequence) instead of reading many files. Use when SDMap maps the project (sdmap add, or an sdmap.json) and you need its HTTP endpoints, scheduled jobs, message listeners, Spring beans, which methods call a method, what a class injects or references, or the call flow behind an endpoint, for example before changing or reviewing code.
+description: Answers questions about the structure of a built Java application with the Software Documentation Map CLI (sdmap query, sdmap diagram sequence) instead of reading many files. Use when SDMap maps the project (sdmap add) and you need its HTTP endpoints, scheduled jobs, message listeners, Spring beans, which methods call a method, what a class injects or references, or the call flow behind an endpoint, for example before changing or reviewing code.
 license: Apache-2.0
 compatibility: Needs the sdmap command (the release, or the container image through cli/shell/sdmap.sh) and a shell.
 ---
@@ -20,17 +20,19 @@ deterministically and offline.
 
 ## Before you query
 
-- Run commands in the project folder or any folder below it; they find the
-  project that `sdmap add` noted, or the nearest `sdmap.json` (or pass
-  `--config FILE`). Without either, a command fails with `[no_project]`:
-  ask the user to run `sdmap add` in the project folder.
+- Run queries in the project folder or any folder below it; they find the
+  project that `sdmap add` noted (or pass `--config FILE`). Without one, a
+  command fails with `[no_project]`: ask the user to run `sdmap add` in the
+  project folder.
+- `sdmap ls` lists the maps with their names and folders; `acquire`,
+  `build`, `run` and `clean` need the name of the map (`sdmap run shop`).
 - Queries read **only** the map that `sdmap run` or `sdmap build` cached. If a
-  query fails with `[no_map]`, run `sdmap run` (it reads the current JAR and
+  query fails with `[no_map]`, run `sdmap run <map>` (it reads the current JAR and
   builds; the first build can take minutes, later ones are fast while the
   JAR is unchanged). Tell the user if you cannot wait for it.
 - The map describes the **last built artifact**, not your uncommitted
   edits. After changing code, the user's build must produce a new JAR and
-  `sdmap run` must run again before the map shows the change.
+  `sdmap run <map>` must run again before the map shows the change.
 - Queries see the map's first view, `augmented` (as the web map): a
   Spring bean (`component`) stands in for its class, and the class's
   methods are not listed. For classes, methods and calls between methods,

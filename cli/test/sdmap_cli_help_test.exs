@@ -106,7 +106,7 @@ defmodule SdmapCliHelpTest do
 
     # Without --help this would fail on the missing configuration.
     assert {0, build, ""} = run(["build", "--config", "missing.json", "--help"])
-    assert build =~ "Usage: sdmap build [options]"
+    assert build =~ "Usage: sdmap build MAP... [options]"
     refute File.exists?("missing.json")
   end
 

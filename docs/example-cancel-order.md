@@ -72,8 +72,8 @@ A CI step compares the entry points of the change with an approved list and
 fails on anything new:
 
 ```console
-$ sdmap run
-$ sdmap query entries --format json | jq -r '.results[].element.name' > entries.txt
+$ sdmap run --config sdmap.json
+$ sdmap query entries --config sdmap.json --format json | jq -r '.results[].element.name' > entries.txt
 $ diff approved-entries.txt entries.txt
 1a2
 > orders.cancelled

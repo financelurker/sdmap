@@ -1868,9 +1868,18 @@ defmodule SdmapCliTest do
 
   # Asks the server of the project in `dir` with _sdmap_served of the
   # shell function; standard error goes through a file.
+  # The shell function finds the server of a project of SDMap; this one,
+  # of a configuration file, has its state file in its map cache.
+  @state_here ~S|_sdmap_state_file() { printf '%s\n' "$1/sdmap/cache/server.state"; }|
+  @project_here ~S|_sdmap_project() { _SDMAP_ROOT="$PWD"; _SDMAP_NAME=app; }|
+
   defp shell_served(dir, args) do
     err = Path.join(dir, "shell.err")
-    script = ~S(. "$1"; dir="$2"; err="$3"; shift 3; _sdmap_served "$dir" "$@" 2>"$err")
+
+    script =
+      ~S(. "$1"; dir="$2"; err="$3"; shift 3; ) <>
+        @state_here <> ~S(; _sdmap_served "$dir" "$@" 2>"$err")
+
     sh = Path.expand("../shell/sdmap.sh", __DIR__)
     {out, code} = System.cmd("bash", ["-c", script, "bash", sh, dir, err | args])
     {code, out, File.read!(err)}
@@ -1881,6 +1890,8 @@ defmodule SdmapCliTest do
   defp shell_complete(dir, line) do
     script = """
     . "$1"
+    #{@state_here}
+    #{@project_here}
     sdmap() { echo "sdmap started" >&2; }
     COMP_LINE="$2"
     COMP_POINT=${#COMP_LINE}

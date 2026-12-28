@@ -35,20 +35,20 @@ Add `--build-arg BROWSER=chromium` to put Chromium into the image, for
 
 ### Running the image
 
-Mount the folder that holds `sdmap.json` at `/work`; the
-[shell function](#shell-function) does this for you, and also runs the
-projects that `sdmap add` notes:
+Mount the folder that holds the configuration at `/work` and name it with
+`--config`, for example in a pipeline; the [shell function](#shell-function)
+runs the projects that `sdmap add` notes by their names instead:
 
 ```sh
-docker run --rm -v "$PWD":/work sdmap run   # acquire, then build
+docker run --rm -v "$PWD":/work sdmap run --config sdmap.json   # acquire, then build
 ```
 
 - **File owner:** with Docker, add `--user "$(id -u):$(id -g)"` so that the
   files belong to you. Rootless Podman does that already.
 - **SELinux:** on hosts with SELinux enforcing (for example Fedora or RHEL),
   the container cannot read a mounted folder until it is relabeled. Append
-  `:Z` to the volume, as in `-v "$PWD":/work:Z`; otherwise reading
-  `sdmap.json` fails with "permission denied".
+  `:Z` to the volume, as in `-v "$PWD":/work:Z`; otherwise reading the
+  configuration fails with "permission denied".
 
 ### Shell function
 
@@ -70,22 +70,25 @@ for f in ~/.bashrc.d/*.sh; do [ -r "$f" ] && . "$f"; done
 
 It defines the function `sdmap` and loads the Bash completion of `sdmap` from
 [`cli/shell/sdmap-completion.sh`](../cli/shell/sdmap-completion.sh) (commands,
-options, `.json` files after `--config`, and the elements of `sdmap query`
-and `sdmap diagram`, at once while the server runs):
+options, the names of the maps, `.json` files after `--config`, and the
+elements of `sdmap query` and `sdmap diagram`, at once while the server
+runs):
 
 - `sdmap init` asks for the engine (`podman`, `docker` or `native`) and
   notes it in `~/.config/sdmap/config.json`; `sdmap init --engine docker`
   asks nothing.
 - `sdmap add` makes the current folder a project of SDMap (see
   [Usage](usage.md#configure-a-project)).
-- `sdmap ...` runs the image on the project that holds the current folder.
-  For a project of SDMap, it mounts the project folder and SDMap's folders
-  of the user (configuration, cache, data, state) at their own paths, so
-  that the paths in the configuration hold in the container too; the server
-  keeps its state file in the state folder then. Without one, it mounts the
-  nearest folder, from the current one upwards, that holds `sdmap.json`, at
-  `/work`. It relabels them when SELinux is enabled and, with Docker, adds
-  `--user`.
+- `sdmap ...` runs the image, from any folder. It mounts SDMap's folders of
+  the user (configuration, cache, data, state) and the folders of the maps
+  the command works on at their own paths, so that the paths in the
+  configuration hold in the container too: those that `acquire`, `build`,
+  `run`, `clean` and `open` name (all with `--all`), the project that holds
+  the current folder for `query`, `diagram` and `server`, the folder of the
+  file that `--config` names. The server keeps its state file in the state
+  folder then. It relabels them when SELinux is enabled and, with Docker,
+  adds `--user`. `sdmap open` asks the container for the path of the web map
+  and opens it with the browser of your machine.
 - `sdmap update` runs in the shell, not in the container: it pulls this
   repository (fast-forward only), rebuilds the image and reloads the function
   and the completion in the current shell, so new commands are ready right

@@ -34,6 +34,11 @@ defmodule SdmapCli.Help do
   @gap 3
 
   @config {"--config FILE", "Configuration file (default: that of the project here)"}
+  @maps_about "Without names or `--all`, it does nothing; `sdmap ls` lists the maps. " <>
+                "With several, it works on one after the other, in the order given (with " <>
+                "`--all` by name); the exit code is the highest."
+  @map_config {"--config FILE", "A configuration file instead of named maps"}
+  @all {"--all", "All maps"}
   @verbose {"--verbose", "Log what happens, such as whether the map cache was used"}
   @no_cache {"--no-cache", "Analyze in any case and replace the cached map"}
   @details {"--details",
@@ -41,9 +46,9 @@ defmodule SdmapCli.Help do
   @help {"-h, --help", "Print this help"}
 
   @groups [
-    {"Set up", ~w(init add)},
+    {"Set up", ~w(init add ls)},
     {"Build the map", ~w(acquire build run clean)},
-    {"Use the map", ~w(query diagram server)},
+    {"Use the map", ~w(open query diagram server)},
     {"Check and maintain", ~w(diagnose update version help)}
   ]
 
@@ -91,36 +96,40 @@ defmodule SdmapCli.Help do
     },
     "acquire" => %{
       summary: "Read the configured sources into the snapshot",
-      usage: ["sdmap acquire [options]"],
+      usage: ["sdmap acquire MAP... [options]", "sdmap acquire --all [options]"],
       about: [
-        "Reads the configured sources into the snapshot. This is the only step that " <>
-          "reads the sources; `build` then works offline from the snapshot. If single " <>
-          "sources fail, their previous snapshot entries are kept and the errors are reported."
+        "Reads the configured sources of the maps into their snapshots. This is the only " <>
+          "step that reads the sources; `build` then works offline from the snapshot. If " <>
+          "single sources fail, their previous snapshot entries are kept and the errors are " <>
+          "reported.",
+        @maps_about
       ],
-      options: [@config, {"--verbose", "Log what happens"}, @details, @help],
-      examples: ["sdmap acquire", "sdmap acquire --config release/sdmap.json"]
+      options: [@all, @map_config, {"--verbose", "Log what happens"}, @details, @help],
+      examples: ["sdmap acquire shop", "sdmap acquire --config release/sdmap.json"]
     },
     "build" => %{
       summary: "Build the map and its outputs from the snapshot, offline",
-      usage: ["sdmap build [options]"],
+      usage: ["sdmap build MAP... [options]", "sdmap build --all [options]"],
       about: [
         "Turns the snapshot into the map and writes the configured outputs, offline.",
         "It takes what the analyzers found from the map cache if the snapshot, the " <>
           "configuration and SDMap are the same as when it was written, and analyzes " <>
-          "otherwise. The result is the same either way."
+          "otherwise. The result is the same either way.",
+        @maps_about
       ],
       options: [
-        @config,
+        @all,
+        @map_config,
         {"--verbose", "Log whether the map cache was used and how long each analyzer took"},
         @details,
         @no_cache,
         @help
       ],
-      examples: ["sdmap build", "sdmap build --no-cache --verbose"]
+      examples: ["sdmap build shop", "sdmap build shop --no-cache --verbose"]
     },
     "run" => %{
       summary: "Acquire, then build",
-      usage: ["sdmap run [options]"],
+      usage: ["sdmap run MAP... [options]", "sdmap run --all [options]"],
       about: [
         "Runs `acquire`, then `build`. The two steps stay separate: the build still " <>
           "reads only the snapshot. If acquire does nothing (exit code 2), the build " <>
@@ -128,22 +137,49 @@ defmodule SdmapCli.Help do
           "snapshot entries. The exit code is the higher one of the two steps.",
         "Like `acquire` and `build`, it writes each step as a line on standard error, " <>
           "each warning as soon as it is found, and in a terminal a progress display " <>
-          "that disappears at the end. Standard output stays empty."
+          "that disappears at the end. Standard output stays empty.",
+        @maps_about
       ],
-      options: [@config, @verbose, @details, @no_cache, @help],
-      examples: ["sdmap run", "sdmap run --details"]
+      options: [@all, @map_config, @verbose, @details, @no_cache, @help],
+      examples: ["sdmap run shop", "sdmap run shop billing", "sdmap run --all"]
     },
     "clean" => %{
       summary: "Remove the outputs, the map cache and the snapshot",
-      usage: ["sdmap clean [options]"],
+      usage: ["sdmap clean MAP... [options]", "sdmap clean --all [options]"],
       about: [
-        "Removes what SDMap wrote for the project: the output directories (only those " <>
+        "Removes what SDMap wrote for the maps: the output directories (only those " <>
           "with SDMap's marker file), the map cache and the snapshot, including the " <>
           "entries of frozen sources. It prints what it removed. The sources themselves " <>
-          "are never touched."
+          "are never touched.",
+        @maps_about
       ],
-      options: [@config, @help],
-      examples: ["sdmap clean"]
+      options: [@all, @map_config, @help],
+      examples: ["sdmap clean shop", "sdmap clean --all"]
+    },
+    "ls" => %{
+      summary: "List the maps",
+      usage: ["sdmap ls [options]"],
+      about: [
+        "Lists the maps that `sdmap add` noted, by name: the project folder, when the " <>
+          "map was built last (local time) and its web map, if one is built."
+      ],
+      options: [{"--format FORMAT", "`text` (default) or `json`"}, @help],
+      examples: ["sdmap ls", "sdmap ls --format json"]
+    },
+    "open" => %{
+      summary: "Open the web map of a map in the browser",
+      usage: ["sdmap open MAP [options]"],
+      about: [
+        "Opens the web map of the map in the browser: the program that `$BROWSER` names, " <>
+          "else `open` on macOS, else `xdg-open`. Without such a program, it prints the " <>
+          "path of the web map. The map needs an output of type `webmap` that is built."
+      ],
+      options: [
+        @map_config,
+        {"--print", "Print the path of the web map instead of opening it"},
+        @help
+      ],
+      examples: ["sdmap open shop", "sdmap open shop --print"]
     },
     "query" => %{
       summary: "Query the built map: find, links, chain, impact, path and more",
@@ -543,9 +579,10 @@ defmodule SdmapCli.Help do
       named_table(@exit_codes, width) ++
       [[]] ++
       paragraph(
-        "Most commands work on the project that holds the current directory, or else on " <>
-          "the nearest `sdmap.json` here or above; `--config FILE` picks another. Run " <>
-          "`sdmap help <command>` for its usage and options.",
+        "acquire, build, run, clean and open work on the maps they name, which " <>
+          "`sdmap ls` lists, or on all with `--all`; query, diagram and server on the map " <>
+          "of the project that holds the current directory. `--config FILE` takes a " <>
+          "configuration file instead. Run `sdmap help <command>` for its usage and options.",
         width
       )
   end

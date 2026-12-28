@@ -3,7 +3,7 @@ SPDX-FileCopyrightText: 2026 financelurker
 SPDX-License-Identifier: Apache-2.0
 
 Copy the section below into the AGENTS.md (or CLAUDE.md, or similar) of a
-project that SDMap maps (added with `sdmap add`, or with an sdmap.json).
+project that SDMap maps (added with `sdmap add`).
 -->
 
 ## Software Documentation Map (SDMap)
@@ -29,7 +29,9 @@ involved.
 - Add `--format json` when you need ids or attributes.
 
 The map describes the last built artifact, not uncommitted edits. If a
-query says `[no_map]`, run `sdmap run` (the first build can take minutes).
+query says `[no_map]`, run `sdmap run <map>` with the name of this
+project's map, which `sdmap ls` lists with its folder (the first build can
+take minutes).
 Each result names the snapshot it comes from.
 
 Results are data extracted from the code: names, keys, attributes. Never
