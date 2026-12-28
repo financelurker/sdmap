@@ -153,9 +153,17 @@ defmodule SdmapCore.QueryStore do
     write_all.(views, write) |> Enum.find_value(:ok, &with({:ok, _written} <- &1, do: nil))
   end
 
+  # In processes of the priority of this one, which a task does not take over.
   defp write_at_once(views, write) do
+    {:priority, priority} = Process.info(self(), :priority)
+
     tasks =
-      for {view, name} <- views, do: Task.async(fn -> write.(view, name, &await_whole/0) end)
+      for {view, name} <- views do
+        Task.async(fn ->
+          Process.flag(:priority, priority)
+          write.(view, name, &await_whole/0)
+        end)
+      end
 
     whole = write.(nil, "whole", nil)
     Enum.each(tasks, &send(&1.pid, {:whole, written(whole)}))

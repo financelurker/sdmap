@@ -59,6 +59,10 @@ defmodule SdmapUml.DataModel do
           tables: %{{String.t() | nil, String.t()} => String.t()},
           suffixes: %{{String.t() | nil, String.t()} => [String.t()]},
           referred_by: %{String.t() => [String.t()]},
+          refs: %{String.t() => [String.t()]},
+          fks: %{String.t() => %{String.t() => [String.t()]}},
+          boxes: %{String.t() => Node.t()},
+          places: %{String.t() => %{String.t() => non_neg_integer()}},
           halves: %{String.t() => [{String.t(), half()}]},
           maps_to: %{String.t() => String.t()},
           maps_all: %{String.t() => [String.t()]},
@@ -90,8 +94,11 @@ defmodule SdmapUml.DataModel do
       |> Enum.filter(&(&1.type == "derives" and by_id[&1.from] != nil))
       |> Enum.sort_by(&{&1.to, &1.from})
 
-    Map.merge(named, %{
-      referred_by: referred_by(named),
+    named = Map.put(named, :refs, Map.new(tables, fn {_, id} -> {id, out_refs(id, named)} end))
+
+    named
+    |> Map.merge(%{
+      referred_by: referred_by(named.refs),
       halves: halves(elements),
       maps_to: own_tables(maps),
       maps_all:
@@ -105,6 +112,32 @@ defmodule SdmapUml.DataModel do
       derived: Enum.group_by(derives, & &1.to, &{&1.from, List.wrap(&1.attributes["fields"])}),
       resolve: Structure.resolver(elements, links)
     })
+    |> with_boxes()
+  end
+
+  # What a table and a class with a table add to every model that they are in,
+  # made once: the foreign keys and the box of the table, and the place of each
+  # member in the box.
+  defp with_boxes(index) do
+    fks = Map.new(index.refs, fn {id, _} -> {id, fk_columns(id, index)} end)
+    tables = Map.new(fks, fn {id, fks} -> {id, table_box(index.by_id[id], fks)} end)
+
+    classes =
+      for {id, _} <- Map.merge(index.map_links, index.derived),
+          e = index.by_id[id],
+          e != nil,
+          {box, _targets} = Structure.part(e, index.resolve),
+          into: %{},
+          do: {id, places(box)}
+
+    places = Map.new(tables, fn {id, box} -> {id, places(box)} end)
+    Map.merge(index, %{fks: fks, boxes: tables, places: Map.merge(classes, places)})
+  end
+
+  defp places(box) do
+    for {m, i} <- Enum.with_index(box.members),
+        into: %{},
+        do: {String.trim_leading(m.name, "/"), i}
   end
 
   # The methods of each projection, by key.
@@ -126,8 +159,8 @@ defmodule SdmapUml.DataModel do
   end
 
   # The tables that refer to each table.
-  defp referred_by(index) do
-    for({_, id} <- index.tables, ref <- out_refs(id, index), ref != id, do: {ref, id})
+  defp referred_by(refs) do
+    for({id, others} <- refs, ref <- others, ref != id, do: {ref, id})
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
@@ -253,19 +286,18 @@ defmodule SdmapUml.DataModel do
   # all of them. Each chain has at least two members; chains and their
   # members are sorted.
   defp chains(nodes, index) do
+    # The box of a projection has only its derived properties.
     members =
-      for n <- nodes,
-          {m, i} <- Enum.with_index(n.members),
-          into: %{},
-          do: {{n.id, String.trim_leading(m.name, "/")}, {n.id, i}}
+      for n <- nodes, into: %{} do
+        {n.id, (n.stereotype != "projection" && index.places[n.id]) || places(n)}
+      end
 
-    ids = MapSet.new(nodes, & &1.id)
     keys = for n <- nodes, e = index.by_id[n.id], e != nil, into: %{}, do: {e.key, n.id}
 
     {computed, plain} =
-      derived_pairs(nodes, ids, members, index) |> Enum.split_with(&match?({:computed, _}, &1))
+      derived_pairs(nodes, members, index) |> Enum.split_with(&match?({:computed, _}, &1))
 
-    joined = components(mapped_pairs(nodes, ids, keys, members, index) ++ plain)
+    joined = components(mapped_pairs(nodes, keys, members, index) ++ plain)
     chain_of = for {c, i} <- Enum.with_index(joined), p <- c, into: %{}, do: {p, i}
 
     # A source in no chain yet starts one of its own.
@@ -290,26 +322,29 @@ defmodule SdmapUml.DataModel do
     |> Enum.sort()
   end
 
-  defp mapped_pairs(nodes, ids, keys, members, index) do
+  defp mapped_pairs(nodes, keys, members, index) do
     for n <- nodes,
         {table, fields} <- Map.get(index.map_links, n.id, []),
-        MapSet.member?(ids, table),
+        columns = members[table],
+        columns != nil,
         %{"field" => field, "column" => column} = f <- fields,
-        column_point = members[{table, column}],
-        column_point != nil,
+        at = columns[column],
+        at != nil,
         owner = (f["declared_in"] && keys[f["declared_in"]]) || n.id,
         point = last_member(owner, field, members, index),
         point != nil,
-        do: [column_point, point]
+        do: [{table, at}, point]
   end
 
-  defp derived_pairs(nodes, ids, members, index) do
+  defp derived_pairs(nodes, members, index) do
     for n <- nodes,
         {projection, fields} <- Map.get(index.derived, n.id, []),
-        MapSet.member?(ids, projection),
+        properties = members[projection],
+        properties != nil,
         %{"field" => field, "path" => path} = f <- fields,
-        own = members[{projection, field}],
-        own != nil,
+        at = properties[field],
+        at != nil,
+        own = {projection, at},
         point = last_member(n.id, path, members, index),
         point != nil,
         do: if(f["expression"], do: {:computed, [own, point]}, else: [own, point])
@@ -320,10 +355,13 @@ defmodule SdmapUml.DataModel do
   defp last_member(class, path, members, index),
     do: walk(class, String.split(path, "."), members, index)
 
-  defp walk(class, [field], members, _index), do: members[{class, field}]
+  defp walk(class, [field], members, _index) do
+    at = members[class][field]
+    at && {class, at}
+  end
 
   defp walk(class, [field | rest], members, index) do
-    if Map.has_key?(members, {class, field}),
+    if members[class][field],
       do: walk(field_class(class, field, index), rest, members, index)
   end
 
@@ -368,36 +406,18 @@ defmodule SdmapUml.DataModel do
   # The tables, breadth first through foreign keys both ways.
   defp database(root, index) do
     refs = fn id ->
-      Enum.map(out_refs(id, index), &{&1, id}) ++
+      Enum.map(Map.get(index.refs, id, []), &{&1, id}) ++
         Enum.map(Map.get(index.referred_by, id, []), &{&1, &1})
     end
 
     {order, links, omitted} = reach(root.id, refs)
-    fks = Map.new(order, &{&1, fk_columns(&1, index)})
-
-    nodes =
-      for id <- order do
-        t = index.by_id[id]
-        own = own(t)
-        pk = MapSet.new(own["primary_key"] || [])
-        fk = fks[id] |> Map.values() |> List.flatten() |> MapSet.new()
-
-        %Node{
-          id: id,
-          name: SdmapSpec.Contract.shown_name(t),
-          element: id,
-          stereotype: "table",
-          members:
-            for(c <- List.wrap(own["columns"]), is_binary(c["name"]), do: column(c, pk, fk))
-        }
-      end
 
     # Edges point the way the walk found them (for the layout); `reverse`
     # says that the foreign key is at the other end.
     edges =
       for {parent, child, holder} <- links do
         target = if holder == parent, do: child, else: parent
-        role = fks[holder] |> Map.get(target, []) |> List.first()
+        role = index.fks[holder] |> Map.get(target, []) |> List.first()
 
         %{
           from: parent,
@@ -409,7 +429,22 @@ defmodule SdmapUml.DataModel do
         }
       end
 
+    nodes = Enum.map(order, &index.boxes[&1])
     %Structure{root: root.id, nodes: nodes, edges: edges, omitted: omitted}
+  end
+
+  defp table_box(table, fks) do
+    own = own(table)
+    pk = MapSet.new(own["primary_key"] || [])
+    fk = fks |> Map.values() |> List.flatten() |> MapSet.new()
+
+    %Node{
+      id: table.id,
+      name: Contract.shown_name(table),
+      element: table.id,
+      stereotype: "table",
+      members: for(c <- List.wrap(own["columns"]), is_binary(c["name"]), do: column(c, pk, fk))
+    }
   end
 
   # The kinds of nodes and relationships, breadth first. Edges point from
