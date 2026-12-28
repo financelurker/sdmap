@@ -77,9 +77,10 @@ Exit codes
   3   server status: the server does not run
 
 acquire, build, run, clean and open work on the maps they name, which sdmap ls
-lists, or on all with --all; query, diagram and server on the map of the project
-that holds the current directory. --config FILE takes a configuration file
-instead. Run sdmap help <command> for its usage and options.
+lists, or on all with --all; query and diagram ask all maps, or those of --map,
+wherever they run; server works on the map of the project that holds the current
+directory. --config FILE takes a configuration file instead. Run sdmap help
+<command> for its usage and options.
 ```
 
 `sdmap help COMMAND` or `sdmap COMMAND --help` prints the usage, description and
@@ -93,8 +94,9 @@ them. `acquire`, `build`, `run`, `clean` and `open` work on the maps they
 name, from any directory, or on all of them with `--all`; without names they
 do nothing, even in a project folder. With several maps, each gets a line
 `== NAME` on standard error, one after the other, and the exit code is the
-highest. `query`, `diagram` and `server` work on the project that holds the
-current directory. `--config FILE` takes a configuration file instead, for
+highest. `query` and `diagram` ask all maps, or only those of `--map NAME`
+(repeatable), wherever they run; `server` works on the project that holds
+the current directory. `--config FILE` takes a configuration file instead, for
 example in a pipeline; SDMap no longer looks for `sdmap.json` by itself. The
 format of a configuration is described in the specification's
 [configuration.md](../spec/docs/configuration.md).
@@ -222,6 +224,18 @@ never touched. It prints what it removed.
 coding agents that should not read a whole map. It reads the map **only
 from the map cache** and never analyzes: if `build` or `run` has not built
 the current snapshot yet, it fails at once with `[no_map]` (exit code 2).
+
+It asks every map, or only those named with `--map NAME` (repeatable),
+wherever it runs; a map that is not built yet is skipped and named on
+standard error. A list (`find`, `entries`, `views`, `complete`) gives the
+results of each map under a line with its name, indented, and `--limit`
+holds for each map; with one map the name line is left out. A question
+about one element (`show`, `links`, `chain`, `impact`, `path` and the
+others) is answered by the one map that has it, under its name; if several
+maps have it, the error names them (`[ambiguous_element]`): pick one with
+`--map`. `path` does not cross from one map into another yet: if its two
+elements lie in two maps, it says so (`[different_maps]`). `--config FILE`
+asks only the map of that file and does not go with `--map`.
 
 - `find TERM`: elements whose key or name contains `TERM`, ignoring case;
   exact matches first, then those that start with it, then the rest.
@@ -445,12 +459,15 @@ values longer than 200 characters are cut. `--format json` prints one
 canonical JSON document:
 
 ```json
-{"format": "sdmap-query/1", "map": "…", "sources": [{"id": "…", "snapshot": "…"}],
- "query": {…}, "results": […], "total": 120, "truncated": true}
+{"format": "sdmap-query/2",
+ "maps": [{"name": "shop", "title": "…", "sources": [{"id": "…", "snapshot": "…"}]}],
+ "query": {…}, "results": [{"map": "shop", …}], "total": 120, "truncated": true}
 ```
 
-Elements in it have the form of the map schema; `sources` says which
-snapshot the answer comes from. The same map and arguments give the same
+Elements in it have the form of the map schema; `maps` lists the maps that
+answered and, in `sources`, which snapshot each answer comes from; each
+result names its map. With several maps, `total` is the sum and
+`truncated` is true if any map's list was cut. The same map and arguments give the same
 bytes. See [`golden/sample-app.queries.txt`](test/golden/sample-app.queries.txt)
 for examples.
 
@@ -471,7 +488,9 @@ that serve it or listen on it (asynchronous for messages), also in another
 source of the map. Cross-cutting behaviour (filters, interceptors,
 transactions, aspects) is a frame round the calls it intercepts, from the
 outside in. An unknown entry lists the first ten entries of `query entries`. The
-same snapshot, configuration, entry and options give the same text.
+same snapshot, configuration, entry and options give the same text. Like
+`query`, it looks for `ENTRY` in all maps, or those of `--map`; the one map
+that has it draws the diagram, and standard error names that map.
 
 `--view NAME` picks the view, as for `query`; without it, the first view.
 In a view with abstractions (the default `augmented` of a map with Spring

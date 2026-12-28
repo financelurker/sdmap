@@ -10,6 +10,7 @@ defmodule SdmapCliProjectTest do
   alias SdmapCli.Dirs
 
   @fixture Path.expand("../../plugins/jar/test/fixtures/sample-app/sample-app.jar", __DIR__)
+  @orders Path.expand("../../examples/order-service/order-app.jar", __DIR__)
   @variables ~w(HOME XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_RUNTIME_DIR)
 
   @moduletag :tmp_dir
@@ -257,7 +258,7 @@ defmodule SdmapCliProjectTest do
     File.mkdir_p!(Path.join(dir, "a/b"))
     File.cd!(Path.join(dir, "a/b"))
 
-    assert {2, "", err} = run(["query", "find", "x"])
+    assert {2, "", err} = run(["server", "status"])
     assert err =~ "error: SDMap no longer reads sdmap.json by itself"
     assert err =~ "[not_added]"
   end
@@ -372,6 +373,152 @@ defmodule SdmapCliProjectTest do
     assert err =~ "error: the map has no output of type webmap"
   end
 
+  # The projects app (the sample app), orders (the order service), twin (the
+  # sample app again) and later (not built), each with a JSON output.
+  defp add_maps(dir) do
+    {home, root} = add_project(dir, %{"analyzers" => [%{"type" => "jar"}, %{"type" => "spring"}]})
+    config = Path.join(home, ".config/sdmap")
+    app = File.read!(Path.join(config, "projects/app.json"))
+
+    projects =
+      for {name, jar} <- [{"later", @fixture}, {"orders", @orders}, {"twin", @fixture}] do
+        folder = Path.join(dir, "src/" <> name)
+        File.mkdir_p!(folder)
+        File.cp!(jar, Path.join(folder, "app.jar"))
+        File.write!(Path.join(config, "projects/#{name}.json"), app)
+        %{"name" => name, "path" => folder}
+      end
+
+    File.write!(
+      Path.join(config, "config.json"),
+      JSON.encode!(%{
+        "config_version" => "0.1.0",
+        "projects" => [%{"name" => "app", "path" => root} | projects]
+      })
+    )
+
+    File.cd!(dir)
+    assert {0, _, _} = run(["run", "app", "orders", "twin"])
+    home
+  end
+
+  test "a query asks all maps, wherever it runs, and --map only some", %{tmp_dir: dir} do
+    add_maps(dir)
+
+    # A list: each map's results under its name, indented; --limit for each.
+    assert {0, out, err} = run(["query", "entries", "--limit", "1"])
+    assert err =~ "note: not built yet, skipped: later\n"
+
+    assert [
+             "app",
+             "  operation  http - GET /api/owners" <> _,
+             "  # 5 results, showing 1; raise --limit for more",
+             "orders",
+             "  " <> _,
+             "  # " <> _,
+             "twin",
+             "  operation  http - GET /api/owners" <> _,
+             "  # 5 results, showing 1; raise --limit for more"
+           ] = String.split(out, "\n", trim: true)
+
+    # One map: as before, without its name.
+    assert {0, one, ""} = run(["query", "entries", "--map", "app"])
+    assert one =~ ~r/\Aoperation  http - GET \/api\/owners/
+    assert {0, ^one, ""} = run(["query", "entries", "--map", "app", "--map", "app"])
+
+    # JSON: one document, each result with its map.
+    assert {0, json, _} = run(["query", "entries", "--format", "json", "--limit", "1"])
+
+    assert %{
+             "format" => "sdmap-query/2",
+             "maps" => [%{"name" => "app"}, %{"name" => "orders"}, %{"name" => "twin"}],
+             "results" => [%{"map" => "app"}, %{"map" => "orders"}, %{"map" => "twin"}],
+             "truncated" => true
+           } = JSON.decode!(json)
+
+    # An element of one map: that map answers, under its name.
+    assert {0, out, _} = run(["query", "show", "POST /orders", "--map", "orders", "--map", "app"])
+    assert ["orders", "  id " <> _ | _] = String.split(out, "\n", trim: true)
+
+    # In several maps: none is chosen.
+    assert {2, "", err} = run(["query", "show", "GET /api/ping"])
+
+    assert err =~
+             "error: GET /api/ping names elements in several maps: app, twin; " <>
+               "name one with --map [ambiguous_element]"
+
+    assert {0, "app\n" <> _, _} =
+             run(["query", "chain", "GET /api/ping", "--map", "app", "--map", "orders"])
+
+    # In none, or in two maps.
+    assert {2, "", err} = run(["query", "impact", "nope"])
+    assert err =~ "error: no element nope in any map [unknown_element]"
+
+    assert {2, "", err} =
+             run([
+               "query",
+               "path",
+               "GET /api/ping",
+               "POST /orders",
+               "--map",
+               "app",
+               "--map",
+               "orders"
+             ])
+
+    assert err =~
+             "error: GET /api/ping is in the map app and POST /orders in the map orders; " <>
+               "query path does not cross maps yet [different_maps]"
+
+    assert {2, "", err} =
+             run(["query", "path", "GET /api/ping", "nope", "--map", "app", "--map", "orders"])
+
+    assert err =~ "error: no element nope in any map [unknown_element]"
+
+    # --map and --config do not go together; an unknown map is named.
+    assert {2, "", err} = run(["query", "entries", "--map", "nope"])
+    assert err =~ "no map is called nope"
+    assert {2, "", err} = run(["query", "entries", "--map", "app", "--config", "x.json"])
+    assert err =~ "--config names the map itself; leave out --map"
+
+    # A diagram: from the one map that has the entry, which standard error names.
+    assert {0, mermaid, err} = run(["diagram", "sequence", "POST /orders"])
+    assert mermaid =~ ~r/\AsequenceDiagram\n/
+    assert err =~ "note: from the map orders\n"
+    assert {2, "", err} = run(["diagram", "sequence", "GET /api/ping"])
+    assert err =~ ~s(error: "GET /api/ping" is an entry of several maps: app, twin)
+
+    assert {2, "", err} = run(["diagram", "sequence", "nope"])
+    assert err =~ ~s(error: no entry point and no method "nope" in any map [unknown_element]\n)
+
+    # Completion: the references of all maps, each once.
+    assert {0, out, _} = run(["query", "complete", "OwnerAp"])
+    assert out == run(["query", "complete", "OwnerAp", "--map", "app"]) |> elem(1)
+
+    # Cut, with one map that has any: its number.
+    assert {0, out, _} =
+             run([
+               "query",
+               "complete",
+               "OwnerAp",
+               "--limit",
+               "2",
+               "--map",
+               "app",
+               "--map",
+               "orders"
+             ])
+
+    assert out ==
+             "OwnerApi\nOwnerApi.archive()\n# 4 results, showing 2; common prefix:\tOwnerApi\n"
+
+    # Cut: two maps may share a reference, so their sum is only a bound.
+    assert {0, out, _} = run(["query", "complete", "OwnerAp", "--limit", "2"])
+
+    assert out ==
+             "OwnerApi\nOwnerApi.archive()\n# up to 8 results, showing 2; common prefix:\tOwnerApi\n"
+  end
+
   defp with_home(home, fun) do
     previous = System.get_env("HOME")
     System.put_env("HOME", home)
@@ -388,9 +535,13 @@ defmodule SdmapCliProjectTest do
     System.put_env("HOME", Path.join(dir, "home"))
     File.cd!(dir)
 
-    assert {2, "", err} = run(["query", "find", "x"])
+    assert {2, "", err} = run(["server", "status"])
     assert err =~ "error: no project of SDMap holds this folder"
     assert err =~ "[no_project]"
+
+    # A query asks all maps, wherever it runs; there are none.
+    assert {2, "", err} = run(["query", "find", "x"])
+    assert err =~ "error: no maps yet; sdmap add makes a folder a project of SDMap [no_map]"
   end
 
   test "a configuration among the projects needs its folder", %{tmp_dir: dir} do

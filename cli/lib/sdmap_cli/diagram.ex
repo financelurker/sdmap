@@ -36,7 +36,7 @@ defmodule SdmapCli.Diagram do
 
   alias SdmapCli.Diagram.Abstract
   alias SdmapCore.Query
-  alias SdmapCore.Query.{Dispatched, Index}
+  alias SdmapCore.Query.{Dispatched, Index, Maps}
   alias SdmapSdk.Element
   alias SdmapUml.{Mermaid, Sequence, Signature, Structure}
 
@@ -104,6 +104,75 @@ defmodule SdmapCli.Diagram do
 
   def run(kind, entry, opts, plugins), do: run_diagram(kind, entry, opts, plugins)
 
+  @doc """
+  Draws the diagram from the one of several maps, `[{name, configuration}]`
+  sorted by name, that has its entry: each map is asked as `run/4` asks
+  one (see `SdmapCore.Query.Maps`). Standard error names the map. If
+  several maps have the entry, or none, nothing is drawn and the error
+  says so; a map that is not built is skipped and named.
+  """
+  @spec run_maps(String.t(), String.t(), keyword(), [{String.t(), Path.t()}], [module()]) ::
+          {non_neg_integer(), iodata(), iodata()}
+  def run_maps(kind, entry, opts, targets, plugins) do
+    outcomes =
+      for {name, path} <- targets,
+          do: {name, outcome(run(kind, entry, Keyword.put(opts, :config, path), plugins))}
+
+    skipped = for {name, :skipped} <- outcomes, do: name
+
+    note =
+      if skipped == [],
+        do: [],
+        else: ["note: not built yet, skipped: ", Enum.join(skipped, ", "), "\n"]
+
+    case Maps.pick(outcomes) do
+      {:ok, name, {code, out, err}} ->
+        {code, out, [note, "note: from the map ", name, "\n", prefixed(name, err)]}
+
+      {:error, {:several, names}} ->
+        {2, [],
+         [
+           note,
+           "error: #{inspect(entry)} is an entry of several maps: ",
+           Enum.join(names, ", "),
+           "; name one with --map [ambiguous_element]\n"
+         ]}
+
+      _none when length(skipped) == length(outcomes) ->
+        {2, [],
+         "error: no map is built yet; sdmap run MAP builds one (sdmap ls lists them) [no_map]\n"}
+
+      {:error, {name, {:failed, err}}} ->
+        {2, [], [note, prefixed(name, err)]}
+
+      {:error, :not_found} ->
+        {2, [],
+         [
+           note,
+           "error: #{not_in(kind, opts)} #{inspect(entry)} in any map [unknown_element]\n"
+         ]}
+    end
+  end
+
+  defp not_in("sequence", _opts), do: "no entry point and no method"
+
+  defp not_in("structure", opts),
+    do: if(opts[:similar], do: "no element", else: "no method, class or data type")
+
+  defp prefixed(name, err),
+    do: for(line <- String.split(err, "\n", trim: true), do: [name, ": ", line, "\n"])
+
+  defp outcome({code, out, err}) do
+    err = IO.iodata_to_binary(err)
+
+    cond do
+      code < 2 -> {:ok, {code, out, err}}
+      err =~ "[no_map]" or err =~ "[missing_snapshot]" -> :skipped
+      err =~ "[unknown_element]" -> {:error, {:not_found, err}}
+      true -> {:error, {:failed, err}}
+    end
+  end
+
   defp run_diagram(kind, entry, opts, plugins) do
     direct = fn -> execute(kind, entry, opts, direct(plugins, opts)) end
 
@@ -145,7 +214,8 @@ defmodule SdmapCli.Diagram do
              [diagnostics, "error: #{inspect(entry)} is no class, table or message of the map\n"]}
 
       {:error, {:not_found, _}} ->
-        {2, [], [diagnostics, "error: no element #{inspect(entry)} in the map\n"]}
+        {2, [],
+         [diagnostics, "error: no element #{inspect(entry)} in the map [unknown_element]\n"]}
 
       {:error, {:ambiguous, _, candidates}} ->
         names = Enum.map_join(candidates, "", &"  #{&1.type} #{SdmapCli.Query.text(&1.key)}\n")
@@ -823,7 +893,7 @@ defmodule SdmapCli.Diagram do
         message =
           case found.starts.(entry) do
             {:error, message} -> message
-            {:ok, _} -> "no element #{inspect(ref)} in the map"
+            {:ok, _} -> "no element #{inspect(ref)} in the map [unknown_element]"
           end
 
         {2, [], [diagnostics, stale, "error: ", message, "\n"]}
@@ -855,7 +925,7 @@ defmodule SdmapCli.Diagram do
          [
            diagnostics,
            stale,
-           "error: no method, class or data type #{inspect(entry)} in the map\n"
+           "error: no method, class or data type #{inspect(entry)} in the map [unknown_element]\n"
          ]}
 
       [element] ->
@@ -945,10 +1015,10 @@ defmodule SdmapCli.Diagram do
         do: "\n  … #{total - length(names)} more; sdmap query entries lists them",
         else: ""
 
-    "no entry point and no method #{inspect(query)} in the map" <>
+    "no entry point and no method #{inspect(query)} in the map [unknown_element]" <>
       if(total == 0,
         do: "; the map has no entry points",
-        else: "; entry points:\n" <> shown <> more
+        else: "\nentry points:\n" <> shown <> more
       )
   end
 end

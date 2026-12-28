@@ -58,6 +58,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap query` and `sdmap diagram` ask all maps, wherever they run, or only
+  those of `--map NAME` (repeatable). A list gives each map's results under
+  a line with its name, indented (none with one map), and `--limit` holds
+  for each map; a question about one element is answered by the one map
+  that has it, and an element in several maps is an error that names them.
+  A map that is not built yet is skipped and named. `--config FILE` still
+  asks only the map of that file. The Bash completion completes `--map`
+  and asks the maps a command names for views and elements.
+- `--format json` of `sdmap query` is `sdmap-query/2`: `maps` lists each
+  answering map with its name, title and sources instead of `map` and
+  `sources`, and each result names its map.
+- `sdmap diagram` ends the error for an unknown entry, method or structure
+  with `[unknown_element]`, as `sdmap query` does; the entry points it lists
+  follow on their own line.
 - The text of `sdmap query` lists (`find`, `show`, `links`, `entries`,
   `chain`, `aspects`, `views`, `similar`, `family`) is aligned in columns,
   separated by at least two spaces instead of tabs; a cell longer than 48

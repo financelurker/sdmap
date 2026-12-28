@@ -46,10 +46,10 @@ _SDMAP_INIT_OPTIONS="--engine --help"
 _SDMAP_ADD_OPTIONS="--name --source --help"
 
 # The options of diagram sequence and structure.
-_SDMAP_DIAGRAM_OPTIONS="--config --verbose --no-cache --depth --view --structures --similar --help"
+_SDMAP_DIAGRAM_OPTIONS="--map --config --verbose --no-cache --depth --view --structures --similar --help"
 
 # The options of query (each subcommand takes a part of them).
-_SDMAP_QUERY_OPTIONS="--config --format --view --limit --type --technology --exported --direction --depth --color --details --help"
+_SDMAP_QUERY_OPTIONS="--map --config --format --view --limit --type --technology --exported --direction --depth --color --details --help"
 
 # The options of diagnose map.
 _SDMAP_SERVER_OPTIONS="--config --idle-timeout --max-memory --help"
@@ -64,23 +64,33 @@ _SDMAP_DIAGNOSE_OPTIONS="--config --output --seed --steps --slowdown --browser -
 # sdmap query views gives them.
 # Only lines that are view names count.
 _sdmap_views() {
-  local config="" k names
+  local config="" k names="" name path
+  local -a args=(query views)
   for ((k = 1; k < COMP_CWORD; k++)); do
-    if [ "${COMP_WORDS[k]}" = --config ]; then config="${COMP_WORDS[k + 1]}"; fi
+    case "${COMP_WORDS[k]}" in
+      --config) config="${COMP_WORDS[k + 1]}" ;;
+      --map) args+=(--map "${COMP_WORDS[k + 1]}") ;;
+    esac
   done
   config="${config/#\~/$HOME}"
-  local file=""
   if [ -n "$config" ]; then
-    file="$(dirname -- "$config")/sdmap/cache/views.txt"
-  elif _sdmap_project; then
-    file="$_SDMAP_CACHE/$_SDMAP_NAME/views.txt"
+    if [ -f "$(dirname -- "$config")/sdmap/cache/views.txt" ]; then
+      names="$(head -c 65536 -- "$(dirname -- "$config")/sdmap/cache/views.txt")"
+    fi
+    args=(query views --config "$config")
+  elif _sdmap_dirs; then
+    # The views of all maps the query asks, each once.
+    while IFS=$'\t' read -r name path; do
+      if [ -f "$_SDMAP_CACHE/$name/views.txt" ]; then
+        names+="$(head -c 65536 -- "$_SDMAP_CACHE/$name/views.txt")"$'\n'
+      fi
+    done < <(_sdmap_query_maps "${COMP_WORDS[@]:1:COMP_CWORD-1}")
   fi
-  if [ -f "$file" ]; then
-    names="$(head -c 65536 -- "$file")"
-  else
-    names="$(sdmap query views ${config:+--config "$config"} </dev/null 2>/dev/null | cut -d ' ' -f1)"
+  if [ -z "$names" ]; then
+    # With several maps, the views are indented under the name of each.
+    names="$(sdmap "${args[@]}" </dev/null 2>/dev/null | awk '/^  /{i = i $1 "\n"; next} {t = t $1 "\n"} END {printf "%s", (i != "" ? i : t)}')"
   fi
-  printf '%s\n' "$names" | grep -E '^[a-z][a-z0-9_-]{0,63}$'
+  printf '%s\n' "$names" | grep -E '^[a-z][a-z0-9_-]{0,63}$' | sort -u
 }
 
 # Sets the variable $1 to the folder sdmap in $2 if it is an absolute path,
@@ -134,6 +144,27 @@ _sdmap_projects() {
   grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]*"[[:space:]]*,[[:space:]]*"path"[[:space:]]*:[[:space:]]*"[^"]*"' \
     "$_SDMAP_CONFIG/config.json" |
     sed 's/^"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*"path"[[:space:]]*:[[:space:]]*"\([^"]*\)"$/\1\t\2/'
+}
+
+# Prints the maps that query or diagram (the command line $@) asks, one per
+# line as name, a tab and its folder: those that --map names, else all.
+# Names that name no map are left to sdmap, which reports them.
+_sdmap_query_maps() {
+  local arg name path next=""
+  local -A named=()
+  for arg in "$@"; do
+    if [ -n "$next" ]; then named["$arg"]=1; next=""; continue; fi
+    case "$arg" in
+      --map) next=1 ;;
+      --map=*) named["${arg#*=}"]=1 ;;
+    esac
+  done
+  _sdmap_dirs || return 0
+  while IFS=$'\t' read -r name path; do
+    if [ "${#named[@]}" -eq 0 ] || [ -n "${named[$name]:-}" ]; then
+      printf '%s\t%s\n' "$name" "$path"
+    fi
+  done < <(_sdmap_projects)
 }
 
 # Finds the project that a command run here works on, as SdmapCli.Project
@@ -213,7 +244,7 @@ _sdmap_served() {
 }
 
 # The options that take a value, of any command.
-_SDMAP_VALUE_OPTIONS=" --config --depth --output --seed --steps --slowdown --browser --format --view --limit --type --technology --direction --color --idle-timeout --max-memory "
+_SDMAP_VALUE_OPTIONS=" --map --config --depth --output --seed --steps --slowdown --browser --format --view --limit --type --technology --direction --color --idle-timeout --max-memory "
 
 # Splits $1, the command line up to the cursor, into words as the shell
 # would: _SDMAP_WORDS gets them without quotes and escapes, _SDMAP_RAW as
@@ -282,12 +313,17 @@ _sdmap_hint() {
 # the function of sdmap.sh, which starts a container for it (or the release,
 # with SDMAP_ENGINE=native).
 _sdmap_references() {
-  local word="$1" config="$2" view="$3" out="" code=125 last common
-  local -a args=(query complete "$word") lines=()
+  local word="$1" config="$2" view="$3" out="" code=125 last common name path
+  shift 3
+  local -a args=(query complete "$word") lines=() maps=() roots=()
   if [ -n "$view" ]; then args+=(--view "$view"); fi
+  for name in "$@"; do maps+=(--map "$name"); done
+  args+=("${maps[@]}")
   if [ -z "$config" ]; then
-    if _sdmap_project; then
-      out="$(_sdmap_served "$_SDMAP_ROOT" "${args[@]}" 2>/dev/null)"
+    # The server of a map answers when the question asks only that map.
+    while IFS=$'\t' read -r name path; do roots+=("$path"); done < <(_sdmap_query_maps "${maps[@]}")
+    if [ "${#roots[@]}" -eq 1 ]; then
+      out="$(_sdmap_served "${roots[0]}" "${args[@]}" 2>/dev/null)"
       code=$?
     fi
   fi
@@ -349,6 +385,7 @@ _sdmap_complete_element() {
     _SDMAP_QUOTE=""
   fi
   local n=${#_SDMAP_WORDS[@]} k word config="" view=""
+  local -a maps=()
   local -a positional=()
   for ((k = 1; k < n - 1; k++)); do
     word="${_SDMAP_WORDS[k]}"
@@ -356,6 +393,7 @@ _sdmap_complete_element() {
       case "$word" in
         --config) config="${_SDMAP_WORDS[k + 1]}" ;;
         --view) view="${_SDMAP_WORDS[k + 1]}" ;;
+        --map) maps+=("${_SDMAP_WORDS[k + 1]}") ;;
       esac
       k=$((k + 1))
     elif [[ "$word" != -* ]]; then
@@ -372,7 +410,7 @@ _sdmap_complete_element() {
     "query path") [ "${#positional[@]}" -le 3 ] || return 1 ;;
     *) return 1 ;;
   esac
-  _sdmap_references "${_SDMAP_WORDS[n - 1]}" "$config" "$view"
+  _sdmap_references "${_SDMAP_WORDS[n - 1]}" "$config" "$view" "${maps[@]}"
 }
 
 # Prints the names of the maps (the projects of SDMap) that the words from
@@ -405,7 +443,7 @@ _sdmap_complete() {
   # value of --config.
   for ((i = 1; i < COMP_CWORD; i++)); do
     case "${COMP_WORDS[i]}" in
-      --config | --depth | --output | --seed | --steps | --slowdown | --browser | --format | --view | --limit | --type | --technology | --direction | --color | --idle-timeout | --max-memory) i=$((i + 1)) ;;
+      --map | --config | --depth | --output | --seed | --steps | --slowdown | --browser | --format | --view | --limit | --type | --technology | --direction | --color | --idle-timeout | --max-memory) i=$((i + 1)) ;;
       -*) ;;
       *) command="${COMP_WORDS[i]}"; break ;;
     esac
@@ -415,6 +453,8 @@ _sdmap_complete() {
     # Configuration files, and folders to descend into.
     compopt -o filenames 2>/dev/null
     mapfile -t COMPREPLY < <(compgen -f -X '!*.json' -- "$cur"; compgen -d -- "$cur")
+  elif [ "$prev" = --map ]; then
+    mapfile -t COMPREPLY < <(compgen -W "$(_sdmap_dirs && _sdmap_projects | cut -f1)" -- "$cur")
   elif [ "$prev" = --browser ]; then
     compopt -o filenames 2>/dev/null
     mapfile -t COMPREPLY < <(compgen -f -- "$cur")
@@ -490,7 +530,7 @@ _sdmap_complete() {
     # The kind of diagram, once; then the entry, which is not completed.
     for ((j = i + 1; j < COMP_CWORD; j++)); do
       case "${COMP_WORDS[j]}" in
-        --config | --depth | --view) j=$((j + 1)) ;;
+        --map | --config | --depth | --view) j=$((j + 1)) ;;
         -*) ;;
         *) return ;;
       esac
@@ -500,7 +540,7 @@ _sdmap_complete() {
     # The subcommand, once; then its argument, which is not completed.
     for ((j = i + 1; j < COMP_CWORD; j++)); do
       case "${COMP_WORDS[j]}" in
-        --config | --format | --view | --limit | --type | --technology | --direction | --depth | --color) j=$((j + 1)) ;;
+        --map | --config | --format | --view | --limit | --type | --technology | --direction | --depth | --color) j=$((j + 1)) ;;
         -*) ;;
         *) return ;;
       esac

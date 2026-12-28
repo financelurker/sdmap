@@ -34,6 +34,9 @@ defmodule SdmapCli.Help do
   @gap 3
 
   @config {"--config FILE", "Configuration file (default: that of the project here)"}
+  @map_option {"--map NAME",
+               "Ask only this map (repeatable; default: all maps, wherever you are)"}
+  @one_config {"--config FILE", "A configuration file instead of the maps"}
   @maps_about "Without names or `--all`, it does nothing; `sdmap ls` lists the maps. " <>
                 "With several, it works on one after the other, in the order given (with " <>
                 "`--all` by name); the exit code is the highest."
@@ -202,7 +205,12 @@ defmodule SdmapCli.Help do
           "that `build` and `run` fill. It never analyzes: without a cached map it fails " <>
           "at once with exit code 2.",
         "`ELEMENT` is an id, a unique id prefix of at least 8 digits, `TYPE:KEY`, " <>
-          "`TYPE:NAME`, a key or a name."
+          "`TYPE:NAME`, a key or a name.",
+        "It asks all maps (`sdmap ls` lists them), wherever it runs; `--map` names those " <>
+          "to ask. With several maps, a list shows the results of each under its name, and " <>
+          "`--limit` holds for each; a question about an element is answered by the one map " <>
+          "that has it, and fails if several have it. A question does not follow a flow into " <>
+          "another map yet. Maps that are not built are skipped."
       ],
       table:
         {"Queries",
@@ -275,11 +283,13 @@ defmodule SdmapCli.Help do
         {"--format text|json",
          "`text`: one line per element, in aligned columns; `json`: one canonical JSON " <>
            "document (default: text)"},
-        @config,
+        @map_option,
+        @one_config,
         @help
       ],
       examples: [
         "sdmap query find Owner --type unit",
+        "sdmap query entries --map shop",
         "sdmap query find welcome --view code",
         "sdmap query links 'GET /owners/{id}' --direction out --depth 2",
         "sdmap query entries --format json",
@@ -299,7 +309,9 @@ defmodule SdmapCli.Help do
       usage: ["sdmap diagram sequence ENTRY [options]", "sdmap diagram structure ENTRY [options]"],
       about: [
         "Builds the map from the snapshot like `build`, offline, but writes no outputs: " <>
-          "it prints a Mermaid diagram to standard output.",
+          "it prints a Mermaid diagram to standard output. It looks for `ENTRY` in all maps, " <>
+          "or in those of `--map`; the one map that has it draws the diagram, and standard " <>
+          "error names it.",
         "`sequence`: the sequence diagram of one entry point. `ENTRY` is the name, key or id " <>
           "of an entry element (such as an endpoint or a scheduled job) or the key or id of a " <>
           "method. If an entry element is served by several methods, their diagrams follow " <>
@@ -331,7 +343,8 @@ defmodule SdmapCli.Help do
         {"--similar",
          "Compare the structure with those that hold the same data, as a Markdown table " <>
            "(structure only)"},
-        @config,
+        @map_option,
+        @one_config,
         @verbose,
         @no_cache,
         @help
@@ -580,9 +593,10 @@ defmodule SdmapCli.Help do
       [[]] ++
       paragraph(
         "acquire, build, run, clean and open work on the maps they name, which " <>
-          "`sdmap ls` lists, or on all with `--all`; query, diagram and server on the map " <>
-          "of the project that holds the current directory. `--config FILE` takes a " <>
-          "configuration file instead. Run `sdmap help <command>` for its usage and options.",
+          "`sdmap ls` lists, or on all with `--all`; query and diagram ask all maps, or " <>
+          "those of `--map`, wherever they run; server works on the map of the project " <>
+          "that holds the current directory. `--config FILE` takes a configuration file " <>
+          "instead. Run `sdmap help <command>` for its usage and options.",
         width
       )
   end

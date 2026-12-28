@@ -113,8 +113,16 @@ sdmap() {
   local -a roots=()
   config="$(_sdmap_config_option "$@")"
   dir=""
+  local name
   case "${1:-}" in
-    query | diagram | server | diagnose) if [ -z "$config" ] && _sdmap_project; then dir="$_SDMAP_ROOT"; fi ;;
+    server | diagnose) if [ -z "$config" ] && _sdmap_project; then dir="$_SDMAP_ROOT"; fi ;;
+    query | diagram)
+      # All maps, or those of --map; the server of one map may answer.
+      if [ -z "$config" ]; then
+        while IFS=$'\t' read -r name root; do roots+=("$root"); done < <(_sdmap_query_maps "$@")
+        if [ "${#roots[@]}" -eq 1 ]; then dir="${roots[0]}"; fi
+      fi
+      ;;
   esac
   # With SELinux enforcing, the container may read a folder only once it is
   # relabeled.
@@ -124,6 +132,8 @@ sdmap() {
     # The folders of the maps the command works on.
     if [ -n "$config" ]; then
       roots=("$(dirname -- "$config")")
+    elif [ "${#roots[@]}" -gt 0 ]; then
+      :
     elif [ -n "$dir" ]; then
       roots=("$dir")
     else

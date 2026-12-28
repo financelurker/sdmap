@@ -1426,7 +1426,8 @@ defmodule SdmapCliTest do
     # The first entries as `query entries` lists them, from the index and
     # from the map alike.
     assert err =~
-             "error: no entry point and no method \"nope\" in the map; entry points:\n" <>
+             "error: no entry point and no method \"nope\" in the map [unknown_element]\n" <>
+               "entry points:\n" <>
                "  GET /api/owners\n  GET /api/ping\n  GET /owners/{id}\n" <>
                "  POST /api/owners/archive\n  CleanupJob.run\n"
 
@@ -1462,7 +1463,7 @@ defmodule SdmapCliTest do
     assert {0, owner, ""} = run(["diagram", "structure", "Owner", "--config", config])
     assert owner =~ ~s(classDiagram\n  direction TB\n  class s0["Owner"] {\n    <<record>>\n)
 
-    assert {2, "", "error: no method, class or data type \"nope\" in the map\n"} =
+    assert {2, "", "error: no method, class or data type \"nope\" in the map [unknown_element]\n"} =
              run(["diagram", "structure", "nope", "--config", config])
 
     assert {2, "", err} =
@@ -1872,7 +1873,7 @@ defmodule SdmapCliTest do
   # The shell function finds the server of a project of SDMap; this one,
   # of a configuration file, has its state file in its map cache.
   @state_here ~S|_sdmap_state_file() { printf '%s\n' "$1/sdmap/cache/server.state"; }|
-  @project_here ~S|_sdmap_project() { _SDMAP_ROOT="$PWD"; _SDMAP_NAME=app; }|
+  @project_here ~S|_sdmap_query_maps() { printf 'app\t%s\n' "$PWD"; }|
 
   defp shell_served(dir, args) do
     err = Path.join(dir, "shell.err")

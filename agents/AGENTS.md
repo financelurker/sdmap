@@ -8,8 +8,9 @@ project that SDMap maps (added with `sdmap add`).
 
 ## Software Documentation Map (SDMap)
 
-This project has an SDMap map of its built artifact; `sdmap` commands work
-on it from any folder of the project.
+This project has an SDMap map of its built artifact; `sdmap query` and
+`sdmap diagram` ask it, and the other maps that SDMap knows, from any
+folder (`--map NAME` asks only that map, as `sdmap ls` names it).
 Use it before reading or grepping many files to answer questions about
 structure: entry points, who calls what, which beans and classes are
 involved.

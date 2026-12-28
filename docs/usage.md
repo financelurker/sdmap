@@ -97,7 +97,7 @@ even in the project folder.
 | `sdmap build MAP...` | Builds the map and its outputs from the snapshot, offline |
 | `sdmap run MAP...` | `acquire`, then `build` |
 | `sdmap open MAP` | Opens the web map in the browser (`--print` prints its path) |
-| `sdmap query` | Answers questions about the built map of the project here ([below](#query-the-map)) |
+| `sdmap query` | Answers questions about the built maps, from any directory ([below](#query-the-map)) |
 | `sdmap server` | Keeps the map in memory, so that queries answer at once ([below](#query-the-map)) |
 | `sdmap clean MAP...` | Removes the outputs, the cache and the snapshot ([below](#clean-up)) |
 
@@ -268,11 +268,13 @@ published.
 
 ## Query the map
 
-`sdmap query` answers small questions about the built map from the cache, for
-example for coding agents:
+`sdmap query` answers small questions about the built maps from the cache, for
+example for coding agents. It asks all maps, or only those named with
+`--map`, wherever it runs:
 
 ```sh
 sdmap query entries
+sdmap query entries --map shop
 sdmap query entries --technology java
 sdmap query find Owner
 sdmap query links "GET /owners/{id}" --direction in --depth 2
