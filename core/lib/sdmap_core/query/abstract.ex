@@ -49,7 +49,10 @@ defmodule SdmapCore.Query.Abstract do
   at a contract (`SdmapReach.ends?/2`), `element` an element by id, and
   `owner` the element that shows an element in the view (a bean for the
   methods of its class), and `label` the text that names a method in
-  `after` and `calls` (its name, or for example its signature). Everything is sorted by the order of the code,
+  `after` and `calls` (its name, or for example its signature). `number`
+  names an element by id in the marks of `leads?`, which tells whether code
+  leads to a contract (`SdmapCore.Query.Ways.leads?/3`), so that the control
+  flow of code that does not is never read. Everything is sorted by the order of the code,
   then by key and id, so the result does not depend on the order of the
   map.
   """
@@ -59,7 +62,6 @@ defmodule SdmapCore.Query.Abstract do
   alias SdmapSdk.{Element, Link}
 
   @max_after 5
-  @max_methods 400
   @whole_method ["reads", "writes", "requires"]
 
   @typedoc """
@@ -68,14 +70,16 @@ defmodule SdmapCore.Query.Abstract do
   the steps for a chain in an application, and `behind` the application
   at the code a link leads to from a contract (`SdmapReach.behind/4`).
   """
-  @type map_access :: %{
+  @type map_access(marks) :: %{
           next: (Element.t(), SdmapReach.home() -> [{Link.t(), Element.t(), boolean()}]),
           home: SdmapReach.home(),
           behind: (Link.t(), SdmapReach.home() -> SdmapReach.home()),
           element: (String.t() -> Element.t() | nil),
           owner: (String.t() -> Element.t() | nil),
           label: (Element.t() -> String.t()),
-          ends?: (Element.t() -> boolean())
+          ends?: (Element.t() -> boolean()),
+          number: (String.t() -> term()),
+          leads?: (term(), marks -> {boolean(), marks})
         }
 
   @doc """
@@ -84,7 +88,7 @@ defmodule SdmapCore.Query.Abstract do
   element that shows the step's element in the view), `condition`,
   `after`, `then`, `while`, `end` and `calls` in addition.
   """
-  @spec chain(Element.t(), map_access(), pos_integer()) :: [map()]
+  @spec chain(Element.t(), map_access(map()), pos_integer()) :: [map()]
   def chain(start, access, max) do
     state = {MapSet.new([{access.home, start.id}]), %{}}
 
@@ -385,7 +389,11 @@ defmodule SdmapCore.Query.Abstract do
     walk = &top_step(&1, &2, {method, code}, access)
 
     {uses, internal, _visited, known} =
-      Enum.reduce(code.steps, {[], [], MapSet.new([method.id]), known}, &in_place(&1, &2, walk))
+      Enum.reduce(
+        code.steps,
+        {[], [], %{access.number.(method.id) => :seen}, known},
+        &in_place(&1, &2, walk)
+      )
 
     {Enum.reverse(uses), internal |> Enum.reverse() |> Enum.uniq(), known}
   end
@@ -471,10 +479,9 @@ defmodule SdmapCore.Query.Abstract do
     else
       {key, nodes} = nodes(link, place, target, code, access)
       pos = first(nodes)
-      visited = {MapSet.put(visited, target.id), known}
       condition = Flow.condition(code.flow, nodes)
       place = %{method: method, nodes: nodes, condition: condition}
-      {below, {visited, known}} = walk(target, condition, access, visited)
+      {below, {visited, known}} = walk(target, condition, access, {visited, known})
       open = async? or Concurrent.starts?(code.parallel, key)
 
       below =
@@ -547,8 +554,18 @@ defmodule SdmapCore.Query.Abstract do
   # to it (`pos`), and whether that is behind the place where the code
   # goes on to what it intercepts (`behind`), and whether the method may
   # end before it does (`open`).
-  # `visited` has the methods visited, and what was read of them.
+  # `visited` has the methods visited, and what was read of them. A method that
+  # leads to no contract by way of others than these is not read.
   defp walk(method, prefix, access, {visited, known}) do
+    n = access.number.(method.id)
+
+    case access.leads?.(n, visited) do
+      {true, visited} -> read_on(method, prefix, access, {Map.put(visited, n, :seen), known})
+      {false, visited} -> {[], {visited, known}}
+    end
+  end
+
+  defp read_on(method, prefix, access, {visited, known}) do
     {code, known} = read(method, access, known)
     walk = &walk_step(&1, &2, {method, code, prefix}, access)
     {uses, visited} = Enum.reduce(code.steps, {[], {visited, known}}, &in_place(&1, &2, walk))
@@ -562,13 +579,13 @@ defmodule SdmapCore.Query.Abstract do
   defp behind?(pos, proceeds), do: is_integer(pos) and proceeds != nil and pos > proceeds
 
   defp walk_step({link, target, {place, async?}}, {acc, state}, {method, code, prefix}, access) do
-    {visited, known} = state
+    {visited, _known} = state
 
     cond do
       contract?(target) ->
         {[method |> direct_use(code, link, target, prefix) |> waited(code) | acc], state}
 
-      MapSet.member?(visited, target.id) or MapSet.size(visited) > @max_methods ->
+      visited[access.number.(target.id)] == :seen ->
         {acc, state}
 
       true ->
@@ -576,7 +593,7 @@ defmodule SdmapCore.Query.Abstract do
         condition = Flow.condition(code.flow, nodes)
         place = %{method: method, nodes: nodes, condition: condition}
         inner = combine(prefix, condition)
-        {below, state} = walk(target, inner, access, {MapSet.put(visited, target.id), known})
+        {below, state} = walk(target, inner, access, state)
         pos = first(nodes)
         open = async? or Concurrent.starts?(code.parallel, key)
         waited = Concurrent.ends(code.parallel, pos) != nil

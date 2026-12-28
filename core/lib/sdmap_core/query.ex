@@ -21,7 +21,7 @@ defmodule SdmapCore.Query do
   example); the candidates are returned.
   """
 
-  alias SdmapCore.Query.{Abstract, Aspects, Chain, Impact, Index, Information, Scan, Steps}
+  alias SdmapCore.Query.{Abstract, Aspects, Chain, Impact, Index, Information, Scan, Steps, Ways}
   alias SdmapReach, as: Reach
   alias SdmapSdk.{Element, Link}
 
@@ -365,7 +365,9 @@ defmodule SdmapCore.Query do
               element: &Index.element(index, &1),
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
-              ends?: &Reach.ends?(&1, Steps.reach(index))
+              ends?: &Reach.ends?(&1, Steps.reach(index)),
+              number: &Index.number(index, &1),
+              leads?: &Ways.leads?(index, &1, &2)
             }
 
             Abstract.chain(start, access, max)
