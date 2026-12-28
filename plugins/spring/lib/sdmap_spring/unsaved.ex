@@ -39,6 +39,7 @@ defmodule SdmapSpring.Unsaved do
   alias SdmapJavaFlow.{Changes, Classes, Types}
   alias SdmapReach.CalleesFirst
   alias SdmapSdk.{Aspect, ControlFlow, Element, Link}
+  alias SdmapSdk.Aspect.Index
   alias SdmapSpring.{Data, Java, Lifecycle}
 
   @managers ~w(jakarta.persistence.EntityManager javax.persistence.EntityManager
@@ -250,13 +251,16 @@ defmodule SdmapSpring.Unsaved do
 
   ## Transactions
 
-  # The settings of the transactional methods by their ids.
+  # The settings of the transactional methods by their ids: a link to a class
+  # stands for its methods.
   defp settings(java, aspects) do
     from = Aspect.id(java.artifact, "spring", "transaction")
+    index = Index.new(java.by_id, [])
 
-    for %Link{type: "intercepts", from: ^from, to: to, attributes: a} <- aspects,
+    for %Link{type: "intercepts", from: ^from} = link <- aspects,
+        id <- Index.places(index, link),
         into: %{},
-        do: {to, a["transaction"] || %{}}
+        do: {id, link.attributes["transaction"] || %{}}
   end
 
   defp own_transaction?(nil), do: false
