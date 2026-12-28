@@ -54,6 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The layout of a wide diagram takes less time, with the same result: a line
+  to a box no longer looks at every box of its row (`SdmapUml.Layout.Shelves`),
+  and a packed box no longer at all of the free room (`SdmapUml.Layout.Skyline`).
 - A request with `synchronous: false` is an open arrow, beside what the method
   does until it waits for the answer.
 - `SdmapUml.Requests.place/2` joins the calls of a fluent chain to the one

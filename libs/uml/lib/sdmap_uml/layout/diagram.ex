@@ -49,6 +49,8 @@ defmodule SdmapUml.Layout.Diagram do
   function of its input.
   """
 
+  alias SdmapUml.Layout.Skyline
+
   @sweeps 4
   @placement_rounds 2
   @dummy_width 20
@@ -142,8 +144,6 @@ defmodule SdmapUml.Layout.Diagram do
 
   ## Packed boxes
 
-  # The skyline is the lower edge of the free room: segments {x, width,
-  # top}, left to right, together as wide as the diagram.
   defp pack(boxes, gap) do
     area = boxes |> Enum.map(fn {_, w, h} -> (w + gap) * (h + gap) end) |> Enum.sum()
     widest = boxes |> Enum.map(fn {_, w, _} -> w end) |> Enum.max()
@@ -152,7 +152,7 @@ defmodule SdmapUml.Layout.Diagram do
       [{1, 1}, {4, 3}, {3, 2}, {2, 1}, {5, 2}]
       |> Enum.map(fn {n, d} -> max(widest, isqrt(div(area * n, d))) end)
       |> Enum.uniq()
-      |> Enum.map(&skyline(boxes, &1, gap))
+      |> Enum.map(&packed_in(boxes, &1, gap))
 
     least = candidates |> Enum.map(fn {_, w, h} -> w * h end) |> Enum.min()
 
@@ -164,15 +164,8 @@ defmodule SdmapUml.Layout.Diagram do
     %{positions: Map.new(placed), paths: [], width: w, height: h, grid: true}
   end
 
-  defp skyline(boxes, width, gap) do
-    {placed, _sky} =
-      Enum.reduce(boxes, {[], [{0, width, 0}]}, fn {id, w, h}, {acc, sky} ->
-        {y, x} =
-          sky |> Enum.map(fn {sx, _, _} -> {top(sky, sx, w + gap), sx} end) |> lowest(width, w)
-
-        {[{id, {x, y}} | acc], raise_sky(sky, x, min(width, x + w + gap), y + h + gap)}
-      end)
-
+  defp packed_in(boxes, width, gap) do
+    placed = Skyline.pack(boxes, width, gap)
     at = Map.new(placed)
 
     {w, h} =
@@ -181,42 +174,7 @@ defmodule SdmapUml.Layout.Diagram do
         {max(w, x + bw), max(h, y + bh)}
       end)
 
-    {Enum.reverse(placed), w, h}
-  end
-
-  # The highest of the places that fit (a box wider than the skyline still
-  # fits at its left end), then the leftmost.
-  defp lowest(places, width, w) do
-    places
-    |> Enum.filter(fn {_, x} -> x == 0 or x + w <= width end)
-    |> Enum.min()
-  end
-
-  # How far down a box at `x` must go so that `w` (its width and the gap
-  # after it) is free: below every segment that overlaps.
-  defp top(sky, x, w) do
-    for {sx, sw, sy} <- sky, sx < x + w, sx + sw > x, reduce: 0, do: (y -> max(y, sy))
-  end
-
-  # The skyline with the segments between `from` and `to` raised to `y`;
-  # neighbours of the same height are merged.
-  defp raise_sky(sky, from, to, y) do
-    sky
-    |> Enum.flat_map(&outside(&1, from, to))
-    |> Enum.concat([{from, to - from, y}])
-    |> Enum.sort()
-    |> Enum.reduce([], fn
-      {x, w, y}, [{px, pw, y} | rest] when px + pw == x -> [{px, pw + w, y} | rest]
-      seg, acc -> [seg | acc]
-    end)
-    |> Enum.reverse()
-  end
-
-  # What of a segment lies outside `from` to `to`.
-  defp outside({sx, sw, _} = seg, from, to) when sx + sw <= from or sx >= to, do: [seg]
-
-  defp outside({sx, sw, sy}, from, to) do
-    for {x, w} <- [{sx, from - sx}, {to, sx + sw - to}], w > 0, do: {x, w, sy}
+    {placed, w, h}
   end
 
   ## Rows of boxes without edges

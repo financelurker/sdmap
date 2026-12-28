@@ -44,26 +44,10 @@ defmodule SdmapCli.Growth.Check do
 
   # What is known to grow faster, by shape: modules, functions, :links or
   # :bytes. Remove an entry with its cause; a new one needs a reason.
-  #
-  # A line to a part of a diagram looks at the boxes of its row, and a row
-  # can be as wide as the diagram has parts.
-  @layout for f <- ~w(clear? gap_above gap_beside), do: {SdmapUml.Layout, f}
   @known %{
-    web: @layout,
     # Each method is linked to every rule of the objects it takes, so the
     # links grow with methods times rules. Functions may grow as the links.
-    valid: [:links, :bytes],
-    # The diagram of an interface's method shows all that implement it.
-    arguments: @layout,
-    # The diagram of the application shows all beans.
-    security: @layout,
-    # One diagram shows all messages of the application, packed in rows; a
-    # box looks at the boxes of the rows above it.
-    grpc:
-      for(
-        f <- ~w(lowest outside raise_sky skyline top),
-        do: {SdmapUml.Layout.Diagram, f}
-      )
+    valid: [:links, :bytes]
   }
 
   def run do
