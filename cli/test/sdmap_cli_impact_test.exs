@@ -59,7 +59,8 @@ defmodule SdmapCliImpactTest do
     {code, stdout, stderr}
   end
 
-  test "every output says of a table that only SQL names it", context do
+  test "every output says of a table that only SQL names it, and its schema if need be",
+       context do
     dir = Path.join(Path.dirname(context.config), "known-from")
     File.mkdir_p!(dir)
     jar = "../../plugins/jar/test/fixtures/jdbc-app/jdbc-app.jar"
@@ -89,10 +90,18 @@ defmodule SdmapCliImpactTest do
     {0, stdout, _} = run(["diagram", "sequence", entry, "--config", path])
     assert stdout =~ "account #40;known only from SQL#41;"
 
+    # Two schemas have a table `invoice`.
+    other = "archive.invoice (known only from SQL)"
+    archive = "io.sdmap.purchases.Invoices#archive()V"
+    {0, stdout, _} = run(["query", "impact", "function:" <> archive, "--config", path])
+    assert stdout =~ other
+    {0, stdout, _} = run(["diagram", "sequence", archive, "--config", path])
+    assert stdout =~ "archive.invoice #40;known only from SQL#41;"
+
     # The elements with their links, and the diagrams.
-    for folder <- ["e", "d"] do
+    for folder <- ["e", "d"], text <- [note, other] do
       files = Path.wildcard(Path.join(dir, "map/uml/#{folder}/*.js"))
-      assert Enum.any?(files, &(File.read!(&1) =~ note)), folder
+      assert Enum.any?(files, &(File.read!(&1) =~ text)), folder
     end
   end
 
