@@ -24,7 +24,6 @@
   var LOD = window.SDMAP_LOD, T = LOD.T;
   var D = null;
   var RENDER_MS = 60;
-  var MAX_HITS = 30;
   var MAX_EDGES = 1500;
   // Each redraw covers this much more than the screen on every side, so
   // panning and small zoom steps only move what is drawn already; the
@@ -6232,11 +6231,12 @@
 
   // ---- Search ----
 
-  var searchInput, searchResults, searchLoading = false;
+  var searchInput, searchResults, searchPortions, searchLoading = false;
 
   function searchControl() {
     searchInput = document.getElementById("uml-search");
     searchResults = document.getElementById("uml-results");
+    searchPortions = window.SDMAP_LIST.scrolled(searchResults);
     searchInput.addEventListener("focus", loadSearch);
     searchInput.addEventListener("input", function () { loadSearch(); runSearch(); });
     searchResults.addEventListener("click", pick);
@@ -6251,8 +6251,6 @@
     script.onload = function () { script.remove(); };
     document.head.appendChild(script);
   }
-
-  var hits = [];
 
   function searchLoaded() {
     var waiters = searchWaiters;
@@ -6274,27 +6272,35 @@
     var ranks = [[], [], [], []];
     var entries = searchIndex.entries;
     var unlisted = searchIndex.unlistedSet || (searchIndex.unlistedSet = new Set(searchIndex.unlisted || []));
-    for (var i = 0; i < entries.length && ranks[0].length < MAX_HITS; i++) {
+    for (var i = 0; i < entries.length; i++) {
       if (unlisted.has(i)) continue;
       var s = entries[i];
       var name = s[0].toLowerCase();
       var at = name.indexOf(q);
       var rank = at === 0 ? (name.length === q.length ? 0 : 1) : at > 0 ? 2 : s[2].toLowerCase().indexOf(q) >= 0 ? 3 : -1;
-      if (rank >= 0 && ranks[rank].length < MAX_HITS) ranks[rank].push(i);
+      if (rank >= 0) ranks[rank].push(i);
     }
-    hits = ranks[0].concat(ranks[1], ranks[2], ranks[3]).slice(0, MAX_HITS);
-    searchResults.innerHTML = hits.map(function (n, i) {
-      var s = entries[n];
-      return '<li tabindex="0" data-hit="' + i + '">' + escapeHtml(s[0]) + ' <span class="type">' + escapeHtml(s[1]) + "</span></li>";
-    }).join("");
-    searchResults.hidden = hits.length === 0;
+    var hits = ranks[0].concat(ranks[1], ranks[2], ranks[3]);
+    searchPortions.clear();
+    searchResults.innerHTML = '<p class="count">' + (hits.length || "No") + (hits.length === 1 ? " hit" : " hits") + "</p>";
+    searchPortions.append(searchResults, hits, hitItem);
+    searchResults.hidden = false;
+    searchResults.scrollTop = 0;
+  }
+
+  function hitItem(n) {
+    var li = document.createElement("li"), s = searchIndex.entries[n];
+    li.tabIndex = 0;
+    li.dataset.hit = n;
+    li.innerHTML = escapeHtml(s[0]) + ' <span class="type">' + escapeHtml(s[1]) + "</span>";
+    return li;
   }
 
   function pick(e) {
     var li = e.target.closest("li");
     if (!li) return;
     searchResults.hidden = true;
-    var p = place(hits[Number(li.dataset.hit)]);
+    var p = place(Number(li.dataset.hit));
     flyTo(p[0], p[1]);
   }
 })();

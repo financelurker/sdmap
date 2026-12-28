@@ -156,6 +156,32 @@ test("what the page makes does not grow with the list", async ({ page }) => {
   expect(await page.locator("li").count()).toBeLessThanOrEqual(200);
 });
 
+test("the search shows all hits, with their number, in portions", async ({ page }) => {
+  test.skip(!fs.existsSync(path.join(mapsDir, "sample-app", "index.html")), "no sample-app map");
+  await page.goto("file://" + path.join(mapsDir, "sample-app", "index.html"));
+  await page.locator("#uml-search").fill("zz");
+  await page.waitForFunction(() => SDMAP_UML.searchIndex() !== null);
+  await expect(page.locator("#uml-results .count")).toHaveText("No hits");
+  await page.evaluate(() => {
+    const index = SDMAP_UML.searchIndex(), one = index.entries.findIndex((e) => e[1] === "component");
+    for (let i = 0; i < 250; i++) index.entries.push(["zz" + i, ...index.entries[one].slice(1)]);
+  });
+  await page.locator("#uml-search").fill("zz2");
+  await expect(page.locator("#uml-results .count")).toHaveText("61 hits");
+  await expect(page.locator("#uml-results li")).toHaveCount(61);
+  await page.locator("#uml-search").fill("ZZ");
+  await expect(page.locator("#uml-results .count")).toHaveText("250 hits");
+  await expect(page.locator("#uml-results li")).toHaveCount(100);
+  for (const n of [200, 250]) {
+    await page.locator("#uml-results").evaluate((e) => { e.scrollTop = e.scrollHeight; });
+    await expect(page.locator("#uml-results li")).toHaveCount(n);
+  }
+  await expect(page.locator("#uml-results .count")).toBeInViewport();
+  await page.locator("#uml-results li").last().press("Enter");
+  await expect(page.locator("#uml-results")).toBeHidden();
+  await expect(page.locator("#uml-panel h2")).toBeVisible();
+});
+
 test("in a page, the filter finds the links of the element selected", async ({ page }) => {
   test.skip(!fs.existsSync(path.join(mapsDir, "sample-app", "index.html")), "no sample-app map");
   await page.goto("file://" + path.join(mapsDir, "sample-app", "index.html"));

@@ -17,6 +17,8 @@
 // a list says more of an entry, such as its chain of calls, is folded, too,
 // where there are more than OPEN, until the filter leaves the few of it.
 //
+// The hits of the search come in the same portions (see scrolled()).
+//
 // Entries of the same name that stand together, such as the methods get() of
 // two classes, are told apart by their class (see naming()).
 (function () {
@@ -50,12 +52,11 @@
   // A name without its parameters.
   function bare(name) { var at = name.indexOf("("); return at > 0 ? name.slice(0, at) : name; }
 
-  // The lists of `aside`, which scrolls, with the filter field `field` and
-  // the content below it, `body`.
-  function create(aside, field, body) {
-    // The lists of the content shown now, and of what (a key); the words of
-    // the filter, which groups are unfolded, and the timer of read().
-    var lists = [], about = null, words = [], unfolded = {}, reading = null;
+  // Long lists in the element `root`, which scrolls: fill() puts the first
+  // portion of the `rows` into `ul`, each as the element that `make` gives,
+  // and the next ones as one scrolls to its end; append() does so with a new
+  // list at the end of `parent`. clear() forgets the lists.
+  function scrolled(root) {
     // The last entry of each list that has more: once it is near, the next
     // portion follows.
     var ends = new Map();
@@ -67,7 +68,39 @@
         ends.delete(s.target);
         more();
       });
-    }, { root: aside, rootMargin: "800px" });
+    }, { root: root, rootMargin: "800px" });
+
+    // The rows from `from` on; those of the next portion come into a list of
+    // their own behind it, which the browser lays out and paints only near
+    // the screen (see `.portion` in map.css).
+    function portion(ul, rows, from, make) {
+      var part = document.createDocumentFragment(), to = Math.min(from + PORTION, rows.length);
+      for (var i = from; i < to; i++) part.appendChild(make(rows[i]));
+      ul.appendChild(part);
+      if (to === rows.length) return;
+      ends.set(ul.lastChild, function () {
+        var next = document.createElement("ul");
+        next.className = (ul.className.replace(/ ?\bportion$/, "") + " portion").trim();
+        portion(next, rows, to, make);
+        ul.after(next);
+      });
+      watch.observe(ul.lastChild);
+    }
+
+    return {
+      append: function (parent, rows, make) { portion(parent.appendChild(document.createElement("ul")), rows, 0, make); },
+      fill: function (ul, rows, make) { portion(ul, rows, 0, make); },
+      clear: function () { watch.disconnect(); ends.clear(); }
+    };
+  }
+
+  // The lists of `aside`, which scrolls, with the filter field `field` and
+  // the content below it, `body`.
+  function create(aside, field, body) {
+    // The lists of the content shown now, and of what (a key); the words of
+    // the filter, which groups are unfolded, and the timer of read().
+    var lists = [], about = null, words = [], unfolded = {}, reading = null;
+    var portions = scrolled(aside);
 
     // A list as a place in the content that show() fills: its heading, a
     // class for it and for the heading, the `items`, an item as HTML, what
@@ -119,8 +152,7 @@
     }
 
     function fill() {
-      watch.disconnect();
-      ends.clear();
+      portions.clear();
       lists.forEach(function (o, i) {
         var hits = matching(o), count = words.length ? hits.length + " of " + o.rows.length : o.rows.length;
         o.place.hidden = !hits.length;
@@ -152,7 +184,7 @@
       var name = all === o.rows && o.name;
       if (!groups && !name) name = called(o, all.map(function (row) { return row.item; }));
       if (all === o.rows) o.name = name;
-      portion(ul, groups || rows, 0, groups ? function (g) { return fold(o, g, level, path + "|" + g.key); } : function (row) {
+      portions.fill(ul, groups || rows, groups ? function (g) { return fold(o, g, level, path + "|" + g.key); } : function (row) {
         return entry(o, row, name(row.item), path + "#" + row.n);
       });
       return ul;
@@ -218,23 +250,6 @@
       return details;
     }
 
-    // Fills `ul` with the rows from `from` on; those of the next portion
-    // come into a list of their own behind it, which the browser lays out
-    // and paints only near the screen (see `.portion` in map.css).
-    function portion(ul, rows, from, make) {
-      var part = document.createDocumentFragment(), to = Math.min(from + PORTION, rows.length);
-      for (var i = from; i < to; i++) part.appendChild(make(rows[i]));
-      ul.appendChild(part);
-      if (to === rows.length) return;
-      ends.set(ul.lastChild, function () {
-        var next = document.createElement("ul");
-        next.className = (ul.className.replace(/ ?\bportion$/, "") + " portion").trim();
-        portion(next, rows, to, make);
-        ul.after(next);
-      });
-      watch.observe(ul.lastChild);
-    }
-
     field.addEventListener("input", function () {
       words = field.value.toLowerCase().split(/\s+/).filter(Boolean);
       fill();
@@ -246,5 +261,5 @@
     return { list: list, show: show };
   }
 
-  window.SDMAP_LIST = { create: create, naming: naming, short: short };
+  window.SDMAP_LIST = { create: create, naming: naming, scrolled: scrolled, short: short };
 })();
