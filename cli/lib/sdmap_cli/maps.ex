@@ -92,19 +92,7 @@ defmodule SdmapCli.Maps do
           end
       ]
 
-    widths =
-      rows
-      |> Enum.zip_with(& &1)
-      |> Enum.map(fn column -> column |> Enum.map(&String.length/1) |> Enum.max() end)
-
-    for row <- rows do
-      cells =
-        row
-        |> Enum.zip(widths)
-        |> Enum.map(fn {cell, width} -> String.pad_trailing(cell, width) end)
-
-      [cells |> Enum.join("  ") |> String.trim_trailing(), "\n"]
-    end
+    for line <- SdmapCli.Columns.align(rows), do: [line, "\n"]
   end
 
   defp render(entries, "json") do

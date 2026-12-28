@@ -78,7 +78,7 @@ _sdmap_views() {
   if [ -f "$file" ]; then
     names="$(head -c 65536 -- "$file")"
   else
-    names="$(sdmap query views ${config:+--config "$config"} </dev/null 2>/dev/null | cut -f1)"
+    names="$(sdmap query views ${config:+--config "$config"} </dev/null 2>/dev/null | cut -d ' ' -f1)"
   fi
   printf '%s\n' "$names" | grep -E '^[a-z][a-z0-9_-]{0,63}$'
 }

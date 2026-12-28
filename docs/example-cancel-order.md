@@ -18,7 +18,7 @@ Which endpoints and topics does the service have, including the services
 it calls?
 
 ```console
-$ sdmap query entries | cut -f2
+$ sdmap query entries --format json | jq -r '.results[].element.key'
 kafka - cart.checked-out
 kafka - orders.placed
 kafka - orders.rejected

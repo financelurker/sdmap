@@ -437,9 +437,9 @@ names several elements is ambiguous and the candidates are listed
 element types for `find` and `entries` and link types for `links`.
 `--limit` (1 to 1000, default 50) cuts the list.
 
-`--format text` (default) prints one line per element with tab-separated
-columns (type, key, name, the first 12 digits of the id) and, if the list
-was cut, a last line starting with `#`. Text from the map comes from the
+`--format text` (default) prints one line per element in aligned columns
+(type, key, name, the first 12 digits of the id), for reading; scripts read
+`--format json`. If the list was cut, a last line starts with `#`. Text from the map comes from the
 analyzed code: control characters are written as `\u{…}` escapes and
 values longer than 200 characters are cut. `--format json` prints one
 canonical JSON document:

@@ -152,22 +152,22 @@ defmodule SdmapCliAspectsTest do
     test "the queries name the step and follow the advice there", %{steps: config} do
       assert {0, out, _} = query(["aspects", "shop.Places#fields()I"], config)
       assert [written, read] = String.split(out, "\n", trim: true)
-      assert written =~ "Limits#written()V" and String.ends_with?(written, "\tat line 26")
-      assert read =~ "Limits#read()V" and String.ends_with?(read, "\tat line 28")
+      assert written =~ "Limits#written()V" and String.ends_with?(written, "  at line 26")
+      assert read =~ "Limits#read()V" and String.ends_with?(read, "  at line 28")
 
       # One advice, round the method and at two of its steps.
       assert {0, out, _} = query(["aspects", "shop.Places#nested()V"], config)
       everywhere = for line <- String.split(out, "\n"), line =~ "everywhere()V", do: line
       assert [method, call, field] = everywhere
       refute method =~ "at line"
-      assert call =~ "(invocation, after)" and String.ends_with?(call, "\tat line 85")
-      assert field =~ "(invocation, before)" and String.ends_with?(field, "\tat line 87")
+      assert call =~ "(invocation, after)" and String.ends_with?(call, "  at line 85")
+      assert field =~ "(invocation, before)" and String.ends_with?(field, "  at line 87")
 
       assert {0, out, _} = query(["chain", "shop.Places#several()V", "--view", "code"], config)
 
       names =
         for line <- String.split(out, "\n", trim: true),
-            do: line |> String.split("\t") |> Enum.at(3)
+            do: line |> String.split(~r/ {2,}/) |> Enum.at(3)
 
       assert names ==
                ["save(String)", "round(ProceedingJoinPoint)", "ended()", "failed()", "behind()"]
