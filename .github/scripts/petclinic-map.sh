@@ -41,7 +41,7 @@ cd "$WORK"
 
 # In a terminal, sdmap writes in color, on standard output (help) and standard
 # error (build). How it recognizes one depends on the version of Erlang/OTP.
-for command in help build; do
+for command in help 'build --config sdmap.json'; do
   TERM=xterm NO_COLOR='' script -qec "'$SDMAP' $command" /dev/null | grep "$(printf '\033\[1')" > /dev/null ||
     { echo "sdmap $command writes no color in a terminal" >&2; exit 1; }
 done
@@ -66,9 +66,9 @@ for args in 'impact|owners' 'impact|POST /owners/new' 'path|POST /owners/new|own
   # shellcheck disable=SC2086
   set -- $args
   unset IFS
-  "$SDMAP" query "$@" --format json > first-query.json
-  "$SDMAP" query "$@"
-  TZ=Pacific/Kiritimati LANG=de_AT.UTF-8 LC_ALL=C ERL_FLAGS="+S 1:1" "$SDMAP" query "$@" --format json > second-query.json
+  "$SDMAP" query "$@" --config sdmap.json --format json > first-query.json
+  "$SDMAP" query "$@" --config sdmap.json
+  TZ=Pacific/Kiritimati LANG=de_AT.UTF-8 LC_ALL=C ERL_FLAGS="+S 1:1" "$SDMAP" query "$@" --config sdmap.json --format json > second-query.json
   cmp first-query.json second-query.json
 done
 set +f
