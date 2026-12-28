@@ -54,4 +54,105 @@ defmodule SdmapCore.Query.MapsTest do
     [small, large] = counts
     assert large <= 2.5 * small
   end
+
+  describe "following a flow into other maps" do
+    # Three maps: orders calls payments, which calls shipping, which calls
+    # orders back; orders also calls a contract that two maps offer.
+    defp pairs do
+      meet = &%{map: &1, id: &2, certain: true, basis: "id"}
+
+      %{
+        {"orders", "o-pay"} => [meet.("payments", "p-pay")],
+        {"orders", "o-get"} => [meet.("a", "a-get"), meet.("b", "b-get")],
+        {"payments", "p-ship"} => [meet.("shipping", "s-ship")],
+        {"shipping", "s-back"} => [meet.("orders", "o-start")]
+      }
+    end
+
+    # What each element leads to in its map, as an answer.
+    @leaves %{
+      "o-start" => ["o-pay", "o-get"],
+      "p-pay" => ["p-ship"],
+      "s-ship" => ["s-back"],
+      "a-get" => [],
+      "b-get" => []
+    }
+
+    defp ways(asked) do
+      %{
+        pairs: pairs(),
+        leaves: fn answer -> @leaves[answer] end,
+        ask: fn map, id ->
+          send(asked, {:asked, map, id})
+          if map == "b", do: {:error, :not_built}, else: {:ok, id}
+        end
+      }
+    end
+
+    defp shape(%{map: map, answer: answer, onward: onward}) do
+      {map, answer,
+       for {id, steps} <- Enum.sort(onward) do
+         {id, for(s <- steps, do: {s.map, then(s.then)})}
+       end}
+    end
+
+    defp then(%{} = followed), do: shape(followed)
+    defp then(other), do: other
+
+    test "goes on in each map that meets a contract, and stops where it was before" do
+      followed = Maps.follow("orders", "o-start", "o-start", ways(self()))
+
+      assert shape(followed) ==
+               {"orders", "o-start",
+                [
+                  {"o-get", [{"a", {"a", "a-get", []}}, {"b", {:error, :not_built}}]},
+                  {"o-pay",
+                   [
+                     {"payments",
+                      {"payments", "p-pay",
+                       [
+                         {"p-ship",
+                          [
+                            {"shipping",
+                             {"shipping", "s-ship", [{"s-back", [{"orders", :above}]}]}}
+                          ]}
+                       ]}}
+                   ]}
+                ]}
+
+      asked = for _ <- 1..4, do: receive(do: ({:asked, m, i} -> {m, i}))
+
+      assert asked == [
+               {"payments", "p-pay"},
+               {"shipping", "s-ship"},
+               {"a", "a-get"},
+               {"b", "b-get"}
+             ]
+
+      refute_received {:asked, _, _}
+    end
+
+    test "crosses at most `bound` maps one after the other" do
+      followed = Maps.follow("orders", "o-start", "o-start", ways(self()), bound: 1)
+      [step] = followed.onward["o-pay"]
+      assert step.then.onward["p-ship"] |> hd() |> Map.get(:then) == :cut
+    end
+
+    test "finds the way from one map into another across the fewest maps" do
+      ways = %{
+        pairs: pairs(),
+        leaves: fn _map, id -> Map.get(@leaves, id, []) end,
+        arrive: fn id -> if id == "s-ship", do: :arrived end
+      }
+
+      assert {:ok, %{crossings: crossings, answer: :arrived}} =
+               Maps.route({"orders", "o-start"}, "shipping", ways)
+
+      assert Enum.map(crossings, &{&1.map, &1.id, &1.step.map}) ==
+               [{"orders", "o-pay", "payments"}, {"payments", "p-ship", "shipping"}]
+
+      assert Maps.route({"orders", "o-start"}, "shipping", ways, bound: 1) == {:error, :cut}
+      assert Maps.route({"orders", "o-start"}, "nowhere", ways) == {:error, :no_way}
+    end
+  end
 end

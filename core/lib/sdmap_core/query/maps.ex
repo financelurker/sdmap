@@ -14,8 +14,8 @@ defmodule SdmapCore.Query.Maps do
       chosen in silence (`{:several, names}`)
     * none answers, but one map knows the first element of a question
       about two (`path`), another map the second and no map both: the two lie in
-      different maps (`{:different_maps, from_map, to_map}`); a question
-      does not cross maps yet
+      different maps (`{:different_maps, from_map, to_map}`), and `route/3`
+      looks for the way between them
     * none answers otherwise: the first reason other than `:not_found` in
       the order of the maps, such as an ambiguous reference within one map,
       with its map; else `:not_found`
@@ -23,7 +23,19 @@ defmodule SdmapCore.Query.Maps do
   A map that cannot answer at all, such as one that is not built, is
   `:skipped` and counts as not knowing the element. One pass over the
   outcomes: linear in the number of maps.
+
+  Once a map answers, a flow goes on in other maps where its contracts
+  meet theirs (`SdmapCore.Across`): `follow/4` follows an answer such as
+  that of `impact` or `chain` from map to map, `route/3` finds the way
+  from an element of one map to one of another. Each element of each map
+  is asked once, and at most `bound` maps (16) are crossed one after the
+  other: the work grows with the length of the flow, not with the size of
+  the maps.
   """
+
+  alias SdmapCore.Across
+
+  @bound 16
 
   @typedoc """
   How one map answered: with its answer, with the reason it has none (and,
@@ -78,4 +90,155 @@ defmodule SdmapCore.Query.Maps do
   defp reason({name, {:error, reason, _known}}), do: {:error, {name, reason}}
   defp reason({name, {:error, reason}}), do: {:error, {name, reason}}
   defp reason(_outcome), do: nil
+
+  @typedoc """
+  An answer of one map and where its flow goes on: for each contract
+  element of the map that the flow leaves through and that meets
+  contracts of other maps, the steps into them.
+  """
+  @type followed(answer) :: %{
+          map: String.t(),
+          answer: answer,
+          onward: %{String.t() => [step(answer)]}
+        }
+
+  @typedoc """
+  A step into another map: the map, its contract element, whether they
+  meet for certain and why (see `SdmapCore.Across`), and what follows:
+  the answer there, `:above` where that element was asked before in the
+  flow (a cycle, or two ways to it), `:cut` past the bound, or the reason
+  the map cannot answer.
+  """
+  @type step(answer) :: %{
+          map: String.t(),
+          id: String.t(),
+          certain: boolean(),
+          basis: String.t(),
+          then: followed(answer) | :above | :cut | {:error, term()}
+        }
+
+  @typedoc """
+  How a flow is followed: `pairs` of `SdmapCore.Across`, `leaves.(answer)`
+  the contract elements a map's answer leaves through, in its order,
+  and `ask.(map, id)` the answer of another map for one of its elements.
+  """
+  @type ways(answer) :: %{
+          pairs: Across.pairs(),
+          leaves: (answer -> [String.t()]),
+          ask: (String.t(), String.t() -> {:ok, answer} | {:error, term()})
+        }
+
+  @doc """
+  Follows `answer`, given by `map` for the element `id`, into other maps,
+  depth first in the order of `leaves`. An element that the flow reaches
+  again stands as `:above`. Option `bound`: how many maps may follow one
+  another (16).
+  """
+  @spec follow(String.t(), String.t(), answer, ways(answer), keyword()) :: followed(answer)
+        when answer: term()
+  def follow(map, id, answer, ways, opts \\ []) do
+    bound = Keyword.get(opts, :bound, @bound)
+    {followed, _seen} = expand(map, answer, 0, MapSet.new([{map, id}]), {ways, bound})
+    followed
+  end
+
+  defp expand(map, answer, depth, seen, {ways, _bound} = ctx) do
+    {onward, seen} =
+      answer
+      |> ways.leaves.()
+      |> Enum.uniq()
+      |> Enum.flat_map_reduce(seen, fn id, seen ->
+        case Map.get(ways.pairs, {map, id}, []) do
+          [] ->
+            {[], seen}
+
+          meets ->
+            {steps, seen} = Enum.map_reduce(meets, seen, &step(&1, &2, depth, ctx))
+            {[{id, steps}], seen}
+        end
+      end)
+
+    {%{map: map, answer: answer, onward: Map.new(onward)}, seen}
+  end
+
+  defp step(meet, seen, depth, {ways, bound} = ctx) do
+    place = {meet.map, meet.id}
+
+    {then, seen} =
+      cond do
+        MapSet.member?(seen, place) ->
+          {:above, seen}
+
+        depth + 1 > bound ->
+          {:cut, seen}
+
+        true ->
+          seen = MapSet.put(seen, place)
+
+          case ways.ask.(meet.map, meet.id) do
+            {:ok, answer} -> expand(meet.map, answer, depth + 1, seen, ctx)
+            {:error, reason} -> {{:error, reason}, seen}
+          end
+      end
+
+    {Map.put(meet, :then, then), seen}
+  end
+
+  @typedoc """
+  A way from one map to another: the contract elements it crosses, each
+  as the map and element the flow leaves through and the step it takes
+  into the next map, and at the end the answer of the last map.
+  """
+  @type route(answer) :: %{
+          crossings: [%{map: String.t(), id: String.t(), step: Across.onward()}],
+          answer: answer
+        }
+
+  @doc """
+  The way from the element `from` of the map `from_map` into the map
+  `to_map`: breadth first over the contracts that meet, so that it crosses
+  as few maps as there are. `ways.leaves.(map, id)` gives the contract
+  elements that the flow from the element `id` of `map` leaves through,
+  and `arrive.(id)` the answer of `to_map` from its element `id`, or `nil`
+  if it does not reach the target. Each element of each map is asked once;
+  at most `bound` maps follow one another. `{:error, :cut}` if the bound
+  stopped the search, else `{:error, :no_way}`.
+  """
+  @spec route({String.t(), String.t()}, String.t(), %{
+          pairs: Across.pairs(),
+          leaves: (String.t(), String.t() -> [String.t()]),
+          arrive: (String.t() -> answer | nil)
+        }) :: {:ok, route(answer)} | {:error, :no_way | :cut}
+        when answer: term()
+  def route({from_map, from}, to_map, ways, opts \\ []) do
+    bound = Keyword.get(opts, :bound, @bound)
+    start = {from_map, from, []}
+    search(:queue.from_list([start]), MapSet.new([{from_map, from}]), to_map, ways, bound, false)
+  end
+
+  defp search(queue, seen, to_map, ways, bound, cut?) do
+    case :queue.out(queue) do
+      {:empty, _} ->
+        {:error, if(cut?, do: :cut, else: :no_way)}
+
+      {{:value, {map, id, trail}}, queue} ->
+        answer = if map == to_map, do: ways.arrive.(id)
+
+        if answer do
+          {:ok, %{crossings: Enum.reverse(trail), answer: answer}}
+        else
+          next =
+            for leave <- Enum.uniq(ways.leaves.(map, id)),
+                meet <- Map.get(ways.pairs, {map, leave}, []),
+                not MapSet.member?(seen, {meet.map, meet.id}),
+                do: {meet.map, meet.id, [%{map: map, id: leave, step: meet} | trail]}
+
+          {next, cut} = Enum.split_with(next, fn {_, _, t} -> length(t) <= bound end)
+          next = Enum.uniq_by(next, fn {m, i, _} -> {m, i} end)
+          seen = Enum.reduce(next, seen, fn {m, i, _}, s -> MapSet.put(s, {m, i}) end)
+          queue = Enum.reduce(next, queue, &:queue.in/2)
+          search(queue, seen, to_map, ways, bound, cut? or cut != [])
+        end
+    end
+  end
 end

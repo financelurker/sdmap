@@ -416,13 +416,14 @@ defmodule SdmapCore.QueryStore do
   end
 
   @doc """
-  The contracts of the configuration's map that flows go on through in
-  other maps (`SdmapCore.Across.contracts/2`), from its store, with the
-  map cache key; `:miss` if there is no store or it cannot be read. Reads
-  only these, not the index.
+  The map cache key of the configuration's store, and a function that
+  reads the contracts by which flows go on in other maps
+  (`SdmapCore.Across.contracts/2`) from it: `{:ok, contracts}`, or
+  `:miss` if they cannot be read. `:miss` if there is no store. Opens
+  no index.
   """
   @spec contracts(Config.t(), Plugins.t(), keyword()) ::
-          {:ok, String.t(), [Across.contract()]} | :miss
+          {:ok, String.t(), (-> {:ok, [Across.contract()]} | :miss)} | :miss
   def contracts(config, plugins, opts \\ [])
   def contracts(%Config{cache_dir: nil}, _plugins, _opts), do: :miss
 
@@ -431,11 +432,18 @@ defmodule SdmapCore.QueryStore do
          key = MapCache.key(config, snapshot, plugins, Keyword.take(opts, [:code])),
          dir = Path.join(config.cache_dir, dir_name(config, key)),
          {:ok, manifest} <- read_store_manifest(dir, key),
-         %{"size" => size, "sha256" => digest} <- manifest["files"]["contracts.bin"],
-         {:ok, data} <- File.read(Path.join(dir, "contracts.bin")),
+         %{"size" => size, "sha256" => digest} <- manifest["files"]["contracts.bin"] do
+      {:ok, key, fn -> read_contracts(Path.join(dir, "contracts.bin"), size, digest) end}
+    else
+      _ -> :miss
+    end
+  end
+
+  defp read_contracts(path, size, digest) do
+    with {:ok, data} <- File.read(path),
          true <- byte_size(data) == size and sha256([data]) == digest,
          contracts when is_list(contracts) <- :erlang.binary_to_term(data, [:safe]) do
-      {:ok, key, contracts}
+      {:ok, contracts}
     else
       _ -> :miss
     end
