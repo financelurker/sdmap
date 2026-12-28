@@ -66,7 +66,7 @@ sequenceDiagram
   p0->>p1: archive#40;#41;: int
   p1->>p2: archive#40;#41;: int
   p2->>p3: archiveInactive#40;#41;: int
+  p3->>p4: Owner#40;id: long, name: String, status: Owner.Status#41;
   p3->>p4: id#40;#41;: long
   p3->>p4: name#40;#41;: String
-  p3->>p4: Owner#40;id: long, name: String, status: Owner.Status#41;
 ```

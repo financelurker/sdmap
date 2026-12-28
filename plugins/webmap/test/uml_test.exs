@@ -389,6 +389,31 @@ defmodule SdmapWebmap.UmlTest do
            ]
   end
 
+  test "a request whose answer the method does not wait for stands beside its next steps" do
+    input = input()
+    run = Enum.find(input.elements, &(&1.key == "com.x.A#run()V"))
+    b = Enum.find(input.elements, &(&1.key == "com.x.B"))
+    next = Element.new("function", "s", "com.x.B#next()V", name: "next()", parent: b.id)
+    ask = Element.new("operation", "s", "grpc - S/Ask", name: "S/Ask")
+
+    nodes = for key <- ["stub", next.key], do: %{"kind" => "call", "method" => key}
+    flow = %{"nodes" => [%{"kind" => "initial"} | nodes], "edges" => []}
+    run = %{run | attributes: %{"control_flow" => flow}}
+    others = Enum.reject(input.elements, &(&1.id == run.id))
+
+    links = [
+      Link.new("calls", run.id, next.id, %{"order" => 0}),
+      Link.new("requests", run.id, ask.id, %{"nodes" => [1], "synchronous" => false})
+    ]
+
+    text =
+      files(%{input | elements: [run, next, ask | others], links: links ++ input.links})
+      |> Enum.map_join(fn {name, content} -> if name =~ "uml/d/", do: content, else: "" end)
+
+    assert text =~ ~s(["par",[["in parallel")
+    assert text =~ ~s(["meanwhile")
+  end
+
   test "a dispatched call has the frames of each target, or of the method called" do
     input = input()
 

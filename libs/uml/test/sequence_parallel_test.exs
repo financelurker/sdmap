@@ -95,6 +95,28 @@ defmodule SdmapUml.SequenceParallelTest do
     assert drawn([call("a"), lambda("b"), starts(2)]) == ["p1->>p2: a", "p1-)p2: b"]
   end
 
+  test "a request without waiting for the answer is an open arrow, beside the rest" do
+    ask = Element.new("operation", "app", "grpc - S/Ask", name: "S/Ask")
+    place = Element.new("function", "app", "p.S#place()V")
+    link = &Link.new("requests", place.id, ask.id, Map.put(&1, "nodes", [1]))
+
+    assert drawn([call("stub"), call("a")], {[ask], [link.(%{})]}) ==
+             ["p1->>p2: S/Ask", "p1->>p3: a"]
+
+    assert drawn(
+             [call("stub"), call("a"), waits([1]), call("b")],
+             {[ask], [link.(%{"synchronous" => false})]}
+           ) == [
+             "par in parallel",
+             "p1-)p2: S/Ask",
+             "and meanwhile",
+             "p1->>p3: a",
+             "end",
+             "Note over p1: waits for S/Ask",
+             "p1->>p3: b"
+           ]
+  end
+
   test "a loop starts several at once" do
     back = [%{"from" => 2, "to" => 1, "guard" => "true"}]
 

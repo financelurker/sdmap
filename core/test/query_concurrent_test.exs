@@ -114,6 +114,30 @@ defmodule SdmapCore.QueryConcurrentTest do
     assert chain([helper, waits([1]), call("o.Shop#b()V")]) == [{"a", nil, []}, {"b", "a", []}]
   end
 
+  test "a request without waiting for the answer runs beside the method, up to where it waits" do
+    contract = Contract.attribute("call", "grpc", nil, "S/Ask")
+
+    ask =
+      Element.new("operation", "app", "grpc - S/Ask",
+        name: "ask",
+        attributes: %{"contract" => contract}
+      )
+
+    key = "o.Shop#place()V"
+    [%{id: place}] = [Element.new("function", "app", key)]
+
+    requests = fn nodes, attributes ->
+      link = Link.new("requests", place, ask.id, Map.put(attributes, "nodes", [1]))
+      chain([call("stub") | nodes], {[ask], [link]})
+    end
+
+    b = call("o.Shop#b()V")
+    later = %{"synchronous" => false}
+    assert requests.([b], %{}) == [{"b", "ask", []}]
+    assert requests.([b], later) == [{"b", nil, ["ask"]}]
+    assert requests.([waits([1]), b], later) == [{"b", "ask", []}]
+  end
+
   test "a call that a framework runs asynchronously runs beside its caller" do
     async =
       Element.new("component", "app", "aspect async",

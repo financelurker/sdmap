@@ -51,10 +51,11 @@ defmodule SdmapJar.Handed do
       reads, takes or drops something, and a call that gets what a field or
       a collection keeps (`names.sort(ORDER)`, `invokeAll(List.of(new Job()))`)
       may run that code: links with `handed: true`.
-    * **Passed to a method that calls it.** `run(new Task())` with
-      `void run(Runnable task) { task.run(); }`: the method that passes the
-      object gets a link with `handed: true` to `Task.run()`, as it has
-      one to a lambda that it passes.
+    * **Passed to a method that calls it, or hands it over.**
+      `run(new Task())` with `void run(Runnable task) { task.run(); }` or
+      `{ executor.execute(task); }`: the method that passes the object gets a
+      link with `handed: true` to `Task.run()`, as it has one to a lambda
+      that it passes. The second holds over several methods.
   """
 
   alias SdmapJar.Kept
@@ -196,12 +197,13 @@ defmodule SdmapJar.Handed do
 
   defp implied(node, gained), do: {node, gained}
 
-  # Objects that the method creates and passes to one that calls them.
+  # Objects that the method creates and passes to one that calls them or
+  # hands them to a library.
   defp passed(%{"method" => key} = node, objects, ctx) do
     all =
       for {at, class, :created} when is_integer(at) <- objects,
-          signature <- Kept.parameter_calls(ctx.kept, key, at),
-          target <- passed_to(ctx.hierarchy, class, signature),
+          use <- Kept.parameter_uses(ctx.kept, key, at),
+          target <- passed_to(ctx.hierarchy, class, use),
           uniq: true,
           do: target
 
@@ -209,7 +211,9 @@ defmodule SdmapJar.Handed do
   end
 
   # The method that the call runs on an object of the class, or what the
-  # library runs of the object if it has the code (`task.fork()`).
+  # library runs of the object if it has the code (`task.fork()`) or gets it.
+  defp passed_to(hierarchy, class, {:given, type}), do: Hierarchy.handed(hierarchy, class, type)
+
   defp passed_to(hierarchy, class, signature) do
     [name, args] = String.split(signature, "(", parts: 2)
     descriptor = "(" <> args

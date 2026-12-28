@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapJavaArchive.ConcurrentTest do
   # Counts the calls of the functions of the module, in every process.
   use ExUnit.Case, async: false
@@ -37,6 +39,86 @@ defmodule SdmapJavaArchive.ConcurrentTest do
 
     assert marks([call(accept <> "Async" <> type, %{"on" => %{"parameter" => 0}})]) ==
              [%{"parallel" => true}]
+  end
+
+  test "the futures of Guava count like those of the JDK" do
+    future = "Lcom/google/common/util/concurrent/ListenableFuture;"
+    guava = "com.google.common.util.concurrent."
+    stub = %{name: "o.Stub", super: "java.lang.Object", interfaces: [], access: ["public"]}
+    known = Concurrent.read([Map.put(stub, :methods, [])], Hierarchy.new([]))
+    lambda = call("o.A#lambda$0()V", %{"lambda" => true})
+    ask = call("o.Stub#ask()" <> future, %{})
+    get = call(guava <> "ListenableFuture#get()Ljava/lang/Object;", %{"on" => %{"node" => 0}})
+
+    listens =
+      guava <>
+        "ListenableFuture#addListener(Ljava/lang/Runnable;Ljava/util/concurrent/Executor;)V"
+
+    back =
+      guava <>
+        "Futures#addCallback(" <>
+        future <>
+        "Lcom/google/common/util/concurrent/FutureCallback;Ljava/util/concurrent/Executor;)V"
+
+    marks = fn nodes ->
+      %{"nodes" => nodes} = Concurrent.mark(%{"nodes" => nodes}, known)
+      nodes |> Enum.map(&Map.take(&1, ["parallel", "waits_for"])) |> Enum.at(-1)
+    end
+
+    follows = %{"parallel" => true, "waits_for" => [0]}
+    first = %{"on" => %{"node" => 0}, "from" => [%{"node" => 1}, %{"parameter" => 0}]}
+    given = %{"from" => [%{"node" => 0}, %{"node" => 1}, %{"parameter" => 0}]}
+
+    assert marks.([ask, get]) == %{"waits_for" => [0]}
+    assert marks.([ask, lambda, call(listens, first)]) == follows
+    assert marks.([ask, lambda, call(back, given)]) == follows
+  end
+
+  test "what a method starts for its callers is found in linear time" do
+    # A chain of n methods that pass a task on; the last one starts it.
+    chain = fn n ->
+      passes = fn i ->
+        call("o.A#m#{i + 1}(Ljava/lang/Runnable;)V", %{"from" => [%{"parameter" => 0}]})
+      end
+
+      methods =
+        for i <- 1..n do
+          node = if i == n, do: submit("java.util.concurrent.ExecutorService"), else: passes.(i)
+
+          %{
+            name: "m#{i}",
+            descriptor: "(Ljava/lang/Runnable;)V",
+            control_flow: %{"nodes" => [node]}
+          }
+        end
+
+      [
+        %{
+          name: "o.A",
+          super: "java.lang.Object",
+          interfaces: [],
+          access: ["public"],
+          methods: methods
+        }
+      ]
+    end
+
+    known = Concurrent.read(chain.(50), Hierarchy.new([]))
+    create = %{"kind" => "create", "class" => "o.Task", "method" => "o.Task#<init>()V"}
+    first = call("o.A#m1(Ljava/lang/Runnable;)V", %{"from" => [%{"node" => 0}]})
+
+    assert [_, %{"parallel" => true}] =
+             Concurrent.mark(%{"nodes" => [create, first]}, known)["nodes"]
+
+    count = fn n ->
+      classes = chain.(n)
+
+      SdmapTest.CallCount.total([Concurrent, SdmapJavaArchive.Passed], fn ->
+        Concurrent.read(classes, Hierarchy.new([]))
+      end)
+    end
+
+    assert count.(200) < 2.5 * count.(100)
   end
 
   test "a flow without nodes stays as it is" do

@@ -49,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `query path` marks a request that the caller does not wait for
+  `(asynchronous)`, in the JSON output as `later`.
 - `sdmap map-server` is now `sdmap server`, without the old name; its files
   are `server.state` and `server.log`, and the diagnostics
   `[outdated_server]` and `[server]` replace `[outdated_map_server]` and

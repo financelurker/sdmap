@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- gRPC requests through an asynchronous or a future stub have
+  `synchronous: false`.
 - The analyzer takes less time: it reads the code of a class for gRPC channel
   beans only if the application has such beans and the class has a `@Bean`
   method or calls a stub, and looks up the beans of interceptors instead of

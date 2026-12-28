@@ -1105,11 +1105,14 @@ defmodule SdmapWebmap.Uml do
     for {node, i} <- Enum.with_index(flow["nodes"]),
         key = if(node["kind"] == "call", do: node["method"]),
         key != nil or is_map_key(at_steps, i) or is_map_key(placement.behind, i) do
-      calls = if key, do: placed_call(key, i, method, placement, env), else: []
-      calls = calls ++ behind(placement.behind[i])
+      calls = placed_calls(key, i, method, placement, env)
       calls = at_step(at_steps[i], node, calls) ++ proceed(i == proceeds, method.id)
       {at, _how} = places[key] || {i, nil}
-      starts? = Concurrent.starts?(concurrent, key) or async?(env.by_key[key], method, env)
+
+      starts? =
+        Concurrent.starts?(concurrent, key) or async?(env.by_key[key], method, env) or
+          unanswered?(placement, i)
+
       {if(starts?, do: at, else: i), starts?, calls}
     end
     |> arranged(concurrent)
@@ -1143,10 +1146,19 @@ defmodule SdmapWebmap.Uml do
     end)
   end
 
+  defp placed_calls(nil, i, _method, placement, _env), do: behind(placement.behind[i])
+
+  defp placed_calls(key, i, method, placement, env),
+    do: placed_call(key, i, method, placement, env) ++ behind(placement.behind[i])
+
   defp placed_call(_key, i, _method, %{joined: joined}, _env) when is_map_key(joined, i), do: []
 
   defp placed_call(key, i, method, placement, env),
     do: flow_call(key, placement.calls[i], {method.id, i}, env)
+
+  # Whether the method goes on before a request made there is answered.
+  defp unanswered?(%{calls: calls, behind: behind}, i),
+    do: Enum.any?((calls[i] || []) ++ (behind[i] || []), &Concurrent.goes_on?/1)
 
   defp behind(nil), do: []
   defp behind(links), do: [{:request, links}]

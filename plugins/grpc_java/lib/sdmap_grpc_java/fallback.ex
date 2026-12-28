@@ -131,7 +131,7 @@ defmodule SdmapGrpcJava.Fallback do
   end
 
   defp attributes(request),
-    do: request |> Map.take(["lines", "nodes"]) |> Map.put("heuristic", true)
+    do: Link.join_places(%{"heuristic" => true}, [request])
 
   defp key(address), do: Contract.key("grpc", nil, address)
 

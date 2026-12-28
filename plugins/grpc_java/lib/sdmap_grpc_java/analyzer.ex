@@ -696,7 +696,7 @@ defmodule SdmapGrpcJava.Analyzer do
           uniq: true do
         attributes =
           %{"heuristic" => true}
-          |> Link.put_places(places(type, element, rpc, called))
+          |> Map.merge(request(type, element, rpc, called))
           |> Map.merge(clients(artifact, channels))
 
         Link.new(type, element.id, operations[{ns, rpc.address}].id, attributes)
@@ -714,20 +714,31 @@ defmodule SdmapGrpcJava.Analyzer do
     {operations |> Map.values() |> Enum.filter(&MapSet.member?(used, &1.id)), links ++ carries}
   end
 
-  # The places of the stub calls behind a request, from the calling
-  # method's control flow.
-  defp places("requests", element, rpc, called),
-    do: call_places(element, MapSet.new(called[{element.key, rpc.address}]))
+  # The places of the stub calls behind a request, and whether it goes on
+  # before the answer is there.
+  defp request("requests", element, rpc, called),
+    do: made(%{}, element, called[{element.key, rpc.address}] || [])
 
-  defp places(_type, _element, _rpc, _called), do: []
+  defp request(_type, _element, _rpc, _called), do: %{}
 
-  # The stub methods (owner#name descriptor) that a method calls for a gRPC
-  # method, by the key of the method and the address.
+  # What a method calls for a request, with the places of the calls in its
+  # control flow, and `synchronous: false` if no called stub waits.
+  defp made(attributes, element, stub_methods) do
+    refs = MapSet.new(stub_methods, fn {owner, name, type} -> "#{owner}##{name}#{type}" end)
+    attributes = Link.put_places(attributes, call_places(element, refs))
+
+    if stub_methods != [] and Enum.all?(stub_methods, &SdmapSdk.Grpc.asynchronous?(elem(&1, 0))),
+      do: Map.put(attributes, "synchronous", false),
+      else: attributes
+  end
+
+  # The stub methods that a method calls for a gRPC method, by the key of
+  # the method and the address.
   defp called(calls) do
     Enum.group_by(
       calls,
       fn {method, rpc, _, _} -> {method_key(method), rpc.address} end,
-      fn {_, _, _, {owner, name, descriptor}} -> owner <> "#" <> name <> descriptor end
+      &elem(&1, 3)
     )
   end
 
@@ -1001,11 +1012,9 @@ defmodule SdmapGrpcJava.Analyzer do
     calls
     |> Enum.group_by(
       fn {_, rpc, _, {stub, _, _}} -> Map.put(rpc_attribute(rpc, @rpc_members), "stub", stub) end,
-      fn {_, _, _, {owner, name, descriptor}} -> owner <> "#" <> name <> descriptor end
+      &elem(&1, 3)
     )
-    |> Enum.map(fn {request, refs} ->
-      Link.put_places(request, call_places(element, MapSet.new(refs)))
-    end)
+    |> Enum.map(fn {request, stub_methods} -> made(request, element, stub_methods) end)
     |> Enum.sort_by(&{&1["address"], &1["stub"]})
   end
 

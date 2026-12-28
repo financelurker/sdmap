@@ -811,6 +811,23 @@ defmodule SdmapSpecTest do
       assert "condition" in errors.(%{"condition" => ""})
     end
 
+    test "say that a request does not wait" do
+      map = example(:map)
+      [calls | rest] = map["links"]
+
+      valid? = fn type, value ->
+        link = %{calls | "type" => type, "attributes" => %{"synchronous" => value}}
+
+        case SdmapSpec.validate(:map, %{map | "links" => [link | rest]}) do
+          :ok -> true
+          {:error, errors} -> not List.keymember?(errors, "/links/0/attributes/synchronous", 0)
+        end
+      end
+
+      assert valid?.("requests", false)
+      refute valid?.("requests", true)
+    end
+
     test "check overrides and implements links" do
       map = example(:map)
       [calls | rest] = map["links"]

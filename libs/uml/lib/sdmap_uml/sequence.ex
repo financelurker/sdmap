@@ -306,7 +306,8 @@ defmodule SdmapUml.Sequence do
               clients: [String.t()],
               others: [String.t()],
               at: non_neg_integer(),
-              nodes: [non_neg_integer()]
+              nodes: [non_neg_integer()],
+              beside: boolean()
             }
           ]
         }
@@ -439,7 +440,8 @@ defmodule SdmapUml.Sequence do
   the contract (sorted by name and id) and the methods that `exposes` or
   `listens` on a contract with the same contract id (sorted by key and
   id). A message is asynchronous unless a handler's `listens` link has
-  `synchronous: true`. Each use stands where the code of the method has
+  `synchronous: true`, and a request if its link has `synchronous: false`:
+  the method then runs on beside it (`beside`). Each use stands where the code of the method has
   it among its calls (`at`, see `t:crossings/0`): at the end, if the map
   does not say where.
   """
@@ -486,6 +488,7 @@ defmodule SdmapUml.Sequence do
           contract
           |> crossing(@uses[l.type], handlers, listening)
           |> Map.put(:possible, Map.get(possible, contract_id.(contract), MapSet.new()))
+          |> besides(Concurrent.goes_on?(l))
           |> Map.put(:clients, Map.get(l.attributes, "clients", []))
           |> Map.put(:others, SdmapReach.others(steps[l.from], contract))
           |> Map.merge(places[l])
@@ -573,6 +576,10 @@ defmodule SdmapUml.Sequence do
       synchronous: sync
     }
   end
+
+  # Whether the method goes on beside what the use starts: a message that
+  # nobody takes at once is none, it ends with being sent.
+  defp besides(use, beside?), do: Map.merge(use, %{async: use.async or beside?, beside: beside?})
 
   @doc """
   The cross-cutting behaviour of a map, for `mermaid/8`: what intercepts
@@ -838,10 +845,10 @@ defmodule SdmapUml.Sequence do
     method = by_id[id]
     flow = method && method.attributes["control_flow"]
     concurrent = Concurrent.read(flow)
-    called = Order.calls(flow)
+    called = Order.calls_and_creates(flow)
 
     use = fn use, state ->
-      step(state, use.nodes, false, &cross(use, depth, path, by_id, graph, &1))
+      step(state, use.nodes, use.beside, &cross(use, depth, path, by_id, graph, &1))
     end
 
     # Each use behind the calls that the code makes before it.

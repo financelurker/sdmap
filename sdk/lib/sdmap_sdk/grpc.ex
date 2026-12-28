@@ -36,6 +36,27 @@ defmodule SdmapSdk.Grpc do
   end
 
   @doc """
+  Whether a call of the generated stub class `stub` goes on before the
+  answer is there: the asynchronous stub gives it to a `StreamObserver`, the
+  future stub returns a future. The blocking stubs wait.
+
+      iex> SdmapSdk.Grpc.asynchronous?("org.example.GreeterGrpc$GreeterStub")
+      true
+      iex> SdmapSdk.Grpc.asynchronous?("org.example.GreeterGrpc$GreeterFutureStub")
+      true
+      iex> SdmapSdk.Grpc.asynchronous?("org.example.GreeterGrpc$GreeterBlockingStub")
+      false
+      iex> SdmapSdk.Grpc.asynchronous?("org.example.BlockingGrpc$BlockingStub")
+      true
+  """
+  @spec asynchronous?(String.t()) :: boolean()
+  def asynchronous?(stub) do
+    [outer | rest] = String.split(stub, "$", parts: 2)
+    service = outer |> String.split(".") |> List.last() |> String.replace_suffix("Grpc", "")
+    rest in [[service <> "Stub"], [service <> "FutureStub"]]
+  end
+
+  @doc """
   The service components for the `exposes` links among `links` that lead
   to `grpc` operations, with their `represents` links.
 

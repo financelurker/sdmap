@@ -246,7 +246,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   possible. More than 20,000 entries of one element are cut, with a note.
 - "Served by" and "Consumed by" list a method with the contract itself as its
   entry, not with what else sets the method off.
-
+- Activity and sequence diagrams draw a request whose answer the method does not
+  wait for beside its next steps.
 - The web map is written in about half of the time: class names are shortened
   faster, each class of the class diagrams is prepared once, and the
   processes that make the files no longer copy the whole map. Its files stay

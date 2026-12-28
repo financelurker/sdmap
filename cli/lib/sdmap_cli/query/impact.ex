@@ -496,6 +496,7 @@ defmodule SdmapCli.Query.Impact do
     notes =
       [
         "via #{st.label.(e.via)}",
+        if(open?(e), do: "(asynchronous)"),
         if(flags.possible or e.possible, do: "(possible)"),
         if(flags.unknown or Map.get(e, :unknown, false), do: "(condition unknown)")
       ]
@@ -504,6 +505,10 @@ defmodule SdmapCli.Query.Impact do
 
     Enum.join([effect_text(e, st) | notes], "\t")
   end
+
+  # A request that the method does not wait for: what follows may run before.
+  defp open?(%{link: link, via: via}),
+    do: SdmapReach.Concurrent.open?(link, via.attributes["control_flow"])
 
   defp effect_text(e, st),
     do: "#{paint(st, link_style(e.link.type), e.link.type)} #{contract(e.element)}"
@@ -867,6 +872,7 @@ defmodule SdmapCli.Query.Impact do
        "element" => summary(e.element),
        "via" => summary(e.via),
        "possible" => e.possible,
+       "later" => if(open?(e), do: "asynchronous"),
        "receivers" => receivers,
        "unknown" => Map.get(e, :unknown, false)
      }, st}

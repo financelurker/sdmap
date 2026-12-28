@@ -311,6 +311,18 @@ defmodule SdmapCliClientsTest do
     assert out =~ ~r/^  exposes\tcomponent\tgrpc io\.sdmap\.shop\.server\.PricingEndpoint\t/m
   end
 
+  test "a request through a future stub says that the caller does not wait for it", %{
+    tmp_dir: dir
+  } do
+    config = build(dir, "grpc")
+    query = fn args -> run(["query" | args] ++ ["--config", config]) |> elem(1) end
+    greet = "io.sdmap.grpc.app.FactoryClient#greet(Ljava/lang/String;)Ljava/lang/Object;"
+    hello = "operation:grpc - io.sdmap.greeter.v1.Greeter/SayHello"
+
+    assert query.(["impact", greet]) =~ ~r/request «grpc» Greeter\/SayHello \(.*asynchronous\)/
+    assert query.(["path", greet, hello]) =~ "(asynchronous)"
+  end
+
   test "a stub on a channel of a factory method of another class reaches the host of its target",
        %{tmp_dir: dir} do
     config = build(dir, "shop")
