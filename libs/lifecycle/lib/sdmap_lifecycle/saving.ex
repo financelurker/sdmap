@@ -108,7 +108,7 @@ defmodule SdmapLifecycle.Saving do
 
     fields
     |> Enum.reduce(state, &State.put_loose(&2, &1, {[], [:unknown]}, why))
-    |> State.disturb(tag, %{}, %{dataset => ends}, model)
+    |> State.disturb(tag, why, %{}, %{dataset => ends}, model)
     |> State.put_access({dataset, kinds}, :sure)
   end
 
@@ -171,7 +171,8 @@ defmodule SdmapLifecycle.Saving do
   # An object of the caller, with the fields as they are.
   defp saved(state, object, save, _tag, _why, model) do
     fields =
-      for {^object, field} <- Map.keys(state.memory),
+      for field <-
+            Map.keys(state.strayed) ++ for({^object, field} <- Map.keys(state.memory), do: field),
           into: %{},
           do: {field, elem(State.field(state, object, field, model), 0)}
 

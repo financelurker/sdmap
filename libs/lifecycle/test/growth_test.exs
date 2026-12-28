@@ -43,6 +43,40 @@ defmodule SdmapLifecycle.GrowthTest do
     )
   end
 
+  test "the work grows with changes of objects that the map does not know" do
+    pay = Enum.take(@steps, 3)
+    changes = &List.duplicate({:set_any, :a, "SHIPPED"}, &1)
+    grows(fn n -> %{main: pay ++ changes.(n) ++ [{:save, :a}]} end, [100, 200])
+
+    grows(
+      fn n ->
+        calls = for i <- 1..n, do: {:call, :"f#{i}", :a}
+        functions = for i <- 1..n, into: %{}, do: {:"f#{i}", [{:set_any, :given, "SHIPPED"}]}
+        Map.put(functions, :main, pay ++ calls ++ [{:save, :a}])
+      end,
+      [100, 200]
+    )
+  end
+
+  test "the work grows with objects and changes of others, both many" do
+    any = &List.duplicate({:set_any, :a, "SHIPPED"}, &1)
+    make = &for i <- 1..&1, do: {:make, :"o#{i}", "NEW", :no_id}
+    find = &for i <- 1..&1, do: {:find, :"o#{i}", %{"constant" => "#{i}"}}
+    save = &for i <- 1..&1, do: {:save, :"o#{i}"}
+
+    # Past the fields that are told apart in a function, too.
+    for objects <- [make, find],
+        changes <- [any, save, &(any.(&1) ++ save.(&1))],
+        do: grows(fn n -> %{main: objects.(n) ++ changes.(n)} end, [100, 200])
+
+    # At most as many objects as are told apart, and ever more changes.
+    changes = fn n ->
+      for i <- 1..n, step <- [hd(any.(1)), {:save, :"o#{rem(i, 20) + 1}"}], do: step
+    end
+
+    for objects <- [make, find], do: grows(&%{main: objects.(20) ++ changes.(&1)}, [100, 200])
+  end
+
   test "the work grows with branches that meet again" do
     either = {:hidden, [{:set, :a, "PAID"}], [{:set, :a, "SHIPPED"}]}
     grows(fn n -> %{main: [{:find, :a} | List.duplicate(either, n)]} end, [100, 200])

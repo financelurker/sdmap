@@ -30,7 +30,8 @@ defmodule SdmapLifecycle.State do
   # and several of those in `doubled`, which may be the same one. `later` has what is saved of objects that the
   # caller knows better, by object and dataset. Of what is only possible, `accesses` has why. With
   # `limits`, more is asked for before than the tables say. `stirred` has what
-  # any record of a dataset may have got, by column.
+  # any record of a dataset may have got, by column, `strayed` what any object
+  # may have got, by field, with a tag and place as in `memory`.
   defstruct memory: %{},
             data: %{},
             loaded: MapSet.new(),
@@ -42,6 +43,7 @@ defmodule SdmapLifecycle.State do
             accesses: %{},
             loose: %{},
             stirred: %{},
+            strayed: %{},
             limits: nil,
             open: nil
 
@@ -53,8 +55,17 @@ defmodule SdmapLifecycle.State do
   @spec field(t(), object(), Model.field(), Model.t()) :: {Table.t(), term(), term()}
   def field(state, object, field, model) do
     case state.memory do
-      %{{^object, ^field} => found} -> found
-      _ -> {initial(state, object, field, model), 0, nil}
+      %{{^object, ^field} => found} ->
+        found
+
+      _ ->
+        table = initial(state, object, field, model)
+
+        # A new object that was there before has them in `memory`.
+        case not match?({:new, _}, object) && state.strayed[field] do
+          {values, tag, place} -> {Table.add(table, values), tag, place}
+          _ -> {table, 0, nil}
+        end
     end
   end
 
@@ -185,12 +196,13 @@ defmodule SdmapLifecycle.State do
   @spec disturb(
           t(),
           term(),
+          why(),
           %{Model.field() => [Table.value()]},
           %{String.t() => [Table.value()]},
           Model.t()
         ) ::
           t()
-  def disturb(state, tag, sets, datasets, model) do
+  def disturb(state, tag, {_, place}, sets, datasets, model) do
     stirred =
       for {dataset, ends} <- datasets, into: %{} do
         columns =
@@ -203,22 +215,65 @@ defmodule SdmapLifecycle.State do
 
     rows = for {row, nil} <- Map.keys(state.data), do: row
     state = rows |> Enum.reduce(state, &hold(&2, &1, model)) |> stir(stirred, [], model)
-    known = for {object, field} <- Map.keys(state.memory), is_tuple(field), do: {object, field}
-
-    # The objects that the code holds.
-    for {object, field} <- known, reduce: state do
-      state ->
-        {table, old, place} = field(state, object, field, model)
-
-        case sets do
-          %{^field => values} ->
-            put_field(state, object, field, {Table.add(table, values), tag, place})
-
-          _ ->
-            put_field(state, object, field, {table, old, place})
-        end
-    end
+    strayed = Map.new(sets, fn {field, values} -> {field, {values, tag, place}} end)
+    stray(state, strayed, fn _object, _field -> false end, model)
   end
+
+  @doc """
+  The state after code that may have set the fields of any object to the values
+  `strayed`, but for the objects and fields that `except` tells.
+  """
+  @spec stray(
+          t(),
+          %{Model.field() => {[Table.value()], term(), term()}},
+          (object(), Model.field() -> boolean()),
+          Model.t()
+        ) :: t()
+  def stray(state, strayed, _except, _model) when strayed == %{}, do: state
+
+  def stray(state, strayed, except, model) do
+    state =
+      for {object, field} <- held(state, Map.keys(strayed), model),
+          not except.(object, field),
+          reduce: state do
+        state ->
+          {values, tag, place} = strayed[field]
+          {table, _, _} = field(state, object, field, model)
+          put_field(state, object, field, {Table.add(table, values), tag, place})
+      end
+
+    stored_any(%{state | strayed: Map.merge(state.strayed, strayed, &strayed/3)}, strayed, model)
+  end
+
+  @doc """
+  The state where objects with the values `strayed` may have been stored: each
+  may have a record, which may be written later without an access of the map.
+  """
+  @spec stored_any(t(), %{Model.field() => {[Table.value()], term(), term()}}, Model.t()) :: t()
+  def stored_any(state, strayed, model) do
+    stirred =
+      for {field, {values, _, _}} <- strayed,
+          dataset <- Map.get(model.followed_in, field, []),
+          Model.writes?(model, "update", dataset, field),
+          reduce: %{},
+          do: (acc -> stirred_by(acc, %{dataset => %{model.columns[{dataset, field}] => values}}))
+
+    stir(state, stirred, [], model)
+  end
+
+  # The objects that have one of these fields, with it, but for those that
+  # `field/4` tells of without.
+  defp held(state, fields, model) do
+    for({object, {_, _} = field} <- Map.keys(state.memory), field in fields, do: {object, field}) ++
+      for {{object, :known}, class} <- state.memory,
+          is_binary(class),
+          {_, name} = field <- fields,
+          model.fields[{class, name}] == field,
+          do: {object, field}
+  end
+
+  defp strayed(_field, {one, _, _}, {other, tag, place}),
+    do: {:ordsets.union(one, other), tag, place}
 
   @doc """
   The state after code that may have given any record of some datasets the
@@ -306,6 +361,10 @@ defmodule SdmapLifecycle.State do
         ),
       accesses: either_access(one.accesses, other.accesses),
       stirred: stirred_by(one.stirred, other.stirred),
+      strayed:
+        Map.merge(one.strayed, other.strayed, fn field, {_, tag1, _} = a, {_, tag2, _} = b ->
+          strayed(field, a, put_elem(b, 1, if(tag1 == tag2, do: tag1, else: tag)))
+        end),
       loose: Map.merge(one.loose, other.loose, fn _, a, b -> loose(a, b) end),
       limits: one.limits || other.limits,
       open: one.open || other.open
@@ -313,7 +372,7 @@ defmodule SdmapLifecycle.State do
   end
 
   defp either_field({_, :known} = key, one, other, _tag, _model),
-    do: one.memory[key] == true and other.memory[key] == true
+    do: one.memory[key] && other.memory[key]
 
   defp either_field({object, field}, one, other, tag, model) do
     {t1, tag1, place1} = field(one, object, field, model)

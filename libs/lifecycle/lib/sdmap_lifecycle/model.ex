@@ -23,6 +23,7 @@ defmodule SdmapLifecycle.Model do
     :columns,
     :stored_in,
     :followed,
+    :followed_in,
     :stored,
     :written_on,
     :keys,
@@ -92,6 +93,7 @@ defmodule SdmapLifecycle.Model do
           do: {{dataset, column}, field}
         ),
       followed: Enum.group_by(Enum.sort(followed), &elem(&1, 0), &elem(&1, 1)),
+      followed_in: Enum.group_by(Enum.sort(followed), &elem(&1, 1), &elem(&1, 0)),
       stored: stored(mapped),
       written_on: written_on(mapped),
       keys: marked(mapped),

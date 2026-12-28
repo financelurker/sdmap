@@ -260,6 +260,87 @@ defmodule SdmapLifecycleTest do
     assert paid == status("PAID")
   end
 
+  describe "a change of an object that the map does not know" do
+    @set_any {:set_any, :a, "SHIPPED"}
+
+    # The values that `NEW` surely or possibly becomes, and what is open.
+    defp becomes(program, opts \\ []) do
+      {usage, needs} = TestMap.usage(program, opts)
+      assert [%{"in" => [new]}] = needs
+      assert new == status("NEW")
+      [%{"changes" => changes} = field] = usage["fields"]
+
+      {for(%{"from" => ^new} = c <- changes, into: %{}, do: {c["to"], c["runs"]}),
+       field["open"] || []}
+    end
+
+    defp surely(name), do: %{status(name) => nil}
+    defp either, do: %{status("PAID") => "possible", status("SHIPPED") => "possible"}
+
+    test "may be one of the object that is saved after it" do
+      {before, [save]} = Enum.split(@pay, 3)
+      {changes, open} = becomes(%{main: before ++ [@set_any, save]})
+      assert changes == either()
+      assert [%{"reason" => "object", "sets" => [_]}] = open
+
+      # In a function of its own, too, whether the map can follow it or not.
+      for steps <- [[@set_any], [{:loop, [@set_any]}]] do
+        program = %{main: before ++ [{:call, :help, :a}, save], help: steps}
+        assert {^changes, _} = becomes(program)
+        help = [{:set, :given, "PAID"} | steps] ++ [{:save, :given}]
+
+        assert {^changes, _} =
+                 becomes(%{main: Enum.take(@pay, 2) ++ [{:call, :help, :a}], help: help})
+      end
+
+      # What the code sets after it on the object itself counts.
+      {asked, set} = Enum.split(@pay, 2)
+      assert {changes, _} = becomes(%{main: asked ++ [@set_any | set]})
+      assert changes == surely("PAID")
+    end
+
+    test "may be stored later than an object that is saved before it, and is told once" do
+      {changes, open} = becomes(%{main: @pay ++ [@set_any]})
+      assert changes == either()
+      assert [%{"reason" => "object", "sets" => [_]}] = open
+
+      # In a function that saves the object of its caller before, too.
+      help = [{:set, :given, "PAID"}, {:save, :given}, @set_any]
+
+      assert {^changes, _} =
+               becomes(%{main: Enum.take(@pay, 2) ++ [{:call, :help, :a}], help: help})
+
+      # The caller knows which value the function gets.
+      help = [{:set_any, :given, %{"parameter" => 2}}]
+      calls = [{:call, :mark, :a, "SHIPPED"}]
+      assert {^changes, _} = becomes(%{main: @pay ++ calls, mark: help})
+      # In a function between them, too.
+      calls = [{:call, :help, :a}]
+      program = %{main: @pay ++ calls, help: [{:call, :mark, :given, "SHIPPED"}], mark: help}
+      assert {^changes, _} = becomes(program)
+    end
+
+    test "does not matter to objects of a class without that field" do
+      {before, [save]} = Enum.split(@pay, 3)
+      steps = before ++ [{:set_any, :a, "SHIPPED", "x.Customer"}, save]
+      assert becomes(%{main: steps}, more: customers(%{})) == {surely("PAID"), []}
+
+      # Both have the field from one class.
+      base = %{"declared_in" => "x.Base"}
+      {changes, _} = becomes(%{main: steps}, more: customers(base), status: base)
+      assert changes == either()
+    end
+
+    defp customers(of_field) do
+      fn _find, _table ->
+        customer = Element.new("unit", "app", "x.Customer", name: "x.Customer")
+        field = Map.merge(%{"field" => "status", "column" => "status", "values" => []}, of_field)
+        table = Element.new("dataset", "app", "customers", name: "customers")
+        {[customer, table], [Link.new("maps", customer.id, table.id, %{"fields" => [field]})]}
+      end
+    end
+  end
+
   test "a write before an exception may stay" do
     {usage, _} = usage([{:find, :a}, {:save, :a}, {:hidden, [:throw], []}])
 
