@@ -295,12 +295,17 @@ defmodule SdmapCliTest do
       end
 
     config = Path.join(dir, "sdmap.json")
-    analyzers = [%{"type" => "jar"}, %{"type" => "spring"}]
+    analyzers = for type <- ["jar", "jpa", "spring"], do: %{"type" => type}
     File.write!(config, JSON.encode!(project_config("Modules", sources, analyzers)))
 
     assert {0, "", _} = run(["run", "--config", config])
     assert {0, impact, _} = run(["query", "impact", "POST /notices", "--config", config])
     assert impact =~ "read «sql» notice"
+
+    # The entity is in `core`, its repository in `web`.
+    join = "function:io.sdmap.modules.web.MemberService#join(Lio/sdmap/modules/core/Member;)V"
+    assert {0, impact, _} = run(["query", "impact", join, "--config", config])
+    assert impact =~ "write «sql» Member"
   end
 
   defp project_config(name, sources, analyzers) do

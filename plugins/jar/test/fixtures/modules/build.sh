@@ -4,9 +4,10 @@
 #
 # Builds modules-core.jar and modules-web.jar, two modules of one
 # application as plain JARs: the web module calls the core module, extends
-# a class of it, gets a bean of it injected and implements an interface of
-# it; the core module reads a table. The Spring types are the placeholders
-# of ../order-app and ../injection-app; they are compiled but not packaged.
+# a class of it, gets a bean of it injected, implements an interface of it
+# and has the repository of an entity of it; the core module reads a table.
+# The Spring and JPA types are the placeholders of ../callbacks-app,
+# ../order-app and ../injection-app; they are compiled but not packaged.
 #
 #   ./build.sh          rebuild both JARs
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes
@@ -35,7 +36,7 @@ JAVAC="javac --release 17 -encoding UTF-8 -g:source,lines,vars -implicit:none"
 printf 'Manifest-Version: 1.0\nCreated-By: SDM test fixture\n\n' > "$WORK/app.mf"
 
 mkdir -p "$WORK/stubs" "$WORK/stub-src" "$WORK/core" "$WORK/web" "$WORK/out"
-cp -R ../order-app/stubs/. ../injection-app/stubs/. "$WORK/stub-src/"
+cp -R ../callbacks-app/stubs/. ../order-app/stubs/. ../injection-app/stubs/. "$WORK/stub-src/"
 # shellcheck disable=SC2046
 $JAVAC -d "$WORK/stubs" $(sources "$WORK/stub-src")
 # shellcheck disable=SC2046

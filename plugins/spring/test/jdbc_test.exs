@@ -164,8 +164,13 @@ defmodule SdmapSpring.JdbcTest do
         do: refute(Map.has_key?(attributes, "lines"))
   end
 
-  test "only a repository of R2DBC gives a warning", context do
-    assert [%{code: :unsupported_data_store, message: message}] = context.contribution.diagnostics
+  test "a repository of R2DBC and an entity without a table give a warning", context do
+    assert [%{code: :unsupported_data_store, message: message}, unresolved] =
+             context.contribution.diagnostics
+
+    # Without the library, nothing tells that it is one of Spring Data JDBC.
+    assert unresolved.code == :unresolved_entity
+    assert unresolved.message =~ "CategoryRepository: its entity"
     assert message =~ ~r/VisitRepository: a R2DBC repository/
     assert uses(context, "VisitRepository#findByCity") == []
   end

@@ -19,8 +19,8 @@ defmodule SdmapSpring.Data do
   A repository of another store than JPA (MongoDB, Elasticsearch,
   Cassandra, Neo4j, Redis, R2DBC, Spring Data JDBC …) gets the warning
   `unsupported_data_store` and no links; a JPA repository whose entity
-  maps to no table while other entities of the namespace do gets the
-  warning `unresolved_entity`.
+  maps to no table gets the warning `unresolved_entity`. An entity may be in
+  another artifact of the map (`SdmapSpring.ForeignEntities`).
 
     * Methods of the repository: `@Procedure` (`procedureName`, `value`,
       else the method's name) `requests` the routine; `@Query` reads and
@@ -96,7 +96,16 @@ defmodule SdmapSpring.Data do
   alias SdmapReach.EveryWay
   alias SdmapSdk.{Diagnostic, Element, Enrichment, Link}
   alias SdmapSpec.Contract
-  alias SdmapSpring.{CodeValues, Daos, EntityManager, Java, Lifecycle, RepositoryBase}
+
+  alias SdmapSpring.{
+    CodeValues,
+    Daos,
+    EntityManager,
+    ForeignEntities,
+    Java,
+    Lifecycle,
+    RepositoryBase
+  }
 
   @query "org.springframework.data.jpa.repository.Query"
   @modifying "org.springframework.data.jpa.repository.Modifying"
@@ -184,7 +193,9 @@ defmodule SdmapSpring.Data do
     projection_ctx = projection_context(entity_java, class_by_id, links)
     values = CodeValues.context(java, read, CodeValues.callers_of(links))
     bases = RepositoryBase.bases(java, read)
-    lifecycles = Lifecycle.entities(entity_keys(class_by_id, links), class_by_id)
+    entity_keys = entity_keys(class_by_id, links)
+    mapped = MapSet.new(entity_keys)
+    lifecycles = Lifecycle.entities(entity_keys, class_by_id)
     keys_of = keys_of(class_by_id, links, entity_java)
 
     own_deletes =
@@ -206,14 +217,20 @@ defmodule SdmapSpring.Data do
       )
 
     known = elements ++ tables ++ aggregates.elements
-    elsewhere = tables_of_used_entities(java, class_by_id, links, known)
+    foreign = foreign_entities(class_by_id, links, known, homes)
+    repos = repositories(java, classes, %{})
+    elsewhere = tables_of_used_entities(java, class_by_id, links, known, repos, foreign)
 
     results =
       for {home, ns} <- homes do
         datasets = known |> contracts("dataset", ns) |> by_name()
         table_ids = MapSet.new(Map.values(datasets))
-        collections = collection_tables(class_by_id, links, table_ids)
-        entity_tables = entity_tables(class_by_id, links, table_ids)
+
+        collections =
+          collection_tables(class_by_id, links, MapSet.union(table_ids, foreign.tables))
+
+        own = entity_tables(class_by_id, links, table_ids)
+        entity_tables = Map.merge(foreign.entities, own)
 
         ctx = %{
           java: java,
@@ -234,13 +251,12 @@ defmodule SdmapSpring.Data do
           named: named,
           lifecycles: lifecycles,
           keys_of: keys_of,
-          own_deletes: own_deletes
+          own_deletes: own_deletes,
+          mapped: mapped
         }
 
         analyze_home(ctx, classes, read)
       end
-
-    repos = repositories(java, classes, %{})
 
     sources =
       for(r <- repos, m <- r.methods, do: {:repository, r.entity, m}) ++
@@ -329,7 +345,12 @@ defmodule SdmapSpring.Data do
       end)
 
     ambiguous =
-      for {_, method, {:several, address}, _} <- access, do: ambiguous_table(method, address)
+      for {_, method, {:several, what}, _} <- access do
+        case what do
+          {:entity, name} -> ForeignEntities.ambiguous(ctx.java.artifact, name)
+          address -> ambiguous_table(method, address)
+        end
+      end
 
     %{
       elements: new_operations ++ Map.values(new_tables),
@@ -358,25 +379,33 @@ defmodule SdmapSpring.Data do
     )
   end
 
-  defp repository_warning(%{entities: entities} = ctx, %{tables: []} = repo)
-       when map_size(entities) > 0 do
-    Diagnostic.warning(
-      :unresolved_entity,
-      "#{repo.class.key}: its entity #{repo.entity} maps to no table",
-      location(ctx, repo)
-    )
+  defp repository_warning(ctx, repo) do
+    if repo.entity not in ctx.mapped do
+      Diagnostic.warning(
+        :unresolved_entity,
+        "#{repo.class.key}: its entity #{repo.entity} maps to no table",
+        location(ctx, repo)
+      )
+    end
   end
-
-  defp repository_warning(_ctx, _repo), do: nil
 
   defp location(ctx, repo),
     do: %{"source" => ctx.java.artifact.source, "item" => "artifact", "element" => repo.class.id}
 
   ## The map so far
 
+  defp foreign_entities(class_by_id, links, known, homes) do
+    own =
+      for {_, ns} <- homes, {_, id} <- contracts(known, "dataset", ns), into: MapSet.new(), do: id
+
+    maps = for %Link{type: "maps"} = l <- links, class = class_by_id[l.from], do: {class, l}
+    ForeignEntities.find(maps, own, &entity_name/1)
+  end
+
   # The tables of other namespaces that map entities whose methods this
-  # artifact calls, by name: a module of entities that it does not bundle.
-  defp tables_of_used_entities(java, class_by_id, links, known) do
+  # artifact calls or that it has repositories of, by name: a module of
+  # entities that it does not bundle.
+  defp tables_of_used_entities(java, class_by_id, links, known, repos, foreign) do
     entities = for %Link{type: "maps", from: class} <- links, uniq: true, do: class
     entities = MapSet.new(entities)
 
@@ -393,6 +422,9 @@ defmodule SdmapSpring.Data do
           class in entities,
           into: MapSet.new(),
           do: class_by_id[class].source
+
+    sources =
+      for %{entity: entity} <- repos, source = foreign.sources[entity], into: sources, do: source
 
     for %Element{type: "dataset", source: source} = e <- known,
         source in sources,
