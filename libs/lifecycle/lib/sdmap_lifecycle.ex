@@ -15,13 +15,13 @@ defmodule SdmapLifecycle do
   entry.
 
   Each function is evaluated once, after those that it calls
-  (`SdmapLifecycle.CalleesFirst`), so the work grows with the code and
+  (`SdmapReach.CalleesFirst`), so the work grows with the code and
   the calls. Up to 32 values of a field and 32 fields of a function are told
   apart; past that, the results say less, and why.
   """
 
-  alias SdmapLifecycle.{CalleesFirst, Code, Loose, Model, Plan, State, Table}
-  alias SdmapReach.CallTargets
+  alias SdmapLifecycle.{Code, Loose, Model, Plan, State, Table}
+  alias SdmapReach.{CalleesFirst, CallTargets}
   alias SdmapSdk.{Element, Link}
 
   @entries ~w(exposes listens handles offers)

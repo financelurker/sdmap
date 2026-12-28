@@ -8,7 +8,6 @@ defmodule SdmapLifecycle.GrowthTest do
   use ExUnit.Case, async: false
 
   alias SdmapLifecycle.{
-    CalleesFirst,
     Code,
     Loose,
     Model,
@@ -21,6 +20,7 @@ defmodule SdmapLifecycle.GrowthTest do
     Value
   }
 
+  alias SdmapReach.CalleesFirst
   alias SdmapSdk.{Element, Link}
   alias SdmapTest.CallCount
 
