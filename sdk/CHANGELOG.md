@@ -202,6 +202,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapSdk.Grpc.representative/2` takes what `representatives/2` found in one
+  pass over the elements and links, instead of searching the links itself
+  (`representative/3`).
 - `SdmapSdk.ClassName.short/1` and `dotted/1` read names in ASCII without a
   regular expression, in a small part of the time. The result stays the same.
 - Kinds of facts in `provides/0` and `reads/0` name the new element

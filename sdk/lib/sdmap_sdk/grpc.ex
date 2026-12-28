@@ -286,22 +286,24 @@ defmodule SdmapSdk.Grpc do
   def channel_key(framework, name), do: framework <> " channel " <> name
 
   @doc """
-  What stands for a class among the elements `by_id` and the `represents`
-  links `existing`: the component that represents it (such as its bean),
-  if there is one, else the class itself.
+  What stands for a class (`represented`: `representatives/2`): the
+  component that represents it (such as its bean), if there is one, else
+  the class itself.
   """
-  @spec representative(Element.t(), %{String.t() => Element.t()}, [Link.t()]) :: Element.t()
-  def representative(class, by_id, existing) do
-    Enum.find_value(existing, class, fn
-      %{type: "represents", to: to, from: from} when to == class.id ->
-        case by_id[from] do
-          %{type: "component"} = bean -> bean
-          _ -> nil
-        end
+  @spec representative(Element.t(), %{String.t() => Element.t()}) :: Element.t()
+  def representative(class, represented), do: Map.get(represented, class.id, class)
 
-      _ ->
-        nil
-    end)
+  @doc """
+  The component that represents each element, by the id of the element: of
+  the `represents` `links` of components among the elements `by_id`, the
+  first.
+  """
+  @spec representatives(%{String.t() => Element.t()}, [Link.t()]) :: %{String.t() => Element.t()}
+  def representatives(by_id, links) do
+    for %{type: "represents", to: to, from: from} <- links,
+        %{type: "component"} = component <- [by_id[from]],
+        reduce: %{},
+        do: (found -> Map.put_new(found, to, component))
   end
 
   @doc """

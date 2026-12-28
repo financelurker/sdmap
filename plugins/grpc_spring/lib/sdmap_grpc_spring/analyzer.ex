@@ -331,6 +331,7 @@ defmodule SdmapGrpcSpring.Analyzer do
     all = Map.merge(by_id, Map.new(elements, &{&1.id, &1}))
     carries = carries(groups, operations, elements, all)
     {services, represents} = SdmapSdk.Grpc.services(artifact, links, all, existing)
+    represented = SdmapSdk.Grpc.representatives(all, existing)
 
     names = client_names(uses, values)
 
@@ -338,7 +339,7 @@ defmodule SdmapGrpcSpring.Analyzer do
       SdmapSdk.Grpc.setup(
         artifact,
         setup_things(uses, values, names) ++
-          for(i <- interceptors, do: interceptor_thing(i, all, existing)),
+          for(i <- interceptors, do: interceptor_thing(i, represented)),
         Map.merge(all, Map.new(services, &{&1.id, &1})),
         existing ++ represents
       )
@@ -369,13 +370,13 @@ defmodule SdmapGrpcSpring.Analyzer do
 
   # An interceptor stands for its bean (or class), or the bean method that
   # builds it.
-  defp interceptor_thing(i, by_id, existing) do
-    represented =
+  defp interceptor_thing(i, represented) do
+    stands_for =
       if i.element.type == "unit",
-        do: SdmapSdk.Grpc.representative(i.element, by_id, existing),
+        do: SdmapSdk.Grpc.representative(i.element, represented),
         else: i.element
 
-    SdmapSdk.Grpc.interceptor("grpc_spring", i.id, i.name, i.side, [represented])
+    SdmapSdk.Grpc.interceptor("grpc_spring", i.id, i.name, i.side, [stands_for])
   end
 
   # Global server interceptors apply to every grpc-spring service, global

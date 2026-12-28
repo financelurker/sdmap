@@ -1894,14 +1894,16 @@ defmodule SdmapSpring.Analyzer do
       SdmapSdk.Grpc.services(java.artifact, links, by_id, archive.links ++ bean_links)
 
     interceptors = Grpc.interceptors(java, classes, uses)
-    existing = archive.links ++ bean_links ++ represents
+
+    represented =
+      SdmapSdk.Grpc.representatives(by_id, archive.links ++ bean_links ++ represents)
 
     {setup, builds} =
       SdmapSdk.Grpc.setup(
         java.artifact,
         grpc_setup(java, classes, uses, values) ++
           grpc_bean_channels(channel_beans, values) ++
-          for(i <- interceptors, do: interceptor_thing(i, by_id, existing)),
+          for(i <- interceptors, do: interceptor_thing(i, represented)),
         Map.merge(by_id, Map.new(services, &{&1.id, &1})),
         archive.links ++ represents
       )
@@ -1964,13 +1966,13 @@ defmodule SdmapSpring.Analyzer do
 
   # An interceptor stands for its bean (or class), or the @Bean method
   # that builds it.
-  defp interceptor_thing(i, by_id, existing) do
-    represented =
+  defp interceptor_thing(i, represented) do
+    stands_for =
       if i.element.type == "unit",
-        do: SdmapSdk.Grpc.representative(i.element, by_id, existing),
+        do: SdmapSdk.Grpc.representative(i.element, represented),
         else: i.element
 
-    SdmapSdk.Grpc.interceptor("spring", i.id, i.name, i.side, [represented])
+    SdmapSdk.Grpc.interceptor("spring", i.id, i.name, i.side, [stands_for])
   end
 
   # Global server interceptors apply to every Spring gRPC service, global
@@ -2239,6 +2241,7 @@ defmodule SdmapSpring.Analyzer do
     artifact = java.artifact
     by_id = Map.merge(java.by_id, beans)
 
+    components = SdmapSdk.Grpc.representatives(by_id, existing)
     client_things = Enum.map(clients, &client_thing/1)
 
     interceptor_things =
@@ -2247,12 +2250,6 @@ defmodule SdmapSpring.Analyzer do
             |> Enum.flat_map(& &1.interceptors)
             |> Enum.uniq_by(& &1.id)
             |> Enum.sort_by(& &1.id) do
-        represented =
-          case represented(java, i.represents) do
-            nil -> []
-            element -> [SdmapSdk.Grpc.representative(element, by_id, existing)]
-          end
-
         %{
           framework: "spring",
           key: HttpClientSetup.interceptor_key(i.id),
@@ -2260,7 +2257,7 @@ defmodule SdmapSpring.Analyzer do
           kind: "interceptor",
           members: %{"side" => "client"},
           resolved_from: [],
-          methods: represented
+          methods: represented_by(java, i, components)
         }
       end
 
@@ -2391,6 +2388,7 @@ defmodule SdmapSpring.Analyzer do
 
   defp messaging_setup(java, classes, {system, tech}, {templates, factories}, beans, existing) do
     by_id = Map.merge(java.by_id, beans)
+    components = SdmapSdk.Grpc.representatives(by_id, existing)
     key = &MessagingSetup.interceptor_key(system, &1)
     producing = templates |> Enum.flat_map(& &1.interceptors) |> MapSet.new(& &1.id)
 
@@ -2409,7 +2407,7 @@ defmodule SdmapSpring.Analyzer do
             "side" => if(MapSet.member?(producing, i.id), do: "producer", else: "consumer")
           },
           resolved_from: [],
-          methods: represented_by(java, i, by_id, existing)
+          methods: represented_by(java, i, components)
         }
       end
 
@@ -2467,10 +2465,10 @@ defmodule SdmapSpring.Analyzer do
     }
   end
 
-  defp represented_by(java, interceptor, by_id, existing) do
+  defp represented_by(java, interceptor, components) do
     case represented(java, interceptor.represents) do
       nil -> []
-      element -> [SdmapSdk.Grpc.representative(element, by_id, existing)]
+      element -> [SdmapSdk.Grpc.representative(element, components)]
     end
   end
 

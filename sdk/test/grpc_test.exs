@@ -37,6 +37,25 @@ defmodule SdmapSdk.GrpcTest do
     }
   end
 
+  test "a class is represented by the first component that does so, else by itself" do
+    [class, other] = for k <- ["p.Auth", "p.Other"], do: Element.new("unit", "app", k)
+    [bean, second] = for k <- ["auth", "again"], do: Element.new("component", "app", k)
+    by_id = Map.new([class, other, bean, second], &{&1.id, &1})
+
+    links =
+      for {type, from} <- [
+            {"represents", other},
+            {"calls", second},
+            {"represents", bean},
+            {"represents", second}
+          ],
+          do: SdmapSdk.Link.new(type, from.id, class.id)
+
+    represented = Grpc.representatives(by_id, links)
+    assert Grpc.representative(class, represented) == bean
+    assert Grpc.representative(other, represented) == other
+  end
+
   test "one service component per class, representing the class" do
     e = example()
     {[service], represents} = Grpc.services(e.artifact, e.links, e.by_id, [])

@@ -79,13 +79,23 @@ defmodule SdmapSpring.GrpcBeans do
   """
   @spec beans(Java.t(), [SdmapSdk.Element.t()], CodeValues.context()) :: {[channel()], [use()]}
   def beans(java, classes, context) do
-    parsed = for c <- classes, {:ok, p} <- [parse(context.read, c)], into: %{}, do: {c.key, p}
+    beans =
+      for c <- classes, m <- Java.methods(java, c), Beans.bean_method?(java, m), do: {c, m}
+
+    if Enum.any?(beans, fn {_, m} -> channel?(m) end),
+      do: beans(java, classes, context, beans),
+      else: {[], []}
+  end
+
+  defp beans(java, classes, context, beans) do
+    # Only the code of these classes counts.
+    calling = Enum.filter(classes, fn c -> java |> Java.methods(c) |> Enum.any?(&calls?/1) end)
+    read = Enum.uniq(calling ++ for({c, _} <- beans, do: c))
+    parsed = for c <- read, {:ok, p} <- [parse(context.read, c)], into: %{}, do: {c.key, p}
 
     channels =
-      for class <- classes,
-          m <- Java.methods(java, class),
-          Beans.bean_method?(java, m),
-          m.attributes["returns"] in @channel_types,
+      for {class, m} <- beans,
+          channel?(m),
           do: %{
             bean: Registrations.bean_name(m),
             type: m.attributes["returns"],
@@ -94,7 +104,7 @@ defmodule SdmapSpring.GrpcBeans do
           }
 
     channels = Enum.sort_by(channels, &{&1.bean, &1.method.key})
-    stubs = stubs(java, classes, parsed, channels)
+    stubs = stubs(beans, parsed, channels)
 
     uses =
       for class <- classes,
@@ -115,6 +125,9 @@ defmodule SdmapSpring.GrpcBeans do
 
     {channels, Enum.sort_by(uses, &{&1.method.key, &1.rpc["address"], &1.channel.bean})}
   end
+
+  defp channel?(method), do: method.attributes["returns"] in @channel_types
+  defp calls?(method), do: get_in(method.attributes, ["grpc", "requests"]) not in [nil, []]
 
   defp parse(read, class) do
     with {:ok, bytes} <- read.(class), do: ClassFile.parse(bytes, addresses: @channel_targets)
@@ -178,10 +191,8 @@ defmodule SdmapSpring.GrpcBeans do
 
   # Stub beans: the stub class each returns, with the channel beans it is
   # built on.
-  defp stubs(java, classes, parsed, channels) do
-    for class <- classes,
-        m <- Java.methods(java, class),
-        Beans.bean_method?(java, m),
+  defp stubs(beans, parsed, channels) do
+    for {class, m} <- beans,
         code = code(parsed[class.key], m),
         code != nil,
         stub = m.attributes["returns"],
