@@ -31,6 +31,7 @@ defmodule SdmapCli.Growth.Apps do
       plain: {100, 200},
       arguments: {50, 100},
       messaging: {50, 100},
+      security: {50, 100},
       grpc: {20, 40}
     ]
   end
@@ -397,6 +398,42 @@ defmodule SdmapCli.Growth.Apps do
     ]
   end
 
+  # Filter chains whose rules other methods add, and the endpoints of each.
+  defp sources(:security, n) do
+    web = "#{@spring}.web.bind.annotation"
+    http = "#{@spring}.security.config.annotation.web.builders.HttpSecurity"
+
+    registry =
+      "#{@spring}.security.config.annotation.web.configurers." <>
+        "AuthorizeHttpRequestsConfigurer.AuthorizationManagerRequestMatcherRegistry"
+
+    Enum.flat_map(1..n, fn i ->
+      [
+        {"app.S#{i}",
+         ~s"""
+         #{@configuration} public class S#{i} {
+           #{@bean} @#{@spring}.core.annotation.Order(#{i})
+           public #{@spring}.security.web.SecurityFilterChain chain#{i}(#{http} http) {
+             return http.securityMatcher("/s#{i}/**").authorizeHttpRequests(a -> {
+               open(a); admin(a, "/s#{i}/keys"); admin(a, "/s#{i}/vault"); a.anyRequest().authenticated();
+             }).build();
+           }
+           static void open(#{registry} a) { a.requestMatchers("/s#{i}/open").permitAll(); }
+           static void admin(#{registry} a, String p) { a.requestMatchers(p).hasRole("ADMIN"); }
+         }
+         """},
+        {"app.C#{i}",
+         "@#{web}.RestController public class C#{i} { " <>
+           for(
+             p <- ~w(open keys vault rest),
+             into: "",
+             do: ~s|@#{web}.GetMapping("/s#{i}/#{p}") public String #{p}() { return ""; } |
+           ) <>
+           "}"}
+      ]
+    end)
+  end
+
   # gRPC services with what protoc generates for them (the order API of the
   # fixture of the `jar` analyzer under other names, of the same length for
   # the descriptor), an implementation, a client that builds its channel and
@@ -518,6 +555,22 @@ defmodule SdmapCli.Growth.Apps do
       web ++
       [
         annotation("#{@spring}.context.annotation.Profile", "String[] value();"),
+        annotation("#{@spring}.core.annotation.Order", "int value();"),
+        {"#{@spring}.security.web.SecurityFilterChain",
+         "public interface SecurityFilterChain {}"},
+        {"#{@spring}.security.config.Customizer",
+         "public interface Customizer<T> { void customize(T t); }"},
+        {"#{@spring}.security.config.annotation.web.builders.HttpSecurity",
+         "public interface HttpSecurity { HttpSecurity securityMatcher(String... p); " <>
+           "HttpSecurity authorizeHttpRequests(#{@spring}.security.config.Customizer<" <>
+           "#{@spring}.security.config.annotation.web.configurers.AuthorizeHttpRequestsConfigurer" <>
+           ".AuthorizationManagerRequestMatcherRegistry> c); " <>
+           "#{@spring}.security.web.SecurityFilterChain build(); }"},
+        {"#{@spring}.security.config.annotation.web.configurers.AuthorizeHttpRequestsConfigurer",
+         "public interface AuthorizeHttpRequestsConfigurer { " <>
+           "interface AuthorizationManagerRequestMatcherRegistry { " <>
+           "AuthorizedUrl requestMatchers(String... p); AuthorizedUrl anyRequest(); } " <>
+           "interface AuthorizedUrl { void permitAll(); void authenticated(); void hasRole(String r); } }"},
         annotation("#{@spring}.kafka.annotation.TopicPartition", "String topic();"),
         annotation(
           "#{@spring}.kafka.annotation.KafkaListener",

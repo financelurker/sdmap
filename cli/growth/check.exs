@@ -51,6 +51,7 @@ defmodule SdmapCli.Growth.Check do
     arguments: @layout,
     # The diagram of the application shows all beans.
     messaging: @layout,
+    security: @layout,
     # One diagram shows all messages of the application, packed in rows; a
     # box looks at the boxes of the rows above it.
     grpc:
