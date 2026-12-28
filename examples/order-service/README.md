@@ -16,6 +16,6 @@ folder.
 | `order-app.jar` | The built service, a copy of the test fixture [`order-app`](../../plugins/jar/test/fixtures/order-app/), where its sources are |
 
 SDMap writes its snapshot, its cache and the map to `sdmap/`, which Git
-ignores here. `sdmap clean` removes them.
+ignores here. `sdmap clean --config sdmap.json` removes them.
 
 After a change to the fixture, copy its JAR here again; CI compares the two.

@@ -31,12 +31,12 @@ Alternatively, build the container image from the repository root (see the
 
 ```sh
 docker build -t sdmap .
-docker run --rm -v "$PWD":/work sdmap build
+docker run --rm -v "$PWD":/work sdmap build --config sdmap.json
 ```
 
 On hosts with SELinux enforcing, mount the folder with `:Z`
-(`-v "$PWD":/work:Z`); otherwise reading `sdmap.json` fails with "permission
-denied".
+(`-v "$PWD":/work:Z`); otherwise reading the configuration fails with
+"permission denied".
 
 ## Commands
 
@@ -50,6 +50,7 @@ Usage: sdmap <command> [options]
 Set up
   init       Choose how the shell function runs SDMap
   add        Make a folder a project of SDMap
+  ls         List the maps
 
 Build the map
   acquire    Read the configured sources into the snapshot
@@ -58,6 +59,7 @@ Build the map
   clean      Remove the outputs, the map cache and the snapshot
 
 Use the map
+  open       Open the web map of a map in the browser
   query      Query the built map: find, links, chain, impact, path and more
   diagram    Print Mermaid sequence diagrams and data structures
   server     Keep the map in memory, so that query and diagram answer at once
@@ -74,9 +76,10 @@ Exit codes
   2   Nothing was done: wrong usage, invalid configuration, missing snapshot
   3   server status: the server does not run
 
-Most commands work on the project that holds the current directory, or else on
-the nearest sdmap.json here or above; --config FILE picks another. Run sdmap
-help <command> for its usage and options.
+acquire, build, run, clean and open work on the maps they name, which sdmap ls
+lists, or on all with --all; query, diagram and server on the map of the project
+that holds the current directory. --config FILE takes a configuration file
+instead. Run sdmap help <command> for its usage and options.
 ```
 
 `sdmap help COMMAND` or `sdmap COMMAND --help` prints the usage, description and
@@ -85,15 +88,27 @@ is set or `TERM` is `dumb`; without a terminal it is plain text, 80 columns
 wide or as wide as `COLUMNS`. A usage error prints the error, the usage of the
 command and where to find its help.
 
-Without `--config`, a command works on the project of SDMap that holds the
-current directory, or else on the nearest `sdmap.json` in it or above it.
-The format of a configuration is described in the specification's
+Each map is a project of SDMap, named by `sdmap add`, and `sdmap ls` lists
+them. `acquire`, `build`, `run`, `clean` and `open` work on the maps they
+name, from any directory, or on all of them with `--all`; without names they
+do nothing, even in a project folder. With several maps, each gets a line
+`== NAME` on standard error, one after the other, and the exit code is the
+highest. `query`, `diagram` and `server` work on the project that holds the
+current directory. `--config FILE` takes a configuration file instead, for
+example in a pipeline; SDMap no longer looks for `sdmap.json` by itself. The
+format of a configuration is described in the specification's
 [configuration.md](../spec/docs/configuration.md).
+
+`sdmap open MAP` opens the web map of a map in the browser: the program
+that `$BROWSER` names (a list separated by colons), else `open` on macOS,
+else `xdg-open`; with `--print`, or without such a program, it prints the
+path of its `index.html`. The shell function asks the container for the path
+and opens it on your machine.
 
 ### Projects and their folders
 
-`sdmap add [FOLDER]` makes a folder a project: it takes over its
-`sdmap.json`, or the sources given with `--source TYPE:PATH`, or else what
+`sdmap add [FOLDER]` makes a folder a project: it takes over an
+`sdmap.json` there, or the sources given with `--source TYPE:PATH`, or else what
 the connectors find there (`c:SdmapSdk.Connector.detect/1`), such as a
 Maven project or a built OTP release, and names the project after it or
 the folder (`--name` picks another). `sdmap init --engine
@@ -124,9 +139,8 @@ variable counts when it holds an absolute path:
 
 What the configuration names stays in the project folder, such as a
 `frozen` snapshot kept with the release. `sdmap clean` removes the
-project's files from these folders. A configuration given with `--config`,
-or found as `sdmap.json`, keeps everything in its own folder as before, the
-server's files in the map cache.
+project's files from these folders. A configuration given with `--config`
+keeps everything in its own folder, the server's files in the map cache.
 
 `run` does acquire and then build, as two separate steps: the build still
 reads only the snapshot. If acquire does nothing (exit code 2), the build
@@ -557,7 +571,7 @@ it logs to `server.log` (see [Projects and their folders](#projects-and-their-fo
 until it is stopped; `--idle-timeout MIN` stops it after that many minutes
 without a request, and `--max-memory MB` stops it if the loaded map takes
 more. `sdmap clean` stops it. After an update of SDMap, the next
-`sdmap build` or `sdmap run` stops it and starts one of the new version with
+`sdmap build` or `sdmap run` of its map stops it and starts one of the new version with
 the same options, one after the other, so that only one map is in memory.
 Commands in between run without a server or wait until the new one has loaded
 the map. If no new one can be started, a warning says so

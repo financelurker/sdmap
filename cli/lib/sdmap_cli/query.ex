@@ -423,7 +423,7 @@ defmodule SdmapCli.Query do
     do:
       "warning: the server answered from the map it loaded; the configuration or " <>
         "the snapshot changed since, and the new map is not loaded yet (run sdmap build " <>
-        "if it is not built) [stale_map]\n"
+        "with the name of the map if it is not built) [stale_map]\n"
 
   # In a view with abstractions, the chain goes from contract to contract
   # through the whole map, since the methods that hold the control flow are

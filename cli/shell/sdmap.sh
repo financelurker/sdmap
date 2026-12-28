@@ -89,11 +89,11 @@ _sdmap_mount_project() {
 }
 
 # Runs sdmap in the container, or with _sdmap_native if the engine is native;
-# `sdmap update` runs _sdmap_update. The project here (_sdmap_project) is
-# mounted: a project of SDMap with the user's folders of SDMap
-# (_sdmap_mount_project), the folder of sdmap.json at /work. Without one,
-# nothing is mounted (enough for `sdmap help` and `sdmap version`), but for
-# sdmap init and add.
+# `sdmap update` runs _sdmap_update. The container gets the user's folders of
+# SDMap and the folders of the maps the command works on, each at its own
+# path (_sdmap_mount_project): those that acquire, build, run, clean and open
+# name (or all, with --all), the project here for query, diagram and server,
+# the folder of the file that --config names, the folder that add adds.
 sdmap() {
   if [ "${1:-}" = update ]; then
     shift
@@ -109,34 +109,37 @@ sdmap() {
   local -a opts=(--rm -i)
   if [ -t 0 ] && [ -t 1 ]; then opts+=(-t); fi
 
+  local config="" root
+  local -a roots=()
+  config="$(_sdmap_config_option "$@")"
   dir=""
-  if _sdmap_project; then dir="$_SDMAP_ROOT"; fi
+  case "${1:-}" in
+    query | diagram | server | diagnose) if [ -z "$config" ] && _sdmap_project; then dir="$_SDMAP_ROOT"; fi ;;
+  esac
   # With SELinux enforcing, the container may read a folder only once it is
   # relabeled.
   if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled; then label=":Z"; fi
 
-  if [ "$engine" = native ]; then
-    :
-  elif [ "${1:-}" = init ]; then
-    _sdmap_mount_project
-  elif [ "${1:-}" = add ]; then
-    _sdmap_mount_project "$(_sdmap_add_folder "$@")"
-  elif [ -n "$_SDMAP_NAME" ]; then
-    _sdmap_mount_project "$dir"
+  if [ "$engine" != native ]; then
+    # The folders of the maps the command works on.
+    if [ -n "$config" ]; then
+      roots=("$(dirname -- "$config")")
+    elif [ -n "$dir" ]; then
+      roots=("$dir")
+    else
+      case "${1:-}" in
+        acquire | build | run | clean | open)
+          while IFS= read -r root; do roots+=("$root"); done < <(_sdmap_target_roots "$@")
+          ;;
+        add) roots=("$(_sdmap_add_folder "$@")") ;;
+      esac
+    fi
+    _sdmap_mount_project "${roots[@]}"
     # A maven source reads parent POMs from the local Maven repository.
     case "${1:-}" in
       acquire | run)
         if [ -d "$HOME/.m2/repository" ]; then
           opts+=(-v "$HOME/.m2/repository:$HOME/.m2/repository:ro${label:+,z}")
-        fi
-        ;;
-    esac
-  elif [ -n "$dir" ]; then
-    opts+=(-v "$dir:/work$label")
-    case "${1:-}" in
-      acquire | run)
-        if [ -d "$HOME/.m2/repository" ]; then
-          opts+=(-e HOME=/home/sdmap -v "$HOME/.m2/repository:/home/sdmap/.m2/repository:ro${label:+,z}")
         fi
         ;;
     esac
@@ -168,10 +171,14 @@ sdmap() {
 
   if [ "$engine" = native ]; then
     _sdmap_native "$@"
-  elif [ -n "$dir" ] && _sdmap_builds "$@"; then
+  elif [ "${1:-}" = open ]; then
+    _sdmap_open "$engine" "$image" "${opts[@]}" -- "$@"
+  elif _sdmap_builds "$@"; then
     "$engine" run "${opts[@]}" -e SDMAP_SERVER=shell "$image" "$@"
     code=$?
-    _sdmap_server_replace "$engine" "$image" "$dir" "${opts[@]}"
+    for root in "${roots[@]}"; do
+      _sdmap_server_replace "$engine" "$image" "$root" "${opts[@]}"
+    done
     return "$code"
   else
     "$engine" run "${opts[@]}" "$image" "$@"
@@ -211,8 +218,77 @@ _sdmap_add_folder() {
   (cd "${folder:-.}" 2>/dev/null && pwd -P) || printf '%s\n' "$PWD"
 }
 
-# Whether this command line builds the map of the project found here, so
-# that its server may have to be replaced.
+# Prints the folders of the maps that acquire, build, run, clean or open
+# (the command line $@) name, or of all with --all; unknown names are left
+# to sdmap, which reports them.
+_sdmap_target_roots() {
+  local arg name path all="" skip=""
+  local -A named=()
+  shift
+  for arg in "$@"; do
+    if [ -n "$skip" ]; then skip=""; continue; fi
+    case "$arg" in
+      --all) all=1 ;;
+      --config) skip=1 ;;
+      -*) ;;
+      *) named["$arg"]=1 ;;
+    esac
+  done
+  _sdmap_dirs || return 0
+  while IFS=$'\t' read -r name path; do
+    if [ -n "$all" ] || [ -n "${named[$name]:-}" ]; then printf '%s\n' "$path"; fi
+  done < <(_sdmap_projects)
+}
+
+# Prints the value of --config on the command line $@, made absolute, if any.
+_sdmap_config_option() {
+  local arg next="" value=""
+  for arg in "$@"; do
+    if [ -n "$next" ]; then value="$arg"; break; fi
+    case "$arg" in
+      --config) next=1 ;;
+      --config=*) value="${arg#*=}"; break ;;
+    esac
+  done
+  [ -n "$value" ] || return 0
+  case "$value" in /*) ;; *) value="$PWD/$value" ;; esac
+  printf '%s\n' "$value"
+}
+
+# sdmap open with a container engine: the container prints the path of the
+# web map (--print), and the browser of the host opens it, as the CLI would:
+# $BROWSER, else open on macOS, else xdg-open. Arguments: engine, image, the
+# options of the container run, --, then the sdmap command line.
+_sdmap_open() {
+  local engine="$1" image="$2" path program="" candidate arg
+  shift 2
+  local -a run_opts=()
+  while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
+    case "$1" in -t) ;; *) run_opts+=("$1") ;; esac
+    shift
+  done
+  shift
+  for arg in "$@"; do
+    if [ "$arg" = --print ]; then "$engine" run "${run_opts[@]}" "$image" "$@"; return; fi
+  done
+  path="$("$engine" run "${run_opts[@]}" "$image" "$@" --print)" || return
+  local IFS=:
+  for candidate in ${BROWSER:-}; do
+    if command -v "$candidate" >/dev/null 2>&1; then program="$candidate"; break; fi
+  done
+  unset IFS
+  if [ -z "$program" ]; then
+    if [[ "${OSTYPE:-}" == darwin* ]]; then program=open; else program=xdg-open; fi
+  fi
+  if command -v "$program" >/dev/null 2>&1; then
+    "$program" "$path"
+  else
+    printf 'note: found no browser to open it with; open it yourself\n%s\n' "$path" >&2
+  fi
+}
+
+# Whether this command line builds maps, so that their servers may have to
+# be replaced.
 _sdmap_builds() {
   local arg
   case "${1:-}" in

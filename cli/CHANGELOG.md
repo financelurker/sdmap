@@ -18,24 +18,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   structure reaches, up to 400, instead of the nearest 60.
 - Projects of SDMap: a configuration in `projects/<name>.json` of the
   configuration folder (`~/.config/sdmap`), whose folder `config.json` there
-  names, works from any folder of the project. Its snapshot, map cache,
+  names, is a map with that name. Its snapshot, map cache,
   outputs and the files of its server go to the user's folders after XDG
   (`~/.local/state/sdmap`, `~/.cache/sdmap`, `~/.local/share/sdmap`,
   `$XDG_RUNTIME_DIR/sdmap`), on macOS to those of `~/Library`, unless the
   configuration names a path in the project folder.
-- Without `--config`, a command also finds `sdmap.json` in a folder above
-  the current one.
+- `sdmap ls` lists the maps with their folders, when each was built last
+  and where its web map is (`--format json` for scripts). `sdmap open MAP`
+  opens the web map of a map in the browser of `$BROWSER`, `open` or
+  `xdg-open` (`--print` prints its path).
+- `acquire`, `build`, `run` and `clean` take the names of the maps to work
+  on, from any folder, or `--all` for all of them, one after the other.
 - `sdmap add [FOLDER]` makes a folder a project: from its `sdmap.json`,
   from `--source TYPE:PATH`, or from the Maven project or OTP release that
   SDMap finds there. `sdmap init --engine podman|docker|native` notes the
   engine of the shell function in the user configuration.
-- The shell function `sdmap` works on a project of SDMap from any of its
-  folders: it mounts the project folder and SDMap's folders of the user at
-  their own paths, and runs with the engine of `sdmap init` unless
+- The shell function `sdmap` works from any folder: it mounts SDMap's
+  folders of the user and the folders of the maps a command works on at
+  their own paths, opens the web map of `sdmap open` with the browser of the
+  host, completes the names of the maps, and runs with the engine of `sdmap init` unless
   `SDMAP_ENGINE` names one. With `SDMAP_ENGINE=native`, it runs the release
   in the current folder.
-- `acquire`, `build` and `run` on an `sdmap.json` found without `--config`
-  note that `sdmap add` makes its folder a project of SDMap.
 - `sdmap query impact` shows what the entries do to a table: which creates,
   updates, deletes or reads its records (`accesses`) and from which value to
   which it takes a field such as a status (`values of status`). For an entry,
@@ -55,6 +58,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `acquire`, `build`, `run` and `clean` without names or `--all` do nothing
+  and say so, also in a project folder; `--config FILE` still names a
+  configuration instead.
+- SDMap no longer looks for `sdmap.json` in the current folder or above it;
+  `sdmap add` makes its folder a project, and `--config` names it.
 - `query path` marks a request that the caller does not wait for
   `(asynchronous)`, in the JSON output as `later`.
 - `sdmap query impact` and `sdmap query path` answer in a fraction of the

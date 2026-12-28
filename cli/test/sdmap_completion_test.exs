@@ -9,8 +9,15 @@ defmodule SdmapCompletionTest do
 
   @moduletag :tmp_dir
 
+  # The user's folders of SDMap are those of `tmp_dir/home`.
+  @xdg Enum.map(
+         ~w(XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_RUNTIME_DIR),
+         &{&1, nil}
+       )
+
   # Sources the completion in a fresh Bash, completes `line` (the cursor at
-  # its end) in `dir` and returns the candidates, sorted.
+  # its end) in `dir` and returns the candidates, sorted. HOME is
+  # `dir/home`.
   defp complete(line, dir, path \\ nil) do
     words =
       if String.ends_with?(line, " "), do: String.split(line) ++ [""], else: String.split(line)
@@ -25,7 +32,8 @@ defmodule SdmapCompletionTest do
     printf '%s\\n' "${COMPREPLY[@]}"
     """
 
-    env = if path, do: [{"PATH", path <> ":" <> System.get_env("PATH")}], else: []
+    env = [{"HOME", Path.join(dir, "home")} | @xdg]
+    env = if path, do: [{"PATH", path <> ":" <> System.get_env("PATH")} | env], else: env
     {out, 0} = System.cmd("bash", ["--norc", "--noprofile", "-c", script], cd: dir, env: env)
     out |> String.split("\n", trim: true) |> Enum.sort()
   end
@@ -43,6 +51,7 @@ defmodule SdmapCompletionTest do
     assert complete("sdmap run --c", dir) == ["--config"]
 
     assert complete("sdmap build -", dir) == [
+             "--all",
              "--config",
              "--details",
              "--help",
@@ -50,8 +59,18 @@ defmodule SdmapCompletionTest do
              "--verbose"
            ]
 
-    assert complete("sdmap acquire -", dir) == ["--config", "--details", "--help", "--verbose"]
-    assert complete("sdmap clean -", dir) == ["--config", "--help"]
+    assert complete("sdmap acquire -", dir) == [
+             "--all",
+             "--config",
+             "--details",
+             "--help",
+             "--verbose"
+           ]
+
+    assert complete("sdmap clean -", dir) == ["--all", "--config", "--help"]
+    assert complete("sdmap ls -", dir) == ["--format", "--help"]
+    assert complete("sdmap ls --format ", dir) == ["json", "text"]
+    assert complete("sdmap open -", dir) == ["--config", "--help", "--print"]
     assert complete("sdmap cl", dir) == ["clean"]
 
     assert complete("sdmap query ", dir) == [
@@ -111,10 +130,47 @@ defmodule SdmapCompletionTest do
            ]
   end
 
+  # Makes `dir/home` know the projects `names`, each in `dir/<name>`.
+  defp added(dir, names) do
+    config = Path.join(dir, "home/.config/sdmap")
+    File.mkdir_p!(config)
+
+    projects =
+      Enum.map_join(names, ",", fn name ->
+        File.mkdir_p!(Path.join(dir, name))
+        ~s({"name":"#{name}","path":"#{Path.join(dir, name)}"})
+      end)
+
+    File.write!(
+      Path.join(config, "config.json"),
+      ~s({"config_version":"0.1.0","projects":[#{projects}]})
+    )
+  end
+
+  test "the commands that take maps complete their names", %{tmp_dir: dir} do
+    added(dir, ["shop", "greeter", "billing"])
+
+    assert complete("sdmap run ", dir) == ["billing", "greeter", "shop"]
+    assert complete("sdmap clean s", dir) == ["shop"]
+    assert complete("sdmap build shop ", dir) == ["billing", "greeter"]
+    assert complete("sdmap acquire --verbose shop g", dir) == ["greeter"]
+    assert complete("sdmap run --all ", dir) == []
+    assert complete("sdmap open ", dir) == ["billing", "greeter", "shop"]
+    assert complete("sdmap open shop ", dir) == []
+    assert complete("sdmap ls ", dir) == []
+  end
+
   test "--view completes the names of the views from the cache", %{tmp_dir: dir} do
-    File.write!(Path.join(dir, "sdmap.json"), "{}")
-    File.mkdir_p!(Path.join(dir, "sdmap/cache"))
-    File.write!(Path.join(dir, "sdmap/cache/views.txt"), "augmented\ncode\n")
+    # The project app is the folder `dir` itself.
+    File.mkdir_p!(Path.join(dir, "home/.config/sdmap"))
+
+    File.write!(
+      Path.join(dir, "home/.config/sdmap/config.json"),
+      ~s({"config_version":"0.1.0","projects":[{"name":"app","path":"#{dir}"}]})
+    )
+
+    File.mkdir_p!(Path.join(dir, "home/.cache/sdmap/app"))
+    File.write!(Path.join(dir, "home/.cache/sdmap/app/views.txt"), "augmented\ncode\n")
     File.mkdir_p!(Path.join(dir, "other/sdmap/cache"))
     # Lines that are no view names are left out.
     File.write!(Path.join(dir, "other/sdmap/cache/views.txt"), "spring\nBad Name\n$(x)\n\nweb\n")

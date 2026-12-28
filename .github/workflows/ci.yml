@@ -242,9 +242,9 @@ jobs:
       - name: Run the quick start of the README
         working-directory: examples/order-service
         run: |
-          docker run --rm -v "$PWD":/work sdmap:alpine run
+          docker run --rm -v "$PWD":/work sdmap:alpine run --config sdmap.json
           test -s sdmap/map/index.html
-          docker run --rm -v "$PWD":/work sdmap:alpine query impact 'POST /orders' | grep -F 'write «sql» shipments'
+          docker run --rm -v "$PWD":/work sdmap:alpine query impact 'POST /orders' --config sdmap.json | grep -F 'write «sql» shipments'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: petclinic-map
