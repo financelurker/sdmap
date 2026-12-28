@@ -59,6 +59,43 @@ defmodule SdmapCliImpactTest do
     {code, stdout, stderr}
   end
 
+  test "every output says of a table that only SQL names it", context do
+    dir = Path.join(Path.dirname(context.config), "known-from")
+    File.mkdir_p!(dir)
+    jar = "../../plugins/jar/test/fixtures/jdbc-app/jdbc-app.jar"
+    File.cp!(Path.expand(jar, __DIR__), Path.join(dir, "app.jar"))
+    config = context.config |> File.read!() |> JSON.decode!()
+    config = %{config | "outputs" => [%{"type" => "webmap", "path" => "map"}]}
+    path = Path.join(dir, "sdmap.json")
+    File.write!(path, JSON.encode!(config))
+    {0, _, _} = run(["acquire", "--config", path])
+    {0, _, _} = run(["build", "--config", path])
+
+    find = "function:io.sdmap.purchases.Invoices#find()Ljava/util/List;"
+    note = "account (known only from SQL)"
+
+    for query <- ["impact", "chain"] do
+      {0, stdout, _} = run(["query", query, find, "--config", path])
+      assert stdout =~ note
+      # A schema file creates this one.
+      assert stdout =~ "customer"
+      refute stdout =~ "customer (known"
+    end
+
+    {0, stdout, _} = run(["query", "find", "account", "--config", path])
+    assert stdout =~ note
+
+    entry = String.replace_prefix(find, "function:", "")
+    {0, stdout, _} = run(["diagram", "sequence", entry, "--config", path])
+    assert stdout =~ "account #40;known only from SQL#41;"
+
+    # The elements with their links, and the diagrams.
+    for folder <- ["e", "d"] do
+      files = Path.wildcard(Path.join(dir, "map/uml/#{folder}/*.js"))
+      assert Enum.any?(files, &(File.read!(&1) =~ note)), folder
+    end
+  end
+
   # The panel "Data flow" of the web map and `query impact` answer from which
   # entries data is read and written, also where a chain goes on from an
   # event to the code that sends it.

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Queries and diagrams mark a table that only SQL in the code names and nothing in the map defines:
+  `invoice (known only from SQL)`.
 - `sdmap query chain`, `impact` and `path` follow a flow into the other
   maps of the user, under `→ map NAME`: where several maps offer a request,
   `→ one of:` names them all; `path` finds the way from one map into

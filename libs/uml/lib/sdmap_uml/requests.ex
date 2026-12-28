@@ -138,13 +138,14 @@ defmodule SdmapUml.Requests do
 
   @doc """
   How diagrams name a contract: its `short_name`, such as a gRPC method
-  without the package of its service (`Pricing/GetQuote`), else its name.
+  without the package of its service (`Pricing/GetQuote`), else its name as
+  `SdmapSpec.Contract.shown_name/1` gives it.
   """
   @spec contract_name(Element.t()) :: String.t()
   def contract_name(%Element{attributes: %{"short_name" => short}}) when is_binary(short),
     do: short
 
-  def contract_name(%Element{name: name}), do: name
+  def contract_name(element), do: SdmapSpec.Contract.shown_name(element)
 
   # Rule 1: calls of stub methods.
   defp exact(calls, links, method, index) do

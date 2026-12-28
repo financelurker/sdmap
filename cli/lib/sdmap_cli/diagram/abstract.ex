@@ -601,7 +601,8 @@ defmodule SdmapCli.Diagram.Abstract do
     case contract_attribute(contract) do
       %{"address" => address, "technology" => technology}
       when is_binary(address) and is_binary(technology) ->
-        name = "#{Impact.display(contract)} (#{technology})"
+        name = Impact.display(contract)
+        name = if contract.attributes["known_from"], do: name, else: "#{name} (#{technology})"
         lifeline(state, {:contract, map, technology, address}, name, map)
 
       _ ->

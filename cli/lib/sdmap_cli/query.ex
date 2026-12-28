@@ -1572,7 +1572,14 @@ defmodule SdmapCli.Query do
   defp condition_json(:always), do: "always"
   defp condition_json(condition), do: condition
 
-  defp summary(e), do: %{"id" => e.id, "type" => e.type, "key" => e.key, "name" => e.name}
+  @doc "An element in JSON: what tells it from others, and `known_from`."
+  @spec summary(Element.t()) :: map()
+  def summary(e) do
+    Map.merge(
+      %{"id" => e.id, "type" => e.type, "key" => e.key, "name" => e.name},
+      Map.take(e.attributes, ["known_from"])
+    )
+  end
 
   ## Text
 
@@ -1792,7 +1799,10 @@ defmodule SdmapCli.Query do
   defp names([]), do: "none"
   defp names(names), do: Enum.join(names, ", ")
 
-  defp element_line(e), do: Enum.join([e.type, text(e.key), text(e.name), short(e.id)], "\t")
+  defp element_line(e) do
+    name = SdmapSpec.Contract.shown_name(e)
+    Enum.join([e.type, text(e.key), text(name), short(e.id)], "\t")
+  end
 
   # How an intercepts link runs: its stage and phase, and whether the
   # analyzer could not tell for sure.

@@ -62,19 +62,38 @@ defmodule SdmapSpring.Jdbc do
 
     results =
       for {home, ns} <- homes do
-        known = datasets.(ns)
-        created = tables(ctx.model, stored, known, home, ns)
-        known = Map.merge(known, Map.new(created, &{&1.attributes["contract"]["address"], &1.id}))
-        {created, mappings(ctx, stored, known) ++ links(found, known)}
+        addresses = datasets.(ns)
+        created = tables(ctx.model, stored, Data.by_name(addresses), home, ns)
+        addresses = Map.merge(addresses, by_address(created))
+        known = Data.by_name(addresses)
+
+        # Those that only the SQL of a query names.
+        named =
+          for {:access, {_, _, path, _}} <- found,
+              address = SdmapSql.Schema.key(path),
+              known[address] == nil,
+              uniq: true,
+              do: Data.unknown_table(home, ns, address)
+
+        ambiguous =
+          for {:access, {_, method, path, _}} <- found,
+              address = SdmapSql.Schema.key(path),
+              known[address] == :several,
+              do: Data.ambiguous_table(method, address)
+
+        known = Map.merge(known, by_address(named))
+        {created ++ named, mappings(ctx, stored, known) ++ links(found, known), ambiguous}
       end
 
     %{
       elements: Enum.flat_map(results, &elem(&1, 0)),
       links: Enum.flat_map(results, &elem(&1, 1)),
       enrichments: [],
-      diagnostics: []
+      diagnostics: Enum.flat_map(results, &elem(&1, 2))
     }
   end
+
+  defp by_address(tables), do: Map.new(tables, &{&1.attributes["contract"]["address"], &1.id})
 
   # The classes of the aggregates that have a table, sorted.
   defp stored(model, roots) do

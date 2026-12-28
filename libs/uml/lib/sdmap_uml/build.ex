@@ -717,7 +717,7 @@ defmodule SdmapUml.Build do
       else: SdmapUml.Requests.contract_name(c)
   end
 
-  defp contract_name(c), do: c.name
+  defp contract_name(c), do: SdmapSpec.Contract.shown_name(c)
 
   # A command by its words without the program's name, which the
   # interface's name says: "query entries" for "sdmap query entries".
@@ -985,12 +985,13 @@ defmodule SdmapUml.Build do
   defp use_of(type, contract, deep?) do
     {concept, _role} = Map.fetch!(SdmapSpec.Contract.realization_links(), type)
     technology = get_in(contract.attributes, ["contract", "technology"])
+    known_from = SdmapSpec.Contract.known_from(contract)
 
     %SdmapUml.Use{
       element: contract.id,
-      name: contract_name(contract),
+      name: if(known_from, do: contract.name, else: contract_name(contract)),
       side: if(type in @entry_links, do: :in, else: :out),
-      technology: if(is_binary(technology), do: technology),
+      technology: known_from || if(is_binary(technology), do: technology),
       shape: use_shape(contract, technology),
       category: SdmapSpec.Contract.category(concept),
       start: type in @entry_links,

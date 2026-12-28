@@ -384,7 +384,7 @@ defmodule SdmapUml.DataModel do
 
         %Node{
           id: id,
-          name: t.name,
+          name: SdmapSpec.Contract.shown_name(t),
           element: id,
           stereotype: "table",
           members:

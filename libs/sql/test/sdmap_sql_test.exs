@@ -149,6 +149,109 @@ defmodule SdmapSqlTest do
       assert uses("grant select, update on t to u") == %{reads: [], writes: []}
       assert uses("UPDATE ONLY shop.t SET a = 1") == %{reads: [], writes: [["shop", "t"]]}
     end
+
+    defp tables(text) do
+      %{reads: reads, writes: writes} = SdmapSql.uses(text)
+      {Enum.map(reads, &Enum.join(&1, ".")), Enum.map(writes, &Enum.join(&1, "."))}
+    end
+
+    test "the names of WITH are no tables" do
+      assert tables("with recent as (select * from orders) select * from recent") ==
+               {["orders"], []}
+
+      assert tables(
+               "with a as (select * from x), b as (select * from a) insert into y select * from b"
+             ) ==
+               {["x"], ["y"]}
+
+      # A query of its own name reads the table, a recursive one itself.
+      assert tables("with orders as (select * from orders) select * from orders") ==
+               {["orders"], []}
+
+      assert tables(
+               "with recursive t(n) as (select 1 union all select n + 1 from t) select n from t"
+             ) ==
+               {[], []}
+
+      assert tables(
+               "with t (n, m) as (select id, 1 from a union all select a.id, m from a join t on a.p = t.n) select n from t"
+             ) ==
+               {["a"], []}
+
+      # Known only where WITH stands.
+      assert tables("select * from (with t as (select 1) select * from t) x, t") == {["t"], []}
+
+      assert tables(
+               "with gone as (delete from orders returning *) insert into archive select * from gone"
+             ) ==
+               {[], ["orders", "archive"]}
+    end
+
+    test "FROM that is no clause" do
+      assert tables("select extract(year from created) from orders") == {["orders"], []}
+
+      assert tables("select trim(both ' ' from name), trim(from name) from orders") ==
+               {["orders"], []}
+
+      assert tables("select substring(name from 2 for 3) from orders") == {["orders"], []}
+      assert tables("select * from orders where a is distinct from b") == {["orders"], []}
+      assert tables("revoke select on orders from clerk") == {[], []}
+      assert tables("message from sender") == {[], []}
+
+      assert tables("select extract(day from (select max(d) from orders)) from dual") ==
+               {["orders"], []}
+
+      assert tables("select o from Order o where exists (from Item i where i.order = o)") ==
+               {["Order", "Item"], []}
+    end
+
+    test "an alias stands for its table" do
+      assert tables("update o set x = 1 from orders o") == {[], ["orders"]}
+
+      assert tables("update orders o join items i on i.o = o.id set o.x = 1") ==
+               {["items"], ["orders"]}
+
+      assert tables("delete o from orders as o join items i on i.o = o.id") ==
+               {["items"], ["orders"]}
+
+      assert tables("delete o.*, i from orders o, items i where i.o = o.id") ==
+               {[], ["orders", "items"]}
+
+      assert tables("update x set a = 1 from (select * from orders) x") == {["orders"], []}
+      # The same table once to change and once to compare.
+      assert tables("update orders set x = 1 from orders o where o.id = orders.parent") ==
+               {["orders"], ["orders"]}
+    end
+
+    test "further places of a table" do
+      assert tables("delete from a using b, c where a.id = b.id") == {["b", "c"], ["a"]}
+      assert tables("delete from only a") == {[], ["a"]}
+      assert tables("select * from only a, only (b)") == {["a", "b"], []}
+
+      assert tables("select * from (a join b using (id)), (select 1) x, c") ==
+               {["a", "b", "c"], []}
+
+      assert tables("select * from f(1) x, a") == {["a"], []}
+      assert tables("update low_priority ignore a set x = 1") == {[], ["a"]}
+      assert tables("insert ignore into a values (1)") == {[], ["a"]}
+
+      assert tables(
+               "merge into a using b on (a.id = b.id) when matched then delete when not matched then insert values (1)"
+             ) == {["b"], ["a"]}
+
+      assert tables("create table a (b int references c on delete cascade on update cascade)") ==
+               {[], []}
+    end
+
+    test "names with an unknown part" do
+      assert SdmapSql.uses("select * from orders_{} where a = 1").partial == [["orders_"]]
+      assert SdmapSql.uses("insert into log{} select * from b {}").partial == [["log"]]
+      assert SdmapSql.uses("select * from a{} union select * from a").partial == []
+      assert tables("select * from {} where a = 1") == {[], []}
+
+      assert tables("{} from orders o left join items i on i.o = o.id") ==
+               {["orders", "items"], []}
+    end
   end
 
   describe "homes/2" do

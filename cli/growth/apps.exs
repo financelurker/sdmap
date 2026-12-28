@@ -155,7 +155,8 @@ defmodule SdmapCli.Growth.Apps do
   end
 
   # Services that inherit their methods from a generic one, behind interfaces,
-  # and change what they load, and what it leads to, without a save.
+  # and change what they load, and what it leads to, without a save; and SQL
+  # that names tables no one defines.
   defp sources(:generic, n) do
     [
       {"app.Main",
@@ -190,7 +191,9 @@ defmodule SdmapCli.Growth.Apps do
              "#{@service} public class S#{i} extends Base<E#{i}> implements P#{i} { " <>
                "public S#{i}(R#{i} r) { super(r); } #{own} " <>
                "@#{@spring}.transaction.annotation.Transactional " <>
-               "public void close(Long id) { byId(id).setStatus(\"closed\"); } }"},
+               "public void close(Long id) { byId(id).setStatus(\"closed\"); } " <>
+               "public void log(#{@spring}.jdbc.core.JdbcTemplate db) { " <>
+               "db.update(\"insert into log.audit#{i} (id) select id from t#{i}\"); } }"},
             {"app.C#{i}",
              ~s"""
              import #{@spring}.web.bind.annotation.*;
@@ -666,6 +669,8 @@ defmodule SdmapCli.Growth.Apps do
         {"#{@spring}.web.servlet.config.annotation.WebMvcConfigurer",
          "public interface WebMvcConfigurer { void addArgumentResolvers(java.util.List<" <>
            "#{@spring}.web.method.support.HandlerMethodArgumentResolver> r); }"},
+        {"#{@spring}.jdbc.core.JdbcTemplate",
+         "public class JdbcTemplate { public int update(String sql, Object... args) { return 0; } }"},
         {"#{@spring}.data.jpa.repository.JpaRepository",
          "public interface JpaRepository<T, I> { T save(T t); java.util.Optional<T> findById(I i); " <>
            "java.util.List<T> findAll(); }"}
