@@ -2573,6 +2573,7 @@
       return lists.list({
         title: s[0], head: "lifecycle", items: s[1],
         groups: [function (it) { return it[0]; }], text: lifecycleText, html: lifecycleLine,
+        names: function (it) { return it[1] ? namesOf(it[1]) : [""]; },
         below: function (it) { return it[3]; }
       }) + (s[2] ? '<p class="hint">' + escapeHtml(s[2]) + "</p>" : "");
     }).join("");
@@ -2580,8 +2581,8 @@
 
   function lifecycleText(it) { return [it[0], it[1] ? it[1][1] : ""].concat(it[2], it[3].map(lifecycleText)).join(" "); }
 
-  function lifecycleLine(it) {
-    return escapeHtml(it[0]) + (it[0] && it[1] ? ": " : "") + (it[1] ? refLink(it[1]) : "") +
+  function lifecycleLine(it, name) {
+    return escapeHtml(it[0]) + (it[0] && it[1] ? ": " : "") + (it[1] ? refLink(it[1], name) : "") +
       (it[2].length ? ' <span class="type">(' + escapeHtml(it[2].join("; ")) + ")</span>" : "");
   }
 
@@ -2596,12 +2597,14 @@
       text: function (it) {
         return [it[0], it[1] === null ? "" : f.names[it[1]][1], it[3] ? it[3][1].join(" ") : ""].concat(chainOf(f, it).map(function (s) { return s.ref[1] + " " + classOf(s.ref[0]); })).join(" ");
       },
-      html: function (it) {
-        return (it[1] === null ? '<span class="type">no entry in the map</span>' : refLink(f.names[it[1]])) +
+      names: function (it) { return it[1] === null ? [""] : namesOf(f.names[it[1]]); },
+      html: function (it, name) {
+        return (it[1] === null ? '<span class="type">no entry in the map</span>' : refLink(f.names[it[1]], name)) +
           ' <span class="type">' + escapeHtml(it[0]) + "</span>" + accessText(it[3]);
       },
       more: function (it) {
-        return '<div class="chain">' + chainOf(f, it).map(function (s) { return (s.possible ? '<span class="type">possibly</span> ' : "") + refLink(s.ref); }).join(" › ") + "</div>";
+        var chain = chainOf(f, it), name = window.SDMAP_LIST.naming(chain, function (s) { return namesOf(s.ref); });
+        return '<div class="chain">' + chain.map(function (s) { return (s.possible ? '<span class="type">possibly</span> ' : "") + refLink(s.ref, name(s)); }).join(" › ") + "</div>";
       }
     });
   }
@@ -2633,7 +2636,7 @@
       title: "Used in", head: "flow-used", items: f.users,
       groups: [function (r) { return classOf(r[0]); }],
       text: function (r) { return r[1] + " " + classOf(r[0]); },
-      html: refLink
+      names: namesOf, html: refLink
     });
   }
 
@@ -2644,17 +2647,27 @@
     return ' <span class="flow-access">' + escapeHtml(parts.join(" and ")) + "</span>";
   }
 
-  // The class or module that a member, such as a method, is in: its key up
-  // to the "#"; of another element its type.
+  // The class or module that a member of a box or any other method is in: its
+  // key up to the "#"; of another element its type.
   function classOf(n) {
-    var e = has(n) ? searchIndex.entries[n] : null, at = e && e[4] ? e[2].indexOf("#") : -1;
+    var e = has(n) ? searchIndex.entries[n] : null, at = e && (e[4] || e[1] === "function") ? e[2].indexOf("#") : -1;
     return !e ? "" : at > 0 ? e[2].slice(0, at) : e[1];
   }
 
-  // An element named in a data flow ([number, label]): a link to it, or
-  // its label if the output does not show it.
-  function refLink(r) {
-    return has(r[0]) && searchIndex.entries[r[0]] ? jump(r[1], place(r[0])) : escapeHtml(r[1]);
+  // The names of an element ([number, label]) from its label to its whole
+  // name: a member's with its class, short and whole, a class's its key.
+  function namesOf(r) {
+    var e = has(r[0]) ? searchIndex.entries[r[0]] : null, of = classOf(r[0]), short = window.SDMAP_LIST.short;
+    if (!e) return [r[1]];
+    if (of === e[1]) return short(e[2]) === r[1] ? [r[1], e[2]] : [r[1]];
+    var dot = /[^\w$.]/.test(of) ? "#" : ".";
+    return [r[1], short(of) + dot + r[1], of + dot + r[1]];
+  }
+
+  // An element named in a data flow ([number, label]): a link to it with
+  // the name it has there, or only the name if the output does not show it.
+  function refLink(r, name) {
+    return has(r[0]) && searchIndex.entries[r[0]] ? jump(name, place(r[0])) : escapeHtml(name);
   }
 
   // ---- Parameters and results ----
@@ -6111,9 +6124,10 @@
         title: "Same data, proven", items: proven,
         groups: [function (l) { return l[2]; }],
         text: function (l) { return entryText(l[1]) + " " + l[2]; },
-        html: function (l) {
+        names: function (l) { return entryNames(l[1]); },
+        html: function (l, name) {
           var other = searchIndex.entries[l[1]];
-          return jump(other[0], place(l[1])) + ' <span class="type">' + escapeHtml(other[1]) + " · " + escapeHtml(l[2]) + "</span>";
+          return jump(name, place(l[1])) + ' <span class="type">' + escapeHtml(other[1]) + " · " + escapeHtml(l[2]) + "</span>";
         }
       });
     }
@@ -6122,13 +6136,14 @@
         title: "Similar, estimated", cls: "similar", items: similar,
         groups: [function (s) { return classOf(s[0]); }],
         text: function (s) { return entryText(s[0]) + " " + s[2].map(function (p) { return p.join(" "); }).join(" "); },
-        html: function (s) {
+        names: function (s) { return entryNames(s[0]); },
+        html: function (s, name) {
           var other = searchIndex.entries[s[0]];
           var pairs = s[2].map(function (p) {
             return escapeHtml(p[0]) + (p[0] === p[1] ? "" : " = " + escapeHtml(p[1]));
           }).join(", ");
           return '<span class="estimate" title="Estimated: how well the fields match, not a probability">' +
-            approx(s[1]) + "</span> " + jump(other[0], place(s[0])) + ' <span class="type">' +
+            approx(s[1]) + "</span> " + jump(name, place(s[0])) + ' <span class="type">' +
             escapeHtml(other[1]) + "</span>" + (pairs ? '<div class="pairs">' + pairs + "</div>" : "");
         }
       });
@@ -6149,13 +6164,17 @@
       title: title, items: list,
       groups: [function (l) { return l[2]; }, function (l) { return classOf(l[1]); }],
       text: function (l) { return l[2] + (l[3] ? " (heuristic) " : " ") + entryText(l[1]); },
-      html: function (l) {
+      // A member's whole class stands beside it in any case.
+      names: function (l) { return classOf(l[1]) === searchIndex.entries[l[1]][1] ? entryNames(l[1]) : [searchIndex.entries[l[1]][0]]; },
+      html: function (l, name) {
         var e = searchIndex.entries[l[1]], owner = classOf(l[1]);
-        return escapeHtml(l[2]) + (l[3] ? " (heuristic)" : "") + " " + jump(e[0], place(l[1])) +
+        return escapeHtml(l[2]) + (l[3] ? " (heuristic)" : "") + " " + jump(name, place(l[1])) +
           (owner === e[1] ? "" : " " + escapeHtml(owner)) + ' <span class="type">' + escapeHtml(e[1]) + "</span>";
       }
     });
   }
+
+  function entryNames(n) { return namesOf([n, searchIndex.entries[n][0]]); }
 
   // What the filter of the panel finds an element by.
   function entryText(n) { return searchIndex.entries[n].slice(0, 3).join(" "); }

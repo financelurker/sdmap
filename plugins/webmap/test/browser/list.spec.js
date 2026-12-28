@@ -94,6 +94,44 @@ test("the items below an item stand under it, and the filter finds them", async 
   expect(await texts(page, "li b")).toEqual(["pay", "order", "customer"]);
 });
 
+// Shows entries [name, class] in a list with names, and returns how often it
+// asked for the names of an entry.
+const named = (page, items) => page.evaluate((items) => {
+  let asked = 0;
+  const lists = SDMAP_LIST.create(document.getElementById("uml-panel"), document.getElementById("uml-filter"), document.getElementById("uml-panel-body"));
+  lists.show("named", () => lists.list({
+    title: "Used in", items, text: (it) => it[0], html: (it, name) => "<b>" + name + "</b>", groups: [(it) => it[1]],
+    names: (it) => { asked++; return [it[0], SDMAP_LIST.short(it[1]) + "." + it[0], it[1] + "." + it[0]]; }
+  }));
+  return asked;
+}, items);
+
+test("entries of the same name show their class, as whole as they need it", async ({ page }) => {
+  await panel(page, 1, 1);
+  await named(page, [["get(id)", "shop.Cart"], ["get(name)", "shop.Order"], ["add()", "shop.Cart"], ["add(x)", "shop.Cart"], ["of()", "shop.a.Tax"], ["of()", "shop.b.Tax"]]);
+  expect(await texts(page, "li b")).toEqual(["Cart.get(id)", "Order.get(name)", "add()", "add(x)", "shop.a.Tax.of()", "shop.b.Tax.of()"]);
+  // The filter finds an entry by its class, and changes no name.
+  await page.fill("#uml-filter", "order.get");
+  expect(await texts(page, "li b")).toEqual(["Order.get(name)"]);
+});
+
+test("in the group of a class its name is not repeated", async ({ page }) => {
+  await panel(page, 1, 1);
+  const items = ["shop.Cart", "shop.Order"].flatMap((c) => Array.from({ length: 30 }, (_, i) => ["m" + i + "()", c]));
+  await named(page, items);
+  await page.locator("summary").first().click();
+  await expect(page.locator("details li b").first()).toHaveText("m0()");
+  await page.fill("#uml-filter", "m29");
+  expect(await texts(page, "li b")).toEqual(["Cart.m29()", "Order.m29()"]);
+});
+
+test("the names of a list take work that grows with its entries", async ({ page }) => {
+  await panel(page, 1, 1);
+  const asked = (n) => named(page, Array.from({ length: n }, (_, i) => ["get()", "shop.C" + i]).concat([["get()", "shop.C0"]]));
+  const [one, two] = [await asked(20), await asked(40)];
+  expect(two).toBeLessThanOrEqual(2.2 * one);
+});
+
 test("20,000 entries in one group come in portions, each reachable", async ({ page }) => {
   await panel(page, 20000, 20000);
   expect(await texts(page, "h3")).toEqual(["Used in (20000)", "Properties (2)"]);
