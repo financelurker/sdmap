@@ -16,7 +16,8 @@ defmodule SdmapWebmap.Uml do
       shown, loaded when the search or a link is first used; the parts of
       generated code (the nested classes and members of a class that a
       setup component of kind `descriptors` stands for) are `unlisted`:
-      links lead to them, the search does not list them
+      links lead to them, the search does not list them; `roots` names the
+      roots, to tell elements apart that several of them have
     * `uml/f/<box>.js`: the activities of the behaviours of a bean and of
       the helpers they reach (see `SdmapWebmap.Activity`), loaded when the
       page draws one of them, with the data structures of the messages
@@ -2230,7 +2231,8 @@ defmodule SdmapWebmap.Uml do
 
   # The shown elements in number order: [name, type, key, path, member?],
   # with each distinct path of box files listed once, and the numbers of
-  # the `unlisted` ones (see `unlisted/3`) in order.
+  # the `unlisted` ones (see `unlisted/3`) in order, and what the `roots`
+  # are called by their box files.
   defp search(by_id, numbers, locations, unlisted) do
     entries = numbers |> Enum.sort_by(&elem(&1, 1)) |> Enum.map(&elem(&1, 0))
     paths = entries |> Enum.map(&elem(locations[&1], 0)) |> Enum.uniq()
@@ -2244,7 +2246,19 @@ defmodule SdmapWebmap.Uml do
           {path, member} = locations[id]
           [SdmapSpec.Contract.shown_name(e), e.type, e.key, path_index[path], member]
         end,
-      "unlisted" => for(id <- entries, MapSet.member?(unlisted, id), do: numbers[id])
+      "unlisted" => for(id <- entries, MapSet.member?(unlisted, id), do: numbers[id]),
+      "roots" =>
+        root_names(for id <- entries, {[file], 0} <- [locations[id]], do: {file, by_id[id]})
     }
+  end
+
+  # A root is called by its name, with its source if another root has the
+  # same name (such as an archive and that of its sources).
+  defp root_names(roots) do
+    names = Enum.frequencies_by(roots, fn {_file, e} -> e.name end)
+
+    for {file, e} <- roots, into: %{} do
+      {file, if(names[e.name] > 1, do: "#{e.name} from #{e.source}", else: e.name)}
+    end
   end
 end

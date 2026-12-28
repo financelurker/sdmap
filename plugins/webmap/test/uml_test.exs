@@ -233,6 +233,27 @@ defmodule SdmapWebmap.UmlTest do
     {entry, search}
   end
 
+  test "names the artifacts for the search, those of one name with their source" do
+    base = input()
+    [artifact] = for %{type: "artifact"} = e <- base.elements, do: e
+
+    names = fn others ->
+      others =
+        for {id, name, source} <- others, do: %{artifact | id: id, name: name, source: source}
+
+      elements = Enum.sort_by(others ++ base.elements, & &1.id)
+      files = files(%{base | elements: elements, views: %{}})
+      {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+      search["roots"] |> Map.values() |> Enum.sort()
+    end
+
+    name = artifact.name
+    assert names.([{"other", "other 1.0", "o"}]) == Enum.sort([name, "other 1.0"])
+
+    assert names.([{"sources", name, "sources"}]) ==
+             Enum.sort(["#{name} from #{artifact.source}", "#{name} from sources"])
+  end
+
   test "gives the page the Maven module of an artifact" do
     base = input()
     maven = %{"pom" => "app/pom.xml", "packaging" => "jar", "built" => true, "profiles" => []}
