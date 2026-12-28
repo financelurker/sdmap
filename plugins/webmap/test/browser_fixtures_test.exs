@@ -186,6 +186,11 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     write(Path.join(dir, "long-names"), "Long names", elements, links)
   end
 
+  test "writes a map of a method whose result reaches many classes", %{dir: dir} do
+    {elements, links} = many_classes_map()
+    write(Path.join(dir, "many-classes"), "Many classes", elements, links)
+  end
+
   test "writes a map of structures with the same data", %{dir: dir} do
     {elements, links, inferences} = similar_map()
     write(Path.join(dir, "similar"), "Similar", elements, links, inferences)
@@ -1329,6 +1334,47 @@ defmodule SdmapWebmap.BrowserFixturesTest do
         for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
 
     {[artifact, package, register, found] ++ classes ++ beans, links}
+  end
+
+  # Clinic.open() calls Clinics.find(), whose result reaches 100 classes, each
+  # with the two after it.
+  defp many_classes_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "clinic 1.0")
+    package = Element.new("namespace", "app", "com.clinic", parent: artifact.id, layers: ["java"])
+
+    parts =
+      for i <- 0..99 do
+        refs = for n <- [2 * i + 1, 2 * i + 2], n < 100, do: n
+
+        %{
+          fixture_class(package, "Part#{i}", [])
+          | attributes: %{
+              "kind" => "class",
+              "fields" =>
+                for(n <- refs, do: %{"name" => "part#{n}", "type" => "com.clinic.Part#{n}"})
+            }
+        }
+      end
+
+    service = fixture_class(package, "Clinic", [])
+    repository = fixture_class(package, "Clinics", [])
+    classes = [service, repository]
+
+    beans =
+      for {c, s} <- Enum.zip(classes, ~w(service repository)), do: fixture_bean(artifact, c, s)
+
+    open =
+      fixture_method(service, "open()", "public", %{
+        "control_flow" => flow([call_node("com.clinic.Clinics#find()", 5)])
+      })
+
+    find = fixture_method(repository, "find()", "public", %{"returns" => "com.clinic.Part0"})
+
+    links =
+      [Link.new("calls", open.id, find.id, %{"order" => 0})] ++
+        for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
+
+    {[artifact, package, open, find] ++ classes ++ parts ++ beans, links}
   end
 
   # Customer, mapped to the table customers (proven), and estimated

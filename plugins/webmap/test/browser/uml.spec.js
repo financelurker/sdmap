@@ -1715,6 +1715,40 @@ test.describe("messages", () => {
   });
 });
 
+test.describe("many classes", () => {
+  test.skip(!maps.includes("many-classes"), "no many-classes map");
+
+  test("opens a class diagram with its nearest classes and shows all of them on a click", async ({ page }) => {
+    const errors = await open(page, "many-classes");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    expect(await flyTo(page, await numberOf(page, "open()"))).toBe(true);
+    const line = "g.struct-switch > text", classes = page.locator("g.struct-class");
+    for (let i = 0; i < 8 && (await page.locator(line).count()) === 0; i++) {
+      await zoomToNode(page, (await page.locator("rect.struct-frame").count()) ? "rect.struct-frame" : "g.flow > rect.flow-ref");
+    }
+    // Playwright's own click does not see through to the layer of inner flows.
+    const press = async () => {
+      const b = await page.locator("g.struct-switch").boundingBox();
+      await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+      await settle(page);
+    };
+    // The box of the parameters is one of the 60.
+    expect(await texts(page, line)).toEqual(["Show 41 more classes"]);
+    await expect(classes).toHaveCount(60);
+    await press();
+    await shot(page, "many-classes", "all");
+    await expectClean(page, "all classes of find()");
+    expect(await texts(page, line)).toEqual(["Show only the nearest 60 classes"]);
+    await expect(classes).toHaveCount(101);
+    await press();
+    await expect(classes).toHaveCount(60);
+    // Zoomed in on one class, it draws no more than what is there.
+    await zoomToNode(page, "g.struct-class");
+    expect(await classes.count()).toBeLessThan(20);
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe("long names", () => {
   test.skip(!maps.includes("long-names"), "no long-names map");
 
@@ -2683,6 +2717,14 @@ test.describe("shop data model", () => {
   const member = (page, text) => page.locator(members).filter({ hasText: new RegExp("^" + text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&") + "$") }).first();
   // The members highlighted, sorted, once the redraw after a click is done.
   const chained = async (page) => (await texts(page, members + ".chained")).sort();
+  // Only the members near the screen are drawn: zooms out until these are.
+  async function zoomOutTo(page, wanted) {
+    for (let i = 0; i < 8; i++) {
+      const there = await chained(page);
+      if (wanted.every((w) => there.includes(w))) return;
+      await zoomIn(page, 0.8);
+    }
+  }
 
   // Zooms to the database's port, wherever the layout has it, out until the
   // tables on its card show, and to the product's.
@@ -2760,14 +2802,18 @@ test.describe("shop data model", () => {
   test("highlights a column, the field that maps to it and what is derived from it", async ({ page }) => {
     const errors = await openProduct(page);
     await clickMember(page, "price_amount: BigDecimal");
-    await expect.poll(() => chained(page)).toEqual(["-amount: BigDecimal", "/priceAmount: BigDecimal", "price_amount: BigDecimal"]);
+    const price = ["-amount: BigDecimal", "/priceAmount: BigDecimal", "price_amount: BigDecimal"];
+    await zoomOutTo(page, price);
+    await expect.poll(() => chained(page)).toEqual(price);
     await expect(page.locator("#uml g.table-model rect.struct-chain")).toHaveCount(3);
     expect((await page.evaluate(() => SDMAP_UML.chain())).length).toBe(3);
     await shot(page, "shop", "data-model-chain");
     // A computed property highlights every field it is computed from, and
     // what stands for them, but not what the fields have in common.
     await clickMember(page, "/label: String");
-    await expect.poll(() => chained(page)).toEqual(expect.arrayContaining(["/label: String", "name: String", "-name: String", "currency: String", "-currency: String"]));
+    const parts = ["/label: String", "name: String", "-name: String", "currency: String", "-currency: String"];
+    await zoomOutTo(page, parts);
+    await expect.poll(() => chained(page)).toEqual(expect.arrayContaining(parts));
     const label = await chained(page);
     expect(label).not.toContain("price_amount: BigDecimal");
     await expectClean(page, "the product's data model");

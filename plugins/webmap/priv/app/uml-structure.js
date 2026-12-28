@@ -1160,7 +1160,8 @@
         edges: all.edges.map(function (e) {
           return [e.kind, [].concat.apply([], e.points), e.label && [e.label.text, e.label.x, e.label.y]];
         }),
-        more: d.more
+        more: d.more,
+        hidden: d.hidden
       };
       function first(a, b) {
         for (var i = 0; i < a.length && i < b.length; i++) if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1]) return a[i][0] - b[i][0] || a[i][1] - b[i][1];
@@ -1290,7 +1291,10 @@
   // The structure of a diagram as a build writes it (`item`, see
   // SdmapWebmap.Structures), with its classes by their numbers: each box
   // with the lines to boxes in it, unless the diagram names its lines.
-  function whole(item, classes) {
+  // With `most`, only so many classes: those nearest to the root, as they
+  // come first, beside the tables of a data model and what is derived from
+  // these classes; `hidden` is how many it leaves out.
+  function whole(item, classes, most) {
     var at = {}, model = item[3];
     var boxes = item[2].map(function (b, i) {
       if (typeof b === "number") { at[b] = i; b = classes[b]; }
@@ -1304,17 +1308,40 @@
         edges.push(l.length > 1 ? [i, to, "association", l[1], l[2]] : [i, to, "generalization", null, null]);
       });
     });
+    var place = most ? nearest(boxes, edges, model ? model.sides[0] : 0, most) : boxes.map(function (b, i) { return i; });
+    var shown = function (i) { return place[i] >= 0; };
+    boxes = boxes.filter(function (b, i) { return shown(i); });
+    edges = edges.filter(function (e) { return shown(e[0]) && shown(e[1]); })
+      .map(function (e) { return [place[e[0]], place[e[1]]].concat(e.slice(2)); });
     var targets = boxes.map(function () { return {}; });
     edges.forEach(function (e) { if (e[2] === "association" && e[3] !== null) targets[e[0]][e[3]] = boxes[e[1]][3]; });
-    var d = { title: item[0], more: item[1], edges: edges };
+    var d = { title: item[0], more: item[1], hidden: place.length - boxes.length, edges: edges };
     d.boxes = boxes.map(function (b, i) {
       // The members in their order, as the keys of an object are.
       var refs = Object.keys(targets[i]).map(Number);
       var to = refs.map(function (m) { return [m, targets[i][m]]; });
       return [b[0], b[1], b[2], refs, b[3], to.filter(function (t) { return t[1] !== null; })];
     });
-    if (model) { d.sides = model.sides; d.maps = model.maps; if (model.chains) d.chains = model.chains; }
+    if (!model) return d;
+    d.sides = model.sides;
+    d.maps = model.maps.filter(function (m) { return shown(m[0]) && shown(m[1]); }).map(function (m) { return [place[m[0]], place[m[1]]]; });
+    var chains = (model.chains || []).map(function (c) {
+      return c.filter(function (p) { return shown(p[0]); }).map(function (p) { return [place[p[0]], p[1]]; });
+    }).filter(function (c) { return c.length > 1; });
+    if (chains.length) d.chains = chains;
     return d;
+  }
+
+  // The place of each box in a diagram of at most `most` classes, -1 for
+  // those left out: the tables, the first classes after them, and the
+  // projections derived from these.
+  function nearest(boxes, edges, tables, most) {
+    var projection = function (i) { return i >= tables && boxes[i][0] === "projection"; };
+    var left = most;
+    var shown = boxes.map(function (b, i) { return i < tables || !projection(i) && left-- > 0; });
+    edges.forEach(function (e) { if (projection(e[1]) && shown[e[0]]) shown[e[1]] = true; });
+    var n = 0;
+    return shown.map(function (s) { return s ? n++ : -1; });
   }
 
   window.SDMAP_STRUCTURES = {

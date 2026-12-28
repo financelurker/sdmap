@@ -40,15 +40,16 @@ defmodule SdmapUml.Structure do
 
   **Order and size.** Boxes come in the order they are reached, breadth
   first from the root, fields in their order in the class; so the result
-  is a pure function of the elements. At most #{60} boxes; `omitted`
-  counts the classes reached but left out. Type texts are parsed with
+  is a pure function of the elements. At most #{400} boxes; `omitted`
+  counts the classes that these refer to but that are left out, which may
+  lead to more. Type texts are parsed with
   limits on length and depth, since they come from analyzed code.
   """
 
   alias SdmapSdk.Element
   alias SdmapUml.{Build, Signature}
 
-  @max_nodes 60
+  @max_nodes 400
   @max_type_length 4_000
   @max_type_depth 32
 
@@ -278,7 +279,7 @@ defmodule SdmapUml.Structure do
       MapSet.member?(state.seen, element.id) ->
         {state, true}
 
-      length(state.nodes) >= @max_nodes ->
+      MapSet.size(state.seen) >= @max_nodes ->
         {%{state | omitted: MapSet.put(state.omitted, element.id)}, false}
 
       true ->

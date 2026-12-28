@@ -136,8 +136,7 @@ defmodule SdmapUml.Sequence do
   alias SdmapUml.{Aspects, Frames, Mermaid, Signature}
 
   @max_messages 500
-  # The longest text that Mermaid draws unless it is told otherwise.
-  @max_text 50_000
+  @max_text Mermaid.max_text()
   # Up to this many messages, a call is drawn whole at each of its places.
   @repeated 2
   @max_names 3

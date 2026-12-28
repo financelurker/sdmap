@@ -490,8 +490,8 @@ fields, and an association for each field that refers to another one,
 with its role and multiplicity: `List`, `Set`, arrays and `repeated` give
 `0..*`, `Map` its value type with `0..*`, `Optional` `0..1`;
 `ResponseEntity`, `Mono` and `CompletableFuture` count as what they hold.
-Library types stay field types. At most 60 classes; a note counts the
-rest. `ENTRY` is the id, key or name of the method, class or data type,
+Library types stay field types. All classes are shown, up to 400 and
+to what Mermaid draws (50,000 characters); a note counts the rest. `ENTRY` is the id, key or name of the method, class or data type,
 or a method as `Class#method` (with or without its parameter types):
 
 ```sh

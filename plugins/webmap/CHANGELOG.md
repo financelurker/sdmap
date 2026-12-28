@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A class diagram opens with its 60 nearest classes and shows all of them
+  after a click on "Show N more classes", which gives their right number: before,
+  the others could not be shown, and the note counted only some of them. "Used in"
+  lists every structure that a class is in.
 - All lists of the panel work alike: one field at its top filters them all,
   also what is folded away, and each heading counts its entries. Up to 50
   entries stand open; more are folded into groups by class or, for links, by
@@ -239,6 +243,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Zooming in on class diagrams is smoother: only the classes, members and lines
+  near the screen are drawn.
 - Class diagrams and data models name their classes by numbers, and each class
   is written once: 256 diagrams or classes share a file (`uml/s`, `uml/k`), and
   the page puts a diagram together when it draws it. The diagrams look the

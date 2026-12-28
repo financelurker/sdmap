@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A class diagram (`SdmapUml.Structure`) has up to 400 classes instead of 60.
+  `SdmapUml.Mermaid.structure/1` leaves out the last ones where the text would
+  be longer than Mermaid draws (`max_text/0`), and its note says how many
+  are missing, or `at least` how many.
 - `SdmapUml.Structure.part/2` and `with_parts/2`: what a class adds to a
   structure, made once for all structures that show it.
 - `SdmapUml.Frames` draws the blocks of a control flow (`SdmapReach.Blocks`)

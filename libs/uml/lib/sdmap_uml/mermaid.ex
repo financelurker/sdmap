@@ -41,6 +41,11 @@ defmodule SdmapUml.Mermaid do
         }
 
   @class_like [:class, :interface, :table]
+  @max_text 50_000
+
+  @doc "The longest text in bytes that Mermaid draws unless it is told otherwise."
+  @spec max_text() :: pos_integer()
+  def max_text, do: @max_text
 
   @doc """
   All diagrams of the given root nodes, in depth-first order of the nodes.
@@ -295,17 +300,36 @@ defmodule SdmapUml.Mermaid do
   boxes as classes `s0`, `s1`, … in their order, the root first, with
   stereotype and members (the result of a method as `→ result`), then
   the associations with multiplicity and role and the generalizations; a
-  note says how many classes were left out.
+  note says how many classes were left out: those that `structure` leaves
+  out, and the last ones if the text were longer than `max_text/0`.
   """
   @spec structure(SdmapUml.Structure.t()) :: String.t()
-  def structure(%SdmapUml.Structure{} = structure) do
+  def structure(%SdmapUml.Structure{} = structure),
+    do: structure(structure, length(structure.nodes), 0)
+
+  defp structure(structure, count, cut) do
+    text = structure_text(structure, cut)
+    size = byte_size(text)
+
+    if size > @max_text and count > 1 do
+      keep = max(min(div(count * @max_text, size), count - 1), 1)
+      nodes = Enum.take(structure.nodes, keep)
+      kept = MapSet.new(nodes, & &1.id)
+      edges = Enum.filter(structure.edges, &(&1.from in kept and &1.to in kept))
+      structure(%{structure | nodes: nodes, edges: edges}, keep, cut + count - keep)
+    else
+      text
+    end
+  end
+
+  defp structure_text(structure, cut) do
     ids =
       structure.nodes |> Enum.with_index() |> Map.new(fn {node, i} -> {node.id, "s#{i}"} end)
 
-    more =
-      if structure.omitted > 0,
-        do: ["  note \"#{escape("#{structure.omitted} more classes not shown")}\""],
-        else: []
+    # Those that the omitted ones lead to are not counted.
+    least = if structure.omitted > 0, do: "at least ", else: ""
+    left = structure.omitted + cut
+    more = if left > 0, do: ["  note \"#{least}#{left} more classes not shown\""], else: []
 
     lines =
       ["classDiagram", "  direction TB"] ++

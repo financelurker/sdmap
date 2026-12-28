@@ -274,6 +274,9 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .struct-member.chained, #uml-deep .struct-member.chained { font-weight: 600; }
 #uml .struct-member, #uml-deep .struct-member { cursor: pointer; }
 #uml text.struct-more, #uml-deep text.struct-more { fill: #8c959f; }
+#uml .struct-switch rect, #uml-deep .struct-switch rect { fill: #f6f8fa; stroke: #0969da; stroke-width: 1; vector-effect: non-scaling-stroke; }
+#uml text.struct-switch, #uml-deep text.struct-switch { fill: #0969da; }
+#uml g.struct-switch, #uml-deep g.struct-switch { cursor: pointer; }
 #uml text.struct-badge, #uml-deep text.struct-badge { fill: #0e7490; }
 /* Inside a node: the calls of an internal step, and a recursive call. */
 #uml .act-node.kind-step, #uml-deep .act-node.kind-step { fill: #fff; stroke: #8c959f; }
