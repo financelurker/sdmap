@@ -47,6 +47,7 @@ folder itself.
 | `inferencers` | Optional. Inferencers estimate, after the analyzers, what the sources do not say for certain, such as which data structures are alike; their estimates go into the map apart from the facts (see [Inferences](data-model.md#inferences)). Only the inferencers listed here run, each with its `options`; `"enabled": false` leaves one out. Without this member, nothing is estimated. |
 | `dialects` | Optional. Dialects are hooks that run inside the analyzer of their base language, such as Thymeleaf inside the `html` analyzer (see the SDK behaviour `SdmapSdk.Dialect`). Every dialect that the implementation knows runs where it applies to a document, as analyzers do; an entry here passes it `options`, and `"enabled": false` excludes it. |
 | `outputs` | What to render and where. An output's `path` may be left out where the implementation has a place of its own for the project's outputs, as for `snapshot`; two outputs of one type then need a `path`. |
+| `services` | Optional: the names under which the application is reached, by technology, such as `{"http": ["payments"]}`. The map carries them, so that readers of several maps continue a flow that requests one of these names in this application (see [Contracts across maps](map-references.md#contracts-across-maps)). Names are lower-case host names. |
 | `views` | Optional: the [views](#views) that outputs offer |
 
 The meaning of `options` is defined by each plugin.

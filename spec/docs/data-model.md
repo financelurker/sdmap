@@ -2177,7 +2177,10 @@ A chain of interactions is followed like this:
 2. At a realization link with role `out`, go to its contract.
 3. From the contract, go to the code of every realization link with role
    `in` that leads to a contract with the same contract id, or to one
-   that a `matches` link joins it with, and go on there.
+   that a `matches` link joins it with, and go on there. A reader that
+   has the maps of other applications goes on in those maps too, at the
+   contracts that meet this one by the rules of
+   [Contracts across maps](map-references.md#contracts-across-maps).
 4. A `call` returns along the same way; a `message` does not (an answer is
    a message on a channel of its own); a `configuration` contract ends the
    chain.
