@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   another. `--no-cross` stays in one map. The pairs are kept in
   `across.bin` in the cache folder and renewed by `run`, `build` and
   `clean`; the server answers across its maps.
+- `sdmap diagram sequence` goes on in the other maps in a view with
+  abstractions: each map's lifelines stand in a box `map NAME`, a
+  request that several maps serve is an `alt` with a branch for each, and
+  `--no-cross` stays in one map.
 - `sdmap add` writes `services` with the name of the map, under which the
   other maps reach the application.
 

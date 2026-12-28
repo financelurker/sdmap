@@ -529,6 +529,18 @@ where it waits. There,
 without abstractions (`--view code`), the diagram shows every call as
 above, in the same blocks of the code.
 
+In a view with abstractions, the diagram goes on in the other maps of the
+user, like `query chain`: a request that another map serves goes to the
+bean there and returns, a message goes from its channel to the listeners
+of the other maps, and what they do follows. The lifelines of each map
+stand in a box `map NAME`. A request that several maps serve is an
+`alt` with a branch `map NAME` for each, as only one of them answers it;
+`(possible)` marks a contract that only may meet; a note `already above,
+not repeated`, `cut: more maps` or `not built` a map the diagram does not
+enter. A request no map serves goes to a lifeline `(no provider among the
+maps)`. Each other map is drawn in its
+first view. `--no-cross` stays in the map of `ENTRY`.
+
 Messages to methods show the names and types of the parameters and the
 result, such as `findById(id: long): Optional<Owner>`, where the class
 files record them.

@@ -347,6 +347,10 @@ defmodule SdmapCli.Help do
         {"--similar",
          "Compare the structure with those that hold the same data, as a Markdown table " <>
            "(structure only)"},
+        {"--no-cross",
+         "Stay in the map of `ENTRY`; without it, in a view with abstractions, the diagram " <>
+           "goes on in the other maps that offer what it requests or publishes, each in a box " <>
+           "named after its map (sequence only)"},
         @map_option,
         @one_config,
         @verbose,

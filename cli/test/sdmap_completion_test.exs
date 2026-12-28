@@ -124,6 +124,7 @@ defmodule SdmapCompletionTest do
              "--help",
              "--map",
              "--no-cache",
+             "--no-cross",
              "--similar",
              "--structures",
              "--verbose",

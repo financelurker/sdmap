@@ -574,12 +574,17 @@ defmodule SdmapCli.Query do
   # The questions that follow a flow into other maps.
   @crossing ["impact", "chain", "path"]
 
-  # With what a question needs to follow its flow into the other maps of
-  # the user (`across`): their pairs (`SdmapCli.Across`), their names by
-  # configuration, and where each answers from. None for --config, with
-  # --no-cross, or where no map meets another.
-  defp crossing(%{command: command, cross: true} = query, plugins, source_of)
-       when command in @crossing do
+  @doc """
+  The query with what it needs to follow its flow into the other maps of
+  the user (`across`): their pairs (`SdmapCli.Across`), their names by
+  configuration, where each answers from (`source_of`, as for
+  `answer_maps/4`) and how to open one. Unchanged for --config, with
+  `cross: false`, for other commands than `chain`, `impact` and `path`, or
+  where no map meets another. Maps opened stay open until `crossed/2`.
+  """
+  @spec crossing(map(), [module()], (String.t(), Path.t() -> map_source())) :: map()
+  def crossing(%{command: command, cross: true} = query, plugins, source_of)
+      when command in @crossing do
     with {:ok, targets} <- SdmapCli.Project.all(),
          names = Map.new(targets, fn {name, path} -> {path, name} end),
          true <- Map.has_key?(names, Path.expand(query.config || "")) or query.config == nil,
@@ -597,12 +602,13 @@ defmodule SdmapCli.Query do
     end
   end
 
-  defp crossing(query, _plugins, _source_of), do: query
+  def crossing(query, _plugins, _source_of), do: query
 
-  # Runs `fun`, then closes the maps that following the flow opened.
-  defp crossed(%{across: nil}, fun), do: fun.()
+  @doc "Runs `fun`, then closes the maps that following the flow of `query` opened."
+  @spec crossed(map(), (-> result)) :: result when result: term()
+  def crossed(%{across: nil}, fun), do: fun.()
 
-  defp crossed(_query, fun) do
+  def crossed(_query, fun) do
     fun.()
   after
     for done <- Process.delete(:sdmap_across_done) || [], do: done.()
@@ -658,8 +664,6 @@ defmodule SdmapCli.Query do
   end
 
   defp followed_chain(q, start, items) do
-    name = q.across.names[Path.expand(q.config)]
-
     ask = fn map, id ->
       with {:ok, found} <- q.across.open.(map, q.across.paths[map]),
            {:ok, items, _total} <-
@@ -670,17 +674,40 @@ defmodule SdmapCli.Query do
       end
     end
 
-    leaves = fn items -> for s <- items, leaves?(s), do: s.element.id end
-    ways = %{pairs: q.across.pairs, leaves: leaves, ask: ask}
-    if name, do: Maps.follow(name, start.id, items, ways), else: %{answer: items, onward: %{}}
+    across_steps(q.across, q.config, start, items, ask)
   end
+
+  @doc """
+  The steps of a chain from `start` in the map of the configuration
+  `config`, followed into the other maps (`across`, see `crossing/3`):
+  after a step that leaves its map, a step `%{crossing: step}` for each
+  map it goes on in (see `SdmapCore.Query.Maps.follow/5`) with the steps
+  there one level deeper, and `%{one_of: maps}` before several maps that
+  offer one request. Each step names its `map`. `ask.(map, id)` gives the
+  chain of another map from its element `id`.
+  """
+  @spec across_steps(map(), Path.t(), Element.t(), [map()], (String.t(), String.t() ->
+                                                               {:ok, [map()]}
+                                                               | {:error, term()})) :: [map()]
+  def across_steps(across, config, start, items, ask) do
+    case across.names[Path.expand(config)] do
+      nil ->
+        items
+
+      name ->
+        ways = %{pairs: across.pairs, leaves: &leaving/1, ask: ask}
+        name |> Maps.follow(start.id, items, ways) |> flatten(0)
+    end
+  end
+
+  defp leaving(items), do: for(s <- items, leaves?(s), do: s.element.id)
 
   # The steps of a followed chain, each map's after the step it goes on at,
   # `depth` deeper.
-  defp flatten(%{answer: items, onward: onward}, depth) do
+  defp flatten(%{map: map, answer: items, onward: onward}, depth) do
     Enum.flat_map(items, fn step ->
       steps = if leaves?(step), do: Map.get(onward, step.element.id, []), else: []
-      shifted = %{step | depth: step.depth + depth} |> among_maps(steps)
+      shifted = %{step | depth: step.depth + depth} |> Map.put(:map, map) |> among_maps(steps)
 
       one_of =
         if length(steps) > 1 and step.link.type == "requests",
@@ -1088,7 +1115,7 @@ defmodule SdmapCli.Query do
   defp respond(%{command: "chain", across: %{}} = q, found) do
     with {:ok, items, total} <- respond(%{q | across: nil}, found),
          {:ok, start} <- Query.resolve(found.whole.elements, q.arg) do
-      flat = q |> followed_chain(start, items) |> flatten(0)
+      flat = followed_chain(q, start, items)
       {:ok, flat, total + length(flat) - length(items)}
     end
   end
