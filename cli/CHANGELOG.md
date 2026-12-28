@@ -58,6 +58,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sdmap server` keeps all maps of the user in memory, or those of
+  `--map NAME` (repeatable): one server for the user, started and asked from
+  any directory, that answers `query` and `diagram` for any maps they ask.
+  `server status` lists each map with its state. `sdmap build` and `run`
+  have the server load the map again, also one added after its start;
+  `sdmap clean` takes the map out of it instead of stopping it.
+  `--max-memory` keeps the server from starting when the maps take more and
+  says what each took (`[max_memory]`); a map that grows past it later is
+  answered from disk, with a warning. `--config FILE` keeps a server of its
+  own. Its files are `server.state` and `server.log` in the folders of the
+  user, and its protocol is `SDM2`. The shell function runs it as one
+  container, `sdmap-server`, that sees only the folders of SDMap.
 - `sdmap query` and `sdmap diagram` ask all maps, wherever they run, or only
   those of `--map NAME` (repeatable). A list gives each map's results under
   a line with its name, indented (none with one map), and `--limit` holds

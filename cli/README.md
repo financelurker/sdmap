@@ -62,7 +62,7 @@ Use the map
   open       Open the web map of a map in the browser
   query      Query the built map: find, links, chain, impact, path and more
   diagram    Print Mermaid sequence diagrams and data structures
-  server     Keep the map in memory, so that query and diagram answer at once
+  server     Keep the maps in memory, so that query and diagram answer at once
 
 Check and maintain
   diagnose   Measure how smoothly the UML view of the web map runs
@@ -78,9 +78,9 @@ Exit codes
 
 acquire, build, run, clean and open work on the maps they name, which sdmap ls
 lists, or on all with --all; query and diagram ask all maps, or those of --map,
-wherever they run; server works on the map of the project that holds the current
-directory. --config FILE takes a configuration file instead. Run sdmap help
-<command> for its usage and options.
+wherever they run, as does the one server that keeps them in memory. --config
+FILE takes a configuration file instead. Run sdmap help <command> for its usage
+and options.
 ```
 
 `sdmap help COMMAND` or `sdmap COMMAND --help` prints the usage, description and
@@ -95,8 +95,8 @@ name, from any directory, or on all of them with `--all`; without names they
 do nothing, even in a project folder. With several maps, each gets a line
 `== NAME` on standard error, one after the other, and the exit code is the
 highest. `query` and `diagram` ask all maps, or only those of `--map NAME`
-(repeatable), wherever they run; `server` works on the project that holds
-the current directory. `--config FILE` takes a configuration file instead, for
+(repeatable), wherever they run, and so does the one `server` of the user
+that keeps them in memory. `--config FILE` takes a configuration file instead, for
 example in a pipeline; SDMap no longer looks for `sdmap.json` by itself. The
 format of a configuration is described in the specification's
 [configuration.md](../spec/docs/configuration.md).
@@ -136,8 +136,8 @@ variable counts when it holds an absolute path:
 | Snapshot | `$XDG_STATE_HOME/sdmap/<name>/snapshot`, `~/.local/state/…` | `~/Library/Application Support/sdmap/<name>/snapshot` |
 | Map cache, query index | `$XDG_CACHE_HOME/sdmap/<name>`, `~/.cache/…` | `~/Library/Caches/sdmap/<name>` |
 | Outputs without a path | `$XDG_DATA_HOME/sdmap/<name>/<type>`, `~/.local/share/…` | `~/Library/Application Support/sdmap/<name>/<type>` |
-| `server.log` | `$XDG_STATE_HOME/sdmap/<name>`, `~/.local/state/…` | `~/Library/Logs/sdmap/<name>` |
-| `server.state` | `$XDG_RUNTIME_DIR/sdmap/<name>` if only you can enter it, else as `server.log`; as `server.log` in the container of the shell function | `$TMPDIR/sdmap/<name>` |
+| `server.log` | `$XDG_STATE_HOME/sdmap`, `~/.local/state/…` | `~/Library/Logs/sdmap` |
+| `server.state` | `$XDG_RUNTIME_DIR/sdmap` if only you can enter it, else as `server.log`; as `server.log` in the container of the shell function | `$TMPDIR/sdmap` |
 
 What the configuration names stays in the project folder, such as a
 `frozen` snapshot kept with the release. `sdmap clean` removes the
@@ -556,27 +556,45 @@ and takes no `--view`; without inferencers, standard error says so
 sdmap diagram structure owners --similar > owners.md
 ```
 
-`server` keeps the map of one configuration in memory, so that `query`
-and `diagram` answer in milliseconds instead of reading the map
-cache for each call (on a map of 253,539 elements: 7 to 60 ms for most
+`server` keeps your maps in memory, all of them or those of `--map NAME`
+(repeatable), one server for you, so that `query` and `diagram` answer in
+milliseconds, from any directory and for any maps they ask, instead of
+reading the map cache for each call (on a map of 253,539 elements: 7 to 60 ms for most
 questions, against about 13 s without the server). It reads the query
 index that `build` wrote into memory, which takes about as long as
 reading its files once (and as much memory as they take on disk), and
-then reads only the rows a question needs. Without a usable query index, it reads the map
+then reads only the rows a question needs. It loads the maps one after
+the other. Without a usable query index, it reads the map
 cache instead and computes an index of the whole map and one per view in
-memory, once per load; `status` says where the map came from:
+memory, once per load; `status` lists each map, its state and where it
+came from:
 
 ```sh
-sdmap server start      # loads the map from the cache, waits until it is ready
+sdmap server start      # loads the maps from the cache, waits until they are ready
 sdmap query find Owner      # answered by the server
-sdmap server status     # state, map, memory, requests; exit code 3 if it does not run
+sdmap server status     # state, memory, requests and the maps; exit code 3 if it does not run
 sdmap server stop       # also: restart
 ```
 
-While it runs, `query` (but for `query similar` and `query family`) and `diagram sequence`
-for the same configuration go to the server; the answers are the same bytes as without it. Without a
-server, with `--no-cache` or `--verbose`, or for another configuration,
-the command runs as before. The server reads the map only from the cache.
+```text
+state     ready
+memory    118 MB (limit none)
+uptime    42 s
+requests  7 (last 3 s ago)
+listening 127.0.0.1:34653, pid 23550
+maps
+  NAME     STATE      ELEMENTS  LINKS  STALE  LOADED
+  greeter  ready      116       84     no     32 ms from the query index
+  later    not built  -         -      -      -
+  shop     ready      120       110    no     152 ms from the query index
+```
+
+While it runs, `query` (but for `query similar` and `query family`) and `diagram`
+go to the server; the answers are the same bytes as without it. Without a
+server, or with `--no-cache` or `--verbose`, the command runs as before.
+`--config FILE` has a server of its own for the map of that file:
+`sdmap server start --config FILE` starts it, and commands with the same
+`--config` go to it. The server reads the map only from the cache.
 If it finds the query index damaged while answering, the command answers
 without it and warns. When the configuration or the snapshot changes, it keeps answering from
 the loaded map and marks each answer stale (a `[stale_map]` warning, and
@@ -589,17 +607,24 @@ The server listens on `127.0.0.1` only, on a random port, and accepts only
 requests with the token from `server.state` (readable only by its owner);
 it logs to `server.log` (see [Projects and their folders](#projects-and-their-folders)). It runs
 until it is stopped; `--idle-timeout MIN` stops it after that many minutes
-without a request, and `--max-memory MB` stops it if the loaded map takes
-more. `sdmap clean` stops it. After an update of SDMap, the next
-`sdmap build` or `sdmap run` of its map stops it and starts one of the new version with
-the same options, one after the other, so that only one map is in memory.
+without a request. With `--max-memory MB`, it does not start if the maps
+take more than `MB` megabytes, and says what each took
+(`[max_memory]`); a map that grows past the limit later, by a new build,
+is let go and answered from disk, with a warning on `build`, `run` and
+each answer from it. After `sdmap build` or `sdmap run` of a map, the
+server loads that map again (also one it did not have yet, after `sdmap
+add`); `sdmap clean` takes the map out of it. After an update of SDMap, the next
+`sdmap build` or `sdmap run` stops it and starts one of the new version with
+the same options, one after the other, so that only one of them has maps in memory.
 Commands in between run without a server or wait until the new one has loaded
-the map. If no new one can be started, a warning says so
+the maps. If no new one can be started, a warning says so
 (`[outdated_server]`). A server also stops, within a minute, when its
 `server.state` is gone or of another server. The shell function `sdmap` (`shell/sdmap.sh`)
 talks to the server itself, without starting a container or a BEAM, and
-starts it as a detached container on the host's network (as a process with
-`SDMAP_ENGINE=native`).
+starts it as a detached container (`sdmap-server`) on the host's network,
+which sees only the folders of SDMap (as a process with
+`SDMAP_ENGINE=native`); after a build in a container, it tells the server
+itself.
 
 `diagnose map` measures how smoothly the UML view of the built web map runs.
 It starts a headless Chromium, Chrome or Edge, opens the `webmap` output of
@@ -665,8 +690,8 @@ completes the element from the map: the names and keys of the elements in
 the view that start with what you typed, ignoring case, as `sdmap query
 complete WORD` gives them. With one match it inserts it, quoted for the
 shell (`new\ CleanupJob\(\)`, or inside the quote you opened); with more
-than 50 it completes only as far as they all agree. While the project's
-server runs, the completion asks it directly and answers at once.
+than 50 it completes only as far as they all agree. While the server
+runs, the completion asks it directly and answers at once.
 Without it, `sdmap` answers from the cache, which takes a while (the
 function of `shell/sdmap.sh` starts a container for each Tab); a hint once
 per shell says to start the server.

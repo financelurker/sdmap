@@ -172,7 +172,7 @@ defmodule SdmapCli do
 
       {:ok, {"server", command}, opts} ->
         Logger.configure(level: :warning)
-        with_config(opts, &SdmapCli.Server.run(command, &1, plugins()))
+        SdmapCli.Server.run(command, opts, plugins())
 
       {:ok, {"diagnose", "map"}, opts} ->
         Logger.configure(level: :warning)
@@ -242,19 +242,20 @@ defmodule SdmapCli do
   defp targets(_command, _config, names, false), do: SdmapCli.Project.named(names)
 
   # A query asks all maps, those of --map or the configuration of --config
-  # (see SdmapCli.Query.targets/1). One map may be answered by its server.
+  # (see SdmapCli.Query.targets/1): the server of the user, or of the
+  # configuration, answers if it runs.
   defp query(args, query) do
     {args, query} = SdmapCli.Query.with_color(args, query)
 
-    with_targets(SdmapCli.Query.targets(query), "query", fn
-      [{_name, path}] ->
-        query = %{query | config: path}
-        served_or(args, path, fn -> SdmapCli.Query.run(query, plugins(), &print/1) end)
-
-      several ->
-        SdmapCli.Query.run_maps(query, several, plugins())
+    with_targets(SdmapCli.Query.targets(query), "query", fn targets ->
+      served_or(args, query.config, fn -> query_here(query, targets) end)
     end)
   end
+
+  defp query_here(query, [{_name, path}]),
+    do: SdmapCli.Query.run(%{query | config: path}, plugins(), &print/1)
+
+  defp query_here(query, several), do: SdmapCli.Query.run_maps(query, several, plugins())
 
   # A diagram is drawn from the one map that has its entry: each map is
   # asked, and the one that draws it answers.
@@ -265,17 +266,19 @@ defmodule SdmapCli do
     targets =
       SdmapCli.Query.targets(%{config: opts[:config], maps: Enum.uniq(names)})
 
-    with_targets(targets, "diagram", fn
-      [{_name, path}] ->
-        opts = Keyword.put(opts, :config, path)
-        served_or(args, path, fn -> diagram(kind, entry, opts) end)
-
-      several ->
-        {code, out, err} = SdmapCli.Diagram.run_maps(kind, entry, opts, several, plugins())
-        IO.write(out)
-        IO.write(:stderr, err)
-        code
+    with_targets(targets, "diagram", fn targets ->
+      served_or(args, opts[:config], fn -> diagram_here(kind, entry, opts, targets) end)
     end)
+  end
+
+  defp diagram_here(kind, entry, opts, [{_name, path}]),
+    do: diagram(kind, entry, Keyword.put(opts, :config, path))
+
+  defp diagram_here(kind, entry, opts, several) do
+    {code, out, err} = SdmapCli.Diagram.run_maps(kind, entry, opts, several, plugins())
+    IO.write(out)
+    IO.write(:stderr, err)
+    code
   end
 
   defp with_targets({:ok, []}, _command, _fun) do
@@ -305,8 +308,9 @@ defmodule SdmapCli do
     end
   end
 
-  # A running server answers; otherwise the command runs here. Options
-  # that only make sense here (--no-cache, --verbose) skip the server.
+  # A running server (of the user, or of the configuration of --config)
+  # answers; otherwise the command runs here. Options that only make sense
+  # here (--no-cache, --verbose) skip the server.
   defp served_or(args, config, run_here) do
     if Enum.any?(args, &(&1 in ["--no-cache", "--verbose"])) do
       run_here.()
@@ -671,7 +675,7 @@ defmodule SdmapCli do
   defp command("acquire", opts), do: steps(opts, &acquire(&1, config_path(opts)))
 
   defp command("build", opts),
-    do: opts |> steps(&build(&1, config_path(opts), opts)) |> replace_outdated_server(opts)
+    do: opts |> steps(&build(&1, config_path(opts), opts)) |> update_server(opts)
 
   defp command("run", opts) do
     steps(opts, fn steps ->
@@ -680,12 +684,15 @@ defmodule SdmapCli do
         code -> max(code, build(steps, config_path(opts), opts))
       end
     end)
-    |> replace_outdated_server(opts)
+    |> update_server(opts)
   end
 
   defp command("clean", opts) do
     # A running server would keep answering from a map that is gone.
-    :ok = SdmapCli.Server.stop_quietly(config_path(opts))
+    case opts[:map] do
+      nil -> :ok = SdmapCli.Server.stop_quietly(config_path(opts))
+      name -> IO.write(:stderr, SdmapCli.Server.notify("forget", name))
+    end
 
     finish(SdmapCore.clean(config_path(opts)), fn report ->
       if report.removed == [],
@@ -694,12 +701,14 @@ defmodule SdmapCli do
     end)
   end
 
-  # After an update of SDMap, a server that still runs would answer from
-  # the map of the old one. Returns the exit code of the build.
-  defp replace_outdated_server(2, _opts), do: 2
+  # After a build, the running server loads the map again (a server of
+  # --config notices it itself). After an update of SDMap, a server that
+  # still runs would answer from the maps of the old one: it is replaced.
+  # Returns the exit code of the build.
+  defp update_server(2, _opts), do: 2
 
-  defp replace_outdated_server(code, opts) do
-    case SdmapCli.Server.replace_outdated(config_path(opts), plugins()) do
+  defp update_server(code, opts) do
+    case SdmapCli.Server.replace_outdated(server_of(opts), plugins()) do
       :replaced ->
         IO.puts(:stderr, "note: the server now runs this version of SDMap")
 
@@ -710,12 +719,18 @@ defmodule SdmapCli do
             "one could be started: sdmap server start [outdated_server]"
         )
 
-      _current_or_asked ->
+      :current ->
+        if opts[:map], do: IO.write(:stderr, SdmapCli.Server.notify("reload", opts[:map]))
+
+      :asked ->
         :ok
     end
 
     code
   end
+
+  # The server of a map: the user's for a map by name, else that of --config.
+  defp server_of(opts), do: if(opts[:map], do: nil, else: config_path(opts))
 
   defp answer(question) do
     case IO.gets(question) do

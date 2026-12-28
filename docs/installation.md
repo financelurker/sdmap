@@ -83,10 +83,11 @@ runs):
   the user (configuration, cache, data, state) and the folders of the maps
   the command works on at their own paths, so that the paths in the
   configuration hold in the container too: those that `acquire`, `build`,
-  `run`, `clean` and `open` name (all with `--all`), the project that holds
-  the current folder for `query`, `diagram` and `server`, the folder of the
-  file that `--config` names. The server keeps its state file in the state
-  folder then. It relabels them when SELinux is enabled and, with Docker,
+  `run`, `clean` and `open` name (all with `--all`), those that `query` and
+  `diagram` ask (all, or those of `--map`), the project that holds the
+  current folder for `diagnose`, the folder of the file that `--config`
+  names. The server mounts only SDMap's folders and keeps its state file in
+  the state folder then. It relabels them when SELinux is enabled and, with Docker,
   adds `--user`. `sdmap open` asks the container for the path of the web map
   and opens it with the browser of your machine.
 - `sdmap update` runs in the shell, not in the container: it pulls this

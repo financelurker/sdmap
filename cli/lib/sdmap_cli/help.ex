@@ -358,7 +358,7 @@ defmodule SdmapCli.Help do
       ]
     },
     "server" => %{
-      summary: "Keep the map in memory, so that query and diagram answer at once",
+      summary: "Keep the maps in memory, so that query and diagram answer at once",
       usage: [
         "sdmap server start [options]",
         "sdmap server stop [options]",
@@ -366,29 +366,33 @@ defmodule SdmapCli.Help do
         "sdmap server status [options]"
       ],
       about: [
-        "Starts, stops or shows a background process that keeps the map of the project " <>
-          "in memory, read from the map cache. While it runs, `query` and `diagram " <>
-          "sequence` are answered by it in milliseconds instead of reading the cache; " <>
+        "Starts, stops or shows a background process that keeps your maps in memory, " <>
+          "read from the map cache: all of them, or those of `--map`, one server for " <>
+          "you, from any directory. While it runs, `query` and `diagram` are answered " <>
+          "by it in milliseconds instead of reading the cache, for any maps they ask; " <>
           "the answers are the same. It never starts by itself.",
         "It listens on 127.0.0.1 only, with a token in `server.state` that only you " <>
-          "can read. After a new `build` it loads the new map in " <>
-          "the background and meanwhile answers from the old one, with a `[stale_map]` " <>
-          "warning. `clean` stops it. `status` exits with code 3 if it does not run."
+          "can read. After `build` or `run` of a map, it loads that map again, and a " <>
+          "map built for the first time too; meanwhile it answers from the old one, " <>
+          "with a `[stale_map]` warning. `clean` takes the map out of it. `status` " <>
+          "lists the maps and exits with code 3 if it does not run. With `--config`, " <>
+          "a server of its own keeps the map of that file."
       ],
       options: [
+        {"--map NAME", "`start`, `restart`: keep only this map (repeatable; default: all)"},
         {"--idle-timeout MIN",
          "`start`, `restart`: stop after `MIN` minutes without a request; 0 never " <>
            "(default: 0)"},
         {"--max-memory MB",
-         "`start`, `restart`: stop with an error if the loaded map takes more than `MB` " <>
-           "megabytes"},
+         "`start`, `restart`: do not start if the maps take more than `MB` megabytes; a " <>
+           "map that grows past it later is answered from disk, with a warning"},
         @config,
         @help
       ],
       examples: [
         "sdmap server start",
         "sdmap server status",
-        "sdmap server start --idle-timeout 60"
+        "sdmap server start --map shop --idle-timeout 60"
       ]
     },
     "diagnose" => %{
@@ -594,8 +598,8 @@ defmodule SdmapCli.Help do
       paragraph(
         "acquire, build, run, clean and open work on the maps they name, which " <>
           "`sdmap ls` lists, or on all with `--all`; query and diagram ask all maps, or " <>
-          "those of `--map`, wherever they run; server works on the map of the project " <>
-          "that holds the current directory. `--config FILE` takes a configuration file " <>
+          "those of `--map`, wherever they run, as does the one server that keeps them " <>
+          "in memory. `--config FILE` takes a configuration file " <>
           "instead. Run `sdmap help <command>` for its usage and options.",
         width
       )

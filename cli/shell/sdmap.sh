@@ -92,8 +92,9 @@ _sdmap_mount_project() {
 # `sdmap update` runs _sdmap_update. The container gets the user's folders of
 # SDMap and the folders of the maps the command works on, each at its own
 # path (_sdmap_mount_project): those that acquire, build, run, clean and open
-# name (or all, with --all), the project here for query, diagram and server,
-# the folder of the file that --config names, the folder that add adds.
+# name (or all, with --all), those that query and diagram ask, the project
+# here for diagnose, the folder of the file that --config names, the folder
+# that add adds; none for server, which reads only the folders of SDMap.
 sdmap() {
   if [ "${1:-}" = update ]; then
     shift
@@ -115,12 +116,11 @@ sdmap() {
   dir=""
   local name
   case "${1:-}" in
-    server | diagnose) if [ -z "$config" ] && _sdmap_project; then dir="$_SDMAP_ROOT"; fi ;;
+    diagnose) if [ -z "$config" ] && _sdmap_project; then dir="$_SDMAP_ROOT"; fi ;;
     query | diagram)
-      # All maps, or those of --map; the server of one map may answer.
+      # All maps, or those of --map.
       if [ -z "$config" ]; then
         while IFS=$'\t' read -r name root; do roots+=("$root"); done < <(_sdmap_query_maps "$@")
-        if [ "${#roots[@]}" -eq 1 ]; then dir="${roots[0]}"; fi
       fi
       ;;
   esac
@@ -139,7 +139,7 @@ sdmap() {
     else
       case "${1:-}" in
         acquire | build | run | clean | open)
-          while IFS= read -r root; do roots+=("$root"); done < <(_sdmap_target_roots "$@")
+          while IFS=$'\t' read -r name root; do roots+=("$root"); done < <(_sdmap_target_roots "$@")
           ;;
         add) roots=("$(_sdmap_add_folder "$@")") ;;
       esac
@@ -159,22 +159,22 @@ sdmap() {
   # keeps the files sdmap writes yours.
   if [ "$engine" = docker ]; then opts+=(--user "$(id -u):$(id -g)"); fi
 
-  # A running server answers queries and diagrams of this project at
-  # once; without one, or for anything else, the command runs in a
-  # container, or natively, as usual.
-  if [ -n "$dir" ] && _sdmap_servable "$@"; then
+  # The running server of the user answers queries and diagrams at once;
+  # without one, or for anything else, the command runs in a container, or
+  # natively, as usual.
+  if _sdmap_servable "$@"; then
     case "${1:-} ${2:-}" in
       "server start" | "server restart")
         if [ "$engine" = native ]; then
           _sdmap_native "$@"
           return
         fi
-        _sdmap_server_start "$engine" "$image" "$dir" "${opts[@]}" -- "$@"
+        _sdmap_server_start "$engine" "$image" "${opts[@]}" -- "$@"
         return
         ;;
     esac
     _sdmap_color "$@"
-    _sdmap_served "$dir" "$@" "${_SDMAP_COLOR[@]}"
+    _sdmap_served "$@" "${_SDMAP_COLOR[@]}"
     code=$?
     if [ "$code" -ne 125 ]; then return "$code"; fi
   fi
@@ -184,11 +184,22 @@ sdmap() {
   elif [ "${1:-}" = open ]; then
     _sdmap_open "$engine" "$image" "${opts[@]}" -- "$@"
   elif _sdmap_builds "$@"; then
+    # The container cannot reach the server: this side tells it.
     "$engine" run "${opts[@]}" -e SDMAP_SERVER=shell "$image" "$@"
     code=$?
-    for root in "${roots[@]}"; do
-      _sdmap_server_replace "$engine" "$image" "$root" "${opts[@]}"
-    done
+    # The server reads only the folders of SDMap.
+    opts=(--rm -i)
+    _sdmap_mount_project
+    if [ "$engine" = docker ]; then opts+=(--user "$(id -u):$(id -g)"); fi
+    if ! _sdmap_server_replace "$engine" "$image" "${opts[@]}"; then
+      while IFS=$'\t' read -r name root; do
+        if [ "$1" = clean ]; then
+          _sdmap_served server forget "$name" >/dev/null
+        elif [ "$code" -ne 2 ]; then
+          _sdmap_served server reload "$name" >/dev/null
+        fi
+      done < <(_sdmap_target_roots "$@")
+    fi
     return "$code"
   else
     "$engine" run "${opts[@]}" "$image" "$@"
@@ -228,9 +239,9 @@ _sdmap_add_folder() {
   (cd "${folder:-.}" 2>/dev/null && pwd -P) || printf '%s\n' "$PWD"
 }
 
-# Prints the folders of the maps that acquire, build, run, clean or open
-# (the command line $@) name, or of all with --all; unknown names are left
-# to sdmap, which reports them.
+# Prints the names and folders, separated by a tab, of the maps that
+# acquire, build, run, clean or open (the command line $@) name, or of all
+# with --all; unknown names are left to sdmap, which reports them.
 _sdmap_target_roots() {
   local arg name path all="" skip=""
   local -A named=()
@@ -246,7 +257,7 @@ _sdmap_target_roots() {
   done
   _sdmap_dirs || return 0
   while IFS=$'\t' read -r name path; do
-    if [ -n "$all" ] || [ -n "${named[$name]:-}" ]; then printf '%s\n' "$path"; fi
+    if [ -n "$all" ] || [ -n "${named[$name]:-}" ]; then printf '%s\t%s\n' "$name" "$path"; fi
   done < <(_sdmap_projects)
 }
 
@@ -297,12 +308,12 @@ _sdmap_open() {
   fi
 }
 
-# Whether this command line builds maps, so that their servers may have to
-# be replaced.
+# Whether this command line builds or removes maps by name, so that the
+# server has to load them again, let go of them or be replaced.
 _sdmap_builds() {
   local arg
   case "${1:-}" in
-    build | run) ;;
+    build | run | clean) ;;
     *) return 1 ;;
   esac
   for arg in "$@"; do
@@ -310,9 +321,9 @@ _sdmap_builds() {
   done
 }
 
-# Whether the server may answer this command line: query, diagram and
-# server, without --config (the server serves only the configuration it
-# was started for) and without --no-cache or --verbose, which need a run here.
+# Whether the server of the user may answer this command line: query,
+# diagram and server, without --config (which has a server of its own) and
+# without --no-cache or --verbose, which need a run here.
 _sdmap_servable() {
   case "${1:-}" in
     query | diagram | server) ;;
@@ -365,14 +376,14 @@ _sdmap_color() {
 # _sdmap_dirs, _sdmap_project, _sdmap_state_file and _sdmap_served, the
 # client of the server, are in sdmap-completion.sh, which completes elements with them.
 
-# sdmap server start|restart with the container image: runs the server
-# in a container that stays up (named after the project folder), on the
-# host's network so that it can listen on the host's 127.0.0.1, and waits
-# until its map is loaded. Arguments: engine, image, project folder, the
-# options of the container run, --, then the sdmap command line.
+# sdmap server start|restart with the container image: runs the server of
+# the user in a container that stays up (sdmap-server), on the host's
+# network so that it can listen on the host's 127.0.0.1, and waits until
+# its maps are loaded. Arguments: engine, image, the options of the
+# container run, --, then the sdmap command line.
 _sdmap_server_start() {
-  local engine="$1" image="$2" dir="$3" name status i
-  shift 3
+  local engine="$1" image="$2" name=sdmap-server status i code
+  shift 2
   local -a run_opts=()
   while [ "$#" -gt 0 ] && [ "$1" != -- ]; do
     case "$1" in
@@ -382,16 +393,15 @@ _sdmap_server_start() {
     shift
   done
   shift
-  name="sdmap-server-$(printf '%s' "$dir" | cksum | cut -d ' ' -f 1)"
   if [ "$2" = restart ]; then
-    _sdmap_served "$dir" server stop >/dev/null
+    _sdmap_served server stop >/dev/null
     for ((i = 0; i < 100; i++)); do
-      [ -e "$(_sdmap_state_file "$dir")" ] || break
+      [ -e "$(_sdmap_state_file)" ] || break
       sleep 0.1
     done
-  elif _sdmap_served "$dir" server status >/dev/null 2>&1; then
+  elif _sdmap_served server status >/dev/null 2>&1; then
     printf 'server: already running\n'
-    _sdmap_served "$dir" server status
+    _sdmap_served server status
     return
   fi
   shift 2
@@ -399,11 +409,11 @@ _sdmap_server_start() {
   "$engine" run -d --rm --name "$name" --network host "${run_opts[@]}" "$image" \
     server serve "$@" >/dev/null || return 2
   for ((i = 0; i < 6000; i++)); do
-    status="$(_sdmap_served "$dir" server status 2>/dev/null)"
-    if [ -n "$status" ] && [[ "$status" != *"state     loading"* ]]; then
-      printf '%s\n' "$status"
-      [[ "$status" == *"state     ready"* ]] && return 0
-      return 2
+    status="$(_sdmap_served server status 2>&1)"
+    code=$?
+    if [ "$code" -ne 125 ] && [[ "$status" != "state     loading"* ]]; then
+      if [ "$code" -eq 0 ]; then printf '%s\n' "$status"; else printf '%s\n' "$status" >&2; fi
+      return "$code"
     fi
     if ! "$engine" container inspect "$name" >/dev/null 2>&1; then
       printf 'sdmap server: the server stopped; see: %s logs %s\n' "$engine" "$name" >&2
@@ -411,21 +421,22 @@ _sdmap_server_start() {
     fi
     sleep 0.1
   done
-  printf 'sdmap server: the map is not loaded after 10 minutes; see: %s logs %s\n' "$engine" "$name" >&2
+  printf 'sdmap server: the maps are not loaded after 10 minutes; see: %s logs %s\n' "$engine" "$name" >&2
   return 2
 }
 
 # After a build in a container: if it found that the server runs other
 # code (it then wrote replace=yes into the state file), restarts the server
-# with the image and the options it had. Arguments: engine, image, project
-# folder, the options of the container run.
+# with the image and the options it had, and returns 0. Returns 1 if it
+# had nothing to replace. Arguments: engine, image, the options of the
+# container run.
 _sdmap_server_replace() {
   local state key value
   local -a args=()
-  state="$(_sdmap_state_file "$3")" || return 0
-  grep -qs '^replace=yes$' "$state" || return 0
+  state="$(_sdmap_state_file)" || return 1
+  grep -qs '^replace=yes$' "$state" || return 1
   # The state file of a server that ended without removing it.
-  if ! _sdmap_served "$3" server status >/dev/null 2>&1; then
+  if ! _sdmap_served server status >/dev/null 2>&1; then
     rm -f "$state"
     return 0
   fi
@@ -433,12 +444,13 @@ _sdmap_server_replace() {
     case "$key" in
       idle_timeout) args+=(--idle-timeout "$value") ;;
       max_memory) args+=(--max-memory "$value") ;;
+      maps) while IFS= read -r -d , key; do args+=(--map "$key"); done <<<"$value," ;;
     esac
   done <"$state"
   if _sdmap_server_start "$@" -- server restart "${args[@]}" >/dev/null; then
     printf 'note: the server now runs this version of SDMap\n' >&2
   else
-    _sdmap_served "$3" server stop >/dev/null 2>&1
+    _sdmap_served server stop >/dev/null 2>&1
     printf 'warning: the server of another version of SDMap is no longer used, and no new one could be started: sdmap server start [outdated_server]\n' >&2
   fi
 }

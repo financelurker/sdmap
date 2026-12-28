@@ -297,18 +297,18 @@ defmodule SdmapUpdateTest do
       assert out =~ "-v #{root}:#{root}"
       refute out =~ ".m2"
 
-      # The server's state file is in the state folder, which a container
-      # shares with the shell.
-      assert {"#{home}/.local/state/sdmap/app/server.state\n", "", 0} ==
-               bash(ctx, "_sdmap_state_file '#{root}'", env)
+      # The state file of the server of the user is in the state folder,
+      # which a container shares with the shell.
+      assert {"#{home}/.local/state/sdmap/server.state\n", "", 0} ==
+               bash(ctx, "_sdmap_state_file", env)
 
       runtime = Path.join(ctx.tmp_dir, "run")
       File.mkdir_p!(runtime)
       File.chmod!(runtime, 0o700)
       env = env ++ [{"XDG_RUNTIME_DIR", runtime}, {"SDMAP_ENGINE", "native"}]
 
-      assert {"#{runtime}/sdmap/app/server.state\n", "", 0} ==
-               bash(ctx, "_sdmap_state_file '#{root}'", env)
+      assert {"#{runtime}/sdmap/server.state\n", "", 0} ==
+               bash(ctx, "_sdmap_state_file", env)
     end
 
     test "a command mounts the folders of the maps it names, wherever it runs", ctx do
@@ -387,7 +387,7 @@ defmodule SdmapUpdateTest do
   end
 
   # The function asks the server, here one that prints the command line.
-  @served "_sdmap_served() { shift; printf '%s\\n' \"$*\"; }"
+  @served "_sdmap_served() { printf '%s\\n' \"$*\"; }"
 
   # In a terminal, which `script` gives; `served` runs without one.
   defp served_in_terminal(ctx, project, args, env) do
@@ -450,7 +450,7 @@ defmodule SdmapUpdateTest do
 
   test "a build in a container has its outdated server replaced", ctx do
     {env, home, project} = added(ctx, "podman")
-    state = Path.join(home, ".local/state/sdmap/app/server.state")
+    state = Path.join(home, ".local/state/sdmap/server.state")
     calls = Path.join(ctx.tmp_dir, "calls")
     File.mkdir_p!(Path.dirname(state))
 
@@ -469,7 +469,8 @@ defmodule SdmapUpdateTest do
     served = """
     _sdmap_served() {
       [ -z "$GONE" ] && [ -e '#{state}' ] || return 125
-      if [ "$3" = stop ]; then rm '#{state}'; else printf 'state     ready\\n'; fi
+      echo "served $*" >>'#{calls}'
+      if [ "$2" = stop ]; then rm '#{state}'; else printf 'state     ready\\n'; fi
     }
     """
 
@@ -483,14 +484,19 @@ defmodule SdmapUpdateTest do
       {err, File.read!(calls)}
     end
 
+    # Without a new version, the server loads the map again.
     {"", calls} = build.("", [])
     refute calls =~ "server serve"
+    assert calls =~ "served server reload app\n"
 
     {"note: the server now runs this version of SDMap\n", calls} = build.("replace=yes", [])
-    assert [_build, _rm, run] = String.split(calls, "\n", trim: true)
+    assert [_build, _status, _stop, _rm, run, _ready] = String.split(calls, "\n", trim: true)
 
+    # It reads only the folders of SDMap.
     assert run =~
-             ~r/^run -d --rm --name sdmap-server-\d+ --network host .* -v #{project}:#{project} .*sdmap server serve --idle-timeout 5$/
+             ~r/^run -d --rm --name sdmap-server --network host .*sdmap server serve --idle-timeout 5$/
+
+    refute run =~ project
 
     assert File.read!(state) == "token=new\n"
 

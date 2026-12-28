@@ -98,7 +98,7 @@ even in the project folder.
 | `sdmap run MAP...` | `acquire`, then `build` |
 | `sdmap open MAP` | Opens the web map in the browser (`--print` prints its path) |
 | `sdmap query` | Answers questions about the built maps, from any directory ([below](#query-the-map)) |
-| `sdmap server` | Keeps the map in memory, so that queries answer at once ([below](#query-the-map)) |
+| `sdmap server` | Keeps the maps in memory, so that queries answer at once ([below](#query-the-map)) |
 | `sdmap clean MAP...` | Removes the outputs, the cache and the snapshot ([below](#clean-up)) |
 
 ## Outputs
@@ -382,9 +382,11 @@ application's listeners and tables, not those of the others. From a
 method of the JAR itself they show every application.
 
 Each call reads the map from the cache, which takes seconds for a large
-map. For many questions in a row, start the server once; while it
-runs, `sdmap query` and `sdmap diagram` answer in milliseconds, with
-the same output:
+map. For many questions in a row, start the server once, from any folder:
+it keeps all your maps (or those of `--map`) in memory, loads a map again
+after `sdmap run` and lets go of it after `sdmap clean`. While it runs,
+`sdmap query` and `sdmap diagram` answer in milliseconds, with the same
+output:
 
 ```sh
 sdmap server start

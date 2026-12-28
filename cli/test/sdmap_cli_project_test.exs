@@ -1,13 +1,17 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapCliProjectTest do
   # Changes the environment and the current folder of the VM.
   use ExUnit.Case, async: false
 
   import ExUnit.CaptureIO
 
-  alias SdmapCli.Dirs
+  alias SdmapCli.{Dirs, Project, Query, View}
+  alias SdmapCli.Server.Maps
+  alias SdmapTest.CallCount
 
   @fixture Path.expand("../../plugins/jar/test/fixtures/sample-app/sample-app.jar", __DIR__)
   @orders Path.expand("../../examples/order-service/order-app.jar", __DIR__)
@@ -258,7 +262,7 @@ defmodule SdmapCliProjectTest do
     File.mkdir_p!(Path.join(dir, "a/b"))
     File.cd!(Path.join(dir, "a/b"))
 
-    assert {2, "", err} = run(["server", "status"])
+    assert {2, "", err} = run(["diagnose", "map"])
     assert err =~ "error: SDMap no longer reads sdmap.json by itself"
     assert err =~ "[not_added]"
   end
@@ -402,6 +406,198 @@ defmodule SdmapCliProjectTest do
     home
   end
 
+  # Runs the server of the user in a task, looking at its state file often.
+  defp serve(opts \\ []) do
+    Task.async(fn ->
+      ExUnit.CaptureLog.capture_log(fn ->
+        opts = [check_interval: 20] ++ opts
+        send(self(), {:code, SdmapCli.Server.run("serve", opts, SdmapCli.plugins())})
+      end)
+
+      receive do: ({:code, code} -> code)
+    end)
+  end
+
+  defp await_status(tries \\ 200) do
+    case run(["server", "status"]) do
+      {0, "state     ready" <> _ = out, ""} ->
+        out
+
+      _loading_or_not_yet when tries > 0 ->
+        Process.sleep(50)
+        await_status(tries - 1)
+    end
+  end
+
+  defp map_states(status) do
+    [_, table] = String.split(status, "maps\n  NAME", parts: 2)
+
+    for line <- table |> String.split("\n", trim: true) |> tl(),
+        [name, state] <- [line |> String.trim() |> String.split(~r/ {2,}/) |> Enum.take(2)],
+        do: {name, state}
+  end
+
+  test "one server keeps all maps and answers as without it", %{tmp_dir: dir} do
+    add_maps(dir)
+
+    asked = [
+      ["query", "entries", "--limit", "2"],
+      ["query", "entries", "--map", "app"],
+      ["query", "find", "Owner", "--map", "orders", "--map", "twin"],
+      ["query", "show", "POST /orders"],
+      ["query", "show", "GET /api/ping"],
+      ["query", "chain", "GET /api/ping", "--map", "app"],
+      ["query", "path", "GET /api/ping", "POST /orders", "--map", "app", "--map", "orders"],
+      ["query", "complete", "OwnerAp"],
+      ["query", "entries", "--format", "json", "--limit", "1"],
+      ["diagram", "sequence", "POST /orders"],
+      ["diagram", "sequence", "GET /api/ping", "--map", "twin"],
+      ["diagram", "sequence", "nope"]
+    ]
+
+    without = for args <- asked, do: run(args)
+    server = serve()
+
+    try do
+      status = await_status()
+
+      assert map_states(status) == [
+               {"app", "ready"},
+               {"later", "not built"},
+               {"orders", "ready"},
+               {"twin", "ready"}
+             ]
+
+      # From any folder, for one map or several, the same answers.
+      File.cd!("/")
+      assert for(args <- asked, do: run(args)) == without
+      [_, requests] = Regex.run(~r/requests  (\d+)/, await_status())
+      assert String.to_integer(requests) == length(asked)
+
+      # A map built after the start is loaded at once; a cleaned one let go.
+      assert {0, _, _} = run(["run", "later"])
+      assert {"later", "ready"} in map_states(await_status())
+      assert {0, "app\n" <> _, _} = run(["query", "entries", "--limit", "1"])
+      assert {0, _, _} = run(["clean", "twin"])
+      assert {"twin", "not loaded"} in map_states(await_status())
+      assert {2, "", err} = run(["query", "entries", "--map", "twin"])
+      assert err =~ "[missing_snapshot]"
+    after
+      assert {0, "server: stopping\n", ""} = run(["server", "stop"])
+      assert Task.await(server) == 0
+    end
+
+    assert {3, "server: not running\n", ""} = run(["server", "status"])
+  end
+
+  test "a server whose maps do not fit into --max-memory does not start", %{tmp_dir: dir} do
+    add_maps(dir)
+    server = serve(max_memory: 1)
+
+    err =
+      Enum.find_value(1..200, fn _ ->
+        case run(["server", "status"]) do
+          {2, "", err} ->
+            err
+
+          _ ->
+            Process.sleep(50)
+            nil
+        end
+      end)
+
+    assert err =~ "error: the server takes "
+    assert err =~ "MB with these maps, more than --max-memory 1:\n  (SDMap itself)  "
+    assert err =~ "\n  app             "
+    assert err =~ "start with --map to load fewer, or raise --max-memory [max_memory]\n"
+    assert Task.await(server) == 2
+  end
+
+  test "a map that grows past --max-memory is answered from disk", %{tmp_dir: dir} do
+    add_maps(dir)
+    {:ok, targets} = Project.all()
+    max = div(:erlang.memory(:total), 1_048_576) + 10_000
+
+    {:ok, maps} =
+      Maps.start_link(
+        plugins: SdmapCli.plugins(),
+        max_memory: max,
+        project: &View.project_with_shadows/3
+      )
+
+    assert :ok = Maps.load_all(maps, targets)
+    {"app", path} = List.keyfind(targets, "app", 0)
+    assert {:loaded, _pid} = Maps.source(maps, "app", path)
+
+    # The limit is now below what the server takes.
+    :sys.replace_state(maps, &%{&1 | max: 1})
+    warning = Maps.reload(maps, "app", path)
+    assert warning =~ ~r/\Awarning: app no longer fits into the server's --max-memory 1 \(\d+ MB/
+    assert warning =~ "its queries read it from disk [max_memory]\n"
+
+    assert {:disk, note} = Maps.source(maps, "app", path)
+    assert note =~ "warning: app does not fit into the server's --max-memory 1"
+    assert {"app", :too_big} in Maps.list(maps)
+  end
+
+  test "the server's work grows linearly with the number of maps", %{tmp_dir: dir} do
+    {home, root} = add_project(dir, %{"analyzers" => [%{"type" => "jar"}, %{"type" => "spring"}]})
+    config = Path.join(home, ".config/sdmap")
+    app = File.read!(Path.join(config, "projects/app.json"))
+    names = ~w(m1 m2 m3 m4)
+
+    # Four maps of the same size, each in a folder of its own.
+    projects =
+      for name <- names do
+        folder = Path.join(dir, "src/" <> name)
+        File.mkdir_p!(folder)
+        File.cp!(Path.join(root, "app.jar"), Path.join(folder, "app.jar"))
+        File.write!(Path.join(config, "projects/#{name}.json"), app)
+        %{"name" => name, "path" => folder}
+      end
+
+    File.write!(
+      Path.join(config, "config.json"),
+      JSON.encode!(%{"config_version" => "0.1.0", "projects" => projects})
+    )
+
+    assert {0, _, _} = run(["run", "--all"])
+    {:ok, targets} = Project.all()
+    {:query, query} = SdmapCli.parse_for_server(["query", "find", "Owner"])
+
+    counts =
+      for n <- [2, 4] do
+        targets = Enum.take(targets, n)
+
+        CallCount.total([Maps, Query, SdmapCore.Query], fn ->
+          {:ok, maps} =
+            Maps.start_link(
+              plugins: SdmapCli.plugins(),
+              project: &View.project_with_shadows/3
+            )
+
+          :ok = Maps.load_all(maps, targets)
+
+          source = fn name, path ->
+            case Maps.source(maps, name, path) do
+              {:loaded, pid} ->
+                {:loaded,
+                 fn _path, view ->
+                   {:ok, answer} = SdmapCore.Server.current(pid)
+                   SdmapCli.Server.served_view(answer, view)
+                 end}
+            end
+          end
+
+          {0, _out, _err} = Query.answer_maps(query, targets, SdmapCli.plugins(), source)
+          GenServer.stop(maps)
+        end)
+      end
+
+    [two, four] = counts
+    assert four <= 2.5 * two, "#{two} calls for 2 maps, #{four} for 4"
+  end
+
   test "a query asks all maps, wherever it runs, and --map only some", %{tmp_dir: dir} do
     add_maps(dir)
 
@@ -535,7 +731,7 @@ defmodule SdmapCliProjectTest do
     System.put_env("HOME", Path.join(dir, "home"))
     File.cd!(dir)
 
-    assert {2, "", err} = run(["server", "status"])
+    assert {2, "", err} = run(["diagnose", "map"])
     assert err =~ "error: no project of SDMap holds this folder"
     assert err =~ "[no_project]"
 

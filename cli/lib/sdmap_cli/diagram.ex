@@ -104,6 +104,36 @@ defmodule SdmapCli.Diagram do
 
   def run(kind, entry, opts, plugins), do: run_diagram(kind, entry, opts, plugins)
 
+  @typedoc """
+  Where a map draws from: the map a server keeps (`SdmapCore.Server.current/1`
+  of it), or the disk, with a note for standard error.
+  """
+  @type map_source ::
+          {:loaded, (-> {:ok, SdmapCore.Server.answer()} | {:error, [SdmapSdk.Diagnostic.t()]})}
+          | {:disk, iodata()}
+
+  @doc """
+  The diagram of one map, from `source` (see `map_source/0`), or as `run/4`
+  draws it: exit code, standard output and standard error.
+  """
+  @spec answer_one(String.t(), String.t(), keyword(), [module()], map_source()) ::
+          {non_neg_integer(), iodata(), iodata()}
+  def answer_one(kind, entry, opts, plugins, {:loaded, current}) do
+    if opts[:similar] do
+      run(kind, entry, opts, plugins)
+    else
+      case current.() do
+        {:ok, answer} -> execute(kind, entry, opts, served(answer))
+        {:error, diagnostics} -> {2, [], Enum.map(diagnostics, &[SdmapCli.format(&1), "\n"])}
+      end
+    end
+  end
+
+  def answer_one(kind, entry, opts, plugins, {:disk, note}) do
+    {code, out, err} = run(kind, entry, opts, plugins)
+    {code, out, [note, err]}
+  end
+
   @doc """
   Draws the diagram from the one of several maps, `[{name, configuration}]`
   sorted by name, that has its entry: each map is asked as `run/4` asks
@@ -111,12 +141,20 @@ defmodule SdmapCli.Diagram do
   several maps have the entry, or none, nothing is drawn and the error
   says so; a map that is not built is skipped and named.
   """
-  @spec run_maps(String.t(), String.t(), keyword(), [{String.t(), Path.t()}], [module()]) ::
-          {non_neg_integer(), iodata(), iodata()}
-  def run_maps(kind, entry, opts, targets, plugins) do
+  @spec run_maps(
+          String.t(),
+          String.t(),
+          keyword(),
+          [{String.t(), Path.t()}],
+          [module()],
+          (String.t(), Path.t() -> map_source())
+        ) :: {non_neg_integer(), iodata(), iodata()}
+  def run_maps(kind, entry, opts, targets, plugins, source_of \\ fn _, _ -> {:disk, []} end) do
     outcomes =
-      for {name, path} <- targets,
-          do: {name, outcome(run(kind, entry, Keyword.put(opts, :config, path), plugins))}
+      for {name, path} <- targets do
+        opts = Keyword.put(opts, :config, path)
+        {name, outcome(answer_one(kind, entry, opts, plugins, source_of.(name, path)))}
+      end
 
     skipped = for {name, :skipped} <- outcomes, do: name
 
