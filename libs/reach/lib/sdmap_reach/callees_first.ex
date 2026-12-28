@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
-defmodule SdmapLifecycle.CalleesFirst do
+defmodule SdmapReach.CalleesFirst do
   @moduledoc """
   The nodes that a graph leads to from some of them, each after all that it
   leads to. Nodes that lead to each other come together (the strongly

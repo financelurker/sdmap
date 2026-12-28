@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.CalleesFirst`, moved from `sdmap_lifecycle`: the nodes of a graph,
+  each after all that it leads to.
 - `SdmapReach.EveryWay`: whether every way on which a method ends normally
   passes one of some nodes, exceptions that it catches included.
 - `SdmapReach.CallTargets.sure/3` tells which methods a dispatched call runs
