@@ -280,14 +280,14 @@ defmodule SdmapWebmap.Activity do
           roots: %{non_neg_integer() => places()}
         }
 
-  # How deep the helpers of a bean are followed for what an internal step
-  # reaches, as for the flows of its behaviours (FLOW_INLINE_DEPTH).
-  @reach_depth 4
+  # At most this many helpers of a bean are followed for what an internal step
+  # reaches, so that the work for a step does not grow with the map; the last
+  # name says so where it cut some.
+  @max_helpers 500
+  @more_helpers "… and more: only #{@max_helpers} methods are followed"
   # What stands for the name of something that the output hides.
   @hidden "…"
 
-  # At most this many names of what an internal step calls and reaches.
-  @max_names 8
   # At most this many effects of a call, then their number.
   @max_effects 6
   # Elements a helper reaches by a link: those of the map's areas.
@@ -2373,37 +2373,48 @@ defmodule SdmapWebmap.Activity do
   # The simple name of a class: "java.util.Map$Entry" is "Map.Entry".
   defp simple(name), do: name |> text() |> ClassName.short()
 
+  @doc """
+  The calls of a method (see `calls/8` in `SdmapWebmap.Uml`) with the
+  targets of dispatched calls, what runs in parallel and the calls of
+  intercepted steps in their place; with `sure?` without the targets where
+  a call has several.
+  """
+  @spec flat_calls([list()], boolean()) :: [list()]
+  def flat_calls(calls, sure? \\ false),
+    do:
+      Enum.flat_map(calls, fn
+        ["alt", _name, [_, _ | _] | _guards] when sure? -> []
+        ["alt", _name, targets | _guards] -> Enum.reject(targets, &is_nil/1)
+        ["par", parts] -> Enum.flat_map(parts, fn [_, calls] -> flat_calls(calls, sure?) end)
+        ["step", _frames, _text, calls, _mark] -> flat_calls(calls, sure?)
+        call -> [call]
+      end)
+
   # The beans and resources that a helper of bean `own` reaches: the beans
   # other than `own` that it and the helpers it calls call, and the
-  # resources they link to, by name.
+  # resources they link to, by name; those only behind a call with several
+  # targets are possible.
   defp reached(id, env, own) do
-    walk([id], env, own, @reach_depth, MapSet.new([id]), [])
-    |> Enum.uniq()
+    [sure, all] =
+      for sure? <- [true, false],
+          do: [id] |> follow({env, own, sure?}, MapSet.new([id]), []) |> MapSet.new()
+
+    all
     |> Enum.sort()
-    |> Enum.take(@max_names)
+    |> Enum.map(&if(&1 in sure or &1 == @more_helpers, do: &1, else: &1 <> " (possible)"))
   end
 
-  defp walk([], _env, _own, _depth, _seen, acc), do: acc
-  defp walk(_ids, _env, _own, 0, _seen, acc), do: acc
+  defp follow([], _scope, _seen, acc), do: Enum.concat(acc)
 
-  defp walk(ids, env, own, depth, seen, acc) do
+  defp follow(ids, {env, own, sure?} = scope, seen, acc) do
     found =
-      for id <- ids, call <- Map.get(env.calls, id, []) do
+      for id <- ids, call <- env.calls |> Map.get(id, []) |> flat_calls(sure?) do
         case call do
           [n, _class, bean] when is_integer(n) and bean != own -> {:name, name_of(bean, env)}
           [n, _class, ^own] when is_integer(n) -> {:next, env.ids[n]}
           _ -> nil
         end
       end
-
-    resources =
-      for id <- ids,
-          n = env.numbers[id],
-          n != nil,
-          ["out", other, _type, _h] <- Map.get(env.links, n, []),
-          e = env.by_id[env.ids[other]],
-          e.type in @resource_types,
-          do: e.name
 
     next =
       for {:next, id} <- found,
@@ -2412,8 +2423,22 @@ defmodule SdmapWebmap.Activity do
           uniq: true,
           do: id
 
-    names = for({:name, name} <- found, do: name) ++ resources
-    walk(next, env, own, depth - 1, MapSet.union(seen, MapSet.new(next)), acc ++ names)
+    names = for({:name, name} <- found, do: name) ++ resources(ids, env)
+    seen = Enum.into(next, seen)
+
+    if MapSet.size(seen) > @max_helpers,
+      do: Enum.concat([[@more_helpers], names | acc]),
+      else: follow(next, scope, seen, [names | acc])
+  end
+
+  defp resources(ids, env) do
+    for id <- ids,
+        n = env.numbers[id],
+        n != nil,
+        ["out", other, _type, _h] <- Map.get(env.links, n, []),
+        e = env.by_id[env.ids[other]],
+        e.type in @resource_types,
+        do: e.name
   end
 
   # ---- Pipelines ----
@@ -3673,8 +3698,8 @@ defmodule SdmapWebmap.Activity do
 
   defp internal(calls, reaches, steps, env) do
     [
-      calls |> Enum.uniq() |> Enum.take(@max_names),
-      reaches |> Enum.uniq() |> Enum.sort() |> Enum.take(@max_names),
+      Enum.uniq(calls),
+      reaches |> Enum.uniq() |> Enum.sort(),
       for(
         {label, helper, effects, ends} <- steps,
         do: [label, ref(helper, env), effects_json(effects, env) | end_json(ends)]

@@ -1799,24 +1799,12 @@ defmodule SdmapWebmap.Uml do
 
   # Those calls, and the methods that run where code goes on to them.
   defp named_calls(calls),
-    do: flat_calls(calls) ++ Enum.flat_map(calls, &proceeding/1)
+    do: Activity.flat_calls(calls) ++ Enum.flat_map(calls, &proceeding/1)
 
   defp proceeding(["proceed", methods, _count]), do: methods
   defp proceeding(["step", _frames, _text, calls, _mark]), do: Enum.flat_map(calls, &proceeding/1)
   defp proceeding(["par", parts]), do: parts |> in_parts() |> Enum.flat_map(&proceeding/1)
   defp proceeding(_call), do: []
-
-  @flow_inline_depth 4
-
-  # Calls with the alternatives of dispatched calls in their place.
-  defp flat_calls(calls),
-    do:
-      Enum.flat_map(calls, fn
-        ["alt", _name, alternatives | _guards] -> Enum.reject(alternatives, &is_nil/1)
-        ["par", parts] -> flat_calls(in_parts(parts))
-        ["step", _frames, _text, calls, _mark] -> flat_calls(calls)
-        call -> [call]
-      end)
 
   # Calls without those that are alternatives of dispatched calls.
   defp plain_calls(calls),
@@ -1832,8 +1820,7 @@ defmodule SdmapWebmap.Uml do
 
   # The methods whose calls the flows of a bean's behaviours need: the
   # bean's own helpers (methods that are not behaviours) that its
-  # behaviours call, a few calls deep, as the page follows them
-  # (FLOW_INLINE_DEPTH in uml.js).
+  # behaviours call, however deep, as the page follows them.
   # Also its methods that intercept others and call any, behaviours or not:
   # the frames of the flows show their calls.
   defp serving(%Box{} = b, ctx) do
@@ -1841,7 +1828,7 @@ defmodule SdmapWebmap.Uml do
     items = if b.behaviours, do: Enum.map(b.behaviours.items, & &1.element), else: []
     code = Map.get(ctx.intercepting, own, []) -- items
     first = items ++ code
-    code ++ helpers(first, own, MapSet.new(items), ctx, @flow_inline_depth, MapSet.new(first))
+    code ++ helpers(first, own, MapSet.new(items), ctx, MapSet.new(first), [])
   end
 
   # The methods that intercept others and call any, by the number of the
@@ -1855,12 +1842,12 @@ defmodule SdmapWebmap.Uml do
     |> Map.delete(nil)
   end
 
-  defp helpers(_ids, _own, _items, _ctx, 0, _seen), do: []
+  defp helpers([], _own, _items, _ctx, _seen, found), do: found |> Enum.reverse() |> Enum.concat()
 
-  defp helpers(ids, own, items, ctx, depth, seen) do
+  defp helpers(ids, own, items, ctx, seen, found) do
     next =
       for id <- ids,
-          [n, _class, ^own] <- flat_calls(Map.get(ctx.calls, id, [])),
+          [n, _class, ^own] <- Activity.flat_calls(Map.get(ctx.calls, id, [])),
           is_integer(n),
           callee = ctx.ids[n],
           not MapSet.member?(items, callee),
@@ -1868,10 +1855,7 @@ defmodule SdmapWebmap.Uml do
           uniq: true,
           do: callee
 
-    case next do
-      [] -> []
-      _ -> next ++ helpers(next, own, items, ctx, depth - 1, MapSet.union(seen, MapSet.new(next)))
-    end
+    helpers(next, own, items, ctx, Enum.into(next, seen), [next | found])
   end
 
   defp with_names(json, names) when names == %{}, do: json

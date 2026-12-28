@@ -1109,9 +1109,6 @@
   var flowNodes = 0;
   var FLOW_SECTION = 22;
   var FLOW_MAX = 200;
-  // How deep calls of a bean's own helpers are followed (refs inside refs
-  // are drawn LOD.T.flow.refDepth deep).
-  var FLOW_INLINE_DEPTH = 4;
   // Columns of a lifeline's name at most, and of a lifeline at least.
   var FLOW_NAME_COLS = 24;
   var FLOW_MIN_COLS = 12;
@@ -1207,12 +1204,12 @@
     // `run` holds whose method it is (`own`, a bean), the helpers followed
     // into, the code that intercepts and is followed here (`inside`) and,
     // for such code, what runs where it goes on (`proceed`).
-    function follow(method, depth, cls, run) {
+    function follow(method, cls, run) {
       var list = calls(method, cls);
       if (list === null) complete = false;
-      else walk(list, method, depth, run);
+      else walk(list, method, run);
     }
-    function walk(list, method, depth, run) {
+    function walk(list, method, run) {
       for (var i = 0; i < list.length && !more; i++) {
         var c = list[i];
         // A dispatched call: an alt fragment, a row that names the called
@@ -1254,14 +1251,14 @@
           frame(c[1], run.inside, function () {
             var at = steps.length, inner = Object.create(run);
             inner.step = { mark: c[4] };
-            walk(c[3], method, depth, inner);
+            walk(c[3], method, inner);
             if (steps.length === at) push({ kind: "note", to: own, text: c[2] || "…" });
           });
           continue;
         }
         // Code that runs in parallel, a part each with what it is.
         if (c[0] === "par") {
-          fragment("par", c[1].map(function (part) { return ["[" + part[0] + "]", function () { walk(part[1], method, depth, run); }]; }));
+          fragment("par", c[1].map(function (part) { return ["[" + part[0] + "]", function () { walk(part[1], method, run); }]; }));
           continue;
         }
         // What the method waits for (see `SdmapUml.Sequence`).
@@ -1299,7 +1296,7 @@
         var call = callAspects(method, c[0]);
         if (!has(c[2]) && !((call || run.step) && has(c[1]))) continue;
         if (!call && !run.step && c[2] === run.own && !(run.own === own && behaviours[c[0]])) {
-          if (depth < FLOW_INLINE_DEPTH && !run.followed[c[0]]) { run.followed[c[0]] = true; follow(c[0], depth + 1, undefined, run); }
+          if (!run.followed[c[0]]) { run.followed[c[0]] = true; follow(c[0], undefined, run); }
           continue;
         }
         // The lanes stand in the order of the steps.
@@ -1385,7 +1382,7 @@
       var gone = false, run = { own: has(m[2]) ? m[2] : m[1], followed: {}, inside: inside.concat([m[0]]) };
       run.followed[m[0]] = true;
       run.proceed = function () { if (!gone) { gone = true; then(); } };
-      follow(m[0], 0, m[1], run);
+      follow(m[0], m[1], run);
       run.proceed();
     }
     starts.forEach(function (st) {
@@ -1394,7 +1391,7 @@
       run.followed[st[0]] = true;
       frame(bare ? [] : ownRings(st[0]), run.inside, function () {
         push({ kind: "call", to: own, method: st[0] });
-        follow(st[0], 0, st[1], run);
+        follow(st[0], st[1], run);
       });
     });
     // A full flow has no steps for the frames that come after it.
@@ -2215,6 +2212,14 @@
 
   function nodeLines(nd) { return nodeRows(nd).map(function (r) { return r.text; }); }
 
+  // At most this many names of what a node calls and reaches stand in it,
+  // then "+ n more"; the panel has all of them (see namesNote).
+  var MAX_NAMES = 8;
+  function someNames(names) {
+    var more = names.length - MAX_NAMES;
+    return names.slice(0, MAX_NAMES).join(", ") + (more > 0 ? ", + " + more + " more" : "");
+  }
+
   function nodeText(nd) {
     switch (nd[0]) {
       case "create": case "object": case "step": return [nd[2] || ""];
@@ -2225,13 +2230,13 @@
       case "receive": case "send": return [nd[0]];
       case "update": return ["update " + (nd[2] || "")];
       case "internal":
-        var lines = ["internal: " + (nd[6][0].length ? nd[6][0].join(", ") : "…")];
-        if (nd[6][1].length) lines.push("reaches " + nd[6][1].join(", "));
+        var lines = ["internal: " + (nd[6][0].length ? someNames(nd[6][0]) : "…")];
+        if (nd[6][1].length) lines.push("reaches " + someNames(nd[6][1]));
         return lines;
       case "prepare":
         var plines = [nd[2] || ""];
-        if (nd[6][0].length) plines.push("also " + nd[6][0].join(", "));
-        if (nd[6][1].length) plines.push("reaches " + nd[6][1].join(", "));
+        if (nd[6][0].length) plines.push("also " + someNames(nd[6][0]));
+        if (nd[6][1].length) plines.push("reaches " + someNames(nd[6][1]));
         return plines;
       default: return [];
     }
@@ -5262,6 +5267,7 @@
     if (p && ends.length) p.ends = ends;
     // Another map's element is named as its node shows it.
     if (p && p.map && typeof nd[2] === "string") p.name = nd[2];
+    if (p && (nd[0] === "internal" || nd[0] === "prepare") && Math.max(nd[6][0].length, nd[6][1].length) > MAX_NAMES) p.names = nd[6];
     return p;
   }
 
@@ -5303,6 +5309,9 @@
   // Why the map ends at the node last picked, if it does: { node, label,
   // reason }, shown in the panel while that node is selected.
   var endNote = null;
+  // What the node last picked calls and reaches, if it is too much to stand
+  // in it: { node, calls, reaches }, shown in the panel as endNote is.
+  var namesNote = null;
   // The parameter or result last picked: { node, param: { i, type } }, i
   // -1 for the result, shown in the panel while that node is selected.
   var paramNote = null;
@@ -5310,6 +5319,7 @@
   // Selects a picked element; on a double click, also goes where it says.
   function choose(p, zoom) {
     endNote = p.ends && has(p.node) ? { node: p.node, ends: p.ends } : null;
+    namesNote = p.names && has(p.node) ? { node: p.node, calls: p.names[0], reaches: p.names[1] } : null;
     paramNote = p.param && has(p.node) && !p.map ? { node: p.node, param: p.param } : null;
     if (p.map) select({ h: null, element: p.element, member: null, path: [], map: p.map, name: p.name }, p.node);
     else if (p.box) select({ h: p.box.h, element: p.element, member: p.element, path: p.path }, p.node);
@@ -6157,6 +6167,12 @@
         return '<p class="ends-detail"><code>' + escapeHtml(en.label) + "</code>: " +
           escapeHtml(END_DETAIL[en.reason] || en.reason) + "</p>";
       }).join("");
+    }
+
+    if (namesNote && namesNote.node === picked) {
+      [["This step calls", namesNote.calls], ["This step reaches", namesNote.reaches]].forEach(function (part) {
+        if (part[1].length) html += lists.list({ title: part[0], items: part[1], text: String, html: escapeHtml });
+      });
     }
 
     var crumbs = selected.path.slice(0, has(selected.member) ? selected.path.length : -1);
