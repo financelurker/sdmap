@@ -30,14 +30,16 @@ defmodule SdmapLifecycle do
   The elements and links with what entries do to stored data. `targets` is
   what the calls of the whole map run.
   """
-  @spec usage([Element.t()], [Link.t()], CallTargets.t()) :: {[Element.t()], [Link.t()]}
-  def usage(elements, links, targets) do
-    entries = entries(elements, links)
+  @spec usage([Element.t()], [Link.t()], CallTargets.t(), %{String.t() => Element.t()}) ::
+          {[Element.t()], [Link.t()]}
+  def usage(elements, links, targets, by_id) do
+    entries =
+      if Enum.any?(links, &(&1.type in ["reads", "writes"])), do: entries(links, by_id), else: []
 
-    if entries == [] or not Enum.any?(links, &(&1.type in ["reads", "writes"])) do
+    if entries == [] do
       {elements, links}
     else
-      model = Model.new(elements, links, targets)
+      model = Model.new(elements, links, targets, by_id)
       {results, loose} = evaluate(entries |> Enum.map(& &1.from) |> Enum.uniq(), model)
 
       done =
@@ -48,19 +50,15 @@ defmodule SdmapLifecycle do
   end
 
   # The links of the entries that the map shows (`SdmapSpec.Contract.exposed/2`).
-  defp entries(elements, links) do
-    contracts =
-      for %{attributes: %{"contract" => contract}} = e <- elements,
-          into: %{},
-          do: {e.id, contract}
-
-    code = for %{type: "function", id: id} <- elements, into: MapSet.new(), do: id
-
+  defp entries(links, by_id) do
     entries =
-      for l <- links, l.type in @entries, is_map_key(contracts, l.to), l.from in code, do: l
+      for %{type: type} = l when type in @entries <- links,
+          match?(%{attributes: %{"contract" => _}}, by_id[l.to]),
+          match?(%{type: "function"}, by_id[l.from]),
+          do: l
 
     entries
-    |> SdmapSpec.Contract.exposed(&contracts[&1.to]["technology"])
+    |> SdmapSpec.Contract.exposed(&by_id[&1.to].attributes["contract"]["technology"])
     |> Enum.sort_by(&Link.sort_key/1)
   end
 

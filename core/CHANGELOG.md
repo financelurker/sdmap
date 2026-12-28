@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- What follows the last analyzer of a build works out only once what the calls
+  of the map run. The map stays the same.
 - `query impact`, `query chain` and `query path` take a request with
   `synchronous: false` as one that runs beside the method until a node waits
   for it: `impact` calls it and what serves it `asynchronous`.

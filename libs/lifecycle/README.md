@@ -12,7 +12,7 @@ which value it needs before. The core runs it once for a map and stores the
 result there, as "What entries do to stored data" of the specification
 says, so every output and query reads the same.
 
-`SdmapLifecycle.usage/3` takes the elements and links of a map and what its
+`SdmapLifecycle.usage/4` takes the elements and links of a map and what its
 calls run (`SdmapReach.CallTargets.find/2`), and returns them with `usage` on
 the datasets and `runs_after` on the links of the entries.
 

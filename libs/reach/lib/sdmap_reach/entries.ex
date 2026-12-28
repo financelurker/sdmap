@@ -39,15 +39,14 @@ defmodule SdmapReach.Entries do
   behind the entry calls less there than it does otherwise. A link that has
   `calls` keeps it. `targets` is what the calls of the whole map run.
   """
-  @spec calls([Element.t()], [Link.t()], CallTargets.t()) :: [Link.t()]
-  def calls(elements, links, targets) do
-    by_id = Map.new(elements, &{&1.id, &1})
+  @spec calls([Link.t()], CallTargets.t(), Dispatch.t()) :: [Link.t()]
+  def calls(links, targets, %{by_id: by_id} = index) do
     entered = for l <- links, entry?(l, by_id), uniq: true, do: l.from
 
     if entered == [] do
       links
     else
-      ctx = context(targets, elements, links, entered)
+      ctx = context(targets, index, links, entered)
       entry? = &(is_map_key(ctx.relevant, &1.from) and entry?(&1, by_id))
 
       links
@@ -144,8 +143,7 @@ defmodule SdmapReach.Entries do
   # the `types` of that library); `relevant`: these, those that
   # store an object in a field of a type with several classes, and all that
   # lead to one of them.
-  defp context(targets, elements, links, entered) do
-    index = CallTargets.index(targets, elements)
+  defp context(targets, index, links, entered) do
     calls = for %{type: "calls"} = l <- links, do: l
     several? = &(length(Map.get(index.implementations, &1, [])) > 1)
 
@@ -156,7 +154,8 @@ defmodule SdmapReach.Entries do
           do: l.from
 
     handing =
-      for {_key, m} <- index.functions,
+      for id <- index.handing,
+          m = index.by_id[id],
           %{"handed" => [_, _ | _], "method" => key, "on" => _} <- nodes(m),
           do: {m.id, key |> String.split("#") |> hd()}
 

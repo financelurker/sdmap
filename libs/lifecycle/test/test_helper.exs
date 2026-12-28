@@ -49,8 +49,10 @@ defmodule SdmapLifecycle.TestMap do
     {named(orders.attributes["usage"], names), named(link.attributes["runs_after"] || [], names)}
   end
 
-  def evaluate({elements, links}),
-    do: SdmapLifecycle.usage(elements, links, CallTargets.find(elements, links))
+  def evaluate({elements, links}) do
+    by_id = Map.new(elements, &{&1.id, &1})
+    SdmapLifecycle.usage(elements, links, CallTargets.find(elements, links), by_id)
+  end
 
   defp ordered(nil, elements, links), do: {elements, links}
   defp ordered(fun, elements, links), do: {fun.(elements), fun.(links)}

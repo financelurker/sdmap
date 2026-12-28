@@ -21,6 +21,22 @@ defmodule SdmapSdk.ControlFlow do
   """
   @spec unreached(map()) :: MapSet.t(non_neg_integer())
   def unreached(%{"nodes" => [_, _ | _] = nodes, "edges" => edges} = flow) do
+    if forward?(edges, length(nodes)), do: MapSet.new(), else: searched(flow)
+  end
+
+  def unreached(_flow), do: MapSet.new()
+
+  # Whether an edge from a node before it leads to each node but the first:
+  # then all are reached, as most often, and nothing has to be searched.
+  defp forward?(edges, count) do
+    led =
+      for %{"from" => from, "to" => to} when from in 0..(to - 1)//1 and to < count <- edges,
+          do: to
+
+    length(:lists.usort(led)) == count - 1
+  end
+
+  defp searched(%{"nodes" => nodes, "edges" => edges} = flow) do
     regions = flow["regions"] || []
     starts = for %{"nodes" => [], "handler" => h} <- regions, do: h
     more = if flow["truncated"] == true, do: Enum.map(edges, & &1["from"]), else: []
@@ -37,8 +53,6 @@ defmodule SdmapSdk.ControlFlow do
     reached = reach([0 | starts ++ more], ways, %{})
     for i <- 0..(length(nodes) - 1), not is_map_key(reached, i), into: MapSet.new(), do: i
   end
-
-  def unreached(_flow), do: MapSet.new()
 
   defp way(ways, from, to), do: Map.update(ways, from, [to], &[to | &1])
 

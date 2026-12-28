@@ -4,7 +4,7 @@
 defmodule SdmapReach.ReturnsTest do
   use ExUnit.Case, async: true
 
-  alias SdmapReach.{CallTargets, Returns}
+  alias SdmapReach.{CallTargets, Dispatch, Returns}
   alias SdmapSdk.{Element, Link}
 
   ## Controller.handle: try { service.run(); next.run(); }
@@ -123,12 +123,17 @@ defmodule SdmapReach.ReturnsTest do
         attributes: %{"aspect" => %{"concerns" => [concern]}}
       )
 
+  defp settle(elements, links) do
+    by_id = Map.new(elements, &{&1.id, &1})
+    Returns.settle(elements, links, CallTargets.find(elements, links), by_id)
+  end
+
   # What runs of the methods next, other and log: `yes`, `maybe` or none.
   defp runs({elements, links}) do
     {elements, links} =
-      case Returns.settle(elements, links, CallTargets.find(elements, links)) do
+      case settle(elements, links) do
         nil -> {elements, links}
-        settled -> settled
+        {elements, links, _changed, _gone} -> {elements, links}
       end
 
     refute Enum.any?(elements, &get_in(&1.attributes, ["control_flow", "returning"]))
@@ -137,6 +142,32 @@ defmodule SdmapReach.ReturnsTest do
     for %{type: "calls"} = l <- links, key = keys[l.to], key != "o.S#run()V", into: %{} do
       name = key |> String.split(["o.", "#"]) |> Enum.at(1)
       {name, if(l.attributes["runs"] == "possible", do: :maybe, else: :yes)}
+    end
+  end
+
+  test "what calls run is the same as found again after the change" do
+    maps = [
+      map(nil, []),
+      map(@ends, []),
+      map(@ends, [{catching(@ends), %{}}]),
+      map(@ends, [{catching("any"), %{}}]),
+      map(nil, [{throwing("o.Denied"), %{"phase" => "before", "proceeds" => "never"}}]),
+      map(nil, [{throwing("o.Denied"), %{"phase" => "before", "heuristic" => true}}])
+    ]
+
+    for {elements, links} <- maps do
+      by_id = Map.new(elements, &{&1.id, &1})
+      {now, left, targets, index} = CallTargets.settled(elements, links, by_id)
+
+      {elements, links} =
+        case settle(elements, links) do
+          nil -> {elements, links}
+          {elements, links, _changed, _gone} -> {elements, links}
+        end
+
+      assert {now, left} == {elements, links}
+      assert targets == CallTargets.find(elements, links)
+      assert index == Dispatch.index_of(elements, links, Map.new(elements, &{&1.id, &1}))
     end
   end
 
@@ -152,8 +183,9 @@ defmodule SdmapReach.ReturnsTest do
       for {to, nodes} <- [{"before", [1]}, {"behind", [3]}, {"both", [1, 3]}],
           do: Link.new("publishes", from, to, %{"lines" => [5], "nodes" => nodes})
 
-    {_, settled} = Returns.settle(elements, links ++ uses, CallTargets.find(elements, links))
+    {_, settled, _, gone} = settle(elements, links ++ uses)
     assert for(%{type: "publishes"} = l <- settled, do: l.to) == ["before", "both"]
+    assert "behind" in Enum.map(gone, & &1.to)
   end
 
   test "advice that catches the very exception lets the caller go on" do
@@ -186,7 +218,8 @@ defmodule SdmapReach.ReturnsTest do
     {elements, links} = denied = map(nil, [before], caught: "o.Denied")
     assert runs(denied) == %{"Other" => :yes, "Log" => :yes}
 
-    {elements, _} = Returns.settle(elements, links, CallTargets.find(elements, links))
+    {elements, _, changed, _} = settle(elements, links)
+    assert changed == for(%{key: "o.C#" <> _} = e <- elements, do: e)
     [flow] = for %{key: "o.C#" <> _} = e <- elements, do: e.attributes["control_flow"]
     assert %{"from" => 1, "to" => 3, "guard" => "exception"} in flow["edges"]
 
@@ -196,14 +229,14 @@ defmodule SdmapReach.ReturnsTest do
 
   test "advice that only runs beside the call changes nothing" do
     {elements, links} = map(nil, [{throwing("o.X"), %{"phase" => "after_throwing"}}])
-    assert Returns.settle(elements, links, CallTargets.find(elements, links)) == nil
+    assert settle(elements, links) == nil
   end
 
   test "the result does not depend on the order of elements and links" do
     {elements, links} = map(@ends, [{catching("any"), %{}}])
-    {e1, l1} = Returns.settle(elements, links, CallTargets.find(elements, links))
+    {e1, l1, _, _} = settle(elements, links)
     {elements, links} = {Enum.reverse(elements), Enum.reverse(links)}
-    {e2, l2} = Returns.settle(elements, links, CallTargets.find(elements, links))
+    {e2, l2, _, _} = settle(elements, links)
     assert {Enum.sort(e1), Enum.sort(l1)} == {Enum.sort(e2), Enum.sort(l2)}
   end
 end

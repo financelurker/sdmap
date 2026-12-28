@@ -63,26 +63,36 @@ defmodule SdmapReach.Passing do
   """
   @spec find(Dispatch.t(), [Link.t()]) :: t()
   def find(index, links) do
-    index |> objects() |> Map.merge(held(index, links), fn _call, o, {nil, held} -> {o, held} end)
+    index
+    |> objects(proxied(index, links))
+    |> Map.merge(held(index, links), fn _call, o, {nil, held} -> {o, held} end)
   end
 
-  defp objects(index) do
+  # Whether the object has a proxy counts only for a call of a method that a
+  # proxy intercepts: `behind` has these methods by their ids.
+  defp objects(_index, behind) when behind == %{}, do: %{}
+
+  defp objects(index, behind) do
+    counts = behind(behind, index)
+
     {found, _state} =
-      index.functions
-      |> Enum.sort_by(&elem(&1, 0))
-      |> Enum.flat_map_reduce(%{seen: %{}, classes: %{}}, fn {_key, caller}, state ->
-        calls(index, caller, state)
-      end)
+      for(
+        {_key, %{attributes: %{"control_flow" => %{"nodes" => nodes}}} = caller} <-
+          index.functions,
+        Enum.any?(nodes, &on?(&1, counts, index)),
+        do: caller
+      )
+      |> Enum.sort_by(& &1.key)
+      |> Enum.flat_map_reduce(%{seen: %{}, classes: %{}}, &calls(index, counts, &1, &2))
 
     Map.new(found)
   end
 
-  defp calls(index, caller, state) do
+  defp calls(index, counts, caller, state) do
     nodes =
-      for %{"kind" => "call", "method" => key} = node <- flow(caller),
-          %Element{} = target <- [index.functions[key]],
-          is_map_key(node, "on") or (is_map_key(node, "lambda") and not Dispatch.lambda?(target)),
-          do: {target, node}
+      for node <- flow(caller),
+          on?(node, counts, index),
+          do: {index.functions[node["method"]], node}
 
     {placed, state} =
       Enum.map_reduce(nodes, state, fn {target, node}, state ->
@@ -102,6 +112,42 @@ defmodule SdmapReach.Passing do
         do: {[{{caller.id, id}, object}], state},
         else: {[], state}
     end)
+  end
+
+  # Whether the node calls a method of the map on an object that counts.
+  defp on?(%{"kind" => "call", "method" => key} = node, counts, %{functions: functions})
+       when is_map_key(counts, key) do
+    is_map_key(node, "on") or
+      (is_map_key(node, "lambda") and not Dispatch.lambda?(functions[key]))
+  end
+
+  defp on?(_node, _counts, _index), do: false
+
+  # The keys of the methods whose calls may run one of these.
+  defp behind(behind, index) do
+    above =
+      for {id, methods} <- index.implementations,
+          Enum.any?(methods, &is_map_key(behind, &1.id)),
+          do: id
+
+    for id <- Map.keys(behind) ++ above,
+        %Element{type: "function", key: key} <- [index.by_id[id]],
+        into: %{},
+        do: {key, true}
+  end
+
+  # The methods that `intercepts` links with a proxy stand for.
+  defp proxied(index, links) do
+    of = for %Link{type: t} = l <- links, t in ["intercepts", "represents"], do: l
+
+    case for %{type: "intercepts", attributes: %{"mechanism" => "proxy"}} = l <- of, do: l do
+      [] ->
+        %{}
+
+      proxies ->
+        places = Index.new(index.by_id, for(%{type: "represents"} = l <- of, do: l))
+        for l <- proxies, id <- Index.places(places, l), into: %{}, do: {id, true}
+    end
   end
 
   defp flow(%Element{attributes: %{"control_flow" => %{"nodes" => _} = flow}}),
