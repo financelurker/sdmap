@@ -230,7 +230,7 @@ defmodule SdmapReach.CallTargets do
 
   # The methods that a dispatched call may run, with all code round them.
   defp every(link, number, ctx) do
-    below = ctx.implementations |> Map.get(link.to, []) |> Enum.map(& &1.id)
+    below = fn -> ctx.implementations |> Map.get(link.to, []) |> Enum.map(& &1.id) end
     code? = &match?(%{attributes: %{"control_flow" => %{}}}, ctx.by_id[&1])
     methods = Dispatch.followed(link, ctx.targets.methods[number], below, code?)
     methods ++ for id <- methods, gate <- gates(id, ctx), do: {:outer, id, gate}

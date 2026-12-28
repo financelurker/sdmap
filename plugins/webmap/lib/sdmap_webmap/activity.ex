@@ -208,7 +208,7 @@ defmodule SdmapWebmap.Activity do
           optional(:implementations) => %{String.t() => [SdmapSdk.Element.t()]},
           optional(:dispatch) => SdmapReach.Dispatch.t(),
           optional(:caller) => SdmapSdk.Element.t(),
-          optional(:variants) => %{String.t() => [SdmapSdk.Element.t()]},
+          optional(:variants) => %{String.t() => %{String.t() => SdmapSdk.Element.t()}},
           optional(:this) => SdmapSdk.Element.t(),
           optional(:calling) => MapSet.t(String.t()),
           optional(:handed) => MapSet.t({String.t(), String.t()}),
@@ -219,6 +219,7 @@ defmodule SdmapWebmap.Activity do
           optional(:anonymous) => %{String.t() => [SdmapSdk.Element.t()]},
           by_key: %{String.t() => SdmapSdk.Element.t()},
           by_id: %{String.t() => SdmapSdk.Element.t()},
+          fields: %{String.t() => %{String.t() => String.t()}},
           numbers: %{String.t() => non_neg_integer()},
           ids: %{non_neg_integer() => String.t()},
           beans: %{non_neg_integer() => non_neg_integer()},
@@ -404,7 +405,7 @@ defmodule SdmapWebmap.Activity do
   # its key and that of the class (see `variant/3`), in order.
   defp variants(m, env, own, refs) do
     {placed, refs} =
-      for class <- env |> Map.get(:variants, %{}) |> Map.get(m.id, []),
+      for class <- m |> variant_classes(env) |> Map.values() |> Enum.sort_by(& &1.key),
           key = variant(m, class, env),
           key != nil,
           {activity, more} <- [with_helpers(m, Map.put(env, :this, class), own)],
@@ -418,14 +419,15 @@ defmodule SdmapWebmap.Activity do
   # The key of the activity of `m` for objects of `class`, if it has one:
   # its own and the class's number, such as "12@40".
   defp variant(m, class, env) do
-    with [_ | _] = classes <- env |> Map.get(:variants, %{}) |> Map.get(m.id),
-         true <- Enum.any?(classes, &(&1.id == class.id)),
+    with true <- m |> variant_classes(env) |> is_map_key(class.id),
          n when n != nil <- env.numbers[class.id] do
       key(m, env) <> "@" <> Integer.to_string(n)
     else
       _ -> nil
     end
   end
+
+  defp variant_classes(m, env), do: env |> Map.get(:variants, %{}) |> Map.get(m.id, %{})
 
   # Where an activity goes: under its key in the bean's file, or in the
   # file of its class.
@@ -453,6 +455,24 @@ defmodule SdmapWebmap.Activity do
         not synthetic?(m),
         reduce: %{} do
       acc -> Map.update(acc, class, [m], &[m | &1])
+    end
+  end
+
+  @doc """
+  The types of the fields that each class declares, by the key of the class
+  and the name of the field, from `by_key`. Of two fields of the same name, the
+  first counts.
+  """
+  @spec fields(%{String.t() => SdmapSdk.Element.t()}) ::
+          %{String.t() => %{String.t() => String.t()}}
+  def fields(by_key) do
+    for {key, %{attributes: %{"fields" => [_ | _] = fields}}} <- by_key, into: %{} do
+      types =
+        for %{"name" => name, "type" => type} <- Enum.reverse(fields),
+            into: %{},
+            do: {name, type}
+
+      {key, types}
     end
   end
 
@@ -1144,7 +1164,7 @@ defmodule SdmapWebmap.Activity do
   # implement it.
   defp called(%{from: f, to: t} = link, by_id, implementations, reached) do
     code? = &match?(%{attributes: %{"control_flow" => %{}}}, by_id[&1])
-    below = Enum.map(Map.get(implementations, t, []), & &1.id)
+    below = fn -> Enum.map(Map.get(implementations, t, []), & &1.id) end
     SdmapReach.Dispatch.followed(link, reached[{f, t}], below, code?)
   end
 
@@ -2024,12 +2044,10 @@ defmodule SdmapWebmap.Activity do
   # that type.
   defp field(class_key, field, env) do
     field = text(field)
-    class = env.by_key[text(class_key)]
-    fields = (class && Map.get(class.attributes, "fields")) || []
 
-    case Enum.find(fields, &(is_map(&1) and &1["name"] == field)) do
-      %{"type" => type} when is_binary(type) -> {field <> " : " <> simple(type), type}
-      _ -> {field, nil}
+    case env.fields[text(class_key)][field] do
+      nil -> {field, nil}
+      type -> {field <> " : " <> simple(type), type}
     end
   end
 

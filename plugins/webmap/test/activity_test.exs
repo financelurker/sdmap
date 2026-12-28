@@ -50,9 +50,11 @@ defmodule SdmapWebmap.ActivityTest do
     ]
 
     elements = Enum.map(numbered, &elem(&1, 0))
+    by_key = for(e <- elements, e.type in ["unit", "function"], into: %{}, do: {e.key, e})
 
     %{
-      by_key: for(e <- elements, e.type in ["unit", "function"], into: %{}, do: {e.key, e}),
+      by_key: by_key,
+      fields: Activity.fields(by_key),
       by_id: Map.new(elements, &{&1.id, &1}),
       numbers: Map.new(numbered, fn {e, n} -> {e.id, n} end),
       ids: Map.new(numbered, fn {e, n} -> {n, e.id} end),
@@ -1121,7 +1123,10 @@ defmodule SdmapWebmap.ActivityTest do
     # `SdmapReach.Dispatch.variants/1`): the action opens its activity for Sub,
     # which its class's file holds next to its own.
     varied =
-      Map.merge(coded, %{classes: %{item.id => "c-item"}, variants: %{flowing.id => [sub]}})
+      Map.merge(coded, %{
+        classes: %{item.id => "c-item"},
+        variants: %{flowing.id => %{sub.id => sub}}
+      })
 
     a = Activity.build(method(straight([dispatched])), varied, 10)
 
@@ -2197,9 +2202,12 @@ defmodule SdmapWebmap.ActivityTest do
     elements = [svc | Map.values(Map.delete(e.by_id, svc.id))] ++ new
     by_id = Map.new(elements, &{&1.id, &1})
 
+    by_key = for(x <- elements, x.type in ["unit", "function"], into: %{}, do: {x.key, x})
+
     e
     |> Map.merge(%{
-      by_key: for(x <- elements, x.type in ["unit", "function"], into: %{}, do: {x.key, x}),
+      by_key: by_key,
+      fields: Activity.fields(by_key),
       by_id: by_id,
       numbers: Map.merge(e.numbers, Map.new(numbered, fn {x, n} -> {x.id, n} end)),
       ids: Map.merge(e.ids, Map.new(numbered, fn {x, n} -> {n, x.id} end)),

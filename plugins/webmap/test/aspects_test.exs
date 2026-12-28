@@ -421,6 +421,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
 
     env = %{
       by_key: Map.new(Map.values(by_id), &{&1.key, &1}),
+      fields: %{},
       by_id: by_id,
       numbers: numbers,
       ids: Map.new(numbers, fn {id, n} -> {n, id} end),
@@ -653,6 +654,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
 
     env = %{
       by_key: Map.new(Map.values(by_id), &{&1.key, &1}),
+      fields: %{},
       by_id: by_id,
       numbers: numbers,
       ids: Map.new(numbers, fn {id, n} -> {n, id} end),

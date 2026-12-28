@@ -810,7 +810,7 @@ defmodule SdmapUml.Build do
 
     for(
       %{type: "calls", from: f, to: t} = l <- links,
-      below = Enum.map(Map.get(implementations, t, []), & &1.id),
+      below = fn -> Enum.map(Map.get(implementations, t, []), & &1.id) end,
       to <- SdmapReach.Dispatch.followed(l, reached[{f, t}], below, code?),
       f != to,
       do: {f, to}

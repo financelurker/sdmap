@@ -1154,21 +1154,35 @@ defmodule SdmapReach.DispatchTest do
     code? = &(&1 in ["impl", "other", "sub"])
 
     # Not dispatched: the called method alone.
-    assert Dispatch.followed(Link.new("calls", "from", "api"), ["impl"], ["impl"], code?) == [
+    assert Dispatch.followed(
+             Link.new("calls", "from", "api"),
+             ["impl"],
+             fn -> ["impl"] end,
+             code?
+           ) == [
              "api"
            ]
 
     # Dispatched, nothing known: the method and all below it.
-    assert Dispatch.followed(call, nil, ["impl", "other"], code?) == ["api", "impl", "other"]
+    assert Dispatch.followed(call, nil, fn -> ["impl", "other"] end, code?) == [
+             "api",
+             "impl",
+             "other"
+           ]
+
     # Known: of the methods with code only those reached; the called
     # method and a method below it that have no code stay.
-    assert Dispatch.followed(call, ["impl"], ["impl", "other", "proxy"], code?) ==
+    assert Dispatch.followed(call, ["impl"], fn -> ["impl", "other", "proxy"] end, code?) ==
              ["impl", "api", "proxy"]
 
     # A called method with code that is not reached is not followed.
     concrete = Link.new("calls", "from", "impl", %{"dispatch" => true})
-    assert Dispatch.followed(concrete, ["sub"], ["sub"], code?) == ["sub"]
-    assert Dispatch.followed(concrete, ["impl", "sub"], ["sub"], code?) == ["impl", "sub"]
+    assert Dispatch.followed(concrete, ["sub"], fn -> ["sub"] end, code?) == ["sub"]
+
+    assert Dispatch.followed(concrete, ["impl", "sub"], fn -> ["sub"] end, code?) == [
+             "impl",
+             "sub"
+           ]
   end
 
   property "the targets do not depend on the order of elements and links" do

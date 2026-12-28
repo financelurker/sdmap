@@ -165,6 +165,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapReach.Dispatch.followed/4` takes a function for the overriding methods
+  and asks it only for a dispatched call.
 - What the calls of a map run is found in one pass over its code, for a large
   application in about a ninth of the time. `SdmapReach.CallTargets.settled/3` finds it together
   with where aspects let callers go on, a second time only if that changes it.
