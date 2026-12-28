@@ -68,7 +68,7 @@ defmodule SdmapCore.QuerySharedCodeTest do
 
   defp triggers(elements, links, ref) do
     {:ok, r} = Query.impact(elements, links, ref, [])
-    for t <- r.upstream, do: "#{t.entry.source} #{t.entry.name}"
+    for t <- r.upstream.items, do: "#{t.entry.source} #{t.entry.name}"
   end
 
   defp chain(elements, links, ref, opts) do

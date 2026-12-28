@@ -352,6 +352,8 @@ defmodule SdmapCli.Server do
   end
 
   defp handle_connection(socket, context) do
+    SdmapCli.Store.make_room()
+
     response =
       case read_request(socket, <<>>) do
         {:ok, token, config, argv} ->

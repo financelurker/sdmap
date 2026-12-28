@@ -95,6 +95,17 @@ defmodule SdmapReach.Dominators do
 
   defp semidominator(_root, nil, state), do: state
 
+  # The only way to `w` is from the node before: that is the closest.
+  defp semidominator(w, from, %{before: before, waiting: waiting} = state)
+       when :erlang.map_get(w, before) == [from] and not is_map_key(waiting, from) do
+    %{
+      state
+      | semi: Map.put(state.semi, w, state.semi[from]),
+        up: Map.put(state.up, w, from),
+        parents: Map.put(state.parents, w, from)
+    }
+  end
+
   defp semidominator(w, from, state) do
     state =
       Enum.reduce(state.before[w], state, fn v, state ->

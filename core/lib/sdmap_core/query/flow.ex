@@ -161,7 +161,31 @@ defmodule SdmapCore.Query.Flow do
   @spec analyze(map() | nil) :: t()
   def analyze(flow) do
     g = graph(flow, :throw_exits)
-    read(flow, g && Map.put(g, :loops, loops(g)))
+    read(flow, g && g |> Map.put(:loops, loops(g)) |> Map.merge(ends(g)))
+  end
+
+  # What `branch_end/4` asks for each decision: which nodes a way `leads` to a
+  # return or a throw from, and of a node that may be in a loop its `region`.
+  defp ends(g) do
+    before = g.ways |> ways() |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
+    leads = Map.new(["throw", "return"], &{&1, reach(before, kind(g, &1))})
+    %{leads: leads, region: regions(g)}
+  end
+
+  defp ways(next), do: for({from, tos} <- next, to <- tos, do: {from, to})
+  defp kind(g, kind), do: for(i <- 0..(g.n - 1), elem(g.nodes, i)["kind"] == kind, do: i)
+
+  # By node, the numbers `{first, last}` round it that ways back from a later
+  # to an earlier node span together: what comes back to a node is among these.
+  defp regions(g) do
+    for({from, to} <- ways(g.ways), to <= from, do: {to, from})
+    |> Enum.sort()
+    |> Enum.reduce([], fn
+      {first, last}, [{f, l} | rest] when first <= l -> [{f, max(l, last)} | rest]
+      span, regions -> [span | regions]
+    end)
+    |> Enum.flat_map(fn {first, last} = region -> for i <- first..last, do: {i, region} end)
+    |> Map.new()
   end
 
   @doc """
@@ -182,7 +206,7 @@ defmodule SdmapCore.Query.Flow do
   def decision(%{graph: a}, d) do
     case elem(a.nodes, d) do
       %{"kind" => "decision"} = node ->
-        out = for {^d, s, guard} <- a.edges, guard != nil, do: {guard, s}
+        out = guarded(a, d)
         guards = out |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.sort_by(&guard_rank/1)
 
         %{
@@ -205,6 +229,9 @@ defmodule SdmapCore.Query.Flow do
   def guard_text("true"), do: "yes"
   def guard_text("false"), do: "no"
   def guard_text(guard), do: guard
+
+  # The guards of the edges from a decision, each with where it leads.
+  defp guarded(a, d), do: Map.get(a.guarded, d, [])
 
   defp succs(out, guard), do: for({^guard, s} <- out, do: s)
   defp others(out, guard), do: for({g, s} <- out, g != guard, do: s)
@@ -261,30 +288,57 @@ defmodule SdmapCore.Query.Flow do
   # if it reaches no return; leaving the method early if, inside a loop, it
   # does not come back to `d` while another branch does, and the two share
   # no node but the final one.
+  #
+  # Nothing comes back to `d` from outside of its region, so the search ends
+  # there: what follows is known for all decisions at once (`leads`).
   defp branch_end(a, d, succs, others) do
-    seen = reach_from(%{a | succ: a.ways}, succs, d)
-    returns? = Enum.any?(seen, &(elem(a.nodes, &1)["kind"] == "return"))
-    rest = reach_from(a, others, d)
+    seen = within(a.ways, succs, d, a.region[d])
 
     cond do
-      not returns? and Enum.any?(seen, &(elem(a.nodes, &1)["kind"] == "throw")) ->
-        :throw
-
-      not back?(a, succs, d) and back?(a, others, d) and
-          MapSet.subset?(MapSet.intersection(seen, rest), MapSet.new([a.final])) ->
-        :return
-
-      true ->
-        nil
+      leads?(a, seen, d, "throw") and not leads?(a, seen, d, "return") -> :throw
+      leaves_loop?(a, d, succs, others, seen) -> :return
+      true -> nil
     end
   end
 
-  defp back?(a, starts, d), do: MapSet.member?(reach(a.succ, starts, MapSet.new(starts)), d)
-
-  defp reach_from(a, starts, avoid) do
-    starts = Enum.reject(starts, &(&1 == avoid))
-    reach_avoiding(a.succ, starts, MapSet.new(starts), avoid)
+  # Inside, a way on may lead through `d`: only the nodes themselves count.
+  defp leads?(a, seen, d, kind) do
+    Enum.any?(seen, fn x ->
+      if inside?(x, a.region[d]),
+        do: elem(a.nodes, x)["kind"] == kind,
+        else: x in a.leads[kind]
+    end)
   end
+
+  defp leaves_loop?(a, d, succs, others, seen) do
+    region = a.region[d]
+    back? = &(d in within(a.succ, &1, nil, region))
+
+    if region != nil and not back?.(succs) and back?.(others) do
+      rest = within(a.succ, others, d, region)
+      out = List.delete(outside(rest, region), a.final)
+
+      apart?(a, seen, rest) and
+        (out == [] or apart?(a, reach(a.ways, outside(seen, region)), reach(a.succ, out)))
+    end
+  end
+
+  defp apart?(a, some, others),
+    do: some |> MapSet.intersection(others) |> MapSet.subset?(MapSet.new([a.final]))
+
+  # What a branch reaches without going on from `avoid` or outside of the region.
+  defp within(next, starts, avoid, region) do
+    starts = Enum.reject(starts, &(&1 == avoid))
+
+    next
+    |> reach(starts, MapSet.new([avoid | starts]), &inside?(&1, region))
+    |> MapSet.delete(avoid)
+  end
+
+  defp outside(nodes, region), do: Enum.reject(nodes, &inside?(&1, region))
+
+  defp inside?(_node, nil), do: false
+  defp inside?(node, {first, last}), do: node >= first and node <= last
 
   # The decisions of loops, each with the guards that stay in the loop. A
   # back edge t → h (h dominates t) closes a loop; its decision is t if t
@@ -299,8 +353,9 @@ defmodule SdmapCore.Query.Flow do
         d != nil,
         reduce: %{} do
       acc ->
-        stay = for {^d, s, g} <- a.edges, g != nil, MapSet.member?(body, s), do: g
-        all = for {^d, _s, g} <- a.edges, g != nil, do: g
+        out = guarded(a, d)
+        stay = for {g, s} <- out, s in body, do: g
+        all = Enum.map(out, &elem(&1, 0))
 
         if stay == [] or Enum.uniq(stay) == Enum.uniq(all),
           do: acc,
@@ -312,15 +367,7 @@ defmodule SdmapCore.Query.Flow do
   defp back_edge?(a, t, h),
     do: not Dominators.reached?(a.dominators, t) or Dominators.dominates?(a.dominators, h, t)
 
-  defp loop_body(pred, t, h),
-    do: back(pred, [t], MapSet.new([h, t]))
-
-  defp back(_pred, [], seen), do: seen
-
-  defp back(pred, [x | rest], seen) do
-    new = pred |> Map.get(x, []) |> Enum.reject(&MapSet.member?(seen, &1))
-    back(pred, new ++ rest, Enum.into(new, seen))
-  end
+  defp loop_body(pred, t, h), do: reach(pred, [t], MapSet.new([h, t]))
 
   defp loop_decision(a, t, h, body) do
     if elem(a.nodes, t)["kind"] == "decision", do: t, else: straight_decision(a, h, body, a.n)
@@ -386,7 +433,7 @@ defmodule SdmapCore.Query.Flow do
       back
       |> Enum.sort()
       |> Enum.chunk_by(&elem(&1, 0))
-      |> Enum.reduce({[], reach(pred, [final], MapSet.new([final]))}, fn loop, {added, seen} ->
+      |> Enum.reduce({[], reach(pred, [final])}, fn loop, {added, seen} ->
         out = for {_t, f, guard} <- loop, f not in seen, do: {f, final, guard}
         from = Enum.map(out, &elem(&1, 0))
         {out ++ added, reach(pred, from, MapSet.union(seen, MapSet.new(from)))}
@@ -448,6 +495,9 @@ defmodule SdmapCore.Query.Flow do
         n: n,
         edges: edges,
         succ: succ,
+        guarded:
+          for({d, s, guard} when guard != nil <- edges, do: {d, {guard, s}})
+          |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)),
         ways: Enum.group_by(all, &elem(&1, 0), &elem(&1, 1)),
         final: final,
         handlers: handlers(Map.get(flow, "regions", []), succ),
@@ -474,18 +524,20 @@ defmodule SdmapCore.Query.Flow do
   defp handled([x | rest], region, succ, seen),
     do: handled(Map.get(succ, x, []) ++ rest, region, succ, Map.put(seen, x, region))
 
-  defp reach(_succ, [], seen), do: seen
+  defp reach(next, starts), do: reach(next, starts, MapSet.new(starts))
 
-  defp reach(succ, [x | rest], seen) do
-    new = succ |> Map.get(x, []) |> Enum.reject(&MapSet.member?(seen, &1))
-    reach(succ, new ++ rest, Enum.into(new, seen))
-  end
+  # `on?`: whether to go on from a node.
+  defp reach(next, starts, seen, on? \\ fn _node -> true end)
+  defp reach(_next, [], seen, _on?), do: seen
 
-  defp reach_avoiding(_succ, [], seen, _avoid), do: seen
+  defp reach(next, [x | rest], seen, on?) do
+    {rest, seen} =
+      if(on?.(x), do: Map.get(next, x, []), else: [])
+      |> Enum.reduce({rest, seen}, fn y, {rest, seen} = known ->
+        if y in seen, do: known, else: {[y | rest], MapSet.put(seen, y)}
+      end)
 
-  defp reach_avoiding(succ, [x | rest], seen, avoid) do
-    new = succ |> Map.get(x, []) |> Enum.reject(&(&1 == avoid or MapSet.member?(seen, &1)))
-    reach_avoiding(succ, new ++ rest, Enum.into(new, seen), avoid)
+    reach(next, rest, seen, on?)
   end
 
   # Whether every way on from `b` passes `a`.

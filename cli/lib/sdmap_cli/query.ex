@@ -442,7 +442,7 @@ defmodule SdmapCli.Query do
   defp respond(%{command: "impact"} = q, found) do
     whole = found.whole
 
-    with {:ok, result} <- Query.impact(whole.elements, whole.links, q.arg, []) do
+    with {:ok, result} <- Query.impact(whole.elements, whole.links, q.arg, limit: q.limit) do
       result =
         Map.merge(result, %{
           label: labeler(found),
@@ -538,8 +538,15 @@ defmodule SdmapCli.Query do
         do: "; there is one the other way (sdmap query path #{quote_arg(to)} #{quote_arg(from)})",
         else: ""
 
-    "note: no path from #{text(from)} to #{text(to)} within --depth #{result.depth}#{reverse} [no_path]\n"
+    least = if result.least, do: least(result.least), else: ""
+
+    "note: no path from #{text(from)} to #{text(to)} within --depth #{result.depth}#{least}#{reverse} [no_path]\n"
   end
+
+  defp least(n) when n > @max_chain_depth,
+    do: "; it takes at least #{n} links, more than --depth can be (#{@max_chain_depth})"
+
+  defp least(n), do: "; it takes at least --depth #{n}"
 
   defp quote_arg(arg) do
     if String.match?(arg, ~r/^[A-Za-z0-9_.:#\/{}$<>;\[-]+$/),

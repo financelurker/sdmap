@@ -17,7 +17,7 @@ defmodule SdmapCore.Query.Index do
   give the same answers, in whatever order they come.
   """
 
-  alias SdmapCore.Query.{Aspects, Dispatched}
+  alias SdmapCore.Query.{Aspects, Dispatched, Ways}
   alias SdmapCore.Query.Index.Files
   alias SdmapSdk.Aspect.Index, as: Resolver
   alias SdmapSdk.{Element, Link}
@@ -50,8 +50,7 @@ defmodule SdmapCore.Query.Index do
         `implements` link to the method,
       * `{{:reaches, from, to}, ids}`: the methods that the dispatched
         call of `to` in the method `from` may reach, where that is known
-        (see `SdmapCore.Query.Dispatched`), and `{{:reaching, id}, ids}`:
-        the methods with such a call that may reach the method,
+        (see `SdmapCore.Query.Dispatched`),
       * `{{:certain, from, to}, ids}`: the methods that such a call
         reaches for sure, where the method is entered on several beans,
       * `{{:object, from, to}, object}`: the object that a call is made on,
@@ -62,8 +61,7 @@ defmodule SdmapCore.Query.Index do
       * `{:homes, sources}`: the applications that share code (see
         `homes/1`),
       * `{{:places, id}, ids}`: where the code `id` intercepts (see
-        `places/2`), and `{{:set_off, id}, origins}`: what sets the code off
-        (see `set_off/2`),
+        `places/2`),
       * `{{:intercepted, id}, links}`: the `intercepts` links to the
         element, sorted as `in`, and `{{:represented, id}, ids}`: the
         `from` of its `represents` links, in that order; only these of all
@@ -74,7 +72,12 @@ defmodule SdmapCore.Query.Index do
       * `{:entries, entries}`: every entry of `SdmapCore.Query.entries/5`
         as `{id, method ids, type, technology, exported}`, sorted, so that
         entries can be chosen without reading their elements, and
-        `{{:exposed, id}, true}` for each that it lists by default;
+        `{{:exposed, id}, n}` for each that it lists by default, with its
+        number among them,
+      * the steps of all chains, only in the index of the whole map (see
+        `SdmapCore.Query.Ways`): `{{:ways, kind}, {starts, data}}`,
+        `{{:effect, n}, link}`, `{{:nodes, id}, nodes}` and
+        `{{:trigger, n}, trigger}`;
     * `ids`: all ids, sorted, for prefix lookups;
     * `search`: the lowercase keys and names of all elements in one binary,
       the offset where each element's part starts, and for each element
@@ -82,14 +85,15 @@ defmodule SdmapCore.Query.Index do
       key and id, for `find`.
 
   In an index in files, all three are the open `SdmapCore.Query.Index.Files`;
-  `cache` is then an ETS table that keeps the rows read (see `cached/2`),
-  or nil. `brief`: whether `element/2` gives the brief rows (see `brief/1`).
+  `cache` is then the key in the process dictionary of the rows read (see `cached/2`),
+  or nil. While the rows are made, `table` is a map of them and `search` nil.
+  `brief`: whether `element/2` gives the brief rows (see `brief/1`).
   """
   @type t :: %__MODULE__{
-          table: :ets.tid() | Files.t(),
+          table: :ets.tid() | Files.t() | %{term() => term()},
           ids: tuple() | Files.t(),
-          search: {binary(), tuple(), tuple()} | Files.t(),
-          cache: :ets.tid() | nil,
+          search: {binary(), tuple(), tuple()} | Files.t() | nil,
+          cache: reference() | nil,
           brief: boolean()
         }
 
@@ -106,7 +110,7 @@ defmodule SdmapCore.Query.Index do
   """
   @spec new([Element.t()], [Link.t()], [{term(), term()}]) :: t()
   def new(elements, links, extra \\ []) do
-    {rows, ids, search} = rows(elements, links, extra)
+    {rows, ids, search} = rows(elements, links, extra, true)
     table = :ets.new(__MODULE__, [:set, :protected, read_concurrency: true])
     :ets.insert(table, extra ++ rows)
     %__MODULE__{table: table, ids: ids, search: search}
@@ -126,7 +130,7 @@ defmodule SdmapCore.Query.Index do
           (-> Files.written()) | nil
         ) :: {:ok, Files.written()} | {:error, File.posix()}
   def write(dir, elements, links, extra \\ [], whole \\ nil) do
-    {rows, ids, search} = rows(elements, links, extra)
+    {rows, ids, search} = rows(elements, links, extra, whole == nil)
     Files.write(dir, extra ++ rows, ids, search, whole)
   end
 
@@ -150,8 +154,10 @@ defmodule SdmapCore.Query.Index do
   @spec shadow(t(), String.t()) :: String.t()
   def shadow(index, id), do: lookup(index, {:shadow, id}, id)
 
-  # The rows, the sorted ids and the search of an index.
-  defp rows(elements, links, extra) do
+  # The rows, the sorted ids and the search of an index. The steps of all
+  # chains are only in that of the whole map (`whole?`), which alone is
+  # asked for them.
+  defp rows(elements, links, extra, whole?) do
     elements = sorted(elements, & &1.id)
     certain = Dispatched.certain(links)
     objects = Dispatched.objects(links)
@@ -177,34 +183,45 @@ defmodule SdmapCore.Query.Index do
       {:homes, SdmapReach.homes(known, &by_id[&1])},
       {:entries, entries},
       for(
-        {id, _, _, _, _} <- SdmapSpec.Contract.exposed(entries, &elem(&1, 3)),
-        do: {{:exposed, id}, true}
+        {{id, _, _, _, _}, n} <-
+          entries |> SdmapSpec.Contract.exposed(&elem(&1, 3)) |> Enum.with_index(),
+        do: {{:exposed, id}, n}
       ),
       place_rows(known, by_id),
-      for({code, origins} <- SdmapReach.Interceptions.find(by_id, known)) do
-        {{:set_off, code}, origins}
-      end,
       aspect_rows(known),
       {:entry_links, Enum.filter(known, &(&1.type in ["exposes", "listens", "handles"]))}
     ]
 
-    {List.flatten(rows), elements |> Enum.map(& &1.id) |> List.to_tuple(), search(by_key)}
+    rows = List.flatten(rows)
+    ids = elements |> Enum.map(& &1.id) |> List.to_tuple()
+
+    ways =
+      if whole?,
+        do: ways(rows, ids, known, Dispatched.targets(known, reaches, certain, objects)),
+        else: []
+
+    {ways ++ rows, ids, search(by_key)}
+  end
+
+  defp ways(rows, ids, links, targets) do
+    cache = opened_cache()
+    index = %__MODULE__{table: Map.new(rows), ids: ids, search: nil, cache: cache}
+
+    try do
+      Ways.rows(index, links, targets)
+    after
+      Process.delete(cache)
+    end
   end
 
   # What the dispatched calls reach, as the index shows the methods (the
-  # element that shadows each), and the other way round.
+  # element that shadows each).
   defp reach_rows(reaches, certain, shadows) do
     shown = fn ids -> ids |> Enum.map(&Map.get(shadows, &1, &1)) |> Enum.uniq() |> Enum.sort() end
-    forward = for {{from, to}, ids} <- reaches, do: {{from, to}, shown.(ids)}
-
-    backward =
-      for({{from, _to}, ids} <- forward, id <- ids, do: {id, from})
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
 
     [
-      for({{from, to}, ids} <- forward, do: {{:reaches, from, to}, ids}),
-      for({{from, to}, ids} <- certain, do: {{:certain, from, to}, shown.(ids)}),
-      for({id, froms} <- backward, do: {{:reaching, id}, froms |> Enum.uniq() |> Enum.sort()})
+      for({{from, to}, ids} <- reaches, do: {{:reaches, from, to}, shown.(ids)}),
+      for({{from, to}, ids} <- certain, do: {{:certain, from, to}, shown.(ids)})
     ]
   end
 
@@ -387,23 +404,31 @@ defmodule SdmapCore.Query.Index do
 
   @doc """
   Runs `fun` with the index and returns its result. An index in files
-  then keeps each row it reads in an ETS table of the calling process, so
-  that a question that reads the same rows again and again (such as
-  `SdmapCore.Query.impact/4`) reads each only once; the table is deleted
+  then keeps each row it reads in the calling process, so that a question
+  that reads the same rows again and again (such as
+  `SdmapCore.Query.impact/4`) reads each only once; they are dropped
   afterwards. The rows are the same, so are the answers.
   """
   @spec cached(t(), (t() -> result)) :: result when result: term()
-  def cached(%__MODULE__{table: %Files{}, cache: nil} = index, fun) do
-    cache = :ets.new(__MODULE__, [:set, :private])
+  def cached(%__MODULE__{table: %Files{} = files, cache: nil} = index, fun) do
+    cache = opened_cache()
+    files = Files.found_faster(files)
 
     try do
-      fun.(%{index | cache: cache})
+      fun.(%{index | table: files, ids: files, cache: cache})
     after
-      :ets.delete(cache)
+      Process.delete(cache)
     end
   end
 
   def cached(index, fun), do: fun.(index)
+
+  # In the process itself: a table would copy what it holds at each reading.
+  defp opened_cache do
+    cache = make_ref()
+    Process.put(cache, %{})
+    cache
+  end
 
   @doc """
   `fun.()`, kept under `key` while the index is `cached/2`, so that a
@@ -414,13 +439,17 @@ defmodule SdmapCore.Query.Index do
   def memo(%__MODULE__{cache: nil}, _key, fun), do: fun.()
 
   def memo(%__MODULE__{cache: cache}, key, fun) do
-    case :ets.lookup(cache, {:memo, key}) do
-      [{_, value}] ->
+    keep(cache, {:memo, key}, fun)
+  end
+
+  defp keep(cache, key, fun) do
+    case Process.get(cache) do
+      %{^key => value} ->
         value
 
-      [] ->
+      _ ->
         value = fun.()
-        :ets.insert(cache, {{:memo, key}, value})
+        Process.put(cache, Map.put(Process.get(cache), key, value))
         value
     end
   end
@@ -498,9 +527,12 @@ defmodule SdmapCore.Query.Index do
   @spec going_on(t(), String.t()) :: Aspects.going_on() | nil
   def going_on(index, id), do: lookup(index, {:going_on, id}, nil)
 
-  @doc "Whether `SdmapCore.Query.entries/5` lists the element `id` by default."
-  @spec exposed?(t(), String.t()) :: boolean()
-  def exposed?(index, id), do: lookup(index, {:exposed, id}, false)
+  @doc """
+  The number of an element among the entries that `SdmapCore.Query.entries/5`
+  lists by default, or `nil`.
+  """
+  @spec exposed(t(), String.t()) :: non_neg_integer() | nil
+  def exposed(index, id), do: lookup(index, {:exposed, id}, nil)
 
   @doc """
   The ids of the methods, contracts and classes (for callbacks) where the
@@ -510,12 +542,38 @@ defmodule SdmapCore.Query.Index do
   @spec places(t(), String.t()) :: [String.t()]
   def places(index, id), do: lookup(index, {:places, id}, [])
 
-  @doc """
-  What sets off the method `id` where it intercepts places
-  (`SdmapReach.Interceptions.find/2`).
-  """
-  @spec set_off(t(), String.t()) :: [SdmapReach.Interceptions.origin()]
-  def set_off(index, id), do: lookup(index, {:set_off, id}, [])
+  @doc "The steps of a kind of all chains (see `SdmapCore.Query.Ways`)."
+  @spec ways(t(), :steps | :heights | :callers | :entries | :keys) :: {binary(), binary()}
+  def ways(index, kind), do: lookup(index, {:ways, kind}, nil)
+
+  @doc "The link of the effect with this number (see `SdmapCore.Query.Ways`)."
+  @spec effect(t(), non_neg_integer()) :: Link.t()
+  def effect(index, n), do: lookup(index, {:effect, n}, nil)
+
+  @doc "The nodes of a method that has several (see `SdmapCore.Query.Ways`), or `nil`."
+  @spec nodes(t(), String.t()) ::
+          {[non_neg_integer()], [non_neg_integer()], %{String.t() => non_neg_integer()}} | nil
+  def nodes(index, id), do: lookup(index, {:nodes, id}, nil)
+
+  @doc "The entry with this number among those listed by default, sorted by type, key and id."
+  @spec trigger(t(), non_neg_integer()) :: Ways.trigger()
+  def trigger(index, n), do: lookup(index, {:trigger, n}, nil)
+
+  @doc "The place of an element among the sorted ids."
+  @spec number(t(), String.t()) :: non_neg_integer()
+  def number(index, id) do
+    {count, at} = at(index)
+    lower_bound(at, id, 0, count)
+  end
+
+  @doc "The id at a place among the sorted ids."
+  @spec id(t(), non_neg_integer()) :: String.t()
+  def id(index, n), do: elem(at(index), 1).(n)
+
+  defp at(%__MODULE__{ids: %Files{} = files}),
+    do: {Files.id_count(files), &Files.id_at(files, &1)}
+
+  defp at(%__MODULE__{ids: ids}), do: {tuple_size(ids), &elem(ids, &1)}
 
   @doc """
   How `SdmapSdk.Aspect.Index.resolve/2` reads the index: what intercepts a
@@ -562,13 +620,6 @@ defmodule SdmapCore.Query.Index do
   """
   @spec object(t(), String.t(), String.t()) :: SdmapReach.Passing.at()
   def object(index, from, to), do: lookup(index, {:object, from, to}, nil)
-
-  @doc """
-  The ids of the methods with a dispatched call that `reaches/3` says may
-  reach the method `id`, sorted.
-  """
-  @spec reaching(t(), String.t()) :: [String.t()]
-  def reaching(index, id), do: lookup(index, {:reaching, id}, [])
 
   @doc """
   The elements a reference of a kind (`:type_key`, `:key`,
@@ -630,16 +681,11 @@ defmodule SdmapCore.Query.Index do
     do: Files.lookup(files, key, default)
 
   defp lookup(%__MODULE__{table: %Files{} = files, cache: cache}, key, default) do
-    case :ets.lookup(cache, key) do
-      [{_, value}] ->
-        value
-
-      [] ->
-        value = Files.lookup(files, key, default)
-        :ets.insert(cache, {key, value})
-        value
-    end
+    keep(cache, key, fn -> Files.lookup(files, key, default) end)
   end
+
+  # The rows while they are made.
+  defp lookup(%__MODULE__{table: %{} = rows}, key, default), do: Map.get(rows, key, default)
 
   defp lookup(%__MODULE__{table: table}, key, default) do
     case :ets.lookup(table, key) do
@@ -722,13 +768,8 @@ defmodule SdmapCore.Query.Index do
 
   @doc "The elements whose id starts with `prefix`, sorted by id."
   @spec with_id_prefix(t(), String.t()) :: [Element.t()]
-  def with_id_prefix(%__MODULE__{ids: ids} = index, prefix) do
-    {count, at} =
-      case ids do
-        %Files{} = files -> {Files.id_count(files), &Files.id_at(files, &1)}
-        ids -> {tuple_size(ids), &elem(ids, &1)}
-      end
-
+  def with_id_prefix(index, prefix) do
+    {count, at} = at(index)
     first = lower_bound(at, prefix, 0, count)
 
     matching =

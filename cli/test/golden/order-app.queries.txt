@@ -175,7 +175,7 @@ $ sdmap query path POST /orders orders.placed --color always
 ␛[2m# 4 decisions must hold, 1 loop, 7 effects on the way␛[0m
 
 $ sdmap query path POST /orders orders.placed --depth 2
-[stderr] note: no path from POST /orders to orders.placed within --depth 2 [no_path]
+[stderr] note: no path from POST /orders to orders.placed within --depth 2; it takes at least --depth 4 [no_path]
 
 $ sdmap query path POST /orders orders.placed
 path	http POST /orders → kafka orders.placed

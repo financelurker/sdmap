@@ -21,9 +21,8 @@ defmodule SdmapCore.Query do
   example); the candidates are returned.
   """
 
-  alias SdmapCore.Query.{Abstract, Aspects, Chain, Impact, Index, Information, Scan}
+  alias SdmapCore.Query.{Abstract, Aspects, Chain, Impact, Index, Information, Scan, Steps}
   alias SdmapReach, as: Reach
-  alias SdmapReach.{Concurrent, Interceptions}
   alias SdmapSdk.{Element, Link}
 
   # Contracts through which behaviour is reached or reaches out: operations,
@@ -347,10 +346,10 @@ defmodule SdmapCore.Query do
                 out: fn element, home ->
                   element
                   |> next(home, index)
-                  |> Aspects.out_of(element, aspect_access(index), &scoped(&1, index))
+                  |> Aspects.out_of(element, Steps.aspect_access(index), &Steps.scoped(&1, index))
                 end,
                 behind: &behind(&1, &2, &3, &4, index),
-                ends?: &Reach.ends?(&1, reach(index))
+                ends?: &Reach.ends?(&1, Steps.reach(index))
               },
               max
             )
@@ -366,7 +365,7 @@ defmodule SdmapCore.Query do
               element: &Index.element(index, &1),
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
-              ends?: &Reach.ends?(&1, reach(index))
+              ends?: &Reach.ends?(&1, Steps.reach(index))
             }
 
             Abstract.chain(start, access, max)
@@ -379,7 +378,7 @@ defmodule SdmapCore.Query do
   # The steps along the reads links of a method that a chain in the
   # application `home` follows, by the key of the contract.
   defp reads(method, home, index) do
-    for l <- own(Index.links(index, :out, method.id), home, index),
+    for l <- Steps.own(Index.links(index, :out, method.id), home, index),
         l.type == "reads",
         table = Index.element(index, l.to),
         table != nil do
@@ -399,22 +398,15 @@ defmodule SdmapCore.Query do
   defp steps(element, home, index, reads) do
     element
     |> next(home, index)
-    |> Aspects.woven(element, aspect_access(index), &scoped(&1, index), reads)
-  end
-
-  # The steps of code along `reads` and `writes` links with `entities`.
-  defp scoped(id, index) do
-    for l <- Index.links(index, :uses, id),
-        Map.has_key?(l.attributes, "entities"),
-        do: {l, Index.element(index, l.to), false}
+    |> Aspects.woven(element, Steps.aspect_access(index), &Steps.scoped(&1, index), reads)
   end
 
   defp next(element, home, index) do
     if SdmapSpec.Contract.concept(element.type) == nil do
       links = Index.links(index, :calls, element.id) ++ Index.links(index, :uses, element.id)
-      for l <- own(links, home, index), step <- served(l, index, home), do: step
+      for l <- Steps.own(links, home, index), step <- Steps.served(l, index, home), do: step
     else
-      {_ends, contracts} = Reach.from(element, reach(index))
+      {_ends, contracts} = Reach.from(element, Steps.reach(index))
 
       for c <- contracts,
           l <- Index.links(index, :offered, c.id),
@@ -458,80 +450,6 @@ defmodule SdmapCore.Query do
 
   defp carried(_element, _index), do: []
 
-  # How `SdmapReach` reads the index.
-  defp reach(index) do
-    %{
-      same: &Index.contracts(index, &1),
-      matched: fn contract ->
-        for l <- Index.links(index, :out, contract.id) ++ Index.links(index, :in, contract.id),
-            l.type == "matches",
-            other = Index.element(index, if(l.from == contract.id, do: l.to, else: l.from)),
-            other != nil,
-            do: other
-      end,
-      offers: fn contract ->
-        for l <- Index.links(index, :offered, contract.id), do: {l, Index.element(index, l.from)}
-      end
-    }
-  end
-
-  # Where a link leads: to its element, and for a call marked
-  # `dispatch: true` to the methods it may reach instead (see
-  # `SdmapReach.Dispatch.followed/4`): those overriding the called method,
-  # directly or further down, and of those with code only the ones that
-  # the places of the call reach, where the index knows them. Methods that
-  # are `known?` (by id) are left out before they are read.
-  defp followed(link, index, known? \\ fn _id -> false end)
-
-  defp followed(%Link{type: "calls", attributes: %{"dispatch" => true}} = link, index, known?) do
-    reached = Index.reaches(index, link.from, link.to)
-    below = Index.memo(index, {:below, link.to}, fn -> below(link.to, index) end)
-    code? = &code?(Index.element(index, &1))
-
-    link
-    |> SdmapReach.Dispatch.followed(reached, Enum.reject(below, known?), code?)
-    |> Enum.reject(known?)
-    |> Enum.flat_map(&List.wrap(Index.element(index, &1)))
-    |> Enum.sort_by(&{&1.id != link.to, &1.key, &1.id})
-    |> Enum.map(&{link, &1, &1.id != link.to})
-  end
-
-  defp followed(link, index, known?) do
-    if link.type == "calls" and known?.(link.to),
-      do: [],
-      else: [{link, Index.element(index, link.to), false}]
-  end
-
-  # Where a link leads a chain in `home`: of a method that the entry of the
-  # chain names, only to what serves this entry. That is told by all the
-  # methods the link leads to, the `known?` ones included.
-  defp served(link, index, home, known? \\ fn _id -> false end)
-
-  defp served(%Link{from: from} = link, index, {_, calls} = home, known?)
-       when is_map_key(calls, from) do
-    for {l, t, _} = step <- link |> followed(index) |> Reach.serving(home),
-        l.type != "calls" or not known?.(t.id),
-        do: step
-  end
-
-  defp served(link, index, _home, known?), do: followed(link, index, known?)
-
-  defp code?(%Element{attributes: attributes}), do: is_map(attributes["control_flow"])
-  defp code?(nil), do: false
-
-  defp below(id, index),
-    do: id |> overriders(index, MapSet.new([id])) |> MapSet.delete(id) |> MapSet.to_list()
-
-  defp overriders(id, index, seen) do
-    index
-    |> Index.overriders(id)
-    |> Enum.reduce(seen, fn from, seen ->
-      if MapSet.member?(seen, from),
-        do: seen,
-        else: overriders(from, index, MapSet.put(seen, from))
-    end)
-  end
-
   @doc """
   What an element sets off and what sets it off, as
   `SdmapCore.Query.Impact` describes: `upstream`, the entries from which it
@@ -553,7 +471,7 @@ defmodule SdmapCore.Query do
            %{
              element: Element.t(),
              starts: [Element.t()],
-             upstream: [Impact.trigger()],
+             upstream: page(Impact.trigger()),
              downstream: [Impact.effect()],
              repeated: [Impact.repeated()],
              information: [Information.entry()],
@@ -565,18 +483,16 @@ defmodule SdmapCore.Query do
 
   # The searches read the same rows again and again: from files, each is
   # read once (see `SdmapCore.Query.Index.cached/2`).
-  def impact(%Index{} = index, _links, ref, _opts), do: Index.cached(index, &impact_in(&1, ref))
+  def impact(%Index{} = index, _links, ref, opts),
+    do: Index.cached(index, &impact_in(&1, ref, Keyword.get(opts, :limit, 50)))
 
-  defp impact_in(index, ref) do
+  defp impact_in(index, ref, limit) do
     with {:ok, element} <- resolve(index, ref),
          {:ok, starts} <- starts(index, element) do
       brief = Index.brief(index)
-      access = impact_access(brief)
       targets = Index.elements(brief, Enum.map(starts, & &1.id))
-      up = Impact.triggers(targets, access)
-      down = targets |> Enum.flat_map(&entered(&1, brief)) |> Impact.effects(access)
-      # The methods of the answer, with the control flow the searches leave out.
-      whole = fn found -> %{found | via: Index.elements(index, Enum.map(found.via, & &1.id))} end
+      up = Impact.triggers(targets, brief, limit)
+      down = targets |> Enum.flat_map(&entered(&1, brief)) |> Impact.effects(brief)
 
       information =
         Information.of(element, %{
@@ -588,11 +504,11 @@ defmodule SdmapCore.Query do
        %{
          element: element,
          starts: starts,
-         upstream: Enum.map(up.triggers, whole),
-         downstream: Enum.map(down.effects, whole),
-         repeated: Enum.map(down.repeated, whole),
+         upstream: up,
+         downstream: down.effects,
+         repeated: down.repeated,
          information: information,
-         cut: up.cut or down.cut
+         cut: down.cut
        }}
     end
   end
@@ -680,25 +596,37 @@ defmodule SdmapCore.Query do
   The paths from one element to another, as `SdmapCore.Query.Impact.path/4`
   describes, each with the start it begins at (`from`, see `impact/4` for
   elements that stand for several); `reverse` says, where there is none,
-  whether there is one the other way. Option `depth` (default 8): the
+  whether there is one the other way, and `least`, how many links one takes
+  at least if that is more than `depth`. Option `depth` (default 8): the
   most links followed, calls included.
   """
   @spec path(map_data(), [Link.t()], String.t(), String.t(), keyword()) ::
-          {:ok, %{from: Element.t(), to: Element.t(), paths: [map()], reverse: boolean()}}
+          {:ok,
+           %{
+             from: Element.t(),
+             to: Element.t(),
+             paths: [map()],
+             reverse: boolean(),
+             least: pos_integer() | nil
+           }}
           | {:error, flow_error()}
   def path(elements, links, from, to, opts) when is_list(elements),
     do: indexed(elements, links, &path(&1, [], from, to, opts))
 
-  def path(%Index{} = index, _links, from_ref, to_ref, opts) do
+  def path(%Index{} = index, _links, from_ref, to_ref, opts),
+    do: Index.cached(index, &path_in(&1, from_ref, to_ref, opts))
+
+  defp path_in(index, from_ref, to_ref, opts) do
     with {:ok, from} <- resolve(index, from_ref),
          {:ok, froms} <- starts(index, from),
          {:ok, to} <- resolve(index, to_ref),
          {:ok, tos} <- starts(index, to) do
-      access = impact_access(index)
       depth = Keyword.get(opts, :depth, 8)
-      paths = all_paths(froms, tos, access, depth)
-      reverse = paths == [] and all_paths(tos, froms, access, depth) != []
-      {:ok, %{from: from, to: to, paths: paths, reverse: reverse}}
+      paths = all_paths(froms, tos, index, depth)
+      reverse = paths == [] and all_paths(tos, froms, index, depth) != []
+      least = if paths == [], do: Impact.away(froms, tos, index)
+      least = if least != nil and least > depth, do: least
+      {:ok, %{from: from, to: to, paths: paths, reverse: reverse, least: least}}
     end
   end
 
@@ -712,8 +640,8 @@ defmodule SdmapCore.Query do
     end
   end
 
-  defp all_paths(froms, tos, access, depth) do
-    for from <- froms, p <- Impact.path(from, tos, access, depth), do: Map.put(p, :from, from)
+  defp all_paths(froms, tos, index, depth) do
+    for from <- froms, p <- Impact.path(from, tos, index, depth), do: Map.put(p, :from, from)
   end
 
   # The methods and contracts an element stands for, sorted by key and id.
@@ -772,269 +700,6 @@ defmodule SdmapCore.Query do
           do: id
 
     index |> Index.elements(ids) |> Enum.filter(&(&1.parent == class.id)) |> sort()
-  end
-
-  @effect_links ~w(requests publishes writes reads)
-  @offer_links ~w(exposes listens handles)
-
-  # How `SdmapCore.Query.Impact` reads the index.
-  defp impact_access(index) do
-    reach = reach(index)
-    aspects = memoized_aspects(index)
-    homes = Index.homes(index)
-
-    %{
-      element: &Index.element(index, &1),
-      home: &Reach.home(&1, homes),
-      behind: &Reach.behind(&1, &2, fn id -> Index.element(index, id) end, homes),
-      others: &others(&1, &2, index, homes),
-      outgoing: &outgoing(&1, index, aspects, &2, &3),
-      receivers: &receivers(&1, reach, aspects),
-      ends?: &Reach.ends?(&1, reach),
-      open?: &open?(&1, %{index | brief: false}),
-      callers: &callers(&1, &2, index),
-      users: fn contract ->
-        for c <- Reach.to(contract, reach),
-            l <- Index.links(index, :in, c.id),
-            l.type in @effect_links,
-            m = Index.element(index, l.from),
-            m != nil and m.type == "function",
-            do: m
-      end,
-      offered: fn method ->
-        for l <- Index.links(index, :out, method.id),
-            l.type in @offer_links,
-            c = Index.element(index, l.to),
-            c != nil,
-            do: c
-      end,
-      entry?: &Index.exposed?(index, &1.id)
-    }
-  end
-
-  # Whether a method ends without waiting for what a link starts; only this
-  # needs a control flow.
-  defp open?(link, index),
-    do:
-      Concurrent.goes_on?(link) and
-        Concurrent.open?(link, Index.element(index, link.from).attributes["control_flow"])
-
-  # The links of code that a chain in the application `home` follows
-  # (rule 9).
-  defp own(links, nil, _index), do: links
-  defp own(links, home, index), do: Reach.own(links, home, &{&1, Index.element(index, &1.to)})
-
-  # The applications a chain is not in if a method uses a contract (rule
-  # 9); only a map in which applications share code has any.
-  defp others(_method, _contract, _index, []), do: []
-
-  defp others(method, contract, index, _homes) do
-    steps = for l <- Index.links(index, :out, method.id), do: {l, Index.element(index, l.to)}
-    Reach.others(steps, contract)
-  end
-
-  # What a method does (`t:SdmapCore.Query.Aspects.out/0`), each step with
-  # whether it is only possible, read in the order the index holds. What
-  # intercepts a method depends on its caller, so only a method that
-  # nothing intercepts is left out where it is `known?`.
-  defp outgoing(method, index, aspects, known?, home) do
-    known? = &(known?.(&1) and aspects.resolve.(&1) == [])
-
-    index
-    |> Index.steps(method.id)
-    |> Aspects.out(Index.going_on(index, method.id), fn links ->
-      for link <- own(links, home, index),
-          link.type in ["calls", "intercepts"] or link.type in @effect_links,
-          steps = onward(link, method, index, aspects, known?, home),
-          steps != [],
-          do: {link, steps}
-    end)
-  end
-
-  # What a method does along one of its links: the step, or for a
-  # dispatched call the steps, with the code that intercepts them (rule 7)
-  # and the callbacks of their data (rule 8).
-  defp onward(link, method, index, aspects, known?, home) do
-    sure = sure(index, link, home)
-
-    steps =
-      case link.type do
-        "reads" -> [{link, Index.element(index, link.to), false}]
-        # Code at a step of the method (`Aspects.apart/3`).
-        "intercepts" -> [{link, Index.element(index, link.from), false}]
-        _ -> served(link, index, home, known?)
-      end
-
-    found =
-      for {_link, target, dispatch} = step when target != nil <- steps,
-          do: {
-            Aspects.nested([step], method, aspects, &scoped(&1, index)),
-            dispatch and target.id not in sure
-          }
-
-    # What intercepts a target that is only possible is as sure as a call
-    # that passes it at every target.
-    everywhere =
-      if Enum.any?(found, fn {tree, possible} -> possible and intercepted?(tree) end),
-        do: link |> served(index, home) |> running() |> Aspects.everywhere(method, aspects),
-        else: MapSet.new()
-
-    Enum.flat_map(found, &likely(&1, everywhere))
-  end
-
-  defp likely({tree, possible}, everywhere) do
-    Aspects.likely(tree, fn link, target, _dispatch ->
-      link.attributes["handed"] == true or
-        (possible and not (link.type == "intercepts" and target.id in everywhere))
-    end)
-  end
-
-  defp intercepted?(tree), do: Enum.any?(tree, fn {l, _, _, _} -> l.type == "intercepts" end)
-
-  # Of the methods a call may run, those that can: a declaration without
-  # code stands for the others.
-  defp running(steps) do
-    case Enum.reject(steps, fn {_link, target, dispatch} -> not dispatch and not code?(target) end) do
-      [] -> steps
-      running -> running
-    end
-  end
-
-  # The methods that receive a contract, each with the code that
-  # intercepts it there (rule 7). Those that
-  # run while the sender waits come before the listeners that run later
-  # (`Impact.later/1`), as they run: what both do is found at the first.
-  defp receivers(contract, reach, aspects) do
-    contract
-    |> Reach.offerers(reach)
-    |> Enum.sort_by(fn {link, _method, possible} -> {possible, Impact.later(link) != nil} end)
-    |> Enum.map(fn {link, _method, possible} = receiver ->
-      {link,
-       [receiver]
-       |> Aspects.nested(contract, aspects, fn _id -> [] end)
-       |> Aspects.likely(fn l, code, _dispatch ->
-         if l.type != "intercepts" or code.type == "function", do: possible
-       end)}
-    end)
-    |> Enum.reject(fn {_link, steps} -> steps == [] end)
-  end
-
-  # The aspect access of the index, which resolves what intercepts an
-  # element once per question; without `intercepts` links in the map,
-  # nothing does.
-  defp memoized_aspects(index) do
-    access = Index.aspect_access(index)
-
-    resolve =
-      if Index.intercepts?(index),
-        do:
-          &Index.memo(index, {:aspects, &1}, fn -> SdmapSdk.Aspect.Index.resolve(access, &1) end),
-        else: fn _id -> [] end
-
-    Map.put(aspect_access(index), :resolve, resolve)
-  end
-
-  defp aspect_access(index),
-    do: index |> Index.aspect_access() |> Map.put(:object, &Index.object(index, &1, &2))
-
-  # What sets a method off, sorted by id: the methods that call it so that
-  # they pass the `gate`, directly or by dispatch (those `followed/2` leads
-  # from to the method), and, as code that intercepts places (rules 7 and
-  # 8), what runs it there, each with the gate its own callers have to pass.
-  defp callers(method, gate, index) do
-    calls =
-      case gate do
-        nil ->
-          for(l <- calls_of(method, index), do: l.from) ++ Index.reaching(index, method.id)
-
-        :set_off ->
-          []
-
-        gate ->
-          for l <- calls_of(method, index) ++ reaching(method, index),
-              passes?(l, method, gate, index),
-              do: l.from
-      end
-
-    set_off = if gate in [nil, :set_off], do: Index.set_off(index, method.id), else: []
-    (Enum.map(calls, &{&1, nil}) ++ set_off) |> Enum.uniq() |> Enum.sort()
-  end
-
-  defp passes?(link, method, gate, index) do
-    caller = Index.element(index, link.from)
-
-    Interceptions.passes?(
-      gate,
-      Index.object(index, link.from, link.to),
-      caller && caller.parent,
-      method.parent
-    )
-  end
-
-  # The `calls` links that may run a method: those to it, and those with
-  # `dispatch: true` to a method it overrides or implements, directly or
-  # further up. Those of which the index knows what they reach are in
-  # `reaching/2`.
-  defp calls_of(method, index) do
-    direct =
-      for l <- Index.links(index, :in, method.id),
-          l.type == "calls",
-          l.attributes["dispatch"] != true or not code?(method) or all?(index, l),
-          do: l
-
-    dispatched =
-      for up <- overridden(method.id, index, MapSet.new([method.id])),
-          up != method.id,
-          l <- Index.links(index, :in, up),
-          l.type == "calls" and l.attributes["dispatch"] == true,
-          not code?(method) or all?(index, l),
-          do: l
-
-    direct ++ dispatched
-  end
-
-  defp reaching(method, index) do
-    for from <- Index.reaching(index, method.id),
-        l <- Index.links(index, :out, from),
-        l.type == "calls" and l.attributes["dispatch"] == true,
-        method.id in (Index.reaches(index, from, l.to) || []),
-        do: l
-  end
-
-  # The methods that a dispatched call reaches for sure, as far as the map
-  # proves it: the one it reaches alone, also for the entry of the chain,
-  # or those it runs for each bean that its method is entered on.
-  defp sure(index, %Link{type: "calls", attributes: %{"dispatch" => true}} = link, home) do
-    reached = Index.reaches(index, link.from, link.to) || []
-
-    named =
-      case home do
-        {_, calls} -> Map.get(calls, link.from, reached)
-        _ -> reached
-      end
-
-    case Enum.filter(reached, &(&1 in named)) do
-      [one] -> [one]
-      _ -> Index.certain(index, link.from, link.to)
-    end
-  end
-
-  defp sure(_index, _link, _home), do: []
-
-  # Whether the dispatched call of the link may reach every method that
-  # overrides or implements the called one: the index does not name those
-  # it reaches.
-  defp all?(index, link), do: Index.reaches(index, link.from, link.to) == nil
-
-  defp overridden(id, index, seen) do
-    index
-    |> Index.links(:out, id)
-    |> Enum.filter(&(&1.type in ["overrides", "implements"]))
-    |> Enum.reduce(seen, fn l, seen ->
-      if MapSet.member?(seen, l.to),
-        do: seen,
-        else: overridden(l.to, index, MapSet.put(seen, l.to))
-    end)
   end
 
   @doc """

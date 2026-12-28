@@ -93,6 +93,29 @@ defmodule SdmapCore.Query.Dispatched do
   end
 
   @doc """
+  What the calls of the map with these `links` run, from the marks that
+  `split/1`, `certain/1` and `objects/1` gave.
+  """
+  @spec targets([Link.t()], map(), map(), map()) :: CallTargets.t()
+  def targets(links, reaches, certain, objects) do
+    overriders =
+      links
+      |> Enum.filter(&(&1.type in ["overrides", "implements"]))
+      |> Enum.group_by(& &1.to, & &1.from)
+
+    below = Map.new(overriders, fn {id, _} -> {id, below([id], overriders, %{}, id)} end)
+    CallTargets.of(reaches, certain, objects, below)
+  end
+
+  defp below([], _overriders, seen, id), do: seen |> Map.delete(id) |> Map.keys()
+
+  defp below([id | rest], overriders, seen, start) do
+    if is_map_key(seen, id),
+      do: below(rest, overriders, seen, start),
+      else: below(Map.get(overriders, id, []) ++ rest, overriders, Map.put(seen, id, true), start)
+  end
+
+  @doc """
   The `attributes` of a link that stands for the calls `links` of the
   method `to`, with the mark of them all: what the dispatched ones reach
   together, and the method itself for a call that is not dispatched. No

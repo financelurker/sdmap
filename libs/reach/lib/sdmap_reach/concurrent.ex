@@ -156,17 +156,13 @@ defmodule SdmapReach.Concurrent do
   def goes_on?(%Link{}), do: false
 
   @doc """
-  Whether the method with the `control_flow` `flow`, as far as it tells, ends
-  without waiting for what the use `link` starts.
+  Whether a method ends without waiting for what its use `link` starts, by
+  what runs in parallel in it (`read/1`).
   """
-  @spec open?(Link.t(), map() | nil) :: boolean()
-  def open?(link, flow) do
-    if goes_on?(link) do
-      ends = read(flow).ends
+  @spec open?(Link.t(), t()) :: boolean()
+  def open?(link, %{ends: ends}) do
+    goes_on?(link) and
       not Enum.any?(link.attributes["nodes"] || [], &is_map_key(ends, &1))
-    else
-      false
-    end
   end
 
   @doc """

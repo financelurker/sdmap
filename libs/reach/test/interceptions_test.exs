@@ -56,16 +56,13 @@ defmodule SdmapReach.InterceptionsTest do
     ]
 
     elements = by_id([service, order, advices, place, op, out, orders, bank | codes])
-    found = Interceptions.find(elements, links)
+    found = Interceptions.places(elements, links)
 
-    place_id = place.id
-    assert [{^place_id, %Link{attributes: %{"mechanism" => "proxy"}} = gate}] = found[proxy.id]
-    for code <- [woven, sender, client, stored], do: assert(found[code.id] == [{place.id, nil}])
-    assert found[filter.id] == [{op.id, nil}]
-    # Nothing removes an order.
-    refute is_map_key(found, removed.id)
+    assert [{%Link{attributes: %{"mechanism" => "proxy"}} = gate, _}] =
+             Enum.to_list(found.outer[place.id])
 
-    assert Interceptions.places(elements, links) == %{
+    # Nothing removes an order, so nothing sets off `removed`.
+    assert found == %{
              outer: %{place.id => %{gate => [proxy.id]}},
              within: %{
                place.id => %{nil => Enum.sort([woven.id, sender.id, client.id, stored.id])}
@@ -73,8 +70,10 @@ defmodule SdmapReach.InterceptionsTest do
              entered: %{op.id => [filter.id]}
            }
 
-    assert Interceptions.find(elements, Enum.reverse(links)) == found
-    assert Interceptions.find(elements, Enum.reject(links, &(&1.type == "intercepts"))) == %{}
+    assert Interceptions.places(elements, Enum.reverse(links)) == found
+
+    assert Interceptions.places(elements, Enum.reject(links, &(&1.type == "intercepts"))) ==
+             %{outer: %{}, within: %{}, entered: %{}}
   end
 
   # From which of `entries` (`{name, method}` or `{name, method, calls}`) the
@@ -225,11 +224,15 @@ defmodule SdmapReach.InterceptionsTest do
 
       # What sets the handler off sets the advice off, too, though it is no
       # call that passes the proxy.
-      found = Interceptions.find(m.by_id, m.links)
-      assert found[m.on.id] == [{m.place.id, nil}]
-      on = m.on.id
-      assert [{^on, :set_off}, {^on, %Link{}}] = found[m.audit.id]
-      assert Interceptions.places(m.by_id, m.links).within[on] == %{nil => [m.audit.id]}
+      found = Interceptions.places(m.by_id, m.links)
+
+      assert found.within == %{
+               m.place.id => %{nil => [m.on.id]},
+               m.on.id => %{nil => [m.audit.id]}
+             }
+
+      assert [{%Link{}, codes}] = Enum.to_list(found.outer[m.on.id])
+      assert codes == [m.audit.id]
     end
 
     test "is only possible behind code that may not go on" do

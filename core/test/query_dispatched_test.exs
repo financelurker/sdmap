@@ -112,7 +112,7 @@ defmodule SdmapCore.QueryDispatchedTest do
 
   defp triggers(elements, links, ref) do
     {:ok, result} = Query.impact(elements, links, ref, [])
-    result.upstream |> Enum.map(& &1.entry.name) |> Enum.sort()
+    result.upstream.items |> Enum.map(& &1.entry.name) |> Enum.sort()
   end
 
   defp mark(elements, links), do: Dispatched.mark(links, CallTargets.find(elements, links))
@@ -374,10 +374,7 @@ defmodule SdmapCore.QueryDispatchedTest do
     any = id(elements, "a.Caller#any()V")
     assert Index.reaches(index, go, run) == [impl]
     assert impl in Index.reaches(index, any, run)
-    assert Index.reaching(index, impl) == Enum.sort([go, any])
-    assert Index.reaching(index, id(elements, "a.Other#run()V")) == [any]
     assert Index.reaches(index, run, go) == nil
-    assert Index.reaching(index, run) == []
     Index.delete(index)
   end
 

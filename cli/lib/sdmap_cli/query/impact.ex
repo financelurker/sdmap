@@ -35,6 +35,7 @@ defmodule SdmapCli.Query.Impact do
 
   alias SdmapCli.Query
   alias SdmapCore.Query.Flow
+  alias SdmapReach.Concurrent
   alias SdmapSdk.Element
 
   @tree_condition 40
@@ -98,7 +99,8 @@ defmodule SdmapCli.Query.Impact do
 
   # The entries that set the element off, without the element itself.
   defp trigger_lines(result, limit, st) do
-    triggers = Enum.reject(result.upstream, & &1.self)
+    %{items: items, total: total} = result.upstream
+    {self, triggers} = Enum.split_with(items, & &1.self)
 
     lines =
       for t <- Enum.take(triggers, limit) do
@@ -110,7 +112,7 @@ defmodule SdmapCli.Query.Impact do
         ]
       end
 
-    List.flatten(lines) ++ more_line(length(triggers), limit, "- ")
+    List.flatten(lines) ++ more_line(total - length(self), limit, "- ")
   end
 
   defp effect_lines(result, limit, st) do
@@ -507,8 +509,10 @@ defmodule SdmapCli.Query.Impact do
   end
 
   # A request that the method does not wait for: what follows may run before.
-  defp open?(%{link: link, via: via}),
-    do: SdmapReach.Concurrent.open?(link, via.attributes["control_flow"])
+  defp open?(%{link: link, via: via}) do
+    Concurrent.goes_on?(link) and
+      Concurrent.open?(link, Concurrent.read(via.attributes["control_flow"]))
+  end
 
   defp effect_text(e, st),
     do: "#{paint(st, link_style(e.link.type), e.link.type)} #{contract(e.element)}"
@@ -787,7 +791,7 @@ defmodule SdmapCli.Query.Impact do
   @spec impact_json(map(), pos_integer()) :: map()
   def impact_json(result, limit) do
     up =
-      for t <- Enum.take(result.upstream, limit) do
+      for t <- Enum.take(result.upstream.items, limit) do
         %{
           "entry" => summary(t.entry),
           "self" => t.self,
@@ -833,7 +837,7 @@ defmodule SdmapCli.Query.Impact do
       "cut" => Map.get(result, :cut, false),
       "information" => information,
       "truncated" =>
-        length(result.upstream) > limit or length(result.downstream) > limit or
+        result.upstream.total > limit or length(result.downstream) > limit or
           length(entries) > limit or length(repeated) > limit
     }
   end

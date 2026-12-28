@@ -36,6 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for it: `impact` calls it and what serves it `asynchronous`.
 - `query chain` says for an object that a library gets that the library may
   call it (`if what gets the object calls it`), as `impact` does.
+- `query impact` and `query path` are faster: the index of the whole map has
+  the steps of all chains, forwards and backwards, as numbers, and `path`
+  builds only what leads to the target or comes before it. `path` also finds
+  ways that the bound of its tree cut off before. `SdmapCore.Query.path/5`
+  tells how many links one takes at least (`least`) if `depth` is too small,
+  and `impact/4` takes a `limit` and gives `upstream` as a page (`items` and
+  `total`).
 - `after` of `query chain` names no plain getter or setter any more, such as
   `event.item()`: they do nothing that a use could come after.
 - `SdmapCore.MapServer` is now `SdmapCore.Server`; its diagnostic is
