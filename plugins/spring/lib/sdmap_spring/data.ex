@@ -92,7 +92,7 @@ defmodule SdmapSpring.Data do
   the map; a routine that does not exist gets an `operation`.
   """
 
-  alias SdmapJavaArchive.{Addresses, ClassFile}
+  alias SdmapJavaArchive.{Addresses, ClassFile, Descriptor}
   alias SdmapReach.EveryWay
   alias SdmapSdk.{Diagnostic, Element, Enrichment, Link}
   alias SdmapSpec.Contract
@@ -275,10 +275,16 @@ defmodule SdmapSpring.Data do
     ctx = Map.put(ctx, :dynamic, dynamic_methods(all))
     repos = Enum.filter(all, &(&1.store == nil))
     repo_access = Enum.flat_map(repos, &repository_access(ctx, &1))
+    by_entity = Enum.group_by(repos, & &1.entity)
     by_name = Map.new(repos, &{&1.class.key, &1})
     found = Enum.flat_map(classes, &code_access(ctx, &1, by_name, read))
     {code_access, unresolved, calls, projections} = split_found(found)
-    dao_access = Daos.access(ctx.java, ctx.entities, unresolved, calls, ctx.injects)
+
+    dao_access =
+      ctx.java
+      |> Daos.access(ctx.entities, unresolved, calls, ctx.injects, &entity_argument(ctx.java, &1))
+      |> Enum.map(&through_dao(ctx, by_entity, &1))
+
     access = repo_access ++ code_access ++ dao_access
 
     access =
@@ -586,6 +592,10 @@ defmodule SdmapSpring.Data do
     end
   end
 
+  # The type argument of a Spring Data interface, or of a base interface of
+  # the application below one, that is its entity.
+  defp entity_argument(java, type), do: java |> data_entity([type], %{}, 0) |> elem(1)
+
   defp super_interfaces(class),
     do: class.attributes["generic_interfaces"] || class.attributes["interfaces"] || []
 
@@ -808,6 +818,8 @@ defmodule SdmapSpring.Data do
   defp merged([access]), do: access
 
   defp merged(found) do
+    found = same_objects(found)
+
     case Enum.reduce(found, &merge_attrs(&2, &1)) do
       {type, method, table, attrs} when is_map(attrs) ->
         attrs = Map.delete(attrs, "runs")
@@ -818,6 +830,27 @@ defmodule SdmapSpring.Data do
         other
     end
   end
+
+  # The operations of a link hold at each of its places: where these differ in
+  # the object or the key, the link only tells the operations.
+  defp same_objects(found) do
+    of = for {_, _, _, attrs} <- found, is_map(attrs), do: {attrs["nodes"], attrs["operations"]}
+
+    if of |> Enum.uniq() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) |> same?(),
+      do: found,
+      else: Enum.map(found, &without_objects/1)
+  end
+
+  defp same?(by_place) do
+    by_place |> Map.values() |> Enum.map(&Enum.sort/1) |> Enum.uniq() |> length() < 2
+  end
+
+  defp without_objects({type, method, table, %{"operations" => operations} = attrs}) do
+    operations = operations |> Enum.map(&Map.take(&1, ["operation"])) |> Enum.uniq()
+    {type, method, table, %{attrs | "operations" => operations}}
+  end
+
+  defp without_objects(access), do: access
 
   # A link says one thing of all its places: that they may run, if this
   # holds for one of them where no other access surely happens.
@@ -894,7 +927,9 @@ defmodule SdmapSpring.Data do
   defp at_place({:requests, method, routine, kind, places}, place),
     do: {:requests, method, routine, kind, [place | places]}
 
-  defp at_place({:unresolved, method, type, _}, {_line, at}), do: {:unresolved, method, type, at}
+  defp at_place({:unresolved, method, type, _, call}, {_line, at}),
+    do: {:unresolved, method, type, at, call}
+
   defp at_place(access, _place), do: access
 
   defp names?(attrs), do: attrs["named"] == true or not Map.has_key?(attrs, "via")
@@ -927,21 +962,76 @@ defmodule SdmapSpring.Data do
   # `findById` and `deleteById`. `save` creates an object if none of the
   # fields in `if_unset` has a value, else where there is none with its key.
   defp with_objects(%{"lifecycle" => _} = attrs, ctx, repo, method, name, events) do
-    keys = Map.get(ctx.keys_of, repo.entity, %{key: [], new: []})
-
-    details = details(name, method.attributes["parameters"], keys.key, repo.entity)
-
-    if details == nil or overridden?(ctx, repo, name) do
-      attrs
-    else
-      operations =
-        for o <- Lifecycle.operations(events), do: o |> Map.merge(details) |> put_new(keys.new)
-
-      Map.put(attrs, "operations", operations)
-    end
+    if overridden?(ctx, repo, name),
+      do: attrs,
+      else: with_details(attrs, ctx, repo.entity, name, method.attributes["parameters"], events)
   end
 
   defp with_objects(attrs, _ctx, _repo, _method, _name, _events), do: attrs
+
+  defp with_details(attrs, ctx, entity, name, parameters, events) do
+    keys = Map.get(ctx.keys_of, entity, %{key: [], new: []})
+
+    case details(name, parameters, keys.key, entity) do
+      nil ->
+        attrs
+
+      details ->
+        operations =
+          for o <- Lifecycle.operations(events), do: o |> Map.merge(details) |> put_new(keys.new)
+
+        Map.put(attrs, "operations", operations)
+    end
+  end
+
+  # What a caller of a generic DAO or service does by the call that its
+  # method `made`: the same as a repository of the entity, or as such a call
+  # of the `EntityManager` in the caller.
+  defp through_dao(ctx, repos, {type, method, table, attrs, made}) do
+    {owner, name, descriptor} = made.call
+
+    attrs =
+      cond do
+        not (data_interface?(owner) or is_map_key(ctx.java.classes, owner)) ->
+          events = Lifecycle.call_events(owner, name)
+          Lifecycle.put(attrs, ctx.lifecycles, made.entity, events)
+
+        Enum.any?(repos[made.entity] || [], &overridden?(ctx, &1, name)) ->
+          attrs
+
+        true ->
+          events = Lifecycle.repository_events(name)
+
+          attrs
+          |> Lifecycle.put(ctx.lifecycles, made.entity, events)
+          |> given(ctx, made, name, descriptor, events)
+      end
+
+    {type, method, table, attrs}
+  end
+
+  # The object or key that the caller gives.
+  defp given(%{"lifecycle" => _} = attrs, ctx, %{given: %{} = value} = made, name, types, events) do
+    {:ok, {parameters, _}} = Descriptor.method(types)
+    attrs = with_details(attrs, ctx, made.entity, name, parameters, events)
+
+    case attrs do
+      %{"operations" => operations} ->
+        %{attrs | "operations" => for(o <- operations, do: hand(o, value, made.returned?))}
+
+      _ ->
+        attrs
+    end
+  end
+
+  defp given(attrs, _ctx, _made, _name, _types, _events), do: attrs
+
+  defp hand(%{"object" => _} = operation, value, _), do: %{operation | "object" => value}
+
+  defp hand(%{"where" => [where]} = operation, value, returned?) do
+    operation = %{operation | "where" => [%{where | "value" => value}]}
+    if returned?, do: operation, else: Map.delete(operation, "result")
+  end
 
   defp put_new(%{"operation" => "create"} = operation, [_ | _] = fields),
     do: Map.put(operation, "if_unset", fields)
@@ -1172,10 +1262,10 @@ defmodule SdmapSpring.Data do
   # sources of projections.
   defp split_found(found) do
     {projections, rest} = Enum.split_with(found, &match?({:projection, _}, &1))
-    {unresolved, rest} = Enum.split_with(rest, &match?({:unresolved, _, _, _}, &1))
+    {unresolved, rest} = Enum.split_with(rest, &match?({:unresolved, _, _, _, _}, &1))
     {calls, access} = Enum.split_with(rest, &match?({:calls, _, _}, &1))
 
-    {access, for({:unresolved, m, type, at} <- unresolved, do: {m, type, at}),
+    {access, for({:unresolved, m, type, at, call} <- unresolved, do: {m, type, at, call}),
      for({:calls, m, list} <- calls, do: {m, list}), for({:projection, p} <- projections, do: p)}
   end
 
@@ -1215,14 +1305,35 @@ defmodule SdmapSpring.Data do
 
     open =
       for {:call, {owner, name, _} = call} <- m.sequence,
-          data_interface?(owner),
           type = kind(name),
           type != nil,
+          data_interface?(owner) or open_base?(ctx.java, owner, name),
           at <- nodes(element, call),
           uniq: true,
-          do: {:unresolved, element, type, at}
+          do: {:unresolved, element, type, at, call}
 
     if calls == [], do: open, else: [{:calls, element, calls} | open]
+  end
+
+  # Whether a method is Spring Data's own, called on a base interface of the
+  # application that leaves the entity open (`BaseRepo<E> extends
+  # JpaRepository<E, Long>`).
+  defp open_base?(java, owner, name) do
+    with %{attributes: %{"kind" => "interface"}} = class <- java.classes[owner],
+         {data, nil} when data != nil <- repository_entity(java, class),
+         do: not declares?(java, class, name, 0),
+         else: (_ -> false)
+  end
+
+  defp declares?(java, class, name, depth) do
+    own? = &(method_name(&1) == name and not is_map_key(&1.attributes, "inherited"))
+
+    Enum.any?(Java.methods(java, class), own?) or
+      (depth < @max_base_depth and
+         Enum.any?(class.attributes["interfaces"] || [], fn i ->
+           java.types[i] != nil and not data_interface?(i) and
+             declares?(java, java.types[i], name, depth + 1)
+         end))
   end
 
   defp nodes(element, call) do
@@ -1265,7 +1376,7 @@ defmodule SdmapSpring.Data do
       o <- objects,
       access <- jpa_use(ctx, o.method, {:entity, type, [o.class], not o.sure}, call),
       do: access |> at_place({o.line, o.node}) |> through(element, argument)
-    ) ++ if all?, do: [], else: [at({:unresolved, element, type, nil}, argument)]
+    ) ++ if all?, do: [], else: [at({:unresolved, element, type, nil, call}, argument)]
   end
 
   # The entity whose class the callers give, where they do.
@@ -1276,7 +1387,7 @@ defmodule SdmapSpring.Data do
           access <- jpa_use(ctx, place, {:entity, type, [class], false}, site.call),
           do: access |> at_place(at) |> through(element, site)
 
-    if found == [], do: [at({:unresolved, element, type, nil}, site)], else: found
+    if found == [], do: [at({:unresolved, element, type, nil, site.call}, site)], else: found
   end
 
   # An access at another method, which hands `element` what it accesses, with
@@ -1351,12 +1462,12 @@ defmodule SdmapSpring.Data do
 
   # An entity of a call goes through the life of its objects, as
   # `SdmapSpring.Lifecycle` says.
-  defp jpa_use(ctx, element, {:entity, type, classes, heuristic?}, {owner, name, _}) do
+  defp jpa_use(ctx, element, {:entity, type, classes, heuristic?}, {owner, name, _} = call) do
     attrs = if heuristic?, do: %{"heuristic" => true}, else: %{}
 
     case Enum.find(classes, &ctx.entities[&1]) do
       nil ->
-        [{:unresolved, element, type, nil}]
+        [{:unresolved, element, type, nil, call}]
 
       class ->
         events = Lifecycle.call_events(owner, name)

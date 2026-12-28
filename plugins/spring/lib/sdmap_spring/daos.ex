@@ -17,9 +17,11 @@ defmodule SdmapSpring.Daos do
   A call of such a method through a subclass, or through an interface that
   a subclass implements (`ownerService.save(owner)`), reads or writes the
   tables of the entity the subclass binds. The calling method gets the
-  link, as a heuristic (`heuristic: true`): the entity is the first type
-  argument that is an entity, found along the super classes (up to five)
-  with their type arguments substituted.
+  link. The entity is found along the super classes (up to five) with their
+  type arguments substituted: the one that the type of the field with the
+  Spring Data interface names (`JpaRepository<E, K>`), else, as a heuristic
+  (`heuristic: true`), the first type argument that is an entity. It is a
+  heuristic too where the map does not know the object that is called.
 
   Deeper:
 
@@ -42,22 +44,44 @@ defmodule SdmapSpring.Daos do
   (`SdmapReach.EveryWay`), and does so in every class that the object may
   have. These are the beans that Spring injects into the field, if the map
   has the method of each, the class that the code creates, or else the
-  owner of the call and the classes below it (of more than #{@max_below}, the access is only possible); behind an
-  interface, there may be others.
+  owner of the call and the classes below it (of more than #{@max_below}, the
+  access is only possible); behind an interface, there may be others.
+
+  With each access comes how it is made (`t:made/0`), so that it says the same
+  as one that the caller makes itself.
   """
 
+  alias SdmapJavaFlow.Unchanged
   alias SdmapReach.EveryWay
   alias SdmapSdk.{Element, Link}
   alias SdmapSpring.Java
 
   @typedoc """
   Access of a method whose entity its class does not know: the method, the
-  type of the link, and the node of its `control_flow` that makes it, if known.
+  type of the link, the node of its `control_flow` that makes it, if known,
+  and the call there.
   """
-  @type unresolved :: {Element.t(), String.t(), non_neg_integer() | nil}
+  @type unresolved :: {Element.t(), String.t(), non_neg_integer() | nil, call()}
+
+  @typedoc "A call: owner, name and descriptor."
+  @type call :: {String.t(), String.t(), String.t()}
+
+  @typedoc """
+  How an access is made: the class name of the `entity`, the `call` in the
+  generic method, what the caller gives as the first argument of that
+  (`given`, a value of its control flow; nil if not known or if the generic
+  method may change the object before or after the call), and whether the
+  caller gets what the call returns, as it is.
+  """
+  @type made :: %{
+          entity: String.t(),
+          call: call(),
+          given: map() | nil,
+          returned?: boolean()
+        }
 
   @typedoc "The calls of a method: `{method, [{owner, name, descriptor}]}`."
-  @type calls :: {Element.t(), [{String.t(), String.t(), String.t()}]}
+  @type calls :: {Element.t(), [call()]}
 
   @doc """
   The classes of the artifact by the interfaces they implement directly,
@@ -76,23 +100,32 @@ defmodule SdmapSpring.Daos do
 
   @doc """
   The `reads` and `writes` of the callers of generic DAO methods, as
-  `{type, caller, table, attributes}`. `entities` maps class names to their
+  `{type, caller, table, attributes, made}`. `entities` maps class names to their
   tables (see `SdmapSpring.Data`), `injects` are the links of
-  `SdmapSpring.Injection.injects/2`.
+  `SdmapSpring.Injection.injects/2`, and `entity_of` tells the type argument
+  of a generic type that is the entity of a Spring Data interface.
   """
-  @spec access(Java.t(), %{String.t() => [String.t()]}, [unresolved()], [calls()], [Link.t()]) ::
-          [{String.t(), Element.t(), String.t(), map()}]
-  def access(_java, _entities, [], _calls, _injects), do: []
+  @spec access(
+          Java.t(),
+          %{String.t() => [String.t()]},
+          [unresolved()],
+          [calls()],
+          [Link.t()],
+          (String.t() -> String.t() | nil)
+        ) :: [{String.t(), Element.t(), String.t(), map(), made()}]
+  def access(_java, _entities, [], _calls, _injects, _entity_of), do: []
 
-  def access(java, entities, unresolved, calls, injects) do
+  def access(java, entities, unresolved, calls, injects, entity_of) do
     ctx = %{
       java: java,
       entities: entities,
-      open: Enum.group_by(unresolved, fn {m, _, _} -> m.key end, fn {_, t, at} -> {t, at} end),
+      open: Enum.group_by(unresolved, &elem(&1, 0).key, &Tuple.delete_at(&1, 0)),
+      entity_of: entity_of,
       calls: Map.new(calls, fn {m, list} -> {m.key, list} end),
       implementers: implementers(java),
       below: below(java),
-      injected: injected(java, injects)
+      injected: injected(java, injects),
+      getters: Unchanged.getters(java)
     }
 
     {found, _known} =
@@ -102,24 +135,30 @@ defmodule SdmapSpring.Daos do
         |> sites(list)
         |> Enum.flat_map_reduce(known, fn site, known ->
           {found, known} = at_site(ctx, caller, site, known)
-
-          {for({{type, table}, sure?} <- found, do: link(type, caller, table, site, sure?)),
-           known}
+          {links(caller, site, found), known}
         end)
       end)
 
     found
   end
 
-  defp link(type, caller, table, site, sure?) do
-    attrs = Link.put_places(%{"heuristic" => true}, site.places)
-    {type, caller, table, if(sure?, do: attrs, else: Map.put(attrs, "runs", "possible"))}
+  defp links(caller, site, found) do
+    for {{type, table}, sure?, known?, made} <- found, how <- made do
+      attrs = attributes(site, sure?, known? and how.exact?)
+      {type, caller, table, attrs, Map.delete(how, :exact?)}
+    end
+  end
+
+  defp attributes(site, sure?, exact?) do
+    attrs = if exact?, do: %{}, else: %{"heuristic" => true}
+    attrs = if sure?, do: attrs, else: Map.put(attrs, "runs", "possible")
+    Link.put_places(attrs, site.places)
   end
 
   # The calls of a method, each at every node that makes it: `on` is the
   # object that it is called on, as the node or `nodes` before it tell.
   defp sites(method, calls) do
-    nodes = List.to_tuple(get_in(method.attributes, ["control_flow", "nodes"]) || [])
+    nodes = nodes(method)
 
     for {owner, name, descriptor} = call <- calls,
         place <- places(method, call) do
@@ -131,7 +170,8 @@ defmodule SdmapSpring.Daos do
         places: List.wrap(place),
         at: if(node && !node["lambda"], do: elem(place, 1)),
         exact?: node != nil and node["dispatch"] != true,
-        on: on(node, nodes)
+        on: on(node, nodes),
+        from: if(node && !node["lambda"], do: node["from"]) || []
       }
     end
   end
@@ -183,7 +223,7 @@ defmodule SdmapSpring.Daos do
     {found, known} =
       Enum.map_reduce(objects || [class], known, fn object, known ->
         {effects, known} = effects_of(ctx, site, object, known)
-        {tables(ctx, effects, class, %{}), known}
+        {tables(ctx, effects, class, %{}, site), known}
       end)
 
     {joined(found, found, site.at != nil and objects != nil), known}
@@ -196,7 +236,7 @@ defmodule SdmapSpring.Daos do
       Enum.flat_map_reduce(receivers, known, fn receiver, known ->
         {effects, known} = effects_of(ctx, %{site | exact?: false}, receiver, known)
         bounds = if effects == %{}, do: [%{}], else: bounds(ctx, class, site, receiver)
-        {for(bound <- bounds, do: tables(ctx, effects, receiver, bound)), known}
+        {for(bound <- bounds, do: tables(ctx, effects, receiver, bound, site)), known}
       end)
 
     if others == nil or Enum.all?(found, &(&1 == %{})) do
@@ -212,16 +252,16 @@ defmodule SdmapSpring.Daos do
     Enum.flat_map_reduce(others, known, fn other, known ->
       {effects, known} = effects_of(ctx, %{site | exact?: false}, other, known)
       bounds = bounds(ctx, class, site, other)
-      {for(bound <- bounds, do: tables(ctx, effects, other, bound)), known}
+      {for(bound <- bounds, do: tables(ctx, effects, other, bound, site)), known}
     end)
   end
 
   # An access is sure if each object that may be there surely makes it.
-  defp joined(found, all, sure?) do
-    for map <- found,
-        {access, _} <- Enum.sort(map),
-        uniq: true,
-        do: {access, sure? and Enum.all?(all, &(&1[access] == true))}
+  defp joined(found, all, known?) do
+    for {access, made} <- found |> Enum.concat() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1)) do
+      sure? = known? and Enum.all?(all, &match?({true, _}, &1[access]))
+      {access, sure?, known?, made |> Enum.flat_map(&elem(&1, 1)) |> Enum.uniq()}
+    end
   end
 
   # The classes whose methods a call on another object may run, those below
@@ -321,29 +361,78 @@ defmodule SdmapSpring.Daos do
         {effects, known}
 
       _ ->
-        class = class_of(method)
-        own = for {type, at} <- Map.get(ctx.open, method.key, []), do: {{type, class}, at}
+        {passed, known} = passed(ctx, method, known)
 
         {called, known} =
-          if left == 0, do: {[], known}, else: called(ctx, method, object, known, left)
+          if left == 0, do: {[], known}, else: called(ctx, method, passed, object, known, left)
 
-        flow = method.attributes["control_flow"]
-
-        effects =
-          (own ++ called)
-          |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-          |> Map.new(fn {access, at} ->
-            {access, EveryWay.passes?(flow, Enum.reject(at, &(&1 == nil)))}
-          end)
-
+        effects = by_access(method, own(ctx, method, passed) ++ called)
         {effects, Map.put(known, key, effects)}
     end
   end
 
+  # What a method may change of the objects it gets, and the result of the
+  # node that all its returns give. Saving an object does not change it.
+  defp passed(_ctx, %{key: key}, known) when is_map_key(known, key), do: {known[key], known}
+
+  defp passed(ctx, method, known) do
+    saves = for {_type, at, _call} <- Map.get(ctx.open, method.key, []), at != nil, do: at
+    passed = Unchanged.index(method, ctx.getters, saves)
+
+    returned =
+      for %{"kind" => "return"} = n <- Tuple.to_list(passed.nodes),
+          uniq: true,
+          do: Unchanged.origin(n["value"], passed.nodes)
+
+    passed = Map.put(passed, :returned, returned)
+    {passed, Map.put(known, method.key, passed)}
+  end
+
+  defp by_access(method, found) do
+    flow = method.attributes["control_flow"]
+
+    found
+    |> Enum.group_by(&elem(&1, 0), &Tuple.delete_at(&1, 0))
+    |> Map.new(fn {access, found} ->
+      on_way = for {at, _how} <- found, is_integer(at), do: at
+      hows = found |> Enum.map(&elem(&1, 1)) |> Enum.uniq()
+      {access, {EveryWay.passes?(flow, on_way), hows}}
+    end)
+  end
+
+  # What a method does itself for an entity that its class leaves open. The
+  # field of the call tells which type parameter that is.
+  defp own(ctx, method, %{nodes: nodes} = passed) do
+    class = class_of(method)
+
+    for {type, at, call} <- Map.get(ctx.open, method.key, []) do
+      node = if at, do: elem(nodes, at), else: %{}
+      node = if node["lambda"], do: %{}, else: node
+
+      how = %{
+        call: call,
+        parameter: parameter(ctx, class, on(node, nodes)),
+        given: handed(passed, at, node["from"] || [], %{"parameter" => 0}),
+        returned?: returns?(passed, at)
+      }
+
+      {{type, class}, at, how}
+    end
+  end
+
+  defp parameter(ctx, class, {:field, name}) do
+    case Java.fields(ctx.java, ctx.java.types[class])[name] do
+      %{"generic_type" => type} when is_binary(type) -> ctx.entity_of.(type)
+      _ -> nil
+    end
+  end
+
+  defp parameter(_ctx, _class, _on), do: nil
+
   # What a method does through others of its object (`update(e)` calls
   # `save(e)`), with the node that surely does it. An access whose entity
   # the method's class knows is the method's own, unless it is a bridge.
-  defp called(ctx, method, object, known, left) do
+  defp called(ctx, method, passed, object, known, left) do
     class = class_of(method)
 
     method
@@ -352,14 +441,45 @@ defmodule SdmapSpring.Daos do
     |> Enum.flat_map_reduce(known, fn site, known ->
       {effects, known} = effects_of(ctx, site, object, known, left - 1)
 
+      at = if itself?(ctx, class, site), do: site.at
+
       found =
-        for {{_type, base} = access, sure?} <- Enum.sort(effects),
-            bridge?(method) or tables_of(ctx, base, class, %{}) == [],
-            do: {access, if(sure? and itself?(ctx, class, site), do: site.at)}
+        for {{_type, base} = access, {sure?, hows}} <- Enum.sort(effects),
+            how <- hows,
+            bridge?(method) or entity(ctx, base, class, %{}, how) == nil,
+            do: {access, sure? && at, handed_on(how, passed, site)}
 
       {found, known}
     end)
   end
+
+  defp handed_on(how, passed, site) do
+    given = handed(passed, site.at, site.from, how.given)
+    %{how | given: given, returned?: how.returned? and returns?(passed, site.at)}
+  end
+
+  # The parameter of a method that a call in it hands on, unless the method
+  # may change the object, also as what the call returns.
+  defp handed(passed, at, from, %{"parameter" => i}) when at != nil do
+    with %{"parameter" => _} = parameter <- Unchanged.origin(Enum.at(from, i), passed.nodes),
+         true <- Unchanged.at?(passed, parameter, at),
+         true <- Unchanged.at?(passed, %{"node" => at}, at),
+         do: parameter,
+         else: (_ -> nil)
+  end
+
+  defp handed(_passed, _at, _from, _given), do: nil
+
+  # Whether all that a method returns is the result of a node, unchanged.
+  defp returns?(_passed, nil), do: false
+
+  defp returns?(passed, at) do
+    result = %{"node" => at}
+    passed.returned == [result] and Unchanged.at?(passed, result, at)
+  end
+
+  defp nodes(method),
+    do: List.to_tuple(get_in(method.attributes, ["control_flow", "nodes"]) || [])
 
   defp class_of(method), do: method.key |> String.split("#", parts: 2) |> hd()
   defp access_of(method), do: method.attributes["access"] || []
@@ -368,23 +488,37 @@ defmodule SdmapSpring.Daos do
   # overrides; it only calls that method.
   defp bridge?(method), do: "bridge" in access_of(method)
 
-  defp tables(ctx, effects, class, bound) do
-    for {{type, base}, sure?} <- effects,
-        table <- tables_of(ctx, base, class, bound),
-        reduce: %{},
-        do: (acc -> Map.update(acc, {type, table}, sure?, &(&1 or sure?)))
+  # What the caller at `site` reads and writes, by type and table: whether
+  # surely, and how.
+  defp tables(ctx, effects, class, bound, site) do
+    for {{type, base}, {sure?, hows}} <- effects,
+        how <- hows,
+        entity = entity(ctx, base, class, bound, how),
+        entity != nil,
+        made = made(entity, how, site),
+        table <- ctx.entities[entity],
+        reduce: %{} do
+      acc ->
+        Map.update(acc, {type, table}, {sure?, [made]}, fn {s, m} -> {s or sure?, [made | m]} end)
+    end
   end
 
-  # The tables of the first type argument of the generic class `base`, as
-  # `class` binds it, that is an entity.
-  defp tables_of(ctx, base, class, bound) do
-    case Enum.find(classes(ctx, class, bound), fn {c, _} -> c.key == base end) do
-      nil ->
-        []
+  defp made(entity, how, site) do
+    %{
+      entity: entity,
+      call: how.call,
+      given: if(how.given, do: Enum.at(site.from, how.given["parameter"])),
+      returned?: how.returned?,
+      exact?: how.parameter != nil
+    }
+  end
 
-      {c, bound} ->
-        parameters = c.attributes["type_parameters"] || []
-        Enum.find_value(parameters, [], &(is_binary(bound[&1]) && ctx.entities[bound[&1]]))
+  # The entity that `class` binds a type parameter of the generic class `base`
+  # to: the one that is known to be it, else the first that is an entity.
+  defp entity(ctx, base, class, bound, how) do
+    with {c, bound} <- Enum.find(classes(ctx, class, bound), fn {c, _} -> c.key == base end) do
+      parameters = List.wrap(how.parameter || c.attributes["type_parameters"])
+      Enum.find_value(parameters, &(is_map_key(ctx.entities, bound[&1]) && bound[&1]))
     end
   end
 

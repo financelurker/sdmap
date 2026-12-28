@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SdmapJavaFlow.Unchanged` tells whether an object is, at a node of a
+  method, still the one that the method got, and which methods are getters
+  that only read fields.
+
 ### Changed
 
 - `SdmapJavaFlow.Texts.placed/5` takes and gives the place of a call, its line

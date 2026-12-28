@@ -2000,7 +2000,9 @@ defmodule SdmapSpring.AnalyzerTest do
 
       # GenericDao<T>: em.find(type, id) and em.persist(entity); TagDao binds
       # Tag, which is also what the caller passes.
-      assert {facade <> "tag(Ljava/lang/Long;)Lio/sdmap/shop/catalog/Tag;", "tag", h} in reads
+      loaded = Map.put(lifecycle(["io.sdmap.shop.catalog.Tag"], ["load"]), "heuristic", true)
+
+      assert {facade <> "tag(Ljava/lang/Long;)Lio/sdmap/shop/catalog/Tag;", "tag", loaded} in reads
 
       persisted =
         Map.put(lifecycle(["io.sdmap.shop.catalog.Tag"], ["persist"]), "heuristic", true)
@@ -2021,23 +2023,26 @@ defmodule SdmapSpring.AnalyzerTest do
       assert attrs["runs"] == "possible"
 
       # EntityService<K, E> over a JpaRepository<E, K>, called through an
-      # interface that its subclass, bound to Product, implements.
+      # interface that its subclass, bound to Product, implements: the same as
+      # a call of the repository, whose type tells which one is the entity.
+      saved = lifecycle(@products, ["persist", "update"])
+
       assert {facade <> "add(Lio/sdmap/shop/catalog/Product;)Lio/sdmap/shop/catalog/Product;",
-              "product", h} in writes
+              "product", saved} in writes
 
       # A method of the generic service that calls one of its own (update
       # calls keep), through the subclass bound to Product.
       admin = "CatalogAdmin#"
 
       assert {admin <> "change(Lio/sdmap/shop/catalog/Product;)Lio/sdmap/shop/catalog/Product;",
-              "product", h} in writes
+              "product", saved} in writes
 
       # The subclass calls the generic method itself (super.keep).
       assert {"ProductCatalogService#rename(Lio/sdmap/shop/catalog/Product;)Lio/sdmap/shop/catalog/Product;",
-              "product", h} in writes
+              "product", saved} in writes
 
       # A field of the generic type binds the entity (GenericDao<Tag>).
-      assert {admin <> "tag(Ljava/lang/Long;)Lio/sdmap/shop/catalog/Tag;", "tag", h} in reads
+      assert {admin <> "tag(Ljava/lang/Long;)Lio/sdmap/shop/catalog/Tag;", "tag", loaded} in reads
 
       # The generic classes themselves get no links.
       refute Enum.any?(reads ++ writes, fn {from, _, _} ->
@@ -2047,6 +2052,34 @@ defmodule SdmapSpring.AnalyzerTest do
       # A fragment's method reads by its code, not by its name.
       assert {"TagRepositoryImpl#findPopular()Ljava/util/List;", "tag", h} in reads
       refute Enum.any?(reads, fn {from, _, _} -> from =~ "popular" end)
+    end
+
+    test "callers of a generic service say what they do to which object" do
+      input = shop_with_tables()
+      c = analyze(input)
+
+      does = fn type, method ->
+        for {from, "tag", a} <- lined_links(c, input, type),
+            String.starts_with?(from, "TagService##{method}("),
+            do: {a["operations"], a["heuristic"]}
+      end
+
+      where = fn value -> [%{"field" => "id", "value" => value}] end
+      read = %{"operation" => "read", "where" => where.(%{"parameter" => 0})}
+
+      # Over a base repository of the application, which leaves the entity open.
+      assert does.("reads", "load") == [{[Map.put(read, "result", "object")], nil}]
+      assert does.("reads", "check") == [{[read], nil}]
+
+      create = %{"operation" => "create", "if_unset" => ["id"], "object" => %{"parameter" => 1}}
+      update = %{"operation" => "update", "object" => %{"parameter" => 1}}
+      assert [{operations, nil}] = does.("writes", "add")
+      assert Enum.sort(operations) == Enum.sort([create, update])
+
+      # Two objects in one link, and one that changes after it is saved.
+      kinds = [%{"operation" => "create"}, %{"operation" => "update"}]
+      assert does.("writes", "addBoth") == [{kinds, nil}]
+      assert does.("writes", "addAndList") == [{kinds, nil}]
     end
 
     test "warns of repositories of other stores and of entities without a table" do

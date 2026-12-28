@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Callers of generic DAOs and services say what they do to which object
+  (`operations`), with the `lifecycle` of its entities, as a call of the
+  repository itself does. So callbacks run, and what JPA cascades to or loads
+  with an entity has links too. They are no heuristic where the type of the
+  repository field and the object of the call are known.
+- A generic service may use a base repository of the application that leaves
+  the entity open (`BaseRepo<E> extends JpaRepository<E, Long>`).
+
 ### Fixed
 
 - Callers of generic DAOs and services read and write by the method that
