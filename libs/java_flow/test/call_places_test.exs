@@ -4,7 +4,8 @@
 Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
 
 defmodule SdmapJavaFlow.CallPlacesTest do
-  use ExUnit.Case, async: true
+  # Not async: calls of `Enum` by other tests would count as well.
+  use ExUnit.Case, async: false
 
   alias SdmapJavaFlow.CallPlaces
   alias SdmapSdk.Element
