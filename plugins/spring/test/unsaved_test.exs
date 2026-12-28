@@ -44,7 +44,10 @@ defmodule SdmapSpring.UnsavedTest do
              "ChangeService#detached" => order.(110, "possible"),
              "ChangeService#sometimes" => order.(115, "possible"),
              "ChangeService#ownTransaction" => order.(160, "possible"),
-             "ChangeService#failed" => order.(166, "possible")
+             "ChangeService#failed" => order.(166, "possible"),
+             # The annotation is at the class.
+             "DeskService#close" => order.(20, nil),
+             "DeskService#reopen" => order.(24, nil)
            }
   end
 

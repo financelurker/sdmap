@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A change without `save` is also a write if `@Transactional` stands at the
+  class. Before, only the one at the method counted.
 - `JdbcTemplate` and native queries also find the tables of Spring Data JDBC's
   aggregates.
 - A native query that names no table, such as one of a sequence, no longer reads
