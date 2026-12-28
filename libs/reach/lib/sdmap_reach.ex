@@ -121,6 +121,13 @@ defmodule SdmapReach do
 
   def unsure?(_link), do: false
 
+  @doc "When a link's data is written, if not where the code asks for it (`deferred`), as outputs say it, or nil."
+  @spec deferred(Link.t()) :: String.t() | nil
+  def deferred(%Link{attributes: %{"deferred" => "transaction"}}),
+    do: "at the end of the transaction"
+
+  def deferred(%Link{}), do: nil
+
   @doc """
   The access for a map given as lists of elements and links, for readers
   without an index of their own.

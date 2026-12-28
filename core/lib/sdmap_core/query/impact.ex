@@ -97,7 +97,8 @@ defmodule SdmapCore.Query.Impact do
   @type item :: map()
 
   @typedoc """
-  An effect: the first `link` of its kind to `element` (the contract),
+  An effect: the first `link` of its kind to `element` (the contract), or
+  the first that does not only write later (`deferred`),
   the methods that make it (`via`, in the order found), the contract it
   lies behind (`through`: the last request, message or data it was
   reached across, or nil), whether it may happen only by dispatch, in
@@ -301,6 +302,7 @@ defmodule SdmapCore.Query.Impact do
     beside = if open, do: "asynchronous"
     e = Map.get(state.effects, key, %{link: link, element: contract, via: [], depth: nil})
     e = placed(e, method, %{level | later: beside || level.later}, state)
+    e = %{e | link: undeferred(type, e.link, link, access.index)}
     state = %{state | effects: Map.put(state.effects, key, e), visits: state.visits + 1}
 
     behind = %{
@@ -336,6 +338,14 @@ defmodule SdmapCore.Query.Impact do
         walk(steps ++ rest, access, possible, visit(state, n, level))
     end
   end
+
+  # What is written at once at one place is not only written later.
+  defp undeferred("writes", known, link, index) when known != link do
+    later? = &(index |> Ways.link(&1) |> SdmapReach.deferred())
+    if later?.(known) && !later?.(link), do: link, else: known
+  end
+
+  defp undeferred(_type, known, _link, _index), do: known
 
   defp seen?(seen, at, depth), do: match?(%{^at => d} when d <= depth, seen)
 

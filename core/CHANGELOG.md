@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Callbacks of a read or write that is only possible, and what they write
+  (`REVINFO`), are possible as well. Before, `impact` said that they always run.
 - A chain in a view with abstractions follows all code. Before, it stopped after
   400 methods for each step and did not say so: what the others use was
   missing. It reads only the code that leads to a contract, so that it is
@@ -63,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapCore.Query.impact/4` names of several writes to a table one that does not
+  only come at the end of the transaction, if there is one.
 - What follows the last analyzer of a build works out only once what the calls
   of the map run. The map stays the same.
 - A build keeps the map sorted while analyzers add to it (`SdmapCore.Found`),

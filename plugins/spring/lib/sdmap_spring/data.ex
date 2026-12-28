@@ -501,9 +501,10 @@ defmodule SdmapSpring.Data do
 
   @doc """
   The Spring Data repositories of a store other than JPA, such as
-  `"Neo4j"`, each with its class, entity (class name) and methods.
+  `"Neo4j"`, or of JPA (nil), each with its class, entity (class name) and
+  methods.
   """
-  @spec store_repositories(Java.t(), [Element.t()], String.t()) :: [
+  @spec store_repositories(Java.t(), [Element.t()], String.t() | nil) :: [
           %{
             required(:class) => Element.t(),
             required(:entity) => String.t(),
@@ -513,6 +514,40 @@ defmodule SdmapSpring.Data do
         ]
   def store_repositories(java, classes, store),
     do: java |> repositories(classes, %{}) |> Enum.filter(&(&1.store == store))
+
+  @doc "The JPA repositories among `classes`, with their entity (a class name)."
+  @spec jpa_repositories(Java.t(), [Element.t()]) :: [
+          %{
+            required(:class) => Element.t(),
+            required(:entity) => String.t(),
+            optional(atom()) => term()
+          }
+        ]
+  def jpa_repositories(java, classes), do: store_repositories(java, classes, nil)
+
+  @doc "`links` with more accesses (`{type, method, table, attributes}`), one link for each kind, method and table."
+  @spec join([Link.t()], [{String.t(), Element.t(), String.t(), map()}]) :: [Link.t()]
+  def join(links, accesses) do
+    more = Enum.group_by(accesses, &access_key/1)
+
+    {links, more} =
+      Enum.map_reduce(links, more, fn link, more ->
+        case Map.pop(more, {link.type, link.from, link.to}) do
+          {nil, more} ->
+            {link, more}
+
+          {found, more} ->
+            {joined_link([{link.type, %{id: link.from}, link.to, link.attributes} | found]), more}
+        end
+      end)
+
+    links ++ for({_, found} <- Enum.sort(more), do: joined_link(found))
+  end
+
+  defp joined_link(found) do
+    {type, method, table, attrs} = merged(found)
+    Link.new(type, method.id, table, attrs)
+  end
 
   # Repositories with their entity, its tables, and their store if it is
   # not JPA.
@@ -875,6 +910,7 @@ defmodule SdmapSpring.Data do
     named? = vias != [] and (names?(a) or names?(b))
     attrs = Map.drop(a, ["via", "named"])
     attrs = if b["heuristic"] == true, do: attrs, else: Map.delete(attrs, "heuristic")
+    attrs = if b["deferred"], do: attrs, else: Map.delete(attrs, "deferred")
     attrs = if vias == [], do: attrs, else: Map.put(attrs, "via", vias)
     attrs = if named?, do: Map.put(attrs, "named", true), else: attrs
     attrs = Link.join_places(attrs, [a, b])

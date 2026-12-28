@@ -8,7 +8,7 @@
 # or loaded, an order whose lines are stored and removed with it
 # (cascades), a default listener and a callback in META-INF/orm.xml,
 # and a repository and a service that store, find, remove and
-# close orders. The Jakarta Persistence, Spring and Envers classes in
+# close orders, and one that changes them without a save. The Jakarta Persistence, Spring and Envers classes in
 # stubs/ are placeholders with the real names; they are compiled but not
 # packaged.
 #

@@ -47,4 +47,16 @@ public class Order extends Stamped {
     public String getStatus() {
         return status;
     }
+
+    void setStatus(String status) {
+        this.status = status;
+    }
+
+    List<OrderLine> getLines() {
+        return lines;
+    }
+
+    void refresh() {
+        fresh = true;
+    }
 }

@@ -51,6 +51,15 @@ defmodule SdmapReachTest do
              SdmapReach.offerers(call, SdmapReach.access(elements, links))
   end
 
+  test "a write is deferred only where its link says so" do
+    write = &Link.new("writes", "a", "b", &1)
+
+    assert SdmapReach.deferred(write.(%{"deferred" => "transaction"})) ==
+             "at the end of the transaction"
+
+    assert SdmapReach.deferred(write.(%{})) == nil
+  end
+
   test "a listener with heuristic or a condition is possible, other code is not" do
     {elements, links, call, handler, _legacy} = map()
 

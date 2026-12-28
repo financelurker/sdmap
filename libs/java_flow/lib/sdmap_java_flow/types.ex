@@ -75,6 +75,32 @@ defmodule SdmapJavaFlow.Types do
     end
   end
 
+  @doc "What is known about a type of the map; `nil` for another, also one of the JDK."
+  @spec own(t(), String.t()) :: type() | nil
+  def own(types, name), do: types[name]
+
+  @doc """
+  The methods with code that a call may run: the one it names by `key`
+  (`Class#name(descriptor)`) and, if it is `virtual?`, those that classes
+  below have instead.
+  """
+  @spec runs(t(), Classes.t(), String.t(), boolean()) :: [Element.t()]
+  def runs(types, java, key, virtual?) do
+    [class, signature] = String.split(key, "#", parts: 2)
+
+    below =
+      case virtual? && own(types, class) do
+        %{subtypes: [_ | _] = names} -> names
+        _ -> []
+      end
+
+    for name <- [class | below],
+        %Element{attributes: %{"control_flow" => _}} = m <- [
+          Classes.method(java, name <> "#" <> signature)
+        ],
+        do: m
+  end
+
   defp above(java, class) do
     names =
       for c <- Classes.hierarchy(java, class),

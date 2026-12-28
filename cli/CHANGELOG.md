@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `sdmap add` writes `services` with the name of the map, under which the
   other maps reach the application.
 
+- Queries and diagrams say of a write that the framework makes later, such as of
+  an object that JPA loaded and the code changed: `(at the end of the
+  transaction)`.
 - `sdmap diagram structure` and `--structures` print all classes that a
   structure reaches, up to 400, instead of the nearest 60.
 - Projects of SDMap: a configuration in `projects/<name>.json` of the

@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A change to an object that JPA loaded in the transaction is a write of its
+  table, also without `save` (`order.setStatus(PAID)` in a `@Transactional`
+  method), at the line of the change and with `deferred: transaction`, since
+  JPA writes it when the transaction ends. The method that changes the object
+  has the link where it loads the object itself, else the method that loads it,
+  at its call.
 - Callers of generic DAOs and services say what they do to which object
   (`operations`), with the `lifecycle` of its entities, as a call of the
   repository itself does. So callbacks run, and what JPA cascades to or loads

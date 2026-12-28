@@ -507,9 +507,16 @@ defmodule SdmapCore.Query.Aspects do
       {before, later} = Resolver.lifecycle(access, link)
       entities = entities(link)
 
-      code(before, access, possible, scoped, entities) ++
-        [step] ++ code(later, access, possible, scoped, entities)
+      run = &(&1 |> code(access, possible, scoped, entities) |> as_likely(runs(link)))
+      run.(before) ++ [step] ++ run.(later)
     end)
+  end
+
+  defp as_likely(steps, :always), do: steps
+
+  defp as_likely(steps, _runs) do
+    for {l, code, possible} <- steps,
+        do: {if(runs(l) == :always, do: marked(l, :possible), else: l), code, possible}
   end
 
   defp code(links, access, possible, scoped, entities) do

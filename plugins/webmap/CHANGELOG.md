@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The links and diagrams of an element say of a write that the framework makes
+  later: `writes (at the end of the transaction)`.
 - The data model of a table has all tables that it leads to by foreign keys, up
   to 400. It opens with the 30 nearest, and a click on "Show N more tables" shows
   the others: before, they were left out without a word.

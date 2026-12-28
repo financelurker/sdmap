@@ -10,7 +10,8 @@ defmodule SdmapCliCallbacksTest do
   # super class Stamped, a listener, Spring Data auditing and Envers. The
   # queries show what runs at the events in the life of an Order, and that
   # saving or removing one runs them while a bulk update does not; the
-  # sequence diagrams frame the save with them.
+  # sequence diagrams frame the save with them. A change without a save is
+  # shown where it is made, with when it is written.
   @fixture Path.expand("../../plugins/jar/test/fixtures/callbacks-app/callbacks-app.jar", __DIR__)
   @golden Path.expand("golden/callbacks-app.queries.txt", __DIR__)
 
@@ -75,7 +76,13 @@ defmodule SdmapCliCallbacksTest do
     ],
     ["diagram", "sequence", "io.sdmap.cb.OrderService#closeAll()I", "--view", "code"],
     ["diagram", "sequence", "io.sdmap.cb.OrderService#late()Ljava/util/List;", "--view", "code"],
-    ["diagram", "sequence", "io.sdmap.cb.OrderService#total()J", "--view", "code"]
+    ["diagram", "sequence", "io.sdmap.cb.OrderService#total()J", "--view", "code"],
+    ["query", "chain", "io.sdmap.cb.ChangeService#branch(JZ)V"],
+    ["query", "chain", "io.sdmap.cb.ChangeService#branch(JZ)V", "--view", "code"],
+    ["query", "impact", "io.sdmap.cb.ChangeService#detached(JZ)V"],
+    ["query", "impact", "io.sdmap.cb.ChangeService#setter(J)V", "--format", "json"],
+    ["diagram", "sequence", "io.sdmap.cb.ChangeService#setter(J)V"],
+    ["diagram", "sequence", "io.sdmap.cb.ChangeService#persisted()V"]
   ]
 
   test "aspects, chain, impact and sequence diagrams show the callbacks of an entity, twice alike",
@@ -87,6 +94,8 @@ defmodule SdmapCliCallbacksTest do
         stderr = if err == "", do: "", else: "[stderr] " <> err
         "$ sdmap " <> Enum.join(args, " ") <> "\n" <> out <> stderr
       end)
+      # The snapshot names the time at which it was taken.
+      |> String.replace(~r/(?<="snapshot":")[0-9a-f]+/, "…")
 
     if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(@golden, actual)
 

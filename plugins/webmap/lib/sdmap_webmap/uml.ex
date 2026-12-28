@@ -884,7 +884,7 @@ defmodule SdmapWebmap.Uml do
   end
 
   # The type of a link, of a dependency also its scope and when it holds, and
-  # whether what it stands for may run or not.
+  # whether what it stands for happens later, or may run or not.
   defp link_label(%{type: "depends_on", attributes: %{"scope" => scope} = attributes}) do
     notes =
       [scope] ++
@@ -894,10 +894,11 @@ defmodule SdmapWebmap.Uml do
     "depends_on (#{Enum.join(notes, ", ")})"
   end
 
-  defp link_label(%{attributes: %{"runs" => "possible"}} = link),
-    do: link.type <> SdmapUml.Aspects.mark(:possible)
-
-  defp link_label(link), do: link.type
+  defp link_label(link) do
+    later = SdmapReach.deferred(link)
+    runs = if link.attributes["runs"] == "possible", do: :possible, else: :always
+    link.type <> if(later, do: " (#{later})", else: "") <> SdmapUml.Aspects.mark(runs)
+  end
 
   # For each method: the methods it calls, in order, as [method number,
   # number of the method's class], and the number of the bean that
