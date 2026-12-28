@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaFlow.Texts.placed/5` walks only the callers that decide a text, not
+  all callers of a helper for each text. The results do not change.
 - `SdmapJavaFlow.Texts.placed/5` gives a place with its choice
   (`t:SdmapSdk.Link.choice/0`) where a call takes one of several texts, such as
   `paid ? a : b`, and not each of them says the fact.

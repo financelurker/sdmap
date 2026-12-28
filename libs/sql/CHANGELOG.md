@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapSql.Tables` finds the tables of the map that the names in SQL stand for.
   It was part of the `spring` plugin.
+- `SdmapSql.Tables.open?/1`: whether the text of a statement leaves open what it
+  does or which table it is about.
 
 ### Changed
 
@@ -63,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The events of a trigger (`CREATE TRIGGER t AFTER INSERT, DELETE ON orders`) are
+  no names of tables.
 - `SdmapSql.uses/1` reads the further names of a `FROM` list (`FROM a, b`)
   and HQL's `DELETE` without `FROM`, `UPDATE VERSIONED` and `JOIN FETCH`;
   `UPDATE` in `ON CONFLICT DO UPDATE`, `ON DUPLICATE KEY UPDATE`, `FOR

@@ -7,7 +7,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 Finds the files and folders that Java code reads and writes through the
 JDK and common libraries, as `dataset` contracts of the technology
-[`file`](../../spec/docs/technologies/file.md). It builds on the `jar`
+[`file`](../../spec/docs/technologies/file.md), and the tables that it reads
+and writes through JDBC. It builds on the `jar`
 analyzer and reads the bytecode of the artifact's own classes; the
 application's configuration files are read through
 [`sdmap_spring_config`](../../libs/spring_config/). Nothing is executed. It
@@ -17,6 +18,7 @@ applications.
 | Plugin | Type | Does |
 |---|---|---|
 | `SdmapJavaIo.Analyzer` | analyzer `java_io` (requires `jar`) | Links methods to the files and folders they read and write |
+| `SdmapJavaIo.Jdbc` | analyzer `java_jdbc` (requires `jar`) | Links methods to the tables that they read and write through plain JDBC, see [JDBC](#jdbc) |
 | `SdmapJavaIo.Cli` | analyzer `java_cli` (requires `jar`) | Finds the commands of command line programs and their options, see [Command lines](#command-lines) |
 
 `java_io` applies to an artifact with a method that calls one of these:
@@ -65,6 +67,21 @@ contract, and a classpath name into resource files, is shared with the
 
 Files that one system writes and another one reads meet by their
 patterns: the build joins such contracts with `matches` links.
+
+## JDBC
+
+The analyzer `java_jdbc` (`SdmapJavaIo.Jdbc`) applies to an artifact with a
+method that executes a `Statement` or `PreparedStatement` of `java.sql`.
+
+| Element or link | From |
+|---|---|
+| `reads`, `writes` | The method → each table that the SQL names, `heuristic: true`, with the `lines` and `nodes` of the call that executes it (`executeQuery`, `executeUpdate`, `execute`, `executeBatch`), not of the one that prepares it. SQL that a caller passes belongs to the caller. Where one of several statements is executed, each is `runs: possible` |
+| `dataset` (technology `sql`) | A table that nothing else in the map defines, with `known_from: "sql"` |
+| Warning `unresolved_sql` | The statement comes from a field, a parameter or another method; the SQL, or the table in it, is known only at run time; or a `CallableStatement` calls a routine |
+| Warning `ambiguous_table` | Several schemas have a table of the name; the access is left out |
+
+A statement that is prepared but not executed, and SQL without a table, such as
+`SET SCHEMA`, give nothing.
 
 ## Command lines
 

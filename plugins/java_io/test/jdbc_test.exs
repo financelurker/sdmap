@@ -1,0 +1,136 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapJavaIo.JdbcTest do
+  use ExUnit.Case, async: true
+
+  import SdmapJavaIo.TestHelper
+
+  alias SdmapJavaIo.Jdbc
+  alias SdmapSdk.Element
+  alias SdmapSpec.Contract
+
+  setup_all do
+    input = input()
+    assert Jdbc.applies?(input)
+    {:ok, c} = Jdbc.analyze(input)
+    %{input: input, c: c}
+  end
+
+  # The tables of a method of the ledger: type, table and attributes.
+  defp uses(%{input: input, c: c}, method) do
+    by_id = Map.new(input.elements ++ c.elements, &{&1.id, &1})
+
+    for l <- c.links,
+        by_id[l.from].key =~ "OrderLedger##{method}(",
+        do: {l.type, by_id[l.to].attributes["contract"]["address"], l.attributes}
+  end
+
+  defp tables(context, method),
+    do: context |> uses(method) |> Enum.map(&{elem(&1, 0), elem(&1, 1)}) |> Enum.sort()
+
+  # The method that a link's nodes name.
+  defp called(%{input: input}, method, node) do
+    m = Enum.find(input.elements, &(&1.key =~ "OrderLedger##{method}("))
+    m.attributes["control_flow"]["nodes"] |> Enum.at(node) |> Map.fetch!("method")
+  end
+
+  test "a prepared statement uses its tables where it is executed", context do
+    assert [{"writes", "ledger", %{"heuristic" => true, "nodes" => [node]} = attributes}] =
+             uses(context, "add")
+
+    assert called(context, "add", node) == "java.sql.PreparedStatement#executeUpdate()I"
+    refute Map.has_key?(attributes, "runs")
+    assert tables(context, "forgotten") == []
+  end
+
+  test "a statement uses the tables of the text that it executes", context do
+    assert tables(context, "count") == [{"reads", "ledger"}]
+    assert tables(context, "setUp") == []
+  end
+
+  test "a batch runs with executeBatch, all of it", context do
+    assert [{"writes", "archive.ledger", %{"nodes" => [node]}}] = uses(context, "removeAll")
+    assert called(context, "removeAll", node) == "java.sql.PreparedStatement#executeBatch()[I"
+
+    assert [{"writes", _, %{"nodes" => [n]} = a}, {"writes", _, %{"nodes" => [n]} = b}] =
+             uses(context, "clear")
+
+    assert called(context, "clear", n) == "java.sql.Statement#executeBatch()[I"
+    assert tables(context, "clear") == [{"writes", "ledger"}, {"writes", "ledger_line"}]
+    refute Map.has_key?(a, "runs") or Map.has_key?(b, "runs")
+  end
+
+  test "of two statements that may be executed, each is possible", context do
+    assert tables(context, "close") == [{"writes", "ledger"}, {"writes", "reminder"}]
+
+    assert [%{"texts" => [0], "of" => 2}, %{"texts" => [1], "of" => 2}] =
+             for(
+               {_, _, %{"runs" => "possible", "choices" => [c]}} <- uses(context, "close"),
+               do: c
+             )
+             |> Enum.sort_by(& &1["texts"])
+  end
+
+  test "SQL that a caller passes is the caller's", context do
+    assert tables(context, "book") == [{"writes", "booking"}]
+    assert tables(context, "update") == []
+  end
+
+  test "what is not known gives a warning", context do
+    # The table that is read is known, the one that is written is not.
+    assert tables(context, "move") == [{"reads", "ledger"}]
+
+    warnings =
+      for d <- context.c.diagnostics, d.code == :unresolved_sql do
+        [_, method, why] = Regex.run(~r/#(\w+)\(.* \(line \d+\): (.*)/, d.message)
+        {method, why}
+      end
+
+    assert warnings == [
+             {"closeYear", "a CallableStatement calls a routine, whose tables are not followed"},
+             {"forget",
+              "the SQL of the statement is not known, because it is prepared elsewhere"},
+             {"move", "the SQL, or the table in it, is known only at run time"}
+           ]
+  end
+
+  test "tables of the map are used, others added, and unclear names left out", context do
+    app = Enum.find(context.input.elements, &(&1.type == "artifact"))
+    ns = SdmapSql.namespace(app)
+
+    [ledger, old, new] =
+      for address <- ["shop.ledger", "a.booking", "b.booking"] do
+        Element.new("dataset", "app", Contract.key("sql", ns, address),
+          name: "table",
+          attributes: %{
+            "contract" => Contract.attribute("data", "sql", ns, address),
+            "shape" => "table"
+          }
+        )
+      end
+
+    input = update_in(context.input, [Access.key(:elements)], &(&1 ++ [ledger, old, new]))
+    {:ok, c} = Jdbc.analyze(input)
+
+    # `archive.ledger` is another table.
+    assert Enum.sort(for e <- c.elements, do: e.attributes["contract"]["address"]) ==
+             ["archive.ledger", "ledger_line", "reminder"]
+
+    assert Enum.all?(c.elements, &(&1.attributes["known_from"] == "sql"))
+    assert tables(%{input: input, c: c}, "add") == [{"writes", "shop.ledger"}]
+    assert tables(%{input: input, c: c}, "book") == []
+    assert [%{message: message}] = Enum.filter(c.diagnostics, &(&1.code == :ambiguous_table))
+    assert message =~ "OrderLedger#book"
+  end
+
+  test "the same input gives the same result in any order", %{input: input, c: c} do
+    shuffled = %{input | elements: Enum.reverse(input.elements), links: Enum.reverse(input.links)}
+    assert Jdbc.analyze(shuffled) == {:ok, c}
+  end
+
+  test "takes no options" do
+    assert Jdbc.validate_options(%{}) == :ok
+    assert {:error, [{"/x", _}]} = Jdbc.validate_options(%{"x" => 1})
+  end
+end

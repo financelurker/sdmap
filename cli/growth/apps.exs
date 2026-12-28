@@ -29,6 +29,7 @@ defmodule SdmapCli.Growth.Apps do
       valid: {50, 100},
       conditional: {50, 100},
       plain: {100, 200},
+      jdbc: {100, 200},
       arguments: {50, 100},
       messaging: {50, 100},
       clients: {50, 100},
@@ -483,6 +484,40 @@ defmodule SdmapCli.Growth.Apps do
        }
        """}
     end)
+  end
+
+  # Statements of plain JDBC, prepared in place and by a helper that all use.
+  defp sources(:jdbc, n) do
+    helper =
+      {"app.Db",
+       ~s"""
+       import java.sql.*;
+       public class Db {
+         static int update(Connection c, String sql) throws SQLException {
+           try (PreparedStatement p = c.prepareStatement(sql)) { return p.executeUpdate(); }
+         }
+       }
+       """}
+
+    [
+      helper
+      | for i <- 1..n do
+          {"app.Dao#{i}",
+           ~s"""
+           import java.sql.*;
+           public class Dao#{i} {
+             void add(Connection c) throws SQLException {
+               PreparedStatement p = c.prepareStatement("insert into t#{i} (id) values (?)");
+               p.setInt(1, #{i});
+               p.executeUpdate();
+             }
+             void close(Connection c, boolean paid) throws SQLException {
+               Db.update(c, paid ? "update t#{i} set a = 1" : "delete from t#{other(i)}");
+             }
+           }
+           """}
+        end
+    ]
   end
 
   # Requests to other services by name, and messages to them: the

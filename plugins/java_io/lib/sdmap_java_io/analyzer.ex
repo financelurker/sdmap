@@ -187,7 +187,7 @@ defmodule SdmapJavaIo.Analyzer do
       }
 
       archive
-      |> Map.put(:texts, texts(archive, callers))
+      |> Map.put(:texts, texts(archive, callers, &(field_text(archive, &1) != nil)))
       |> uses()
       |> contribution(archive, loc)
     else
@@ -196,20 +196,22 @@ defmodule SdmapJavaIo.Analyzer do
     end
   end
 
-  # What follows the paths through the methods of the artifact.
-  defp texts(archive, callers) do
+  @doc """
+  What follows the texts through the methods of an artifact: its own
+  `classes`, the `entries` of its JAR (`bytes`) by name, with the `prefix` of
+  its classes, and the elements of the map `by_id`. `known?` says whether the
+  configuration names what a field holds.
+  """
+  @spec texts(map(), %{String.t() => [String.t()]}, (Addresses.member() -> boolean())) ::
+          Texts.context()
+  def texts(archive, callers, known?) do
     classes = Map.values(archive.classes)
     methods = Enum.flat_map(classes, &Map.values(&1.methods))
 
     classes
     |> Enum.map(& &1.class)
     |> Classes.index(methods)
-    |> Texts.context(
-      archive.by_id,
-      callers,
-      &class_bytes(archive, &1.key),
-      &(field_text(archive, &1) != nil)
-    )
+    |> Texts.context(archive.by_id, callers, &class_bytes(archive, &1.key), known?)
   end
 
   defp empty, do: %{elements: [], links: [], diagnostics: []}
@@ -284,7 +286,9 @@ defmodule SdmapJavaIo.Analyzer do
         do: %{path: path, entry: e.name, content: content}
   end
 
-  defp class_bytes(archive, class_key) do
+  @doc "The class file of a class of the artifact, as `texts/3` takes it."
+  @spec class_bytes(map(), String.t()) :: {:ok, binary()} | term()
+  def class_bytes(archive, class_key) do
     case archive.entries[archive.prefix <> String.replace(class_key, ".", "/") <> ".class"] do
       nil -> :error
       entry -> Zip.read(archive.bytes, entry)
