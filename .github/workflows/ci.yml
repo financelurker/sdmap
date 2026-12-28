@@ -262,6 +262,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/petclinic-maps"
           cp -R petclinic-sdmap/sdmap/map "$RUNNER_TEMP/petclinic-maps/petclinic"
+          cp petclinic-sdmap/sdmap/map.across.js "$RUNNER_TEMP/petclinic-maps/petclinic.across.js"
           cd plugins/webmap/test/browser
           SDMAP_BROWSER_WORKERS=4 SDMAP_BROWSER_ENGINES=chromium SDMAP_BROWSER_MAPS="$RUNNER_TEMP/petclinic-maps" SDMAP_BROWSER_SCREENSHOTS="$RUNNER_TEMP/petclinic-screenshots" npx playwright test
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
