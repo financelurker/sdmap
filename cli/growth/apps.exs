@@ -202,6 +202,13 @@ defmodule SdmapCli.Growth.Apps do
   # Plain Java: proxies whose handlers call their target, fields that hide
   # one of the superclass, and stores to static fields of other classes.
   defp sources(:plain, n) do
+    constants = Enum.map_join(1..n, ", ", &~s|C#{&1}("/data/c#{&1}.txt")|)
+
+    file =
+      {"app.File",
+       "public enum File { #{constants}; final String path; File(String path) { this.path = path; } " <>
+         "String path() { return path; } }"}
+
     Enum.flat_map(1..n, fn i ->
       [
         {"app.I#{i}", "public interface I#{i} { void go(); void stop(); }"},
@@ -226,6 +233,15 @@ defmodule SdmapCli.Growth.Apps do
          }
          """},
         {"app.X#{i}", "public class X#{i} { protected I#{i} p = new T#{i}(); }"},
+        {"app.W#{i}",
+         ~s"""
+         import java.nio.file.*;
+         public class W#{i} {
+           public void write() throws java.io.IOException { Files.writeString(Path.of(File.C#{i}.path), ""); }
+           public void append() throws java.io.IOException { add(File.C#{i}); }
+           void add(File f) throws java.io.IOException { Files.writeString(Path.of(f.path()), ""); }
+         }
+         """},
         {"app.Y#{i}",
          ~s"""
          import java.lang.reflect.Proxy;
@@ -236,7 +252,7 @@ defmodule SdmapCli.Growth.Apps do
          }
          """}
       ]
-    end)
+    end) ++ [file]
   end
 
   # Asynchronous methods, and beans that could be their executor.

@@ -44,6 +44,9 @@ defmodule SdmapCli.Growth.Check do
       {SdmapWebmap.Activity, "variant"},
       {SdmapWebmap.Uml, "called_from_outside"}
     ],
+    # A field is looked for among all of its class: here an enum that grows.
+    # `count` is as in `web`.
+    plain: [{SdmapWebmap.Activity, "field"}, {SdmapWebmap.Activity, "count"}],
     # Each method is linked to every rule of the objects it takes, so the
     # links grow with methods times rules. Functions may grow as the links.
     valid: [:links, :bytes | @structure],

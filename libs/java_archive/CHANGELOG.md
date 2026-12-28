@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaArchive.TextFlow` keeps the object that a field or result of an
+  enum is read of (`{:of, value, part}`) and what a constant is created with
+  (`{:new, constructor, arguments}`). The option `text_flow` of
+  `ClassFile.parse/2` takes a function that names the enums.
 - `SdmapJavaArchive.Implied` asks once for each method that code names, not
   once for each call, whether a call of it has an effect and what it runs. The
   result does not change.

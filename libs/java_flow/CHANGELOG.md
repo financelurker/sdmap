@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaFlow.Texts` tells the constants of an enum apart:
+  `Status.PAID.sql`, `status.sql()` or a constant that a caller passes gives
+  the text of that constant, not that of each. Where the code leaves open
+  which constant it is, each of them stays.
 - `SdmapJavaFlow.Texts.placed/5` takes and gives the place of a call, its line
   and its number in the control flow, instead of the line alone.
 - A place where an object comes from names the `node` of its call

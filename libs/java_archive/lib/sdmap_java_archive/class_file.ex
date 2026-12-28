@@ -290,7 +290,7 @@ defmodule SdmapJavaArchive.ClassFile do
   With the option `text_flow: true`, each method with code gets, in
   `text_flow`, the texts it passes to calls, returns and stores, with
   where they come from (see `SdmapJavaArchive.TextFlow`); otherwise it is
-  nil.
+  nil. A function instead of `true` says whether a class is one of an enum.
 
   A class that the compiler of AspectJ wove aspects into is read as it was
   before (see `SdmapJavaArchive.Weaving`); its `woven` holds the advice
@@ -1874,12 +1874,15 @@ defmodule SdmapJavaArchive.ClassFile do
 
   defp text_flow(false, _m, _pool, _bootstrap), do: nil
 
-  defp text_flow(true, m, pool, bootstrap) do
+  defp text_flow(true, m, pool, bootstrap),
+    do: text_flow(fn _class -> false end, m, pool, bootstrap)
+
+  defp text_flow(enum?, m, pool, bootstrap) do
     static? = (m.access &&& 0x0008) != 0
 
     case Map.fetch(m.attrs, "Code") do
       {:ok, <<_::32, len::32, code::binary-size(len), _::binary>>} ->
-        code |> flow_decode(0, pool, bootstrap, []) |> TextFlow.scan(m.descriptor, static?)
+        code |> flow_decode(0, pool, bootstrap, []) |> TextFlow.scan(m.descriptor, static?, enum?)
 
       {:ok, _} ->
         fail(:invalid_bytecode)
