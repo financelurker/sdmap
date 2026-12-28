@@ -344,7 +344,7 @@ defmodule SdmapSpec.Rules do
       for {%{"attributes" => %{"nodes" => [_ | _] = nodes}} = link, index} <-
             links_of(links_of, ~w(requests publishes reads writes reads_resource)),
           Enum.all?(nodes, &is_integer/1),
-          do: {link["from"], nodes, "/links/#{index}/attributes/nodes"}
+          do: {link["from"], nodes, "/links/#{index}/attributes"}
 
     users = MapSet.new(uses, &elem(&1, 0))
 
@@ -360,15 +360,35 @@ defmodule SdmapSpec.Rules do
          )}
       end
 
-    for {from, nodes, path} <- uses,
+    choices_errors(links_of) ++
+      for {from, nodes, path} <- uses,
+          error <- [
+            nodes != Enum.sort(nodes) && "must be sorted",
+            not Enum.all?(nodes, &(&1 in Map.get(calls, from, []))) &&
+              "must name call or create nodes of the control_flow of the method"
+          ],
+          error,
+          do: {path <> "/nodes", error}
+  end
+
+  # The choices of a contract use: at its nodes, of texts that there are.
+  defp choices_errors(links_of) do
+    for {%{"attributes" => %{"choices" => choices} = attributes}, index} <-
+          links_of(links_of, ~w(requests publishes reads writes reads_resource)),
+        nodes = MapSet.new(attributes["nodes"] || []),
         error <- [
-          nodes != Enum.sort(nodes) && "must be sorted",
-          not Enum.all?(nodes, &(&1 in Map.get(calls, from, []))) &&
-            "must name call or create nodes of the control_flow of the method"
+          choices != Enum.sort_by(choices, &{&1["node"], &1["choice"]}) && "must be sorted",
+          not Enum.all?(choices, &(&1["node"] in nodes)) && "must name nodes of the link",
+          not Enum.all?(choices, &texts?/1) && "must name some of the texts, sorted"
         ],
         error,
-        do: {path, error}
+        do: {"/links/#{index}/attributes/choices", error}
   end
+
+  defp texts?(%{"texts" => texts, "of" => of}),
+    do: texts == Enum.sort(texts) and length(texts) < of and List.last(texts) < of
+
+  defp texts?(_choice), do: true
 
   defp sorted_lists(%{"type" => type, "attributes" => %{"lines" => lines}})
        when type in ["requests", "publishes"],

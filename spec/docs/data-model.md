@@ -1538,6 +1538,27 @@ not count. The `spring` analyzer sets it for the methods of generic DAOs and
 services, and for entities that a method hands on to the call of an
 `EntityManager`.
 
+A call that takes one of several texts does one thing each time it runs:
+`db.update(paid ? "update invoice …" : "update reminder …")` writes one of the two
+tables, never both. A `requests`, `publishes`, `reads`, `writes` or
+`reads_resource` link then has `choices`, sorted by `node`, for each of its
+`nodes` where only some of the texts lead to it:
+
+| Member | Meaning |
+|---|---|
+| `node` | The number of the call, one of the link's `nodes` |
+| `choice` | The name of the choice. Links of the method with the same name at the same node are of one choice; a call that takes two values, such as `Files.copy`, has two |
+| `texts` | The numbers of the texts that lead to the link, from `0`, sorted. They only tell the texts of a choice apart: they do not say which one the code names first |
+| `of` | How many texts there are. A text that no link has leads to nothing that the map knows |
+
+Two links of a choice either have the same `texts` or none in common, so they
+happen together or instead of each other. Where that is not so, as for the
+tables that optional parts of a statement add, an entry has only its `node`: the
+link may happen there or not. A node of the link without an entry has it each
+time. If each node has an entry, the link also has `runs: possible`. The
+elements of a collection that a loop goes through are no choice, since it
+takes them all.
+
 A `writes` link has `deferred: transaction` if the data is not written where
 the code asks for it, at every place that the link stands for, but when the
 transaction ends: a persistence framework stores then what the code changed in

@@ -51,7 +51,7 @@ defmodule SdmapCli.Diagram.Abstract do
   alias SdmapCore.Query.Flow
   alias SdmapReach.{Blocks, Concurrent}
   alias SdmapSdk.Element
-  alias SdmapUml.{Aspects, Frames, Mermaid, Sequence, Signature}
+  alias SdmapUml.{Aspects, Choices, Frames, Mermaid, Sequence, Signature}
 
   # Up to this many lines, what a method does is drawn at each of its calls.
   @repeated 5
@@ -360,16 +360,20 @@ defmodule SdmapCli.Diagram.Abstract do
     |> Enum.flat_map_reduce(state, &called(&1, context, &2))
   end
 
-  # Uses of contracts that look the same (a topic in two clusters of the
-  # profiles) are drawn once.
-  defp called([%{path: []} | _] = places, %{from: from}, state) do
-    {lines, state} =
-      Enum.map_reduce(places, state, fn %{use: use, below: below}, state ->
-        {lines, state} = use_lines(use, below, from, state)
-        framed(use, from, List.flatten(lines), state)
-      end)
+  # A call that takes one of several texts does what one of them says.
+  defp called([%{path: [], node: node} | _] = places, context, state) do
+    places
+    |> Choices.parts(node, & &1.use.link.attributes)
+    |> Enum.flat_map_reduce(state, fn
+      {:always, places}, state ->
+        used(places, context, state)
 
-    {lines |> Enum.dedup() |> List.flatten(), state}
+      {:some, places}, state ->
+        Enum.flat_map_reduce(places, state, &chosen([[&1]], :some, context, &2))
+
+      {:one_of, of, ways}, state ->
+        chosen(ways, of, context, state)
+    end)
   end
 
   defp called([%{path: [%{method: nil} = may | _]} | _] = places, context, state) do
@@ -392,6 +396,23 @@ defmodule SdmapCli.Diagram.Abstract do
         long = if length(lines) > @repeated, do: :long, else: :short
         {lines, put_in(state.drawn[key], long)}
     end
+  end
+
+  defp chosen(ways, choice, context, state) do
+    {ways, state} = Enum.map_reduce(ways, state, &used(&1, context, &2))
+    {Choices.lines(ways, choice, context.from), state}
+  end
+
+  # Uses of contracts that look the same (a topic in two clusters of the
+  # profiles) are drawn once.
+  defp used(places, %{from: from}, state) do
+    {lines, state} =
+      Enum.map_reduce(places, state, fn %{use: use, below: below}, state ->
+        {lines, state} = use_lines(use, below, from, state)
+        framed(use, from, List.flatten(lines), state)
+      end)
+
+    {lines |> Enum.dedup() |> List.flatten(), state}
   end
 
   defp under(:always, lines), do: lines

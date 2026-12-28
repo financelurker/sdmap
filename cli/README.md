@@ -514,7 +514,9 @@ message channel, a scheduled job) or the key or id of a method. `--depth`
 (1 to 20, default 1) is how many levels of calls it shows. A request or a
 published message goes to the contract and on to the methods of the map
 that serve it or listen on it (asynchronous for messages), also in another
-source of the map. Cross-cutting behaviour (filters, interceptors,
+source of the map. A call that takes one of several texts, such as
+`db.update(paid ? a : b)`, is an `alt one of 2 texts` with what each text
+does. Cross-cutting behaviour (filters, interceptors,
 transactions, aspects) is a frame round the calls it intercepts, from the
 outside in. An unknown entry lists the first ten entries of `query entries`. The
 same snapshot, configuration, entry and options give the same text. Like

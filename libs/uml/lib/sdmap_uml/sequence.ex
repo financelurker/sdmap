@@ -133,7 +133,7 @@ defmodule SdmapUml.Sequence do
   alias SdmapReach.{Blocks, CallTargets, Concurrent, Interceptions, Order, Passing}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
-  alias SdmapUml.{Aspects, Frames, Mermaid, Signature}
+  alias SdmapUml.{Aspects, Choices, Frames, Mermaid, Signature}
 
   @max_messages 500
   @max_text Mermaid.max_text()
@@ -202,6 +202,7 @@ defmodule SdmapUml.Sequence do
               of: SdmapSdk.Element.t()
             }
           | %{unknown: [call()]}
+          | %{choice: pos_integer() | :some, of: [[call()]]}
 
   @typedoc """
   A frame of cross-cutting behaviour round a call: its note and the calls
@@ -490,6 +491,7 @@ defmodule SdmapUml.Sequence do
           |> besides(Concurrent.goes_on?(l))
           |> Map.put(:clients, Map.get(l.attributes, "clients", []))
           |> Map.put(:others, SdmapReach.others(steps[l.from], contract))
+          |> Map.merge(choices(l))
           |> Map.merge(places[l])
 
         Map.update(acc, l.from, [use], &[use | &1])
@@ -498,6 +500,9 @@ defmodule SdmapUml.Sequence do
       {from, uses |> merge_clients() |> Enum.sort_by(&{&1.at, &1.contract.name, &1.contract.id})}
     end)
   end
+
+  defp choices(%{attributes: %{"choices" => choices}}), do: %{choices: choices}
+  defp choices(_link), do: %{}
 
   # Uses of one contract alike, but for their clients, are one, with all
   # of their clients, at the first of their places.
@@ -965,6 +970,7 @@ defmodule SdmapUml.Sequence do
 
   # The calls at places of one method, in the blocks of its control flow.
   defp in_blocks(places, method) do
+    places = chosen(places)
     nodes = for %{node: i} when is_integer(i) <- places, uniq: true, do: i
     flow = method && method.attributes["control_flow"]
 
@@ -974,6 +980,31 @@ defmodule SdmapUml.Sequence do
       false -> in_a_row(places)
     end
   end
+
+  # What a call does with some of its texts only, as one step
+  # (`SdmapUml.Choices`).
+  defp chosen(places) do
+    places
+    |> Enum.chunk_by(&{&1.node, Enum.any?(&1.calls, fn call -> is_map_key(call, :choices) end)})
+    |> Enum.flat_map(fn [%{n: n, node: node} | _] = places ->
+      calls = Enum.flat_map(places, & &1.calls)
+
+      if Enum.any?(calls, &is_map_key(&1, :choices)) and is_integer(node),
+        do: [%{n: n, node: node, calls: Enum.flat_map(by_choice(calls, node), &choice/1)}],
+        else: places
+    end)
+  end
+
+  defp by_choice(calls, node) do
+    Choices.parts(calls, node, fn
+      %{choices: choices} -> %{"choices" => choices}
+      _call -> %{}
+    end)
+  end
+
+  defp choice({:always, calls}), do: calls
+  defp choice({:some, calls}), do: for(call <- calls, do: %{choice: :some, of: [[call]]})
+  defp choice({:one_of, n, ways}), do: [%{choice: n, of: ways}]
 
   defp in_blocks(places, blocks, method) do
     shown = MapSet.new(Blocks.nodes(blocks))
@@ -1096,6 +1127,7 @@ defmodule SdmapUml.Sequence do
       %{parallel: parts} -> parts |> parts() |> proceed?()
       %{blocks: _} = blocks -> blocks |> in_order() |> proceed?()
       %{unknown: calls} -> proceed?(calls)
+      %{choice: _, of: ways} -> Enum.any?(ways, &proceed?/1)
       _ -> false
     end)
   end
@@ -1120,6 +1152,7 @@ defmodule SdmapUml.Sequence do
         calls: for(h <- handlers, do: likely(h, use))
       }
       |> with_frames(frames)
+      |> Map.merge(Map.take(use, [:choices]))
 
     {[crossed | acc], count}
   end
@@ -1459,6 +1492,7 @@ defmodule SdmapUml.Sequence do
       %{parallel: parts}, acc -> acc + size(parts(parts))
       %{blocks: _} = blocks, acc -> acc + size(in_order(blocks))
       %{unknown: calls}, acc -> acc + size(calls)
+      %{choice: _, of: ways}, acc -> acc + size(Enum.concat(ways))
       call, acc -> acc + 1 + size(call.calls) + framed_size(call)
     end)
   end
@@ -1656,6 +1690,9 @@ defmodule SdmapUml.Sequence do
       %{unknown: calls} ->
         called(calls)
 
+      %{choice: _, of: ways} ->
+        ways |> Enum.concat() |> called()
+
       %{proceed: true} ->
         [:proceed]
 
@@ -1706,6 +1743,11 @@ defmodule SdmapUml.Sequence do
       %{unknown: calls} ->
         ["  opt condition unknown"] ++
           Frames.indent(messages(calls, from, ids, by_id, arrow)) ++ ["  end"]
+
+      %{choice: choice, of: ways} ->
+        ways
+        |> Enum.map(&messages(&1, from, ids, by_id, arrow))
+        |> Choices.lines(choice, ids[from])
 
       %{blocks: _} = blocks ->
         block_lines(blocks, ids[from], &messages(&1, from, ids, by_id, arrow))
@@ -1809,6 +1851,10 @@ defmodule SdmapUml.Sequence do
     do: blocks |> in_order() |> Enum.flat_map(&called_names/1)
 
   defp called_names(%{unknown: calls}), do: Enum.flat_map(calls, &called_names/1)
+
+  defp called_names(%{choice: _, of: ways}),
+    do: ways |> Enum.concat() |> Enum.flat_map(&called_names/1)
+
   defp called_names(%{parallel: parts}), do: parts |> parts() |> Enum.flat_map(&called_names/1)
   defp called_names(_call), do: []
 
@@ -1955,6 +2001,9 @@ defmodule SdmapUml.Sequence do
 
       %{unknown: calls} ->
         classes(calls, by_id)
+
+      %{choice: _, of: ways} ->
+        ways |> Enum.concat() |> classes(by_id)
 
       %{proceed: true} ->
         [:proceed]

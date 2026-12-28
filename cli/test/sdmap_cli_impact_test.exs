@@ -105,6 +105,40 @@ defmodule SdmapCliImpactTest do
     end
   end
 
+  test "a call with one of two texts does what one of them says", context do
+    dir = Path.join(Path.dirname(context.config), "choices")
+    File.mkdir_p!(dir)
+    jar = "../../plugins/jar/test/fixtures/messaging-app/messaging-app.jar"
+    File.cp!(Path.expand(jar, __DIR__), Path.join(dir, "app.jar"))
+    config = context.config |> File.read!() |> JSON.decode!()
+    path = Path.join(dir, "sdmap.json")
+
+    views = [
+      %{"name" => "contracts", "abstractions" => ["call", "message", "data"]},
+      %{"name" => "code"}
+    ]
+
+    File.write!(path, JSON.encode!(Map.put(config, "views", views)))
+    {0, _, _} = run(["acquire", "--config", path])
+    {0, _, _} = run(["build", "--config", path])
+    paid = "io.sdmap.messaging.Notifier#paid(Z)V"
+
+    for view <- ["contracts", "code"] do
+      options = ["--config", path, "--view", view]
+      {0, stdout, _} = run(["diagram", "sequence", paid] ++ options)
+      assert [_, first, second] = String.split(stdout, ["  alt one of 2 texts\n", "  else\n"])
+      assert length(String.split(first, "publish")) == 2
+      assert length(String.split(second, "publish")) == 2
+
+      {0, stdout, _} = run(["query", "impact", "function:" <> paid] ++ options)
+      assert stdout =~ "receipts (possible"
+      assert stdout =~ "reminders (possible"
+    end
+
+    {0, stdout, _} = run(["query", "chain", "function:" <> paid, "--config", path])
+    assert stdout =~ "with some of its texts", stdout
+  end
+
   # The panel "Data flow" of the web map and `query impact` answer from which
   # entries data is read and written, also where a chain goes on from an
   # event to the code that sends it.

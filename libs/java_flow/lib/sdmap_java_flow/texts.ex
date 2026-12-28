@@ -44,7 +44,7 @@ defmodule SdmapJavaFlow.Texts do
   """
 
   alias SdmapJavaArchive.{Addresses, ClassFile, TextFlow}
-  alias SdmapJavaFlow.{CallPlaces, Classes}
+  alias SdmapJavaFlow.{CallPlaces, Choices, Classes}
   alias SdmapSdk.{ControlFlow, Element}
 
   @max_texts 1_000
@@ -171,6 +171,12 @@ defmodule SdmapJavaFlow.Texts do
   `orders` decides the file here, so it belongs to its call of `read`.
   What a method says whatever its callers pass stays with it, and so does
   what no caller decides. A lambda stands for the code that it is part of.
+
+      void close(boolean paid) { db.update(paid ? "update invoice …" : "update reminder …"); }
+
+  One call takes one of its texts each time it runs. What only some of them
+  say has the choice in its place (`t:SdmapSdk.Link.choice/0`). The elements
+  of a collection are no choice: a loop takes them all.
   """
   @spec placed(
           context(),
@@ -183,37 +189,39 @@ defmodule SdmapJavaFlow.Texts do
   def placed(ctx, method, at, value, read) do
     start =
       for value <- alternatives(value),
-          do: %{method: method, value: value, place: {method, at}, way: [method.id]}
+          do: %{method: method, value: value, place: {method, at}, way: [method.id], site: nil}
 
     places = places(ctx, start, %{})
-    texts = for {_, {_, own, _}} <- places, text <- own, uniq: true, do: text
+    texts = for {_, %{own: own}} <- places, text <- own, uniq: true, do: text
     facts = Map.new(texts, &{&1, read.(&1)})
 
     says =
-      Map.new(places, fn {key, {_, own, _}} ->
+      Map.new(places, fn {key, %{own: own}} ->
         {key, for(text <- own, fact <- facts[text], into: MapSet.new(), do: fact)}
       end)
 
     below =
-      for {key, {_, _, above}} <- places, up <- above, reduce: %{} do
+      for {key, %{above: above}} <- places, up <- above, reduce: %{} do
         below -> Map.update(below, up, [key], &[key | &1])
       end
 
     ends =
-      for {key, {_, _, []}} <- places, fact <- says[key], reduce: %{} do
+      for {key, %{above: []}} <- places, fact <- says[key], reduce: %{} do
         ends -> Map.update(ends, fact, [key], &[key | &1])
       end
 
     start = Enum.map(start, &key/1)
+    choices = Choices.read(start, places, facts)
 
     for {fact, ends} <- ends,
         ways = reached(ends, &Map.get(below, &1, [])),
         key <- first(start, ways, places, &(fact in says[&1])),
-        {{place, at}, _, _} = places[key],
+        %{place: {place, at}} = places[key],
         uniq: true do
       {place, at, fact}
     end
     |> Enum.sort_by(fn {place, {line, node}, fact} -> {place.id, line || 0, fact, node} end)
+    |> Enum.map(fn {place, at, fact} -> {place, Choices.put(at, choices, place, fact), fact} end)
   end
 
   # From the call up, on the ways to where a text ends, the first places
@@ -222,7 +230,7 @@ defmodule SdmapJavaFlow.Texts do
     start
     |> Enum.filter(&(&1 in ways))
     |> reached(fn key ->
-      if says?.(key), do: [], else: places[key] |> elem(2) |> Enum.filter(&(&1 in ways))
+      if says?.(key), do: [], else: places[key].above |> Enum.filter(&(&1 in ways))
     end)
     |> Enum.filter(says?)
   end
@@ -241,8 +249,8 @@ defmodule SdmapJavaFlow.Texts do
 
   # The places that a value comes from: the call, and the calls further up
   # that pass what it is made of, with the texts that each gives without its
-  # callers and the keys of the places above. A place is there once, however
-  # many ways lead to it.
+  # callers and the keys of the places above, also by the call that passes
+  # them (`groups`). A place is there once, however many ways lead to it.
   defp places(_ctx, [], done), do: done
 
   defp places(ctx, now, done) do
@@ -253,8 +261,21 @@ defmodule SdmapJavaFlow.Texts do
 
         {done, next} ->
           above = if map_size(done) < @max_places, do: above(ctx, at), else: []
-          own = texts(ctx, at.value, %{method: at.method, arguments: [], passed?: above != []})
-          {Map.put(done, key, {at.place, own, Enum.map(above, &key/1)}), [above | next]}
+          from = %{method: at.method, arguments: [], passed?: above != []}
+          own = texts(ctx, at.value, from)
+
+          found = %{
+            place: at.place,
+            own: own,
+            above: Enum.map(above, &key/1),
+            groups:
+              above
+              |> Enum.chunk_by(&{hd(&1.way), &1.site})
+              |> Enum.map(&Enum.map(&1, fn up -> key(up) end)),
+            one?: match?([_, _ | _], own) and one?(ctx, at.value, from, own)
+          }
+
+          {Map.put(done, key, found), [above | next]}
       end
 
     places(ctx, next |> Enum.reverse() |> Enum.concat(), done)
@@ -267,8 +288,13 @@ defmodule SdmapJavaFlow.Texts do
         passed != nil,
         place = if(lambda?(at.method), do: at.place, else: {caller, place(ctx, caller, site)}),
         value <- alternatives(passed),
-        do: %{method: caller, value: value, place: place, way: [caller.id | at.way]}
+        do: %{method: caller, value: value, place: place, way: [caller.id | at.way], site: site}
   end
+
+  # Whether a value has one of its texts each time, and not those of all
+  # elements of a collection: these are fewer if only the first ones count.
+  defp one?(ctx, value, at, own),
+    do: texts(Map.put(ctx, :elements, :first), value, at) == own
 
   # What a caller passes. Around a circle of calls, a value that comes back
   # as it was says nothing new (`nil`), and one that changed ends there.
@@ -396,15 +422,13 @@ defmodule SdmapJavaFlow.Texts do
 
   defp options(ctx, {:of, object, part}, at) do
     # Which constant it is, the callers say.
-    if at[:passed?] == true and takes?(object),
-      do: [[:unknown]],
-      else:
-        for(
-          value <- expand(ctx, object, at),
-          found <- of(ctx, value, part, at),
-          uniq: true,
-          do: found
-        )
+    if at[:passed?] == true and takes?(object) do
+      [[:unknown]]
+    else
+      found = for value <- expand(ctx, object, at), found <- of(ctx, value, part, at), do: found
+      found = Enum.uniq(found)
+      if element?(object), do: counted(found, ctx), else: found
+    end
   end
 
   defp options(ctx, {:list, values}, at), do: [[{:list, all(ctx, values, at)}]]
@@ -414,9 +438,13 @@ defmodule SdmapJavaFlow.Texts do
 
   defp options(ctx, {:element, collection}, at) do
     elements =
-      for value <- expand(ctx, collection, at), element <- element(value), uniq: true, do: element
+      for value <- expand(ctx, collection, at),
+          element <- element(value),
+          uniq: true,
+          do: element
 
-    found(elements)
+    # What the code adds to a field in several places is in one collection.
+    elements |> counted(ctx) |> found()
   end
 
   defp options(ctx, {:called, supplier}, at) do
@@ -450,6 +478,13 @@ defmodule SdmapJavaFlow.Texts do
   # An element of what a caller of the method passes stays open with it.
   defp element([{:list, values}]), do: values
   defp element(value), do: if(takes?(value), do: [[{:element, value}]], else: [])
+
+  defp element?([{:element, _}]), do: true
+  defp element?(_value), do: false
+
+  # What `one?/4` asks for.
+  defp counted(elements, %{elements: :first}), do: Enum.take(elements, 1)
+  defp counted(elements, _ctx), do: elements
 
   defp supplied(ctx, [{:lambda, {class, _, _} = member, arguments}], at),
     do: result(ctx, member, Enum.map(arguments, &given(ctx, &1, at)), class)
@@ -812,6 +847,7 @@ defmodule SdmapJavaFlow.Texts do
   # Tarjan's algorithm), and then each is what it says with the others
   # unknown, whichever was asked for first.
   defp entry(ctx, key, find) do
+    key = {ctx[:elements], key}
     table = {__MODULE__, ctx.cache, :entry}
     open = Process.get(table, %{depth: 0, low: nil, circle: []})
 

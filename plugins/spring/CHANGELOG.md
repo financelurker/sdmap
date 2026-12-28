@@ -39,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A change without `save` is also a write if `@Transactional` stands at the
   class. Before, only the one at the method counted.
+- A call that takes one of several texts, such as `db.update(paid ? a : b)` or
+  `kafka.send(late ? "reminders" : "receipts", …)`, does what one of them says: its
+  links have `choices` and are `runs: possible`. Before, each of them said that
+  it always happens. This holds for SQL, topics, queues, addresses of HTTP
+  clients, files and Cypher.
 - `JdbcTemplate` and native queries also find the tables of Spring Data JDBC's
   aggregates.
 - A native query that names no table, such as one of a sequence, no longer reads

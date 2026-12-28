@@ -526,7 +526,7 @@ defmodule SdmapJavaArchive.TextFlow do
 
   defp element(s, collection) do
     case parts(s, collection) do
-      [{:list, [_ | _] = values}] -> {:value, Enum.reduce(values, &one_of/2)}
+      [{:list, [value]}] -> {:value, value}
       [:unknown] -> :unknown
       value -> {:value, [{:element, value}]}
     end

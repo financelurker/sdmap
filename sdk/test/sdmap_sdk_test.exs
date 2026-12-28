@@ -129,4 +129,26 @@ defmodule SdmapSdkTest do
       0 -> []
     end
   end
+
+  test "a link that stands for several keeps the choices at their nodes" do
+    chosen = &Link.put_places(%{}, [{3, &1, {"c0", &2, 3}}])
+    [first, second] = [chosen.(1, [0]), chosen.(1, [2])]
+    always = Link.put_places(%{}, [{3, 1}])
+    possible = Link.put_places(%{}, [{5, 2, :possible}])
+
+    assert %{"choices" => [%{"texts" => [0, 2]}], "runs" => "possible"} =
+             Link.join_places(%{}, [first, second])
+
+    # What happens each time does not depend on the text.
+    assert Link.join_places(%{}, [first, always]) == always
+
+    joined = Link.join_places(%{}, [possible, first])
+    assert joined == Link.join_places(%{}, [first, possible])
+    assert [%{"node" => 1, "choice" => "c0"}, %{"node" => 2} = last] = joined["choices"]
+    assert last == %{"node" => 2}
+
+    other = Link.put_places(%{}, [{7, 4}])
+    assert %{"nodes" => [1, 4], "choices" => [_]} = both = Link.join_places(%{}, [first, other])
+    refute is_map_key(both, "runs")
+  end
 end

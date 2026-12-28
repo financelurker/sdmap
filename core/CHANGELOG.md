@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `impact` and `chain` say of what a call does with only one of its texts
+  (`choices` of a link) that it does so `with some of its texts`. Before, they
+  said that each call does all of it.
 - Callbacks of a read or write that is only possible, and what they write
   (`REVINFO`), are possible as well. Before, `impact` said that they always run.
 - A chain in a view with abstractions follows all code. Before, it stopped after

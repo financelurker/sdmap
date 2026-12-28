@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a sorted table, instead of a walk through all lines of the method for each
   node. `SdmapJavaArchive.Hierarchy` keeps what classes declare, not their
   code a second time. The results do not change.
+- `SdmapJavaArchive.TextFlow` keeps that a value is an element of a list with
+  several (`{:element, [{:list, values}]}`), so that a loop that takes them all
+  is told apart from a value that is one of them.
 - `SdmapJavaArchive.TextFlow` keeps the object that a field or result of an
   enum is read of (`{:of, value, part}`) and what a constant is created with
   (`{:new, constructor, arguments}`). The option `text_flow` of

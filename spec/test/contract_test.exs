@@ -560,6 +560,25 @@ defmodule SdmapSpec.ContractTest do
           ] do
         assert {:error, [{_, ^message}]} = SdmapSpec.validate(:map, put_in(used, at, bad))
       end
+
+      chosen = fn choices ->
+        attributes = %{"nodes" => [1, 2], "choices" => choices}
+        put_in(used, ["links", Access.at(j), "attributes"], attributes)
+      end
+
+      choice = &%{"node" => &1, "choice" => "c", "texts" => &2, "of" => 2}
+      assert SdmapSpec.validate(:map, chosen.([%{"node" => 1}, choice.(2, [1])])) == :ok
+      assert {:error, _} = SdmapSpec.validate(:map, chosen.([%{"node" => 1, "of" => 2}]))
+
+      for {bad, message} <- [
+            {[choice.(2, [0]), choice.(1, [0])], "must be sorted"},
+            {[%{"node" => 3}], "must name nodes of the link"},
+            {[choice.(1, [0, 1])], "must name some of the texts, sorted"},
+            {[choice.(1, [2])], "must name some of the texts, sorted"}
+          ] do
+        assert {:error, [{path, ^message}]} = SdmapSpec.validate(:map, chosen.(bad))
+        assert path == "/links/#{j}/attributes/choices"
+      end
     end
 
     test "scope.nodes names the steps of a method that are intercepted" do

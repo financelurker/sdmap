@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Sequence diagrams show a call that takes one of several texts, such as
+  `db.update(paid ? a : b)`, as an `alt one of 2 texts` with what each does.
+  Before, they showed all of it in a row. Queries say of each effect that it
+  happens `with some of its texts`.
 - Queries and diagrams mark a table that only SQL in the code names and nothing in the map defines:
   `invoice (known only from SQL)`.
 - `sdmap query chain`, `impact` and `path` follow a flow into the other

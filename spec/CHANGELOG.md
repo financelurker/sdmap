@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A `requests`, `publishes`, `reads`, `writes` or `reads_resource` link has
+  `choices` where a call takes one of several texts, such as
+  `db.update(paid ? a : b)`, and only some of them lead to it. The attribute is
+  optional.
 - A `dataset` has `known_from: sql` if only SQL in the code names it and nothing
   in the map defines it. The attribute is optional.
   `SdmapSpec.Contract.shown_name/1` is the name with that note, for every

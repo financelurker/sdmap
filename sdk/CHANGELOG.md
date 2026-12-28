@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A place of `SdmapSdk.Link.put_places/2` may have a choice
+  (`t:SdmapSdk.Link.choice/0`): the call takes one of several texts each time
+  it runs, and only some of them lead to the link. `put_places/2` and
+  `join_places/2` write the `choices` of a link.
 - `SdmapSdk.Connector.detect/1`, optional: whether a project folder holds a
   source of the connector's type, with a name for the project and the
   options of the source.

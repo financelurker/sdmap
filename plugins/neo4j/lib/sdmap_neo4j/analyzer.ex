@@ -235,9 +235,9 @@ defmodule SdmapNeo4j.Analyzer do
   defp queried(code, method, line, argument) do
     attrs = if(match?([{:text, _}], argument), do: %{}, else: %{"heuristic" => true})
 
-    for {place, {line, _node}, found} <-
+    for {place, at, found} <-
           Texts.placed(code.texts, method, {line, nil}, argument, &cypher(&1, attrs)),
-        do: found(found, place, line)
+        do: found(found, place, elem(at, 0))
   end
 
   # Neo4j-OGM also takes the class of the results before the query.

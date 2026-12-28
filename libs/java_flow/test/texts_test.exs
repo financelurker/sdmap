@@ -174,8 +174,8 @@ defmodule SdmapJavaFlow.TextsTest do
     [%{arguments: [value]}] = Texts.sites(ctx, send, m)
     render = &[Addresses.render(&1, fn {_, name, _} -> "${#{name}}" end)]
 
-    for {place, {line, _node}, text} <- Texts.placed(ctx, send, {line, nil}, value, render) do
-      {place.key |> String.split(["#", "("]) |> Enum.at(1), text, line}
+    for {place, at, text} <- Texts.placed(ctx, send, {line, nil}, value, render) do
+      {place.key |> String.split(["#", "("]) |> Enum.at(1), text, elem(at, 0)}
     end
   end
 
@@ -318,6 +318,36 @@ defmodule SdmapJavaFlow.TextsTest do
     assert sent(code, "help") == ["{}"]
   end
 
+  # The texts of `send` by the method that decides them, each with the
+  # numbers of the texts it is one of and how many there are.
+  defp chosen(classes) do
+    {ctx, methods} = context(classes)
+    [{m, send}] = for {_, e} = found <- methods, e.key =~ "#{@texts}#send(", do: found
+    [%{arguments: [value]}] = Texts.sites(ctx, send, m)
+    render = &[Addresses.render(&1, fn {_, name, _} -> "${#{name}}" end)]
+
+    for {place, at, text} <- Texts.placed(ctx, send, {1, 0}, value, render) do
+      choice = with {_line, _node, {_name, texts, of}} <- at, do: {texts, of}
+      choice = if tuple_size(at) == 2, do: :always, else: choice
+      {place.key |> String.split(["#", "("]) |> Enum.at(1), {text, choice}}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+  end
+
+  test "of the texts of one call only one holds each time", %{classes: classes} do
+    chosen = chosen(classes)
+
+    assert chosen["branch"] == [{"branch a!", {[0], 2}}, {"branch b!", {[1], 2}}]
+    assert {_, {[_], 3}} = hd(chosen["switched"])
+    assert chosen["switched"] |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> length() == 3
+    assert chosen["direct"] == [{"direct", :always}]
+
+    # A loop takes every element.
+    for name <- ~w(loop array listed collected), {_text, choice} <- chosen[name] do
+      assert choice == :always, name
+    end
+  end
+
   test "a place is the call that decides the text, by its line and its node", context do
     {ctx, methods} = code = context(context.classes)
     [{m, send}] = for {_, e} = found <- methods, e.key =~ "#{@texts}#send(", do: found
@@ -325,7 +355,9 @@ defmodule SdmapJavaFlow.TextsTest do
     places = Texts.placed(ctx, send, {1, 0}, value, &[&1])
     assert length(places) >= length(printed(code))
 
-    for {%{id: id} = place, {line, node}, _text} <- places, id != send.id do
+    for {%{id: id} = place, at, _text} <- places, id != send.id do
+      {line, node} = {elem(at, 0), elem(at, 1)}
+
       assert %{"kind" => "call", "line" => ^line} =
                Enum.at(place.attributes["control_flow"]["nodes"], node)
     end
