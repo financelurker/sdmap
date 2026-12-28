@@ -34,7 +34,6 @@
     "services": {
       "description": "The names under which the application of the map is reached, by technology, such as {\"http\": [\"payments\"]}; see References between maps.",
       "type": "object",
-      "propertyNames": {"$ref": "#/$defs/name"},
       "additionalProperties": {
         "type": "array",
         "minItems": 1,

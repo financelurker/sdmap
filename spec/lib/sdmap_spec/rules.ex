@@ -107,6 +107,8 @@ defmodule SdmapSpec.Rules do
       a `head` and the numbers in `parts`, but for `chosen_by`, are among
       them. Steps are sorted by `nodes`, and two of them share no node
       unless one has all nodes of the other.
+    * `services` are keyed by technology names, and the names of each are
+      sorted.
 
   **Snapshot manifest**
 
@@ -119,6 +121,7 @@ defmodule SdmapSpec.Rules do
       `type`s, output `path`s and view `name`s are unique.
     * No output path equals the snapshot path or contains it, and the
       snapshot path does not contain an output path.
+    * `services` are keyed by technology names.
     * The same holds between the `cache` path, if given, and the snapshot
       path and every output path.
 
@@ -131,6 +134,8 @@ defmodule SdmapSpec.Rules do
   """
 
   alias SdmapSpec.Rules.Ui
+
+  @technology ~r/\A[a-z][a-z0-9_-]{0,63}\z/
 
   @doc "Checks the rules for a document of the given kind."
   @spec check(SdmapSpec.kind(), map()) :: :ok | {:error, [SdmapSpec.error()]}
@@ -181,6 +186,7 @@ defmodule SdmapSpec.Rules do
       aspect_errors(elements) ++
       graph_errors(elements) ++
       Ui.errors(elements, links) ++
+      service_errors(doc, true) ++
       typed_errors(links_of, types, "overrides", "function", "function") ++
       typed_errors(links_of, types, "implements", "function", "function") ++
       overrides_errors(links_of) ++
@@ -227,12 +233,31 @@ defmodule SdmapSpec.Rules do
       unique(Map.get(doc, "inferencers", []), "/inferencers", "type") ++
       unique(Map.get(doc, "dialects", []), "/dialects", "type") ++
       unique_paths(outputs) ++
-      unique(Map.get(doc, "views", []), "/views", "name") ++ path_errors
+      unique(Map.get(doc, "views", []), "/views", "name") ++
+      service_errors(doc, false) ++ path_errors
   end
 
   defp errors(:user_config, doc) do
     projects = Map.get(doc, "projects", [])
     sorted(projects, "/projects", & &1["name"]) ++ unique(projects, "/projects", "path")
+  end
+
+  # The members of `services` are technology names; in a map, the names of
+  # each are sorted.
+  defp service_errors(doc, sorted?) do
+    for {technology, names} <- Enum.sort(Map.get(doc, "services", %{})),
+        error <- service_errors(technology, names, sorted?),
+        do: error
+  end
+
+  defp service_errors(technology, names, sorted?) do
+    path = "/services/#{technology}"
+
+    cond do
+      not (technology =~ @technology) -> [{path, "must be named by a technology name"}]
+      sorted? -> sorted(names, path, & &1)
+      true -> []
+    end
   end
 
   defp links_of(links_of, types), do: Enum.flat_map(types, &Map.get(links_of, &1, []))

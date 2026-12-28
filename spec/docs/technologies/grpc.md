@@ -33,6 +33,10 @@ a target is read as follows (reference implementation:
   `inprocess:`, `self:`), a placeholder that cannot be resolved and an
   empty target have no namespace.
 
+Where the serving side does not name itself, or is reached under other
+names, the names of the map's `services` stand for it across maps (see
+[Contracts across maps](../map-references.md#contracts-across-maps)).
+
 Since the address names the service fully, a gRPC method of unknown
 namespace (`null`) meets the gRPC methods of the same address in any
 namespace, by a `matches` link with `basis: namespace` (see
