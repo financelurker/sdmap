@@ -19,3 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SdmapLifecycle.usage/4` finds what the entries of a map do to its stored
   data: the kinds of access, how they change the values of a field, and which
   values they need before.
+
+### Changed
+
+- A call of an interface or abstract method is followed like a direct one
+  where the map knows the object and it runs one method, such as a service
+  behind an interface. Where the map does not tell which method runs, the
+  reason is `dispatch`.
+
+### Fixed
+
+- A call of a function that never returns limits what goes on, like an
+  exception in its place: a change that then depends on it is only possible.

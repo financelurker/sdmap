@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - `runs: possible` on a `reads` or `writes` link is described for what an
   analyzer sets it for: calls of code that may end without the access.
+- The reason `dispatch` for an access or change that is only possible: the map
+  does not tell which method a dispatched call runs. `calls` now only stands
+  for code that runs in or beside a function.
 - A dataset can say what the entries of the application do to it (`usage`):
   which create, read, update or delete its records, from which value to which
   they take a field, and which value they need before. The link of an entry
@@ -71,6 +74,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Calls that aspects end otherwise". The attribute is optional.
 
 ### Changed
+- A dispatched call of a method without code runs the one method that it
+  reaches for sure only if the map knows the object (see "Narrowing a
+  dispatched call").
 - A configuration may leave out `snapshot` and the `path` of an output where
   the implementation keeps the configuration outside the project folder and
   places them itself; its paths are relative to the project folder.

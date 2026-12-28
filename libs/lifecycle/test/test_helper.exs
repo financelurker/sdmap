@@ -20,6 +20,10 @@ defmodule SdmapLifecycle.TestMap do
     * `{:if, v, :in | :not_in, [status], steps, steps}`: by the status of `v`
     * `{:hidden, steps, steps}`: by something that the map does not tell
     * `{:call, function, v}`, `:throw`, `:return`
+    * `{:work, object, v}`: calls `Port.work()`, which has no code, on an
+      `object`: `:first` or `:second` (new ones, whose classes have the
+      functions `first` and `second` as `work()`), `:below` (of a class that
+      extends that of `:first`), `:either` of the first two, or `:unknown`
     * `{:loop, steps}`: any number of times
   """
 
@@ -29,6 +33,7 @@ defmodule SdmapLifecycle.TestMap do
   alias SdmapSpec.Contract
 
   @id %{"parameter" => 0}
+  @interface %{"kind" => "interface"}
 
   def constant(status), do: %{"static" => "x.Status##{status}"}
 
@@ -65,15 +70,15 @@ defmodule SdmapLifecycle.TestMap do
   @doc "The elements and links of a program."
   def map(program, opts \\ []) do
     order = unit("x.Order", %{"fields" => [%{"name" => "status", "type" => "x.Status"}]})
-    [store, app] = [unit("x.Orders"), unit("x.App")]
+    [store, app, port] = [unit("x.Orders"), unit("x.App"), unit("x.Port", @interface)]
+    work = method(port, "work", %{"access" => ["abstract"]})
     table = contract("dataset", "data", "sql", "orders", "orders")
     entry = contract("operation", "service", "http", "POST /main", "POST /main")
 
     [find, save, merge, delete, delete_id] =
       stored = for name <- ~w(find save merge delete deleteById), do: function(store, name)
 
-    main = for {name, steps} <- program, do: {name, function(app, name, flow(steps, app))}
-    ids = Map.new(main, fn {name, f} -> {name, f.id} end)
+    {main, workers, implements} = functions(program, app, work)
     where = [%{"field" => "id", "value" => @id}]
     saved = Map.merge(%{"object" => @id, "if_unset" => ["id"]}, opts[:saved] || %{})
     id = Map.merge(%{"field" => "id", "column" => "id", "key" => true}, opts[:id] || %{})
@@ -105,17 +110,39 @@ defmodule SdmapLifecycle.TestMap do
         ]),
         operations("writes", delete, table, [%{"operation" => "delete", "object" => @id}]),
         operations("writes", delete_id, table, [%{"operation" => "delete", "where" => where}]),
-        Link.new(opts[:role] || "exposes", ids[:main], entry.id)
+        Link.new(opts[:role] || "exposes", main[:main].id, entry.id)
       ] ++
-        for {_, f} <- main,
-            %{"method" => key} <- f.attributes["control_flow"]["nodes"],
-            callee <- [made | stored] ++ Enum.map(main, &elem(&1, 1)),
-            callee.key == key,
-            uniq: true,
-            do: Link.new("calls", f.id, callee.id)
+        implements ++ calls(Map.values(main), [made, work | stored] ++ Map.values(main))
 
-    elements = [order, store, app, table, entry, made] ++ stored ++ Enum.map(main, &elem(&1, 1))
+    elements =
+      [order, store, app, port, work, table, entry, made] ++ workers ++ stored ++ Map.values(main)
+
     {elements ++ more, links ++ more_links}
+  end
+
+  # The functions of a program by name, the classes that implement `Port`, and
+  # the links of their methods to `work`.
+  defp functions(program, app, work) do
+    workers = for name <- [:first, :second], is_map_key(program, name), do: {name, worker(name)}
+
+    functions =
+      Map.new(program, fn {name, steps} ->
+        {class, method} = if workers[name], do: {workers[name], "work"}, else: {app, name}
+        {name, function(class, method, flow(steps, app))}
+      end)
+
+    implements = for {n, _} <- workers, do: Link.new("implements", functions[n].id, work.id)
+    below = unit("x.Below", %{"super" => "x.First"})
+    {functions, [below | Keyword.values(workers)], implements}
+  end
+
+  defp calls(functions, callees) do
+    for f <- functions,
+        %{"method" => key} = node <- f.attributes["control_flow"]["nodes"],
+        callee <- callees,
+        callee.key == key,
+        uniq: true,
+        do: Link.new("calls", f.id, callee.id, Map.take(node, ["dispatch"]))
   end
 
   defp values,
@@ -135,12 +162,18 @@ defmodule SdmapLifecycle.TestMap do
       )
 
   def function(unit, name, flow \\ nil),
+    do: method(unit, name, if(flow, do: %{"control_flow" => flow}, else: %{}))
+
+  defp method(unit, name, attributes),
     do:
       Element.new("function", "app", "#{unit.key}##{name}()",
         name: "#{name}",
         parent: unit.id,
-        attributes: if(flow, do: %{"control_flow" => flow}, else: %{})
+        attributes: attributes
       )
+
+  defp worker(name), do: unit(worker_key(name), %{"interfaces" => ["x.Port"]})
+  defp worker_key(name), do: "x." <> String.capitalize("#{name}")
 
   # ---- The flow of the steps ----
 
@@ -192,6 +225,33 @@ defmodule SdmapLifecycle.TestMap do
 
   defp step({:call, name, v}, flow, vars),
     do: {call(flow, "x.App##{name}()", [@id, vars[v]]), vars}
+
+  defp step({:work, object, v}, flow, vars) do
+    objects = %{either: [:first, :second], unknown: []} |> Map.get(object, [object])
+
+    {values, flow} =
+      Enum.map_reduce(objects, flow, fn name, flow ->
+        class = worker_key(name)
+        flow = node(flow, "create", %{"class" => class, "method" => class <> "#new()"})
+        {last(flow), flow}
+      end)
+
+    on =
+      case values do
+        [] -> %{"parameter" => 2}
+        [one] -> one
+        several -> %{"one_of" => several}
+      end
+
+    more = %{
+      "method" => "x.Port#work()",
+      "dispatch" => true,
+      "on" => on,
+      "from" => [@id, vars[v]]
+    }
+
+    {node(flow, "call", more), vars}
+  end
 
   defp step(:throw, flow, vars), do: {%{node(flow, "throw") | open: []}, vars}
   defp step(:return, flow, vars), do: {%{node(flow, "return") | open: []}, vars}

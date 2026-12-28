@@ -100,11 +100,17 @@ defmodule SdmapLifecycle.RandomProgramsTest do
 
     gen all(
           before <- member_of(before),
-          main <- steps([:a, :b], [:help], 3),
-          help <- steps([:given], [], 2)
+          several? <- boolean(),
+          objects = if(several?, do: [:first, :second, :below, :either], else: [:first, :below]),
+          main <- steps([:a, :b], [:help | for(o <- [:unknown | objects], do: {:work, o})], 3),
+          help <- steps([:given], [], 2),
+          first <- steps([:given], [], 1),
+          second <- steps([:given], [], 1)
         ) do
       # Each object is there from the start, whatever the steps do with it.
-      %{main: [{:make, :b, "NEW"}] ++ before ++ [{:find, :a} | main], help: help}
+      main = [{:make, :b, "NEW"}] ++ before ++ [{:find, :a} | main]
+      program = %{main: main, help: help, first: first}
+      if several?, do: Map.put(program, :second, second), else: program
     end
   end
 
@@ -122,7 +128,14 @@ defmodule SdmapLifecycle.RandomProgramsTest do
     ]
 
     finds = if :a in vars, do: [{1, tuple({constant(:find), v})}], else: []
-    calls = for f <- functions, do: {3, tuple({constant(:call), constant(f), v})}
+
+    calls =
+      for f <- functions do
+        case f do
+          {:work, object} -> {1, tuple({constant(:work), constant(object), v})}
+          _ -> {3, tuple({constant(:call), constant(f), v})}
+        end
+      end
 
     nested =
       if depth > 0 do
@@ -233,6 +246,20 @@ defmodule SdmapLifecycle.RandomProgramsTest do
     once = play(steps, world, program)
     twice = for w <- once, w.ends == nil, done <- play(steps, w, program), do: done
     Enum.uniq([world | once] ++ twice)
+  end
+
+  # An object that the map does not know may be of a class that it does not
+  # hold, which does nothing here.
+  defp play_step({:work, :unknown, v}, world, program),
+    do: [world | play_step({:work, :either, v}, world, program)]
+
+  defp play_step({:work, object, v}, world, program) do
+    names = Map.get(%{below: [:first], either: [:first, :second]}, object, [object])
+
+    for name <- names,
+        is_map_key(program, name),
+        done <- play_step({:call, name, v}, world, program),
+        do: done
   end
 
   defp play_step({:call, function, v}, world, program) do

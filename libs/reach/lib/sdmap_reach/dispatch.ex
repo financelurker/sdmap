@@ -535,17 +535,17 @@ defmodule SdmapReach.Dispatch do
   end
 
   defp by_receiver(index, {target, _} = called, node, caller, this, found) do
-    receiver = node["receiver"] || owner_key(index, target)
+    receiver = receiver(index, target, node)
     class = this_class(index, %{"this" => true}, caller, this)
 
     with {0, found} <- made_targets(index, called, node, caller, found),
          do: by_origin(index, called, node, caller, {class, receiver}, found)
   end
 
-  defp by_origin(index, {_, %{lambdas: lambdas}} = called, node, caller, {class, receiver}, found) do
-    {related, found} = related(index, receiver, found)
-    refs = origins(index, node, caller, class, related, lambdas)
-    points = for ref <- List.wrap(refs), ref != :unknown, do: point(index, class, ref)
+  defp receiver(index, target, node), do: node["receiver"] || owner_key(index, target)
+
+  defp by_origin(index, {_, methods} = called, node, caller, {class, receiver}, found) do
+    {refs, points, found} = origins_at(index, methods, node, caller, {class, receiver}, found)
     field = origin_field(index, refs, {class, caller}, receiver)
     args = field && type_arguments(field, receiver)
     all = &all(index, called, node, receiver, {&1, args}, &2)
@@ -554,6 +554,13 @@ defmodule SdmapReach.Dispatch do
          {0, found} <- local(called, node, caller, {refs, field}, found) do
       all.(false, found)
     end
+  end
+
+  # Where the object of the call comes from, and the beans there.
+  defp origins_at(index, %{lambdas: lambdas}, node, caller, {class, receiver}, found) do
+    {related, found} = related(index, receiver, found)
+    refs = origins(index, node, caller, class, related, lambdas)
+    {refs, for(ref <- List.wrap(refs), ref != :unknown, do: point(index, class, ref)), found}
   end
 
   # The classes above and below the receiver, with itself.
@@ -600,7 +607,7 @@ defmodule SdmapReach.Dispatch do
   # the call; none where they do not or where nothing would be left.
   defp narrowed(index, called, points, {caller, field, receiver}, all, found) do
     cond do
-      points != [] and Enum.all?(points, &is_list/1) ->
+      named?(points) ->
         exactly(index, called, Enum.concat(points), found)
 
       :unknown not in points and field != nil and injected?(index, caller, field, receiver) ->
@@ -610,6 +617,8 @@ defmodule SdmapReach.Dispatch do
         {0, found}
     end
   end
+
+  defp named?(points), do: points != [] and Enum.all?(points, &is_list/1)
 
   # The lambdas made in the calling method, where nothing says where the
   # object comes from.
@@ -793,9 +802,59 @@ defmodule SdmapReach.Dispatch do
   runs once on an object of each class that all these links name. A call
   on `this` then runs the method of each of them, though one object runs
   one alone.
+
+  None (`[]`) for a call of a method without code that reaches one method
+  alone, but at a place where the map does not know the object: it may be of
+  a class that the map does not hold, such as one that a `ServiceLoader`
+  finds or a caller outside the map passes. The map knows the object of a
+  call on `this`, one whose injection point names its beans, and one that is
+  made in sight. `CallTargets.sure/3` reads both.
   """
   @spec certain(t(), [SdmapSdk.Link.t()]) :: %{{String.t(), String.t()} => [String.t()]}
-  def certain(index, links) do
+  def certain(index, links), do: Map.merge(entered(index, links), unknown(index))
+
+  defp unknown(index) do
+    # Many places share a group.
+    alone = for {group, targets} <- index.groups, one?(targets), into: MapSet.new(), do: group
+
+    {calls, _found} =
+      for {{from, to, node}, group} <- index.places,
+          group in alone,
+          target = index.by_id[to],
+          not code?(target),
+          reduce: {%{}, nothing_found()} do
+        {calls, found} ->
+          {known?, found} = known?(index, target, node, index.by_id[from], found)
+          {if(known?, do: calls, else: Map.put(calls, {from, to}, [])), found}
+      end
+
+    calls
+  end
+
+  defp one?([]), do: false
+  defp one?([{_class, id} | rest]), do: Enum.all?(rest, &(elem(&1, 1) == id))
+
+  # Whether the map knows each class that the object of a call can be of,
+  # and what the call runs for it.
+  defp known?(_index, _target, %{"this" => true}, _caller, found), do: {true, found}
+
+  defp known?(index, target, node, caller, found) do
+    class = this_class(index, %{"this" => true}, caller, nil)
+    at = {class, receiver(index, target, node)}
+    {_refs, points, found} = origins_at(index, called_of(index, target), node, caller, at, found)
+
+    keys =
+      if named?(points) do
+        Enum.concat(points)
+      else
+        {caller, value} = object(index, node, caller)
+        made(index, caller, value, 0)
+      end
+
+    {is_list(keys) and run_for(index, target, Enum.uniq(keys)) != [], found}
+  end
+
+  defp entered(index, links) do
     entered =
       links
       |> Enum.filter(&(&1.type in @entries and is_map_key(index.dispatching, &1.from)))

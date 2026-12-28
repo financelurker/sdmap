@@ -204,7 +204,7 @@ defmodule SdmapLifecycle.Loose do
           {resolve(Map.get(known, callee, %__MODULE__{}), argument, place, model),
            Value.returned(returned.(callee), on, argument)}
 
-        {:any, step} ->
+        {_why, step} ->
           loose = known |> Map.get(step, %__MODULE__{}) |> forget(model)
           {resolve(loose, argument, place, model), :unknown}
 

@@ -120,12 +120,15 @@ defmodule SdmapCore.Query.Dispatched do
   method `to`, with the mark of them all: what the dispatched ones reach
   together, and the method itself for a call that is not dispatched. No
   mark if one of the dispatched calls has none, or if the link itself is
-  not dispatched; never the mark of what a call reaches for sure. The
-  object is that of the calls if all have the same.
+  not dispatched. Of what they reach for sure it keeps only that one of
+  them reaches nothing for sure. The object is that of the calls if all have
+  the same.
   """
   @spec merged(map(), [Link.t()], String.t()) :: map()
   def merged(attributes, links, to) do
     attributes = attributes |> Map.drop([@certain, @object]) |> reaching(links, to)
+    unsure? = is_map_key(attributes, @mark) and Enum.any?(links, &(&1.attributes[@certain] == []))
+    attributes = if unsure?, do: Map.put(attributes, @certain, []), else: attributes
 
     case links |> Enum.map(& &1.attributes[@object]) |> Enum.uniq() do
       [object] -> marked(attributes, @object, object)

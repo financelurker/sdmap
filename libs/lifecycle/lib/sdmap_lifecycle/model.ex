@@ -30,6 +30,7 @@ defmodule SdmapLifecycle.Model do
     :callees,
     :steps,
     :index,
+    :certain,
     :passing
   ]
   defstruct @enforce_keys
@@ -105,6 +106,7 @@ defmodule SdmapLifecycle.Model do
         |> Map.new(fn {from, of} -> {from, Map.new(of)} end),
       steps: CallTargets.steps(targets, links, by_id, Interceptions.places(by_id, links)),
       index: Index.new(by_id, intercepting),
+      certain: CallTargets.certain(targets),
       passing: CallTargets.passing(targets)
     }
   end

@@ -29,7 +29,7 @@ Where that is not possible, the results say less instead of something wrong:
 | In the code | The results tell |
 |---|---|
 | A condition that the map does not have as data | both ways |
-| A loop, a recursion, a `catch`, a call that may run several functions | which values are asked for and set, not which leads to which |
+| A loop, a recursion, a `catch`, a call that may run several functions, or one on an object that the map does not know | which values are asked for and set, not which leads to which |
 | An access without `operations` | that the entry writes, not what |
 | More than 32 values of a field, or 32 fields or 256 accesses in one function | the same, with the reason `size` |
 

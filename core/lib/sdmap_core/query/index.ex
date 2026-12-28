@@ -52,7 +52,8 @@ defmodule SdmapCore.Query.Index do
         call of `to` in the method `from` may reach, where that is known
         (see `SdmapCore.Query.Dispatched`),
       * `{{:certain, from, to}, ids}`: the methods that such a call
-        reaches for sure, where the method is entered on several beans,
+        reaches for sure, where that is not the only one it may reach
+        (see `SdmapReach.Dispatch.certain/2`),
       * `{{:object, from, to}, object}`: the object that a call is made on,
         where it decides whether the call passes a proxy (see
         `SdmapReach.Passing`),
@@ -609,10 +610,11 @@ defmodule SdmapCore.Query.Index do
 
   @doc """
   The ids of the methods that the dispatched call of the method `to` in
-  the method `from` reaches for sure, as the index shows them, sorted.
+  the method `from` reaches for sure, as the index shows them, sorted; nil
+  where `SdmapReach.CallTargets.certain/1` has nothing.
   """
-  @spec certain(t(), String.t(), String.t()) :: [String.t()]
-  def certain(index, from, to), do: lookup(index, {:certain, from, to}, [])
+  @spec certain(t(), String.t(), String.t()) :: [String.t()] | nil
+  def certain(index, from, to), do: lookup(index, {:certain, from, to}, nil)
 
   @doc """
   The object that the call of the method `to` in the method `from` is

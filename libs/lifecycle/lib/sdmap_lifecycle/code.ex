@@ -238,7 +238,8 @@ defmodule SdmapLifecycle.Code do
   defp reject(walk, state, place),
     do: walk |> keep(state, place) |> Map.update!(:rejected, &[{state, place} | &1])
 
-  # What a called function throws, and for which values, its own result has.
+  # What a called function throws, and for which values, its own result has,
+  # if it ever returns.
   defp rejected(walk, state, place),
     do: walk |> keep(state, place) |> Map.update!(:rejected, &[{nil, place} | &1])
 
@@ -427,9 +428,9 @@ defmodule SdmapLifecycle.Code do
     end
   end
 
-  defp call({:any, step}, node, i, state, _on, given, walk, ctx) do
+  defp call({why, step}, node, i, state, _on, given, walk, ctx) do
     loose = ctx.loose |> Map.get(step, %Loose{}) |> Loose.forget(ctx.model)
-    loosely(loose, {"calls", place(node, ctx)}, node, i, state, given, walk, ctx)
+    loosely(loose, {why, place(node, ctx)}, node, i, state, given, walk, ctx)
   end
 
   defp known(state, object), do: %{state | memory: Map.put(state.memory, {object, :known}, true)}
@@ -500,7 +501,14 @@ defmodule SdmapLifecycle.Code do
 
   defp put_in_place(result, node, i, before, on, given, walk, ctx) do
     place = place(node, ctx)
-    walk = if result.rejects?, do: rejected(walk, before, place), else: walk
+
+    walk =
+      cond do
+        result.state == nil -> reject(walk, before, place)
+        result.rejects? -> rejected(walk, before, place)
+        true -> walk
+      end
+
     walk = %{walk | kept: Map.merge(result.kept, walk.kept)}
 
     into = %{

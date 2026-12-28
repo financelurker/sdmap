@@ -276,6 +276,22 @@ defmodule SdmapReach.CallTargets do
   def certain(%__MODULE__{certain: certain}), do: certain
 
   @doc """
+  The methods that a dispatched call reaches for sure: `reached` are those
+  it reaches (nil if that is not known), `named` those that the entry of a
+  chain names for it or nil, `certain` what `certain/1` has for it or nil.
+  """
+  @spec sure([String.t()] | nil, [String.t()] | nil, [String.t()] | nil) :: [String.t()]
+  def sure([_] = reached, nil, nil), do: reached
+  def sure(_reached, nil, certain), do: certain || []
+
+  def sure(reached, named, certain) do
+    case Enum.filter(reached || [], &(&1 in named)) do
+      [_] = one -> one
+      _ -> certain || []
+    end
+  end
+
+  @doc """
   The classes for whose objects a method runs something else, as
   `SdmapReach.Dispatch.variants/1` has them, from the elements by id.
   """
