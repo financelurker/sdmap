@@ -46,7 +46,7 @@ defmodule SdmapUml.Structure do
   limits on length and depth, since they come from analyzed code.
   """
 
-  alias SdmapSdk.Element
+  alias SdmapSdk.{ClassName, Element}
   alias SdmapUml.{Build, Signature}
 
   @max_nodes 400
@@ -56,16 +56,18 @@ defmodule SdmapUml.Structure do
   defmodule Node do
     @moduledoc "A box of a structure: a class, a data type, or the parameters of a method."
     @enforce_keys [:id, :name]
-    defstruct [:id, :name, :element, stereotype: nil, members: []]
+    defstruct [:id, :name, :element, whole: nil, stereotype: nil, members: []]
 
     @typedoc """
     `members` are `%{name, type, visibility, result}`: `type` and
     `visibility` (`"+"`, `"-"`, `"#"`, `"~"`) may be `nil`; `result` marks
-    the result of a method.
+    the result of a method. `whole` is the name of a class or data type with
+    its package, for a diagram with two of the same `name`.
     """
     @type t :: %__MODULE__{
             id: String.t(),
             name: String.t(),
+            whole: String.t() | nil,
             element: String.t() | nil,
             stereotype: String.t() | nil,
             members: [
@@ -432,6 +434,7 @@ defmodule SdmapUml.Structure do
     %Node{
       id: e.id,
       name: e.name,
+      whole: ClassName.dotted(e.key),
       element: e.id,
       stereotype: data_type_stereotype(described["kind"]),
       members: data_type_members(described)
@@ -442,6 +445,7 @@ defmodule SdmapUml.Structure do
     %Node{
       id: e.id,
       name: Build.simple_type(e.key),
+      whole: ClassName.dotted(e.key),
       element: e.id,
       stereotype: stereotype(a["kind"], a),
       members: Enum.flat_map(described, &members/1)

@@ -203,6 +203,7 @@ defmodule SdmapWebmap.Activity do
   alias SdmapWebmap.Activity.{Aspects, Closure, Parallel, Pipeline}
 
   @type env :: %{
+          optional(:namesakes) => MapSet.t(String.t()),
           optional(:files) => %{String.t() => String.t()},
           optional(:effects) => effects(),
           optional(:classes) => %{String.t() => String.t()},
@@ -287,6 +288,10 @@ defmodule SdmapWebmap.Activity do
   @more_helpers "… and more: only #{@max_helpers} methods are followed"
   # What stands for the name of something that the output hides.
   @hidden "…"
+  # What stands behind a class name that others share and behind its key (see
+  # `among/4`), and as it is written in JSON.
+  @mark <<0>>
+  @written_mark "\\u0000"
 
   # At most this many effects of a call, then their number.
   @max_effects 6
@@ -1526,12 +1531,12 @@ defmodule SdmapWebmap.Activity do
   @spec step_label(map(), map()) :: String.t() | nil
   def step_label(%{"kind" => kind, "field" => field} = n, env) when kind in ["read", "write"] do
     class = text(n["class"])
-    if hidden?(class, env), do: @hidden, else: "#{kind} #{simple(class)}.#{text(field)}"
+    if hidden?(class, env), do: @hidden, else: "#{kind} #{class_named(class, env)}.#{text(field)}"
   end
 
   def step_label(%{"kind" => "create"} = n, env) do
     class = text(n["class"])
-    if hidden?(class, env), do: @hidden, else: "new #{simple(class)}()"
+    if hidden?(class, env), do: @hidden, else: "new #{class_named(class, env)}()"
   end
 
   def step_label(%{"kind" => "call", "method" => key} = n, env) when is_binary(key),
@@ -1745,6 +1750,9 @@ defmodule SdmapWebmap.Activity do
   end
 
   defp handler_label(h, env) do
+    # A label for other maps, with no other class beside it.
+    env = Map.delete(env, :namesakes)
+
     owner =
       case bean_of(h, env) do
         nil -> simple(owner_key(h, env) || h.key |> String.split("#") |> hd())
@@ -1822,7 +1830,7 @@ defmodule SdmapWebmap.Activity do
   defp classify(%{"kind" => "create"} = n, env, own) do
     class = text(n["class"])
     shown = env.by_key[class]
-    label = "new " <> simple(class)
+    label = "new " <> class_named(class, env)
 
     cond do
       (methods = anonymous_methods(class, env, own)) != [] ->
@@ -2139,7 +2147,7 @@ defmodule SdmapWebmap.Activity do
   defp named_call(node, target, key, env, own, class) do
     name =
       case class_bean(class, env) do
-        nil -> SdmapReach.Dispatch.class_name(env.dispatch, class)
+        nil -> dispatched_name(class, env)
         bean -> name_of(bean, env)
       end
 
@@ -2231,6 +2239,8 @@ defmodule SdmapWebmap.Activity do
 
   defp branch_label(nil, method, env), do: class_label(method, env)
 
+  # Short also where others share the name: it has one line, and the call
+  # that it leads to has the whole name.
   defp branch_label(class, _method, env),
     do: SdmapReach.Dispatch.class_name(env.dispatch, class)
 
@@ -2239,11 +2249,11 @@ defmodule SdmapWebmap.Activity do
   defp class_label(method, env) do
     class =
       case {Map.get(env, :dispatch), env.by_id[method.parent]} do
-        {%{} = index, %SdmapSdk.Element{type: "unit"} = c} ->
-          SdmapReach.Dispatch.class_name(index, c)
+        {%{}, %SdmapSdk.Element{type: "unit"} = c} ->
+          dispatched_name(c, env)
 
         _ ->
-          simple(owner_key(method, env) || method.key)
+          class_named(owner_key(method, env) || method.key, env)
       end
 
     SdmapUml.Sequence.alternative(method, class)
@@ -2260,7 +2270,7 @@ defmodule SdmapWebmap.Activity do
         {:action, line, target.name, n, leaving(target, env)}
 
       intercepted?(target, env) ->
-        class = if bean == nil, do: simple(owner_key(target, env) || target.key) <> "."
+        class = if bean == nil, do: class_named(owner_key(target, env) || target.key, env) <> "."
         intercepted(helper(target, env, own), line, "#{class}#{target.name}", n, target, env)
 
       bean != nil ->
@@ -2314,7 +2324,66 @@ defmodule SdmapWebmap.Activity do
 
   defp bean_of(_element, _env), do: nil
 
-  defp name_of(number, env), do: env.by_id[env.ids[number]].name
+  defp name_of(number, env) do
+    bean = env.by_id[env.ids[number]]
+    among(bean.name, bean.name, bean.key, env)
+  end
+
+  defp class_named(key, env) do
+    name = simple(key)
+    among(name, name |> String.split(".") |> List.last(), key, env)
+  end
+
+  defp dispatched_name(class, env),
+    do: among(SdmapReach.Dispatch.class_name(env.dispatch, class), class.name, class.key, env)
+
+  # What a class is called in a label (`shown`). If others of the map share
+  # its `name` (`namesakes`), its key goes with it until the activity is
+  # complete: `told_apart/1` then gives it the name that it needs there.
+  defp among(shown, name, key, env) do
+    if name in Map.get(env, :namesakes, []),
+      do: Enum.join([shown, shown, key, ""], @mark),
+      else: shown
+  end
+
+  @doc """
+  The text of an activity as JSON with its classes called by their short
+  names, those that share one in this activity by their whole names.
+  """
+  @spec told_apart(String.t()) :: String.t()
+  def told_apart(json) do
+    case String.split(json, @written_mark) do
+      [_] ->
+        json
+
+      parts ->
+        parts = class_names(parts, [])
+        classes = for {_text, name, key} <- parts, uniq: true, do: [name, key]
+        called = SdmapUml.Names.naming(classes, & &1)
+
+        parts
+        |> Enum.map(fn
+          {text, name, key} -> [text, called.([name, key])]
+          text -> text
+        end)
+        |> IO.iodata_to_binary()
+    end
+  end
+
+  # The texts before a class name with that name and the key of the class. A
+  # mark that stands in the code itself stays as it is.
+  defp class_names([rest], found), do: Enum.reverse(found, [rest])
+
+  defp class_names([text, name, key | [_ | _] = rest] = parts, found) do
+    if name != "" and String.ends_with?(text, name) do
+      text = binary_part(text, 0, byte_size(text) - byte_size(name))
+      class_names(rest, [{text, name, key} | found])
+    else
+      class_names(tl(parts), [[text, @written_mark] | found])
+    end
+  end
+
+  defp class_names([text | rest], found), do: class_names(rest, [[text, @written_mark] | found])
 
   # "Class.method()" of the call `node` of a method that the map does not
   # show, "new Class()" of a constructor.
@@ -2329,9 +2398,9 @@ defmodule SdmapWebmap.Activity do
 
     cond do
       target == nil and hidden?(class, env) -> @hidden
-      constructor?(node, target) -> "new " <> simple(class) <> "()"
-      method == "" -> simple(class)
-      true -> simple(class) <> "." <> method <> "()"
+      constructor?(node, target) -> "new " <> class_named(class, env) <> "()"
+      method == "" -> class_named(class, env)
+      true -> class_named(class, env) <> "." <> method <> "()"
     end
   end
 
@@ -2930,13 +2999,13 @@ defmodule SdmapWebmap.Activity do
       {"λ" <> if(line, do: ":#{line}", else: ""), helper, effects, ends}
     else
       %{helper: helper, effects: effects, ends: ends} = reference(n, key, target, env, own)
-      {n["text"] || reference_text(key), helper, effects, ends}
+      {n["text"] || reference_text(key, env), helper, effects, ends}
     end
   end
 
-  defp reference_text(key) do
+  defp reference_text(key, env) do
     [class, _function] = String.split(key, "#", parts: 2)
-    simple(class) <> "::" <> method_name(key)
+    class_named(class, env) <> "::" <> method_name(key)
   end
 
   # One step where the call opens nothing itself and gets one lambda,
@@ -3084,8 +3153,8 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  defp pipeline_arg(%{"kind" => "create", "class" => class}, error?, _env, _own),
-    do: %{chip: {if(error?, do: "err", else: "ref"), simple(class)}}
+  defp pipeline_arg(%{"kind" => "create", "class" => class}, error?, env, _own),
+    do: %{chip: {if(error?, do: "err", else: "ref"), class_named(class, env)}}
 
   defp pipeline_arg(_node, _error?, _env, _own), do: %{}
 

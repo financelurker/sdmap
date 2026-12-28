@@ -192,6 +192,25 @@ defmodule SdmapUml.SequenceTest do
     refute d.text =~ "as Api"
   end
 
+  test "lifelines and alternatives of the same name are told apart by their package" do
+    {elements, links} = dispatching()
+
+    elements =
+      for e <- elements do
+        case e.key do
+          "p.One" -> %{e | key: "p.one.Impl", name: "Impl"}
+          "p.Two" -> %{e | key: "p.two.Impl", name: "Impl"}
+          _ -> e
+        end
+      end
+
+    [d] = SdmapUml.sequences(elements, links, 3)
+    assert d.text =~ "participant p1 as A\n  participant p2 as p.one.Impl\n"
+    assert d.text =~ "participant p3 as p.two.Impl\n"
+    assert d.text =~ "alt Api.run(): p.one.Impl\n"
+    assert d.text =~ "else p.two.Impl\n"
+  end
+
   test "an entry that names a method of a dispatched call shows it alone" do
     {elements, links} = dispatching()
     two = Enum.find(elements, &(&1.key == "p.Two#run()"))

@@ -133,7 +133,7 @@ defmodule SdmapUml.Sequence do
   alias SdmapReach.{Blocks, CallTargets, Concurrent, Interceptions, Order, Passing}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
-  alias SdmapUml.{Aspects, Choices, Frames, Mermaid, Signature}
+  alias SdmapUml.{Aspects, Choices, Frames, Mermaid, Names, Signature}
 
   @max_messages 500
   @max_text Mermaid.max_text()
@@ -1561,6 +1561,7 @@ defmodule SdmapUml.Sequence do
       lifelines([first | around(entry_frames, classes(tree, by_id), &classes(&1, by_id))])
 
     ids = lifelines |> Enum.with_index() |> Map.new(fn {c, i} -> {c, "p#{i + 1}"} end)
+    by_id = told_apart(by_id, lifelines)
 
     lines =
       [
@@ -2033,6 +2034,16 @@ defmodule SdmapUml.Sequence do
       %{type: "unit", id: id} -> id
       _ -> method.id
     end
+  end
+
+  # Classes of the same name among the lifelines get as much of their whole
+  # name as tells them apart.
+  defp told_apart(by_id, lifelines) do
+    classes = for id <- lifelines, %{type: "unit"} = class <- [by_id[id]], do: class
+
+    classes
+    |> Names.apart(&Names.of_class/1, &%{&1 | name: &2})
+    |> Enum.reduce(by_id, &Map.put(&2, &1.id, &1))
   end
 
   defp name_of(id, by_id), do: lifeline(by_id[id])

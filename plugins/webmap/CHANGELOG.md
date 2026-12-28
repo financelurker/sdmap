@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Classes of the same name in one activity, sequence, class diagram or group of boxes
+  are told apart by their package.
 - The shape of a table says how many tables and how many classes its data model
   has, as `85 tables, 58 classes`, and that of graph data its graph types. Before,
   it called all of them classes.

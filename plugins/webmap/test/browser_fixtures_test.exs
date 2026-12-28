@@ -194,6 +194,11 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     write(Path.join(dir, "long-names"), "Long names", elements, links)
   end
 
+  test "writes a map of classes of the same name", %{dir: dir} do
+    {elements, links} = namesakes_map()
+    write(Path.join(dir, "namesakes"), "Namesakes", elements, links)
+  end
+
   test "writes a map of a method whose result reaches many classes", %{dir: dir} do
     {elements, links} = many_classes_map()
     write(Path.join(dir, "many-classes"), "Many classes", elements, links)
@@ -1470,6 +1475,33 @@ defmodule SdmapWebmap.BrowserFixturesTest do
         for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
 
     {[artifact, package, register, found] ++ classes ++ beans, links}
+  end
+
+  # Orders.move() calls the two classes `Stock`, takes one of each, and both are beans.
+  defp namesakes_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "shop 1.0")
+    package = Element.new("namespace", "app", "com.clinic", parent: artifact.id, layers: ["java"])
+    orders = fixture_class(package, "Orders", [])
+
+    stocks =
+      for p <- ~w(store web),
+          do: %{fixture_class(package, p <> ".Stock", ["count"]) | name: "Stock"}
+
+    classes = [orders | stocks]
+    beans = for c <- classes, do: fixture_bean(artifact, c, "service")
+
+    move =
+      fixture_method(orders, "move()", "public", %{
+        "parameters" => ["com.clinic.store.Stock", "com.clinic.web.Stock"],
+        "control_flow" =>
+          flow(for {c, i} <- Enum.with_index(stocks, 1), do: call_node(c.key <> "#take()", i))
+      })
+
+    takes = for c <- stocks, do: fixture_method(c, "take()", "public")
+    represents = for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
+
+    {[artifact, package, move] ++ takes ++ classes ++ beans,
+     fixture_calls(move, takes) ++ represents}
   end
 
   # Clinic.open() calls Clinics.find(), whose result reaches 100 classes, each

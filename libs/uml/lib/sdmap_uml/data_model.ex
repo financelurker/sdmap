@@ -43,7 +43,7 @@ defmodule SdmapUml.DataModel do
   out, the tables left of the classes.
   """
 
-  alias SdmapSdk.Element
+  alias SdmapSdk.{ClassName, Element}
   alias SdmapSpec.Contract
   alias SdmapUml.{Build, Structure}
   alias SdmapUml.Structure.Node
@@ -588,6 +588,7 @@ defmodule SdmapUml.DataModel do
     %Node{
       id: p.id,
       name: Build.simple_type(p.key),
+      whole: ClassName.dotted(p.key),
       element: p.id,
       stereotype: "projection",
       members:

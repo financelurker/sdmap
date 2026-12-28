@@ -88,6 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Classes of the same name in one diagram are told apart by their package.
 - A listener with a condition is shown as `(possible)`.
 - Sequence diagrams: a call passes a proxy if it is made on an injected
   object, also in the same class (`self.save()`), and not on `this` or

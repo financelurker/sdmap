@@ -87,6 +87,22 @@ defmodule SdmapWebmap.ActivityTest do
 
   defp call(key, line), do: %{"kind" => "call", "method" => key, "line" => line}
 
+  test "classes of one name in an activity get their whole names, and other text stays as it is" do
+    mark = "\\u0000"
+    called = fn name, key -> name <> mark <> name <> mark <> key <> mark end
+
+    two = called.("Tax", "a.Tax") <> ".x() and " <> called.("Tax", "b.Tax")
+    told = Activity.told_apart(two <> " and " <> called.("Fee", "b.Fee"))
+    assert told == "a.Tax.x() and b.Tax and Fee"
+    assert Activity.told_apart(called.("Tax", "a.Tax") <> called.("Tax", "a.Tax")) == "TaxTax"
+
+    # The mark in a text of the code, also next to a name.
+    for text <- [mark, "c == #{mark}", mark <> "a" <> mark <> mark, "\\" <> mark] do
+      assert Activity.told_apart(text) == text
+      assert Activity.told_apart(text <> two) == text <> "a.Tax.x() and b.Tax"
+    end
+  end
+
   test "a method without control flow has no activity" do
     assert Activity.build(Element.new("function", "s", "k", attributes: %{}), env(), 10) == nil
   end

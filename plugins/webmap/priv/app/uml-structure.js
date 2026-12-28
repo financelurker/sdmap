@@ -1332,13 +1332,14 @@
   // With `most`, only so many classes, and TABLES tables of a data model:
   // those nearest to the root, as they come first, and what is derived from
   // these classes. `hidden` is how many boxes it leaves out, `tables` how many
-  // of them are tables.
+  // of them are tables. Classes of the same name are told apart.
   function whole(item, classes, most) {
     var at = {}, model = item[3];
     var boxes = item[2].map(function (b, i) {
       if (typeof b === "number") { at[b] = i; b = classes[b]; }
       return b;
     });
+    var called = window.SDMAP_LIST.naming(boxes, function (b) { return b[5] ? [b[1], b[5]] : [b[1]]; });
     var edges = model ? model.edges : [];
     if (!model) boxes.forEach(function (b, i) {
       b[4].forEach(function (l) {
@@ -1359,7 +1360,7 @@
       // The members in their order, as the keys of an object are.
       var refs = Object.keys(targets[i]).map(Number);
       var to = refs.map(function (m) { return [m, targets[i][m]]; });
-      return [b[0], b[1], b[2], refs, b[3], to.filter(function (t) { return t[1] !== null; })];
+      return [b[0], called(b), b[2], refs, b[3], to.filter(function (t) { return t[1] !== null; })];
     });
     if (!model) return d;
     var tables = place.slice(0, model.sides[0]).filter(function (p) { return p >= 0; }).length;

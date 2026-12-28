@@ -216,6 +216,21 @@ defmodule SdmapCli.Diagram.AbstractTest do
            """
   end
 
+  test "tells classes of the same name apart by their package" do
+    {elements, links, owner} = shop()
+
+    renamed = fn
+      %{type: "component"} = e -> %{e | name: "Orders"}
+      e -> e
+    end
+
+    owner = fn id -> with %{} = e <- owner.(id), do: renamed.(e) end
+    text = diagram(Enum.map(elements, renamed), links, owner)
+
+    assert Regex.scan(~r/as (\S*Orders|\S*\.\S+)$/m, text, capture: :all_but_first) ==
+             [["shop.OrderController"], ["inv.StockController"], ["inv.OrderListener"]]
+  end
+
   test "a synchronous listener gets synchronous messages" do
     {elements, links, owner} = shop()
 

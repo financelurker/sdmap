@@ -51,7 +51,7 @@ defmodule SdmapCli.Diagram.Abstract do
   alias SdmapCore.Query.Flow
   alias SdmapReach.{Blocks, Concurrent}
   alias SdmapSdk.Element
-  alias SdmapUml.{Aspects, Choices, Frames, Mermaid, Sequence, Signature}
+  alias SdmapUml.{Aspects, Choices, Frames, Mermaid, Names, Sequence, Signature}
 
   # Up to this many lines, what a method does is drawn at each of its calls.
   @repeated 5
@@ -592,7 +592,8 @@ defmodule SdmapCli.Diagram.Abstract do
   # id.
   defp shown_lifeline(state, %{shown: element} = step) do
     map = Map.get(step, :map)
-    lifeline(state, {:element, map, element.id}, element.name, map)
+    names = if contract?(element), do: [element.name], else: Names.of_class(element)
+    lifeline(state, {:element, map, element.id}, names, map)
   end
 
   # A contract's lifeline: its name and technology, or for a request
@@ -650,10 +651,15 @@ defmodule SdmapCli.Diagram.Abstract do
          %{
            state
            | ids: Map.put(state.ids, key, id),
-             lifelines: [{id, key, name, map} | state.lifelines]
+             lifelines: [{id, key, List.wrap(name), map} | state.lifelines]
          }}
     end
   end
+
+  # Of the lifelines of one map, classes of the same name get as much of
+  # their whole name as tells them apart.
+  defp told_apart(lifelines),
+    do: Names.apart(lifelines, &elem(&1, 2), &put_elem(&1, 2, [&2]))
 
   # The caller, the lifelines of each map in a box named after it, in the
   # order they take part, then what lies outside the maps; with one map,
@@ -663,7 +669,7 @@ defmodule SdmapCli.Diagram.Abstract do
     {outside, inside} = Enum.split_with(lifelines, fn {_, _, _, map} -> is_nil(map) end)
 
     if Enum.all?(inside, fn {_, _, _, map} -> map == home end) do
-      Enum.map(lifelines, &participant/1)
+      lifelines |> told_apart() |> Enum.map(&participant/1)
     else
       first =
         inside
@@ -675,7 +681,8 @@ defmodule SdmapCli.Diagram.Abstract do
         |> Enum.group_by(&elem(&1, 3))
         |> Enum.sort_by(fn {map, _} -> first[map] end)
         |> Enum.flat_map(fn {map, lifelines} ->
-          ["  box map #{label(map)}" | Enum.map(lifelines, &participant/1)] ++ ["  end"]
+          ["  box map #{label(map)}" | Enum.map(told_apart(lifelines), &participant/1)] ++
+            ["  end"]
         end)
 
       {caller, outside} = Enum.split_with(outside, fn {_, key, _, _} -> key == :caller end)
@@ -683,7 +690,7 @@ defmodule SdmapCli.Diagram.Abstract do
     end
   end
 
-  defp participant({id, key, name, _map}) do
+  defp participant({id, key, [name | _], _map}) do
     kind = if key == :caller, do: "actor", else: "participant"
     "  #{kind} #{id} as #{label(name)}"
   end

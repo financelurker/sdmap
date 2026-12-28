@@ -486,6 +486,17 @@ defmodule SdmapUml.StructureTest do
            ]
   end
 
+  test "Mermaid text tells classes of the same name apart by their package" do
+    use = class("a.Use", "class", [field("x", "b.Tax"), field("y", "c.Tax"), field("z", "c.Fee")])
+    elements = [use | for(k <- ~w(b.Tax c.Tax c.Fee), do: class(k, "class", []))]
+    s = Structure.of(use, Structure.resolver(elements, []))
+
+    names =
+      for [_, name] <- Regex.scan(~r/class s\d+\["([^"]+)"\]/, Mermaid.structure(s)), do: name
+
+    assert Enum.sort(names) == ["Fee", "Use", "b.Tax", "c.Tax"]
+  end
+
   test "at most #{Structure.max_nodes()} boxes; what they refer to is counted" do
     chain =
       for i <- 0..(Structure.max_nodes() + 9) do
