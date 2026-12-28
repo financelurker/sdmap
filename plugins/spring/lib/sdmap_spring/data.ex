@@ -903,7 +903,7 @@ defmodule SdmapSpring.Data do
 
     case Enum.reduce(found, &merge_attrs(&2, &1)) do
       {type, method, table, attrs} when is_map(attrs) ->
-        {type, method, table, with_runs(attrs, found, method)}
+        {type, method, table, EveryWay.put_runs(attrs, Enum.map(found, &elem(&1, 3)), method)}
 
       other ->
         other
@@ -930,35 +930,6 @@ defmodule SdmapSpring.Data do
   end
 
   defp without_objects(access), do: access
-
-  defp with_runs(attrs, found, method) do
-    attrs = Map.delete(attrs, "runs")
-    if possible?(attrs, found, method), do: Map.put(attrs, "runs", "possible"), else: attrs
-  end
-
-  # A link says one thing of all its places: that they may run, if this
-  # holds for one of them where no other access surely happens. Of accesses
-  # that tell no object, one that surely happens on every way is enough. An
-  # access with only some of its texts is possible unless the joined choices say
-  # that each text at the call leads to it.
-  defp possible?(attrs, found, method) do
-    {chosen, others} = Enum.split_with(found, &is_map_key(elem(&1, 3), "choices"))
-    open = for %{"node" => node} <- attrs["choices"] || [], do: node
-    nodes = Enum.flat_map(chosen, &elem(&1, 3)["nodes"])
-
-    {possible, sure} =
-      others
-      |> Enum.map(fn {_, _, _, attrs} -> {attrs["runs"], attrs["nodes"] || [nil]} end)
-      |> Kernel.++([{"possible", open}, {nil, Enum.reject(nodes, &(&1 in open))}])
-      |> Enum.split_with(&match?({"possible", _}, &1))
-
-    places = fn found -> for {_, nodes} <- found, node <- nodes, into: MapSet.new(), do: node end
-    sure = places.(sure)
-
-    not MapSet.subset?(places.(possible), sure) and
-      (Enum.any?(found, fn {_, _, _, attrs} -> is_map_key(attrs, "operations") end) or
-         not passes?(method, MapSet.to_list(sure)))
-  end
 
   defp access_key({type, method, table, attrs}) when is_map(attrs), do: {type, method.id, table}
   defp access_key({:requests, method, routine, kind, _places}), do: {method.id, routine, kind}

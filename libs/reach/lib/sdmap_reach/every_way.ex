@@ -14,6 +14,8 @@ defmodule SdmapReach.EveryWay do
   does a lambda or method reference count, which may not run where it is made.
   """
 
+  alias SdmapSdk.Element
+
   @quiet ~w(initial merge return final)
 
   @doc """
@@ -43,6 +45,45 @@ defmodule SdmapReach.EveryWay do
   end
 
   def passes?(_flow, _nodes), do: false
+
+  @doc """
+  The attributes `joined` of a link that stands for the `found` ones, those of
+  links of one `method` (`SdmapSdk.Link.join_places/2`), with what they say of
+  its `runs`.
+
+  A link says one thing of all its places: that they may run, if this holds
+  for one of them where no other one surely happens. Of links that tell no
+  object (`operations`), one that surely happens on every way is enough. One
+  with only some of its texts is possible unless the joined choices say that
+  each text at the call leads to it.
+  """
+  @spec put_runs(map(), [map()], Element.t()) :: map()
+  def put_runs(joined, found, method) do
+    attributes = Map.delete(joined, "runs")
+
+    if possible?(joined, found, method),
+      do: Map.put(attributes, "runs", "possible"),
+      else: attributes
+  end
+
+  defp possible?(joined, found, method) do
+    {chosen, others} = Enum.split_with(found, &is_map_key(&1, "choices"))
+    open = for %{"node" => node} <- joined["choices"] || [], do: node
+    nodes = Enum.flat_map(chosen, & &1["nodes"])
+
+    {possible, sure} =
+      others
+      |> Enum.map(&{&1["runs"], &1["nodes"] || [nil]})
+      |> Kernel.++([{"possible", open}, {nil, Enum.reject(nodes, &(&1 in open))}])
+      |> Enum.split_with(&match?({"possible", _}, &1))
+
+    places = fn found -> for {_, nodes} <- found, node <- nodes, into: MapSet.new(), do: node end
+    sure = places.(sure)
+
+    not MapSet.subset?(places.(possible), sure) and
+      (Enum.any?(found, &is_map_key(&1, "operations")) or
+         not passes?(method.attributes["control_flow"], MapSet.to_list(sure)))
+  end
 
   defp reach([], _next, seen), do: seen
 
