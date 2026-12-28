@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hits of the search that have the same name are told apart: by their class,
+  with its package if that does not suffice, or by the artifact they are in.
+  The lists of the panel tell nested classes without a name and artifacts of
+  the same name apart in the same way.
 - The search shows all hits, with their number, in portions as one scrolls.
   Before, it stopped at 30 and did not say so.
 - Methods of the same name in a list of the panel, or in a chain of calls, show

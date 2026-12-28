@@ -261,5 +261,5 @@
     return { list: list, show: show };
   }
 
-  window.SDMAP_LIST = { create: create, naming: naming, scrolled: scrolled, short: short };
+  window.SDMAP_LIST = { bare: bare, create: create, naming: naming, scrolled: scrolled, short: short };
 })();

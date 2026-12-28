@@ -165,6 +165,7 @@ test("the search shows all hits, with their number, in portions", async ({ page 
   await page.evaluate(() => {
     const index = SDMAP_UML.searchIndex(), one = index.entries.findIndex((e) => e[1] === "component");
     for (let i = 0; i < 250; i++) index.entries.push(["zz" + i, ...index.entries[one].slice(1)]);
+    SDMAP_UML.search(index);
   });
   await page.locator("#uml-search").fill("zz2");
   await expect(page.locator("#uml-results .count")).toHaveText("61 hits");
@@ -180,6 +181,29 @@ test("the search shows all hits, with their number, in portions", async ({ page 
   await page.locator("#uml-results li").last().press("Enter");
   await expect(page.locator("#uml-results")).toBeHidden();
   await expect(page.locator("#uml-panel h2")).toBeVisible();
+});
+
+test("a hit of the search shows its class where several have its name", async ({ page }) => {
+  test.skip(!fs.existsSync(path.join(mapsDir, "sample-app", "index.html")), "no sample-app map");
+  await page.goto("file://" + path.join(mapsDir, "sample-app", "index.html"));
+  await page.evaluate(() => SDMAP_UML.loadSearch());
+  await page.waitForFunction(() => SDMAP_UML.searchIndex() !== null);
+  await page.evaluate(() => {
+    const index = SDMAP_UML.searchIndex(), [one, two] = [index.paths.length, index.paths.length + 1];
+    index.paths.push(["one", "box"], ["two", "box"], ["one"], ["two"]);
+    Object.assign(index.roots, { one: "shop 1.0", two: "shop 2.0" });
+    index.entries.push(
+      ["zzPay(id)", "function", "shop.Order#zzPay(I)V", one, 1], ["zzPay(name)", "function", "shop.Cart#zzPay(S)V", one, 1],
+      ["zzSum()", "function", "shop.a.Tax#zzSum()V", one, 1], ["zzSum()", "function", "shop.b.Tax#zzSum()V", one, 1],
+      ["zzOnly()", "function", "shop.Cart#zzOnly()V", one, 1], ["zz9", "unit", "shop.Cart$zz9", one, 0], ["zz9", "unit", "shop.Order$zz9", one, 0],
+      ["zzFile", "resource_file", "conf/zzFile", one, 0], ["zzFile", "resource_file", "conf/zzFile", two, 0],
+      ["zzShop", "artifact", "artifact", one + 2, 0], ["zzShop", "artifact", "artifact", two + 2, 0]);
+    SDMAP_UML.search(index);
+  });
+  await page.locator("#uml-search").fill("zz");
+  expect(await texts(page, "#uml-results li")).toEqual([
+    "Order.zzPay(id) function", "Cart.zzPay(name) function", "shop.a.Tax.zzSum() function", "shop.b.Tax.zzSum() function", "zzOnly() function",
+    "Cart$zz9 unit", "Order$zz9 unit", "shop 1.0: conf/zzFile resource_file", "shop 2.0: conf/zzFile resource_file", "shop 1.0 artifact", "shop 2.0 artifact"]);
 });
 
 test("in a page, the filter finds the links of the element selected", async ({ page }) => {

@@ -106,7 +106,7 @@
   window.SDMAP_UML = {
     map: function (d) { data = d; flowFiles = null; elementFlows = {}; if (!started) start(); },
     diagram: function (h, d) { if (loading[h]) received(h, d); },
-    search: function (index) { searchIndex = index; searchLoaded(); },
+    search: function (index) { searchIndex = index; groupByLabel(); searchLoaded(); },
     flows: function (h, d, t) {
       var keys = Object.keys(t || {}).filter(function (k) { return !structures[k]; });
       layOut(h, keys.map(function (k) { return t[k]; }), function (laid) {
@@ -2654,13 +2654,18 @@
   }
 
   // The names of an element ([number, label]) from its label to its whole
-  // name: a member's with its class, short and whole, a class's its key.
+  // name: a member's with its class, short and whole, another's its key; the
+  // last says as well which root has it.
   function namesOf(r) {
     var e = has(r[0]) ? searchIndex.entries[r[0]] : null, of = classOf(r[0]), short = window.SDMAP_LIST.short;
     if (!e) return [r[1]];
-    if (of === e[1]) return short(e[2]) === r[1] ? [r[1], e[2]] : [r[1]];
+    var path = searchIndex.paths[e[3]], root = searchIndex.roots[path[0]];
+    if (path.length === 1 && !e[4]) return [r[1], root];
     var dot = /[^\w$.]/.test(of) ? "#" : ".";
-    return [r[1], short(of) + dot + r[1], of + dot + r[1]];
+    // A nested class without a name of its own is only a number.
+    var named = short(e[2]).endsWith(r[1]) ? short(e[2]) : e[2];
+    var names = of === e[1] ? [r[1], named, e[2]] : [r[1], short(of) + dot + r[1], of + dot + r[1]];
+    return names.concat(root + ": " + names[2]);
   }
 
   // An element named in a data flow ([number, label]): a link to it with
@@ -6271,7 +6276,7 @@
     // that contain it, then keys that contain it; each in index order.
     var ranks = [[], [], [], []];
     var entries = searchIndex.entries;
-    var unlisted = searchIndex.unlistedSet || (searchIndex.unlistedSet = new Set(searchIndex.unlisted || []));
+    var unlisted = searchIndex.unlistedSet;
     for (var i = 0; i < entries.length; i++) {
       if (unlisted.has(i)) continue;
       var s = entries[i];
@@ -6288,11 +6293,32 @@
     searchResults.scrollTop = 0;
   }
 
+  // The elements that the search lists, by their type and label. Made once
+  // for all searches, so that no key waits for it.
+  function groupByLabel() {
+    var unlisted = searchIndex.unlistedSet = new Set(searchIndex.unlisted), same = searchIndex.same = new Map();
+    searchIndex.entries.forEach(function (e, i) {
+      if (unlisted.has(i)) return;
+      var key = labelKey(e), group = same.get(key);
+      if (group) group.push(i); else same.set(key, [i]);
+    });
+  }
+
+  // What a hit is called among those of its type and label (see
+  // SDMAP_LIST.naming).
+  function hitName(n) {
+    var same = searchIndex.same, key = labelKey(searchIndex.entries[n]);
+    if (Array.isArray(same.get(key))) same.set(key, window.SDMAP_LIST.naming(same.get(key), entryNames));
+    return same.get(key)(n);
+  }
+
+  function labelKey(e) { return e[1] + " " + window.SDMAP_LIST.bare(e[0]); }
+
   function hitItem(n) {
-    var li = document.createElement("li"), s = searchIndex.entries[n];
+    var li = document.createElement("li");
     li.tabIndex = 0;
     li.dataset.hit = n;
-    li.innerHTML = escapeHtml(s[0]) + ' <span class="type">' + escapeHtml(s[1]) + "</span>";
+    li.innerHTML = escapeHtml(hitName(n)) + ' <span class="type">' + escapeHtml(searchIndex.entries[n][1]) + "</span>";
     return li;
   }
 
