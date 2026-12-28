@@ -10,8 +10,9 @@ Software Documentation Map plugins `spring` (`schema.sql`) and `flyway`
 (migrations). It finds tables with their columns, primary keys and
 references, and stored functions and procedures with the tables their
 bodies read and write, and the tables a query reads and writes
-(`INSERT`, `UPDATE`, `DELETE`, `MERGE` and `TRUNCATE` write). It never
-executes SQL.
+(`INSERT`, `UPDATE`, `DELETE`, `MERGE` and `TRUNCATE` write).
+`SdmapSql.Tables` finds the tables of the map that these names stand for. It
+never executes SQL.
 
 The input is untrusted: the reader never raises, and a statement it does
 not understand is skipped.
