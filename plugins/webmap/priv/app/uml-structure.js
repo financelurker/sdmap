@@ -1288,7 +1288,44 @@
 
   start();
 
-  // The structure of a diagram as a build writes it (`item`, see
+  // A diagram [title, root] as a build writes it (see SdmapWebmap.Structures)
+  // as `whole` takes it, [title, more, boxes]: breadth first from its root by
+  // the classes that each class refers to (`refs`), at most `max` boxes, as
+  // SdmapUml.Structure.of has them. `more` are those that these refer to but
+  // that are left out.
+  function found(item, refs, max) {
+    var root = item[1], own = typeof root !== "number";
+    var boxes = [root], seen = {}, left = {}, more = 0;
+    var visit = function (n) {
+      if (seen[n] || left[n]) return;
+      if (boxes.length < max) { seen[n] = true; boxes.push(n); }
+      else { left[n] = true; more++; }
+    };
+    if (own) root[4].forEach(function (l) { visit(l[0]); });
+    else { seen[root] = true; refs[root].forEach(visit); }
+    for (var i = 1; i < boxes.length; i++) refs[boxes[i]].forEach(visit);
+    return [item[0], more, boxes];
+  }
+
+  // Where classes are used: a function that gives for a class the entries of
+  // `used` (see SdmapWebmap.Structures) that lead to it by `refs`, in their
+  // order. It goes back from the class, by those that refer to each one.
+  function users(refs, used) {
+    var from = refs.map(function () { return []; }), by = refs.map(function () { return []; });
+    refs.forEach(function (to, n) { to.forEach(function (t) { from[t].push(n); }); });
+    used.forEach(function (u, i) { u[2].forEach(function (t) { by[t].push(i); }); });
+    return function (n) {
+      var queue = [n], seen = {}, hit = {}, at = [];
+      seen[n] = true;
+      for (var i = 0; i < queue.length; i++) {
+        by[queue[i]].forEach(function (u) { if (!hit[u]) { hit[u] = true; at.push(u); } });
+        from[queue[i]].forEach(function (f) { if (!seen[f]) { seen[f] = true; queue.push(f); } });
+      }
+      return at.sort(function (a, b) { return a - b; }).map(function (u) { return used[u]; });
+    };
+  }
+
+  // The structure of a diagram (`item`, see `found` and
   // SdmapWebmap.Structures), with its classes by their numbers: each box
   // with the lines to boxes in it, unless the diagram names its lines.
   // With `most`, only so many classes: those nearest to the root, as they
@@ -1345,6 +1382,8 @@
   }
 
   window.SDMAP_STRUCTURES = {
+    found: found,
+    users: users,
     whole: whole,
     lay: function (list, done) {
       var w = { list: list, done: done };

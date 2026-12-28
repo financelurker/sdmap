@@ -329,7 +329,8 @@ its tables with their columns, types and primary keys.
   first and the entries that store it (see
   [`libs/lifecycle`](../../libs/lifecycle/README.md)). A class lists the
   messages and methods whose
-  data structure it is used in. These come from a file of the element's
+  data structure it is used in, which the page finds itself (`uml/used.js`).
+  The rest comes from a file of the element's
   own (`uml/e/<number>.js`), loaded when it is selected, which also holds
   the element, so that the panel shows it even where its diagram is not
   loaded.
@@ -435,8 +436,10 @@ follows these rules:
 | `uml/f/<id>.js` | The activities of the behaviours of one bean and of the helpers they reach, loaded when one of them is drawn |
 | `uml/c/<id>.js` | The activities of the methods of one class that is no bean and that the behaviours reach, loaded when one of them is drawn |
 | `uml/search.js` | The search index, loaded on first search; also names the ends of links |
-| `uml/s/<n>.js` | 256 data structures and data models each, loaded when one of them is drawn: the numbers of their classes |
+| `uml/s/<n>.js` | 256 data structures and data models each, loaded when one of them is drawn: the first box of a data structure, and for a data model the numbers of all its tables and classes |
 | `uml/k/<n>.js` | 256 of the classes and tables in them each, every one written once |
+| `uml/refs.js` | Which classes each class refers to, loaded with the first data structure: the page finds the classes of a data structure from them |
+| `uml/used.js` | The methods and data types that show classes, loaded when the panel first shows where a class is used |
 | `assets/uml-lod.js`, `assets/uml-draw.js`, `assets/uml-structure.js`, `assets/uml-list.js`, `assets/uml.js`, `assets/map.css` | The page's scripts and style: what shows at which zoom, the pieces it is drawn of, the layout of class diagrams, the lists of the panel, the diagrams |
 
 Data files are scripts rather than JSON, because browsers do not let pages

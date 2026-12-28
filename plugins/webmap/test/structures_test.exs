@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
 defmodule SdmapWebmap.StructuresTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
@@ -47,11 +49,17 @@ defmodule SdmapWebmap.StructuresTest do
 
   defp env(elements, links) do
     resolve = Structure.resolver(elements, links)
-    parts = for %{type: "unit"} = e <- elements, into: %{}, do: {e.id, Structure.part(e, resolve)}
+
+    parts =
+      for %{type: t} = e when t in ["unit", "data_type"] <- elements,
+          into: %{},
+          do: {e.id, Structure.part(e, resolve)}
+
     resolve = Structure.with_parts(resolve, parts)
 
     %{
       resolve: resolve,
+      refs: Structures.refs(parts),
       data_models: %{DataModel.index(elements, links) | resolve: resolve},
       by_id: Map.new(elements, &{&1.id, &1}),
       numbers: elements |> Enum.with_index() |> Map.new(fn {e, i} -> {e.id, i} end)
@@ -70,12 +78,33 @@ defmodule SdmapWebmap.StructuresTest do
 
   defp written(keys, env) do
     diagrams = Enum.map(keys, &Structures.diagram(&1, env))
-    files = Structures.files(diagrams, env, fn list, fun -> Enum.map(list, &fun.(&1, env)) end)
+    used = keys |> Enum.zip(diagrams) |> Structures.used(env)
+    map = fn list, fun -> Enum.map(list, &fun.(&1, env)) end
+    {files, _numbers} = Structures.files(diagrams, used, env, map)
     {items(files, "structures"), items(files, "classes"), files}
   end
 
+  # The boxes of a diagram, as `SDMAP_STRUCTURES.found` finds them.
+  defp found([_title, root], files) do
+    {_, _, [refs, _most]} = List.keyfind(files, "uml/refs.js", 0)
+
+    to = fn
+      n when is_integer(n) -> Enum.at(refs, n)
+      [_, _, _, _, lines] -> Enum.map(lines, &hd/1)
+    end
+
+    found([root], [root], to)
+  end
+
+  defp found([], boxes, _to), do: boxes
+
+  defp found([box | queue], boxes, to) do
+    new = Enum.uniq(to.(box)) -- boxes
+    found(queue ++ new, boxes ++ new, to)
+  end
+
   # The names of the boxes and the lines [from, to, member] of a diagram.
-  defp drawn([_title, _more, boxes], classes) do
+  defp drawn(boxes, classes) do
     at = boxes |> Enum.with_index() |> Map.new()
     boxes = Enum.map(boxes, &if(is_integer(&1), do: classes[&1], else: &1))
 
@@ -102,7 +131,7 @@ defmodule SdmapWebmap.StructuresTest do
       m = method("m", parameters)
       env = env([m | classes], [])
       keys = ["method:" <> m.id | names]
-      {structures, pool, _files} = written(keys, env)
+      {structures, pool, files} = written(keys, env)
 
       for {key, n} <- Enum.with_index(keys, 1) do
         s = Structure.of(if(key in names, do: env.resolve.({:key, key}), else: m), env.resolve)
@@ -116,7 +145,8 @@ defmodule SdmapWebmap.StructuresTest do
              node.members |> Enum.find(&(&1.name == e.role)) |> Structure.member_text()}
           end
 
-        assert drawn(structures[n], pool) == {Enum.map(s.nodes, & &1.name), lines}
+        assert structures[n] |> found(files) |> drawn(pool) ==
+                 {Enum.map(s.nodes, & &1.name), lines}
       end
 
       assert pool |> Map.values() |> Enum.map(&Enum.at(&1, 1)) |> Enum.sort() == names
@@ -164,9 +194,108 @@ defmodule SdmapWebmap.StructuresTest do
     env = env([class("C", []) | methods], [])
     {structures, pool, files} = written(Enum.map(methods, &("method:" <> &1.id)), env)
 
-    assert Enum.map(files, &elem(&1, 0)) == ["uml/k/0.js", "uml/s/0.js", "uml/s/1.js"]
+    assert Enum.map(files, &elem(&1, 0)) ==
+             ["uml/k/0.js", "uml/s/0.js", "uml/s/1.js", "uml/refs.js", "uml/used.js"]
+
     assert map_size(pool) == 1
     assert for(i <- 1..300, do: hd(structures[i])) == Enum.map(methods, & &1.name)
-    assert Structures.files([], env, fn [], _ -> [] end) == []
+    assert Structures.files([], Structures.used([], env), env, fn [], _ -> [] end) == {[], %{}}
+  end
+
+  test "what is written for a method does not grow with the classes it leads to" do
+    count = fn n ->
+      # Each class leads to all behind it.
+      classes = for i <- 1..n, do: class("C#{i}", [{"next", "C#{i + 1}"}, {"far", "C#{i + 7}"}])
+      methods = for i <- 1..n, do: method("m#{i}", ["C#{i}"])
+      env = env(classes ++ methods, [])
+      keys = Enum.map(methods, &("method:" <> &1.id))
+
+      modules = [Structures, Structure, SdmapReach.Origins]
+      calls = SdmapTest.CallCount.total(modules, fn -> written(keys, env) end)
+      {_, _, files} = written(keys, env)
+
+      {calls,
+       files |> Enum.map(&Tuple.to_list/1) |> JSON.encode_to_iodata!() |> IO.iodata_length()}
+    end
+
+    [{calls, size}, {calls2, size2}] = Enum.map([200, 400], count)
+    assert calls2 < 2.2 * calls
+    assert size2 < 2.3 * size
+  end
+
+  # The browser tests check that the page finds the same from what is written.
+  test "the golden file has the boxes of structures and where classes are used" do
+    fields = %{
+      "A" => ~w(B C),
+      "B" => ~w(D A B),
+      "C" => ~w(D E D),
+      "D" => [],
+      "E" => ["A"],
+      "F" => ~w(G D),
+      "G" => ["F"],
+      "H" => []
+    }
+
+    classes = for {n, to} <- fields, do: class(n, Enum.with_index(to, &{"f#{&2}", &1}))
+
+    message = fn name, fields ->
+      %{
+        element("data_type", "grpc " <> name, %{
+          "grpc" => %{"kind" => "message", "fields" => fields}
+        })
+        | layers: ["grpc"]
+      }
+    end
+
+    messages = [message.("M", [%{"name" => "n", "type" => "N", "ref" => "N"}]), message.("N", [])]
+    methods = [method("m1", ~w(C int)), method("m2", ~w(G B)), method("m3", ["int"])]
+    env = env(messages ++ classes ++ methods, [])
+    keys = ["method:id m1", "method:id m2", "A", "F", "H"]
+    {structures, pool, files} = written(keys, env)
+    {_, _, [refs, max]} = List.keyfind(files, "uml/refs.js", 0)
+    {_, _, [used]} = List.keyfind(files, "uml/used.js", 0)
+    diagrams = for n <- 1..length(keys), do: structures[n]
+    name = fn n -> pool |> Map.fetch!(n) |> Enum.at(1) end
+
+    expected =
+      for {key, n} <- Enum.with_index(keys, 1) do
+        element = env.by_id[String.replace_prefix(key, "method:", "")] || env.by_id["id " <> key]
+        [structures[n] | element |> Structure.of(env.resolve) |> Map.fetch!(:nodes) |> tl()]
+      end
+
+    shown_in =
+      for {n, _} <- Enum.sort(pool), into: %{} do
+        users =
+          for u <- messages ++ methods,
+              s = Structure.of(u, env.resolve),
+              Enum.any?(tl(s.nodes), &(&1.name == name.(n))),
+              do: u.name
+
+        {"#{n}", users}
+      end
+
+    boxes = for [_ | nodes] <- expected, do: Enum.map(nodes, & &1.name)
+
+    golden = %{
+      "refs" => refs,
+      "max" => max,
+      "used" => used,
+      "names" => Map.new(pool, fn {n, [_, name | _]} -> {"#{n}", name} end),
+      "diagrams" => diagrams,
+      "boxes" => boxes,
+      "shown_in" => shown_in
+    }
+
+    path = Path.join(__DIR__, "browser/golden/found.json")
+    if System.get_env("SDMAP_UPDATE_GOLDEN") == "1", do: File.write!(path, json(golden))
+    assert path |> File.read!() |> JSON.decode!() == golden |> JSON.encode!() |> JSON.decode!()
+  end
+
+  defp json(map) do
+    lines =
+      for {k, v} <- Enum.sort(map),
+          do: "  #{JSON.encode!(k)}: #{SdmapSpec.CanonicalJson.encode!(v)}"
+
+    "{\n" <> Enum.join(lines, ",\n") <> "\n}\n"
   end
 end
