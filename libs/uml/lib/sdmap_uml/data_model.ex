@@ -35,6 +35,10 @@ defmodule SdmapUml.DataModel do
   field (a computed property is in the chain of each field it reads), for
   the page to highlight together.
 
+  Each side has at most as many boxes as a class diagram
+  (`SdmapUml.Structure.max_nodes/0`), those nearest to the table first;
+  `omitted` counts the others that these refer to.
+
   The result is a pure function of the elements and links. Viewers lay it
   out, the tables left of the classes.
   """
@@ -44,7 +48,6 @@ defmodule SdmapUml.DataModel do
   alias SdmapUml.{Build, Structure}
   alias SdmapUml.Structure.Node
 
-  @max_tables 30
   @start "«start»"
 
   @typedoc "How nodes and a relationship meet: it starts at them (`:from`) or leads to them (`:to`)."
@@ -63,6 +66,7 @@ defmodule SdmapUml.DataModel do
           map_fields: %{String.t() => [map()]},
           map_links: %{String.t() => [{String.t(), [map()]}]},
           derived: %{String.t() => [{String.t(), [map()]}]},
+          methods: %{String.t() => [Element.t()]},
           resolve: Structure.resolver()
         }
 
@@ -97,9 +101,19 @@ defmodule SdmapUml.DataModel do
       mapped_by: maps |> Enum.group_by(& &1.to, & &1.from),
       map_fields: Map.new(maps, &{&1.from, List.wrap(&1.attributes["fields"])}),
       map_links: Enum.group_by(maps, & &1.from, &{&1.to, List.wrap(&1.attributes["fields"])}),
+      methods: methods(elements, derives),
       derived: Enum.group_by(derives, & &1.to, &{&1.from, List.wrap(&1.attributes["fields"])}),
       resolve: Structure.resolver(elements, links)
     })
+  end
+
+  # The methods of each projection, by key.
+  defp methods(elements, derives) do
+    projections = MapSet.new(derives, & &1.from)
+
+    for(%{type: "function", parent: p} = e <- elements, MapSet.member?(projections, p), do: e)
+    |> Enum.sort_by(& &1.key)
+    |> Enum.group_by(& &1.parent)
   end
 
   # The tables by each end of their address after a dot, such as `orders` of
@@ -205,6 +219,7 @@ defmodule SdmapUml.DataModel do
       left
       | nodes: nodes,
         edges: left.edges ++ right.edges,
+        omitted: left.omitted + right.omitted,
         sides: {length(left.nodes), if(graph?(table), do: :graph, else: :tables)},
         maps: maps(left.nodes, right.nodes, index),
         chains: chains(nodes, index)
@@ -254,19 +269,21 @@ defmodule SdmapUml.DataModel do
     chain_of = for {c, i} <- Enum.with_index(joined), p <- c, into: %{}, do: {p, i}
 
     # A source in no chain yet starts one of its own.
-    {joined, chain_of} =
-      Enum.reduce(computed, {joined, chain_of}, fn {:computed, [_own, source]}, {js, co} ->
-        if Map.has_key?(co, source),
-          do: {js, co},
-          else: {js ++ [[source]], Map.put(co, source, length(js))}
-      end)
+    alone =
+      for({:computed, [_own, source]} <- computed, not is_map_key(chain_of, source), do: source)
+      |> Enum.uniq()
+
+    chain_of =
+      for {source, i} <- Enum.with_index(alone, length(joined)),
+          into: chain_of,
+          do: {source, i}
 
     extra =
       Enum.group_by(computed, fn {:computed, [_, source]} -> chain_of[source] end, fn
         {:computed, [own, _]} -> own
       end)
 
-    joined
+    (joined ++ Enum.map(alone, &[&1]))
     |> Enum.with_index()
     |> Enum.map(fn {c, i} -> Enum.sort(Enum.uniq(c ++ Map.get(extra, i, []))) end)
     |> Enum.filter(&(length(&1) > 1))
@@ -345,7 +362,7 @@ defmodule SdmapUml.DataModel do
 
   defp reach_points([p | rest], graph, seen) do
     new = graph |> Map.get(p, []) |> Enum.reject(&MapSet.member?(seen, &1))
-    reach_points(rest ++ new, graph, Enum.into(new, seen))
+    reach_points(new ++ rest, graph, Enum.into(new, seen))
   end
 
   # The tables, breadth first through foreign keys both ways.
@@ -355,7 +372,7 @@ defmodule SdmapUml.DataModel do
         Enum.map(Map.get(index.referred_by, id, []), &{&1, &1})
     end
 
-    {order, links} = reach([root.id], MapSet.new([root.id]), [root.id], [], refs)
+    {order, links, omitted} = reach(root.id, refs)
     fks = Map.new(order, &{&1, fk_columns(&1, index)})
 
     nodes =
@@ -392,7 +409,7 @@ defmodule SdmapUml.DataModel do
         }
       end
 
-    %Structure{root: root.id, nodes: nodes, edges: edges}
+    %Structure{root: root.id, nodes: nodes, edges: edges, omitted: omitted}
   end
 
   # The kinds of nodes and relationships, breadth first. Edges point from
@@ -400,7 +417,7 @@ defmodule SdmapUml.DataModel do
   # is a line without a head, so its label marks it until it is laid out.
   defp graph(root, index) do
     meets = &Map.get(index.halves, &1, [])
-    {order, _links} = reach([root.id], MapSet.new([root.id]), [root.id], [], meets)
+    {order, _links, omitted} = reach(root.id, meets)
     rank = order |> Enum.with_index() |> Map.new()
 
     nodes =
@@ -435,7 +452,7 @@ defmodule SdmapUml.DataModel do
         }
       end
 
-    %Structure{root: root.id, nodes: nodes, edges: edges}
+    %Structure{root: root.id, nodes: nodes, edges: edges, omitted: omitted}
   end
 
   # A column as an attribute: its type, marked `{PK}` and `{FK}`.
@@ -455,25 +472,34 @@ defmodule SdmapUml.DataModel do
     %{name: name, type: type, visibility: nil, result: false}
   end
 
-  # `refs` gives what a table refers to and is referred to by, each with
-  # what to say about the link.
-  defp reach([], _seen, order, links, _refs), do: {Enum.reverse(order), Enum.reverse(links)}
+  # The tables that `root` leads to, breadth first, the way to each, and how many
+  # are left out. `refs` gives what a table refers to and is referred to by,
+  # each with what to say about the link.
+  defp reach(root, refs), do: reach([root], [], %{root => true}, {[root], [], 1, 0}, refs)
 
-  defp reach([id | queue], seen, order, links, refs) do
-    found =
+  # `later` are the tables to go on from after those of `now`, the last one first.
+  defp reach([], [], _seen, {order, links, _count, omitted}, _refs),
+    do: {Enum.reverse(order), Enum.reverse(links), omitted}
+
+  defp reach([], later, seen, found, refs), do: reach(Enum.reverse(later), [], seen, found, refs)
+
+  defp reach([id | now], later, seen, found, refs) do
+    others =
       refs.(id)
-      |> Enum.reject(fn {other, _} -> other == id end)
       |> Enum.uniq_by(&elem(&1, 0))
+      |> Enum.reject(fn {other, _} -> is_map_key(seen, other) end)
       |> Enum.sort()
 
-    {queue, seen, order, links} =
-      Enum.reduce(found, {queue, seen, order, links}, fn {other, holder}, {q, s, o, l} ->
-        if MapSet.member?(s, other) or length(o) >= @max_tables,
-          do: {q, s, o, l},
-          else: {q ++ [other], MapSet.put(s, other), [other | o], [{id, other, holder} | l]}
+    {later, found} =
+      Enum.reduce(others, {later, found}, fn {other, holder},
+                                             {later, {order, links, n, omitted}} ->
+        if n < Structure.max_nodes(),
+          do: {[other | later], {[other | order], [{id, other, holder} | links], n + 1, omitted}},
+          else: {later, {order, links, n, omitted + 1}}
       end)
 
-    reach(queue, seen, order, links, refs)
+    seen = for {other, _} <- others, into: seen, do: {other, true}
+    reach(now, later, seen, found, refs)
   end
 
   defp out_refs(id, index) do
@@ -578,11 +604,7 @@ defmodule SdmapUml.DataModel do
     accessors = for name <- ["get" <> cap, "is" <> cap, field], do: "#" <> name <> "()"
 
     returned =
-      index.by_id
-      |> Map.values()
-      |> Enum.filter(&(&1.type == "function" and &1.parent == p.id))
-      |> Enum.sort_by(& &1.key)
-      |> Enum.find_value(&accessor_type(&1, accessors))
+      index.methods |> Map.get(p.id, []) |> Enum.find_value(&accessor_type(&1, accessors))
 
     declared =
       Enum.find_value(p.attributes["fields"] || [], &(&1["name"] == field and &1["type"]))

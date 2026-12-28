@@ -301,13 +301,15 @@ its tables with their columns, types and primary keys.
   generalizations. A class that refers back up has a dashed edge right of
   the diagram, marked `↻`. It opens with the 60 classes nearest to the top; a
   click on "Show N more classes" below them shows all, and another one goes
-  back. At most 400 are in a diagram, with a note if there are more. In a sequence diagram the class diagram of a
-  called method stands in a frame "Data structure of …" under the
-  message and in a `ref` frame under its name; in an activity, in the
-  envelope of a gRPC message. Text still too small to read is a grey
-  bar. The page lays a class diagram out when it needs it, in a thread of
-  its own, so the camera moves on meanwhile; the same data always gives
-  the same picture.
+  back. At most 400 are in a diagram, with a note if there are more. The
+  data model of a table opens with its 30 nearest tables in the same
+  way. In a sequence diagram the class diagram of a called method stands
+  in a frame "Data structure of …" under the message and in a `ref`
+  frame under its name; in an activity, in the envelope of a gRPC
+  message. Text still too small to read is a grey bar. The page lays a
+  class diagram out when it needs it, in a thread of its own, so the
+  camera moves on meanwhile; the same data always gives the same
+  picture.
 - **Data flow:** a table, topic, call or message drawn in an activity is
   picked as a whole with a click, and so is a class in a data structure;
   a double click flies to its own box. The details panel then shows who
@@ -436,8 +438,8 @@ follows these rules:
 | `uml/f/<id>.js` | The activities of the behaviours of one bean and of the helpers they reach, loaded when one of them is drawn |
 | `uml/c/<id>.js` | The activities of the methods of one class that is no bean and that the behaviours reach, loaded when one of them is drawn |
 | `uml/search.js` | The search index, loaded on first search; also names the ends of links |
-| `uml/s/<n>.js` | 256 data structures and data models each, loaded when one of them is drawn: the first box of a data structure, and for a data model the numbers of all its tables and classes |
-| `uml/k/<n>.js` | 256 of the classes and tables in them each, every one written once |
+| `uml/s/<n>.js` | 128 data structures and data models each, loaded when one of them is drawn: the first box of a data structure, and for a data model the numbers of all its tables and classes |
+| `uml/k/<n>.js` | 128 of the classes and tables in them each, every one written once |
 | `uml/refs.js` | Which classes each class refers to, loaded with the first data structure: the page finds the classes of a data structure from them |
 | `uml/used.js` | The methods and data types that show classes, loaded when the panel first shows where a class is used |
 | `assets/uml-lod.js`, `assets/uml-draw.js`, `assets/uml-structure.js`, `assets/uml-list.js`, `assets/uml.js`, `assets/map.css` | The page's scripts and style: what shows at which zoom, the pieces it is drawn of, the layout of class diagrams, the lists of the panel, the diagrams |

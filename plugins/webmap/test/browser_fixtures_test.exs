@@ -1337,7 +1337,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   end
 
   # Clinic.open() calls Clinics.find(), whose result reaches 100 classes, each
-  # with the two after it.
+  # with the two after it, and reads the first of 70 tables, joined likewise.
   defp many_classes_map do
     artifact = Element.new("artifact", "app", "artifact", name: "clinic 1.0")
     package = Element.new("namespace", "app", "com.clinic", parent: artifact.id, layers: ["java"])
@@ -1370,11 +1370,21 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
     find = fixture_method(repository, "find()", "public", %{"returns" => "com.clinic.Part0"})
 
+    tables =
+      for i <- 0..69 do
+        table = shop_table(artifact, "table#{i}", [{"id", "bigint"}])
+        refs = for n <- [2 * i + 1, 2 * i + 2], n < 70, do: "table#{n}"
+        put_in(table.attributes["sql"]["references"], refs)
+      end
+
     links =
-      [Link.new("calls", open.id, find.id, %{"order" => 0})] ++
+      [
+        Link.new("calls", open.id, find.id, %{"order" => 0}),
+        Link.new("reads", find.id, hd(tables).id, %{"order" => 0})
+      ] ++
         for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
 
-    {[artifact, package, open, find] ++ classes ++ parts ++ beans, links}
+    {[artifact, package, open, find] ++ classes ++ parts ++ beans ++ tables, links}
   end
 
   # Customer, mapped to the table customers (proven), and estimated

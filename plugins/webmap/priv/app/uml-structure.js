@@ -1161,7 +1161,8 @@
           return [e.kind, [].concat.apply([], e.points), e.label && [e.label.text, e.label.x, e.label.y]];
         }),
         more: d.more,
-        hidden: d.hidden
+        hidden: d.hidden,
+        tables: d.tables
       };
       function first(a, b) {
         for (var i = 0; i < a.length && i < b.length; i++) if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1]) return a[i][0] - b[i][0] || a[i][1] - b[i][1];
@@ -1328,9 +1329,10 @@
   // The structure of a diagram (`item`, see `found` and
   // SdmapWebmap.Structures), with its classes by their numbers: each box
   // with the lines to boxes in it, unless the diagram names its lines.
-  // With `most`, only so many classes: those nearest to the root, as they
-  // come first, beside the tables of a data model and what is derived from
-  // these classes; `hidden` is how many it leaves out.
+  // With `most`, only so many classes, and TABLES tables of a data model:
+  // those nearest to the root, as they come first, and what is derived from
+  // these classes. `hidden` is how many boxes it leaves out, `tables` how many
+  // of them are tables.
   function whole(item, classes, most) {
     var at = {}, model = item[3];
     var boxes = item[2].map(function (b, i) {
@@ -1360,7 +1362,9 @@
       return [b[0], b[1], b[2], refs, b[3], to.filter(function (t) { return t[1] !== null; })];
     });
     if (!model) return d;
-    d.sides = model.sides;
+    var tables = place.slice(0, model.sides[0]).filter(function (p) { return p >= 0; }).length;
+    d.tables = model.sides[0] - tables;
+    d.sides = [tables, model.sides[1]];
     d.maps = model.maps.filter(function (m) { return shown(m[0]) && shown(m[1]); }).map(function (m) { return [place[m[0]], place[m[1]]]; });
     var chains = (model.chains || []).map(function (c) {
       return c.filter(function (p) { return shown(p[0]); }).map(function (p) { return [place[p[0]], p[1]]; });
@@ -1369,19 +1373,22 @@
     return d;
   }
 
+  var TABLES = 30;
+
   // The place of each box in a diagram of at most `most` classes, -1 for
-  // those left out: the tables, the first classes after them, and the
-  // projections derived from these.
+  // those left out: the first TABLES tables, the first classes after all
+  // tables, and the projections derived from these.
   function nearest(boxes, edges, tables, most) {
     var projection = function (i) { return i >= tables && boxes[i][0] === "projection"; };
     var left = most;
-    var shown = boxes.map(function (b, i) { return i < tables || !projection(i) && left-- > 0; });
+    var shown = boxes.map(function (b, i) { return i < tables ? i < TABLES : !projection(i) && left-- > 0; });
     edges.forEach(function (e) { if (projection(e[1]) && shown[e[0]]) shown[e[1]] = true; });
     var n = 0;
     return shown.map(function (s) { return s ? n++ : -1; });
   }
 
   window.SDMAP_STRUCTURES = {
+    TABLES: TABLES,
     found: found,
     users: users,
     whole: whole,

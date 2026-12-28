@@ -7,7 +7,7 @@ defmodule SdmapWebmap.Structures do
   with each class written once: the page puts a diagram together from the
   numbers of its classes (`SDMAP_STRUCTURES.whole` in `uml-structure.js`).
 
-    * `uml/s/<n>.js`: #{256} diagrams, each `[title, root]`: its title and its
+    * `uml/s/<n>.js`: #{128} diagrams, each `[title, root]`: its title and its
       first box, the number of a class or a box of its own. The page finds the
       other classes itself (`SDMAP_STRUCTURES.found`), so that what is written
       for a diagram does not grow with its classes. A table's data model names
@@ -15,7 +15,7 @@ defmodule SdmapWebmap.Structures do
       classes that it refers to were left out, its boxes, the root first and
       the nearest to it before the others, and `model` as
       `%{"edges", "sides", "maps", "chains"}`.
-    * `uml/k/<n>.js`: #{256} classes and tables, each a box.
+    * `uml/k/<n>.js`: #{128} classes and tables, each a box.
     * `uml/refs.js`: for each class the numbers of those it refers to, in
       order, and the most boxes of a diagram.
     * `uml/used.js`: what shows classes, for the page to find where one is
@@ -36,13 +36,13 @@ defmodule SdmapWebmap.Structures do
   highlights together.
 
   Diagrams and classes are numbered from 1; number `n` is the item `n` modulo
-  #{256} of the file `n` div #{256}.
+  #{128} of the file `n` div #{128}.
   """
 
   alias SdmapReach.Origins
   alias SdmapUml.{DataModel, Signature, Structure}
 
-  @per_file 256
+  @per_file 128
 
   @typedoc """
   What the diagrams read: the resolver with the parts of all classes, the

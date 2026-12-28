@@ -72,7 +72,7 @@ defmodule SdmapWebmap.StructuresTest do
         {item, i} <- Enum.with_index(items),
         item != 0,
         into: %{} do
-      {n * 256 + i, item}
+      {n * 128 + i, item}
     end
   end
 
@@ -189,8 +189,8 @@ defmodule SdmapWebmap.StructuresTest do
     assert ["orders", 0, [_, ["table", "customers", _, nil, []] | _], _] = structures[1]
   end
 
-  test "256 diagrams share a file, and no file is written without any" do
-    methods = for i <- 1..300, do: method("m#{i}", ["C"])
+  test "128 diagrams share a file, and no file is written without any" do
+    methods = for i <- 1..150, do: method("m#{i}", ["C"])
     env = env([class("C", []) | methods], [])
     {structures, pool, files} = written(Enum.map(methods, &("method:" <> &1.id)), env)
 
@@ -198,7 +198,7 @@ defmodule SdmapWebmap.StructuresTest do
              ["uml/k/0.js", "uml/s/0.js", "uml/s/1.js", "uml/refs.js", "uml/used.js"]
 
     assert map_size(pool) == 1
-    assert for(i <- 1..300, do: hd(structures[i])) == Enum.map(methods, & &1.name)
+    assert for(i <- 1..150, do: hd(structures[i])) == Enum.map(methods, & &1.name)
     assert Structures.files([], Structures.used([], env), env, fn [], _ -> [] end) == {[], %{}}
   end
 

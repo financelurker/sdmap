@@ -5,8 +5,11 @@ defmodule SdmapUml.DataModelTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
+  Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
   alias SdmapSdk.{Element, Link}
-  alias SdmapUml.DataModel
+  alias SdmapTest.CallCount
+  alias SdmapUml.{DataModel, Structure}
 
   defp table(name, columns, pk, references) do
     %Element{
@@ -371,6 +374,53 @@ defmodule SdmapUml.DataModelTest do
     index = DataModel.index(elements, links)
     assert DataModel.of("class a.Order", index) == nil
     assert DataModel.of("nothing", index) == nil
+  end
+
+  # Each table refers to the two after it.
+  defp tables(n) do
+    for i <- 0..(n - 1), do: table("t#{i}", ["id"], ["id"], ["t#{2 * i + 1}", "t#{2 * i + 2}"])
+  end
+
+  test "has all tables that a table leads to, the nearest first" do
+    model = DataModel.of("dataset t0", DataModel.index(tables(100), []))
+    assert length(model.nodes) == 100
+    assert Enum.take(model.nodes, 3) |> Enum.map(& &1.name) == ["t0", "t1", "t2"]
+    assert length(model.edges) == 99
+    assert {model.sides, model.omitted} == {{100, :tables}, 0}
+  end
+
+  test "has at most as many tables as a class diagram has classes, and counts the others" do
+    max = Structure.max_nodes()
+    model = DataModel.of("dataset t0", DataModel.index(tables(max + 7), []))
+    assert length(model.nodes) == max
+    assert model.omitted == 7
+  end
+
+  test "a data model twice as large takes at most about twice the work" do
+    count = fn n ->
+      # A class with a derived class with `n` methods and as many fields.
+      fields = for i <- 1..n, do: {"f#{i}", "java.lang.String"}
+      columns = for i <- 1..n, do: %{"field" => "f#{i}", "column" => "f#{i}"}
+      derived = for i <- 1..n, do: %{"field" => "p#{i}", "path" => "f#{i}", "expression" => true}
+
+      elements =
+        [
+          table("t0", Enum.map(fields, &elem(&1, 0)), ["f1"], ["t1", "t2"]),
+          class("a.T", "class", fields, %{"stored_as" => "entity"}),
+          class("a.V", "interface", [])
+        ] ++ tl(tables(n))
+
+      links = [
+        Link.new("maps", "class a.T", "dataset t0", %{"fields" => columns}),
+        Link.new("derives", "class a.V", "class a.T", %{"fields" => derived})
+      ]
+
+      index = DataModel.index(elements, links)
+      CallCount.total(DataModel, fn -> DataModel.of("dataset t0", index) end)
+    end
+
+    {small, large} = {count.(100), count.(200)}
+    assert large < 2.5 * small
   end
 
   test "a table without entities shows only the database" do

@@ -30,9 +30,6 @@ libs/reach/lib/sdmap_reach/concurrent.ex a 1
 libs/reach/lib/sdmap_reach/dispatch.ex rest 2
 libs/uml/lib/sdmap_uml/build.ex name 1
 libs/uml/lib/sdmap_uml/build.ex path 1
-libs/uml/lib/sdmap_uml/data_model.ex js 1
-libs/uml/lib/sdmap_uml/data_model.ex q 1
-libs/uml/lib/sdmap_uml/data_model.ex rest 1
 libs/uml/lib/sdmap_uml/layout.ex acc 1
 libs/uml/lib/sdmap_uml/layout.ex seps 1
 libs/uml/lib/sdmap_uml/prepare.ex acc 1

@@ -2189,7 +2189,7 @@
   // STRUCT_FILE of them each (see SdmapWebmap.Structures): what they
   // brought, or null for one that failed, and who waits for one. `refs` and
   // `used` have a file each.
-  var STRUCT_FILE = 256;
+  var STRUCT_FILE = 128;
   var written = { s: {}, k: {} };
   var writtenWaiting = {};
 
@@ -2277,7 +2277,8 @@
     });
   }
 
-  // A structure opens with its STRUCT_NEAREST nearest classes, which are laid
+  // A structure opens with its STRUCT_NEAREST nearest classes, and a data
+  // model with its nearest tables (SDMAP_STRUCTURES.TABLES), which are laid
   // out fast. A click on the line below them lays out all of them, once, and
   // switches between the two. The shapes round it keep their size.
   function shownStructure(s) { return s.open ? s.all : s; }
@@ -2300,13 +2301,16 @@
   function switchRoom(s) { return s.size[0] / 20; }
 
   // That line below the structure `s` as it is shown, STRUCT_SWITCH pixels
-  // large where there is room, and how many classes are in neither diagram:
+  // large where there is room, and how many are in neither diagram:
   // only the largest leave any out.
   function drawStructureSwitch(g, s, px) {
     var room = switchRoom(s), fs = Math.min(room / 2, Math.max(metrics.font_size, STRUCT_SWITCH / px));
     if (LOD.text(fs * px) !== "text") return;
     var y = s.size[1] - room / 2 + 0.35 * fs;
-    var text = s.nearest ? "Show only the nearest " + STRUCT_NEAREST + " classes" : "Show " + s.hidden + " more classes";
+    var tables = (s.nearest || s).tables, classes = (s.nearest || s).hidden - (tables || 0), what = [];
+    if (tables) what.push((s.nearest ? window.SDMAP_STRUCTURES.TABLES : tables + " more") + (tables === 1 && !s.nearest ? " table" : " tables"));
+    if (classes) what.push((s.nearest ? STRUCT_NEAREST : classes + " more") + " classes");
+    var text = (s.nearest ? "Show only the nearest " : "Show ") + what.join(" and ");
     var w = (text.length + 2) * metrics.char_width * fs / metrics.font_size;
     var sg = el("g", { "class": "struct-switch" }, g);
     sg.__structure = s.nearest || s;
