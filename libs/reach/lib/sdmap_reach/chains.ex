@@ -179,16 +179,14 @@ defmodule SdmapReach.Chains do
     end
   end
 
-  # Whether a dispatched call surely runs a method: the only one it reaches,
-  # also among those that the entry names, or one it runs for each object.
+  # Whether a dispatched call surely runs a method (`CallTargets.sure/3`).
   defp sure?(chains, from, to, named, {declared, key}) do
     reached =
       Map.get_lazy(chains.reached, {from, declared}, fn ->
         Enum.filter(chains.calls[key], &is_binary/1)
       end)
 
-    reached = if named, do: Enum.filter(reached, &(&1 in named)), else: reached
-    reached == [to] or to in Map.get(chains.certain, {from, declared}, [])
+    to in CallTargets.sure(reached, named, chains.certain[{from, declared}])
   end
 
   defp dispatched({tag, _, _}) when tag in [:outer, :at], do: nil

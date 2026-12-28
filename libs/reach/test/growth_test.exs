@@ -19,6 +19,12 @@ defmodule SdmapReach.GrowthTest do
     assert growth(&super_class/1) < 2.5
   end
 
+  test "what n calls run for sure, where n classes inherit the one implementation, grows with n" do
+    links = &(&1 |> implemented_once() |> elem(1))
+    find = &Dispatch.certain(&1, links.(div(map_size(&1.classes), 2) - 1))
+    assert growth(&implemented_once/1, Dispatch, find) < 2.5
+  end
+
   test "the objects of n calls on what n callers hand over grow with n" do
     find = fn %{functions: %{"x.Base#step()V" => step}} = index ->
       Passing.find(index, [Aspect.intercepts("a", step.id, phase: "before", mechanism: "proxy")])
@@ -133,6 +139,31 @@ defmodule SdmapReach.GrowthTest do
        for %{type: "implements", from: id} <- links do
          Aspect.intercepts(audit.id, id, phase: "before", mechanism: "proxy")
        end}
+  end
+
+  # n callers of an interface, on a field of their own. Every other field names
+  # its bean, one of n classes that extend the one that implements it.
+  defp implemented_once(n) do
+    port = class("x.Port", %{"kind" => "interface"})
+    one = class("x.One", %{"interfaces" => ["x.Port"]})
+    [run, runs] = for c <- [port, one], do: method(c, "run")
+    run = %{run | attributes: %{"access" => ["abstract"]}}
+    field = %{"field" => "port", "of" => %{"this" => true}}
+
+    {elements, injects} =
+      for i <- 1..n do
+        below = class("x.Below#{i}", %{"super" => "x.One"})
+        fields = [%{"name" => "port", "type" => "x.Port"}]
+        caller = class("x.Caller#{i}", %{"fields" => fields})
+        call = method(caller, "go", calls(run, %{"on" => field}))
+        points = [%{"field" => "port", "beans" => [below.key]}]
+        injects = Link.new("injects", caller.id, port.id, %{"points" => points})
+        {[below, caller, call], if(rem(i, 2) == 0, do: [injects], else: [])}
+      end
+      |> Enum.unzip()
+
+    {[port, one, run, runs | Enum.concat(elements)],
+     [Link.new("implements", runs.id, run.id) | Enum.concat(injects)]}
   end
 
   # As `growth/3`, for the entries that methods are set off from.

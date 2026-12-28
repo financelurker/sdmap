@@ -2331,7 +2331,12 @@ whichever class runs.
 
 A link that reaches one method this way reaches it for sure: a reader
 that tells what may happen from what does happen counts it like a call
-that is not dispatched.
+that is not dispatched. Where the called method has no code itself, this
+holds only if the map knows the object at each node: the node has
+`this: true`, the injection point names its beans, or the code shows
+every place that makes the object. Otherwise the object may be of a class
+that the map does not hold, such as one that a `ServiceLoader` finds, and
+the method is only possible.
 
 A method may run on several objects where it is entered: each of its
 `exposes`, `listens` and `handles` links may name the `beans` it is
@@ -2413,9 +2418,10 @@ entry gets to its end. Where one thing is the cause, `reason` names it, and
 
 | `reason` | Cause |
 |---|---|
-| `calls` | the code runs at some time in or beside the function (a lambda, an aspect), or one of many implementations runs |
+| `calls` | the code runs at some time in or beside the function (a lambda, an aspect) |
 | `catch` | the function catches exceptions |
 | `condition` | the entry may also end with an exception, by a condition that the map does not have as data |
+| `dispatch` | the map does not tell which method a dispatched call runs (see [Narrowing a dispatched call](#narrowing-a-dispatched-call)) |
 | `loop` | the function has a loop that reads, writes or changes stored data |
 | `object` | the map does not tell which object or record the code means |
 | `outside` | code outside the map gets the object, and may change it |

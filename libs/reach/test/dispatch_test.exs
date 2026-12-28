@@ -983,6 +983,76 @@ defmodule SdmapReach.DispatchTest do
     assert Dispatch.certain(index, [entry.("listens", both), dispatched]) == %{}
   end
 
+  # App.go() calls Port.run(), which only One implements, at each of `nodes`;
+  # `port` is a field of App that the `injects` links tell more of.
+  defp one_implementation(nodes, injects \\ [], more \\ []) do
+    port = class("x.Port", %{"kind" => "interface"})
+    one = class("x.One", %{"interfaces" => ["x.Port"]})
+    other = class("x.Other", %{"interfaces" => ["x.Port"]})
+    app = class("x.App", %{"fields" => [%{"name" => "port", "type" => "x.Port"}]})
+    run = method(port, "run", %{"access" => ["abstract"]})
+    runs = method(one, "run")
+
+    call = %{"kind" => "call", "method" => run.key, "dispatch" => true}
+    made = %{"kind" => "create", "class" => "x.One"}
+    go = method(app, "go", flow([made | Enum.map(nodes, &Map.merge(call, &1))]))
+    elements = [port, one, other, app, run, runs, go | more]
+
+    links = [
+      Link.new("implements", runs.id, run.id)
+      | for(points <- injects, do: Link.new("injects", app.id, port.id, points))
+    ]
+
+    targets = CallTargets.find(elements, links)
+    assert CallTargets.reached(targets)[{go.id, run.id}] == [runs.id]
+    certain = CallTargets.certain(targets)[{go.id, run.id}]
+    CallTargets.sure([runs.id], nil, certain) == [runs.id]
+  end
+
+  test "the only implementation runs for sure where the map knows the object" do
+    field = %{"on" => on_field("port")}
+    beans = fn beans -> [%{"points" => [%{"field" => "port", "beans" => beans}]}] end
+
+    assert one_implementation([%{"on" => %{"node" => 0}}])
+    assert one_implementation([field], beans.(["x.One"]))
+
+    # A field, a parameter or a result of which the map does not know
+    # every object: a caller outside the map may pass one of another class.
+    refute one_implementation([field])
+    refute one_implementation([%{}])
+    refute one_implementation([%{"on" => %{"parameter" => 0}}])
+    refute one_implementation([field], [%{}])
+    refute one_implementation([field], [%{"points" => [%{"field" => "port"}]}])
+
+    # A bean whose method the map does not have.
+    refute one_implementation([field], beans.(["x.One", "x.Other"]))
+
+    # Each place counts, since the link stands for all of them.
+    refute one_implementation([%{"on" => %{"node" => 0}}, %{}])
+  end
+
+  test "a method with code that no other overrides runs for sure on any object" do
+    base = class("x.Base")
+    run = method(base, "run")
+    call = %{"kind" => "call", "method" => run.key, "dispatch" => true}
+    go = method(class("x.App"), "go", flow([call]))
+    targets = CallTargets.find([base, run, go], [])
+    assert CallTargets.certain(targets) == %{}
+  end
+
+  test "which methods a dispatched call reaches for sure" do
+    assert CallTargets.sure(["a"], nil, nil) == ["a"]
+    assert CallTargets.sure(["a"], nil, []) == []
+    assert CallTargets.sure(["a", "b"], nil, nil) == []
+    assert CallTargets.sure(["a", "b"], nil, ["b"]) == ["b"]
+    assert CallTargets.sure(nil, nil, nil) == []
+
+    # The entry of a chain knows the object.
+    assert CallTargets.sure(["a", "b"], ["b"], nil) == ["b"]
+    assert CallTargets.sure(["a"], ["a"], []) == ["a"]
+    assert CallTargets.sure(["a"], ["b"], nil) == []
+  end
+
   # Base.on() calls step() on `this`, which calls handle() on `this`, a
   # method of the class of each object.
   defp entered(more \\ []) do

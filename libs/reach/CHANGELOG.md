@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapReach.EveryWay`: whether every way on which a method ends normally
   passes one of some nodes, exceptions that it catches included.
+- `SdmapReach.CallTargets.sure/3` tells which methods a dispatched call runs
+  for sure, the same for queries and the data lifecycle.
 - `SdmapReach.Concurrent.goes_on?/1` and `open?/2`: whether a method goes on
   before a request is answered, and whether it ever waits for it.
 - `SdmapReach.Order.runs/1` gives the place of each lambda of a flow, in one

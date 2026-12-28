@@ -49,6 +49,94 @@ defmodule SdmapLifecycleTest do
     assert TestMap.usage(split) == usage(@pay)
   end
 
+  describe "a call of a method without code" do
+    @first [{:set, :given, "PAID"}, {:save, :given}]
+    @second [{:set, :given, "SHIPPED"}, {:save, :given}]
+
+    defp works(object, functions),
+      do: Map.put(functions, :main, [{:find, :a}, {:work, object, :a}])
+
+    test "says the same as a direct one if the map knows what runs" do
+      direct = usage([{:find, :a}, {:set, :a, "PAID"}, {:save, :a}])
+
+      for object <- [:first, :below],
+          functions <- [%{first: @first}, %{first: @first, second: @second}],
+          do: assert(TestMap.usage(works(object, functions)) == direct)
+    end
+
+    test "is only possible if the map does not know the object or several may run" do
+      for {object, functions} <- [
+            unknown: %{first: @first},
+            either: %{first: @first, second: @second}
+          ] do
+        {usage, _} = TestMap.usage(works(object, functions))
+
+        assert [%{"runs" => "possible", "reason" => "dispatch", "at" => %{"function" => "main"}}] =
+                 for(a <- usage["accesses"], a["operations"] != ["read"], do: a)
+      end
+    end
+
+    test "is only possible if that method does something in the map itself" do
+      proxy = fn _find, table ->
+        port = Element.new("unit", "app", "x.Port", name: "x.Port")
+        work = Element.new("function", "app", "x.Port#work()", name: "work", parent: port.id)
+        {[], [Link.new("writes", work.id, table.id)]}
+      end
+
+      {usage, _} = TestMap.usage(works(:first, %{first: @first}), more: proxy)
+      assert Enum.any?(usage["accesses"], &(&1["reason"] == "dispatch"))
+    end
+
+    test "names what runs round the method that it reaches" do
+      audit = Element.new("function", "app", "x.Audit#round()", name: "round")
+      log = Element.new("dataset", "app", "sql - log", name: "log")
+
+      {elements, links} =
+        TestMap.map(works(:first, %{first: @first}))
+
+      work = Enum.find(elements, &(&1.key == "x.First#work()"))
+      flow = %{"nodes" => [%{"kind" => "initial"}, %{"kind" => "return"}], "edges" => []}
+      flow = Map.merge(flow, %{"edges" => [%{"from" => 0, "to" => 1}], "regions" => []})
+      audit = %{audit | attributes: %{"control_flow" => flow}}
+
+      more = [
+        Link.new("intercepts", audit.id, work.id, %{"phase" => "before"}),
+        Link.new("writes", audit.id, log.id)
+      ]
+
+      {elements, _} = TestMap.evaluate({[audit, log | elements], more ++ links})
+
+      accesses = fn name ->
+        Enum.find(elements, &(&1.name == name)).attributes["usage"]["accesses"]
+      end
+
+      assert [%{"reason" => "calls"}] = accesses.("log")
+      assert [nil, nil] = Enum.map(accesses.("orders"), & &1["reason"])
+    end
+  end
+
+  test "a function that never returns limits what goes on like an exception in its place" do
+    program = fn step ->
+      [
+        {:make, :b, "NEW"},
+        {:find, :a},
+        {:save, :b},
+        {:find, :a},
+        {:if, :a, :in, ["NEW"], [step], []}
+      ]
+    end
+
+    changes = fn {usage, _} ->
+      for c <- hd(usage["fields"])["changes"], do: Map.delete(c, "at")
+    end
+
+    assert [%{"runs" => "possible", "reason" => "condition"}] =
+             direct = changes.(usage(program.(:throw)))
+
+    called = %{main: program.({:call, :never, :a}), never: [:throw]}
+    assert changes.(TestMap.usage(called)) == direct
+  end
+
   test "any link of an entry counts, a call from inside does not" do
     for role <- ~w(listens handles offers),
         do: assert(usage(@pay, role: role) == usage(@pay))

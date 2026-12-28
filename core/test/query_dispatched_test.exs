@@ -224,6 +224,32 @@ defmodule SdmapCore.QueryDispatchedTest do
     assert possible.(%{"beans" => ["b.First", "b.Second"]}, called) == [{"a", true}, {"b", true}]
   end
 
+  test "a call that serves a contract which several applications offer is as sure as without them" do
+    {elements, links} = listener_map(%{"beans" => ["b.First", "b.Second"]})
+    [channel] = for %{type: "channel"} = e <- elements, do: e
+
+    copy =
+      Element.new(
+        "channel",
+        "other",
+        channel.key,
+        Map.to_list(Map.take(channel, [:name, :attributes]))
+      )
+
+    send = method(class("b.Sender"), "send()V", code())
+    sent = for c <- [channel, copy], do: Link.new("publishes", send.id, c.id)
+
+    elements = Enum.sort_by([copy, send | elements], & &1.id)
+    links = Enum.sort_by(sent ++ links, &Link.sort_key/1)
+    {:ok, result} = Query.impact(elements, mark(elements, links), "b.Sender#send()V", [])
+
+    found =
+      for %{element: %{type: "dataset"}} = e <- result.downstream,
+          do: {e.element.name, e.possible}
+
+    assert Enum.sort(found) == [{"a", false}, {"b", false}]
+  end
+
   test "a chain follows only the calls that serve its entry, forwards and backwards" do
     {elements, links} = listener_map(%{"beans" => ["b.First"]})
     on = id(elements, "b.Base#on()V")
@@ -279,6 +305,12 @@ defmodule SdmapCore.QueryDispatchedTest do
     joined = %{sure | attributes: Dispatched.merged(marks, [sure, sure], "t")}
     assert Dispatched.certain([joined]) == %{}
     assert {[_], %{{"f", "t"} => ["a", "b"]}} = Dispatched.split([joined])
+
+    # But that one of them reaches nothing for sure stays.
+    unsure = %{sure | attributes: %{marks | "sdmap.reaches" => ["b"], "sdmap.certain" => []}}
+    one = %{sure | attributes: %{"dispatch" => true, "sdmap.reaches" => ["b"]}}
+    joined = %{sure | attributes: Dispatched.merged(marks, [one, unsure], "t")}
+    assert Dispatched.certain([joined]) == %{{"f", "t"} => []}
   end
 
   test "chain follows a marked call to the methods its places reach" do

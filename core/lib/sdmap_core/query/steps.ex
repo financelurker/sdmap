@@ -9,7 +9,7 @@ defmodule SdmapCore.Query.Steps do
 
   alias SdmapCore.Query.{Aspects, Impact, Index}
   alias SdmapReach, as: Reach
-  alias SdmapReach.Concurrent
+  alias SdmapReach.{CallTargets, Concurrent}
   alias SdmapSdk.{Element, Link}
 
   @effect_links ~w(requests publishes writes reads)
@@ -260,21 +260,11 @@ defmodule SdmapCore.Query.Steps do
     do: index |> Index.aspect_access() |> Map.put(:object, &Index.object(index, &1, &2))
 
   # The methods that a dispatched call reaches for sure, as far as the map
-  # proves it: the one it reaches alone, also for the entry of the chain,
-  # or those it runs for each bean that its method is entered on.
+  # proves it (`SdmapReach.CallTargets.sure/3`).
   defp sure(index, %Link{type: "calls", attributes: %{"dispatch" => true}} = link, home) do
-    reached = Index.reaches(index, link.from, link.to) || []
-
-    named =
-      case home do
-        {_, calls} -> Map.get(calls, link.from, reached)
-        _ -> reached
-      end
-
-    case Enum.filter(reached, &(&1 in named)) do
-      [one] -> [one]
-      _ -> Index.certain(index, link.from, link.to)
-    end
+    named = if is_tuple(home), do: elem(home, 1)[link.from]
+    certain = Index.certain(index, link.from, link.to)
+    CallTargets.sure(Index.reaches(index, link.from, link.to), named, certain)
   end
 
   defp sure(_index, _link, _home), do: []

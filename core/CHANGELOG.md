@@ -50,6 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   application about a tenth after the last analyzer. The progress event
   `{:map, :started}` comes when the last analyzer is done, so that no analyzer
   seems to take the time that the whole map needs.
+- What code reaches through an interface with one implementation is
+  `possible` in a query where the map does not know the object, such as one
+  that a setter or a `ServiceLoader` gives. It was sure.
 - `query impact`, `query chain` and `query path` take a request with
   `synchronous: false` as one that runs beside the method until a node waits
   for it: `impact` calls it and what serves it `asynchronous`.

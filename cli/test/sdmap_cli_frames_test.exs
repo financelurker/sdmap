@@ -35,7 +35,8 @@ defmodule SdmapCliFramesTest.Analyzer do
   def reads, do: []
   @impl true
   def provides,
-    do: ~w(artifact unit function component calls implements represents writes intercepts dataset)
+    do:
+      ~w(artifact unit function component calls implements represents injects writes intercepts dataset)
 
   @impl true
   def applies?(_input), do: true
@@ -51,6 +52,8 @@ defmodule SdmapCliFramesTest.Analyzer do
   def analyze(_input) do
     artifact = Element.new("artifact", "app", "shop", name: "shop")
 
+    fields = %{"Shop" => [%{"name" => "pets", "type" => "p.Pets"}]}
+
     [shop, rate, fixed, daily, store, audit, finder, pets, code, vault] =
       classes =
       for n <- ~w(Shop Rate Fixed Daily Store Audit Finder Pets PetsCode Vault),
@@ -58,7 +61,7 @@ defmodule SdmapCliFramesTest.Analyzer do
             Element.new("unit", "app", "p." <> n,
               name: n,
               parent: artifact.id,
-              attributes: %{"kind" => "class"}
+              attributes: %{"kind" => "class", "fields" => fields[n] || []}
             )
 
     of = method(rate, "of", %{"access" => ["abstract"]})
@@ -71,7 +74,8 @@ defmodule SdmapCliFramesTest.Analyzer do
 
     find = method(finder, "find", %{"access" => ["abstract"]})
     in_code = method(code, "find", %{})
-    adopt = method(shop, "adopt", flow([Map.put(call.(find), "receiver", pets.key)]))
+    on_bean = %{"receiver" => pets.key, "on" => %{"field" => "pets", "of" => %{"this" => true}}}
+    adopt = method(shop, "adopt", flow([Map.merge(call.(find), on_bean)]))
 
     [shut, lock, leave] = for n <- ~w(shut lock leave), do: method(vault, n, flow([]))
 
@@ -118,6 +122,9 @@ defmodule SdmapCliFramesTest.Analyzer do
          Link.new("implements", in_daily.id, of.id),
          Link.new("calls", adopt.id, find.id, %{"order" => 0, "dispatch" => true}),
          Link.new("implements", in_code.id, find.id),
+         Link.new("injects", shop.id, pets.id, %{
+           "points" => [%{"field" => "pets", "beans" => [pets.key]}]
+         }),
          Link.new("writes", in_code.id, table.id),
          Link.new("represents", bean.id, pets.id, %{"runs" => [code.key]}),
          Link.new("represents", other.id, code.id),

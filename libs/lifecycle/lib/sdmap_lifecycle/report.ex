@@ -360,9 +360,10 @@ defmodule SdmapLifecycle.Report do
   defp possible(_found, _access), do: []
 
   @reasons %{
-    "calls" => "one of several methods runs, or code that runs later",
+    "calls" => "code runs beside it, such as a lambda or an aspect",
     "catch" => "an exception on the way may be caught",
     "condition" => "it depends on a condition that the map does not tell",
+    "dispatch" => "the map does not tell which method the call runs",
     "loop" => "in a loop",
     "object" => "the map does not tell which record",
     "outside" => "code outside the map gets the object",

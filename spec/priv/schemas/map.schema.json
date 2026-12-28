@@ -801,6 +801,7 @@
         "calls",
         "catch",
         "condition",
+        "dispatch",
         "loop",
         "object",
         "outside",

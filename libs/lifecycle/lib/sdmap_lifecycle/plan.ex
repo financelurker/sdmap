@@ -13,7 +13,7 @@ defmodule SdmapLifecycle.Plan do
   """
 
   alias SdmapLifecycle.Model
-  alias SdmapReach.Passing
+  alias SdmapReach.{CallTargets, Passing}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
 
@@ -22,10 +22,11 @@ defmodule SdmapLifecycle.Plan do
 
   @typedoc """
   What a call runs: one function, or whatever the step leads to
-  (`SdmapReach.CallTargets.steps/4`), where it runs one of several or
-  may not run it.
+  (`SdmapReach.CallTargets.steps/4`), with the reason: `dispatch` where the
+  map does not tell which function runs, `calls` where code round it may keep
+  it from running or catch its exceptions.
   """
-  @type call :: {:one, String.t()} | {:any, String.t() | tuple()}
+  @type call :: {:one | String.t(), String.t() | tuple()}
 
   @type t :: %__MODULE__{
           id: String.t(),
@@ -51,19 +52,23 @@ defmodule SdmapLifecycle.Plan do
     by_called = for step <- steps, to = called(step), into: %{}, do: {to, step}
     callees = Map.get(model.callees, id, %{})
 
-    calls =
+    called =
       for {i, %{"method" => key} = node} <- nodes,
           node["lambda"] != true,
           to = callees[key],
           step = by_called[to],
-          into: %{},
-          do: {i, call(step, to, function, model)}
+          do: {i, step, call(step, to, function, model)}
 
-    used =
-      for {i, %{"method" => key}} <- nodes,
-          is_map_key(calls, i),
-          into: MapSet.new(),
-          do: by_called[callees[key]]
+    used = MapSet.new(called, &elem(&1, 1))
+
+    # What runs round the one method of a dispatched call.
+    round =
+      for {_i, step, {:one, _}} <- called,
+          is_tuple(step),
+          outer <- model.steps[step],
+          is_tuple(outer),
+          uniq: true,
+          do: outer
 
     {order, loop} = in_order(next)
 
@@ -73,8 +78,8 @@ defmodule SdmapLifecycle.Plan do
       nodes: nodes,
       next: next,
       order: order,
-      calls: calls,
-      rest: Enum.reject(steps, &(&1 in used)),
+      calls: Map.new(called, fn {i, _step, call} -> {i, call} end),
+      rest: Enum.reject(steps, &(&1 in used)) ++ round,
       hinders: hinders(flow, loop)
     }
   end
@@ -84,16 +89,42 @@ defmodule SdmapLifecycle.Plan do
   defp called(_step), do: nil
 
   defp call(step, to, function, model) do
-    runs =
-      if step == to,
-        do: [to],
-        else: for(id <- Map.get(model.steps, step, []), is_binary(id), do: id)
-
-    case runs do
-      [one] -> if goes_on?(function, to, one, model), do: {:one, one}, else: {:any, step}
-      _ -> {:any, step}
+    case if(step == to, do: to, else: one(step, {function.id, to}, model)) do
+      nil -> {"dispatch", step}
+      one -> if goes_on?(function, to, one, model), do: {:one, one}, else: {"calls", step}
     end
   end
+
+  # The function that a dispatched call surely runs, or nil. One without code
+  # that does something in the map, such as the proxy of a repository, counts
+  # as another one that may run.
+  defp one(step, call, model) do
+    ids = for id <- Map.get(model.steps, step, []), is_binary(id), do: id
+    {code, none} = Enum.split_with(ids, &code?(model.by_id[&1]))
+
+    case {code, ids} do
+      {_, [one]} ->
+        one
+
+      {[one], _} ->
+        if sure?(step, one, call, model) and Enum.all?(none, &idle?(&1, model)), do: one
+
+      _ ->
+        nil
+    end
+  end
+
+  defp sure?(step, one, call, model) do
+    reached = if elem(step, 1), do: [one]
+    one in CallTargets.sure(reached, nil, model.certain[call])
+  end
+
+  defp code?(function), do: match?(%Element{attributes: %{"control_flow" => %{}}}, function)
+
+  defp idle?(id, model),
+    do:
+      not is_map_key(model.accesses, id) and Map.get(model.steps, id, []) == [] and
+        Index.interceptors(model.index, id) == []
 
   # Whether what intercepts the call surely goes on, and lets exceptions pass.
   defp goes_on?(caller, to, callee, model) do
