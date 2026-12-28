@@ -19,6 +19,9 @@ defmodule SdmapJavaArchive.TextFlow do
       collection, and what a passed lambda gives are parts of their own
       (`t:part/0`), which `SdmapJavaFlow.Texts` resolves with the other
       methods of the map;
+    * what is read of a constant of an enum keeps the constant, as in
+      `Status.PAID.sql` or `status.sql()`, for the classes that `enum?`
+      names;
     * after `if (c instanceof Host)`, a call on `c`, or on a variable that
       `c` is assigned to, is one on a `Host`, whatever the variable is
       declared as.
@@ -65,7 +68,10 @@ defmodule SdmapJavaArchive.TextFlow do
     * `{:element, value}`: an element of the collection `value`;
     * `{:lambda, member, arguments}`: a lambda or method reference, with
       the arguments it captures (without its object);
-    * `{:called, value}`: what the supplier `value` gives.
+    * `{:called, value}`: what the supplier `value` gives;
+    * `{:of, value, part}`: the field or result `part` of the object `value`,
+      for an enum;
+    * `{:new, constructor, arguments}`: an object of an enum.
   """
   @type part ::
           Addresses.part()
@@ -76,6 +82,8 @@ defmodule SdmapJavaArchive.TextFlow do
           | {:element, value()}
           | {:lambda, Addresses.member(), [value() | nil]}
           | {:called, value()}
+          | {:of, value(), part()}
+          | {:new, Addresses.member(), [value() | nil]}
 
   @typedoc "A value: its parts in order."
   @type value :: [part()]
@@ -121,13 +129,17 @@ defmodule SdmapJavaArchive.TextFlow do
 
   @doc """
   What a method does with texts, from its instructions with their pcs in
-  bytecode order, its descriptor and whether it is static.
+  bytecode order, its descriptor and whether it is static; `enum?` says
+  whether a class is one of an enum.
   """
-  @spec scan([{non_neg_integer(), instruction()}], String.t(), boolean()) :: t()
-  def scan(instructions, descriptor, static?) do
+  @spec scan([{non_neg_integer(), instruction()}], String.t(), boolean(), (String.t() ->
+                                                                             boolean())) ::
+          t()
+  def scan(instructions, descriptor, static?, enum? \\ fn _ -> false end) do
     state =
       Map.merge(Addresses.start(descriptor, static?), %{
         live?: true,
+        enum?: enum?,
         arriving: %{},
         calls: [],
         lambdas: [],
@@ -335,12 +347,14 @@ defmodule SdmapJavaArchive.TextFlow do
     }
 
     s = %{s | seen: Map.put(s.seen, member, n + 1), calls: [call | s.calls]}
-    member |> invoke(receiver, args, s) |> on_class(call.on)
+    s = member |> invoke(receiver, args, s) |> on_class(call.on)
+    if name == "<init>", do: made(s, member, receiver, call), else: of(s, member, call.receiver)
   end
 
   defp step({:get, field, :instance} = get, _pc, s) do
-    others = if match?([:this | _], s.stack), do: s.others, else: [field | s.others]
-    Addresses.step(get, %{s | others: others})
+    object = List.first(s.stack)
+    others = if object == :this, do: s.others, else: [field | s.others]
+    of(Addresses.step(get, %{s | others: others}), field, parts(s, object))
   end
 
   defp step({:new, class}, _pc, s) when class in @collections,
@@ -454,6 +468,29 @@ defmodule SdmapJavaArchive.TextFlow do
 
   defp on_class(s, _class), do: s
 
+  # What a field or call gives, with the constant of the enum it is of.
+  defp of(%{stack: [{:value, [part]} | rest]} = s, {class, _, _}, [_ | _] = object)
+       when object != [:unknown] and elem(part, 0) in [:field, :result] do
+    if s.enum?.(class) or constant?(s, object),
+      do: %{s | stack: [{:value, [{:of, object, part}]} | rest]},
+      else: s
+  end
+
+  defp of(s, _member, _object), do: s
+
+  defp constant?(s, [{:field, {class, _, descriptor}}]),
+    do: Addresses.types("(" <> descriptor <> ")V") == [class] and s.enum?.(class)
+
+  defp constant?(_s, _object), do: false
+
+  defp made(s, {class, _, _} = member, {:ref, ref}, call) do
+    if s.enum?.(class),
+      do: %{s | heap: Map.put(s.heap, ref, {:value, [{:new, member, call.arguments}]})},
+      else: s
+  end
+
+  defp made(s, _member, _object, _call), do: s
+
   defp on({:typed, class, _value}), do: class
   defp on(:this), do: :this
   defp on(_object), do: nil
@@ -540,7 +577,8 @@ defmodule SdmapJavaArchive.TextFlow do
   defp size(parts) when is_list(parts), do: Enum.reduce(parts, 1, &(size(&1) + &2))
   defp size({kind, values}) when kind in [:one_of, :list], do: size(values)
   defp size({kind, value}) when kind in [:element, :called], do: size(value)
-  defp size({kind, _, arguments}) when kind in [:result, :lambda], do: size(arguments)
+  defp size({:of, object, part}), do: size(object) + size(part)
+  defp size({kind, _, arguments}) when kind in [:result, :lambda, :new], do: size(arguments)
   defp size({:result, _, arguments, _}), do: size(arguments)
   defp size(_part), do: 1
 end

@@ -51,7 +51,8 @@ defmodule SdmapJavaFlow.TextsTest do
   defp context(classes, order \\ & &1) do
     units =
       for {bytes, c} <- classes do
-        attributes = %{"super" => c.super, "interfaces" => c.interfaces}
+        fields = for f <- c.fields, do: %{"name" => f.name, "access" => f.access}
+        attributes = %{"super" => c.super, "interfaces" => c.interfaces, "fields" => fields}
         {bytes, c, Element.new("unit", "app", c.name, attributes: attributes)}
       end
 
@@ -131,6 +132,40 @@ defmodule SdmapJavaFlow.TextsTest do
           {"unknown", ["unknown {}", "{}"]}
         ],
         do: assert({name, sent(code, name)} == {name, texts})
+  end
+
+  test "a constant of an enum has what it is created with", %{classes: classes} do
+    code = context(classes)
+
+    for {name, texts} <- [
+          {"Field", ["first"]},
+          {"Method", ["first"]},
+          {"Built", ["a first"]},
+          {"Local", ["second"]},
+          {"Chosen", ["first"]},
+          {"OwnBody", ["body of FIRST"]},
+          {"Delegated", ["to second"]},
+          {"BehindInterface", ["first"]},
+          {"Computed", ["{}"]},
+          # Which constant it is, the code leaves open.
+          {"Either", ["first", "second"]},
+          {"Open", ["first", "second"]},
+          {"Changing", ["first", "second"]},
+          {"All", ["first", "second"]}
+        ],
+        do: assert({name, sent(code, "enum" <> name)} == {name, texts})
+  end
+
+  test "a constant that callers pass counts at each of them", %{classes: classes} do
+    printed =
+      for {name, text, _} <- printed(context(classes)),
+          "enumPass" <> _ = name <- [name],
+          do: {name, text}
+
+    assert Enum.sort(printed) == [
+             {"enumPassFirst", "passed first"},
+             {"enumPassSecond", "passed second"}
+           ]
   end
 
   # The texts that `send` prints, each with the method that decides it.
