@@ -243,6 +243,7 @@ defmodule SdmapWebmap.Uml do
       ids: Map.new(numbers, fn {id, n} -> {n, id} end),
       calls: calls,
       calls_on: calls_on,
+      leading: leading(calls, calls_on, full_links, numbers),
       dispatch: dispatch,
       reached: reached,
       variants: variants,
@@ -1754,8 +1755,68 @@ defmodule SdmapWebmap.Uml do
 
   # The calls of a method for objects of classes below its own, by their
   # number, where they differ (see `calls/7`).
-  defp with_calls_on(json, nil), do: json
-  defp with_calls_on(json, on), do: Map.put(json, "calls_on", on)
+  defp with_calls_on(json, nil, _ctx), do: json
+
+  defp with_calls_on(json, on, ctx),
+    do: Map.put(json, "calls_on", Map.new(on, fn {n, l} -> {n, leading_calls(l, ctx)} end))
+
+  # The calls as the page gets them: one of a class that no bean represents
+  # has its class in the place of the bean if it leads on (see `leading/4`),
+  # so that the class has a lifeline of its own.
+  defp leading_calls(calls, ctx) do
+    Enum.map(calls, fn
+      [n, class] when is_integer(n) ->
+        if is_map_key(ctx.leading, n), do: [n, class, class], else: [n, class]
+
+      ["step", frames, text, calls, mark] ->
+        ["step", frames, text, leading_calls(calls, ctx), mark]
+
+      ["par", parts] ->
+        ["par", for([what, calls] <- parts, do: [what, leading_calls(calls, ctx)])]
+
+      call ->
+        call
+    end)
+  end
+
+  # The methods, by number, from which a sequence goes on to something it
+  # shows: a bean, a request or message, data that code reads or writes, or
+  # code that something intercepts, also by way of other methods.
+  defp leading(calls, calls_on, links, numbers) do
+    ways =
+      for {id, list} <- calls,
+          list <- [list | calls_on |> Map.get(id, %{}) |> Map.values()],
+          way <- ways(list),
+          do: {way, numbers[id]}
+
+    uses =
+      for %{type: type, from: id} <- links,
+          type in ~w(reads writes publishes requests),
+          n = numbers[id],
+          n != nil,
+          do: n
+
+    callers = Enum.group_by(ways, &elem(&1, 0), &elem(&1, 1))
+    SdmapReach.Origins.leading(uses ++ Map.get(callers, :shown, []), callers)
+  end
+
+  # What calls lead to: the methods of classes that no bean represents, by
+  # number, and `:shown` for anything that a sequence shows in any case.
+  defp ways(calls) do
+    Enum.flat_map(calls, fn
+      nil -> []
+      [n, _class] when is_integer(n) -> [n]
+      # A method that the page does not show.
+      [nil | _class] -> []
+      ["get", _field, _class] -> []
+      ["set", _field, _class] -> []
+      ["alt", _called, targets | _labels] -> ways(targets)
+      ["par", parts] -> parts |> in_parts() |> ways()
+      ["note", _text] -> []
+      ["prepare", _text] -> []
+      _call -> [:shown]
+    end)
+  end
 
   defp diagram(%Box{} = box, ctx) do
     elements = elements(box.children ++ cards(box), ctx)
@@ -2167,8 +2228,8 @@ defmodule SdmapWebmap.Uml do
       "attributes" => Map.drop(e.attributes, SdmapSpec.internal_attributes()),
       "links" => Map.get(ctx.links, n, [])
     }
-    |> with_calls(Map.get(ctx.calls, id, []), class_number(e, ctx.numbers))
-    |> with_calls_on(Map.get(ctx.calls_on, id))
+    |> with_calls(leading_calls(Map.get(ctx.calls, id, []), ctx), class_number(e, ctx.numbers))
+    |> with_calls_on(ctx.calls_on[id], ctx)
     |> with_signature(e, ctx.structures)
     |> with_aspects(e, Map.get(ctx.calls, id, []), ctx)
     |> with_entries(Map.get(ctx.entries, id, []))
