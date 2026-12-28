@@ -120,6 +120,7 @@ defmodule SdmapLifecycle.RandomProgramsTest do
 
     simple = [
       {3, tuple({constant(:set), v, status})},
+      {1, tuple({constant(:set_any), v, status})},
       {3, tuple({constant(:save), v})},
       {1, tuple({constant(:merge), v})},
       {1, tuple({constant(:delete), v})},
@@ -133,7 +134,7 @@ defmodule SdmapLifecycle.RandomProgramsTest do
       for f <- functions do
         case f do
           {:work, object} -> {1, tuple({constant(:work), constant(object), v})}
-          _ -> {3, tuple({constant(:call), constant(f), v})}
+          _ -> {3, tuple({member_of([:call, :call, :hand]), constant(f), v})}
         end
       end
 
@@ -160,7 +161,7 @@ defmodule SdmapLifecycle.RandomProgramsTest do
   # `on` tells which operations write the status, nil for both.
   defp runs(program, start, on) do
     for session? <- [true, false],
-        run <- play(program.main, world(start, session?, on), program),
+        run <- play(program.main, [world(start, session?, on)], program),
         uniq: true do
       %{
         record: run.record,
@@ -175,6 +176,8 @@ defmodule SdmapLifecycle.RandomProgramsTest do
       record: start,
       objects: %{},
       vars: %{},
+      outer: [],
+      frames: [],
       did: [],
       ends: nil,
       loaded: nil,
@@ -182,24 +185,90 @@ defmodule SdmapLifecycle.RandomProgramsTest do
       on: on || ["create", "update"]
     }
 
-  # Step by step from all worlds at once, so that equal ones are played once.
-  defp play(steps, world, program) do
-    Enum.reduce(steps, [world], fn step, worlds ->
-      worlds |> Enum.flat_map(&play_on(&1, step, program)) |> Enum.uniq()
+  # Step by step, from all worlds at once and from equal ones only once.
+  defp play(steps, worlds, program) do
+    Enum.reduce(steps, worlds, fn step, worlds ->
+      {going, ended} = Enum.split_with(worlds, &(&1.ends == nil))
+      Enum.uniq(ended ++ play_all(step, going, program))
     end)
   end
 
-  defp play_on(%{ends: nil} = world, step, program) do
-    # Names given in a branch or loop end with it.
-    for next <- play_step(step, world, program),
-        do: if(elem_of(step) in [:find, :make], do: next, else: %{next | vars: world.vars})
+  defp play_all({:if, v, how, statuses, yes, no}, worlds, program) do
+    taken? = &(&1.objects[&1.vars[v]] in statuses == (how == :in))
+    {taken, others} = Enum.split_with(worlds, taken?)
+    inside(taken, &play(yes, &1, program)) ++ inside(others, &play(no, &1, program))
   end
 
-  defp play_on(world, _step, _program), do: [world]
+  defp play_all({:hidden, yes, no}, worlds, program),
+    do: inside(worlds, &(play(yes, &1, program) ++ play(no, &1, program)))
 
-  defp elem_of(step), do: if(is_tuple(step), do: elem(step, 0))
+  # None, one or two times: more do nothing new to one record.
+  defp play_all({:loop, steps}, worlds, program) do
+    inside(worlds, fn worlds ->
+      once = play(steps, worlds, program)
+      worlds ++ once ++ play(steps, Enum.filter(once, &(&1.ends == nil)), program)
+    end)
+  end
 
-  defp play_step({:find, v}, world, _program) do
+  # An object that the map does not know may be of a class that it does not
+  # hold, which does nothing here.
+  defp play_all({:work, :unknown, v}, worlds, program),
+    do: worlds ++ play_all({:work, :either, v}, worlds, program)
+
+  defp play_all({:work, object, v}, worlds, program) do
+    names = Map.get(%{below: [:first], either: [:first, :second]}, object, [object])
+
+    for name <- names,
+        is_map_key(program, name),
+        done <- play_all({:call, name, v}, worlds, program),
+        do: done
+  end
+
+  # Another object that holds the same, which is gone after the call.
+  defp play_all({:hand, function, v}, worlds, program) do
+    others = for w <- worlds, do: put_in(w.objects[:other], w.objects[w.vars[v]])
+
+    called(function, worlds, & &1.vars[v], program) ++
+      for done <- called(function, others, fn _ -> :other end, program) do
+        %{done | objects: Map.delete(done.objects, :other)}
+      end
+  end
+
+  defp play_all({:call, function, v}, worlds, program),
+    do: called(function, worlds, & &1.vars[v], program)
+
+  defp play_all(step, worlds, _program),
+    do: for(world <- worlds, next <- play_step(step, world), do: reachable(next))
+
+  defp called(function, worlds, given, program) do
+    inside(worlds, fn worlds ->
+      worlds = for world <- worlds, do: %{world | vars: %{given: given.(world)}}
+
+      for done <- play(program[function], worlds, program),
+          do: %{done | ends: if(done.ends == :thrown, do: :thrown)}
+    end)
+  end
+
+  # Names given in a branch, loop or call end with it.
+  defp inside(worlds, fun) do
+    worlds =
+      for %{vars: vars, outer: outer} = world <- worlds do
+        refs = :ordsets.from_list(Map.values(vars))
+        %{world | outer: :ordsets.union(outer, refs), frames: [{vars, outer} | world.frames]}
+      end
+
+    for %{frames: [{vars, outer} | frames]} = done <- worlds |> fun.() |> Enum.uniq(),
+        do: reachable(%{done | vars: vars, outer: outer, frames: frames})
+  end
+
+  # Without the objects that no name has any more, so that more worlds are equal.
+  defp reachable(world) do
+    loaded = if world.session?, do: world.loaded
+    used = [:other, loaded | Map.values(world.vars) ++ world.outer]
+    %{world | objects: Map.take(world.objects, used), loaded: loaded}
+  end
+
+  defp play_step({:find, v}, world) do
     world = did(world, "read")
 
     cond do
@@ -209,13 +278,23 @@ defmodule SdmapLifecycle.RandomProgramsTest do
     end
   end
 
-  defp play_step({:make, v, status}, world, _program),
+  defp play_step({:make, v, status}, world),
     do: [object(world, v, status, fn world, _ -> world end)]
 
-  defp play_step({:set, v, status}, world, _program),
+  defp play_step({:set, v, status}, world),
     do: [put_in(world.objects[world.vars[v]], status)]
 
-  defp play_step({save, v}, world, _program) when save in [:save, :merge] do
+  # It may be any object, or another one of the record, which is stored later
+  # without an access that the map has.
+  defp play_step({:set_any, _v, status}, world) do
+    stored? = world.record != :absent and "update" in world.on
+    stored = if stored?, do: [%{world | record: status}], else: []
+
+    [world | stored] ++
+      for(ref <- Map.keys(world.objects), do: put_in(world.objects[ref], status))
+  end
+
+  defp play_step({save, v}, world) when save in [:save, :merge] do
     kind = if world.record == :absent, do: "create", else: "update"
 
     record =
@@ -228,51 +307,15 @@ defmodule SdmapLifecycle.RandomProgramsTest do
     [%{did(world, kind) | record: record}]
   end
 
-  defp play_step({:delete, _v}, world, _program), do: [%{did(world, "delete") | record: :absent}]
-  defp play_step(:delete_id, world, _program), do: [%{did(world, "delete") | record: :absent}]
-  defp play_step(:throw, world, _program), do: [%{world | ends: :thrown}]
-  defp play_step(:return, world, _program), do: [%{world | ends: :returned}]
+  defp play_step({:delete, _v}, world), do: [%{did(world, "delete") | record: :absent}]
+  defp play_step(:delete_id, world), do: [%{did(world, "delete") | record: :absent}]
+  defp play_step(:throw, world), do: [%{world | ends: :thrown}]
+  defp play_step(:return, world), do: [%{world | ends: :returned}]
 
-  defp play_step({:if, v, how, statuses, yes, no}, world, program) do
-    taken = world.objects[world.vars[v]] in statuses == (how == :in)
-    play(if(taken, do: yes, else: no), world, program)
-  end
-
-  defp play_step({:hidden, yes, no}, world, program),
-    do: play(yes, world, program) ++ play(no, world, program)
-
-  # None, one or two times: more do nothing new to one record.
-  defp play_step({:loop, steps}, world, program) do
-    once = play(steps, world, program)
-    twice = for w <- once, w.ends == nil, done <- play(steps, w, program), do: done
-    Enum.uniq([world | once] ++ twice)
-  end
-
-  # An object that the map does not know may be of a class that it does not
-  # hold, which does nothing here.
-  defp play_step({:work, :unknown, v}, world, program),
-    do: [world | play_step({:work, :either, v}, world, program)]
-
-  defp play_step({:work, object, v}, world, program) do
-    names = Map.get(%{below: [:first], either: [:first, :second]}, object, [object])
-
-    for name <- names,
-        is_map_key(program, name),
-        done <- play_step({:call, name, v}, world, program),
-        do: done
-  end
-
-  defp play_step({:call, function, v}, world, program) do
-    inner = %{world | vars: %{given: world.vars[v]}}
-
-    for done <- play(program[function], inner, program),
-        do: %{done | ends: if(done.ends == :thrown, do: :thrown)}
-  end
-
-  defp did(world, kind), do: %{world | did: Enum.uniq([kind | world.did])}
+  defp did(world, kind), do: %{world | did: :ordsets.add_element(kind, world.did)}
 
   defp object(world, v, status, loaded) do
-    ref = map_size(world.objects)
+    ref = Enum.find(0..map_size(world.objects), &(not is_map_key(world.objects, &1)))
 
     loaded.(
       %{world | objects: Map.put(world.objects, ref, status), vars: Map.put(world.vars, v, ref)},

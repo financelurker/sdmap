@@ -29,5 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A value that code sets on an object that the map does not know, such as one
+  from a field, a map or a list, may be set on any object that has this field,
+  before or after that is saved: both values are possible, no longer the other
+  one for sure.
 - A call of a function that never returns limits what goes on, like an
   exception in its place: a change that then depends on it is only possible.

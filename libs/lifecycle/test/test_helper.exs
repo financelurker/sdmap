@@ -12,14 +12,21 @@ defmodule SdmapLifecycle.TestMap do
   A program names its functions, each a list of steps. A function gets the id
   of a record, and one that others call an object `:given` too:
 
-    * `{:find, v}`: `v` is the order with the id, or an exception
+    * `{:find, v}`: `v` is the order with the id, or an exception; a third part
+      is the id of another one
     * `{:make, v, status}`: `v` is a new order with the id, or, with `:no_id`
       as a fourth part, without
     * `{:set, v, status}`, `{:save, v}`, `{:delete, v}`, `:delete_id`
+    * `{:set_any, v, status}`: sets the status of an object that the map does not
+      know, such as `v`, or, with a class as a fourth part, is of that; the
+      status may be `%{"parameter" => 2}`
     * `{:merge, v}`: saves `v` too, but the map does not say what is saved
     * `{:if, v, :in | :not_in, [status], steps, steps}`: by the status of `v`
     * `{:hidden, steps, steps}`: by something that the map does not tell
-    * `{:call, function, v}`, `:throw`, `:return`
+    * `{:call, function, v}`, `:throw`, `:return`; a fourth part is a status that
+      the function gets as its parameter 2
+    * `{:hand, function, v}`: calls it with an object that the map does not know,
+      which may be `v`
     * `{:work, object, v}`: calls `Port.work()`, which has no code, on an
       `object`: `:first` or `:second` (new ones, whose classes have the
       functions `first` and `second` as `work()`), `:below` (of a class that
@@ -34,7 +41,10 @@ defmodule SdmapLifecycle.TestMap do
 
   @id %{"parameter" => 0}
   @interface %{"kind" => "interface"}
+  # A value of which the map does not tell what it is.
+  @any %{"field" => "last", "of" => %{"this" => true}}
 
+  def constant(%{} = value), do: value
   def constant(status), do: %{"static" => "x.Status##{status}"}
 
   @doc """
@@ -194,8 +204,10 @@ defmodule SdmapLifecycle.TestMap do
   # Behind an exception or a `return`, no code runs.
   defp step(_step, %{open: []} = flow, vars), do: {flow, vars}
 
-  defp step({:find, v}, flow, vars) do
-    flow = call(flow, "x.Orders#find()", [@id])
+  defp step({:find, v}, flow, vars), do: step({:find, v, @id}, flow, vars)
+
+  defp step({:find, v, id}, flow, vars) do
+    flow = call(flow, "x.Orders#find()", [id])
     found = last(flow)
     test = %{"tests" => found, "in" => [%{"constant" => "null"}]}
     get = %{"method" => "lib.Optional#get()", "standard_library" => true}
@@ -218,13 +230,25 @@ defmodule SdmapLifecycle.TestMap do
   defp step({:set, v, status}, flow, vars),
     do: {write(flow, vars[v], "status", constant(status)), vars}
 
+  defp step({:set_any, v, status}, flow, vars),
+    do: step({:set_any, v, status, "x.Order"}, flow, vars)
+
+  defp step({:set_any, _v, status, class}, flow, vars),
+    do: {write(flow, @any, "status", constant(status), class), vars}
+
   defp step({:save, v}, flow, vars), do: {call(flow, "x.Orders#save()", [vars[v]]), vars}
   defp step({:merge, v}, flow, vars), do: {call(flow, "x.Orders#merge()", [vars[v]]), vars}
   defp step({:delete, v}, flow, vars), do: {call(flow, "x.Orders#delete()", [vars[v]]), vars}
   defp step(:delete_id, flow, vars), do: {call(flow, "x.Orders#deleteById()", [@id]), vars}
 
+  defp step({:call, name, v, status}, flow, vars),
+    do: {call(flow, "x.App##{name}()", [@id, vars[v], constant(status)]), vars}
+
   defp step({:call, name, v}, flow, vars),
     do: {call(flow, "x.App##{name}()", [@id, vars[v]]), vars}
+
+  defp step({:hand, name, _v}, flow, vars),
+    do: {call(flow, "x.App##{name}()", [@id, @any]), vars}
 
   defp step({:work, object, v}, flow, vars) do
     objects = %{either: [:first, :second], unknown: []} |> Map.get(object, [object])
@@ -281,10 +305,10 @@ defmodule SdmapLifecycle.TestMap do
     {%{no | open: yes.open ++ no.open}, vars}
   end
 
-  defp write(flow, object, field, value),
+  defp write(flow, object, field, value, class \\ "x.Order"),
     do:
       node(flow, "write", %{
-        "class" => "x.Order",
+        "class" => class,
         "field" => field,
         "of" => object,
         "value" => value

@@ -170,7 +170,8 @@ defmodule SdmapLifecycle.Code do
 
       state ->
         cond do
-          map_size(state.memory) + map_size(state.data) > 2 * @max_fields ->
+          map_size(state.memory) + map_size(state.data) + map_size(state.strayed) >
+              2 * @max_fields ->
             %{walk | wide: {"size", ctx.nodes[i]["line"]}}
 
           again?(state, i, ctx) ->
@@ -323,8 +324,12 @@ defmodule SdmapLifecycle.Code do
   defp now(state, object, field, ctx),
     do: {:field, object, field, elem(State.field(state, object, field, ctx.model), 1)}
 
-  defp set(state, nil, field, set, _tag, place, _ctx),
-    do: State.put_loose(state, field, {[], set}, {"object", place})
+  # It may be any of the objects that are known.
+  defp set(state, nil, field, set, tag, place, ctx) do
+    state
+    |> State.stray(%{field => {set, tag, place}}, fn _object, _field -> false end, ctx.model)
+    |> State.put_loose(field, {[], set}, {"object", place})
+  end
 
   defp set(state, object, field, set, tag, place, ctx) do
     {table, _, _} = State.field(state, object, field, ctx.model)
@@ -417,7 +422,7 @@ defmodule SdmapLifecycle.Code do
   end
 
   defp call({:one, callee}, node, i, state, on, given, walk, ctx) do
-    state = if node["kind"] == "create", do: known(state, {:new, i}), else: state
+    state = if node["kind"] == "create", do: known(state, {:new, i}, node["class"]), else: state
 
     case ctx.known[callee] do
       %{state: _} = result ->
@@ -433,7 +438,8 @@ defmodule SdmapLifecycle.Code do
     loosely(loose, {why, place(node, ctx)}, node, i, state, given, walk, ctx)
   end
 
-  defp known(state, object), do: %{state | memory: Map.put(state.memory, {object, :known}, true)}
+  defp known(state, object, class),
+    do: %{state | memory: Map.put(state.memory, {object, :known}, class)}
 
   # Code outside the map may change the objects that it gets.
   defp handed(state, values, place) do
@@ -484,7 +490,7 @@ defmodule SdmapLifecycle.Code do
           Map.update(acc, dataset, ends, &(ends ++ &1))
       end
 
-    state = State.disturb(state, {:loose, tag}, sets, datasets, model)
+    state = State.disturb(state, {:loose, tag}, why, sets, datasets, model)
     state = if loose.more?, do: %{state | open: state.open || {"size", elem(why, 1)}}, else: state
 
     state =
@@ -562,16 +568,20 @@ defmodule SdmapLifecycle.Code do
   defp object({:new, node}, into), do: {:new, {into.tag, node}}
 
   defp combined(before, after_, into, model) do
-    stirred = State.stir(before, after_.stirred, Map.values(into.rows), model)
+    stirred = State.stir(before, stirred(after_, into, model), Map.values(into.rows), model)
 
     with %State{} = state <- arguments(stirred, after_, into, model),
          state = objects(state, after_, into, model),
          state = fields(state, before, after_, into, model),
+         state = strayed(state, after_, into, model),
          state = records(state, before, after_, into, model),
          %State{} = state <-
            Enum.reduce_while(Map.values(into.rows), state, &agree(&1, &2, model)),
          %State{} = state <-
            Enum.reduce_while(Enum.sort(after_.later), state, &later(&1, &2, into, model)) do
+      # That may have been stored after what is saved only here.
+      any = if after_.later == %{}, do: %{}, else: any(after_, into, model)
+      state = State.stored_any(state, any, model)
       accesses = Enum.sort(after_.accesses)
 
       state =
@@ -588,6 +598,15 @@ defmodule SdmapLifecycle.Code do
           limits: state.limits || after_.limits
       }
     end
+  end
+
+  defp stirred(after_, into, model) do
+    Map.new(after_.stirred, fn {dataset, columns} ->
+      {dataset,
+       Map.new(columns, fn {column, values} ->
+         {column, filled(values, model.stored_in[{dataset, column}], into, model)}
+       end)}
+    end)
   end
 
   # The objects that the caller holds stay as they are, but what the called
@@ -646,7 +665,7 @@ defmodule SdmapLifecycle.Code do
       state ->
         case {object(object, into), field} do
           {nil, :known} -> state
-          {object, :known} -> known(state, object)
+          {object, :known} -> known(state, object, found)
           {nil, field} -> unheld(state, field, found, into, model)
           {here, field} -> held(state, before, {object, here}, field, found, into, model)
         end
@@ -656,9 +675,46 @@ defmodule SdmapLifecycle.Code do
   # What is set on an object that the caller does not know.
   defp unheld(state, _field, {_, _, nil}, _into, _model), do: state
 
-  defp unheld(state, field, {table, _, _}, into, model) do
-    set = table |> Table.values() |> filled(field, into, model)
-    State.put_loose(state, field, {[], set}, {"object", into.place})
+  defp unheld(state, field, {table, _, _}, into, model),
+    do:
+      State.put_loose(state, field, {[], set(table, field, into, model)}, {"object", into.place})
+
+  defp set(table, field, into, model),
+    do: table |> Table.values() |> filled(field, into, model)
+
+  # What the called function may have set on any object. What it tells of the
+  # objects that it got has that already, but for what it set on one that only
+  # it knows. Those that it has made itself, only it may have changed.
+  defp strayed(state, after_, into, model) do
+    seen =
+      for {{object, field}, _} <- after_.memory,
+          into: MapSet.new(),
+          do: {object(object, into), field}
+
+    made? = &match?({:new, {tag, _}} when tag == into.tag, &1)
+
+    unheld =
+      for {{object, {_, _} = field}, {table, _, place}} when place != nil <- after_.memory,
+          object(object, into) == nil,
+          do: {field, set(table, field, into, model)}
+
+    state
+    |> State.stray(any(after_, into, model), &({&1, &2} in seen or made?.(&1)), model)
+    |> State.stray(sets(unheld, into), fn object, _field -> made?.(object) end, model)
+  end
+
+  defp any(after_, into, model) do
+    sets(
+      for({f, {values, _, _}} <- after_.strayed, do: {f, filled(values, f, into, model)}),
+      into
+    )
+  end
+
+  defp sets(found, into) do
+    for {field, sets} <- Enum.group_by(found, &elem(&1, 0), &elem(&1, 1)), into: %{} do
+      set = sets |> Enum.concat() |> :ordsets.from_list()
+      {field, {set, {:call, into.tag, :strayed}, into.place}}
+    end
   end
 
   defp held(state, before, {object, here}, field, {table, tag, place}, into, model) do
@@ -739,9 +795,9 @@ defmodule SdmapLifecycle.Code do
         Saving.unknown(state, save.dataset, save.kinds, tag, why, model)
       else
         # The object as it was when it was saved, then as it is at the end.
-        ended = for {{^here, _}, _} = held <- state.memory, into: %{}, do: held
-
-        fields = for {{_, field}, _} <- ended, field != :known, do: field
+        fields = for {^here, {_, _} = field} <- Map.keys(state.memory), do: field
+        fields = Enum.uniq(fields ++ Map.keys(saved.fields))
+        ended = Map.new(fields, &{{here, &1}, State.field(state, here, &1, model)})
 
         with %State{} = then_ <- as_saved(state, here, saved.fields, fields, tag, into, model),
              %State{} = done <- Saving.save(then_, here, save, tag, why, model) do

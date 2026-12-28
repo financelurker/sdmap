@@ -181,7 +181,9 @@ defmodule SdmapLifecycle do
       for {{{:row, dataset, _} = row, {_, _} = field}, {table, _, {_, _} = place}} <- state.memory,
           field in Map.get(model.followed, dataset, []),
           column = model.columns[{dataset, field}],
-          set = unsaved(table, State.data(state, row, column)),
+          # What it may only have got as any object is told as such below.
+          {strayed, _, _} = state.strayed[field] || {[], nil, nil},
+          set = unsaved(table, State.data(state, row, column)) -- strayed,
           set != [],
           do: {dataset, column, {:open, [], set, unsaved_why(state.loose[field], place)}}
 
