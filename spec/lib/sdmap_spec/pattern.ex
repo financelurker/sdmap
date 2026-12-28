@@ -4,7 +4,8 @@
 defmodule SdmapSpec.Pattern do
   @moduledoc """
   Address patterns and how contracts meet by them, as the data model's
-  "Matching contracts" and the technologies `file` and `http` define them.
+  "Matching contracts" and the technologies `file`, `http` and `kafka` define
+  them.
 
   Some addresses stand for many concrete ones: a folder whose file names
   vary (`/out/orders/{}.csv`), an HTTP path with a wildcard
@@ -128,8 +129,8 @@ defmodule SdmapSpec.Pattern do
   @doc """
   The address patterns that a contract stands for, for matching, from its
   element `attributes` (with the `contract` attribute): for `file`, the
-  paths of `file_paths/2` with the folder's `file.patterns`; for `http`,
-  its address. A contract of a technology without patterns, or without a
+  paths of `file_paths/2` with the folder's `file.patterns`; for `http`
+  and `kafka`, its address. A contract of a technology without patterns, or without a
   `contract` attribute, stands for none.
 
       iex> SdmapSpec.Pattern.contract_paths(%{
@@ -139,7 +140,7 @@ defmodule SdmapSpec.Pattern do
       ["/out/orders/{}.csv"]
       iex> SdmapSpec.Pattern.contract_paths(%{"contract" => %{"technology" => "http", "address" => "GET /a/{}"}})
       ["GET /a/{}"]
-      iex> SdmapSpec.Pattern.contract_paths(%{"contract" => %{"technology" => "kafka", "address" => "orders"}})
+      iex> SdmapSpec.Pattern.contract_paths(%{"contract" => %{"technology" => "amqp", "address" => "orders"}})
       []
   """
   @spec contract_paths(map()) :: [String.t()]
@@ -156,8 +157,8 @@ defmodule SdmapSpec.Pattern do
     file_paths(address, patterns)
   end
 
-  def contract_paths(%{"contract" => %{"technology" => "http", "address" => address}})
-      when is_binary(address),
+  def contract_paths(%{"contract" => %{"technology" => technology, "address" => address}})
+      when technology in ["http", "kafka"] and is_binary(address),
       do: [address]
 
   def contract_paths(attributes) when is_map(attributes), do: []
@@ -167,11 +168,12 @@ defmodule SdmapSpec.Pattern do
   @doc """
   How two canonical addresses of a technology meet, or `nil`.
 
-  For both technologies below, `{}` stands for a value of at least one
+  For the technologies below, `{}` stands for a value of at least one
   character within one segment, `*` for any text within one segment (also
   none), `?` for exactly one character, and `**` for any number of
   segments. A `${…}` configuration placeholder that cannot be resolved
-  counts as `**` when it is a whole segment, and as `*` within other text.
+  counts as `**` when it is a whole segment, and as `*` within other text,
+  but a Kafka topic with one meets none.
 
     * `file`: two paths meet by `:pattern` if both are absolute or both
       are relative and some path matches both. Otherwise they meet by
@@ -181,6 +183,8 @@ defmodule SdmapSpec.Pattern do
       such as `/out/orders/{}.csv` and `/in/orders/{}_{}.csv`.
     * `http`: two addresses meet by `:pattern` if their methods are equal
       (or one is `ANY`) and some path matches both paths.
+    * `kafka`: two topics meet by `:pattern` if some name matches both. A
+      topic is one segment.
     * Other technologies define no patterns: `nil`.
 
         iex> SdmapSpec.Pattern.overlap("file", "/data/{}/orders/{}.csv", "/data/**/orders/{}.csv")
@@ -193,6 +197,8 @@ defmodule SdmapSpec.Pattern do
         :pattern
         iex> SdmapSpec.Pattern.overlap("http", "GET /files/{}", "POST /files/{}")
         nil
+        iex> SdmapSpec.Pattern.overlap("kafka", "orders.*", "orders.created")
+        :pattern
   """
   @spec overlap(String.t(), String.t(), String.t()) :: basis() | nil
   def overlap("file", a, b) when is_binary(a) and is_binary(b) do
@@ -211,6 +217,16 @@ defmodule SdmapSpec.Pattern do
          {method_b, segs_b} <- parts("http", b),
          true <- method_a == method_b or "ANY" in [method_a, method_b],
          true <- segments_overlap?(segs_a, segs_b) do
+      :pattern
+    else
+      _ -> nil
+    end
+  end
+
+  def overlap("kafka", a, b) when is_binary(a) and is_binary(b) do
+    with {root, topic_a} <- parts("kafka", a),
+         {^root, topic_b} <- parts("kafka", b),
+         true <- segments_overlap?(topic_a, topic_b) do
       :pattern
     else
       _ -> nil
@@ -364,13 +380,13 @@ defmodule SdmapSpec.Pattern do
 
   # What `SdmapSpec.PatternPairs` compares of an address, as `{root,
   # segments}`: addresses meet by `:pattern` only below the same root,
-  # which is the method for `http`, and whether the path is absolute for
-  # `file`. Each segment is `:any` (for `**` or a whole placeholder) or a
+  # which is the method for `http`, whether the path is absolute for
+  # `file`, and `:topic` for `kafka`. Each segment is `:any` (for `**` or a whole placeholder) or a
   # list of characters, `:one` (exactly one character) and `:star` (any
   # text, also none). `nil` for an address without patterns.
   @doc false
   @spec parts(String.t(), String.t()) ::
-          {String.t() | :absolute | :relative, [:any | [char() | :one | :star]]} | nil
+          {String.t() | :absolute | :relative | :topic, [:any | [char() | :one | :star]]} | nil
   def parts("file", address) do
     {root, rest} = root(address)
     {if(root == "", do: :relative, else: :absolute), path_segments(rest)}
@@ -382,6 +398,9 @@ defmodule SdmapSpec.Pattern do
       _ -> nil
     end
   end
+
+  def parts("kafka", topic),
+    do: if(String.contains?(topic, "${"), do: nil, else: {:topic, [chars(topic, [])]})
 
   def parts(_technology, _address), do: nil
 

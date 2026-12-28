@@ -7,17 +7,17 @@ defmodule SdmapSpring.Messaging do
 
   | System | Annotation | Channels from |
   |---|---|---|
-  | `kafka` | `@KafkaListener` (Spring for Apache Kafka) | `topics` |
-  | `rabbitmq` | `@RabbitListener` (Spring AMQP) | `queues` |
+  | `kafka` | `@KafkaListener` (Spring for Apache Kafka) | `topics`, `topicPartitions`, `topicPattern` |
+  | `rabbitmq` | `@RabbitListener` (Spring AMQP) | `queues`, `queuesToDeclare`, `bindings` |
   | `jms` | `@JmsListener` (Spring JMS) | `destination` |
 
   A listener annotation on a method makes it a listener of each named
   channel. On a class, it makes the class's `@KafkaHandler` or
   `@RabbitHandler` methods listeners. Repeated annotations
-  (`@KafkaListeners`, `@JmsListeners`) count each. Names are returned as
-  written; the analyzer resolves `${…}` placeholders. Topic patterns and
-  queues declared through `bindings` name no fixed channel and are left
-  out.
+  (`@KafkaListeners`, `@RabbitListeners`, `@JmsListeners`) count each.
+  Names are returned as written; the analyzer resolves `${…}`
+  placeholders, and `topics/1` reads a `topicPattern`. A `@Queue` without a
+  name, which the broker then names, is `:unnamed`.
 
   Senders (`senders/3`), for Kafka:
 
@@ -55,31 +55,91 @@ defmodule SdmapSpring.Messaging do
   @rabbit "org.springframework.amqp.rabbit.annotation."
   @jms "org.springframework.jms.annotation."
 
-  # {system, listener annotation, its container, attribute, class-level handler}
+  # {system, listener annotation, its container, class-level handler}
   @listeners [
-    {"kafka", @kafka <> "KafkaListener", @kafka <> "KafkaListeners", "topics",
-     @kafka <> "KafkaHandler"},
-    {"rabbitmq", @rabbit <> "RabbitListener", nil, "queues", @rabbit <> "RabbitHandler"},
-    {"jms", @jms <> "JmsListener", @jms <> "JmsListeners", "destination", nil}
+    {"kafka", @kafka <> "KafkaListener", @kafka <> "KafkaListeners", @kafka <> "KafkaHandler"},
+    {"rabbitmq", @rabbit <> "RabbitListener", @rabbit <> "RabbitListeners",
+     @rabbit <> "RabbitHandler"},
+    {"jms", @jms <> "JmsListener", @jms <> "JmsListeners", nil}
   ]
 
-  @typedoc "A listener: messaging system, channel name and the listening method."
-  @type listener :: {String.t(), String.t(), SdmapSdk.Element.t()}
+  @typedoc """
+  A listener: messaging system, channel and the listening method.
+  """
+  @type listener :: {String.t(), channel(), SdmapSdk.Element.t()}
+
+  @typedoc """
+  What a listener says of its channel: the name, the regular expression that
+  the names match, or nothing, where the broker gives the name.
+  """
+  @type channel :: String.t() | {:pattern, String.t()} | :unnamed
 
   @doc "The listeners among the methods of `classes`, sorted by system, channel and method."
   @spec listeners(Java.t(), [SdmapSdk.Element.t()]) :: [listener()]
   def listeners(java, classes) do
     found =
       for class <- classes,
-          {system, type, container, attribute, handler} <- @listeners,
+          {system, type, container, handler} <- @listeners,
           {annotation, method} <- annotated(java, class, type, container, handler),
-          channel <- Java.values(annotation, attribute),
-          is_binary(channel),
-          channel != "",
+          channel <- channels(system, annotation),
           do: {system, channel, method}
 
     found |> Enum.uniq_by(fn {s, c, m} -> {s, c, m.id} end) |> Enum.sort_by(&sort_key/1)
   end
+
+  defp channels("kafka", annotation) do
+    partitions = Java.values(annotation, "topicPartitions")
+
+    names(annotation, "topics") ++
+      Enum.flat_map(partitions, &names(&1, "topic")) ++
+      for(p <- names(annotation, "topicPattern"), do: {:pattern, p})
+  end
+
+  defp channels("rabbitmq", annotation) do
+    bound = annotation |> Java.values("bindings") |> Enum.flat_map(&Java.values(&1, "value"))
+    queues = Java.values(annotation, "queuesToDeclare") ++ bound
+
+    names(annotation, "queues") ++
+      for(q <- queues, do: List.first(names(q, "value") ++ names(q, "name"), :unnamed))
+  end
+
+  defp channels("jms", annotation), do: names(annotation, "destination")
+
+  defp names(annotation, attribute),
+    do: for(n <- Java.values(annotation, attribute), is_binary(n), n != "", do: n)
+
+  @doc """
+  The topics that a regular expression of topic names stands for, in the
+  syntax of `SdmapSpec.Pattern`: one for each alternative, or none if it has
+  parts that the syntax cannot say, such as a class of characters.
+
+      iex> SdmapSpring.Messaging.topics("orders.*|returns\\\\..+")
+      ["orders*", "returns.?*"]
+      iex> SdmapSpring.Messaging.topics("orders-[0-9]+")
+      []
+  """
+  @spec topics(String.t()) :: [String.t()]
+  def topics(regex) do
+    found = regex |> String.split("|") |> Enum.map(&topic(&1, ""))
+    if nil in found or "" in found, do: [], else: Enum.uniq(found)
+  end
+
+  defp topic("", done), do: done
+  defp topic(".*" <> rest, done), do: topic(greedy(rest), done <> "*")
+  defp topic(".+" <> rest, done), do: topic(greedy(rest), done <> "?*")
+  defp topic("." <> rest, done), do: topic(rest, done <> "?")
+  defp topic("\\" <> <<c, rest::binary>>, done) when c in ~c".-_", do: topic(rest, done <> <<c>>)
+
+  defp topic(<<c, rest::binary>>, done)
+       when c in ?a..?z or c in ?A..?Z or c in ?0..?9 or c in ~c"-_",
+       do: topic(rest, done <> <<c>>)
+
+  # A class, a group, or a repetition of what is before it.
+  defp topic(_other, _done), do: nil
+
+  # How much a repetition takes first does not change what it matches.
+  defp greedy(<<c, rest::binary>>) when c in ~c"?+", do: rest
+  defp greedy(rest), do: rest
 
   defp sort_key({system, channel, method}), do: {system, channel, method.key}
 
@@ -105,14 +165,9 @@ defmodule SdmapSpring.Messaging do
 
   defp find(java, annotations, type, container) do
     repeated =
-      if container == nil,
-        do: [],
-        else:
-          for(
-            c <- Java.find(java, annotations, container),
-            %{"type" => ^type} = a <- Java.values(c, "value"),
-            do: a
-          )
+      for c <- Java.find(java, annotations, container),
+          %{"type" => ^type} = a <- Java.values(c, "value"),
+          do: a
 
     Java.find(java, annotations, type) ++ repeated
   end

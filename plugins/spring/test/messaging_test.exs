@@ -60,6 +60,74 @@ defmodule SdmapSpring.MessagingTest do
     end
   end
 
+  test "finds the channels a listener assigns or declares itself" do
+    a = artifact()
+    p = Element.new("namespace", "app", "org.example", parent: a.id)
+    kafka = "org.springframework.kafka.annotation."
+    rabbit = "org.springframework.amqp.rabbit.annotation."
+    queue = &annotation(rabbit <> "Queue", &1)
+    listeners = class(p, "Listeners", %{})
+    on = fn sig, type, values -> method(listeners, sig, [annotation(type, values)]) end
+
+    {c, n} =
+      analyze([
+        a,
+        p,
+        listeners,
+        on.("partitions()V", kafka <> "KafkaListener", %{
+          "topicPartitions" => [
+            annotation(kafka <> "TopicPartition", %{"topic" => "orders", "partitions" => ["0"]}),
+            annotation(kafka <> "TopicPartition", %{"topic" => "returns"})
+          ]
+        }),
+        on.("pattern()V", kafka <> "KafkaListener", %{"topicPattern" => "ord.+|bills"}),
+        on.("unread()V", kafka <> "KafkaListener", %{"topicPattern" => "orders-[0-9]+"}),
+        on.("declared()V", rabbit <> "RabbitListener", %{
+          "queuesToDeclare" => [queue.(%{"value" => "audit"}), queue.(%{"name" => "mail"})]
+        }),
+        on.("repeated()V", rabbit <> "RabbitListeners", %{
+          "value" => [
+            annotation(rabbit <> "RabbitListener", %{"queues" => ["a"]}),
+            annotation(rabbit <> "RabbitListener", %{"queues" => ["b"]})
+          ]
+        }),
+        on.("bound()V", rabbit <> "RabbitListener", %{
+          "bindings" => [
+            annotation(rabbit <> "QueueBinding", %{
+              "value" => queue.(%{"value" => "bills"}),
+              "exchange" => annotation(rabbit <> "Exchange", %{"value" => "shop"}),
+              "key" => ["bill.#"]
+            }),
+            annotation(rabbit <> "QueueBinding", %{
+              "value" => queue.(%{}),
+              "exchange" => annotation(rabbit <> "Exchange", %{"value" => "news"})
+            })
+          ]
+        })
+      ])
+
+    assert Enum.sort(links(c, n, "listens")) ==
+             for(
+               {m, channel} <- [
+                 {"bound", "bills"},
+                 {"declared", "audit"},
+                 {"declared", "mail"},
+                 {"partitions", "orders"},
+                 {"partitions", "returns"},
+                 {"pattern", "bills"},
+                 {"pattern", "ord?*"},
+                 {"repeated", "a"},
+                 {"repeated", "b"}
+               ],
+               do: {"org.example.Listeners##{m}()V", channel}
+             )
+
+    assert Enum.sort(for d <- c.diagnostics, d.code == :unresolved_channel, do: d.message) == [
+             "org.example.Listeners#bound()V: listens to a queue that the broker names, so its channel is not known",
+             "org.example.Listeners#unread()V: listens to topics by a regular expression that is not read, so its channel is not known"
+           ]
+  end
+
   test "finds the channels of Kafka, RabbitMQ and JMS listeners" do
     a = artifact()
     p = Element.new("namespace", "app", "org.example", parent: a.id)
@@ -116,13 +184,15 @@ defmodule SdmapSpring.MessagingTest do
              {"shipments.dlq", %{"jms" => %{"destination" => "shipments.dlq"}}, ["messaging"]},
              {"${topics.returns}", %{"kafka" => %{"topic" => "${topics.returns}"}},
               ["messaging"]},
-             {"orders", %{"kafka" => %{"topic" => "orders"}}, ["messaging"]}
+             {"orders", %{"kafka" => %{"topic" => "orders"}}, ["messaging"]},
+             {"orders*", %{"kafka" => %{"topic" => "orders*"}}, ["messaging"]}
            ]
 
     assert Enum.sort(links(c, n, "listens")) == [
              {"org.example.AuditHandlers#audit(Ljava/lang/String;)V", "audit"},
              {"org.example.OrderListeners#created(Ljava/lang/String;)V", "${topics.returns}"},
              {"org.example.OrderListeners#created(Ljava/lang/String;)V", "orders"},
+             {"org.example.OrderListeners#pattern(Ljava/lang/String;)V", "orders*"},
              {"org.example.OrderListeners#shipped(Ljava/lang/String;)V", "shipments"},
              {"org.example.OrderListeners#shipped(Ljava/lang/String;)V", "shipments.dlq"}
            ]

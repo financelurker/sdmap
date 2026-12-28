@@ -29,6 +29,7 @@ defmodule SdmapCli.Growth.Apps do
       conditional: {50, 100},
       plain: {100, 200},
       arguments: {50, 100},
+      messaging: {50, 100},
       grpc: {20, 40}
     ]
   end
@@ -348,6 +349,26 @@ defmodule SdmapCli.Growth.Apps do
   # fixture of the `jar` analyzer under other names, of the same length for
   # the descriptor), an implementation, a client that builds its channel and
   # a method that gets the stub from elsewhere.
+  # Listeners that assign a topic, match topics or bind a queue themselves.
+  defp sources(:messaging, n) do
+    kafka = "#{@spring}.kafka.annotation"
+    rabbit = "#{@spring}.amqp.rabbit.annotation"
+
+    Enum.map(1..n, fn i ->
+      {"app.L#{i}",
+       ~s"""
+       #{@service} public class L#{i} {
+         @#{kafka}.KafkaListener(topicPartitions = @#{kafka}.TopicPartition(topic = "t#{i}"))
+         public void assigned(String m) { System.out.println(m); }
+         @#{kafka}.KafkaListener(topicPattern = "t#{i}.*")
+         public void matching(String m) { System.out.println(m); }
+         @#{rabbit}.RabbitListener(bindings = @#{rabbit}.QueueBinding(value = @#{rabbit}.Queue("q#{i}")))
+         public void bound(String m) { System.out.println(m); }
+       }
+       """}
+    end)
+  end
+
   defp sources(:grpc, n) do
     api = java_files(Path.join(@grpc, "api/src"))
 
@@ -445,6 +466,17 @@ defmodule SdmapCli.Growth.Apps do
       web ++
       [
         annotation("#{@spring}.context.annotation.Profile", "String[] value();"),
+        annotation("#{@spring}.kafka.annotation.TopicPartition", "String topic();"),
+        annotation(
+          "#{@spring}.kafka.annotation.KafkaListener",
+          ~s|TopicPartition[] topicPartitions() default {}; String topicPattern() default "";|
+        ),
+        annotation("#{@spring}.amqp.rabbit.annotation.Queue", ~s|String value() default "";|),
+        annotation("#{@spring}.amqp.rabbit.annotation.QueueBinding", "Queue value();"),
+        annotation(
+          "#{@spring}.amqp.rabbit.annotation.RabbitListener",
+          "QueueBinding[] bindings() default {};"
+        ),
         annotation("#{@spring}.web.bind.annotation.PathVariable", ~s|String value() default "";|),
         annotation("org.aspectj.lang.annotation.Before", "String value();"),
         annotation("org.aspectj.lang.annotation.Around", "String value();"),
