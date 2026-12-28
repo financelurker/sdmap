@@ -2,12 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 defmodule SdmapWebmap.Activity.Closure do
-  import Bitwise
-
   @moduledoc """
   What each node of a directed graph reaches: the union of the sets of
-  the nodes it reaches, itself included. A set is a bit set: a
-  non-negative integer, so that a union is one `bor`.
+  the nodes it reaches, itself included. A set is a sorted list, so that it
+  takes as much room as it has members, however many there are in all.
 
   The graph may have cycles. Each strongly connected component is found
   once by Tarjan's algorithm, which finds a component only after all
@@ -21,8 +19,7 @@ defmodule SdmapWebmap.Activity.Closure do
   by the edges `succ` (node => successors), itself included. Nodes whose
   union is empty are left out.
   """
-  @spec closure(%{term() => [term()]}, %{term() => non_neg_integer()}) ::
-          %{term() => pos_integer()}
+  @spec closure(%{term() => [term()]}, %{term() => [term()]}) :: %{term() => [term(), ...]}
   def closure(succ, sets) do
     nodes = (Map.keys(succ) ++ Map.keys(sets)) |> Enum.uniq() |> Enum.sort()
     state = %{index: 0, idx: %{}, low: %{}, stack: [], on: %{}, out: %{}}
@@ -69,24 +66,21 @@ defmodule SdmapWebmap.Activity.Closure do
     inside = MapSet.new(members)
 
     set =
-      Enum.reduce(members, 0, fn m, acc ->
-        acc ||| Map.get(sets, m, 0) ||| beyond(Map.get(succ, m, []), inside, st.out)
-      end)
+      members
+      |> Enum.flat_map(&[Map.get(sets, &1, []) | beyond(Map.get(succ, &1, []), inside, st.out)])
+      |> :ordsets.union()
 
     out =
-      if set == 0,
+      if set == [],
         do: st.out,
         else: Enum.reduce(members, st.out, &Map.put(&2, &1, set))
 
     %{st | stack: rest, on: Map.drop(st.on, members), out: out}
   end
 
-  # The union of the sets of the successors outside the component.
-  defp beyond(successors, inside, out) do
-    Enum.reduce(successors, 0, fn w, acc ->
-      if MapSet.member?(inside, w), do: acc, else: acc ||| Map.get(out, w, 0)
-    end)
-  end
+  # The sets of the successors outside the component.
+  defp beyond(successors, inside, out),
+    do: for(w <- successors, not MapSet.member?(inside, w), do: Map.get(out, w, []))
 
   defp pop([v | rest], v, acc), do: {[v | acc], rest}
   defp pop([w | rest], v, acc), do: pop(rest, v, [w | acc])

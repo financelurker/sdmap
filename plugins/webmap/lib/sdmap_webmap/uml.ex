@@ -303,29 +303,27 @@ defmodule SdmapWebmap.Uml do
     {structure_files, class_numbers} = structure_files(structures, used, env, input.shared)
     unlisted = unlisted(others.shadows, full_links, by_id)
 
-    data = %{
-      ctx: ctx,
-      structures: structure_numbers(structures),
-      lineage: lineage,
-      used: Map.take(class_numbers, Map.keys(used.classes)),
-      lifecycle: lifecycle,
-      map: map,
-      locations: locations,
-      unlisted: unlisted
-    }
+    data = %{ctx: ctx, structures: structure_numbers(structures)}
 
     parts = %{
+      map: map,
+      search: search(by_id, numbers, locations, unlisted),
       boxes: boxes,
       flows: flows,
       classes: classes,
       structures: structure_files,
-      elements: element_numbers([lineage, used.classes, lifecycle], numbers)
+      elements:
+        for n <- map["element_files"] do
+          id = ctx.ids[n]
+          {n, id, lineage[id], used.classes[id] && class_numbers[id], Map.get(lifecycle, id, [])}
+        end
     }
 
     with_data(data, input.shared, &make_files(file_list(hashes, parts), &1, input.progress))
   end
 
-  # Each file as its path and what `content/2` makes it from: the map, the
+  # Each file as its path and what `content/2` makes it from, with what only
+  # this file needs, so that not every process holds all of it: the map, the
   # search index, and sorted by path those of the diagrams, activities,
   # structures and elements.
   defp file_list(hashes, parts) do
@@ -347,32 +345,39 @@ defmodule SdmapWebmap.Uml do
     structures =
       for {path, function, args} <- parts.structures, do: {path, {:made, function, args}}
 
-    elements = for n <- parts.elements, do: {"uml/e/#{n}.js", {:element, n}}
+    elements = for {n, _, _, _, _} = e <- parts.elements, do: {"uml/e/#{n}.js", {:element, e}}
 
     [
-      {@map_file, :map},
-      {"uml/search.js", :search}
+      {@map_file, {:made, "map", [parts.map]}},
+      {"uml/search.js", {:made, "search", [parts.search]}}
       | Enum.sort_by(diagrams ++ flows ++ classes ++ structures ++ elements, &elem(&1, 0))
     ]
   end
 
-  defp content(:map, data), do: script("map", [data.map])
-
-  defp content(:search, %{ctx: ctx} = data),
-    do: script("search", [search(ctx.by_id, ctx.numbers, data.locations, data.unlisted)])
-
   defp content({:diagram, hash, box}, data),
     do: script("diagram", [hash, diagram(box, data.ctx)])
 
-  defp content({:flows, name, activities}, data),
-    do: script("flows", flows_args(name, activities, data.structures))
+  defp content({:flows, name, activities}, data) do
+    json =
+      for {key, {json, _named}} <- Enum.sort(activities),
+          do: [CanonicalJson.encode!(key), ":", json]
+
+    shown =
+      for {_, {_json, named}} <- activities,
+          key <- named,
+          n = data.structures[key],
+          into: %{},
+          do: {key, n}
+
+    activities = {:json, ["{", Enum.intersperse(json, ","), "}"]}
+    script("flows", if(shown == %{}, do: [name, activities], else: [name, activities, shown]))
+  end
 
   defp content({:made, function, args}, _data), do: script(function, args)
 
-  defp content({:element, n}, %{ctx: ctx} = data) do
-    id = ctx.ids[n]
-    flow = element_flow(id, Map.get(data.lineage, id), data.used[id], ctx)
-    lifecycle = for s <- Map.get(data.lifecycle, id, []), do: section_json(s, ctx)
+  defp content({:element, {n, id, flow, class, lifecycle}}, %{ctx: ctx}) do
+    flow = element_flow(id, flow, class, ctx)
+    lifecycle = for s <- lifecycle, do: section_json(s, ctx)
     script("element", [n, Map.put(flow, "lifecycle", lifecycle)])
   end
 
@@ -414,24 +419,15 @@ defmodule SdmapWebmap.Uml do
     |> Enum.concat()
   end
 
-  # The arguments of a file of activities: its name, the activities, and
-  # the numbers of the structures of the data types their effects name, by
-  # key, if there are any.
-  defp flows_args(name, activities, structures) do
-    shown =
-      for key <- structure_keys_in(activities, MapSet.new()),
-          n = structures[key],
-          into: %{},
-          do: {key, n}
-
-    if shown == %{}, do: [name, activities], else: [name, activities, shown]
-  end
-
   # The keys of the structures that the effects of activities name, sorted.
   defp named_keys(files) do
-    files
-    |> Enum.reduce(MapSet.new(), fn {_, activities}, acc -> structure_keys_in(activities, acc) end)
-    |> Enum.sort()
+    Enum.sort(
+      for {_, activities} <- files,
+          {_, {_json, named}} <- activities,
+          key <- named,
+          uniq: true,
+          do: key
+    )
   end
 
   # The resolver of structures, with what each class and data type adds to
@@ -563,6 +559,20 @@ defmodule SdmapWebmap.Uml do
       |> Enum.sort_by(& &1.id)
       |> Map.new(&{&1.key, &1})
 
+    # Beside this process, since what it leaves behind would stay in memory while
+    # the activities are built.
+    effects =
+      beside(shared?, fn ->
+        Activity.effects(
+          full_links,
+          ctx.by_id,
+          implementations,
+          ctx.reached,
+          &intercepted(&1, &2, ctx),
+          ctx.proceeds
+        )
+      end)
+
     env = %{
       by_key: by_key,
       by_id: ctx.by_id,
@@ -581,15 +591,7 @@ defmodule SdmapWebmap.Uml do
       implementations: implementations,
       dispatch: ctx.dispatch,
       variants: ctx.variants,
-      effects:
-        Activity.effects(
-          full_links,
-          ctx.by_id,
-          implementations,
-          ctx.reached,
-          &intercepted(&1, &2, ctx),
-          ctx.proceeds
-        ),
+      effects: effects.(),
       offered: Activity.offered(full_links, ctx.by_id),
       aspects: ctx.aspects,
       requests: ctx.requests,
@@ -606,12 +608,12 @@ defmodule SdmapWebmap.Uml do
       end
 
     # The activities of the beans, then those of the classes they reach.
-    with_data({env, ctx}, shared?, fn map ->
+    with_data(env, shared?, fn map ->
       found =
         with_activities
-        |> map_items(map, fn {id, items, extra, own}, {env, ctx} ->
-          {activities, outside} = activities(items, extra, own, env, ctx)
-          {id, activities, outside}
+        |> map_items(map, fn {id, items, extra, own}, env ->
+          {activities, outside} = activities(items, extra, own, env)
+          {id, Map.new(activities, &{elem(&1, 0), written(elem(&1, 1))}), outside}
         end)
         |> Enum.reject(fn {_id, activities, _outside} -> activities == %{} end)
 
@@ -629,8 +631,23 @@ defmodule SdmapWebmap.Uml do
   end
 
   # Builds the methods of classes for `Activity.classes/3` (see `flows/5`).
-  defp class_mapper(map),
-    do: fn methods, fun -> map_items(methods, map, fn m, {env, _ctx} -> fun.(m, env) end) end
+  defp class_mapper(map) do
+    fn methods, fun -> map_items(methods, map, &written(fun.(&1, &2))) end
+  end
+
+  # An activity as it goes into its file, and the keys of the structures that it
+  # names; or those of what `Activity.classes/3` builds for a method. Written
+  # where it is built, it is not copied between processes, and takes a fraction
+  # of the memory until all are there.
+  defp written(%{} = activity) do
+    named = activity |> structure_keys_in(MapSet.new()) |> MapSet.to_list()
+    {CanonicalJson.encode!(activity), named}
+  end
+
+  defp written({placed, reached}),
+    do: {for({place, activity} <- placed, do: {place, written(activity)}), reached}
+
+  defp written(nil), do: nil
 
   # The methods with a control flow of the classes that no bean
   # represents, other than synthetic ones (a lambda's body opens from the
@@ -711,9 +728,9 @@ defmodule SdmapWebmap.Uml do
         do: from
   end
 
-  defp activities(items, extra, own, env, ctx) do
+  defp activities(items, extra, own, env) do
     items
-    |> Enum.flat_map(&shown_methods(&1, ctx))
+    |> Enum.flat_map(&shown_methods(&1, env))
     |> Enum.concat(extra)
     |> Enum.uniq_by(& &1.id)
     |> Enum.sort_by(& &1.id)
@@ -747,10 +764,13 @@ defmodule SdmapWebmap.Uml do
       "SDMAP_UML.",
       function,
       "(",
-      Enum.intersperse(Enum.map(args, &CanonicalJson.encode!/1), ","),
+      Enum.intersperse(Enum.map(args, &json/1), ","),
       ");\n"
     ]
   end
+
+  defp json({:json, written}), do: written
+  defp json(value), do: CanonicalJson.encode!(value)
 
   defp source(s),
     do: %{

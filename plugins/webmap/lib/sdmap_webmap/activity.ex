@@ -2,8 +2,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 defmodule SdmapWebmap.Activity do
-  import Bitwise
-
   @moduledoc """
   The activity of a bean's behaviour, as the page draws it: the method's
   `control_flow` (see the specification's data model) brought to the terms
@@ -251,26 +249,31 @@ defmodule SdmapWebmap.Activity do
   @type joined :: {:joined, effect(), [String.t()]}
 
   @typedoc """
+  Some of all effects, by their places, sorted: a list, as large as what a
+  method reaches. A bit set would have room for all effects of the application
+  in each method.
+  """
+  @type places :: [non_neg_integer()]
+
+  @typedoc """
   The effects of the methods (see `effects/3`): all effects, sorted, as
   a tuple, and for each method with any, its direct ones and all it
-  reaches as bit sets over that tuple, and for each contract that code
-  requests or publishes to, the bit set of its effect and the messages it
-  carries (`by_contract`). `joined` is the bit set of the
-  joined tables (see `t:joined/0`), `roots` the bits of the effects of
-  each one's root tables, in order. `entered` holds, for each method that
-  runs for entries alone whose links name what they call, what each method
-  behind it reaches for them, as a bit set. `elsewhere` is, for each application
-  that shares code with others, the bit set of the effects that a chain
-  in it does not have (see `effects/4`).
+  reaches as `t:places/0` in that tuple, and for each contract that code
+  requests or publishes to, the place of its effect and those of the messages
+  it carries (`by_contract`). `roots` has for the place of each joined table
+  (see `t:joined/0`) those of the effects of its root tables, in order.
+  `entered` holds, for each method that runs for entries alone whose links
+  name what they call, what each method behind it reaches for them.
+  `elsewhere` is, for each application that shares code with others, the
+  effects that a chain in it does not have (see `effects/4`).
   """
   @type effects :: %{
           all: tuple(),
-          by_method: %{String.t() => {non_neg_integer(), pos_integer()}},
-          by_contract: %{String.t() => pos_integer()},
-          entered: %{String.t() => %{String.t() => non_neg_integer()}},
-          elsewhere: %{String.t() => pos_integer()},
-          joined: non_neg_integer(),
-          roots: %{non_neg_integer() => [pos_integer()]}
+          by_method: %{String.t() => {places(), places()}},
+          by_contract: %{String.t() => places()},
+          entered: %{String.t() => %{String.t() => places()}},
+          elsewhere: %{String.t() => MapSet.t(non_neg_integer())},
+          roots: %{non_neg_integer() => places()}
         }
 
   # How deep the helpers of a bean are followed for what an internal step
@@ -283,8 +286,6 @@ defmodule SdmapWebmap.Activity do
   @max_names 8
   # At most this many effects of a call, then their number.
   @max_effects 6
-  # The number of bits set in each byte.
-  @bits List.to_tuple(for b <- 0..255, do: Enum.sum(for <<(x::1 <- <<b>>)>>, do: x))
   # Elements a helper reaches by a link: those of the map's areas.
   @resource_types ~w(operation config_property config_source dataset template trigger resource_file)
 
@@ -315,6 +316,8 @@ defmodule SdmapWebmap.Activity do
   @typedoc """
   Maps a function over a list, in order, calling it with each item and
   the `env` that `classes/3` got (or the same term, read from elsewhere).
+  It may put something else in the place of each activity of a result, such
+  as its text; `classes/3` returns that.
   """
   @type mapper :: ([SdmapSdk.Element.t()], (SdmapSdk.Element.t(), env() -> term()) -> [term()])
 
@@ -330,7 +333,7 @@ defmodule SdmapWebmap.Activity do
   them over schedulers.
   """
   @spec classes([SdmapSdk.Element.t()], env(), mapper()) ::
-          %{String.t() => %{String.t() => map()}}
+          %{String.t() => %{String.t() => term()}}
   def classes(methods, env, map) do
     {acc, []} = reach(methods, Map.put(env, :in_classes, true), nil, {%{}, []}, %{}, map)
 
@@ -557,11 +560,11 @@ defmodule SdmapWebmap.Activity do
       |> Enum.uniq()
       |> Enum.sort_by(&effect_order/1)
 
-    bit = all |> Enum.with_index() |> Map.new(fn {e, i} -> {e, 1 <<< i} end)
+    place = all |> Enum.with_index() |> Map.new(fn {e, i} -> {e, [i]} end)
 
     sides = sides(links, proceeds)
 
-    direct = direct(found, bit, sides)
+    direct = direct(found, place, sides)
 
     {reached, entered} =
       if direct == %{} do
@@ -596,31 +599,30 @@ defmodule SdmapWebmap.Activity do
         entered =
           for {method, graph} <- SdmapReach.Entries.behind(serving, succ, kept), into: %{} do
             found = Closure.closure(graph, Map.take(direct, Map.keys(graph)))
-            {method, Map.new(graph, fn {id, _to} -> {id, Map.get(found, id, 0)} end)}
+            {method, Map.new(graph, fn {id, _to} -> {id, Map.get(found, id, [])} end)}
           end
 
         {Closure.closure(succ, direct), entered}
       end
-
-    {joined, roots} = join_roots(all)
 
     by_contract =
       for l <- links,
           l.type in ["requests", "publishes"],
           e <- [effect(canon.(l), by_id, served) | messages(l, carried)],
           reduce: %{} do
-        acc -> Map.update(acc, l.to, bit[e], &(&1 ||| bit[e]))
+        acc -> Map.update(acc, l.to, place[e], &union(&1, place[e]))
       end
 
     %{
       all: List.to_tuple(all),
       by_method:
-        Map.new(reached, fn {id, mask} -> {id, {direct_of(direct, id) &&& mask, mask}} end),
+        Map.new(reached, fn {id, all} ->
+          {id, {:ordsets.intersection(direct_of(direct, id), all), all}}
+        end),
       by_contract: by_contract,
       entered: entered,
-      elsewhere: elsewhere(found, links, by_id, bit),
-      joined: joined,
-      roots: roots
+      elsewhere: elsewhere(found, links, by_id, place),
+      roots: join_roots(all)
     }
   end
 
@@ -640,8 +642,8 @@ defmodule SdmapWebmap.Activity do
 
   # What a call that something intercepts does directly is what the called
   # method does.
-  defp direct_of(direct, {id, running}) when is_list(running), do: Map.get(direct, id, 0)
-  defp direct_of(direct, id), do: Map.get(direct, id, 0)
+  defp direct_of(direct, {id, running}) when is_list(running), do: Map.get(direct, id, [])
+  defp direct_of(direct, id), do: Map.get(direct, id, [])
 
   # On which sides of the place where a method goes on to what it
   # intercepts it follows a link, as the keys of its effects there (see
@@ -664,10 +666,10 @@ defmodule SdmapWebmap.Activity do
 
   defp sides(from, _link, _proceeds, accesses), do: Map.get(accesses, from, [])
 
-  # What each method does itself, as a bit set, also on each side.
-  defp direct(found, bit, sides) do
+  # What each method does itself, also on each side.
+  defp direct(found, place, sides) do
     for {from, e, l} <- found, at <- [from | sides.(from, l)], reduce: %{} do
-      acc -> Map.update(acc, at, bit[e], &(&1 ||| bit[e]))
+      acc -> Map.update(acc, at, place[e], &union(&1, place[e]))
     end
   end
 
@@ -676,15 +678,15 @@ defmodule SdmapWebmap.Activity do
   defp going_on(_from, to, _proceeds), do: to
 
   # The effects that a chain in each application that shares code does
-  # not have (see `effects/4`), as bit sets.
-  defp elsewhere(found, links, by_id, bit) do
+  # not have (see `effects/4`).
+  defp elsewhere(found, links, by_id, place) do
     case SdmapReach.homes(links, &by_id[&1]) do
       [] -> %{}
-      homes -> elsewhere(found, links, by_id, bit, homes)
+      homes -> elsewhere(found, links, by_id, place, homes)
     end
   end
 
-  defp elsewhere(found, links, by_id, bit, homes) do
+  defp elsewhere(found, links, by_id, place, homes) do
     steps =
       for(l <- links, target = by_id[l.to], do: {l, target})
       |> Enum.group_by(fn {l, _target} -> l.from end)
@@ -696,13 +698,18 @@ defmodule SdmapWebmap.Activity do
           reduce: {%{}, %{}} do
         {there, here} ->
           others = SdmapReach.others(steps[l.from], contract)
-          {Enum.reduce(others, there, &with_bit(&2, &1, bit[e])), with_bit(here, source, bit[e])}
+          {Enum.reduce(others, there, &placed(&2, &1, place[e])), placed(here, source, place[e])}
       end
 
-    Map.new(there, fn {home, mask} -> {home, mask &&& bnot(Map.get(here, home, 0))} end)
+    Map.new(there, fn {home, places} ->
+      {home, MapSet.difference(MapSet.new(places), here |> Map.get(home, []) |> MapSet.new())}
+    end)
   end
 
-  defp with_bit(masks, home, bit), do: Map.update(masks, home, bit, &(&1 ||| bit))
+  defp placed(by_home, home, [i]), do: Map.update(by_home, home, [i], &[i | &1])
+
+  defp union(a, b), do: :ordsets.union(a, b)
+  defp both({direct, all}, {d, a}), do: {union(direct, d), union(all, a)}
 
   # Effects in the order of their names, a joined table after the same
   # table read directly.
@@ -734,20 +741,19 @@ defmodule SdmapWebmap.Activity do
 
   defp joined(_link, effect, _tables), do: effect
 
-  # The bit set of the joined effects among `all`, and for each one's
-  # index the bits of the effects of its root tables, in order.
+  # For the place of each joined effect among `all` the places of the effects
+  # of its root tables, in order.
   defp join_roots(all) do
     indexed = Enum.with_index(all)
 
     tables =
       for {{_, _, "table", _, _, id}, i} <- indexed, reduce: %{} do
-        acc -> Map.update(acc, id, [1 <<< i], &(&1 ++ [1 <<< i]))
+        acc -> Map.update(acc, id, [i], &(&1 ++ [i]))
       end
 
-    for {{:joined, _effect, roots}, i} <- indexed, reduce: {0, %{}} do
-      {mask, acc} ->
-        {mask ||| 1 <<< i, Map.put(acc, i, Enum.flat_map(roots, &Map.get(tables, &1, [])))}
-    end
+    for {{:joined, _effect, roots}, i} <- indexed,
+        into: %{},
+        do: {i, Enum.flat_map(roots, &Map.get(tables, &1, []))}
   end
 
   # The calls, each that something intercepts by way of a node of its own,
@@ -983,7 +989,7 @@ defmodule SdmapWebmap.Activity do
 
   defp boundary?(%SdmapSdk.Element{id: id}, env) do
     case env |> Map.get(:effects, %{by_method: %{}}) |> Map.fetch!(:by_method) |> Map.get(id) do
-      {direct, _all} when direct != 0 ->
+      {direct, _all} when direct != [] ->
         not MapSet.member?(Map.get(env, :calling, MapSet.new()), id)
 
       _ ->
@@ -992,9 +998,9 @@ defmodule SdmapWebmap.Activity do
   end
 
   # The effects of a call of `target`: its direct ones and all it
-  # reaches, as bit sets (see `effects/4`), without those that a chain in
+  # reaches (see `effects/4`), without those that a chain in
   # the application of the calling method does not have.
-  defp leaving(nil, _env), do: {0, 0}
+  defp leaving(nil, _env), do: {[], []}
 
   defp leaving(%SdmapSdk.Element{} = method, env), do: method |> called_id(env) |> found(env)
 
@@ -1004,11 +1010,13 @@ defmodule SdmapWebmap.Activity do
     effects = Map.get(env, :effects, %{by_method: %{}})
 
     case {for_entry(Map.get(effects.by_method, id), id, effects, env), foreign(effects, env)} do
-      {nil, _there} -> {0, 0}
-      {masks, 0} -> masks
-      {{direct, all}, there} -> {direct &&& bnot(there), all &&& bnot(there)}
+      {nil, _there} -> {[], []}
+      {effects, nil} -> effects
+      {{direct, all}, there} -> {without(direct, there), without(all, there)}
     end
   end
+
+  defp without(places, there), do: Enum.reject(places, &MapSet.member?(there, &1))
 
   # The effects of a method's activity: its own, and further in those of
   # the code that intercepts it.
@@ -1020,14 +1028,14 @@ defmodule SdmapWebmap.Activity do
         %{aspects: %{} = index, effects: %{by_method: by_method}} ->
           for id <- Aspects.own_code(index, method.id),
               {_direct, all} <- [by_method[id]],
-              reduce: 0,
-              do: (set -> set ||| all)
+              reduce: [],
+              do: (set -> union(set, all))
 
         _ ->
-          0
+          []
       end
 
-    {direct, direct ||| round}
+    {direct, union(direct, round)}
   end
 
   # The key of a method's effects where the method whose activity is built
@@ -1050,15 +1058,15 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  defp for_entry(masks, _id, _effects, _env), do: masks
+  defp for_entry(effects, _id, _all, _env), do: effects
 
   # The effects that a chain in the application of the method whose
-  # activity is built does not have (see `effects/4`), as a bit set: none
+  # activity is built does not have (see `effects/4`): nil
   # in a map without shared code, and none for shared code itself.
   defp foreign(%{elsewhere: by_home}, %{caller: %SdmapSdk.Element{source: source}}),
-    do: Map.get(by_home, source, 0)
+    do: by_home[source]
 
-  defp foreign(_effects, _env), do: 0
+  defp foreign(_effects, _env), do: nil
 
   # The effects of an action as JSON: as `effects_json/2`, but a message
   # from the action's side: what it sends goes in, what it receives comes
@@ -1076,82 +1084,40 @@ defmodule SdmapWebmap.Activity do
   # the direct ones first (`deep` 0), then the others (`deep` 1); at most
   # @max_effects, then the number of all of them if there are more. A
   # joined table whose root's table is among them is one of its joins.
-  defp effects_json({0, 0}, _env), do: []
+  defp effects_json({[], []}, _env), do: []
 
   defp effects_json({direct, all}, env) do
     table = env.effects.all
     {hidden, joins} = fold_joins(all, env.effects)
-    ctx = {table, env.numbers, joins}
-    own = lowest(direct &&& bnot(hidden), @max_effects, 0, ctx)
-    more = lowest(all &&& bnot(direct ||| hidden), @max_effects - length(own), 1, ctx)
-    items = own ++ more
-    n = count(all &&& bnot(hidden))
+    own = :ordsets.subtract(direct, hidden)
+    more = all |> :ordsets.subtract(hidden) |> :ordsets.subtract(own)
+    n = length(own) + length(more)
+
+    items =
+      for {i, deep} <-
+            Enum.take(Enum.map(own, &{&1, 0}) ++ Enum.map(more, &{&1, 1}), @max_effects),
+          do: effect_json(elem(table, i), deep, env.numbers, Map.get(joins, i, 0))
+
     if n > length(items), do: items ++ [n], else: items
   end
 
-  # The joined effects of a bit set that join a root table of the set (to
-  # the first such root), and for each root's index the number of tables
+  # The joined effects of a set that join a root table of the set (to
+  # the first such root), and for each root's place the number of tables
   # it joins.
   defp fold_joins(set, effects) do
-    joined = set &&& Map.get(effects, :joined, 0)
+    roots = Map.get(effects, :roots, %{})
+    joined = Enum.filter(set, &is_map_key(roots, &1))
+    there = if joined != [], do: MapSet.new(set)
+    pairs = for i <- joined, r = Enum.find(roots[i], &MapSet.member?(there, &1)), do: {i, r}
 
-    {hidden, by_root} =
-      for i <- bit_indexes(joined),
-          root = Enum.find(effects.roots[i], &((set &&& &1) != 0)),
-          root != nil,
-          reduce: {0, %{}} do
-        {hidden, acc} ->
-          {:joined, {_, _, _, _, _, id}, _} = elem(effects.all, i)
-          r = bit_index(root)
-          {hidden ||| 1 <<< i, Map.update(acc, r, MapSet.new([id]), &MapSet.put(&1, id))}
-      end
+    tables =
+      Enum.group_by(pairs, &elem(&1, 1), fn {i, _root} ->
+        {:joined, {_, _, _, _, _, id}, _} = elem(effects.all, i)
+        id
+      end)
 
-    {hidden, Map.new(by_root, fn {r, ids} -> {r, MapSet.size(ids)} end)}
-  end
-
-  defp bit_indexes(set) do
-    for {byte, k} <- set |> :binary.encode_unsigned(:little) |> bytes(),
-        bit <- 0..7,
-        (byte >>> bit &&& 1) == 1,
-        do: 8 * k + bit
-  end
-
-  # The bytes that are not zero, with their index.
-  defp bytes(binary),
-    do:
-      for(
-        {byte, k} <- binary |> :binary.bin_to_list() |> Enum.with_index(),
-        byte != 0,
-        do: {byte, k}
-      )
-
-  # The effects of the `n` lowest bits of a bit set, as JSON.
-  defp lowest(0, _n, _deep, _ctx), do: []
-  defp lowest(_set, 0, _deep, _ctx), do: []
-
-  defp lowest(set, n, deep, {all, numbers, joins} = ctx) do
-    low = set &&& -set
-    i = bit_index(low)
-
-    [
-      effect_json(elem(all, i), deep, numbers, Map.get(joins, i, 0))
-      | lowest(bxor(set, low), n - 1, deep, ctx)
-    ]
-  end
-
-  # The index of the only bit of `b`, from its size: shifting a large number
-  # bit by bit copies it each time.
-  defp bit_index(b) do
-    <<top, rest::binary>> = :binary.encode_unsigned(b)
-    [i] = bit_indexes(top)
-    8 * byte_size(rest) + i
-  end
-
-  # The number of bits set.
-  defp count(set) do
-    for <<byte <- :binary.encode_unsigned(set)>>, reduce: 0 do
-      acc -> acc + elem(@bits, byte)
-    end
+    {Enum.map(pairs, &elem(&1, 0)),
+     Map.new(tables, fn {r, ids} -> {r, ids |> Enum.uniq() |> length()} end)}
   end
 
   # `[name, technology, shape, direction, deep]`, then the key of the
@@ -1212,7 +1178,7 @@ defmodule SdmapWebmap.Activity do
 
         activity =
           case own_effects(method, env) do
-            {0, 0} -> activity
+            {[], []} -> activity
             effects -> Map.put(activity, "effects", effects_json(effects, env))
           end
 
@@ -1307,7 +1273,7 @@ defmodule SdmapWebmap.Activity do
   defp alone(node, {nil, _runs}, _env), do: node
 
   defp alone(node, {callee, runs}, env) do
-    effects = if runs == :never, do: {0, 0}, else: found(callee, env)
+    effects = if runs == :never, do: {[], []}, else: found(callee, env)
     List.update_at(node, 6, &List.replace_at(&1, 1, action_effects_json(effects, env)))
   end
 
@@ -1329,7 +1295,7 @@ defmodule SdmapWebmap.Activity do
       for {side, entries} <- [{"before", before}, {"after", later}] do
         for {entry, key} <- entries,
             effects = found(key, env),
-            effects != {0, 0},
+            effects != {[], []},
             do: step_json(side <> " proceed()", entry, effects, names, env)
       end
 
@@ -1699,7 +1665,7 @@ defmodule SdmapWebmap.Activity do
   # provider in the map" where nothing in the map does.
   defp request(line, links, env) do
     contract = contract_label(links, env)
-    effects = Enum.reduce(links, 0, &(Map.get(env.effects.by_contract, &1.to, 0) ||| &2))
+    effects = Enum.reduce(links, [], &union(Map.get(env.effects.by_contract, &1.to, []), &2))
     effects = {effects, effects}
 
     mark =
@@ -1869,7 +1835,7 @@ defmodule SdmapWebmap.Activity do
   # that opens it, as of any other method.
   defp constructor(%{"method" => key} = n, label, env, own) when is_binary(key) do
     with %SdmapSdk.Element{} = target <- env.by_key[key],
-         effects when effects != {0, 0} <- leaving(target, env) do
+         effects when effects != {[], []} <- leaving(target, env) do
       helper = helper(target, env, own)
 
       if intercepted?(target, env),
@@ -1901,7 +1867,7 @@ defmodule SdmapWebmap.Activity do
     base = List.first(Map.get(attributes, "interfaces", [])) || Map.get(attributes, "super")
     names = Enum.map_join(methods, ", ", &elem(&1, 0))
     label = "new " <> simple(base || "Object") <> " { " <> names <> " }"
-    {:fold, line, [label], [], callback_steps({label, nil, {0, 0}, nil}, methods), []}
+    {:fold, line, [label], [], callback_steps({label, nil, {[], []}, nil}, methods), []}
   end
 
   defp plain_call(n, key, target, env, own) do
@@ -1966,7 +1932,7 @@ defmodule SdmapWebmap.Activity do
 
   # An internal step of one call, with why the map ends there, if it does
   # (see `ending/4`).
-  defp fold(line, label, reaches \\ [], helper \\ nil, effects \\ {0, 0}, ends \\ nil),
+  defp fold(line, label, reaches \\ [], helper \\ nil, effects \\ {[], []}, ends \\ nil),
     do: {:fold, line, [label], reaches, [{label, helper, effects, ends}], []}
 
   defp heuristic({:fold, line, names, reaches, steps, prepared}) do
@@ -1980,7 +1946,7 @@ defmodule SdmapWebmap.Activity do
   # An internal step of one call that prepares a message: its label is
   # among the step's calls, not among its names.
   defp prepare(line, label, prepared),
-    do: {:fold, line, [], [], [{label, nil, {0, 0}, nil}], [prepared]}
+    do: {:fold, line, [], [], [{label, nil, {[], []}, nil}], [prepared]}
 
   # What a call of `target` opens, if it has a control flow and is no
   # boundary: a helper of bean `own` (a method of its class that is no
@@ -2743,7 +2709,7 @@ defmodule SdmapWebmap.Activity do
   # keeps and has no link to.
   defp made_chip(%{"kept" => true} = n, env, own) do
     {text, _helper, _effects, _ends} = chip = chip(n, env, own)
-    if never?(n, env), do: {text, nil, {0, 0}, nil}, else: possible(chip)
+    if never?(n, env), do: {text, nil, {[], []}, nil}, else: possible(chip)
   end
 
   defp made_chip(n, env, own), do: chip(n, env, own)
@@ -2834,7 +2800,7 @@ defmodule SdmapWebmap.Activity do
       end
 
     more = count - length(chips)
-    more = if more > 0, do: [{"… #{more} more methods", nil, {0, 0}, nil}], else: []
+    more = if more > 0, do: [{"… #{more} more methods", nil, {[], []}, nil}], else: []
 
     for step <- steps(attributes, "proceed"),
         i <- step["nodes"],
@@ -2916,7 +2882,7 @@ defmodule SdmapWebmap.Activity do
   defp callback_steps({label, nil, {fd, fa}, nil} = step, [{text, helper, {d, a}, ends} = chip]) do
     if String.ends_with?(text, " (possible)"),
       do: [step, chip],
-      else: [{label, helper, {fd ||| d, fa ||| a}, ends}]
+      else: [{label, helper, both({fd, fa}, {d, a}), ends}]
   end
 
   defp callback_steps(step, chips),
@@ -3020,10 +2986,7 @@ defmodule SdmapWebmap.Activity do
         if(count == "many", do: Pipeline.data(%{"elements" => count}, type), else: type)
 
   defp step_effects(parts) do
-    Enum.reduce(parts, {0, 0}, fn p, {ds, as} ->
-      {d, a} = Map.get(p, :effects, {0, 0})
-      {ds ||| d, as ||| a}
-    end)
+    Enum.reduce(parts, {[], []}, &both(&2, Map.get(&1, :effects, {[], []})))
   end
 
   # What an argument of a step shows: a lambda its line and what its body
@@ -3561,7 +3524,7 @@ defmodule SdmapWebmap.Activity do
 
   defp calling_json({:pipeline, line, header, intype, steps}, ins, outs, env) do
     effects =
-      Enum.reduce(steps, {0, 0}, fn %{effects: {d, a}}, {ds, as} -> {ds ||| d, as ||| a} end)
+      Enum.reduce(steps, {[], []}, &both(&2, &1.effects))
 
     [
       "pipeline",
@@ -3672,7 +3635,7 @@ defmodule SdmapWebmap.Activity do
         do: [label, ref(helper, env), effects_json(effects, env) | end_json(ends)]
       ),
       steps
-      |> Enum.reduce({0, 0}, fn {_, _, {d, a}, _}, {ds, as} -> {ds ||| d, as ||| a} end)
+      |> Enum.reduce({[], []}, fn {_, _, effects, _}, all -> both(all, effects) end)
       |> effects_json(env)
     ]
   end

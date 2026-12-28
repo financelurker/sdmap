@@ -320,8 +320,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     effects = SdmapWebmap.Activity.effects(links, by_id, %{})
     names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
     assert names == ["order_log", "orders"]
-    assert effects.by_method[c.run.id] == {0b10, 0b11}
-    assert effects.by_method[bulk.id] == {0b10, 0b10}
+    assert effects.by_method[c.run.id] == {[1], [0, 1]}
+    assert effects.by_method[bulk.id] == {[1], [1]}
   end
 
   test "a call has the effects of what it runs: of what intercepts it, and of the method", c do
@@ -353,13 +353,13 @@ defmodule SdmapWebmap.Activity.AspectsTest do
 
     # log is effect 0, orders effect 1.
     found = effects.([])
-    assert found.by_method[c.run.id] == {0b10, 0b10}
-    assert found.by_method[{c.run.id, [c.run.id, c.operation.id]}] == {0b10, 0b11}
-    assert found.by_method[c.filter.id] == {0, 0b11}
+    assert found.by_method[c.run.id] == {[1], [1]}
+    assert found.by_method[{c.run.id, [c.run.id, c.operation.id]}] == {[1], [0, 1]}
+    assert found.by_method[c.filter.id] == {[], [0, 1]}
     # A call within the class does not pass the proxy.
-    assert found.by_method[c.helper.id] == {0, 0b10}
+    assert found.by_method[c.helper.id] == {[], [1]}
 
-    assert effects.(proceeds: "never").by_method[c.filter.id] == {0, 0b01}
+    assert effects.(proceeds: "never").by_method[c.filter.id] == {[], [0]}
   end
 
   # `filter` runs round `run`: it writes to log on lines 3 and 9, reads
@@ -612,7 +612,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     names = effects.all |> Tuple.to_list() |> Enum.map(&elem(&1, 0))
     assert names == ["orders", "orders_aud", "revinfo"]
     # Its own write and the audit of orders, then REVINFO through Envers.
-    assert effects.by_method[c.run.id] == {0b011, 0b111}
+    assert effects.by_method[c.run.id] == {[0, 1], [0, 1, 2]}
   end
 
   # `helper` reads a field, calls a library and calls `run`; `filter`, which
@@ -694,7 +694,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
            }
 
     # The advice is what the method does, too.
-    assert effects == {0, 0b11}
+    assert effects == {[], [0, 1]}
   end
 
   test "without what intercepts them, the steps are joined as before", c do
