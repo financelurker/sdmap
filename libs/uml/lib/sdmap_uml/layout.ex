@@ -931,6 +931,7 @@ defmodule SdmapUml.Layout do
         port_room: @inner_port_room,
         edge_port_room: @inner_port_room,
         label_width: @label_columns * @char_width,
+        label_margin: @margin,
         pair_gaps: pair_gaps(roles, k)
       )
 

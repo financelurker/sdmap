@@ -105,6 +105,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The label of a line between two parts no longer lies on a box when it moves
+  back from the margin of the diagram.
 - The box of a bean in a class diagram (`SdmapUml.Structure`) has the fields of
   the classes that it represents, and their references. Before, it had none.
   A resolver answers `{:represents, id}` for it.

@@ -82,7 +82,8 @@ defmodule SdmapUml.Layout.Rows do
   delegations reach, and between a row and the tracks of the gap below
   it where delegations leave the bottom of boxes. With `label_width`, the
   segment of an edge that carries its label (in the middle) rises beside
-  the boxes of a row only where they are clear of a label that wide.
+  the boxes of a row only where they are clear of a label that wide, which
+  keeps `label_margin` from the borders of the diagram.
   """
   @spec arrange([[box()]], [edge()], [delegation()], keyword()) :: result()
   def arrange(rows, edges, delegations, opts) do
@@ -93,7 +94,8 @@ defmodule SdmapUml.Layout.Rows do
     side_spacing = Keyword.fetch!(opts, :side_spacing)
     port_room = Keyword.get(opts, :port_room, 0)
     edge_port_room = Keyword.get(opts, :edge_port_room, 0)
-    half_label = div(Keyword.get(opts, :label_width, 0), 2)
+    label_width = Keyword.get(opts, :label_width, 0)
+    label_margin = Keyword.get(opts, :label_margin, 0)
 
     delegations = Enum.map(delegations, &with_room(&1, side_spacing))
     fans = Enum.map(edges, &fan/1)
@@ -188,12 +190,17 @@ defmodule SdmapUml.Layout.Rows do
     floor = fn key, g, lo, hi ->
       # The lines a segment carries fan out to either side of it.
       fan = Map.get(fans, key, 0)
-      mid = div(lo + hi, 2)
 
       {lo, hi} =
-        if match?({:edge, _}, key),
-          do: {min(lo, mid - half_label), max(hi, mid + half_label)},
-          else: {lo, hi}
+        if match?({:edge, _}, key) do
+          # A label that would reach into the margin moves back from it.
+          x = div(lo + hi, 2) - div(label_width, 2)
+          left = min(x, w - label_margin - label_width)
+          right = max(x, label_margin) + label_width
+          {min(lo, left), max(hi, right)}
+        else
+          {lo, hi}
+        end
 
       under = {lo - fan - track, hi + fan + track}
       tops[g] + lowest(rects, delegation_plans, g, under, {track, w}) + room.(g)

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The search shows all hits, with their number, in portions as one scrolls.
+  Before, it stopped at 30 and did not say so.
 - Methods of the same name in a list of the panel, or in a chain of calls, show
   their class, as `CartApi.get(id: Long)`, with its package where two classes
   share their name. The filter finds them by it, too.
