@@ -89,6 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   "Calls that aspects end otherwise". The attribute is optional.
 
 ### Changed
+
+- The `name` of a table has its schema in front if the map has another table of
+  the same name.
 - A dispatched call of a method without code runs the one method that it
   reaches for sure only if the map knows the object (see "Narrowing a
   dispatched call").

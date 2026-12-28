@@ -69,6 +69,7 @@ defmodule SdmapCore.Build do
 
   alias SdmapCore.{
     Config,
+    DatasetNames,
     Found,
     Infer,
     Isolated,
@@ -371,7 +372,7 @@ defmodule SdmapCore.Build do
     inferred = Infer.run(config, plugins, elements, links)
 
     %{
-      elements: elements,
+      elements: DatasetNames.qualify(elements),
       links: links,
       call_targets: targets,
       analyzers: analyzers,

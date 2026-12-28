@@ -55,7 +55,7 @@ Entries are sorted by `type`.
 | `id` | The [element id](encoding-and-ids.md#identifiers) of `type`, `source` and `key` |
 | `type` | One of the element types below |
 | `key` | The natural key of the element within its source and type, for example the fully qualified name of a class |
-| `name` | A short display name |
+| `name` | A short display name; that of a table has its schema in front if the map has another table of the same name, such as `archive.invoice` |
 | `source` | The id of the source the element comes from |
 | `parent` | The id of the element that contains it, or `null` |
 | `layers` | The [layers](#layers) the element belongs to, sorted |
