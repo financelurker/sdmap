@@ -115,6 +115,14 @@ test("entries of the same name show their class, as whole as they need it", asyn
   expect(await texts(page, "li b")).toEqual(["Order.get(name)"]);
 });
 
+// The CLI has the rule in SdmapUml.Names (see drawing_rules_test.exs).
+test("names are as short as the cases that all outputs share say", async ({ page }) => {
+  await panel(page, 1, 1);
+  const cases = JSON.parse(fs.readFileSync(path.join(__dirname, "golden", "naming.json"), "utf8"));
+  const called = await page.evaluate((cases) => cases.map((c) => c.items.map(SDMAP_LIST.naming(c.items, (names) => names))), cases);
+  expect(called).toEqual(cases.map((c) => c.called));
+});
+
 test("in the group of a class its name is not repeated", async ({ page }) => {
   await panel(page, 1, 1);
   const items = ["shop.Cart", "shop.Order"].flatMap((c) => Array.from({ length: 30 }, (_, i) => ["m" + i + "()", c]));

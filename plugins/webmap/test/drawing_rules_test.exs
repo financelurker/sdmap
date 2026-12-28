@@ -31,4 +31,13 @@ defmodule SdmapWebmap.DrawingRulesTest do
   test "uml.js makes no list of its own, only through lists.list" do
     refute @app |> Path.join("uml.js") |> File.read!() =~ ~r/<[uo]l\b/
   end
+
+  # The page has the rule in uml-list.js (see list.spec.js).
+  test "names are as short as the cases that all outputs share say" do
+    cases = Path.join(__DIR__, "browser/golden/naming.json") |> File.read!() |> JSON.decode!()
+    assert length(cases) > 5
+
+    for %{"items" => items, "called" => called} <- cases,
+        do: assert(Enum.map(items, SdmapUml.Names.naming(items, & &1)) == called)
+  end
 end

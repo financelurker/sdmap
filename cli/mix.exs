@@ -37,6 +37,7 @@ defmodule SdmapCli.MixProject do
   defp deps do
     [
       {:sdmap_core, sdmap_dep("core", "~> 0.0.0-dev")},
+      {:sdmap_uml, sdmap_dep("libs/uml", "~> 0.0.0-dev")},
       {:sdmap_jar, sdmap_dep("plugins/jar", "~> 0.0.0-dev")},
       {:sdmap_spring, sdmap_dep("plugins/spring", "~> 0.0.0-dev")},
       {:sdmap_flyway, sdmap_dep("plugins/flyway", "~> 0.0.0-dev")},

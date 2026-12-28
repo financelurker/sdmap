@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapUml.Names`: names as short as they can be while they tell the items of an
+  answer apart.
 - Diagrams and data models mark a table that only SQL in the code names and nothing in the map defines:
   `invoice (known only from SQL)`.
 - A data model (`SdmapUml.DataModel`) has up to 400 tables instead of 30, and

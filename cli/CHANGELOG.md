@@ -457,6 +457,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sdmap query impact` and `sdmap query path` name each method by its own class,
+  with the package where another class of the map has the same name:
+  `shop.Order.pay` instead of `Order.pay`. The JSON answers are unchanged.
+- `sdmap query links` says when an element has no links in the direction asked
+  for, and how many go the other way. Before, it printed nothing.
+- The help shows no space after an opening parenthesis: `(triggered by)`.
 - `sdmap diagram` shows the fields of a bean's class in its box, and
   `sdmap diagram structure` takes a class that a bean represents. Before, it
   said that such a class "takes and gives no class of the map".
