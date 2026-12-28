@@ -237,6 +237,29 @@ defmodule SdmapCliAcrossTest do
     {code, stdout, stderr}
   end
 
+  # Runs the server of the user in a task, looking at its state file often.
+  defp serve do
+    Task.async(fn ->
+      ExUnit.CaptureLog.capture_log(fn ->
+        code = SdmapCli.Server.run("serve", [check_interval: 20], SdmapCli.plugins())
+        send(self(), {:code, code})
+      end)
+
+      receive do: ({:code, code} -> code)
+    end)
+  end
+
+  defp await_status(tries \\ 200) do
+    case run(["server", "status"]) do
+      {0, "state     ready" <> _, ""} ->
+        :ok
+
+      _loading_or_not_yet when tries > 0 ->
+        Process.sleep(50)
+        await_status(tries - 1)
+    end
+  end
+
   defp golden(name, text) do
     path = Path.join(@golden, name)
 
@@ -304,6 +327,41 @@ defmodule SdmapCliAcrossTest do
     # The stock is asked in payments and served twice: no map is chosen.
     assert {2, "", err} = run(["query", "path", "POST /orders/{id}/pay", "GET /items/{id}"])
     assert err =~ "names elements in several maps: payments, shipping, warehouse"
+
+    # The sequence diagram goes on in the other maps, each in a box.
+    assert {0, diagram, _} =
+             run(["diagram", "sequence", "POST /orders/{id}/pay", "--map", "orders"])
+
+    golden("sequence-orders.mmd", diagram)
+
+    assert {0, alone, _} =
+             run([
+               "diagram",
+               "sequence",
+               "POST /orders/{id}/pay",
+               "--map",
+               "orders",
+               "--no-cross"
+             ])
+
+    golden("sequence-orders-no-cross.mmd", alone)
+    refute alone =~ "box map"
+
+    # A server draws it from the maps it keeps, the same.
+    server = serve()
+
+    try do
+      await_status()
+
+      assert {0, ^diagram, _} =
+               run(["diagram", "sequence", "POST /orders/{id}/pay", "--map", "orders"])
+
+      assert {0, status, ""} = run(["server", "status"])
+      assert status =~ ~r/requests  1\b/
+    after
+      assert {0, "server: stopping\n", ""} = run(["server", "stop"])
+      assert Task.await(server) == 0
+    end
 
     # The same answer twice, whatever was paired before.
     File.rm!(Path.join(dir, "home/.cache/sdmap/across.bin"))

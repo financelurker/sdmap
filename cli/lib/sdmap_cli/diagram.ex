@@ -102,7 +102,29 @@ defmodule SdmapCli.Diagram do
       else: run_diagram("structure", entry, opts, plugins)
   end
 
-  def run(kind, entry, opts, plugins), do: run_diagram(kind, entry, opts, plugins)
+  def run(kind, entry, opts, plugins),
+    do: crossing(kind, opts, plugins, &run_diagram(kind, entry, &1, plugins))
+
+  # A sequence diagram follows the flow into the other maps of the user
+  # (see `SdmapCli.Query.crossing/3`), which stay open until it is drawn.
+  # They come from where `:maps_from` says, as for a query: a server
+  # passes the maps it keeps; else the disk.
+  defp crossing(kind, opts, plugins, fun) do
+    if kind == "sequence" and not Keyword.has_key?(opts, :across) do
+      query = %{
+        command: "chain",
+        cross: not Keyword.get(opts, :no_cross, false),
+        config: opts[:config],
+        across: nil
+      }
+
+      source_of = Keyword.get(opts, :maps_from, fn _name, _path -> {:disk, []} end)
+      query = SdmapCli.Query.crossing(query, plugins, source_of)
+      SdmapCli.Query.crossed(query, fn -> fun.(Keyword.put(opts, :across, query.across)) end)
+    else
+      fun.(opts)
+    end
+  end
 
   @typedoc """
   Where a map draws from: the map a server keeps (`SdmapCore.Server.current/1`
@@ -123,8 +145,11 @@ defmodule SdmapCli.Diagram do
       run(kind, entry, opts, plugins)
     else
       case current.() do
-        {:ok, answer} -> execute(kind, entry, opts, served(answer))
-        {:error, diagnostics} -> {2, [], Enum.map(diagnostics, &[SdmapCli.format(&1), "\n"])}
+        {:ok, answer} ->
+          crossing(kind, opts, plugins, &execute(kind, entry, &1, served(answer)))
+
+        {:error, diagnostics} ->
+          {2, [], Enum.map(diagnostics, &[SdmapCli.format(&1), "\n"])}
       end
     end
   end
@@ -149,7 +174,10 @@ defmodule SdmapCli.Diagram do
           [module()],
           (String.t(), Path.t() -> map_source())
         ) :: {non_neg_integer(), iodata(), iodata()}
-  def run_maps(kind, entry, opts, targets, plugins, source_of \\ fn _, _ -> {:disk, []} end) do
+  def run_maps(kind, entry, opts, targets, plugins, source_of \\ fn _, _ -> {:disk, []} end),
+    do: crossing(kind, opts, plugins, &drawn_maps(kind, entry, &1, targets, plugins, source_of))
+
+  defp drawn_maps(kind, entry, opts, targets, plugins, source_of) do
     outcomes =
       for {name, path} <- targets do
         opts = Keyword.put(opts, :config, path)
@@ -852,7 +880,7 @@ defmodule SdmapCli.Diagram do
       {:ok, found} ->
         case found.abstract.(Keyword.get(opts, :view)) do
           {:ok, nil} -> draw(found, entry, depth, structures?)
-          {:ok, abstract} -> draw_abstract(found, abstract, entry, depth, structures?)
+          {:ok, abstract} -> draw_abstract(found, abstract, entry, opts)
           {:error, message} -> {2, [], ["error: ", message, "\n"]}
         end
 
@@ -903,7 +931,9 @@ defmodule SdmapCli.Diagram do
   # The chain of `sdmap query chain` in the view, drawn: `depth` counts the
   # contracts crossed, so the chain goes two steps (a use and what offers
   # it) further for each.
-  defp draw_abstract(found, abstract, entry, depth, structures?) do
+  defp draw_abstract(found, abstract, entry, diagram_opts) do
+    depth = Keyword.get(diagram_opts, :depth, 1)
+    structures? = Keyword.get(diagram_opts, :structures, false)
     diagnostics = Enum.map(found.diagnostics, &[SdmapCli.format(&1), "\n"])
     stale = SdmapCli.Query.stale_warning(found.stale)
 
@@ -917,7 +947,10 @@ defmodule SdmapCli.Diagram do
     case Query.chain(abstract.elements, abstract.links, entry, opts) do
       {:ok, start, page} ->
         shown = abstract.owner.(start.id) || start
-        out = Abstract.mermaid(start, shown, page.items, page.total)
+        steps = across_steps(diagram_opts, start, page.items, opts)
+
+        out =
+          Abstract.mermaid(start, shown, steps, page.total + length(steps) - length(page.items))
 
         out =
           if structures? do
@@ -948,6 +981,29 @@ defmodule SdmapCli.Diagram do
         names = Enum.map_join(candidates, "", &"  #{&1.type} #{SdmapCli.Query.text(&1.key)}\n")
 
         {2, [], [diagnostics, stale, "error: #{inspect(ref)} names several elements:\n", names]}
+    end
+  end
+
+  # The steps of the chain, followed into the other maps that meet its
+  # contracts, each drawn from that map's whole map in its first view.
+  defp across_steps(diagram_opts, start, items, opts) do
+    case diagram_opts[:across] do
+      nil ->
+        items
+
+      across ->
+        ask = &other_chain(across, &1, &2, opts)
+
+        SdmapCli.Query.across_steps(across, diagram_opts[:config], start, items, ask)
+    end
+  end
+
+  defp other_chain(across, map, id, opts) do
+    with {:ok, found} <- across.open.(map, across.paths[map]),
+         whole = found.whole,
+         {:ok, _start, page} <-
+           Query.chain(whole.elements, whole.links, id, Keyword.put(opts, :abstract, whole.owner)) do
+      {:ok, page.items}
     end
   end
 

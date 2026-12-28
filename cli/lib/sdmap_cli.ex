@@ -392,7 +392,8 @@ defmodule SdmapCli do
       no_cache: :boolean,
       view: :string,
       structures: :boolean,
-      similar: :boolean
+      similar: :boolean,
+      no_cross: :boolean
     ]
 
   def strict("diagnose"),

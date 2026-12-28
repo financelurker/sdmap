@@ -67,18 +67,28 @@ defmodule SdmapCli.Diagram.Abstract do
   @spec mermaid(Element.t(), Element.t(), [step()], non_neg_integer()) :: String.t()
   def mermaid(start, shown, steps, total) do
     tree = steps |> tree(1) |> attach()
-    state = %{lifelines: [], ids: %{}, noted: MapSet.new(), drawn: %{}}
+    home = Enum.find_value(steps, &Map.get(&1, :map))
+
+    state = %{
+      lifelines: [],
+      ids: %{},
+      noted: MapSet.new(),
+      drawn: %{},
+      home: home,
+      entered: entered(steps)
+    }
+
     {caller, state} = lifeline(state, :caller, "Caller")
 
     {lines, state} =
       if contract?(start) do
         Enum.flat_map_reduce(tree, state, fn {offer, uses}, state ->
-          {to, state} = shown_lifeline(state, offer.shown)
+          {to, state} = shown_lifeline(state, offer)
           {inner, state} = uses(uses, to, state, offer)
           framed(offer, caller, [message(caller, to, "->>", start.name) | inner], state)
         end)
       else
-        {to, state} = shown_lifeline(state, shown)
+        {to, state} = shown_lifeline(state, %{shown: shown, map: home})
         {inner, state} = uses(tree, to, state, %{element: start, calls: []})
         {[message(caller, to, "->>", Signature.label(start)) | inner], state}
       end
@@ -406,46 +416,121 @@ defmodule SdmapCli.Diagram.Abstract do
     {[message(from, to, arrow(use), use.element.name) | seen_note(use, to)], state}
   end
 
-  defp request(use, offers, from, state) do
-    Enum.flat_map_reduce(offers, state, fn {offer, uses}, state ->
-      {to, state} = shown_lifeline(state, offer.shown)
-      {inner, state} = uses(uses, to, state, offer)
+  # Several maps serve the request: one of them answers it, each in a
+  # branch of its own.
+  defp request(use, [{%{one_of: _}, _} | crossings], from, state) do
+    {branches, state} =
+      Enum.map_reduce(crossings, state, fn {%{crossing: step}, _} = crossing, state ->
+        {lines, state} = request(use, [crossing], from, state)
+        {{step.map, Frames.indent(lines)}, state}
+      end)
 
-      framed(
-        offer,
-        from,
-        [message(from, to, arrow(use), use.element.name)] ++
-          inner ++ [message(to, from, "-->>", "")],
-        state
-      )
+    [{first, lines} | rest] = branches
+    others = Enum.flat_map(rest, fn {map, lines} -> ["  else map #{label(map)}" | lines] end)
+    {["  alt map #{label(first)}" | lines] ++ others ++ ["  end"], state}
+  end
+
+  defp request(use, offers, from, state) do
+    Enum.flat_map_reduce(offers, state, fn
+      {%{crossing: step}, []}, state ->
+        unreached(step, from, {arrow(use), use.element.name, :back}, state)
+
+      {%{crossing: step}, below}, state ->
+        use = if step.certain, do: use, else: Map.put(use, :possible, true)
+        request(use, below, from, state)
+
+      offer, state ->
+        offered(use, offer, from, state)
     end)
+  end
+
+  # Where the flow enters each other map: the lifeline of what serves the
+  # contract it enters at, by map and contract.
+  defp entered(steps) do
+    steps
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.reduce(%{}, fn
+      [%{crossing: %{map: map, id: id}}, %{shown: shown, map: map}], entered ->
+        Map.put_new(entered, {map, id}, {:element, map, shown.id})
+
+      _pair, entered ->
+        entered
+    end)
+  end
+
+  # Another map that the flow does not enter: it was drawn above (and
+  # the message goes to where it entered then), the bound cut it, or it
+  # is not built. A request returns all the same.
+  defp unreached(step, from, {arrow, text, back}, state) do
+    key = Map.get(state.entered, {step.map, step.id}, {:map, step.map, step.id})
+    {to, state} = lifeline(state, key, step.name, step.map)
+    notes = Impact.step_notes(step)
+    back = if back == :back, do: [message(to, from, "-->>", "")], else: []
+    {[message(from, to, arrow, text), note(to, Enum.join(notes, ", ")) | back], state}
+  end
+
+  defp offered(use, {offer, uses}, from, state) do
+    text =
+      if Map.get(use, :possible), do: use.element.name <> " (possible)", else: use.element.name
+
+    {to, state} = shown_lifeline(state, offer)
+    {inner, state} = uses(uses, to, state, offer)
+
+    framed(
+      offer,
+      from,
+      [message(from, to, arrow(use), text)] ++ inner ++ [message(to, from, "-->>", "")],
+      state
+    )
   end
 
   defp publish(use, listeners, from, state) do
     {channel, state} = contract_lifeline(state, use)
+    listeners = across(listeners)
 
     {rest, state} =
-      Enum.flat_map_reduce(listeners, state, fn {listener, uses}, state ->
-        {to, state} = shown_lifeline(state, listener.shown)
-        {inner, state} = uses(uses, to, state, listener)
+      Enum.flat_map_reduce(listeners, state, fn
+        {%{crossing: step}, []}, state ->
+          unreached(step, channel, {"-)", "message", :on}, state)
 
-        framed(
-          listener,
-          channel,
-          [message(channel, to, listen_arrow(listener), received(listener)) | inner],
-          state
-        )
+        {listener, uses}, state ->
+          {to, state} = shown_lifeline(state, listener)
+          {inner, state} = uses(uses, to, state, listener)
+
+          framed(
+            listener,
+            channel,
+            [message(channel, to, listen_arrow(listener), received(listener)) | inner],
+            state
+          )
       end)
 
     none =
-      if use.end == "no_provider",
-        do: ["  Note right of #{channel}: no listener in the map"],
-        else: []
+      case use.end do
+        "no_provider" -> ["  Note right of #{channel}: no listener in the map"]
+        "no_provider_maps" -> ["  Note right of #{channel}: no listener among the maps"]
+        _ -> []
+      end
 
     arrow =
       if Enum.any?(listeners, &(listen_arrow(elem(&1, 0)) == "->>")), do: "->>", else: "-)"
 
     {[message(from, channel, arrow, "publish") | seen_note(use, channel)] ++ none ++ rest, state}
+  end
+
+  # The listeners in other maps take the place of the step into them.
+  defp across(listeners) do
+    Enum.flat_map(listeners, fn
+      {%{crossing: step}, [_ | _] = below} ->
+        for {listener, uses} <- across(below),
+            do: {Map.put(listener, :possible, not step.certain), uses}
+
+      {%{one_of: _}, _} ->
+        []
+
+      listener ->
+        [listener]
+    end)
   end
 
   # A listener that runs before publishing returns (`synchronous: true`
@@ -454,6 +539,9 @@ defmodule SdmapCli.Diagram.Abstract do
   defp listen_arrow(_listener), do: "-)"
 
   # As in the diagrams of `SdmapUml.Sequence`.
+  defp received(%{possible: true} = listener),
+    do: received(Map.delete(listener, :possible)) <> " (possible)"
+
   defp received(%{link: link}),
     do:
       "message" <>
@@ -479,31 +567,45 @@ defmodule SdmapCli.Diagram.Abstract do
 
   ## Lifelines
 
-  defp shown_lifeline(state, element), do: lifeline(state, {:element, element.id}, element.name)
+  # What a step shows, in its map: elements of two maps may have the same
+  # id.
+  defp shown_lifeline(state, %{shown: element} = step) do
+    map = Map.get(step, :map)
+    lifeline(state, {:element, map, element.id}, element.name, map)
+  end
 
   # A contract's lifeline: its name and technology, or for a request
   # that no source serves, the service it goes to. Contracts of the same
-  # address and technology share one.
+  # address and technology in one map share one.
   defp contract_lifeline(state, %{
          element: contract,
-         end: "no_provider",
+         end: ending,
          link: %{type: "requests"}
-       }) do
+       })
+       when ending in ["no_provider", "no_provider_maps"] do
     c = contract_attribute(contract)
     namespace = c["namespace"]
     name = if is_binary(namespace), do: namespace, else: c["technology"] || contract.name
-    lifeline(state, {:outside, name}, "#{name} (outside the map)")
+
+    outside =
+      if ending == "no_provider", do: "outside the map", else: "no provider among the maps"
+
+    lifeline(state, {:outside, name}, "#{name} (#{outside})")
   end
 
-  defp contract_lifeline(state, %{element: contract}) do
+  # A contract of another map, such as its tables, is that map's own and
+  # stands in its box.
+  defp contract_lifeline(state, %{element: contract} = use) do
+    map = Map.get(use, :map)
+
     case contract_attribute(contract) do
       %{"address" => address, "technology" => technology}
       when is_binary(address) and is_binary(technology) ->
         name = "#{Impact.display(contract)} (#{technology})"
-        lifeline(state, {:contract, technology, address}, name)
+        lifeline(state, {:contract, map, technology, address}, name, map)
 
       _ ->
-        lifeline(state, {:contract, contract.name}, contract.name)
+        lifeline(state, {:contract, map, contract.name}, contract.name, map)
     end
   end
 
@@ -514,7 +616,7 @@ defmodule SdmapCli.Diagram.Abstract do
     end
   end
 
-  defp lifeline(state, key, name) do
+  defp lifeline(state, key, name, map \\ nil) do
     case Map.fetch(state.ids, key) do
       {:ok, id} ->
         {id, state}
@@ -526,16 +628,42 @@ defmodule SdmapCli.Diagram.Abstract do
          %{
            state
            | ids: Map.put(state.ids, key, id),
-             lifelines: [{id, key, name} | state.lifelines]
+             lifelines: [{id, key, name, map} | state.lifelines]
          }}
     end
   end
 
-  defp participants(state) do
-    for {id, key, name} <- Enum.reverse(state.lifelines) do
-      kind = if key == :caller, do: "actor", else: "participant"
-      "  #{kind} #{id} as #{label(name)}"
+  # The caller, the lifelines of each map in a box named after it, in the
+  # order they take part, then what lies outside the maps; with one map,
+  # no box.
+  defp participants(%{home: home} = state) do
+    lifelines = Enum.reverse(state.lifelines)
+    {outside, inside} = Enum.split_with(lifelines, fn {_, _, _, map} -> is_nil(map) end)
+
+    if Enum.all?(inside, fn {_, _, _, map} -> map == home end) do
+      Enum.map(lifelines, &participant/1)
+    else
+      first =
+        inside
+        |> Enum.with_index()
+        |> Enum.reduce(%{}, fn {{_, _, _, map}, i}, first -> Map.put_new(first, map, i) end)
+
+      boxes =
+        inside
+        |> Enum.group_by(&elem(&1, 3))
+        |> Enum.sort_by(fn {map, _} -> first[map] end)
+        |> Enum.flat_map(fn {map, lifelines} ->
+          ["  box map #{label(map)}" | Enum.map(lifelines, &participant/1)] ++ ["  end"]
+        end)
+
+      {caller, outside} = Enum.split_with(outside, fn {_, key, _, _} -> key == :caller end)
+      Enum.map(caller, &participant/1) ++ boxes ++ Enum.map(outside, &participant/1)
     end
+  end
+
+  defp participant({id, key, name, _map}) do
+    kind = if key == :caller, do: "actor", else: "participant"
+    "  #{kind} #{id} as #{label(name)}"
   end
 
   defp contract?(element), do: SdmapSpec.Contract.concept(element.type) != nil

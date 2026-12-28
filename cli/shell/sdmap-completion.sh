@@ -46,7 +46,7 @@ _SDMAP_INIT_OPTIONS="--engine --help"
 _SDMAP_ADD_OPTIONS="--name --source --help"
 
 # The options of diagram sequence and structure.
-_SDMAP_DIAGRAM_OPTIONS="--map --config --verbose --no-cache --depth --view --structures --similar --help"
+_SDMAP_DIAGRAM_OPTIONS="--map --config --verbose --no-cache --depth --view --structures --similar --no-cross --help"
 
 # The options of query (each subcommand takes a part of them).
 _SDMAP_QUERY_OPTIONS="--map --config --format --view --limit --type --technology --exported --direction --depth --color --details --no-cross --help"

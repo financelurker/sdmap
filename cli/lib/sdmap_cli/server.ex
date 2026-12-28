@@ -661,7 +661,11 @@ defmodule SdmapCli.Server do
 
       {:diagram, kind, entry, opts} ->
         asked = %{config: opts[:config], maps: Keyword.get_values(opts, :map)}
-        opts = Keyword.delete(opts, :map)
+
+        opts =
+          opts
+          |> Keyword.delete(:map)
+          |> Keyword.put(:maps_from, &query_source(context, &1, &2))
 
         with_targets(context, asked, fn
           [{name, path}] ->

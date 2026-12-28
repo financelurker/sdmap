@@ -436,6 +436,45 @@ $ sdmap query impact "POST /orders/{id}/pay" --map orders
     - request «http» GET /orders/{id}/state (no provider among the maps)
 ```
 
+`diagram sequence` draws the same flow, with the lifelines of each map in
+a box named after it, and the maps that may answer one request in
+the branches of an `alt`:
+
+```mermaid
+sequenceDiagram
+  actor p0 as Caller
+  box map orders
+  participant p1 as Api
+  participant p6 as orders.paid (kafka)
+  end
+  box map payments
+  participant p2 as Api
+  end
+  box map shipping
+  participant p3 as Api
+  participant p7 as Listener
+  end
+  box map warehouse
+  participant p5 as Api
+  end
+  participant p4 as orders (no provider among the maps)
+  p0->>p1: POST /orders/{id}/pay
+  p1->>p2: POST /payments/{id}
+  alt map shipping
+    p2->>p3: GET /items/{id} (possible)
+    p3->>p4: GET /orders/{id}/state
+    p3-->>p2:
+  else map warehouse
+    p2->>p5: GET /items/{id} (possible)
+    Note over p5: Work.run(id: Long)
+    p5-->>p2:
+  end
+  p2-->>p1:
+  p1-)p6: publish
+  p6-)p7: message (possible)
+  p7->>p4: GET /orders/{id}/state
+```
+
 A request meets an operation of another map for certain when it names
 the service (the host of its URL) under which that map is reached: the
 name the application gives itself, or one of the map's `services`. Without
