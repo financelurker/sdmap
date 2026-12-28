@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A repository, the `EntityManager` and JPQL use the tables of an entity that
+  another JAR of the map has, such as `shop-model.jar` beside `shop-core.jar`.
+  Before, such an access had no table. If several other JARs have the entity,
+  the access is left out with the warning `ambiguous_entity`.
 - A table that only SQL in the code names, such as one that another application
   creates, is a `dataset` with `known_from: sql`, for the SQL of
   `JdbcTemplate`, `NamedParameterJdbcTemplate`, `JdbcClient`, native queries
@@ -37,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The warning `unresolved_entity` also comes if no entity of the artifact has a
+  table.
 - A change without `save` is also a write if `@Transactional` stands at the
   class. Before, only the one at the method counted.
 - A call that takes one of several texts, such as `db.update(paid ? a : b)` or

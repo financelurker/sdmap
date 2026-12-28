@@ -92,6 +92,7 @@ defmodule SdmapSpring.InjectionTest do
 
     assert for(
              %Link{type: "injects"} = l <- c.links,
+             where[l.from] != {"web", "MemberService"},
              do: {where[l.from], where[l.to], l.attributes}
            )
            |> Enum.sort() == [

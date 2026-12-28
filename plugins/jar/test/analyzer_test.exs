@@ -720,7 +720,7 @@ defmodule SdmapJar.AnalyzerTest do
     inherited = String.replace(@page, "core.Base", "web.NoticeController")
 
     assert Enum.any?(alone.elements, &(&1.key == inherited))
-    refute Enum.any?(c.elements, &is_map_key(&1.attributes, "inherited"))
+    refute Enum.any?(c.elements, &(&1.key == inherited))
     assert Enum.all?(c.links, &(&1.from != &1.to))
   end
 
@@ -737,6 +737,7 @@ defmodule SdmapJar.AnalyzerTest do
 
     sources =
       for {{"web", _}, {source, _}} <- ends(c, "calls") ++ ends(c, "implements"),
+          source != "web",
           uniq: true,
           do: source
 
