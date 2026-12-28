@@ -12,6 +12,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Callers of generic DAOs and services read and write by the method that
+  runs: one that overrides the generic method replaces it, and has the link
+  itself if it calls it (`super.save(e)`). Bridge methods have no links of
+  their own, and a call on a field takes the entity of that field only.
+- Such an access is `runs: possible` where the generic method makes it only
+  on some of its ways, or where the map does not know that each object
+  the call may be made on does. The same holds for an entity that a method
+  hands on to a call of the `EntityManager`.
+- A link for several calls is `runs: possible` if one of them is.
+
 ### Changed
 
 - gRPC requests through an asynchronous or a future stub have

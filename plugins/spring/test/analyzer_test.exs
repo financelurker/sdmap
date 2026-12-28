@@ -2007,6 +2007,19 @@ defmodule SdmapSpring.AnalyzerTest do
 
       assert {facade <> "keepTag(Lio/sdmap/shop/catalog/Tag;)V", "tag", persisted} in writes
 
+      # The generic method stores only under a condition, or in either branch.
+      assert {facade <> "keepWanted(Lio/sdmap/shop/catalog/Tag;Z)V", "tag",
+              Map.put(persisted, "runs", "possible")} in writes
+
+      kept = facade <> "keepAs(Lio/sdmap/shop/catalog/Tag;Z)V"
+      assert [{_, "tag", attrs}] = for({^kept, _, _} = w <- writes, do: w)
+      refute is_map_key(attrs, "runs")
+
+      # One link for two calls, of which the second may not store: no sure one.
+      both = facade <> "keepBoth(Lio/sdmap/shop/catalog/Tag;ZZ)V"
+      assert [{_, "tag", attrs}] = for({^both, _, _} = w <- writes, do: w)
+      assert attrs["runs"] == "possible"
+
       # EntityService<K, E> over a JpaRepository<E, K>, called through an
       # interface that its subclass, bound to Product, implements.
       assert {facade <> "add(Lio/sdmap/shop/catalog/Product;)Lio/sdmap/shop/catalog/Product;",

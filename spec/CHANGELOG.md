@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `runs: possible` on a `reads` or `writes` link is described for what an
+  analyzer sets it for: calls of code that may end without the access.
 - A dataset can say what the entries of the application do to it (`usage`):
   which create, read, update or delete its records, from which value to which
   they take a field, and which value they need before. The link of an entry

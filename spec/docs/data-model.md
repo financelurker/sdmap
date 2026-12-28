@@ -1525,6 +1525,18 @@ returning, or may let return (see [Calls that aspects end
 otherwise](#calls-that-aspects-end-otherwise)): it may run or not. SDMap
 sets it once all analyzers have found their links.
 
+An analyzer sets `runs: possible` on a `reads` or `writes` link where the
+link stands for calls of code that reads or writes the data, such as a method
+of a generic super class that cannot tell the table, and the calls may end
+without it. That is so if that code does it only on some of the ways on which
+it ends normally, if it catches an exception that keeps it from doing it, or if the
+called method depends on the class of an object and the map does not
+know that each class it may have does it. Without `runs`, a call that
+ends normally has read or written the data. Ways that end with an exception do
+not count. The `spring` analyzer sets it for the methods of generic DAOs and
+services, and for entities that a method hands on to the call of an
+`EntityManager`.
+
 A `requests` link has `synchronous: false` if the method goes on before
 the answer is there, at every call the link stands for: with an asynchronous
 stub of gRPC, or one that returns a future. What serves the request then

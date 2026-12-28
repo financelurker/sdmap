@@ -666,6 +666,9 @@ defmodule SdmapSpring.Analyzer do
     archive.step.(2)
 
     classes = Java.classes(java)
+    proxied = Proxied.find(java, classes)
+    java = %{java | conditional: proxied.conditional}
+    injects = Injection.injects(java, classes)
 
     # The longest steps depend only on what is known by now, so they run
     # beside the others; each result is taken where the step used to run.
@@ -676,6 +679,7 @@ defmodule SdmapSpring.Analyzer do
           classes,
           tables,
           archive.links,
+          injects,
           &class_bytes(archive, &1),
           archive.elements,
           named_queries_file(archive)
@@ -692,11 +696,8 @@ defmodule SdmapSpring.Analyzer do
     endpoints = Enum.map(served, fn {element, links, _info} -> {element, links} end)
     archive.step.(3)
     {jobs, job_links} = jobs(java, classes)
-    proxied = Proxied.find(java, classes)
-    java = %{java | conditional: proxied.conditional}
     called = AnnotationCode.context(java, proxied, &class_bytes(archive, &1))
     startup = Startup.analyze(java, classes, proxied, homes)
-    injects = Injection.injects(java, classes)
     archive.step.(4)
     {renders, render_warnings} = renders(java, archive, classes, templates)
     archive.step.(5)

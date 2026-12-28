@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A chain says of data that code reads or writes only on some of its ways, where the
+  map shows that code only at its caller (`runs: possible`), that it does so
+  `if intercepting or called code lets it run`.
+
 ### Added
 
 - `SdmapCore.Query.Maps.pick/1` decides which of several maps answers a

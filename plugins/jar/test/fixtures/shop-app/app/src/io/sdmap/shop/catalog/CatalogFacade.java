@@ -26,11 +26,26 @@ public class CatalogFacade {
     tagDao.store(tag);
   }
 
+  public void keepWanted(Tag tag, boolean wanted) {
+    tagDao.storeIf(tag, wanted);
+  }
+
+  public void keepAs(Tag tag, boolean fresh) {
+    tagDao.storeAs(tag, fresh);
+  }
+
   public Product add(Product product) {
     return catalog.keep(product);
   }
 
   public List<Tag> popular() {
     return tags.findPopular();
+  }
+
+  public void keepBoth(Tag tag, boolean fresh, boolean wanted) {
+    if (fresh) {
+      tagDao.store(tag);
+    }
+    tagDao.storeIf(tag, wanted);
   }
 }

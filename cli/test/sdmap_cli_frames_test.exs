@@ -229,14 +229,15 @@ defmodule SdmapCliFramesTest do
     refute Enum.any?(sequence(path, "p.Shop#close()"), &(&1 =~ "leave"))
     assert Enum.any?(sequence(path, "p.Shop#check()"), &(&1 =~ "leave#40;#41; #40;possible#41;"))
 
-    impact = fn method ->
-      {:ok, query} = SdmapCli.Query.check([config: path, view: "code"], ["impact", method])
-      {0, impact, _} = SdmapCli.Query.execute(query, SdmapCli.Query.direct(@plugins))
-      IO.iodata_to_binary(impact)
+    ask = fn command, method ->
+      {:ok, query} = SdmapCli.Query.check([config: path, view: "code"], [command, method])
+      {0, answer, _} = SdmapCli.Query.execute(query, SdmapCli.Query.direct(@plugins))
+      IO.iodata_to_binary(answer)
     end
 
-    refute impact.("p.Shop#close()") =~ "pets"
-    assert impact.("p.Shop#check()") =~ "pets"
+    refute ask.("impact", "p.Shop#close()") =~ "pets"
+    assert ask.("impact", "p.Shop#check()") =~ "pets"
+    assert ask.("links", "p.Shop#check()") =~ ~r/calls .*leave.*  \(possible\)$/m
 
     map = dir |> Path.join("json/map.json") |> File.read!() |> JSON.decode!()
 

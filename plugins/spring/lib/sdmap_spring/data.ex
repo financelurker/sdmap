@@ -93,6 +93,7 @@ defmodule SdmapSpring.Data do
   """
 
   alias SdmapJavaArchive.{Addresses, ClassFile}
+  alias SdmapReach.EveryWay
   alias SdmapSdk.{Diagnostic, Element, Enrichment, Link}
   alias SdmapSpec.Contract
   alias SdmapSpring.{CodeValues, Daos, EntityManager, Java, Lifecycle, RepositoryBase}
@@ -152,9 +153,10 @@ defmodule SdmapSpring.Data do
   @doc """
   Finds the database access of the artifact's `classes`. `tables` are the
   datasets the `spring` analyzer creates itself, `links` the links of the
-  map so far (for `maps`), `read` returns a class's bytes, `elements`
-  are the elements of the map so far, and `named_file` is the content of
-  the artifact's `META-INF/jpa-named-queries.properties`, if any.
+  map so far (for `maps`), `injects` those of the beans that Spring injects,
+  `read` returns a class's bytes, `elements` are the elements of the map so
+  far, and `named_file` is the content of the artifact's
+  `META-INF/jpa-named-queries.properties`, if any.
 
   Tables and routines are those of the applications that bundle the
   artifact (`SdmapSql.homes/2`), else its own; with several, the access
@@ -165,11 +167,12 @@ defmodule SdmapSpring.Data do
           [Element.t()],
           [Element.t()],
           [Link.t()],
+          [Link.t()],
           (Element.t() -> {:ok, binary()} | {:error, term()}),
           [Element.t()],
           binary() | nil
         ) :: result()
-  def analyze(java, classes, tables, links, read, elements, named_file \\ nil) do
+  def analyze(java, classes, tables, links, injects, read, elements, named_file \\ nil) do
     class_by_id = for e <- elements, e.type == "unit", into: %{}, do: {e.id, e}
     known = elements ++ tables
 
@@ -212,6 +215,7 @@ defmodule SdmapSpring.Data do
 
         ctx = %{
           java: java,
+          injects: injects,
           home: home,
           ns: ns,
           datasets: datasets,
@@ -274,7 +278,7 @@ defmodule SdmapSpring.Data do
     by_name = Map.new(repos, &{&1.class.key, &1})
     found = Enum.flat_map(classes, &code_access(ctx, &1, by_name, read))
     {code_access, unresolved, calls, projections} = split_found(found)
-    dao_access = Daos.access(ctx.java, ctx.entities, unresolved, calls)
+    dao_access = Daos.access(ctx.java, ctx.entities, unresolved, calls, ctx.injects)
     access = repo_access ++ code_access ++ dao_access
 
     access =
@@ -785,19 +789,46 @@ defmodule SdmapSpring.Data do
 
   # One access per kind, method and table, in the order found: the ways
   # joins reach the table joined, named if any access names it or reaches
-  # it without joins, heuristic only if each is.
+  # it without joins, heuristic only if each is, possible if one of its
+  # places is.
   defp merge_access(access) do
     {order, groups} =
       Enum.reduce(access, {[], %{}}, fn a, {order, groups} ->
         key = access_key(a)
 
         case groups do
-          %{^key => prev} -> {order, Map.put(groups, key, merge_attrs(prev, a))}
-          _ -> {[key | order], Map.put(groups, key, a)}
+          %{^key => found} -> {order, %{groups | key => [a | found]}}
+          _ -> {[key | order], Map.put(groups, key, [a])}
         end
       end)
 
-    order |> Enum.reverse() |> Enum.map(&groups[&1])
+    order |> Enum.reverse() |> Enum.map(&merged(Enum.reverse(groups[&1])))
+  end
+
+  defp merged([access]), do: access
+
+  defp merged(found) do
+    case Enum.reduce(found, &merge_attrs(&2, &1)) do
+      {type, method, table, attrs} when is_map(attrs) ->
+        attrs = Map.delete(attrs, "runs")
+        attrs = if possible?(found), do: Map.put(attrs, "runs", "possible"), else: attrs
+        {type, method, table, attrs}
+
+      other ->
+        other
+    end
+  end
+
+  # A link says one thing of all its places: that they may run, if this
+  # holds for one of them where no other access surely happens.
+  defp possible?(found) do
+    {possible, sure} =
+      found
+      |> Enum.map(fn {_, _, _, attrs} -> {attrs["runs"], attrs["nodes"] || [nil]} end)
+      |> Enum.split_with(&match?({"possible", _}, &1))
+
+    places = fn found -> for {_, nodes} <- found, node <- nodes, into: MapSet.new(), do: node end
+    not MapSet.subset?(places.(possible), places.(sure))
   end
 
   defp access_key({type, method, table, attrs}) when is_map(attrs), do: {type, method.id, table}
@@ -808,10 +839,9 @@ defmodule SdmapSpring.Data do
     vias =
       Enum.uniq((a["via"] || []) ++ (b["via"] || [])) |> Enum.sort_by(&{&1["entity"], &1["path"]})
 
-    heuristic? = a["heuristic"] == true and b["heuristic"] == true
     named? = vias != [] and (names?(a) or names?(b))
-    attrs = a |> Map.drop(["via", "named", "heuristic"])
-    attrs = if heuristic?, do: Map.put(attrs, "heuristic", true), else: attrs
+    attrs = Map.drop(a, ["via", "named"])
+    attrs = if b["heuristic"] == true, do: attrs, else: Map.delete(attrs, "heuristic")
     attrs = if vias == [], do: attrs, else: Map.put(attrs, "via", vias)
     attrs = if named?, do: Map.put(attrs, "named", true), else: attrs
     attrs = Link.join_places(attrs, [a, b])
@@ -864,6 +894,7 @@ defmodule SdmapSpring.Data do
   defp at_place({:requests, method, routine, kind, places}, place),
     do: {:requests, method, routine, kind, [place | places]}
 
+  defp at_place({:unresolved, method, type, _}, {_line, at}), do: {:unresolved, method, type, at}
   defp at_place(access, _place), do: access
 
   defp names?(attrs), do: attrs["named"] == true or not Map.has_key?(attrs, "via")
@@ -1141,10 +1172,10 @@ defmodule SdmapSpring.Data do
   # sources of projections.
   defp split_found(found) do
     {projections, rest} = Enum.split_with(found, &match?({:projection, _}, &1))
-    {unresolved, rest} = Enum.split_with(rest, &match?({:unresolved, _, _}, &1))
+    {unresolved, rest} = Enum.split_with(rest, &match?({:unresolved, _, _, _}, &1))
     {calls, access} = Enum.split_with(rest, &match?({:calls, _, _}, &1))
 
-    {access, for({:unresolved, m, type} <- unresolved, do: {m, type}),
+    {access, for({:unresolved, m, type, at} <- unresolved, do: {m, type, at}),
      for({:calls, m, list} <- calls, do: {m, list}), for({:projection, p} <- projections, do: p)}
   end
 
@@ -1177,20 +1208,28 @@ defmodule SdmapSpring.Data do
   # class does not know.
   defp dao_calls(ctx, m, element) do
     calls =
-      for {:call, {owner, name, _}} <- m.sequence,
+      for {:call, {owner, _, _} = call} <- m.sequence,
           Map.has_key?(ctx.java.classes, owner),
           uniq: true,
-          do: {owner, name}
+          do: call
 
     open =
-      for {:call, {owner, name, _}} <- m.sequence,
+      for {:call, {owner, name, _} = call} <- m.sequence,
           data_interface?(owner),
           type = kind(name),
           type != nil,
+          at <- nodes(element, call),
           uniq: true,
-          do: {:unresolved, element, type}
+          do: {:unresolved, element, type, at}
 
     if calls == [], do: open, else: [{:calls, element, calls} | open]
+  end
+
+  defp nodes(element, call) do
+    case Java.call_places(element, call) do
+      [] -> [nil]
+      places -> Enum.map(places, &elem(&1, 1))
+    end
   end
 
   # Access through the EntityManager, a Hibernate Session or a
@@ -1213,6 +1252,7 @@ defmodule SdmapSpring.Data do
       {use, site} ->
         ctx |> jpa_use(element, use, site.call) |> Enum.map(&at(&1, site))
     end)
+    |> sure_or_possible(element)
     |> Enum.uniq()
   end
 
@@ -1224,8 +1264,8 @@ defmodule SdmapSpring.Data do
     for(
       o <- objects,
       access <- jpa_use(ctx, o.method, {:entity, type, [o.class], not o.sure}, call),
-      do: at_place(access, {o.line, o.node})
-    ) ++ if all?, do: [], else: [{:unresolved, element, type}]
+      do: access |> at_place({o.line, o.node}) |> through(element, argument)
+    ) ++ if all?, do: [], else: [at({:unresolved, element, type, nil}, argument)]
   end
 
   # The entity whose class the callers give, where they do.
@@ -1234,10 +1274,38 @@ defmodule SdmapSpring.Data do
       for {place, at, class} <- CodeValues.classes(ctx.values, element, m, site),
           is_map_key(ctx.entities, class),
           access <- jpa_use(ctx, place, {:entity, type, [class], false}, site.call),
-          do: at_place(access, at)
+          do: access |> at_place(at) |> through(element, site)
 
-    if found == [], do: [{:unresolved, element, type}], else: found
+    if found == [], do: [at({:unresolved, element, type, nil}, site)], else: found
   end
+
+  # An access at another method, which hands `element` what it accesses, with
+  # the node of `element` that makes it.
+  defp through({type, %{id: id} = method, table, attrs}, %{id: other} = element, site)
+       when id != other and is_map(attrs),
+       do: {:through, {type, method, table, attrs}, elem(Java.call_place(element, site), 1)}
+
+  defp through(access, _element, _site), do: access
+
+  # Such an access happens only if `element` gets to a call that makes it, be
+  # it one of several, as in `if (isNew(e)) em.persist(e); else em.merge(e);`.
+  defp sure_or_possible(found, element) do
+    {through, found} = Enum.split_with(found, &match?({:through, _, _}, &1))
+    key = fn {_, {type, method, table, attrs}, _} -> {type, method.id, table, attrs["nodes"]} end
+
+    {sure, possible} =
+      through
+      |> Enum.group_by(key)
+      |> Map.values()
+      |> Enum.split_with(&passes?(element, for({_, _, at} <- &1, at != nil, do: at)))
+
+    found ++
+      for({_, access, _} <- Enum.concat(sure), do: access) ++
+      for {_, {type, method, table, attrs}, _} <- Enum.concat(possible),
+          do: {type, method, table, Map.put(attrs, "runs", "possible")}
+  end
+
+  defp passes?(element, nodes), do: EveryWay.passes?(element.attributes["control_flow"], nodes)
 
   # An assembled query is no source of projections: its selection may be
   # one of its unknown parts.
@@ -1288,7 +1356,7 @@ defmodule SdmapSpring.Data do
 
     case Enum.find(classes, &ctx.entities[&1]) do
       nil ->
-        [{:unresolved, element, type}]
+        [{:unresolved, element, type, nil}]
 
       class ->
         events = Lifecycle.call_events(owner, name)

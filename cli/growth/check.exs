@@ -37,6 +37,13 @@ defmodule SdmapCli.Growth.Check do
       {SdmapWebmap.Activity, "bytes"},
       {SdmapWebmap.Activity, "count"} | @layout ++ @structure
     ],
+    # The generic service is one class that all services extend: its methods
+    # have an activity for each of them, and each is reached from each call.
+    generic: [
+      {SdmapUml.Build, "callees"},
+      {SdmapWebmap.Activity, "variant"},
+      {SdmapWebmap.Uml, "called_from_outside"}
+    ],
     # Each method is linked to every rule of the objects it takes, so the
     # links grow with methods times rules. Functions may grow as the links.
     valid: [:links, :bytes | @structure],
