@@ -57,6 +57,25 @@ defmodule SdmapCliAcrossTest do
     }
   }
 
+  # Two applications whose flow leaves one and comes back: orders pays at
+  # payments, which tells orders by a message that it is done.
+  @round %{
+    "orders" => %{
+      client: {"payments", ~s|PostExchange("/payments/{id}")|, "void", "pay"},
+      publishes: nil,
+      listens: "payments.done",
+      endpoint: {"/orders", ~s|PostMapping("/{id}/pay")|, "pay"},
+      services: nil
+    },
+    "payments" => %{
+      client: nil,
+      publishes: "payments.done",
+      listens: nil,
+      endpoint: {"/payments", ~s|PostMapping("/{id}")|, "pay"},
+      services: %{"http" => ["payments"]}
+    }
+  }
+
   defp frameworks do
     annotation = fn class, members ->
       name = class |> String.split(".") |> List.last()
@@ -163,14 +182,14 @@ defmodule SdmapCliAcrossTest do
       ]
   end
 
-  defp add_maps(dir) do
+  defp add_maps(dir, apps \\ @apps) do
     home = Path.join(dir, "home")
     for name <- @variables, do: System.delete_env(name)
     System.put_env("HOME", home)
     config_dir = Path.join(home, ".config/sdmap")
     File.mkdir_p!(Path.join(config_dir, "projects"))
 
-    for {map, app} <- @apps do
+    for {map, app} <- apps do
       root = Path.join(dir, map)
 
       files =
@@ -214,7 +233,7 @@ defmodule SdmapCliAcrossTest do
         "config_version" => "0.1.0",
         "projects" =>
           for(
-            map <- @apps |> Map.keys() |> Enum.sort(),
+            map <- apps |> Map.keys() |> Enum.sort(),
             do: %{"name" => map, "path" => Path.join(dir, map)}
           )
       })
@@ -374,5 +393,72 @@ defmodule SdmapCliAcrossTest do
     # The same answer twice, whatever was paired before.
     File.rm!(Path.join(dir, "home/.cache/sdmap/across.bin"))
     assert {0, ^text, ""} = run(["query", "impact", "POST /payments/{id}", "--map", "payments"])
+  end
+
+  test "a path leaves its map and comes back, from and to the maps named", %{tmp_dir: dir} do
+    add_maps(dir, @round)
+    for map <- ["orders", "payments"], do: assert({0, _, _} = run(["run", map]))
+
+    # Within orders, no way leads from the endpoint to what it listens to:
+    # the way goes through payments.
+    assert {0, round, ""} = run(["query", "path", "POST /orders/{id}/pay", "payments.done"])
+    golden("path-round-trip.txt", round)
+
+    assert {0, ^round, ""} =
+             run(["query", "path", "POST /orders/{id}/pay", "payments.done", "--map", "orders"])
+
+    assert {0, "", "note: no path from" <> _} =
+             run([
+               "query",
+               "path",
+               "POST /orders/{id}/pay",
+               "payments.done",
+               "--map",
+               "orders",
+               "--no-cross"
+             ])
+
+    # The message is in both maps: --to-map says which is meant.
+    assert {2, "", err} = run(["query", "path", "POST /payments/{id}", "payments.done"])
+    assert err =~ "[ambiguous_element]"
+
+    assert {0, across, ""} =
+             run([
+               "query",
+               "path",
+               "POST /payments/{id}",
+               "payments.done",
+               "--from-map",
+               "payments",
+               "--to-map",
+               "orders"
+             ])
+
+    assert across =~ "payments\n"
+    assert across =~ "← leaves the map"
+    assert across =~ "→ map orders: «kafka» payments.done"
+
+    # A start that is the request itself goes on where it is met.
+    assert {0, request, ""} =
+             run([
+               "query",
+               "path",
+               "operation:http payments POST /payments/{}",
+               "POST /payments/{id}",
+               "--from-map",
+               "orders",
+               "--to-map",
+               "payments"
+             ])
+
+    assert request =~ "→ map payments: «http» POST /payments/{id}"
+
+    assert {2, "", unknown} =
+             run(["query", "path", "x", "y", "--from-map", "nope"])
+
+    assert unknown =~ "[unknown_map]"
+
+    assert {2, "", only} = run(["query", "chain", "x", "--from-map", "orders"])
+    assert only =~ "query chain has no option --from-map"
   end
 end

@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `SdmapCore.Query.Maps.pick/2` takes options `from` and `to`: the maps
+  in which the two elements of `path` are looked for.
 - `SdmapCore.Across`: the contracts that meet across maps, from the
   contracts of each map that the query index now keeps (`contracts.bin`,
   format 14, so stores are written again), for certain or possibly, near

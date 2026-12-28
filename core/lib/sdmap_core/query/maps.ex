@@ -57,13 +57,45 @@ defmodule SdmapCore.Query.Maps do
           | {:error, {String.t(), term()}}
           | {:error, :not_found}
 
-  @doc "Decides which of the maps, given with their outcomes, answers."
-  @spec pick([{String.t(), outcome(answer)}]) :: pick(answer) when answer: term()
-  def pick(outcomes) do
+  @doc """
+  Decides which of the maps, given with their outcomes, answers.
+
+  For a question about two elements (`path`), options `from` and `to` name
+  the map in which the first and the second element are looked for: what
+  another map knows of that element counts as not known, so that a map
+  that knows both answers only if both may lie in it.
+  """
+  @spec pick([{String.t(), outcome(answer)}], keyword()) :: pick(answer) when answer: term()
+  def pick(outcomes, opts \\ []) do
+    outcomes = restrict(outcomes, opts[:from], opts[:to])
+
     case for({name, {:ok, answer}} <- outcomes, do: {name, answer}) do
       [{name, answer}] -> {:ok, name, answer}
       [_, _ | _] = several -> {:error, {:several, Enum.map(several, &elem(&1, 0))}}
       [] -> none(outcomes)
+    end
+  end
+
+  defp restrict(outcomes, nil, nil), do: outcomes
+
+  defp restrict(outcomes, from, to) do
+    for {name, outcome} <- outcomes do
+      allowed = [from in [nil, name], to in [nil, name]]
+
+      case outcome do
+        _ when allowed == [true, true] ->
+          {name, outcome}
+
+        # The map may not answer: it only tells which element it knows.
+        {:ok, _answer} ->
+          {name, {:error, {:not_found, nil}, allowed}}
+
+        {:error, _reason, known} ->
+          {name, {:error, {:not_found, nil}, Enum.zip_with(known, allowed, &(&1 and &2))}}
+
+        _ ->
+          {name, outcome}
+      end
     end
   end
 

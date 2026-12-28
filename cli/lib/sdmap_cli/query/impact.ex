@@ -403,7 +403,7 @@ defmodule SdmapCli.Query.Impact do
   def path_text(%{paths: []}, _label, _limit, _color), do: []
 
   def path_text(result, label, limit, color) do
-    st = state(label, color)
+    st = %{state(label, color) | mark: Map.get(result, :mark, "← target")}
     header = paint(st, :heading, "path") <> "\t#{name(result.from, st)} → #{name(result.to, st)}"
     single? = length(result.paths) == 1
 
@@ -431,7 +431,8 @@ defmodule SdmapCli.Query.Impact do
 
   defp indent(lines), do: Enum.map(lines, &("  " <> &1))
 
-  defp state(label, color), do: %{label: label, color: color, ids: %{}, order: []}
+  defp state(label, color),
+    do: %{label: label, color: color, ids: %{}, order: [], mark: "← target"}
 
   # ANSI colors, only the 16 standard ones, so that the terminal's own
   # scheme decides the shades: headings bold, writes red, reads blue,
@@ -612,7 +613,9 @@ defmodule SdmapCli.Query.Impact do
 
   ## Paths
 
-  defp target_mark(st), do: paint(st, :target, "← target")
+  # A path within a map that the flow only passes ends where it leaves the
+  # map, not at the target of the question.
+  defp target_mark(st), do: paint(st, :target, st.mark)
 
   defp path_lines(items, prefix, st) do
     Enum.flat_map_reduce(items, st, &path_item(&1, prefix, &2))

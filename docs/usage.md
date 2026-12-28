@@ -481,6 +481,15 @@ name the application gives itself, or one of the map's `services`. Without
 a name on one side, they meet only possibly. `--no-cross` stays in one
 map. The [CLI reference](../cli/README.md#commands) has the details.
 
+`path` finds a way that leaves a map and comes back into it, too, such
+as a request that another map serves and that publishes a message the
+first map listens to. Where several maps have the start or the target,
+`--from-map` and `--to-map` say which:
+
+```sh
+sdmap query path "POST /orders/{id}/pay" shipping.done --from-map orders --to-map orders
+```
+
 The web maps of your maps are linked the same way: zooming into a call
 that leaves a map opens the activity that serves it in the other map's
 web map, as deep as you zoom, and the page's title names the way, such as

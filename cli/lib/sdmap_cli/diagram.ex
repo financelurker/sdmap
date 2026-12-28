@@ -208,8 +208,9 @@ defmodule SdmapCli.Diagram do
         {2, [],
          "error: no map is built yet; sdmap run MAP builds one (sdmap ls lists them) [no_map]\n"}
 
-      {:error, {name, {:failed, err}}} ->
-        {2, [], [note, prefixed(name, err)]}
+      # Each map that fails says why, not only the first.
+      {:error, {_name, {:failed, _err}}} ->
+        {2, [], [note, failed(outcomes)]}
 
       {:error, :not_found} ->
         {2, [],
@@ -219,6 +220,9 @@ defmodule SdmapCli.Diagram do
          ]}
     end
   end
+
+  defp failed(outcomes),
+    do: for({name, {:error, {:failed, err}}} <- outcomes, do: prefixed(name, err))
 
   defp not_in("sequence", _opts), do: "no entry point and no method"
 
@@ -284,8 +288,7 @@ defmodule SdmapCli.Diagram do
          [diagnostics, "error: no element #{inspect(entry)} in the map [unknown_element]\n"]}
 
       {:error, {:ambiguous, _, candidates}} ->
-        names = Enum.map_join(candidates, "", &"  #{&1.type} #{SdmapCli.Query.text(&1.key)}\n")
-        {2, [], [diagnostics, "error: #{inspect(entry)} names several elements:\n", names]}
+        {2, [], [diagnostics, SdmapCli.Query.ambiguous_text(entry, candidates)]}
     end
   end
 
@@ -978,9 +981,7 @@ defmodule SdmapCli.Diagram do
         {2, [], [diagnostics, stale, "error: ", message, "\n"]}
 
       {:error, {:ambiguous, ref, candidates}} ->
-        names = Enum.map_join(candidates, "", &"  #{&1.type} #{SdmapCli.Query.text(&1.key)}\n")
-
-        {2, [], [diagnostics, stale, "error: #{inspect(ref)} names several elements:\n", names]}
+        {2, [], [diagnostics, stale, SdmapCli.Query.ambiguous_text(ref, candidates)]}
     end
   end
 
@@ -1045,8 +1046,7 @@ defmodule SdmapCli.Diagram do
         end
 
       several ->
-        names = Enum.map_join(several, "", &"  #{&1.type} #{SdmapCli.Query.text(&1.key)}\n")
-        {2, [], [diagnostics, stale, "error: #{inspect(entry)} names several elements:\n", names]}
+        {2, [], [diagnostics, stale, SdmapCli.Query.ambiguous_text(entry, several)]}
     end
   end
 
