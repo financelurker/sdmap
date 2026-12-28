@@ -255,6 +255,16 @@ The pairs of contracts are kept in `across.bin` in the cache folder;
 `run`, `build` and `clean` renew it, and a query checks that it fits the
 maps it was found for.
 
+The web maps of the user's maps are linked the same way: `run`, `build`
+and `clean` write beside each web map's folder `<folder>.across.js`
+(such as `webmap.across.js` in the map's data folder), with the relative
+paths of the other maps' web maps and, for each contract that leaves a
+map, the code that offers it in the others. The page reads it and zooms
+from a call into the activity of the other map. Where the flows of a map
+go on in no other, and for a map of `--config`, the file is empty; it
+lies beside the folder, not in it, so that each map's outputs stay its
+own.
+
 - `find TERM`: elements whose key or name contains `TERM`, ignoring case;
   exact matches first, then those that start with it, then the rest.
 - `show ELEMENT`: one element with its attributes, its parents and the

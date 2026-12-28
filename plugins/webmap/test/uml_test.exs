@@ -126,7 +126,7 @@ defmodule SdmapWebmap.UmlTest do
   test "writes the start file, the search index and one file per inner diagram" do
     files = files(input())
     paths = Enum.map(files, &elem(&1, 0))
-    assert ["uml/map.js", "uml/search.js" | chunks] = paths
+    assert ["uml/map.js", "uml/search.js", "uml/across.json" | chunks] = paths
     assert chunks == Enum.sort(chunks)
     assert Enum.all?(chunks, &(&1 =~ ~r"\Auml/d/[0-9a-f]{20}\.js\z"))
 
@@ -318,6 +318,43 @@ defmodule SdmapWebmap.UmlTest do
              for([_, "component", "com.x.A", path, m] <- search["entries"], do: {path, m})
   end
 
+  test "writes what offers each contract of the map, for flows into other maps" do
+    base = input()
+    artifact = Enum.find(base.elements, &(&1.type == "artifact"))
+    run = Enum.find(base.elements, &(&1.key == "com.x.A#run()V"))
+
+    contract = fn concept, address ->
+      attribute = SdmapSpec.Contract.attribute(concept, "http", nil, address)
+
+      Element.new("operation", "s", "http - " <> address,
+        name: address,
+        parent: artifact.id,
+        attributes: %{"contract" => attribute}
+      )
+    end
+
+    # GET /x is offered by run(); nothing offers GET /y; a table is no
+    # contract of a call or message.
+    [x, y] = [contract.("call", "GET /x"), contract.("call", "GET /y")]
+    table = contract.("data", "orders")
+
+    files =
+      files(%{
+        base
+        | elements: Enum.sort_by([x, y, table | base.elements], & &1.id),
+          links: Enum.sort_by([Link.new("exposes", run.id, x.id) | base.links], &Link.sort_key/1)
+      })
+
+    {"search", [search]} = files |> List.keyfind("uml/search.js", 0) |> elem(1) |> call()
+    number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
+    across = files |> List.keyfind("uml/across.json", 0) |> elem(1) |> JSON.decode!()
+
+    assert %{
+             x.id => [number.(x), [[number.(run), nil, nil, "A.run()", false]]],
+             y.id => [number.(y), []]
+           } == across
+  end
+
   test "writes the interfaces of a component as ports of its root box" do
     base = input()
     artifact = Enum.find(base.elements, &(&1.type == "artifact"))
@@ -404,7 +441,8 @@ defmodule SdmapWebmap.UmlTest do
       })
 
     elements =
-      for {"uml/" <> _, content} <- files,
+      for {"uml/" <> name, content} <- files,
+          name != "across.json",
           {f, [_ | _] = args} = call(content),
           f in ["map", "diagram"],
           reduce: %{} do
@@ -739,7 +777,8 @@ defmodule SdmapWebmap.UmlTest do
       })
 
     elements =
-      for {"uml/" <> _, content} <- files,
+      for {"uml/" <> name, content} <- files,
+          name != "across.json",
           {f, [_ | _] = args} = call(content),
           f in ["map", "diagram"],
           reduce: %{} do
@@ -831,7 +870,8 @@ defmodule SdmapWebmap.UmlTest do
         })
 
       elements =
-        for {"uml/" <> _, content} <- files,
+        for {"uml/" <> name, content} <- files,
+            name != "across.json",
             {f, [_ | _] = args} = call(content),
             f in ["map", "diagram"],
             reduce: %{} do
@@ -912,7 +952,8 @@ defmodule SdmapWebmap.UmlTest do
       })
 
     elements =
-      for {"uml/" <> _, content} <- files,
+      for {"uml/" <> name, content} <- files,
+          name != "across.json",
           {f, [_ | _] = args} = call(content),
           f in ["map", "diagram"],
           reduce: %{} do
@@ -971,7 +1012,8 @@ defmodule SdmapWebmap.UmlTest do
       })
 
     elements =
-      for {"uml/" <> _, content} <- files,
+      for {"uml/" <> name, content} <- files,
+          name != "across.json",
           {f, [_ | _] = args} = call(content),
           f in ["map", "diagram"],
           reduce: %{} do
@@ -1584,7 +1626,8 @@ defmodule SdmapWebmap.UmlTest do
     number = fn key -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == key)) end
 
     elements =
-      for {"uml/" <> _, content} <- files,
+      for {"uml/" <> name, content} <- files,
+          name != "across.json",
           {_, args} = call(content),
           arg <- args,
           is_map(arg),
@@ -1609,7 +1652,8 @@ defmodule SdmapWebmap.UmlTest do
     assert names == Enum.sort(names)
 
     elements =
-      for {"uml/" <> _, content} <- files,
+      for {"uml/" <> name, content} <- files,
+          name != "across.json",
           {_, args} = call(content),
           arg <- args,
           is_map(arg),
@@ -1656,7 +1700,8 @@ defmodule SdmapWebmap.UmlTest do
     number = fn e -> Enum.find_index(search["entries"], &(Enum.at(&1, 2) == e.key)) end
 
     elements =
-      for {"uml/" <> _, content} <- files,
+      for {"uml/" <> name, content} <- files,
+          name != "across.json",
           {_, args} = call(content),
           arg <- args,
           is_map(arg),

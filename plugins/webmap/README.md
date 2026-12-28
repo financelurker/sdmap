@@ -239,6 +239,19 @@ its tables with their columns, types and primary keys.
   (it `requests` an operation, `publishes` to a channel, `writes` or
   `reads` a dataset) opens nothing further, unless the method also calls
   further code of the application; a recursive call shows "↻".
+- **Into other maps:** where `sdmap` links the web maps of the user's maps
+  (the file `<folder>.across.js` beside the web map's folder, see the CLI's
+  README), a call that leaves the map by a contract that another map
+  offers or listens to goes on there: its node says `→ map: Handler.m()`
+  and opens that map's activity, as deep as its calls go, and from there
+  into the next map. A request that several maps offer is a decision with
+  a branch per map (`one of:`), a message that several hear a fork
+  (`each of:`); inside an internal step they stand side by side.
+  `(possible)` marks contracts that only may meet. The title of the page
+  names the way: `orders › pay() › payments › Api.pay(…)`. A click on
+  code of another map names it and its map in the panel, with a link that
+  opens that map's web map at it. Each map's files stay its own: the
+  page loads the other map's files from its folder.
 - **Dispatched calls:** a call of an interface method, or of one that
   other methods override, is a decision with a branch per implementation
   in the map, named by its class. A lambda or method reference that
@@ -441,6 +454,7 @@ follows these rules:
 | `uml/s/<n>.js` | 128 data structures and data models each, loaded when one of them is drawn: the first box of a data structure, and for a data model the numbers of all its tables and classes |
 | `uml/k/<n>.js` | 128 of the classes and tables in them each, every one written once |
 | `uml/refs.js` | Which classes each class refers to, loaded with the first data structure: the page finds the classes of a data structure from them |
+| `uml/across.json` | For each contract of a call or message: its number and the code that offers it here, with its file and label. `sdmap` reads it to link the web maps of the user's maps; the page does not |
 | `uml/used.js` | The methods and data types that show classes, loaded when the panel first shows where a class is used |
 | `assets/uml-lod.js`, `assets/uml-draw.js`, `assets/uml-structure.js`, `assets/uml-list.js`, `assets/uml.js`, `assets/map.css` | The page's scripts and style: what shows at which zoom, the pieces it is drawn of, the layout of class diagrams, the lists of the panel, the diagrams |
 

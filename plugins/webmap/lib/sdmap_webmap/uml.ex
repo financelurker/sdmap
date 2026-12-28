@@ -259,7 +259,7 @@ defmodule SdmapWebmap.Uml do
       requests: requests
     }
 
-    {flows, classes} = flows(boxes, ctx, beans, full_links, input.shared)
+    {flows, classes, across} = flows(boxes, ctx, beans, full_links, input.shared)
     with_activities = for {file, _} <- classes, into: MapSet.new(), do: file
 
     ctx = %{
@@ -313,6 +313,7 @@ defmodule SdmapWebmap.Uml do
       flows: flows,
       classes: classes,
       structures: structure_files,
+      across: across,
       elements:
         for n <- map["element_files"] do
           id = ctx.ids[n]
@@ -347,11 +348,15 @@ defmodule SdmapWebmap.Uml do
       for {path, function, args} <- parts.structures, do: {path, {:made, function, args}}
 
     elements = for {n, _, _, _, _} = e <- parts.elements, do: {"uml/e/#{n}.js", {:element, e}}
+    across = [{"uml/across.json", {:across, parts.across}}]
 
     [
       {@map_file, {:made, "map", [parts.map]}},
       {"uml/search.js", {:made, "search", [parts.search]}}
-      | Enum.sort_by(diagrams ++ flows ++ classes ++ structures ++ elements, &elem(&1, 0))
+      | Enum.sort_by(
+          diagrams ++ flows ++ classes ++ structures ++ elements ++ across,
+          &elem(&1, 0)
+        )
     ]
   end
 
@@ -389,6 +394,7 @@ defmodule SdmapWebmap.Uml do
   end
 
   defp content({:made, function, args}, _data), do: script(function, args)
+  defp content({:across, contracts}, _data), do: CanonicalJson.encode!(contracts)
 
   defp content({:element, {n, id, flow, class, lifecycle}}, %{ctx: ctx}) do
     flow = element_flow(id, flow, class, ctx)
@@ -643,8 +649,30 @@ defmodule SdmapWebmap.Uml do
 
       classes = Activity.classes(outside, env, class_mapper(map))
 
-      {Enum.map(found, fn {id, activities, _} -> {id, activities} end), Enum.sort(classes)}
+      {Enum.map(found, fn {id, activities, _} -> {id, activities} end), Enum.sort(classes),
+       across(env)}
     end)
+  end
+
+  # The contracts of calls and messages that the map shows, by id: each
+  # with its number and the code in the map that offers it (see
+  # `SdmapWebmap.Activity.offer/3`). A step over all maps of the user
+  # pairs the contracts of their maps and reads only this of each web map
+  # to say where a flow goes on in another one.
+  defp across(env) do
+    for {id, e} <- env.by_id,
+        SdmapSpec.Contract.concept(e.type) != nil,
+        is_map(e.attributes["contract"]),
+        e.attributes["contract"]["concept"] in ["call", "message"],
+        n = env.numbers[id],
+        n != nil,
+        into: %{} do
+      offers =
+        for {_link, code, possible} <- SdmapReach.offerers(e, env.requests.reach),
+            do: Activity.offer(code, possible, env)
+
+      {id, [n, offers]}
+    end
   end
 
   # Builds the methods of classes for `Activity.classes/3` (see `flows/5`).

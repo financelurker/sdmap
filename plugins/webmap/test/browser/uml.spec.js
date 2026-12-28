@@ -16,6 +16,7 @@
 //   * frames: calls of each kind that an aspect intercepts
 //   * creations: an object created by a builder, as a block in the activity
 //   * plain-java: the activity of a method of a class, without beans
+//   * across-shop: flows that go on into the activities of other maps
 //
 // Screenshots of every step go to SDMAP_BROWSER_SCREENSHOTS.
 
@@ -2877,6 +2878,64 @@ test.describe("otp-release", () => {
     await expect(page.locator("#uml-panel dt").first()).toHaveText("json_schema");
     await expect(page.locator("#uml-panel dd").first()).toHaveText(
       'fields: version: "1.0", name: string, tone: tone, lines: line; file: priv/schemas/greeting.schema.json; kind: object');
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("across-shop", () => {
+  test.skip(!maps.includes("across-shop"), "no across-shop map");
+
+  // A long title is cut; its tooltip holds the whole of it.
+  const act = (title) => "g.activity:has(> text.act-title:has-text(\"act " + title + "\"))";
+
+  test("zooms from a call that leaves the map into what offers it in other maps", async ({ page }) => {
+    const errors = await open(page, "across-shop");
+    expect(await flyTo(page, await numberOf(page, "Checkout", "component"))).toBe(true);
+    await zoomUntil(page, "#uml g.behaviour:has(> text.behaviour:text-is(\"checkout()\"))", act("checkout()"), 4);
+    const steps = "#uml-deep g.act-steps";
+    await zoomUntil(page, act("checkout()") + " > .act-node", steps + " > rect.kind-step", 8);
+    // The request may reach either stock map, the message reaches both.
+    // Long lines wrap, so the parts are joined as one.
+    const said = (await texts(page, steps + " text.act-text")).join(" ").replace(/\. /g, ".");
+    expect(said).toContain("→ one of: across-stock-a: StockApi.handle() | across-stock-b: StoreApi.handle()");
+    expect(said).toContain("→ each of: across-ship: Dispatch.handle() | across-stock-b: StoreApi.handle()");
+    await shot(page, "across-shop", "steps");
+
+    // Zoomed in, each step shows the activities of the other maps side by
+    // side.
+    const ship = act("across-ship: Dispatch.handle()"), stock = act("across-stock-a: StockApi.handle()");
+    const storeB = act("across-stock-b: StoreApi.handle()");
+    for (const [step, other] of [["Events.paid()", ship], ["Stock.item()", stock]]) {
+      await zoomToNode(page, steps + " text.act-text:text-matches(\"^" + step.replace(/[.()]/g, "\\\\$&") + "\")");
+      await expect(page.locator(other)).toHaveCount(1);
+      await expect(page.locator(storeB)).not.toHaveCount(0);
+    }
+    await zoomToNode(page, stock + " > rect.act-frame");
+    await shot(page, "across-shop", "stock-a");
+    await expectClean(page, "activity of another map");
+    // Once the activity fills the screen, the title names the maps that
+    // the flow went through.
+    await zoomIn(page, 3);
+    await expect(page.locator("#title")).toHaveText("across-shop › checkout() › across-stock-a › StockApi.handle()");
+
+    // A click on its step selects the code of the other map, with a link
+    // to its page. The layer lets events through to the map; the page
+    // finds what is under a click itself.
+    // On its edge, away from what it opens inside.
+    const fb = await page.locator(stock + " > rect.act-node").first().boundingBox();
+    await page.mouse.click(fb.x + fb.width - 8, fb.y + fb.height / 2);
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("check()");
+    await expect(page.locator("#uml-panel .type")).toContainText("map across-stock-a");
+    expect(await page.locator("#uml-panel a.other-map").getAttribute("href")).toMatch(/^\.\.\/across-stock-a\/uml\/\.\.\/index\.html#number=[0-9]+$/);
+    expect(errors).toEqual([]);
+
+    // The link opens that map at the element.
+    await page.locator("#uml-panel a.other-map").click();
+    await page.waitForFunction(() => window.SDMAP_UML && SDMAP_UML.stats().frame > 0);
+    await settle(page);
+    await expect(page.locator("#title")).toHaveText("across-stock-a");
+    await expect(page.locator("#uml-panel h2")).toHaveText("check()");
     expect(errors).toEqual([]);
   });
 });

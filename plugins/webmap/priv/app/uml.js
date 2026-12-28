@@ -102,21 +102,224 @@
   var moving = false;
   var lastRender = 0;
 
+  // ---- Flows into other maps ----
+
+  // `<folder>.across.js` beside the page's folder (see "Flows across maps"
+  // in the README) names the folders of the other web maps of the user,
+  // relative to this one, and for each contract that leaves this map, the
+  // code of other maps that offers it: by "map:number" of the contract,
+  // [map, number, file, key, label, possible] each. A file of another map
+  // is "x:<map>:<file>" here; its scripts carry the map (data-map), so that
+  // what they bring is kept apart from what this map's files bring.
+  var across = null;
+  var others = {};
+  // The map whose activity is being laid out or drawn, null for this one.
+  var inOther = null;
+  function crossMap(h) { return typeof h === "string" && h.slice(0, 2) === "x:" ? h.slice(2, h.indexOf(":", 2)) : null; }
+  function crossFile(h) { return crossMap(h) === null ? h : h.slice(h.indexOf(":", 2) + 1); }
+  function inMap(m, f) { return m && m !== data.name ? "x:" + m + ":" + f : f; }
+  function baseOf(m) { return m ? across.maps[m] : base; }
+  function scriptMap() { var c = document.currentScript; return c && c.getAttribute("data-map") || null; }
+  // What the files of another map bring: their structures and classes.
+  function writtenOf(m) {
+    if (!m) return written;
+    return (others[m] = others[m] || { s: {}, k: {} });
+  }
+  // A structure's key, apart from those of this map.
+  function structureKey(m, k) { return m ? m + "|" + k : k; }
+
+  // A script of the folder of map `m` (null: this map).
+  function mapScript(m, name) {
+    if (m) loadAcross(m);
+    var script = document.createElement("script");
+    script.src = baseOf(m) + name + ".js";
+    if (m) script.setAttribute("data-map", m);
+    return script;
+  }
+
+  // The folder of map m's web map, relative to this one's: where its
+  // files (uml/) lie.
+  function folderOf(m) { return across.maps[m].replace(/uml\/$/, ""); }
+
+  // Reads the file beside the web map of map m, or of this map (null),
+  // once: where the flows go on from there (SDMAP_ACROSS).
+  var acrossRead = {};
+  function loadAcross(m) {
+    var key = m || "";
+    if (acrossRead[key]) return;
+    acrossRead[key] = true;
+    var script = document.createElement("script");
+    if (m) {
+      script.src = folderOf(m).replace(/\/$/, "") + ".across.js";
+      script.setAttribute("data-map", m);
+    } else {
+      script.src = "../" + location.pathname.split("/").slice(-2)[0] + ".across.js";
+    }
+    script.onerror = function () { script.remove(); };
+    script.onload = function () { script.remove(); };
+    document.head.appendChild(script);
+  }
+
+  // Where the contracts that node `nd` of an activity in map `m` leaves
+  // through go on: [{ map, h, m, label, possible, n }], or null. A request
+  // that no code of its map handles names them (the fourth field of its
+  // extra); a call that opens nothing, its own effects.
+  function crossTargets(m, nd) {
+    if (!across || nd[0] !== "action" || has(nd[3]) || has(nd[6] && nd[6][0])) return null;
+    var numbers = nd[6] && nd[6][3];
+    if (!numbers) numbers = ((nd[6] && nd[6][1]) || []).filter(function (e) { return Array.isArray(e) && !e[4] && has(e[6]); }).map(function (e) { return e[6]; });
+    var found = [], seen = {};
+    numbers.forEach(function (n) {
+      (across.to[m + ":" + n] || []).forEach(function (t) {
+        var key = t.join("\u0000");
+        if (seen[key]) return;
+        seen[key] = true;
+        found.push({ map: t[0], n: t[1], h: has(t[2]) && (t[0] === data.name || across.maps[t[0]]) ? inMap(t[0], t[2]) : null, m: t[3], label: t[4], possible: t[5] });
+      });
+    });
+    return found.length ? found : null;
+  }
+
+  function crossLabel(c) { return c.map + ": " + c.label + (c.possible ? " (possible)" : ""); }
+
+  // Marks the nodes of the activities `d` of file `h` that leave their map
+  // where other maps offer what they request or send. One request that
+  // several maps or several methods of one may handle becomes a decision
+  // with a branch for each, as only one answers it; a message that several
+  // receive goes on to each in parallel, after a fork, as all of them get
+  // it. The structures of another map's activities get that map's keys.
+  function markCross(h, d) {
+    var m = crossMap(h);
+    Object.keys(d).forEach(function (k) {
+      var a = d[k];
+      if (m && !a.__keyed) { keyStructures(m, a); a.__keyed = true; }
+      if (!across || a.__crossed) return;
+      a.__crossed = true;
+      var own = m || data.name, count = a.nodes.length;
+      for (var i = 0; i < count; i++) {
+        var nd = a.nodes[i];
+        if (nd[0] === "internal" || nd[0] === "prepare") {
+          (nd[6] && nd[6][2] || []).forEach(function (st) {
+            if (has(st[1]) || has(st[3])) return;
+            var call = ["action", null, null, null, [], [], [null, st[2]]];
+            var to = crossTargets(own, call);
+            if (to) { st.cross = to; to.message = messageNode(call); }
+          });
+          continue;
+        }
+        var to = crossTargets(own, nd);
+        if (!to) continue;
+        var text = (nd[2] || "").replace(/ → no provider in the map/, "");
+        if (to.length === 1) {
+          nd.cross = to[0];
+          nd[2] = text + " → " + crossLabel(to[0]);
+        } else if (messageNode(nd)) {
+          fanOut(a, i, text, to);
+        } else {
+          oneOf(a, i, text, to);
+        }
+      }
+    });
+  }
+
+  // Whether an action sends a message rather than calling an operation.
+  function messageNode(nd) {
+    return ((nd[6] && nd[6][1]) || []).some(function (e) { return Array.isArray(e) && !e[4] && e[2] === "channel"; });
+  }
+
+  // Node i, a request to several handlers, becomes a decision with a call
+  // of each, joined by a merge before what came after it.
+  function oneOf(a, i, text, to) {
+    var nd = a.nodes[i], merge = a.nodes.length + to.length;
+    a.nodes[i] = ["decision", nd[1], text, null, nd[4], nd[5], false];
+    a.edges = a.edges.map(function (e) { return e[0] === i ? [merge, e[1], e[2]] : e; });
+    to.forEach(function (c, j) {
+      var call = ["action", nd[1], text + " → " + crossLabel(c), null, [], [], [null, nd[6][1]]];
+      call.cross = c;
+      a.nodes.push(call);
+      a.edges.push([i, a.nodes.length - 1, branchGuard(c, to)]);
+      a.edges.push([a.nodes.length - 1, merge, null]);
+    });
+    a.nodes.push(["merge", null, null, null, [], [], null]);
+    a.edges.sort(function (x, y) { return x[0] - y[0] || x[1] - y[1]; });
+  }
+
+  // Node i, a message that several receive, sends it, then each receiver
+  // takes it in a branch of its own while the flow goes on.
+  function fanOut(a, i, text, to) {
+    var nd = a.nodes[i], fork = a.nodes.length;
+    nd[2] = text + " → " + to.length + " receivers";
+    a.nodes.push(["fork", null, null, null, [], [], null]);
+    a.edges = a.edges.map(function (e) { return e[0] === i ? [fork, e[1], e[2]] : e; });
+    a.edges.push([i, fork, null]);
+    to.forEach(function (c) {
+      var take = ["action", nd[1], text + " → " + crossLabel(c), null, [], [], [null, nd[6][1]]];
+      take.cross = c;
+      a.nodes.push(take);
+      a.nodes.push(["flow_final", null, null, null, [], [], null]);
+      a.edges.push([fork, a.nodes.length - 2, null]);
+      a.edges.push([a.nodes.length - 2, a.nodes.length - 1, null]);
+    });
+    a.edges.sort(function (x, y) { return x[0] - y[0] || x[1] - y[1]; });
+  }
+
+  // The guard of a branch: the map, and the method where one map has
+  // several.
+  function branchGuard(c, all) {
+    var same = all.filter(function (o) { return o.map === c.map; }).length;
+    return "map " + c.map + (same > 1 ? ": " + c.label : "");
+  }
+
+  // The keys of the structures that the effects of activity `a` of map
+  // `m` name, apart from those of this map.
+  function keyStructures(m, a) {
+    var key = function (list) {
+      (list || []).forEach(function (e) { if (Array.isArray(e) && typeof e[5] === "string") e[5] = structureKey(m, e[5]); });
+    };
+    key(a.effects);
+    key(a.messages);
+    a.nodes.forEach(function (nd) {
+      var x = nd[6];
+      if (!Array.isArray(x)) return;
+      if (nd[0] === "internal" || nd[0] === "prepare") {
+        key(x[3]);
+        (x[2] || []).forEach(function (st) { key(st[2]); });
+      } else if (nd[0] === "action" || nd[0] === "lambda") key(x[1]);
+    });
+  }
+
+  // Each map's file holds where its own contracts go on, and the folders
+  // of the maps they go on in, relative to its own; the file of another
+  // map is read once the flow enters it (loadAcross).
+  window.SDMAP_ACROSS = function (d) {
+    var m = scriptMap(), from = m ? folderOf(m) : "";
+    across = across || { maps: {}, to: {} };
+    Object.keys(d.maps).forEach(function (x) { if (x !== data.name && !across.maps[x]) across.maps[x] = from + d.maps[x]; });
+    Object.keys(d.to).forEach(function (k) { across.to[k] = d.to[k]; });
+    Object.keys(activities).forEach(function (h) { markCross(h, activities[h]); });
+    activityLayouts = {};
+    activityLayoutCount = 0;
+    dirty = true;
+    if (started) refresh();
+  };
+
   // Data scripts call these.
   window.SDMAP_UML = {
     map: function (d) { data = d; flowFiles = null; elementFlows = {}; if (!started) start(); },
     diagram: function (h, d) { if (loading[h]) received(h, d); },
     search: function (index) { searchIndex = index; groupByLabel(); searchLoaded(); },
     flows: function (h, d, t) {
-      var keys = Object.keys(t || {}).filter(function (k) { return !structures[k]; });
+      var m = scriptMap();
+      h = inMap(m, h);
+      var keys = Object.keys(t || {}).filter(function (k) { return !structures[structureKey(m, k)]; });
       layOut(h, keys.map(function (k) { return t[k]; }), function (laid) {
-        keys.forEach(function (k, i) { if (laid[i]) structures[k] = laid[i]; });
+        keys.forEach(function (k, i) { if (laid[i]) structures[structureKey(m, k)] = laid[i]; });
         receivedActivities(h, d);
-      });
+      }, false, m);
     },
-    structures: function (n, list) { written.s[n] = list; },
-    classes: function (n, list) { written.k[n] = list; },
-    refs: function (list, max) { written.refs = { list: list, max: max }; },
+    structures: function (n, list) { writtenOf(scriptMap()).s[n] = list; },
+    classes: function (n, list) { writtenOf(scriptMap()).k[n] = list; },
+    refs: function (list, max) { writtenOf(scriptMap()).refs = { list: list, max: max }; },
     used: function (list) { written.used = list; },
     element: function (n, d) { receivedFlow(n, d); },
     // For tests: the class diagram of a data structure by its key.
@@ -291,6 +494,8 @@
 
 
     document.getElementById("title").textContent = data.name;
+    // The flows into other maps, where the user's web maps lie together.
+    loadAcross(null);
     // A source with parts is one entry; the tooltip names them all.
     var describe = function (s) {
       var parts = data.sources.filter(function (p) { return p.id.indexOf(s.id + "/") === 0; }).length;
@@ -343,6 +548,7 @@
   function keep() {
     if (!selected) return false;
     var changed = false;
+    if (selected.map) return false;
     if (!kept.element && has(selected.element)) {
       var f = elementFlows[selected.element];
       kept.element = elementOf(selected.element) || (f ? f.element : null);
@@ -1880,9 +2086,9 @@
   function loadActivities(h) {
     if (activities[h] || activityLoading[h] || activityFailed[h]) return;
     activityLoading[h] = true;
-    var script = document.createElement("script");
     // A class that is no bean has a file of its own ("c-…", in c/).
-    script.src = base + (h.slice(0, 2) === "c-" ? "c/" + h.slice(2) : "f/" + h) + ".js";
+    var own = crossFile(h);
+    var script = mapScript(crossMap(h), own.slice(0, 2) === "c-" ? "c/" + own.slice(2) : "f/" + own);
     var finish = function () {
       script.remove();
       delete activityLoading[h];
@@ -1899,6 +2105,7 @@
 
   function receivedActivities(h, d) {
     if (!activityLoading[h]) return;
+    markCross(h, d);
     if (!activities[h]) activityCount++;
     activities[h] = d;
     activityUsed[h] = frame;
@@ -1931,7 +2138,10 @@
     var key = h + ":" + m;
     if (!activityLayouts[key]) {
       if (activityLayoutCount >= ACTIVITY_LAYOUTS) { activityLayouts = {}; activityLayoutCount = 0; }
+      var was = inOther;
+      inOther = crossMap(h);
       activityLayouts[key] = activityLayout(a);
+      inOther = was;
       activityLayoutCount++;
     }
     return { activity: a, layout: activityLayouts[key], h: h, m: m, key: key };
@@ -2166,7 +2376,7 @@
 
   // The structures with these numbers, laid out, with their nearest classes or
   // with `all`; null for one that could not be loaded.
-  function layOut(h, numbers, done, all) {
+  function layOut(h, numbers, done, all, m) {
     if (!numbers.length) { done([]); return; }
     layingOut[h] = function () {};
     wholeStructures(numbers, all ? 0 : STRUCT_NEAREST, function (list) {
@@ -2175,13 +2385,13 @@
         delete layingOut[h];
         done(list.map(function (d, i) {
           var s = d && laid.shift();
-          if (s) s.number = numbers[i];
+          if (s) { s.number = numbers[i]; s.map = m || null; }
           if (s && (s.hidden || all)) s.size[1] += switchRoom(s);
           return s;
         }));
         arrived();
       });
-    });
+    }, m);
   }
 
   // The files of structures (s/<n>.js) and of the classes in them (k/<n>.js),
@@ -2193,8 +2403,8 @@
   var writtenWaiting = {};
 
   // What the files of one kind have for these numbers, null where it failed.
-  function loadWritten(kind, numbers, done) {
-    var got = written[kind], files = {};
+  function loadWritten(kind, numbers, done, m) {
+    var got = writtenOf(m)[kind], files = {};
     numbers.forEach(function (n) { files[Math.floor(n / STRUCT_FILE)] = true; });
     files = Object.keys(files).filter(function (f) { return got[f] === undefined; });
     var left = files.length;
@@ -2206,22 +2416,22 @@
     };
     if (!left) { finish(); return; }
     files.forEach(function (f) {
-      loadFile(got, f, kind + "/" + f, function () { if (!--left) finish(); });
+      loadFile(got, f, kind + "/" + f, function () { if (!--left) finish(); }, m);
     });
   }
 
   // What the file `name` has brought as `got[key]`, or null if it failed.
-  function loadFile(got, key, name, done) {
+  function loadFile(got, key, name, done, m) {
     if (got[key] !== undefined) { done(got[key]); return; }
-    if (writtenWaiting[name]) { writtenWaiting[name].push(done); return; }
-    writtenWaiting[name] = [done];
-    var script = document.createElement("script");
-    script.src = base + name + ".js";
+    var waitKey = (m ? m + "|" : "") + name;
+    if (writtenWaiting[waitKey]) { writtenWaiting[waitKey].push(done); return; }
+    writtenWaiting[waitKey] = [done];
+    var script = mapScript(m, name);
     script.onload = script.onerror = function () {
       script.remove();
       if (!got[key]) got[key] = null;
-      var waiting = writtenWaiting[name];
-      delete writtenWaiting[name];
+      var waiting = writtenWaiting[waitKey];
+      delete writtenWaiting[waitKey];
       waiting.forEach(function (w) { w(got[key]); });
     };
     document.head.appendChild(script);
@@ -2229,19 +2439,19 @@
 
   // The diagrams with these numbers with the numbers of their classes; only a
   // data model names them itself.
-  function loadStructures(numbers, done) {
+  function loadStructures(numbers, done, m) {
     loadWritten("s", numbers, function (items) {
       if (items.every(function (item) { return !item || item[3]; })) { done(items); return; }
-      loadFile(written, "refs", "refs", function (refs) {
+      loadFile(writtenOf(m), "refs", "refs", function (refs) {
         done(items.map(function (item) {
           if (!item || item[3]) return item;
           return refs && window.SDMAP_STRUCTURES.found(item, refs.list, refs.max);
         }));
-      });
-    });
+      }, m);
+    }, m);
   }
 
-  function wholeStructures(numbers, most, done) {
+  function wholeStructures(numbers, most, done, m) {
     loadStructures(numbers, function (items) {
       var used = {};
       items.forEach(function (item) {
@@ -2255,8 +2465,8 @@
           var there = item && item[2].every(function (b) { return typeof b !== "number" || classes[b]; });
           return there ? window.SDMAP_STRUCTURES.whole(item, classes, most) : null;
         }));
-      });
-    });
+      }, m);
+    }, m);
   }
 
   // `arrived` now, or once the structures of the file are laid out.
@@ -2283,7 +2493,7 @@
   function shownStructure(s) { return s.open ? s.all : s; }
 
   function switchStructure(s) {
-    var key = "all" + s.number;
+    var key = (s.map ? s.map + "|" : "") + "all" + s.number;
     if (s.all) { s.open = !s.open; dirty = true; refresh(); return; }
     if (structureLoading[key]) return;
     structureLoading[key] = true;
@@ -2293,7 +2503,7 @@
       s.all = laid[0];
       s.all.nearest = s;
       switchStructure(s);
-    }, true);
+    }, true, s.map);
   }
 
   // The height below a structure for the line that switches it.
@@ -4054,7 +4264,16 @@
   // draws a sequence: as large as fits but no larger than its own units.
   // `chain` holds the activities it is drawn in and `path` the place of
   // its node in them (see "Zooming into calls").
+  // Draws the activity `found` into `parent`, in the map of its file.
   function drawActivity(found, parent, area, unit, at, view, title, chain, path) {
+    // An activity of a box (no chain yet) holds every room entered in it.
+    var top = !chain || chain.length === 0, was = inOther;
+    inOther = crossMap(found.h);
+    if (top) filling.push({ type: "activity", h: found.h, title: title });
+    try { drawActivityHere(found, parent, area, unit, at, view, title, chain, path); } finally { inOther = was; if (top) filling.pop(); }
+  }
+
+  function drawActivityHere(found, parent, area, unit, at, view, title, chain, path) {
     chain = (chain || []).concat([found.key]);
     path = path || "";
     var a = found.activity, lay = found.layout;
@@ -4715,6 +4934,9 @@
   var room = null;
   // The deepest opened node that fills the screen in this redraw.
   var entering = null;
+  // The targets that fill the screen around the one being drawn, outermost
+  // first: a room entered deeper lists them (via), for the title.
+  var filling = [];
   // The world rects of the drawn nodes of activities, by path.
   var nodeRects = {};
   // The tag's text, as a share of the text's size.
@@ -4745,10 +4967,14 @@
   // null if it stays closed.
   function opening(nd, nn, inner) {
     var kind = nd[0], area = openArea(nn);
+    // The activity in another map loads once the node is drawn, so that it
+    // is there when the node is large enough to show it.
+    if (nd.cross && nd.cross.h) activityIn(nd.cross.h, nd.cross.m);
     if (!bigEnough(area, inner.unit)) return null;
+    if (kind === "action" && nd.cross) return nd.cross.h ? activityOpening(nd.cross.h, nd.cross.m, crossLabel(nd.cross), area, inner) : null;
     // An action on an object of a class below the method's own opens the
     // method's activity for that class, if it has one (its key third).
-    if (kind === "action" && has(nd[6][0]) && has(nd[3])) return activityOpening(nd[6][0], has(nd[6][2]) ? nd[6][2] : String(nd[3]), nd[2] || "", area, inner);
+    if (kind === "action" && has(nd[6][0]) && has(nd[3])) return activityOpening(inMap(crossMap(inner.h), nd[6][0]), has(nd[6][2]) ? nd[6][2] : String(nd[3]), nd[2] || "", area, inner);
     if (kind === "lambda" && has(nd[6][0])) return activityOpening(refFile(inner.h, nd[6][0]), refKey(nd[6][0]), "λ", area, inner);
     if ((kind === "internal" || kind === "prepare") && nd[6][2] && nd[6][2].length && !endsAll(nd)) {
       var steps = nd[6][2];
@@ -4757,6 +4983,17 @@
       return function () { drawTarget(t, area, inner); };
     }
     return null;
+  }
+
+  // What a call that leaves for other maps (`list`, see crossTargets)
+  // draws inside: the activity of each that offers it, side by side, each
+  // with its map in its title, or null while none of them can show.
+  function crossOpening(list, area, inner) {
+    var gap = metrics.padding, w = (area[2] - gap * (list.length - 1)) / list.length;
+    var opens = list.map(function (c, i) {
+      return c.h ? activityOpening(c.h, c.m, crossLabel(c), [area[0] + i * (w + gap), area[1], w, area[3]], inner) : null;
+    }).filter(Boolean);
+    return opens.length ? function () { opens.forEach(function (o) { o(); }); } : null;
   }
 
   // The activity with key `m` in file `h`, drawn into `area`.
@@ -4775,9 +5012,8 @@
   function drawTarget(t, area, inner) {
     var X = inner.at.x + area[0] * inner.unit, Y = inner.at.y + area[1] * inner.unit;
     var W = area[2] * inner.unit, H = area[3] * inner.unit;
-    if (t.type !== "recursive" && !(room && inner.path === room.path) && fillsScreen(X, Y, W, H)) {
-      entering = { ox: X, oy: Y, unit: inner.unit, w: area[2], h: area[3], path: inner.path, target: t };
-    }
+    var fills = t.type !== "recursive" && !(room && inner.path === room.path) && fillsScreen(X, Y, W, H);
+    if (fills) entering = { ox: X, oy: Y, unit: inner.unit, w: area[2], h: area[3], path: inner.path, target: t, via: filling.slice() };
     var g = el("g", { transform: "translate(" + (X - cam.x) * cam.k + "," + (Y - cam.y) * cam.k + ") scale(" + inner.unit * cam.k + ")", "class": "act-inner" }, deep, inner.path);
     g.__pick = inner.pick || null;
     var local = { h: inner.h, chain: inner.chain, path: inner.path, unit: inner.unit, at: { x: X, y: Y }, view: inner.view };
@@ -4788,7 +5024,9 @@
       drawSteps(t.steps, g, [0, 0, area[2], area[3]], local);
     } else {
       var found = activityIn(t.h, t.m);
+      if (fills) filling.push(t);
       if (found) drawActivity(found, g, [0, 0, area[2], area[3]], inner.unit, local.at, inner.view, t.title, t.chain, inner.path);
+      if (fills) filling.pop();
     }
   }
 
@@ -4909,7 +5147,10 @@
 
   // The second line of a call of an internal step: why the map ends there,
   // if it does, else the contracts by which it leaves.
-  function stepSecond(st) { return has(st[3]) ? endText(st[3]) : stepLeaves(st); }
+  function stepSecond(st) {
+    if (st.cross) return (st.cross.length === 1 ? "→ " : st.cross.message ? "→ each of: " : "→ one of: ") + st.cross.map(crossLabel).join(" | ");
+    return has(st[3]) ? endText(st[3]) : stepLeaves(st);
+  }
 
   // The contracts by which a call of an internal step leaves, as a line.
   // "→" for its own effects, "⇣" for those further in, and how many more.
@@ -4946,12 +5187,17 @@
         sub.pick = pickOf(sub.path, has(helper) ? helper : ownerOf(inner.chain), has(st[1]) ? "zoom" : null);
         var sa = openArea(nn);
         nodeRects[sub.path] = [wx + sa[0] * k, wy + sa[1] * k, sa[2] * k, sa[3] * k];
+        // A call that leaves for other maps opens what offers it there:
+        // side by side where several may (see crossOpening).
+        var crossing = !has(st[1]) && st.cross ? st.cross : null;
+        if (crossing) crossing.forEach(function (c) { if (c.h) activityIn(c.h, c.m); });
         var open = showText && has(st[1]) && bigEnough(sa, k) ? activityOpening(refFile(inner.h, st[1]), refKey(st[1]), st[0], sa, sub) : null;
+        if (!open && crossing && showText && bigEnough(sa, k)) open = crossOpening(crossing, sa, sub);
         var big = D.covers(wx, Y, sw * k, sh * k, view);
         if (has(st[3]) && sub.pick) sub.pick.ends = [{ label: st[0], reason: st[3] }];
         if (!big) D.rect(sg, 0, y, sw, sh, { rx: p, "class": "act-node kind-step" + (has(st[1]) ? " helper" : "") + (has(st[3]) ? " ends" : "") + mark(sub.pick) }).__pick = sub.pick;
         if (open) {
-          if (!big) drawTag(["step", null, st[0]], nn, sg).__pick = sub.pick;
+          if (!big) drawTag(["step", null, crossing ? st[0] + " " + stepSecond(st) : st[0]], nn, sg).__pick = sub.pick;
           open();
         } else if (showText) {
           bx.rows.forEach(function (r, i) {
@@ -4993,7 +5239,7 @@
 
   // Where the activity that a node opens is: a key in the file `h` of the
   // node's own activity, or [file, key] in the file of a class.
-  function refFile(h, r) { return Array.isArray(r) ? r[0] : h; }
+  function refFile(h, r) { return Array.isArray(r) ? inMap(crossMap(h), r[0]) : h; }
   function refKey(r) { return Array.isArray(r) ? r[1] : r; }
 
   // The method of the innermost activity of a chain ("file:key", …).
@@ -5003,7 +5249,10 @@
   }
 
   function pickOf(node, element, go) {
-    return has(element) ? { node: node, element: element, go: go } : null;
+    if (!has(element)) return null;
+    // In another map's activity, the element is that map's: a double
+    // click zooms there, but does not jump.
+    return inOther ? { node: node, element: element, go: go === "jump" ? null : go, map: inOther } : { node: node, element: element, go: go };
   }
 
   // What a node of an activity picks: an action the method it calls, a
@@ -5011,6 +5260,8 @@
   function nodePick(nd, node, owner) {
     var p = nodePickOf(nd, node, owner), ends = endsOf(nd);
     if (p && ends.length) p.ends = ends;
+    // Another map's element is named as its node shows it.
+    if (p && p.map && typeof nd[2] === "string") p.name = nd[2];
     return p;
   }
 
@@ -5044,7 +5295,9 @@
   function roomPick() {
     var t = room && room.target;
     if (!t) return null;
-    return pickOf(null, t.type === "activity" ? keyElement(t.m) : ownerOf(t.chain), null);
+    var was = inOther;
+    inOther = crossMap(t.h);
+    try { return pickOf(null, t.type === "activity" ? keyElement(t.m) : ownerOf(t.chain), null); } finally { inOther = was; }
   }
 
   // Why the map ends at the node last picked, if it does: { node, label,
@@ -5057,8 +5310,9 @@
   // Selects a picked element; on a double click, also goes where it says.
   function choose(p, zoom) {
     endNote = p.ends && has(p.node) ? { node: p.node, ends: p.ends } : null;
-    paramNote = p.param && has(p.node) ? { node: p.node, param: p.param } : null;
-    if (p.box) select({ h: p.box.h, element: p.element, member: p.element, path: p.path }, p.node);
+    paramNote = p.param && has(p.node) && !p.map ? { node: p.node, param: p.param } : null;
+    if (p.map) select({ h: null, element: p.element, member: null, path: [], map: p.map, name: p.name }, p.node);
+    else if (p.box) select({ h: p.box.h, element: p.element, member: p.element, path: p.path }, p.node);
     else selectElement(p.element, p.node);
     if (!zoom) return;
     var r = has(p.node) ? nodeRects[p.node] : null;
@@ -5728,7 +5982,7 @@
       return b ? nameOf(b) : null;
     });
     keep();
-    if (s && has(s.element) && hasFlowFile(s.element)) loadFlow(s.element);
+    if (s && !s.map && has(s.element) && hasFlowFile(s.element)) loadFlow(s.element);
     draw();
     renderPanel();
   }
@@ -5790,7 +6044,7 @@
   function drawSelection() {
     while (overlay.firstChild) overlay.removeChild(overlay.firstChild);
     drawRelations();
-    if (!selected || !has(selected.element)) return;
+    if (!selected || !has(selected.element) || selected.map) return;
     var e = kept.element;
     var from = positions["e:" + selected.element];
     if (!e || !from) return;
@@ -5860,14 +6114,32 @@
     locations = [];
     if (!panel.dataset.hint) panel.dataset.hint = panel.innerHTML;
     var param = selected && paramNote && paramNote.node === picked ? paramNote.param : null;
-    var about = selected && JSON.stringify([selected.path, selected.element, selected.edge, param]);
+    var about = selected && JSON.stringify([selected.path, selected.element, selected.edge, param, selected.map]);
     lists.show(about, function () {
       return !selected ? panel.dataset.hint : param ? paramPanel(param) : selected.edge ? edgePanel(selected.edge) : elementPanel();
     });
     writeHash();
   }
 
+  // An element of another map: the name its node shows, the map, and a
+  // link to it in that map's web map, which tells the rest.
+  function otherPanel() {
+    var m = selected.map;
+    var html = "<h2>" + escapeHtml(selected.name || "…") + '</h2><div class="type">map ' + escapeHtml(m) + "</div>";
+    // The element's number is its place in that map's search index.
+    var page = across.maps[m] + "../index.html#number=" + selected.element;
+    html += '<p><a class="other-map" href="' + escapeHtml(page) + '">Open in the web map of ' + escapeHtml(m) + "</a></p>";
+    if (endNote && endNote.node === picked) {
+      html += '<h3 class="ends">⊣ End of the map</h3>' + endNote.ends.map(function (en) {
+        return '<p class="ends-detail"><code>' + escapeHtml(en.label) + "</code>: " +
+          escapeHtml(END_DETAIL[en.reason] || en.reason) + "</p>";
+      }).join("");
+    }
+    return html;
+  }
+
   function elementPanel() {
+    if (selected.map) return otherPanel();
     var html = "";
     var e = kept.element;
     if (e) {
@@ -5942,14 +6214,39 @@
 
   function nameOrDots(h) { var b = boxOf(h); return b ? nameOf(b) : "…"; }
 
+  // The title: the map, and once the camera is inside activities of other
+  // maps, the way there, as "orders › C5.pay(…) › payments › C5.pay(…)":
+  // each map where the flow enters it, then the activity it is in.
+  function writeTitle() {
+    if (!started) return;
+    var parts = [data.name], map = data.name, rooms = [];
+    for (var r = room; r; r = r.parent) rooms.unshift(r);
+    var targets = [];
+    rooms.forEach(function (r) { if (r.target) (r.via || []).concat([r.target]).forEach(function (t) { targets.push(t); }); });
+    var crossed = targets.some(function (t) { return crossMap(t.h); });
+    if (crossed) targets.forEach(function (t) {
+      if (t.type !== "activity") return;
+      var m = crossMap(t.h) || data.name, title = t.title || "";
+      if (m !== map) { parts.push(m); map = m; title = title.indexOf(m + ": ") === 0 ? title.slice(m.length + 2) : title; }
+      title = title.replace(/ \(possible\)$/, "");
+      parts.push(title.length > 40 ? title.slice(0, 39) + "…" : title);
+    });
+    var text = parts.join(" › ");
+    var node = document.getElementById("title");
+    if (node.textContent !== text) node.textContent = text;
+  }
+
   function writeHash() {
+    writeTitle();
     if (!started || restoring) return;
     var parts = [];
     // The element's type and key, from its data or, until the file with
     // its data has loaded, from the search index: the address names the
     // selection at once, also for a jump (see jumpTo) right after it.
-    var e = selected && has(selected.element) ? (kept.element || elementOf(selected.element)) : null;
-    var entry = !e && selected && has(selected.element) && searchIndex ? searchIndex.entries[selected.element] : null;
+    // An element of another map is no address of this one.
+    var own = selected && has(selected.element) && !selected.map;
+    var e = own ? (kept.element || elementOf(selected.element)) : null;
+    var entry = !e && own && searchIndex ? searchIndex.entries[selected.element] : null;
     if (e) parts.push("element=" + encodeURIComponent(e.type) + ":" + encodeURIComponent(e.key));
     else if (entry) parts.push("element=" + encodeURIComponent(entry[1]) + ":" + encodeURIComponent(entry[2]));
     if (flowMode !== "activity") parts.push("behaviours=" + flowMode);
@@ -6010,6 +6307,8 @@
         else done();
       };
       var target = pairs(q.element)[0];
+      // A link from another map names the element by its number.
+      if (!target && /^[0-9]+$/.test(q.number || "")) target = [null, null, +q.number];
       if (!target && back) { select(null); animateTo(back); finish(); return; }
       // Rooms without a selection start from their behaviour box too.
       if (!target && deeper && has(home)) {
@@ -6024,7 +6323,7 @@
       whenSearch(function () {
         var entries = searchIndex.entries;
         for (var i = 0; i < entries.length; i++) {
-          if (entries[i][1] === target[0] && entries[i][2] === target[1]) {
+          if (target[0] === null ? i === target[2] : entries[i][1] === target[0] && entries[i][2] === target[1]) {
             var p = place(i);
             if (back) {
               var member = p[1];

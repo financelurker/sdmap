@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   abstractions: each map's lifelines stand in a box `map NAME`, a
   request that several maps serve is an `alt` with a branch for each, and
   `--no-cross` stays in one map.
+- The web maps of the user's maps are linked: `run`, `build` and `clean`
+  write beside each web map's folder `<folder>.across.js`, which says where
+  its flows go on in the other maps' web maps (empty where they go on in no
+  other, and for a map of `--config`).
 - `sdmap add` writes `services` with the name of the map, under which the
   other maps reach the application.
 
