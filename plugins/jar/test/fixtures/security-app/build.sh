@@ -2,11 +2,11 @@
 # SPDX-FileCopyrightText: 2026 financelurker
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# Builds security-app.jar, a small JAR in the Spring Boot layout with two
-# filter chains of Spring Security 6 in the lambda DSL, ignored paths and
-# a WebFlux chain, from the sources in this folder. The Spring types in
-# stubs/ are placeholders with the real names; they are compiled but not
-# packaged.
+# Builds security-app.jar, a small JAR in the Spring Boot layout with
+# filter chains of Spring Security 6 in the lambda DSL, some with rules
+# that other methods add, ignored paths and a WebFlux chain, from the
+# sources in this folder. The Spring types in stubs/ are placeholders with
+# the real names; they are compiled but not packaged.
 #
 #   ./build.sh          rebuild security-app.jar
 #   ./build.sh --check  rebuild into a temporary folder and compare bytes

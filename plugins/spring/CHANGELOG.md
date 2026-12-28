@@ -981,6 +981,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Rules of Spring Security that other methods of the application add
+  (`staff(auth)`, `admins(auth, "/keys")`, `authorizeHttpRequests(rules())`)
+  count where these are called. They were missing before, so an endpoint
+  could get a later rule, or none, as certain. What a library or a method
+  with several implementations adds is not known: the rules after it are
+  heuristic, with the new warning `unread_security_rules`.
 - A Kafka send of a `Message` goes to the topic of its header `kafka_topic`,
   else to the default topic, and one of a `ProducerRecord` to the topic of
   the record, also where another method makes them. Before, it went to the

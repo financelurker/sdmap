@@ -10,7 +10,8 @@ defmodule SdmapSpring.SecurityRules do
   `phase: before`, `mechanism: pipeline` and `side: in`.
 
   The rules are read from the code that builds the filter chains, call by
-  call in bytecode order, the lambdas it passes included:
+  call in bytecode order. The lambdas it passes and the methods of the
+  application that it hands the rules to are read where they stand:
 
     * a `@Bean` method that returns a `SecurityFilterChain` (a
       `SecurityWebFilterChain` in a reactive application), with
@@ -28,6 +29,12 @@ defmodule SdmapSpring.SecurityRules do
   `hasRole`, `access`, …) closes it. Paths of `web.ignoring()` (a
   `WebSecurityCustomizer` bean, or `configure(WebSecurity)`) have no
   security at all.
+
+  Code that the map cannot read, such as a method of a library or one with
+  several implementations, may add any rule where it is handed the rules
+  (the warning `unread_security_rules`): the rules after it are heuristic,
+  and all of its chain if it is handed the `HttpSecurity`, whose requests
+  it may limit.
 
   Spring takes the first chain whose matcher fits a request (by `@Order`),
   and in it the first rule whose matcher fits. A rule whose patterns cover
@@ -55,7 +62,8 @@ defmodule SdmapSpring.SecurityRules do
   application defines none (every request `authenticated`).
   """
 
-  alias SdmapJavaArchive.ClassFile
+  alias SdmapJavaArchive.{ClassFile, Descriptor}
+  alias SdmapJavaFlow.CallPlaces
   alias SdmapSdk.{Diagnostic, Element}
   alias SdmapSpec.Contract
   alias SdmapSpring.{Beans, Java, PathPatterns, WebAspects}
@@ -63,12 +71,14 @@ defmodule SdmapSpring.SecurityRules do
   @web "org.springframework.security.config.annotation.web."
   @http_security @web <> "builders.HttpSecurity"
   @matcher_configurer @web <> "builders.HttpSecurity$RequestMatcherConfigurer"
+  @web_security @web <> "builders.WebSecurity"
   @ignored @web <> "builders.WebSecurity$IgnoredRequestConfigurer"
   @authorize @web <> "configurers.AuthorizeHttpRequestsConfigurer$"
   @expression @web <> "configurers.ExpressionUrlAuthorizationConfigurer$"
   @server "org.springframework.security.config.web.server.ServerHttpSecurity"
   @adapter @web <> "configuration.WebSecurityConfigurerAdapter"
   @customizer @web <> "configuration.WebSecurityCustomizer"
+  @rules_customizer "org.springframework.security.config.Customizer"
   @chain "org.springframework.security.web.SecurityFilterChain"
   @web_chain "org.springframework.security.web.server.SecurityWebFilterChain"
   @order "org.springframework.core.annotation.Order"
@@ -86,6 +96,19 @@ defmodule SdmapSpring.SecurityRules do
     @server <> "$AuthorizeExchangeSpec$Access"
   ]
   @builders [@http_security, @server]
+
+  # What rules are added to: who is handed one of them may add some.
+  @handed @builders ++
+            @registries ++ @authorized ++ [@matcher_configurer, @web_security, @ignored]
+  @handed_descriptors for t <- @handed, do: "L" <> String.replace(t, ".", "/") <> ";"
+
+  # The methods that run a `Customizer` on them.
+  @customized ~w(authorizeHttpRequests authorizeRequests authorizeExchange securityMatchers
+                 requestMatchers)
+  @no_customizing @rules_customizer <> "#withDefaults()"
+
+  # So many methods are read for one chain.
+  @max_reads 1_000
 
   @path_matchers ~w(requestMatchers antMatchers mvcMatchers pathMatchers)
   @computed_matchers ~w(regexMatchers matchers)
@@ -158,18 +181,66 @@ defmodule SdmapSpring.SecurityRules do
 
   ## The code
 
-  # The calls of the methods of the classes that configure security, by
-  # method key, in bytecode order.
+  # The classes that configure security: the calls of their methods, by
+  # method key, in bytecode order, and the methods with code that are
+  # handed the rules, by each class that they can be called on and their
+  # signature.
   defp code(java, classes, read) do
-    targets = targets()
+    handed = :binary.compile_pattern(@handed_descriptors)
 
-    for class <- classes,
-        Enum.any?(Java.methods(java, class), &configures?(java, &1)),
-        {:ok, bytes} <- [read.(class)],
-        {:ok, parsed} <- [ClassFile.parse(bytes, addresses: targets)],
-        m <- parsed.methods,
-        into: %{},
-        do: {"#{class.key}##{m.name}#{m.descriptor}", m.addresses}
+    found =
+      for class <- classes,
+          methods = Java.methods(java, class),
+          helpers = Enum.filter(methods, &helper?(&1, handed)),
+          helpers != [] or Enum.any?(methods, &configures?(java, &1)),
+          do: {class, helpers}
+
+    names = for {class, helpers} <- found, m <- helpers, do: {class.key, Java.method_name(m)}
+    targets = Enum.sort(Enum.uniq(names) ++ targets())
+
+    calls =
+      for {class, _} <- found,
+          {:ok, bytes} <- [read.(class)],
+          {:ok, parsed} <- [ClassFile.parse(bytes, addresses: targets)],
+          m <- parsed.methods,
+          into: %{},
+          do: {"#{class.key}##{m.name}#{m.descriptor}", m.addresses}
+
+    bodies =
+      for {class, helpers} <- found,
+          m <- helpers,
+          "abstract" not in m.attributes["access"],
+          above <- Java.hierarchy(java, class),
+          do: {{above.key, Java.signature(m)}, m}
+
+    %{
+      java: java,
+      calls: calls,
+      bodies: Enum.group_by(bodies, &elem(&1, 0), &elem(&1, 1)),
+      handed: handed
+    }
+  end
+
+  # A method that is handed the rules, or that makes what is run on them.
+  defp helper?(method, handed) do
+    method.attributes["returns"] == @rules_customizer or
+      takes(Java.signature(method), handed) != []
+  end
+
+  # What rules a method can add to, by its parameters or by what it makes.
+  defp hands(code, method) do
+    case takes(Java.signature(method), code.handed) do
+      [] -> [hd(@registries)]
+      types -> types
+    end
+  end
+
+  # The types of the parameters that rules are added to.
+  defp takes(signature, handed) do
+    [parameters | _] = String.split(signature, ")", parts: 2)
+
+    for at <- :binary.matches(parameters, handed),
+        do: type(binary_part(parameters, elem(at, 0), elem(at, 1)))
   end
 
   defp targets do
@@ -186,6 +257,9 @@ defmodule SdmapSpring.SecurityRules do
     Enum.sort(chain ++ rules ++ extra ++ access ++ ignored)
   end
 
+  defp type("L" <> name), do: name |> String.trim_trailing(";") |> String.replace("/", ".")
+  defp type(_name), do: nil
+
   defp configures?(java, method) do
     returns = method.attributes["returns"]
 
@@ -193,31 +267,201 @@ defmodule SdmapSpring.SecurityRules do
       Java.method_name(method) == "configure"
   end
 
-  # The calls of a method and of the lambdas it creates, in order.
-  defp sites(java, code, method, seen \\ []) do
-    if method.key in seen or length(seen) > 8 do
-      []
-    else
-      seen = [method.key | seen]
-      own = Map.get(code, method.key, [])
-      own ++ Enum.flat_map(lambdas(java, method), &sites(java, code, &1, seen))
+  # What a method that configures security says, with the lambdas and the
+  # methods that it hands the rules to.
+  defp read(code, method) do
+    state = %{
+      chain: [],
+      chain_computed?: false,
+      pending: nil,
+      negated?: false,
+      rules: [],
+      ignored: [],
+      computed?: false,
+      unread: [],
+      within: [],
+      read: MapSet.new()
+    }
+
+    read(code, method, [], state)
+  end
+
+  # Spring takes the first rule that fits, so reading a method again with
+  # the same arguments adds nothing, unless it says who may use a pattern
+  # that it is handed.
+  defp read(code, method, given, state) do
+    done = {method.key, given}
+
+    cond do
+      state.pending == nil and done in state.read ->
+        state
+
+      method.key in state.within or MapSet.size(state.read) >= @max_reads ->
+        unread(method.key, hands(code, method), state)
+
+      true ->
+        within = state.within
+        state = %{state | within: [method.key | within], read: MapSet.put(state.read, done)}
+        %{read_nodes(code, method, given, state) | within: within}
     end
   end
 
-  defp lambdas(java, method) do
-    nodes =
-      case method.attributes["control_flow"] do
-        %{"nodes" => nodes} when is_list(nodes) -> nodes
-        _ -> []
+  defp read_nodes(code, method, given, state) do
+    flow = method.attributes["control_flow"] || %{}
+    nodes = flow["nodes"] || []
+    places = CallPlaces.read(method)
+
+    sites =
+      for site <- code.calls[method.key], node = CallPlaces.node(places, site), into: %{} do
+        {elem(node, 0), bind(site, given)}
       end
 
-    for %{"kind" => "call", "lambda" => true, "method" => key} <- nodes,
-        [class_key | _] = String.split(key, "#", parts: 2),
-        %{} = class <- [java.classes[class_key]],
-        target = Enum.find(Java.methods(java, class), &(&1.key == key)),
-        target != nil,
-        uniq: true,
-        do: target
+    ctx = %{code: code, method: method, nodes: List.to_tuple(nodes), sites: sites}
+
+    state =
+      nodes
+      |> Enum.with_index()
+      |> Enum.reduce(state, fn
+        {%{"method" => key} = node, at}, state when is_binary(key) ->
+          read_node(ctx, node, at, state)
+
+        _, state ->
+          state
+      end)
+
+    if nodes == [] or flow["truncated"],
+      do: unread(method.key, hands(code, method), state),
+      else: state
+  end
+
+  defp read_node(ctx, node, at, state) do
+    site = ctx.sites[at]
+    target = target(ctx.code, node)
+
+    cond do
+      target != nil ->
+        given = if site, do: Enum.zip(site.arguments, site.details), else: []
+        read(ctx.code, target, given, state)
+
+      site != nil and not is_map_key(ctx.code.java.classes, elem(site.call, 0)) ->
+        read_site(site, state)
+
+      true ->
+        unread(node["method"], unread_types(ctx, node), state)
+    end
+  end
+
+  # The method of the application that a call or a lambda runs, if it is
+  # one certain method that has to do with the rules.
+  defp target(code, %{"method" => key} = node) do
+    [class, signature] = String.split(key, "#", parts: 2)
+
+    case {code.bodies[{class, signature}], node} do
+      {[one], _} -> one
+      {[_ | _], %{"dispatch" => true}} -> nil
+      {nil, %{"lambda" => true}} when is_map_key(code.calls, key) -> Java.method(code.java, key)
+      {nil, _} -> nil
+      {_, _} -> Java.method(code.java, key)
+    end
+  end
+
+  # What the call hands to code that is not read, by its parameters or,
+  # where these are generic, by what it is given.
+  defp unread_types(ctx, node) do
+    cond do
+      customized?(node) -> if customizer_read?(ctx, node), do: [], else: [customized(node)]
+      match?(%{"standard_library" => true}, node) and not functional?(node) -> []
+      true -> takes(List.last(ref(node)), ctx.code.handed) ++ given_types(ctx, node)
+    end
+  end
+
+  defp customized(node) do
+    if String.contains?(node["method"], "#authorize"),
+      do: hd(@registries),
+      else: @matcher_configurer
+  end
+
+  defp ref(node), do: String.split(node["method"], "#", parts: 2)
+
+  defp functional?(node), do: String.starts_with?(node["method"], "java.util.function.")
+
+  defp given_types(ctx, node) do
+    with [_ | _] = from <- node["from"],
+         {:ok, {parameters, _}} <- Descriptor.method(descriptor(ctx.method.key)) do
+      for %{"parameter" => i} <- from, type = Enum.at(parameters, i), type in @handed, do: type
+    else
+      _ -> []
+    end
+  end
+
+  defp descriptor(key), do: "(" <> (key |> String.split("(", parts: 2) |> List.last())
+
+  defp customized?(node) do
+    [class, signature] = ref(node)
+    [name | _] = String.split(signature, "(", parts: 2)
+
+    class in @builders and name in @customized and
+      String.contains?(signature, "(Lorg/springframework/security/config/Customizer;)")
+  end
+
+  # Whether the rules that the call runs are those of a lambda or method
+  # that was read where the code makes it.
+  defp customizer_read?(ctx, %{"from" => [%{"node" => at}]}) do
+    case elem(ctx.nodes, at) do
+      %{"method" => @no_customizing <> _} -> true
+      %{"method" => _} = made -> target(ctx.code, made) != nil
+      _ -> false
+    end
+  end
+
+  defp customizer_read?(_ctx, _node), do: false
+
+  # Code that is not read may say anything about what it is handed.
+  defp unread(_key, [], state), do: state
+
+  defp unread(key, types, state) do
+    rules? = Enum.any?(types, &(&1 in (@builders ++ @registries ++ @authorized)))
+    chain? = Enum.any?(types, &(&1 in [@matcher_configurer | @builders]))
+
+    %{
+      state
+      | unread: [key | state.unread],
+        chain_computed?: state.chain_computed? or chain?,
+        pending: if(rules?, do: nil, else: state.pending),
+        rules:
+          if(rules?, do: [%{matcher: :computed, settings: %{}} | state.rules], else: state.rules)
+    }
+  end
+
+  # The call with what the method is given for its parameters.
+  defp bind(site, []), do: site
+
+  defp bind(site, given) do
+    {arguments, details} =
+      Enum.zip(site.arguments, site.details)
+      |> Enum.map(fn
+        {[{:parameter, i}] = value, detail} -> Enum.at(given, i) || {value, detail}
+        {value, {:array, values}} -> {value, {:array, Enum.map(values, &bound(&1, given))}}
+        {value, detail} -> {bound(value, given), detail}
+      end)
+      |> Enum.unzip()
+
+    %{site | arguments: arguments, details: details}
+  end
+
+  defp bound(nil, _given), do: nil
+
+  defp bound(value, given) do
+    Enum.flat_map(value, fn
+      {:parameter, i} = part ->
+        case Enum.at(given, i) do
+          {[_ | _] = value, nil} -> value
+          _ -> [part]
+        end
+
+      part ->
+        [part]
+    end)
   end
 
   ## Chains
@@ -228,7 +472,7 @@ defmodule SdmapSpring.SecurityRules do
     found =
       for class <- classes,
           method <- chain_methods(java, class, returns),
-          do: chain(java, class, method, sites(java, code, method))
+          do: chain(java, class, method, read(code, method))
 
     multiple? = length(found) > 1
     orders = Enum.frequencies_by(found, & &1.order)
@@ -262,16 +506,16 @@ defmodule SdmapSpring.SecurityRules do
       String.ends_with?(Java.signature(method), "(L#{String.replace(parameter, ".", "/")};)V")
   end
 
-  defp chain(java, class, method, sites) do
+  defp chain(java, class, method, state) do
     adapter? = Java.method_name(method) == "configure"
     order = order(java, if(adapter?, do: class, else: method))
 
-    {matchers, rules, computed?} = read_chain(sites)
-
-    warnings =
-      if computed? or Enum.any?(rules, &(&1.matcher == :computed)) or matchers == :computed,
-        do: [unresolved(class, method)],
-        else: []
+    matcher =
+      cond do
+        state.chain_computed? -> :computed
+        state.chain == [] -> :any
+        true -> {:patterns, Enum.reverse(state.chain)}
+      end
 
     %{
       key: method.key,
@@ -279,9 +523,9 @@ defmodule SdmapSpring.SecurityRules do
       order: order,
       tied?: false,
       default?: false,
-      matcher: matchers,
-      rules: rules,
-      warnings: warnings
+      matcher: matcher,
+      rules: Enum.reverse(state.rules),
+      warnings: warnings(class, method, state)
     }
   end
 
@@ -305,32 +549,21 @@ defmodule SdmapSpring.SecurityRules do
     end
   end
 
-  # The chain's matcher, its rules in order, and whether a chain matcher
-  # is computed.
-  defp read_chain(sites) do
-    state = %{chain: [], chain_computed?: false, pending: nil, negated?: false, rules: []}
-    state = Enum.reduce(sites, state, &read_site/2)
-
-    matcher =
-      cond do
-        state.chain_computed? -> :computed
-        state.chain == [] -> :any
-        true -> {:patterns, state.chain}
-      end
-
-    {matcher, Enum.reverse(state.rules), state.chain_computed?}
-  end
-
   defp read_site(%{call: {owner, name, descriptor}} = site, state) do
     cond do
       chain_matcher?(owner, name) ->
         read_chain_matcher(site, name, descriptor, state)
 
       owner in @registries ->
-        %{state | pending: rule_matcher(site, name, descriptor), negated?: false}
+        matcher = rule_matcher(site, name, descriptor)
+        computed? = state.computed? or matcher == :computed
+        %{state | pending: matcher, negated?: false, computed?: computed?}
 
       owner in @authorized ->
         read_access(site, name, state)
+
+      owner == @ignored ->
+        read_ignored(site, name, descriptor, state)
 
       true ->
         state
@@ -339,8 +572,8 @@ defmodule SdmapSpring.SecurityRules do
 
   defp read_chain_matcher(site, name, descriptor, state) do
     case matcher(site, name, descriptor) do
-      {:patterns, p} -> %{state | chain: state.chain ++ p}
-      _ -> %{state | chain_computed?: true}
+      {:patterns, p} -> %{state | chain: Enum.reverse(p, state.chain)}
+      _ -> %{state | chain_computed?: true, computed?: true}
     end
   end
 
@@ -401,7 +634,10 @@ defmodule SdmapSpring.SecurityRules do
     end
   end
 
-  defp text([{:text, t}]), do: t
+  defp text([_ | _] = value) do
+    if Enum.all?(value, &match?({:text, _}, &1)), do: Enum.map_join(value, &elem(&1, 1))
+  end
+
   defp text(_value), do: nil
 
   defp access(site, name, negated?) do
@@ -436,30 +672,23 @@ defmodule SdmapSpring.SecurityRules do
       for class <- classes,
           method <- Java.methods(java, class),
           ignoring?(java, class, method),
-          do: {class, method, read_ignored(sites(java, code, method))}
+          do: {class, method, read(code, method)}
 
-    patterns = for {_, _, {ps, _}} <- found, p <- ps, do: p
-    warnings = for {class, method, {_, true}} <- found, do: unresolved(class, method)
-    {patterns, warnings}
+    {for({_, _, state} <- found, p <- Enum.reverse(state.ignored), do: p),
+     Enum.flat_map(found, fn {class, method, state} -> warnings(class, method, state) end)}
   end
 
   defp ignoring?(java, class, method) do
     (Beans.bean_method?(java, method) and method.attributes["returns"] == @customizer) or
       (@adapter in WebAspects.supertypes(java, class) and
-         configure?(method, @web <> "builders.WebSecurity"))
+         configure?(method, @web_security))
   end
 
-  defp read_ignored(sites) do
-    Enum.reduce(sites, {[], false}, fn
-      %{call: {@ignored, name, descriptor}} = site, {acc, computed?} ->
-        case matcher(site, name, descriptor) do
-          {:patterns, p} -> {acc ++ p, computed?}
-          _ -> {acc, true}
-        end
-
-      _site, acc ->
-        acc
-    end)
+  defp read_ignored(site, name, descriptor, state) do
+    case matcher(site, name, descriptor) do
+      {:patterns, p} -> %{state | ignored: Enum.reverse(p, state.ignored)}
+      _ -> %{state | computed?: true}
+    end
   end
 
   ## Matching
@@ -673,11 +902,38 @@ defmodule SdmapSpring.SecurityRules do
     end
   end
 
-  defp unresolved(class, method) do
+  defp warnings(class, method, state) do
+    computed =
+      if state.computed?,
+        do: [
+          warning(
+            :unresolved_pattern,
+            class,
+            method,
+            "has a request matcher that the code computes; the rules after it are heuristic"
+          )
+        ],
+        else: []
+
+    unread =
+      for key <- Enum.uniq(state.unread) do
+        [name | _] = String.split(key, "(", parts: 2)
+
+        warning(
+          :unread_security_rules,
+          class,
+          method,
+          "hands its rules to #{name}, which the map cannot read; the rules after it are heuristic"
+        )
+      end
+
+    computed ++ unread
+  end
+
+  defp warning(code, class, method, text) do
     Diagnostic.warning(
-      :unresolved_pattern,
-      "#{class.key}: #{Java.method_name(method)} has a request matcher that the code computes; " <>
-        "the rules after it are heuristic",
+      code,
+      "#{class.key}: #{Java.method_name(method)} #{text}",
       %{"source" => class.source, "item" => "artifact", "element" => class.id}
     )
   end

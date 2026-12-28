@@ -15,6 +15,7 @@ defmodule SdmapSpring.SecurityRulesTest do
   @golden5 Path.expand("golden/security5-app.jsonl", __DIR__)
   @interceptor "aspect spring security"
   @config "io.sdmap.secure.config.SecurityConfig"
+  @staff_config "io.sdmap.secure.config.StaffSecurityConfig"
 
   defp analyze(input, elements) do
     {:ok, c} = Analyzer.analyze(input)
@@ -149,6 +150,70 @@ defmodule SdmapSpring.SecurityRulesTest do
            }
   end
 
+  # Whether a rule is certain, whom it lets in, and its pattern.
+  defp said(rules, endpoint) do
+    rule = rules[endpoint]
+    security = rule["security"]
+
+    {not Map.has_key?(rule, "heuristic"), security["roles"] || security["access"],
+     rule["pattern"]}
+  end
+
+  test "rules that methods of the application add stand where these are called" do
+    {c, n} = analyze6()
+    rules = rules(c, n)
+
+    assert said(rules, "GET /staff/area/desk") == {true, "permit_all", "/staff/area/desk"}
+    # The pattern and the role are arguments, the matcher in one case too.
+    assert said(rules, "GET /staff/area/keys") == {true, ["ADMIN"], "/staff/area/keys"}
+    assert said(rules, "GET /staff/area/vault") == {true, ["ADMIN"], "/staff/area/vault"}
+    assert said(rules, "GET /staff/area/plans") == {true, ["PLANNER"], "/staff/area/plans"}
+    # A method that is called after the rule that decides changes nothing.
+    assert said(rules, "GET /staff/area/lost") == {true, ["USER"], "/staff/area/**"}
+    # The method makes the lambda.
+    assert said(rules, "GET /staff/made/keys") == {true, ["ADMIN"], "/staff/made/keys"}
+    assert said(rules, "GET /staff/made/list") == {true, ["USER"], nil}
+  end
+
+  test "code that is not read makes the rules after it heuristic, and warns" do
+    {c, n} = analyze6()
+    rules = rules(c, n)
+
+    assert said(rules, "GET /staff/vendor/first") == {true, ["ADMIN"], "/staff/vendor/first"}
+    assert said(rules, "GET /staff/vendor/second") == {false, ["USER"], nil}
+    # Two implementations: neither rule is stated.
+    assert said(rules, "GET /staff/shift/plan") == {false, ["USER"], nil}
+
+    warnings = for d <- c.diagnostics, d.code == :unread_security_rules, do: d
+    assert Enum.map(warnings, &n[&1.location["element"]]) == [@staff_config, @staff_config]
+
+    assert Enum.map(warnings, & &1.message) == [
+             "#{@staff_config}: shift hands its rules to io.sdmap.secure.config.StaffRules#add, " <>
+               "which the map cannot read; the rules after it are heuristic",
+             "#{@staff_config}: vendor hands its rules to com.vendor.VendorRules#add, " <>
+               "which the map cannot read; the rules after it are heuristic"
+           ]
+  end
+
+  test "a method that calls itself is read once, with a warning" do
+    key = @staff_config <> "#desk("
+
+    elements =
+      map_elements(security_app_elements(), fn e ->
+        if String.starts_with?(e.key, key) do
+          update_in(e.attributes["control_flow"]["nodes"], fn nodes ->
+            List.insert_at(nodes, -2, %{"kind" => "call", "method" => e.key, "line" => 1})
+          end)
+        else
+          e
+        end
+      end)
+
+    {c, n} = analyze6(elements)
+    assert said(rules(c, n), "GET /staff/area/desk") == {true, "permit_all", "/staff/area/desk"}
+    assert said(rules(c, n), "GET /staff/area/keys") == {false, ["ADMIN"], "/staff/area/keys"}
+  end
+
   test "ignored paths have no rule; paths they only meet name them as a candidate" do
     {c, n} = analyze6()
     rules = rules(c, n)
@@ -183,7 +248,7 @@ defmodule SdmapSpring.SecurityRulesTest do
   test "chains without distinct @Order make all their links heuristic" do
     elements =
       map_elements(security_app_elements(), fn
-        %Element{type: "function", key: @config <> "#" <> _} = e ->
+        %Element{type: "function", key: "io.sdmap.secure.config." <> _} = e ->
           annotations =
             Enum.reject(
               e.attributes["annotations"] || [],
@@ -214,7 +279,7 @@ defmodule SdmapSpring.SecurityRulesTest do
     {c, n} = analyze6(elements)
     rules = rules(c, n)
 
-    assert map_size(rules) == 10
+    assert map_size(rules) == 20
 
     assert Enum.uniq(Map.values(rules)) == [
              %{
