@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A chain in a view with abstractions follows all code. Before, it stopped after
+  400 methods for each step and did not say so: what the others use was
+  missing. It reads only the code that leads to a contract, so that it is
+  not slower.
 - A chain says of data that code reads or writes only on some of its ways, where the
   map shows that code only at its caller (`runs: possible`), that it does so
   `if intercepting or called code lets it run`.

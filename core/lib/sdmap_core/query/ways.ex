@@ -18,6 +18,9 @@ defmodule SdmapCore.Query.Ways do
   alias SdmapSdk.Element
 
   @types ~w(reads writes requests publishes)
+  @others for {type, {_, :out}} <- SdmapSpec.Contract.realization_links(),
+              type not in @types,
+              do: type
   @offer_links ~w(exposes listens handles)
   @proceed 254
   @stop 255
@@ -55,6 +58,7 @@ defmodule SdmapCore.Query.Ways do
     [
       {{:ways, :steps}, steps},
       {{:ways, :heights}, heights(steps, length(ids))},
+      {{:ways, :others}, others(links, numbers)},
       for({link, n} <- effects, do: {{:effect, n}, link})
       | backwards(elements, links, targets, {index, access, numbers})
     ]
@@ -148,6 +152,13 @@ defmodule SdmapCore.Query.Ways do
   def link(index, n) when is_integer(n), do: Index.effect(index, n)
   def link(_index, link), do: link
 
+  # By the number of each code whether it uses contracts that are none of its steps,
+  # such as a setting.
+  defp others(links, numbers) do
+    from = for l <- links, l.type in @others, into: %{}, do: {numbers[l.from], true}
+    {<<>>, for(n <- 0..(map_size(numbers) - 1)//1, into: <<>>, do: <<bit(from[n] == true)>>)}
+  end
+
   # By the number of each code that uses no contract, however far: how many
   # links it leads on, below 255, else 255 (also where it calls itself).
   defp heights(steps, count) do
@@ -198,6 +209,62 @@ defmodule SdmapCore.Query.Ways do
     height = :binary.at(heights, Index.number(index, id))
     height < 255 and height <= most
   end
+
+  @typedoc """
+  What a chain knows of code by its number: that it went through it (`:seen`),
+  or that it leads to a contract (`:leads`).
+  """
+  @type marks :: %{non_neg_integer() => :seen | :leads}
+
+  @doc """
+  Whether code leads to a contract by way of code that the chain has not `:seen`,
+  and `marks` with what the search found. If it does not, all that it leads
+  to is `:seen`: going through it would find nothing either.
+  """
+  @spec leads?(Index.t(), non_neg_integer(), marks()) :: {boolean(), marks()}
+  def leads?(index, n, marks) do
+    if marks[n] == :leads,
+      do: {true, marks},
+      else: search(n, {Index.ways(index, :steps), Index.ways(index, :others)}, marks)
+  end
+
+  # Depth first. Code that leads back to code above it is only done with the
+  # first of these (Tarjan's algorithm): `at` has the code found by its place in
+  # this order, and `open` the code that is not done, the last one first.
+  defp search(n, ways, marks) do
+    {low, {marks, _at, _open}} = visit(n, ways, {Map.delete(marks, n), %{}, []})
+    {low == :leads, marks}
+  end
+
+  # How far up the code leads back, or `:leads`.
+  defp visit(n, {steps, {_none, others}} = ways, {marks, at, open}) do
+    place = map_size(at)
+    to = if :binary.at(others, n) == 0, do: steps |> cut(n) |> decode([]) |> targets()
+
+    case below(to, place, ways, {marks, Map.put(at, n, place), [n | open]}) do
+      {:leads, {marks, at, open}} -> {:leads, {Map.put(marks, n, :leads), at, open}}
+      {^place, {marks, at, open}} -> {place, done(open, n, marks, at)}
+      found -> found
+    end
+  end
+
+  defp below(nil, _low, _ways, state), do: {:leads, state}
+  defp below([], low, _ways, state), do: {low, state}
+
+  defp below([n | rest], low, ways, {marks, at, _open} = state) do
+    case {marks, at} do
+      {%{^n => :seen}, _} -> below(rest, low, ways, state)
+      {%{^n => :leads}, _} -> {:leads, state}
+      {_, %{^n => place}} -> below(rest, min(low, place), ways, state)
+      _ -> n |> visit(ways, state) |> beside(rest, low, ways)
+    end
+  end
+
+  defp beside({:leads, state}, _rest, _low, _ways), do: {:leads, state}
+  defp beside({place, state}, rest, low, ways), do: below(rest, min(low, place), ways, state)
+
+  defp done([n | open], n, marks, at), do: {Map.put(marks, n, :seen), at, open}
+  defp done([m | open], n, marks, at), do: done(open, n, Map.put(marks, m, :seen), at)
 
   # ---- Backwards ----
 

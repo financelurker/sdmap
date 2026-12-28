@@ -316,7 +316,10 @@ defmodule SdmapCore.Query.Scan do
               element: &graph.by_id[&1],
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
-              ends?: &Reach.ends?(&1, reach(graph))
+              ends?: &Reach.ends?(&1, reach(graph)),
+              number: & &1,
+              # Nothing here knows it without reading the code.
+              leads?: fn _id, marks -> {true, marks} end
             }
 
             Abstract.chain(start, access, max)

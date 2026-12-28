@@ -544,7 +544,8 @@ defmodule SdmapCore.Query.Index do
   def places(index, id), do: lookup(index, {:places, id}, [])
 
   @doc "The steps of a kind of all chains (see `SdmapCore.Query.Ways`)."
-  @spec ways(t(), :steps | :heights | :callers | :entries | :keys) :: {binary(), binary()}
+  @spec ways(t(), :steps | :heights | :others | :callers | :entries | :keys) ::
+          {binary(), binary()}
   def ways(index, kind), do: lookup(index, {:ways, kind}, nil)
 
   @doc "The link of the effect with this number (see `SdmapCore.Query.Ways`)."
