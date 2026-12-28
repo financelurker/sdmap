@@ -1205,7 +1205,7 @@ defmodule SdmapCli.Query do
     opts = [direction: q.direction, types: q.types, depth: q.depth, limit: q.limit]
 
     with {:ok, _start, page} <- Query.links(elements, links, q.arg, opts),
-         do: {:ok, page.items, page.total}
+         do: {:ok, page.items, page.total, no_links_note(page.total, q, elements, links)}
   end
 
   defp answer(%{command: "entries"} = q, elements, links) do
@@ -1228,6 +1228,23 @@ defmodule SdmapCli.Query do
   # `--color auto` is resolved by the client (`with_color/2`), so that a
   # server, which has no terminal, paints only what the client asked.
   defp color?(q), do: q.color == "always"
+
+  # Without links in the direction asked for (by default out of the element),
+  # how many go the other way, so that nothing does not read as no links.
+  defp no_links_note(0, %{direction: direction} = q, elements, links) when direction != :both do
+    other = if direction == :out, do: :in, else: :out
+    opts = [direction: other, types: q.types, limit: 1]
+
+    case Query.links(elements, links, q.arg, opts) do
+      {:ok, _start, %{total: 0}} ->
+        "note: no links in or out [no_links]\n"
+
+      {:ok, _start, page} ->
+        "note: no links #{direction}; --direction #{other} has #{page.total} [no_links]\n"
+    end
+  end
+
+  defp no_links_note(_total, _q, _elements, _links), do: []
 
   defp no_path_note(%{paths: [_ | _]}, _from, _to), do: []
 
@@ -1253,8 +1270,6 @@ defmodule SdmapCli.Query do
       else: "\"" <> text(arg) <> "\""
   end
 
-  # Names a method by the element that shows it in the view (a bean) or
-  # its class, and its name without parameters: `OrderService.place`.
   # The element of an id in the whole map, or nil.
   defp lookup(found) do
     case found.whole.elements do
@@ -1267,22 +1282,44 @@ defmodule SdmapCli.Query do
     end
   end
 
+  # Names a method by its class and its name without parameters:
+  # `OrderService.place`. A class whose name others of the map have too is
+  # named with its package.
   defp labeler(found) do
-    whole = found.whole
     element = lookup(found)
+    named = named(found)
 
     fn method ->
-      owner = whole.owner.(method.id)
-
-      base =
-        cond do
-          owner != nil and owner.id != method.id and owner.type != "function" -> owner.name
-          method.parent != nil and element.(method.parent) != nil -> element.(method.parent).name
-          true -> "?"
-        end
-
-      text(base <> "." <> (method.name |> String.split("(") |> hd()))
+      class = method.parent && element.(method.parent)
+      class = if class, do: class_name(class, named), else: "?"
+      text(class <> "." <> (method.name |> String.split("(") |> hd()))
     end
+  end
+
+  # The elements of the whole map that have a name.
+  defp named(found) do
+    case found.whole.elements do
+      %Index{} = index ->
+        &Index.refs(index, :name, &1)
+
+      list ->
+        by_name = Enum.group_by(list, & &1.name)
+        &Map.get(by_name, &1, [])
+    end
+  end
+
+  # What a class is called among those of its name.
+  defp class_name(class, named) do
+    classes = for e <- named.(class.name), e.type in ["unit", "component"], do: e
+    SdmapUml.Names.naming(classes, &class_names/1).(class)
+  end
+
+  # From the shortest to the whole one: `Line`, `Order$Line`,
+  # `shop.Order$Line` and, for the same class of two artifacts, its source.
+  defp class_names(class) do
+    short = class.key |> String.split(".") |> List.last()
+    nested = if String.ends_with?(short, class.name), do: [short], else: []
+    [class.name | nested] ++ [class.key, "#{class.source}: #{class.key}"]
   end
 
   # The structures that hold the same data as the element (see

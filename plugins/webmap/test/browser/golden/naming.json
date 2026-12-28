@@ -1,0 +1,9 @@
+[
+  {"items": [["pay()", "Order.pay()", "shop.Order.pay()"], ["add()", "Cart.add()", "shop.Cart.add()"]], "called": ["pay()", "add()"]},
+  {"items": [["get(id)", "Order.get(id)", "a.Order.get(id)"], ["get(name)", "Cart.get(name)", "a.Cart.get(name)"]], "called": ["Order.get(id)", "Cart.get(name)"]},
+  {"items": [["get(id)", "Order.get(id)", "a.Order.get(id)"], ["get(name)", "Order.get(name)", "a.Order.get(name)"]], "called": ["get(id)", "get(name)"]},
+  {"items": [["of()", "Tax.of()", "a.Tax.of()"], ["of()", "Tax.of()", "b.Tax.of()"], ["of()", "Fee.of()", "b.Fee.of()"]], "called": ["a.Tax.of()", "b.Tax.of()", "Fee.of()"]},
+  {"items": [["x", "a.x", "a.x"], ["x", "a.x", "a.x"]], "called": ["x", "x"]},
+  {"items": [["x", "a"], ["x", "b"], ["x", "a"], ["a", "c"]], "called": ["a", "b", "a", "c"]},
+  {"items": [["(λ)"], ["(λ)"], ["", "e"]], "called": ["(λ)", "(λ)", "e"]}
+]

@@ -726,12 +726,15 @@ defmodule SdmapCli.Help do
   end
 
   # Joins a word of punctuation (such as the comma after a backtick word)
-  # to the word before it.
+  # to the word before it, and a word to an opening parenthesis before it.
   defp glue_punctuation(words) do
     words
     |> Enum.reduce([], fn
       [{:p, <<c, _::binary>>} | _] = word, [prev | acc] when c in ~c",.;:)" ->
         [prev ++ word | acc]
+
+      word, [[{:p, "("} = open] | acc] ->
+        [[open | word] | acc]
 
       word, acc ->
         [word | acc]

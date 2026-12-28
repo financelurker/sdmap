@@ -27,6 +27,10 @@ defmodule SdmapCliHelpTest do
 
   defp plain(width), do: %{width: width, color: false}
 
+  test "no space stands within a parenthesis" do
+    for topic <- @topics, do: refute(Help.render(topic, plain(100)) =~ ~r/\( | \)/)
+  end
+
   # Examples are shell commands to copy; they are never wrapped.
   test "no line but an example is wider than the layout, at any width" do
     for topic <- @topics, width <- [40, 57, 80, 100, 160, 250] do
