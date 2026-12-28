@@ -7,6 +7,8 @@ defmodule SdmapJavaFlow.TypesTest do
   alias SdmapJavaFlow.{Classes, Types}
   alias SdmapSdk.Element
 
+  doctest SdmapJavaFlow.Classes
+
   defp class(name, attributes),
     do: %Element{
       id: name,
@@ -38,6 +40,34 @@ defmodule SdmapJavaFlow.TypesTest do
     assert %{complete: false} = Types.get(types, "a.Other")
     assert %{subtypes: nil, complete: true, annotations: []} = Types.get(types, "java.util.List")
     assert Types.get(types, "lib.Unknown") == nil
+  end
+
+  test "super classes with what each binds the type parameters to" do
+    java =
+      Classes.index(
+        [
+          class("a.Base", %{"type_parameters" => ["E", "K"]}),
+          class("a.Middle", %{
+            "super" => "a.Base",
+            "generic_super" => "a.Base<T, java.lang.Long>",
+            "type_parameters" => ["T"]
+          }),
+          class("a.Orders", %{"super" => "a.Middle", "generic_super" => "a.Middle<a.Order>"}),
+          class("a.Raw", %{"super" => "a.Middle"})
+        ],
+        []
+      )
+
+    bound = fn key -> for {c, bound} <- Classes.lineage(java, key), do: {c.key, bound} end
+
+    assert bound.("a.Orders") == [
+             {"a.Middle", %{"T" => "a.Order"}},
+             {"a.Base", %{"E" => "a.Order", "K" => "java.lang.Long"}}
+           ]
+
+    assert bound.("a.Middle") == [{"a.Base", %{"E" => "T", "K" => "java.lang.Long"}}]
+    assert [{"a.Middle", %{"T" => nil}}, {"a.Base", _}] = bound.("a.Raw")
+    assert bound.("lib.Unknown") == []
   end
 
   test "annotations with the inherited ones, and methods" do
