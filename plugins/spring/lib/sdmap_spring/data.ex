@@ -896,9 +896,7 @@ defmodule SdmapSpring.Data do
 
     case Enum.reduce(found, &merge_attrs(&2, &1)) do
       {type, method, table, attrs} when is_map(attrs) ->
-        attrs = Map.delete(attrs, "runs")
-        attrs = if possible?(found), do: Map.put(attrs, "runs", "possible"), else: attrs
-        {type, method, table, attrs}
+        {type, method, table, if(attrs["choices"], do: attrs, else: with_runs(attrs, found))}
 
       other ->
         other
@@ -925,6 +923,11 @@ defmodule SdmapSpring.Data do
   end
 
   defp without_objects(access), do: access
+
+  defp with_runs(attrs, found) do
+    attrs = Map.delete(attrs, "runs")
+    if possible?(found), do: Map.put(attrs, "runs", "possible"), else: attrs
+  end
 
   # A link says one thing of all its places: that they may run, if this
   # holds for one of them where no other access surely happens.
@@ -1002,8 +1005,8 @@ defmodule SdmapSpring.Data do
   defp at_place({:requests, method, routine, kind, places}, place),
     do: {:requests, method, routine, kind, [place | places]}
 
-  defp at_place({:unresolved, method, type, _, call}, {_line, at}),
-    do: {:unresolved, method, type, at, call}
+  defp at_place({:unresolved, method, type, _, call}, place),
+    do: {:unresolved, method, type, elem(place, 1), call}
 
   defp at_place(access, _place), do: access
 

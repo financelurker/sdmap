@@ -233,8 +233,8 @@ defmodule SdmapSpring.HttpClients do
     })
   end
 
-  defp request(:unresolved, method, {line, _node}, _class, _receiver),
-    do: {:unresolved_url, %{method: method, line: line}}
+  defp request(:unresolved, method, at, _class, _receiver),
+    do: {:unresolved_url, %{method: method, line: elem(at, 0)}}
 
   defp request(problem, _method, _at, _class, _receiver), do: problem
 

@@ -452,6 +452,9 @@ defmodule SdmapCore.Query.Abstract do
     end
   end
 
+  # A choice of texts is one of the call itself (`choices` of the link).
+  defp may(use, {:texts, may}), do: %{use | condition: combine(may, use.condition)}
+
   defp may(%{path: [first | path]} = use, may) do
     may? = %{method: nil, nodes: [], condition: may}
     %{use | condition: combine(may, use.condition), path: [first, may? | path]}
@@ -465,6 +468,8 @@ defmodule SdmapCore.Query.Abstract do
 
   defp may(%Link{type: "intercepts"}), do: nil
   defp may(%Link{attributes: %{"handed" => true}}), do: ["if what gets the object calls it"]
+
+  defp may(%Link{attributes: %{"choices" => _}}), do: {:texts, ["with some of its texts"]}
 
   defp may(%Link{type: type}) when type in ["reads", "writes"],
     do: ["if intercepting or called code lets it run"]

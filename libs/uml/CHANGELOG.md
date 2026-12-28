@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapUml.Names`: names as short as they can be while they tell the items of an
   answer apart.
+- `SdmapUml.Choices`, and with it `SdmapUml.Sequence`, shows what a call with one
+  of several texts does as an `alt one of 2 texts`, and what only some of its
+  texts bring about in an `opt`. Before, all of it stood in a row, as if each
+  call did everything.
 - Diagrams and data models mark a table that only SQL in the code names and nothing in the map defines:
   `invoice (known only from SQL)`.
 - A data model (`SdmapUml.DataModel`) has up to 400 tables instead of 30, and

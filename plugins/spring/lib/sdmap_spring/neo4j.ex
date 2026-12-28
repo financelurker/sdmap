@@ -271,7 +271,7 @@ defmodule SdmapSpring.Neo4j do
   defp found({:access, {type, _, ref, attrs}}, method, at),
     do: {:access, {type, method, ref, Link.put_places(attrs, [at])}}
 
-  defp found({:unresolved, _, _}, method, {line, _node}), do: {:unresolved, method, line}
+  defp found({:unresolved, _, _}, method, at), do: {:unresolved, method, elem(at, 0)}
   defp found(fact, _method, _at), do: fact
 
   defp heuristic(true), do: %{"heuristic" => true}
