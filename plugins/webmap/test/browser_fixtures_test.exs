@@ -204,6 +204,11 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     write(Path.join(dir, "through"), "Through classes", elements, links)
   end
 
+  test "writes a map of a method with many effects", %{dir: dir} do
+    {elements, links} = effects_map()
+    write(Path.join(dir, "effects"), "Effects", elements, links)
+  end
+
   test "writes a map of a method whose result reaches many classes", %{dir: dir} do
     {elements, links} = many_classes_map()
     write(Path.join(dir, "many-classes"), "Many classes", elements, links)
@@ -1544,6 +1549,45 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     {[artifact, package, place, trim, strip, look, check, count, take] ++
        parts ++
        classes ++ Enum.map(beans, &elem(&1, 0)), links}
+  end
+
+  # Reports.build() calls Archive.load(), which reads 30 tables and publishes to 15
+  # channels.
+  defp effects_map do
+    artifact = Element.new("artifact", "app", "artifact", name: "reports 1.0")
+    package = Element.new("namespace", "app", "com.clinic", parent: artifact.id, layers: ["java"])
+    classes = [reports, archive] = for n <- ~w(Reports Archive), do: fixture_class(package, n, [])
+    beans = for c <- classes, do: {fixture_bean(artifact, c, "service"), c}
+    load = fixture_method(archive, "load()", "public", %{"control_flow" => flow([])})
+
+    build =
+      fixture_method(reports, "build()", "public", %{
+        "control_flow" => flow([call_node(load.key, 1)])
+      })
+
+    tables = many_contracts(artifact, "dataset", {"data", "sql"}, "table", 30)
+    channels = many_contracts(artifact, "channel", {"message", "kafka"}, "topic", 15)
+
+    links =
+      fixture_calls(build, [load]) ++
+        for({b, c} <- beans, do: Link.new("represents", b.id, c.id)) ++
+        for(t <- tables, do: Link.new("reads", load.id, t.id)) ++
+        for t <- channels, do: Link.new("publishes", load.id, t.id)
+
+    {[artifact, package, build, load] ++
+       classes ++ Enum.map(beans, &elem(&1, 0)) ++ tables ++ channels, links}
+  end
+
+  defp many_contracts(artifact, type, {concept, technology}, name, count) do
+    for i <- 1..count do
+      contract = SdmapSpec.Contract.attribute(concept, technology, nil, "#{name}#{i}")
+
+      Element.new(type, "app", "#{technology} - #{name}#{i}",
+        name: "#{name}#{i}",
+        parent: artifact.id,
+        attributes: %{"contract" => contract, "shape" => "table"}
+      )
+    end
   end
 
   # Clinic.open() calls Clinics.find(), whose result reaches 100 classes, each

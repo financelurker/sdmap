@@ -382,7 +382,9 @@ its tables with their columns, types and primary keys.
   its own: data petrol, messages amber, calls green, channels violet. A
   call's own effects are filled in that colour; the effects of what it
   calls further in, down to where the application leaves itself, are a
-  lighter tint, dashed, and say "deeper". A method's own
+  lighter tint, dashed, and say "deeper". At most four stand on each side,
+  then "+ n more": a click on that or on the step lists all in the panel. A
+  method's own
   code with effects that no call accounts for (such as a repository
   method it inherits) shows them on the borders of its activity.
 
@@ -459,6 +461,7 @@ follows these rules:
 | `uml/k/<n>.js` | 128 of the classes and tables in them each, every one written once |
 | `uml/refs.js` | Which classes each class refers to, loaded with the first data structure: the page finds the classes of a data structure from them |
 | `uml/across.json` | For each contract of a call or message: its number and the code that offers it here, with its file and label. `sdmap` reads it to link the web maps of the user's maps; the page does not |
+| `uml/effects.js` | The effects of each step that has more than its activity draws, each list as the difference to another one, loaded when the panel first shows them |
 | `uml/used.js` | The methods and data types that show classes, loaded when the panel first shows where a class is used |
 | `assets/uml-lod.js`, `assets/uml-draw.js`, `assets/uml-structure.js`, `assets/uml-list.js`, `assets/uml.js`, `assets/map.css` | The page's scripts and style: what shows at which zoom, the pieces it is drawn of, the layout of class diagrams, the lists of the panel, the diagrams |
 

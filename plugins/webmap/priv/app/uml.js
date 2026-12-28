@@ -321,6 +321,7 @@
     classes: function (n, list) { writtenOf(scriptMap()).k[n] = list; },
     refs: function (list, max) { writtenOf(scriptMap()).refs = { list: list, max: max }; },
     used: function (list) { written.used = list; },
+    effects: function (effects, keys, sets) { writtenOf(scriptMap()).effects = { effects: effects, keys: keys, sets: sets }; },
     element: function (n, d) { receivedFlow(n, d); },
     // For tests: the class diagram of a data structure by its key.
     structureOf: function (k) { return structures[k] || null; },
@@ -2295,9 +2296,23 @@
     return null;
   }
 
-  // Effects as JSON (each, then the number of all if there are more) to
-  // their sides: what is taken in (ins) and given out (outs), at most
-  // EFFECTS_PER_SIDE each, then "+ n more" on the right. `rings` holds,
+  // All effects of a step from the file of lists `f`, by the key of its list:
+  // each list is the difference to another one, [its place, what it has
+  // besides, what it does not have] (see SdmapWebmap.Activity.EffectSets).
+  function effectsIn(f, key) {
+    var at = f.keys.indexOf(key), out = {}, found = [];
+    while (has(at) && at >= 0) {
+      f.sets[at][1].forEach(function (i) { if (!out[i]) { out[i] = true; found.push(i); } });
+      f.sets[at][2].forEach(function (i) { out[i] = true; });
+      at = f.sets[at][0];
+    }
+    return found.sort(function (a, b) { return a - b; }).map(function (i) { return f.effects[i]; });
+  }
+
+  // Effects as JSON (each; or the first ones, the number of all and the key
+  // of the list of all, see effectsIn) to their sides: what is taken in (ins)
+  // and given out (outs), at most EFFECTS_PER_SIDE each, then "+ n more" on
+  // the right; the panel has all of them (see namesNote). `rings` holds,
   // by an effect's place in the list, the frames of what its call passes
   // as it leaves code.
   function effectSides(list, ins, outs, rings) {
@@ -2305,13 +2320,14 @@
     var nIn = 0, nOut = 0, total = 0, items = 0;
     list.forEach(function (e, i) {
       if (typeof e === "number") { total = e; return; }
+      if (typeof e === "string") return;
       items++;
       var t = rings && rings[i] ? { effect: e, rings: rings[i] } : { effect: e };
       if (e[3] === "in") { if (nIn < EFFECTS_PER_SIDE) { ins.push(t); nIn++; } }
       else if (nOut < EFFECTS_PER_SIDE) { outs.push(t); nOut++; }
     });
     var shown = nIn + nOut;
-    if (Math.max(total, items) > shown) outs.push({ more: Math.max(total, items) - shown });
+    if (Math.max(total, items) > shown) outs.push({ more: Math.max(total, items) - shown, effects: list });
   }
 
   // What stands left (ins) and right (outs) of a node: its object nodes,
@@ -4415,7 +4431,7 @@
         drawEffectRings(o, g, showText);
         drawEffect(io, g, showText, px);
       } else if (o.text.more) {
-        if (showText) D.text({ x: o.x + o.w / 2, y: cy + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS);
+        if (showText) D.text({ x: o.x + o.w / 2, y: cy + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS).__pick = nodePick(a.nodes[o.node], path + "/" + o.node, owner);
       } else {
         D.poly("line", g, [line[0], line[1], line[2], line[3]], { "class": "act-data", "marker-end": "url(#m-data)" });
         D.rect(g, o.x, o.y, o.w, o.h, { "class": "act-object" });
@@ -4432,7 +4448,9 @@
       flowNodes += 2;
       if (o.text.effect) { drawEffectRings(o, g, showText); drawEffect(effectInner(o), g, showText, px); return; }
       if (o.text.more) {
-        if (showText) D.text({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS);
+        var all = pickOf(path + ":" + found.h + ":" + found.m + "/effects", owner, null);
+        if (all) all.effects = o.text.effects;
+        if (showText) D.text({ x: o.x + o.w / 2, y: o.y + o.h / 2 + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS).__pick = all;
         return;
       }
       var pick = has(owner) ? { node: path + ":" + found.h + ":" + found.m + "/pin" + index, element: owner, go: null, param: { i: index, type: o.text } } : null;
@@ -5312,6 +5330,7 @@
     // Another map's element is named as its node shows it.
     if (p && p.map && typeof nd[2] === "string") p.name = nd[2];
     if (p && (nd[0] === "internal" || nd[0] === "prepare") && Math.max(nd[6][0].length, nd[6][1].length) > MAX_NAMES) p.names = nd[6];
+    if (p) sides(nd).outs.forEach(function (t) { if (t.effects) p.effects = t.effects; });
     return p;
   }
 
@@ -5353,8 +5372,9 @@
   // Why the map ends at the node last picked, if it does: { node, label,
   // reason }, shown in the panel while that node is selected.
   var endNote = null;
-  // What the node last picked calls and reaches, if it is too much to stand
-  // in it: { node, calls, reaches }, shown in the panel as endNote is.
+  // What the node last picked calls and reaches and its effects (as JSON,
+  // see effectSides), if they are too much to stand in or beside it: { node,
+  // calls, reaches, effects }, shown in the panel as endNote is.
   var namesNote = null;
   // The parameter or result last picked: { node, param: { i, type } }, i
   // -1 for the result, shown in the panel while that node is selected.
@@ -5363,7 +5383,8 @@
   // Selects a picked element; on a double click, also goes where it says.
   function choose(p, zoom) {
     endNote = p.ends && has(p.node) ? { node: p.node, ends: p.ends } : null;
-    namesNote = p.names && has(p.node) ? { node: p.node, calls: p.names[0], reaches: p.names[1] } : null;
+    var names = p.names || [[], []];
+    namesNote = (p.names || p.effects) && has(p.node) ? { node: p.node, calls: names[0], reaches: names[1], effects: p.effects, map: p.map } : null;
     paramNote = p.param && has(p.node) && !p.map ? { node: p.node, param: p.param } : null;
     if (p.map) select({ h: null, element: p.element, member: null, path: [], map: p.map, name: p.name }, p.node);
     else if (p.box) select({ h: p.box.h, element: p.element, member: p.element, path: p.path }, p.node);
@@ -6218,6 +6239,7 @@
       [["This step calls", namesNote.calls], ["This step reaches", namesNote.reaches]].forEach(function (part) {
         if (part[1].length) html += lists.list({ title: part[0], items: part[1], text: String, html: escapeHtml });
       });
+      if (namesNote.effects) html += effectList(namesNote.effects, namesNote.map);
     }
 
     var crumbs = selected.path.slice(0, has(selected.member) ? selected.path.length : -1);
@@ -6520,6 +6542,28 @@
 
   // Names and places of linked elements come from the search index, which
   // is loaded the first time a link list is shown.
+  // All effects of a step or a method, as it takes them in or gives them
+  // out; those of another map (`map`) without a link.
+  function effectList(list, map) {
+    var all = list, key = list[list.length - 1];
+    if (typeof key === "string") {
+      var files = writtenOf(map), title = "<h3>Effects (" + list[list.length - 2] + ")</h3>";
+      if (files.effects === undefined) loadFile(files, "effects", "effects", renderPanel, map);
+      if (!files.effects) return title + '<p class="hint">' + (files.effects === null ? "Could not be loaded." : "Loading…") + "</p>";
+      all = effectsIn(files.effects, key);
+    }
+    if (!searchIndex) loadSearch();
+    var what = function (e) { return [e[2], effectTech(e), e[3]].filter(Boolean).join(" · "); };
+    return lists.list({
+      title: "Effects", items: all,
+      text: function (e) { return e[0] + " " + what(e); },
+      html: function (e) {
+        var name = has(e[6]) && !map && searchIndex ? jump(e[0], place(e[6])) : escapeHtml(e[0]);
+        return name + ' <span class="type">' + escapeHtml(what(e)) + "</span>";
+      }
+    });
+  }
+
   function linkList(title, links, dir) {
     var list = links.filter(function (l) { return l[0] === dir; });
     if (!list.length) return "";

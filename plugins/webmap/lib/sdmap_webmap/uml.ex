@@ -55,6 +55,7 @@ defmodule SdmapWebmap.Uml do
   alias SdmapUml.Layout
   alias SdmapUml.Layout.{Box, Line, Path}
   alias SdmapWebmap.{Activity, Structures}
+  alias SdmapWebmap.Activity.EffectSets
 
   # The steps of preparing the files, for the progress of the output;
   # making the files then reports one per file.
@@ -262,7 +263,7 @@ defmodule SdmapWebmap.Uml do
       namesakes: env.namesakes
     }
 
-    {flows, classes, across} = flows(boxes, ctx, beans, full_links, input.shared)
+    {flows, classes, across, effects} = flows(boxes, ctx, beans, full_links, input.shared)
     with_activities = for {file, _} <- classes, into: MapSet.new(), do: file
 
     ctx = %{
@@ -317,6 +318,7 @@ defmodule SdmapWebmap.Uml do
       classes: classes,
       structures: structure_files,
       across: across,
+      effects: effects,
       elements:
         for n <- map["element_files"] do
           id = ctx.ids[n]
@@ -351,7 +353,7 @@ defmodule SdmapWebmap.Uml do
       for {path, function, args} <- parts.structures, do: {path, {:made, function, args}}
 
     elements = for {n, _, _, _, _} = e <- parts.elements, do: {"uml/e/#{n}.js", {:element, e}}
-    across = [{"uml/across.json", {:across, parts.across}}]
+    across = [{"uml/across.json", {:across, parts.across}} | parts.effects]
 
     [
       {@map_file, {:made, "map", [parts.map]}},
@@ -568,16 +570,19 @@ defmodule SdmapWebmap.Uml do
     do: Enum.chunk_every(list, max(div(length(list), 64 * System.schedulers_online()), 1))
 
   # The keys of the structures that effects in the activities name: the
-  # sixth field of an effect of shape `message`, `table` or `call`.
+  # sixth field of an effect of shape `message`, `table` or `call`. And by
+  # `{:listed, key}` the lists of effects that go into a file of their own.
   defp structure_keys_in([_name, _tech, shape, dir, deep, key], acc)
        when shape in ["message", "table", "call"] and dir in ["in", "out"] and deep in [0, 1] and
               is_binary(key),
-       do: MapSet.put(acc, key)
+       do: Map.put(acc, key, nil)
 
   defp structure_keys_in([_name, _tech, shape, dir, deep, key, n], acc)
        when shape in ["message", "table", "call"] and dir in ["in", "out"] and deep in [0, 1] and
               is_binary(key) and is_integer(n),
-       do: MapSet.put(acc, key)
+       do: Map.put(acc, key, nil)
+
+  defp structure_keys_in({:listed, key, numbers}, acc), do: Map.put(acc, {:listed, key}, numbers)
 
   defp structure_keys_in(list, acc) when is_list(list),
     do: Enum.reduce(list, acc, &structure_keys_in/2)
@@ -586,6 +591,57 @@ defmodule SdmapWebmap.Uml do
     do: map |> Map.values() |> Enum.reduce(acc, &structure_keys_in/2)
 
   defp structure_keys_in(_other, acc), do: acc
+
+  # An activity with the keys of its lists of effects in their places.
+  defp keyed({:listed, key, _numbers}), do: key
+  defp keyed(list) when is_list(list), do: Enum.map(list, &keyed/1)
+  defp keyed(map) when is_map(map), do: Map.new(map, fn {k, v} -> {k, keyed(v)} end)
+  defp keyed(other), do: other
+
+  # The file with the lists of effects that the activities have the keys of
+  # (see `SdmapWebmap.Activity.EffectSets`): the effects, then each list's key
+  # and its difference to another, by the places of the effects.
+  defp effects_file(files, env) do
+    listed =
+      for {_, activities} <- files,
+          {_, {_json, _named, listed}} <- activities,
+          {{:listed, key}, numbers} <- listed,
+          into: %{},
+          do: {key, numbers}
+
+    if listed == %{}, do: [], else: [{"uml/effects.js", {:made, "effects", lists(listed, env)}}]
+  end
+
+  defp without_lists(files) do
+    for {file, activities} <- files,
+        do:
+          {file,
+           Map.new(activities, fn {key, {json, named, _listed}} -> {key, {json, named}} end)}
+  end
+
+  defp lists(listed, env) do
+    differences = EffectSets.differences(listed)
+
+    numbers =
+      for({_key, {_place, added, _removed}} <- differences, n <- added, do: n) |> Enum.uniq()
+
+    numbers = Enum.sort(numbers)
+    place = numbers |> Enum.with_index() |> Map.new()
+    # What a structure holds is drawn, not listed.
+    effects =
+      for n <- numbers, do: n |> Activity.effect_json(env.effects.all, env.numbers) |> plain()
+
+    sets =
+      for {_key, {other, added, removed}} <- differences,
+          do: [other, Enum.map(added, &place[&1]), Enum.map(removed, &place[&1])]
+
+    [effects, Enum.map(differences, &elem(&1, 0)), sets]
+  end
+
+  defp plain([_, _, _, _, _, data | _] = effect) when data != nil,
+    do: List.replace_at(effect, 5, nil)
+
+  defp plain(effect), do: effect
 
   # The activities of the behaviours of each bean (see `SdmapWebmap.Activity`),
   # by the bean's box: those of their methods, by element number; also
@@ -666,8 +722,10 @@ defmodule SdmapWebmap.Uml do
 
       classes = Activity.classes(outside, env, class_mapper(map))
 
-      {Enum.map(found, fn {id, activities, _} -> {id, activities} end), Enum.sort(classes),
-       across(env)}
+      found = Enum.map(found, fn {id, activities, _} -> {id, activities} end)
+      classes = Enum.sort(classes)
+      effects = effects_file(found ++ classes, env)
+      {without_lists(found), without_lists(classes), across(env), effects}
     end)
   end
 
@@ -698,12 +756,18 @@ defmodule SdmapWebmap.Uml do
   end
 
   # An activity as it goes into its file, and the keys of the structures that it
-  # names; or those of what `Activity.classes/3` builds for a method. Written
+  # names, and the lists of effects; or those of what `Activity.classes/3` builds
+  # for a method. Written
   # where it is built, it is not copied between processes, and takes a fraction
   # of the memory until all are there.
   defp written(%{} = activity) do
-    named = activity |> structure_keys_in(MapSet.new()) |> MapSet.to_list()
-    {activity |> CanonicalJson.encode!() |> Activity.told_apart(), named}
+    {listed, named} =
+      activity |> structure_keys_in(%{}) |> Enum.split_with(&match?({{:listed, _}, _}, &1))
+
+    activity = if listed == [], do: activity, else: keyed(activity)
+
+    {activity |> CanonicalJson.encode!() |> Activity.told_apart(), Enum.map(named, &elem(&1, 0)),
+     listed}
   end
 
   defp written({placed, reached}),
