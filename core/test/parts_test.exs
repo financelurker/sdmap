@@ -72,29 +72,50 @@ defmodule SdmapCore.PartsTest do
     assert tree(Path.join(dir, "out")) == out
   end
 
-  test "analyzers share the map of several sources, and nothing of it stays", %{tmp_dir: dir} do
+  test "what is shared goes with the process that builds, also one that fails", %{tmp_dir: dir} do
     config = config(dir, %{"parts" => @parts})
     {:ok, _} = acquire(config)
-    test = self()
-    shared = fn -> :persistent_term.get({SdmapCore.Build, :view, test}, nil) end
+    found = &:persistent_term.get({SdmapCore.Build, :found, &1, "fake"}, nil)
+    built = &:persistent_term.get({SdmapCore.Build, :built, &1}, nil)
 
-    seen = fn
-      {:analyzer, "fake", :started} -> send(test, {:shared, shared.()})
-      _ -> :ok
+    for abort? <- [false, true] do
+      test = self()
+
+      seen = fn
+        {:analyzer, "fake", {:done, _}} ->
+          send(test, {:found, found.(self())})
+          if abort?, do: throw(:abort)
+
+        _ ->
+          :ok
+      end
+
+      build = fn ->
+        catch_throw(
+          throw(SdmapCore.build(config, plugins() ++ @plugins, progress: seen, cache: false))
+        )
+        |> then(&send(test, {:result, &1, found.(self()), built.(self())}))
+      end
+
+      {pid, ref} = spawn_monitor(build)
+      assert_receive {:found, %{elements: [_ | _]}}, 10_000
+
+      if abort?,
+        do: assert_receive({:result, :abort, %{}, nil}, 10_000),
+        # The whole map takes the place of what the analyzers found.
+        else: assert_receive({:result, {:ok, _}, nil, %{elements: [_ | _]}}, 10_000)
+
+      assert_receive {:DOWN, ^ref, _, _, :normal}, 10_000
+      assert gone?(fn -> found.(pid) == nil and built.(pid) == nil end)
     end
+  end
 
-    {:ok, _} = SdmapCore.build(config, plugins() ++ @plugins, progress: seen, cache: false)
-    assert_received {:shared, %{elements: _, links: _}}
-    assert shared.() == nil
-
-    abort = fn
-      {:analyzer, "fake", {:done, _}} -> throw(:abort)
-      _ -> :ok
+  defp gone?(gone, tries \\ 100) do
+    cond do
+      gone.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(10) && gone?(gone, tries - 1)
     end
-
-    options = [progress: abort, cache: false]
-    assert catch_throw(SdmapCore.build(config, plugins() ++ @plugins, options)) == :abort
-    assert shared.() == nil
   end
 
   test "a source keeps or replaces its parts together", %{tmp_dir: dir} do
