@@ -61,6 +61,13 @@ defmodule SdmapWebmap.UmlTest do
     files
   end
 
+  # A structure (`s`) or a class in structures (`k`) by its number.
+  defp written(files, kind, number) do
+    path = "uml/#{kind}/#{div(number, 256)}.js"
+    {_, [_, list]} = files |> List.keyfind(path, 0) |> elem(1) |> call()
+    Enum.at(list, rem(number, 256))
+  end
+
   # Each file calls one function of SDMAP_UML with JSON arguments.
   defp call(content) do
     [_, function, args] = Regex.run(~r/\ASDMAP_UML\.(\w+)\((.*)\);\n\z/s, content)
@@ -957,7 +964,7 @@ defmodule SdmapWebmap.UmlTest do
           links: Enum.sort_by(links ++ base.links, &Link.sort_key/1)
       })
 
-    assert [{"flows", [_, activities, structures]}] =
+    assert [{"flows", [_, activities, %{} = structures]}] =
              for({"uml/f/" <> _, content} <- files, do: call(content))
 
     key = "method:" <> y.id
@@ -965,7 +972,7 @@ defmodule SdmapWebmap.UmlTest do
     assert [["POST /y", nil, "call", "out", 0, ^key | _]] =
              Enum.flat_map(Map.values(activities), & &1["effects"])
 
-    assert %{^key => %{"title" => "y", "boxes" => [_, _ | _]}} = structures
+    assert ["y", 0, [_, _ | _]] = written(files, "s", structures[key])
   end
 
   test "generated code is no bean, and the search leaves its parts out" do
@@ -1222,14 +1229,13 @@ defmodule SdmapWebmap.UmlTest do
     assert names == [{"serve()", "operation"}, {"work()", "operation"}]
 
     # The request the endpoint takes starts serve(): it is left of the
-    # bean in place of the endpoint, with the file of its structure and a
+    # bean in place of the endpoint, with the number of its structure and a
     # port on serve(); A uses nothing on the right.
     assert [_x, _y, _w, _h, "Triggers", [contract]] = box_a["regions"]["left"]
 
     assert [_, _, _, _, rn, "Req", nil, "message", "control", 1, 0, [0], 0, rs] = contract
 
-    assert {"structure", [^rs, %{"title" => "Req"}]} =
-             files |> List.keyfind("uml/s/#{rs}.js", 0) |> elem(1) |> call()
+    assert ["Req", 0, [req_n]] = written(files, "s", rs)
 
     assert rn == number.(request)
     assert box_a["regions"]["right"] == nil
@@ -1279,38 +1285,36 @@ defmodule SdmapWebmap.UmlTest do
     assert h == box_a["h"]
 
     # serve() takes the request in on its frame, by its number; the file
-    # holds its structure.
+    # names its structure.
     assert activities["#{number.(serve)}"]["messages"] == [
              ["Req", nil, "message", "in", 0, "grpc x.Req", number.(request)]
            ]
 
-    assert %{"grpc x.Req" => req} = structures
-    assert req["title"] == "Req"
-    request_n = number.(request)
+    assert structures == %{"grpc x.Req" => rs}
 
-    assert [["message", "Req", ["id: string"], [], ^request_n, []]] = req["boxes"]
-
-    assert req["edges"] == [] and req["more"] == 0
+    assert written(files, "k", req_n) ==
+             ["message", "Req", ["id: string"], number.(request), []]
 
     assert Map.keys(activities) == Enum.sort(["#{number.(serve)}", "#{number.(work)}"])
 
     # A method with a structure is named by its signature and points to
-    # the file of its structure, a class diagram with the method on top.
-    assert %{"label" => "x(a: A)", "structure" => sh} = elements["#{number.(x)}"]
-    assert for({"uml/s/" <> f, _} <- files, do: f) == Enum.sort(["#{sh}.js", "#{rs}.js"])
+    # its structure, a class diagram with the method on top. All structures
+    # share a file, as do their classes, each written once.
+    assert %{"label" => "x(a: A)", "structure" => xs} = elements["#{number.(x)}"]
 
-    assert {"structure", [^sh, xs]} =
-             files |> List.keyfind("uml/s/#{sh}.js", 0) |> elem(1) |> call()
-
-    assert xs["title"] == "x"
+    assert for(
+             {"uml/" <> <<k, "/", f::binary>>, _} when k in ~c"ks" <- files,
+             do: <<k, f::binary>>
+           ) == ["k0.js", "s0.js"]
 
     # A is shown as its bean in this view, so the box names the bean.
-    a_n = number.(bean_a)
+    x_n = number.(x)
 
-    assert [
-             ["parameters", "x", ["a: A"], [0], _, [[0, ^a_n]]],
-             [_, "A", _, [], ^a_n, []]
-           ] = xs["boxes"]
+    assert ["x", 0, [["parameters", "x", ["a: A"], ^x_n, [[a_box, 0, "a 1"]]], a_box]] =
+             written(files, "s", xs)
+
+    assert [_, "A", _, a_n, []] = written(files, "k", a_box)
+    assert a_n == number.(bean_a)
 
     # The data flow of each data element, and where a class is used, in
     # a file of its own, listed in the map.
@@ -1337,7 +1341,6 @@ defmodule SdmapWebmap.UmlTest do
     assert flow.(endpoint)["consumed"] == req_flow["consumed"]
     assert flow.(bean_a)["used_in"] == [[number.(x), "x(a: A)"]]
 
-    assert [[0, 1, "association", 0, "a 1"]] = xs["edges"]
     # A method without one has neither.
     refute Map.has_key?(elements["#{number.(work)}"], "structure")
     refute Map.has_key?(elements["#{number.(work)}"], "label")

@@ -111,11 +111,12 @@
     flows: function (h, d, t) {
       var keys = Object.keys(t || {}).filter(function (k) { return !structures[k]; });
       layOut(h, keys.map(function (k) { return t[k]; }), function (laid) {
-        keys.forEach(function (k, i) { structures[k] = laid[i]; });
+        keys.forEach(function (k, i) { if (laid[i]) structures[k] = laid[i]; });
         receivedActivities(h, d);
       });
     },
-    structure: function (h, d) { layOut(h, [d], function (laid) { receivedStructure(h, laid[0]); }); },
+    structures: function (n, list) { written.s[n] = list; },
+    classes: function (n, list) { written.k[n] = list; },
     element: function (n, d) { receivedFlow(n, d); },
     // For tests: the class diagram of a data structure by its key.
     structureOf: function (k) { return structures[k] || null; },
@@ -1600,7 +1601,7 @@
         var px = r[0] + bs.inner[0] + (port[0] === "in" ? it[0] : it[0] + it[2]) / sc;
         // A message's line meets it at its name, above its fields.
         var cx = r[0] + c[0] + (port[0] === "in" ? c[2] : 0);
-        var cy = r[1] + c[1] + ((c[13] || []).length ? 0.75 * metrics.line_height : c[3] / 2);
+        var cy = r[1] + c[1] + (c[13] ? 0.75 * metrics.line_height : c[3] / 2);
         // Into the behaviour from what starts it; out of it to what it
         // uses, and to the response that goes back to the caller.
         var inward = port[0] === "in" && !c[12];
@@ -1632,7 +1633,7 @@
       list.forEach(function (e) {
         var c = e[1];
         var cx = r[0] + c[0] + (left ? c[2] : 0);
-        var cy = r[1] + c[1] + ((c[13] || []).length ? 0.75 * metrics.line_height : c[3] / 2);
+        var cy = r[1] + c[1] + (c[13] ? 0.75 * metrics.line_height : c[3] / 2);
         ys.push(cy);
         // An arrow at the contract for what the behaviour brings about and
         // for a response that goes back to the caller.
@@ -1653,7 +1654,7 @@
 
   // A contract in a region: its shape, its name and its technology, how
   // many behaviours use it, and the structure it carries in a body below
-  // its name (see drawStructureBody), from its own file, loaded once the
+  // its name (see drawStructureBody), which c[13] numbers, loaded once the
   // contract's text shows. px is pixels per unit of g.
   function drawContract(c, r, g, textShown, used, chosen, px) {
     var x = r[0] + c[0], y = r[1] + c[1], w = c[2], h = c[3], lh = metrics.line_height, p = metrics.padding;
@@ -1661,18 +1662,18 @@
     // A click selects the contract, a double click goes to it.
     cg.__pick = pickOf(null, c[4], "jump");
     // The same shape as the contract has in an activity (see D.shape).
-    var bh = h - lh, top = y, file = c[13], head = 1.5 * lh;
+    var bh = h - lh, top = y, structure = c[13], head = 1.5 * lh;
     // A message or a table holds its structure in its own shape; any
     // other contract with one (an event and its class) has its shape
     // around its name and the structure in a box below it.
-    var whole = !file || c[7] === "message" || c[7] === "table";
-    var sh = D.shape(c[7], x, top, w, whole ? bh : head, file ? head : null);
+    var whole = !structure || c[7] === "message" || c[7] === "table";
+    var sh = D.shape(c[7], x, top, w, whole ? bh : head, structure ? head : null);
     D.curve(cg, sh.d, [x, top, w, whole ? bh : head], { "class": "contract-shape" });
     if (!whole) D.rect(cg, x, top + head, w, bh - head, { "class": "contract-shape" });
     var nx = sh.name[0], ny = sh.name[1] + lh / 4;
-    if (file) {
-      var st = methodStructures[file], body = [x + p, top + head, w - 2 * p, bh - head - p];
-      if (!st && textShown) loadStructure(file);
+    if (structure) {
+      var st = methodStructures[structure], body = [x + p, top + head, w - 2 * p, bh - head - p];
+      if (!st && textShown) loadStructure(structure);
       D.rect(cg, body[0], body[1], body[2], body[3], { "class": "struct-body" });
       if (st) drawStructureBody(cg, st, body, px);
     }
@@ -2121,7 +2122,7 @@
 
   // The data structure that a message carries, or that a method takes and
   // gives (SdmapUml.Structure), is one flat class diagram, laid out when
-  // its file has arrived (uml-structure.js):
+  // its files have arrived (uml-structure.js):
   // every class of the map it reaches once, all at one size, with
   // associations (role and multiplicity at the target; one line without
   // arrow heads for one that runs both ways), generalizations and dashed
@@ -2136,13 +2137,13 @@
   // Wherever a structure stands, it is drawn the same way, in the body of
   // its shape (see drawStructureBody): a message's in its envelope and a
   // table's data model in its cylinder, below their names, in an
-  // activity, whose file brings them (by the key of the data type, or the
+  // activity, whose file names them (by the key of the data type, or the
   // table); a table's data model also in place of its columns in its box;
   // a method's under each message to that method in a sequence, in a frame
-  // "Data structure of …", from a file of its own (s/<file>.js, named by
-  // the method's element as "structure"), loaded once the frame could be
-  // seen. A shape keeps its width for its structure, and its body grows
-  // with the structure's proportions to at most STRUCT_ROWS lines high.
+  // "Data structure of …", which the method's element names by its number
+  // ("structure"), loaded once the frame could be seen. A shape keeps its
+  // width for its structure, and its body grows with the structure's
+  // proportions to at most STRUCT_ROWS lines high.
   var STRUCT_ROWS = 9;
   var STRUCT_FILL = 0.9;
   var STRUCT_MAX = 0.5;
@@ -2159,14 +2160,74 @@
   // with what to do once it has arrived, if its script is through.
   var layingOut = {};
 
-  function layOut(h, list, done) {
-    if (!list.length) { done(list); return; }
+  // The structures with these numbers, laid out; null for one that could not
+  // be loaded.
+  function layOut(h, numbers, done) {
+    if (!numbers.length) { done([]); return; }
     layingOut[h] = function () {};
-    window.SDMAP_STRUCTURES.lay(list, function (laid) {
-      var arrived = layingOut[h];
-      delete layingOut[h];
-      done(laid);
-      arrived();
+    wholeStructures(numbers, function (list) {
+      window.SDMAP_STRUCTURES.lay(list.filter(Boolean), function (laid) {
+        var arrived = layingOut[h];
+        delete layingOut[h];
+        done(list.map(function (d) { return d && laid.shift(); }));
+        arrived();
+      });
+    });
+  }
+
+  // The files of structures (s/<n>.js) and of the classes in them (k/<n>.js),
+  // STRUCT_FILE of them each (see SdmapWebmap.Structures): what they
+  // brought, or null for one that failed, and who waits for one.
+  var STRUCT_FILE = 256;
+  var written = { s: {}, k: {} };
+  var writtenWaiting = {};
+
+  // What the files of one kind have for these numbers, null where it failed.
+  function loadWritten(kind, numbers, done) {
+    var got = written[kind], files = {};
+    numbers.forEach(function (n) { files[Math.floor(n / STRUCT_FILE)] = true; });
+    files = Object.keys(files).filter(function (f) { return got[f] === undefined; });
+    var left = files.length;
+    var finish = function () {
+      done(numbers.map(function (n) {
+        var list = got[Math.floor(n / STRUCT_FILE)];
+        return list ? list[n % STRUCT_FILE] : null;
+      }));
+    };
+    if (!left) { finish(); return; }
+    files.forEach(function (f) {
+      var name = kind + "/" + f;
+      var arrived = function () { if (!--left) finish(); };
+      if (writtenWaiting[name]) { writtenWaiting[name].push(arrived); return; }
+      writtenWaiting[name] = [arrived];
+      var script = document.createElement("script");
+      script.src = base + name + ".js";
+      script.onload = script.onerror = function () {
+        script.remove();
+        if (!got[f]) got[f] = null;
+        var waiting = writtenWaiting[name];
+        delete writtenWaiting[name];
+        waiting.forEach(function (w) { w(); });
+      };
+      document.head.appendChild(script);
+    });
+  }
+
+  function wholeStructures(numbers, done) {
+    loadWritten("s", numbers, function (items) {
+      var used = {};
+      items.forEach(function (item) {
+        if (item) item[2].forEach(function (b) { if (typeof b === "number") used[b] = true; });
+      });
+      used = Object.keys(used).map(Number);
+      loadWritten("k", used, function (boxes) {
+        var classes = {};
+        used.forEach(function (n, i) { classes[n] = boxes[i]; });
+        done(items.map(function (item) {
+          var there = item && item[2].every(function (b) { return typeof b !== "number" || classes[b]; });
+          return there ? window.SDMAP_STRUCTURES.whole(item, classes) : null;
+        }));
+      });
     });
   }
 
@@ -2175,20 +2236,16 @@
     if (layingOut[h]) layingOut[h] = arrived; else arrived();
   }
 
-  function receivedStructure(h, d) {
-    if (!structureLoading[h]) return;
-    methodStructures[h] = d;
-  }
-
-  function loadStructure(h) {
-    if (methodStructures[h] || structureLoading[h] || structureFailed[h]) return;
-    structureLoading[h] = true;
-    var script = document.createElement("script");
-    script.src = base + "s/" + h + ".js";
-    var finish = function () { script.remove(); delete structureLoading[h]; dirty = true; refresh(); if (paramNote && selected) renderPanel(); };
-    script.onload = function () { whenLaidOut(h, finish); };
-    script.onerror = function () { structureFailed[h] = true; finish(); };
-    document.head.appendChild(script);
+  function loadStructure(n) {
+    if (methodStructures[n] || structureLoading[n] || structureFailed[n]) return;
+    structureLoading[n] = true;
+    layOut("s" + n, [n], function (laid) {
+      if (laid[0]) methodStructures[n] = laid[0]; else structureFailed[n] = true;
+      delete structureLoading[n];
+      dirty = true;
+      refresh();
+      if (paramNote && selected) renderPanel();
+    });
   }
 
   // The structure an effect names, or null.

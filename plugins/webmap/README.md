@@ -428,7 +428,8 @@ follows these rules:
 | `uml/f/<id>.js` | The activities of the behaviours of one bean and of the helpers they reach, loaded when one of them is drawn |
 | `uml/c/<id>.js` | The activities of the methods of one class that is no bean and that the behaviours reach, loaded when one of them is drawn |
 | `uml/search.js` | The search index, loaded on first search; also names the ends of links |
-| `uml/s/<key>.js` | One data structure or data model, loaded when it is drawn |
+| `uml/s/<n>.js` | 256 data structures and data models each, loaded when one of them is drawn: the numbers of their classes |
+| `uml/k/<n>.js` | 256 of the classes and tables in them each, every one written once |
 | `assets/uml-lod.js`, `assets/uml-draw.js`, `assets/uml-structure.js`, `assets/uml-list.js`, `assets/uml.js`, `assets/map.css` | The page's scripts and style: what shows at which zoom, the pieces it is drawn of, the layout of class diagrams, the lists of the panel, the diagrams |
 
 Data files are scripts rather than JSON, because browsers do not let pages
