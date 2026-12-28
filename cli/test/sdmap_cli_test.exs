@@ -474,9 +474,9 @@ defmodule SdmapCliTest do
           do: e["id"]
 
     {0, chain, ""} = run(["query", "chain", save, "--view", "code", "--config", path])
-    assert chain =~ ~r/\Aoffers\tui_element\t.* > button Update Owner\t/
-    assert chain =~ ~r/\n    exposes\tfunction\t.*#processUpdateOwnerForm\(/
-    assert chain =~ ~r/\ncarries\tunit\tio.sdmap.petclinic.owner.Owner\tOwner\t/
+    assert chain =~ ~r/\Aoffers {2,}ui_element {2,}.* > button Update Owner {2,}/
+    assert chain =~ ~r/\n    exposes {2,}function {2,}.*#processUpdateOwnerForm\(/
+    assert chain =~ ~r/\ncarries {2,}unit {2,}io.sdmap.petclinic.owner.Owner {2,}Owner {2,}/
   end
 
   test "building twice gives byte-identical output", %{tmp_dir: dir} do
@@ -625,7 +625,7 @@ defmodule SdmapCliTest do
     # The build put the names of the views into the cache, for the shell
     # completion of --view; they are those of query views.
     assert {0, out, ""} = run(["query", "views", "--config", config])
-    names = for line <- String.split(out, "\n", trim: true), do: hd(String.split(line, "\t"))
+    names = for line <- String.split(out, "\n", trim: true), do: hd(String.split(line, ~r/ {2,}/))
     assert names == ["augmented", "code"]
     assert File.read!(Path.join(dir, "sdmap/cache/views.txt")) == "augmented\ncode\n"
 
@@ -791,8 +791,8 @@ defmodule SdmapCliTest do
     writer = "io.sdmap.files.exchange.InvoiceWriter#write(JLjava/lang/String;)V"
     assert {0, chain, ""} = run(["query", "chain", writer, "--config", config])
     assert [written, started] = String.split(chain, "\n", trim: true)
-    assert written =~ ~r/^writes\tdataset\t.*\t\/exchange\/invoices\/\t/
-    assert started =~ ~r/^  handles\t.*\tInvoiceProcessor\t/
+    assert written =~ ~r/^writes {2,}dataset {2,}.* {2,}\/exchange\/invoices\/ {2,}/
+    assert started =~ ~r/^  handles {2,}.* {2,}InvoiceProcessor {2,}/
 
     # The inferencer match rates each matches link: the folder that A
     # writes and the one that B watches share their whole pattern.
@@ -836,12 +836,12 @@ defmodule SdmapCliTest do
     assert {0, out, ""} = run(["query", "similar", "PurchaseOrder" | args])
 
     assert [proven, first, second] = String.split(out, "\n", trim: true)
-    assert proven =~ ~r/^proven\tmaps\tdataset\t.*shop\.orders\t/
+    assert proven =~ ~r/^proven {2,}maps {2,}dataset {2,}.*shop\.orders {2,}/
 
     assert first =~
-             ~r/^~ 0\.60\tschema_matching\tdataset\t.*shop\.order_audit\t.*\tfields id=id, note=note$/
+             ~r/^~ 0\.60 {2,}schema_matching {2,}dataset {2,}.*shop\.order_audit {2,}.* {2,}fields id=id, note=note$/
 
-    assert second =~ ~r/^~ 0\.52\tschema_matching\tunit\t.*OrderAudit\t/
+    assert second =~ ~r/^~ 0\.52 {2,}schema_matching {2,}unit {2,}.*OrderAudit {2,}/
 
     assert {0, json, ""} = run(["query", "similar", "PurchaseOrder", "--format", "json" | args])
     doc = JSON.decode!(json)
@@ -855,15 +855,15 @@ defmodule SdmapCliTest do
     assert {2, _, err} = run(["query", "similar", "PurchaseOrder", "--view", "code" | args])
     assert err =~ "query similar has no option --view"
 
-    assert proven =~ ~r/\tfields customer=customer_name, id=id, status=status$/
+    assert proven =~ ~r/ {2,}fields customer=customer_name, id=id, status=status$/
 
     # The family of the order, as a matrix: a column per structure. The
     # catalog's payment table (id, status) joins it.
     assert {0, out, ""} = run(["query", "family", "PurchaseOrder" | args])
     assert [head | lines] = String.split(out, "\n", trim: true)
-    assert head =~ ~r/^~ 0\.\d\d\tschema_matching\tfamily of 5\t/
-    assert length(for "  structure\t" <> _ <- lines, do: 1) == 5
-    assert "  meaning\tid\tid\tid\tid\tid\tid" in lines
+    assert head =~ ~r/^~ 0\.\d\d {2,}schema_matching {2,}family of 5 {2,}/
+    assert length(for "  structure " <> _ <- lines, do: 1) == 5
+    assert Enum.any?(lines, &(&1 =~ ~r/^  meaning( +id){6}$/))
 
     assert {0, json, ""} = run(["query", "family", "PurchaseOrder", "--format", "json" | args])
 
@@ -961,13 +961,14 @@ defmodule SdmapCliTest do
       method = "#{client}#greet(Ljava/lang/String;)Ljava/lang/#{returns};"
       assert {0, out, _} = run(["query", "chain", method, "--depth", "2", "--config", config])
 
-      assert out =~ "requests\toperation\tgrpc greeter io.sdmap.greeter.v1.Greeter/SayHello",
+      assert out =~
+               ~r/requests +operation +grpc greeter io\.sdmap\.greeter\.v1\.Greeter\/SayHello/,
              "#{client} requests no SayHello of the greeter:\n#{out}"
 
       # A channel named by its address is not read as a placeholder's key.
       refute out =~ "grpc ///"
 
-      assert out =~ "exposes\tcomponent\tgrpc io.sdmap.sgrpc.GreeterEndpoint",
+      assert out =~ ~r/exposes +component +grpc io\.sdmap\.sgrpc\.GreeterEndpoint/,
              "#{client} does not reach the greeter's service:\n#{out}"
     end
   end
@@ -1001,7 +1002,7 @@ defmodule SdmapCliTest do
     [intercepts, requests] =
       out
       |> String.split("\n")
-      |> Enum.filter(&(&1 =~ ~r/^(intercepts|requests)\t/))
+      |> Enum.filter(&(&1 =~ ~r/^(intercepts|requests) {2,}/))
 
     assert intercepts =~ "io.sdmap.grpc.app.TracingInterceptor#interceptCall"
     assert requests =~ "grpc orders.shop.svc shop.orders.v1.OrderService/GetOrder"
@@ -1054,7 +1055,7 @@ defmodule SdmapCliTest do
     # The code charges first and writes the audit event after it.
     steps =
       for line <- String.split(out, "\n"),
-          [type, _, key | _] <- [String.split(line, "\t")],
+          [type, _, key | _] <- [String.split(line, ~r/ {2,}/)],
           type in ["intercepts", "requests"],
           do: {type, key |> String.split("#") |> hd()}
 
@@ -1091,7 +1092,7 @@ defmodule SdmapCliTest do
 
     steps =
       for line <- String.split(out, "\n"),
-          [type, _, key | _] <- [line |> String.trim_leading() |> String.split("\t")],
+          [type, _, key | _] <- [line |> String.trim_leading() |> String.split(~r/ {2,}/)],
           type in ["intercepts", "requests"],
           do: {type, key}
 
@@ -1200,7 +1201,7 @@ defmodule SdmapCliTest do
     # the listener's factory its record interceptor.
     steps =
       for line <- String.split(out, "\n"),
-          [type, _, key | _] <- [line |> String.trim_leading() |> String.split("\t")],
+          [type, _, key | _] <- [line |> String.trim_leading() |> String.split(~r/ {2,}/)],
           type in ["intercepts", "publishes", "listens"],
           do: {type, key |> String.split("#") |> hd()}
 
@@ -1270,9 +1271,9 @@ defmodule SdmapCliTest do
     # A class and the bean that represents it share the key; each view
     # has only one of them.
     assert {0, out, ""} = q.(["show", "io.sdmap.sample.owner.OwnerApi"])
-    assert out =~ "type\tcomponent\n"
+    assert out =~ ~r/^type +component$/m
     assert {0, out, ""} = q.(["show", "io.sdmap.sample.owner.OwnerApi", "--view", "code"])
-    assert out =~ "type\tunit\n"
+    assert out =~ ~r/^type +unit$/m
 
     assert {2, _, err} = q.(["entries", "--view", "nope"])
     assert err =~ "--view must be one of augmented, code"

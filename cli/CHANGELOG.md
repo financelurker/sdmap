@@ -58,6 +58,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The text of `sdmap query` lists (`find`, `show`, `links`, `entries`,
+  `chain`, `aspects`, `views`, `similar`, `family`) is aligned in columns,
+  separated by at least two spaces instead of tabs; a cell longer than 48
+  characters, such as a long key of a method, does not widen its column.
+  Scripts read `--format json`.
 - `acquire`, `build`, `run` and `clean` without names or `--all` do nothing
   and say so, also in a project folder; `--config FILE` still names a
   configuration instead.

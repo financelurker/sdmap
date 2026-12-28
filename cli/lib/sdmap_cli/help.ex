@@ -273,7 +273,7 @@ defmodule SdmapCli.Help do
            "(default: the first view); only public and protected code is shown; not for `views`, " <>
            "`similar` and `family`"},
         {"--format text|json",
-         "`text`: one line per element, tab-separated; `json`: one canonical JSON " <>
+         "`text`: one line per element, in aligned columns; `json`: one canonical JSON " <>
            "document (default: text)"},
         @config,
         @help

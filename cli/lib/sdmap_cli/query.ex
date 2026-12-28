@@ -69,8 +69,8 @@ defmodule SdmapCli.Query do
   fill; without it, the query fails at once with `no_map` (exit code 2)
   instead of analyzing, which can take minutes.
 
-  `text` (the default) prints one line per element, with tab-separated
-  columns, and a last line starting with `#` if the list was cut. Text
+  `text` (the default) prints one line per element, in columns aligned
+  for reading (`SdmapCli.Columns`), and a last line starting with `#` if the list was cut. Text
   from the map comes from the analyzed code: control characters in it are
   written as `\\u{…}` escapes and long values are cut, so that it cannot
   change the terminal or the line format. `json` prints one canonical JSON
@@ -92,6 +92,8 @@ defmodule SdmapCli.Query do
   @max_chain_depth 20
   @chain_depth 8
   @max_text 200
+  # Wider cells, such as long keys of methods, do not widen their column.
+  @max_column 48
 
   # The queries of estimates, which read the map cache.
   @estimates ["similar", "family"]
@@ -656,15 +658,20 @@ defmodule SdmapCli.Query do
   end
 
   defp render("text", query, _map, results, total, _stale) do
-    lines = Enum.map(results, &result_text(query.command, &1))
+    lines = results |> Enum.map(&result_text(query.command, &1)) |> List.flatten()
 
     footer =
       if total > length(results),
         do: ["# #{total} results, showing #{length(results)}; raise --limit for more"],
         else: []
 
-    Enum.map_join(List.flatten(lines) ++ footer, "", &(&1 <> "\n"))
+    Enum.map_join(columns(query.command, lines) ++ footer, "", &(&1 <> "\n"))
   end
+
+  # The cells of a list are aligned in columns; the answers of impact and
+  # path have their own layout, and those of complete are for the shell.
+  defp columns(command, lines) when command in ["complete", "impact", "path"], do: lines
+  defp columns(_command, lines), do: SdmapCli.Columns.align_tabbed(lines, @max_column)
 
   defp query_json(q) do
     base =

@@ -198,7 +198,7 @@ defmodule SdmapCompletionTest do
     #!/bin/sh
     [ "$*" = "query views" ] && echo default && exit
     [ "$*" = "query views --config conf/sdmap.json" ] || exit 2
-    printf 'main\\tlayers none\\tabstractions none\\nextra\\tlayers a\\tabstractions none\\n'
+    printf 'main   layers none  abstractions none\\nextra  layers a     abstractions none\\n'
     """)
 
     File.chmod!(fake, 0o755)

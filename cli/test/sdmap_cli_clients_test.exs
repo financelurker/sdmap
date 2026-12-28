@@ -226,7 +226,8 @@ defmodule SdmapCliClientsTest do
     assert {0, out, _} = run(["query", "chain", @checkout, "--depth", "1", "--config", config])
 
     for address <- ["shop.v1.Pricing/GetQuote", "shop.v1.Warehouse/Reserve"] do
-      assert out =~ ~r/^requests\toperation\tgrpc shop #{Regex.escape(address)}\t.*\talways\t/m
+      assert out =~
+               ~r/^requests {2,}operation {2,}grpc shop #{Regex.escape(address)} {2,}.* {2,}always {2,}/m
     end
 
     # The sequence names each call once: as its request, not in a note.
@@ -307,8 +308,12 @@ defmodule SdmapCliClientsTest do
     assert is_integer(target)
 
     assert {0, out, _} = run(["query", "chain", quote, "--depth", "2", "--config", config])
-    assert out =~ ~r/^requests\toperation\tgrpc - shop\.v1\.Pricing\/GetQuote\t.*\talways\t/m
-    assert out =~ ~r/^  exposes\tcomponent\tgrpc io\.sdmap\.shop\.server\.PricingEndpoint\t/m
+
+    assert out =~
+             ~r/^requests {2,}operation {2,}grpc - shop\.v1\.Pricing\/GetQuote {2,}.* {2,}always {2,}/m
+
+    assert out =~
+             ~r/^  exposes {2,}component {2,}grpc io\.sdmap\.shop\.server\.PricingEndpoint {2,}/m
   end
 
   test "a request through a future stub says that the caller does not wait for it", %{
@@ -335,11 +340,11 @@ defmodule SdmapCliClientsTest do
              activities(dir)[audit]
 
     assert {0, out, _} = run(["query", "chain", audit, "--depth", "1", "--config", config])
-    assert out =~ ~r/^requests\toperation\tgrpc shop shop\.v1\.Pricing\/GetQuote\t/m
+    assert out =~ ~r/^requests {2,}operation {2,}grpc shop shop\.v1\.Pricing\/GetQuote {2,}/m
 
     # A target from the environment names no host: only the fallback links it.
     assert {0, out, _} = run(["query", "chain", stock, "--depth", "1", "--config", config])
-    assert out =~ ~r/^requests\toperation\tgrpc - shop\.v1\.Warehouse\/Reserve\t/m
+    assert out =~ ~r/^requests {2,}operation {2,}grpc - shop\.v1\.Warehouse\/Reserve {2,}/m
     refute out =~ "grpc audit_target"
   end
 
@@ -364,17 +369,17 @@ defmodule SdmapCliClientsTest do
     # In the namespace of shopChannel's target, per profile; staging's
     # shop is not in the map.
     assert {0, out, _} = run(["query", "chain", refund, "--depth", "1", "--config", config])
-    assert out =~ ~r/^requests\toperation\tgrpc shop shop\.v1\.Pricing\/GetQuote\t/m
+    assert out =~ ~r/^requests {2,}operation {2,}grpc shop shop\.v1\.Pricing\/GetQuote {2,}/m
 
     assert out =~
-             ~r/^requests\toperation\tgrpc shop-staging shop\.v1\.Pricing\/GetQuote\t.*\(no provider in the map\)$/m
+             ~r/^requests {2,}operation {2,}grpc shop-staging shop\.v1\.Pricing\/GetQuote {2,}.*\(no provider in the map\)$/m
 
     assert {0, out, _} = run(["query", "chain", restock, "--depth", "1", "--config", config])
-    assert out =~ ~r/^requests\toperation\tgrpc shop shop\.v1\.Warehouse\/Reserve\t/m
+    assert out =~ ~r/^requests {2,}operation {2,}grpc shop shop\.v1\.Warehouse\/Reserve {2,}/m
 
     # stockChannel's target comes from the environment: only the fallback.
     assert {0, out, _} = run(["query", "chain", hold, "--depth", "1", "--config", config])
-    assert out =~ ~r/^requests\toperation\tgrpc - shop\.v1\.Warehouse\/Reserve\t/m
+    assert out =~ ~r/^requests {2,}operation {2,}grpc - shop\.v1\.Warehouse\/Reserve {2,}/m
   end
 
   test "a Feign call is a call of its client, also one level deep, and always requests", %{
