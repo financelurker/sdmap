@@ -1176,13 +1176,15 @@ defmodule SdmapCore.Build do
 
   @doc """
   The part of the map document that comes from the configuration and the
-  snapshot manifest alone: `spec_version`, `name` and `sources`. It can
+  snapshot manifest alone: `spec_version`, `name`, `sources` and the
+  `services` that the configuration names. It can
   change while the analysis (and so the map cache key) stays the same, for
   example when a source is acquired again without changes.
   """
   @spec head(Config.t(), map()) :: map()
   def head(config, manifest) do
-    %{
+    services(config.services)
+    |> Map.merge(%{
       "spec_version" => SdmapSpec.version(),
       "name" => config.name,
       "sources" =>
@@ -1194,8 +1196,12 @@ defmodule SdmapCore.Build do
             "snapshot" => SdmapSpec.Id.value_id(entry)
           }
         end
-    }
+    })
   end
+
+  # Only a configuration that names services gives the map `services`.
+  defp services(services) when map_size(services) == 0, do: %{}
+  defp services(services), do: %{"services" => services}
 
   # The steps above guarantee a valid map; a failure here is a bug.
   defp check_map(map, progress) do
