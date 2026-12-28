@@ -246,6 +246,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The page finds the classes of a class diagram, and where a class is used,
+  itself when it needs them. The build wrote both for each method, which took
+  much of its time for a large application and made its web map larger.
+
 - Zooming in on class diagrams is smoother: only the classes, members and lines
   near the screen are drawn.
 - Class diagrams and data models name their classes by numbers, and each class

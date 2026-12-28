@@ -58,6 +58,20 @@ test("puts a structure together from its numbers and the classes", () => {
   });
 });
 
+test("finds the classes of a structure and where one is used as the build does", () => {
+  const { found, users } = window.SDMAP_STRUCTURES;
+  const g = JSON.parse(fs.readFileSync(path.join(__dirname, "golden", "found.json"), "utf8"));
+  const boxes = g.diagrams.map((d) => found(d, g.refs, g.max));
+  expect(boxes.map((d) => d[2].slice(1).map((n) => g.names[n]))).toEqual(g.boxes);
+  expect(boxes.map((d) => [d[0], d[1], d[2][0]])).toEqual(g.diagrams.map((d) => [d[0], 0, d[1]]));
+  const of = users(g.refs, g.used), shown = {};
+  Object.keys(g.names).forEach((n) => { shown[n] = of(+n).map((u) => u[1]); });
+  const label = Object.fromEntries(g.used.map((u) => [u[1].split("(")[0], u[1]]));
+  expect(shown).toEqual(Object.fromEntries(Object.entries(g.shown_in).map(([n, ms]) => [n, ms.map((m) => label[m])])));
+  // At most `max` boxes: the others that these refer to are counted once.
+  expect(found(["r", 1], [[], [2, 3], [4, 5], [5, 1], [6], []], 3)).toEqual(["r", 2, [1, 2, 3]]);
+});
+
 test("the nearest classes of a structure are its first ones, and say how many it leaves out", () => {
   const { whole } = window.SDMAP_STRUCTURES;
   const classes = {}, n = 100;

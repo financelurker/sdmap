@@ -1021,7 +1021,7 @@ defmodule SdmapWebmap.UmlTest do
     assert [["POST /y", nil, "call", "out", 0, ^key | _]] =
              Enum.flat_map(Map.values(activities), & &1["effects"])
 
-    assert ["y", 0, [_, _ | _]] = written(files, "s", structures[key])
+    assert ["y", [_, _, _, _, [_ | _]]] = written(files, "s", structures[key])
   end
 
   test "generated code is no bean, and the search leaves its parts out" do
@@ -1284,7 +1284,7 @@ defmodule SdmapWebmap.UmlTest do
 
     assert [_, _, _, _, rn, "Req", nil, "message", "control", 1, 0, [0], 0, rs] = contract
 
-    assert ["Req", 0, [req_n]] = written(files, "s", rs)
+    assert ["Req", req_n] = written(files, "s", rs)
 
     assert rn == number.(request)
     assert box_a["regions"]["right"] == nil
@@ -1359,7 +1359,7 @@ defmodule SdmapWebmap.UmlTest do
     # A is shown as its bean in this view, so the box names the bean.
     x_n = number.(x)
 
-    assert ["x", 0, [["parameters", "x", ["a: A"], ^x_n, [[a_box, 0, "a 1"]]], a_box]] =
+    assert ["x", ["parameters", "x", ["a: A"], ^x_n, [[a_box, 0, "a 1"]]]] =
              written(files, "s", xs)
 
     assert [_, "A", _, a_n, []] = written(files, "k", a_box)
@@ -1388,7 +1388,10 @@ defmodule SdmapWebmap.UmlTest do
     assert req_flow["steps"] == [[1, nil, 0]]
     assert req_flow["limit"] == nil
     assert flow.(endpoint)["consumed"] == req_flow["consumed"]
-    assert flow.(bean_a)["used_in"] == [[number.(x), "x(a: A)"]]
+    assert flow.(bean_a)["used_in"] == a_box
+    {"used", [users]} = files |> List.keyfind("uml/used.js", 0) |> elem(1) |> call()
+    assert users == [[number.(x), "x(a: A)", [a_box]]]
+    assert flow.(request)["used_in"] == nil
 
     # A method without one has neither.
     refute Map.has_key?(elements["#{number.(work)}"], "structure")

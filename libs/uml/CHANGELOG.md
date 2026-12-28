@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are missing, or `at least` how many.
 - `SdmapUml.Structure.part/2` and `with_parts/2`: what a class adds to a
   structure, made once for all structures that show it.
+- `SdmapUml.Structure.root/2`: the first box of a structure with what it
+  refers to, for viewers that find the others themselves.
 - `SdmapUml.Frames` draws the blocks of a control flow (`SdmapReach.Blocks`)
   as frames of a Mermaid sequence diagram, for every diagram that has them.
 - `SdmapUml.Sequence` puts the calls of a method into the branches, loops

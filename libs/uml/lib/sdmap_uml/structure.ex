@@ -208,17 +208,29 @@ defmodule SdmapUml.Structure do
   element.
   """
   @spec of(Element.t(), resolver()) :: t() | nil
-  def of(%Element{type: "function"} = method, resolve) do
-    case method |> method_refs() |> targets(resolve) do
-      [] -> nil
-      targets -> expand({method_node(method), targets}, resolve)
+  def of(element, resolve) do
+    case root(element, resolve) do
+      nil -> nil
+      root -> expand(root, resolve)
     end
   end
 
-  def of(%Element{type: type} = element, resolve) when type in ["unit", "data_type"],
-    do: element |> shown(resolve) |> known_part(resolve) |> expand(resolve)
+  @doc """
+  The first box of the structure of an element with what it refers to, from
+  which `of/2` goes on; `nil` where that is.
+  """
+  @spec root(Element.t(), resolver()) :: part() | nil
+  def root(%Element{type: "function"} = method, resolve) do
+    case method |> method_refs() |> targets(resolve) do
+      [] -> nil
+      targets -> {method_node(method), targets}
+    end
+  end
 
-  def of(_element, _resolve), do: nil
+  def root(%Element{type: type} = element, resolve) when type in ["unit", "data_type"],
+    do: element |> shown(resolve) |> known_part(resolve)
+
+  def root(_element, _resolve), do: nil
 
   defp known_part(element, resolve),
     do: resolve.({:part, element.id}) || part(element, resolve)

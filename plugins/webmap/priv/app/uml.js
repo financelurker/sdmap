@@ -117,6 +117,8 @@
     },
     structures: function (n, list) { written.s[n] = list; },
     classes: function (n, list) { written.k[n] = list; },
+    refs: function (list, max) { written.refs = { list: list, max: max }; },
+    used: function (list) { written.used = list; },
     element: function (n, d) { receivedFlow(n, d); },
     // For tests: the class diagram of a data structure by its key.
     structureOf: function (k) { return structures[k] || null; },
@@ -2185,7 +2187,8 @@
 
   // The files of structures (s/<n>.js) and of the classes in them (k/<n>.js),
   // STRUCT_FILE of them each (see SdmapWebmap.Structures): what they
-  // brought, or null for one that failed, and who waits for one.
+  // brought, or null for one that failed, and who waits for one. `refs` and
+  // `used` have a file each.
   var STRUCT_FILE = 256;
   var written = { s: {}, k: {} };
   var writtenWaiting = {};
@@ -2204,25 +2207,43 @@
     };
     if (!left) { finish(); return; }
     files.forEach(function (f) {
-      var name = kind + "/" + f;
-      var arrived = function () { if (!--left) finish(); };
-      if (writtenWaiting[name]) { writtenWaiting[name].push(arrived); return; }
-      writtenWaiting[name] = [arrived];
-      var script = document.createElement("script");
-      script.src = base + name + ".js";
-      script.onload = script.onerror = function () {
-        script.remove();
-        if (!got[f]) got[f] = null;
-        var waiting = writtenWaiting[name];
-        delete writtenWaiting[name];
-        waiting.forEach(function (w) { w(); });
-      };
-      document.head.appendChild(script);
+      loadFile(got, f, kind + "/" + f, function () { if (!--left) finish(); });
+    });
+  }
+
+  // What the file `name` has brought as `got[key]`, or null if it failed.
+  function loadFile(got, key, name, done) {
+    if (got[key] !== undefined) { done(got[key]); return; }
+    if (writtenWaiting[name]) { writtenWaiting[name].push(done); return; }
+    writtenWaiting[name] = [done];
+    var script = document.createElement("script");
+    script.src = base + name + ".js";
+    script.onload = script.onerror = function () {
+      script.remove();
+      if (!got[key]) got[key] = null;
+      var waiting = writtenWaiting[name];
+      delete writtenWaiting[name];
+      waiting.forEach(function (w) { w(got[key]); });
+    };
+    document.head.appendChild(script);
+  }
+
+  // The diagrams with these numbers with the numbers of their classes; only a
+  // data model names them itself.
+  function loadStructures(numbers, done) {
+    loadWritten("s", numbers, function (items) {
+      if (items.every(function (item) { return !item || item[3]; })) { done(items); return; }
+      loadFile(written, "refs", "refs", function (refs) {
+        done(items.map(function (item) {
+          if (!item || item[3]) return item;
+          return refs && window.SDMAP_STRUCTURES.found(item, refs.list, refs.max);
+        }));
+      });
     });
   }
 
   function wholeStructures(numbers, most, done) {
-    loadWritten("s", numbers, function (items) {
+    loadStructures(numbers, function (items) {
       var used = {};
       items.forEach(function (item) {
         if (item) item[2].forEach(function (b) { if (typeof b === "number") used[b] = true; });
@@ -2536,7 +2557,7 @@
     if (!searchIndex) { loadSearch(); return '<h3>Data flow</h3><p class="hint">Loading…</p>'; }
     var t = FLOW_TITLES[e.type] || ["Produced by", "Consumed by"];
     var html = lifecycleLists(f) + flowList(t[0], f, f.produced, "produced") + flowList(t[1], f, f.consumed, "consumed");
-    html += usedIn(f);
+    html += usedIn(n, f);
     if (f.limit) html += '<p class="hint">Some entries are left out: only ' + f.limit.toLocaleString("en") + " are listed.</p>";
     return html;
   }
@@ -2588,11 +2609,24 @@
     return chain;
   }
 
-  // The structures that a class is used in, by the class of the method.
-  function usedIn(f) {
-    if (!f.used_in.length) return "";
+  // The structures that the class n is used in, by the class of the method;
+  // found once for each class, when the panel first shows it.
+  var usersOf = null;
+  function showUsers() { if (selected) { keep(); renderPanel(); } }
+  function usedIn(n, f) {
+    if (f.used_in === null) return "";
+    if (!f.users && written.refs && written.used) {
+      usersOf = usersOf || window.SDMAP_STRUCTURES.users(written.refs.list, written.used);
+      f.users = usersOf(f.used_in).filter(function (u) { return u[0] !== n; });
+    }
+    if (!f.users) {
+      if (written.refs === null || written.used === null) return '<h3 class="flow-used">Used in</h3><p class="hint">Could not be loaded.</p>';
+      loadFile(written, "refs", "refs", function () { loadFile(written, "used", "used", showUsers); });
+      return '<h3 class="flow-used">Used in</h3><p class="hint">Loading…</p>';
+    }
+    if (!f.users.length) return "";
     return lists.list({
-      title: "Used in", head: "flow-used", items: f.used_in,
+      title: "Used in", head: "flow-used", items: f.users,
       groups: [function (r) { return classOf(r[0]); }],
       text: function (r) { return r[1] + " " + classOf(r[0]); },
       html: refLink
@@ -2690,7 +2724,7 @@
       if (hasFlowFile(cls)) {
         var cf = elementFlows[cls];
         if (!cf) loadFlow(cls);
-        else if (searchIndex) html += usedIn(cf);
+        else if (searchIndex) html += usedIn(cls, cf);
       }
     } else {
       html += '<p class="hint pin-type">' + escapeHtml(q.type) + (BUILT_IN.test(q.type) ? " is a built-in type: its uses across the project are not listed." : " is not in the map.") + "</p>";

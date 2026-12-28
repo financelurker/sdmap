@@ -24,8 +24,9 @@ defmodule SdmapWebmap.Uml do
     * `uml/s/<n>.js`: data structures: of methods that take
       or give classes of the map (`SdmapUml.Structure`), of tables' data
       models (`SdmapUml.DataModel`) and of what contracts carry, and
-      `uml/k/<n>.js`: the classes in them, loaded when the page draws one
-      (see `SdmapWebmap.Structures`)
+      `uml/k/<n>.js`: the classes in them, loaded when the page draws one,
+      with `uml/refs.js` and `uml/used.js`: how they refer to each other and
+      where they are used (see `SdmapWebmap.Structures`)
 
   The page shows the map's augmented view (see `SdmapUml.View`): all layers,
   and every element that represents code (such as a Spring bean) in place
@@ -185,12 +186,20 @@ defmodule SdmapWebmap.Uml do
 
     beans = beans(full_links, numbers, by_id)
     builders = SdmapUml.Prepare.builders(full_elements)
-    resolve = resolver(full_elements, full_links, input.shared)
+    {resolve, refs} = resolver(full_elements, full_links, input.shared)
     data_models = SdmapUml.DataModel.index(full_elements, full_links)
     data_models = %{data_models | resolve: resolve}
-    env = %{resolve: resolve, data_models: data_models, by_id: by_id, numbers: numbers}
+
+    env = %{
+      resolve: resolve,
+      refs: refs,
+      data_models: data_models,
+      by_id: by_id,
+      numbers: numbers
+    }
+
     structures = numbers |> structure_keys(boxes) |> structures([], env, input.shared)
-    used_in = used_in(numbers, by_id, resolve, structures)
+    used = Structures.used(structures, env)
     requests = SdmapUml.Requests.index(Map.values(by_id), full_links)
     elements = Map.values(by_id)
     step.(3)
@@ -281,7 +290,7 @@ defmodule SdmapWebmap.Uml do
       "activities" => flows != [],
       "elements" => elements(layout.boxes, ctx),
       "mermaid" => leaf_mermaid(layout.boxes, ctx),
-      "element_files" => element_numbers([lineage, used_in, lifecycle], numbers)
+      "element_files" => element_numbers([lineage, used.classes, lifecycle], numbers)
     }
 
     step.(6)
@@ -291,13 +300,14 @@ defmodule SdmapWebmap.Uml do
 
     step.(7)
 
+    {structure_files, class_numbers} = structure_files(structures, used, env, input.shared)
     unlisted = unlisted(others.shadows, full_links, by_id)
 
     data = %{
       ctx: ctx,
       structures: structure_numbers(structures),
       lineage: lineage,
-      used_in: used_in,
+      used: Map.take(class_numbers, Map.keys(used.classes)),
       lifecycle: lifecycle,
       map: map,
       locations: locations,
@@ -308,8 +318,8 @@ defmodule SdmapWebmap.Uml do
       boxes: boxes,
       flows: flows,
       classes: classes,
-      structures: structure_files(structures, env, input.shared),
-      elements: element_numbers([lineage, used_in, lifecycle], numbers)
+      structures: structure_files,
+      elements: element_numbers([lineage, used.classes, lifecycle], numbers)
     }
 
     with_data(data, input.shared, &make_files(file_list(hashes, parts), &1, input.progress))
@@ -361,7 +371,7 @@ defmodule SdmapWebmap.Uml do
 
   defp content({:element, n}, %{ctx: ctx} = data) do
     id = ctx.ids[n]
-    flow = element_flow(id, Map.get(data.lineage, id), Map.get(data.used_in, id, []), ctx)
+    flow = element_flow(id, Map.get(data.lineage, id), data.used[id], ctx)
     lifecycle = for s <- Map.get(data.lifecycle, id, []), do: section_json(s, ctx)
     script("element", [n, Map.put(flow, "lifecycle", lifecycle)])
   end
@@ -425,7 +435,7 @@ defmodule SdmapWebmap.Uml do
   end
 
   # The resolver of structures, with what each class and data type adds to
-  # those that show it.
+  # those that show it, and the ids of the classes that it refers to.
   defp resolver(elements, links, shared?) do
     resolve = SdmapUml.Structure.resolver(elements, links)
 
@@ -437,7 +447,7 @@ defmodule SdmapWebmap.Uml do
       |> map_once(resolve, shared?, &{&1.id, SdmapUml.Structure.part(&1, &2)})
       |> Map.new()
 
-    SdmapUml.Structure.with_parts(resolve, parts)
+    {SdmapUml.Structure.with_parts(resolve, parts), Structures.refs(parts)}
   end
 
   # The keys of the structures that boxes show: those that the contracts in
@@ -469,10 +479,10 @@ defmodule SdmapWebmap.Uml do
   defp structure_numbers(structures),
     do: structures |> Enum.with_index(1) |> Map.new(fn {{key, _}, n} -> {key, n} end)
 
-  defp structure_files(structures, env, shared?) do
+  defp structure_files(structures, used, env, shared?) do
     structures
     |> Enum.map(&elem(&1, 1))
-    |> Structures.files(env, &map_once(&1, env, shared?, &2))
+    |> Structures.files(used, env, &map_once(&1, env, shared?, &2))
   end
 
   # Calls `fun` with a function that maps the chunks of a list with `data`:
@@ -505,13 +515,10 @@ defmodule SdmapWebmap.Uml do
   defp map_once(list, data, shared?, fun),
     do: with_data(data, shared?, &map_items(list, &1, fun))
 
-  # About four chunks for each scheduler.
-  defp chunks([]), do: []
-
-  defp chunks(list) do
-    workers = System.schedulers_online()
-    Enum.chunk_every(list, max(div(length(list) + 4 * workers - 1, 4 * workers), 1))
-  end
+  # About 64 chunks for each scheduler: items that take long, such as the
+  # data models of tables, may stand side by side.
+  defp chunks(list),
+    do: Enum.chunk_every(list, max(div(length(list), 64 * System.schedulers_online()), 1))
 
   # The keys of the structures that effects in the activities name: the
   # sixth field of an effect of shape `message`, `table` or `call`.
@@ -2082,30 +2089,6 @@ defmodule SdmapWebmap.Uml do
     |> put_if("joins", ctx.joins[id], ctx.joins[id])
   end
 
-  # For each class or data type that the structure of a method or of a
-  # data type shows (other than at its top), the ids of those methods and
-  # data types, sorted.
-  defp used_in(numbers, by_id, resolve, structures) do
-    of_methods =
-      for {"method:" <> method, s} <- structures,
-          element <- s.elements,
-          element != method,
-          do: {element, method}
-
-    of_types =
-      for {id, _} <- numbers,
-          %SdmapSdk.Element{type: "data_type"} = e <- [by_id[id]],
-          s = SdmapUml.Structure.of(e, resolve),
-          s != nil,
-          node <- s.nodes,
-          node.element != nil and node.element != id,
-          do: {node.element, id}
-
-    (of_methods ++ of_types)
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Map.new(fn {id, users} -> {id, users |> Enum.uniq() |> Enum.sort()} end)
-  end
-
   # The numbers of the elements that have a file of their data flow
   # (`uml/e/<number>.js`), sorted.
   defp element_numbers(parts, numbers) do
@@ -2117,16 +2100,17 @@ defmodule SdmapWebmap.Uml do
     |> Enum.sort()
   end
 
-  # The file of an element's data flow: the element itself (the page may
-  # not have loaded the diagram that holds it), its producers and
-  # consumers (see `SdmapWebmap.Lineage`) as `[link, entry, step]`, a
-  # `reads` item with `[direct?, via]` as a fourth, and the structures it
-  # is used in. Each element named is `[number, label]`, the number `nil`
-  # for one the output does not show. A chain is a list of `steps`, each
-  # `[name, next step, possible]` (the last one without a next step; 1 if
-  # the chain only may come to it), and `names` has the elements of the
-  # entries and steps: what chains share is written once.
-  defp element_flow(id, flow, used_in, ctx) do
+  # The file of an element's data flow: the element itself (the page may not
+  # have loaded the diagram that holds it), its producers and consumers (see
+  # `SdmapWebmap.Lineage`) as `[link, entry, step]`, a `reads` item with
+  # `[direct?, via]` as a fourth, and for a class that structures show its
+  # number (`used_in`; see `SdmapWebmap.Structures`). Each element named is
+  # `[number, label]`, the number `nil` for one the output does not show. A
+  # chain is a list of `steps`, each `[name, next step, possible]` (the last
+  # one without a next step; 1 if the chain only may come to it), and
+  # `names` has the elements of the entries and steps: what chains share is
+  # written once.
+  defp element_flow(id, flow, class, ctx) do
     ref = fn other -> [ctx.numbers[other], label_of(ctx.by_id[other])] end
     flow = flow || %{produced: [], consumed: [], limit: nil}
 
@@ -2142,7 +2126,7 @@ defmodule SdmapWebmap.Uml do
       "names" => Enum.map(in_order(names), ref),
       "steps" => in_order(steps),
       "limit" => flow.limit,
-      "used_in" => Enum.map(used_in, ref)
+      "used_in" => class
     }
   end
 
