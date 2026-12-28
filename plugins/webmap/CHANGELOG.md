@@ -254,6 +254,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The page finds the classes of a class diagram, and where a class is used,
   itself when it needs them. The build wrote both for each method, which took
   much of its time for a large application and made its web map larger.
+- The web map of a very large application takes less memory and time to build:
+  one with 252,421 elements no longer needs more than 16 GB. The files are the
+  same.
 
 - Zooming in on class diagrams is smoother: only the classes, members and lines
   near the screen are drawn.
