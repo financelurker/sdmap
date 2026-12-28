@@ -18,8 +18,8 @@
 #
 # The element of query show, links, chain, impact, similar and family, both
 # of query path, and the entry of diagram sequence and structure are
-# completed from the map: the names and keys that start with the word,
-# ignoring case (sdmap query complete). The project's server answers at
+# completed from the maps: the names and keys that start with the word,
+# ignoring case (sdmap query complete). The server of the user answers at
 # once; the client for it (_sdmap_served) is here, so that sdmap.sh and a Tab
 # need no start of sdmap. Without the server, sdmap answers, which takes a
 # while (with sdmap.sh, it starts a container for each Tab); a hint says once
@@ -52,14 +52,14 @@ _SDMAP_DIAGRAM_OPTIONS="--map --config --verbose --no-cache --depth --view --str
 _SDMAP_QUERY_OPTIONS="--map --config --format --view --limit --type --technology --exported --direction --depth --color --details --help"
 
 # The options of diagnose map.
-_SDMAP_SERVER_OPTIONS="--config --idle-timeout --max-memory --help"
+_SDMAP_SERVER_OPTIONS="--config --map --idle-timeout --max-memory --help"
 
 _SDMAP_DIAGNOSE_OPTIONS="--config --output --seed --steps --slowdown --browser --help"
 
 # The names of the views of the map, for --view: from views.txt, which sdmap
 # build and run put into the cache, so that a Tab needs no start of sdmap. The
 # configuration is the one after --config on the command line, whose cache is
-# sdmap/cache next to it, else that of the project here (_sdmap_project).
+# sdmap/cache next to it, else those of the maps the query asks.
 # Without that file (no build yet, or another "cache" in the configuration),
 # sdmap query views gives them.
 # Only lines that are view names count.
@@ -190,34 +190,26 @@ _sdmap_project() {
   [ -n "$_SDMAP_ROOT" ]
 }
 
-# Prints the state file of the server of the project in folder $1: in the
-# runtime folder, or in the state folder with a container engine, which
-# leaves out the runtime folder (see sdmap.sh). Returns 1 if no project of
-# SDMap is in that folder.
+# Prints the state file of the server of the user: in the runtime folder,
+# or in the state folder with a container engine, which leaves out the
+# runtime folder (see sdmap.sh). Returns 1 without the folders of SDMap.
 _sdmap_state_file() {
-  local name path
-  if _sdmap_dirs; then
-    while IFS=$'\t' read -r name path; do
-      [ "$path" = "$1" ] || continue
-      if [ "$(type -t _sdmap_engine)" = function ] && [ "$(_sdmap_engine)" != native ]; then
-        printf '%s\n' "$_SDMAP_STATE/$name/server.state"
-      else
-        printf '%s\n' "$_SDMAP_RUNTIME/$name/server.state"
-      fi
-      return 0
-    done < <(_sdmap_projects)
+  _sdmap_dirs || return 1
+  if [ "$(type -t _sdmap_engine)" = function ] && [ "$(_sdmap_engine)" != native ]; then
+    printf '%s\n' "$_SDMAP_STATE/server.state"
+  else
+    printf '%s\n' "$_SDMAP_RUNTIME/server.state"
   fi
-  return 1
 }
 
-# Sends the command line after $1 (the project folder) to the project's map
-# server over 127.0.0.1, with the token of its state file, and prints the
-# answer: standard error line by line, then standard output. Returns the
-# server's exit code, or 125 if there is no server or it leaves the command
-# to the container. See SdmapCli.Server for the protocol.
+# Sends the command line $@ to the server of the user over 127.0.0.1, with
+# the token of its state file, and prints the answer: standard error line
+# by line, then standard output. Returns the server's exit code, or 125 if
+# there is no server or it leaves the command to the container. See
+# SdmapCli.Server for the protocol.
 _sdmap_served() {
   local state port="" token="" key value code n line i fd
-  state="$(_sdmap_state_file "$1")" || return 125
+  state="$(_sdmap_state_file)" || return 125
   [ -r "$state" ] || return 125
   while IFS='=' read -r key value; do
     case "$key" in
@@ -226,9 +218,8 @@ _sdmap_served() {
     esac
   done <"$state"
   if [ -z "$port" ] || [ -z "$token" ]; then return 125; fi
-  shift
   { exec {fd}<>"/dev/tcp/127.0.0.1/$port"; } 2>/dev/null || return 125
-  printf 'SDM1\0%s\0-\0%s\0' "$token" "$#" >&"$fd"
+  printf 'SDM2\0%s\0-\0%s\0' "$token" "$#" >&"$fd"
   if [ "$#" -gt 0 ]; then printf '%s\0' "$@" >&"$fd"; fi
   if ! IFS= read -r code <&"$fd" || ! IFS= read -r n <&"$fd" || [ "$code" = 125 ]; then
     exec {fd}>&-
@@ -308,24 +299,19 @@ _sdmap_hint() {
 
 # The elements that start with $1, for the element of query and diagram,
 # in COMPREPLY. $2 is the value of --config, $3 that of --view, if any. The
-# project's server answers at once (sdmap query complete); without one,
+# server of the user answers at once (sdmap query complete); without one,
 # sdmap answers from the cache, which takes a while: the installed one, or
 # the function of sdmap.sh, which starts a container for it (or the release,
 # with SDMAP_ENGINE=native).
 _sdmap_references() {
-  local word="$1" config="$2" view="$3" out="" code=125 last common name path
+  local word="$1" config="$2" view="$3" out="" code=125 last common name
   shift 3
-  local -a args=(query complete "$word") lines=() maps=() roots=()
+  local -a args=(query complete "$word") lines=()
   if [ -n "$view" ]; then args+=(--view "$view"); fi
-  for name in "$@"; do maps+=(--map "$name"); done
-  args+=("${maps[@]}")
+  for name in "$@"; do args+=(--map "$name"); done
   if [ -z "$config" ]; then
-    # The server of a map answers when the question asks only that map.
-    while IFS=$'\t' read -r name path; do roots+=("$path"); done < <(_sdmap_query_maps "${maps[@]}")
-    if [ "${#roots[@]}" -eq 1 ]; then
-      out="$(_sdmap_served "${roots[0]}" "${args[@]}" 2>/dev/null)"
-      code=$?
-    fi
+    out="$(_sdmap_served "${args[@]}" 2>/dev/null)"
+    code=$?
   fi
   if [ "$code" = 125 ]; then
     case "$(type -t sdmap)" in

@@ -1649,9 +1649,8 @@ defmodule SdmapCliTest do
 
     try do
       assert await_server(config) =~
-               ~r/state     ready\nstale     no\nmap       "Sample app": \d+ elements/
+               ~r/\Astate     ready\n.*\nmaps\n  NAME +STATE +ELEMENTS +LINKS +STALE +LOADED\n  Sample app +ready +\d+ +\d+ +no +\d+ ms from the query index\n\z/s
 
-      assert await_server(config) =~ ~r/loaded in \d+ ms from the query index/
       assert answers.() == without
 
       # So does the shell function's client, which needs no BEAM.
@@ -1872,15 +1871,16 @@ defmodule SdmapCliTest do
   # shell function; standard error goes through a file.
   # The shell function finds the server of a project of SDMap; this one,
   # of a configuration file, has its state file in its map cache.
-  @state_here ~S|_sdmap_state_file() { printf '%s\n' "$1/sdmap/cache/server.state"; }|
-  @project_here ~S|_sdmap_query_maps() { printf 'app\t%s\n' "$PWD"; }|
+  # The shell talks to the server of the configuration here, as to the
+  # server of the user.
+  @state_here ~S|_sdmap_state_file() { printf '%s\n' "${dir:-$PWD}/sdmap/cache/server.state"; }|
 
   defp shell_served(dir, args) do
     err = Path.join(dir, "shell.err")
 
     script =
       ~S(. "$1"; dir="$2"; err="$3"; shift 3; ) <>
-        @state_here <> ~S(; _sdmap_served "$dir" "$@" 2>"$err")
+        @state_here <> ~S(; _sdmap_served "$@" 2>"$err")
 
     sh = Path.expand("../shell/sdmap.sh", __DIR__)
     {out, code} = System.cmd("bash", ["-c", script, "bash", sh, dir, err | args])
@@ -1893,7 +1893,6 @@ defmodule SdmapCliTest do
     script = """
     . "$1"
     #{@state_here}
-    #{@project_here}
     sdmap() { echo "sdmap started" >&2; }
     COMP_LINE="$2"
     COMP_POINT=${#COMP_LINE}
@@ -1925,7 +1924,7 @@ defmodule SdmapCliTest do
   test "the server protocol takes complete requests only" do
     alias SdmapCli.Server
 
-    request = "SDM1\0tok\0/x/sdmap.json\x002\0query\0entries\0"
+    request = "SDM2\0tok\0/x/sdmap.json\x002\0query\0entries\0"
     assert Server.parse_request(request) == {:ok, "tok", "/x/sdmap.json", ["query", "entries"]}
 
     for cut <- 0..(byte_size(request) - 1) do
@@ -1934,8 +1933,8 @@ defmodule SdmapCliTest do
 
     assert {:error, "unknown protocol"} = Server.parse_request("HTTP/1.1 GET /\r\n")
     assert {:error, _} = Server.parse_request(request <> "more")
-    assert {:error, _} = Server.parse_request("SDM1\0t\0c\0x\0")
-    assert {:error, _} = Server.parse_request("SDM1\0t\0c\x00999\0")
-    assert {:error, "not UTF-8"} = Server.parse_request("SDM1\0t\0c\x001\0\xFF\0")
+    assert {:error, _} = Server.parse_request("SDM2\0t\0c\0x\0")
+    assert {:error, _} = Server.parse_request("SDM2\0t\0c\x00999\0")
+    assert {:error, "not UTF-8"} = Server.parse_request("SDM2\0t\0c\x001\0\xFF\0")
   end
 end

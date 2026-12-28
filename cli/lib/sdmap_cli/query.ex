@@ -280,23 +280,27 @@ defmodule SdmapCli.Query do
   returns the exit code.
   """
   @spec run(map(), [module()], (SdmapSdk.Diagnostic.t() -> :ok)) :: non_neg_integer()
-  def run(%{command: command} = query, plugins, _print) when command in @estimates do
-    # The query index keeps no estimates: these read the map cache.
-    {code, out, err} = execute(query, direct(plugins))
+  def run(query, plugins, _print) do
+    {code, out, err} = answer(query, plugins)
     IO.write(out)
     IO.write(:stderr, err)
     code
   end
 
-  def run(query, plugins, _print) do
-    {code, out, err} =
-      SdmapCli.Store.answer(query.config, plugins, &execute(query, stored(&1)), fn ->
-        execute(query, direct(plugins))
-      end)
+  @doc """
+  The answer to a checked query on the map of the configuration, from the
+  query index in the cache or else the map cache: exit code, standard
+  output and standard error.
+  """
+  @spec answer(map(), [module()]) :: {non_neg_integer(), iodata(), iodata()}
+  def answer(%{command: command} = query, plugins) when command in @estimates,
+    # The query index keeps no estimates: these read the map cache.
+    do: execute(query, direct(plugins))
 
-    IO.write(out)
-    IO.write(:stderr, err)
-    code
+  def answer(query, plugins) do
+    SdmapCli.Store.answer(query.config, plugins, &execute(query, stored(&1)), fn ->
+      execute(query, direct(plugins))
+    end)
   end
 
   @doc """
@@ -471,13 +475,58 @@ defmodule SdmapCli.Query do
   """
   @spec run_maps(map(), [{String.t(), Path.t()}], [module()]) :: non_neg_integer()
   def run_maps(query, targets, plugins) do
-    outcomes =
-      for {name, config} <- targets, do: {name, on_map(%{query | config: config}, plugins)}
-
-    {code, out, err} = combine(query, outcomes)
+    {code, out, err} = answer_maps(query, targets, plugins, fn _name, _path -> {:disk, []} end)
     IO.write(out)
     IO.write(:stderr, err)
     code
+  end
+
+  @typedoc """
+  Where the answers of a map come from: a source (as from a server that
+  keeps the map), or the disk, with a note for standard error.
+  """
+  @type map_source :: {:loaded, source()} | {:disk, iodata()}
+
+  @doc """
+  The answer of several maps, as `run_maps/3` gives it, where
+  `source_of.(name, configuration)` says where each map answers from:
+  exit code, standard output and standard error.
+  """
+  @spec answer_maps(map(), [{String.t(), Path.t()}], [module()], (String.t(), Path.t() ->
+                                                                    map_source())) ::
+          {non_neg_integer(), iodata(), iodata()}
+  def answer_maps(query, targets, plugins, source_of) do
+    outcomes =
+      for {name, config} <- targets do
+        query = %{query | config: config}
+
+        outcome =
+          case source_of.(name, config) do
+            {:loaded, source} when query.command not in @estimates -> evaluate(query, source)
+            {:loaded, _source} -> on_map(query, plugins)
+            {:disk, note} -> warned(on_map(query, plugins), note)
+          end
+
+        {name, outcome}
+      end
+
+    combine(query, outcomes)
+  end
+
+  @doc """
+  The answer to a query on one map, from `source` (see `answer_maps/4`)
+  or else from disk: exit code, standard output and standard error.
+  """
+  @spec answer_one(map(), [module()], map_source()) :: {non_neg_integer(), iodata(), iodata()}
+  def answer_one(%{command: command} = query, _plugins, {:loaded, source})
+      when command not in @estimates,
+      do: execute(query, source)
+
+  def answer_one(query, plugins, {:loaded, _source}), do: answer(query, plugins)
+
+  def answer_one(query, plugins, {:disk, note}) do
+    {code, out, err} = answer(query, plugins)
+    {code, out, [note, err]}
   end
 
   defp on_map(%{command: command} = query, plugins) when command in @estimates,
