@@ -526,6 +526,14 @@ defmodule SdmapCli.Diagram do
           |> Enum.reject(&is_nil/1)
           |> Enum.min_by(& &1.id, fn -> nil end)
 
+        {:represents, id} ->
+          index
+          |> Index.links(:out, id)
+          |> Enum.filter(&(&1.type == "represents"))
+          |> Enum.map(&Index.element(index, &1.to))
+          |> Enum.filter(&match?(%Element{type: "unit"}, &1))
+          |> Enum.sort_by(&{&1.key, &1.id})
+
         {:container, name} ->
           Index.containers(index)[name]
 

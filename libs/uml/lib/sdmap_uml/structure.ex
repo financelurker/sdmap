@@ -125,7 +125,8 @@ defmodule SdmapUml.Structure do
   key (a Java class by its binary name, a `data_type` by its technology
   and the `ref` of a field, such as `grpc <full name>` or
   `json_schema <$id>#/$defs/line`), `{:represented, id}` the `data_type`
-  that represents the class with that id, `{:container, name}` what the generic
+  or bean that represents the class with that id, `{:represents, id}` the classes
+  that a bean represents, by key, `{:container, name}` what the generic
   type `name` holds, an entry of an attribute `containers`; `nil` where
   there is none. `{:part, id}` gives what the class or data type with that
   id adds to a structure, if the resolver knows it (see `with_parts/2`).
@@ -133,9 +134,10 @@ defmodule SdmapUml.Structure do
   @type resolver ::
           ({:key, String.t()}
            | {:represented, String.t()}
+           | {:represents, String.t()}
            | {:container, String.t()}
            | {:part, String.t()} ->
-             Element.t() | map() | part() | nil)
+             Element.t() | [Element.t()] | map() | part() | nil)
 
   @doc """
   The text of a member line, as the boxes show it: `name: Type`, an enum
@@ -166,9 +168,16 @@ defmodule SdmapUml.Structure do
 
     by_id = Map.new(elements, &{&1.id, &1})
 
+    represents = Enum.filter(links, &(&1.type == "represents" and by_id[&1.from] != nil))
+    classes = for l <- represents, %{type: "unit"} = c <- [by_id[l.to]], do: {l.from, c}
+
+    classes =
+      classes
+      |> Enum.sort_by(fn {_, c} -> {c.key, c.id} end)
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
     represented =
-      links
-      |> Enum.filter(&(&1.type == "represents" and by_id[&1.from] != nil))
+      represents
       |> Enum.sort_by(&{&1.to, &1.from})
       |> Enum.reduce(%{}, fn l, acc -> Map.put_new(acc, l.to, by_id[l.from]) end)
 
@@ -178,16 +187,26 @@ defmodule SdmapUml.Structure do
       {:key, key} -> by_key[key]
       {:container, name} -> containers[name]
       {:represented, id} -> represented[id]
+      {:represents, id} -> Map.get(classes, id, [])
       {:part, _id} -> nil
     end
   end
 
   @doc """
-  What a class or data type adds to every structure it is in: its box and
-  what it refers to. See `with_parts/2`.
+  What a class, data type or bean adds to every structure it is in: its box and
+  what it refers to. A bean's box has the fields of the classes it represents. See `with_parts/2`.
   """
   @spec part(Element.t(), resolver()) :: part()
-  def part(element, resolve), do: {box(element), element |> refs() |> targets(resolve)}
+  def part(element, resolve) do
+    described = describing(element, resolve)
+    {box(element, described), described |> Enum.flat_map(&refs/1) |> targets(resolve)}
+  end
+
+  # The elements with the fields of a box: a bean's are those of its classes.
+  defp describing(%Element{type: type} = element, _resolve) when type in ["unit", "data_type"],
+    do: [element]
+
+  defp describing(element, resolve), do: resolve.({:represents, element.id})
 
   @doc """
   The resolver that also knows parts, by the id of their element, so that
@@ -203,7 +222,7 @@ defmodule SdmapUml.Structure do
   end
 
   @doc """
-  The structure of a method, class or data type; `nil` for a method whose
+  The structure of a method, class, data type or bean; `nil` for a method whose
   parameters and result refer to no class of the map, and for any other
   element.
   """
@@ -230,7 +249,9 @@ defmodule SdmapUml.Structure do
   def root(%Element{type: type} = element, resolve) when type in ["unit", "data_type"],
     do: element |> shown(resolve) |> known_part(resolve)
 
-  def root(_element, _resolve), do: nil
+  def root(element, resolve) do
+    if describing(element, resolve) != [], do: known_part(element, resolve)
+  end
 
   defp known_part(element, resolve),
     do: resolve.({:part, element.id}) || part(element, resolve)
@@ -405,7 +426,7 @@ defmodule SdmapUml.Structure do
     end
   end
 
-  defp box(%Element{type: "data_type"} = e) do
+  defp box(%Element{type: "data_type"} = e, _described) do
     {_technology, described} = described(e)
 
     %Node{
@@ -417,34 +438,32 @@ defmodule SdmapUml.Structure do
     }
   end
 
-  defp box(%Element{} = class) do
-    a = class.attributes
-    kind = a["kind"]
-
-    members =
-      if kind == "enum" do
-        for f <- fields(class),
-            "enum" in access(f),
-            do: %{name: f["name"], type: nil, visibility: nil, result: false}
-      else
-        for f <- fields(class),
-            access = access(f),
-            "static" not in access and "synthetic" not in access,
-            do: %{
-              name: f["name"],
-              type: Build.simple_type(string(f["generic_type"]) || string(f["type"])),
-              visibility: visibility(access),
-              result: false
-            }
-      end
-
+  defp box(%Element{attributes: a} = e, described) do
     %Node{
-      id: class.id,
-      name: Build.simple_type(class.key),
-      element: class.id,
-      stereotype: stereotype(kind, a),
-      members: members
+      id: e.id,
+      name: Build.simple_type(e.key),
+      element: e.id,
+      stereotype: stereotype(a["kind"], a),
+      members: Enum.flat_map(described, &members/1)
     }
+  end
+
+  defp members(%Element{attributes: %{"kind" => "enum"}} = class) do
+    for f <- fields(class),
+        "enum" in access(f),
+        do: %{name: f["name"], type: nil, visibility: nil, result: false}
+  end
+
+  defp members(class) do
+    for f <- fields(class),
+        access = access(f),
+        "static" not in access and "synthetic" not in access,
+        do: %{
+          name: f["name"],
+          type: Build.simple_type(string(f["generic_type"]) || string(f["type"])),
+          visibility: visibility(access),
+          result: false
+        }
   end
 
   defp stereotype("record", _a), do: "record"

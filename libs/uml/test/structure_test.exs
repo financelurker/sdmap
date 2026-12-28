@@ -261,6 +261,46 @@ defmodule SdmapUml.StructureTest do
     assert edges.([pet, holder]) == []
   end
 
+  test "a bean's box has its name and the fields and references of the classes it represents" do
+    # A repository is an interface and what implements it.
+    api = class("x.Carts", "interface", [])
+    impl = class("x.CartsImpl", "class", [field("source", "x.Source"), field("size", "int")])
+    source = class("x.Source", "class", [])
+    page = class("x.Page", "class", [field("template", "java.lang.String")])
+
+    bean = %{class("x.Carts", "component", []) | id: "bean carts", type: "component"}
+    view = %{class("x.Page", "component", []) | id: "bean page", type: "template"}
+
+    links = [
+      Link.new("represents", bean.id, impl.id),
+      Link.new("represents", bean.id, api.id),
+      Link.new("represents", view.id, "file page")
+    ]
+
+    file = %{page | id: "file page", type: "resource_file"}
+    use = class("x.Use", "class", [field("carts", "x.Carts")])
+    elements = [api, impl, source, bean, view, file, use]
+    resolve = Structure.resolver(elements, links)
+    s = Structure.of(use, resolve)
+
+    assert Enum.map(s.nodes, &{&1.id, &1.name, Enum.map(&1.members, fn m -> m.name end)}) == [
+             {use.id, "Use", ["carts"]},
+             {bean.id, "Carts", ["source", "size"]},
+             {source.id, "Source", []}
+           ]
+
+    assert Enum.map(s.edges, &{&1.from, &1.role, &1.to}) == [
+             {use.id, "carts", bean.id},
+             {bean.id, "source", source.id}
+           ]
+
+    assert Mermaid.structure(s) =~ "-source : Source"
+
+    # From the bean itself; what stands for no class has no structure.
+    assert %{root: "bean carts", nodes: [_, _]} = Structure.of(bean, resolve)
+    assert Structure.of(view, resolve) == nil
+  end
+
   test "a class that a gRPC data type represents is shown as the message" do
     order = class("x.Order", "class", [field("bitField0_", "int")])
     line = class("x.Order$Line", "class", [])
