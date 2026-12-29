@@ -248,8 +248,30 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     others =
       for {name, _} <- maps, name != "across-shop", into: %{}, do: {name, "../#{name}/uml/"}
 
-    across = SdmapSpec.CanonicalJson.encode!(%{"maps" => others, "to" => to})
+    across = SdmapSpec.CanonicalJson.encode!(%{"from" => %{}, "maps" => others, "to" => to})
     File.write!(Path.join(dir, "across-shop.across.js"), "SDMAP_ACROSS(#{across});\n")
+
+    # And beside each other map: for each contract it offers, the
+    # contract of the shop that it is met from.
+    {shop, _} = maps["across-shop"]
+    names = Map.new(shop, &{&1.id, &1.name})
+
+    for {other, contracts} <- offers, other != "across-shop" do
+      from =
+        for {id, [n, []]} <- offers["across-shop"],
+            [there, [_ | _]] <- [contracts[id]],
+            into: %{},
+            do: {"#{other}:#{there}", [["across-shop", n, names[id], false]]}
+
+      back =
+        SdmapSpec.CanonicalJson.encode!(%{
+          "from" => from,
+          "maps" => %{"across-shop" => "../across-shop/uml/"},
+          "to" => %{}
+        })
+
+      File.write!(Path.join(dir, other <> ".across.js"), "SDMAP_ACROSS(#{back});\n")
+    end
   end
 
   test "writes a large map", %{dir: dir} do
@@ -296,7 +318,7 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     end
 
     # What `sdmap` writes beside a web map whose flows go on in no other.
-    File.write!(dir <> ".across.js", ~s|SDMAP_ACROSS({"maps":{},"to":{}});\n|)
+    File.write!(dir <> ".across.js", ~s|SDMAP_ACROSS({"from":{},"maps":{},"to":{}});\n|)
   end
 
   # The golden files of the plugins, with their enrichments applied

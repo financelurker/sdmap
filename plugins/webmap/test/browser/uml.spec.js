@@ -3099,4 +3099,30 @@ test.describe("across-shop", () => {
     await expect(page.locator("#uml-panel h2")).toHaveText("check()");
     expect(errors).toEqual([]);
   });
+
+  test("names, at a contract, where it goes on in other maps and where it comes from", async ({ page }) => {
+    const errors = await open(page, "across-stock-a");
+    const n = await numberOf(page, "GET /items/{id}", "operation");
+    expect(n).toBeGreaterThanOrEqual(0);
+    await page.goto(page.url().split("#")[0] + "#number=" + n);
+    await page.waitForFunction(() => window.SDMAP_UML && SDMAP_UML.stats().frame > 0);
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("GET /items/{id}");
+    await expect(page.locator("#uml-panel h3", { hasText: "Comes from other maps" })).toHaveCount(1);
+    const from = page.locator("#uml-panel li a.other-map");
+    await expect(from).toHaveText("map across-shop: GET /items/{id}");
+    expect(await from.getAttribute("href")).toMatch(/^\.\.\/across-shop\/uml\/\.\.\/index\.html#number=[0-9]+$/);
+    await shot(page, "across-stock-a", "comes-from");
+
+    // The link opens the shop at its request, which says where it goes on.
+    await from.click();
+    await page.waitForFunction(() => window.SDMAP_UML && SDMAP_UML.stats().frame > 0);
+    await settle(page);
+    await expect(page.locator("#title")).toHaveText("across-shop");
+    await expect(page.locator("#uml-panel h2")).toHaveText("GET /items/{id}");
+    await expect(page.locator("#uml-panel h3", { hasText: "Goes on in other maps" })).toHaveCount(1);
+    await expect(page.locator("#uml-panel li", { hasText: "map across-stock-b: StoreApi.handle()" })).toHaveCount(1);
+    await shot(page, "across-shop", "goes-on");
+    expect(errors).toEqual([]);
+  });
 });

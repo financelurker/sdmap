@@ -335,6 +335,33 @@ defmodule SdmapCliAcrossTest do
 
     assert then["map"] == "payments"
 
+    # A contract names where it meets contracts of other maps, both ways.
+    request = "operation:http payments POST /payments/{}"
+    assert {0, shown, ""} = run(["query", "show", request, "--map", "orders"])
+    assert shown =~ ~r/across out +→ map payments: «http» POST \/payments\/\{id\} [0-9a-f]{12}\n/
+
+    assert {0, offered, ""} = run(["query", "show", "POST /payments/{id}", "--map", "payments"])
+    assert offered =~ ~r/across in +← map orders: «http» POST \/payments\/\{id\} [0-9a-f]{12}\n/
+
+    assert {0, links, ""} =
+             run([
+               "query",
+               "links",
+               "POST /payments/{id}",
+               "--map",
+               "payments",
+               "--direction",
+               "in"
+             ])
+
+    assert links =~ ~r/1 +in +meets +← map orders +«http» POST \/payments\/\{id\}/
+
+    assert {0, json, ""} =
+             run(["query", "show", request, "--map", "orders", "--format", "json"])
+
+    assert %{"results" => [%{"across" => %{"out" => [out], "in" => []}}]} = JSON.decode!(json)
+    assert %{"map" => "payments", "certain" => true, "basis" => "service"} = out
+
     assert {0, chain, ""} = run(["query", "chain", "POST /orders/{id}/pay", "--map", "orders"])
     golden("chain-orders.txt", chain)
 
@@ -383,12 +410,14 @@ defmodule SdmapCliAcrossTest do
     end
 
     # The web maps of the maps meet where their flows go on; warehouse's
-    # flows go on in no other map.
+    # flows go on in no other map, but payments' request comes to it.
     data = Path.join(dir, "home/.local/share/sdmap")
     golden("orders-webmap.across.txt", File.read!(Path.join(data, "orders/webmap.across.js")))
 
-    assert File.read!(Path.join(data, "warehouse/webmap.across.js")) ==
-             ~s|SDMAP_ACROSS({"maps":{},"to":{}});\n|
+    golden(
+      "warehouse-webmap.across.txt",
+      File.read!(Path.join(data, "warehouse/webmap.across.js"))
+    )
 
     # The same answer twice, whatever was paired before.
     File.rm!(Path.join(dir, "home/.cache/sdmap/across.bin"))

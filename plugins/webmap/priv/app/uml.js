@@ -293,9 +293,10 @@
   // map is read once the flow enters it (loadAcross).
   window.SDMAP_ACROSS = function (d) {
     var m = scriptMap(), from = m ? folderOf(m) : "";
-    across = across || { maps: {}, to: {} };
+    across = across || { maps: {}, to: {}, from: {} };
     Object.keys(d.maps).forEach(function (x) { if (x !== data.name && !across.maps[x]) across.maps[x] = from + d.maps[x]; });
     Object.keys(d.to).forEach(function (k) { across.to[k] = d.to[k]; });
+    Object.keys(d.from || {}).forEach(function (k) { across.from[k] = d.from[k]; });
     Object.keys(activities).forEach(function (h) { markCross(h, activities[h]); });
     activityLayouts = {};
     activityLayoutCount = 0;
@@ -6199,6 +6200,31 @@
     writeHash();
   }
 
+  // Where a contract of this map meets contracts of other maps: where the
+  // flow goes on, and where it comes from, each with a link into that
+  // map's web map.
+  function acrossSection(n) {
+    if (!across || !has(n)) return "";
+    var key = data.name + ":" + n;
+    // Each as [map, number there, name, possible].
+    var section = function (title, items) {
+      if (!items.length) return "";
+      return lists.list({
+        title: title, items: items,
+        text: function (i) { return "map " + i[0] + ": " + i[2] + (i[3] ? " (possible)" : ""); },
+        html: function (i) {
+          var text = escapeHtml("map " + i[0] + ": " + i[2]);
+          var link = has(i[1]) && across.maps[i[0]]
+            ? '<a class="other-map" href="' + escapeHtml(across.maps[i[0]] + "../index.html#number=" + i[1]) + '">' + text + "</a>"
+            : text;
+          return link + (i[3] ? ' <span class="type">possible</span>' : "");
+        }
+      });
+    };
+    var to = (across.to[key] || []).map(function (t) { return [t[0], t[1], t[4], t[5]]; });
+    return section("Goes on in other maps", to) + section("Comes from other maps", across.from[key] || []);
+  }
+
   // An element of another map: the name its node shows, the map, and a
   // link to it in that map's web map, which tells the rest.
   function otherPanel() {
@@ -6269,6 +6295,7 @@
       html += sameData(e);
       html += linkList("Links out", e.links, "out");
       html += linkList("Links in", e.links, "in");
+      html += acrossSection(selected.element);
     }
 
     html += relationList("Uses", true) + relationList("Used by", false);

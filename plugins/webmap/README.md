@@ -254,7 +254,8 @@ its tables with their columns, types and primary keys.
   `(possible)` marks contracts that only may meet. The title of the page
   names the way: `orders › pay() › payments › Api.pay(…)`. A click on
   code of another map names it and its map in the panel, with a link that
-  opens that map's web map at it. Each map's files stay its own: the
+  opens that map's web map at it. The panel of a contract lists where it
+  goes on in other maps and where it comes from, each with such a link. Each map's files stay its own: the
   page loads the other map's files from its folder.
 - **Dispatched calls:** a call of an interface method, or of one that
   other methods override, is a decision with a branch per implementation

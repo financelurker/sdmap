@@ -162,7 +162,7 @@ defmodule SdmapCliTest do
     assert File.exists?(Path.join(dir, "sdmap/map/index.html"))
     # Beside the web map, what links it to other maps: none, by --config.
     assert File.read!(Path.join(dir, "sdmap/map.across.js")) ==
-             ~s|SDMAP_ACROSS({"maps":{},"to":{}});\n|
+             ~s|SDMAP_ACROSS({"from":{},"maps":{},"to":{}});\n|
 
     assert File.read!(Path.join(dir, "sdmap/mermaid/README.md")) =~ "```mermaid\n"
 

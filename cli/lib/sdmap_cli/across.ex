@@ -22,6 +22,19 @@ defmodule SdmapCli.Across do
   """
   @spec pairs([module()]) :: Across.pairs() | nil
   def pairs(plugins) do
+    case both(plugins) do
+      {pairs, _back} -> pairs
+      nil -> nil
+    end
+  end
+
+  @doc """
+  The pairs of the user's maps as `pairs/1` gives them, and with them
+  where each offered contract is met from (`SdmapCore.Across.back/1`),
+  kept in the same file.
+  """
+  @spec both([module()]) :: {Across.pairs(), Across.back()} | nil
+  def both(plugins) do
     with {:ok, path} <- file(),
          {:ok, [_ | _] = targets} <- SdmapCli.Project.all() do
       plugins = Plugins.new(plugins)
@@ -39,10 +52,11 @@ defmodule SdmapCli.Across do
         # Without built maps, nothing is kept.
         maps == [] ->
           _ = File.rm(path)
-          %{}
+          {%{}, %{}}
 
-        match?({:ok, _}, cached = Across.read(path, key)) ->
-          elem(cached, 1)
+        match?({:ok, _, _}, cached = Across.read(path, key)) ->
+          {_, pairs, back} = cached
+          {pairs, back}
 
         true ->
           found(path, key, maps)
@@ -61,7 +75,7 @@ defmodule SdmapCli.Across do
   @spec ensure([module()]) :: :ok
   def ensure(plugins) do
     with {:ok, targets} <- SdmapCli.Project.all() do
-      pairs = pairs(plugins) || %{}
+      {pairs, back} = both(plugins) || {%{}, %{}}
 
       webmaps = for {name, config_path} <- targets, dir <- webmaps(config_path), do: {name, dir}
 
@@ -73,7 +87,10 @@ defmodule SdmapCli.Across do
             do: {name, {dir, contracts}}
 
       to = to(pairs, contracts)
-      for {name, dir} <- webmaps, do: write_web(web_file(dir), web(name, to, contracts))
+      from = from(back, contracts)
+
+      for {name, dir} <- webmaps,
+          do: write_web(web_file(dir), web(name, {to, from}, contracts))
     end
 
     :ok
@@ -88,27 +105,35 @@ defmodule SdmapCli.Across do
   `map:number`, where it goes on: `[map, number, file, key, label,
   possible]` for each code that offers it there (`file`, `key` and
   `number` `nil` where that map has no web map or the code no activity),
-  sorted; and the folders of the web maps it goes on in, relative to this
-  one's. Both are empty where no flow of the map goes on in another. The
+  sorted; `from`, for each contract that this map offers and code of
+  other maps leaves through, by `map:number`, where it comes from: `[map,
+  number, label, possible]` for each contract there (`number` `nil` where
+  that map has no web map), sorted; and the folders of the web maps it
+  goes on in or comes from, relative to this one's. All are empty where no
+  flow of the map goes on in another or comes from one. The
   page reads it from beside its folder, as `<folder>.across.js`, which no
   output of the map holds, so that each map's outputs stay its own; where
   a flow goes on in another map, the page reads that map's file too, so
   that each file holds only its own map's contracts.
   """
-  @spec web(String.t(), %{String.t() => map()}, %{String.t() => {Path.t(), map()}}) ::
-          iodata() | nil
-  def web(name, to, contracts) do
+  @spec web(
+          String.t(),
+          {%{String.t() => map()}, %{String.t() => map()}},
+          %{String.t() => {Path.t(), map()}}
+        ) :: iodata() | nil
+  def web(name, {to, from}, contracts) do
     with {dir, _own} <- contracts[name] do
       own = Map.get(to, name, %{})
-      across(others(name, dir, own, contracts), own)
+      met = Map.get(from, name, %{})
+      across(others(name, dir, Map.values(own) ++ Map.values(met), contracts), own, met)
     end
   end
 
   # The folders of the other web maps that the flows of map `name` go on
-  # in, relative to this one's.
-  defp others(name, dir, own, contracts) do
-    for {_key, offers} <- own,
-        [other | _] <- offers,
+  # in or come from, relative to this one's.
+  defp others(name, dir, lists, contracts) do
+    for entries <- lists,
+        [other | _] <- entries,
         other != name,
         {other_dir, _} <- [contracts[other]],
         into: %{},
@@ -125,7 +150,7 @@ defmodule SdmapCli.Across do
     for dir <- webmaps(config_path),
         File.dir?(dir),
         not File.exists?(web_file(dir)),
-        do: write_web(web_file(dir), across(%{}, %{}))
+        do: write_web(web_file(dir), across(%{}, %{}, %{}))
 
     :ok
   end
@@ -147,8 +172,37 @@ defmodule SdmapCli.Across do
     end
   end
 
-  defp across(maps, to),
-    do: ["SDMAP_ACROSS(", CanonicalJson.encode!(%{"maps" => maps, "to" => to}), ");\n"]
+  defp across(maps, to, from),
+    do: [
+      "SDMAP_ACROSS(",
+      CanonicalJson.encode!(%{"maps" => maps, "to" => to, "from" => from}),
+      ");\n"
+    ]
+
+  # Where the contracts that each map offers are met from, by map, then by
+  # `map:number`.
+  defp from(back, contracts) do
+    for {{map, id}, met} <- back,
+        {_dir, offered} <- [contracts[map]],
+        [n, _offers] <- [offered[id]],
+        reduce: %{} do
+      acc ->
+        entries = met |> Enum.map(&caller(&1, contracts)) |> Enum.sort()
+        Map.update(acc, map, %{"#{map}:#{n}" => entries}, &Map.put(&1, "#{map}:#{n}", entries))
+    end
+  end
+
+  # A contract of another map that code leaves through, by its number
+  # there if that map has a web map.
+  defp caller(met, contracts) do
+    n =
+      case contracts[met.map] do
+        {_dir, offered} -> with [n, _] <- offered[met.id], do: n
+        nil -> nil
+      end
+
+    [met.map, n, met.name, not met.certain]
+  end
 
   # Where the contracts that leave each map go on, by map, then by
   # `map:number`.
@@ -201,7 +255,7 @@ defmodule SdmapCli.Across do
       )
 
     _ = Across.write(path, key, pairs)
-    pairs
+    {pairs, Across.back(pairs)}
   end
 
   defp file do

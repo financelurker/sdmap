@@ -37,7 +37,7 @@ defmodule SdmapCore.Across do
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.{Contract, Id}
 
-  @format 1
+  @format 2
 
   @concepts ["call", "message"]
 
@@ -63,9 +63,28 @@ defmodule SdmapCore.Across do
   @typedoc """
   Where a contract that code leaves through goes on in another map: that
   map, the contract element there with its name and technology, whether
-  they meet for certain, and why.
+  they meet for certain, and why; and the name of the contract it leaves
+  through (`from_name`).
   """
   @type onward :: %{
+          map: String.t(),
+          id: String.t(),
+          name: String.t(),
+          technology: String.t(),
+          certain: boolean(),
+          basis: String.t(),
+          from_name: String.t()
+        }
+
+  @typedoc "The contracts of each map that meet contracts of others, by place."
+  @type pairs :: %{place() => [onward()]}
+
+  @typedoc """
+  Where a contract that a map offers is met from other maps: that map, the
+  contract element there that code leaves through, with its name and
+  technology, whether they meet for certain, and why.
+  """
+  @type met :: %{
           map: String.t(),
           id: String.t(),
           name: String.t(),
@@ -74,8 +93,8 @@ defmodule SdmapCore.Across do
           basis: String.t()
         }
 
-  @typedoc "The contracts of each map that meet contracts of others, by place."
-  @type pairs :: %{place() => [onward()]}
+  @typedoc "The contracts of each map that others meet, by place: `pairs` the other way."
+  @type back :: %{place() => [met()]}
 
   @doc """
   The contracts among `elements` that code of the map leaves through or is
@@ -126,6 +145,7 @@ defmodule SdmapCore.Across do
           do: Map.merge(c, %{map: map, names: names(c, services)})
 
     offered = for e <- entries, e.side == :in, into: %{}, do: {{e.map, e.id}, e}
+    leaving = for e <- entries, e.side == :out, into: %{}, do: {{e.map, e.id}, e.name}
 
     (named(entries) ++ unnamed(entries))
     |> Enum.group_by(fn {from, to, _certain, _basis} -> {from, to} end)
@@ -140,11 +160,34 @@ defmodule SdmapCore.Across do
          name: name,
          technology: technology,
          certain: certain,
-         basis: basis
+         basis: basis,
+         from_name: leaving[from]
        }}
     end)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {from, onward} -> {from, Enum.sort_by(onward, &{&1.map, &1.id})} end)
+  end
+
+  @doc """
+  `pairs` the other way: for each contract that a map offers and others
+  meet, where they leave from, each list sorted by map and id. Linear in
+  the number of pairs.
+  """
+  @spec back(pairs()) :: back()
+  def back(pairs) do
+    for {{map, id}, onward} <- pairs, o <- onward do
+      {{o.map, o.id},
+       %{
+         map: map,
+         id: id,
+         name: o.from_name,
+         technology: o.technology,
+         certain: o.certain,
+         basis: o.basis
+       }}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {place, met} -> {place, Enum.sort_by(met, &{&1.map, &1.id})} end)
   end
 
   # The namespaces a contract counts under across maps: those of a contract
@@ -245,11 +288,14 @@ defmodule SdmapCore.Across do
     })
   end
 
-  @doc "Writes `pairs` with their `key` to `path`, through a temporary file."
+  @doc """
+  Writes `pairs` with their `key` to `path`, through a temporary file, and
+  with them `back/1` of them, so that a question about either reads it.
+  """
   @spec write(Path.t(), Id.t(), pairs()) :: :ok | {:error, File.posix()}
   def write(path, key, pairs) do
     tmp = "#{path}.#{System.unique_integer([:positive])}.tmp"
-    data = :erlang.term_to_binary({@format, key, pairs}, [:deterministic])
+    data = :erlang.term_to_binary({@format, key, pairs, back(pairs)}, [:deterministic])
 
     with :ok <- File.mkdir_p(Path.dirname(path)),
          :ok <- File.write(tmp, data),
@@ -263,14 +309,14 @@ defmodule SdmapCore.Across do
   end
 
   @doc """
-  The pairs in `path` if they were found under `key`, else `:miss`; a file
-  that cannot be read is a miss too.
+  The pairs in `path` and their `back/1`, if they were found under `key`,
+  else `:miss`; a file that cannot be read is a miss too.
   """
-  @spec read(Path.t(), Id.t()) :: {:ok, pairs()} | :miss
+  @spec read(Path.t(), Id.t()) :: {:ok, pairs(), back()} | :miss
   def read(path, key) do
     with {:ok, data} <- File.read(path),
-         {@format, ^key, pairs} when is_map(pairs) <- safe_term(data) do
-      {:ok, pairs}
+         {@format, ^key, pairs, back} when is_map(pairs) and is_map(back) <- safe_term(data) do
+      {:ok, pairs, back}
     else
       _ -> :miss
     end
