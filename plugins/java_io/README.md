@@ -19,6 +19,7 @@ applications.
 |---|---|---|
 | `SdmapJavaIo.Analyzer` | analyzer `java_io` (requires `jar`) | Links methods to the files and folders they read and write |
 | `SdmapJavaIo.Jdbc` | analyzer `java_jdbc` (requires `jar`) | Links methods to the tables that they read and write through plain JDBC, see [JDBC](#jdbc) |
+| `SdmapJavaIo.External` | analyzer `java_external` (requires `jar`) | Names the calls of libraries whose effects are not known, see [Other libraries](#other-libraries) |
 | `SdmapJavaIo.Cli` | analyzer `java_cli` (requires `jar`) | Finds the commands of command line programs and their options, see [Command lines](#command-lines) |
 
 `java_io` applies to an artifact with a method that calls one of these:
@@ -83,6 +84,28 @@ method that prepares or executes a `Statement` or `PreparedStatement` of
 
 A statement that is prepared but neither executed nor given away, and SQL without
 a table, such as `SET SCHEMA`, give nothing.
+
+## Other libraries
+
+The analyzer `java_external` (`SdmapJavaIo.External`) runs after every analyzer
+that finds what code reads, writes, requests or publishes. At each method it
+names the calls whose effects none of them knows, as the entry `external_call`
+of its `diagnostics`:
+
+    lines 254, 259: calls `AmazonS3.doesBucketExistV2`, `AmazonS3.createBucket`
+    (com.amazonaws.services.s3); the effects are not known
+
+One text names all calls of a class of the library in the method. The entry is a
+fact about the code, so a build does not report it as a warning.
+
+It leaves out ([`SdmapJavaArchive.Outside`](../../libs/java_archive/)):
+
+- libraries that work on values in memory, such as Jackson or Commons Lang, and logging;
+- the technologies that analyzers read, such as JPA, Kafka or Spring Data, also
+  where they find nothing;
+- calls that only create or close an object, read or set a property, or build up a value;
+- the JDK, except calls known to leave the program: `Socket`, `URL`,
+  `HttpURLConnection`, `HttpClient`, `ProcessBuilder`, JNDI, RMI, and `ImageIO` with a file.
 
 ## Command lines
 

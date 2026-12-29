@@ -24,19 +24,12 @@ defmodule SdmapJavaArchive.Implied do
   A `toString` that only joins texts would tell nothing.
   """
 
-  alias SdmapJavaArchive.{Descriptor, Exceptions, Hierarchy}
+  alias SdmapJavaArchive.{Descriptor, Exceptions, Hierarchy, Outside}
 
   @max_depth 5
 
-  # Code outside the source whose calls have no effect outside the program:
-  # what works on values in memory, and logging.
-  @quiet_packages ~w(java.lang. java.util. java.time. java.math. java.text. java.nio. java.io.
-                     java.security. java.beans. java.awt. javax.swing. javax.management.ObjectName
-                     org.slf4j. org.apache.logging. org.apache.log4j. org.apache.commons.logging.
-                     org.apache.juli. org.jboss.logging. org.apache.commons.lang
-                     com.google.common.base. com.google.common.collect.
-                     com.google.protobuf. org.springframework.util.
-                     org.springframework.core.style. kotlin.)
+  # Code outside the source whose calls have no effect outside the program.
+  @quiet_packages Outside.quiet_packages()
   @effects ~w(java.lang.Process java.lang.Runtime#exec java.lang.Runtime#addShutdownHook
               java.lang.Runtime#load java.lang.System#load java.lang.System#exit
               java.lang.Thread#start java.lang.ref.Cleaner java.nio.channels. java.nio.file.Files#
