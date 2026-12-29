@@ -105,6 +105,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The texts of conditions and returns name the arguments of a call
+  (`File.read(arg1)` instead of `File.read(…)`).
 - Control flows write string constants as Erlang and Elixir write them
   and name more conditions (see `sdmap_beam`); a return keeps the `text`
   that `SdmapBeam.ControlFlow` gives a computed value

@@ -39,6 +39,32 @@ defmodule SdmapSpec.ConfigValue do
     Enum.any?(@secret_words, &String.contains?(last, &1))
   end
 
+  @doc """
+  The texts of the values that a call in code is given, in order, without
+  the strings that may be secrets: `"…"` for each of them where another
+  value is named like a secret key.
+
+      iex> SdmapSpec.ConfigValue.hide_secrets(["user.password", ~S("open")])
+      ["user.password", ~S("…")]
+      iex> SdmapSpec.ConfigValue.hide_secrets(["user.name", ~S("open")])
+      ["user.name", ~S("open")]
+  """
+  @spec hide_secrets([String.t()]) :: [String.t()]
+  def hide_secrets(texts) do
+    {strings, others} = Enum.split_with(texts, &String.starts_with?(&1, ["\"", "<<\"", "~c\""]))
+
+    if strings != [] and Enum.any?(others, &names_secret?/1),
+      do: Enum.map(texts, &if(&1 in strings, do: ~S("…"), else: &1)),
+      else: texts
+  end
+
+  # Whether a name outside of the strings in the text is one of a secret.
+  defp names_secret?(text) do
+    ~r/"(?:\\.|[^"\\])*"|[\w$]+/u
+    |> Regex.scan(text)
+    |> Enum.any?(fn [name] -> not String.starts_with?(name, "\"") and secret_key?(name) end)
+  end
+
   @typedoc "What may be derived from a URL: never its user info, query or fragment."
   @type url :: %{
           scheme: String.t(),

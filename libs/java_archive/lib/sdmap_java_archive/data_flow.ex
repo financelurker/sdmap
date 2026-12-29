@@ -73,6 +73,7 @@ defmodule SdmapJavaArchive.DataFlow do
             }
           | %{object: value()}
           | %{tests: [value()]}
+          | %{loaded: value()}
 
   @typedoc """
   The blocks of a method: for each, the pcs of its instructions and the
@@ -87,14 +88,25 @@ defmodule SdmapJavaArchive.DataFlow do
   value returns, a store to a field stores and a jump tests under its pc,
   as the object whose field is read or stored to. `code` maps each pc to its
   instruction, `handlers` start blocks whose stack holds an exception, and
-  `descriptor` and `static?` give the parameters' slots.
+  `descriptor` and `static?` give the parameters' slots. The loads of a
+  variable at the pcs `loads` get the value they push.
   """
-  @spec uses([block()], map(), MapSet.t(), String.t(), boolean()) :: %{non_neg_integer() => use()}
-  def uses([], _code, _handlers, _descriptor, _static?), do: %{}
+  @spec uses([block()], map(), MapSet.t(), String.t(), boolean(), MapSet.t()) ::
+          %{non_neg_integer() => use()}
+  def uses(blocks, code, handlers, descriptor, static?, loads \\ MapSet.new())
+  def uses([], _code, _handlers, _descriptor, _static?, _loads), do: %{}
 
-  def uses(blocks, code, handlers, descriptor, static?) do
+  def uses(blocks, code, handlers, descriptor, static?, loads) do
     blocks = List.to_tuple(blocks)
-    entry = %{locals: parameters(descriptor, static?), stack: [], arrays?: true, reads?: false}
+
+    entry = %{
+      locals: parameters(descriptor, static?),
+      stack: [],
+      arrays?: true,
+      reads?: false,
+      loads: loads
+    }
+
     uses = uses(blocks, code, handlers, entry)
 
     # An array in a variable that other code may change is unknown.
@@ -224,7 +236,10 @@ defmodule SdmapJavaArchive.DataFlow do
     end)
   end
 
-  defp step({:load, slot}, _pc, s, u), do: {push(s, Map.get(s.locals, slot, :unknown)), u}
+  defp step({:load, slot}, pc, s, u) do
+    v = Map.get(s.locals, slot, :unknown)
+    {push(s, v), if(pc in s.loads, do: Map.put(u, pc, %{loaded: given(v)}), else: u)}
+  end
 
   # An array that a variable keeps still tells its elements, as long as
   # nothing else gets or changes it (`:changed`).

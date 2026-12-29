@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An interceptor that a framework provides may be for one type (`aspect.of`),
   such as the validation of the objects of a class, and code may intercept it: that
   runs where the interceptor does. The attribute is optional.
+- `SdmapSpec.ConfigValue.hide_secrets/1` leaves out the strings that a call in
+  code gets together with a value named like a secret key.
 - A `requests`, `publishes`, `reads`, `writes` or `reads_resource` link has
   `choices` where a call takes one of several texts, such as
   `db.update(paid ? a : b)`, and only some of them lead to it. The attribute is
@@ -101,6 +103,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A `condition` and the `over` of a loop write a call with its object and
+  arguments (`order.getCustomer().isActive()`, `MapServer.status(arg1)`), and
+  a field with its object, instead of `isActive()` and `status(…)`. `…` stands
+  for a value that the code does not tell, and code compiled without the names
+  of variables has what they hold (`arg1`). The format does not change.
 - The `name` of a table has its schema in front if the map has another table of
   the same name.
 - An interface that a component represents is a class that can have objects

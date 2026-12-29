@@ -167,6 +167,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Conditions name the object and the arguments of a call
+  (`StringUtils.isBlank(name)` instead of `isBlank(…)`), also in classes compiled
+  without the names of variables (`arg1 == null`).
 - An analysis spends less time on freeing memory: the memory for the classes is
   set aside for the size of the JAR. H2 takes about 15 % less time, and the
   result does not change.

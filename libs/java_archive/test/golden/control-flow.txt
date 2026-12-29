@@ -66,7 +66,7 @@ constants truncated=false
   2 call arguments=Owner.class,_ from=…,p1 line=173 method=io.sdmap.flow.Flows#pick(Ljava/lang/Object;I)V on=this this=true
   3 call arguments="constant" from="constant" line=174 method=io.sdmap.flow.Flows#log(Ljava/lang/String;)V on=this this=true
   4 call from=p0 lambda=true line=175 method=io.sdmap.flow.Flows#lambda$constants$1(Ljava/util/List;)Ljava/util/List;
-  5 call arguments=Owner.class,_ from=…,#4 line=175 method=io.sdmap.flow.Flows#with(Ljava/lang/Class;Ljava/util/function/Supplier;)V on=this
+  5 call arguments=Owner.class,_ from=…,#4 line=175 method=io.sdmap.flow.Flows#with(Ljava/lang/Class;Ljava/util/function/Supplier;)V on=this this=true
   6 call arguments=1,2 from=1,2 line=176 method=java.util.List#subList(II)Ljava/util/List; on=p0 standard_library=true
   7 return line=176 value=#6
   8 final
@@ -100,7 +100,7 @@ count truncated=false
 counted truncated=false
   0 initial
   1 call arguments="secret-status" from="secret-status" line=163 method=io.sdmap.flow.Owner#count(Ljava/lang/String;)I on=p0
-  2 decision condition=count(…) > 0 line=163
+  2 decision condition=owner.count("secret-status") > 0 line=163
   3 call arguments="counted" from="counted" line=164 method=io.sdmap.flow.Flows#log(Ljava/lang/String;)V on=this this=true
   4 return line=165 value=1
   5 return line=167 value=0
@@ -129,7 +129,7 @@ find truncated=false
 greet truncated=false
   0 initial
   1 call line=31 method=io.sdmap.flow.Owner#isNew()Z on=p0
-  2 decision condition=isNew() line=31
+  2 decision condition=owner.isNew() line=31
   3 return line=32 value="welcome"
   4 return line=34 value="hello"
   5 final

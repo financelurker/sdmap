@@ -97,12 +97,12 @@ defmodule SdmapJavaArchive.ControlFlowTest do
     decision = fn name -> Enum.find(flows[name]["nodes"], &(&1["kind"] == "decision")) end
 
     assert decision.("find")["condition"] == "owner == null"
-    assert decision.("greet")["condition"] == "isNew()"
+    assert decision.("greet")["condition"] == "owner.isNew()"
     assert decision.("count")["condition"] == "i < limit"
     assert decision.("check")["condition"] == "value instanceof Owner"
     assert decision.("kind")["condition"] == "code"
     assert decision.("computed")["condition"] == "((a * b) + 3) % 7 == 0"
-    assert decision.("counted")["condition"] == "count(…) > 0"
+    assert decision.("counted")["condition"] == ~S|owner.count("secret-status") > 0|
     # A text appears as Java writes it.
     count = Enum.find(flows["counted"]["nodes"], &((&1["method"] || "") =~ "#count("))
     assert count["arguments"] == [~S("secret-status")]
@@ -210,7 +210,11 @@ defmodule SdmapJavaArchive.ControlFlowTest do
     assert loops.("each") == [%{"element" => owner, "variable" => "owner", "over" => "list"}]
 
     assert loops.("nested") == [
-             %{"element" => "java.util.Map$Entry", "variable" => "entry", "over" => "entrySet()"},
+             %{
+               "element" => "java.util.Map$Entry",
+               "variable" => "entry",
+               "over" => "byName.entrySet()"
+             },
              %{"element" => owner, "variable" => "other", "over" => "owners"}
            ]
 

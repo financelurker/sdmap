@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An activity diagram shows the condition of a decision whole, a long one on two
+  lines. Before, it was cut after 36 characters. Conditions and guards no longer
+  cover a step, what stands beside one or each other.
 - The panel lists all effects of a step or a method in an activity diagram, with
   the filter, once the step or its `+ 3 more` is selected. Before, those after
   the sixth were nowhere, only their number.

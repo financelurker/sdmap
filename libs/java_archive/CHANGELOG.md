@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Conditions of the control flow name the object and the arguments of a call
+  (`order.getCustomer().isActive()`, `StringUtils.isBlank(name)` instead of
+  `isActive()`, `isBlank(…)`), the object of a field, references to methods and
+  new objects. In a class compiled without the names of variables, a parameter
+  is `arg1`, and another variable is the constant or the result of a call that
+  it surely holds; most of its conditions had no text before. What is not known
+  is `…`, and so is a string beside a value named like a secret.
+- `SdmapJavaArchive.DataFlow.uses/6` also gives what loads of variables push.
 - `SdmapJavaArchive.SourceLines` looks up the source line of an instruction in
   a sorted table, instead of a walk through all lines of the method for each
   node. `SdmapJavaArchive.Hierarchy` keeps what classes declare, not their

@@ -2,10 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 package io.sdmap.flow;
 
+import java.util.Objects;
+import java.util.stream.Stream;
+
 /** Conditions of every kind of value, for the texts that name them. */
 class Conditions {
     int[] counts;
     double rate;
+    Conditions other;
 
     Object next() {
         return null;
@@ -95,6 +99,38 @@ class Conditions {
         if (x == true) a();
         if (x != y) a();
         if (x == (y | x)) a();
+    }
+
+    void calls(String s, Owner owner, String password, boolean x) {
+        if (s.startsWith(owner.getName(), other.counts.length)) a();
+        if (Objects.equals(s, String.valueOf(true))) a();
+        if (s.indexOf(next().hashCode(), 'a' + read()) < 0) a();
+        if (password.equals("open")) a();
+        if (Stream.of(owner).anyMatch(Owner::isNew)) a();
+        if (Stream.of(owner).anyMatch(o -> o.isNew())) a();
+        if (new Owner().isNew()) a();
+        if (Objects.equals(s, 1) || (Boolean) next()) a();
+        if (Objects.equals(s, false)) a();
+        if (s.equals(x ? "a" : "b")) a();
+    }
+
+    void stored(Object given, int changed) {
+        Object result = next();
+        int before = read();
+        int[] field = counts;
+        Object of = String.valueOf(rate);
+        Object written = String.valueOf(other);
+        other = null;
+        changed += before;
+        a();
+        if (given == null) a();
+        if (result == null) a();
+        if (before != read()) a();
+        if (field != null) a();
+        if (changed > 3) a();
+        if (of == null) a();
+        if (written == null) a();
+        if (result.equals(given)) a();
     }
 
     void grouped(int i, int j) {
