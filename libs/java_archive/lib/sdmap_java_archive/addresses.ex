@@ -61,7 +61,6 @@ defmodule SdmapJavaArchive.Addresses do
   alias SdmapJavaArchive.Descriptor
 
   @primitives ~w(boolean byte char short int long float double)
-  @max_sites 1_000
 
   @typedoc "A method or field as class, name and descriptor."
   @type member :: {String.t(), String.t(), String.t()}
@@ -189,8 +188,7 @@ defmodule SdmapJavaArchive.Addresses do
 
   @doc """
   The calls of `targets` (class and method name) in a method's
-  instructions, with the values of their arguments, in bytecode order, at
-  most #{@max_sites}.
+  instructions, with the values of their arguments, in bytecode order.
 
   `descriptor` is the method's descriptor and `static?` whether it is
   static, so that its parameters are known.
@@ -200,7 +198,7 @@ defmodule SdmapJavaArchive.Addresses do
   def scan(instructions, targets, descriptor, static?) do
     state = Map.merge(start(descriptor, static?), %{targets: targets, sites: []})
     state = Enum.reduce(instructions, state, &step/2)
-    state.sites |> Enum.reverse() |> Enum.take(@max_sites)
+    Enum.reverse(state.sites)
   end
 
   # The state before the first instruction. This and the functions below

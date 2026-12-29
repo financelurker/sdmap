@@ -1385,6 +1385,31 @@ no fixed order.
 As for the setup, their keys are fixed, so every analyzer arrives at the
 same ids. The interceptors of gRPC are part of its [setup](#setup).
 
+### Diagnostics
+
+What an analyzer cannot recognize must not vanish silently: a method
+whose file access has a path that the code computes would look as if it
+used no file, and an interaction that only a script creates would be
+missing without a trace. An element for which something is not known, or
+where a limit cut the analysis, therefore has the attribute
+`diagnostics`, sorted by `path`, `line`, `column`, `code`, `analyzer`,
+then `detail`. What is about a whole file or artifact is at the element of
+the artifact. A viewer SHOULD name the diagnostics of an element wherever
+it shows the element or what is reached from it.
+
+| Member | Meaning |
+|---|---|
+| `code` | What it is, matching `^[a-z][a-z0-9_]*$`. In a user interface: `malformed_markup`, `script_not_analyzed`, `style_not_analyzed`, `unresolved_address` (an address that cannot be resolved statically), `unknown_dialect_attribute`, `external_resource` (a reference that is not loaded), `runtime_ui` (interface built at run time from data), `limit_exceeded` (a size or depth limit stopped the analysis), `unserved_request` (a request that no code of the map serves, also one whose constant path does not fit the types of the path variables of the only patterns that would serve it, such as `/owners/new` for an `integer` variable; see [UI flow](#ui-flow)), `unresolved_fragment` (a part included from another document, such as a template's fragment, that cannot be resolved statically or that no document of the artifact defines). Any other analyzer uses codes of its own, such as `unresolved_file_path` or `unresolved_sql` |
+| `analyzer` | The analyzer that reports it, or `core` for what the build itself finds in the map |
+| `path`, `line`, `column` | Where, if known: the file within the artifact, and the line in it or in the source file of a method |
+| `detail` | A short constant text, such as the name of the attribute or an expression as written. Secret detection runs on it; a detail it flags is left out |
+
+A diagnostic in a shared area is recorded once, at the area. Diagnostics
+are facts about the input, the same for every build of it; problems of a
+run, such as a failing analyzer, are reported apart from the map. A later
+analyzer may add diagnostics to an element that an earlier one
+found; they are joined with those it has, without repeats.
+
 ### Layers
 
 Layers group elements and links by technical concern, so that a viewer can
@@ -2851,27 +2876,6 @@ if the build has no analyzer of that language (one that SDMap knows and the
 configuration does not exclude), so that a diagnostic never stays behind
 for code that was analyzed, and code that no analyzer reads never goes
 unreported.
-
-### Diagnostics
-
-What an analyzer cannot recognize in a user interface must not vanish
-silently: an interaction that only a script creates would be missing
-without a trace. Screens and areas therefore have the attribute
-`diagnostics`, sorted by `path`, `line`, `column`, `code`, `analyzer`,
-then `detail`:
-
-| Member | Meaning |
-|---|---|
-| `code` | What it is, matching `^[a-z][a-z0-9_]*$`: `malformed_markup`, `script_not_analyzed`, `style_not_analyzed`, `unresolved_address` (an address that cannot be resolved statically), `unknown_dialect_attribute`, `external_resource` (a reference that is not loaded), `runtime_ui` (interface built at run time from data), `limit_exceeded` (a size or depth limit stopped the analysis), `unserved_request` (a request that no code of the map serves, also one whose constant path does not fit the types of the path variables of the only patterns that would serve it, such as `/owners/new` for an `integer` variable; see [UI flow](#ui-flow)), `unresolved_fragment` (a part included from another document, such as a template's fragment, that cannot be resolved statically or that no document of the artifact defines), or another code |
-| `analyzer` | The analyzer that reports it |
-| `path`, `line`, `column` | Where, if known |
-| `detail` | A short constant text, such as the name of the attribute or an expression as written. Secret detection runs on it; a detail it flags is left out |
-
-A diagnostic in a shared area is recorded once, at the area. Diagnostics
-are facts about the input, the same for every build of it; problems of a
-run, such as a failing analyzer, are reported apart from the map. A later
-analyzer may add diagnostics to a screen or area that an earlier one
-found; they are joined with those it has, without repeats.
 
 ### Recognition
 

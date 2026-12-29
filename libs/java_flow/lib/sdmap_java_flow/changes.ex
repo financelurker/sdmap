@@ -31,14 +31,14 @@ defmodule SdmapJavaFlow.Changes do
 
   Each method is read after those that it calls, so the work grows
   with the code. Methods that call each other are read again until nothing
-  new is found, five times at most.
+  new is found, five times at most: `find/3` tells those where that was not enough.
   """
 
   alias SdmapJavaFlow.{Classes, Types}
   alias SdmapReach.{CalleesFirst, EveryWay}
   alias SdmapSdk.{ControlFlow, Element}
 
-  # Values that come from more places than this are not followed.
+  # Of values from more places than this, the classes are not told apart.
   @max_values 10
 
   # Methods that call each other are read this often at most.
@@ -98,8 +98,11 @@ defmodule SdmapJavaFlow.Changes do
   # got at `root` (`{:source, node, class}`, `{:parameter, index}` or `:this`),
   # or one that its field `held` (`{class, field}`) holds.
 
-  @doc "The changes of the objects that sources give, by method key and node."
-  @spec find(Classes.t(), Types.t(), knowledge()) :: [change()]
+  @doc """
+  The changes of the objects that sources give, by method key and node, and the
+  methods calling each other of which some may be missing, sorted by key.
+  """
+  @spec find(Classes.t(), Types.t(), knowledge()) :: {[change()], [Element.t()]}
   def find(java, types, knowledge) do
     methods = for {_, methods} <- java.methods_of, m <- methods, nodes = nodes(m), do: {m, nodes}
     methods = Enum.sort_by(methods, fn {m, _} -> m.id end)
@@ -127,19 +130,30 @@ defmodule SdmapJavaFlow.Changes do
           reduce: %{},
           do: (acc -> Map.update(acc, m.id, [call], &[call | &1]))
 
-    {_ctx, read} =
+    {_ctx, read, open} =
       for {ids, circle?} <- order(methods, targets, ctx.facts),
-          reduce: {ctx, []} do
-        {ctx, read} ->
-          found = read_all(ids, by_id, ctx, ctx, calls, if(circle?, do: @max_rounds, else: 1))
-          {learn(ctx, found, calls), found ++ read}
+          reduce: {ctx, [], []} do
+        {ctx, read, open} ->
+          {found, unsettled} = read_group(ids, by_id, ctx, calls, circle?)
+          {learn(ctx, found, calls), found ++ read, unsettled ++ open}
       end
 
     read = for {method, found, _told} <- read, do: {method, found}
 
-    read
-    |> reported(given(read), knowledge)
-    |> Enum.sort_by(&{&1.method.key, &1.method.id, &1.node})
+    changes =
+      read
+      |> reported(given(read), knowledge)
+      |> Enum.sort_by(&{&1.method.key, &1.method.id, &1.node})
+
+    {changes, Enum.sort_by(open, &{&1.key, &1.id})}
+  end
+
+  # The methods of a group read, and those of them that call each other and were
+  # not read to the end.
+  defp read_group(ids, by_id, ctx, calls, circle?) do
+    rounds = if circle?, do: @max_rounds, else: 1
+    {found, settled?} = read_all(ids, by_id, ctx, ctx, calls, rounds)
+    {found, if(circle? and not settled?, do: Enum.map(found, &elem(&1, 0)), else: [])}
   end
 
   # The changes of what sources give, among all that the methods make.
@@ -243,7 +257,7 @@ defmodule SdmapJavaFlow.Changes do
   defp gives?(%{sources: sources}), do: sources != [] and sources != [:none]
 
   # Reads methods that call each other again, with what was found before,
-  # until they do nothing new.
+  # until they do nothing new; whether that was so.
   defp read_all(ids, by_id, around, ctx, calls, rounds, before \\ nil) do
     found =
       for id <- ids do
@@ -252,8 +266,10 @@ defmodule SdmapJavaFlow.Changes do
         {method, found, told(method, found, around)}
       end
 
-    if rounds == 1 or tolds(found) == before,
-      do: found,
+    settled? = tolds(found) == before
+
+    if rounds == 1 or settled?,
+      do: {found, settled?},
       else: read_all(ids, by_id, learn(ctx, found, calls), ctx, calls, rounds - 1, tolds(found))
   end
 
@@ -312,11 +328,7 @@ defmodule SdmapJavaFlow.Changes do
       known
       | unread: known.unread - 1,
         silent?: known.silent? or told.returns == [],
-        returns:
-          if(told.returns == [] or length(known.returns) > @max_values,
-            do: known.returns,
-            else: [told.returns | known.returns]
-          ),
+        returns: together(told.returns, known.returns),
         changes:
           for(
             {root, type, c} <- told.changes,
@@ -332,6 +344,18 @@ defmodule SdmapJavaFlow.Changes do
           )
     }
   end
+
+  # What the methods return, that of many as one.
+  defp together([], known), do: known
+  defp together(value, known) when length(known) < @max_values, do: [value | known]
+
+  defp together(value, known) do
+    all = for {root, held, _} <- Enum.concat([value | known]), do: {alike(root, 0), held, false}
+    [Enum.uniq(all)]
+  end
+
+  defp alike({:source, node, _class}, at), do: {:source, at || node, nil}
+  defp alike(root, _at), do: root
 
   defp by_type(map, root, type, what),
     do:
@@ -543,9 +567,6 @@ defmodule SdmapJavaFlow.Changes do
 
   defp returned(_node, nil, _i, _ctx, _state), do: []
 
-  defp returned(_node, %{returns: returns}, _i, _ctx, _state) when length(returns) > @max_values,
-    do: []
-
   defp returned(node, known, i, ctx, state) do
     {this, given} = arguments(node, known.only)
 
@@ -620,7 +641,10 @@ defmodule SdmapJavaFlow.Changes do
 
   defp few(value) do
     value = Enum.uniq(value)
-    if length(value) > @max_values, do: [], else: value
+
+    if length(value) > @max_values,
+      do: Enum.uniq(for {root, held, _} <- value, do: {alike(root, nil), held, false}),
+      else: value
   end
 
   defp returns([]), do: []

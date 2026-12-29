@@ -126,7 +126,6 @@ defmodule SdmapJpa.Analyzer do
     "org.eclipse.persistence",
     "org.apache.openjpa"
   ]
-  @max_lineage 16
   @max_embedding 4
   @max_values 32
 
@@ -382,7 +381,7 @@ defmodule SdmapJpa.Analyzer do
             }
           )
         end ++ unit_queries(artifact, mapping),
-      diagnostics: diagnostics ++ orm_diagnostics ++ callbacks.diagnostics
+      diagnostics: diagnostics ++ orm_diagnostics ++ callbacks.diagnostics ++ deep(lineages, ctx)
     }
   end
 
@@ -748,17 +747,31 @@ defmodule SdmapJpa.Analyzer do
   defp has?(class, types),
     do: Enum.any?(List.wrap(class.attributes["annotations"]), &(&1["type"] in types))
 
+  # The entities with fields in more embeddables inside each other than followed.
+  defp deep(lineages, ctx) do
+    for {class, lineage} <- lineages,
+        fields = for(%{deep: true, field: f} <- fields_of(lineage, %{}, ctx), do: f),
+        fields != [] do
+      Diagnostic.warning(
+        :limit_exceeded,
+        "the columns of #{Enum.join(Enum.sort(fields), ", ")} are not known: " <>
+          "more than #{@max_embedding} embeddables inside each other are not followed",
+        %{"element" => class.id}
+      )
+    end
+  end
+
   # The class, then its super classes that are entities or mapped super
   # classes of the artifact, nearest first.
-  defp lineage(class, ctx), do: lineage(class, ctx, [], 0)
+  defp lineage(class, ctx), do: lineage(class, ctx, [])
 
-  defp lineage(class, ctx, acc, depth) do
+  defp lineage(class, ctx, acc) do
     acc = [class | acc]
     parent = ctx.classes[class.attributes["super"]]
 
-    if depth < @max_lineage and parent != nil and parent not in acc and
+    if parent != nil and parent not in acc and
          (entity?(parent) or mapped_superclass?(parent)),
-       do: lineage(parent, ctx, acc, depth + 1),
+       do: lineage(parent, ctx, acc),
        else: Enum.reverse(acc)
   end
 
@@ -1294,7 +1307,9 @@ defmodule SdmapJpa.Analyzer do
       generated: annotation(f["annotations"], "GeneratedValue") != nil,
       version: annotation(f["annotations"], "Version") != nil,
       values: stored_values(f, ctx),
-      target: if(to_one?, do: ctx.entities[target_type(f)])
+      target: if(to_one?, do: ctx.entities[target_type(f)]),
+      deep:
+        ctx.classes[f["type"]] != nil and (embedded?(f) or embeddable?(ctx.classes[f["type"]]))
     }
   end
 

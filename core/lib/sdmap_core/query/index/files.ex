@@ -563,6 +563,18 @@ defmodule SdmapCore.Query.Index.Files do
   defp valid?(:intercepts, value), do: is_boolean(value)
   defp valid?(:containers, value), do: is_map(value)
   defp valid?(:homes, value), do: ids?(value)
+
+  defp valid?(:gaps, value),
+    do:
+      is_list(value) and
+        Enum.all?(
+          value,
+          &match?(
+            {n, id, up} when is_integer(n) and is_binary(id) and (is_binary(up) or is_nil(up)),
+            &1
+          )
+        )
+
   defp valid?({:exposed, _id}, value), do: is_integer(value)
   defp valid?({:shadow, _id}, value), do: is_binary(value)
   defp valid?(:entry_links, value), do: is_list(value) and Enum.all?(value, &link?/1)

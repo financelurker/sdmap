@@ -164,10 +164,18 @@ defmodule SdmapCore.Query.Impact do
   is made at several places stands where the fewest contracts lie
   between (`through`), and there at the first one; `repeated` holds it
   for each other contract right behind which the code makes it too. `cut`
-  is `true` if the search stopped at its bound.
+  is `true` if the search stopped at its bound. `gaps` are the elements
+  among those visited, and the classes of the methods among them, with
+  the attribute `diagnostics`, by key and id: there the map may miss an
+  effect.
   """
   @spec effects([Aspects.tree()], Index.t()) ::
-          %{effects: [effect()], repeated: [repeated()], cut: boolean()}
+          %{
+            effects: [effect()],
+            repeated: [repeated()],
+            gaps: [Element.t()],
+            cut: boolean()
+          }
   def effects(starts, index) do
     access = Map.put(Steps.access(index), :index, index)
     starts = Ways.numbered(starts, index)
@@ -218,7 +226,32 @@ defmodule SdmapCore.Query.Impact do
         {repeated, {places, before}}
       end)
 
-    %{effects: effects, repeated: repeated, cut: all.cut}
+    %{effects: effects, repeated: repeated, gaps: gaps(all, index), cut: all.cut}
+  end
+
+  @doc """
+  The elements that `effects/2` gives as `gaps`, without the effects.
+  """
+  @spec gaps_behind([Aspects.tree()], Index.t()) :: [Element.t()]
+  def gaps_behind(starts, index) do
+    if Index.gaps(index) == [] do
+      []
+    else
+      access = Map.put(Steps.access(index), :index, index)
+      starts |> Ways.numbered(index) |> search(access, true, nil) |> gaps(index)
+    end
+  end
+
+  defp gaps(%{seen: seen}, index) do
+    case Index.gaps(index) do
+      [] ->
+        []
+
+      gaps ->
+        visited = MapSet.new(seen, fn {{_home, n}, _depth} -> n end)
+        ids = for {n, id, _parent} <- gaps, MapSet.member?(visited, n), uniq: true, do: id
+        index |> Index.elements(ids) |> Enum.sort_by(&{&1.key, &1.id})
+    end
   end
 
   defp element(nil, _index), do: nil
@@ -503,6 +536,33 @@ defmodule SdmapCore.Query.Impact do
       ctx = Map.merge(ctx, %{memo: %{}, analyses: %{}, expansions: 0, size: 0, all: false})
       paths(from, access_once(index), depth, ctx)
     end
+  end
+
+  @doc """
+  The elements on paths (`path/4`), and the classes of the methods on them,
+  that have `diagnostics`: what the map does not know there, by key and id.
+  """
+  @spec gaps_on([map()], Index.t()) :: [Element.t()]
+  def gaps_on(paths, index) do
+    on =
+      Enum.flat_map(paths, &(List.wrap(&1[:from]) ++ on_way(List.wrap(&1.handler) ++ &1.items)))
+
+    parents = for %{type: "function", parent: id} <- on, id != nil, do: id
+
+    (on ++ Index.elements(index, Enum.uniq(parents)))
+    |> Enum.uniq_by(& &1.id)
+    |> Enum.filter(&match?(%{attributes: %{"diagnostics" => [_ | _]}}, &1))
+    |> Enum.sort_by(&{&1.key, &1.id})
+  end
+
+  # The elements of the steps of a path, with those inside them.
+  defp on_way(items) do
+    Enum.flat_map(items, fn item ->
+      ways = Map.get(item, :paths, []) ++ Map.get(item, :branches, [])
+      inside = for way <- ways, step <- List.wrap(way[:handler]) ++ way.items, do: step
+      lists = for key <- [:item, :effect, :receivers, :items, :body], do: List.wrap(item[key])
+      List.wrap(item[:element]) ++ on_way(Enum.concat([inside | lists]))
+    end)
   end
 
   # The steps of a method are asked for again where fewer links are left.

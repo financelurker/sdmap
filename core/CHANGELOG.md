@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- What analyzers report about the application stands in the map at the element that
+  it is about (`diagnostics`), such as a method whose file access has a path that
+  only the running code knows. `impact/4` and `path/5` give the elements on the way
+  that have some (`gaps`), `Query.gaps/3` those behind an element, and
+  `Query.gaps_around/3` those that concern one. A text that may hold a secret is
+  left out. Before, only the run printed such warnings.
 - `SdmapCore.Across.back/1`: for each contract a map offers, the contracts
   of other maps that meet it; `across.bin` keeps it beside the pairs
   (format 2, so it is written again).
@@ -53,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `GET /shops/{name}` of another service.
 - `query impact` says "possible" of an effect that is sure only behind a message but
   not where the answer lists it.
+- `impact` names what carries or presents a class however many classes copy or
+  derive from it. Before, it stopped after 1,000.
 - `query chain` and the diagrams no longer say that only intercepting code
   decides whether a call runs: a lambda may also not run because the called
   code has nothing to run it for (`if intercepting or called code lets it run`).

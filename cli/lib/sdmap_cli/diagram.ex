@@ -34,6 +34,8 @@ defmodule SdmapCli.Diagram do
   diagram is the same.
   """
 
+  import SdmapCli.Query.Impact, only: [gap_texts: 2]
+
   alias SdmapCli.Diagram.Abstract
   alias SdmapCore.Query
   alias SdmapCore.Query.{Dispatched, Index, Maps, Steps}
@@ -988,8 +990,8 @@ defmodule SdmapCli.Diagram do
         shown = abstract.owner.(start.id) || start
         steps = across_steps(diagram_opts, start, page.items, opts)
 
-        out =
-          Abstract.mermaid(start, shown, steps, page.total + length(steps) - length(page.items))
+        total = page.total + length(steps) - length(page.items)
+        out = Abstract.mermaid(start, shown, steps, total, gaps(abstract, start))
 
         out =
           if structures? do
@@ -1018,6 +1020,23 @@ defmodule SdmapCli.Diagram do
 
       {:error, {:ambiguous, ref, candidates}} ->
         {2, [], [diagnostics, stale, SdmapCli.Query.ambiguous_text(ref, candidates)]}
+    end
+  end
+
+  # What the analysis could not tell of the code behind the diagram.
+  defp gaps(abstract, start) do
+    for e <- Query.gaps(abstract.elements, abstract.links, start),
+        text <- gap_texts(e, &in_class(&1, abstract.elements)),
+        do: text
+  end
+
+  # A method with its class, as in the answers of `query`.
+  defp in_class(method, elements) do
+    [name | _] = String.split(method.name, "(")
+
+    case Query.resolve(elements, method.parent || "") do
+      {:ok, class} -> class.name <> "." <> name
+      _ -> name
     end
   end
 

@@ -25,8 +25,6 @@ defmodule SdmapJavaArchive.Copies do
   caller to resolve across classes.
   """
 
-  @max_copies 1_000
-
   @typedoc "A method or field as class, name and descriptor."
   @type member :: {String.t(), String.t(), String.t()}
 
@@ -79,7 +77,7 @@ defmodule SdmapJavaArchive.Copies do
 
   @doc """
   The copies in a method's instructions, in the order of their first
-  occurrence, without repeats and at most #{@max_copies}, and the
+  occurrence, without repeats, and the
   parameters it stores in fields of `class` on `this`, sorted.
 
   `class` is the method's class, `descriptor` its descriptor and `static?`
@@ -217,7 +215,7 @@ defmodule SdmapJavaArchive.Copies do
   defp copy(state, from, to, via) do
     entry = %{from: from, to: to, via: via}
 
-    if MapSet.member?(state.seen, entry) or MapSet.size(state.seen) >= @max_copies,
+    if MapSet.member?(state.seen, entry),
       do: state,
       else: %{state | copies: [entry | state.copies], seen: MapSet.put(state.seen, entry)}
   end

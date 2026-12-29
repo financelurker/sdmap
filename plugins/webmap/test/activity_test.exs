@@ -1716,6 +1716,31 @@ defmodule SdmapWebmap.ActivityTest do
     assert effects.by_method == %{remote.id => {[0], [0], []}}
   end
 
+  test "what is not known of a method is the first of its effects, and of those of its callers" do
+    e = env()
+    save = e.by_key["com.x.Repo#save()V"]
+    helper = e.by_key["com.x.Svc#helper()V"]
+    gap = %{"code" => "unresolved_sql", "analyzer" => "x", "line" => 3}
+    helper = put_in(helper.attributes["diagnostics"], [gap, %{gap | "line" => 5}])
+
+    table =
+      Element.new("dataset", "s", "a",
+        name: "a",
+        attributes: %{"contract" => %{"technology" => "sql"}}
+      )
+
+    by_id = Map.merge(e.by_id, %{helper.id => helper, table.id => table})
+
+    links = [
+      SdmapSdk.Link.new("calls", save.id, helper.id),
+      SdmapSdk.Link.new("writes", helper.id, table.id)
+    ]
+
+    effects = Activity.effects(links, by_id, %{})
+    assert elem(effects.all, 0) == {"unresolved sql", "not known", "gap", "out", nil, helper.id}
+    assert effects.by_method == %{helper.id => {[0, 1], [0, 1], []}, save.id => {[], [0, 1], []}}
+  end
+
   # The effects at a call of save(), which publishes to one channel itself and
   # calls helper(), which writes `n` tables.
   defp effects_of_save(n) do

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The warning `limit_exceeded` names the fields of an entity in embeddables nested
+  more than four levels deep, whose columns are not known.
 - `maps` links mark the key of a class, whether it is generated, and its
   version field, and name the text stored for each constant of an enum mapped
   with `@Enumerated(STRING)`, from annotations and XML mapping files.
@@ -149,6 +151,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Super classes of an entity are followed at any depth.
 - An artifact without a JAR in the snapshot, such as a Maven module that
   was not built, no longer makes the analyzer report an unreadable JAR.
 - An entity names its associations that cascade, remove orphans or load

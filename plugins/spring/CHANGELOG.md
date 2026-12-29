@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   JMS channel the class of its messages, from listeners and from sends of
   `KafkaTemplate` and `RabbitTemplate`; lists with `many: true`, and a
   class that an operation takes and returns with `role: both`.
+- The warning `limit_exceeded` names a WAR with more than 100 context files, a class
+  of Spring Data JDBC with objects embedded too deeply, and methods calling each
+  other in which changes of stored objects may be missing.
 - A repository, the `EntityManager` and JPQL use the tables of an entity that
   another JAR of the map has, such as `shop-model.jar` beside `shop-core.jar`.
   Before, such an access had no table. If several other JARs have the entity,
@@ -47,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Properties in the names of queries and projections lead through any number of
+  associations, and base interfaces of repositories, nested projections and
+  cascades are followed at any depth. Before, they ended without a word after three
+  to sixteen levels.
 - What a method reference reads, writes or requests only for a value or an
   element, as in `tags.forEach(em::persist)`, has `runs: possible`.
 - What runs before a handler method of Spring MVC has the `order` in which Spring

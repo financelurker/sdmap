@@ -42,7 +42,6 @@ defmodule SdmapJavaArchive.Hierarchy do
 
   alias SdmapJavaArchive.ClassFile
 
-  @max_depth 64
   @object "java.lang.Object"
 
   # The methods of java.lang.Object that a class may override.
@@ -166,7 +165,7 @@ defmodule SdmapJavaArchive.Hierarchy do
           else: in_interfaces(hierarchy, [class], name, descriptor)
 
       _class ->
-        case in_classes(hierarchy, class, name, descriptor, [], 0) do
+        case in_classes(hierarchy, class, name, descriptor, []) do
           {:ok, found} -> {:ok, found}
           {:not_found, seen} -> in_interfaces(hierarchy, seen, name, descriptor)
         end
@@ -423,7 +422,7 @@ defmodule SdmapJavaArchive.Hierarchy do
       nearest -> Map.put_new(nearest, {method.name, method.descriptor}, type)
     end
     |> Enum.map(fn {{name, descriptor}, type} -> {type, name, descriptor} end)
-    |> Enum.filter(&library_method?(hierarchy, class, bridge(hierarchy, &1), 0))
+    |> Enum.filter(&library_method?(hierarchy, class, bridge(hierarchy, &1)))
     |> Enum.sort()
   end
 
@@ -460,20 +459,27 @@ defmodule SdmapJavaArchive.Hierarchy do
 
   # Whether the method of an object of `class` may override or implement
   # a method of a library type.
-  defp library_method?(_hierarchy, _class, _ref, depth) when depth >= @max_depth, do: false
+  defp library_method?(hierarchy, class, ref), do: library_method?(hierarchy, class, [ref], [])
 
-  defp library_method?(hierarchy, class, {type, _, _} = ref, depth) do
+  defp library_method?(_hierarchy, _class, [], _seen), do: false
+
+  defp library_method?(hierarchy, class, [{type, _, _} = ref | rest], seen) do
     declaring = hierarchy.classes[type]
 
-    case overridden(hierarchy, declaring, hierarchy.methods[ref]) do
-      [] ->
-        library_above?(hierarchy, if(declaring.kind == "interface", do: type, else: class))
+    targets =
+      if ref in seen, do: nil, else: overridden(hierarchy, declaring, hierarchy.methods[ref])
 
-      targets ->
-        Enum.any?(targets, fn target ->
-          is_map_key(hierarchy.methods[target], :inherited) or
-            library_method?(hierarchy, class, target, depth + 1)
-        end)
+    cond do
+      targets == nil ->
+        library_method?(hierarchy, class, rest, seen)
+
+      targets == [] ->
+        library_above?(hierarchy, if(declaring.kind == "interface", do: type, else: class)) or
+          library_method?(hierarchy, class, rest, [ref | seen])
+
+      true ->
+        Enum.any?(targets, &is_map_key(hierarchy.methods[&1], :inherited)) or
+          library_method?(hierarchy, class, targets ++ rest, [ref | seen])
     end
   end
 
@@ -647,10 +653,7 @@ defmodule SdmapJavaArchive.Hierarchy do
 
   # The class and its super classes, nearest first; the classes seen so
   # far, if none declares the method.
-  defp in_classes(_hierarchy, _class, _name, _descriptor, seen, depth) when depth >= @max_depth,
-    do: {:not_found, seen}
-
-  defp in_classes(hierarchy, class, name, descriptor, seen, depth) do
+  defp in_classes(hierarchy, class, name, descriptor, seen) do
     ref = {class, name, descriptor}
 
     cond do
@@ -666,7 +669,7 @@ defmodule SdmapJavaArchive.Hierarchy do
       true ->
         case hierarchy.classes[class].super do
           super when is_binary(super) ->
-            in_classes(hierarchy, super, name, descriptor, [class | seen], depth + 1)
+            in_classes(hierarchy, super, name, descriptor, [class | seen])
 
           nil ->
             {:not_found, [class | seen]}
@@ -710,15 +713,13 @@ defmodule SdmapJavaArchive.Hierarchy do
     end)
   end
 
-  # The known super classes of a class, nearest first, at most #{@max_depth}.
-  defp super_classes(hierarchy, class), do: super_classes(hierarchy, class, [class], 0)
+  # The known super classes of a class, nearest first.
+  defp super_classes(hierarchy, class), do: super_classes(hierarchy, class, [class])
 
-  defp super_classes(_hierarchy, _class, _seen, depth) when depth >= @max_depth, do: []
-
-  defp super_classes(hierarchy, class, seen, depth) do
+  defp super_classes(hierarchy, class, seen) do
     with %{super: super} when is_binary(super) <- hierarchy.classes[class],
          true <- Map.has_key?(hierarchy.classes, super) and super not in seen do
-      [super | super_classes(hierarchy, super, [super | seen], depth + 1)]
+      [super | super_classes(hierarchy, super, [super | seen])]
     else
       _ -> []
     end

@@ -112,6 +112,9 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .contract-name { fill: #1f2937; font-weight: 600; text-anchor: middle; }
 #uml .contract.deep .contract-name { font-style: italic; font-weight: normal; }
 #uml .contract-tech { fill: #6b7280; text-anchor: middle; font-size: 0.85em; }
+/* Where the map does not know everything. */
+#uml circle.gaps { fill: #b3261e; }
+#uml text.gaps { fill: #fff; text-anchor: middle; font-weight: 700; }
 #uml .contract-count { fill: #334155; }
 #uml text.contract-count { fill: #fff; text-anchor: middle; font-weight: 700; font-size: 0.85em; }
 #uml .contract.faint, #uml .region-link.faint, #uml .region-port.faint, #uml .region-join.faint { opacity: 0.15; }
@@ -237,6 +240,10 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .act-effect.deep.shape-message, #uml-deep .act-effect.deep.shape-message { fill: #fdf0cc; }
 #uml .act-effect.deep.shape-call, #uml-deep .act-effect.deep.shape-call { fill: #e0f3e4; }
 #uml .act-effect.deep.shape-channel, #uml-deep .act-effect.deep.shape-channel { fill: #ede6fb; }
+#uml .act-effect.shape-gap, #uml-deep .act-effect.shape-gap { fill: #fff; stroke: #b3261e; stroke-dasharray: 5 3; }
+#uml text.act-effect-text.gap, #uml-deep text.act-effect-text.gap,
+#uml text.act-effect-text.gap.deep, #uml-deep text.act-effect-text.gap.deep,
+#uml text.act-effect-tech.gap, #uml-deep text.act-effect-tech.gap { fill: #b3261e; }
 #uml .act-effect.port, #uml-deep .act-effect.port { fill: #fff; stroke-dasharray: none; }
 #uml .act-ext, #uml-deep .act-ext { stroke: #0e7490; stroke-width: 1.2; stroke-dasharray: 5 3; vector-effect: non-scaling-stroke; }
 #uml .act-ext.deep, #uml-deep .act-ext.deep { stroke-dasharray: 1.5 3.5; }

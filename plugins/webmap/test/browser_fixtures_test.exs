@@ -205,8 +205,20 @@ defmodule SdmapWebmap.BrowserFixturesTest do
   end
 
   test "writes a map of a method with many effects", %{dir: dir} do
-    {elements, links} = effects_map()
+    {elements, links} = effects_map(30, 15, %{})
     write(Path.join(dir, "effects"), "Effects", elements, links)
+  end
+
+  test "writes a map of a method of which something is not known", %{dir: dir} do
+    gap = %{
+      "code" => "unresolved_file_path",
+      "analyzer" => "java_io",
+      "line" => 7,
+      "detail" => "the path is not known"
+    }
+
+    {elements, links} = effects_map(1, 1, %{"diagnostics" => [gap]})
+    write(Path.join(dir, "gaps"), "Gaps", elements, links)
   end
 
   test "writes a map of a method whose result reaches many classes", %{dir: dir} do
@@ -1597,22 +1609,24 @@ defmodule SdmapWebmap.BrowserFixturesTest do
        classes ++ Enum.map(beans, &elem(&1, 0)), links}
   end
 
-  # Reports.build() calls Archive.load(), which reads 30 tables and publishes to 15
+  # Reports.build() calls Archive.load(), which reads tables and publishes to
   # channels.
-  defp effects_map do
+  defp effects_map(tables, channels, load) do
     artifact = Element.new("artifact", "app", "artifact", name: "reports 1.0")
     package = Element.new("namespace", "app", "com.clinic", parent: artifact.id, layers: ["java"])
     classes = [reports, archive] = for n <- ~w(Reports Archive), do: fixture_class(package, n, [])
     beans = for c <- classes, do: {fixture_bean(artifact, c, "service"), c}
-    load = fixture_method(archive, "load()", "public", %{"control_flow" => flow([])})
+
+    load =
+      fixture_method(archive, "load()", "public", Map.put(load, "control_flow", flow([])))
 
     build =
       fixture_method(reports, "build()", "public", %{
         "control_flow" => flow([call_node(load.key, 1)])
       })
 
-    tables = many_contracts(artifact, "dataset", {"data", "sql"}, "table", 30)
-    channels = many_contracts(artifact, "channel", {"message", "kafka"}, "topic", 15)
+    tables = many_contracts(artifact, "dataset", {"data", "sql"}, "table", tables)
+    channels = many_contracts(artifact, "channel", {"message", "kafka"}, "topic", channels)
 
     links =
       fixture_calls(build, [load]) ++

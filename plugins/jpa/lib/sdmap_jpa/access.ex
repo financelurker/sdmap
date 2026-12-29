@@ -27,7 +27,6 @@ defmodule SdmapJpa.Access do
 
   @packages ["jakarta.persistence.", "javax.persistence."]
   @ids ["Id", "EmbeddedId"]
-  @max_lineage 16
 
   @doc """
   The classes, by key, with the `fields` that JPA's access type gives
@@ -39,7 +38,7 @@ defmodule SdmapJpa.Access do
     own = Map.new(classes, fn {key, c} -> {key, own_access(c, getters(methods, c))} end)
 
     Map.new(classes, fn {key, c} ->
-      access = resolve(classes, own, key, 0) || fallback(c, getters(methods, c))
+      access = resolve(classes, own, key, [key]) || fallback(c, getters(methods, c))
       {key, with_fields(c, access, getters(methods, c))}
     end)
   end
@@ -94,12 +93,11 @@ defmodule SdmapJpa.Access do
     end
   end
 
-  defp resolve(_classes, _own, _key, depth) when depth > @max_lineage, do: nil
-
-  defp resolve(classes, own, key, depth) do
+  defp resolve(classes, own, key, seen) do
     case {own[key], classes[key]} do
       {nil, %Element{} = c} ->
-        c.attributes["super"] && resolve(classes, own, c.attributes["super"], depth + 1)
+        super = c.attributes["super"]
+        if super != nil and super not in seen, do: resolve(classes, own, super, [super | seen])
 
       {access, _} ->
         access

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The warning `limit_exceeded` names a command whose subcommands are nested too deeply
+  to be followed.
 - Analyzer `java_jdbc` (`SdmapJavaIo.Jdbc`): the tables that a `Statement` or
   `PreparedStatement` of the JDK reads and writes, at the call that executes it.
   The warning `unresolved_sql` names each call whose SQL or table is not known.
@@ -84,6 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Options of a command come from its super classes and mixins at any depth.
 - A method that hands a path or an SQL statement on to code that may not use it
   (`if (on) statement.execute(sql);`) has its `reads`, `writes` and
   `reads_resource` as `runs: possible`. Before, they looked sure.

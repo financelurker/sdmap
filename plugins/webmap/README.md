@@ -116,6 +116,11 @@ its tables with their columns, types and primary keys.
   method itself. Branches and loops are not shown.
   A flow longer than 22 steps goes on in sections side by side, and stops
   after 200 steps.
+- **What is not known:** where the analysis reports that something is missing (the
+  attribute `diagnostics`), such as a file whose name only the running program
+  knows, the box has a red `!` at its corner, and the panel lists it under
+  "Notes of the analysis", with the method. An activity shows it first among the
+  effects of a call, in red as "not known", and a sequence as a note.
 - **Cross-cutting behaviour:** what the map's `intercepts` links say runs
   round a method (see the specification's "Cross-cutting behaviour") stands
   at the method and its calls, in activities and sequences alike, with the

@@ -16,6 +16,7 @@
 //   * frames: calls of each kind that an aspect intercepts
 //   * namesakes: classes of the same name in one diagram
 //   * effects: a method with more effects than its activity draws
+//   * gaps: a method of which the analysis could not tell everything
 //   * through: a bean that calls another one through classes that are no beans
 //   * creations: an object created by a builder, as a block in the activity
 //   * plain-java: the activity of a method of a class, without beans
@@ -2584,6 +2585,36 @@ test.describe("many effects", () => {
     await settle(page);
     await expect(page.locator("#uml-panel h2")).toHaveText("load()");
     await expect(page.locator("#uml-panel section.list h3").first()).toHaveText("Effects (45)");
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("gaps", () => {
+  test.skip(!maps.includes("gaps"), "no gaps map");
+
+  test("are marked at the box, told in the panel and drawn at the call and in the sequence", async ({ page }) => {
+    const errors = await open(page, "gaps");
+    const notes = page.locator("#uml-panel section.list", { has: page.locator("h3", { hasText: "Notes of the analysis" }) });
+    expect(await flyTo(page, await numberOf(page, "Archive"))).toBe(true);
+    await expect(notes.locator("li")).toHaveText("load: line 7: the path is not known");
+    await expect(page.locator("#uml g.gaps text", { hasText: "!" }).first()).toBeVisible();
+    await shot(page, "gaps", "1-class");
+
+    expect(await flyTo(page, await numberOf(page, "build()"))).toBe(true);
+    await expect(notes).toHaveCount(0);
+    const box = "#uml g.behaviour:has(> text.selected) > g.activity";
+    await zoomToNode(page, box + " > rect.act-node.kind-action");
+    await expect(page.locator(box + " > text.act-effect-text.gap")).toHaveText("unresolved file path");
+    await expect(page.locator(box + " > text.act-effect-tech.gap")).toHaveText("not known");
+    await expectClean(page, "activity of build()");
+    await shot(page, "gaps", "2-activity");
+
+    expect(await flyTo(page, await numberOf(page, "load()"))).toBe(true);
+    await expect(notes.locator("li")).toHaveText("line 7: the path is not known");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    await settle(page);
+    await expect(page.locator("#uml g.behaviour text", { hasText: "the path is not known" }).first()).toBeVisible();
+    await shot(page, "gaps", "3-sequence");
     expect(errors).toEqual([]);
   });
 });

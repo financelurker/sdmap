@@ -348,6 +348,18 @@ copy into other queries:
 ```
  `chain` from such an
 interaction goes on to the classes it carries.
+Where the analysis could not tell what the code does, such as the name of a
+file that only the running program knows, `impact` and `path` name the method
+under `notes of the analysis`, `chain` ends with a note, `query show` lists the
+notes of an element, and diagrams and the web map show them where they draw it.
+Something may be missing there:
+
+```text
+## notes of the analysis
+
+- ProductFileManagerImpl.addProductImage: lines 195, 220: the path of a file access has no constant part, so the file is not known
+```
+
 `path FROM TO` then shows what lies between two elements, such as a
 trigger and an effect from `impact`: the effects on the way, the decisions
 that must hold, and the branches that leave the way. On a terminal, both

@@ -63,34 +63,31 @@ defmodule SdmapJavaFlow.Classes do
     end
   end
 
-  @max_lineage 5
-
   @doc """
-  The super classes of a class that the index knows, nearest first, at
-  most #{@max_lineage} levels up, each with its type parameters bound to
+  The super classes of a class that the index knows, nearest first,
+  each with its type parameters bound to
   the type arguments the class below gives it (`generic_super`): a class
   as written there, the name of a type variable that the class itself
   leaves open, or nil for a parameter that gets no argument.
   """
   @spec lineage(t(), String.t()) :: [{Element.t(), %{String.t() => String.t() | nil}}]
-  def lineage(java, key), do: lineage(java, java.types[key], %{}, 0)
+  def lineage(java, key), do: lineage(java, java.types[key], %{}, [key])
 
-  defp lineage(_java, nil, _bound, _depth), do: []
-  defp lineage(_java, _class, _bound, depth) when depth > @max_lineage, do: []
+  defp lineage(_java, nil, _bound, _seen), do: []
 
-  defp lineage(java, class, bound, depth) do
+  defp lineage(java, class, bound, seen) do
     super = class.attributes["generic_super"] || class.attributes["super"]
 
     case super && java.types[super |> type_arguments() |> elem(0)] do
-      nil ->
-        []
-
-      base ->
+      %{key: key} = base ->
         {_raw, args} = type_arguments(super)
         args = Enum.map(args, &Map.get(bound, &1, &1))
         params = base.attributes["type_parameters"] || []
         bound = Map.new(params, &{&1, nil}) |> Map.merge(Map.new(Enum.zip(params, args)))
-        [{base, bound} | lineage(java, base, bound, depth + 1)]
+        if key in seen, do: [], else: [{base, bound} | lineage(java, base, bound, [key | seen])]
+
+      _none ->
+        []
     end
   end
 
@@ -260,28 +257,25 @@ defmodule SdmapJavaFlow.Classes do
     end
   end
 
-  @max_constructors 5
-
   @doc """
   The fields that a constructor stores its parameter `index` in as it is,
   sorted: its own (attribute `stores`), and those of the constructors that
-  it hands the parameter on to with `this(…)` or `super(…)`, up to
-  #{@max_constructors} of them.
+  it hands the parameter on to with `this(…)` or `super(…)`.
   """
   @spec stored(t(), Element.t(), non_neg_integer()) :: [String.t()]
   def stored(java, constructor, index),
-    do: java |> stored(constructor, index, @max_constructors) |> Enum.uniq() |> Enum.sort()
+    do: java |> stored(constructor, index, []) |> Enum.uniq() |> Enum.sort()
 
-  defp stored(java, %Element{attributes: a}, index, left) do
+  defp stored(java, %Element{attributes: a, key: own_key}, index, seen) do
     own = for %{"parameter" => ^index, "name" => name} <- a["stores"] || [], do: name
 
     handed =
       for %{"kind" => "call", "constructor" => true, "method" => key, "from" => from} <-
             (a["control_flow"] || %{})["nodes"] || [],
-          left > 0,
+          key not in seen,
           {%{"parameter" => ^index}, i} <- Enum.with_index(from),
           %Element{} = next <- [method(java, key)],
-          name <- stored(java, next, i, left - 1),
+          name <- stored(java, next, i, [own_key | seen]),
           do: name
 
     own ++ handed

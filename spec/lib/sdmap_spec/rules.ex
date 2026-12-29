@@ -86,7 +86,7 @@ defmodule SdmapSpec.Rules do
     * The `outcomes` of an interaction are sorted by `name`, and the
       `feedback` of each by `kind`, `side`, `key`, then `text`.
     * Only a `screen`, `area` or `ui_element` has the attributes `ui` and
-      `embedded_code`, and only a `screen` or `area` has `diagnostics`.
+      `embedded_code`.
       `embedded_code` is sorted by `path`, `offset` and `kind`;
       `diagnostics` by `path`, `line`, `column`, `code`, `analyzer`, then
       `detail`. The `source_order` of the `ui` attributes of the children

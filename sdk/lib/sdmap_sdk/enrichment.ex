@@ -8,8 +8,7 @@ defmodule SdmapSdk.Enrichment do
 
   Enrichments only add: layers are added to the element's layers, and each
   attribute must be new for the element, with five exceptions. One is
-  `diagnostics` (of screens and areas, see the specification's "User
-  interfaces"): an enrichment may add entries to it, and SDMap joins them
+  `diagnostics` (see the specification's "Diagnostics"): an enrichment may add entries to it, and SDMap joins them
   with those the element has, without repeats and sorted
   (`SdmapSdk.Ui.diagnostics/1`), so that a later analyzer can report what
   it cannot recognize where an earlier one has reported something too.

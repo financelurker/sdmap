@@ -21,8 +21,6 @@ defmodule SdmapCore.Query.Information do
 
   alias SdmapSdk.{Element, Link}
 
-  @max_classes 1_000
-
   @typedoc """
   An entry: the `carries` or `presents` link, the interaction or the
   element of the user interface it comes from, and the class or data type
@@ -80,8 +78,6 @@ defmodule SdmapCore.Query.Information do
           uniq: true,
           do: from
 
-    if MapSet.size(seen) + length(next) > @max_classes,
-      do: Enum.sort_by(acc, &{&1.key, &1.id}),
-      else: reach(next, MapSet.union(seen, MapSet.new(next, & &1.id)), acc ++ next, access)
+    reach(next, MapSet.union(seen, MapSet.new(next, & &1.id)), acc ++ next, access)
   end
 end

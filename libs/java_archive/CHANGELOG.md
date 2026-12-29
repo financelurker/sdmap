@@ -55,6 +55,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Of a very long method the calls after the first 10,000 instructions count, too, and
+  so do copies and addresses after the first 1,000. Super classes are followed at
+  any depth.
 - `try { return a[i]; } catch (ArrayIndexOutOfBoundsException e) { … }`: the
   region in the control flow has the `return`, so that a way leads to the
   `catch`. It had no node before.

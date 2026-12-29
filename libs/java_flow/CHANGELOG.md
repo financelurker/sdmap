@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaFlow.Changes.find/3` also returns the methods calling each other that it
+  did not read to the end.
 - `SdmapJavaFlow.Texts.put_places/3` gives `runs: possible` to a link of a method
   reference that may not run, such as `sql.ifPresent(jdbc::execute)` or
   `orders.forEach(this::store)`.
@@ -129,6 +131,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An object that is of one of more than ten classes stays a possible change. Before,
+  such a change was missing.
+- Super classes and the constructors that hand a parameter on are followed at any
+  depth, not five levels.
 - Calls that never run, such as those in a `catch` that nothing throws to,
   give no texts and no objects. Those behind a call that always throws do,
   as an aspect may catch its exception.

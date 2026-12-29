@@ -72,6 +72,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `ref` frame of a sequence diagram opens as deep as one zooms: once its flow
   fills the screen, the camera enters it as it enters a node of an activity, and
   the link (`in=`) keeps it. Before, frames inside frames showed only three deep.
+- A box marks with `!` that the analysis has notes on what it shows, and the panel
+  lists them under `Notes of the analysis`. An activity shows `not known` among the
+  effects of a call, and a sequence a note, where the map may miss something.
 - Diagrams, lists and the panel mark a table that only SQL in the code names and nothing in the map defines:
   `invoice (known only from SQL)`.
 - The panel of a contract lists where it goes on in the user's other maps

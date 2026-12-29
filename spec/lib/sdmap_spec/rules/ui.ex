@@ -188,8 +188,7 @@ defmodule SdmapSpec.Rules.Ui do
     placement =
       for {key, types, message} <- [
             {"ui", @structure, "is only for screens, areas and UI elements"},
-            {"embedded_code", @structure, "is only for screens, areas and UI elements"},
-            {"diagnostics", @states, "is only for screens and areas"}
+            {"embedded_code", @structure, "is only for screens, areas and UI elements"}
           ],
           Map.has_key?(attributes, key),
           type not in types,

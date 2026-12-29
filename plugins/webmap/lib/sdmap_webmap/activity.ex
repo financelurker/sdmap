@@ -236,7 +236,8 @@ defmodule SdmapWebmap.Activity do
   message it carries), its technology (or `nil`; for a table that nothing in
   the map defines, how it is known), the shape that draws it
   (`table`, `records`, `file`, `folder`, `call`, `channel`, `message` or
-  `other`), whether the code takes from it (`in`) or gives to it
+  `other`; `gap` for what the map does not know, by the kind of the
+  diagnostic, of the method with the id), whether the code takes from it (`in`) or gives to it
   (`out`), for a message whose structure the map knows, the key of
   its `data_type` element, else `nil`, and the id of the element (`nil`
   for one the output does not show).
@@ -605,6 +606,8 @@ defmodule SdmapWebmap.Activity do
           ],
           do: {from, e, l}
 
+    found = gaps(by_id) ++ found
+
     request_messages =
       for l <- links, l.type in ["requests", "publishes"], e <- messages(l, carried), do: e
 
@@ -672,8 +675,21 @@ defmodule SdmapWebmap.Activity do
     {direct, all, :ordsets.subtract(all, several |> Enum.map(sure) |> :ordsets.intersection())}
   end
 
+  # What the map does not know of a method may be an effect: each kind is one,
+  # which leads to the method, whose panel tells it in full.
+  defp gaps(by_id) do
+    for {id, %{type: "function", attributes: %{"diagnostics" => [_ | _] = diagnostics}}} <- by_id,
+        %{"code" => code} <- diagnostics,
+        uniq: true,
+        do:
+          {id, {String.replace(code, "_", " "), "not known", "gap", "out", nil, id},
+           %SdmapSdk.Link{type: "calls", from: id, to: id}}
+  end
+
   # Effects in the order of their names, a joined table after the same
-  # table read directly.
+  # table read directly; before them, where the map may miss some, so that a
+  # short list still says so.
+  defp effect_order({_name, _tech, "gap", _dir, _data, _id} = effect), do: {{}, 0, effect}
   defp effect_order({:joined, effect, roots}), do: {effect, 1, roots}
   defp effect_order(effect), do: {effect, 0, []}
 

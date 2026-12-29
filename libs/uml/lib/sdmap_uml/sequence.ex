@@ -136,7 +136,7 @@ defmodule SdmapUml.Sequence do
   alias SdmapReach.{Blocks, CallTargets, Concurrent, Interceptions, Order, Passing}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Element
-  alias SdmapUml.{Aspects, Choices, Frames, Mermaid, Names, Signature}
+  alias SdmapUml.{Aspects, Choices, Frames, Gaps, Mermaid, Names, Signature}
 
   @max_messages 500
   @max_provided 5
@@ -1614,6 +1614,7 @@ defmodule SdmapUml.Sequence do
         "  participant p0 as #{label(lifeline(element))}"
       ] ++
         Enum.map(lifelines, &"  participant #{ids[&1]} as #{label(name_of(&1, by_id))}") ++
+        Enum.flat_map(lifelines, &class_notes(by_id[&1], ids[&1])) ++
         frame_lines(
           entry_frames,
           "p0",
@@ -1622,7 +1623,7 @@ defmodule SdmapUml.Sequence do
           by_id,
           [
             "  p0->>#{ids[first]}: #{label(Signature.label(method) <> Aspects.mark(runs))}"
-            | messages(tree, first, ids, by_id)
+            | gap_notes(method, ids[first]) ++ messages(tree, first, ids, by_id)
           ]
         ) ++
         if(cut?,
@@ -1837,7 +1838,9 @@ defmodule SdmapUml.Sequence do
         inner =
           if call.recursion,
             do: [line, "  Note right of #{ids[to]}: recursion"],
-            else: [line | above(call, ids[to])] ++ messages(call.calls, to, ids, by_id)
+            else:
+              [line | above(call, ids[to])] ++
+                gaps(call, ids[to]) ++ messages(call.calls, to, ids, by_id)
 
         frame_lines(Map.get(call, :frames, []), ids[from], to, ids, by_id, inner)
     end)
@@ -1845,6 +1848,20 @@ defmodule SdmapUml.Sequence do
 
   defp above(%{above: true}, at), do: ["  Note right of #{at}: as above"]
   defp above(_call, _at), do: []
+
+  # What the map does not know of a method, where the diagram shows what it
+  # does.
+  defp gaps(%{above: true}, _at), do: []
+  defp gaps(%{method: method}, at), do: gap_notes(method, at)
+
+  # What is not known of a class counts for each of its methods.
+  defp class_notes(%{type: "unit"} = class, at),
+    do: for(text <- Gaps.texts(class), do: "  Note over #{at}: #{label(text)}")
+
+  defp class_notes(_other, _at), do: []
+
+  defp gap_notes(method, at),
+    do: for(text <- Gaps.texts(method), do: "  Note right of #{at}: #{label(text)}")
 
   # What stands in the blocks of a method: a call that it makes at several
   # places at each of them, but what a long one does only at the first.
@@ -1932,7 +1949,7 @@ defmodule SdmapUml.Sequence do
         inner =
           if call.recursion,
             do: [line, "  Note right of #{ids[to]}: recursion"],
-            else: [line | messages(call.calls, to, ids, by_id)]
+            else: [line | gaps(call, ids[to]) ++ messages(call.calls, to, ids, by_id)]
 
         frame_lines(Map.get(call, :frames, []), from_id, to, ids, by_id, inner)
     end)
@@ -1964,7 +1981,7 @@ defmodule SdmapUml.Sequence do
       {method, mark, lines} =
         case call do
           %{body: body} ->
-            lines = messages(call.calls, from, ids, by_id, arrow)
+            lines = gap_notes(body, ids[from]) ++ messages(call.calls, from, ids, by_id, arrow)
             frames = Map.get(call, :frames, [])
 
             {body, Aspects.mark(Map.get(call, :runs, :always)),

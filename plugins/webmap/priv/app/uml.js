@@ -990,6 +990,13 @@
     } else if (detail.text === "bars") {
       drawBars(b, lines, g);
     }
+    // The analysis has notes on it, which its panel tells.
+    if (b.gaps && detail.text !== "none") {
+      var gr = metrics.line_height / 2.2, gm = el("g", { "class": "gaps" }, g);
+      D.circle(gm, r[0] + r[2], r[1], gr, { "class": "gaps" });
+      if (detail.text === "text") setText(D.label(gm, { x: r[0] + r[2], y: r[1] + gr * 0.7, "class": "line gaps" }), "!");
+      setText(el("title", {}, gm), "The analysis has notes on this, see the panel");
+    }
     // A bean: its behaviours, the contracts beside it and its
     // lines from its ports to them, in its own units.
     if (detail.contents) {
@@ -3386,9 +3393,9 @@
     }
     if (!showText) return;
     var tx = sh.name[0], ty = sh.name[1] + f / 2 - 2;
-    D.text({ x: tx, y: ty, "class": "line act-effect-text" + (e[4] & 1 ? " deep" : ""), "text-anchor": "middle" }, g, e[0], OBJECT_COLS).__pick = pick;
+    D.text({ x: tx, y: ty, "class": "line act-effect-text" + (e[4] & 1 ? " deep" : "") + (e[2] === "gap" ? " gap" : ""), "text-anchor": "middle" }, g, e[0], OBJECT_COLS).__pick = pick;
     var tech = effectTech(e);
-    if (tech) D.text({ x: x + w / 2, y: y + h + 0.85 * lh, "class": "line act-effect-tech", "text-anchor": "middle" }, g, tech, OBJECT_COLS).__pick = pick;
+    if (tech) D.text({ x: x + w / 2, y: y + h + 0.85 * lh, "class": "line act-effect-tech" + (e[2] === "gap" ? " gap" : ""), "text-anchor": "middle" }, g, tech, OBJECT_COLS).__pick = pick;
   }
 
   // The size of a node alone ([w, h]) in units of the layout's text.
@@ -6722,6 +6729,7 @@
         var v = e.attributes[k];
         return v !== null && v !== "" && !(Array.isArray(v) && v.length === 0) && k !== "graph" && k !== "maven";
       });
+      if (e.gaps) html += lists.list({ title: "Notes of the analysis", items: e.gaps, text: String, html: escapeHtml });
       html += graphSection(e) + mavenSection(e);
       if (keys.length) {
         html += "<h3>Details</h3><dl>";

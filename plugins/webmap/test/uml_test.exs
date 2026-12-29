@@ -340,6 +340,33 @@ defmodule SdmapWebmap.UmlTest do
              Enum.sort(["#{name} from #{artifact.source}", "#{name} from sources"])
   end
 
+  test "boxes and the panel name what is not known, and a sequence notes it" do
+    base = input()
+
+    gap = %{
+      "code" => "unresolved_sql",
+      "analyzer" => "x",
+      "line" => 3,
+      "detail" => "it is not known"
+    }
+
+    elements =
+      for e <- base.elements,
+          do:
+            if(e.key == "com.x.A#run()V", do: put_in(e.attributes["diagnostics"], [gap]), else: e)
+
+    texts = fn elements ->
+      for {_, text} <- files(%{base | elements: elements, views: []}), do: text
+    end
+
+    with_gap = Enum.join(texts.(elements))
+    assert with_gap =~ ~s("gaps":["line 3: it is not known"])
+    assert with_gap =~ ~s("gaps":["run: line 3: it is not known"])
+    assert with_gap =~ ~s("gaps":1)
+    assert with_gap =~ ~s(["note","line 3: it is not known"])
+    refute Enum.join(texts.(base.elements)) =~ ~s("gaps")
+  end
+
   test "gives the page the Maven module of an artifact" do
     base = input()
     maven = %{"pom" => "app/pom.xml", "packaging" => "jar", "built" => true, "profiles" => []}

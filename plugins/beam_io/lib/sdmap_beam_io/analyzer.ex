@@ -182,7 +182,7 @@ defmodule SdmapBeamIo.Analyzer do
               release.elements ++
                 Enum.reject(cli.elements ++ config.elements, &MapSet.member?(known, &1.id)),
             links: release.links ++ cli.links ++ config.links,
-            diagnostics: release.diagnostics ++ config.diagnostics
+            diagnostics: release.diagnostics ++ cli.diagnostics ++ config.diagnostics
         }
       end
 

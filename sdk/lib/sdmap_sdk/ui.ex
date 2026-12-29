@@ -237,7 +237,7 @@ defmodule SdmapSdk.Ui do
     do: entries |> Enum.uniq() |> Enum.sort_by(&{&1["path"], &1["offset"], &1["kind"], &1})
 
   @doc """
-  A diagnostic of a screen or area: `code` (a word, such as
+  A diagnostic of an element: `code` (a word, such as
   `unresolved_address`), the `analyzer` that reports it, and the options
   `:path`, `:line`, `:column` and `:detail` (`nil` left out). The detail is
   a short constant text as written, never code or a configuration value.

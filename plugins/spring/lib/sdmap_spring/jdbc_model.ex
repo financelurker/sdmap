@@ -42,12 +42,17 @@ defmodule SdmapSpring.JdbcModel do
   @typedoc "A table: its schema, if it has one, and its name."
   @type table :: {String.t() | nil, String.t()}
 
-  @typedoc "A column of a class's table, with the path of its field."
+  @typedoc """
+  A column of a class's table, with the path of its field; `deep` if that
+  stands for an object embedded deeper than #{@max_embedding} levels, whose columns
+  are not known.
+  """
   @type column :: %{
           field: String.t(),
           column: String.t(),
           type: String.t(),
           id: boolean(),
+          deep: boolean(),
           declared_in: String.t()
         }
 
@@ -165,18 +170,18 @@ defmodule SdmapSpring.JdbcModel do
 
     cond do
       embedded != nil and class != nil and depth < @max_embedding ->
-        prefix =
-          prefix <> (Java.string(embedded, "prefix") || Java.string(embedded, "value") || "")
-
-        members(model, class, {path <> ".", prefix}, table, depth + 1)
+        members(model, class, {path <> ".", prefix <> prefix(embedded)}, table, depth + 1)
 
       stored?(model, type) ->
         [{:part, %{field: path, class: type, collection: collection?, keys: keys(f, table)}}]
 
       true ->
-        [{:column, column(f, path, prefix)}]
+        [{:column, f |> column(path, prefix) |> Map.put(:deep, embedded != nil and class != nil)}]
     end
   end
+
+  defp prefix(embedded),
+    do: Java.string(embedded, "prefix") || Java.string(embedded, "value") || ""
 
   defp column(f, path, prefix) do
     named = annotation(f, "Column")

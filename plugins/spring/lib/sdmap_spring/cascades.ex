@@ -29,7 +29,6 @@ defmodule SdmapSpring.Cascades do
   alias SdmapSpring.{Java, Lifecycle}
 
   @changes ~w(persist update remove)
-  @max_depth 16
 
   @typedoc "An access: its kind, the method, the table and its attributes."
   @type access :: {String.t(), SdmapSdk.Element.t(), String.t(), map()}
@@ -78,15 +77,14 @@ defmodule SdmapSpring.Cascades do
 
     start
     |> Enum.sort()
-    |> walk(java, lifecycles, seen, %{}, 0)
+    |> walk(java, lifecycles, seen, %{})
     |> Enum.map(fn {e, events} -> {e, Enum.sort(events)} end)
     |> Enum.sort()
   end
 
-  defp walk([], _java, _lifecycles, _seen, found, _depth), do: found
-  defp walk(_next, _java, _lifecycles, _seen, found, @max_depth), do: found
+  defp walk([], _java, _lifecycles, _seen, found), do: found
 
-  defp walk(current, java, lifecycles, seen, found, depth) do
+  defp walk(current, java, lifecycles, seen, found) do
     reached =
       for {entity, events} <- current,
           {target, cascaded} <- targets(java, entity, events),
@@ -108,7 +106,7 @@ defmodule SdmapSpring.Cascades do
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Enum.sort()
 
-    walk(next, java, lifecycles, seen, found, depth + 1)
+    walk(next, java, lifecycles, seen, found)
   end
 
   # The classes that the associations of an entity reach, each with the

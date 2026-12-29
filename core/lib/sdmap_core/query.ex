@@ -378,6 +378,53 @@ defmodule SdmapCore.Query do
     end
   end
 
+  @doc """
+  The elements that `start` leads to, in any depth, itself included, that
+  have `diagnostics`: what the map does not know there, as `impact/4` gives them. The
+  data is that of the whole map, not of a view.
+  """
+  @spec gaps(map_data(), [Link.t()], Element.t()) :: [Element.t()]
+  def gaps(elements, links, start) when is_list(elements) do
+    if Enum.any?(elements, &is_map_key(&1.attributes, "diagnostics")),
+      do: indexed(elements, links, &gaps(&1, [], start)),
+      else: []
+  end
+
+  def gaps(%Index{} = index, _links, start) do
+    Index.cached(index, fn index ->
+      brief = Index.brief(index)
+      start |> entered(brief) |> Impact.gaps_behind(brief)
+    end)
+  end
+
+  @doc """
+  The other elements with `diagnostics` that concern an element, by key and id:
+  of a method its class, of a class its methods, and of what represents a class
+  that class and its methods. The data is that of the whole map, not of a view.
+  """
+  @spec gaps_around(map_data(), [Link.t()], Element.t()) :: [Element.t()]
+  def gaps_around(elements, links, element) when is_list(elements) do
+    gaps = for %{attributes: %{"diagnostics" => [_ | _]}} = e <- elements, do: {e, e.id, e.parent}
+    out = for l <- links, l.from == element.id, do: l
+    for {e, _, _} <- around(gaps, out, element), do: e
+  end
+
+  def gaps_around(%Index{} = index, _links, element) do
+    found = around(Index.gaps(index), Index.links(index, :out, element.id), element)
+
+    Index.elements(index, for({_, id, _} <- found, uniq: true, do: id))
+    |> Enum.sort_by(&{&1.key, &1.id})
+  end
+
+  defp around(gaps, out, element) do
+    classes = [element.id | for(%{type: "represents", to: to} <- out, do: to)]
+    above = if element.type == "function", do: element.parent
+
+    Enum.filter(gaps, fn {_, id, parent} ->
+      id != element.id and (id == above or id in classes or parent in classes)
+    end)
+  end
+
   # The steps along the reads links of a method that a chain in the
   # application `home` follows, by the key of the contract.
   defp reads(method, home, index) do
@@ -448,7 +495,8 @@ defmodule SdmapCore.Query do
   can be reached (`SdmapCore.Query.Impact.triggers/2`); `downstream`, the
   contracts it reads, writes, requests and sends to, directly or further
   on (`SdmapCore.Query.Impact.effects/2`), with `repeated`: where else on
-  the way such an effect is made too. Both cover the whole map, without
+  the way such an effect is made too, and `gaps`: the elements on the way
+  that have `diagnostics`: what the map does not know there. Both cover the whole map, without
   a depth; `cut` is `true` if a search stopped at its bound. On a list of
   elements, the query indexes them first, so both give the same result.
   `lifecycle`: what the entries do to a dataset, or what an entry runs
@@ -468,6 +516,7 @@ defmodule SdmapCore.Query do
              upstream: page(Impact.trigger()),
              downstream: [Impact.effect()],
              repeated: [Impact.repeated()],
+             gaps: [Element.t()],
              information: [Information.entry()],
              lifecycle: [SdmapLifecycle.Report.section()],
              cut: boolean()
@@ -502,6 +551,7 @@ defmodule SdmapCore.Query do
          upstream: up,
          downstream: down.effects,
          repeated: down.repeated,
+         gaps: down.gaps,
          information: information,
          lifecycle: SdmapLifecycle.Report.sections(element, report_access(brief)),
          cut: down.cut
@@ -638,7 +688,8 @@ defmodule SdmapCore.Query do
   describes, each with the start it begins at (`from`, see `impact/4` for
   elements that stand for several); `reverse` says, where there is none,
   whether there is one the other way, and `least`, how many links one takes
-  at least if that is more than `depth`. Option `depth` (default 8): the
+  at least if that is more than `depth`; `gaps`, the elements on the paths
+  that have `diagnostics`: what the map does not know there. Option `depth` (default 8): the
   most links followed, calls included.
   """
   @spec path(map_data(), [Link.t()], String.t(), String.t(), keyword()) ::
@@ -648,7 +699,8 @@ defmodule SdmapCore.Query do
              to: Element.t(),
              paths: [map()],
              reverse: boolean(),
-             least: pos_integer() | nil
+             least: pos_integer() | nil,
+             gaps: [Element.t()]
            }}
           | {:error, flow_error()}
   def path(elements, links, from, to, opts) when is_list(elements),
@@ -667,7 +719,8 @@ defmodule SdmapCore.Query do
       reverse = paths == [] and all_paths(tos, froms, index, depth) != []
       least = if paths == [], do: Impact.away(froms, tos, index)
       least = if least != nil and least > depth, do: least
-      {:ok, %{from: from, to: to, paths: paths, reverse: reverse, least: least}}
+      found = %{from: from, to: to, paths: paths, reverse: reverse, least: least}
+      {:ok, Map.put(found, :gaps, Impact.gaps_on(paths, index))}
     end
   end
 

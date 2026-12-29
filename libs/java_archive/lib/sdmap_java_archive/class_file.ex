@@ -80,7 +80,6 @@ defmodule SdmapJavaArchive.ClassFile do
   }
 
   @max_depth 32
-  @max_sequence 10_000
   @metafactories ["metafactory", "altMetafactory"]
 
   @typedoc ~S(An annotation as JSON-compatible data: `%{"type" => ..., "values" => %{...}}`.)
@@ -1448,8 +1447,7 @@ defmodule SdmapJavaArchive.ClassFile do
     calls = Enum.map(invocations, &elem(&1, 0))
 
     {calls |> Enum.sort() |> Enum.dedup(), Enum.uniq(calls), Enum.uniq(invocations),
-     strings |> Enum.sort() |> Enum.dedup(),
-     sequence |> Enum.reverse() |> Enum.take(@max_sequence),
+     strings |> Enum.sort() |> Enum.dedup(), Enum.reverse(sequence),
      code |> scan_lambdas(0, pool, bootstrap, []) |> Enum.reverse() |> Enum.uniq()}
   end
 
