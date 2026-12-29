@@ -38,10 +38,11 @@ defmodule SdmapCli.Diagram.Abstract do
   `SdmapUml.Sequence`.
 
   What intercepts a step (an `intercepts` step of the chain, see the
-  specification's "Cross-cutting behaviour") is a frame round it: a
-  `rect` with a note, as `SdmapUml.Aspects` makes the frames, from the
-  outside in, holding the uses of the code that intercepts, before the
-  step for `before` and `around`, after it otherwise.
+  specification's "Cross-cutting behaviour") stands as `SdmapUml.Aspects`
+  places it, from the outside in: code whose flow the map knows is a note with
+  its uses before or after the step; code round the step has a `rect` with the
+  note round them. Anything else is a note before the step: `also:
+  Transactions`.
 
   Names are written as entity codes (`SdmapUml.Mermaid.escape/1`). The
   result depends only on the steps, which are sorted.
@@ -119,9 +120,9 @@ defmodule SdmapCli.Diagram.Abstract do
     |> Enum.map(fn [step | below] -> {step, tree(below, depth + 1)} end)
   end
 
-  ## Frames of cross-cutting behaviour
+  ## Cross-cutting behaviour
 
-  # The steps that intercept become the frames of the step they run
+  # The steps that intercept go to the step they run
   # round, with the uses below them: the step after them, or the step
   # before them if they run after it.
   defp attach(nodes) do
@@ -152,7 +153,7 @@ defmodule SdmapCli.Diagram.Abstract do
   defp before?(%{attributes: %{"round" => [_code, behind?]}}), do: not behind?
   defp before?(link), do: Aspects.before?(link)
 
-  defp frames([]), do: []
+  defp frames([]), do: {{[], nil}, %{}}
 
   defp frames(intercepting) do
     below = Map.new(intercepting, fn {step, below} -> {step.link, below} end)
@@ -173,7 +174,7 @@ defmodule SdmapCli.Diagram.Abstract do
         fn {%{link: link}, _} -> link end
       )
 
-    round |> Map.get(nil, []) |> Enum.map(&entry(&1, round, by_id)) |> frames(below)
+    {round |> Map.get(nil, []) |> Enum.map(&entry(&1, round, by_id)) |> Aspects.placed(), below}
   end
 
   defp entry(link, round, by_id), do: link |> nested(round) |> Aspects.entry(by_id)
@@ -184,36 +185,31 @@ defmodule SdmapCli.Diagram.Abstract do
     {link, Enum.map(here, &nested(&1, round))}
   end
 
-  defp frames(entries, below) do
+  # Lines with what stands round a step.
+  defp framed(%{frames: {placed, below}}, from, lines, state) do
+    {lines, state} = around(placed, below, from, lines, state)
+    {List.flatten(lines), state}
+  end
+
+  defp framed(_step, _from, lines, state), do: {lines, state}
+
+  # From the inside out; code that intercepts has what runs round it, too.
+  defp around({entries, also}, below, from, lines, state) do
+    lines = if also, do: [note(from, also) | lines], else: lines
+
     entries
-    |> Aspects.frames()
-    |> Enum.map(fn %{json: [name, _, detail]} = frame ->
-      {before, later} = Aspects.code(frame)
-      uses = fn entries -> Enum.flat_map(entries, &uses_of(&1, below)) end
-      %{note: name <> " " <> detail, before: uses.(before), after: uses.(later)}
-    end)
-  end
-
-  # The uses of code, with those of what runs round it.
-  defp uses_of(%{link: link, round: round}, below) do
-    {before, later} = Enum.split_with(round, &Aspects.before?(&1.link))
-    uses = &Enum.flat_map(&1, fn entry -> uses_of(entry, below) end)
-    uses.(before) ++ below[link] ++ uses.(later)
-  end
-
-  # Lines inside the frames of a step, the first outermost.
-  defp framed(step, from, lines, state) do
-    step
-    |> Map.get(:frames, [])
     |> Enum.reverse()
-    |> Enum.reduce({lines, state}, fn frame, {lines, state} ->
-      {before, state} = uses(frame.before, from, state)
-      {later, state} = uses(frame.after, from, state)
+    |> Enum.reduce({lines, state}, fn %{link: link} = entry, {lines, state} ->
+      said = [entry.label, Aspects.note(entry)] |> Enum.reject(&is_nil/1) |> Enum.join(" · ")
+      {uses, state} = uses(below[link], from, state)
+      code = [note(from, said) | uses]
+      {code, state} = around(Aspects.placed(entry.round), below, from, code, state)
 
-      {[
-         "  rect rgba(127, 127, 127, 0.12)",
-         "  Note over #{from}: #{label(frame.note)}"
-       ] ++ List.flatten([before, lines, later]) ++ ["  end"], state}
+      case entry.side do
+        :before -> {[code, lines], state}
+        :after -> {[lines, code], state}
+        :round -> {["  rect rgba(127, 127, 127, 0.12)", code, lines, "  end"], state}
+      end
     end)
   end
 

@@ -106,15 +106,15 @@ defmodule SdmapCliAspectsTest do
              ["find(String)", "place(String, int)", "pay(String)"]
   end
 
-  test "sequence diagrams frame the calls that advice intercepts", %{config: config} do
+  test "sequence diagrams have the advice that intercepts a call as a step there", %{
+    config: config
+  } do
     for view <- [[], ["--view", "code"]] do
       args = ["diagram", "sequence", "GET /orders/{id}"] ++ view ++ ["--config", config]
       assert {0, out, _} = run(args)
       lines = out |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
-      assert "rect rgba(127, 127, 127, 0.12)" in lines
-      assert Enum.any?(lines, &String.starts_with?(&1, "Note over p0"))
-      assert Enum.any?(lines, &(&1 =~ "AuditAspect.failed after_throwing"))
-      assert List.last(lines) == "end"
+      assert Enum.any?(lines, &(&1 =~ ~r/failed.* #183; if the call fails$/))
+      refute Enum.any?(lines, &(&1 =~ "rect"))
     end
   end
 
@@ -173,7 +173,7 @@ defmodule SdmapCliAspectsTest do
                ["save(String)", "round(ProceedingJoinPoint)", "ended()", "failed()", "behind()"]
     end
 
-    test "a sequence diagram has a frame at the step", %{steps: config} do
+    test "a sequence diagram has the advice at the step", %{steps: config} do
       args = [
         "diagram",
         "sequence",
@@ -186,10 +186,7 @@ defmodule SdmapCliAspectsTest do
 
       assert {0, out, _} = run(args)
 
-      assert [_, written, read] = String.split(out, "rect rgba")
-      assert written =~ "Limits.written before" and written =~ "p1->>p2: written"
-      assert read =~ "Limits.read before" and read =~ "p1->>p2: read"
-      assert written =~ ~r/end\n  p1->>p3: save/
+      assert out =~ ~r/«aspect» written.*\n  p1->>p3: save.*\n  p1->>p2: «aspect» read/
     end
   end
 end

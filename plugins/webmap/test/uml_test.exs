@@ -123,10 +123,13 @@ defmodule SdmapWebmap.UmlTest do
 
     assert [
              ["initial" | _],
-             ["action", nil, "C.check", 6, _, _, [nil, [["seen" | _]]]],
-             ["action", nil, "Validation of B", 4, _, _, [^file, [["seen" | _]]]],
+             ["action", nil, "C.check", 6, _, _, [nil, [["seen" | _]]], nil, "code"],
+             ["action", nil, "Validation of B", 4, _, _, validation, nil, "framework"],
              ["final" | _]
            ] = activity["nodes"]
+
+    assert [^file, [["seen" | _]]] = validation
+    assert activity["aspects"]["within"] == "order not known among 2"
 
     # The search and the diagram have it at the class B.
     {_, search} = List.keyfind(files, "uml/search.js", 0)
@@ -140,13 +143,17 @@ defmodule SdmapWebmap.UmlTest do
           reduce: %{},
           do: (all -> Map.merge(all, elements))
 
-    frame = ["Validation of B", "framework", "before", [[4, 4]], []]
-    assert elements["9"]["aspects"]["own"] == [frame]
+    code = fn n, class, name, kind, effect ->
+      [n, class, nil, name, kind, nil, [["seen", "sql", "records", "in", effect, nil, 10]]]
+    end
 
-    assert elements["4"]["calls"] == [
-             ["step", [], "check()", [[6, 3, 3]], ""],
-             ["step", [frame], nil, [], ""]
-           ]
+    check = code.(6, 3, "C.check", "code", 0)
+    validation = code.(4, 4, "Validation of B", "framework", 1)
+    assert elements["9"]["aspects"]["own"] == [[validation, nil], nil]
+
+    # What runs there stands in no known order.
+    assert elements["4"]["calls"] ==
+             [["step", [[check, validation], "order not known among 2"], nil, [], ""]]
 
     # The class diagram draws what runs there to B, not to A.
     refute Enum.any?(files, fn {_, content} -> content =~ "n2 ..> n0 : intercept" end)
@@ -688,7 +695,7 @@ defmodule SdmapWebmap.UmlTest do
     assert text =~ ~s(["meanwhile")
   end
 
-  test "a dispatched call has the frames of each target, or of the method called" do
+  test "a dispatched call has what intercepts each target, or of the method called" do
     input = input()
 
     [a, b, c, run] =
@@ -725,7 +732,14 @@ defmodule SdmapWebmap.UmlTest do
     ]
 
     others = Enum.reject(input.elements, &(&1.id == run.id))
-    elements = [run, go, save, in_a, in_c, log | others]
+
+    orders =
+      Element.new("dataset", "s", "sql s orders",
+        name: "orders",
+        attributes: %{"contract" => %{"technology" => "sql"}}
+      )
+
+    elements = [run, go, save, in_a, in_c, log, orders | others]
 
     calls = fn links ->
       files = files(%{input | elements: elements, links: links ++ input.links})
@@ -740,9 +754,10 @@ defmodule SdmapWebmap.UmlTest do
       {elements["#{number.(run)}"], number}
     end
 
-    {json, number} = calls.([intercepts.(in_c), intercepts.(save) | links])
+    writes = Link.new("writes", save.id, orders.id)
+    {json, number} = calls.([writes, intercepts.(in_c), intercepts.(save) | links])
     [n_a, n_c] = Enum.map([a, c], number)
-    frames = [[["C.C.log", "code", "before", [[number.(log), n_c]], []]]]
+    place = [[[number.(log), n_c, nil, "C.C.log", "code", nil, []], nil], nil]
 
     assert json["calls"] == [
              [
@@ -750,19 +765,23 @@ defmodule SdmapWebmap.UmlTest do
                "B.B.go()",
                [[number.(in_a), n_a], [number.(in_c), n_c]],
                ["A", "C"],
-               [nil, frames]
+               [nil, place]
              ],
-             ["alt", "B.B.save()", [], [], [frames]]
+             ["alt", "B.B.save()", [], [], [place], number.(save)]
            ]
 
     refute Map.has_key?(json, "aspects")
 
+    # What a method without a target does stands at its call.
+    n = number.(save)
+    assert [[^n, [["orders", "sql" | _]]]] = json["effects"]
+
     # Without aspects, an alt is as before.
     {json, _number} = calls.(links)
-    assert [["alt", _, [_, _], ["A", "C"]], ["alt", _, [], []]] = json["calls"]
+    assert [["alt", _, [_, _], ["A", "C"]], ["alt", _, [], [], nil, _]] = json["calls"]
   end
 
-  test "a step that something intercepts is a frame with its calls or what it does" do
+  test "a step that something intercepts has it beside its calls or what it does" do
     input = input()
 
     [a, b, run] =
@@ -811,13 +830,13 @@ defmodule SdmapWebmap.UmlTest do
       end
 
     [n_go, n_log, n_b] = Enum.map([go, log, b], number)
-    frame = &["B.Blog", "code", &1, [[n_log, n_b]], []]
+    log = &[n_log, n_b, nil, "B.Blog", "code", &1, []]
 
     assert elements["#{number.(run)}"]["calls"] == [
-             ["step", [frame.("before")], "write A.total", [], ""],
+             ["step", [[log.(nil), nil], nil], "write A.total", [], ""],
              [
                "step",
-               [frame.("around · may not proceed")],
+               [[[log.("may not proceed"), [nil]]], nil],
                "B.go() (possible)",
                [[n_go, n_b]],
                " (possible)"
@@ -825,7 +844,7 @@ defmodule SdmapWebmap.UmlTest do
            ]
   end
 
-  test "a frame names its code, and that code where it goes on to what it frames" do
+  test "a place names the code there, and that code where it goes on to the place" do
     input = input()
 
     [a, b, run] =
@@ -884,12 +903,12 @@ defmodule SdmapWebmap.UmlTest do
     assert elements["#{n_round}"]["calls"] ==
              [[n_log, n_b], ["proceed", [[n_run, n_a]], 1], [n_log, n_b]]
 
-    # Both are methods of B: one frame. What intercepts late frames it there.
-    inner = ["B.B#ahead", "code", "before", [[n_ahead, n_b]], []]
-    detail = "B#round around · B#late after, before B.B#ahead"
-    frame = ["B", "code", detail, [[n_round, n_b]], [[n_late, n_b, nil, [inner]]]]
-    assert elements["#{n_run}"]["aspects"]["own"] == [frame]
-    assert elements["#{number.(call)}"]["aspects"]["calls"] == [[n_run, [frame]]]
+    # What intercepts late is a step before it.
+    code = fn n, name -> [n, n_b, nil, "B." <> name, "code", nil, []] end
+    late = [code.(n_ahead, "B#ahead"), code.(n_late, "B#late")]
+    place = [[[code.(n_round, "B#round"), [nil | late]]], nil]
+    assert elements["#{n_run}"]["aspects"]["own"] == place
+    assert elements["#{number.(call)}"]["aspects"]["calls"] == [[n_run | place]]
   end
 
   test "a run of calls that prepare a message is one prepare step" do
@@ -1116,7 +1135,7 @@ defmodule SdmapWebmap.UmlTest do
 
     assert elements["#{number.(run)}"]["calls"] == [
              ["alt", "B.go()", [[number.(c_go), number.(c)]]],
-             ["alt", "B.stop()", []],
+             ["alt", "B.stop()", [], [], nil, number.(stop)],
              [number.(plain), number.(c)]
            ]
   end

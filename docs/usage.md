@@ -360,7 +360,7 @@ request, passes the client interceptors of the client it goes through
 client with its `RequestInterceptor` beans, or the Kafka template with
 its producer interceptors), then what intercepts its contract on the way
 out; a Kafka or RabbitMQ listener passes what its listener container
-factory registers; sequence diagrams and the web map's activities frame it with them.
+factory registers; sequence diagrams and the web map's activities show them at it.
 `aspects ELEMENT` lists what intercepts a method,
 contract or class, with stage, phase and pattern (for an aspect at a step
 within the method, such as a call or a field, with its line), and, for an advice
@@ -382,8 +382,8 @@ fields (`@ManyToMany`, `@ElementCollection`) are written with it.
 Spring Data JDBC reads and writes the tables of a whole aggregate. Hibernate Envers writes the audit table of the entity
 that changes (`orders_AUD`) and `REVINFO`; saving an Order does not
 reach the audit tables of other entities. Sequence diagrams and the activities and sequences of
-the web map frame such a call with "Callbacks · Order · persist,
-update": the callbacks before it, then those after it.
+the web map have the callbacks as steps before and after such a call, each with
+its events: `on persist`.
 
 A map may hold several applications that contain the same JAR. The JAR's
 code is in the map once and uses the events and tables of each

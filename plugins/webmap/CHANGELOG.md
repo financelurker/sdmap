@@ -306,6 +306,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Activities and sequences show what intercepts a method alike, instead of as
+  dashed frames in frames: code whose flow the map knows as a step where it
+  runs, code round a call as a bracket beside it, anything else as a text at
+  the call, such as `also: Transactions`. A step opens the flow of its code, also
+  the validation of an object, and has its tables, calls and messages beside it.
+  Where nothing says in which order they run, the text says `order not known among 2`.
+- Sequences show the tables, calls and messages that a row leads to beside
+  it, in the shapes of the activity. Before, only activities did.
+- The callbacks of entity objects are steps with their events (`on persist`),
+  also where the call that runs them is in the method itself or on a repository
+  without code in the map. Before, some of them were in neither diagram.
 - The web map of a large application takes less time to build: what the methods
   call and do is found while the diagrams are made.
 - The validation of an object behind `@Valid` is one frame, `Validation of Order`,

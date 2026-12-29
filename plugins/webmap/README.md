@@ -94,7 +94,8 @@ its tables with their columns, types and primary keys.
   bean and the beans it calls as lifelines; a call of another bean's
   method, or of one of the bean's own behaviours, as a `ref` frame with
   that method's flow drawn small inside, to zoom into (while it is too
-  small to draw, the frame says how many steps it has); the bean's private
+  small to draw, the frame says how many steps it has), and the tables, calls
+  and messages that it leads to beside it, as in the activity; the bean's private
   helpers followed into; getters and setters as marks of the state they
   read (◇) or write (◆), on the lifeline of their bean, or of the bean
   itself for objects that are no beans. A call of a class that is no bean
@@ -106,33 +107,35 @@ its tables with their columns, types and primary keys.
   A flow longer than 22 steps goes on in sections side by side, and stops
   after 200 steps.
 - **Cross-cutting behaviour:** what the map's `intercepts` links say runs
-  round a method (see the specification's "Cross-cutting behaviour") is
-  a dashed frame, outermost first by `order`: purple for code of the
-  application (a filter, an aspect's advice), orange for an interceptor
-  that a framework provides (`«transaction»`, `«security»`, `«caching»`).
-  Its label names what runs, its phase and the settings of the link. In
-  an activity, the frames of the method itself (or of the entry it
-  serves) go round the whole activity and those of a called method round
-  the call; in a sequence diagram, round the whole flow and round the
-  `ref` frame of the call. A call on `this`, or on an object that the
-  code makes itself, is not framed by an interceptor attached through a
-  proxy, since it does not pass it; where only some calls do, the label
-  ends with `(possible)`. An aspect at a step within a method, such as a
-  call or a read of a field, has its frame round that step alone.
-  In an activity, a frame whose code has effects holds a step for them
-  before the call (`before proceed()`), after it (`after proceed()`), or
-  both, with the tables, calls and messages of that part beside it; the
-  call shows what the method does itself. A step opens the activity of
-  the code. A call that something intercepts is never folded into an
+  round a method (see the specification's "Cross-cutting behaviour") stands
+  at the method and its calls, in activities and sequences alike, with the
+  same names and colours: purple for code of the application (a filter, an
+  aspect's advice), orange for what a framework provides, green for callbacks of
+  entity objects. Code whose flow the map knows is a step where it runs, before
+  the call or after it, from the outside in; code round the call is a bracket
+  beside what it goes round, with its name, and a step for what it does
+  before (`before proceed()`) and after it (`after proceed()`), if that has
+  effects. Anything else, such as the transactions of a framework, is a text at the
+  call: `also: Transactions (propagation requires_new)`. Where nothing says
+  in which order they run, the text says `order not known among 2`, and of several
+  handlers of an error each says `one of 2`. The tables, calls and
+  messages of a step stand beside it, and a step opens the flow of its
+  code; the call shows what the method does itself. A text at a step says when
+  it runs, such as `on persist` or `if the call fails`.
+  What intercepts the method itself (or the entry it serves) stands round the
+  whole activity or sequence. A call on `this`, or on an object that the
+  code makes itself, does not pass an interceptor attached through a
+  proxy; where only some calls do, the name ends with `(possible)`. What runs at a
+  step within a method, such as a call or a read of a field, stands at that step
+  alone. A call that something intercepts is never folded into an
   internal step or left out of a sequence, whatever class it is of; each
-  alternative of a dispatched call has the frames of its own method, and
-  a method without code in the map, such as of a repository, those of its
-  call. A sequence diagram shows the calls of that code in its frame, before and after the call it intercepts, as `ref` frames of their
-  own, and in the sequence of advice itself the methods that run where it
+  alternative of a dispatched call has what intercepts its own method, and
+  a method without code in the map, such as of a repository, what intercepts its
+  call. The sequence of advice itself has the methods that run where it
   goes on. In the activity of advice, the call that goes on to what it
   intercepts (`proceed()`) names the method that runs there, or how many
   may, and opens the first eight of them.
-  Class diagrams show no frames: they are for data structures.
+  Class diagrams show none of it: they are for data structures.
 - **Same data:** if the map has estimates of the `similarity` inferencer,
   the panel of a class, table or protobuf message lists "Same data,
   proven" and "Similar, estimated", with links to them.
@@ -429,11 +432,8 @@ follows these rules:
   picture as large as all these shapes. `D.rect` therefore draws the border
   of a rect of more than 100 pixels with `D.border` (class `side`): solid
   sides as thin filled rects, dashed ones as lines, and the corners. Of a
-  dashed line, a browser also works out only the dashes in view. The frames
-  of aspects, which can lie inside many others, are always drawn so, and
-  before their labels, to be one picture. Lines that only catch clicks are
+  dashed line, a browser also works out only the dashes in view. Lines that only catch clicks are
   hidden (`visibility`), since Firefox paints transparent ones.
-  Frames inside ten others of their colour get no fill, which would not show.
 - While the camera moves, a CSS transform moves the element round the SVG
   (`#uml-drawing`), not the SVG: Firefox counts one on the SVG into its
   non-scaling strokes and works out every line anew for each frame.

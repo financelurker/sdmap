@@ -602,7 +602,7 @@ defmodule SdmapCli.Diagram do
     {links, _budgets} = walk(queue, {index, access}, budgets, [])
 
     # The accesses through the life of entity objects of every method
-    # called, also below the depth: their callbacks frame the call.
+    # called, also below the depth: their callbacks run there.
     {accesses, callbacks} =
       links
       |> Enum.filter(&(&1.type == "calls"))
@@ -687,7 +687,7 @@ defmodule SdmapCli.Diagram do
           callbacks: callbacks,
           outgoing: &SdmapSdk.Aspect.Index.outgoing(access, &1),
           proceeds: Sequence.proceeds(elements, links),
-          at_steps: Sequence.at_steps(elements, links),
+          at_steps: Sequence.at_steps(elements, links, callbacks),
           object: object(index, links, implementations, reached),
           access: Map.put(access, :resolve, &Map.get(interceptors, &1, [])),
           possible: SdmapReach.Returns.possible(links)

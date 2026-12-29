@@ -1017,12 +1017,12 @@ defmodule SdmapCliTest do
     assert intercepts =~ "io.sdmap.grpc.app.TracingInterceptor#interceptCall"
     assert requests =~ "grpc orders.shop.svc shop.orders.v1.OrderService/GetOrder"
 
-    # In the sequence diagram the interceptor frames the request.
+    # In the sequence diagram the interceptor goes round the request.
     diagram = ["diagram", "sequence", method, "--view", "code"]
     assert {0, text, _} = run(diagram ++ ["--config", config])
 
     assert text =~
-             ~r/rect .*\n  Note over p1,p3: TracingInterceptor.interceptCall #40;possible#41; around\n  p1->>p2: interceptCall/
+             ~r/rect .*\n  Note over p1,p3: TracingInterceptor.interceptCall #40;possible#41;\n  p1->>p2: «aspect» interceptCall/
 
     assert text =~ "  p1->>p3: OrderService/GetOrder\n  end"
 
@@ -1082,15 +1082,15 @@ defmodule SdmapCliTest do
     diagram = ["diagram", "sequence", method, "--view", "code", "--config", config]
     assert {0, text, _} = run(diagram)
 
-    assert text =~ "  Note over p1,p4: AuthInterceptor.intercept around\n  p1->>p2: intercept"
-    assert text =~ "  Note over p1,p4: TimingInterceptor.intercept around\n  p1->>p3: intercept"
+    assert text =~ "  Note over p1,p4: AuthInterceptor.intercept\n  p1->>p2: «aspect» intercept"
+    assert text =~ "  Note over p1,p4: TimingInterceptor.intercept\n  p1->>p3: «aspect» intercept"
     assert text =~ "  p1->>p4: POST /charges\n"
 
     assert text =~
-             "  Note over p1,p6: TracingInterceptor.intercept around\n  p1->>p5: intercept"
+             "  Note over p1,p6: TracingInterceptor.intercept\n  p1->>p5: «aspect» intercept"
 
-    assert text =~ "  Note over p1,p6: AuthInterceptor.intercept around\n  p1->>p2: intercept"
-    assert text =~ "  Note over p1,p6: TimingInterceptor.intercept around\n  p1->>p3: intercept"
+    assert text =~ "  Note over p1,p6: AuthInterceptor.intercept\n  p1->>p2: «aspect» intercept"
+    assert text =~ "  Note over p1,p6: TimingInterceptor.intercept\n  p1->>p3: «aspect» intercept"
     assert text =~ "  p1->>p6: POST /events\n"
 
     # A Feign client runs the global CorrelationInterceptor, then the
@@ -1123,8 +1123,8 @@ defmodule SdmapCliTest do
              {"requests", "http pricing GET /prices"}
            ]
 
-    # The call of the interface is a plain message; the interceptors frame
-    # the request below it, not the call. The interface's request is the
+    # The call of the interface is a plain message; the interceptors stand
+    # at the request below it, not at the call. The interface's request is the
     # call's own, so it shows at depth 1.
     diagram = [
       "diagram",
@@ -1139,12 +1139,12 @@ defmodule SdmapCliTest do
     ]
 
     assert {0, text, _} = run(diagram)
-    assert text =~ "  p1->>p2: stock#40;#41;: String\n  rect"
-    assert text =~ "  Note over p2,p6: CorrelationInterceptor.apply before\n"
-    assert text =~ "  Note over p2,p6: InventoryFeignConfig.inventoryKey before\n"
-    assert text =~ "  Note over p2,p6: TenantInterceptor.apply before\n"
-    assert text =~ "  Note over p7,p9: CorrelationInterceptor.apply before\n"
-    assert text =~ "  Note over p7,p9: PricingKeyInterceptor.apply before\n"
+
+    assert text =~
+             ~r/  p1->>p2: stock.*\n  p2->>p3: «aspect» apply.*\n  p2->>p4: «aspect» inventoryKey/
+
+    assert text =~ ~r/  p2->>p5: «aspect» apply.*\n  p2->>p6: GET/
+    assert text =~ ~r/  p7->>p3: «aspect» apply.*\n  p7->>p5: .*\n  p7->>p8: .*\n  p7->>p9: GET/
     refute text =~ "no implementation in the map"
   end
 
@@ -1238,10 +1238,9 @@ defmodule SdmapCliTest do
     assert {0, text, _} = run(diagram)
 
     assert text =~
-             "  Note over p1,p4: SigningProducerInterceptor.onSend before\n  p1->>p2: onSend"
+             ~r/  p1->>p2: «aspect» onSend.*\n  p1->>p3: «aspect» onSend.*\n  p1-\)p4: audit\n/
 
-    assert text =~ "  Note over p1,p4: TracingProducerInterceptor.onSend before\n"
-    assert text =~ "  Note over p4,p6: AuditRecordInterceptor.intercept before\n"
+    assert text =~ ~r/  p4->>p5: «aspect» intercept.*\n  p4-\)p6: onAudit/
   end
 
   # The snapshot id depends on the time of acquire.

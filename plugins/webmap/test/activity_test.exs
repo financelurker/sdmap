@@ -949,25 +949,30 @@ defmodule SdmapWebmap.ActivityTest do
   end
 
   describe "a call that something intercepts" do
-    # The nodes of the method that makes the calls, and the frames round
-    # them, where a transaction runs round the methods `to`.
+    # The nodes of the method that makes the calls, and the texts at them,
+    # where a transaction runs round the methods `to`.
     defp transacted(env, calls, to, attributes \\ %{}) do
       tx = Element.new("component", "s", "tx", name: "tx")
       attributes = Map.merge(%{"phase" => "around", "mechanism" => "proxy"}, attributes)
       links = for m <- to, do: SdmapSdk.Link.new("intercepts", tx.id, m.id, attributes)
       index = Aspects.index(links, Map.put(env.by_id, tx.id, tx))
       activity = Activity.build(method(straight(calls)), Map.put(env, :aspects, index), 10)
-      frames = for [i, [[label | _]]] <- activity["aspects"]["nodes"] || [], do: {i, label}
-      {Enum.map(activity["nodes"], &Enum.take(&1, 3)), frames}
+
+      texts =
+        for {node, i} <- Enum.with_index(activity["nodes"]),
+            text = Enum.at(node, 7),
+            do: {i, text}
+
+      {Enum.map(activity["nodes"], &Enum.take(&1, 3)), texts}
     end
 
-    test "is an action in its frame, also of a class that is no bean" do
+    test "is an action with a text of it, also of a class that is no bean" do
       env = dispatch_env()
       run = env.by_key["com.x.Item#run()V"]
       calls = [call("java.util.List#clear()V", 1), call(run.key, 2), call("a.B#c()V", 3)]
 
       assert {[_, ["internal", 1, nil], ["action", 2, "Item.run()"], ["internal", 3, nil], _],
-              [{2, "tx"}]} = transacted(env, calls, [run])
+              [{2, "also: tx"}]} = transacted(env, calls, [run])
 
       # Without it, one step with its neighbours.
       assert {[_, ["internal", 1, nil], _], []} = transacted(env, calls, [])
@@ -988,21 +993,24 @@ defmodule SdmapWebmap.ActivityTest do
       link = SdmapSdk.Link.new("intercepts", tx.id, run.id, %{"phase" => "around"})
       env = Map.put(env, :aspects, Aspects.index([link], Map.put(env.by_id, tx.id, tx)))
 
-      assert ["action", 1, "Item.run()", _, [], [], ["f-item", []]] =
+      assert ["action", 1, "Item.run()", _, [], [], ["f-item", []], "also: tx"] =
                Activity.build(method(straight([call(run.key, 1)])), env, 10)["nodes"]
                |> Enum.at(1)
     end
 
-    test "has the frame on its branch only, and says if it may not run" do
+    test "has the text on its branch only, and says if it may not run" do
       env = dispatch_env()
       calls = [Map.put(call("com.x.Api#run()V", 1), "dispatch", true)]
       item_run = env.by_key["com.x.Item#run()V"]
-      {nodes, [{i, "tx (possible)"}]} = transacted(env, calls, [item_run], %{"heuristic" => true})
+
+      {nodes, [{i, "also: tx (possible)"}]} =
+        transacted(env, calls, [item_run], %{"heuristic" => true})
+
       assert ["action", 1, "Item.run()"] = Enum.at(nodes, i)
       assert ["action", 1, "RepoBean.run()"] in nodes
     end
 
-    test "has the frame round a lambda, which keeps what it does itself" do
+    test "has the text at a lambda, which keeps what it does itself" do
       env = dispatch_env()
 
       body =
@@ -1026,7 +1034,7 @@ defmodule SdmapWebmap.ActivityTest do
       calls = [Map.put(call(api_run.key, 1), "dispatch", true)]
 
       for {attributes, label} <- [{%{}, nil}, {%{"proceeds" => "never"}, "(never runs)"}] do
-        {nodes, [{i, "tx" <> _}]} = transacted(env, calls, [body], attributes)
+        {nodes, [{i, "also: tx" <> _}]} = transacted(env, calls, [body], attributes)
         assert ["lambda", 1, ^label] = Enum.at(nodes, i)
       end
     end

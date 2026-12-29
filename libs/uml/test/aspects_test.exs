@@ -13,56 +13,86 @@ defmodule SdmapUml.AspectsTest do
     "n" => %Element{id: "n", type: "function", key: "n", name: "post()", parent: "c", source: "s"}
   }
 
-  defp labels(links) do
-    links
-    |> Enum.map(&Aspects.entry(Link.new("intercepts", elem(&1, 0), "t", elem(&1, 1)), @by_id))
-    |> Aspects.frames()
-    |> Enum.map(& &1.json)
+  defp link(from, attributes), do: Link.new("intercepts", from, "t", attributes)
+
+  defp steps(links) do
+    {steps, nil} = links |> Enum.map(fn {from, a} -> entry(from, a) end) |> Aspects.placed()
+    for s <- steps, do: {s.label, s.side, Aspects.note(s)}
   end
 
-  test "a frame says that only the run decides whether the code intercepts" do
+  defp entry(from, attributes), do: Aspects.entry(link(from, attributes), @by_id)
+
+  test "a step says that only the run decides whether the code intercepts" do
     sure = %{"phase" => "before"}
     possible = %{"phase" => "after", "heuristic" => true}
 
-    assert labels([{"m", sure}]) == [["Check.pre", "code", "before"]]
-    assert labels([{"n", possible}]) == [["Check.post (possible)", "code", "after"]]
-
-    assert labels([{"m", sure}, {"n", possible}]) == [
-             ["Check", "code", "pre before · post (possible) after"]
-           ]
-
-    assert labels([{"m", Map.put(sure, "heuristic", true)}, {"n", possible}]) == [
-             ["Check (possible)", "code", "pre before · post after"]
-           ]
+    assert steps([{"m", sure}, {"n", possible}]) ==
+             [{"Check.pre", :before, nil}, {"Check.post (possible)", :after, nil}]
   end
 
-  test "a frame says what code that does not always proceed lets run" do
+  test "a step says what code that does not always proceed lets run" do
     outer = %{"phase" => "around", "order" => 1}
     inner = %{"phase" => "before", "order" => 2}
 
-    assert labels([{"m", Map.put(outer, "proceeds", "never")}, {"n", inner}]) == [
-             ["Check", "code", "post (never runs) before · pre around, never proceeds"]
-           ]
-
-    assert labels([
+    assert steps([
              {"m", Map.put(outer, "proceeds", "possible")},
              {"n", Map.put(inner, "heuristic", true)}
            ]) == [
-             ["Check", "code", "post (possible) before · pre around, may not proceed"]
+             {"Check.pre", :round, "may not proceed"},
+             {"Check.post (possible)", :before, nil}
            ]
+
+    # What never runs is no step.
+    never = [entry("m", Map.put(outer, "proceeds", "never")), entry("n", inner)]
+    assert {[pre], also} = Aspects.placed(never)
+    assert Aspects.note(pre) == "never proceeds"
+    assert also == "also: Check.post (never runs)"
   end
 
-  test "a frame names what intercepts its code" do
-    link = &Link.new("intercepts", &1, "t", &2)
+  test "code without a known flow is a text with its settings, once by name" do
+    log = %{"phase" => "around", "tx" => %{"readOnly" => true, "propagation" => "new"}}
+    by_id = Map.delete(@by_id, "m")
+    unknown = Aspects.entry(link("m", log), by_id)
+    again = %{unknown | link: %{unknown.link | attributes: Map.put(log, "order", 3)}}
 
+    assert Aspects.placed([unknown, again]) == {[], "also: ? (propagation new, readOnly)"}
+    assert Aspects.placed([]) == {[], nil}
+  end
+
+  test "what has no order at a place says so, but not one step before it and one after" do
+    before = %{"phase" => "before"}
+    elsewhere = Map.put(@by_id, "n", %{@by_id["n"] | parent: "d"})
+    by_id = Map.put(elsewhere, "d", %{@by_id["c"] | id: "d", name: "Other"})
+    pre = Aspects.entry(link("m", before), by_id)
+    post = &Aspects.entry(link("n", &1), by_id)
+
+    assert {[_, _], "order not known among 2"} = Aspects.placed([pre, post.(before)])
+    assert {[_, _], nil} = Aspects.placed([pre, post.(%{"phase" => "after"})])
+    assert {[_, _], nil} = Aspects.placed([pre, post.(Map.put(before, "order", 1))])
+  end
+
+  test "of several handlers of an error each says that only one runs" do
+    handler = %{"phase" => "after_throwing", "stage" => "handling"}
+
+    assert {[_, _] = steps, nil} = Aspects.placed([entry("m", handler), entry("n", handler)])
+    assert Enum.map(steps, &Aspects.note/1) == List.duplicate("if the call fails · one of 2", 2)
+  end
+
+  test "what intercepts the code of a step runs round that code, once" do
     nested =
-      {link.("m", %{"phase" => "after_throwing"}), [{link.("n", %{"phase" => "before"}), []}]}
+      {link("m", %{"phase" => "after_throwing"}), [{link("n", %{"phase" => "before"}), []}]}
 
     entry = Aspects.entry(nested, @by_id)
-
-    assert [%{json: ["Check.pre", "code", "after_throwing · before Check.post"]}] =
-             Aspects.frames([entry])
-
+    assert Aspects.note(entry) == "if the call fails"
     assert Aspects.ids(entry) == ["m", "n"]
+    label = fn {:step, s} -> s.label end
+
+    assert [:place | steps] = Aspects.items([entry])
+    assert Enum.map(steps, label) == ["Check.post", "Check.pre"]
+
+    # Where it stands at the place as well, it is not repeated.
+    {steps, nil} = Aspects.placed([entry("n", %{"phase" => "before", "order" => 1}), entry])
+    assert [post, :place, pre] = Aspects.items(steps)
+    assert Enum.map([post, pre], label) == ["Check.post", "Check.pre"]
   end
 end

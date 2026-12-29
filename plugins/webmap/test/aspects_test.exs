@@ -69,7 +69,21 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     }
   end
 
-  test "a map without intercepts links has no frames", c do
+  # What stands at a place, in short: `:place`, a step as its label with where
+  # it runs, what goes round as its label with what runs inside; and the text.
+  defp brief({{items, also}, runs}), do: {brief({items, also}), runs}
+  defp brief({items, also}), do: {Enum.map(items, &item/1), also}
+
+  defp item(:place), do: :place
+  defp item({:round, %{label: label}, inner}), do: {label, Enum.map(inner, &item/1)}
+  defp item({:step, entry}), do: item(entry)
+  defp item(%{label: label, side: side}), do: {label, side}
+
+  defp own(index, id), do: index |> Aspects.own(id) |> brief()
+
+  @nothing {[:place], nil}
+
+  test "a map without intercepts links has nothing at its methods", c do
     index = Aspects.index([c.exposes], c.by_id)
 
     assert index == %{
@@ -87,10 +101,10 @@ defmodule SdmapWebmap.Activity.AspectsTest do
              provided: %{}
            }
 
-    assert Aspects.own(index, c.run.id) == []
+    assert Aspects.own(index, c.run.id) == @nothing
   end
 
-  test "a link to a class frames each of its methods", c do
+  test "a link to a class holds for each of its methods", c do
     tx =
       Aspect.intercepts(c.tx, c.class.id,
         phase: "around",
@@ -100,13 +114,13 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       )
 
     index = Aspects.index([tx], c.by_id)
-    frame = ["«transaction»", "framework", "around · propagation requires_new"]
-    assert Aspects.own(index, c.run.id) == [frame]
-    assert Aspects.own(index, c.helper.id) == [frame]
-    assert Aspects.own(index, c.filter.id) == []
+    place = {[:place], "also: Transactions (propagation requires_new)"}
+    assert Aspects.own(index, c.run.id) == place
+    assert Aspects.own(index, c.helper.id) == place
+    assert Aspects.own(index, c.filter.id) == @nothing
   end
 
-  test "a scoped link to a package frames only the methods of matching classes", c do
+  test "a scoped link to a package holds only for the methods of matching classes", c do
     package = c.by_id[c.class.parent]
     bean = Element.new("component", "app", "Service", attributes: %{"framework" => "spring"})
     by_id = Map.put(c.by_id, bean.id, bean)
@@ -121,14 +135,13 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       )
 
     index = Aspects.index([advice, Link.new("represents", bean.id, c.class.id)], by_id)
-    frame = ["Filter.doFilter", "code", "around · execution(* com.shop..*(..))"]
 
     # Service is a Spring bean, Filter is not.
-    assert Aspects.own(index, c.run.id) == [frame]
-    assert Aspects.own(index, c.filter.id) == []
+    assert own(index, c.run.id) == {[{"Filter.doFilter", [:place]}], nil}
+    assert Aspects.own(index, c.filter.id) == @nothing
   end
 
-  test "a call that leaves code is framed by its client's interceptors, then its contract's", c do
+  test "a call that leaves code passes its client's interceptors, then its contract's", c do
     artifact = c.by_id[c.by_id[c.class.parent].parent]
 
     channel =
@@ -159,58 +172,60 @@ defmodule SdmapWebmap.Activity.AspectsTest do
 
     index = Aspects.index(links, by_id)
 
-    assert [["«transaction»", "framework", _], ["Filter.doFilter", "code", "before" <> _]] =
-             Aspects.leaving(index, c.run.id, get.id)
-
-    assert [["Filter.doFilter", "code", _]] = Aspects.leaving(index, c.helper.id, get.id)
-    assert Aspects.leaving(index, c.run.id, c.operation.id) == []
+    leaving = &(index |> Aspects.leaving(&1, &2) |> brief())
+    assert leaving.(c.run.id, get.id) == {[{"Filter.doFilter", :before}], "also: Transactions"}
+    assert leaving.(c.helper.id, get.id) == {[{"Filter.doFilter", :before}], nil}
+    assert leaving.(c.run.id, c.operation.id) == {[], nil}
 
     assert Aspects.index(Enum.reverse(links), by_id).leaving == index.leaving
   end
 
-  test "a proxy frames calls on other objects only", c do
+  test "a proxy intercepts calls on other objects only", c do
     tx = Aspect.intercepts(c.tx, c.run.id, phase: "around", mechanism: "proxy")
     index = Aspects.index([tx], c.by_id)
 
-    assert {[["«transaction»", "framework", "around"]], :always} =
-             Aspects.call(index, c.run.id, c.class.id, nil)
-
-    assert Aspects.call(index, c.run.id, c.class.id, c.helper) == {[], :always}
+    some = {{[:place], "also: Transactions"}, :always}
+    assert Aspects.call(index, c.run.id, c.class.id, nil) == some
+    assert Aspects.call(index, c.run.id, c.class.id, c.helper) == {@nothing, :always}
     assert Aspects.running(index, c.run.id, c.class.id, nil) == [c.run.id, c.tx]
 
     # On another object, the class of the caller does not matter.
     on = fn object -> Aspects.index([tx], c.by_id, fn _from, _to -> object end) end
-    assert {[_], :always} = Aspects.call(on.(:outside), c.run.id, c.class.id, c.helper)
-    assert Aspects.call(on.(:inside), c.run.id, c.class.id, c.filter) == {[], :always}
+    assert Aspects.call(on.(:outside), c.run.id, c.class.id, c.helper) == some
+    assert Aspects.call(on.(:inside), c.run.id, c.class.id, c.filter) == {@nothing, :always}
 
-    assert {[["«transaction» (possible)", "framework", "around"]], :always} =
-             Aspects.call(on.(:mixed), c.run.id, c.class.id, c.filter)
+    assert Aspects.call(on.(:mixed), c.run.id, c.class.id, c.filter) ==
+             {{[:place], "also: Transactions (possible)"}, :always}
 
     stop = put_in(tx.attributes["proceeds"], "never")
     index = Aspects.index([stop], c.by_id)
-    assert {[_], :never} = Aspects.call(index, c.run.id, c.class.id, nil)
+
+    assert Aspects.call(index, c.run.id, c.class.id, nil) ==
+             {{[:place], "also: Transactions (never proceeds)"}, :never}
+
     assert Aspects.running(index, c.run.id, c.class.id, nil) == [c.tx]
     assert Aspects.running(index, c.run.id, c.class.id, c.helper) == nil
   end
 
-  test "a method's own frame for the objects of some classes is possible", c do
+  test "what holds for the objects of some classes is possible at the method itself", c do
     scope = %{"objects" => ["com.shop.A"]}
     tx = Aspect.intercepts(c.tx, c.run.id, phase: "around", mechanism: "proxy", scope: scope)
-    detail = "around · on objects of A"
 
     index = Aspects.index([tx], c.by_id)
-    assert Aspects.own(index, c.run.id) == [["«transaction» (possible)", "framework", detail]]
+
+    assert Aspects.own(index, c.run.id) ==
+             {[:place], "also: Transactions (possible) (on objects of A)"}
 
     held = &{:outside, %{{c.run.id, c.tx} => &1}}
     on = fn holds -> Aspects.index([tx], c.by_id, fn _from, _to -> held.(holds) end) end
 
-    assert {[["«transaction»", "framework", ^detail]], :always} =
-             Aspects.call(on.(:yes), c.run.id, c.class.id, c.filter)
+    assert Aspects.call(on.(:yes), c.run.id, c.class.id, c.filter) ==
+             {{[:place], "also: Transactions (on objects of A)"}, :always}
 
-    assert Aspects.call(on.(:no), c.run.id, c.class.id, c.filter) == {[], :always}
+    assert Aspects.call(on.(:no), c.run.id, c.class.id, c.filter) == {@nothing, :always}
   end
 
-  test "frames of an offered contract go round the activity, sorted by order", c do
+  test "what intercepts an offered contract goes round the activity", c do
     links = [
       c.exposes,
       Aspect.intercepts(c.tx, c.run.id, phase: "around", mechanism: "proxy"),
@@ -225,17 +240,14 @@ defmodule SdmapWebmap.Activity.AspectsTest do
 
     index = Aspects.index(links, c.by_id)
 
-    assert Aspects.own(index, c.run.id) == [
-             ["Filter.doFilter", "code", "around"],
-             ["«transaction»", "framework", "around"]
-           ]
+    assert own(index, c.run.id) == {[{"Filter.doFilter", [:place]}], "also: Transactions"}
 
-    # The same frames, whatever the order of the links.
+    # The same, whatever the order of the links.
     assert Aspects.own(Aspects.index(Enum.reverse(links), c.by_id), c.run.id) ==
              Aspects.own(index, c.run.id)
   end
 
-  test "frames go from the outside in by stage before order", c do
+  test "what runs at a place goes from the outside in by stage before order", c do
     interceptor = c.by_id[c.filter.parent]
 
     pre =
@@ -271,20 +283,17 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       pipeline.(c.filter.id, "around", "transport", 100)
     ]
 
-    expected = [
-      ["Filter.doFilter", "code", "around"],
-      ["Filter", "code", "preHandle before · afterCompletion after"],
-      ["«transaction»", "framework", "around"]
-    ]
+    inside = [{"Filter.preHandle", :before}, :place, {"Filter.afterCompletion", :after}]
+    expected = {[{"Filter.doFilter", inside}], "also: Transactions"}
 
-    assert Aspects.own(Aspects.index(links, by_id), c.run.id) == expected
-    assert Aspects.own(Aspects.index(Enum.reverse(links), by_id), c.run.id) == expected
+    assert own(Aspects.index(links, by_id), c.run.id) == expected
+    assert own(Aspects.index(Enum.reverse(links), by_id), c.run.id) == expected
   end
 
   # Service.run writes the table orders through the life of an Order
   # (persist), which Service.helper, a callback after persist, logs to the
   # table order_log; a bulk write has no callbacks.
-  test "a call that accesses through the life of objects has a frame of its callbacks", c do
+  test "a call that accesses through the life of objects has its callbacks as steps", c do
     order = Element.new("unit", "app", "com.shop.Order", name: "Order", parent: c.class.parent)
     orders = Element.new("dataset", "app", "sql app orders", name: "orders")
     log = Element.new("dataset", "app", "sql app order_log", name: "order_log")
@@ -311,10 +320,11 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       )
     ]
 
-    frame = ["Callbacks · Order", "callbacks", "persist", "", "Service.helper"]
     index = Aspects.index(links, by_id)
-    assert Aspects.call(index, c.run.id, c.class.id, c.filter) == {[frame], :always}
-    assert Aspects.call(index, bulk.id, c.class.id, c.filter) == {[], :always}
+    call = Aspects.call(index, c.run.id, c.class.id, c.filter)
+    assert brief(call) == {{[:place, {"Service.helper", :after}], nil}, :always}
+    assert {{[:place, {:step, %{kind: "callbacks", on: "on persist"}}], nil}, :always} = call
+    assert Aspects.call(index, bulk.id, c.class.id, c.filter) == {@nothing, :always}
     assert Aspects.index(Enum.reverse(links), by_id) == index
 
     # What the callback writes is an effect of the call that runs it.
@@ -441,7 +451,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     names = fn [_, effects | _] -> for [name | _] <- effects, do: name end
 
     steps =
-      for ["action", _line, label, target, _, _, [file | _] = extra] <- activity["nodes"],
+      for ["action", _line, label, target, _, _, [file | _] = extra | _] <- activity["nodes"],
           do: {label, env.by_id[env.ids[target]].name, file, names.(extra)}
 
     {steps, activity}
@@ -449,23 +459,23 @@ defmodule SdmapWebmap.Activity.AspectsTest do
 
   @goes_on %{"steps" => [%{"layer" => "spring", "kind" => "proceed", "nodes" => [2]}]}
 
-  test "what code does round a call stands before and after it in the frame", c do
+  test "what code does round a call stands before and after it in its bracket", c do
     {steps, activity} = round_run(c, @goes_on, phase: "around")
 
     assert steps == [
              {"Service.run()", "run()", nil, ["orders"]},
+             {"Filter.doFilter", "doFilter()", "f1", []},
              {"before proceed()", "doFilter()", "f1", ["flags", "log"]},
              {"after proceed()", "doFilter()", "f1", ["log", "orders"]}
            ]
 
-    # The frame names its steps; the flow goes through the call alone.
-    assert %{"nodes" => [[1, [["Filter.doFilter", "code", "around", [3], [4]]]]]} =
-             activity["aspects"]
+    # The bracket names its steps; the flow goes through the call alone.
+    assert %{"nodes" => [[1, [[3, [4, nil, 5]]]]]} = activity["aspects"]
 
     assert activity["edges"] == [[0, 1, nil], [1, 2, nil]]
   end
 
-  test "the branch for a class of object has the frames that hold for that class", c do
+  test "the branch for a class of object has what holds for that class", c do
     service = fn e -> put_in(e.attributes["access"], ["public"]) end
     subs = for n <- ~w(A B), do: heir("com.shop." <> n, c.class)
     c = %{c | by_id: Map.merge(c.by_id, Map.new([service.(c.run) | subs], &{&1.id, &1}))}
@@ -477,10 +487,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
 
     # The step of the advice is in the branch for A alone, and what the
     # other one shows is what the method does itself.
-    assert %{"nodes" => [[^a, [["Filter.doFilter", "code", detail, [step], []]]]]} =
-             activity["aspects"]
-
-    assert detail == "before · on objects of A"
+    assert %{"nodes" => [[^a, [step, nil]]]} = activity["aspects"]
+    assert List.last(activity["nodes"]) |> Enum.drop(7) == ["on objects of A", "code"]
 
     effects = fn i ->
       for [n | _] <- activity["nodes"] |> Enum.at(i) |> Enum.at(6) |> Enum.at(1), do: n
@@ -499,20 +507,28 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     )
   end
 
-  test "advice before or after a call has one step, and code without effects none", c do
+  test "advice before or after a call is one step, also without effects", c do
     all = ["flags", "log", "orders"]
     labels = fn {steps, _} -> for {label, _, _, effects} <- steps, do: {label, effects} end
     call = {"Service.run()", ["orders"]}
 
-    assert labels.(round_run(c, %{}, phase: "before")) == [call, {"before proceed()", all}]
-    assert labels.(round_run(c, %{}, phase: "after")) == [call, {"after proceed()", all}]
+    for phase <- ["before", "after"] do
+      assert {_, activity} = run = round_run(c, %{}, phase: phase)
+      assert labels.(run) == [call, {"Filter.doFilter", all}]
+      steps = if phase == "before", do: [3, nil], else: [nil, 3]
+      assert activity["aspects"]["nodes"] == [[1, steps]]
+    end
 
     # Where code never goes on, the method does not run.
     assert labels.(round_run(c, %{}, phase: "around", proceeds: "never")) ==
-             [{"Service.run() (never runs)", []}, {"before proceed()", all}]
+             [
+               {"Service.run() (never runs)", []},
+               {"Filter.doFilter", []},
+               {"before proceed()", all}
+             ]
   end
 
-  test "what runs round the code of a frame has its own steps there", c do
+  test "what intercepts the code of a step is a step beside it", c do
     guard = %{c.filter | id: "guard", key: "com.shop.Filter#guard()V", name: "guard()"}
     seen = Element.new("dataset", "app", "sql app seen", name: "seen")
     c = %{c | by_id: Map.merge(c.by_id, %{guard.id => guard, seen.id => seen})}
@@ -524,29 +540,25 @@ defmodule SdmapWebmap.Activity.AspectsTest do
       ]
 
       {steps, activity} = round_run(c, attributes, link, links: links)
-      [[1, [[_, _, detail | _]]]] = activity["aspects"]["nodes"]
-      {detail, for({label, _, _, effects} <- steps, do: {label, effects})}
+      [[1, items]] = activity["aspects"]["nodes"]
+      {items, for({label, _, _, effects} <- steps, do: {label, effects})}
     end
 
     all = ["flags", "log", "orders"]
     run = {"Service.run()", ["orders"]}
 
     assert round.("before", %{}, phase: "after") ==
-             {"after · before Filter.guard",
-              [
-                run,
-                {"Filter.guard() after proceed()", ["seen"]},
-                {"Filter.doFilter() after proceed()", all}
-              ]}
+             {[nil, 3, 4], [run, {"Filter.guard", ["seen"]}, {"Filter.doFilter", all}]}
 
     # Behind code that goes on comes what runs behind it.
     assert round.("after", @goes_on, phase: "around") ==
-             {"around · after Filter.guard",
+             {[[3, [4, nil, 5]], 6],
               [
                 run,
-                {"Filter.doFilter() before proceed()", ["flags", "log"]},
-                {"Filter.doFilter() after proceed()", ["log", "orders"]},
-                {"Filter.guard() after proceed()", ["seen"]}
+                {"Filter.doFilter", []},
+                {"before proceed()", ["flags", "log"]},
+                {"after proceed()", ["log", "orders"]},
+                {"Filter.guard", ["seen"]}
               ]}
   end
 
@@ -672,8 +684,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     {SdmapWebmap.Activity.build(helper, env, nil), env.effects.by_method[helper.id]}
   end
 
-  test "a step that something intercepts stands alone in its frame, whatever it does", c do
-    frame = &["Filter.doFilter", "code", &1, &2, &3]
+  test "a step that something intercepts stands alone, whatever it does", c do
     {activity, effects} = at_steps(c, [{1, "before"}, {2, "after"}, {3, "before"}])
 
     assert [
@@ -682,18 +693,14 @@ defmodule SdmapWebmap.Activity.AspectsTest do
              ["internal", 4, nil, nil, _, _, [["Library.run()"] | _]],
              ["action", 5, "Service.run()", _, _, _, [_, [["orders" | _]]]],
              ["final" | _],
-             ["action", nil, "before proceed()", _, _, _, [_, [["log" | _]]]],
-             ["action", nil, "after proceed()", _, _, _, [_, [["log" | _]]]],
-             ["action", nil, "before proceed()", _, _, _, [_, [["log" | _]]]]
+             ["action", nil, "Filter.doFilter", _, _, _, [_, [["log" | _]]], nil, "code"],
+             ["action", nil, "Filter.doFilter", _, _, _, [_, [["log" | _]]], nil, "code"],
+             ["action", nil, "Filter.doFilter", _, _, _, [_, [["log" | _]]], nil, "code"]
            ] = activity["nodes"]
 
     assert activity["aspects"] == %{
-             "own" => [],
-             "nodes" => [
-               [1, [frame.("before", [5], [])]],
-               [2, [frame.("after", [], [6])]],
-               [3, [frame.("before", [7], [])]]
-             ]
+             "own" => [nil],
+             "nodes" => [[1, [5, nil]], [2, [nil, 6]], [3, [7, nil]]]
            }
 
     # The advice is what the method does, too.
