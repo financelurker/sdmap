@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`Query::executeUpdate`). `made/1` tells which call made it,
   and a place of `placed/3` has it in its choice.
 - `SdmapJavaFlow.Reaching.leaving/2` finds the objects of a method that other
-  code gets.
+  code gets, and `Texts.unexecuted/3` which of these statements no known call
+  executes.
 - `SdmapJavaFlow.Constraints.constraint?/2` tells whether an annotation is a
   constraint.
 - `SdmapJavaFlow.Classes.content/2`: the class that a value of a generic

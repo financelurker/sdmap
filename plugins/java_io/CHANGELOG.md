@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Analyzer `java_jdbc` (`SdmapJavaIo.Jdbc`): the tables that a `Statement` or
   `PreparedStatement` of the JDK reads and writes, at the call that executes it.
   The warning `unresolved_sql` names each call whose SQL or table is not known.
+  A statement is followed from where it is prepared through methods, fields, lists
+  and lambdas to where it is executed. One that other code gets, as in
+  `jdbcTemplate.update(c -> c.prepareStatement(…))`, has `runs: possible`.
 - The path of a file access of a branch (`eu ? a : b`),
   a lambda, a method's result, a field, a collection or a call through an
   interface or an inherited method is found as well, not only one that is

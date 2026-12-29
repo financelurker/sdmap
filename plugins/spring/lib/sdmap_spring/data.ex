@@ -1241,22 +1241,10 @@ defmodule SdmapSpring.Data do
   defp assembled(ctx, queries) do
     {created, queries} = Enum.split_with(queries, &match?({:query, {:created, _}, _}, &1))
     calls = for {:query, language, call} <- queries, do: {language, call}
-    traces = fn {method, _at, value} -> CodeValues.trace(ctx.values, method, value) end
-
-    # A statement of Criteria is in the one that `createQuery` makes of it.
-    inner =
-      for {:query, _, call} <- created,
-          {_, text} <- Enum.map(traces.(call), &Texts.made/1),
-          do: text
-
-    executed =
-      for {:statement, call} <- calls, text <- traces.(call), into: MapSet.new(inner), do: text
-
-    elsewhere =
-      for {:query, {:created, true}, call} <- created,
-          not Enum.any?(traces.(call), &(&1 in executed)),
-          do: {:statement, call}
-
+    created = for {:query, {:created, leaves?}, call} <- created, do: {call, leaves?}
+    executed = for {:statement, call} <- calls, do: call
+    trace = fn {method, _at, value} -> CodeValues.trace(ctx.values, method, value) end
+    elsewhere = for call <- Texts.unexecuted(created, executed, trace), do: {:statement, call}
     read = &facts(ctx, &1, &2)
 
     for({_, place, at, fact} <- CodeValues.placed(ctx.values, calls, read), do: {place, at, fact})

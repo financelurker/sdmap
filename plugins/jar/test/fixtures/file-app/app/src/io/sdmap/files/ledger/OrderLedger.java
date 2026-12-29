@@ -10,6 +10,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
+import java.util.function.Consumer;
 import javax.sql.DataSource;
 
 /** Keeps the imported orders in a database, through plain JDBC. */
@@ -85,7 +86,7 @@ public class OrderLedger {
     }
   }
 
-  /** Prepares a statement that nothing here executes. */
+  /** Prepares a statement that {@link #forget} executes. */
   public PreparedStatement forgotten(Connection c) throws SQLException {
     return c.prepareStatement("delete from forgotten");
   }
@@ -95,6 +96,33 @@ public class OrderLedger {
     try (PreparedStatement p = forgotten(c)) {
       p.execute();
     }
+  }
+
+  /** Gives its statement to code that the map does not have. */
+  public void handOver(Connection c, Consumer<PreparedStatement> next) throws SQLException {
+    next.accept(c.prepareStatement("delete from outbox"));
+  }
+
+  /** Never executes its statement. */
+  public void prepareOnly(Connection c) throws SQLException {
+    try (PreparedStatement p = c.prepareStatement("delete from unused")) {
+      p.setLong(1, 1);
+    }
+  }
+
+  /** Prepares a statement. */
+  public interface Preparing {
+    PreparedStatement prepare(String sql) throws SQLException;
+  }
+
+  /** The call that a method reference stands for has no SQL here. */
+  public void prepareLater(Connection c, Consumer<Preparing> next) {
+    next.accept(c::prepareStatement);
+  }
+
+  /** Nothing in the map says what the statement is. */
+  public void run(PreparedStatement p) throws SQLException {
+    p.executeUpdate();
   }
 
   /** The table is known only at run time. */
