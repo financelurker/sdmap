@@ -144,6 +144,21 @@ defmodule SdmapUml.SequenceCallbacksTest do
     assert Aspects.callbacks(by_id, Enum.reject(links, &(&1.type == "maps"))) == %{}
   end
 
+  test "the callbacks of an access run with the method that accesses" do
+    {elements, links, save} = shop()
+    by_id = Map.new(elements, &{&1.id, &1})
+    runs = SdmapUml.Effects.runs(links, by_id, %{})
+
+    assert [{from, %{type: "intercepts"}, "check()"}, {from, _, "created()"}, {from, _, "Envers"}] =
+             for({m, link, code} <- runs.callbacks, do: {m, link, by_id[code].name})
+
+    assert from == save.id
+    ids = for {_method, _link, code} <- runs.callbacks, do: code
+    assert runs.runs_for == Map.new(ids, &{&1, [{save.id, ["p.Order"]}]})
+    assert %{steps: [], sides: sides} = runs
+    assert sides == %{}
+  end
+
   test "a dispatched call that nothing in the map implements has the frame too" do
     {elements, links, save} = shop()
     handle = Enum.find(elements, &(&1.name == "handle()"))

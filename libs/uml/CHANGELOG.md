@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapUml.Effects.runs/3`: what runs with the methods of a map without a call
+  of theirs (callbacks, and what intercepts their steps), for
+  `SdmapReach.Effects`.
 - `SdmapUml.Names`: names as short as they can be while they tell the items of an
   answer apart.
 - `SdmapUml.Choices`, and with it `SdmapUml.Sequence`, shows what a call with one

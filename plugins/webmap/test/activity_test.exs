@@ -3217,7 +3217,7 @@ defmodule SdmapWebmap.ActivityTest do
       effects = Activity.effects(writes ++ calls, by_id, %{})
       assert {[_], all} = effects.by_method["m1"]
       assert length(all) == 10
-      modules = [Activity, Activity.Closure, :ordsets]
+      modules = [Activity, SdmapReach.CalleesFirst, SdmapReach.Effects, :ordsets]
 
       {CallCount.total(modules, fn -> Activity.effects(writes ++ calls, by_id, %{}) end),
        :erts_debug.flat_size(effects.by_method)}

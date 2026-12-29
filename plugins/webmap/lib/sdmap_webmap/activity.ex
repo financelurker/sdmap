@@ -198,9 +198,8 @@ defmodule SdmapWebmap.Activity do
   """
 
   alias SdmapReach.Concurrent
-  alias SdmapSdk.Aspect.Index
   alias SdmapSdk.{ClassName, ControlFlow}
-  alias SdmapWebmap.Activity.{Aspects, Closure, EffectSets, Parallel, Pipeline}
+  alias SdmapWebmap.Activity.{Aspects, EffectSets, Parallel, Pipeline}
 
   @type env :: %{
           optional(:namesakes) => MapSet.t(String.t()),
@@ -530,10 +529,6 @@ defmodule SdmapWebmap.Activity do
 
   def class_file(_method, _env), do: nil
 
-  # Realization links by which code leaves the application: it calls,
-  # sends, writes, or reads a dataset.
-  @leaving ~w(requests publishes writes)
-
   @doc """
   The effects outside the application of each method, by its id: those
   of the contracts it `requests`, `publishes` to or `writes`, and of the
@@ -541,14 +536,12 @@ defmodule SdmapWebmap.Activity do
   requests or publishes to carry (`carries` links, see the
   specification): a request goes out with the call, a response comes in
   (shape `message`), except those of a request, which only the call
-  itself shows (`by_contract`); and those of all the methods it calls,
-  directly or through others, also through dispatch, to the methods that
-  the places of the call reach (`reached`, see
-  `SdmapReach.Dispatch.reached/2`, so that a call has the effects its
-  activity shows) or, where that is not known, to the methods in
-  `implementations` (see `SdmapReach.Dispatch.implementations/2`), and through
-  the callbacks of its accesses (see `SdmapUml.Aspects.callbacks/2`), with its
-  direct ones (`all`); each sorted. Contracts that the output does not
+  itself shows (`by_contract`); and those of all the methods it calls and
+  of what runs with it, as `SdmapReach.Effects.reached/4` finds them, with
+  its direct ones (`all`); each sorted. A call has the effects its activity
+  shows: of the methods that its places reach (`reached`, see
+  `SdmapReach.Dispatch.reached/2`), or else of those in `implementations`.
+  Contracts that the output does not
   show are named "…"; the same gRPC method in several namespaces is one
   effect (see `SdmapUml.Build.same_operations/1`). Methods without any are
   left out.
@@ -558,28 +551,14 @@ defmodule SdmapWebmap.Activity do
   is shown too, the page shows it as one of that effect's joins
   (`each_effect/2`).
 
-  The calls form a graph that may have cycles: the effects are those of
-  its strongly connected components, each computed once, in the order
-  in which Tarjan's algorithm finds them, so that a component comes after
-  the components it calls. That is linear in the calls.
+  The activity of a method of an application that shares code with others
+  leaves out the effects in `elsewhere` (see
+  `SdmapReach.Effects.elsewhere/3`).
 
-  Code that several applications share is in the map once and has the
-  effects of each of them. A chain is in one application (rule 9 of
-  following a chain in the specification): `elsewhere` holds, for each of
-  these applications, the effects on the contracts that shared code uses
-  for the others instead (`SdmapReach.others/2`), without those that a
-  contract of its own has too, such as a message both carry. The activity
-  of a method of that application leaves them out.
-
-  Where something intercepts a call, as `intercepted` tells by the ids of
-  the calling and the called method (`SdmapWebmap.Activity.Aspects.running/4`),
-  the effects of the call are those of what it runs, under the key
-  `{called method, what it runs}`.
-
-  Code that goes on to what it intercepts, as `proceeds` tells
-  (`SdmapUml.Sequence.proceeds/2`), has its effects also apart: under
-  `{:ahead, id}` those before it goes on, under `{:behind, id}` those
-  after it. A method that goes on for it counts in the same way.
+  Where something intercepts a call (`intercepted`, see
+  `SdmapWebmap.Activity.Aspects.running/4`), or code goes on to what it
+  intercepts (`proceeds`, see `SdmapUml.Sequence.proceeds/2`), the effects are
+  also apart, under the other keys of `t:SdmapReach.Effects.key/0`.
   """
   @spec effects(
           [SdmapSdk.Link.t()],
@@ -600,20 +579,17 @@ defmodule SdmapWebmap.Activity do
     carried = carried(links, by_id)
     served = served(links, by_id, carried)
 
-    callbacks = SdmapUml.Aspects.callbacks(by_id, links)
-    runs = runs_for(callbacks)
+    runs = SdmapUml.Effects.runs(links, by_id, proceeds)
     entity_tables = entity_tables(links, by_id)
     same = SdmapUml.Build.same_operations(Map.values(by_id))
     canon = fn l -> %{l | to: Map.get(same, l.to, l.to)} end
 
     found =
-      for l <- links,
-          leaves?(l, by_id),
+      for {from, l} <- SdmapReach.Effects.leaving(links, by_id, runs.runs_for),
           e <- [
             joined(l, effect(canon.(l), by_id, served), entity_tables)
             | method_messages(l, carried)
           ],
-          from <- accessing(l, runs),
           do: {from, e, l}
 
     request_messages =
@@ -624,156 +600,38 @@ defmodule SdmapWebmap.Activity do
       |> Enum.uniq()
       |> Enum.sort_by(&effect_order/1)
 
-    place = all |> Enum.with_index() |> Map.new(fn {e, i} -> {e, [i]} end)
+    place = all |> Enum.with_index() |> Map.new()
+    own = for {from, e, l} <- found, do: {from, place[e], l}
 
-    sides = sides(links, proceeds)
+    follow =
+      runs
+      |> Map.delete(:runs_for)
+      |> Map.merge(%{
+        implementations: implementations,
+        reached: reached,
+        intercepted: intercepted
+      })
 
-    direct = direct(found, place, sides)
-
-    {reached, entered} =
-      if direct == %{} do
-        {%{}, %{}}
-      else
-        calls =
-          for %{type: "calls", from: f} = l <- links,
-              to <- called(l, by_id, implementations, reached),
-              at <- [f | sides.(f, l)],
-              do: {at, going_on(at, to, proceeds)}
-
-        callbacks = callback_edges(callbacks, sides)
-
-        edges =
-          through(calls, intercepted) ++
-            callbacks ++ step_edges(by_id, links, sides) ++ provided_edges(by_id, links)
-
-        # Only the methods that reach one with effects matter.
-        callers = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
-        relevant = SdmapReach.Origins.leading(Map.keys(direct), callers)
-
-        succ =
-          for {f, t} <- edges,
-              is_map_key(relevant, f) and is_map_key(relevant, t),
-              reduce: %{} do
-            acc -> Map.update(acc, f, [t], &[t | &1])
-          end
-          |> Map.new(fn {f, ts} -> {f, ts |> Enum.uniq() |> Enum.sort()} end)
-
-        kept = Enum.group_by(callbacks, &elem(&1, 0), &elem(&1, 1))
-
-        serving =
-          links |> SdmapReach.Entries.by_method(by_id, implementations) |> by_way_of(edges)
-
-        entered =
-          for {method, graph} <- SdmapReach.Entries.behind(serving, succ, kept), into: %{} do
-            found = Closure.closure(graph, Map.take(direct, Map.keys(graph)))
-            {method, Map.new(graph, fn {id, _to} -> {id, Map.get(found, id, [])} end)}
-          end
-
-        {Closure.closure(succ, direct), entered}
-      end
+    %{by_method: by_method, entered: entered} =
+      SdmapReach.Effects.reached(own, links, by_id, follow)
 
     by_contract =
       for l <- links,
           l.type in ["requests", "publishes"],
           e <- [effect(canon.(l), by_id, served) | messages(l, carried)],
           reduce: %{} do
-        acc -> Map.update(acc, l.to, place[e], &union(&1, place[e]))
+        acc -> Map.update(acc, l.to, [place[e]], &union(&1, [place[e]]))
       end
 
     %{
       all: List.to_tuple(all),
-      by_method:
-        Map.new(reached, fn {id, all} ->
-          {id, {:ordsets.intersection(direct_of(direct, id), all), all}}
-        end),
+      by_method: by_method,
       by_contract: by_contract,
       entered: entered,
-      elsewhere: elsewhere(found, links, by_id, place),
+      elsewhere: SdmapReach.Effects.elsewhere(own, links, by_id),
       roots: join_roots(all)
     }
   end
-
-  # The calls of the entries (`SdmapReach.Entries.by_method/3`), also by
-  # way of the nodes that stand for calls that something intercepts.
-  defp by_way_of(serving, edges) do
-    nodes =
-      for {_from, {id, running} = node} when is_list(running) <- edges, uniq: true, do: {id, node}
-
-    nodes = Enum.group_by(nodes, &elem(&1, 0), &elem(&1, 1))
-    with_nodes = fn ids -> ids ++ Enum.flat_map(ids, &Map.get(nodes, &1, [])) end
-
-    Map.new(serving, fn {method, calls} ->
-      {method, Map.new(calls, fn {from, ids} -> {from, with_nodes.(ids)} end)}
-    end)
-  end
-
-  # What a call that something intercepts does directly is what the called
-  # method does.
-  defp direct_of(direct, {id, running}) when is_list(running), do: Map.get(direct, id, [])
-  defp direct_of(direct, id), do: Map.get(direct, id, [])
-
-  # On which sides of the place where a method goes on to what it
-  # intercepts it follows a link, as the keys of its effects there (see
-  # `effects/6`); a callback runs where the method accesses its data.
-  defp sides(links, proceeds) do
-    accesses =
-      for %{from: from, attributes: %{"lifecycle" => _}} = l <- links,
-          at = proceeds[from],
-          side <- SdmapUml.Sequence.sides(at, l),
-          uniq: true,
-          do: {from, side}
-
-    accesses = Enum.group_by(accesses, &elem(&1, 0), fn {from, side} -> {side, from} end)
-
-    &sides(&1, &2, proceeds, accesses)
-  end
-
-  defp sides(from, %{from: from} = link, proceeds, _accesses) when is_map_key(proceeds, from),
-    do: for(side <- SdmapUml.Sequence.sides(proceeds[from], link), do: {side, from})
-
-  defp sides(from, _link, _proceeds, accesses), do: Map.get(accesses, from, [])
-
-  # What each method does itself, also on each side.
-  defp direct(found, place, sides) do
-    for {from, e, l} <- found, at <- [from | sides.(from, l)], reduce: %{} do
-      acc -> Map.update(acc, at, place[e], &union(&1, place[e]))
-    end
-  end
-
-  # A method that goes on for the code that calls it has its own sides.
-  defp going_on({side, _id}, to, proceeds) when is_map_key(proceeds, to), do: {side, to}
-  defp going_on(_from, to, _proceeds), do: to
-
-  # The effects that a chain in each application that shares code does
-  # not have (see `effects/4`).
-  defp elsewhere(found, links, by_id, place) do
-    case SdmapReach.homes(links, &by_id[&1]) do
-      [] -> %{}
-      homes -> elsewhere(found, links, by_id, place, homes)
-    end
-  end
-
-  defp elsewhere(found, links, by_id, place, homes) do
-    steps =
-      for(l <- links, target = by_id[l.to], do: {l, target})
-      |> Enum.group_by(fn {l, _target} -> l.from end)
-
-    {there, here} =
-      for {_from, e, l} <- found,
-          %SdmapSdk.Element{source: source} = contract <- [by_id[l.to]],
-          source in homes,
-          reduce: {%{}, %{}} do
-        {there, here} ->
-          others = SdmapReach.others(steps[l.from], contract)
-          {Enum.reduce(others, there, &placed(&2, &1, place[e])), placed(here, source, place[e])}
-      end
-
-    Map.new(there, fn {home, places} ->
-      {home, MapSet.difference(MapSet.new(places), here |> Map.get(home, []) |> MapSet.new())}
-    end)
-  end
-
-  defp placed(by_home, home, [i]), do: Map.update(by_home, home, [i], &[i | &1])
 
   defp union(a, b), do: :ordsets.union(a, b)
   defp both({direct, all}, {d, a}), do: {union(direct, d), union(all, a)}
@@ -822,83 +680,6 @@ defmodule SdmapWebmap.Activity do
         into: %{},
         do: {i, Enum.flat_map(roots, &Map.get(tables, &1, []))}
   end
-
-  # The calls, each that something intercepts by way of a node of its own,
-  # shared by the calls that pass the same.
-  defp through(calls, intercepted) do
-    passing =
-      for {from, to} <- calls,
-          do: {from, to, if(is_binary(to), do: intercepted.(caller(from), to))}
-
-    running = for {_from, to, [_ | _] = ids} <- passing, uniq: true, do: {to, ids}
-
-    for({from, to, ids} <- passing, do: {from, if(ids in [nil, []], do: to, else: {to, ids})}) ++
-      for({_to, ids} = call <- Enum.sort(running), id <- ids, do: {call, id})
-  end
-
-  defp caller({_side, id}), do: id
-  defp caller(id), do: id
-
-  # A method that accesses data through the life of entity objects runs
-  # the callback methods there, as if it called them.
-  defp callback_edges(callbacks, sides) do
-    for {from, frames} <- callbacks,
-        %{before: before, after: later} <- frames,
-        %{link: link} = entry <- before ++ later,
-        code <- SdmapUml.Aspects.ids(entry),
-        at <- [from | sides.(from, link)],
-        uniq: true,
-        do: {at, code}
-  end
-
-  # A method runs what intercepts its steps, as if it called it.
-  defp step_edges(by_id, links, sides) do
-    access = SdmapUml.Aspects.access(by_id, links)
-
-    for {from, %{nodes: nodes}} <- SdmapUml.Sequence.at_steps(Map.values(by_id), links),
-        {_node, at_step} <- nodes,
-        {link, runs} <- at_step |> Index.runs() |> elem(0),
-        runs != :never,
-        code <-
-          link
-          |> SdmapReach.Interceptions.nested(access)
-          |> SdmapUml.Aspects.entry(by_id)
-          |> SdmapUml.Aspects.ids(),
-        at <- [from | sides.(from, link)],
-        uniq: true,
-        do: {at, code}
-  end
-
-  # An interceptor of a framework runs what intercepts it, as if it called it.
-  defp provided_edges(by_id, links) do
-    for %{type: "intercepts", from: code, to: to} <- links,
-        SdmapSdk.Aspect.provided?(by_id[to]),
-        is_map_key(by_id, code),
-        uniq: true,
-        do: {to, code}
-  end
-
-  # For the code of each callback, the methods it runs for, each with the
-  # entities of the access.
-  defp runs_for(callbacks) do
-    for {method, frames} <- callbacks,
-        %{before: before, after: later, entities: entities} <- frames,
-        %{link: %{from: code}} <- before ++ later,
-        reduce: %{} do
-      acc -> Map.update(acc, code, [{method, entities}], &[{method, entities} | &1])
-    end
-  end
-
-  # Who accesses along a link: its code, or, for an access of a callback
-  # for some entities alone (`entities`), the methods it runs for there.
-  defp accessing(%{from: from, attributes: %{"entities" => scoped}}, runs) do
-    for {method, entities} <- Map.get(runs, from, []),
-        Enum.any?(scoped, &(&1 in entities)),
-        uniq: true,
-        do: method
-  end
-
-  defp accessing(%{from: from}, _runs), do: [from]
 
   # The method that serves each operation (the first by id of those that
   # expose it), for operations that carry no messages the map knows: a
@@ -1047,18 +828,6 @@ defmodule SdmapWebmap.Activity do
     path = get_in(attributes, ["file", "path"]) || get_in(attributes, ["contract", "address"])
     is_binary(path) and String.ends_with?(path, "/")
   end
-
-  defp leaves?(%{type: type}, _by_id) when type in @leaving, do: true
-
-  defp leaves?(%{type: "reads", to: to}, by_id) do
-    case by_id[to] do
-      %{type: "dataset"} -> true
-      nil -> true
-      _ -> false
-    end
-  end
-
-  defp leaves?(_link, _by_id), do: false
 
   # Whether a method is a boundary: it has effects of its own and calls no
   # further code of the application.
@@ -1244,12 +1013,6 @@ defmodule SdmapWebmap.Activity do
       {data, n, joins} -> [name, tech, shape, dir, deep, data, n, joins]
     end
   end
-
-  # The methods a call leads to: of a dispatched one those its places
-  # reach, where that is known, else the called one and all that override or
-  # implement it.
-  defp called(%{from: f, to: t} = link, by_id, implementations, reached),
-    do: SdmapReach.Dispatch.followed_in(link, reached[{f, t}], implementations, by_id)
 
   @doc """
   The key of a method's activity in the file of its bean: its element

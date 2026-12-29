@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Effects`, moved from `sdmap_webmap`: what methods cause outside the
+  application, themselves and by all that they run. The reader says which
+  effects a link has and what runs without a call.
 - `SdmapReach.Dispatch.made/2` finds the interfaces of which a framework makes
   the object (a component represents them, such as a Spring Data repository).
   Their methods without code count like methods with code: `counts?/3`
