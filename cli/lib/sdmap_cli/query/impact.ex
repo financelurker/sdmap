@@ -41,7 +41,7 @@ defmodule SdmapCli.Query.Impact do
   alias SdmapReach.Concurrent
   alias SdmapSdk.Element
 
-  @tree_condition 40
+  @tree_condition 60
 
   @typedoc "Names a method for people, such as `OrderService.place`."
   @type label :: (Element.t() -> String.t())

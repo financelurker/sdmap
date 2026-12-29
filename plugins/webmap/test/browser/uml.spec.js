@@ -1506,6 +1506,29 @@ test.describe("parallel", () => {
     ]);
     expect(errors).toEqual([]);
   });
+
+  test("shows a long condition whole, on two lines that cover nothing", async ({ page }) => {
+    const errors = await open(page, "parallel");
+    expect(await flyTo(page, await numberOf(page, "Conditions", "component"))).toBe(true);
+    for (const [method, conditions] of [["loop()", 2], ["ways()", 3]]) {
+      const activity = "#uml g.behaviour:has(> text.behaviour:text-is(\"" + method + "\")) > g.activity";
+      await zoomToNode(page, activity + " > rect.act-frame");
+      await shot(page, "parallel", "conditions-" + method.slice(0, 4));
+      await expectClean(page, "activity of " + method);
+      const [lines, covered] = await page.locator(activity).evaluate((g) => {
+        const box = (e) => e.getBoundingClientRect();
+        const lines = [...g.querySelectorAll("text.act-guard")];
+        const others = lines.concat([...g.querySelectorAll("rect:not(.act-frame):not(.act-region), path.act-decision")]);
+        const meet = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 2 && b.top < a.bottom - 2;
+        return [lines.map((t) => t.textContent), lines.flatMap((t) => others.filter((o) => o !== t && meet(box(t), box(o))).map((o) => t.textContent + " / " + (o.textContent || o.getAttribute("class"))))];
+      });
+      expect(covered).toEqual([]);
+      const whole = lines.join("");
+      expect(whole.split("arg1.getOwners().iterator().next().getName() != null").length - 1 +
+        whole.split("StringUtils.isBlank(order.getCustomer().getBilling().getLastName())").length - 1, method).toBe(conditions);
+    }
+    expect(errors).toEqual([]);
+  });
 });
 
 test.describe("messages", () => {

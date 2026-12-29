@@ -25,7 +25,7 @@
 a/0 truncated=false
   0 initial
   1 call call=local:a:1 from=[1]
-  2 return text=a(…) value=n1
+  2 return text=a(1) value=n1
   3 final
   0 -> 1
   1 -> 2
@@ -67,7 +67,7 @@ among/1 truncated=false
 b/0 truncated=false
   0 initial
   1 call call=local:b:1 from=[1]
-  2 return text=b(…) value=n1
+  2 return text=b(1) value=n1
   3 final
   0 -> 1
   1 -> 2
@@ -97,12 +97,12 @@ ceil_div/2 truncated=false
 chain/1 truncated=false
   0 initial
   1 call call=local:fetch:1 from=[p0] line=75
-  2 decision condition=is_tuple(fetch(…))
+  2 decision condition=is_tuple(fetch(arg1))
   3 call call=local:fetch:1 from=[computed(n1)] line=75
-  4 decision condition=is_tuple(fetch(…))
+  4 decision condition=is_tuple(fetch(elem(fetch(arg1), 1)))
   5 call call=local:c:1 from=[computed(n3,p0)] line=76
   6 call call=remote:Elixir.String.Chars:to_string:1 from=[computed(n3)] line=76
-  7 return value={:ok,3,computed(one_of(computed(n3),n6))}
+  7 return text={:ok, 3, …} value={:ok,3,computed(one_of(computed(n3),n6))}
   8 merge
   9 return text=fetch(…) value=one_of(n1,n3)
   10 final
@@ -140,14 +140,14 @@ clauses/2 truncated=false
   1 decision condition=is_map(arg1)
   2 decision condition=match?(%{k: _}, arg1)
   3 call call=local:b:1 from=[p0.k]
-  4 return text=b(…) value=n3
+  4 return text=b(arg1.k) value=n3
   5 decision condition=arg1 == :a
   6 call call=local:a:0 line=11
   7 return text=arg2 + 1 value=computed(1,p1)
   8 merge
   9 decision condition=is_integer(arg1) and arg1 >= 4
   10 call call=local:c:1 from=[p1]
-  11 return text=c(…) value=n10
+  11 return text=c(arg2) value=n10
   12 throw error=FunctionClauseError
   13 final
   0 -> 1
@@ -181,7 +181,7 @@ constants/1 truncated=false
   3 call call=local:c:1 from=["secret"] line=80
   4 call call=local:a:1 from=[p0.a.b] line=80
   5 call call=local:b:1 from=[_]
-  6 return text=b(…) value=n5
+  6 return text=b(arg1.a.b.c.d.e) value=n5
   7 final
   0 -> 1
   1 -> 2
@@ -206,7 +206,7 @@ double/1 truncated=false
   0 initial
   1 call call=fun:-double/1-fun-0-:1 lambda=true line=51
   2 call call=remote:Elixir.Enum:map:2 from=[p0,n1]
-  3 return text=Enum.map(…) value=n2
+  3 return text=Enum.map(arg1, …) value=n2
   4 final
   0 -> 1
   1 -> 2
@@ -226,7 +226,7 @@ fail/1 truncated=false
 fetch/1 truncated=false
   0 initial
   1 call call=remote:maps:find:2 from=[:k,p0]
-  2 return text=:maps.find(…) value=n1
+  2 return text=:maps.find(:k, arg1) value=n1
   3 final
   0 -> 1
   1 -> 2
@@ -235,11 +235,11 @@ fetch/1 truncated=false
 fetch_both/1 truncated=false
   0 initial
   1 call call=local:fetch:1 from=[p0] line=16
-  2 decision condition=is_tuple(fetch(…))
+  2 decision condition=is_tuple(fetch(arg1))
   3 call call=local:fetch:1 from=[computed(n1)] line=16
-  4 decision condition=is_tuple(fetch(…))
+  4 decision condition=is_tuple(fetch(elem(fetch(arg1), 1)))
   5 call call=local:c:1 from=[computed(n3)]
-  6 return text=c(…) value=n5
+  6 return text=c(elem(fetch(elem(fetch(arg1), 1)), 1)) value=n5
   7 merge
   8 call call=local:-fetch_both/1-fun-0-:1 from=[:error]
   9 return value=n8
@@ -333,7 +333,7 @@ kind/1 truncated=false
   1 decision condition=is_tuple(arg1)
   2 decision condition=match?({:ok, _}, arg1)
   3 call call=local:c:1 from=[computed(p0)]
-  4 return text=c(…) value=n3
+  4 return text=c(elem(arg1, 1)) value=n3
   5 decision condition=arg1
   6 call call=local:a:0
   7 return text=a() value=n6
@@ -364,7 +364,7 @@ literals/0 truncated=false
   1 call call=local:a:1 from=[{:error, [:enoent]}] line=81
   2 call call=local:b:1 from=[[1, 2]] line=81
   3 call call=local:c:1 from=[{:k, "s"}]
-  4 return text=c(…) value=n3
+  4 return text=c({:k, "s"}) value=n3
   5 final
   0 -> 1
   1 -> 2
@@ -407,9 +407,9 @@ mixed/2 truncated=false
 must/1 truncated=false
   0 initial
   1 call call=local:fetch:1 from=[p0] line=65
-  2 decision condition=is_tuple(fetch(…))
+  2 decision condition=is_tuple(fetch(arg1))
   3 call call=local:c:1 from=[computed(n1)]
-  4 return text=c(…) value=n3
+  4 return text=c(elem(fetch(arg1), 1)) value=n3
   5 throw error=MatchError line=65
   6 final
   0 -> 1
@@ -422,7 +422,7 @@ must/1 truncated=false
 notify/1 truncated=false
   0 initial
   1 send
-  2 return text=:erlang.send(…)
+  2 return text=:erlang.send(arg1, :hi)
   3 final
   0 -> 1
   1 -> 2
@@ -509,7 +509,7 @@ wait/0 truncated=false
   2 receive
   3 decision condition=match?({:msg, _}, message)
   4 call call=local:a:1 from=[_]
-  5 return text=a(…) value=n4
+  5 return text=a(elem(message, 1)) value=n4
   6 call call=local:b:0
   7 return text=b() value=n6
   8 final
@@ -529,7 +529,7 @@ walk/1 truncated=false
   1 decision condition=match?([_ | _], arg1)
   2 call call=local:a:1 from=[computed(p0)] line=54
   3 call call=local:walk:1 from=[computed(p0)]
-  4 return text=walk(…) value=n3
+  4 return text=walk(tl(arg1)) value=n3
   5 decision condition=arg1 == []
   6 return text=:done value=:done
   7 throw error=FunctionClauseError

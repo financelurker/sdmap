@@ -3480,11 +3480,12 @@
       far = { L: Math.max(-b.minX, hw / 2 + ((g.entry[2] || "").length + 3) * cw), R: hw / 2 + conditionWidth(a.nodes[g.head]) };
     } else if (loop) {
       // Back to the head: from the right corner of a condition where
-      // nothing stands right of it, else from below the node.
-      var lane = Math.max(b.maxX, hw / 2) + clear, low = b.maxY;
+      // nothing stands right of it, and where its condition has room left
+      // of it, else from below the node.
+      var lane = Math.max(b.maxX, hw / 2) + clear, low = b.maxY, free = besideSteps(a, geo);
       var ways = b.ends.map(function (e) {
         var from = e.from;
-        if (from && a.nodes[e.v][0] === "decision" && !b.beside(from)) {
+        if (from && a.nodes[e.v][0] === "decision" && !b.beside(from) && free(conditionBox(a.nodes[e.v], from, true))) {
           // Its condition moves to its left.
           from.left = true;
           b.minX = Math.min(b.minX, from.x - from.w / 2 - conditionWidth(a.nodes[e.v]));
@@ -3555,7 +3556,14 @@
       e.pts.forEach(function (q) { far.L = Math.max(far.L, -q[0]); far.R = Math.max(far.R, q[0]); });
     });
     groupSides(a, g.head, geo, hh, far);
-    placeGuards(geo);
+    // And for every condition in it.
+    Object.keys(geo.nodes).forEach(function (v) {
+      if (a.nodes[v][0] !== "decision") return;
+      var c = conditionBox(a.nodes[v], geo.nodes[v], geo.nodes[v].left);
+      far.L = Math.max(far.L, c.w / 2 - c.x);
+      far.R = Math.max(far.R, c.x + c.w / 2);
+    });
+    placeGuards(geo, a.nodes);
     geo.edges.forEach(function (e) {
       if (!e.guard || !e.label) return;
       if (e.anchor) far.L = Math.max(far.L, guardWidth(e.guard) - e.label[0]);
@@ -3565,6 +3573,7 @@
     // objects themselves.
     var nd = ["group", a.nodes[g.head][1], null, null, [], [], null];
     nd.__group = geo;
+    nd.__head = a.nodes[g.head];
     nd.__size = [2 * (Math.max(far.L, far.R) + cw), bottom];
     return nd;
   }
@@ -3626,9 +3635,45 @@
     };
   }
 
-  // The room the condition of a decision takes beside it.
+  // The condition of a decision as it stands above the way on: whole, on one
+  // line or two of about the same length, as the way in has room for two.
+  function conditionLines(nd) {
+    var text = nd[6] || !nd[2] ? "computed" : nd[2], cols = Math.max(ACTIVITY_COLS, Math.ceil(text.length / 2)), lines;
+    // The parentheses of a call stay with its name.
+    do lines = wrap(text, cols++); while (lines.length > 2 || (lines[1] || "").charAt(0) === "(");
+    return lines;
+  }
+
+  // The room it takes beside the decision.
   function conditionWidth(nd) {
-    return Math.min(ACTIVITY_COLS, (nd[6] ? "computed" : nd[2] || "computed").length + 2) * metrics.char_width + metrics.padding;
+    var lines = conditionLines(nd);
+    return (Math.max(lines[0].length, (lines[1] || "").length) + 2) * metrics.char_width + metrics.padding;
+  }
+
+  // Where it stands: right or left of the decision, whose node `m` it is or
+  // at the top of whose group.
+  function conditionBox(nd, m, left) {
+    var p = metrics.padding, s = nodeSize(nd), w = conditionWidth(nd) - p, h = (conditionLines(nd).length - 1) * metrics.line_height + 0.8 * metrics.font_size;
+    return { x: m.x + (left ? -1 : 1) * (s[0] / 2 + p + w / 2), y: m.y - m.h / 2 + s[1] / 2 - p - h / 2, w: w, h: h };
+  }
+
+  // A function that tells whether a box covers no node, no condition,
+  // nothing that stands beside a node and no guard.
+  function besideSteps(a, geo) {
+    var all = [];
+    Object.keys(geo.nodes).forEach(function (v) {
+      var m = geo.nodes[v];
+      all.push(m);
+      if (a.nodes[v][0] === "decision") all.push(conditionBox(a.nodes[v], m));
+    });
+    geo.objects.forEach(function (o) { all.push({ x: o.x + o.w / 2, y: o.y + o.h / 2, w: o.w, h: o.h }); });
+    geo.edges.forEach(function (e) {
+      if (!e.guard || !e.label) return;
+      var w = guardWidth(e.guard), f = metrics.font_size;
+      all.push({ x: e.label[0] + (e.anchor ? -w : w) / 2, y: e.label[1] - 0.3 * f, w: w, h: f });
+    });
+    var passes = clearOf(all);
+    return function (b) { return passes([[b.x - b.w / 2, b.y - b.h / 2], [b.x + b.w / 2, b.y + b.h / 2]]); };
   }
 
   // The body of a group laid out as an activity of its own, between two
@@ -3651,9 +3696,11 @@
     var gap = (g.kind === "loop" ? 1.6 : 2.4) * metrics.line_height;
     var entry = sl.nodes[1], dx = bx - entry.x, dy = top - (entry.y - entry.h / 2), s0 = sl.nodes[0], first = top;
     // What stands beside the first step may be higher than it: below the
-    // head (`under`) it starts no higher than the body.
-    if (under) sl.objects.forEach(function (o) {
-      if (o.x + dx < under[1] && o.x + o.w + dx > under[0]) first = Math.max(first, top + top - o.y - dy);
+    // head (`under`) it starts no higher than the body, elsewhere no higher
+    // than the group.
+    sl.objects.forEach(function (o) {
+      var from = under && o.x + dx < under[1] && o.x + o.w + dx > under[0] ? top : 0;
+      first = Math.max(first, top + from - o.y - dy);
     });
     // Nor may an edge back to the first step run through the head.
     if (under) sl.edges.forEach(function (e) {
@@ -3745,7 +3792,7 @@
         return [w, h];
       };
       var sd = sides(nd, effectRings(a, ni)), ins = stack(sd.ins), outs = stack(sd.outs);
-      var cond = nd[0] === "decision" ? Math.min(ACTIVITY_COLS, (nd[2] || "computed").length + 2) * cw + p : 0;
+      var cond = nd[0] === "decision" ? conditionWidth(nd) : 0;
       var own = nd.__room;
       return {
         w: s[0], h: s[1],
@@ -4323,7 +4370,7 @@
       });
     });
     guardsAtStart(lay.edges);
-    placeGuards(lay, function (v) { return [cy0 + rowTop[layer[v]], cy0 + rowBottom[layer[v]]]; }, function (v) { return nodes[v][0] === "port"; });
+    placeGuards(lay, nodes, function (v) { return [cy0 + rowTop[layer[v]], cy0 + rowBottom[layer[v]]]; }, function (v) { return nodes[v][0] === "port"; });
     lay.edges.forEach(function (e) { delete e.from; delete e.side; });
     return lay;
   }
@@ -4491,11 +4538,14 @@
     if (kind === "merge" || kind === "decision") {
       D.poly("path", g, [x, y - h / 2, x + w / 2, y, x, y + h / 2, x - w / 2, y, x, y - h / 2], { "class": "act-decision" + mark(pick) }).__pick = pick;
       if (kind === "decision" && showText) {
-        var cond = nd[6] ? "computed" + (has(nd[1]) ? " (line " + nd[1] + ")" : "") : nd[2];
+        var lines = nd[6] ? ["computed" + (has(nd[1]) ? " (line " + nd[1] + ")" : "")] : conditionLines(nd);
         // Left of it where its right corner leads back to a loop's head.
-        var at = nn.left ? { x: x - w / 2 - p, y: y - p, "text-anchor": "end" } : { x: x + w / 2 + p, y: y - p };
+        var at = nn.left ? { x: x - w / 2 - p, "text-anchor": "end" } : { x: x + w / 2 + p };
         at["class"] = "line act-guard" + (nd[6] ? " computed" : "");
-        D.text(at, g, cond, ACTIVITY_COLS).__pick = pick;
+        lines.forEach(function (l, q) {
+          at.y = y - p - (lines.length - 1 - q) * lh;
+          D.text(at, g, l).__pick = pick;
+        });
       }
       return;
     }
@@ -4609,11 +4659,9 @@
   // edge (see guardsAtStart), at its end or where it turns down for the
   // first time, right or left of it. Others of a row of nodes may be higher
   // than the one at the edge, so it may also stand beside the row (`row`:
-  // its top and bottom). In a group there are no rows, and what has a place
-  // keeps it; an edge that leads out of the group gets one once its way is
-  // known.
-  function placeGuards(lay, row, leaves) {
-    if (!lay.edges.some(function (e) { return e.guard && (row || !e.label); })) return;
+  // its top and bottom). In a group there are no rows.
+  function placeGuards(lay, nodes, row, leaves) {
+    if (!lay.edges.some(function (e) { return e.guard; })) return;
     var p = metrics.padding, lh = metrics.line_height, boxes = {}, clear = {}, placed = {};
     // Columns as wide as the widest guard: what is near a guard is in the
     // one or two that it stands in. Few nodes need no more than one.
@@ -4624,18 +4672,26 @@
       return out;
     };
     var box = function (m) { columns(m.x - m.w / 2, m.w).forEach(function (k) { (boxes[k] || (boxes[k] = [])).push(m); }); };
-    Object.keys(lay.nodes).forEach(function (v) { box(lay.nodes[v]); });
+    Object.keys(lay.nodes).forEach(function (v) {
+      var m = lay.nodes[v], nd = nodes[v].__head || nodes[v];
+      box(m);
+      if (nd[0] !== "decision") return;
+      // Its condition, as drawActivityNode puts it beside it; that of a
+      // group stands beside its head, in the middle of its top.
+      box(conditionBox(nd, m, m.left));
+    });
     lay.objects.forEach(function (o) { box({ x: o.x + o.w / 2, y: o.y + o.h / 2, w: o.w, h: o.h }); });
     lay.edges.forEach(function (e) {
       if (!e.guard) return;
       var w = guardWidth(e.guard), end = e.pts[e.pts.length - 1], at = [];
       if (e.label) at.push([e.label[0], e.label[1], e.anchor]);
       if (e.label && row) at.push([e.label[0], row(e.from)[1] + 0.9 * lh, e.anchor]);
-      if (!e.label && !row || row && !leaves(e.to)) [p, -p].forEach(function (dx) {
+      if (!row || !leaves(e.to)) [p, -p].forEach(function (dx) {
         var side = dx < 0 ? "end" : undefined;
         at.push([end[0] + dx, end[1] - p, side]);
         if (row) at.push([end[0] + dx, row(e.to)[0] - p, side]);
         if (e.pts.length > 3) at.push([e.pts[2][0] + dx, e.pts[2][1] + lh, side]);
+        at.push([e.pts[0][0] + dx, e.pts[0][1] + 0.9 * lh, side]);
       });
       var from = function (c) { return c[2] ? c[0] - w : c[0]; };
       var c = at.find(function (c) {

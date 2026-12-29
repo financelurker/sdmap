@@ -279,7 +279,7 @@ defmodule SdmapBeam.ControlFlowTest do
     flow = flows(binary, :elixir)["must/1"]
     assert %{"error" => "MatchError"} = Enum.find(flow["nodes"], &(&1["kind"] == "throw"))
     # The compiler knows that `fetch/1` returns `:error` or `{:ok, v}`.
-    assert ["is_tuple(fetch(…))"] = Enum.map(decisions(flow), & &1["condition"])
+    assert ["is_tuple(fetch(arg1))"] = Enum.map(decisions(flow), & &1["condition"])
   end
 
   test "names results of calls, fields and operators; Elixir's way for a field of no map is left out",

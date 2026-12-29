@@ -89,12 +89,12 @@ defmodule SdmapJavaArchive.SwitchesTest do
   end
 
   test "keeps a switch on ordinal() that the source writes", %{flows: f} do
-    assert [{"ordinal()", %{"case 0" => "a"}}] = decisions(f["ordinalOfJdk"])
+    assert [{"unit.ordinal()", %{"case 0" => "a"}}] = decisions(f["ordinalOfJdk"])
     assert calls(f["ordinalOfJdk"]) == ["ordinal", "a", "b"]
   end
 
   test "names type patterns", %{flows: f} do
-    assert [{"shape", ways}, {"side() <= 1", _}] = decisions(f["types"])
+    assert [{"shape", ways}, {"s.side() <= 1", _}] = decisions(f["types"])
     assert %{"case Circle" => "a", "case Pair" => "left"} = ways
     refute is_map_key(ways, "default")
     # The accessors of the record throw nothing but what they throw.

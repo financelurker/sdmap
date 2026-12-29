@@ -380,6 +380,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The tree of `sdmap query path` shows up to 60 characters of a condition instead of
+  40, so that conditions that differ at their end can be told apart there. The list
+  below it has all of them whole.
 - `sdmap query impact` names a component by its stereotypes from the map
   (`«service» OrderService`, `«gen_server» Cart`), no longer `«bean»`.
 - `sdmap map-server` keeps only one map in memory: when a build has a new

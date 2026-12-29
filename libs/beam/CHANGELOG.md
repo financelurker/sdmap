@@ -110,6 +110,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Conditions and what returns return name the arguments of a call
+  (`MapServer.status(arg1)` instead of `MapServer.status(…)`), with `…` for one
+  without a text, and tuples (`{:ok, …}`).
 - `SdmapBeam.ControlFlow` writes literals as the module's language
   writes them, strings, floats, maps and keyword lists included
   (`"always"`, `%{"kind" => "decision"}`), in conditions, the edges of a

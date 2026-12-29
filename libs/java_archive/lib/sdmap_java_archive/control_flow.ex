@@ -116,6 +116,7 @@ defmodule SdmapJavaArchive.ControlFlow do
   """
 
   alias SdmapJavaArchive.{Cleanups, SourceLines, Switches}
+  alias SdmapSpec.ConfigValue
 
   # The types whose values hold no other object.
   @plain ~w(boolean byte char short int long float double java.lang.Boolean java.lang.Byte
@@ -228,16 +229,19 @@ defmodule SdmapJavaArchive.ControlFlow do
     blocks = blocks(instructions, handlers)
     block_at = Map.new(Enum.with_index(blocks), fn {b, i} -> {b.start, i} end)
     this? = this? and not Enum.any?(instructions, &match?({_, {:store, 0}}, &1))
-    blocks = blocks |> Enum.map(&with_nodes(&1, locals, this?)) |> loops(instructions, locals)
     succs = Enum.map(Enum.with_index(blocks), fn {b, i} -> successors(b, i, blocks, block_at) end)
-    ways = succs
+    locals = %{slots: Enum.group_by(locals, &elem(&1, 4)), class: flow[:class], held: %{}}
+    unnamed = for {pc, {:load, slot}} <- instructions, named_at(locals, slot, pc) == nil, do: pc
+    uses = data_flow(flow, blocks, succs, handlers, block_at, unnamed)
+    {values, uses} = Map.split(uses, unnamed)
+    locals = %{locals | held: held(values, blocks, locals, flow[:descriptor])}
+    blocks = blocks |> Enum.map(&with_nodes(&1, locals, this?)) |> loops(instructions, locals)
 
     {blocks, succs} =
       blocks |> updates(succs, locals, flow[:class]) |> without_values(succs, number?(flow))
 
     {real, resolved} = resolve(blocks, succs)
     entry = Map.get(resolved, 0)
-    uses = data_flow(flow, blocks, ways, handlers, block_at)
 
     %{
       blocks: List.to_tuple(blocks),
@@ -498,7 +502,7 @@ defmodule SdmapJavaArchive.ControlFlow do
       |> Enum.chunk_every(2, 1, :discard)
       |> Enum.take_while(fn [{_, i}, _] -> not other_call?(i) end)
       |> Enum.find_value(fn
-        [{_, {:store, slot}}, {next_pc, _}] -> local(locals, slot, next_pc)
+        [{_, {:store, slot}}, {next_pc, _}] -> named_at(locals, slot, next_pc)
         _ -> nil
       end)
 
@@ -544,7 +548,7 @@ defmodule SdmapJavaArchive.ControlFlow do
        )
        when name != "<init>" do
     with {:ok, {params, _}} <- SdmapJavaArchive.Descriptor.method(descriptor),
-         {:ok, [{_, {:load, 0}} | _]} <- skip_operands(before, length(params), locals, 1) do
+         {:ok, _, [{_, {:load, 0}} | _]} <- operands(before, length(params), locals, 1) do
       [{pc, Map.put(node, "this", true)} | nodes]
     else
       _ -> [{pc, node} | nodes]
@@ -604,14 +608,14 @@ defmodule SdmapJavaArchive.ControlFlow do
   # A lambda or method reference, made from the values it captures.
   defp constants([{_, {:lambda, _refs, captured}} | rest], n, locals, acc)
        when is_integer(captured) do
-    case skip_operands(rest, captured, locals, 1) do
-      {:ok, rest} -> constants(rest, n - 1, locals, [nil | acc])
+    case operands(rest, captured, locals, 1) do
+      {:ok, _, rest} -> constants(rest, n - 1, locals, [nil | acc])
       :error -> List.duplicate(nil, n) ++ acc
     end
   end
 
   defp constants(before, n, locals, acc) do
-    case operand(before, locals, 0, false) do
+    case operand(before, locals, 0) do
       {:ok, _, _, rest} -> constants(rest, n - 1, locals, [nil | acc])
       :error -> List.duplicate(nil, n) ++ acc
     end
@@ -620,7 +624,16 @@ defmodule SdmapJavaArchive.ControlFlow do
   defp put_constructor({pc, node}, {class, name, descriptor}),
     do: {pc, Map.put(node, "method", class <> "#" <> name <> descriptor)}
 
+  # Nothing but `…` tells nothing.
+  @unknown ~r/\A[…!=<>() ]*\z/u
+
   defp decision(text) when is_binary(text) do
+    if text =~ @unknown, do: decision(nil), else: named_decision(text)
+  end
+
+  defp decision(_), do: %{"kind" => "decision", "computed" => true}
+
+  defp named_decision(text) do
     text =
       if String.length(text) > @max_text,
         do: String.slice(text, 0, @max_text - 1) <> "…",
@@ -628,8 +641,6 @@ defmodule SdmapJavaArchive.ControlFlow do
 
     %{"kind" => "decision", "condition" => text}
   end
-
-  defp decision(_), do: %{"kind" => "decision", "computed" => true}
 
   ## Updates
 
@@ -681,10 +692,10 @@ defmodule SdmapJavaArchive.ControlFlow do
     |> Enum.zip(nexts)
     |> Enum.flat_map(fn
       {{_pc, {:store, slot}}, next} when next != nil ->
-        [local(locals, slot, next)]
+        [named_at(locals, slot, next)]
 
       {{pc, {:iinc, slot, _by}}, _next} ->
-        [local(locals, slot, pc)]
+        [named_at(locals, slot, pc)]
 
       {{_pc, {:put_static, {of, name, _}}}, _next} when of != class ->
         [{SdmapJavaArchive.Descriptor.simple_name(of) <> "." <> name}]
@@ -1007,9 +1018,10 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   ## Data flow
 
-  defp data_flow(nil, _blocks, _succs, _handlers, _block_at), do: %{}
+  defp data_flow(nil, _blocks, _succs, _handlers, _block_at, _unnamed), do: %{}
 
-  defp data_flow(flow, blocks, succs, handlers, block_at) do
+  # With the values that the loads at the pcs `unnamed` push.
+  defp data_flow(flow, blocks, succs, handlers, block_at, unnamed) do
     handler_blocks = MapSet.new(handlers, fn {_, _, h, _} -> block_at[h] end)
 
     blocks
@@ -1024,7 +1036,13 @@ defmodule SdmapJavaArchive.ControlFlow do
 
       %{pcs: pcs, next: Enum.uniq(Enum.map(ways, &elem(&1, 0)) ++ caught)}
     end)
-    |> SdmapJavaArchive.DataFlow.uses(flow.code, handler_blocks, flow.descriptor, flow.static)
+    |> SdmapJavaArchive.DataFlow.uses(
+      flow.code,
+      handler_blocks,
+      flow.descriptor,
+      flow.static,
+      MapSet.new(unnamed)
+    )
   end
 
   # The object (`on`) and arguments (`from`) of calls and constructors,
@@ -1482,6 +1500,8 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   defp condition({:if, :zero, rel, _}, before, locals) do
     case operand(before, locals, 0) do
+      # A truth value or a number.
+      {:ok, _, "?", _} -> nil
       {:ok, a, "Z", _} when rel == :eq -> a
       {:ok, a, "Z", _} when rel == :ne -> "!" <> grouped(a)
       {:ok, a, _, _} -> compare(a, rel, "0")
@@ -1499,9 +1519,16 @@ defmodule SdmapJavaArchive.ControlFlow do
   defp condition({:if, :compare, rel, _}, before, locals) do
     with {:ok, b, type_b, rest} <- operand(before, locals, 0),
          {:ok, a, type_a, _} <- operand(rest, locals, 0),
-         do: compare(as(a, type_b), rel, as(b, type_a)),
+         do: compare(as(stored(a, b, locals), type_b), rel, as(b, type_a)),
          else: (_ -> nil)
   end
+
+  # Two calls that read the same are two results: the first one was stored
+  # in a variable without a name.
+  defp stored(a, a, %{held: held}) when held != %{},
+    do: if(String.contains?(a, "("), do: "…", else: a)
+
+  defp stored(a, _b, _locals), do: a
 
   # The relations that hold where NaN makes the first number count so.
   defp jumps(:lt), do: [:lt, :le]
@@ -1526,65 +1553,66 @@ defmodule SdmapJavaArchive.ControlFlow do
 
   # The value on top of the stack, from the instructions before (last
   # first): {:ok, text, type descriptor, the instructions before it}.
-  # A local variable without a name in the class file is no operand of a
-  # condition, but may be the receiver or an argument of one.
-  defp operand(before, locals, depth, named? \\ true)
+  # What is not known is `…`: a local variable without a name in the class
+  # file, unless `held/4` tells what it holds.
+  defp operand(_before, _locals, depth) when depth > @max_operand_depth, do: :error
 
-  defp operand(_before, _locals, depth, _named?) when depth > @max_operand_depth, do: :error
+  defp operand([{_, :nothing} | rest], locals, depth),
+    do: operand(rest, locals, depth)
 
-  defp operand([{_, :nothing} | rest], locals, depth, named?),
-    do: operand(rest, locals, depth, named?)
-
-  defp operand([{_, {:binary, sign}} | before], locals, depth, named?) do
-    with {:ok, b, _, middle} <- operand(before, locals, depth + 1, named?),
-         {:ok, a, type, rest} <- operand(middle, locals, depth + 1, named?) do
+  defp operand([{_, {:binary, sign}} | before], locals, depth) do
+    with {:ok, b, type_b, middle} <- operand(before, locals, depth + 1),
+         {:ok, a, type, rest} <- operand(middle, locals, depth + 1) do
       cast = if cast?(before, middle, sign), do: widened(middle), else: ""
       text = cast <> grouped(a) <> " " <> sign <> " " <> grouped(b)
       # Java compares before it combines bits.
       bits? = sign in ["&", "|", "^"] and type != "Z"
+      type = if type == "?", do: type_b, else: type
       {:ok, if(bits?, do: "(" <> text <> ")", else: text), computed(type), rest}
     end
   end
 
-  defp operand([{_, :negate} | before], locals, depth, named?) do
-    with {:ok, a, type, rest} <- operand(before, locals, depth + 1, named?),
+  defp operand([{_, :negate} | before], locals, depth) do
+    with {:ok, a, type, rest} <- operand(before, locals, depth + 1),
          do: {:ok, "-" <> negated(widened(before) <> a), computed(type), rest}
   end
 
-  defp operand([{_, {:convert, type}} | rest], locals, depth, named?) when is_atom(type) do
-    with {:ok, a, _, rest} <- operand(rest, locals, depth, named?),
+  defp operand([{_, {:convert, type}} | rest], locals, depth) when is_atom(type) do
+    with {:ok, a, _, rest} <- operand(rest, locals, depth),
          do: {:ok, a, Atom.to_string(type), rest}
   end
 
-  defp operand([{_, {:convert, type}} | rest], locals, depth, named?) do
-    with {:ok, a, _, rest} <- operand(rest, locals, depth + 1, named?),
+  defp operand([{_, {:convert, type}} | rest], locals, depth) do
+    with {:ok, a, _, rest} <- operand(rest, locals, depth + 1),
          do: {:ok, "(" <> @converted[type] <> ") " <> grouped(a), type, rest}
   end
 
   # What the code does with a value of the class shows the cast.
-  defp operand([{_, {:cast, _}} | rest], locals, depth, named?),
-    do: operand(rest, locals, depth, named?)
+  defp operand([{_, {:cast, _}} | rest], locals, depth),
+    do: operand(rest, locals, depth)
 
-  defp operand([{_, :array_load} | rest], locals, depth, named?) do
-    with {:ok, i, _, rest} <- operand(rest, locals, depth + 1, named?),
-         {:ok, array, type, rest} <- operand(rest, locals, depth + 1, named?),
-         do: {:ok, "#{array}[#{i}]", String.replace_prefix(type, "[", ""), rest}
+  defp operand([{_, :array_load} | rest], locals, depth) do
+    with {:ok, i, _, rest} <- operand(rest, locals, depth + 1),
+         {:ok, array, type, rest} <- operand(rest, locals, depth + 1),
+         do:
+           {:ok, lasting("#{array}[#{i}]", :element, locals),
+            String.replace_prefix(type, "[", ""), rest}
   end
 
   # `i++`: the value of a variable before it changes.
-  defp operand([{_, {:iinc, slot, by}}, {_, {:load, slot}} = load | rest], locals, depth, named?)
+  defp operand([{_, {:iinc, slot, by}}, {_, {:load, slot}} = load | rest], locals, depth)
        when by in [1, -1] do
-    with {:ok, i, type, rest} <- operand([load | rest], locals, depth, named?),
-         do: {:ok, i <> if(by == 1, do: "++", else: "--"), type, rest}
+    with {:ok, i, type, rest} <- operand([load | rest], locals, depth),
+         do: {:ok, lasting(i <> if(by == 1, do: "++", else: "--"), :update, locals), type, rest}
   end
 
   # An update on the way, as in `x[++i]`.
-  defp operand([{_, {:iinc, _, _}} | rest], locals, depth, named?),
-    do: operand(rest, locals, depth, named?)
+  defp operand([{_, {:iinc, _, _}} | rest], locals, depth),
+    do: operand(rest, locals, depth)
 
   # `(n = read())`: a copy of a value (`dup`) stored in a variable.
-  defp operand([{pc, {:store, slot}}, {_, :other} | rest], locals, depth, named?) do
-    with {:ok, value, type, rest} <- operand(rest, locals, depth + 1, named?) do
+  defp operand([{pc, {:store, slot}}, {_, :other} | rest], locals, depth) do
+    with {:ok, value, type, rest} <- operand(rest, locals, depth + 1) do
       # The variable has its name from the next instruction on.
       length =
         cond do
@@ -1593,69 +1621,241 @@ defmodule SdmapJavaArchive.ControlFlow do
           true -> 4
         end
 
-      case local(locals, slot, pc + length) do
-        {name, type} -> {:ok, "(#{name} = #{value})", type, rest}
-        nil -> {:ok, value, type, rest}
+      case named_at(locals, slot, pc + length) do
+        {name, type} when not is_map_key(locals, :lasting) ->
+          {:ok, "(#{name} = #{value})", type, rest}
+
+        _ ->
+          {:ok, value, type, rest}
       end
     end
   end
 
-  defp operand([{_, {:const, text, type}} | rest], _locals, _depth, _named?),
+  defp operand([{_, {:const, text, type}} | rest], _locals, _depth),
     do: {:ok, text, type, rest}
 
-  defp operand([{pc, {:load, slot}} | rest], locals, depth, named?) do
-    case local(locals, slot, pc) do
-      {name, type} -> {:ok, name, type, rest}
-      nil -> unnamed(slot, rest, locals, depth, named?)
+  defp operand([{pc, {:load, slot}} = load | rest], locals, depth) do
+    case named_at(locals, slot, pc) do
+      {name, type} -> {:ok, if(changes?(locals, slot, pc), do: "…", else: name), type, rest}
+      nil -> unnamed(load, rest, locals, depth)
     end
   end
 
-  defp operand([{_, :array_length} | rest], locals, depth, named?) do
-    with {:ok, array, _, rest} <- operand(rest, locals, depth + 1, named?),
+  defp operand([{_, :array_length} | rest], locals, depth) do
+    with {:ok, array, _, rest} <- operand(rest, locals, depth + 1),
          do: {:ok, array <> ".length", "I", rest}
   end
 
-  defp operand([{_, {:get_static, {_, name, type}}} | rest], _locals, _depth, _named?),
-    do: {:ok, name, type, rest}
+  defp operand([{_, {:get_static, {class, name, type}}} | rest], locals, _depth),
+    do: {:ok, lasting(static(class, locals) <> name, name, locals), type, rest}
 
-  defp operand([{_, {:get, {_, name, type}}} | rest], locals, depth, _named?) do
-    with {:ok, _, _, rest} <- operand(rest, locals, depth + 1, false), do: {:ok, name, type, rest}
+  defp operand([{_, {:get, {_, name, type}}} | rest], locals, depth) do
+    with {:ok, of, _, rest} <- operand(rest, locals, depth + 1),
+         do: {:ok, lasting(on(of) <> name, name, locals), type, rest}
   end
 
-  defp operand([{_, {:call, {_, name, descriptor}, kind}} | rest], locals, depth, _named?) do
-    case SdmapJavaArchive.Descriptor.method(descriptor) do
-      {:ok, {params, _}} ->
-        count = length(params) + if(kind == :instance, do: 1, else: 0)
-        args = if params == [], do: "()", else: "(…)"
+  defp operand([{_, {:call, {class, "<init>", descriptor}, _}} | rest], locals, depth) do
+    with {:ok, {params, _}} <- SdmapJavaArchive.Descriptor.method(descriptor),
+         {:ok, args, [{_, :other}, {_, {:new, ^class}} | rest]} <-
+           operands(rest, length(params), locals, depth + 1),
+         do: {:ok, "new " <> simple(class) <> arguments(args, params), "L", rest},
+         else: (_ -> :error)
+  end
 
-        with {:ok, rest} <- skip_operands(rest, count, locals, depth + 1),
-             do: {:ok, name <> args, return_type(descriptor), rest}
+  # The source leaves out that Java wraps a plain value or takes it out.
+  @wrappers ~w(Boolean Byte Character Short Integer Long Float Double)
+  @values ~w(booleanValue byteValue charValue shortValue intValue longValue floatValue doubleValue)
 
-      :error ->
-        :error
+  defp operand(
+         [
+           {_, {:call, {"java.lang." <> class, "valueOf", <<?(, type, ")L", _::binary>>}, _}}
+           | rest
+         ],
+         locals,
+         depth
+       )
+       when class in @wrappers do
+    with {:ok, text, _, rest} <- operand(rest, locals, depth),
+         do: {:ok, constant(text, <<type>>), "L", rest}
+  end
+
+  defp operand(
+         [{_, {:call, {"java.lang." <> class, name, <<"()", type::binary>>}, _}} | rest],
+         locals,
+         depth
+       )
+       when class in @wrappers and name in @values do
+    with {:ok, text, _, rest} <- operand(rest, locals, depth), do: {:ok, text, type, rest}
+  end
+
+  defp operand([{_, {:call, {class, name, descriptor}, kind}} | rest], locals, depth) do
+    with {:ok, {params, _}} <- SdmapJavaArchive.Descriptor.method(descriptor) do
+      of = if kind == :instance, do: 1, else: 0
+
+      # Where the code chooses an argument on the way, nothing before is read.
+      {text, rest} =
+        case operands(rest, length(params) + of, locals, depth + 1) do
+          {:ok, texts, rest} when of == 1 ->
+            [on | texts] = ConfigValue.hide_secrets(texts)
+            {on(on) <> name <> arguments(texts, params), rest}
+
+          {:ok, texts, rest} ->
+            texts = ConfigValue.hide_secrets(texts)
+            {static(class, locals) <> name <> arguments(texts, params), rest}
+
+          :error ->
+            {if(of == 1, do: "", else: static(class, locals)) <> name <> "(…)", :unread}
+        end
+
+      {:ok, text, return_type(descriptor), rest}
     end
   end
 
-  defp operand(_before, _locals, _depth, _named?), do: :error
-
-  # What a variable without a name holds, where the code stores it right
-  # before: `getOwner() instanceof Person p`.
-  defp unnamed(slot, [{_, {:store, slot}} | rest] = before, locals, depth, named?) do
-    with :error <- operand(rest, locals, depth + 1, named?),
-         do: unnamed(nil, before, locals, depth, named?)
+  # The body of a lambda is no part of the text; a reference to a method is.
+  defp operand([{_, {:lambda, refs, captured}} | rest], locals, depth)
+       when is_integer(captured) do
+    with {:ok, _, rest} <- operands(rest, captured, locals, depth + 1),
+         do: {:ok, reference(refs), "L", rest}
   end
 
-  defp unnamed(_slot, _rest, _locals, _depth, true), do: :error
-  defp unnamed(_slot, rest, _locals, _depth, false), do: {:ok, "?", "?", rest}
+  defp operand(_before, _locals, _depth), do: :error
 
-  defp skip_operands(rest, 0, _locals, _depth), do: {:ok, rest}
+  defp reference([{class, name, _descriptor}]) when is_binary(class) do
+    if String.contains?(name, ["$", "<"]), do: "…", else: simple(class) <> "::" <> name
+  end
 
-  defp skip_operands(rest, n, locals, depth) do
-    case operand(rest, locals, depth, false) do
-      {:ok, _, _, rest} -> skip_operands(rest, n - 1, locals, depth)
-      :error -> :error
+  defp reference(_refs), do: "…"
+
+  # What a variable without a name holds: what the code stores right
+  # before (`getOwner() instanceof Person p`), or see `held/4`.
+  defp unnamed({_pc, {:load, slot}}, [{_, {:store, slot}} | rest] = before, locals, depth) do
+    with :error <- operand(rest, locals, depth + 1), do: {:ok, "…", "?", before}
+  end
+
+  defp unnamed({pc, _load}, rest, locals, _depth) do
+    {text, type} = Map.get(locals.held, pc, {"…", "?"})
+    {:ok, text, type, rest}
+  end
+
+  # The texts of the last `n` values, in order.
+  defp operands(rest, n, locals, depth, acc \\ [])
+  defp operands(rest, 0, _locals, _depth, acc), do: {:ok, acc, rest}
+
+  defp operands(rest, n, locals, depth, acc) do
+    with {:ok, text, _, rest} <- operand(rest, locals, depth),
+         do: operands(rest, n - 1, locals, depth, [text | acc])
+  end
+
+  @types %{"boolean" => "Z", "char" => "C"}
+
+  defp arguments(texts, params) do
+    args = Enum.zip_with(texts, params, &constant(&1, @types[&2]))
+    "(" <> Enum.join(args, ", ") <> ")"
+  end
+
+  # A constant as the type that the code gives it to has it.
+  defp constant(text, "Z") when text in ["0", "1"], do: as(text, "Z")
+  defp constant(text, "C"), do: as(text, "C")
+  defp constant(text, _type), do: text
+
+  # The object before a field or method, as the source leaves out `this`.
+  defp on("this"), do: ""
+  defp on("this$" <> _ = outer) when byte_size(outer) < 8, do: ""
+  defp on("new " <> _ = text), do: text <> "."
+  defp on(text), do: grouped(text) <> "."
+
+  # The class before a static field or method of another class.
+  defp static(class, %{class: own}) when nil in [class, own] or class == own, do: ""
+  defp static(class, _locals), do: simple(class) <> "."
+
+  # What the loads of variables without a name push, by pc, as the text and
+  # type of a value that stays the same: `this`, a parameter as it came in
+  # (`arg1`), a constant, or the result of a call. Where the method changes
+  # what such a call reads, that is `…`.
+  defp held(values, _blocks, _locals, _descriptor) when values == %{}, do: %{}
+
+  defp held(values, blocks, locals, descriptor) do
+    calls = for {_, %{loaded: {:result, pc}}} <- values, into: MapSet.new(), do: pc
+
+    before =
+      for %{instrs: instrs} <- blocks, reduce: %{} do
+        acc ->
+          instrs
+          |> Enum.reduce({[], acc}, fn {pc, _} = i, {before, acc} ->
+            before = [i | before]
+            {before, if(pc in calls, do: Map.put(acc, pc, before), else: acc)}
+          end)
+          |> elem(1)
+      end
+
+    types = descriptor |> parameter_types() |> List.to_tuple()
+
+    stores =
+      for %{instrs: instrs} <- blocks,
+          {pc, i} <- instrs,
+          of = stored_to(i),
+          reduce: %{},
+          do: (acc -> Map.update(acc, of, [pc], &[pc | &1]))
+
+    for {pc, %{loaded: value}} <- Enum.sort_by(values, &elem(&1, 0)), reduce: %{} do
+      held ->
+        locals = Map.merge(locals, %{held: held, lasting: stores})
+
+        case holds(value, before, types, locals) do
+          {text, _type} = holds when text != "…" and byte_size(text) <= @max_text ->
+            Map.put(held, pc, holds)
+
+          _ ->
+            held
+        end
     end
   end
+
+  # The slot or the name of the field that an instruction stores to.
+  defp stored_to({:store, slot}), do: slot
+  defp stored_to({:iinc, slot, _by}), do: slot
+  defp stored_to({put, {_class, name, _type}}) when put in [:put, :put_static], do: name
+  defp stored_to(_instruction), do: nil
+
+  defp holds(:this, _before, _types, _locals), do: {"this", "L"}
+
+  defp holds({:parameter, i}, _before, types, _locals) when i < tuple_size(types),
+    do: {"arg#{i + 1}", elem(types, i)}
+
+  defp holds({:constant, text}, _before, _types, _locals) when text != "null", do: {text, "?"}
+  defp holds({:class, name}, _before, _types, _locals), do: {simple(name) <> ".class", "L"}
+
+  defp holds({:result, pc}, before, _types, locals) when is_map_key(before, pc) do
+    with [{_, {:call, _, _}} | _] <- before[pc],
+         {:ok, text, type, _} <- operand(before[pc], locals, 0),
+         do: {text, type},
+         else: (_ -> {"…", "?"})
+  end
+
+  defp holds(_value, _before, _types, _locals), do: {"…", "?"}
+
+  # The descriptors of the parameters.
+  defp parameter_types(descriptor) do
+    ~r/\[*(?:L[^;]*;|[BCDFIJSZ])/
+    |> Regex.scan(descriptor |> String.split(")") |> hd())
+    |> List.flatten()
+  end
+
+  # Whether a variable gets another value after the code that `held/4` reads.
+  defp changes?(%{lasting: stores, slots: slots}, slot, pc) do
+    Enum.any?(slots[slot], fn {start, len, _name, _type, _slot} ->
+      pc >= start and pc <= start + len and
+        Enum.any?(Map.get(stores, slot, []), &(&1 >= start and &1 < start + len))
+    end)
+  end
+
+  defp changes?(_locals, _slot, _pc), do: false
+
+  # The same for an element of an array, an update of a variable, or a field.
+  defp lasting(text, of, %{lasting: stores}),
+    do: if(is_atom(of) or is_map_key(stores, of), do: "…", else: text)
+
+  defp lasting(text, _of, _locals), do: text
 
   defp return_type(descriptor), do: descriptor |> String.split(")") |> List.last()
 
@@ -1689,6 +1889,8 @@ defmodule SdmapJavaArchive.ControlFlow do
       left -> open?(left)
     end
   end
+
+  defp named_at(%{slots: slots}, slot, pc), do: slots |> Map.get(slot, []) |> local(slot, pc)
 
   @doc "The name and type of the variable in a slot at an instruction, if known."
   @spec local([local()], non_neg_integer(), non_neg_integer()) :: {String.t(), String.t()} | nil

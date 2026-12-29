@@ -628,16 +628,29 @@ what the code changes, sorted: the local variables, such as
 guard `true`, written as the source most likely states it, such as
 `owner == null`, `isNew()`, `i < limit`, `i < counts.length` or
 `value instanceof Owner`, and
-after a switch the value switched on. It is named only where the values
-compared come from calls (written `name()`, or `name(…)` with
-arguments), fields, named local variables, elements and lengths of arrays
-(`counts[i]`, `counts.length`), constants (written as in `arguments`
-above, characters as `'a'`), and what the code computes of these, such as
-`i++ < 3`, `(int) total > limit` or `(n = read()) != -1`. With numbers
-that may be NaN, `!(d < 2.0)` is not written as `d >= 2.0`. Where the
-code computes the condition in another way, the decision has
-`computed: true` instead, and its `line` shows where to look. A
-condition is cut after 200 characters with `…` at the end.
+after a switch the value switched on. It names the values compared: calls
+with their object and arguments (`order.getCustomer().isActive()`,
+`StringUtils.isBlank(name)`), without `this` and without the class for a
+static method of the method's own class; fields in the same way
+(`order.total`, `OrderStatus.OPEN`); local variables, elements and lengths
+of arrays (`counts[i]`, `counts.length`), references to methods
+(`Owner::isNew`), new objects (`new Owner()`), constants (written as in
+`arguments` above, characters as `'a'`), and what the code computes of
+these, such as `i++ < 3`, `(int) total > limit` or `(n = read()) != -1`.
+With numbers that may be NaN, `!(d < 2.0)` is not written as `d >= 2.0`.
+
+`…` stands for a value that the code does not tell or that has no text,
+such as the body of a lambda (`orders.stream().anyMatch(…)`), and
+`name(…)` for a call whose arguments the code computes in another way,
+such as `flag ? a : b`. A class file compiled without the names of local
+variables has a parameter as it came in as `arg1`, `arg2`, …, and any
+other variable as what it holds, where that is surely one value that stays
+the same: a constant or the result of a call (`arg1.getOwner() == null`).
+Where a call gets a string together with a value named like a secret key
+(see [Configuration values](#configuration-values)), the string is `"…"`,
+as in `password.equals("…")`. Where nothing of the condition is known, the
+decision has `computed: true` instead, and its `line` shows where to look.
+A condition is cut after 200 characters with `…` at the end.
 
 `for_each` marks a decision as the head of a loop over the elements of a
 collection, an iterator or an array (a for-each loop, or a loop written
@@ -657,9 +670,10 @@ or another value, or tested for a type or a pattern, in the notation of
 the module's language. It names the value where the code shows where the
 value comes from: the function's argument as it came in, written `arg1`,
 `arg2`, … (`Arg1` in Erlang); the message of a `receive`, `message`
-(`Message`); the result of a call, written as the call without its
-arguments (`MapServer.status(…)`, the last part of an Elixir alias;
-`map_server:status(…)`); a part of such a value (`arg1.id`,
+(`Message`); the result of a call, written as the call with its
+arguments, `…` for one without a text (`MapServer.status(arg1, …)`, the
+last part of an Elixir alias; `map_server:status(Arg1)`), and strings
+beside a secret as above; a part of such a value (`arg1.id`,
 `elem(arg1, 0)`, `hd(arg1)`; `maps:get(id, Arg1)`, `element(1, Arg1)`);
 or a built-in operation on such values (`arg2 * 60`, `length(arg1)`).
 Constants are written as in the data flow above. A pattern is a tuple, a
@@ -670,7 +684,7 @@ the start of a binary (`"--" <> _`, `<<_, "-", _::binary>>`,
 of one part of a binary against several values, the edges have the
 patterns (`case "/" <> _, "~" <> _`).
 Examples: `arg1 == :ok`, `arg1 == "always"`, `is_map(arg1)`,
-`match?({:ok, _}, arg1)`, `MapServer.status(…).idle_s >= (arg2 * 60)`.
+`match?({:ok, _}, arg1)`, `MapServer.status(arg1).idle_s >= (arg2 * 60)`.
 Where the value is another one, it is left out (`== :ok`, `{:ok, _}`).
 Tests in a row keep the parts that have a text and write `…` for the
 others (`match?({:ok, _}, arg1) and …`). Any other condition is

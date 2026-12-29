@@ -640,7 +640,7 @@ defmodule SdmapBeamAnalyzer.Analyzer do
 
   defp control_flow(flow, module, ctx) do
     nodes = Enum.map(flow["nodes"], &flow_node(&1, module.name, ctx))
-    %{flow | "nodes" => Texts.put(nodes, module.language, module.name)}
+    %{flow | "nodes" => Texts.put(nodes, module.language)}
   end
 
   defp flow_node(%{"call" => {:dynamic, name, arity}} = node, module, ctx) do

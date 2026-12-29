@@ -67,7 +67,7 @@ defmodule SdmapBeam.ControlFlow do
   `<<"--", _/binary>>`). It names the value where the code shows where it
   comes from: an argument of the function as it came in (`arg1`, Erlang
   `Arg1`), the message of a `receive` (`message`), the result of a call
-  (`MapServer.status(…)`), a part of a named value (`arg1.id`,
+  (`MapServer.status(arg1)`), a part of a named value (`arg1.id`,
   `arg1["kind"]`, `elem(arg1, 0)`, `hd(arg1)`) or a built-in operation on
   named values (`arg2 * 60`), followed through loops; otherwise without it
   (`== :ok`, `is_map`, `{:ok, _}`). Tests in a row keep the parts that
@@ -105,6 +105,7 @@ defmodule SdmapBeam.ControlFlow do
   @max_depth 6
   @max_set 6
   @max_flow_depth 4
+  @max_nested 3
   # Texts (see `texts` in the context): the parts of a binary or list, and
   # the bytes of a text.
   @max_parts 16
@@ -225,12 +226,16 @@ defmodule SdmapBeam.ControlFlow do
   `func_info`, its arity and the language of the module; with them, the
   literals (`SdmapBeam.Literals`), which constants in the data flow are
   written from, and the string table, for an analyzer that needs texts
-  (see the module's documentation).
+  (see the module's documentation). `given` and
+  `nested` are its own: the uses of the calls, and how many calls the text
+  of one stands in.
   """
   @type context :: %{
           optional(:literals) => tuple(),
           optional(:strings) => binary(),
           optional(:texts) => binary(),
+          optional(:given) => map(),
+          optional(:nested) => non_neg_integer(),
           atoms: tuple(),
           imports: tuple(),
           funs: tuple(),
@@ -338,6 +343,7 @@ defmodule SdmapBeam.ControlFlow do
     at = labels(blocks)
     raw = List.to_tuple(blocks)
     {regs, uses} = registers(blocks, at, ctx)
+    ctx = Map.merge(ctx, %{given: uses, nested: 0})
 
     blocks =
       blocks
@@ -580,7 +586,7 @@ defmodule SdmapBeam.ControlFlow do
   defp select(@select_val, subject, regs, ctx) do
     case held(subject, regs) do
       {:segment, src, before, bits} ->
-        named = if src, do: src |> render(ctx) |> named(), else: :unknown
+        named = if src, do: named(src, ctx), else: :unknown
         {&(segment_case(before, &1, bits, ctx) || "…"), named}
 
       _ ->
@@ -1057,7 +1063,7 @@ defmodule SdmapBeam.ControlFlow do
   defp segment_case(_before, _value, _bits, _ctx), do: nil
 
   defp binary_pattern(parts, tail, src, ctx) do
-    named = if src, do: src |> render(ctx) |> named(), else: :unknown
+    named = if src, do: named(src, ctx), else: :unknown
     pattern(pattern_text(parts, tail, ctx), named, ctx)
   end
 
@@ -2110,16 +2116,16 @@ defmodule SdmapBeam.ControlFlow do
   defp render(:message, _ctx), do: "message"
   defp render({:const, operand}, ctx), do: constant(operand, ctx)
 
-  defp render({:call, :label, label, _pos}, ctx) do
+  defp render({:call, :label, label, pos}, ctx) do
     case Map.get(ctx.labels, label) do
-      {name, arity} -> call_text(nil, name, arity, ctx)
+      {name, arity} -> call_text(nil, name, arguments_text(pos, arity, ctx), ctx)
       _ -> nil
     end
   end
 
-  defp render({:call, :import, i, _pos}, ctx) do
+  defp render({:call, :import, i, pos}, ctx) do
     {module, name, arity} = imported(ctx, i)
-    call_text(module, name, arity, ctx)
+    call_text(module, name, arguments_text(pos, arity, ctx), ctx)
   end
 
   defp render({kind, v, x}, ctx) when kind in [:elem, :hd, :tl, :field, :key] do
@@ -2129,10 +2135,15 @@ defmodule SdmapBeam.ControlFlow do
     end
   end
 
-  # Where ways bring different values, the text they agree on.
-  defp render({:one_of, values}, ctx) do
+  defp render({:tuple, values}, ctx),
+    do: "{" <> Enum.map_join(values, ", ", &top(render(&1, ctx) || "…")) <> "}"
+
+  # Where ways bring different values, the text they agree on: of calls of
+  # one function, that without the arguments.
+  defp render({:one_of, values} = value, ctx) do
     case values |> Enum.map(&render(&1, ctx)) |> Enum.uniq() do
       [text] -> text
+      _ when ctx.given != %{} -> render(value, %{ctx | given: %{}})
       _ -> nil
     end
   end
@@ -2170,10 +2181,26 @@ defmodule SdmapBeam.ControlFlow do
     end
   end
 
-  # A call as its result: `MapServer.status(…)`, `map_server:status(…)`.
-  defp call_text(module, name, arity, ctx) do
-    args = if arity == 0, do: "()", else: "(…)"
+  # The arguments of the call at a place, `…` for one without a text and for
+  # all of them where they are long, nested deeper than a few calls, or
+  # `given` is empty. In a loop, a call may get its own result.
+  defp arguments_text(_pos, 0, _ctx), do: "()"
 
+  defp arguments_text(pos, _arity, ctx) do
+    case ctx do
+      %{given: %{^pos => %{from: from}}, nested: nested} when nested < @max_nested ->
+        ctx = %{ctx | nested: nested + 1}
+        texts = Enum.map(from, &top(render(&1, ctx) || "…"))
+        text = texts |> SdmapSpec.ConfigValue.hide_secrets() |> Enum.join(", ")
+        if String.length(text) <= @max_text, do: "(" <> text <> ")", else: "(…)"
+
+      _ ->
+        "(…)"
+    end
+  end
+
+  # A call as its result: `MapServer.status(arg1)`, `map_server:status(Arg1)`.
+  defp call_text(module, name, args, ctx) do
     cond do
       ctx.language == :erlang and module == nil -> atom_text(name, ctx) <> args
       ctx.language == :erlang -> atom_text(module, ctx) <> ":" <> atom_text(name, ctx) <> args
@@ -2280,12 +2307,21 @@ defmodule SdmapBeam.ControlFlow do
         end
 
       v ->
-        v |> render(ctx) |> named()
+        named(v, ctx)
     end
   end
 
-  defp named(nil), do: :unknown
-  defp named(text), do: if(String.length(text) <= @max_text, do: {:named, text}, else: :unknown)
+  # A long text names calls without their arguments.
+  defp named(value, ctx) do
+    text = render(value, ctx)
+
+    cond do
+      text == nil -> :unknown
+      String.length(text) <= @max_text -> {:named, text}
+      ctx.given != %{} -> named(value, %{ctx | given: %{}})
+      true -> :unknown
+    end
+  end
 
   defp argument(n, %{language: :erlang}), do: "Arg#{n}"
   defp argument(n, _ctx), do: "arg#{n}"

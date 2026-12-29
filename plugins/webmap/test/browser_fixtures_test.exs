@@ -731,14 +731,17 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     package = Element.new("namespace", "app", "com.shop", parent: artifact.id, layers: ["java"])
     offers = fixture_class(package, "OfferService", ~w(a b c d))
 
-    [prices, stock, store, rounds_class, guards_class] =
-      for n <- ~w(Prices Stock Offers Rounds Guards), do: fixture_class(package, n, [])
+    [prices, stock, store, rounds_class, guards_class, conditions_class] =
+      for n <- ~w(Prices Stock Offers Rounds Guards Conditions), do: fixture_class(package, n, [])
 
-    classes = [offers, prices, stock, store, rounds_class, guards_class]
+    classes = [offers, prices, stock, store, rounds_class, guards_class, conditions_class]
 
     beans =
       for {c, s} <-
-            Enum.zip(classes, ~w(service repository repository repository service service)),
+            Enum.zip(
+              classes,
+              ~w(service repository repository repository service service service)
+            ),
           do: fixture_bean(artifact, c, s)
 
     called = [
@@ -797,7 +800,9 @@ defmodule SdmapWebmap.BrowserFixturesTest do
       ) ++
         for {b, c} <- Enum.zip(beans, classes), do: Link.new("represents", b.id, c.id)
 
-    rounds = rounds(rounds_class, stock) ++ guards(guards_class, stock)
+    rounds =
+      rounds(rounds_class, stock) ++
+        guards(guards_class, stock) ++ conditions(conditions_class, stock)
 
     {[artifact, package, offer, refresh, close] ++ called ++ classes ++ beans ++ rounds, links}
   end
@@ -843,6 +848,23 @@ defmodule SdmapWebmap.BrowserFixturesTest do
     for {name, flow} <- Enum.sort(flows), do: round_method(class, name, flow, target)
   end
 
+  # Methods with conditions too long for one line, among steps, guards and
+  # other conditions that they must not cover.
+  defp conditions(class, target) do
+    blank = {:decision, "StringUtils.isBlank(order.getCustomer().getBilling().getLastName())"}
+    first = {:decision, "arg1.getOwners().iterator().next().getName() != null"}
+    read = {:read, class.key, "a"}
+
+    flows = %{
+      "loop()" =>
+        {[:loop, first, "a", read, blank, "b"], [[1], [2, 7], [3, 4], [4], [5], [1, 6], [1]]},
+      "ways()" =>
+        {[blank, first, blank, "a", "b", :merge], [[1], [2, 3], [4, 5], [5, 6], [6], [6], [7]]}
+    }
+
+    for {name, flow} <- Enum.sort(flows), do: round_method(class, name, flow, target)
+  end
+
   defp round_method(class, name, {nodes, ways}, target) do
     nodes = for {n, i} <- Enum.with_index(nodes, 40), do: round_node(n, i, target)
 
@@ -856,8 +878,10 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
   defp round_node(:loop, i, _), do: Map.put(round_node(:decision, i, nil), "for_each", %{})
 
-  defp round_node(:decision, i, _),
-    do: %{"kind" => "decision", "condition" => "open", "line" => i}
+  defp round_node(:decision, i, target), do: round_node({:decision, "open"}, i, target)
+
+  defp round_node({:decision, condition}, i, _),
+    do: %{"kind" => "decision", "condition" => condition, "line" => i}
 
   defp round_node(:merge, _, _), do: %{"kind" => "merge"}
   defp round_node(:throw, i, _), do: %{"kind" => "throw", "line" => i}
