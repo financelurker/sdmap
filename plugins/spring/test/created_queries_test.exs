@@ -1,0 +1,73 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+defmodule SdmapSpring.CreatedQueriesTest do
+  use ExUnit.Case, async: true
+
+  import SdmapSpring.TestHelper
+
+  alias SdmapSpring.{Analyzer, Java, RepositoryBase}
+
+  test "a query writes where it is executed, and not where it is only created" do
+    input = callbacks_app()
+    {:ok, contribution} = Analyzer.analyze(input)
+    elements = Map.new(input.elements ++ contribution.elements, &{&1.id, &1})
+
+    writes =
+      for %{type: "writes", attributes: a} = link <- contribution.links,
+          "io.sdmap.cb.Queries#" <> method <- [elements[link.from].key],
+          do: {method |> String.split("(") |> hd(), elements[link.to].name, a["runs"]}
+
+    # Not here: `neverExecuted`, `ignored` and `criteriaNeverExecuted`, which never
+    # execute what they create, and `keep`, whose query `executeKept` executes.
+    assert Enum.sort(writes) == [
+             {"createdByHelper", "orders", nil},
+             {"createdInTransaction", "orders", nil},
+             {"criteria", "orders", nil},
+             {"criteriaOfStore", "orders", nil},
+             {"eachOfList", "orders", nil},
+             {"executeKept", "orders", nil},
+             {"executed", "orders", nil},
+             # The condition is a branch of the method itself.
+             {"executedIfOn", "orders", nil},
+             {"handedOn", "orders", nil},
+             # Which of the queries an object of `Held` has is not known.
+             {"held", "orders", "possible"},
+             {"heldForCustomers", "customer", "possible"},
+             # What comes back out of the map is not followed.
+             {"lost", "orders", "possible"},
+             {"maybeExecuted", "orders", "possible"},
+             {"oneOfTwo", "customer", "possible"},
+             {"oneOfTwo", "orders", "possible"},
+             {"referred", "orders", nil}
+           ]
+  end
+
+  test "the statements that a base class of repositories creates" do
+    # A named query does not say here what it does. A statement counts where it is created,
+    # also one that is executed under a condition or never.
+    assert base_methods(callbacks_app()) == %{
+             "criteria" => ["writes"],
+             "executedIfOn" => ["writes"],
+             "neverExecuted" => ["writes"]
+           }
+
+    # Nor does a procedure (`routine`).
+    assert %{"archiveAll" => ["writes"]} = methods = base_methods(shop_with_tables())
+    refute is_map_key(methods, "routine")
+  end
+
+  defp base_methods(input) do
+    java = Java.index(Enum.find(input.elements, &(&1.type == "artifact")), input.elements)
+    {:ok, jar} = input.read.("app", "artifact")
+    {:ok, files} = :zip.extract(jar, [:memory])
+
+    read = fn class ->
+      path = ~c"BOOT-INF/classes/#{String.replace(class.key, ".", "/")}.class"
+      with {_, bytes} <- List.keyfind(files, path, 0, {:error, :missing}), do: {:ok, bytes}
+    end
+
+    [base] = RepositoryBase.bases(java, read)
+    base.methods
+  end
+end

@@ -71,7 +71,8 @@ defmodule SdmapJavaArchive.TextFlow do
     * `{:called, value}`: what the supplier `value` gives;
     * `{:of, value, part}`: the field or result `part` of the object `value`,
       for an enum;
-    * `{:new, constructor, arguments}`: an object of an enum.
+    * `{:new, constructor, arguments}`: an object of an enum;
+    * `{:class, class}`: a class constant (`X.class`).
   """
   @type part ::
           Addresses.part()
@@ -84,6 +85,7 @@ defmodule SdmapJavaArchive.TextFlow do
           | {:called, value()}
           | {:of, value(), part()}
           | {:new, Addresses.member(), [value() | nil]}
+          | {:class, String.t()}
 
   @typedoc "A value: its parts in order."
   @type value :: [part()]
@@ -94,7 +96,8 @@ defmodule SdmapJavaArchive.TextFlow do
   call is made on, with the class that an `instanceof` tells of it, or
   `:this`, as `on`, and, as `occurrence`, how many calls of the same method
   are before it; the `lambdas` it hands out, with what they get as their
-  first arguments; the values it `returns`; those it `writes` to fields;
+  first arguments, and method references also with the object they run on
+  and how many of the same are before them; the values it `returns`; those it `writes` to fields;
   and the fields of `others`, which it reads of an object that is not
   `this`.
   """
@@ -108,7 +111,14 @@ defmodule SdmapJavaArchive.TextFlow do
               on: String.t() | :this | nil
             }
           ],
-          lambdas: [%{call: Addresses.member(), arguments: [value() | nil]}],
+          lambdas: [
+            %{
+              call: Addresses.member(),
+              arguments: [value() | nil],
+              receiver: value() | nil,
+              reference: non_neg_integer()
+            }
+          ],
           returns: [value()],
           writes: [{Addresses.member(), value()}],
           others: [Addresses.member()]
@@ -127,19 +137,39 @@ defmodule SdmapJavaArchive.TextFlow do
           | :array_load
           | :array_store
 
+  @typedoc """
+  What a call of a library gives: an object that stands for the first argument,
+  with a text before it that tells which call made it; the object that it is
+  called on; what the lambda gives that it is passed; or `nil` if that is not
+  known.
+  """
+  @type gives :: {:first, String.t()} | :same | :called | nil
+
   @doc """
   What a method does with texts, from its instructions with their pcs in
   bytecode order, its descriptor and whether it is static; `enum?` says
-  whether a class is one of an enum.
+  whether a class is one of an enum, and `gives` what a call of a library
+  gives (`t:gives/0`), with how many calls of the same method are before it.
   """
-  @spec scan([{non_neg_integer(), instruction()}], String.t(), boolean(), (String.t() ->
-                                                                             boolean())) ::
-          t()
-  def scan(instructions, descriptor, static?, enum? \\ fn _ -> false end) do
+  @spec scan(
+          [{non_neg_integer(), instruction()}],
+          String.t(),
+          boolean(),
+          (String.t() -> boolean()),
+          (Addresses.member(), non_neg_integer() -> gives())
+        ) :: t()
+  def scan(
+        instructions,
+        descriptor,
+        static?,
+        enum? \\ fn _ -> false end,
+        gives \\ fn _, _ -> nil end
+      ) do
     state =
       Map.merge(Addresses.start(descriptor, static?), %{
         live?: true,
         enum?: enum?,
+        gives: gives,
         arriving: %{},
         calls: [],
         lambdas: [],
@@ -321,14 +351,17 @@ defmodule SdmapJavaArchive.TextFlow do
     captured = Enum.map(captured, &parts(s, &1))
     # The object of a method that is not static comes first: captured, or
     # (`:unbound`) the first thing the reference is handed.
-    arguments =
+    {receiver, arguments} =
       cond do
-        kind == :static or elem(target, 1) == "<init>" -> captured
-        captured == [] -> :unbound
-        true -> tl(captured)
+        kind == :static or elem(target, 1) == "<init>" -> {nil, captured}
+        captured == [] -> {:unbound, []}
+        true -> {hd(captured), tl(captured)}
       end
 
-    s |> hand_out(target, arguments) |> Addresses.allocate({:lambda, target, arguments})
+    n = Map.get(s.seen, {:lambda, target}, 0)
+    s = %{s | seen: Map.put(s.seen, {:lambda, target}, n + 1)}
+    lambda = %{call: target, arguments: arguments, receiver: receiver, reference: n}
+    s |> hand_out(lambda) |> Addresses.allocate({:lambda, lambda})
   end
 
   defp step({:invoke, {_, name, descriptor} = member, kind}, _pc, s) do
@@ -347,7 +380,7 @@ defmodule SdmapJavaArchive.TextFlow do
     }
 
     s = %{s | seen: Map.put(s.seen, member, n + 1), calls: [call | s.calls]}
-    s = member |> invoke(receiver, args, s) |> on_class(call.on)
+    s = s.gives.(member, n) |> given(member, receiver, args, s) |> on_class(call.on)
     if name == "<init>", do: made(s, member, receiver, call), else: of(s, member, call.receiver)
   end
 
@@ -398,6 +431,16 @@ defmodule SdmapJavaArchive.TextFlow do
 
   ## Calls
 
+  defp given({:first, kind}, _member, _receiver, [first | _], s),
+    do: Addresses.push(s, {:value, Addresses.join([{:text, kind}], parts(s, first))})
+
+  defp given(:same, _member, receiver, _args, s), do: Addresses.push(s, receiver)
+
+  defp given(:called, _member, _receiver, [passed | _], s),
+    do: Addresses.push(s, {:value, [{:called, parts(s, passed)}]})
+
+  defp given(_unknown, member, receiver, args, s), do: invoke(member, receiver, args, s)
+
   # The elements that a collection is built from or gets.
   defp invoke({class, name, descriptor}, nil, args, s) when {class, name} in @collecting do
     case {descriptor, args} do
@@ -421,10 +464,15 @@ defmodule SdmapJavaArchive.TextFlow do
 
   defp invoke({_, name, descriptor} = member, receiver, [passed], s)
        when name in @iterating and receiver != nil do
+    element = parts(s, element(s, receiver))
+
     case lambda(s, passed) do
-      {:lambda, target, arguments} when arguments != :unbound ->
-        arguments = arguments ++ [parts(s, element(s, receiver))]
-        s |> hand_out(target, arguments) |> Addresses.push_result(descriptor)
+      {:lambda, %{receiver: :unbound} = lambda} ->
+        s |> hand_out(%{lambda | receiver: element}) |> Addresses.push_result(descriptor)
+
+      {:lambda, lambda} ->
+        lambda = %{lambda | arguments: lambda.arguments ++ [element]}
+        s |> hand_out(lambda) |> Addresses.push_result(descriptor)
 
       _ ->
         other(member, receiver, [passed], s)
@@ -500,10 +548,8 @@ defmodule SdmapJavaArchive.TextFlow do
   defp unknown?({:value, [{:property, _}]}), do: true
   defp unknown?(_value), do: false
 
-  defp hand_out(s, _target, :unbound), do: s
-
-  defp hand_out(s, target, arguments),
-    do: %{s | lambdas: [%{call: target, arguments: arguments} | s.lambdas]}
+  defp hand_out(s, %{receiver: :unbound}), do: s
+  defp hand_out(s, lambda), do: %{s | lambdas: [lambda | s.lambdas]}
 
   defp write(s, field, value), do: %{s | writes: [{field, value} | s.writes]}
 
@@ -551,7 +597,8 @@ defmodule SdmapJavaArchive.TextFlow do
     case s.heap[ref] do
       {:value, parts} -> parts
       {:array, items} -> [{:list, for({_, v} <- Enum.sort(items), do: parts(s, v))}]
-      {:lambda, target, arguments} when is_list(arguments) -> [{:lambda, target, arguments}]
+      {:lambda, %{receiver: :unbound}} -> [:unknown]
+      {:lambda, lambda} -> [{:lambda, lambda.call, lambda.arguments}]
       _ -> [:unknown]
     end
   end

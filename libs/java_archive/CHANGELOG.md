@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaArchive.TextFlow.scan/5` takes a function that says what a call of a
+  library gives: an object that stands for the text it is created with, such as
+  a statement, the object that the call is made on, or what the lambda gives that
+  it is passed. The `lambdas` of the result have the `receiver` that a method
+  reference runs on. The option `text_flow` of
+  `SdmapJavaArchive.ClassFile.parse/2` takes `{enum?, gives}` instead of a
+  function `enum?`.
 - Conditions of the control flow name the object and the arguments of a call
   (`order.getCustomer().isActive()`, `StringUtils.isBlank(name)` instead of
   `isActive()`, `isBlank(…)`), the object of a field, references to methods and

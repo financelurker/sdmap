@@ -32,10 +32,12 @@ defmodule SdmapSdk.Link do
   What a call has to do with a link if it takes one of several texts each
   time it runs, such as `db.update(paid ? a : b)`: `:possible`, or, where
   one text leads to this link and another one to others instead, the name of
-  the choice, the numbers (from `0`) of the texts that lead to this link, and
-  how many texts there are.
+  the choice, the numbers (from `0`) of the texts that lead to this link, each
+  with the node of the call that makes the text if that is known, and how many
+  texts there are.
   """
-  @type choice :: :possible | {String.t(), [non_neg_integer()], pos_integer()}
+  @type choice :: :possible | {String.t(), [text()], pos_integer()}
+  @type text :: non_neg_integer() | {non_neg_integer(), node :: non_neg_integer()}
 
   @doc """
   The attributes with the source `lines` of all `places` a link was found
@@ -56,6 +58,10 @@ defmodule SdmapSdk.Link do
         "choices" => [%{"node" => 4, "choice" => "c0", "texts" => [1], "of" => 2}],
         "runs" => "possible"
       }
+
+      iex> made = &SdmapSdk.Link.put_places(%{}, [{12, 4, {"c0", [&1], 3}}])
+      iex> SdmapSdk.Link.join_places(%{}, [made.({1, 2}), made.({0, 3})])["choices"]
+      [%{"node" => 4, "choice" => "c0", "texts" => [0, 1], "of" => 3, "made_at" => [3, 2]}]
   """
   @spec put_places(map(), [place()]) :: map()
   def put_places(attributes, places) do
@@ -113,9 +119,17 @@ defmodule SdmapSdk.Link do
 
     for node <- nodes, choice <- Map.get(choices, node, [%{}]) do
       case choice do
-        %{"choice" => set, "texts" => texts, "of" => of} -> {node, {set, texts, of}}
-        %{"node" => _} -> {node, :possible}
-        _ -> {node, others}
+        %{"made_at" => made_at} ->
+          {node, {choice["choice"], Enum.zip(choice["texts"], made_at), choice["of"]}}
+
+        %{"choice" => set, "texts" => texts, "of" => of} ->
+          {node, {set, texts, of}}
+
+        %{"node" => _} ->
+          {node, :possible}
+
+        _ ->
+          {node, others}
       end
     end
   end
@@ -138,8 +152,12 @@ defmodule SdmapSdk.Link do
 
   defp listed(node, :possible), do: %{"node" => node}
 
-  defp listed(node, {set, texts, of}),
-    do: %{"node" => node, "choice" => set, "texts" => texts, "of" => of}
+  defp listed(node, {set, texts, of}) do
+    made_at = for {_, made_at} <- texts, do: made_at
+    numbers = Enum.map(texts, &with({number, _} <- &1, do: number))
+    choice = %{"node" => node, "choice" => set, "texts" => numbers, "of" => of}
+    if length(made_at) == length(texts), do: Map.put(choice, "made_at", made_at), else: choice
+  end
 
   # The choices at one node, none if a call there has the link each time:
   # also if each text of a choice leads to it.

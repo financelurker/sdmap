@@ -54,6 +54,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   associations, and base interfaces of repositories, nested projections and
   cascades are followed at any depth. Before, they ended without a word after three
   to sixteen levels.
+- A query of the `EntityManager` or Hibernate's `Session` reads or writes its
+  tables where it is executed (`executeUpdate`, `getResultList` …), not where it
+  is created. A query that is never executed has no access, one that is executed
+  only under a condition has that condition, and one that another method
+  executes, a field keeps or a lambda uses is followed there. Where the
+  execution is not found because the query leaves the known code, goes through a
+  map or is kept in a field that queries of several methods get into, the access is
+  only possible (`runs: possible`). The same holds for a `CriteriaUpdate` and a
+  `CriteriaDelete`. Before, `createQuery` or `createCriteriaUpdate` alone counted as
+  a sure access.
 - What a method reference reads, writes or requests only for a value or an
   element, as in `tags.forEach(em::persist)`, has `runs: possible`.
 - What runs before a handler method of Spring MVC has the `order` in which Spring

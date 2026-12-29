@@ -3,7 +3,9 @@
 
 package jakarta.persistence;
 
-/** Placeholder with the real name and method name. */
+/** Placeholder with the real name and method names. */
 public interface Query {
+    Query setParameter(String name, Object value);
+
     int executeUpdate();
 }

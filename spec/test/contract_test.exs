@@ -604,14 +604,22 @@ defmodule SdmapSpec.ContractTest do
       end
 
       choice = &%{"node" => &1, "choice" => "c", "texts" => &2, "of" => 2}
+      made = &Map.put(choice.(1, [0]), "made_at", &1)
+
+      made_at =
+        "must have a call or create node of the control_flow of the method for each text as made_at"
+
       assert SdmapSpec.validate(:map, chosen.([%{"node" => 1}, choice.(2, [1])])) == :ok
+      assert SdmapSpec.validate(:map, chosen.([made.([2])])) == :ok
       assert {:error, _} = SdmapSpec.validate(:map, chosen.([%{"node" => 1, "of" => 2}]))
 
       for {bad, message} <- [
             {[choice.(2, [0]), choice.(1, [0])], "must be sorted"},
             {[%{"node" => 3}], "must name nodes of the link"},
             {[choice.(1, [0, 1])], "must name some of the texts, sorted"},
-            {[choice.(1, [2])], "must name some of the texts, sorted"}
+            {[choice.(1, [2])], "must name some of the texts, sorted"},
+            {[made.([1, 2])], made_at},
+            {[made.([3])], made_at}
           ] do
         assert {:error, [{path, ^message}]} = SdmapSpec.validate(:map, chosen.(bad))
         assert path == "/links/#{j}/attributes/choices"

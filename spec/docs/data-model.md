@@ -1604,6 +1604,7 @@ tables, never both. A `requests`, `publishes`, `reads`, `writes` or
 | `choice` | The name of the choice. Links of the method with the same name at the same node are of one choice; a call that takes two values, such as `Files.copy`, has two |
 | `texts` | The numbers of the texts that lead to the link, from `0`, sorted. They only tell the texts of a choice apart: they do not say which one the code names first |
 | `of` | How many texts there are. A text that no link has leads to nothing that the map knows |
+| `made_at` | Optional: for each of the `texts` in their order, the number of the call of the method that makes an object of it, such as one of the two `createQuery` of `(all ? em.createQuery(a) : em.createQuery(b)).executeUpdate()`. The link happens only after that call ran, so it has its condition, too. Absent if one of the texts is not known to come from such a call of the same method |
 
 Two links of a choice either have the same `texts` or none in common, so they
 happen together or instead of each other. Where that is not so, as for the

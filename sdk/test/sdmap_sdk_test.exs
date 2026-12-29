@@ -147,6 +147,12 @@ defmodule SdmapSdkTest do
     assert [%{"node" => 1, "choice" => "c0"}, %{"node" => 2} = last] = joined["choices"]
     assert last == %{"node" => 2}
 
+    # The calls that make the texts count only if all are known.
+    made = Link.put_places(%{}, [{3, 1, {"c0", [{1, 8}], 3}}])
+    assert [%{"made_at" => [8]}] = made["choices"]
+    assert [%{"texts" => [0, 1]} = both] = Link.join_places(%{}, [made, first])["choices"]
+    refute is_map_key(both, "made_at")
+
     other = Link.put_places(%{}, [{7, 4}])
     assert %{"nodes" => [1, 4], "choices" => [_]} = both = Link.join_places(%{}, [first, other])
     refute is_map_key(both, "runs")

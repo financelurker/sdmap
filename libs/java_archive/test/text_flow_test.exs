@@ -111,4 +111,72 @@ defmodule SdmapJavaArchive.TextFlowTest do
     assert flow.writes == [{field, [{:result, make, [[{:text, "a"}]]}]}]
     assert flow.returns == [[{:text, "b"}]]
   end
+
+  test "a call of a library gives an object for its text, or the one it is on" do
+    create = {"lib.Session", "create", "(Ljava/lang/String;)Llib/Statement;"}
+    limit = {"lib.Statement", "limit", "(I)Llib/Statement;"}
+    run = {"lib.Statement", "run", "()V"}
+    created = [{:load, 0}, {:string, "a"}, {:invoke, create, :interface}]
+
+    gives = fn
+      ^create, n -> {:first, "#{n}: "}
+      ^limit, _n -> :same
+      _call, _n -> nil
+    end
+
+    runs = fn code ->
+      code
+      |> Enum.with_index(&{&2, &1})
+      |> TextFlow.scan("(Llib/Session;)V", true, fn _ -> false end, gives)
+      |> Map.fetch!(:calls)
+      |> Enum.find(&(&1.call == run))
+      |> Map.fetch!(:receiver)
+    end
+
+    execute = [:push, {:invoke, limit, :interface}, {:invoke, run, :interface}]
+    assert runs.(created ++ execute) == [{:text, "0: a"}]
+    # The second of the method is another object than the first.
+    assert runs.(created ++ [:pop | created] ++ execute) == [{:text, "1: a"}]
+  end
+
+  test "a call may give what the lambda gives that it is passed" do
+    run = {"lib.Transaction", "run", "(Llib/Callback;)Ljava/lang/String;"}
+    sql = {"app.Orders", "lambda$go$0", "()Ljava/lang/String;"}
+
+    code = [
+      {:load, 0},
+      {:lambda, sql, :static, "()Llib/Callback;"},
+      {:invoke, run, :interface},
+      {:return, :value}
+    ]
+
+    gives = fn call, _n -> if call == run, do: :called end
+    code = Enum.with_index(code, &{&2, &1})
+
+    assert %{returns: [[{:called, [{:lambda, ^sql, []}]}]]} =
+             TextFlow.scan(code, "(Llib/Transaction;)V", true, fn _ -> false end, gives)
+  end
+
+  test "a method reference has the object that it runs on" do
+    trim = {"java.lang.String", "strip", "()Ljava/lang/String;"}
+    of = {"java.util.List", "of", "(Ljava/lang/Object;)Ljava/util/List;"}
+    each = {"java.util.List", "forEach", "(Ljava/util/function/Consumer;)V"}
+    consumer = "()Ljava/util/function/Consumer;"
+
+    code = [
+      {:string, "a"},
+      {:lambda, trim, :virtual, "(Ljava/lang/String;)Ljava/lang/Runnable;"},
+      :pop,
+      {:string, "b"},
+      {:invoke, of, :static},
+      {:lambda, trim, :virtual, consumer},
+      {:invoke, each, :interface}
+    ]
+
+    %{lambdas: lambdas} = code |> Enum.with_index(&{&2, &1}) |> TextFlow.scan("()V", true)
+
+    # The one of an object, and the one that `forEach` hands the elements.
+    assert Enum.map(lambdas, &{&1.receiver, &1.arguments, &1.reference}) ==
+             [{[{:text, "a"}], [], 0}, {[{:text, "b"}], [], 1}]
+  end
 end

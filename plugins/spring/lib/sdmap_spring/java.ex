@@ -315,7 +315,9 @@ defmodule SdmapSpring.Java do
   @doc "The place of a call site, or an argument, in the method (see `call_node/2`)."
   @spec call_place(
           Element.t(),
-          SdmapJavaArchive.ClassFile.call_site() | SdmapJavaArchive.ClassFile.argument()
+          SdmapJavaArchive.ClassFile.call_site()
+          | SdmapJavaArchive.ClassFile.argument()
+          | SdmapJavaArchive.Addresses.site()
         ) :: SdmapSdk.Link.place()
   def call_place(method, site), do: method |> CallPlaces.read() |> CallPlaces.place(site)
 

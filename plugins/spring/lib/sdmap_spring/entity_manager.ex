@@ -7,18 +7,18 @@ defmodule SdmapSpring.EntityManager do
   and Spring's `HibernateTemplate`, from the bytecode of a method: what it
   uses, before `SdmapSpring.Data` resolves that to tables and routines.
 
-    * A query string given as a constant (`createQuery`, `createNativeQuery`,
-      Hibernate's `createSQLQuery`, `HibernateTemplate.find` and
-      `bulkUpdate`) reads and writes what the query names: `{:query, text,
-      native?}`.
-    * A named query (`createNamedQuery`, `getNamedQuery`,
-      `createNamedStoredProcedureQuery`, `findByNamedQuery`) by its name:
-      `{:named, name}`.
-    * A stored procedure by its name (`createStoredProcedureQuery`,
-      Hibernate's `createStoredProcedureCall`): `{:procedure, name}`.
+    * A statement by its text (`createQuery`, `createNativeQuery`, Hibernate's
+      `createSQLQuery`, `HibernateTemplate.find` and `bulkUpdate`), its name
+      (`createNamedQuery`, `getNamedQuery`, `createNamedStoredProcedureQuery`,
+      `findByNamedQuery`) or the procedure that it calls
+      (`createStoredProcedureQuery`, Hibernate's `createStoredProcedureCall`):
+      `{:statement, value}`, which `statement/1` reads. The text may be one that
+      the code assembles or that a caller passes; this needs
+      `ClassFile.parse/2` with the option `addresses: query_targets()`.
     * A class constant of the call's statement names the entity of `find`,
       `getReference`, `get`, `load`, `loadAll`, Criteria's `from` (reads)
-      and `createCriteriaUpdate` and `createCriteriaDelete` (writes):
+      and `createCriteriaUpdate` and `createCriteriaDelete` (writes, which
+      `createQuery` makes a statement):
       `{:entity, type, classes, false}`, the class constants last first
       (none if the class is not a constant, as in a generic DAO).
     * The type of the argument names the entity of `persist`, `merge`,
@@ -34,14 +34,14 @@ defmodule SdmapSpring.EntityManager do
   and `insert` write, `{:entity, type, classes, false}`, with the entity
   by Querydsl's naming of query classes (`p.QOrder` for `p.Order`).
 
-  A query that the code assembles (`"select p from Product p where " +
-  condition`, a `StringBuilder`, `String.format`) or passes in as a
-  parameter is `{:assembled, value, native?}`, with the value that
-  `SdmapJavaArchive.Addresses` reads of it; this needs `ClassFile.parse/2`
-  with the option `addresses: query_targets()`.
+  Only `HibernateTemplate` executes a statement at once. The others create one,
+  which does nothing until a call such as `executeUpdate` or `getResultList`
+  (`executes?/1`) runs it, maybe in another method. `gives/1` lets
+  `SdmapJavaFlow.Texts` follow it there.
   """
 
-  alias SdmapJavaArchive.ClassFile
+  alias SdmapJavaArchive.{Addresses, ClassFile, TextFlow}
+  alias SdmapJavaFlow.Texts
 
   @entity_managers ~w(jakarta.persistence.EntityManager javax.persistence.EntityManager)
   @sessions ~w(org.hibernate.Session org.hibernate.StatelessSession
@@ -56,6 +56,10 @@ defmodule SdmapSpring.EntityManager do
                 c <- ~w(CriteriaQuery AbstractQuery Subquery),
                 do: "#{p}.persistence.criteria.#{c}"
 
+  @criteria_writes for p <- ~w(jakarta javax),
+                       c <- ~w(Update Delete),
+                       do: "#{p}.persistence.criteria.Criteria#{c}"
+
   @querydsl for c <- ~w(jpa.impl.JPAQueryFactory jpa.JPQLQueryFactory jpa.impl.JPAQuery
                        jpa.JPAQueryBase jpa.impl.AbstractJPAQuery jpa.JPQLQuery
                        jpa.hibernate.HibernateQueryFactory jpa.hibernate.HibernateQuery),
@@ -63,20 +67,47 @@ defmodule SdmapSpring.EntityManager do
   @querydsl_reads ~w(selectFrom from)
   @querydsl_writes ~w(update delete insert)
 
+  @transactions for c <- ~w(TransactionTemplate TransactionOperations),
+                    do: "org.springframework.transaction.support." <> c
+
+  # The statements that the calls below create, and the calls that execute one.
+  @statements for(
+                p <- ~w(jakarta javax),
+                c <- ~w(Query TypedQuery StoredProcedureQuery),
+                do: "#{p}.persistence.#{c}"
+              ) ++
+                ~w(org.hibernate.Query org.hibernate.SQLQuery org.hibernate.query.Query
+                   org.hibernate.query.NativeQuery org.hibernate.query.SelectionQuery
+                   org.hibernate.query.MutationQuery org.hibernate.query.CommonQueryContract
+                   org.hibernate.procedure.ProcedureCall)
+  @makers @entity_managers ++ @sessions
+  @executing ~w(execute executeUpdate getResultList getResultStream getSingleResult
+                getSingleResultOrNull getResultCount getKeyedResultList getOutputs iterate list scroll stream uniqueResult
+                uniqueResultOptional)
+  # The calls that create a statement, and those that execute one at once, with
+  # what they take: a query of JPA, one in SQL, or the name of one or a routine.
+  @creating %{
+    "createQuery" => "jpql",
+    "createNativeQuery" => "sql",
+    "createSQLQuery" => "sql",
+    "createNamedQuery" => "named",
+    "getNamedQuery" => "named",
+    "createNamedStoredProcedureQuery" => "named",
+    "createStoredProcedureQuery" => "procedure",
+    "createStoredProcedureCall" => "procedure"
+  }
+  @queries Map.merge(@creating, %{
+             "find" => "jpql",
+             "bulkUpdate" => "jpql",
+             "findByNamedQuery" => "named"
+           })
+
   # Byte patterns of the class names above, to skip classes without them.
   @markers ~w(jakarta/persistence/EntityManager javax/persistence/EntityManager
+              persistence/Query persistence/TypedQuery persistence/StoredProcedureQuery
               org/hibernate/ HibernateTemplate HibernateOperations
               persistence/criteria/ com/querydsl/)
 
-  @queries %{
-    "createQuery" => false,
-    "createNativeQuery" => true,
-    "createSQLQuery" => true,
-    "find" => false,
-    "bulkUpdate" => false
-  }
-  @named ~w(createNamedQuery getNamedQuery createNamedStoredProcedureQuery findByNamedQuery)
-  @procedures ~w(createStoredProcedureQuery createStoredProcedureCall)
   @class_reads ~w(find getReference get load loadAll byId)
   @class_writes ~w(createCriteriaUpdate createCriteriaDelete)
   @object_writes ~w(persist merge remove save update saveOrUpdate delete insert upsert)
@@ -84,11 +115,8 @@ defmodule SdmapSpring.EntityManager do
 
   @typedoc "What a call uses (see the module documentation)."
   @type use ::
-          {:query, String.t(), boolean()}
-          | {:named, String.t()}
-          | {:procedure, String.t()}
+          {:statement, Addresses.value()}
           | {:entity, String.t(), [String.t()], boolean()}
-          | {:assembled, SdmapJavaArchive.Addresses.value(), boolean()}
 
   @doc """
   Whether the bytes of a class may call any of the APIs: a cheap test
@@ -106,14 +134,79 @@ defmodule SdmapSpring.EntityManager do
   end
 
   @doc """
-  The calls whose query `uses/1` reads when the code assembles it, for
-  `ClassFile.parse/2` with the option `addresses`.
+  What a call gives, for `SdmapJavaFlow.Texts.context/7`: `createQuery` a
+  statement, which stands for its text, or for the `CriteriaUpdate` that it
+  takes and that stands for its class; `setParameter` the same one again; and a
+  transaction what its callback gives.
+  """
+  @spec gives(Addresses.member()) :: :first | :same | :called | nil
+  def gives({class, name, descriptor}) when is_map_key(@creating, name) and class in @makers do
+    type = first_type(descriptor)
+    if type == "java.lang.String" or type in @criteria_writes, do: :first
+  end
+
+  def gives({class, name, _}) when class in @builders and name in @class_writes, do: :first
+  def gives({class, "execute", _}) when class in @transactions, do: :called
+
+  def gives({class, _name, descriptor}) when class in @statements or class in @criteria_writes do
+    type = descriptor |> String.split(")L") |> List.last() |> class_name()
+    if type in @statements or type in @criteria_writes, do: :same
+  end
+
+  def gives(_call), do: nil
+
+  defp first_type("(L" <> types), do: types |> String.split(";", parts: 2) |> hd() |> class_name()
+  defp first_type(_descriptor), do: nil
+
+  defp class_name(type), do: type |> String.trim_trailing(";") |> String.replace("/", ".")
+
+  @doc """
+  What becomes of a statement that a call is made on, by the key of the call, for
+  `SdmapJavaFlow.Reaching.leaving/2`.
+  """
+  @spec on(String.t()) :: atom()
+  def on(key) do
+    [_, class, name, descriptor] = Regex.run(~r/^(.*)#(.*?)(\(.*)$/, key)
+    call = {class, name, descriptor}
+    if executes?(call), do: :done, else: gives(call)
+  end
+
+  @doc """
+  What a statement does, `nil` if its text is not known; one of Criteria has no
+  class if that is not known.
+  """
+  @spec statement(TextFlow.value()) ::
+          {:query, TextFlow.value(), boolean()}
+          | {:named | :procedure, String.t()}
+          | {:entity, String.t() | nil, Addresses.member()}
+          | nil
+  def statement(value) do
+    with {%{call: {_, name, _} = call}, text} <- Texts.made(value) do
+      case {@queries[name], text} do
+        {nil, [{:class, class}]} -> {:entity, class, call}
+        {nil, _} -> {:entity, nil, call}
+        {"jpql", [{:text, "\0" <> _} | _]} -> statement(text)
+        {"jpql", _} -> {:query, text, false}
+        {"sql", _} -> {:query, text, true}
+        {"named", [{:text, name}]} -> {:named, name}
+        {"procedure", [{:text, name}]} -> {:procedure, name}
+        _ -> nil
+      end
+    end
+  end
+
+  @doc "Whether a call executes the statement that it is made on."
+  @spec executes?(Addresses.member()) :: boolean()
+  def executes?({class, name, _}), do: class in @statements and name in @executing
+
+  @doc """
+  The calls whose query `uses/1` reads when the code assembles it, and those
+  that execute one, for `ClassFile.parse/2` with the option `addresses`.
   """
   @spec query_targets() :: [{String.t(), String.t()}]
   def query_targets do
-    for owner <- @entity_managers ++ @sessions ++ @templates,
-        name <- Map.keys(@queries),
-        do: {owner, name}
+    for(o <- @entity_managers ++ @sessions ++ @templates, {n, _} <- @queries, do: {o, n}) ++
+      for o <- @statements, n <- @executing, do: {o, n}
   end
 
   @doc """
@@ -131,16 +224,19 @@ defmodule SdmapSpring.EntityManager do
   the call site or argument each comes from (its `call` and `occurrence`),
   in bytecode order.
   """
-  @spec uses(map()) :: [{use(), map()}]
-  def uses(m) do
+  @spec uses(map(), String.t()) :: [{use(), map()}]
+  def uses(m, method \\ "") do
+    first = first_arguments(m)
     sites = ClassFile.call_sites(m, site_targets())
-    Enum.flat_map(sites, &site_uses(m, &1)) ++ Enum.flat_map(m.arguments, &argument_uses/1)
+
+    Enum.flat_map(sites, &site_uses(first, method, &1)) ++
+      Enum.flat_map(m.arguments, &argument_uses/1)
   end
 
   defp site_targets do
     for(
       owner <- @entity_managers ++ @sessions ++ @templates,
-      name <- Map.keys(@queries) ++ @named ++ @procedures ++ @class_reads,
+      name <- Map.keys(@queries) ++ @class_reads,
       do: {owner, name}
     ) ++
       for(owner <- @builders, name <- @class_writes, do: {owner, name}) ++
@@ -148,13 +244,14 @@ defmodule SdmapSpring.EntityManager do
       for owner <- @querydsl, name <- @querydsl_reads ++ @querydsl_writes, do: {owner, name}
   end
 
-  defp site_uses(m, %{call: {owner, name, descriptor}} = site) do
+  defp site_uses(first, method, %{call: {owner, name, descriptor}} = site) do
+    text? = first_type(descriptor) == "java.lang.String" or gives(site.call) == :first
+
     found =
       cond do
         owner in @querydsl -> querydsl(name, site)
-        owner in @builders -> entity("writes", site)
         owner in @criteria -> entity("reads", site)
-        String.starts_with?(descriptor, "(Ljava/lang/String;") -> by_name(m, name, site)
+        text? -> by_text(first, method, name, site)
         name in @class_reads -> entity("reads", site)
         true -> nil
       end
@@ -162,39 +259,38 @@ defmodule SdmapSpring.EntityManager do
     if found, do: [{found, site}], else: []
   end
 
-  # A call whose first parameter is a string: a query, as the code
-  # assembles it (`addresses`) or else as a constant of the statement; a
-  # named query or a procedure, if it is a constant; else the entity of its
-  # class constant.
-  defp by_name(m, name, site) when is_map_key(@queries, name) do
-    case {assembled(m, site), site.strings} do
-      {[{:text, text}], _} -> {:query, text, @queries[name]}
-      {[_ | _] = value, _} -> {:assembled, value, @queries[name]}
-      {_, [first | _]} -> {:query, first, @queries[name]}
-      _ -> if name in @class_reads, do: entity("reads", site)
+  # A call whose first parameter is a string: a statement, as the code
+  # assembles it (`addresses`) or else as a constant of the call; else the
+  # entity of its class constant.
+  defp by_text(first, method, name, site) do
+    case {@queries[name], first[site(site)] || Enum.map(Enum.take(site.strings, 1), &{:text, &1})} do
+      {kind, [_ | _] = value} when kind != nil or name in @class_writes ->
+        {:statement,
+         Addresses.join([{:text, Texts.mark(site.call, method, site.occurrence)}], value)}
+
+      _ when name in @class_writes ->
+        entity("writes", site)
+
+      _ ->
+        if name in @class_reads, do: entity("reads", site)
     end
   end
-
-  defp by_name(_m, name, %{strings: [first | _]}) when name in @named, do: {:named, first}
-
-  defp by_name(_m, name, %{strings: [first | _]}) when name in @procedures,
-    do: {:procedure, first}
-
-  defp by_name(_m, name, site) when name in @class_reads, do: entity("reads", site)
-  defp by_name(_m, _name, _site), do: nil
 
   @doc """
   The value that the code passes as the first argument of a call site
   (`ClassFile.call_sites/2`), from the method's `addresses`, or nil.
   """
-  @spec assembled(map(), map()) :: SdmapJavaArchive.Addresses.value() | nil
-  def assembled(m, site) do
-    Enum.find_value(Map.get(m, :addresses, []), fn a ->
-      if a.call == site.call and a.occurrence == site.occurrence and
-           is_map_key(a, :lambda) == is_map_key(site, :lambda),
-         do: List.first(a.arguments)
-    end)
-  end
+  @spec assembled(map(), map()) :: Addresses.value() | nil
+  def assembled(m, site), do: first_arguments(m)[site(site)]
+
+  @doc "The values that `assembled/2` gives for each `site/1` of a method."
+  @spec first_arguments(map()) :: %{term() => Addresses.value() | nil}
+  def first_arguments(m),
+    do: Map.new(Map.get(m, :addresses, []), &{site(&1), List.first(&1.arguments)})
+
+  @doc "What tells a call site of a method from the others."
+  @spec site(map()) :: {Addresses.member(), non_neg_integer(), boolean()}
+  def site(site), do: {site.call, site.occurrence, is_map_key(site, :lambda)}
 
   # The entities of the query classes whose static field of their own type
   # the statement reads (`QOrder.order`).

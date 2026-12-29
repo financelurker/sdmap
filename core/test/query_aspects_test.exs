@@ -399,6 +399,49 @@ defmodule SdmapCore.QueryAspectsTest do
     end
   end
 
+  test "with abstractions, one of several texts has the condition of the call that makes it" do
+    m = map()
+    table = contract("dataset", "sql", "app", "orders")
+    call = %{"kind" => "call"}
+
+    flow = %{
+      "nodes" =>
+        [%{"kind" => "initial"}, %{"kind" => "decision", "condition" => "on"}] ++
+          [call, call, call, %{"kind" => "final"}],
+      "edges" => [
+        %{"from" => 0, "to" => 1},
+        %{"from" => 1, "to" => 2, "guard" => "true"},
+        %{"from" => 1, "to" => 3, "guard" => "false"},
+        %{"from" => 2, "to" => 4},
+        %{"from" => 3, "to" => 4},
+        %{"from" => 4, "to" => 5}
+      ],
+      "regions" => [],
+      "truncated" => false
+    }
+
+    place = put_in(m.place.attributes["control_flow"], flow).place
+
+    for {made_at, expected} <- [
+          {[2], "if on"},
+          {[3], "if not (on)"},
+          {[2, 3], "with some of its texts"},
+          {[4], "with some of its texts"},
+          {nil, "with some of its texts"}
+        ] do
+      choice = %{"node" => 4, "choice" => "c", "texts" => [0], "of" => 2}
+      choice = if made_at, do: Map.put(choice, "made_at", made_at), else: choice
+      attributes = %{"runs" => "possible", "nodes" => [4], "choices" => [choice]}
+      link = Link.new("writes", place.id, table.id, attributes)
+      elements = [table, place | List.delete(m.elements, m.place)]
+      m = %{m | elements: elements, links: [link | m.links]}
+      {:ok, _, page} = both(m, &Query.chain(&1, &2, place.key, abstract: fn _ -> nil end))
+
+      assert [%{condition: [^expected]}] =
+               Enum.filter(page.items, &(&1.element.id == table.id and &1.link.type == "writes"))
+    end
+  end
+
   test "with abstractions, what code does before and after it goes on is round the place" do
     m = map()
 

@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaFlow.Texts.context/7` takes what a call of a library gives, so that
+  the text of a statement is followed to the call that executes it, through
+  other methods, fields, branches, lambdas and method references
+  (`Query::executeUpdate`). `made/1` tells which call made it,
+  and a place of `placed/3` has it in its choice.
+- `SdmapJavaFlow.Reaching.leaving/2` finds the objects of a method that other
+  code gets.
 - `SdmapJavaFlow.Constraints.constraint?/2` tells whether an annotation is a
   constraint.
 - `SdmapJavaFlow.Classes.content/2`: the class that a value of a generic

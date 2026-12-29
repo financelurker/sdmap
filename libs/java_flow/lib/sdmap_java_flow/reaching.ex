@@ -31,7 +31,8 @@ defmodule SdmapJavaFlow.Reaching do
   Each method is read once for each of its parameters that is asked for,
   each of its steps once, so the work grows with the code.
 
-  `returns?/1` tells whether a method can end normally at all.
+  `returns?/1` tells whether a method can end normally at all, and
+  `leaving/2` which objects of a method other code gets.
   """
 
   alias SdmapJavaFlow.{Classes, Types}
@@ -76,6 +77,33 @@ defmodule SdmapJavaFlow.Reaching do
     do: flow |> graph() |> returns?(MapSet.new())
 
   def returns?(_method), do: true
+
+  @doc """
+  The nodes of a method whose object other code gets: a call as an argument, a
+  field, or the caller. `on` says of a call, by its key, what becomes of the
+  object that it is made on: the call gives it on (`:same`, as `append`), is
+  done with it (`:done`), or may keep it (any other). Reads each node once.
+  """
+  @spec leaving(Element.t(), (String.t() -> atom())) :: MapSet.t(non_neg_integer())
+  def leaving(%Element{attributes: %{"control_flow" => %{"nodes" => nodes}}}, on) do
+    nodes
+    |> Enum.with_index()
+    |> Enum.reverse()
+    |> Enum.reduce(MapSet.new(), fn {n, i}, leaving ->
+      kept? =
+        n["kind"] == "call" and n["lambda"] != true and
+          case on.(n["method"]) do
+            :same -> i not in leaving
+            done -> done == :done
+          end
+
+      for %{"node" => used} <- values([n["from"], n["value"], if(kept?, do: nil, else: n["on"])]),
+          into: leaving,
+          do: used
+    end)
+  end
+
+  def leaving(_method, _on), do: MapSet.new()
 
   # What a method does with a parameter: whether it makes one of the calls
   # that are `:asked` for, or `:any` call on it.

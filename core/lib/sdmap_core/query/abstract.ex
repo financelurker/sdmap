@@ -516,8 +516,8 @@ defmodule SdmapCore.Query.Abstract do
     end
   end
 
-  # A choice of texts is one of the call itself (`choices` of the link).
-  defp may(use, {:texts, may}), do: %{use | condition: combine(may, use.condition)}
+  # `direct_use/6` has said it.
+  defp may(use, :texts), do: use
 
   # Not known once more is no other condition.
   defp may(%{path: [_first, %{method: nil, condition: nil} | _]} = use, nil),
@@ -539,7 +539,7 @@ defmodule SdmapCore.Query.Abstract do
   defp may(%Link{type: "intercepts"}), do: nil
   defp may(%Link{attributes: %{"handed" => true}}), do: ["if what gets the object calls it"]
 
-  defp may(%Link{attributes: %{"choices" => _}}), do: {:texts, ["with some of its texts"]}
+  defp may(%Link{attributes: %{"choices" => _}}), do: :texts
 
   defp may(%Link{}), do: ["if intercepting or called code lets it run"]
 
@@ -609,7 +609,7 @@ defmodule SdmapCore.Query.Abstract do
       via: method,
       at: ats,
       contract: contract,
-      condition: combine(prefix, condition),
+      condition: prefix |> combine(condition) |> with_text(texts(link, flow)),
       # One use for each node or line: of its calls, the last has the conditions of
       # those before it.
       path: [%{method: method, nodes: last_calls(calls), condition: condition}],
@@ -619,6 +619,21 @@ defmodule SdmapCore.Query.Abstract do
       code: contract.id
     }
   end
+
+  # When a call takes the text that leads to the contract (`choices` of the link): that
+  # of the call that makes it, if it is one under a condition.
+  defp texts(%Link{attributes: %{"choices" => choices, "runs" => "possible"}}, flow) do
+    with [[node]] <- choices |> Enum.map(& &1["made_at"]) |> Enum.uniq(),
+         [_ | _] = condition <- Flow.condition(flow, [node]),
+         do: condition,
+         else: (_ -> ["with some of its texts"])
+  end
+
+  defp texts(_link, _flow), do: []
+
+  defp with_text(condition, []), do: condition
+  defp with_text(nil, _texts), do: nil
+  defp with_text(condition, texts), do: texts ++ (List.wrap(condition) -- [:always | texts])
 
   defp last_calls(uses), do: for([_ | _] = calls <- uses, uniq: true, do: List.last(calls))
 

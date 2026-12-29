@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The choice of a place of `SdmapSdk.Link.put_places/2` may name the calls that make
+  its texts (`made_at`).
 - `SdmapSdk.Aspect.Index.among/2` tells which of the code that intercepts one
   place has an order that nothing tells, and of which only one runs;
   `among_text/1` says it in words. `outside_in/1` puts the handlers of an

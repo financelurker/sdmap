@@ -1555,7 +1555,7 @@ defmodule SdmapSpring.AnalyzerTest do
       assert lines[{"writes", "OrderService#forget", "shop.order_audit"}] == [43]
       assert lines[{"requests", "OrderService#placeDirect", "shop.place_order"}] == [67]
       # EntityManager and Session: a query, an entity, a procedure.
-      assert lines[{"reads", "CatalogDao#byName", "product"}] == [19]
+      assert lines[{"reads", "CatalogDao#byName", "product"}] == [20]
       assert lines[{"writes", "CatalogDao#addNew", "tag"}] == [51]
       assert lines[{"reads", "LegacyDao#product", "product"}] == [23]
       assert lines[{"requests", "CatalogDao#archive", "shop.archive_orders"}] == [63]
@@ -1767,7 +1767,8 @@ defmodule SdmapSpring.AnalyzerTest do
               "tag", %{}} in reads
 
       assert {dao <> "criteria()Ljakarta/persistence/criteria/CriteriaQuery;", "product", %{}} in reads
-      assert {dao <> "criteriaDelete()V", "tag", %{}} in writes
+      # Nothing executes what `criteriaDelete` creates.
+      refute Enum.any?(writes, &match?({"CatalogDao#criteriaDelete()V", _, _}, &1))
 
       # The type of the object: declared (heuristic) or created right there;
       # persisting it goes through the life of a Tag.

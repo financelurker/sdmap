@@ -80,6 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapUml.Choices.parts/4` and `SdmapUml.Sequence` show the texts of a call under
+  the conditions of the calls that make them (`alt if on`), where these tell which
+  text it is, instead of as `alt one of 2 texts`.
 - What intercepts a call is no longer a frame in a frame. `SdmapUml.Aspects.placed/2`
   says for every diagram what stands at a place: code whose flow the map knows is a
   step before or after it or goes round it, anything else a text such as `also:
