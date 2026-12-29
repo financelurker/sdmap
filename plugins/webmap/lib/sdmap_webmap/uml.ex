@@ -1074,8 +1074,9 @@ defmodule SdmapWebmap.Uml do
   end
 
   defp link_label(link) do
-    later = SdmapReach.deferred(link)
-    runs = if link.attributes["runs"] == "possible", do: :possible, else: :always
+    later = SdmapReach.stored(link)
+    unstored? = link.type == "writes" and SdmapReach.unstored?(link)
+    runs = if link.attributes["runs"] == "possible" or unstored?, do: :possible, else: :always
     link.type <> if(later, do: " (#{later})", else: "") <> SdmapUml.Aspects.mark(runs)
   end
 
@@ -1158,7 +1159,7 @@ defmodule SdmapWebmap.Uml do
       caller: nil,
       builders: builders,
       requests: requests,
-      aspects: Map.put(aspects, :effects, effects.by_method),
+      aspects: Activity.Aspects.with_effects(aspects, effects),
       effects: effects,
       structures: structures,
       proceeds: proceeds,
@@ -1886,7 +1887,7 @@ defmodule SdmapWebmap.Uml do
   # `[method, effects]` for each method it calls with any. Left out where there
   # are none.
   defp with_aspects(json, %SdmapSdk.Element{type: "function"} = e, calls, ctx) do
-    env = %{ctx | aspects: Map.put(ctx.aspects, :effects, ctx.effects.by_method)}
+    env = %{ctx | aspects: Activity.Aspects.with_effects(ctx.aspects, ctx.effects)}
     env = Map.put(env, :caller, e)
     called = fn calls -> calls |> Enum.map(&hd/1) |> Enum.filter(&is_integer/1) |> Enum.uniq() end
 

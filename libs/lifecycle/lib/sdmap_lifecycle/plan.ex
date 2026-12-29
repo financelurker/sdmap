@@ -26,7 +26,7 @@ defmodule SdmapLifecycle.Plan do
   map does not tell which function runs, `calls` where code round it may keep
   it from running or catch its exceptions.
   """
-  @type call :: {:one | String.t(), String.t() | tuple()}
+  @type call :: {:one | String.t(), String.t() | {:reading, String.t()} | tuple()}
 
   @type t :: %__MODULE__{
           id: String.t(),
@@ -93,7 +93,19 @@ defmodule SdmapLifecycle.Plan do
       nil -> {"dispatch", step}
       one -> if goes_on?(function, to, one, model), do: {:one, one}, else: {"calls", step}
     end
+    |> reading({function.id, to} in model.reading, model)
   end
+
+  @doc "The function of a call, in any transaction."
+  @spec function(String.t() | {:reading, String.t()}) :: String.t()
+  def function({:reading, id}), do: id
+  def function(id), do: id
+
+  # A call in a transaction that only reads (`SdmapLifecycle.Model.reading/2`).
+  defp reading({:one, id}, true, model),
+    do: if(Model.reading(model, id), do: {:one, {:reading, id}}, else: {:one, id})
+
+  defp reading(call, _reading?, _model), do: call
 
   # The function that a dispatched call surely runs, or nil. One without code
   # that does something in the map, such as the proxy of a repository, counts

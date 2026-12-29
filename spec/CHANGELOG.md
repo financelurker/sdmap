@@ -39,6 +39,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could not recognize there, or where a limit cut the analysis. An entry may have
   a `path` in the artifact; codes beyond those of a user interface are the
   analyzer's own. Maps written before stay valid.
+- A `writes` or `calls` link has `persists: possible` if what the method, or the
+  called method itself, writes to a relational table there may not be stored,
+  since the code runs in a transaction that only reads. An access or change of `usage` has the reason
+  `read_only` for it. Both are optional. `SdmapSpec.Contract.relational?/1` tells
+  which technology is a relational database.
 - An entry of `choices` has `made_at`, for each of its texts the call of the
   method that makes an object of it, such as the two `createQuery` of
   `(all ? em.createQuery(a) : em.createQuery(b)).executeUpdate()`. The attribute is

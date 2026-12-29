@@ -1,0 +1,114 @@
+# SPDX-FileCopyrightText: 2026 financelurker
+# SPDX-License-Identifier: AGPL-3.0-only
+
+Code.require_file("../../../spec/test/support/call_count.ex", __DIR__)
+
+defmodule SdmapSpring.TransactionsTest do
+  # Counts the calls of the functions of modules, in every process.
+  use ExUnit.Case, async: false
+
+  import SdmapSpring.TestHelper
+
+  alias SdmapSdk.{Aspect, Element, Link}
+  alias SdmapSpring.{Analyzer, Java, Transactions}
+
+  # The links of a type that the analyzer gives for the callbacks app with
+  # `persists`, as `Class#method`, or, of calls, both.
+  defp unstored(type) do
+    input = callbacks_app()
+    {:ok, contribution} = Analyzer.analyze(input)
+    keys = Map.new(input.elements ++ contribution.elements, &{&1.id, name(&1.key)})
+
+    for %{type: ^type, attributes: %{"persists" => "possible"}} = l <- contribution.links,
+        uniq: true,
+        do: if(type == "calls", do: {keys[l.from], keys[l.to]}, else: keys[l.from])
+  end
+
+  defp name(key), do: key |> String.split("(") |> hd() |> String.split(".") |> List.last()
+
+  test "a call of what writes may not be stored where it runs in a transaction that only reads" do
+    assert Enum.sort(unstored("calls")) == [
+             {"OrderKeeper#keep", "OrderRepository#save"},
+             {"OrderKeeper#lambda$inTemplate$0", "OrderRepository#save"},
+             {"ReadingService#bulk", "OrderRepository#closeAll"},
+             {"ReadingService#export", "OrderExport#export"},
+             {"ReadingService#save", "OrderRepository#save"}
+           ]
+  end
+
+  test "a write may not be stored where its method only runs in such transactions" do
+    assert unstored("writes") == ["ReadingService#persist"]
+  end
+
+  test "the work grows with the callers and the implementations of a method" do
+    # Every caller may run every implementation; half of them only read.
+    calls = fn n ->
+      artifact = element("artifact", "artifact", nil, %{})
+
+      class =
+        &element("unit", &1, "artifact", Map.merge(%{"kind" => "class", "access" => []}, &2))
+
+      call = %{"kind" => "call", "method" => "Store#save()V", "dispatch" => true}
+      flow = %{"control_flow" => %{"nodes" => [call]}}
+
+      elements =
+        [
+          artifact,
+          class.("Store", %{"kind" => "interface", "access" => ["abstract", "interface"]}),
+          element("function", "Store#save()V", "Store", %{"access" => ["abstract"]})
+        ] ++
+          for i <- 1..n,
+              e <- [
+                class.("Store#{i}", %{"interfaces" => ["Store"]}),
+                element("function", "Store#{i}#save()V", "Store#{i}", %{}),
+                class.("Use#{i}", %{}),
+                element("function", "Use#{i}#go()V", "Use#{i}", flow)
+              ],
+              do: e
+
+      java = Java.index(artifact, elements)
+      links = for i <- 1..n, do: link("calls", "Use#{i}#go()V", "Store#save()V")
+      writes = for i <- 1..n, do: link("writes", "Store#{i}#save()V", "t")
+      table = element("dataset", "t", nil, %{"contract" => %{"technology" => "sql"}})
+
+      aspects =
+        for i <- 1..n do
+          setting = %{"transaction" => %{"read_only" => rem(i, 2) == 0}}
+
+          link(
+            "intercepts",
+            Aspect.id(artifact, "spring", "transaction"),
+            "Use#{i}#go()V",
+            setting
+          )
+        end
+
+      SdmapTest.CallCount.total(
+        [Transactions, SdmapJavaFlow.Classes, Enum, Map, MapSet, :lists, :maps],
+        fn ->
+          transactions = Transactions.new(java, links, aspects)
+          assert {writes, calls} = Transactions.unstored(transactions, writes, links, [table])
+          assert length(calls) == div(n, 2)
+          refute Enum.any?(writes, &Map.has_key?(&1.attributes, "persists"))
+        end
+      )
+    end
+
+    assert calls.(400) / calls.(200) < 2.5
+  end
+
+  defp element(type, key, parent, attributes) do
+    %Element{
+      id: key,
+      type: type,
+      key: key,
+      name: key,
+      parent: parent,
+      source: "s",
+      attributes: attributes
+    }
+  end
+
+  defp link(type, from, to, attributes \\ %{}),
+    do: Link.new(type, from, to, attributes)
+end

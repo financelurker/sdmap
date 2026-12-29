@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `usage/4` says of a call that saves an object whether it only creates or only
   updates its record (`saves`), also in code that no entry leads to.
+- A change of a value or an access that code makes in a transaction that only reads
+  (`persists`) is possible, with the reason `read_only`.
 - `SdmapLifecycle.Report` says these results in words, the same for every
   output.
 - `SdmapLifecycle.usage/4` finds what the entries of a map do to its stored

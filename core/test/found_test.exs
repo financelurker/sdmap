@@ -65,6 +65,13 @@ defmodule SdmapCore.FoundTest do
     end
   end
 
+  test "a link found before gets `persists` from one that says the same" do
+    call = Link.new("calls", "a", "b", %{"order" => 1})
+    marked = Link.new("calls", "a", "b", %{"persists" => "possible"})
+    found = %Found{} |> Found.add([], %{}, [call]) |> Found.add([], %{}, [marked])
+    assert [%{attributes: %{"order" => 1, "persists" => "possible"}}] = found.links
+  end
+
   test "adding to n elements and links takes a walk over them" do
     [small, large] =
       for n <- [1000, 2000] do

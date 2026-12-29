@@ -37,10 +37,12 @@ defmodule SdmapWebmap.Activity.Aspects do
 
   @typedoc """
   What intercepts methods and contracts, by element id, and for the steps of code
-  round a call the `effects` by method (`SdmapWebmap.Activity.effects/6`).
+  round a call the `effects` by method and the calls in `reading`
+  (`SdmapWebmap.Activity.effects/6`).
   """
   @type t :: %{
           optional(:effects) => %{term() => term()},
+          optional(:reading) => %{{String.t(), String.t()} => String.t()},
           methods: %{String.t() => [entry()]},
           contracts: %{String.t() => [entry()]},
           offered: %{String.t() => [String.t()]},
@@ -89,6 +91,11 @@ defmodule SdmapWebmap.Activity.Aspects do
       })
     end
   end
+
+  @doc "The index with what `SdmapWebmap.Activity.effects/6` found."
+  @spec with_effects(t(), %{by_method: map(), reading: map()}) :: t()
+  def with_effects(index, effects),
+    do: Map.merge(index, %{effects: effects.by_method, reading: effects.reading})
 
   # What intercepts each interceptor that a framework provides.
   defp provided(links, by_id, access) do
@@ -257,8 +264,11 @@ defmodule SdmapWebmap.Activity.Aspects do
   @spec calls_back?(t(), String.t()) :: boolean()
   def calls_back?(index, id), do: Enum.any?(called_back(index, nil, id), &(&1.nodes == []))
 
-  defp called_back(index, caller, id),
-    do: index |> Map.get(:callbacks, %{}) |> Aspects.at_call(caller, id)
+  # Where a transaction only reads, the caller is the lambda that calls.
+  defp called_back(index, caller, id) do
+    from = caller && index |> Map.get(:reading, %{}) |> Map.get({caller.id, id}, caller.id)
+    index |> Map.get(:callbacks, %{}) |> Aspects.at_call(caller && %{caller | id: from}, id)
+  end
 
   # Callbacks as a text.
   defp named(%{before: before, after: later} = callbacks) do

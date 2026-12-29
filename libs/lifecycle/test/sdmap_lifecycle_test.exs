@@ -244,6 +244,64 @@ defmodule SdmapLifecycleTest do
     end
   end
 
+  describe "a call in a transaction that only reads" do
+    # The calls of a function that saves, by its name.
+    defp reading(name),
+      do: [
+        order: fn list ->
+          Enum.map(list, fn
+            %{type: "calls", to: to} = l ->
+              if to in name, do: put_in(l.attributes["persists"], "possible"), else: l
+
+            other ->
+              other
+          end)
+        end
+      ]
+
+    defp ids(names) do
+      {elements, _} = TestMap.map(%{main: @pay, pay: @pay})
+      for e <- elements, e.type == "function", e.name in names, do: e.id
+    end
+
+    test "may not store what the called function writes" do
+      {usage, _} = usage(@pay, reading(ids(["save"])))
+      assert access(["read"]) in usage["accesses"]
+
+      assert [%{"operations" => ["update"], "runs" => "possible", "reason" => "read_only"}] =
+               usage["accesses"] -- [access(["read"])]
+
+      assert [%{"changes" => [change]}] = usage["fields"]
+      assert %{"runs" => "possible", "reason" => "read_only", "to" => paid} = change
+      assert paid == status("PAID")
+    end
+
+    test "stores all but what goes to relational tables" do
+      in_a_file = fn elements ->
+        Enum.map(elements, fn
+          %{name: "orders"} = e -> put_in(e.attributes["contract"]["technology"], "file")
+          e -> e
+        end)
+      end
+
+      order = fn
+        [%{type: _, from: _} | _] = links -> reading(ids(["save"]))[:order].(links)
+        elements -> in_a_file.(elements)
+      end
+
+      {usage, _} = usage(@pay, order: order)
+      assert access(["update"]) in usage["accesses"]
+    end
+
+    test "loses nothing where the function runs in a loop" do
+      steps = %{main: [{:loop, [{:call, :pay, :a}]}], pay: @pay}
+      {usage, _} = TestMap.usage(steps)
+      {marked, _} = TestMap.usage(steps, reading(ids(["save"])))
+      kinds = fn usage -> for a <- usage["accesses"], do: a["operations"] end
+      assert kinds.(marked) == kinds.(usage)
+    end
+  end
+
   test "does not write a column that is only written with a new record, or only later" do
     {usage, needs} = usage(@pay, status: %{"written_on" => ["create"]})
     assert access(["update"]) in usage["accesses"]
@@ -508,8 +566,9 @@ defmodule SdmapLifecycleTest do
 
   describe "a call that creates or updates" do
     # What each function saves by its calls of `save`, by the name of the function.
-    defp saves(program) do
-      {elements, links} = program |> TestMap.map() |> TestMap.evaluate()
+    defp saves(program, order \\ & &1) do
+      {elements, links} = TestMap.map(program)
+      {elements, links} = TestMap.evaluate({elements, order.(links)})
       by_id = Map.new(elements, &{&1.id, &1.name})
 
       for %{type: "calls", attributes: %{"saves" => saves}} = link <- links,
@@ -519,7 +578,10 @@ defmodule SdmapLifecycleTest do
     test "says which of the two if the object tells it" do
       new = {:make, :a, "NEW", :no_id}
       assert saves(%{main: [new, {:save, :a}]}) == [{"main", "save", "create"}]
-      assert saves(%{main: [{:find, :a}, {:save, :a}]}) == [{"main", "save", "update"}]
+      update = [{"main", "save", "update"}]
+      assert saves(%{main: [{:find, :a}, {:save, :a}]}) == update
+      # Whether it is stored or not.
+      assert saves(%{main: [{:find, :a}, {:save, :a}]}, reading(ids(["save"]))[:order]) == update
     end
 
     test "says it for each caller, also for one that no entry leads to" do

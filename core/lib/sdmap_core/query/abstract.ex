@@ -539,6 +539,8 @@ defmodule SdmapCore.Query.Abstract do
 
   defp may(%Link{attributes: %{"handed" => true}}), do: ["if what gets the object calls it"]
 
+  defp may(%Link{attributes: %{"persists" => _}}), do: ["if it is stored"]
+
   defp may(%Link{attributes: %{"choices" => _}}), do: :texts
 
   defp may(%Link{}), do: ["if intercepting or called code lets it run"]
@@ -557,6 +559,7 @@ defmodule SdmapCore.Query.Abstract do
       inner = combine(condition, way(only))
       # What the method itself calls stands at each of its calls.
       to = {place, target.id}
+      access = called(link, access)
       ats = if seen?(target, visited, access), do: [to], else: [to, target.id]
       {below, {visited, known}} = walk(target, ats, inner, access, {visited, known})
 
@@ -579,7 +582,14 @@ defmodule SdmapCore.Query.Abstract do
     end
   end
 
-  defp seen?(method, visited, access), do: visited[access.number.(method.id)] == :seen
+  defp seen?(method, visited, access),
+    do: visited[at(access.home, access.number.(method.id))] == :seen
+
+  defp called(link, access), do: %{access | home: SdmapReach.called(link, access.home)}
+
+  # In a transaction that only reads, what a method writes is another use.
+  defp at({:reading, _home}, n), do: {:reading, n}
+  defp at(_home, n), do: n
 
   # What a step of one of several methods adds to a condition, and to a path.
   # `Needs.in_words/3` says it once all ways to the code are known.
@@ -672,8 +682,12 @@ defmodule SdmapCore.Query.Abstract do
     n = access.number.(method.id)
 
     case access.leads?.(n, visited) do
-      {true, visited} -> read_on(method, ats, prefix, access, {Map.put(visited, n, :seen), known})
-      {false, visited} -> {[], {visited, known}}
+      {true, visited} ->
+        visited = Map.put(visited, at(access.home, n), :seen)
+        read_on(method, ats, prefix, access, {visited, known})
+
+      {false, visited} ->
+        {[], {visited, known}}
     end
   end
 
@@ -697,6 +711,7 @@ defmodule SdmapCore.Query.Abstract do
          access
        ) do
     {visited, known} = state
+    access = if contract?(target), do: access, else: called(link, access)
 
     state =
       {visited, %{known | ways: [{hd(ats), target.id, only, {link, target, place}} | known.ways]}}

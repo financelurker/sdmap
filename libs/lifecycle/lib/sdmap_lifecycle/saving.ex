@@ -37,8 +37,13 @@ defmodule SdmapLifecycle.Saving do
         {now, returned} = does(before, access.dataset, does, value, tag, why, model)
 
         now =
-          if access.possible and now != nil,
+          if now != nil and (access.possible or not access.stored?),
             do: State.join([before, now], tag, model),
+            else: now
+
+        now =
+          if now != nil and not access.stored?,
+            do: State.unstored(now, access.dataset, {"read_only", elem(why, 1)}),
             else: now
 
         {now, if(returned == :unknown, do: last, else: returned)}

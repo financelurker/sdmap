@@ -421,7 +421,12 @@ defmodule SdmapCli.Diagram.Abstract do
 
   defp under(condition, lines) do
     text = Mermaid.escape_wrapped(Flow.text(condition) || "condition unknown")
-    ["  opt #{text}"] ++ Frames.indent(lines) ++ ["  end"]
+    opt = "  opt #{text}"
+
+    # Nothing but the same block inside says the same once.
+    if List.first(lines) == opt and Enum.find_index(lines, &(&1 == "  end")) == length(lines) - 1,
+      do: lines,
+      else: [opt] ++ Frames.indent(lines) ++ ["  end"]
   end
 
   ## One use
@@ -572,7 +577,7 @@ defmodule SdmapCli.Diagram.Abstract do
 
   defp stored(use, type, from, state) do
     {to, state} = contract_lifeline(state, use)
-    later = SdmapReach.deferred(use.link)
+    later = SdmapReach.stored(use.link)
     text = Map.get(@verbs, type, type) <> if later, do: " (#{later})", else: ""
     {[message(from, to, arrow(use), text)], state}
   end

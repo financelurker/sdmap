@@ -863,6 +863,11 @@ defmodule SdmapSpecTest do
       refute valid?.("requests", "synchronous", true)
       assert valid?.("writes", "deferred", "transaction")
       refute valid?.("writes", "deferred", "later")
+
+      for type <- ["calls", "writes"] do
+        assert valid?.(type, "persists", "possible")
+        refute valid?.(type, "persists", true)
+      end
     end
 
     test "check overrides and implements links" do

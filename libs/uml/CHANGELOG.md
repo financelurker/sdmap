@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapUml.Aspects.unstored/1`: the callbacks of a write in a transaction that only
+  reads are only possible. `callbacks/3` has the `access` that they belong to.
 - `entry` and `leaves` of `SdmapUml.sequences/4`: the contracts that the flow of an
   entry requests or sends to, however deep and also through what code of the map
   takes on, each with whether that code exists (`open`) and whether the flow only

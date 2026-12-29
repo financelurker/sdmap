@@ -83,6 +83,22 @@ defmodule SdmapCliCallbacksTest do
     ["query", "impact", "io.sdmap.cb.ChangeService#setter(J)V", "--format", "json"],
     ["diagram", "sequence", "io.sdmap.cb.ChangeService#setter(J)V"],
     ["diagram", "sequence", "io.sdmap.cb.ChangeService#persisted()V"],
+    # What is saved in a transaction that only reads may not be stored.
+    ["query", "impact", "io.sdmap.cb.ReadingService#save(Lio/sdmap/cb/Order;)V"],
+    ["query", "chain", "io.sdmap.cb.ReadingService#save(Lio/sdmap/cb/Order;)V"],
+    [
+      "query",
+      "chain",
+      "io.sdmap.cb.ReadingService#inner(Lio/sdmap/cb/Order;)V",
+      "--view",
+      "code"
+    ],
+    ["query", "impact", "io.sdmap.cb.ReadingService#alone(Lio/sdmap/cb/Order;)V"],
+    ["diagram", "sequence", "io.sdmap.cb.ReadingService#persist(Lio/sdmap/cb/Order;)V"],
+    # The table and a file in one method: no transaction holds the file back.
+    ["query", "impact", "io.sdmap.cb.ReadingService#export(Lio/sdmap/cb/Order;)V"],
+    ["query", "chain", "io.sdmap.cb.ReadingService#export(Lio/sdmap/cb/Order;)V"],
+    ["diagram", "sequence", "io.sdmap.cb.ReadingService#export(Lio/sdmap/cb/Order;)V"],
     # One of two queries, executed behind the branch that creates them.
     ["query", "chain", "io.sdmap.cb.Queries#oneOfTwo()V"],
     ["query", "impact", "io.sdmap.cb.Queries#oneOfTwo()V"],

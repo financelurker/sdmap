@@ -124,15 +124,40 @@ defmodule SdmapReach do
   @doc """
   Whether what a link leads to runs where its code does: only possibly where
   the link says so (`runs`), for a call of code of an object that a library
-  gets (`handed`), and for a listener that is not sure to receive anything
-  (`unsure?/1`). A step of a chain that code which intercepts it keeps from
+  gets (`handed`), for a write that may not be stored (`unstored?/1`), and for
+  a listener that is not sure to receive anything (`unsure?/1`). A step of a chain that code which intercepts it keeps from
   running says so in the same attribute (`:never`).
   """
   @spec runs(Link.t()) :: SdmapSdk.Aspect.Index.runs()
   def runs(%Link{attributes: %{"runs" => "never"}}), do: :never
   def runs(%Link{attributes: %{"runs" => "possible"}}), do: :possible
   def runs(%Link{type: "calls", attributes: %{"handed" => true}}), do: :possible
+  def runs(%Link{type: "writes", attributes: %{"persists" => "possible"}}), do: :possible
   def runs(%Link{} = link), do: if(unsure?(link), do: :possible, else: :always)
+
+  @doc """
+  Whether what a `writes` link writes, or what the method that a `calls` link
+  leads to writes itself to a relational table (`losable?/2`), may not be
+  stored, as the code runs in a transaction that only reads (`persists`).
+  """
+  @spec unstored?(Link.t()) :: boolean()
+  def unstored?(%Link{attributes: attributes}), do: attributes["persists"] == "possible"
+
+  @doc """
+  Whether a transaction that only reads may lose what a link writes to its
+  target: rows of a relational table, not a file or a message.
+  """
+  @spec losable?(Link.t(), Element.t() | nil) :: boolean()
+  def losable?(%Link{type: "writes"}, %Element{attributes: %{"contract" => contract}}),
+    do: Contract.relational?(contract["technology"])
+
+  def losable?(_link, _target), do: false
+
+  @doc "The `calls` links that are `unstored?/1`, as calling and called method."
+  @spec unstored([Link.t()]) :: MapSet.t({String.t(), String.t()})
+  def unstored(links) do
+    for %Link{type: "calls"} = l <- links, unstored?(l), into: MapSet.new(), do: {l.from, l.to}
+  end
 
   @doc "When a link's data is written, if not where the code asks for it (`deferred`), as outputs say it, or nil."
   @spec deferred(Link.t()) :: String.t() | nil
@@ -140,6 +165,13 @@ defmodule SdmapReach do
     do: "at the end of the transaction"
 
   def deferred(%Link{}), do: nil
+
+  @doc "What outputs say beside a link: why it may not store its data (`unstored?/1`), or `deferred/1`."
+  @spec stored(Link.t()) :: String.t() | nil
+  def stored(%Link{type: "writes", attributes: %{"persists" => "possible"}}),
+    do: "in a transaction that only reads"
+
+  def stored(%Link{} = link), do: deferred(link)
 
   @doc """
   The access for a map given as lists of elements and links, for readers
@@ -181,17 +213,29 @@ defmodule SdmapReach do
   Where a chain is: the application, as the source of its contracts; `nil`
   where that is not known or makes no difference (`homes/2`). In code
   behind an entry whose link names the calls that serve it (attribute
-  `calls`), with these.
+  `calls`), with these. In a method that is called in a transaction which
+  only reads (`unstored?/1`), `{:reading, home}`.
   """
-  @type home :: application() | {application(), %{String.t() => [String.t()]}}
+  @type home ::
+          application() | {application(), %{String.t() => [String.t()]}} | {:reading, home()}
 
   @typedoc "The source of an application's contracts, or nil."
   @type application :: String.t() | nil
 
   @doc "The application of a chain, without the calls that serve its entry."
   @spec application(home()) :: application()
+  def application({:reading, home}), do: application(home)
   def application({application, _calls}), do: application
   def application(application), do: application
+
+  @doc "Where a chain is in the method that a link of a method in `home` leads to."
+  @spec called(Link.t(), home()) :: home()
+  def called(link, {:reading, home}), do: called(link, home)
+
+  def called(%Link{type: "calls"} = link, home),
+    do: if(unstored?(link), do: {:reading, home}, else: home)
+
+  def called(_link, home), do: home
 
   @doc """
   The sources of the applications that share code, sorted. An artifact
@@ -239,10 +283,22 @@ defmodule SdmapReach do
   The `steps` of code that a chain in the application `home` follows
   (rule 9): of steps of one link type to the contract of several
   applications, only the one to the contract of `home`, if there is one.
-  `step` gives the link and the target of a step.
+  `step` gives the link and the target of a step. Steps that are links have
+  `persists` where the chain is in a transaction that may lose what they write
+  (`losable?/2`).
   """
   @spec own([step], home(), (step -> {Link.t(), Element.t() | nil})) :: [step] when step: var
   def own(steps, nil, _step), do: steps
+
+  def own(steps, {:reading, home}, step) do
+    for s <- own(steps, home, step) do
+      {link, target} = step.(s)
+
+      if is_struct(s, Link) and losable?(link, target),
+        do: %{s | attributes: Map.put(s.attributes, "persists", "possible")},
+        else: s
+    end
+  end
 
   def own(steps, {application, _calls}, step), do: own(steps, application, step)
 
@@ -267,6 +323,8 @@ defmodule SdmapReach do
   """
   @spec serving([step], home(), (Element.t() -> boolean())) :: [step]
         when step: {Link.t(), Element.t(), boolean()}
+  def serving(steps, {:reading, home}, counts?), do: serving(steps, home, counts?)
+
   def serving([{%Link{type: "calls", from: from}, _, _} | _] = steps, {_, calls}, counts?)
       when is_map_key(calls, from) do
     named = for {_, m, _} = step <- steps, m.id in calls[from], do: step

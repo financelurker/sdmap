@@ -27,11 +27,13 @@ defmodule SdmapCore.Query.Ways do
 
   @typedoc """
   A step of code: the number of its target, whether it is only possible,
-  for a contract its `t:use/0`, else the link or nil, and what the target
+  for a contract its `t:use/0`, else the link (or, as numbers, `:reading` if
+  that is `SdmapReach.unstored?/1` and nil if not), and what the target
   goes on to where it intercepts it (`t:SdmapCore.Query.Aspects.tree/0`).
   """
   @type step ::
-          {non_neg_integer(), boolean(), use() | SdmapSdk.Link.t() | nil, [step()] | :proceed}
+          {non_neg_integer(), boolean(), use() | SdmapSdk.Link.t() | :reading | nil,
+           [step()] | :proceed}
 
   @typedoc """
   How code uses a contract: the type of the link, the link (or its number, see
@@ -85,7 +87,7 @@ defmodule SdmapCore.Query.Ways do
 
   defp step({link, target, possible, inner}, {links, count}, {numbers, index} = at) do
     type = if contract?(target), do: Enum.find_index(@types, &(&1 == link.type))
-    open = bit(type != nil and Steps.open?(link, index))
+    open = bit(if(type, do: Steps.open?(link, index), else: SdmapReach.unstored?(link)))
     {inside, tail} = if inner == :proceed, do: {1, []}, else: {0, inner}
     nested = bit(tail != [])
     n = Map.fetch!(numbers, target.id)
@@ -119,7 +121,7 @@ defmodule SdmapCore.Query.Ways do
     {use, rest} =
       if type < 4,
         do: with(<<link::32, rest::binary>> <- rest, do: {{type(type), link, open == 1}, rest}),
-        else: {nil, rest}
+        else: {if(open == 1, do: :reading), rest}
 
     {inner, rest} = if nested == 1, do: inner(rest, []), else: {[], rest}
     {{n, possible == 1, use, if(inside == 1, do: :proceed, else: inner)}, rest}
@@ -196,7 +198,7 @@ defmodule SdmapCore.Query.Ways do
     if nil in of, do: nil, else: Enum.concat(of)
   end
 
-  defp target({n, _possible, nil, inner}),
+  defp target({n, _possible, use, inner}) when not is_tuple(use),
     do: with(of when of != nil <- targets(inner), do: [n | of])
 
   defp target({_n, _possible, _use, _inner}), do: nil

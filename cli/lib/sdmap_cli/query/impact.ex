@@ -217,7 +217,7 @@ defmodule SdmapCli.Query.Impact do
     note =
       [
         if(e.possible, do: "possible"),
-        SdmapReach.deferred(e.link),
+        SdmapReach.stored(e.link),
         if(not Map.get(e, :received, true), do: unreceived(e, st)),
         # Data shared between applications is not followed across maps.
         if(st.across && e.link.type == "writes", do: "other maps not checked"),

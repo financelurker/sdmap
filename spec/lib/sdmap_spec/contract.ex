@@ -410,6 +410,18 @@ defmodule SdmapSpec.Contract do
   def api?(technology), do: technology in ["beam", "java"]
 
   @doc """
+  Whether a technology of `data` contracts is a relational database (`sql`),
+  which a transaction that only reads keeps from storing data (`persists`).
+
+      iex> SdmapSpec.Contract.relational?("sql")
+      true
+      iex> SdmapSpec.Contract.relational?("file")
+      false
+  """
+  @spec relational?(String.t() | nil) :: boolean()
+  def relational?(technology), do: technology == "sql"
+
+  @doc """
   The exposed ones of a map's entry contracts (`operation`, `channel`,
   `trigger`), as the technology `java` defines them: those of technologies
   other than the APIs of code (`api?/1`), or, if there are none, those.

@@ -24,7 +24,7 @@ defmodule SdmapCore.Found do
   @doc """
   With new elements and links, and with the elements that were `enriched` in
   place of what they were. Of several links that say the same, one that is
-  sure counts, else the first one.
+  sure counts, else the first one, with `persists` if one of them has it.
   """
   @spec add(t(), [Element.t()], %{String.t() => Element.t()}, [Link.t()]) :: t()
   def add(found, elements, enriched, links) do
@@ -48,6 +48,12 @@ defmodule SdmapCore.Found do
     (sure ++ possible) |> Enum.uniq_by(&Link.sort_key/1) |> Enum.sort_by(&Link.sort_key/1)
   end
 
+  # The analyzer that knows the transactions is not the one that finds the calls.
+  defp persisting(%Link{attributes: own} = link, %Link{attributes: %{"persists" => persists}}),
+    do: %{link | attributes: Map.put(own, "persists", persists)}
+
+  defp persisting(item, _other), do: item
+
   defp possible?(%Link{attributes: a}), do: a["heuristic"] == true
   defp possible?(_element), do: false
 
@@ -67,5 +73,8 @@ defmodule SdmapCore.Found do
     do: [b | merge(a, old, {key.(next), next}, new, key)]
 
   defp merge({_, a}, old, {_, b}, new, key),
-    do: [if(possible?(a) and not possible?(b), do: b, else: a) | merge(old, new, key)]
+    do: [
+      if(possible?(a) and not possible?(b), do: persisting(b, a), else: persisting(a, b))
+      | merge(old, new, key)
+    ]
 end

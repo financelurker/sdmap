@@ -201,7 +201,7 @@ defmodule SdmapLifecycle.Loose do
     {loose, value} =
       case plan.calls[i] do
         {:one, callee} ->
-          {resolve(Map.get(known, callee, %__MODULE__{}), argument, place, model),
+          {resolve(Map.get(known, Plan.function(callee), %__MODULE__{}), argument, place, model),
            Value.returned(returned.(callee), on, argument)}
 
         {_why, step} ->

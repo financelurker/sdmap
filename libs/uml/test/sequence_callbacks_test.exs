@@ -34,7 +34,13 @@ defmodule SdmapUml.SequenceCallbacksTest do
     created = m.(listener, "created")
     removing = m.(listener, "removing")
     write = m.(log, "write")
-    orders = element("dataset", "sql app orders", name: "orders", parent: artifact.id)
+
+    orders =
+      element("dataset", "sql app orders",
+        name: "orders",
+        parent: artifact.id,
+        attributes: %{"contract" => %{"technology" => "sql"}}
+      )
 
     endpoint =
       element("operation", "http - POST /orders", name: "POST /orders", parent: artifact.id)
@@ -144,7 +150,7 @@ defmodule SdmapUml.SequenceCallbacksTest do
     by_id = Map.new(elements, &{&1.id, &1})
     runs = SdmapUml.Effects.runs(links, by_id, %{})
 
-    assert [{from, %{type: "intercepts"}, "check()"}, {from, _, "created()"}, {from, _, "Envers"}] =
+    assert [{from, %{type: "writes"}, "check()"}, {from, _, "created()"}, {from, _, "Envers"}] =
              for({m, link, {code, _}} <- runs.callbacks, do: {m, link, by_id[code].name})
 
     assert from == save.id
@@ -254,6 +260,23 @@ defmodule SdmapUml.SequenceCallbacksTest do
     assert callbacks.("create") == [on.("check", "persist"), on.("created", "persist")]
     assert callbacks.("update") == [on.("removing", "update")]
     assert length(callbacks.(nil)) == 3
+
+    # In a transaction that only reads they may not run, also those at a step.
+    for nodes <- [[], [1]] do
+      reading =
+        for l <- links.("create") do
+          case l do
+            %{type: "writes"} -> put_in(l.attributes["nodes"], nodes)
+            %{to: to} when to == save.id -> put_in(l.attributes["persists"], "possible")
+            _ -> l
+          end
+        end
+
+      assert [%{before: before, after: later, nodes: ^nodes}] =
+               by_id |> Aspects.callbacks(reading) |> Aspects.at_call(by_id[handle], save.id)
+
+      assert Enum.all?(before ++ later, &(&1.runs == :possible))
+    end
 
     # What the method runs elsewhere stays open, and only the call tells.
     of = Aspects.callbacks(by_id, links.("update"))

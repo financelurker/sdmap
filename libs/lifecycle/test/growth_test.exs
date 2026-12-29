@@ -43,6 +43,28 @@ defmodule SdmapLifecycle.GrowthTest do
     )
   end
 
+  test "the work grows with a chain in which some calls are in a transaction that only reads" do
+    # Each function saves and is called in both kinds of transactions.
+    program = fn n ->
+      for i <- 1..n, into: %{main: [{:find, :a}, {:call, :f1, :a}, {:call, :"f#{n}", :a}]} do
+        next = if i < n, do: [{:call, :"f#{i + 1}", :given}], else: []
+        {:"f#{i}", [{:set, :given, "PAID"}, {:save, :given} | next]}
+      end
+    end
+
+    reading = fn
+      %{type: "calls"} = l, i when rem(i, 2) == 0 ->
+        put_in(l.attributes["persists"], "possible")
+
+      l, _i ->
+        l
+    end
+
+    grows(program, [100, 200], fn {elements, links} ->
+      {elements, links |> Enum.with_index() |> Enum.map(fn {l, i} -> reading.(l, i) end)}
+    end)
+  end
+
   test "the work grows with changes of objects that the map does not know" do
     pay = Enum.take(@steps, 3)
     changes = &List.duplicate({:set_any, :a, "SHIPPED"}, &1)
@@ -189,10 +211,10 @@ defmodule SdmapLifecycle.GrowthTest do
     {[orders, code | entries], links}
   end
 
-  defp grows(program, sizes) do
+  defp grows(program, sizes, change \\ & &1) do
     [small, large] =
       for n <- sizes do
-        {elements, links} = TestMap.map(program.(n))
+        {elements, links} = n |> program.() |> TestMap.map() |> change.()
         CallCount.total(@modules, fn -> TestMap.evaluate({elements, links}) end)
       end
 

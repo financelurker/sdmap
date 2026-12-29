@@ -418,6 +418,29 @@ defmodule SdmapCoreTest do
     end
   end
 
+  test "an analyzer adds `persists` to a call that another found, and nothing else",
+       %{tmp_dir: dir} do
+    plugins = plugins() ++ [SdmapCore.Test.Endless, SdmapCore.Test.Storing]
+
+    for {kind, marked, errors} <- [
+          {"same", 1, []},
+          {"changed", 0, [:invalid_contribution]},
+          {"new", 0, [:invalid_contribution]}
+        ] do
+      sub = Path.join(dir, kind)
+      File.mkdir_p!(sub)
+      storing = %{"type" => "storing", "options" => %{"case" => kind}}
+      analyzers = [%{"type" => "fake"}, %{"type" => "endless"}, storing]
+      config = write_config(sub, %{"analyzers" => analyzers})
+      {:ok, _} = SdmapCore.acquire(config, plugins, now: now())
+      assert {:ok, report} = SdmapCore.build(config, plugins)
+      calls = for %{"type" => "calls"} = l <- report.map["links"], do: l["attributes"]
+      assert Enum.count(calls, &(&1["persists"] == "possible")) == marked
+      refute Enum.any?(calls, &(&1["order"] == 7))
+      assert for(%{severity: :error, code: code} <- report.diagnostics, do: code) == errors
+    end
+  end
+
   test "a dataset says what the entries of the application do to it", %{tmp_dir: dir} do
     plugins = plugins() ++ [SdmapCore.Test.Nodes, SdmapCore.Test.Reader]
     analyzers = for type <- ~w(fake nodes reader), do: %{"type" => type}

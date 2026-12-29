@@ -437,7 +437,7 @@ defmodule SdmapLifecycle.Code do
         put_in_place(result, node, i, state, on, given, walk, ctx)
 
       {:open, why} ->
-        loosely(Map.get(ctx.loose, callee, %Loose{}), why, node, i, state, given, walk, ctx)
+        loosely(loose(callee, ctx), why, node, i, state, given, walk, ctx)
     end
   end
 
@@ -449,6 +449,8 @@ defmodule SdmapLifecycle.Code do
   # What a called function without code that creates or updates the record of an
   # object does with the one that it gets here.
   defp saves(walk, {:one, callee}, i, state, given, node, ctx) do
+    callee = Plan.function(callee)
+
     accesses =
       if Model.code?(ctx.model.by_id[callee]),
         do: [],
@@ -474,6 +476,8 @@ defmodule SdmapLifecycle.Code do
   end
 
   defp saves(walk, _call, _i, _state, _given, _node, _ctx), do: walk
+
+  defp loose(callee, ctx), do: Map.get(ctx.loose, Plan.function(callee), %Loose{})
 
   defp known(state, object, class),
     do: %{state | memory: Map.put(state.memory, {object, :known}, class)}
@@ -569,7 +573,7 @@ defmodule SdmapLifecycle.Code do
 
       into.rows |> Map.values() |> Enum.uniq() |> length() < map_size(into.rows) ->
         # Two of its records are one here.
-        loose = Map.get(ctx.loose, elem(ctx.plan.calls[i], 1), %Loose{})
+        loose = loose(elem(ctx.plan.calls[i], 1), ctx)
         loosely(loose, {"object", place}, node, i, before, given, walk, ctx)
 
       true ->
@@ -632,6 +636,9 @@ defmodule SdmapLifecycle.Code do
       %{
         state
         | open: state.open || located(after_.open, into),
+          unstored:
+            Map.new(after_.unstored, fn {dataset, why} -> {dataset, located(why, into)} end)
+            |> Map.merge(state.unstored),
           limits: state.limits || after_.limits
       }
     end

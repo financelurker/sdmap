@@ -413,13 +413,16 @@ defmodule SdmapUml.Aspects do
           before: [entry()],
           after: [entry()],
           nodes: [non_neg_integer()],
-          runs: Index.runs()
+          runs: Index.runs(),
+          access: Link.t(),
+          losable?: boolean()
         }
 
   @doc """
   The callbacks of the accesses (`reads` and `writes` links with `lifecycle`)
   among `links`, by the id of the method that accesses, each once, sorted, and
-  by the ids of the caller and the method where the call tells which run (`saves`).
+  by the ids of the caller and the method where the call tells which run (`saves`),
+  or that they only may (`persists`).
   Methods without any are left out. What is written later runs all its callbacks
   after the access, which say when. `access` reads the map for
   `SdmapSdk.Aspect.Index.lifecycle/2`; without it, `links` and the
@@ -445,20 +448,23 @@ defmodule SdmapUml.Aspects do
       for(l <- accesses, c = called_back(access, l, by_id), do: {l.from, c})
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
       |> Map.new(fn {id, found} ->
-        {id, found |> Enum.sort_by(&{names(&1), &1.runs}) |> Enum.uniq_by(&Map.delete(&1, :runs))}
+        {id,
+         found
+         |> Enum.sort_by(&{names(&1), &1.runs})
+         |> Enum.uniq_by(&Map.drop(&1, [:runs, :access]))}
       end)
       |> at_calls(apart, saving)
     end
   end
 
-  defp at_calls(callbacks, _links, saving) when saving == %{}, do: callbacks
-
   defp at_calls(callbacks, links, saving) do
-    for %Link{type: "calls", from: from, to: to} <- links,
-        id = saving[to],
+    for %Link{type: "calls", from: from, to: to} = link <- links,
+        id = Map.get(saving, to, to),
+        id != to or SdmapReach.unstored?(link),
         is_map_key(callbacks, id),
+        run = Map.get(callbacks, to, []),
         into: Map.drop(callbacks, Map.keys(saving)),
-        do: {{from, id}, Map.get(callbacks, to, [])}
+        do: {{from, id}, if(SdmapReach.unstored?(link), do: unstored(run), else: run)}
   end
 
   @doc "The `callbacks/3` of a method, where `caller` calls it, if that is not nil."
@@ -511,13 +517,17 @@ defmodule SdmapUml.Aspects do
         first = if SdmapReach.deferred(link), do: :after, else: :before
         callback = &(&1 |> callback(&2, link, events, access, by_id) |> unsure(nodes, events))
 
-        %{
+        frame = %{
           entities: events |> Map.keys() |> Enum.sort(),
           before: Enum.map(before, &callback.(&1, first)),
           after: Enum.map(later, &callback.(&1, :after)),
           nodes: nodes,
-          runs: SdmapReach.runs(link)
+          runs: SdmapReach.runs(link),
+          access: link,
+          losable?: SdmapReach.losable?(link, by_id[link.to])
         }
+
+        if SdmapReach.unstored?(link), do: hd(unstored([frame])), else: frame
     end
   end
 
@@ -535,6 +545,23 @@ defmodule SdmapUml.Aspects do
   end
 
   defp unsure(entry, _nodes, _events), do: entry
+
+  # Those of what may get lost in a transaction that only reads are only possible.
+  defp unstored(callbacks) do
+    for %{losable?: losable?, before: before, after: later} = c <- callbacks do
+      if losable?,
+        do: %{
+          c
+          | runs: :possible,
+            before: Enum.map(before, &may/1),
+            after: Enum.map(later, &may/1)
+        },
+        else: c
+    end
+  end
+
+  defp may(%{runs: :always} = entry), do: marked(entry, :possible)
+  defp may(entry), do: entry
 
   # The events of an access at which a callback runs, and when.
   defp on(%Link{to: to, attributes: a}, by_id, events, access) do

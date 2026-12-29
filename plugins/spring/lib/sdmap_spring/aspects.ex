@@ -92,7 +92,7 @@ defmodule SdmapSpring.Aspects do
   `implicit: true` in its settings. Methods that the repository declares
   itself are not transactional by default and get a link only through an
   annotation, on the method or on the repository (or an interface it
-  extends), which also overrides the default of an inherited method.
+  extends). An annotation there does not change an inherited method.
 
   Security runs `before` the method, `after_returning` with only
   `@PostAuthorize` or `@PostFilter`, `around` with both; validation runs
@@ -1501,7 +1501,7 @@ defmodule SdmapSpring.Aspects do
     transaction = hd(concerns())
 
     for m <- Java.methods(java, repository),
-        settings = tx(java, Java.annotations(m)) || own || implicit(m),
+        settings = tx(java, Java.annotations(m)) || implicit(m) || own,
         settings != nil,
         do: {"transaction", m.id, options(transaction, settings, setup, false)}
   end
