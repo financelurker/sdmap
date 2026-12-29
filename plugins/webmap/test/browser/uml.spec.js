@@ -3223,6 +3223,12 @@ test.describe("across-shop", () => {
     await expect(page.locator("#title")).toHaveText("across-shop › item() › across-stock-a › StockApi.handle()");
     expect(page.url()).toMatch(/[#&]in=/);
     await shot(page, "across-shop", "sequence-room");
+
+    // The flow in the room shows its lifelines, as on the map.
+    const lifelines = await page.evaluate(() =>
+      [...document.querySelectorAll("#uml-deep line.lifeline")].map((l) => getComputedStyle(l).stroke));
+    expect(lifelines.length).toBeGreaterThan(0);
+    expect(lifelines.filter((s) => s === "none")).toEqual([]);
     const link = page.url();
 
     // A click on the call of the store's method selects that method of the
