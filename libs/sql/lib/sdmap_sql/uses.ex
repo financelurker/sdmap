@@ -3,6 +3,8 @@
 
 defmodule SdmapSql.Uses do
   @moduledoc false
+
+  import SdmapSql.Tokens, only: [skip_words: 2]
   # The tables a text writes (INSERT INTO, UPDATE, DELETE [FROM], MERGE INTO,
   # TRUNCATE) and reads (FROM, JOIN, USING of DELETE and MERGE, and further
   # names of a FROM list after a comma), by their names as written.
@@ -438,9 +440,4 @@ defmodule SdmapSql.Uses do
       _ -> nil
     end
   end
-
-  defp skip_words([{:word, w} | rest] = tokens, words),
-    do: if(String.upcase(w) in words, do: skip_words(rest, words), else: tokens)
-
-  defp skip_words(tokens, _words), do: tokens
 end

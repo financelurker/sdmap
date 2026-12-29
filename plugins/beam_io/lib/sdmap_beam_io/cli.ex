@@ -31,7 +31,7 @@ defmodule SdmapBeamIo.Cli do
   """
 
   alias SdmapBeam.{Atoms, Chunks, Code, Words}
-  alias SdmapSdk.{Diagnostic, Element, Link}
+  alias SdmapSdk.{Cli, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
 
   @doc "Whether an element is a function that may start a program."
@@ -153,7 +153,7 @@ defmodule SdmapBeamIo.Cli do
           |> Enum.uniq()
           |> Enum.sort()
 
-        {operation(artifact, namespace, program, words, options),
+        {Cli.operation(artifact, namespace, program, words, options),
          exposing(Map.get(runs, words, []), found, id, branches?)}
       end
 
@@ -221,21 +221,6 @@ defmodule SdmapBeamIo.Cli do
 
   defp module_name(name) do
     if String.match?(name, ~r/^[A-Z]/), do: ":" <> name, else: name
-  end
-
-  defp operation(artifact, namespace, program, words, options) do
-    address = Enum.join([program | words], " ")
-
-    Element.new("operation", artifact.source, Contract.key("cli", namespace, address),
-      name: address,
-      parent: artifact.id,
-      layers: ["cli"],
-      attributes: %{
-        "contract" => Contract.attribute("call", "cli", namespace, address),
-        "shown_in" => "CLI",
-        "cli" => %{"program" => program, "command" => words, "options" => options}
-      }
-    )
   end
 
   defp argument(artifact, namespace, name) do

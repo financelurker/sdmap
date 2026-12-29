@@ -258,7 +258,7 @@ defmodule SdmapBeamIo.Config do
 
   defp property(artifact, path, group, env) do
     key = Enum.join(path, ".")
-    envs = merge(Enum.flat_map(group, &elem(&1, 2)))
+    envs = RuntimeConfig.merge_envs(Enum.flat_map(group, &elem(&1, 2)))
     files = for {_, file, _} <- group, file != nil, uniq: true, do: file
 
     attributes =
@@ -280,19 +280,6 @@ defmodule SdmapBeamIo.Config do
 
   defp put_if(map, true, key, value), do: Map.put(map, key, value)
   defp put_if(map, false, _key, _value), do: map
-
-  defp merge(envs) do
-    envs
-    |> Enum.group_by(& &1.name)
-    |> Enum.map(fn {name, reads} ->
-      %{
-        name: name,
-        required: Enum.any?(reads, & &1.required),
-        binds: Enum.any?(reads, & &1.binds)
-      }
-    end)
-    |> Enum.sort_by(& &1.name)
-  end
 
   defp env_links({_path, element, envs}, env_id) do
     Enum.flat_map(envs, fn e ->

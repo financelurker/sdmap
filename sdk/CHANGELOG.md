@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An analyzer that provides `"calls.persists"` may give a `calls` link of another
   analyzer once more with the attribute `persists`.
+- `SdmapSdk.Cli.operation/5` makes the operation of a command.
 - `SdmapSdk.Options` checks the options of a plugin, `SdmapSdk.Connector.digest/1` gives
   the digest of a file, and `SdmapSdk.Http.namespaces/1` the namespaces of the HTTP
   operations of each source.

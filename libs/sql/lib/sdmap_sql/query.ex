@@ -13,6 +13,8 @@ defmodule SdmapSql.Query do
   raises, and what it does not understand it leaves out.
   """
 
+  import SdmapSql.Tokens, only: [parenthesized: 1]
+
   @typedoc """
   A selected value: the paths it reads (`o.customer.name` as
   `["o", "customer", "name"]`, a column as `["first_name"]`), its alias,
@@ -178,7 +180,7 @@ defmodule SdmapSql.Query do
     with [{:word, new} | rest] <- tokens,
          "NEW" <- String.upcase(new),
          {:ok, class, [{:punct, ?(} | args]} <- name(rest, []),
-         {:ok, inner} <- parenthesized(args, 0, []) do
+         {:ok, inner} <- parenthesized(args) do
       {Enum.join(class, "."), inner |> split_commas() |> Enum.map(&item/1)}
     else
       _ -> {nil, tokens |> split_commas() |> Enum.map(&item/1)}
@@ -344,12 +346,6 @@ defmodule SdmapSql.Query do
   end
 
   defp name(_tokens, _acc), do: :error
-
-  defp parenthesized([], _depth, _acc), do: :error
-  defp parenthesized([{:punct, ?)} | _], 0, acc), do: {:ok, Enum.reverse(acc)}
-  defp parenthesized([{:punct, ?)} = t | rest], d, acc), do: parenthesized(rest, d - 1, [t | acc])
-  defp parenthesized([{:punct, ?(} = t | rest], d, acc), do: parenthesized(rest, d + 1, [t | acc])
-  defp parenthesized([t | rest], d, acc), do: parenthesized(rest, d, [t | acc])
 
   defp split_commas(tokens) do
     {parts, current, _depth} =

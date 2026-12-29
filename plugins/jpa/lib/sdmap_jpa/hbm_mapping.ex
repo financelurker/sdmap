@@ -41,10 +41,11 @@ defmodule SdmapJpa.HbmMapping do
   its own; it is left out.
   """
 
+  import SdmapJpa.Annotations
+
   alias SdmapSdk.Diagnostic
 
   @max_bytes 4 * 1024 * 1024
-  @jpa "jakarta.persistence."
 
   @collections ~w(set bag idbag list map array primitive-array)
   @subclasses %{
@@ -386,37 +387,5 @@ defmodule SdmapJpa.HbmMapping do
   defp column_name(element) do
     text(element.attrs["column"]) ||
       Enum.find_value(SdmapXml.children(element, "column"), &text(&1.attrs["name"]))
-  end
-
-  ## Helpers
-
-  defp ann(simple, values) do
-    %{
-      "type" => @jpa <> simple,
-      "values" => values |> Enum.reject(fn {_, v} -> v in [nil, []] end) |> Map.new()
-    }
-  end
-
-  defp constant(enum, value), do: %{"enum" => @jpa <> enum, "constant" => value}
-
-  defp text(nil), do: nil
-
-  defp text(s) do
-    case String.trim(s) do
-      "" -> nil
-      t -> t
-    end
-  end
-
-  defp qualified(nil, _package), do: nil
-
-  defp qualified(class, package) do
-    case text(class) do
-      nil ->
-        nil
-
-      name ->
-        if String.contains?(name, ".") or package == nil, do: name, else: package <> "." <> name
-    end
   end
 end

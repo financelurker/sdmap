@@ -45,10 +45,11 @@ defmodule SdmapJpa.OrmMapping do
   `SdmapJpa.OrmXml.read/2` reports a file that cannot be read.
   """
 
+  import SdmapJpa.Annotations
+
   alias SdmapSdk.{Diagnostic, Element}
 
   @max_bytes 4 * 1024 * 1024
-  @jpa "jakarta.persistence."
   @stripped ["jakarta.persistence.", "javax.persistence.", "org.hibernate.annotations."]
   @persistence ["jakarta.persistence.", "javax.persistence."]
 
@@ -465,7 +466,7 @@ defmodule SdmapJpa.OrmMapping do
 
   defp fetch(a) do
     case a.attrs["fetch"] do
-      f when f in ["EAGER", "LAZY"] -> %{"enum" => @jpa <> "FetchType", "constant" => f}
+      f when f in ["EAGER", "LAZY"] -> constant("FetchType", f)
       _ -> nil
     end
   end
@@ -476,7 +477,7 @@ defmodule SdmapJpa.OrmMapping do
       for c <- SdmapXml.children(a, "cascade"),
           name <- ~w(all persist merge remove),
           SdmapXml.children(c, "cascade-" <> name) != [],
-          do: %{"enum" => @jpa <> "CascadeType", "constant" => String.upcase(name)}
+          do: constant("CascadeType", String.upcase(name))
 
     if names != [], do: names
   end
@@ -684,37 +685,5 @@ defmodule SdmapJpa.OrmMapping do
 
   defp simple(a), do: (a["type"] || "") |> String.split(".") |> List.last()
 
-  ## Helpers
-
-  defp ann(simple, values) do
-    %{
-      "type" => @jpa <> simple,
-      "values" => values |> Enum.reject(fn {_, v} -> v in [nil, []] end) |> Map.new()
-    }
-  end
-
   defp transient, do: ann("Transient", %{})
-
-  defp constant(enum, value), do: %{"enum" => @jpa <> enum, "constant" => value}
-
-  defp text(nil), do: nil
-
-  defp text(s) do
-    case String.trim(s) do
-      "" -> nil
-      t -> t
-    end
-  end
-
-  defp qualified(nil, _package), do: nil
-
-  defp qualified(class, package) do
-    case text(class) do
-      nil ->
-        nil
-
-      name ->
-        if String.contains?(name, ".") or package == nil, do: name, else: package <> "." <> name
-    end
-  end
 end
