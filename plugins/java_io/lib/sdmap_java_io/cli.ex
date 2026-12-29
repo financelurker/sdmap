@@ -124,10 +124,10 @@ defmodule SdmapJavaIo.Cli do
   # The application's name (`spring.application.name`) from its
   # configuration files in the artifact, if any.
   defp application(artifact, input) do
-    with prefix when is_binary(prefix) <- Analyzer.classpath_root(artifact),
+    with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
          {:ok, bytes} <- input.read.(artifact.source, "artifact"),
          {:ok, entries, _problems} <- Zip.entries(bytes),
-         values = Values.read(Analyzer.config_files(bytes, entries, prefix)),
+         values = Values.read_archive(bytes, entries, prefix),
          {:ok, name, _sources} <-
            Values.resolve_profile(values, "default", "${spring.application.name}"),
          name when name != "" <- String.trim(name) do

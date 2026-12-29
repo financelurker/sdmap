@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapJavaArchive.Outside` says whether nothing is known about what a call of a
   library does outside the program.
+- `SdmapJavaArchive.Zip.classpath_root/1`: where the classes and resources of an
+  application start in an archive, by its layout. Eight plugins had a copy each.
 - `SdmapJavaArchive.Exceptions.lineage/2` gives a class and its super classes, also
   those of the exceptions of the JDK.
 

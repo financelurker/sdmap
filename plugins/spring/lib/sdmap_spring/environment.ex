@@ -171,7 +171,7 @@ defmodule SdmapSpring.Environment do
   @spec contracts(Java.t(), t(), ConfigValues.t(), %{String.t() => Element.t()}) ::
           {[Element.t()], [Link.t()]}
   def contracts(java, requirements, values, properties) do
-    namespaces = Map.new(ConfigValues.profiles(values), &{&1, namespace(values, &1)})
+    namespaces = Map.new(ConfigValues.profiles(values), &{&1, ConfigValues.namespace(values, &1)})
 
     resolved =
       for need <- requirements.needs,
@@ -409,13 +409,6 @@ defmodule SdmapSpring.Environment do
 
   ## Contracts and links
 
-  defp namespace(values, profile) do
-    case ConfigValues.resolve_profile(values, profile, "${spring.application.name}") do
-      {:ok, name, sources} -> {Contract.namespace(String.trim(name)), sources}
-      {:error, _} -> {nil, []}
-    end
-  end
-
   defp from_element({:key, key}, properties), do: properties[key]
   defp from_element({:element, element}, _properties), do: element
 
@@ -436,8 +429,8 @@ defmodule SdmapSpring.Environment do
         else: %{"name" => address}
 
     resolved_from =
-      for(n <- group, s <- n.ns_sources, do: from_source("namespace", s)) ++
-        for n <- group, s <- n.sources, do: from_source("address", s)
+      Enum.flat_map(group, &ConfigValues.resolved_from("namespace", &1.ns_sources)) ++
+        Enum.flat_map(group, &ConfigValues.resolved_from("address", &1.sources))
 
     Element.new(
       "config_source",
@@ -459,9 +452,6 @@ defmodule SdmapSpring.Environment do
         })
     )
   end
-
-  defp from_source(part, s),
-    do: %{"part" => part, "key" => s.key, "file" => s.file, "profile" => s.profile}
 
   # A link is optional or heuristic only if every need behind it is.
   defp link(type, from, to, needs) do

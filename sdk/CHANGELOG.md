@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An analyzer that provides `"calls.persists"` may give a `calls` link of another
   analyzer once more with the attribute `persists`.
+- `SdmapSdk.Grpc.operation/5` makes the operation of a gRPC method, `linked/2` tells
+  which methods are already linked to one, and `carries_of_new/3` gives the messages
+  of new operations.
 - The choice of a place of `SdmapSdk.Link.put_places/2` may name the calls that make
   its texts (`made_at`).
 - `SdmapSdk.Aspect.Index.handled/1`, `error_handler?/1` and `on_failure?/1` tell

@@ -139,7 +139,7 @@ defmodule SdmapJavaIo.Jdbc do
 
   # What the statements say: `{method, place, fact}`.
   defp found(artifact, using, classes, input, by_id, callers) do
-    with prefix when is_binary(prefix) <- Analyzer.classpath_root(artifact),
+    with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
          {:ok, bytes} <- input.read.(artifact.source, "artifact"),
          {:ok, entries, _problems} <- Zip.entries(bytes) do
       archive = %{

@@ -37,6 +37,50 @@ defmodule SdmapSdk.GrpcTest do
     }
   end
 
+  test "an operation has its names, and where its namespace came from sorted and once" do
+    artifact = Element.new("artifact", "s", "app")
+    [b, a] = for file <- ["b.yml", "a.yml"], do: %{"part" => "namespace", "file" => file}
+
+    op = Grpc.operation(artifact, "shop", "g.v1.Greeter/Chat", "bidirectional", [b, a, b])
+
+    assert op.key == "grpc shop g.v1.Greeter/Chat"
+    assert {op.name, op.parent, op.layers} == {"Greeter/Chat", artifact.id, ["grpc"]}
+    assert op.attributes["resolved_from"] == [a, b]
+
+    assert op.attributes["grpc"] ==
+             %{"service" => "g.v1.Greeter", "method" => "Chat", "streaming" => "bidirectional"}
+
+    plain = Grpc.operation(artifact, nil, "g.v1.Greeter/Greet", nil)
+    assert plain.key == "grpc - g.v1.Greeter/Greet"
+    assert plain.attributes["grpc"] == %{"service" => "g.v1.Greeter", "method" => "Greet"}
+    refute Map.has_key?(plain.attributes, "resolved_from")
+  end
+
+  test "linked/2 gives the methods with a link to a gRPC method" do
+    e = example()
+    [say, chat] = e.methods
+    http = Element.new("operation", "s", "http - GET /")
+    links = [Link.new("exposes", say.id, http.id) | e.links]
+
+    assert Grpc.linked(links, Map.put(e.by_id, http.id, http)) ==
+             MapSet.new([{say.id, "g.Greeter/SayHello"}, {chat.id, "g.Greeter/Chat"}])
+  end
+
+  test "carries_of_new/3 leaves out operations that the map already has" do
+    artifact = Element.new("artifact", "s", "app")
+    message = Element.new("data_type", "s", Grpc.data_type_key("g.Hello"))
+
+    [new, old] =
+      for m <- ["New", "Old"], do: Grpc.operation(artifact, nil, "g.Greeter/" <> m, nil)
+
+    rpc = %{"request" => "g.Hello", "response" => nil}
+
+    assert [%Link{type: "carries", from: from, to: to}] =
+             Grpc.carries_of_new([{new, rpc}, {old, rpc}], [new], %{message.id => message})
+
+    assert {from, to} == {new.id, message.id}
+  end
+
   test "a class is represented by the first component that does so, else by itself" do
     [class, other] = for k <- ["p.Auth", "p.Other"], do: Element.new("unit", "app", k)
     [bean, second] = for k <- ["auth", "again"], do: Element.new("component", "app", k)

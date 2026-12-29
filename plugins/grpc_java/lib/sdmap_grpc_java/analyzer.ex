@@ -270,7 +270,7 @@ defmodule SdmapGrpcJava.Analyzer do
     source = artifact.source
     loc = %{"source" => source, "item" => "artifact"}
 
-    with prefix when is_binary(prefix) <- classpath_root(artifact),
+    with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
          {:ok, bytes} <- input.read.(source, "artifact"),
          {:ok, entries, _problems} <- Zip.entries(bytes, limits) do
       archive = %{bytes: bytes, entries: entries, prefix: prefix, limits: limits, loc: loc}
@@ -285,16 +285,6 @@ defmodule SdmapGrpcJava.Analyzer do
           @empty
           | diagnostics: [Diagnostic.warning(:invalid_jar, "cannot read the JAR: #{reason}", loc)]
         }
-    end
-  end
-
-  # An EAR holds its classes in its modules, which have maps of their own.
-  defp classpath_root(artifact) do
-    case artifact.attributes["layout"] do
-      "spring-boot" -> "BOOT-INF/classes/"
-      "war" -> "WEB-INF/classes/"
-      "ear" -> nil
-      _ -> ""
     end
   end
 
@@ -800,18 +790,8 @@ defmodule SdmapGrpcJava.Analyzer do
   defp channel_key(target),
     do: "grpc_java channel " <> (SdmapSdk.Grpc.channel_members(nil, target)["target"] || target)
 
-  defp operation(artifact, ns, rpc) do
-    Element.new("operation", artifact.source, Contract.key("grpc", ns, rpc.address),
-      name: SdmapSdk.Grpc.names(rpc.address)["short_name"],
-      parent: artifact.id,
-      layers: ["grpc"],
-      attributes:
-        Map.merge(SdmapSdk.Grpc.names(rpc.address), %{
-          "contract" => Contract.attribute("call", "grpc", ns, rpc.address),
-          "grpc" => rpc_attribute(rpc, [:service, :method, :streaming])
-        })
-    )
-  end
+  defp operation(artifact, ns, rpc),
+    do: SdmapSdk.Grpc.operation(artifact, ns, rpc.address, Map.get(rpc, :streaming))
 
   defp method_key({class, m}), do: class <> "#" <> m.name <> m.descriptor
 

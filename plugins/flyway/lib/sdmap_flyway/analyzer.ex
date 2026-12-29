@@ -152,7 +152,7 @@ defmodule SdmapFlyway.Analyzer do
           source.type == "jar",
           artifact = artifacts[source.id],
           artifact != nil,
-          root = classpath_root(artifact),
+          root = Zip.classpath_root(artifact.attributes["layout"]),
           root != nil do
         analyze_artifact(artifact, root, folders, input.read, limits)
       end
@@ -163,16 +163,6 @@ defmodule SdmapFlyway.Analyzer do
        links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
        diagnostics: Enum.flat_map(results, & &1.diagnostics)
      }}
-  end
-
-  # An EAR holds its files in its modules.
-  defp classpath_root(artifact) do
-    case artifact.attributes["layout"] do
-      "spring-boot" -> "BOOT-INF/classes/"
-      "war" -> "WEB-INF/classes/"
-      "ear" -> nil
-      _ -> ""
-    end
   end
 
   defp analyze_artifact(artifact, root, folders, read, limits) do

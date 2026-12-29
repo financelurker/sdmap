@@ -135,29 +135,6 @@ defmodule SdmapGrpcJava.Fallback do
 
   defp key(address), do: Contract.key("grpc", nil, address)
 
-  defp operation(artifact, request) do
-    address = request["address"]
-    [service, method] = String.split(address, "/", parts: 2)
-
-    grpc =
-      for {k, v} <- [
-            {"service", service},
-            {"method", method},
-            {"streaming", request["streaming"]}
-          ],
-          v != nil,
-          into: %{},
-          do: {k, v}
-
-    Element.new("operation", artifact.source, key(address),
-      name: SdmapSdk.Grpc.names(address)["short_name"],
-      parent: artifact.id,
-      layers: ["grpc"],
-      attributes:
-        Map.merge(SdmapSdk.Grpc.names(address), %{
-          "contract" => Contract.attribute("call", "grpc", nil, address),
-          "grpc" => grpc
-        })
-    )
-  end
+  defp operation(artifact, request),
+    do: SdmapSdk.Grpc.operation(artifact, nil, request["address"], request["streaming"])
 end

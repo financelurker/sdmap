@@ -10,6 +10,7 @@ defmodule SdmapSdk.Grpc do
   """
 
   alias SdmapSdk.{Element, Link}
+  alias SdmapSpec.Contract
 
   @doc """
   The key of the service component of a class: `grpc <class name>`.
@@ -33,6 +34,59 @@ defmodule SdmapSdk.Grpc do
     [service, method] = String.split(address, "/", parts: 2)
     short = service |> String.split(".") |> List.last()
     %{"short_name" => short <> "/" <> method, "shown_in" => "gRPC API"}
+  end
+
+  @doc """
+  The operation of the gRPC method with the address `address`
+  (`<service>/<method>`) in `namespace`. `streaming` is its kind of
+  streaming, if known, and `resolved_from` where the namespace came from,
+  in any order.
+  """
+  @spec operation(Element.t(), String.t() | nil, String.t(), String.t() | nil, [map()]) ::
+          Element.t()
+  def operation(artifact, namespace, address, streaming, resolved_from \\ []) do
+    [service, method] = String.split(address, "/", parts: 2)
+    names = names(address)
+
+    resolved_from =
+      resolved_from
+      |> Enum.uniq()
+      |> Enum.sort_by(&{&1["part"], &1["key"], &1["file"], &1["profile"]})
+
+    grpc = %{"service" => service, "method" => method}
+    grpc = if streaming, do: Map.put(grpc, "streaming", streaming), else: grpc
+
+    attributes =
+      Map.merge(names, %{
+        "contract" => Contract.attribute("call", "grpc", namespace, address),
+        "grpc" => grpc
+      })
+
+    Element.new("operation", artifact.source, Contract.key("grpc", namespace, address),
+      name: names["short_name"],
+      parent: artifact.id,
+      layers: ["grpc"],
+      attributes:
+        if(resolved_from == [],
+          do: attributes,
+          else: Map.put(attributes, "resolved_from", resolved_from)
+        )
+    )
+  end
+
+  @doc """
+  The methods that `links` already link to a gRPC method (`exposes` or
+  `requests`), each with its address, so that an analyzer does not link
+  them again. `by_id` holds the elements of the map so far.
+  """
+  @spec linked([Link.t()], %{String.t() => Element.t()}) :: MapSet.t({String.t(), String.t()})
+  def linked(links, by_id) do
+    for l <- links,
+        l.type in ["exposes", "requests"],
+        %{attributes: %{"contract" => %{"technology" => "grpc", "address" => address}}} <-
+          [by_id[l.to]],
+        into: MapSet.new(),
+        do: {l.from, address}
   end
 
   @doc """
@@ -309,6 +363,23 @@ defmodule SdmapSdk.Grpc do
     end)
   end
 
+  @doc """
+  The `carries` links (`carries/4`) of those of `operations` that are among
+  the elements `new`; the others have theirs from the analyzer that made
+  them. Each operation comes with its gRPC method, as `grpc_java` records
+  it (`request`, `response`).
+  """
+  @spec carries_of_new([{Element.t(), map()}], [Element.t()], %{String.t() => Element.t()}) ::
+          [Link.t()]
+  def carries_of_new(operations, new, by_id) do
+    new = MapSet.new(new, & &1.id)
+
+    for {operation, rpc} <- operations,
+        MapSet.member?(new, operation.id),
+        link <- carries(operation, rpc["request"], rpc["response"], by_id),
+        do: link
+  end
+
   @doc "The key of a channel's setup component, as `channel/5` makes it."
   @spec channel_key(String.t(), String.t()) :: String.t()
   def channel_key(framework, name), do: framework <> " channel " <> name
@@ -352,7 +423,7 @@ defmodule SdmapSdk.Grpc do
     for {k, v} <- [
           {"name", name},
           {"target", target},
-          {"namespace", target && SdmapSpec.Contract.grpc_namespace(target)}
+          {"namespace", target && Contract.grpc_namespace(target)}
         ],
         v != nil,
         into: %{},

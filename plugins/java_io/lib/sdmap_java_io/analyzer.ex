@@ -170,7 +170,7 @@ defmodule SdmapJavaIo.Analyzer do
   defp analyze_artifact(artifact, input, by_id, callers) do
     loc = %{"source" => artifact.source, "item" => "artifact"}
 
-    with prefix when is_binary(prefix) <- classpath_root(artifact),
+    with prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
          {:ok, bytes} <- input.read.(artifact.source, "artifact"),
          {:ok, entries, _problems} <- Zip.entries(bytes) do
       archive = %{
@@ -179,7 +179,7 @@ defmodule SdmapJavaIo.Analyzer do
         prefix: prefix,
         artifact: artifact,
         by_id: by_id,
-        values: Values.read(config_files(bytes, entries, prefix)),
+        values: Values.read_archive(bytes, entries, prefix),
         classes: own_classes(input.elements, artifact),
         resources: SdmapFiles.resource_files(input.elements, artifact),
         scheduled: scheduled(input, by_id),
@@ -259,36 +259,6 @@ defmodule SdmapJavaIo.Analyzer do
         match?(%{attributes: %{"contract" => %{"technology" => "schedule"}}}, by_id[l.to]),
         into: MapSet.new(),
         do: l.from
-  end
-
-  @doc """
-  Where the artifact's own classes and resources start: `""`, the folder
-  of a Spring Boot JAR or a WAR, or `nil` for an EAR.
-  """
-  @spec classpath_root(Element.t()) :: String.t() | nil
-  def classpath_root(artifact) do
-    case artifact.attributes["layout"] do
-      "spring-boot" -> "BOOT-INF/classes/"
-      "war" -> "WEB-INF/classes/"
-      "ear" -> nil
-      _ -> ""
-    end
-  end
-
-  @doc """
-  The configuration files of a Spring application in the classpath, as
-  `SdmapSpringConfig.Values.read/1` takes them.
-  """
-  @spec config_files(binary(), [Zip.entry()], String.t()) :: [
-          %{path: String.t(), entry: String.t(), content: binary()}
-        ]
-  def config_files(bytes, entries, prefix) do
-    for e <- entries,
-        String.starts_with?(e.name, prefix),
-        path = String.replace_prefix(e.name, prefix, ""),
-        SdmapSpringConfig.config_file(path) != :error,
-        {:ok, content} <- [Zip.read(bytes, e)],
-        do: %{path: path, entry: e.name, content: content}
   end
 
   @doc "The class file of a class of the artifact, as `texts/3` takes it."

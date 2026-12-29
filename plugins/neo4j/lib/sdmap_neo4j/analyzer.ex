@@ -133,7 +133,7 @@ defmodule SdmapNeo4j.Analyzer do
           do: Enrichment.new(own[name].id, attributes: %{"stored_as" => "entity"})
 
     with true <- methods != [] or entities != [],
-         prefix when is_binary(prefix) <- classpath_root(artifact),
+         prefix when is_binary(prefix) <- Zip.classpath_root(artifact.attributes["layout"]),
          {:ok, bytes} <- input.read.(artifact.source, "artifact"),
          {:ok, entries, _problems} <- Zip.entries(bytes) do
       code =
@@ -195,15 +195,6 @@ defmodule SdmapNeo4j.Analyzer do
         class = own[name],
         class != nil,
         do: Contracts.mapping(class, ref, fields, collection?)
-  end
-
-  defp classpath_root(artifact) do
-    case artifact.attributes["layout"] do
-      "spring-boot" -> "BOOT-INF/classes/"
-      "war" -> "WEB-INF/classes/"
-      "ear" -> nil
-      _ -> ""
-    end
   end
 
   defp call_nodes(%Element{
