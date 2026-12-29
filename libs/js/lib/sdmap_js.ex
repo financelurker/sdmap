@@ -42,10 +42,6 @@ defmodule SdmapJs do
 
   @defaults [max_bytes: 64 * 1024, max_depth: 128, max_tokens: 10_000]
 
-  @doc "The default options."
-  @spec defaults() :: [option()]
-  def defaults, do: @defaults
-
   @doc """
   Parses one expression.
 

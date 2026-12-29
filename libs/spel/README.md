@@ -16,9 +16,9 @@ It **only parses**. An expression is never evaluated: no method is
 called, no class is loaded, no bean is looked up.
 
 ```elixir
-{:ok, node} = SdmapSpel.parse("owner?.pets.?[age > 2].![name]")
-SdmapSpel.Tree.references(node)
-#=> [{:property, "owner"}]
+{:ok, node} = SdmapSpel.parse("owner?.lastName")
+SdmapSpel.Tree.property_path(node)
+#=> ["owner", "lastName"]
 
 {:ok, template} = SdmapSpel.parse_template("#{${app.timeout:30} * 1000}")
 [%{kind: :expression, node: %SdmapSpel.Node{kind: :op, value: "*"}}] = template.parts
@@ -48,9 +48,8 @@ The grammar and precedence of Spring's `SpelExpressionParser`:
 `SdmapSpel.parse_template/2` reads text with expressions between `#{` and
 `}` (other delimiters as options) and placeholders, and goes on after a
 broken expression. `SdmapSpel.Tree` walks a tree, gives the names of a
-chain of properties (`owner.lastName`) and what an expression refers to
-(root properties, variables, beans, types, placeholders), and which
-methods it calls on what (`@guard.mayRead(#order.owner())`).
+chain of properties (`owner.lastName`), and tells which methods an
+expression calls on what (`@guard.mayRead(#order.owner())`).
 
 ## Untrusted input
 

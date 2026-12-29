@@ -52,10 +52,6 @@ defmodule SdmapSpel do
     suffix: "}"
   ]
 
-  @doc "The default options."
-  @spec defaults() :: [option()]
-  def defaults, do: @defaults
-
   @doc ~S"""
   Parses one expression.
 

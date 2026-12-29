@@ -3,12 +3,8 @@
 
 defmodule SdmapHtml.Tree do
   @moduledoc """
-  Reading a parsed tree: nodes in document order, a node by its `id`, its
-  parent and ancestors, elements by name, attributes and text.
-
-  Node ids are indexes in document order, so a node is found by descending
-  from the top, choosing the last child whose id is not larger than the
-  one sought; no index needs to be built.
+  Reading a parsed tree: nodes in document order, elements by name,
+  attributes and text.
   """
 
   alias SdmapHtml.{Document, Element, Text}
@@ -50,52 +46,6 @@ defmodule SdmapHtml.Tree do
   @spec elements(Document.t(), String.t()) :: [Element.t()]
   def elements(document, name),
     do: document |> nodes() |> Enum.filter(&match?(%Element{name: ^name}, &1))
-
-  @doc "The node with `id`."
-  @spec fetch(Document.t(), SdmapHtml.node_ref()) :: {:ok, SdmapHtml.tree_node()} | :error
-  def fetch(document, id) do
-    case path(document, id) do
-      {:ok, [node | _]} -> {:ok, node}
-      :error -> :error
-    end
-  end
-
-  @doc """
-  The parent element of the node with `id`, or `nil` for a top-level
-  node; `:error` if there is no such node.
-  """
-  @spec parent(Document.t(), SdmapHtml.node_ref()) :: {:ok, Element.t() | nil} | :error
-  def parent(document, id) do
-    case path(document, id) do
-      {:ok, [_, parent | _]} -> {:ok, parent}
-      {:ok, [_]} -> {:ok, nil}
-      :error -> :error
-    end
-  end
-
-  @doc """
-  The ancestors of the node with `id`, nearest first; `:error` if there
-  is no such node.
-  """
-  @spec ancestors(Document.t(), SdmapHtml.node_ref()) :: {:ok, [Element.t()]} | :error
-  def ancestors(document, id) do
-    case path(document, id) do
-      {:ok, [_ | ancestors]} -> {:ok, ancestors}
-      :error -> :error
-    end
-  end
-
-  # The node with `id` and its ancestors, nearest first.
-  defp path(%Document{children: children}, id) when is_integer(id), do: descend(children, id, [])
-  defp path(_, _), do: :error
-
-  defp descend(nodes, id, acc) do
-    case nodes |> Enum.take_while(&(&1.id <= id)) |> List.last() do
-      %{id: ^id} = node -> {:ok, [node | acc]}
-      %Element{children: children} = e -> descend(children, id, [e | acc])
-      _ -> :error
-    end
-  end
 
   @doc "The value of an element's attribute (`name` in lower case), or `nil`."
   @spec attribute(Element.t(), String.t()) :: String.t() | nil

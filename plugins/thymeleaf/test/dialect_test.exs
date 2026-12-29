@@ -431,7 +431,8 @@ defmodule SdmapThymeleaf.DialectTest do
       assert [%{code: "limit_exceeded", detail: "fragment_depth_limit_exceeded", node: node}] =
                diagnostics
 
-      assert {:ok, %SdmapHtml.Element{name: "p"}} = SdmapHtml.Tree.fetch(doc.tree, node)
+      assert %SdmapHtml.Element{name: "p"} =
+               Enum.find(SdmapHtml.Tree.nodes(doc.tree), &(&1.id == node))
     end
 
     test "expanding is deterministic and leaves documents without calls alone" do

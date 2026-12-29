@@ -20,8 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and never evaluates.
 - `SdmapSpel.parse_template/2`: text with `#{…}` expressions and Spring
   property placeholders `${key:default}`, tolerant of broken expressions.
-- `SdmapSpel.Tree`: preorder walk, property paths, references and the
-  methods that an expression calls (`calls/1`).
+- `SdmapSpel.Tree`: preorder walk, property paths and the methods
+  that an expression calls (`calls/1`).
 - Limits for input size, nesting depth and tokens.
 
 ### Changed

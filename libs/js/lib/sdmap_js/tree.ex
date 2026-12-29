@@ -3,22 +3,10 @@
 
 defmodule SdmapJs.Tree do
   @moduledoc """
-  Reads a tree of `SdmapJs.Node`s: walks it and names what a chain of
-  names refers to.
+  Reads a tree of `SdmapJs.Node`s: names what a chain of names refers to.
   """
 
   alias SdmapJs.Node
-
-  @doc """
-  The nodes of a tree in preorder, `nil` holes left out.
-
-      iex> {:ok, node} = SdmapJs.parse_expression("a + f(b)")
-      iex> node |> SdmapJs.Tree.preorder() |> Enum.map(& &1.kind)
-      [:binary, :identifier, :call, :identifier, :identifier]
-  """
-  @spec preorder(Node.t()) :: [Node.t()]
-  def preorder(%Node{} = node),
-    do: [node | Enum.flat_map(node.children, &if(&1, do: preorder(&1), else: []))]
 
   @doc """
   The dotted name of a chain of plain names, such as `owners.remove` for

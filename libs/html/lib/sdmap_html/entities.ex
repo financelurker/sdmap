@@ -34,8 +34,4 @@ defmodule SdmapHtml.Entities do
   @doc "The length in bytes of the longest name, including its semicolon."
   @spec max_length() :: pos_integer()
   def max_length, do: @max_length
-
-  @doc "The number of names in the table."
-  @spec count() :: pos_integer()
-  def count, do: map_size(@table)
 end

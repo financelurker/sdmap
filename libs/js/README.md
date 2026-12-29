@@ -52,7 +52,7 @@ body (`arrow_block`), methods and accessors in object literals
 (`method`), destructuring (`pattern`), tagged templates
 (`tagged_template`) and `new.target`.
 
-`SdmapJs.Tree` walks a tree, gives the dotted name of a chain of plain
+`SdmapJs.Tree` gives the dotted name of a chain of plain
 names (`owners.remove`), the callee and arguments of a call, and the text
 of a constant string.
 

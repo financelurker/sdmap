@@ -5,7 +5,7 @@ defmodule SdmapJs.PropertyTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmapJs.{Node, Tree}
+  alias SdmapJs.Node
 
   @pieces [
     "a",
@@ -85,10 +85,14 @@ defmodule SdmapJs.PropertyTest do
     <<0xFF>>
   ]
 
+  # The nodes of a tree, `nil` holes left out.
+  defp preorder(%Node{} = node),
+    do: [node | Enum.flat_map(node.children, &if(&1, do: preorder(&1), else: []))]
+
   defp checked(text, result) do
     case result do
       {:ok, node} ->
-        for n <- Tree.preorder(node) do
+        for n <- preorder(node) do
           assert n.offset >= 0 and n.length >= 0
           assert n.offset + n.length <= byte_size(text)
         end
