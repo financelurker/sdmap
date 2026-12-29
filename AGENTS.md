@@ -69,7 +69,8 @@ CLI bundles plugins and libraries. Siblings are declared with
   in one place, and every output and query reads it from there.
 - A change removes what it makes unused: functions, options, and the tests
   and docs that only served them. Public functions of `sdk/` and `spec/` go
-  only with the owner's approval.
+  only with the owner's approval. `mix sdmap.check.unused` finds public
+  functions that the product does not use.
 - A change to what one output shows (the web map, the CLI, Markdown, a
   diagram) is made where every output of SDMap gets it, such as shortening
   names in `libs/uml` or the core instead of in one command. Check each

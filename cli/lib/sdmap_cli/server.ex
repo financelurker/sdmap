@@ -72,10 +72,6 @@ defmodule SdmapCli.Server do
   # How long a server whose start failed waits for a client to read why.
   @failed_grace 60_000
 
-  @doc "The exit code that tells the client to run the command itself."
-  @spec unsupported() :: pos_integer()
-  def unsupported, do: @unsupported
-
   @doc "The subcommands of `sdmap server`."
   @spec commands() :: [String.t()]
   def commands, do: ~w(start stop restart status serve)

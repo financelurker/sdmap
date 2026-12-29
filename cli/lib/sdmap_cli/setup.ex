@@ -33,10 +33,6 @@ defmodule SdmapCli.Setup do
 
   @engines ~w(podman docker native)
 
-  @doc "The engines that `sdmap init` takes."
-  @spec engines() :: [String.t()]
-  def engines, do: @engines
-
   @doc """
   Runs `sdmap add` for the folder `path` (relative to `cwd`) with the
   parsed options. Returns the exit code and what goes to standard output.

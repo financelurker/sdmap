@@ -49,15 +49,6 @@ defmodule SdmapSpec.Contract do
     "offers" => {"interaction", :in}
   }
 
-  @returns %{
-    "call" => true,
-    "message" => false,
-    "data" => false,
-    "trigger" => false,
-    "configuration" => false,
-    "interaction" => true
-  }
-
   @typedoc """
   An interaction concept: `call`, `message`, `data`, `trigger`,
   `configuration` or `interaction`.
@@ -141,10 +132,6 @@ defmodule SdmapSpec.Contract do
   """
   @spec category(concept()) :: category()
   def category(concept), do: Map.fetch!(@categories, concept)
-
-  @doc "Whether an interaction of the concept returns to the code that started it."
-  @spec returns?(concept()) :: boolean()
-  def returns?(concept), do: Map.fetch!(@returns, concept)
 
   @doc """
   The contract id of a contract: the value id of `[concept, technology,

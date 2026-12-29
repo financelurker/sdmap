@@ -190,21 +190,6 @@ defmodule SdmapSdk.Dialect do
   end
 
   @doc """
-  The type of the dialect that owns an attribute, by its prefix, or `nil`
-  if none claims it. Attribute names are compared in lower case. Where
-  prefixes conflict, the first dialect by type owns it.
-  """
-  @spec owner([entry()], String.t()) :: String.t() | nil
-  def owner(entries, attribute) do
-    name = String.downcase(attribute)
-    {ordered, _} = order(entries)
-
-    Enum.find_value(ordered, fn {m, _} ->
-      if Enum.any?(valid_prefixes(m), &String.starts_with?(name, &1)), do: m.type()
-    end)
-  end
-
-  @doc """
   Asks each dialect once whether it applies, lets those that do prepare
   (`c:prepare/1`), and returns the context with what they answered. A base
   analyzer calls it once, before its first document, and hands the

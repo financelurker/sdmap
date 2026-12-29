@@ -80,10 +80,6 @@ defmodule SdmapCore.Query.Index.Files do
   # The rows that pick links of an element, and the row with these links.
   @picked %{steps: :out, calls: :out, uses: :out, offered: :in, intercepted: :in}
 
-  @doc "The files of an index, without their folder."
-  @spec file_names() :: [String.t()]
-  def file_names, do: Enum.map(@files, &file_name/1) ++ ["infos.idx"]
-
   defp file_name(:infos_idx), do: "infos.idx"
   defp file_name(name), do: "#{name}.bin"
 
@@ -453,12 +449,6 @@ defmodule SdmapCore.Query.Index.Files do
   @spec id_at(t(), non_neg_integer()) :: String.t()
   def id_at(files, i), do: read(files, :ids, i * @id, @id)
 
-  @doc "All ids, sorted."
-  @spec ids(t()) :: [String.t()]
-  def ids(files) do
-    for <<id::binary-size(@id) <- read(files, :ids, 0, files.sizes.ids)>>, do: id
-  end
-
   @doc "The search binary, the offsets where each element's part starts, and the number of elements."
   @spec search(t()) :: {binary(), tuple()}
   def search(files) do
@@ -577,8 +567,6 @@ defmodule SdmapCore.Query.Index.Files do
 
   defp valid?({:exposed, _id}, value), do: is_integer(value)
   defp valid?({kind, _id}, value) when kind in [:shadow, :stands_for], do: is_binary(value)
-  defp valid?(:entry_links, value), do: is_list(value) and Enum.all?(value, &link?/1)
-
   defp valid?(:entries, value), do: is_list(value) and Enum.all?(value, &entry?/1)
 
   defp valid?(_key, _value), do: false
