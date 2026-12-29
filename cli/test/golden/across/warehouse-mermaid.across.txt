@@ -1,0 +1,6 @@
+# warehouse: flows into other maps
+
+Where the flow of a sequence diagram leaves the map, the diagrams of the other
+maps that it goes on in. `sdmap diagram sequence` draws a flow across maps whole.
+
+No flow of the map goes on in another map.

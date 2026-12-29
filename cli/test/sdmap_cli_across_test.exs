@@ -271,7 +271,7 @@ defmodule SdmapCliAcrossTest do
               "options" => %{"path" => "app.jar"}
             }
           ],
-          "outputs" => [%{"type" => "json"}, %{"type" => "webmap"}]
+          "outputs" => [%{"type" => "json"}, %{"type" => "webmap"}, %{"type" => "mermaid"}]
         }
         |> Map.merge(if app.services, do: %{"services" => app.services}, else: %{})
 
@@ -468,6 +468,19 @@ defmodule SdmapCliAcrossTest do
     golden(
       "warehouse-webmap.across.txt",
       File.read!(Path.join(data, "warehouse/webmap.across.js"))
+    )
+
+    # So are their Mermaid diagrams, where a sequence's flow leaves the map.
+    for map <- ~w(orders payments shipping),
+        do:
+          golden(
+            "#{map}-mermaid.across.txt",
+            File.read!(Path.join(data, "#{map}/mermaid.across.md"))
+          )
+
+    golden(
+      "warehouse-mermaid.across.txt",
+      File.read!(Path.join(data, "warehouse/mermaid.across.md"))
     )
 
     # The same answer twice, whatever was paired before.

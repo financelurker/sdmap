@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `across.json`: the sequence diagrams by the element they start at, and
+  the contracts that the flow of each crosses, so that `sdmap` can link
+  the diagrams of several maps.
+
 - `README.md` ends with what the entries do to the records of each dataset,
   how they change a field such as a status, and what each entry runs after.
 - Sequence diagrams show the branches, loops and `catch`es of the code, and

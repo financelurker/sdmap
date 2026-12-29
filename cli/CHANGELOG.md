@@ -36,6 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   have them. A `FROM` that is itself a request or message going to
   another map goes on where it is met. In a map the flow only passes, the
   path ends at `← leaves the map` instead of `← target`.
+- `run`, `build` and `clean` write beside each Mermaid output's folder
+  `<folder>.across.md`: for each sequence diagram whose flow leaves the map,
+  the contracts it leaves through, with links to the diagrams of the other
+  maps it goes on in.
 - `sdmap query show` and `links` name where a contract meets contracts of
   the user's other maps: `across out`/`across in` lines and `meets` links,
   where it goes on and where it comes from. `webmap.across.js` holds the

@@ -19,6 +19,7 @@ same diagrams the web map shows.
 |---|---|
 | `README.md` | Every diagram in a ```` ```mermaid ```` block under a heading that names where it sits, in depth-first order; GitHub and GitLab draw the blocks when they show the file. At its end, what the entries do to the records of each dataset, and what each entry runs after |
 | `diagrams/<name>-<id>.mmd` | Each diagram on its own, for Mermaid tools and for embedding elsewhere |
+| `across.json` | The sequence diagrams by the element they start at, and the contracts that the flow of each crosses, also deeper than it shows; `sdmap` reads it to link the diagrams of the user's maps (`<folder>.across.md`) |
 
 `<name>` is the diagram's name reduced to ASCII letters, digits and dashes;
 `<id>` is derived from the diagram's node, so file names stay unique and the

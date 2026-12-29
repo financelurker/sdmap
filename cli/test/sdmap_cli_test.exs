@@ -165,6 +165,7 @@ defmodule SdmapCliTest do
              ~s|SDMAP_ACROSS({"from":{},"maps":{},"to":{}});\n|
 
     assert File.read!(Path.join(dir, "sdmap/mermaid/README.md")) =~ "```mermaid\n"
+    assert File.read!(Path.join(dir, "sdmap/mermaid.across.md")) =~ "No flow of the map goes on"
 
     map = JSON.decode!(File.read!(Path.join(dir, "sdmap/json/map.json")))
     assert SdmapSpec.validate(:map, map) == :ok

@@ -50,7 +50,7 @@ defmodule SdmapMermaidTest do
   end
 
   test "writes every diagram of the README as a file of its own" do
-    [{"README.md", readme} | files] = render(sample())
+    [{"README.md", readme}, {"across.json", _} | files] = render(sample())
     texts = Enum.map(files, &elem(&1, 1))
 
     %{elements: elements, links: links, views: views} = sample()
@@ -201,8 +201,32 @@ defmodule SdmapMermaidTest do
   end
 
   test "says so when there are no diagrams" do
-    [{"README.md", readme}] = render(input([], [], "Empty"))
+    [{"README.md", readme}, {"across.json", across}] = render(input([], [], "Empty"))
     assert readme =~ "The map has no diagrams."
+    assert across == ~s|{"entries":{},"sequences":{}}|
+  end
+
+  test "names the diagram of each entry, and the contracts its flow crosses" do
+    files = Map.new(render(sample()))
+    %{"entries" => entries, "sequences" => sequences} = JSON.decode!(files["across.json"])
+    %{elements: elements, links: links} = sample()
+
+    for d <- SdmapUml.sequences(elements, links, 1) do
+      assert Enum.any?(entries[d.entry.id], &(files[&1] == d.text))
+    end
+
+    leaves = Enum.flat_map(Map.values(sequences), & &1["leaves"])
+
+    assert Enum.all?(
+             leaves,
+             &match?(
+               [<<_::binary>>, _, <<_::binary>>, _, open, possible]
+               when is_boolean(open) and is_boolean(possible),
+               &1
+             )
+           )
+
+    assert Enum.all?(Map.keys(sequences), &Map.has_key?(files, &1))
   end
 
   test "writes a sequence diagram per entry point, as deep as configured" do

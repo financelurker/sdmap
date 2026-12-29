@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `entry` and `leaves` of `SdmapUml.sequences/4`: the contracts that the flow of an
+  entry requests or sends to, however deep and also through what code of the map
+  takes on, each with whether that code exists (`open`) and whether the flow only
+  may reach it (`possible`).
+- `SdmapUml.Effects.reached/6`: what the methods of a map reach outside the
+  application, which the component diagrams and the sequences read.
 - `SdmapUml.Interceptors`: what intercepts the methods of a map, by method.
 - `SdmapUml.Use` says whether a behaviour only may use a contract (`possible`) and
   whether only code in front of it does (`ahead`).

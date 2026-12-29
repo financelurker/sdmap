@@ -575,6 +575,65 @@ defmodule SdmapUml.SequenceTest do
        ]}
   end
 
+  test "names the contracts that the flow of an entry crosses, also deeper than it shows" do
+    {elements, links} = small()
+    by_name = Map.new(elements, &{&1.name, &1})
+
+    remote =
+      element("operation", SdmapSpec.Contract.key("http", "ns", "GET /far"),
+        name: "GET /far",
+        attributes: %{
+          "contract" => SdmapSpec.Contract.attribute("call", "http", "ns", "GET /far")
+        }
+      )
+
+    links = links ++ [Link.new("requests", by_name["z()"].id, remote.id)]
+
+    [d] =
+      for d <- SdmapUml.sequences(elements ++ [remote], links, 1), d.entry.name == "GET /a", do: d
+
+    refute d.text =~ "GET /far"
+    assert d.leaves == [%{contract: remote, open: true, possible: false}]
+
+    # However deep the flow reaches it.
+    b = Enum.find(elements, &(&1.name == "B"))
+
+    chain =
+      for i <- 1..30,
+          do: element("function", "p.B#c#{i}()", name: "c#{i}()", parent: b.id)
+
+    deep =
+      [Link.new("calls", by_name["z()"].id, hd(chain).id)] ++
+        for(
+          [from, to] <- Enum.chunk_every(chain, 2, 1, :discard),
+          do: Link.new("calls", from.id, to.id)
+        ) ++ [Link.new("requests", List.last(chain).id, remote.id)]
+
+    [d] =
+      for d <- SdmapUml.sequences(elements ++ chain ++ [remote], elem(small(deep), 1), 1),
+          d.entry.name == "GET /a",
+          do: d
+
+    assert d.leaves == [%{contract: remote, open: true, possible: false}]
+
+    # Code of the map that serves a contract takes it on, and the flow
+    # goes on in it.
+    {elements, links} = across()
+    on = Enum.find(elements, &(&1.name == "on()"))
+    links = links ++ [Link.new("requests", on.id, remote.id)]
+
+    [d] =
+      for d <- SdmapUml.sequences(elements ++ [remote], links, 1),
+          d.entry.name == "GET /a",
+          do: d
+
+    assert Enum.map(d.leaves, &{&1.contract.name, &1.open, &1.possible}) == [
+             {"GET /far", true, false},
+             {"GET /stock", false, false},
+             {"orders", false, false}
+           ]
+  end
+
   test "a contract shows its technology, so that a class and the event of its name differ" do
     artifact = element("artifact", "app.jar", name: "app")
 

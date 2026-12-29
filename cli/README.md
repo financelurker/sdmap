@@ -271,6 +271,15 @@ go on in no other, and for a map of `--config`, the file is empty; it
 lies beside the folder, not in it, so that each map's outputs stay its
 own.
 
+Their Mermaid diagrams too: beside each Mermaid output's folder,
+`<folder>.across.md` lists for each sequence diagram whose flow leaves
+the map, however deep and also through what code of the same map takes
+on, the contracts it leaves through (`(possible)` where the flow only may
+reach one), each with links to the diagrams of the other maps that start
+where it goes on (`one of:` where several maps offer a request, `each
+of:` where several hear a message, `(possible)`, or `(no provider among
+the maps)`). `sdmap diagram sequence` draws such a flow whole.
+
 - `find TERM`: elements whose key or name contains `TERM`, ignoring case;
   exact matches first, then those that start with it, then the rest.
 - `show ELEMENT`: one element with its attributes, its parents and the

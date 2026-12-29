@@ -535,6 +535,12 @@ where it goes on in other maps and where it comes from, each with a link
 into that map's web map. Keep the web maps where `sdmap`
 writes them, beside each other: each page loads the others from there.
 
+The Mermaid diagrams of your maps are linked too: beside the Mermaid
+folder of each map, `mermaid.across.md` (named after the folder) lists
+for each sequence diagram whose flow leaves the map the contracts it
+leaves through, with links to the diagrams of the other maps that it goes
+on in.
+
 ## Clean up
 
 `sdmap clean MAP` removes the outputs, the cache and the snapshot, from your

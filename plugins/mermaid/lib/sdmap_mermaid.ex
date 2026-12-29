@@ -15,6 +15,10 @@ defmodule SdmapMermaid do
       and for embedding elsewhere. `<name>` is the diagram's name reduced to
       ASCII letters, digits and dashes; `<id>` is derived from the diagram's
       node, so names stay unique and stable from build to build.
+    * `across.json`: the sequence diagrams by the element they start at,
+      and the contracts that the flow of each crosses, also deeper than it
+      shows (see `SdmapUml.sequences/4`). `sdmap` reads it to link the
+      diagrams of the user's maps where a flow goes on in another.
 
   Class diagrams are Mermaid `classDiagram`s. Mermaid has no component or
   package diagrams, so those are `flowchart`s with subgraphs, and the text
@@ -112,9 +116,35 @@ defmodule SdmapMermaid do
         |> Enum.concat(SdmapMermaid.Ui.diagrams(input.elements, input.links))
         |> Enum.map(&Map.put(&1, :file, file_name(&1)))
 
-      files = for d <- diagrams, do: {d.file, d.text}
+      files = [{"across.json", across(diagrams)} | for(d <- diagrams, do: {d.file, d.text})]
       {:ok, [{"README.md", readme(input, diagrams)} | Enum.sort(files)]}
     end
+  end
+
+  # The sequence diagrams by their entry element (`entries`), and of each
+  # whose flow crosses contracts, its entry's name and these contracts
+  # (`sequences`): each as id, technology, name, concept, whether no
+  # code of the map takes it on, and whether the flow only may reach it. `sdmap` reads it to link the diagrams of
+  # the user's maps where a flow goes on in another.
+  defp across(diagrams) do
+    sequences = for %{type: :sequence_diagram} = d <- diagrams, do: d
+
+    entries =
+      sequences
+      |> Enum.group_by(& &1.entry.id, & &1.file)
+      |> Map.new(fn {id, files} -> {id, Enum.sort(files)} end)
+
+    leaving =
+      for %{leaves: [_ | _] = leaves} = d <- sequences, into: %{} do
+        {d.file, %{"name" => d.entry.name, "leaves" => Enum.map(leaves, &leaf/1)}}
+      end
+
+    SdmapSpec.CanonicalJson.encode!(%{"entries" => entries, "sequences" => leaving})
+  end
+
+  defp leaf(%{contract: c, open: open, possible: possible}) do
+    contract = c.attributes["contract"] || %{}
+    [c.id, contract["technology"], c.name, contract["concept"], open, possible]
   end
 
   # Only the third line of the README names the snapshots.
