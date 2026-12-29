@@ -21,7 +21,8 @@ defmodule SdmapWebmap.Uml do
     * `uml/f/<box>.js`: the activities of the behaviours of a bean and of
       the helpers they reach (see `SdmapWebmap.Activity`), loaded when the
       page draws one of them, with the data structures of the messages
-      they name by key, each as its number, if any
+      they name by key, each as its number, and what several nodes have
+      behind them once (see `SdmapWebmap.Activity.Shared`), if any
     * `uml/s/<n>.js`: data structures: of methods that take
       or give classes of the map (`SdmapUml.Structure`), of tables' data
       models (`SdmapUml.DataModel`) and of what contracts carry, and
@@ -56,7 +57,7 @@ defmodule SdmapWebmap.Uml do
   alias SdmapUml.Layout
   alias SdmapUml.Layout.{Box, Line, Path}
   alias SdmapWebmap.{Activity, Numbers, Structures}
-  alias SdmapWebmap.Activity.EffectSets
+  alias SdmapWebmap.Activity.{EffectSets, Shared}
 
   # The steps of preparing the files, for the progress of the output;
   # making the files then reports one per file.
@@ -166,6 +167,14 @@ defmodule SdmapWebmap.Uml do
     # Nor do the calls and the effects of methods.
     code = beside(input.shared, fn -> code(by_id, others.full) end)
 
+    # Nor do the structures: which of them are shown is known later.
+    structures =
+      beside(input.shared, fn ->
+        env = structure_env(by_id, full_elements, full_links, input.shared)
+        keys = for(e <- input.elements, key <- structure_keys(e), do: key)
+        {env, made_structures(keys, env, input.shared)}
+      end)
+
     roots = SdmapUml.diagrams(input.elements, input.links, others.full)
 
     layout = Layout.layout(roots)
@@ -198,22 +207,21 @@ defmodule SdmapWebmap.Uml do
           MapSet.member?(shadowed, l.from) or MapSet.member?(shadowed, l.to),
           do: l
 
+    links =
+      beside(input.shared, fn ->
+        places = shown |> Enum.with_index() |> Map.new(fn {id, place} -> {numbers[id], place} end)
+        same = SdmapUml.Build.same_operations(full_elements)
+        links(input.links ++ shadowed_links, numbers, places, same)
+      end)
+
     beans = beans(full_links, numbers, by_id)
     builders = SdmapUml.Prepare.builders(full_elements)
-    {resolve, refs} = resolver(full_elements, full_links, input.shared)
-    data_models = SdmapUml.DataModel.index(full_elements, full_links)
-    data_models = %{data_models | resolve: resolve}
+    {env, ready} = structures.()
+    env = %{env | numbers: numbers}
 
-    env = %{
-      resolve: resolve,
-      refs: refs,
-      data_models: data_models,
-      by_id: by_id,
-      numbers: numbers,
-      namesakes: namesakes(full_elements)
-    }
+    structures =
+      shown |> structure_keys(boxes, by_id) |> structures([], ready, env, input.shared)
 
-    structures = shown |> structure_keys(boxes) |> structures([], env, input.shared)
     structure_numbers = structure_numbers(structures, shown)
     used = Structures.used(structures, env)
     requests = SdmapUml.Requests.index(Map.values(by_id), full_links)
@@ -243,13 +251,7 @@ defmodule SdmapWebmap.Uml do
       hashes: hashes,
       by_id: by_id,
       numbers: numbers,
-      links:
-        links(
-          input.links ++ shadowed_links,
-          numbers,
-          shown |> Enum.with_index() |> Map.new(fn {id, place} -> {numbers[id], place} end),
-          SdmapUml.Build.same_operations(full_elements)
-        ),
+      links: links.(),
       mermaid: mermaid,
       ids: Map.new(numbers, fn {id, n} -> {n, id} end),
       calls: calls,
@@ -275,7 +277,9 @@ defmodule SdmapWebmap.Uml do
       namesakes: env.namesakes
     }
 
-    {flows, classes, across, effects} = flows(boxes, ctx, beans, full_links, input.shared)
+    {flows, classes, across, effects} =
+      Shared.keeping(&flows(boxes, ctx, beans, full_links, input.shared, &1))
+
     with_activities = for {file, _} <- classes, into: MapSet.new(), do: file
 
     ctx = %{
@@ -313,7 +317,10 @@ defmodule SdmapWebmap.Uml do
     step.(6)
 
     structures =
-      flows |> Enum.concat(classes) |> named_keys() |> structures(structures, env, input.shared)
+      flows
+      |> Enum.concat(classes)
+      |> named_keys()
+      |> structures(structures, %{}, env, input.shared)
 
     step.(7)
 
@@ -399,19 +406,24 @@ defmodule SdmapWebmap.Uml do
     do: script("diagram", [hash, diagram(box, data.ctx)])
 
   defp content({:flows, name, activities}, data) do
-    json =
-      for {key, {json, _named}} <- Enum.sort(activities),
-          do: [CanonicalJson.encode!(key), ":", json]
+    {keys, written} = activities |> Enum.sort() |> Enum.unzip()
+    {texts, lists} = Shared.file(written)
+
+    activities =
+      for {key, text} <- Enum.zip(keys, texts), do: [CanonicalJson.encode!(key), ":", text]
 
     shown =
-      for {_, {_json, named}} <- activities,
-          key <- named,
-          n = data.structures[key],
-          into: %{},
-          do: {key, n}
+      for %{named: named} <- written, {key, _} <- named, n = data.structures[key], into: %{} do
+        {key, n}
+      end
 
-    activities = {:json, ["{", Enum.intersperse(json, ","), "}"]}
-    script("flows", if(shown == %{}, do: [name, activities], else: [name, activities, shown]))
+    args = [name, {:json, ["{", Enum.intersperse(activities, ","), "}"]}]
+
+    case {shown, lists} do
+      {none, []} when none == %{} -> script("flows", args)
+      {_, []} -> script("flows", args ++ [shown])
+      _ -> script("flows", args ++ [shown, {:json, ["[", Enum.intersperse(lists, ","), "]"]}])
+    end
   end
 
   defp content({:made, function, args}, _data), do: script(function, args)
@@ -465,8 +477,8 @@ defmodule SdmapWebmap.Uml do
   defp named_keys(files) do
     Enum.sort(
       for {_, activities} <- files,
-          {_, {_json, named}} <- activities,
-          key <- named,
+          {_, %{named: named}} <- activities,
+          {key, _} <- named,
           uniq: true,
           do: key
     )
@@ -516,10 +528,30 @@ defmodule SdmapWebmap.Uml do
     code |> Map.delete(:by_id) |> Map.put(:effects, effects)
   end
 
+  # What structures read, but for the numbers of the elements shown.
+  defp structure_env(by_id, elements, links, shared?) do
+    {resolve, refs} = resolver(elements, links, shared?)
+
+    %{
+      resolve: resolve,
+      refs: refs,
+      data_models: SdmapUml.DataModel.index(elements, links, resolve),
+      by_id: by_id,
+      numbers: %{},
+      namesakes: namesakes(elements)
+    }
+  end
+
+  # The key of the structure that an element may have of its own: the parameters of a
+  # method, or the data model of a table.
+  defp structure_keys(%{type: "function", id: id}), do: ["method:" <> id]
+  defp structure_keys(%{type: "dataset", id: id}), do: ["table:" <> id]
+  defp structure_keys(_element), do: []
+
   # The keys of the structures that boxes show: those that the contracts in
-  # the regions of beans carry (see SdmapUml.Use), and those of the methods
-  # and the data models of the tables `shown`, in their order.
-  defp structure_keys(shown, boxes) do
+  # the regions of beans carry (see SdmapUml.Use), and those of the elements
+  # `shown`, in their order.
+  defp structure_keys(shown, boxes, by_id) do
     contracts =
       for {%Box{regions: %{} = regions}, _} <- boxes,
           region <- [regions.left, regions.right],
@@ -529,16 +561,21 @@ defmodule SdmapWebmap.Uml do
           uniq: true,
           do: key
 
-    Enum.sort(contracts) ++ for(id <- shown, p <- ["method:", "table:"], do: p <> id)
+    Enum.sort(contracts) ++ Enum.flat_map(shown, &structure_keys(by_id[&1]))
   end
 
+  # The structure that each of `keys` names, or nil.
+  defp made_structures(keys, env, shared?),
+    do: keys |> Enum.zip(map_once(keys, env, shared?, &Structures.diagram/2)) |> Map.new()
+
   # The structures `made` and behind them those of `keys` that name one, each
-  # with its key.
-  defp structures(keys, made, env, shared?) do
+  # with its key; `ready` are some of `made_structures/3`.
+  defp structures(keys, made, ready, env, shared?) do
     known = MapSet.new(made, &elem(&1, 0))
     keys = keys |> Enum.uniq() |> Enum.reject(&(&1 in known))
-    found = map_once(keys, env, shared?, &Structures.diagram/2)
-    made ++ for {key, s} when s != nil <- Enum.zip(keys, found), do: {key, s}
+    more = keys |> Enum.reject(&is_map_key(ready, &1)) |> made_structures(env, shared?)
+    found = Map.merge(ready, more)
+    made ++ for key <- keys, s = found[key], do: {key, s}
   end
 
   # The number of each by its key. How many files they take comes from the
@@ -590,47 +627,18 @@ defmodule SdmapWebmap.Uml do
   defp chunks(list),
     do: Enum.chunk_every(list, max(div(length(list), 64 * System.schedulers_online()), 1))
 
-  # The keys of the structures that effects in the activities name (see
-  # `SdmapWebmap.Activity.effect_json/3`). And by
-  # `{:listed, key}` the lists of effects that go into a file of their own.
-  defp structure_keys_in({:structure, key}, acc), do: Map.put(acc, key, nil)
-
-  defp structure_keys_in({:listed, key, numbers}, acc), do: Map.put(acc, {:listed, key}, numbers)
-
-  defp structure_keys_in(list, acc) when is_list(list),
-    do: Enum.reduce(list, acc, &structure_keys_in/2)
-
-  defp structure_keys_in(map, acc) when is_map(map),
-    do: map |> Map.values() |> Enum.reduce(acc, &structure_keys_in/2)
-
-  defp structure_keys_in(_other, acc), do: acc
-
-  # An activity with the keys of its structures and lists of effects in their places.
-  defp keyed({:structure, key}), do: key
-  defp keyed({:listed, key, _numbers}), do: key
-  defp keyed(list) when is_list(list), do: Enum.map(list, &keyed/1)
-  defp keyed(map) when is_map(map), do: Map.new(map, fn {k, v} -> {k, keyed(v)} end)
-  defp keyed(other), do: other
-
   # The file with the lists of effects that the activities have the keys of
   # (see `SdmapWebmap.Activity.EffectSets`): the effects, then each list's key
   # and its difference to another, by the places of the effects.
   defp effects_file(files, env) do
     listed =
       for {_, activities} <- files,
-          {_, {_json, _named, listed}} <- activities,
-          {{:listed, key}, numbers} <- listed,
+          {_, %{listed: listed}} <- activities,
+          list <- listed,
           into: %{},
-          do: {key, numbers}
+          do: list
 
     if listed == %{}, do: [], else: [{"uml/effects.js", {:made, "effects", lists(listed, env)}}]
-  end
-
-  defp without_lists(files) do
-    for {file, activities} <- files,
-        do:
-          {file,
-           Map.new(activities, fn {key, {json, named, _listed}} -> {key, {json, named}} end)}
   end
 
   defp lists(listed, env) do
@@ -663,7 +671,7 @@ defmodule SdmapWebmap.Uml do
   # methods that are no behaviours but that code outside the bean calls.
   # Beans without any are left out. And the activities of the methods of
   # classes that are no beans that they reach, by the file of each class.
-  defp flows(boxes, ctx, beans, full_links, shared?) do
+  defp flows(boxes, ctx, beans, full_links, shared?, kept) do
     behaviours =
       for {%Box{behaviours: %{items: items}}, _} <- boxes,
           item <- items,
@@ -681,6 +689,7 @@ defmodule SdmapWebmap.Uml do
       |> Map.new(&{&1.key, &1})
 
     env = %{
+      kept: kept,
       by_key: by_key,
       by_id: ctx.by_id,
       fields: Activity.fields(by_key),
@@ -723,7 +732,7 @@ defmodule SdmapWebmap.Uml do
         with_activities
         |> map_items(map, fn {id, items, extra, own}, env ->
           {activities, outside} = activities(items, extra, own, env)
-          {id, Map.new(activities, &{elem(&1, 0), written(elem(&1, 1))}), outside}
+          {id, Map.new(activities, &{elem(&1, 0), written(elem(&1, 1), env.kept)}), outside}
         end)
         |> Enum.reject(fn {_id, activities, _outside} -> activities == %{} end)
 
@@ -741,11 +750,15 @@ defmodule SdmapWebmap.Uml do
       provided =
         for {id, file} <- provided_files(ctx),
             do:
-              {file, %{Integer.to_string(ctx.numbers[id]) => written(Activity.provided(id, env))}}
+              {file,
+               %{
+                 Integer.to_string(ctx.numbers[id]) =>
+                   written(Activity.provided(id, env), env.kept)
+               }}
 
       classes = Enum.sort(Enum.to_list(classes) ++ provided)
       effects = effects_file(found ++ classes, env)
-      {without_lists(found), without_lists(classes), across(env), effects}
+      {found, classes, across(env), effects}
     end)
   end
 
@@ -772,28 +785,19 @@ defmodule SdmapWebmap.Uml do
 
   # Builds the methods of classes for `Activity.classes/3` (see `flows/5`).
   defp class_mapper(map) do
-    fn methods, fun -> map_items(methods, map, &written(fun.(&1, &2))) end
+    fn methods, fun -> map_items(methods, map, &written(fun.(&1, &2), &2.kept)) end
   end
 
-  # An activity as it goes into its file, and the keys of the structures that it
-  # names, and the lists of effects; or those of what `Activity.classes/3` builds
-  # for a method. Written
-  # where it is built, it is not copied between processes, and takes a fraction
-  # of the memory until all are there.
-  defp written(%{} = activity) do
-    {listed, named} =
-      activity |> structure_keys_in(%{}) |> Enum.split_with(&match?({{:listed, _}, _}, &1))
+  # An activity as it goes into its file (see `Shared.written/2`); or those of
+  # what `Activity.classes/3` builds for a method. Written where it is built, it
+  # is not copied between processes, and takes a fraction of the memory until
+  # all are there.
+  defp written(%{} = activity, kept), do: Shared.written(activity, kept)
 
-    activity = if listed == [] and named == [], do: activity, else: keyed(activity)
+  defp written({placed, reached}, kept),
+    do: {for({place, activity} <- placed, do: {place, written(activity, kept)}), reached}
 
-    {activity |> CanonicalJson.encode!() |> Activity.told_apart(), Enum.map(named, &elem(&1, 0)),
-     listed}
-  end
-
-  defp written({placed, reached}),
-    do: {for({place, activity} <- placed, do: {place, written(activity)}), reached}
-
-  defp written(nil), do: nil
+  defp written(nil, _kept), do: nil
 
   # The methods with a control flow of the classes that no bean
   # represents, other than synthetic ones (a lambda's body opens from the

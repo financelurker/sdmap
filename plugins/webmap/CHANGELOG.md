@@ -330,6 +330,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The web map is written faster, and the files of the activities are much smaller:
+  steps and effects that several calls lead to are in a file once, a data model no
+  longer works out again what each of its tables adds, and links and data
+  structures are made beside the diagrams.
 - A change to the code changes only the files of the web map that show it. The
   numbers by which the files name elements, data structures and classes come from
   their ids. Before, they were places in lists, and a new method changed most of

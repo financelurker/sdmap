@@ -479,8 +479,8 @@ follows these rules:
 | `index.html` | The page |
 | `uml/map.js` | Start of the UML view: the outer boxes and the sources |
 | `uml/d/<id>.js` | One inner diagram each, loaded when zoomed into |
-| `uml/f/<id>.js` | The activities of the behaviours of one bean and of the helpers they reach, loaded when one of them is drawn |
-| `uml/c/<id>.js` | The activities of the methods of one class that is no bean and that the behaviours reach, loaded when one of them is drawn |
+| `uml/f/<id>.js` | The activities of the behaviours of one bean and of the helpers they reach, loaded when one of them is drawn; what several steps have behind them is in it once, and `{"s": n}` stands for it |
+| `uml/c/<id>.js` | The activities of the methods of one class that is no bean and that the behaviours reach, written the same way, loaded when one of them is drawn |
 | `uml/search.js` | The search index, loaded on first search; also names the ends of links |
 | `uml/s/<n>.js` | Some of the data structures and data models each, by their numbers, loaded when one of them is drawn: the first box of a data structure, and for a data model the numbers of all its tables and classes |
 | `uml/k/<n>.js` | Some of the classes and tables in them each, by their numbers, every one written once |

@@ -199,9 +199,10 @@ defmodule SdmapWebmap.Activity do
 
   alias SdmapReach.Concurrent
   alias SdmapSdk.{ClassName, ControlFlow}
-  alias SdmapWebmap.Activity.{Aspects, EffectSets, Parallel, Pipeline}
+  alias SdmapWebmap.Activity.{Aspects, EffectSets, Parallel, Pipeline, Shared}
 
   @type env :: %{
+          optional(:kept) => Shared.kept(),
           optional(:namesakes) => MapSet.t(String.t()),
           optional(:files) => %{String.t() => String.t()},
           optional(:effects) => effects(),
@@ -1009,13 +1010,26 @@ defmodule SdmapWebmap.Activity do
   # The effects of an action as JSON: as `effects_json/2`, but a message
   # from the action's side: what it sends goes in, what it receives comes
   # out.
-  defp action_effects_json(effects, env),
-    do: effects |> each_effect(env) |> listed_json(env, true)
+  defp action_effects_json(effects, env), do: once(effects, env, true)
 
   # Effects as JSON: the first @max_effects (see `effect_json/3`), then, if
   # there are more, the number of all of them and the list of all, `{:listed,
   # key, numbers}`, of which the file of the activity has the key.
-  defp effects_json(effects, env), do: effects |> each_effect(env) |> listed_json(env, false)
+  defp effects_json(effects, env), do: once(effects, env, false)
+
+  # Many calls lead to the same effects.
+  defp once(effects, env, action?) do
+    case env do
+      %{kept: kept} ->
+        Shared.once(kept, {effects, action?}, fn -> list_json(effects, env, action?) end)
+
+      _ ->
+        list_json(effects, env, action?)
+    end
+  end
+
+  defp list_json(effects, env, action?),
+    do: effects |> each_effect(env) |> listed_json(env, action?)
 
   defp listed_json(listed, env, action?) do
     numbers = Enum.map(listed, &effect_number(&1, env, action?))
@@ -1146,7 +1160,7 @@ defmodule SdmapWebmap.Activity do
               activity
 
             {direct, _all, may} ->
-              Map.put(activity, "effects", effects_json({direct, direct, may}, env))
+              Map.put(activity, "effects", list_json({direct, direct, may}, env, false))
           end
 
         activity = with_aspects(activity, method, env, places)
@@ -1275,7 +1289,7 @@ defmodule SdmapWebmap.Activity do
   @spec row_effects(term(), SdmapSdk.Aspect.Index.runs(), map()) :: list()
   def row_effects(key, runs, env) do
     effects = if is_binary(key), do: called_effects(key, env), else: found(key, env)
-    effects |> at(runs) |> action_effects_json(env) |> Enum.reject(&is_tuple/1)
+    effects |> at(runs) |> list_json(env, true) |> Enum.reject(&is_tuple/1)
   end
 
   # What runs at a place (`SdmapUml.Aspects.items/1`) as numbers of steps.
@@ -1374,6 +1388,9 @@ defmodule SdmapWebmap.Activity do
   defp outgoing(_node, _method_id, _index, _env), do: {[], nil}
 
   # The contracts among the direct effects of a node, with their names.
+  defp contracts_left({:shared, _} = effects, env),
+    do: effects |> Shared.list(env.kept) |> contracts_left(env)
+
   defp contracts_left(effects, env) do
     for [name, _tech, _shape, _dir, deep, _data, n | _] when deep in [0, 2] <- effects,
         is_integer(n),
@@ -2369,6 +2386,10 @@ defmodule SdmapWebmap.Activity do
         |> IO.iodata_to_binary()
     end
   end
+
+  @doc "Whether a text as JSON has classes whose names `told_apart/1` gives them."
+  @spec names_classes?(String.t()) :: boolean()
+  def names_classes?(json), do: String.contains?(json, @written_mark)
 
   # The texts before a class name with that name and the key of the class. A
   # mark that stands in the code itself stays as it is.

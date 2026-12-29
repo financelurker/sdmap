@@ -96,6 +96,7 @@ defmodule SdmapUml.Structure do
           required(:from) => String.t(),
           required(:to) => String.t(),
           required(:kind) => :association | :generalization,
+          required(:member) => non_neg_integer() | nil,
           required(:role) => String.t() | nil,
           required(:multiplicity) => String.t() | nil
         }
@@ -201,7 +202,8 @@ defmodule SdmapUml.Structure do
   @spec part(Element.t(), resolver()) :: part()
   def part(element, resolve) do
     described = describing(element, resolve)
-    {box(element, described), described |> Enum.flat_map(&refs/1) |> targets(resolve)}
+    box = box(element, described)
+    {box, described |> Enum.flat_map(&refs/1) |> targets(resolve) |> from_members(box)}
   end
 
   # The elements with the fields of a box: a bean's are those of its classes.
@@ -243,8 +245,12 @@ defmodule SdmapUml.Structure do
   @spec root(Element.t(), resolver()) :: part() | nil
   def root(%Element{type: "function"} = method, resolve) do
     case method |> method_refs() |> targets(resolve) do
-      [] -> nil
-      targets -> {method_node(method), targets}
+      [] ->
+        nil
+
+      targets ->
+        node = method_node(method)
+        {node, from_members(targets, node)}
     end
   end
 
@@ -259,6 +265,22 @@ defmodule SdmapUml.Structure do
     do: resolve.({:part, element.id}) || part(element, resolve)
 
   ## Traversal
+
+  # The targets, each with the member of the box that refers to it.
+  defp from_members([], _box), do: []
+
+  defp from_members(targets, box) do
+    places = member_places(box)
+    for {element, edge} <- targets, do: {element, Map.put(edge, :member, places[edge.role])}
+  end
+
+  @doc "The place of each member of a box by its name, the first of several."
+  @spec member_places(Node.t()) :: %{String.t() => non_neg_integer()}
+  def member_places(box) do
+    for {m, i} <- Enum.with_index(box.members), reduce: %{} do
+      places -> Map.put_new(places, m.name, i)
+    end
+  end
 
   # Breadth first from the root: each box once, in the order reached.
   defp expand({root, _targets} = part, resolve) do

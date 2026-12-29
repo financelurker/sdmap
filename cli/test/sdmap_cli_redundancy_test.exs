@@ -169,7 +169,7 @@ defmodule SdmapCliRedundancyTest do
   end
 
   defp flows(dir),
-    do: for({"flows", [_, f]} <- scripts(dir, "{f,c}/*.js"), {_, flow} <- f, do: flow)
+    do: for({"flows", [_, f | _]} <- scripts(dir, "{f,c}/*.js"), {_, flow} <- f, do: flow)
 
   defp labels(flow),
     do: for(node <- flow["nodes"], label = Enum.at(node, 2), is_binary(label), do: label)
