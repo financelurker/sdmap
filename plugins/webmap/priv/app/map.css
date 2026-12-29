@@ -144,8 +144,8 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml text.behaviour { font-weight: 700; }
 #uml text.behaviours { fill: #9a3412; font-weight: 700; }
 #uml .flow-head, #uml-deep .flow-head { fill: #fff; stroke: #57606a; stroke-width: 1; vector-effect: non-scaling-stroke; }
-#uml .lifeline { stroke: #8c959f; stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
-#uml .lifeline.selected { stroke: #0969da; stroke-width: 2; }
+#uml .lifeline, #uml-deep .lifeline { stroke: #8c959f; stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+#uml .lifeline.selected, #uml-deep .lifeline.selected { stroke: #0969da; stroke-width: 2; }
 #uml .flow-msg, #uml-deep .flow-msg { stroke: #334155; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
 /* A wide line under a message, so that a click hits it easily. */
 /* A line that only catches clicks is hidden: Firefox paints transparent ones. */
