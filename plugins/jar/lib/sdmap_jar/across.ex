@@ -24,8 +24,8 @@ defmodule SdmapJar.Across do
   The result does not depend on the order of the sources.
   """
 
-  alias SdmapJavaArchive.Hierarchy
-  alias SdmapSdk.{Element, Link}
+  alias SdmapJavaArchive.{Conditional, Hierarchy}
+  alias SdmapSdk.{ControlFlow, Element, Link}
 
   @typedoc """
   What a source contributes: its id, its classes with what the hierarchy
@@ -55,6 +55,13 @@ defmodule SdmapJar.Across do
       |> Enum.reject(&(&1.from == &1.to or (overriding?(&1) and {&1.from, &1.to} in pairs)))
       |> Enum.split_with(&(&1.type == "calls" and is_map_key(names, &1.from)))
 
+    # The methods that only lambdas lead to which may not run.
+    possible =
+      for %Element{id: id, attributes: a} <- elements,
+          is_map_key(names, id),
+          into: %{},
+          do: {id, Conditional.methods(ControlFlow.nodes(a["control_flow"]))}
+
     elements = for e <- elements, not is_map_key(moved, e.id), do: renamed(e, names[e.id])
 
     # A call that the map follows now hands nothing to code outside it
@@ -73,7 +80,7 @@ defmodule SdmapJar.Across do
 
     {elements,
      Enum.uniq(others ++ across) ++
-       ranked(calls, Enum.group_by(gained, &elem(&1, 0), &elem(&1, 1)))}
+       ranked(calls, Enum.group_by(gained, &elem(&1, 0), &elem(&1, 1)), possible)}
   end
 
   # What the sources know together: the source that each class counts
@@ -184,17 +191,18 @@ defmodule SdmapJar.Across do
 
   # The calls links of the callers that changed, with those they gain, in
   # the order of the code again: `order` counts from 0 for each caller. A
-  # link stays `handed` (see SdmapJar.Handed) unless a call is gained to
-  # its method.
-  defp ranked(calls, gained) do
+  # link stays `handed` (see SdmapJar.Handed) or `runs: possible` (see
+  # SdmapJar.Lambdas) unless a call is gained to its method that surely runs.
+  defp ranked(calls, gained, possible) do
     old =
       Enum.group_by(calls, & &1.from, &{{&1.attributes["order"], 1, 0}, &1.to, &1.attributes})
 
     for from <- Enum.sort(Enum.uniq(Map.keys(old) ++ Map.keys(gained))),
         new =
           for(
-            {to, _old, _new, dispatch?, at} <- Map.get(gained, from, []),
-            do: {at, to, %{"dispatch" => dispatch?}}
+            {to, old, _new, dispatch?, at} <- Map.get(gained, from, []),
+            do:
+              {at, to, %{"dispatch" => dispatch?, "runs" => old in possible[from] && "possible"}}
           ),
         all = Enum.sort(Map.get(old, from, []) ++ new),
         {{_at, to, _}, order} <- all |> Enum.uniq_by(&elem(&1, 1)) |> Enum.with_index() do
@@ -206,7 +214,12 @@ defmodule SdmapJar.Across do
   # What the links of several calls of a method say together.
   defp flags(same) do
     dispatch = if Enum.any?(same, & &1["dispatch"]), do: %{"dispatch" => true}, else: %{}
-    if Enum.all?(same, & &1["handed"]), do: Map.put(dispatch, "handed", true), else: dispatch
+
+    cond do
+      Enum.all?(same, & &1["handed"]) -> Map.put(dispatch, "handed", true)
+      Enum.all?(same, &(&1["handed"] || &1["runs"])) -> Map.put(dispatch, "runs", "possible")
+      true -> dispatch
+    end
   end
 
   # The element with the `call` nodes of its control flow naming the

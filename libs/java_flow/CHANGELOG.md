@@ -28,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaFlow.Texts.put_places/3` gives `runs: possible` to a link of a method
+  reference that may not run, such as `sql.ifPresent(jdbc::execute)` or
+  `orders.forEach(this::store)`.
 - `SdmapJavaFlow.Texts.placed/3` replaces `placed/5`. It takes many calls, each
   with its kind, and says which places may miss their call (`:unsure`): each
   method that hands the text on has to get to a call of the kind, or of kinds

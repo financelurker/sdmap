@@ -31,7 +31,7 @@ defmodule SdmapSpring.Neo4j do
   alias SdmapCypher.{Contracts, Model}
   alias SdmapJavaArchive.{Addresses, ClassFile}
   alias SdmapJavaFlow.Texts
-  alias SdmapSdk.{Diagnostic, Element, Enrichment, Link}
+  alias SdmapSdk.{Diagnostic, Element, Enrichment}
   alias SdmapSpring.{CodeValues, Data, DerivedQueries, EntityManager, Java, Lifecycle, Neo4jModel}
 
   @query "org.springframework.data.neo4j.repository.query.Query"
@@ -224,7 +224,9 @@ defmodule SdmapSpring.Neo4j do
     do: found
 
   defp at({:access, {type, method, ref, attrs}}, element, site),
-    do: {:access, {type, method, ref, Link.put_places(attrs, [Java.call_place(element, site)])}}
+    do:
+      {:access,
+       {type, method, ref, Texts.put_places(attrs, [Java.call_place(element, site)], element)}}
 
   defp at(found, _element, _site), do: found
 

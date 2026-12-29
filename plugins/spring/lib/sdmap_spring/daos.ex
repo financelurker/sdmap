@@ -51,9 +51,9 @@ defmodule SdmapSpring.Daos do
   as one that the caller makes itself.
   """
 
-  alias SdmapJavaFlow.{Classes, Unchanged}
+  alias SdmapJavaFlow.{Classes, Texts, Unchanged}
   alias SdmapReach.EveryWay
-  alias SdmapSdk.{Element, Link}
+  alias SdmapSdk.Element
   alias SdmapSpring.Java
 
   @typedoc """
@@ -159,8 +159,7 @@ defmodule SdmapSpring.Daos do
     with {:ok, tables} <- Map.fetch(ctx.entities, entity),
          runs when runs != :never <- framework(ctx, class, on, name <> descriptor) do
       how = %{entity: entity, call: call, given: List.first(node["from"] || []), returned?: true}
-      attrs = if runs == :always, do: %{}, else: %{"runs" => "possible"}
-      attrs = Link.put_places(attrs, [{node["line"], at}])
+      attrs = put_places(%{}, [{node["line"], at}], method, runs == :always)
       for table <- tables, do: {type, method, table, attrs, how}
     else
       _ -> []
@@ -176,15 +175,19 @@ defmodule SdmapSpring.Daos do
 
   defp links(caller, site, found) do
     for {{type, table}, sure?, known?, made} <- found, how <- made do
-      attrs = attributes(site, sure?, known? and how.exact?)
+      attrs = attributes(caller, site, sure?, known? and how.exact?)
       {type, caller, table, attrs, Map.delete(how, :exact?)}
     end
   end
 
-  defp attributes(site, sure?, exact?) do
+  defp attributes(caller, site, sure?, exact?) do
     attrs = if exact?, do: %{}, else: %{"heuristic" => true}
-    attrs = if sure?, do: attrs, else: Map.put(attrs, "runs", "possible")
-    Link.put_places(attrs, site.places)
+    put_places(attrs, site.places, caller, sure?)
+  end
+
+  defp put_places(attrs, places, method, sure?) do
+    attrs = Texts.put_places(attrs, places, method)
+    if sure?, do: attrs, else: Map.put(attrs, "runs", "possible")
   end
 
   # The calls of a method, each at every node that makes it: `on` is the

@@ -725,7 +725,7 @@ defmodule SdmapGrpcJava.Analyzer do
   # control flow, and `synchronous: false` if no called stub waits.
   defp made(attributes, element, stub_methods) do
     refs = MapSet.new(stub_methods, fn {owner, name, type} -> "#{owner}##{name}#{type}" end)
-    attributes = Link.put_places(attributes, call_places(element, refs))
+    attributes = Texts.put_places(attributes, call_places(element, refs), element)
 
     if stub_methods != [] and Enum.all?(stub_methods, &SdmapSdk.Grpc.asynchronous?(elem(&1, 0))),
       do: Map.put(attributes, "synchronous", false),

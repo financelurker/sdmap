@@ -37,6 +37,9 @@ defmodule SdmapJar.Lambdas do
       method of the source that does not use it, into a field that no code
       reads (see `SdmapJar.Unread`), to `hashCode()`, or into a stream that
       no call ends. Its node has `kept: true`, and there is no link.
+    * **Only for a value or an element.** `orders.forEach(λ)` and
+      `given.ifPresent(λ)`, unless the method shows that there is one (see
+      `SdmapJavaArchive.Conditional`): the link has `runs: possible`.
 
   In doubt a lambda counts as run: if the method returns it, if the control
   flow does not show where it goes (as in an array), or if the method goes
@@ -44,7 +47,7 @@ defmodule SdmapJar.Lambdas do
   """
 
   alias SdmapJar.Unread
-  alias SdmapJavaArchive.{Descriptor, Hierarchy, Holders, Later}
+  alias SdmapJavaArchive.{Conditional, Descriptor, Hierarchy, Holders, Later}
 
   @typedoc "The methods of the source, the methods that stand in for each, and the fields."
   @type t :: %{
@@ -89,13 +92,13 @@ defmodule SdmapJar.Lambdas do
 
   @doc """
   The control flow of a method with what the rules add to its nodes, and
-  the keys of the methods that only lambdas lead to: of those that the
-  method just keeps, and of those that never run. `lambdas` are the
+  the keys of the methods that only lambdas lead to: of those that never
+  run, that the method just keeps, and that may not run. `lambdas` are the
   lambdas of the method: the code of each and the interface method that it
   implements.
   """
   @spec flow(map() | nil, [{Hierarchy.ref(), Hierarchy.ref()}], t()) ::
-          {map() | nil, MapSet.t(String.t()), MapSet.t(String.t())}
+          {map() | nil, %{(:never | :kept | :possible) => MapSet.t(String.t())}}
   def flow(%{"nodes" => nodes} = flow, [_ | _] = lambdas, known) do
     signatures =
       for {code, {_class, name, descriptor}} <- lambdas,
@@ -120,10 +123,13 @@ defmodule SdmapJar.Lambdas do
       end
 
     [never, kept] = for r <- [0, 1], do: for({key, ^r} <- ranks, into: MapSet.new(), do: key)
-    {%{flow | "nodes" => nodes}, kept, never}
+
+    {%{flow | "nodes" => nodes},
+     %{never: never, kept: kept, possible: Conditional.methods(nodes)}}
   end
 
-  def flow(flow, _lambdas, _known), do: {flow, MapSet.new(), MapSet.new()}
+  def flow(flow, _lambdas, _known),
+    do: {flow, %{never: MapSet.new(), kept: MapSet.new(), possible: MapSet.new()}}
 
   # Of several nodes that name a method, the one that runs it most counts.
   defp rank(%{"kept" => true}, i, flow, ctx) do
@@ -415,8 +421,8 @@ defmodule SdmapJar.Lambdas do
       %{"kind" => "create"} ->
         true
 
-      %{"method" => "java.util.Optional" <> _ = key} = node ->
-        method_name(key) == "of" or (method_name(key) == "map" and filled?(node["on"], ctx))
+      %{"method" => "java.util.Optional" <> _ = key} ->
+        method_name(key) == "of"
 
       _ ->
         false

@@ -939,7 +939,7 @@ defmodule SdmapJar.Analyzer do
     overriding = Hierarchy.overrides(hierarchy)
     code = {resolved, method_calls, hierarchy, Lambdas.read(classes, hierarchy, overriding)}
 
-    {own_methods, gained, only_kept, never} =
+    {own_methods, gained, lambda_ranks} =
       own_methods(source, classes, code, class_elements, chains)
 
     inherited_methods =
@@ -961,7 +961,7 @@ defmodule SdmapJar.Analyzer do
           own = {class.name, method.name, method.descriptor},
           from = method_elements[own],
           {{target, attributes}, rank} <-
-            method_calls[own] |> ranked(Map.get(gained, own, []), only_kept[own], never[own]),
+            method_calls[own] |> ranked(Map.get(gained, own, []), lambda_ranks[own]),
           to = method_elements[target],
           to != nil,
           do: Link.new("calls", from.id, to.id, Map.put(attributes, "order", rank))
@@ -982,7 +982,7 @@ defmodule SdmapJar.Analyzer do
           from_element != nil and to_element != nil,
           do: Link.new(Atom.to_string(kind), from_element.id, to_element.id, via_attributes(via))
 
-    lambdas = lambda_links(classes, hierarchy, method_elements, overrides, never)
+    lambdas = lambda_links(classes, hierarchy, method_elements, overrides, lambda_ranks)
 
     references =
       for class <- classes,
@@ -1001,19 +1001,19 @@ defmodule SdmapJar.Analyzer do
 
   # The elements of the methods with code, their control flows resolved,
   # the calls that methods gain (see SdmapJar.Handed) beyond their own, and
-  # the lambdas that they only keep, and that never run (see
-  # SdmapJar.Lambdas).
+  # the lambdas that never run, that they only keep, and that may not run
+  # (see SdmapJar.Lambdas).
   defp own_methods(source, classes, code, class_elements, chains) do
     {resolved, method_calls, hierarchy, lambdas} = code
     kept = Kept.read(classes, hierarchy)
     concurrent = Concurrent.read(classes, hierarchy)
 
-    for class <- classes, method <- class.methods, reduce: {%{}, %{}, %{}, %{}} do
-      {elements, gained, only_kept, never} ->
+    for class <- classes, method <- class.methods, reduce: {%{}, %{}, %{}} do
+      {elements, gained, lambda_ranks} ->
         own = {class.name, method.name, method.descriptor}
         calls = for {{target, _dispatch?}, _rank} <- method_calls[own], do: target
 
-        {flow, only, dead} =
+        {flow, ranks} =
           method.control_flow
           |> resolve_flow(resolved, method_calls[own])
           |> Lambdas.flow(method.lambdas, lambdas)
@@ -1029,18 +1029,24 @@ defmodule SdmapJar.Analyzer do
 
         {Map.put(elements, own, element),
          if(new == [], do: gained, else: Map.put(gained, own, new)),
-         Map.put(only_kept, own, only), Map.put(never, own, dead)}
+         Map.put(lambda_ranks, own, ranks)}
     end
   end
 
   # The calls of a method with those it gains (see SdmapJar.Handed), each
   # before the call of its own that follows it in the code, with the
   # attributes of its link, without the lambdas that never run.
-  defp ranked(calls, gained, only_kept, never) do
+  defp ranked(calls, gained, lambdas) do
     own =
-      for {{target, dispatch?}, rank} <- calls, method_key(target) not in never do
-        handed = if method_key(target) in only_kept, do: %{"handed" => true}, else: %{}
-        {{rank, 1}, {target, Map.merge(handed, dispatch(dispatch?))}}
+      for {{target, dispatch?}, rank} <- calls, method_key(target) not in lambdas.never do
+        runs =
+          cond do
+            method_key(target) in lambdas.kept -> %{"handed" => true}
+            method_key(target) in lambdas.possible -> %{"runs" => "possible"}
+            true -> %{}
+          end
+
+        {{rank, 1}, {target, Map.merge(runs, dispatch(dispatch?))}}
       end
 
     new =
@@ -1151,14 +1157,14 @@ defmodule SdmapJar.Analyzer do
   # lambda or method reference calls to the interface method it
   # implements, where both are in the map (the interface method also as an
   # inherited one) and no overriding link joins them already.
-  defp lambda_links(classes, hierarchy, method_elements, overrides, never) do
+  defp lambda_links(classes, hierarchy, method_elements, overrides, ranks) do
     linked = MapSet.new(overrides, &{&1.from, &1.to})
 
     for class <- classes,
         method <- class.methods,
         {target, interface_method} <- method.lambdas,
         {:ok, from} <- [Hierarchy.resolve(hierarchy, target)],
-        method_key(from) not in never[{class.name, method.name, method.descriptor}],
+        method_key(from) not in ranks[{class.name, method.name, method.descriptor}].never,
         {:ok, to} <- [Hierarchy.resolve(hierarchy, interface_method)],
         from_element = method_elements[from],
         to_element = method_elements[to],

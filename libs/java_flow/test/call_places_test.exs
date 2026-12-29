@@ -7,7 +7,7 @@ defmodule SdmapJavaFlow.CallPlacesTest do
   # Not async: calls of `Enum` by other tests would count as well.
   use ExUnit.Case, async: false
 
-  alias SdmapJavaFlow.CallPlaces
+  alias SdmapJavaFlow.{CallPlaces, Texts}
   alias SdmapSdk.Element
 
   @load {"p.Repo", "load", "(I)V"}
@@ -72,5 +72,23 @@ defmodule SdmapJavaFlow.CallPlacesTest do
     end
 
     assert count.(200) < 2.2 * count.(100)
+  end
+
+  test "what may not run is found once for a method, however many places ask" do
+    count = fn n, lambda ->
+      each = "java.util.List#forEach(Ljava/util/function/Consumer;)V"
+      loop = %{"kind" => "call", "method" => each, "on" => %{"parameter" => 0}}
+      update = %{"kind" => "call", "method" => "db.Jdbc#update()V", "line" => 3}
+      first = [Map.merge(update, lambda), Map.put(loop, "from", [%{"node" => 0}])]
+      flow = %{"nodes" => first ++ List.duplicate(update, n), "edges" => []}
+      method = Element.new("function", "app", "a.B#c()V", attributes: %{"control_flow" => flow})
+
+      SdmapTest.CallCount.total([CallPlaces, SdmapJavaArchive.Conditional, Enum], fn ->
+        for i <- 0..n, do: Texts.put_places(%{}, [{3, i}], method)
+      end)
+    end
+
+    for lambda <- [%{}, %{"lambda" => true}],
+        do: assert(count.(400, lambda) <= 2.1 * count.(200, lambda))
   end
 end

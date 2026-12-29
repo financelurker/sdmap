@@ -257,15 +257,20 @@ defmodule SdmapJavaFlow.Texts do
   @doc """
   The attributes of a link that `method` has at these `places`
   (`SdmapSdk.Link.join_places/2`), with `runs: possible` if it may do it at none
-  of them (`SdmapReach.EveryWay.put_runs/3`).
+  of them (`SdmapReach.EveryWay.put_runs/3`), such as in a method reference
+  that may not run (`SdmapJavaArchive.Conditional`).
   """
   @spec put_places(map(), [place()], Element.t()) :: map()
   def put_places(attributes, places, method) do
-    found = Enum.map(places, &at/1)
+    possible = CallPlaces.conditional(method)
+    found = for place <- places, do: place |> at() |> possible(elem(place, 1) in possible)
     attributes |> Link.join_places(found) |> EveryWay.put_runs(found, method)
   end
 
-  defp at({line, node, :unsure}), do: Map.put(at({line, node}), "runs", "possible")
+  defp possible(attributes, true), do: Map.put(attributes, "runs", "possible")
+  defp possible(attributes, false), do: attributes
+
+  defp at({line, node, :unsure}), do: possible(at({line, node}), true)
   defp at(place), do: Link.put_places(%{}, [place])
 
   defp of_kind(ctx, calls, read) do

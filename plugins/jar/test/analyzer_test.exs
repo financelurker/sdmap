@@ -714,6 +714,46 @@ defmodule SdmapJar.AnalyzerTest do
            ]
   end
 
+  test "a lambda that may not run stays possible where another source has the code of a call" do
+    each = %{
+      "kind" => "call",
+      "method" => "java.util.List#forEach(Ljava/util/function/Consumer;)V",
+      "from" => [%{"node" => 0}]
+    }
+
+    methods = fn name, methods ->
+      methods = for m <- methods, do: %{name: m, descriptor: "()V", access: ["static"]}
+      class = %{name: name, kind: "class", access: [], interfaces: [], methods: methods}
+      Map.put(class, :super, "java.lang.Object")
+    end
+
+    join = fn nodes ->
+      flow = %{"control_flow" => %{"nodes" => nodes, "edges" => []}}
+      go = Element.new("function", "a", "a.A#go()V", attributes: flow)
+      own = Element.new("function", "a", "a.A#own()V", attributes: %{})
+      far = Element.new("function", "b", "b.B#far()V", attributes: %{})
+
+      sources = [
+        %{
+          id: "a",
+          classes: [methods.("a.A", ["go", "own"])],
+          open: %{"a.A#go()V" => [{{"b.B", "far", "()V"}, false, 1}]}
+        },
+        %{id: "b", classes: [methods.("b.B", ["far"])], open: %{}}
+      ]
+
+      links = [Link.new("calls", go.id, own.id, %{"order" => 0, "runs" => "possible"})]
+      {_elements, links} = SdmapJar.Across.join([go, own, far], links, sources)
+      for id <- [own.id, far.id], do: Enum.find(links, &(&1.to == id)).attributes
+    end
+
+    far = %{"kind" => "call", "method" => "b.B#far()V"}
+    own = %{"order" => 0, "runs" => "possible"}
+
+    assert join.([Map.put(far, "lambda", true), each]) == [own, %{own | "order" => 1}]
+    assert join.([Map.put(far, "lambda", true), each, far]) == [own, %{"order" => 1}]
+  end
+
   test "leaves out an inherited method that another source declares" do
     {:ok, alone} = Analyzer.analyze(inputs([@web]))
     {:ok, c} = Analyzer.analyze(inputs([@core, @web]))
@@ -1334,7 +1374,8 @@ defmodule SdmapJar.AnalyzerTest do
     end
 
     test "what the method shows not to run is only possible" do
-      assert later("given") == [true, false, true, true, true]
+      # The second `orElseGet` runs if the function of `map` gives null.
+      assert later("given") == [true, false, false, true, true]
       assert later("maybeGiven") == [false, false, false, false]
       assert later("ifFilled") == [true, false, false]
       assert later("byName") == [true, false, false]

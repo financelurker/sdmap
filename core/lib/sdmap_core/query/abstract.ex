@@ -525,12 +525,14 @@ defmodule SdmapCore.Query.Abstract do
 
   defp may(%{path: [first | path]} = use, may) do
     may? = %{method: nil, nodes: [], condition: may}
-    %{use | condition: combine(may, use.condition), path: [first, may? | path]}
+    # Said once, however many steps on the way may not run.
+    new = may && may -- List.wrap(use.condition)
+    %{use | condition: combine(new, use.condition), path: [first, may? | path]}
   end
 
   # When a step runs that what intercepts it may keep from running, or
-  # that intercepts another one only on a failure; `nil` if unknown. Data is
-  # also read or written by code that the map shows only at its caller.
+  # that intercepts another one only on a failure; `nil` if unknown. A called
+  # method, too, may not run what it gets, such as a lambda or a query.
   defp may(%Link{type: "intercepts", attributes: %{"phase" => "after_throwing"}}),
     do: ["if the call fails"]
 
@@ -539,10 +541,7 @@ defmodule SdmapCore.Query.Abstract do
 
   defp may(%Link{attributes: %{"choices" => _}}), do: {:texts, ["with some of its texts"]}
 
-  defp may(%Link{type: type}) when type in ~w(reads writes requests publishes reads_resource),
-    do: ["if intercepting or called code lets it run"]
-
-  defp may(%Link{}), do: ["if intercepting code lets it run"]
+  defp may(%Link{}), do: ["if intercepting or called code lets it run"]
 
   defp top_step({link, target, {place, async?, only}}, state, {method, code}, access) do
     {uses, internal, visited, known} = state
