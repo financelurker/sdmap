@@ -51,7 +51,7 @@ defmodule SdmapJavaIo.Cli do
 
   alias SdmapJavaArchive.Zip
   alias SdmapJavaIo.Analyzer
-  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
+  alias SdmapSdk.{Cli, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
   alias SdmapSpringConfig.Values
 
@@ -113,12 +113,7 @@ defmodule SdmapJavaIo.Cli do
           Enum.any?(classes, &commands?/1),
           do: contribution(artifact, classes, callees, by_id, application(artifact, input))
 
-    {:ok,
-     %Contribution{
-       elements: results |> Enum.flat_map(& &1.elements) |> Enum.uniq_by(& &1.id),
-       links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
-       diagnostics: Enum.flat_map(results, & &1.diagnostics)
-     }}
+    {:ok, Analyzer.merge(results)}
   end
 
   # The application's name (`spring.application.name`) from its
@@ -170,7 +165,7 @@ defmodule SdmapJavaIo.Cli do
       for {{program, words}, found} <- commands do
         options = found |> Enum.flat_map(& &1.options) |> Enum.uniq() |> Enum.sort()
         exposes = found |> Enum.flat_map(& &1.exposes) |> Enum.uniq() |> Enum.sort()
-        {operation(artifact, namespace, program, words, options), options, exposes}
+        {Cli.operation(artifact, namespace, program, words, options), options, exposes}
       end
 
     arguments =
@@ -501,21 +496,6 @@ defmodule SdmapJavaIo.Cli do
   end
 
   ## Elements
-
-  defp operation(artifact, namespace, program, words, options) do
-    address = Enum.join([program | words], " ")
-
-    Element.new("operation", artifact.source, Contract.key("cli", namespace, address),
-      name: address,
-      parent: artifact.id,
-      layers: ["cli"],
-      attributes: %{
-        "contract" => Contract.attribute("call", "cli", namespace, address),
-        "shown_in" => "CLI",
-        "cli" => %{"program" => program, "command" => words, "options" => options}
-      }
-    )
-  end
 
   defp argument(artifact, namespace, name) do
     Element.new("config_source", artifact.source, Contract.key("argument", namespace, name),

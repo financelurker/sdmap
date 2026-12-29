@@ -135,12 +135,18 @@ defmodule SdmapJavaIo.Analyzer do
             |> Enum.sort_by(& &1.id),
           do: analyze_artifact(artifact, input, by_id, callers)
 
-    {:ok,
-     %Contribution{
-       elements: results |> Enum.flat_map(& &1.elements) |> Enum.uniq_by(& &1.id),
-       links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
-       diagnostics: Enum.flat_map(results, & &1.diagnostics)
-     }}
+    {:ok, merge(results)}
+  end
+
+  @doc "One contribution of those of several artifacts, each element and link once."
+  @spec merge([%{elements: [Element.t()], links: [Link.t()], diagnostics: [Diagnostic.t()]}]) ::
+          Contribution.t()
+  def merge(results) do
+    %Contribution{
+      elements: results |> Enum.flat_map(& &1.elements) |> Enum.uniq_by(& &1.id),
+      links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
+      diagnostics: Enum.flat_map(results, & &1.diagnostics)
+    }
   end
 
   ## Which methods

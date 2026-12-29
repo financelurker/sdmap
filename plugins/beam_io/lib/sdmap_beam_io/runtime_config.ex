@@ -99,7 +99,9 @@ defmodule SdmapBeamIo.RuntimeConfig do
     |> Enum.sort_by(& &1.path)
   end
 
-  defp merge_envs(envs) do
+  @doc "Reads of environment variables with each name once, sorted by it."
+  @spec merge_envs([env()]) :: [env()]
+  def merge_envs(envs) do
     envs
     |> Enum.group_by(& &1.name)
     |> Enum.map(fn {name, reads} ->

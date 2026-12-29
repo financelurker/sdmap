@@ -23,6 +23,8 @@ defmodule SdmapSql do
   identifiers (`"x"`, `` `x` ``, `[x]`) are handled.
   """
 
+  import SdmapSql.Tokens
+
   @typedoc "A table found in a schema file."
   @type table :: %{
           name: String.t(),
@@ -244,7 +246,7 @@ defmodule SdmapSql do
   defp create_routine(tokens) do
     with {:ok, kind, rest} <- routine_keyword(tokens),
          {:ok, path, [{:punct, ?(} | rest]} <- qualified_name(rest, []),
-         {:ok, _params} <- parenthesized(rest, 0, []) do
+         {:ok, _params} <- parenthesized(rest) do
       body = for {:string, text} <- rest, do: text
       found = Enum.map(body, &uses/1)
       {schema, name} = split_path(path)
@@ -337,12 +339,6 @@ defmodule SdmapSql do
         []
     end
   end
-
-  defp skip_words([{:word, w} | rest] = tokens, words) do
-    if String.upcase(w) in words, do: skip_words(rest, words), else: tokens
-  end
-
-  defp skip_words(tokens, _words), do: tokens
 
   ## Drops
 
@@ -494,7 +490,7 @@ defmodule SdmapSql do
          {:ok, rest} <- table_keyword(rest),
          rest = skip_if_not_exists(rest),
          {:ok, path, [{:punct, ?(} | rest]} <- qualified_name(rest, []),
-         {:ok, body} <- parenthesized(rest, 0, []) do
+         {:ok, body} <- parenthesized(rest) do
       [table(path, split_top_level(body))]
     else
       _ -> []
@@ -534,18 +530,6 @@ defmodule SdmapSql do
   end
 
   def qualified_name(_tokens, _acc), do: :error
-
-  # The tokens up to the parenthesis that closes the one already read.
-  defp parenthesized([], _depth, _acc), do: :error
-  defp parenthesized([{:punct, ?)} | _], 0, acc), do: {:ok, Enum.reverse(acc)}
-
-  defp parenthesized([{:punct, ?)} = t | rest], depth, acc),
-    do: parenthesized(rest, depth - 1, [t | acc])
-
-  defp parenthesized([{:punct, ?(} = t | rest], depth, acc),
-    do: parenthesized(rest, depth + 1, [t | acc])
-
-  defp parenthesized([t | rest], depth, acc), do: parenthesized(rest, depth, [t | acc])
 
   defp split_top_level(tokens) do
     {parts, current, _depth} =
