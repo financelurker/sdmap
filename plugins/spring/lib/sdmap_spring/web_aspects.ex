@@ -898,7 +898,7 @@ defmodule SdmapSpring.WebAspects do
             [] -> nil
           end
 
-        %{"error_handling" => compact(%{"exceptions" => exceptions, "status" => status})}
+        %{"error_handling" => Java.settings(%{"exceptions" => exceptions, "status" => status})}
 
       [] ->
         nil
@@ -1308,12 +1308,6 @@ defmodule SdmapSpring.WebAspects do
     case Java.values(a, name) do
       [%{"constant" => c} | _] when is_binary(c) -> c
       _ -> nil
-    end
-  end
-
-  defp compact(map) do
-    for {k, v} <- map, v != nil, v != [], into: %{} do
-      {k, if(is_list(v), do: v |> Enum.uniq() |> Enum.sort(), else: v)}
     end
   end
 

@@ -316,7 +316,11 @@ defmodule SdmapJavaArchive.Paths do
       next,
       fn f ->
         {args, f} = pop_n(f, arity(descriptor))
-        push(f, %{type: "java.lang.String", text: concat(recipe, constants, args)})
+
+        push(f, %{
+          type: "java.lang.String",
+          text: Addresses.concat_recipe(recipe, constants, Enum.map(args, &text_of/1))
+        })
       end,
       acc
     )
@@ -582,29 +586,10 @@ defmodule SdmapJavaArchive.Paths do
       else: %{type: type}
   end
 
-  defp concat(recipe, constants, args) do
-    texts = Enum.map(args, &text_of/1)
-
-    {parts, _, _} =
-      recipe
-      |> String.codepoints()
-      |> Enum.reduce({[], texts, constants}, fn
-        "\u0001", {acc, [a | as], cs} -> {Addresses.join(acc, a), as, cs}
-        "\u0002", {acc, as, [c | cs]} -> {Addresses.join(acc, constant_text(c)), as, cs}
-        char, {acc, as, cs} -> {Addresses.join(acc, [{:text, char}]), as, cs}
-      end)
-
-    parts
-  end
-
   defp text_of(%{text: text}), do: text
 
   defp text_of(%{parameter: i, type: "java.lang.String"}), do: [{:parameter, i}]
   defp text_of(_value), do: [:unknown]
-
-  defp constant_text(text) when is_binary(text), do: [{:text, text}]
-  defp constant_text(n) when is_integer(n), do: [{:text, Integer.to_string(n)}]
-  defp constant_text(_other), do: [:unknown]
 
   # A value as reported: what is known of it, with the object it refers
   # to (one level: objects in its arguments are their types).

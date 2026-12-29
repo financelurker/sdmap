@@ -21,7 +21,19 @@ defmodule SdmapCore.Query do
   example); the candidates are returned.
   """
 
-  alias SdmapCore.Query.{Abstract, Aspects, Chain, Impact, Index, Information, Scan, Steps, Ways}
+  alias SdmapCore.Query.{
+    Abstract,
+    Aspects,
+    Chain,
+    Impact,
+    Index,
+    Information,
+    Scan,
+    Steps,
+    Walk,
+    Ways
+  }
+
   alias SdmapReach, as: Reach
   alias SdmapSdk.{Element, Link}
 
@@ -213,20 +225,8 @@ defmodule SdmapCore.Query do
 
   def links(%Index{} = index, _links, ref, opts) do
     with {:ok, start} <- resolve(index, ref) do
-      directions = directions(Keyword.get(opts, :direction, :out))
-      step = &links_of(index, &1, &2, opts[:types])
-
       hops =
-        walk(
-          [start],
-          1,
-          Keyword.get(opts, :depth, 1),
-          directions,
-          step,
-          index,
-          %{start.id => true},
-          []
-        )
+        Walk.hops(start, opts, &links_of(index, &1, &2, opts[:types]), &Index.element(index, &1))
 
       {:ok, start, page(hops, Keyword.get(opts, :limit, 50))}
     end
@@ -234,36 +234,6 @@ defmodule SdmapCore.Query do
 
   defp links_of(index, direction, id, types),
     do: for(l <- Index.links(index, direction, id), types in [nil, []] or l.type in types, do: l)
-
-  defp directions(:both), do: [:in, :out]
-  defp directions(direction), do: [direction]
-
-  defp walk([], _depth, _max, _dirs, _step, _index, _seen, acc), do: acc
-
-  defp walk(_frontier, depth, max, _dirs, _step, _index, _seen, acc) when depth > max,
-    do: acc
-
-  defp walk(frontier, depth, max, dirs, step, index, seen, acc) do
-    candidates =
-      for via <- frontier,
-          dir <- dirs,
-          link <- step.(dir, via.id),
-          other = Index.element(index, if(dir == :out, do: link.to, else: link.from)),
-          other != nil,
-          do: %{depth: depth, direction: dir, link: link, via: via, element: other}
-
-    {hops, seen} =
-      candidates
-      |> Enum.sort_by(&{&1.direction, &1.link.type, &1.element.key, &1.element.id, &1.via.id})
-      |> Enum.reduce({[], seen}, fn hop, {hops, seen} ->
-        if Map.has_key?(seen, hop.element.id),
-          do: {hops, seen},
-          else: {[hop | hops], Map.put(seen, hop.element.id, true)}
-      end)
-
-    hops = Enum.reverse(hops)
-    walk(Enum.map(hops, & &1.element), depth + 1, max, dirs, step, index, seen, acc ++ hops)
-  end
 
   @typedoc """
   One step of `chain/4`: how deep, the link followed (a `calls` link or a

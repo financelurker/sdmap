@@ -127,13 +127,9 @@ defmodule SdmapFlyway.Analyzer do
 
   @impl true
   def analyze(input) do
-    {locations, limit_options} = Map.pop(input.options, "locations", @default_locations)
+    locations = Map.get(input.options, "locations", @default_locations)
 
-    limits =
-      Map.merge(
-        Zip.default_limits(),
-        Map.new(limit_options, fn {k, v} -> {String.to_existing_atom(k), v} end)
-      )
+    limits = Zip.limits(input.options)
 
     folders = locations |> Enum.map(&(location(&1) <> "/")) |> Enum.uniq() |> Enum.sort()
 

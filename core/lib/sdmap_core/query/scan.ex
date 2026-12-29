@@ -10,7 +10,7 @@ defmodule SdmapCore.Query.Scan do
   checks it.
   """
 
-  alias SdmapCore.Query.{Abstract, Aspects, Chain, Dispatched, Index, Steps}
+  alias SdmapCore.Query.{Abstract, Aspects, Chain, Dispatched, Index, Steps, Walk}
   alias SdmapReach, as: Reach
   alias SdmapReach.CallTargets
   alias SdmapSdk.{Element, Link}
@@ -197,53 +197,13 @@ defmodule SdmapCore.Query.Scan do
       by_id = Map.new(elements, &{&1.id, &1})
       {links, _reaches} = Dispatched.split(links)
       links = Enum.filter(links, &(opts[:types] in [nil, []] or &1.type in opts[:types]))
-      directions = directions(Keyword.get(opts, :direction, :out))
       out = Enum.group_by(links, & &1.from)
       inc = Enum.group_by(links, & &1.to)
       index = %{out: out, in: inc}
-
-      hops =
-        walk(
-          [start],
-          1,
-          Keyword.get(opts, :depth, 1),
-          directions,
-          index,
-          by_id,
-          %{start.id => true},
-          []
-        )
+      hops = Walk.hops(start, opts, &Map.get(index[&1], &2, []), &by_id[&1])
 
       {:ok, start, page(hops, Keyword.get(opts, :limit, 50))}
     end
-  end
-
-  defp directions(:both), do: [:in, :out]
-  defp directions(direction), do: [direction]
-
-  defp walk([], _depth, _max, _dirs, _index, _by_id, _seen, acc), do: acc
-  defp walk(_frontier, depth, max, _dirs, _index, _by_id, _seen, acc) when depth > max, do: acc
-
-  defp walk(frontier, depth, max, dirs, index, by_id, seen, acc) do
-    candidates =
-      for via <- frontier,
-          dir <- dirs,
-          link <- Map.get(index[dir], via.id, []),
-          other = by_id[if(dir == :out, do: link.to, else: link.from)],
-          other != nil,
-          do: %{depth: depth, direction: dir, link: link, via: via, element: other}
-
-    {hops, seen} =
-      candidates
-      |> Enum.sort_by(&{&1.direction, &1.link.type, &1.element.key, &1.element.id, &1.via.id})
-      |> Enum.reduce({[], seen}, fn hop, {hops, seen} ->
-        if Map.has_key?(seen, hop.element.id),
-          do: {hops, seen},
-          else: {[hop | hops], Map.put(seen, hop.element.id, true)}
-      end)
-
-    hops = Enum.reverse(hops)
-    walk(Enum.map(hops, & &1.element), depth + 1, max, dirs, index, by_id, seen, acc ++ hops)
   end
 
   @typedoc """

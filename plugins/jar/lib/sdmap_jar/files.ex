@@ -38,7 +38,7 @@ defmodule SdmapJar.Files do
 
   def resources(bytes, entries, prefix, artifact, loc) do
     found =
-      for e <- entries, key = key(e.name, prefix), key != nil do
+      for e <- entries, key = Zip.file_path(e.name, prefix), key != nil do
         case Zip.read(bytes, e) do
           {:ok, content} ->
             {:ok, resource(artifact, key, e.name, content)}
@@ -54,44 +54,6 @@ defmodule SdmapJar.Files do
       end
 
     {for({:ok, r} <- found, do: r), for({:error, d} <- found, do: d)}
-  end
-
-  @doc """
-  The key of a file of the archive by its entry `name`, given the prefix of
-  the classpath root, or `nil` if it is none of the artifact's own files.
-
-      iex> SdmapJar.Files.key("BOOT-INF/classes/templates/a.html", "BOOT-INF/classes/")
-      "templates/a.html"
-      iex> SdmapJar.Files.key("BOOT-INF/classes/io/A.class", "BOOT-INF/classes/")
-      nil
-      iex> SdmapJar.Files.key("static/index.html", "WEB-INF/classes/")
-      "/static/index.html"
-      iex> SdmapJar.Files.key("WEB-INF/lib/a.jar", "WEB-INF/classes/")
-      nil
-      iex> SdmapJar.Files.key("META-INF/MANIFEST.MF", "")
-      nil
-  """
-  @spec key(String.t(), String.t()) :: String.t() | nil
-  def key(name, prefix) do
-    path = String.replace_prefix(name, prefix, "")
-
-    cond do
-      String.starts_with?(name, prefix) and own_file?(path, prefix) -> path
-      prefix == "WEB-INF/classes/" and web_file?(name) -> "/" <> name
-      true -> nil
-    end
-  end
-
-  defp web_file?(name) do
-    not String.starts_with?(name, ["WEB-INF/classes/", "WEB-INF/lib/", "META-INF/"]) and
-      not String.ends_with?(name, ".class")
-  end
-
-  defp own_file?(path, prefix) do
-    not String.ends_with?(path, ".class") and
-      not String.starts_with?(path, "META-INF/maven/") and
-      path != "META-INF/MANIFEST.MF" and
-      (prefix != "" or not String.starts_with?(path, ["BOOT-INF/", "WEB-INF/"]))
   end
 
   defp resource(artifact, key, name, content) do

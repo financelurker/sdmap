@@ -222,11 +222,7 @@ defmodule SdmapGrpcJava.Analyzer do
 
   @impl true
   def analyze(input) do
-    limits =
-      Map.merge(
-        Zip.default_limits(),
-        Map.new(input.options, fn {k, v} -> {String.to_existing_atom(k), v} end)
-      )
+    limits = Zip.limits(input.options)
 
     artifacts = for e <- input.elements, e.type == "artifact", into: %{}, do: {e.source, e}
 
