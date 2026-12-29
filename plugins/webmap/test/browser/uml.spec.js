@@ -3147,6 +3147,83 @@ test.describe("across-shop", () => {
     expect(errors).toEqual([]);
   });
 
+  // The sequence goes on as the activity does: a request that either stock
+  // map may answer is an alt with a ref into each, a message that the ship
+  // and a stock map both get a par whose order is not fixed; zoomed in, a
+  // ref draws the flow of the other map from that map's files.
+  test("follows a sequence into the flows of other maps", async ({ page }) => {
+    const errors = await open(page, "across-shop");
+    await page.selectOption("#uml-flow-mode", "sequence");
+    expect(await flyTo(page, await numberOf(page, "Checkout", "component"))).toBe(true);
+    const box = "#uml g.behaviour:has(> text.behaviour:text-is(\"checkout()\"))";
+    await zoomUntil(page, box, box + " text.flow-alt-text", 4);
+    const said = async (s) => (await texts(page, box + " " + s)).join(" | ");
+    for (let i = 0; i < 6 && !(await said("text.flow-alt-text")).includes("one of"); i++) await zoomIn(page, 2);
+    expect(await said("text.flow-alt-text")).toContain("alt http GET /items/{id} → one of");
+    expect(await said("text.flow-alt-text")).toContain("par each of, order not fixed [map across-ship]");
+    expect(await said("text.flow-alt-guard")).toContain("[map across-stock-a] | [map across-stock-b]");
+    const refs = await said("text.flow-ref-text");
+    for (const r of ["across-stock-a: StockApi.handle()", "across-stock-b: StoreApi.handle()", "across-ship: Dispatch.handle()"]) expect(refs).toContain(r);
+    expect(await said("text.flow-head-text")).toContain("map across-stock-a");
+    await shot(page, "across-shop", "sequence");
+    await expectClean(page, "sequence across maps");
+
+    // Zoomed into the ref, the other map's flow stands inside it, right of
+    // its name.
+    const into = box + " g.flow g.flow g.flow text.flow-head-text";
+    const inside = () => page.evaluate(() => {
+      const t = [...document.querySelectorAll("#uml text.flow-ref-text")].find((e) => e.textContent === "across-stock-a: StockApi.handle()");
+      let r = t;
+      while (r && !(r.tagName === "rect" && r.classList.contains("flow-ref"))) r = r.previousElementSibling;
+      const b = r.getBoundingClientRect(), stage = document.getElementById("uml-stage").getBoundingClientRect();
+      const c = SDMAP_UML.stats().camera, w = b.width / 3 / c.k, h = b.height / c.k;
+      const x = c.x + (b.right - stage.left) / c.k - w, y = c.y + (b.top - stage.top) / c.k;
+      const k = Math.min(stage.width / w, stage.height / h) * 0.9;
+      SDMAP_UML.zoomTo(x + w / 2 - stage.width / 2 / k, y + h / 2 - stage.height / 2 / k, k);
+    });
+    for (let i = 0; i < 4 && (await page.locator(into).count()) === 0; i++) { await inside(); await settle(page); }
+    expect(await texts(page, into)).toContain("StockApi");
+    await shot(page, "across-shop", "sequence-stock-a");
+    await expectClean(page, "sequence of another map");
+
+    // Once that flow fills the screen, the camera is in it, as in a node of
+    // an activity, and the title names the way there.
+    for (let i = 0; i < 4 && !(await page.locator("#title").textContent()).includes("›"); i++) await zoomIn(page, 2);
+    await expect(page.locator("#title")).toHaveText("across-shop › item() › across-stock-a › StockApi.handle()");
+    expect(page.url()).toMatch(/[#&]in=/);
+    await shot(page, "across-shop", "sequence-room");
+    const link = page.url();
+
+    // A click on the call of the store's method selects that method of the
+    // other map, with a link to its page.
+    const at = await page.evaluate(() => {
+      const s = document.getElementById("uml-stage").getBoundingClientRect();
+      const t = [...document.querySelectorAll("#uml-deep text.flow-text")].find((e) => {
+        const r = e.getBoundingClientRect();
+        return e.textContent === "load()" && r.left > s.left && r.right < s.right && r.top > s.top && r.bottom < s.bottom;
+      });
+      const r = t.getBoundingClientRect();
+      return [r.x + r.width / 2, r.y + r.height / 2];
+    });
+    await page.mouse.click(at[0], at[1]);
+    await settle(page);
+    await expect(page.locator("#uml-panel h2")).toHaveText("load()");
+    await expect(page.locator("#uml-panel .type")).toContainText("map across-stock-a");
+    expect(await page.locator("#uml-panel a.other-map").getAttribute("href")).toMatch(/^\.\.\/across-stock-a\/uml\/\.\.\/index\.html#number=[0-9]+$/);
+    // A click on nothing drawn picks the method whose flow fills the screen.
+    const st = await page.locator("#uml-stage").boundingBox();
+    await page.mouse.click(st.x + st.width - 20, st.y + st.height - 20);
+    await settle(page);
+    await expect(page.locator("#uml-panel .type")).toContainText("map across-stock-a");
+
+    // The link of the room leads there again.
+    await page.goto("about:blank");
+    await page.goto(link);
+    await page.waitForFunction(() => window.SDMAP_UML && SDMAP_UML.stats().frame > 0);
+    await expect(page.locator("#title")).toHaveText("across-shop › item() › across-stock-a › StockApi.handle()", { timeout: 20000 });
+    expect(errors).toEqual([]);
+  });
+
   test("names, at a contract, where it goes on in other maps and where it comes from", async ({ page }) => {
     const errors = await open(page, "across-stock-a");
     const n = await numberOf(page, "GET /items/{id}", "operation");

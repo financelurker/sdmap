@@ -102,7 +102,9 @@ its tables with their columns, types and primary keys.
   bean and the beans it calls as lifelines; a call of another bean's
   method, or of one of the bean's own behaviours, as a `ref` frame with
   that method's flow drawn small inside, to zoom into (while it is too
-  small to draw, the frame says how many steps it has), and the tables, calls
+  small to draw, the frame says how many steps it has; so on inside it, as
+  deep as one zooms: once a frame's flow fills the screen, the camera enters
+  it as it enters a node of an activity, and the link keeps it), and the tables, calls
   and messages that it leads to beside it, as in the activity; the bean's private
   helpers followed into; getters and setters as marks of the state they
   read (◇) or write (◆), on the lifeline of their bean, or of the bean
@@ -268,6 +270,14 @@ its tables with their columns, types and primary keys.
   opens that map's web map at it. The panel of a contract lists where it
   goes on in other maps and where it comes from, each with such a link. Each map's files stay its own: the
   page loads the other map's files from its folder.
+  The sequence diagram goes on the same way: a request or message that
+  another map takes is an arrow to a lifeline `map payments` and a `ref`
+  frame `payments: Api.pay(…)` with that map's flow drawn small inside,
+  made from that map's files once the frame is big enough to show it, and
+  from there into the next map. A request that several maps offer is an
+  `alt` with a `ref` per map (`→ one of`), a message that several hear a
+  `par` with a part per map (`each of, order not fixed`). A frame whose
+  flow is one the diagram is in already says `↻ already above`.
 - **Dispatched calls:** a call of an interface method, or of one that
   other methods override, is a decision with a branch per implementation
   in the map, named by its class. A lambda or method reference that

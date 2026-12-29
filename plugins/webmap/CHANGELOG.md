@@ -64,6 +64,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The sequence diagram follows a request or message that leaves the map into
+  the maps that take it, as the activity does: a `ref` frame per map with that
+  map's flow inside, an `alt` where one of several maps answers, a `par` where
+  each of several gets a message, in no fixed order. The calls of the web map
+  name the contracts of a request that nothing in the map handles.
+- A `ref` frame of a sequence diagram opens as deep as one zooms: once its flow
+  fills the screen, the camera enters it as it enters a node of an activity, and
+  the link (`in=`) keeps it. Before, frames inside frames showed only three deep.
 - Diagrams, lists and the panel mark a table that only SQL in the code names and nothing in the map defines:
   `invoice (known only from SQL)`.
 - The panel of a contract lists where it goes on in the user's other maps

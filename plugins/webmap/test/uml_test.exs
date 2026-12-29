@@ -1076,6 +1076,21 @@ defmodule SdmapWebmap.UmlTest do
     assert y_number == number.(y)
     assert sent =~ "Shipped"
 
+    # Without a handler in the map, the request names its contracts and
+    # whether it sends a message, by which the page finds where it goes on
+    # in other maps; the event sends one.
+    {_files, elements} =
+      built.([sends | Enum.reject(links, &(&1.type == "exposes"))])
+
+    assert [
+             ["request", "grpc Pricing/GetQuote (Basket)", "Quote", [], nil, [contract_n], false],
+             [_, _],
+             ["request", _, "", [], nil, [event_n], true]
+           ] = elements["#{number.(run)}"]["calls"]
+
+    assert contract_n == number.(contract)
+    assert event_n == number.(event)
+
     # A listener that may not receive the message is marked.
     listens = Link.new("listens", handler.id, contract.id, %{"heuristic" => true})
 

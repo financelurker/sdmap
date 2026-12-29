@@ -1085,7 +1085,8 @@ defmodule SdmapWebmap.Uml do
   # "(heuristic)" for links found by a heuristic), the messages it
   # receives, [the shown methods that handle it, each as a call], and
   # where one of them may not get it, which (`true`), unless the message
-  # says so]. A
+  # says so; with no handler, `nil`, the numbers of its contracts and
+  # whether it sends a message (`true`) instead]. A
   # getter or setter of a class that no component represents (such as a
   # message) stays on the caller's lifeline.
   #
@@ -1440,7 +1441,7 @@ defmodule SdmapWebmap.Uml do
           if(heuristic?, do: " (heuristic)", else: ""),
         received |> Enum.uniq() |> Enum.join(", "),
         handlers
-      ] ++ if(true in possible and not heuristic?, do: [possible], else: [])
+      ] ++ request_tail(handlers, possible, heuristic?, contracts, env.numbers)
     ]
   end
 
@@ -1455,6 +1456,20 @@ defmodule SdmapWebmap.Uml do
     class = class_number(env.by_id[to], env.numbers) || env.numbers[to]
     [with_bean([env.numbers[to], class], class, beans)]
   end
+
+  # Where one of the handlers may not get the request; with none in the map,
+  # the numbers of its contracts and whether it sends a message, by which the
+  # page finds where it goes on in other maps (`uml/across.json`).
+  defp request_tail([], _possible, _heuristic?, contracts, numbers) do
+    [
+      nil,
+      contracts |> Enum.map(&numbers[&1.id]) |> Enum.reject(&is_nil/1) |> Enum.sort(),
+      Enum.any?(contracts, &(&1.type == "channel"))
+    ]
+  end
+
+  defp request_tail(_handlers, possible, heuristic?, _contracts, _numbers),
+    do: if(true in possible and not heuristic?, do: [possible], else: [])
 
   # An alt of `rows`, each a target with what runs there; with none, that is
   # what the called method has, with its number. `labels` holds the guards, if

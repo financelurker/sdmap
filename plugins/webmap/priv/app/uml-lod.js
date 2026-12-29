@@ -72,10 +72,10 @@
     // lines lie GAP px apart.
     event: { track: 10, gap: 7 },
     // Flows (sequences and activities): drawn once their area is AREA px
-    // wide and a step ROW px high; refs inside refs only REF_DEPTH deep.
+    // wide and a step ROW px high.
     // A node of an activity opens once its area is AREA px wide and its
     // tag (TAG of its text's size) is readable.
-    flow: { area: 60, row: 8, refDepth: 3, tag: 0.4 },
+    flow: { area: 60, row: 8, tag: 0.4 },
     // Data structures: their text reads, and turns to bars, as all text
     // does; a frame under a message is loaded and drawn from FRAME px wide,
     // and a structure only if at least MIN px; its classes show from SHOW
