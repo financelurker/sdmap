@@ -118,6 +118,61 @@ defmodule SdmapJavaFlow.Classes do
     end
   end
 
+  # Types whose values are a sequence of their one type argument, and
+  # types that hold one value of it, now or later.
+  @sequences ~w(java.lang.Iterable java.util.Collection java.util.List java.util.Set
+                java.util.SortedSet java.util.stream.Stream reactor.core.publisher.Flux)
+  @holders ~w(java.util.Optional java.util.concurrent.Callable
+              java.util.concurrent.CompletableFuture java.util.concurrent.CompletionStage
+              java.util.concurrent.Future reactor.core.publisher.Mono)
+
+  @doc """
+  What a value of a type as written in the map holds: the class, and
+  whether it is a sequence of them. Arrays, the collections and streams
+  of the Java platform and Reactor's `Flux` are sequences of their
+  element; `Optional`, futures, `Callable`, Reactor's `Mono` and the
+  `holders` the caller names (such as a framework's response wrapper)
+  stand for what they hold, their last type argument (the value of a
+  record with a key and a value). A wildcard bound counts as its bound;
+  anything else is the type itself.
+
+      iex> SdmapJavaFlow.Classes.content("reactor.core.publisher.Mono<java.util.List<com.x.Order>>")
+      {"com.x.Order", true}
+
+      iex> SdmapJavaFlow.Classes.content("org.x.Reply<com.x.Order>", ["org.x.Reply"])
+      {"com.x.Order", false}
+
+      iex> SdmapJavaFlow.Classes.content("org.x.Record<java.lang.String, com.x.Order>", ["org.x.Record"])
+      {"com.x.Order", false}
+
+      iex> SdmapJavaFlow.Classes.content("com.x.Order[]")
+      {"com.x.Order", true}
+  """
+  @spec content(String.t(), [String.t()]) :: {String.t(), boolean()}
+  def content(type, holders \\ []) do
+    type = type |> String.trim() |> String.replace_prefix("? extends ", "")
+
+    if String.ends_with?(type, "[]") do
+      {class, _many} = content(String.slice(type, 0..-3//1), holders)
+      {class, true}
+    else
+      type |> type_arguments() |> held(holders)
+    end
+  end
+
+  defp held({raw, [arg]}, holders) when raw in @sequences do
+    {class, _many} = content(arg, holders)
+    {class, true}
+  end
+
+  defp held({raw, [_ | _] = args}, holders) do
+    if raw in @holders or raw in holders,
+      do: content(List.last(args), holders),
+      else: {raw, false}
+  end
+
+  defp held({raw, _args}, _holders), do: {raw, false}
+
   defp split_arguments(text) do
     {parts, current, _depth} =
       text

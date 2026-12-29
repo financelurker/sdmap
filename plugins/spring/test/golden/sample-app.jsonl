@@ -31,6 +31,7 @@
 {"attributes":{},"from":"9b63fdf80be91cfffeb431bae581789d79595b342c332350d3cdda8619342de6","to":"d7b74752475dd26814986717ef01c6c50e0c45eb4a4d86cded00d1f2470d254a","type":"represents"}
 {"attributes":{},"from":"d0d8a6b07497650264159f64e971e82777c85c3e071d987e11de7cbbbd4197c2","to":"2b62edf66d0ca8db54508d9b254007b8428c241e659a02acae40a999d897f92c","type":"represents"}
 {"attributes":{},"from":"d30b3a5c28447b3f027aead13f2773b289c4177c4ff7c73db7a8dd5039e74f65","to":"f2acfc236663bf335c78314b79924d864644a3d193adad5a829591edd8902704","type":"reads_config"}
+{"attributes":{"many":true,"role":"response"},"from":"d3cd933076972f37001b646c9a1ba5e1e3e2769ba53006a28b7e6e99e9baaa85","to":"3eec320e08a476c05a6dcc39e98b6126f24919b265849c8d2849f88b76f171a2","type":"carries"}
 {"attributes":{"points":[{"beans":["io.sdmap.sample.owner.OwnerService"],"field":"service"}]},"from":"d7b74752475dd26814986717ef01c6c50e0c45eb4a4d86cded00d1f2470d254a","to":"2c0cd40d2c942a979496da9203031e8c64ffeb1c1aa9392cef056e1a0c45854c","type":"injects"}
 {"attributes":{},"from":"dcc3149e66aa71ba55839c50aa233b662764c5cdaa7dddd60b3311cfdab76003","to":"d30b3a5c28447b3f027aead13f2773b289c4177c4ff7c73db7a8dd5039e74f65","type":"represents"}
 {"attributes":{},"from":"f4356fabf1ed5d8e757014d3451782a7ba9b10a6b7ec45ef213282ee3ae8f767","to":"6b2975a3ca65cbf309373f0eb25462b51642f5bebddabf44c8ae19fce319316e","type":"represents"}

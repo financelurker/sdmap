@@ -51,10 +51,13 @@ defmodule SdmapSpec.Rules do
       sorted, each once.
     * The `beans` of an `exposes`, `listens` or `handles` link, if given,
       are sorted, each once.
-    * A `carries` link leads from an `operation` to a `data_type`, with a
-      `role`, from a `dataset` to a `data_type`, without attributes, or
-      from an `interaction` to a `unit` or `data_type`, with `input` or
-      `output` (sorted field paths) and no `role`.
+    * A `carries` link leads from an `operation` to a `unit` or
+      `data_type`, with the `role` `request`, `response` or `both` (`many`
+      may then name the side that is a sequence), from a
+      `channel` to a `unit` or `data_type`, with the `role` `message`, from
+      a `dataset` to a `data_type`, without attributes, or from an
+      `interaction` to a `unit` or `data_type`, with `input` or `output`
+      (sorted field paths) and no `role`.
     * A `matches` link leads from a contract to a contract with a greater
       id, of the same technology and namespace, and of the same concept or
       one `data` and one `trigger`; the two do not have the same contract

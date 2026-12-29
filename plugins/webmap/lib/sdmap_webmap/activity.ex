@@ -779,20 +779,33 @@ defmodule SdmapWebmap.Activity do
 
   # The messages each contract carries, as effects with the contract's
   # technology: for each element id, those of its `carries` links, sorted.
+  # Classes that an operation or channel carries (an HTTP body, a Kafka
+  # message) are not drawn yet: the diagrams of `SdmapUml` do not show them
+  # either, and an effect does not say that it is a list of them.
   defp carried(links, by_id) do
     links
     |> Enum.filter(&(&1.type == "carries" and Map.has_key?(by_id, &1.to)))
-    |> Enum.group_by(& &1.from, fn l ->
+    |> Enum.reject(&class_of_contract?(&1, by_id))
+    |> Enum.flat_map(fn l ->
       tech = by_id |> Map.get(l.from) |> technology()
       message = by_id[l.to]
       data = if message.type == "data_type", do: message.key
-      {message.name, tech, "message", message_direction(l.attributes), data, message.id}
+
+      for direction <- directions(l.attributes),
+          do: {l.from, {message.name, tech, "message", direction, data, message.id}}
     end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {id, list} -> {id, list |> Enum.uniq() |> Enum.sort()} end)
   end
 
-  defp message_direction(%{"role" => "response"}), do: "in"
-  defp message_direction(_attributes), do: "out"
+  defp class_of_contract?(link, by_id) do
+    match?(%{type: type} when type in ["operation", "channel"], by_id[link.from]) and
+      by_id[link.to].type == "unit"
+  end
+
+  # A response comes in, everything else goes out.
+  defp directions(attributes),
+    do: for(r <- SdmapSpec.Carries.responses(attributes), do: if(r, do: "in", else: "out"))
 
   # The messages that go out or come in with a request or publication.
   defp messages(%{type: type, to: to}, carried) when type in ["requests", "publishes"],

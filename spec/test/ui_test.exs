@@ -380,11 +380,12 @@ defmodule SdmapSpec.UiTest do
 
       assert errors(add_link(:find_owners, "carries", :details, %{"input" => ["lastName"]})) ==
                [
-                 "must lead from an operation or a dataset to a data_type, or from an interaction to a unit or a data_type"
+                 "must lead from an operation, a channel or an interaction to a unit or a data_type, or from a dataset to a data_type"
                ]
 
+      # An operation carries a class with a role, not with fields.
       assert errors(add_link(:operation, "carries", :owner, %{"input" => ["lastName"]})) == [
-               "must lead from an operation or a dataset to a data_type, or from an interaction to a unit or a data_type"
+               "must have a role (request or response or both) from an operation"
              ]
     end
 

@@ -119,6 +119,7 @@ $ sdmap query links unit:io.sdmap.sample.owner.OwnerService --direction both --d
 1  out  injects       unit             io.sdmap.sample.owner.OwnerRepository  OwnerRepository  bf595aaeb5bb  via 2c0cd40d2c94
 1  out  reads_config  config_property  sample.greeting                        sample.greeting  fd2e9964bdc1  via 2c0cd40d2c94
 1  out  references    unit             io.sdmap.sample.owner.Owner            Owner            3eec320e08a4  via 2c0cd40d2c94
+2  in   carries       operation        http - GET /api/owners                 GET /api/owners  d3cd93307697  via 3eec320e08a4
 2  in   references    unit             io.sdmap.sample.owner.Owner$Status     Status           b7b89e0fafac  via 3eec320e08a4
 
 $ sdmap query links io.sdmap.sample.owner.OwnerService#welcome(J)Ljava/lang/String; --direction in --depth 3 --view code

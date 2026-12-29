@@ -17,6 +17,7 @@ defmodule SdmapSpec.Rules.Ui do
   @states ~w(screen area)
   @links ~w(offers includes leads_to presents carries)
   @data_holders ~w(unit data_type)
+  @roles ~w(both request response message)
 
   @doc """
   The errors of these rules in the elements and links of a map that
@@ -82,11 +83,11 @@ defmodule SdmapSpec.Rules.Ui do
   defp link_error(%{"type" => "carries", "attributes" => attributes}, from, to, path),
     do: carries_error(from["type"], to["type"], attributes, path)
 
-  defp carries_error("operation", "data_type", attributes, path) do
-    if Map.has_key?(attributes, "role"),
-      do: [],
-      else: [{path <> "/attributes", "must have a role, not input or output, from an operation"}]
-  end
+  defp carries_error("operation", to_type, attributes, path) when to_type in @data_holders,
+    do: role_error(attributes, ["request", "response", "both"], "an operation", path)
+
+  defp carries_error("channel", to_type, attributes, path) when to_type in @data_holders,
+    do: role_error(attributes, ["message"], "a channel", path)
 
   defp carries_error("dataset", "data_type", attributes, path) do
     if attributes == %{}, do: [], else: [{path <> "/attributes", "must be empty from a dataset"}]
@@ -108,8 +109,24 @@ defmodule SdmapSpec.Rules.Ui do
   defp carries_error(_from_type, _to_type, _attributes, path) do
     [
       {path,
-       "must lead from an operation or a dataset to a data_type, or from an interaction to a unit or a data_type"}
+       "must lead from an operation, a channel or an interaction to a unit or a data_type, or from a dataset to a data_type"}
     ]
+  end
+
+  # A role that is no role at all the schema reports.
+  defp role_error(attributes, roles, from, path) do
+    role = attributes["role"]
+
+    cond do
+      not (role in roles or (is_binary(role) and role not in @roles)) ->
+        [{path <> "/attributes", "must have a role (#{Enum.join(roles, " or ")}) from #{from}"}]
+
+      is_binary(attributes["many"]) and role != "both" ->
+        [{path <> "/attributes", "may name the side that is many only with the role both"}]
+
+      true ->
+        []
+    end
   end
 
   # At least one of the lists names a field, or the errors of the

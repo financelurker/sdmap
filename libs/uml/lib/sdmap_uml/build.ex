@@ -696,7 +696,8 @@ defmodule SdmapUml.Build do
   defp carried(links, by_id) do
     rank = %{"request" => 0, "response" => 1}
 
-    for %{type: "carries", attributes: %{"role" => role}} = l <- links,
+    for %{type: "carries", attributes: attributes} = l <- links,
+        {role, _many} <- SdmapSpec.Carries.roles(attributes),
         Map.has_key?(rank, role),
         match?(%{type: "data_type"}, by_id[l.to]) do
       {l.from, {rank[role], l.to}}

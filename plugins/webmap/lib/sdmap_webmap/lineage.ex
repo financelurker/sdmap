@@ -103,10 +103,9 @@ defmodule SdmapWebmap.Lineage do
     carried =
       for %Link{type: "carries", from: contract, to: message} = l <- links,
           Map.has_key?(by_id, message),
+          response <- SdmapSpec.Carries.responses(l.attributes),
           {_, produce, type, method, _, _} <- Map.get(by_contract, contract, []),
-          do:
-            {message, if(response?(l), do: not produce, else: produce), type, method, contract,
-             nil}
+          do: {message, if(response, do: not produce, else: produce), type, method, contract, nil}
 
     pairs = Enum.uniq(direct ++ carried)
     points = entries(elements, links)
@@ -129,9 +128,6 @@ defmodule SdmapWebmap.Lineage do
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Map.new(fn {id, list} -> {id, flow(list, origins, served, by_id)} end)
   end
-
-  defp response?(%Link{attributes: %{"role" => "response"}}), do: true
-  defp response?(_link), do: false
 
   # How a `reads` link reaches its table.
   defp access(%Link{type: "reads", attributes: attrs}) do

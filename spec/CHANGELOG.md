@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `carries` from an `operation` may lead to a `unit` too, such as the class
+  of an HTTP request body or response; from a `channel` to a `unit` or
+  `data_type` with `role: message`, what its messages are. `many: true`
+  says that it takes or gives a sequence of them, such as a list. A class
+  that an operation takes and gives, such as an owner that a `PUT` takes
+  and returns, has one link with `role: both`, since there is at most one
+  link of a type between two elements; `many` then names the side that is a
+  sequence (`request` or `response`) if only one is. `SdmapSpec.Carries`
+  reads and writes these roles. The attributes are optional for readers.
 - An interceptor that a framework provides may be for one type (`aspect.of`),
   such as the validation of the objects of a class, and code may intercept it: that
   runs where the interceptor does. The attribute is optional.

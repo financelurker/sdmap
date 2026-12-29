@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapJavaFlow.Constraints.constraint?/2` tells whether an annotation is a
   constraint.
+- `SdmapJavaFlow.Classes.content/2`: the class that a value of a generic
+  type holds, through `Optional`, futures, `Mono` and the holders a caller
+  names, and whether it is a sequence of them (collections, arrays, `Flux`,
+  streams).
 - `SdmapJavaFlow.Changes` finds where methods change the fields of objects that
   a given kind of call returned, also in the methods that they hand them to.
 - `SdmapJavaFlow.Unchanged` tells whether an object is, at a node of a
