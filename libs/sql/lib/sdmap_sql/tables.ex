@@ -12,7 +12,7 @@ defmodule SdmapSql.Tables do
   """
 
   alias SdmapSdk.{Diagnostic, Element, Link}
-  alias SdmapSpec.Contract
+  alias SdmapSpec.{Contract, PatternPairs}
 
   @typedoc """
   Tables by name: the id of the one at an address, or of the only one whose
@@ -95,42 +95,98 @@ defmodule SdmapSql.Tables do
   end
 
   @doc """
-  The table that SQL with these `uses` names: a known one of the first
-  `names` that have it, `{:several, address}`, or, if nothing in the map
-  defines it, `{:new, address}`. `nil` if the text does not tell the whole
-  name.
+  The table that a name of `SdmapSql.uses/1` stands for: a known one of the
+  first `names` that have it, `{:several, address}`, or, if nothing in the map
+  defines it, `{:new, address}`. `{:partial, name}` if the text tells only a part
+  of the name (`matching/2`): `orders{}` is the table `orders` if there is one.
   """
-  @spec named([names()], SdmapSql.path(), %{
-          :partial => [SdmapSql.path()],
-          optional(atom()) => any()
-        }) ::
-          String.t() | {:several | :new, String.t()} | nil
-  def named(names, path, uses) do
+  @spec named([names()], SdmapSql.path()) ::
+          String.t() | {:several | :new | :partial, String.t()}
+  def named(names, path) do
     address = SdmapSql.Schema.key(path)
 
-    case Enum.find_value(names, & &1[address]) do
+    case Enum.find_value(names, & &1[String.replace_suffix(address, "{}", "")]) do
       :several -> {:several, address}
-      nil -> if path not in uses.partial, do: {:new, address}
+      nil -> if address =~ "{}", do: {:partial, address}, else: {:new, address}
       id -> id
     end
   end
 
-  # Where a table stands, a part that is known only at run time: `{}`, or
-  # `{0}` of `MessageFormat` and `%s` of `String.format`.
-  @open ~r/\A\s*\{\}|\b(?:FROM|INTO|JOIN|UPDATE|TABLE)\s+(?:\w+\.)?["`\[]?(?:\{|%s)/i
+  # More tables than this say nothing of the one that is meant.
+  @max_matching 20
 
   @doc """
-  Whether the text of a statement leaves open what it does or which table it
-  is about, other than a name that goes on (`partial` of `SdmapSql.uses/1`).
+  What each of the `partial` names may stand for: the tables of the first of
+  `names` with such ones, at most #{@max_matching}, else none.
 
-      iex> SdmapSql.Tables.open?("select * from {} where id = ?")
-      true
-
-      iex> SdmapSql.Tables.open?("select {} from orders")
-      false
+      iex> names = [%{"int_lock" => "a", "int_group" => "b", "shop.item" => "c"}]
+      iex> SdmapSql.Tables.matching(names, ["{}lock", "int_{}", "{}item"])
+      %{"int_{}" => ["a", "b"], "{}item" => [], "{}lock" => ["a"]}
   """
-  @spec open?(String.t()) :: boolean()
-  def open?(sql), do: Regex.match?(@open, sql)
+  @spec matching([%{String.t() => String.t() | [String.t()] | :several}], [String.t()]) ::
+          %{String.t() => [String.t()]}
+  def matching(names, partial) do
+    Enum.reduce(names, Map.new(partial, &{&1, []}), fn known, found ->
+      open = for {name, []} <- found, do: name
+      Map.merge(found, matches(known, open))
+    end)
+  end
+
+  defp matches(_known, []), do: %{}
+
+  # An unknown part may be empty. A name that begins with one is looked up from
+  # its end, so that the known part leads to the tables.
+  defp matches(known, partial) do
+    known = Map.reject(known, &match?({_, :several}, &1))
+    {ends, begins} = Enum.split_with(partial, &String.starts_with?(&1, "{}"))
+
+    (pairs(begins, known, & &1) ++ pairs(ends, known, &String.reverse/1))
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {name, tables} ->
+      ids = tables |> Enum.flat_map(&List.wrap(known[&1])) |> Enum.uniq() |> Enum.sort()
+      {name, if(length(ids) > @max_matching, do: [], else: ids)}
+    end)
+  end
+
+  defp pairs([], _known, _turn), do: []
+
+  # A schema is to a table what a folder is to a file.
+  defp pairs(partial, known, turn) do
+    names = Map.new(Map.keys(known), &{path(turn.(&1)), &1})
+    patterns = Map.new(partial, &{&1 |> String.replace("{}", "*") |> turn.() |> path(), &1})
+
+    for {pattern, name} <- PatternPairs.between("file", Map.keys(patterns), Map.keys(names)),
+        do: {patterns[pattern], names[name]}
+  end
+
+  defp path(name), do: String.replace(name, ".", "/")
+
+  @unresolved %{
+    prepared: "the SQL of the statement is not known, because it is prepared elsewhere",
+    routine: "a CallableStatement calls a routine, whose tables are not followed",
+    open: "the SQL, or the table in it, is known only at run time"
+  }
+
+  @doc """
+  The warnings `unresolved_sql` for statements whose tables are not all known:
+  `{method, line, why}`, one for each table of `named/2` that is known in part,
+  and one for what else is not known at a line of a method.
+  """
+  @spec unresolved([{Element.t(), pos_integer() | nil, why}]) :: [Diagnostic.t()]
+        when why: :prepared | :routine | :open | {:partial, String.t()}
+  def unresolved(found) do
+    found
+    |> Enum.sort_by(fn {method, line, why} -> {method.key, line || 0, why} end)
+    |> Enum.uniq_by(fn {method, line, why} -> {method.id, line, if(is_tuple(why), do: why)} end)
+    |> Enum.map(fn {method, line, why} ->
+      at = if line, do: " (line #{line})", else: ""
+      location = %{"source" => method.source, "item" => "artifact", "element" => method.id}
+      Diagnostic.warning(:unresolved_sql, "#{method.key}#{at}: #{why(why)}", location)
+    end)
+  end
+
+  defp why({:partial, name}), do: "the table `#{name}` is known only in part"
+  defp why(why), do: @unresolved[why]
 
   @doc "The warning for an access of `method` to a name that is not clear."
   @spec ambiguous(Element.t(), String.t()) :: Diagnostic.t()

@@ -142,28 +142,33 @@ defmodule SdmapSql do
   no statement (`ON CONFLICT DO UPDATE`, `ON DUPLICATE KEY UPDATE`, `FOR
   UPDATE`, a trigger's `BEFORE UPDATE`) writes nothing of its own.
 
-  `partial` are those of the names that an unknown part of the text (`{}`)
-  goes on with: `orders_{}` may be any table whose name begins so.
+  Parts that the text does not tell (`{}`, `%s`, …) are `{}` in the names:
+  `orders_{}` may be any table whose name begins so. An unknown schema is left
+  out. `open` says that the text does not tell how the statement begins, or
+  nothing of the name of a table.
 
       iex> SdmapSql.uses("SELECT a.id FROM shop.orders a JOIN items i ON i.o = a.id")
-      %{reads: [["shop", "orders"], ["items"]], writes: [], partial: []}
+      %{reads: [["shop", "orders"], ["items"]], writes: [], open: false}
 
       iex> SdmapSql.uses("delete from PurchaseOrder o where o.status = 'done'")
-      %{reads: [], writes: [["PurchaseOrder"]], partial: []}
+      %{reads: [], writes: [["PurchaseOrder"]], open: false}
 
       iex> SdmapSql.uses("delete PurchaseOrder where status = 'done'")
-      %{reads: [], writes: [["PurchaseOrder"]], partial: []}
+      %{reads: [], writes: [["PurchaseOrder"]], open: false}
 
       iex> SdmapSql.uses("select o from PurchaseOrder o, Customer c where o.customer = c")
-      %{reads: [["PurchaseOrder"], ["Customer"]], writes: [], partial: []}
+      %{reads: [["PurchaseOrder"], ["Customer"]], writes: [], open: false}
 
       iex> SdmapSql.uses("TRUNCATE TABLE shop.audit_log")
-      %{reads: [], writes: [["shop", "audit_log"]], partial: []}
+      %{reads: [], writes: [["shop", "audit_log"]], open: false}
 
       iex> SdmapSql.uses("WITH open AS (SELECT * FROM orders) SELECT * FROM open, log_{}")
-      %{reads: [["orders"], ["log_"]], writes: [], partial: [["log_"]]}
+      %{reads: [["orders"], ["log_{}"]], writes: [], open: false}
+
+      iex> SdmapSql.uses("delete from {} where id in (select id from {}.orders)")
+      %{reads: [["orders"]], writes: [], open: true}
   """
-  @spec uses(binary()) :: %{reads: [path()], writes: [path()], partial: [path()]}
+  @spec uses(binary()) :: %{reads: [path()], writes: [path()], open: boolean()}
   def uses(text) when is_binary(text), do: SdmapSql.Uses.find(text)
 
   @doc "Returns the tables created in `content`, in the order they appear."

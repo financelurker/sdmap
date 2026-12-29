@@ -38,7 +38,7 @@ defmodule SdmapJavaIo.Jdbc do
   alias SdmapJavaArchive.{Addresses, ClassFile, Zip}
   alias SdmapJavaFlow.{CallPlaces, Reaching, Texts}
   alias SdmapJavaIo.Analyzer
-  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
+  alias SdmapSdk.{Analyzer.Contribution, Link}
   alias SdmapSql.Tables
 
   @connection "java.sql.Connection"
@@ -222,7 +222,7 @@ defmodule SdmapJavaIo.Jdbc do
   # Of a method reference (`connection::prepareStatement`) the SQL is not known.
   defp facts(texts, calls) do
     {open, calls} = Enum.split_with(calls, &match?({{_, _, nil}, _}, &1))
-    why = %{:executes => :statement, {:leaves, true} => :unknown}
+    why = %{:executes => :prepared, {:leaves, true} => :open}
     prepared = for {call, {:leaves, leaves?}} <- calls, do: {call, leaves?}
     executed = for {call, :executes} <- calls, do: call
     trace = fn {method, _at, {_kind, value}} -> Texts.trace(texts, method, value) end
@@ -247,30 +247,29 @@ defmodule SdmapJavaIo.Jdbc do
     case Texts.made(text) do
       {%{call: {_, "prepareCall", _}}, _call} -> [:routine]
       {_statement, sql} -> accesses(sql)
-      nil -> if kind == :sql, do: accesses(text), else: [:statement]
+      nil -> if kind == :sql, do: accesses(text), else: [:prepared]
     end
   end
 
   defp accesses(text) do
-    sql = Addresses.render(text, fn _ -> nil end)
-    uses = SdmapSql.uses(sql)
+    uses = text |> Addresses.render(fn _ -> nil end) |> SdmapSql.uses()
 
     accesses =
       for {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
           path <- paths,
-          do: {type, Enum.map(path, &String.downcase/1), path in uses.partial}
+          do: {type, Enum.map(path, &String.downcase/1)}
 
-    if Tables.open?(sql), do: [:unknown | accesses], else: accesses
+    if uses.open, do: [:open | accesses], else: accesses
   end
 
   ## The contribution
 
   defp contribution(found, home, ns, names) do
     accesses =
-      for {method, at, {type, path, partial?}} <- found do
-        uses = %{partial: if(partial?, do: [path], else: [])}
-        {method, at, type, Tables.named(names, path, uses)}
-      end
+      for {method, at, {type, path}} <- found, do: {method, at, type, Tables.named(names, path)}
+
+    partial = for {_, _, _, {:partial, name}} <- accesses, uniq: true, do: name
+    matching = Tables.matching(names, partial)
 
     new =
       for address <- Enum.sort(for {_, _, _, {:new, a}} <- accesses, uniq: true, do: a),
@@ -278,7 +277,7 @@ defmodule SdmapJavaIo.Jdbc do
           do: {address, Tables.unknown(home, ns, address)}
 
     links =
-      for {method, at, type, table} <- accesses, id = id(table, new), id != nil do
+      for {method, at, type, table} <- accesses, {id, at} <- ids(table, at, new, matching) do
         {{type, method.id, id}, {method, at}}
       end
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -294,35 +293,18 @@ defmodule SdmapJavaIo.Jdbc do
           do: Tables.ambiguous(method, address)
 
     open =
-      for({method, at, why} <- found, is_atom(why), do: {method, at, why}) ++
-        for {method, at, _, nil} <- accesses, do: {method, at, :unknown}
+      for({method, at, why} <- found, is_atom(why), do: {method, elem(at, 0), why}) ++
+        for {method, at, _, {:partial, _} = why} <- accesses, do: {method, elem(at, 0), why}
 
-    %{elements: Map.values(new), links: links, diagnostics: warnings(open) ++ ambiguous}
+    %{elements: Map.values(new), links: links, diagnostics: Tables.unresolved(open) ++ ambiguous}
   end
 
-  defp id({:new, address}, new), do: new[address].id
-  defp id({:several, _address}, _new), do: nil
-  defp id(id, _new), do: id
+  defp ids({:new, address}, at, new, _matching), do: [{new[address].id, at}]
+  defp ids({:several, _address}, _at, _new, _matching), do: []
 
-  @why %{
-    routine: "a CallableStatement calls a routine, whose tables are not followed",
-    statement: "the SQL of the statement is not known, because it is prepared elsewhere",
-    unknown: "the SQL, or the table in it, is known only at run time"
-  }
+  # Any of the tables that match a part of the name.
+  defp ids({:partial, name}, at, _new, matching),
+    do: for(id <- matching[name], do: {id, {elem(at, 0), elem(at, 1), :possible}})
 
-  # One for each line of a method.
-  defp warnings(open) do
-    open
-    |> Enum.sort_by(fn {method, at, why} -> {method.key, elem(at, 0) || 0, why} end)
-    |> Enum.uniq_by(fn {method, at, _why} -> {method.id, elem(at, 0)} end)
-    |> Enum.map(fn {%Element{} = method, at, why} ->
-      line = if elem(at, 0), do: " (line #{elem(at, 0)})", else: ""
-
-      Diagnostic.warning(:unresolved_sql, "#{method.key}#{line}: #{@why[why]}", %{
-        "source" => method.source,
-        "item" => "artifact",
-        "element" => method.id
-      })
-    end)
-  end
+  defp ids(id, at, _new, _matching), do: [{id, at}]
 end

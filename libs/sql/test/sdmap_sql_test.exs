@@ -254,13 +254,64 @@ defmodule SdmapSqlTest do
     end
 
     test "names with an unknown part" do
-      assert SdmapSql.uses("select * from orders_{} where a = 1").partial == [["orders_"]]
-      assert SdmapSql.uses("insert into log{} select * from b {}").partial == [["log"]]
-      assert SdmapSql.uses("select * from a{} union select * from a").partial == []
+      assert SdmapSql.uses("select * from orders_{} where a = 1").reads == [["orders_{}"]]
+
+      assert SdmapSql.uses("insert into log{} select * from b {}") ==
+               %{reads: [["b"]], writes: [["log{}"]], open: false}
+
+      assert SdmapSql.uses("select * from a{} union select * from a").reads == [["a"]]
       assert tables("select * from {} where a = 1") == {[], []}
 
       assert tables("{} from orders o left join items i on i.o = o.id") ==
                {["orders", "items"], []}
+    end
+
+    test "unknown parts anywhere in a name" do
+      for {text, name} <- [
+            {"delete from {}_orders where id = 1", "{}_orders"},
+            {"delete from %sLOCK where id = 1", "{}LOCK"},
+            {"update a{0}b{1} set x = 1", "a{}b{}"},
+            {"insert into \"{}_log\" (id) values (1)", "{}_log"},
+            {"truncate table shop.{}_log", "shop.{}_log"},
+            {"delete from a.{}.c", "a.{}.c"},
+            # The part may as well begin the next clause.
+            {"delete from orders{}where a = 1", "orders{}"},
+            # An unknown schema.
+            {"delete from {}.orders o", "orders"},
+            {"delete from {h-schema}orders", "orders"},
+            {"delete from ${db}.\"Orders\"", "Orders"}
+          ],
+          do: assert({text, tables(text)} == {text, {[], [name]}})
+    end
+
+    test "a statement is open if it does not tell what it does, or to which table" do
+      for text <- [
+            "{}",
+            "{} from orders",
+            "delete from {}",
+            "delete {} where a = 1",
+            "update {} set a = 1",
+            "insert into {} (a) values (1)",
+            "select * from orders o join {} t on t.id = o.id",
+            "select * from orders, shop.{}",
+            "select * from (select * from %s) x",
+            "merge into a using #{[0]} on (1 = 1)"
+          ],
+          do: assert({text, SdmapSql.uses(text).open} == {text, true})
+
+      for text <- [
+            "select {} from orders {} where a = {} order by {}",
+            "select extract(year from {}), trim(from {}) from orders",
+            "select * from orders where a like '%s' for update {}",
+            "insert into orders values ({})",
+            "{call close_year({})}",
+            "select a {}from orders",
+            ""
+          ],
+          do: assert({text, SdmapSql.uses(text).open} == {text, false})
+
+      assert tables("select a {}from orders") == {["orders"], []}
+      assert tables("{}select * from orders") == {["orders"], []}
     end
   end
 

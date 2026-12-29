@@ -18,6 +18,8 @@ public interface EntityManager {
 
     Query createQuery(CriteriaDelete<?> deleteQuery);
 
+    Query createNativeQuery(String sqlString);
+
     Query createNamedQuery(String name);
 
     CriteriaBuilder getCriteriaBuilder();

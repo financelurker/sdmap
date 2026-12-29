@@ -115,7 +115,9 @@ defmodule SdmapSpring.Data do
   @procedure "org.springframework.data.jpa.repository.query.Procedure"
   @jdbc_call "org.springframework.jdbc.core.simple.SimpleJdbcCall"
   @jdbc_templates [
+    "org.springframework.jdbc.core.JdbcOperations",
     "org.springframework.jdbc.core.JdbcTemplate",
+    "org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations",
     "org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate"
   ]
   @jdbc_methods ~w(query queryForObject queryForList queryForMap queryForRowSet queryForStream
@@ -314,7 +316,8 @@ defmodule SdmapSpring.Data do
       )
       |> Enum.map(&through_dao(ctx, by_entity, &1))
 
-    access = repo_access ++ code_access ++ assembled(ctx, queries) ++ dao_access
+    {access, unresolved_sql} =
+      known_in_part(ctx, repo_access ++ code_access ++ assembled(ctx, queries) ++ dao_access)
 
     access =
       (access ++ Enum.flat_map(access, &cascades(ctx, &1)))
@@ -372,9 +375,40 @@ defmodule SdmapSpring.Data do
     %{
       elements: new_operations ++ Map.values(new_tables),
       links: links,
-      diagnostics: repository_warnings(ctx, all) ++ ambiguous,
+      diagnostics:
+        repository_warnings(ctx, all) ++ ambiguous ++ Tables.unresolved(unresolved_sql),
       projections: projections
     }
+  end
+
+  # The accesses, those to a table whose name the SQL tells only in part
+  # (`SdmapSql.Tables.matching/2`) as possible ones of each that it may be, and
+  # what is not known.
+  defp known_in_part(ctx, access) do
+    names = for {_, _, {:partial, _, _} = name, _} <- access, uniq: true, do: name
+
+    matching =
+      for {native?, names} <- Enum.group_by(names, &elem(&1, 2), &elem(&1, 1)), into: %{} do
+        known = if native?, do: [ctx.datasets, ctx.elsewhere], else: [ctx.entities]
+        {native?, Tables.matching(known, names)}
+      end
+
+    {access, unresolved} =
+      access
+      |> Enum.flat_map(fn
+        {type, method, {:partial, name, native?}, attrs} ->
+          attrs = Map.put(attrs, "runs", "possible")
+          line = List.first(attrs["lines"] || [])
+
+          [{:unresolved_sql, method, {:partial, name}, line}] ++
+            for table <- matching[native?][name], do: {type, method, table, attrs}
+
+        access ->
+          [access]
+      end)
+      |> Enum.split_with(&(elem(&1, 0) != :unresolved_sql))
+
+    {access, for({_, method, why, line} <- unresolved, do: {method, line, why})}
   end
 
   defp repository_warnings(ctx, repos) do
@@ -760,7 +794,7 @@ defmodule SdmapSpring.Data do
   defp query_text_access(ctx, repo, method, text, native?, modifying?) do
     uses = SdmapSql.uses(text)
     reads = read_tables(ctx, uses, text, native?)
-    writes = resolve(ctx, uses.writes, uses, native?)
+    writes = resolve(ctx, uses.writes, native?)
 
     # A JPQL query that names no known entity uses the repository's.
     {reads, writes} =
@@ -782,22 +816,31 @@ defmodule SdmapSpring.Data do
           |> Enum.reduce(%{}, &Lifecycle.put(&2, ctx.lifecycles, &1, ["load"]))
 
     for(t <- reads, do: {"reads", method, elem(t, 0), via(loads, elem(t, 1))}) ++
-      for t <- writes, do: {"writes", method, t, %{}}
+      for(t <- writes, do: {"writes", method, t, %{}}) ++ open(uses, method)
   end
 
-  # Tables of names in native SQL, or of entity names in JPQL.
-  defp resolve(ctx, paths, uses, true = _native?),
-    do:
-      paths
-      |> Enum.map(&Tables.named([ctx.datasets, ctx.elsewhere], &1, uses))
-      |> Enum.reject(&is_nil/1)
-      |> Enum.uniq()
+  # SQL or JPQL that leaves open what it does, or to which table.
+  defp open(uses, method), do: for(true <- [uses.open], do: {:unresolved_sql, method, :open, nil})
 
-  defp resolve(ctx, paths, _uses, false),
-    do:
-      paths
-      |> Enum.flat_map(&Map.get(ctx.entities, Enum.join(&1, "."), []))
-      |> Enum.uniq()
+  # Tables of names in native SQL, or of entity names in JPQL. One known in part
+  # is `{:partial, name, native?}`.
+  defp resolve(ctx, paths, true = _native?),
+    do: paths |> Enum.map(&table(ctx, &1)) |> Enum.uniq()
+
+  defp resolve(ctx, paths, false) do
+    paths
+    |> Enum.flat_map(fn path ->
+      name = Enum.join(path, ".")
+      missing = if name =~ "{}", do: [{:partial, name, false}], else: []
+      Map.get(ctx.entities, String.replace_suffix(name, "{}", ""), missing)
+    end)
+    |> Enum.uniq()
+  end
+
+  defp table(ctx, path) do
+    with {:partial, name} <- Tables.named([ctx.datasets, ctx.elsewhere], path),
+         do: {:partial, name, true}
+  end
 
   # Tables of the entities that the joins of a JPQL query reach through
   # associations (`SdmapSpring.Joins`).
@@ -819,7 +862,7 @@ defmodule SdmapSpring.Data do
   # The tables a query reads, each with how it reaches them, sorted: `nil`
   # if it names the table itself, `{root class, path}` for each join.
   defp read_tables(ctx, uses, text, native?) do
-    direct = for t <- resolve(ctx, uses.reads, uses, native?), do: {t, nil}
+    direct = for t <- resolve(ctx, uses.reads, native?), do: {t, nil}
 
     (direct ++ joined(ctx, text, native?))
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
@@ -992,6 +1035,14 @@ defmodule SdmapSpring.Data do
     method = elem(access, 1)
     if is_map(method), do: at_place(access, Java.call_place(method, site)), else: access
   end
+
+  defp at_place({type, method, {:partial, _, _} = name, attrs}, place) do
+    place = {elem(place, 0), elem(place, 1), :possible}
+    {type, method, name, Texts.put_places(attrs, [place], method)}
+  end
+
+  defp at_place({:unresolved_sql, method, why, _}, place),
+    do: {:unresolved_sql, method, why, elem(place, 0)}
 
   defp at_place({type, method, table, attrs}, place) when is_map(attrs),
     do: {type, method, table, Texts.put_places(attrs, [place], method)}
@@ -1236,9 +1287,8 @@ defmodule SdmapSpring.Data do
   # What the queries read and write that the code assembles for its calls, as
   # the access of the method that decides the query at the place there
   # (`SdmapSpring.CodeValues.placed/3`), possible if that may not get to one of
-  # the calls. Unknown parts are `{}`; a text without a constant part says
-  # nothing. An assembled query is no source of projections: its selection may
-  # be one of its unknown parts.
+  # the calls. Unknown parts are `{}`. An assembled query is no source of
+  # projections: its selection may be one of its unknown parts.
   defp assembled(ctx, queries) do
     {created, queries} = Enum.split_with(queries, &match?({:query, {:created, _}, _}, &1))
     calls = for {:query, language, call} <- queries, do: {language, call}
@@ -1257,13 +1307,12 @@ defmodule SdmapSpring.Data do
   end
 
   defp facts(ctx, :jdbc, text),
-    do: for(whole <- rendered(text), access <- jdbc_tables(ctx, whole), do: access)
+    do: text |> rendered() |> jdbc_tables(ctx)
 
   defp facts(ctx, :statement, value),
     do: for(use <- statement(ctx, value), not match?({:projection, _}, use), do: use)
 
-  defp rendered(text),
-    do: if(Addresses.anchored?(text), do: [Addresses.render(text, fn _ -> nil end)], else: [])
+  defp rendered(text), do: Addresses.render(text, fn _ -> nil end)
 
   # What a statement of JPA does. One that the code assembles is no source of
   # projections: its selection may be one of its unknown parts.
@@ -1273,7 +1322,7 @@ defmodule SdmapSpring.Data do
         written(ctx, text, native?)
 
       {:query, text, native?} ->
-        for whole <- rendered(text), access <- query(ctx, whole, native?), do: access
+        query(ctx, rendered(text), native?)
 
       {:named, name} ->
         named_query(ctx, ctx.named[name])
@@ -1367,7 +1416,9 @@ defmodule SdmapSpring.Data do
           {c, n} in targets,
           do: Map.put(site, :strings, [])
 
-    for site <- ClassFile.call_sites(m, targets) ++ references,
+    # Others take a callback (`PreparedStatementCreator`), which has the SQL.
+    for %{call: {_, _, "(" <> types}} = site <- ClassFile.call_sites(m, targets) ++ references,
+        String.starts_with?(types, ["Ljava/lang/String;", "[Ljava/lang/String;"]),
         value = jdbc_text(first[EntityManager.site(site)], site.strings),
         do: {:query, :jdbc, {element, Java.call_place(element, site), value}}
   end
@@ -1375,16 +1426,17 @@ defmodule SdmapSpring.Data do
   # The SQL of a JDBC call: what the code assembles, else a constant of
   # the statement.
   defp jdbc_text([_ | _] = value, _strings), do: value
-  defp jdbc_text(_value, strings), do: for(sql <- Enum.take(strings, 1), do: {:text, sql})
+  defp jdbc_text(_value, [sql | _]), do: [{:text, sql}]
+  defp jdbc_text(_value, []), do: [:unknown]
 
-  defp jdbc_tables(ctx, sql) do
+  defp jdbc_tables(sql, ctx) do
     uses = SdmapSql.uses(sql)
 
-    for {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
-        path <- paths,
-        table = Tables.named([ctx.datasets, ctx.elsewhere], path, uses),
-        table != nil,
-        do: {type, nil, table, %{"heuristic" => true}}
+    for(
+      {type, paths} <- [{"reads", uses.reads}, {"writes", uses.writes}],
+      path <- paths,
+      do: {type, nil, table(ctx, path), %{"heuristic" => true}}
+    ) ++ open(uses, nil)
   end
 
   # Access, access whose entity the class does not know, calls, and the
@@ -1588,7 +1640,8 @@ defmodule SdmapSpring.Data do
       {table, vias} <- read_tables(ctx, uses, text, native?),
       do: {"reads", nil, table, via(h, vias)}
     ) ++
-      for table <- resolve(ctx, uses.writes, uses, native?), do: {"writes", nil, table, h}
+      for(table <- resolve(ctx, uses.writes, native?), do: {"writes", nil, table, h}) ++
+      open(uses, nil)
   end
 
   # An entity of a call goes through the life of its objects, as

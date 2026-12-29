@@ -16,8 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SdmapSql.Tables` finds the tables of the map that the names in SQL stand for.
   It was part of the `spring` plugin.
-- `SdmapSql.Tables.open?/1`: whether the text of a statement leaves open what it
-  does or which table it is about.
+- `SdmapSql.Tables.matching/2` finds the tables that a name known in part may
+  stand for, and `SdmapSql.Tables.unresolved/1` gives the warning
+  `unresolved_sql`. It was part of the `java_io` plugin.
 
 ### Changed
 
@@ -25,8 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `dual`, or what follows `FROM` in `EXTRACT(year FROM created)`, `TRIM`,
   `SUBSTRING` and `IS DISTINCT FROM`, nor `ON DELETE CASCADE`. An alias stands
   for its table (`UPDATE o SET … FROM orders o`), and tables of `DELETE …
-  USING`, `MERGE … USING`, `FROM ONLY` and `FROM (a JOIN b)` are found. It says
-  which names an unknown part of the text goes on with (`partial`).
+  USING`, `MERGE … USING`, `FROM ONLY` and `FROM (a JOIN b)` are found. An
+  unknown part of a name is `{}`, wherever it is (`orders_{}`, `{}_orders`), and
+  an unknown schema is left out (`{}.orders`, `{h-schema}orders`). `open` says that
+  the text leaves open what it does, or to which table.
 - `SdmapSql.homes/2` also finds the application that bundles an artifact
   by its content: a `library` with the artifact's `sha256`. A JAR that a
   build without Maven coordinates (such as Gradle) puts into an

@@ -165,8 +165,10 @@ defmodule SdmapSpring.JdbcTest do
   end
 
   test "a repository of R2DBC and an entity without a table give a warning", context do
-    assert [%{code: :unsupported_data_store, message: message}, unresolved] =
+    assert [%{code: :unsupported_data_store, message: message}, unresolved, open] =
              context.contribution.diagnostics
+
+    assert open.message =~ "Invoices#ofYear"
 
     # Without the library, nothing tells that it is one of Spring Data JDBC.
     assert unresolved.code == :unresolved_entity

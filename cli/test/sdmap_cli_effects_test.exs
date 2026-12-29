@@ -94,9 +94,10 @@ defmodule SdmapCliEffectsTest do
   end
 
   # The effects anywhere in a drawing: `[name, technology, shape, direction, deep, …]`.
+  # What the map does not know (`gap`) is none.
   defp effects([name, _tech, shape, dir, deep | _])
        when is_binary(name) and is_binary(shape) and dir in ["in", "out"] and is_integer(deep),
-       do: if(shape == "message", do: [], else: [{dir, name, deep >= 2}])
+       do: if(shape in ["message", "gap"], do: [], else: [{dir, name, deep >= 2}])
 
   defp effects(list) when is_list(list), do: Enum.flat_map(list, &effects/1)
   defp effects(_other), do: []
