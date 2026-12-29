@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A sequence that one zooms into far enough to open it in its own room, also one
   in another map, shows its lifelines again.
+- Diagrams show a handler of an error only where the error may occur. Of the
+  callbacks that run when an entity is created or updated, they say that one runs, or
+  show only the right one where the code tells which it is.
 - A component diagram shows all effects of a behaviour that `sdmap query impact` names,
   also those of filters, aspects and callbacks. What only code in front of the
   behaviours causes stands in a frame of its own, "Effects of code in front".

@@ -64,6 +64,11 @@ defmodule SdmapCore.Query.Index do
         `homes/1`),
       * `{{:places, id}, ids}`: where the code `id` intercepts (see
         `places/2`),
+      * `{{:saving, id}, ids}` and `{{:stands_for, id}, id}`: the functions
+        that stand for one where calls save by it in one way, and back
+        (see `SdmapReach.Saves.apart/2`), and `{:saving, boolean}`: whether
+        there are any. The steps of chains go to these, all other rows
+        only have the function itself,
       * `{{:intercepted, id}, links}`: the `intercepts` links to the
         element, sorted as `in`, and `{{:represented, id}, ids}`: the
         `from` of its `represents` links, in that order; only these of all
@@ -163,24 +168,31 @@ defmodule SdmapCore.Query.Index do
   # asked for them.
   defp rows(elements, links, extra, whole?) do
     elements = sorted(elements, & &1.id)
-    certain = Dispatched.certain(links)
-    objects = Dispatched.objects(links)
-    {links, reaches} = Dispatched.split(links)
-    links = sorted(links, &{&1.from, &1.type, &1.to})
-    by_id = Map.new(elements, &{&1.id, &1})
-    known = Enum.filter(links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
+    {all, apart, saving} = Dispatched.apart(elements, links)
+    # Most maps have none that stand apart: then both lists are one.
+    each = if saving == %{}, do: [links], else: [links, apart]
+    certain = each |> Enum.concat() |> Dispatched.certain()
+    objects = each |> Enum.concat() |> Dispatched.objects()
+    {each, reaches} = each |> Enum.map(&Dispatched.split/1) |> Enum.unzip()
+    reaches = Enum.reduce(reaches, &Map.merge/2)
+    by_id = Map.new(all, &{&1.id, &1})
+    each = Enum.map(each, &known(&1, by_id))
+    [known, apart] = [hd(each), List.last(each)]
     entries = entries(elements, known, by_id)
     by_key = Enum.sort_by(elements, &{&1.key, &1.id})
 
     rows = [
-      for(e <- elements, do: {{:e, e.id}, e}),
+      for(e <- all, do: {{:e, e.id}, e}),
+      for({own, id} <- saving, do: {{:stands_for, own}, id}),
+      {:saving, saving != %{}},
+      groups(:saving, Enum.group_by(Enum.sort(saving), &elem(&1, 1), &elem(&1, 0))),
       for(%Element{attributes: %{"control_flow" => %{}} = a} = e <- elements) do
         {{:brief, e.id}, %{e | attributes: %{a | "control_flow" => %{}}}}
       end,
       groups(:out, Enum.group_by(known, & &1.from)),
       groups(:in, Enum.group_by(known, & &1.to)),
       refs(by_key),
-      chain(elements, known, by_id),
+      chain(all, apart, by_id),
       reach_rows(reaches, certain, for({{:shadow, id}, s} <- extra, into: %{}, do: {id, s})),
       for({{from, to}, object} <- objects, do: {{:object, from, to}, object}),
       {:containers, SdmapSdk.Containers.all(elements)},
@@ -191,19 +203,19 @@ defmodule SdmapCore.Query.Index do
           entries |> SdmapSpec.Contract.exposed(&elem(&1, 3)) |> Enum.with_index(),
         do: {{:exposed, id}, n}
       ),
-      place_rows(known, by_id),
-      aspect_rows(known),
+      place_rows(known, Map.drop(by_id, Map.keys(saving))),
+      aspect_rows(apart),
       {:entry_links, Enum.filter(known, &(&1.type in ["exposes", "listens", "handles"]))}
     ]
 
     rows = List.flatten(rows)
-    ids = elements |> Enum.map(& &1.id) |> List.to_tuple()
+    ids = all |> Enum.map(& &1.id) |> Enum.sort() |> List.to_tuple()
 
     ways =
       if whole?,
         do: [
-          {:gaps, gap_rows(elements)}
-          | ways(rows, ids, known, Dispatched.targets(known, reaches, certain, objects, by_id))
+          {:gaps, gap_rows(elements, all, saving)}
+          | ways(rows, ids, apart, Dispatched.targets(apart, reaches, certain, objects, by_id))
         ],
         else: []
 
@@ -211,7 +223,7 @@ defmodule SdmapCore.Query.Index do
   end
 
   # What a run reports about a class concerns each of its methods.
-  defp gap_rows(elements) do
+  defp gap_rows(elements, all, saving) do
     own =
       for %{attributes: %{"diagnostics" => [_ | _]}} = e <- elements,
           into: %{},
@@ -220,11 +232,17 @@ defmodule SdmapCore.Query.Index do
     if own == %{} do
       []
     else
-      for {e, n} <- Enum.with_index(elements),
-          id <- [e.id | if(e.type == "function", do: [e.parent], else: [])],
+      for {e, n} <- all |> Enum.sort_by(& &1.id) |> Enum.with_index(),
+          id <- [Map.get(saving, e.id, e.id) | if(e.type == "function", do: [e.parent], else: [])],
           is_map_key(own, id),
           do: {n, id, own[id]}
     end
+  end
+
+  defp known(links, by_id) do
+    links
+    |> sorted(&{&1.from, &1.type, &1.to})
+    |> Enum.filter(&(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
   end
 
   defp ways(rows, ids, links, targets) do
@@ -443,13 +461,44 @@ defmodule SdmapCore.Query.Index do
     files = Files.found_faster(files)
 
     try do
-      fun.(%{index | table: files, ids: files, cache: cache})
+      plain(index, fun.(%{index | table: files, ids: files, cache: cache}), saving?(index))
     after
       Process.delete(cache)
     end
   end
 
-  def cached(index, fun), do: fun.(index)
+  def cached(index, fun), do: plain(index, fun.(index), saving?(index))
+
+  defp saving?(index), do: lookup(index, :saving, false)
+
+  defp plain(index, found, saving?),
+    do: if(saving?, do: plain(found, &stands_for(index, &1)), else: found)
+
+  @doc """
+  A result with the functions themselves (`itself` gives the id) instead of those that
+  stand for one where calls save by it in one way.
+  """
+  @spec plain(term(), (String.t() -> String.t())) :: term()
+  def plain(%Element{} = found, itself), do: %{found | id: itself.(found.id)}
+
+  def plain(%Link{} = found, itself),
+    do: %{found | from: itself.(found.from), to: itself.(found.to)}
+
+  def plain(%{} = found, itself) when not is_struct(found),
+    do: Map.new(found, fn {key, value} -> {key, plain(value, itself)} end)
+
+  def plain(found, itself) when is_list(found), do: Enum.map(found, &plain(&1, itself))
+
+  def plain(found, itself) when is_tuple(found),
+    do: found |> Tuple.to_list() |> plain(itself) |> List.to_tuple()
+
+  def plain(found, _itself), do: found
+
+  defp stands_for(index, id), do: lookup(index, {:stands_for, id}, id)
+
+  @doc "The functions that stand for one where calls save by it in one way (`SdmapReach.Saves`)."
+  @spec saving(t(), String.t()) :: [String.t()]
+  def saving(index, id), do: lookup(index, {:saving, id}, [])
 
   # In the process itself: a table would copy what it holds at each reading.
   defp opened_cache do
@@ -532,12 +581,16 @@ defmodule SdmapCore.Query.Index do
 
   @doc "All elements, sorted by id."
   @spec all(t()) :: [Element.t()]
-  def all(index), do: elements(index, all_ids(index))
+  def all(index), do: elements(index, themselves(index, all_ids(index)))
 
   @doc "All links, sorted by `from`, `type` and `to`."
   @spec all_links(t()) :: [Link.t()]
   def all_links(index) do
     for id <- all_ids(index), l <- links(index, :out, id), do: l
+  end
+
+  defp themselves(index, ids) do
+    if saving?(index), do: Enum.filter(ids, &(stands_for(index, &1) == &1)), else: ids
   end
 
   defp all_ids(%__MODULE__{ids: %Files{} = files}), do: Files.ids(files)
@@ -820,7 +873,7 @@ defmodule SdmapCore.Query.Index do
       |> Stream.take_while(&(&1 < count and String.starts_with?(at.(&1), prefix)))
       |> Enum.map(at)
 
-    elements(index, matching)
+    elements(index, themselves(index, matching))
   end
 
   defp lower_bound(_at, _value, low, high) when low >= high, do: low

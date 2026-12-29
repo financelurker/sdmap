@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `usage/4` says of a call that saves an object whether it only creates or only
+  updates its record (`saves`), also in code that no entry leads to.
 - `SdmapLifecycle.Report` says these results in words, the same for every
   output.
 - `SdmapLifecycle.usage/4` finds what the entries of a map do to its stored

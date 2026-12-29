@@ -19,6 +19,10 @@ defmodule SdmapSpring.WebAspectsTest do
   @endpoints [
     "GET /api/orders/{id}",
     "POST /api/orders",
+    "GET /api/returns",
+    "GET /api/returns/last",
+    "GET /api/returns/old",
+    "GET /api/returns/count",
     "GET /admin/health",
     "POST /admin/purge"
   ]
@@ -85,7 +89,7 @@ defmodule SdmapSpring.WebAspectsTest do
 
     # shouldNotFilter may skip requests: heuristic.
     assert from(c, n, method) ==
-             each(Enum.take(@endpoints, 2), %{
+             each(Enum.drop(@endpoints, -2), %{
                "phase" => "around",
                "binding" => "pattern",
                "pattern" => "/api/*",
@@ -102,7 +106,7 @@ defmodule SdmapSpring.WebAspectsTest do
     {c, n} = analyze()
 
     assert from(c, n, @w <> "filters.AuditFilter" <> @do_filter) ==
-             each(Enum.drop(@endpoints, 2), %{
+             each(Enum.take(@endpoints, -2), %{
                "phase" => "around",
                "binding" => "pattern",
                "pattern" => "/admin/*",
@@ -148,6 +152,7 @@ defmodule SdmapSpring.WebAspectsTest do
   test "exception handlers of controller advice handle the controllers in scope" do
     {c, n} = analyze()
     orders = @w <> "api.OrderController"
+    returns = @w <> "api.ReturnsController"
     admin = @w <> "admin.AdminController"
 
     assert from(
@@ -156,17 +161,15 @@ defmodule SdmapSpring.WebAspectsTest do
              @w <>
                "advice.ApiErrors#badRequest(Ljava/lang/IllegalArgumentException;)Ljava/lang/String;"
            ) ==
-             %{
-               orders => %{
-                 "phase" => "after_throwing",
-                 "binding" => "pattern",
-                 "pattern" => "io.sdmap.web.api",
-                 "error_handling" => %{
-                   "exceptions" => ["java.lang.IllegalArgumentException"],
-                   "status" => "BAD_REQUEST"
-                 }
+             each([orders, returns], %{
+               "phase" => "after_throwing",
+               "binding" => "pattern",
+               "pattern" => "io.sdmap.web.api",
+               "error_handling" => %{
+                 "exceptions" => ["java.lang.IllegalArgumentException"],
+                 "status" => "BAD_REQUEST"
                }
-             }
+             })
 
     # Without classes in the annotation: the parameter's exception.
     assert from(
@@ -194,6 +197,7 @@ defmodule SdmapSpring.WebAspectsTest do
            ) ==
              %{
                orders => fallback,
+               returns => fallback,
                admin => fallback,
                (@w <> "arguments.ArgumentController") => fallback
              }
@@ -210,6 +214,64 @@ defmodule SdmapSpring.WebAspectsTest do
                  }
                }
              }
+  end
+
+  test "a method that always throws the same exception names the handler that Spring takes" do
+    returns = @w <> "api.ReturnsController"
+    argument = "java.lang.IllegalArgumentException"
+
+    handled = fn elements ->
+      {c, n} = analyze(elements)
+      for %{attributes: %{"errors" => e}} = m <- c.enrichments, into: %{}, do: {n[m.element], e}
+    end
+
+    gone = "#{returns}#gone(Ljava/lang/IllegalStateException;)Ljava/lang/String;"
+    old = "#{returns}#old()Ljava/lang/String;"
+    elements = web_aspects_app_elements()
+
+    # Not `count()`: two advice classes without an order handle its exception.
+    assert handled.(elements) == %{old => %{"handled_by" => gone}}
+
+    ordered = fn class, order ->
+      fn elements ->
+        order = %{
+          "type" => "org.springframework.core.annotation.Order",
+          "values" => %{"value" => order}
+        }
+
+        for e <- elements do
+          if e.key == @w <> class,
+            do: %{e | attributes: Map.update!(e.attributes, "annotations", &[order | &1])},
+            else: e
+        end
+      end
+    end
+
+    count = "#{returns}#count()Ljava/lang/String;"
+
+    bad =
+      @w <>
+        "advice.ApiErrors#badRequest(L#{String.replace(argument, ".", "/")};)Ljava/lang/String;"
+
+    any = @w <> "advice.GlobalErrors#fallback(Ljava/lang/Exception;)Ljava/lang/String;"
+
+    # The first advice with a handler, not the nearest class of all.
+    assert handled.(ordered.("advice.ApiErrors", 1).(elements))[count] == %{"handled_by" => bad}
+
+    assert handled.(ordered.("advice.GlobalErrors", 1).(elements))[count] == %{
+             "handled_by" => any
+           }
+
+    # To read a parameter may fail before the method runs.
+    given =
+      for e <- elements,
+          do:
+            if(e.key == old,
+              do: %{e | attributes: Map.put(e.attributes, "parameters", ["long"])},
+              else: e
+            )
+
+    assert handled.(given) == %{}
   end
 
   test "a body advice runs after its controllers return, as a heuristic" do

@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `SdmapJavaArchive.Exceptions.lineage/2` gives a class and its super classes, also
+  those of the exceptions of the JDK.
+
 ### Changed
 
 - `SdmapJavaArchive.TextFlow.scan/5` takes a function that says what a call of a

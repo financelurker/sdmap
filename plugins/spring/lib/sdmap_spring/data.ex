@@ -907,7 +907,8 @@ defmodule SdmapSpring.Data do
       {type, method, table, attrs} when is_map(attrs) ->
         all = Enum.map(found, &elem(&1, 3))
         attrs = attrs |> Map.delete("choices") |> Link.join_places(all)
-        {type, method, table, EveryWay.put_runs(attrs, all, method)}
+        attrs = attrs |> EveryWay.put_runs(all, method) |> Lifecycle.put_surely(all, method)
+        {type, method, table, attrs}
 
       other ->
         other

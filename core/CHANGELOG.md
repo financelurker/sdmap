@@ -57,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Where each way of a decision writes the same (`if (paid) save(order); else
   save(draft);`), `chain`, `path` and diagrams say when the decision runs, such as
   `always`. Before, they said that the condition of the first way must hold.
+- The map says in `errors` which errors may come out of a method that handlers of
+  errors intercept, and all queries leave out the handlers of the others.
+- Queries follow a call that only creates an entity, or only updates one, to the
+  callbacks of that. The map says so in `saves` of the call.
 - `query chain` says of code that only a pattern joins with a request or message
   that it is only possible, as `query impact` does: `GET /shops/all` may go to
   `GET /shops/{name}` of another service.

@@ -540,7 +540,7 @@ defmodule SdmapCore.Query.Index.Files do
   defp valid?({:object, _from, _to}, value), do: object?(value)
 
   defp valid?({kind, _id}, value)
-       when kind in [:overriders, :contract, :places, :represented],
+       when kind in [:overriders, :contract, :places, :represented, :saving],
        do: ids?(value)
 
   defp valid?({:going_on, _id}, value),
@@ -560,7 +560,7 @@ defmodule SdmapCore.Query.Index.Files do
   defp valid?({:trigger, _n}, {id, called, sure, possible}),
     do: is_binary(id) and is_boolean(called) and ids?(sure) and ids?(possible)
 
-  defp valid?(:intercepts, value), do: is_boolean(value)
+  defp valid?(kind, value) when kind in [:intercepts, :saving], do: is_boolean(value)
   defp valid?(:containers, value), do: is_map(value)
   defp valid?(:homes, value), do: ids?(value)
 
@@ -576,7 +576,7 @@ defmodule SdmapCore.Query.Index.Files do
         )
 
   defp valid?({:exposed, _id}, value), do: is_integer(value)
-  defp valid?({:shadow, _id}, value), do: is_binary(value)
+  defp valid?({kind, _id}, value) when kind in [:shadow, :stands_for], do: is_binary(value)
   defp valid?(:entry_links, value), do: is_list(value) and Enum.all?(value, &link?/1)
 
   defp valid?(:entries, value), do: is_list(value) and Enum.all?(value, &entry?/1)

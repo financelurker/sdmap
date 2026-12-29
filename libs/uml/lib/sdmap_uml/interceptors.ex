@@ -71,21 +71,17 @@ defmodule SdmapUml.Interceptors do
       resolve: &Index.interceptors(places, &1)
     }
 
-    {to_contracts, to_code} =
-      Enum.split_with(intercepts, fn l ->
-        match?(%{type: t} when t in @contracts, by_id[l.to])
-      end)
+    at =
+      for id <- Map.keys(places.methods) ++ Map.keys(places.objects),
+          do: {id, Index.interceptors(places, id)}
 
-    methods =
-      for l <- to_code,
-          Index.execution?(l),
-          entry = entry(l, by_id, access),
-          m <- Index.places(places, l),
-          reduce: %{},
-          do: (acc -> Map.update(acc, m, [entry], &[entry | &1]))
+    entries = for {_id, links} <- at, l <- links, uniq: true, do: l
+    entries = Map.new(entries, &{&1, entry(&1, by_id, access)})
+    methods = Map.new(at, fn {id, links} -> {id, Enum.map(links, &entries[&1])} end)
 
     contracts =
-      for l <- to_contracts,
+      for l <- intercepts,
+          match?(%{type: t} when t in @contracts, by_id[l.to]),
           l.attributes["side"] == "in",
           entry = entry(l, by_id, access),
           reduce: %{},
@@ -155,22 +151,37 @@ defmodule SdmapUml.Interceptors do
   @doc """
   What a call of `callee` runs (see `passed/5`), if something intercepts it:
   the ids of the callee and of the code that intercepts it, each with whether
-  it runs, without what never does; else `nil`.
+  it runs, without what never does; else `nil`. Where the call tells which callbacks
+  run (`saves`), they are among these, and the callee counts without its own.
   """
   @spec running(t(), String.t(), String.t() | nil, SdmapSdk.Element.t() | nil) ::
           [SdmapReach.Effects.code()] | nil
   def running(index, callee, callee_class, caller) do
     round = if caller, do: round(index, caller.id, callee), else: []
     round = Enum.map(round, &entry(&1, index.elements, index.access))
+    own = caller && index.callbacks[{caller.id, callee}]
 
     case round ++ passed(index, callee, callee_class, caller) do
-      [] ->
+      [] when own == nil ->
         nil
 
       entries ->
         {codes, place} = Aspects.codes(entries)
-        if place == :never, do: codes, else: [{callee, place} | codes]
+
+        cond do
+          place == :never -> codes
+          own == nil -> [{callee, place} | codes]
+          true -> [{{:own, callee}, place} | codes] ++ called_back(own, place)
+        end
     end
+  end
+
+  defp called_back(callbacks, place) do
+    for %{before: before, after: later, runs: runs} <- callbacks,
+        entry <- before ++ later,
+        runs = if(place == :always, do: runs, else: place),
+        code <- [entry] |> Aspects.codes(runs) |> elem(0),
+        do: code
   end
 
   @doc """

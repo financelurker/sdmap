@@ -513,6 +513,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sdmap query`, `sdmap diagram` and the web map show a handler of an error, such as one of
+  `@ExceptionHandler`, only for the methods that its error may come out of. Before, every
+  handler stood at every method.
+- What a callback does that runs only when an entity is created, or only when it is
+  updated, is `(possible)` where the entity is saved, unless the code shows which it is:
+  then only the callbacks of that are shown.
 - `diagram sequence` marks the request to code that only a pattern joins with it
   as `(possible)`, and shows this code also with `--view code`.
 - `sdmap diagram` tells classes of the same name in one diagram apart by their package,

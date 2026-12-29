@@ -209,6 +209,7 @@ defmodule SdmapSpring.Analyzer do
     Fragments,
     Grpc,
     GrpcBeans,
+    HandledErrors,
     HttpClients,
     HttpClientSetup,
     Injection,
@@ -279,6 +280,7 @@ defmodule SdmapSpring.Analyzer do
       "listens",
       "maps:neo4j",
       "maps:sql",
+      "function.errors",
       "function.spring",
       "function.steps",
       "operation",
@@ -946,6 +948,7 @@ defmodule SdmapSpring.Analyzer do
       enrichments:
         enrichments(java, classes, endpoints, requests, listens ++ event_links, archive) ++
           summary_enrichment(java, classes) ++
+          HandledErrors.enrichments(java, classes, web_aspects.links) ++
           Enum.map(known_tables, &table_enrichment/1) ++ data.enrichments ++ aop.enrichments,
       diagnostics:
         file_warnings ++

@@ -63,6 +63,7 @@ defmodule SdmapCore.Query.Abstract do
 
   alias SdmapCore.Query.{Aspects, Flow, Latest, Needs}
   alias SdmapReach.Concurrent
+  alias SdmapSdk.Aspect.Index
   alias SdmapSdk.{Element, Link}
 
   @max_after 5
@@ -533,10 +534,9 @@ defmodule SdmapCore.Query.Abstract do
   # When a step runs that what intercepts it may keep from running, or
   # that intercepts another one only on a failure; `nil` if unknown. A called
   # method, too, may not run what it gets, such as a lambda or a query.
-  defp may(%Link{type: "intercepts", attributes: %{"phase" => "after_throwing"}}),
-    do: ["if the call fails"]
+  defp may(%Link{type: "intercepts"} = link),
+    do: if(Index.on_failure?(link), do: ["if the call fails"])
 
-  defp may(%Link{type: "intercepts"}), do: nil
   defp may(%Link{attributes: %{"handed" => true}}), do: ["if what gets the object calls it"]
 
   defp may(%Link{attributes: %{"choices" => _}}), do: :texts

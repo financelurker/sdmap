@@ -46,7 +46,7 @@ defmodule SdmapUml.Aspects do
   `SdmapSdk.Aspect.Index.lifecycle/2`): `callbacks/3` gives them by method.
   """
 
-  alias SdmapReach.Interceptions
+  alias SdmapReach.{Interceptions, Saves}
   alias SdmapSdk.Aspect.Index
   alias SdmapSdk.Link
 
@@ -88,7 +88,7 @@ defmodule SdmapUml.Aspects do
 
   def entry({%Link{from: from, attributes: a} = link, nested}, by_id) do
     code = by_id[from]
-    runs = if a["heuristic"], do: :possible, else: :always
+    runs = if a["heuristic"] || a["runs"] == "possible", do: :possible, else: :always
 
     {label, class} =
       case code do
@@ -152,16 +152,23 @@ defmodule SdmapUml.Aspects do
   def mark(:possible), do: " (possible)"
   def mark(:never), do: " (never runs)"
 
+  @doc "The same for an entry: that one of two callbacks runs, its note says (`note/1`)."
+  @spec said(entry()) :: String.t()
+  def said(%{runs: :possible, among: {:one_of, _}, link: %{attributes: %{"either" => true}}}),
+    do: ""
+
+  def said(%{runs: runs}), do: mark(runs)
+
   @doc "What a diagram says beside code that intercepts, or `nil`."
   @spec note(entry()) :: String.t() | nil
-  def note(%{link: %{attributes: a}, on: on, among: among}) do
-    case Enum.reject([on, failure(a), one_of(among), proceeds(a), objects(a)], &is_nil/1) do
+  def note(%{link: %{attributes: a} = link, on: on, among: among}) do
+    case Enum.reject([on, failure(link), one_of(among), proceeds(a), objects(a)], &is_nil/1) do
       [] -> nil
       parts -> Enum.join(parts, " · ")
     end
   end
 
-  defp failure(a), do: if(phase(a) == "after_throwing", do: "if the call fails")
+  defp failure(link), do: if(Index.on_failure?(link), do: "if the call fails")
 
   defp one_of({:one_of, _} = among), do: Index.among_text(among)
   defp one_of(_among), do: nil
@@ -172,8 +179,8 @@ defmodule SdmapUml.Aspects do
 
   @doc "Whether the code of an entry runs where its place is reached: not always if only a failure runs it."
   @spec reached(entry()) :: Index.runs()
-  def reached(%{link: %{attributes: a}, runs: :always}),
-    do: if(phase(a) == "after_throwing", do: :possible, else: :always)
+  def reached(%{link: link, runs: :always}),
+    do: if(Index.on_failure?(link), do: :possible, else: :always)
 
   def reached(%{runs: runs}), do: runs
 
@@ -190,7 +197,7 @@ defmodule SdmapUml.Aspects do
     {_runs, own} = round |> Enum.map(& &1.link) |> Index.runs()
     unsure? = own != :always or entry.runs != :always
     runs = if runs == :always and unsure?, do: :possible, else: runs
-    failing? = runs == :possible and phase(entry.link.attributes) == "after_throwing"
+    failing? = runs == :possible and Index.on_failure?(entry.link)
 
     if runs == entry.runs or failing?,
       do: entry,
@@ -323,7 +330,11 @@ defmodule SdmapUml.Aspects do
   defp among(entries) do
     classes = for %{class: {class, _}, link: %{from: id}} <- entries, into: %{}, do: {id, class}
     among = for(e <- entries, e.runs != :never, do: e.link) |> Index.among(&classes[&1])
-    Enum.map(entries, &%{&1 | among: among[&1.link]})
+
+    for %{link: link} = entry <- entries do
+      now = %{entry | among: among[link]}
+      %{now | label: String.replace_suffix(entry.label, mark(entry.runs), said(now))}
+    end
   end
 
   # What intercepts the code of an entry and stands outside the entry as well
@@ -407,7 +418,8 @@ defmodule SdmapUml.Aspects do
 
   @doc """
   The callbacks of the accesses (`reads` and `writes` links with `lifecycle`)
-  among `links`, by the id of the method that accesses, each once, sorted.
+  among `links`, by the id of the method that accesses, each once, sorted, and
+  by the ids of the caller and the method where the call tells which run (`saves`).
   Methods without any are left out. What is written later runs all its callbacks
   after the access, which say when. `access` reads the map for
   `SdmapSdk.Aspect.Index.lifecycle/2`; without it, `links` and the
@@ -415,11 +427,13 @@ defmodule SdmapUml.Aspects do
   the classes of callback methods, must be among `by_id` for their names.
   """
   @spec callbacks(%{String.t() => SdmapSdk.Element.t()}, [Link.t()], Index.access() | nil) :: %{
-          String.t() => [callbacks()]
+          (String.t() | {String.t(), String.t()}) => [callbacks()]
         }
   def callbacks(by_id, links, access \\ nil) do
+    {_elements, apart, saving} = Saves.apart([], links)
+
     accesses =
-      for %Link{type: t, attributes: %{"lifecycle" => [_ | _]}} = l <- links,
+      for %Link{type: t, attributes: %{"lifecycle" => [_ | _]}} = l <- apart,
           t in ["reads", "writes"],
           do: l
 
@@ -433,8 +447,28 @@ defmodule SdmapUml.Aspects do
       |> Map.new(fn {id, found} ->
         {id, found |> Enum.sort_by(&{names(&1), &1.runs}) |> Enum.uniq_by(&Map.delete(&1, :runs))}
       end)
+      |> at_calls(apart, saving)
     end
   end
+
+  defp at_calls(callbacks, _links, saving) when saving == %{}, do: callbacks
+
+  defp at_calls(callbacks, links, saving) do
+    for %Link{type: "calls", from: from, to: to} <- links,
+        id = saving[to],
+        is_map_key(callbacks, id),
+        into: Map.drop(callbacks, Map.keys(saving)),
+        do: {{from, id}, Map.get(callbacks, to, [])}
+  end
+
+  @doc "The `callbacks/3` of a method, where `caller` calls it, if that is not nil."
+  @spec at_call(
+          %{(String.t() | {String.t(), String.t()}) => [callbacks()]},
+          SdmapSdk.Element.t() | nil,
+          String.t()
+        ) :: [callbacks()]
+  def at_call(callbacks, caller, id),
+    do: callbacks[caller && {caller.id, id}] || Map.get(callbacks, id, [])
 
   defp names(%{entities: entities, before: before, after: later, nodes: nodes}),
     do:

@@ -1016,9 +1016,143 @@ defmodule SdmapCore.QueryTest do
     end
   end
 
+  # Desk.create() and Desk.change() save an order by Orders.save(), which has no
+  # code; each saves in one way, Desk.any() in either. Order.creating() runs when
+  # one is created and Order.changing() when it is updated; each writes a table.
+  defp saving do
+    [desk, orders, order] = for n <- ~w(Desk Orders Order), do: el("unit", "s." <> n, name: n)
+
+    own_orders =
+      el("unit", "s.OwnOrders", name: "OwnOrders", attributes: %{"super" => "s.Orders"})
+
+    [create, change, any, save, creating, changing, guard, own] =
+      for {class, name} <- [
+            {desk, "create()"},
+            {desk, "change()"},
+            {desk, "any()"},
+            {orders, "save()"},
+            {order, "creating()"},
+            {order, "changing()"},
+            {desk, "guard()"},
+            {own_orders, "save()"}
+          ],
+          do: el("function", class.key <> "#" <> name, name: name, parent: class.id)
+
+    [table, created, changed, log] =
+      for n <- ~w(orders created changed log), do: el("dataset", "sql app " <> n, name: n)
+
+    either = for o <- ~w(create update), do: %{"operation" => o, "object" => %{"parameter" => 0}}
+
+    callback = fn from, event ->
+      SdmapSdk.Aspect.intercepts(from.id, order.id,
+        phase: "before",
+        mechanism: "callback",
+        binding: "registration",
+        event: event
+      )
+    end
+
+    links = [
+      Link.new("calls", create.id, save.id, %{
+        "order" => 0,
+        "dispatch" => true,
+        "saves" => "create"
+      }),
+      Link.new("calls", change.id, save.id, %{
+        "order" => 0,
+        "dispatch" => true,
+        "saves" => "update"
+      }),
+      Link.new("calls", any.id, save.id, %{"order" => 0, "dispatch" => true}),
+      Link.new("maps", order.id, table.id),
+      Link.new("writes", save.id, table.id, %{
+        "operations" => either,
+        "lifecycle" => [%{"entity" => "s.Order", "events" => ["persist", "update"]}]
+      }),
+      Link.new("writes", creating.id, created.id),
+      Link.new("writes", changing.id, changed.id),
+      # The save of a repository runs in a transaction, and a class of its own may do it.
+      Link.new("overrides", own.id, save.id),
+      Link.new("writes", own.id, log.id),
+      SdmapSdk.Aspect.intercepts(guard.id, orders.id,
+        phase: "before",
+        mechanism: "proxy",
+        binding: "annotation"
+      ),
+      callback.(creating, "persist"),
+      callback.(changing, "update")
+    ]
+
+    {[desk, orders, own_orders, order, create, change, any, save, creating, changing] ++
+       [guard, own, table, created, changed, log], links}
+  end
+
+  test "a call that only creates or only updates runs the callbacks of that" do
+    {elements, links} = saving()
+    index = Index.new(elements, links)
+    names = &Enum.sort(for(%{type: "dataset", name: n} <- &1, do: n))
+
+    chain = fn from ->
+      {:ok, _, page} = Query.chain(index, [], from, [])
+      assert "guard()" in Enum.map(page.items, & &1.element.name)
+      names.(Enum.map(page.items, & &1.element))
+    end
+
+    assert chain.("create()") == ["created", "log", "orders"]
+    assert chain.("change()") == ["changed", "log", "orders"]
+    assert chain.("any()") == ["changed", "created", "log", "orders"]
+
+    impact = fn from ->
+      {:ok, found} = Query.impact(index, [], from, [])
+      Enum.sort(for e <- found.downstream, do: {e.element.name, e.possible})
+    end
+
+    kept = [{"log", true}, {"orders", false}]
+    assert impact.("create()") == [{"created", false} | kept]
+    assert impact.("change()") == [{"changed", false} | kept]
+    assert impact.("any()") == [{"changed", true}, {"created", true} | kept]
+
+    paths = fn from, to ->
+      {:ok, found} = Query.path(index, [], from, to, [])
+      length(found.paths)
+    end
+
+    assert {paths.("create()", "creating()"), paths.("create()", "changing()")} == {1, 0}
+    assert {paths.("change()", "creating()"), paths.("change()", "changing()")} == {0, 1}
+    # What the map could not tell of the class concerns each of its functions.
+    warned = [%{"severity" => "warning", "code" => "x", "message" => "x"}]
+
+    put =
+      &if(&1.key == "s.Orders", do: %{&1 | attributes: %{"diagnostics" => warned}}, else: &1)
+
+    assert {:ok, %{gaps: [%{key: "s.Orders"}]}} =
+             Query.impact(Enum.map(elements, put), links, "create()", [])
+
+    # The called function itself is one, and what calls it leads to it.
+    assert for(from <- ~w[create() change() any()], do: paths.(from, "s.Orders#save()")) == [
+             1,
+             1,
+             1
+           ]
+
+    assert %{total: 2} = Query.find(index, "save()", [], 10)
+
+    assert {:ok, %{places: %{items: [%{name: "save()"}]}}} =
+             Query.aspects(index, [], "guard()", [])
+
+    Index.delete(index)
+  end
+
   @tag :tmp_dir
   property "an index answers every command like the lists, in any order", %{tmp_dir: tmp} do
-    for {elements, links} <- [map(), services(), dispatching(), with_api(true), with_api(false)] do
+    for {elements, links} <- [
+          map(),
+          services(),
+          dispatching(),
+          saving(),
+          with_api(true),
+          with_api(false)
+        ] do
       refs =
         Enum.map(elements, & &1.id) ++
           ["run()", "go()", "com.x.Foo", "unit:Foo", "nope", "GET /stock"]

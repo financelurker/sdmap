@@ -14,6 +14,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `errors` of a `function` says which errors that handlers of errors name may
+  come out of it (`possible`), or which handler surely gets the one error it
+  always ends with (`handled_by`). Readers leave out the other handlers there.
+  The attribute is optional.
+- `surely` of an entity in `lifecycle` says which of `persist` and `update` happens on
+  every way through the function, where the link stands for several accesses. It is
+  optional.
+- `saves` of a `calls` link says that its calls only create or only update the
+  object that the called function stores, so that only the callbacks of that run
+  there. The attribute is optional.
 - `carries` from an `operation` may lead to a `unit` too, such as the class
   of an HTTP request body or response; from a `channel` to a `unit` or
   `data_type` with `role: message`, what its messages are. `many: true`
@@ -120,6 +130,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Rule 8 of "Following a chain" says that an access with the events `persist`
+  and `update` does one of them for each object, so a callback at only one of
+  them may not run. The format is the same.
 - The text on `order` of an `intercepts` link says when the order of several is
   not known, that one handler runs for an error, and that handlers of an error
   are outside of what else has `stage: handling`. The format is the same.

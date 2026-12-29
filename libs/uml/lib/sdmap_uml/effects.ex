@@ -82,7 +82,7 @@ defmodule SdmapUml.Effects do
         }
   def runs(links, by_id, proceeds) do
     callbacks =
-      for {method, frames} <- Aspects.callbacks(by_id, links),
+      for {method, frames} when is_binary(method) <- Aspects.callbacks(by_id, links),
           %{before: before, after: later, entities: entities, runs: runs} <- frames,
           entry <- before ++ later,
           code <- [entry] |> Aspects.codes(runs) |> elem(0),

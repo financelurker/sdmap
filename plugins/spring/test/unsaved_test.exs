@@ -6,7 +6,8 @@ defmodule SdmapSpring.UnsavedTest do
 
   import SdmapSpring.TestHelper
 
-  alias SdmapSpring.Analyzer
+  alias SdmapSdk.Element
+  alias SdmapSpring.{Analyzer, Lifecycle}
 
   # The writes at the end of a transaction in the callbacks app, by the
   # method of a class: {table, lifecycle events, runs, lines}.
@@ -57,7 +58,10 @@ defmodule SdmapSpring.UnsavedTest do
     ids = Map.new(input.elements ++ contribution.elements, &{&1.key, &1.id})
     from = ids["io.sdmap.cb.ChangeService#persisted()V"]
 
-    assert [%{"lines" => [87, 88], "lifecycle" => [%{"events" => ["persist", "update"]}]} = a] =
+    both = ["persist", "update"]
+
+    # The object is stored and then changed, on every way: both happen.
+    assert [%{"lines" => [87, 88], "lifecycle" => [%{"events" => ^both, "surely" => ^both}]} = a] =
              for(
                %{type: "writes", from: ^from, to: to, attributes: a} <- contribution.links,
                a["lines"] != [87],
@@ -66,5 +70,39 @@ defmodule SdmapSpring.UnsavedTest do
              )
 
     refute a["deferred"]
+  end
+
+  test "of several accesses, only what happens on every way is sure" do
+    node = fn kind -> %{"kind" => kind} end
+    edges = &for [from, to] <- &1, do: %{"from" => from, "to" => to}
+    nodes = [node.("initial"), node.("call"), node.("call"), node.("return"), node.("final")]
+
+    surely = fn accesses, ways ->
+      flow = %{"nodes" => nodes, "edges" => edges.(ways), "regions" => [], "truncated" => false}
+      method = Element.new("function", "s", "x.C#m()V", attributes: %{"control_flow" => flow})
+
+      found =
+        for {node, events, more} <- accesses,
+            do:
+              Map.merge(
+                %{"nodes" => [node], "lifecycle" => [%{"entity" => "x.E", "events" => events}]},
+                more
+              )
+
+      joined = Enum.reduce(tl(found), hd(found), &Lifecycle.merge(&2, &1["lifecycle"]))
+      %{"lifecycle" => [entry]} = Lifecycle.put_surely(joined, found, method)
+      entry["surely"]
+    end
+
+    line = [[0, 1], [1, 2], [2, 3], [3, 4]]
+    either = [[0, 1], [0, 2], [1, 3], [2, 3], [3, 4]]
+    persist = {1, ["persist"], %{}}
+
+    assert surely.([persist, {2, ["update"], %{}}], line) == ["persist", "update"]
+    assert surely.([persist, {2, ["update"], %{}}], either) == nil
+    # merge(b) may do either, and so may a call that creates or merges.
+    assert surely.([persist, {2, ["persist", "update"], %{}}], line) == ["persist"]
+    assert surely.([persist, {1, ["persist", "update"], %{}}], line) == nil
+    assert surely.([persist, {2, ["update"], %{"runs" => "possible"}}], line) == ["persist"]
   end
 end

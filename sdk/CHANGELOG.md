@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The choice of a place of `SdmapSdk.Link.put_places/2` may name the calls that make
   its texts (`made_at`).
+- `SdmapSdk.Aspect.Index.handled/1`, `error_handler?/1` and `on_failure?/1` tell
+  which errors the code of a link handles, and whether it runs only on failure.
 - `SdmapSdk.Aspect.Index.among/2` tells which of the code that intercepts one
   place has an order that nothing tells, and of which only one runs;
   `among_text/1` says it in words. `outside_in/1` puts the handlers of an
@@ -323,6 +325,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SdmapSdk.Aspect.Index` leaves out a handler for a method that none of its
+  errors come out of (`errors` of a function), and says `runs: always` of the
+  handler that surely gets the error.
+- `SdmapSdk.Aspect.Index.lifecycle/2` says `runs: possible` of a callback at only one
+  of the events `persist` and `update` where the access may do either, and
+  `among/2` tells that one of the two runs for a single object.
 - `SdmapSdk.Grpc.carries/4` gives one link with `role: both` for a message
   that an operation takes and gives. Before, the core kept only the request.
 - `SdmapSdk.Aspect.Index`: a link to a component, such as from a gRPC

@@ -392,8 +392,10 @@ defmodule SdmapCore.Query.Ways do
     found = for {n, _} <- seen, e <- numbers(of, n), into: %{}, do: {e, true}
 
     came? = fn id ->
-      {nodes, round, _uses} = nodes(index, id)
-      Enum.any?(nodes ++ round, &is_map_key(seen, &1))
+      Enum.any?([id | Index.saving(index, id)], fn id ->
+        {nodes, round, _uses} = nodes(index, id)
+        Enum.any?(nodes ++ round, &is_map_key(seen, &1))
+      end)
     end
 
     {found |> Map.keys() |> Enum.sort(), came?}
@@ -445,8 +447,10 @@ defmodule SdmapCore.Query.Ways do
   @doc "The nodes where a method runs, or the one where it uses `contract`."
   @spec at(Index.t(), String.t(), String.t() | nil) :: [non_neg_integer()]
   def at(index, id, contract \\ nil) do
-    {nodes, _round, uses} = nodes(index, id)
-    if contract, do: [Map.get(uses, contract, hd(nodes))], else: nodes
+    for id <- [id | Index.saving(index, id)],
+        {nodes, _round, uses} = nodes(index, id),
+        n <- if(contract, do: [Map.get(uses, contract, hd(nodes))], else: nodes),
+        do: n
   end
 
   defp nodes(index, id), do: Index.nodes(index, id) || {[Index.number(index, id)], [], %{}}

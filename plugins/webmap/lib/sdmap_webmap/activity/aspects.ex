@@ -246,7 +246,7 @@ defmodule SdmapWebmap.Activity.Aspects do
     # Those of a method with code run somewhere in it.
     callbacks =
       at_step ++
-        Enum.map(called_back(index, callee), &if(&1.nodes == [], do: &1, else: named(&1)))
+        Enum.map(called_back(index, caller, callee), &if(&1.nodes == [], do: &1, else: named(&1)))
 
     {_links, runs} = entries |> Enum.map(& &1.link) |> Index.runs()
     may? = runs == :always and caller != nil and {caller.id, callee} in index.possible
@@ -255,9 +255,10 @@ defmodule SdmapWebmap.Activity.Aspects do
 
   @doc "Whether callbacks run at the calls of a method: the map does not have its code."
   @spec calls_back?(t(), String.t()) :: boolean()
-  def calls_back?(index, id), do: Enum.any?(called_back(index, id), &(&1.nodes == []))
+  def calls_back?(index, id), do: Enum.any?(called_back(index, nil, id), &(&1.nodes == []))
 
-  defp called_back(index, id), do: index |> Map.get(:callbacks, %{}) |> Map.get(id, [])
+  defp called_back(index, caller, id),
+    do: index |> Map.get(:callbacks, %{}) |> Aspects.at_call(caller, id)
 
   # Callbacks as a text.
   defp named(%{before: before, after: later} = callbacks) do
@@ -292,7 +293,7 @@ defmodule SdmapWebmap.Activity.Aspects do
   @spec at_steps(t(), String.t()) :: %{non_neg_integer() => SdmapUml.Sequence.at_step()}
   def at_steps(index, id) do
     links = with(%{nodes: nodes} <- index.at_steps[id], do: nodes) || %{}
-    callbacks = index |> called_back(id) |> Aspects.by_node()
+    callbacks = index |> called_back(nil, id) |> Aspects.by_node()
 
     Map.new(Map.keys(links) ++ Map.keys(callbacks), fn node ->
       {node, {Map.get(links, node, []), Map.get(callbacks, node, [])}}
