@@ -69,22 +69,31 @@ defmodule SdmapSpring.Jdbc do
         addresses = Map.merge(addresses, by_address(created))
         known = Tables.by_name(addresses)
 
+        accesses =
+          for {:access, {type, method, path, attrs}} <- found,
+              do: {type, method, Tables.named([known], path), attrs}
+
         # Those that only the SQL of a query names.
         named =
-          for {:access, {_, _, path, _}} <- found,
-              address = SdmapSql.Schema.key(path),
-              known[address] == nil,
+          for {_, _, {:new, address}, _} <- accesses,
               uniq: true,
               do: Tables.unknown(home, ns, address)
 
         ambiguous =
-          for {:access, {_, method, path, _}} <- found,
-              address = SdmapSql.Schema.key(path),
-              known[address] == :several,
+          for {_, method, {:several, address}, _} <- accesses,
               do: Tables.ambiguous(method, address)
 
+        partial = for {_, method, {:partial, _} = why, _} <- accesses, do: {method, nil, why}
+        open = for {:open, method} <- found, do: {method, nil, :open}
+
+        matching =
+          Tables.matching([known], for({_, _, {_, name}} <- partial, uniq: true, do: name))
+
+        links = links(accesses, by_address(named), matching)
         known = Map.merge(known, by_address(named))
-        {created ++ named, mappings(ctx, stored, known) ++ links(found, known), ambiguous}
+
+        {created ++ named, mappings(ctx, stored, known) ++ links,
+         ambiguous ++ Tables.unresolved(partial ++ open)}
       end
 
     %{
@@ -202,18 +211,24 @@ defmodule SdmapSpring.Jdbc do
   defp table_id(model, class, known), do: Tables.table(known, path(JdbcModel.table(model, class)))
 
   # One link per kind, method and table, with all ways to reach the table.
-  defp links(found, known) do
-    for(
-      {:access, {type, method, path, attrs}} <- found,
-      id = Tables.table(known, path),
-      id != nil
-    ) do
+  defp links(accesses, named, matching) do
+    for {type, method, table, attrs} <- accesses,
+        {id, attrs} <- ids(table, attrs, named, matching) do
       {{type, method.id, id}, attrs}
     end
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
     |> Enum.sort()
     |> Enum.map(fn {{type, method, id}, attrs} -> Link.new(type, method, id, merge(attrs)) end)
   end
+
+  defp ids({:new, address}, attrs, named, _matching), do: [{named[address], attrs}]
+  defp ids({:several, _address}, _attrs, _named, _matching), do: []
+
+  # Any of the tables that match a part of the name.
+  defp ids({:partial, name}, attrs, _named, matching),
+    do: for(id <- matching[name], do: {id, Map.put(attrs, "runs", "possible")})
+
+  defp ids(id, attrs, _named, _matching), do: [{id, attrs}]
 
   defp merge(attrs) do
     vias = attrs |> Enum.flat_map(&(&1["via"] || [])) |> Enum.uniq() |> Enum.sort_by(& &1["path"])
@@ -223,7 +238,8 @@ defmodule SdmapSpring.Jdbc do
     for {key, value, true} <- [
           {"via", vias, vias != []},
           {"named", true, named?},
-          {"heuristic", true, heuristic?}
+          {"heuristic", true, heuristic?},
+          {"runs", "possible", Enum.all?(attrs, &(&1["runs"] == "possible"))}
         ],
         into: Link.join_places(%{}, attrs),
         do: {key, value}
@@ -274,7 +290,8 @@ defmodule SdmapSpring.Jdbc do
           path <- paths,
           do: {:access, {type, method, path, %{}}}
 
-    named ++
+    for(true <- [uses.open], do: {:open, method}) ++
+      named ++
       for entity <- loaded,
           {class, path} <- JdbcModel.aggregate(ctx.model, entity, & &1.collection),
           do: part(ctx, method, entity, {class, path}, "reads", %{})

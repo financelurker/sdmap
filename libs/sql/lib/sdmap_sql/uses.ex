@@ -20,6 +20,16 @@ defmodule SdmapSql.Uses do
   #
   # UPDATE and DELETE may name their table by an alias that only the FROM
   # clause after it tells, so it is looked up at the end.
+  #
+  # Unknown parts of the text are the characters 0 to 3 here, by whether a name
+  # touches them: before (0), after (1), on both sides (2) or not at all (3).
+
+  @marks [0, 1, 2, 3]
+  # `{}`, the `{0}` of `MessageFormat`, `%s` of `String.format`, `${…}` and
+  # `#{…}`.
+  @unknown ~r/([\w"`\]\x80-\xff]?)(?:\$?\{[\w.:-]*\}|#\{[^{}]*\}|%(?:\d+\$)?s)+(?=([\w"`\[\x80-\xff]?))/
+  # What Hibernate puts before a table: the schema with its dot, or nothing.
+  @hibernate ~r/\{h-(?:schema|catalog|domain)\}/
 
   # The words before UPDATE or DELETE where it is no statement.
   @not_statement ~w(DO KEY FOR BEFORE AFTER OF OR ON GRANT REVOKE)
@@ -37,45 +47,53 @@ defmodule SdmapSql.Uses do
   @type found :: %{
           reads: [SdmapSql.path()],
           writes: [SdmapSql.path()],
-          partial: [SdmapSql.path()]
+          open: boolean()
         }
 
   @spec find(binary()) :: found()
   def find(text) do
-    # An unknown part that goes on with a name, unlike one after a space.
-    tokens =
-      ~r/(?<=[\w"`\]])\{\}/ |> Regex.replace(text, <<0>>) |> SdmapSql.tokens()
-
+    tokens = text |> String.replace(@hibernate, "") |> mark() |> SdmapSql.tokens()
     state = %{previous: nil, scopes: [scope(0)], next: 1}
     found = scan(tokens, state, [])
-    aliases = for {:read, key, path, _} <- found, key != nil, into: %{}, do: {key, path}
-    targets = for {:target, key, _, _} <- found, into: MapSet.new(), do: key
+    open? = match?([{:punct, c} | _] when c in @marks, tokens) or :open in found
+    aliases = for {:read, key, path} <- found, key != nil, into: %{}, do: {key, path}
+    targets = for {:target, key, _} <- found, into: MapSet.new(), do: key
 
     reads =
-      for {:read, key, path, open?} <- found,
+      for {:read, key, path} <- found,
           path != nil,
           key not in targets,
           SdmapSql.Schema.key(path) not in @dummies,
-          do: {path, open?}
+          do: path
 
     writes =
       Enum.flat_map(found, fn
-        {:write, path, open?} -> [{path, open?}]
-        {:target, key, path, open?} -> for p <- [Map.get(aliases, key, path)], p, do: {p, open?}
+        {:write, path} -> [path]
+        {:target, key, path} -> for p <- [Map.get(aliases, key, path)], p, do: p
         _ -> []
       end)
 
-    whole = for {path, false} <- reads ++ writes, into: MapSet.new(), do: path
-
-    %{
-      reads: names(reads),
-      writes: names(writes),
-      partial: Enum.reject(names(reads ++ writes), &(&1 in whole))
-    }
+    # A name that the text also has as a whole is that one.
+    whole = MapSet.new(reads ++ writes)
+    whole? = &(beginning(&1) != nil and beginning(&1) in whole)
+    names = fn paths -> paths |> Enum.reverse() |> Enum.uniq() |> Enum.reject(whole?) end
+    %{reads: names.(reads), writes: names.(writes), open: open?}
   end
 
-  # The scan collects in reverse.
-  defp names(found), do: found |> Enum.map(&elem(&1, 0)) |> Enum.reverse() |> Enum.uniq()
+  # The part before an unknown one at the end of a name.
+  defp beginning(path) do
+    name = List.last(path)
+    if String.ends_with?(name, "{}"), do: List.replace_at(path, -1, binary_slice(name, 0..-3//1))
+  end
+
+  defp mark(text) do
+    Regex.replace(@unknown, text, fn
+      _, "", "" -> <<3>>
+      _, "", _next -> <<1>>
+      _, last, "" -> <<last::binary, 0>>
+      _, last, _next -> <<last::binary, 2>>
+    end)
+  end
 
   defp scope(id),
     do: %{
@@ -141,7 +159,7 @@ defmodule SdmapSql.Uses do
         else: scope
 
     # The alias of a sub-query stands for no table of its own.
-    acc = if scope.list, do: [{:read, {scope.id, name_of(rest)}, nil, false} | acc], else: acc
+    acc = if scope.list, do: [{:read, {scope.id, name_of(rest)}, nil} | acc], else: acc
     scan(rest, %{state | previous: ")", scopes: [scope | scopes]}, acc)
   end
 
@@ -149,8 +167,8 @@ defmodule SdmapSql.Uses do
     do: scan(rest, %{previous: nil, scopes: [scope(state.next)], next: state.next + 1}, acc)
 
   # An unknown start may be a SELECT.
-  defp scan([{:punct, ?{} | rest], %{previous: nil} = state, acc),
-    do: scan(rest, %{put(state, :select, true) | previous: "{"}, acc)
+  defp scan([{:punct, c} | rest], %{previous: nil} = state, acc) when c in [?{ | @marks],
+    do: scan(rest, %{put(state, :select, true) | previous: ""}, acc)
 
   defp scan([_ | rest], state, acc), do: scan(rest, %{state | previous: ""}, acc)
 
@@ -308,35 +326,38 @@ defmodule SdmapSql.Uses do
 
   defp read(tokens, %{scopes: [scope | _]} = state, acc) do
     case table_after(tokens) do
-      {path, open?, rest} ->
+      {path, rest} ->
         key = {scope.id, name_of(rest) || path |> List.last() |> String.downcase()}
-        [{:read, key, if(known?(state, path), do: nil, else: path), open?} | acc]
+        [{:read, key, if(known?(state, path), do: nil, else: path)} | acc]
 
-      nil ->
-        acc
+      other ->
+        open(other, acc)
     end
   end
 
   defp write(tokens, acc) do
-    case SdmapSql.qualified_name(tokens, []) do
-      {:ok, path, rest} -> [{:write, path, open?(rest)} | acc]
-      :error -> acc
+    case name(tokens) do
+      {path, _rest} -> [{:write, path} | acc]
+      other -> open(other, acc)
     end
   end
 
   defp target(tokens, %{scopes: [scope | _]} = state, acc) do
     case table_after(tokens) do
-      {[name] = path, open?, _} ->
+      {[name] = path, _} ->
         path = if known?(state, path), do: nil, else: path
-        [{:target, {scope.id, String.downcase(name)}, path, open?} | acc]
+        [{:target, {scope.id, String.downcase(name)}, path} | acc]
 
-      {path, open?, _} ->
-        [{:write, path, open?} | acc]
+      {path, _} ->
+        [{:write, path} | acc]
 
-      nil ->
-        acc
+      other ->
+        open(other, acc)
     end
   end
+
+  defp open(:open, acc), do: [:open | acc]
+  defp open(nil, acc), do: acc
 
   defp targets([name, {:punct, ?.}, {:punct, ?*} | rest], state, acc),
     do: targets([name | rest], state, acc)
@@ -344,14 +365,14 @@ defmodule SdmapSql.Uses do
   defp targets(tokens, state, acc) do
     acc = target(tokens, state, acc)
 
-    case SdmapSql.qualified_name(tokens, []) do
-      {:ok, _, [{:punct, ?,} | rest]} -> targets(rest, state, acc)
+    case name(tokens) do
+      {_, [{:punct, ?,} | rest]} -> targets(rest, state, acc)
       _ -> acc
     end
   end
 
-  # The name of a table, whether an unknown part goes on with it, and what
-  # follows; not a function call or a keyword such as SELECT.
+  # The name of a table and what follows, `:open` if it is unknown; not a
+  # function call or a keyword such as SELECT.
   defp table_after([{:word, w} | rest] = tokens) do
     case {String.upcase(w), rest} do
       {"ONLY", [{:punct, ?(} | rest]} -> named(rest)
@@ -363,13 +384,51 @@ defmodule SdmapSql.Uses do
   defp table_after(tokens), do: named(tokens)
 
   defp named(tokens) do
-    with {:ok, [first | _] = path, rest} <- SdmapSql.qualified_name(tokens, []),
-         false <- match?([{:punct, ?(} | _], rest) or String.upcase(first) in @not_tables,
-         do: {path, open?(rest), rest},
-         else: (_ -> nil)
+    case name(tokens) do
+      {_path, [{:punct, ?(} | _]} -> nil
+      {[first | _], _} = found -> if String.upcase(first) not in @not_tables, do: found
+      other -> other
+    end
   end
 
-  defp open?(rest), do: match?([{:punct, 0} | _], rest)
+  # A name with `{}` for its unknown parts, without a schema that is unknown;
+  # `:open` if the text tells nothing of the table itself.
+  defp name(tokens) do
+    case parts(tokens, []) do
+      {["{}" | _], _rest} -> :open
+      {parts, rest} -> {parts |> Enum.reverse() |> Enum.drop_while(&(&1 == "{}")), rest}
+      nil -> nil
+    end
+  end
+
+  # In reverse.
+  defp parts(tokens, acc) do
+    case part(tokens) do
+      {part, [{:punct, ?.} | rest]} -> parts(rest, [part | acc])
+      {part, rest} -> {[part | acc], rest}
+      nil -> nil
+    end
+  end
+
+  defp part([{kind, name} | rest]) when kind in [:word, :ident], do: goes_on(plain(name), rest)
+  defp part([{:punct, c} | _] = tokens) when c in @marks, do: goes_on("", tokens)
+  defp part(_tokens), do: nil
+
+  # `orders{}where` ends before the keyword.
+  defp goes_on(name, [{:punct, c}, {kind, next} | rest])
+       when (c == 2 or (c == 1 and name == "")) and kind in [:word, :ident] do
+    if kind == :word and String.upcase(next) in @not_alias,
+      do: {name <> "{}", [{kind, next} | rest]},
+      else: goes_on(name <> "{}" <> plain(next), rest)
+  end
+
+  defp goes_on(name, [{:punct, c} | rest]) when c in [0, 2] or (c in [1, 3] and name == ""),
+    do: {name <> "{}", rest}
+
+  defp goes_on(name, rest), do: {name, rest}
+
+  # A quoted name has them inside.
+  defp plain(name), do: String.replace(name, Enum.map(@marks, &<<&1>>), "{}")
 
   # The alias after a table or a sub-query, in lower case.
   defp name_of(tokens) do

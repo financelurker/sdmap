@@ -20,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   JMS channel the class of its messages, from listeners and from sends of
   `KafkaTemplate` and `RabbitTemplate`; lists with `many: true`, and a
   class that an operation takes and returns with `role: both`.
+- The warning `unresolved_sql` names each statement of `JdbcTemplate`, `JdbcClient`,
+  the `EntityManager`, Hibernate and `@Query` that the code leaves open, or whose
+  table it does not name in full. Before, such an access was missing without a
+  word. The tables that match a name known in part (`"delete from " + prefix +
+  "LOCK"`) have `runs: possible`, and a table is found if only its schema is not
+  known (`{h-schema}orders`).
+- Calls of `JdbcOperations` and `NamedParameterJdbcOperations`, the interfaces of
+  the templates.
 - The warning `limit_exceeded` names a WAR with more than 100 context files, a class
   of Spring Data JDBC with objects embedded too deeply, and methods calling each
   other in which changes of stored objects may be missing.

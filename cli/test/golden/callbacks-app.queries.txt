@@ -96,6 +96,16 @@ sequenceDiagram
     p1->>p5: write
   end
   p1->>p6: write
+[stderr] warning: io.sdmap.cb.OpenStatements#entity(Ljava/lang/String;)V (line 72): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=25b2a6659ac4e759e7c99a6fae80e4ebcd3cd4b667b92b0f71074c5cbf52605d, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#join(Ljava/lang/String;)Ljava/util/List; (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=354e6c5d629f0431ec87744b0bba8ed6620ae10874789d95fa9edea4220997b8, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#entityPart(Ljava/lang/String;)V (line 77): the table `Cust{}` is known only in part [unresolved_sql] (analyzer=spring, element=476955e00947134234a00e88e0889162dc7ee261d58572d8b279d1daa18c5056, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativeTable(Ljava/lang/String;)V (line 59): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=681f3d89f13837b7767141dad012e114d9a1f9d80bd6f27d910255ca97292516, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#year(I)V (line 42): the table `archive_{}` is known only in part [unresolved_sql] (analyzer=spring, element=7bd9f2626a2e0ce1e9d1c847a07b8207e7bb3877b28442488412440a22f0c3c9, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#whole(Ljava/lang/String;)V (line 50): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=7c84ff0300ba18b68c4ebbfebd7c8e0f3ca8d4f9733331236e15dd91478b0617, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativePrefix(Ljava/lang/String;)V (line 63): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=881bc751af1f6b8b55be6a0a948c60531cf3c420c5659d79984a9a91961a8c85, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#table(Ljava/lang/String;)V (line 28): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=9553faa8de75044a322634996bbc2d2adbd1f79675104357ef9606dc746ad8e2, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.base.Base#executedIfOn()V (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=c0a89ed75eff1457a97ed6bb609c84266e28e66c5a9ffe1a8de8583d24e01cab, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#prefix(Ljava/lang/String;)V (line 37): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=f0917eefb05724782201e3c7aec285c92f7a7502e98249e6d9927200fa3930af, item=artifact, pointer=/analyzers/2, source=app)
 
 $ sdmap diagram sequence io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order; --view code
 sequenceDiagram
@@ -116,6 +126,16 @@ sequenceDiagram
   p1->>p5: save#40;Object#41;: Object
   p1->>p6: «callback» stamp#40;entity: Object#41; #183; on persist
   p1->>p3: «callback» created#40;order: Order#41; #183; on persist
+[stderr] warning: io.sdmap.cb.OpenStatements#entity(Ljava/lang/String;)V (line 72): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=25b2a6659ac4e759e7c99a6fae80e4ebcd3cd4b667b92b0f71074c5cbf52605d, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#join(Ljava/lang/String;)Ljava/util/List; (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=354e6c5d629f0431ec87744b0bba8ed6620ae10874789d95fa9edea4220997b8, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#entityPart(Ljava/lang/String;)V (line 77): the table `Cust{}` is known only in part [unresolved_sql] (analyzer=spring, element=476955e00947134234a00e88e0889162dc7ee261d58572d8b279d1daa18c5056, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativeTable(Ljava/lang/String;)V (line 59): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=681f3d89f13837b7767141dad012e114d9a1f9d80bd6f27d910255ca97292516, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#year(I)V (line 42): the table `archive_{}` is known only in part [unresolved_sql] (analyzer=spring, element=7bd9f2626a2e0ce1e9d1c847a07b8207e7bb3877b28442488412440a22f0c3c9, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#whole(Ljava/lang/String;)V (line 50): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=7c84ff0300ba18b68c4ebbfebd7c8e0f3ca8d4f9733331236e15dd91478b0617, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativePrefix(Ljava/lang/String;)V (line 63): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=881bc751af1f6b8b55be6a0a948c60531cf3c420c5659d79984a9a91961a8c85, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#table(Ljava/lang/String;)V (line 28): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=9553faa8de75044a322634996bbc2d2adbd1f79675104357ef9606dc746ad8e2, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.base.Base#executedIfOn()V (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=c0a89ed75eff1457a97ed6bb609c84266e28e66c5a9ffe1a8de8583d24e01cab, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#prefix(Ljava/lang/String;)V (line 37): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=f0917eefb05724782201e3c7aec285c92f7a7502e98249e6d9927200fa3930af, item=artifact, pointer=/analyzers/2, source=app)
 
 $ sdmap diagram sequence io.sdmap.cb.OrderService#closeAll()I --view code
 sequenceDiagram
@@ -125,6 +145,16 @@ sequenceDiagram
   alt OrderRepository.closeAll()
   Note over p1: no implementation in the map
   end
+[stderr] warning: io.sdmap.cb.OpenStatements#entity(Ljava/lang/String;)V (line 72): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=25b2a6659ac4e759e7c99a6fae80e4ebcd3cd4b667b92b0f71074c5cbf52605d, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#join(Ljava/lang/String;)Ljava/util/List; (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=354e6c5d629f0431ec87744b0bba8ed6620ae10874789d95fa9edea4220997b8, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#entityPart(Ljava/lang/String;)V (line 77): the table `Cust{}` is known only in part [unresolved_sql] (analyzer=spring, element=476955e00947134234a00e88e0889162dc7ee261d58572d8b279d1daa18c5056, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativeTable(Ljava/lang/String;)V (line 59): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=681f3d89f13837b7767141dad012e114d9a1f9d80bd6f27d910255ca97292516, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#year(I)V (line 42): the table `archive_{}` is known only in part [unresolved_sql] (analyzer=spring, element=7bd9f2626a2e0ce1e9d1c847a07b8207e7bb3877b28442488412440a22f0c3c9, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#whole(Ljava/lang/String;)V (line 50): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=7c84ff0300ba18b68c4ebbfebd7c8e0f3ca8d4f9733331236e15dd91478b0617, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativePrefix(Ljava/lang/String;)V (line 63): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=881bc751af1f6b8b55be6a0a948c60531cf3c420c5659d79984a9a91961a8c85, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#table(Ljava/lang/String;)V (line 28): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=9553faa8de75044a322634996bbc2d2adbd1f79675104357ef9606dc746ad8e2, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.base.Base#executedIfOn()V (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=c0a89ed75eff1457a97ed6bb609c84266e28e66c5a9ffe1a8de8583d24e01cab, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#prefix(Ljava/lang/String;)V (line 37): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=f0917eefb05724782201e3c7aec285c92f7a7502e98249e6d9927200fa3930af, item=artifact, pointer=/analyzers/2, source=app)
 
 $ sdmap diagram sequence io.sdmap.cb.OrderService#late()Ljava/util/List; --view code
 sequenceDiagram
@@ -136,6 +166,16 @@ sequenceDiagram
   Note over p1: no implementation in the map
   end
   p1->>p2: «callback» loaded#40;#41; #183; on load
+[stderr] warning: io.sdmap.cb.OpenStatements#entity(Ljava/lang/String;)V (line 72): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=25b2a6659ac4e759e7c99a6fae80e4ebcd3cd4b667b92b0f71074c5cbf52605d, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#join(Ljava/lang/String;)Ljava/util/List; (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=354e6c5d629f0431ec87744b0bba8ed6620ae10874789d95fa9edea4220997b8, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#entityPart(Ljava/lang/String;)V (line 77): the table `Cust{}` is known only in part [unresolved_sql] (analyzer=spring, element=476955e00947134234a00e88e0889162dc7ee261d58572d8b279d1daa18c5056, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativeTable(Ljava/lang/String;)V (line 59): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=681f3d89f13837b7767141dad012e114d9a1f9d80bd6f27d910255ca97292516, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#year(I)V (line 42): the table `archive_{}` is known only in part [unresolved_sql] (analyzer=spring, element=7bd9f2626a2e0ce1e9d1c847a07b8207e7bb3877b28442488412440a22f0c3c9, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#whole(Ljava/lang/String;)V (line 50): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=7c84ff0300ba18b68c4ebbfebd7c8e0f3ca8d4f9733331236e15dd91478b0617, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativePrefix(Ljava/lang/String;)V (line 63): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=881bc751af1f6b8b55be6a0a948c60531cf3c420c5659d79984a9a91961a8c85, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#table(Ljava/lang/String;)V (line 28): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=9553faa8de75044a322634996bbc2d2adbd1f79675104357ef9606dc746ad8e2, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.base.Base#executedIfOn()V (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=c0a89ed75eff1457a97ed6bb609c84266e28e66c5a9ffe1a8de8583d24e01cab, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#prefix(Ljava/lang/String;)V (line 37): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=f0917eefb05724782201e3c7aec285c92f7a7502e98249e6d9927200fa3930af, item=artifact, pointer=/analyzers/2, source=app)
 
 $ sdmap diagram sequence io.sdmap.cb.OrderService#total()J --view code
 sequenceDiagram
@@ -145,6 +185,16 @@ sequenceDiagram
   alt OrderRepository.total()
   Note over p1: no implementation in the map
   end
+[stderr] warning: io.sdmap.cb.OpenStatements#entity(Ljava/lang/String;)V (line 72): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=25b2a6659ac4e759e7c99a6fae80e4ebcd3cd4b667b92b0f71074c5cbf52605d, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#join(Ljava/lang/String;)Ljava/util/List; (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=354e6c5d629f0431ec87744b0bba8ed6620ae10874789d95fa9edea4220997b8, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#entityPart(Ljava/lang/String;)V (line 77): the table `Cust{}` is known only in part [unresolved_sql] (analyzer=spring, element=476955e00947134234a00e88e0889162dc7ee261d58572d8b279d1daa18c5056, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativeTable(Ljava/lang/String;)V (line 59): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=681f3d89f13837b7767141dad012e114d9a1f9d80bd6f27d910255ca97292516, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#year(I)V (line 42): the table `archive_{}` is known only in part [unresolved_sql] (analyzer=spring, element=7bd9f2626a2e0ce1e9d1c847a07b8207e7bb3877b28442488412440a22f0c3c9, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#whole(Ljava/lang/String;)V (line 50): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=7c84ff0300ba18b68c4ebbfebd7c8e0f3ca8d4f9733331236e15dd91478b0617, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativePrefix(Ljava/lang/String;)V (line 63): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=881bc751af1f6b8b55be6a0a948c60531cf3c420c5659d79984a9a91961a8c85, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#table(Ljava/lang/String;)V (line 28): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=9553faa8de75044a322634996bbc2d2adbd1f79675104357ef9606dc746ad8e2, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.base.Base#executedIfOn()V (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=c0a89ed75eff1457a97ed6bb609c84266e28e66c5a9ffe1a8de8583d24e01cab, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#prefix(Ljava/lang/String;)V (line 37): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=f0917eefb05724782201e3c7aec285c92f7a7502e98249e6d9927200fa3930af, item=artifact, pointer=/analyzers/2, source=app)
 
 $ sdmap query chain io.sdmap.cb.ChangeService#branch(JZ)V
 reads   dataset  sql io.sdmap:callbacks-app orders      orders      d63b6e62ca4f  always               (ends the chain)
@@ -197,6 +247,16 @@ sequenceDiagram
     p1->>p3: write
   end
   p1->>p4: write
+[stderr] warning: io.sdmap.cb.OpenStatements#entity(Ljava/lang/String;)V (line 72): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=25b2a6659ac4e759e7c99a6fae80e4ebcd3cd4b667b92b0f71074c5cbf52605d, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#join(Ljava/lang/String;)Ljava/util/List; (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=354e6c5d629f0431ec87744b0bba8ed6620ae10874789d95fa9edea4220997b8, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#entityPart(Ljava/lang/String;)V (line 77): the table `Cust{}` is known only in part [unresolved_sql] (analyzer=spring, element=476955e00947134234a00e88e0889162dc7ee261d58572d8b279d1daa18c5056, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativeTable(Ljava/lang/String;)V (line 59): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=681f3d89f13837b7767141dad012e114d9a1f9d80bd6f27d910255ca97292516, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#year(I)V (line 42): the table `archive_{}` is known only in part [unresolved_sql] (analyzer=spring, element=7bd9f2626a2e0ce1e9d1c847a07b8207e7bb3877b28442488412440a22f0c3c9, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#whole(Ljava/lang/String;)V (line 50): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=7c84ff0300ba18b68c4ebbfebd7c8e0f3ca8d4f9733331236e15dd91478b0617, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativePrefix(Ljava/lang/String;)V (line 63): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=881bc751af1f6b8b55be6a0a948c60531cf3c420c5659d79984a9a91961a8c85, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#table(Ljava/lang/String;)V (line 28): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=9553faa8de75044a322634996bbc2d2adbd1f79675104357ef9606dc746ad8e2, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.base.Base#executedIfOn()V (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=c0a89ed75eff1457a97ed6bb609c84266e28e66c5a9ffe1a8de8583d24e01cab, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#prefix(Ljava/lang/String;)V (line 37): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=f0917eefb05724782201e3c7aec285c92f7a7502e98249e6d9927200fa3930af, item=artifact, pointer=/analyzers/2, source=app)
 
 $ sdmap diagram sequence io.sdmap.cb.ChangeService#persisted()V
 sequenceDiagram
@@ -216,6 +276,16 @@ sequenceDiagram
     p1->>p5: write
   end
   p1->>p6: write
+[stderr] warning: io.sdmap.cb.OpenStatements#entity(Ljava/lang/String;)V (line 72): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=25b2a6659ac4e759e7c99a6fae80e4ebcd3cd4b667b92b0f71074c5cbf52605d, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#join(Ljava/lang/String;)Ljava/util/List; (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=354e6c5d629f0431ec87744b0bba8ed6620ae10874789d95fa9edea4220997b8, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#entityPart(Ljava/lang/String;)V (line 77): the table `Cust{}` is known only in part [unresolved_sql] (analyzer=spring, element=476955e00947134234a00e88e0889162dc7ee261d58572d8b279d1daa18c5056, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativeTable(Ljava/lang/String;)V (line 59): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=681f3d89f13837b7767141dad012e114d9a1f9d80bd6f27d910255ca97292516, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#year(I)V (line 42): the table `archive_{}` is known only in part [unresolved_sql] (analyzer=spring, element=7bd9f2626a2e0ce1e9d1c847a07b8207e7bb3877b28442488412440a22f0c3c9, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#whole(Ljava/lang/String;)V (line 50): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=7c84ff0300ba18b68c4ebbfebd7c8e0f3ca8d4f9733331236e15dd91478b0617, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativePrefix(Ljava/lang/String;)V (line 63): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=881bc751af1f6b8b55be6a0a948c60531cf3c420c5659d79984a9a91961a8c85, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#table(Ljava/lang/String;)V (line 28): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=9553faa8de75044a322634996bbc2d2adbd1f79675104357ef9606dc746ad8e2, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.base.Base#executedIfOn()V (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=c0a89ed75eff1457a97ed6bb609c84266e28e66c5a9ffe1a8de8583d24e01cab, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#prefix(Ljava/lang/String;)V (line 37): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=f0917eefb05724782201e3c7aec285c92f7a7502e98249e6d9927200fa3930af, item=artifact, pointer=/analyzers/2, source=app)
 
 $ sdmap query chain io.sdmap.cb.Queries#oneOfTwo()V
 writes  dataset  sql io.sdmap:callbacks-app customer  customer  09b4588a38da  if not (on)  (ends the chain)
@@ -248,9 +318,29 @@ sequenceDiagram
   else if not (on)
     p1->>p3: write
   end
+[stderr] warning: io.sdmap.cb.OpenStatements#entity(Ljava/lang/String;)V (line 72): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=25b2a6659ac4e759e7c99a6fae80e4ebcd3cd4b667b92b0f71074c5cbf52605d, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#join(Ljava/lang/String;)Ljava/util/List; (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=354e6c5d629f0431ec87744b0bba8ed6620ae10874789d95fa9edea4220997b8, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#entityPart(Ljava/lang/String;)V (line 77): the table `Cust{}` is known only in part [unresolved_sql] (analyzer=spring, element=476955e00947134234a00e88e0889162dc7ee261d58572d8b279d1daa18c5056, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativeTable(Ljava/lang/String;)V (line 59): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=681f3d89f13837b7767141dad012e114d9a1f9d80bd6f27d910255ca97292516, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#year(I)V (line 42): the table `archive_{}` is known only in part [unresolved_sql] (analyzer=spring, element=7bd9f2626a2e0ce1e9d1c847a07b8207e7bb3877b28442488412440a22f0c3c9, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#whole(Ljava/lang/String;)V (line 50): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=7c84ff0300ba18b68c4ebbfebd7c8e0f3ca8d4f9733331236e15dd91478b0617, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativePrefix(Ljava/lang/String;)V (line 63): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=881bc751af1f6b8b55be6a0a948c60531cf3c420c5659d79984a9a91961a8c85, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#table(Ljava/lang/String;)V (line 28): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=9553faa8de75044a322634996bbc2d2adbd1f79675104357ef9606dc746ad8e2, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.base.Base#executedIfOn()V (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=c0a89ed75eff1457a97ed6bb609c84266e28e66c5a9ffe1a8de8583d24e01cab, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#prefix(Ljava/lang/String;)V (line 37): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=f0917eefb05724782201e3c7aec285c92f7a7502e98249e6d9927200fa3930af, item=artifact, pointer=/analyzers/2, source=app)
 
 $ sdmap diagram sequence io.sdmap.cb.Queries#oneOfTwo()V --view code
 sequenceDiagram
   participant p0 as Caller
   participant p1 as Queries
   p0->>p1: oneOfTwo#40;#41;
+[stderr] warning: io.sdmap.cb.OpenStatements#entity(Ljava/lang/String;)V (line 72): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=25b2a6659ac4e759e7c99a6fae80e4ebcd3cd4b667b92b0f71074c5cbf52605d, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#join(Ljava/lang/String;)Ljava/util/List; (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=354e6c5d629f0431ec87744b0bba8ed6620ae10874789d95fa9edea4220997b8, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#entityPart(Ljava/lang/String;)V (line 77): the table `Cust{}` is known only in part [unresolved_sql] (analyzer=spring, element=476955e00947134234a00e88e0889162dc7ee261d58572d8b279d1daa18c5056, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativeTable(Ljava/lang/String;)V (line 59): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=681f3d89f13837b7767141dad012e114d9a1f9d80bd6f27d910255ca97292516, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#year(I)V (line 42): the table `archive_{}` is known only in part [unresolved_sql] (analyzer=spring, element=7bd9f2626a2e0ce1e9d1c847a07b8207e7bb3877b28442488412440a22f0c3c9, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#whole(Ljava/lang/String;)V (line 50): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=7c84ff0300ba18b68c4ebbfebd7c8e0f3ca8d4f9733331236e15dd91478b0617, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#nativePrefix(Ljava/lang/String;)V (line 63): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=881bc751af1f6b8b55be6a0a948c60531cf3c420c5659d79984a9a91961a8c85, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#table(Ljava/lang/String;)V (line 28): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=9553faa8de75044a322634996bbc2d2adbd1f79675104357ef9606dc746ad8e2, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.base.Base#executedIfOn()V (line 32): the SQL, or the table in it, is known only at run time [unresolved_sql] (analyzer=spring, element=c0a89ed75eff1457a97ed6bb609c84266e28e66c5a9ffe1a8de8583d24e01cab, item=artifact, pointer=/analyzers/2, source=app)
+warning: io.sdmap.cb.OpenStatements#prefix(Ljava/lang/String;)V (line 37): the table `{}log` is known only in part [unresolved_sql] (analyzer=spring, element=f0917eefb05724782201e3c7aec285c92f7a7502e98249e6d9927200fa3930af, item=artifact, pointer=/analyzers/2, source=app)

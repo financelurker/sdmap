@@ -181,12 +181,14 @@ defmodule SdmapSpring.EntityManager do
           | {:entity, String.t() | nil, Addresses.member()}
           | nil
   def statement(value) do
-    with {%{call: {_, name, _} = call}, text} <- Texts.made(value) do
+    with {%{call: {_, name, descriptor} = call}, text} <- Texts.made(value) do
+      query? = first_type(descriptor) == "java.lang.String"
+
       case {@queries[name], text} do
         {nil, [{:class, class}]} -> {:entity, class, call}
         {nil, _} -> {:entity, nil, call}
         {"jpql", [{:text, "\0" <> _} | _]} -> statement(text)
-        {"jpql", _} -> {:query, text, false}
+        {"jpql", _} when query? -> {:query, text, false}
         {"sql", _} -> {:query, text, true}
         {"named", [{:text, name}]} -> {:named, name}
         {"procedure", [{:text, name}]} -> {:procedure, name}

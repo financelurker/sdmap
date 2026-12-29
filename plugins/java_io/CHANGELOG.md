@@ -18,7 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to be followed.
 - Analyzer `java_jdbc` (`SdmapJavaIo.Jdbc`): the tables that a `Statement` or
   `PreparedStatement` of the JDK reads and writes, at the call that executes it.
-  The warning `unresolved_sql` names each call whose SQL or table is not known.
+  The warning `unresolved_sql` names each call whose SQL or table is not known. The
+  tables that match a name known in part (`"delete from " + prefix + "LOCK"`) have
+  `runs: possible`, and a table is found if only its schema is not known.
   A statement is followed from where it is prepared through methods, fields, lists
   and lambdas to where it is executed. One that other code gets, as in
   `jdbcTemplate.update(c -> c.prepareStatement(…))`, has `runs: possible`.
