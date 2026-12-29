@@ -235,10 +235,18 @@ defmodule SdmapCli.Across do
         ) :: iodata() | nil
   def web(name, {to, from}, contracts) do
     with {dir, _own} <- contracts[name] do
-      own = Map.get(to, name, %{})
-      met = Map.get(from, name, %{})
+      own = to |> Map.get(name, %{}) |> by_name(4)
+      met = from |> Map.get(name, %{}) |> by_name(2)
       across(others(name, dir, Map.values(own) ++ Map.values(met), contracts), own, met)
     end
+  end
+
+  # The entries of each element by their map, those that its web map shows
+  # first, then by the name `at`: their numbers say nothing of an order.
+  defp by_name(lists, at) do
+    Map.new(lists, fn {element, entries} ->
+      {element, Enum.sort_by(entries, &{hd(&1), Enum.at(&1, 1) == nil, Enum.at(&1, at), &1})}
+    end)
   end
 
   # The folders of the other web maps that the flows of map `name` go on
@@ -313,7 +321,7 @@ defmodule SdmapCli.Across do
         [n, _offers] <- [offered[id]],
         reduce: %{} do
       acc ->
-        entries = met |> Enum.map(&caller(&1, contracts)) |> Enum.sort()
+        entries = Enum.map(met, &caller(&1, contracts))
         Map.update(acc, map, %{"#{map}:#{n}" => entries}, &Map.put(&1, "#{map}:#{n}", entries))
     end
   end
@@ -338,7 +346,7 @@ defmodule SdmapCli.Across do
         [n, _offers] <- [offered[id]],
         reduce: %{} do
       acc ->
-        offers = onward |> Enum.flat_map(&offers(&1, contracts)) |> Enum.sort()
+        offers = Enum.flat_map(onward, &offers(&1, contracts))
         Map.update(acc, map, %{"#{map}:#{n}" => offers}, &Map.put(&1, "#{map}:#{n}", offers))
     end
   end
