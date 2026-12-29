@@ -1531,7 +1531,7 @@ defmodule SdmapWebmap.UmlTest do
     assert box_a["regions"]["right"] == nil
     assert [_, _] = box_a["frame"]
 
-    assert [[_, _, _, _, _, _, _, [["in", 0, _y]]], [_, _, _, _, _, _, _, []]] =
+    assert [[_, _, _, _, _, _, _, [[0, _y]]], [_, _, _, _, _, _, _, []]] =
              box_a["behaviours"]["items"]
 
     assert [_, _, _, _, line, "operation", [], _] = hd(box_b["behaviours"]["items"])
@@ -1670,7 +1670,7 @@ defmodule SdmapWebmap.UmlTest do
     assert w["result"] == nil
   end
 
-  test "marks the ports of a behaviour whose many contracts share one, on a bus" do
+  test "marks the port that many contracts share, on a bus, and the frames of what a bean uses" do
     base = input()
     artifact = Enum.find(base.elements, &(&1.type == "artifact"))
     a = Enum.find(base.elements, &(&1.key == "com.x.A"))
@@ -1704,7 +1704,8 @@ defmodule SdmapWebmap.UmlTest do
 
     links =
       [Link.new("represents", bean.id, a.id)] ++
-        Enum.map(topics, &Link.new("listens", on.id, &1.id))
+        Enum.map(topics, &Link.new("listens", on.id, &1.id)) ++
+        Enum.map(Enum.take(topics, 2), &Link.new("publishes", on.id, &1.id))
 
     all = ["java", "libraries", "spring"]
 
@@ -1729,8 +1730,14 @@ defmodule SdmapWebmap.UmlTest do
     assert [[_, _, _, _, _, _, _, ports]] = hd(boxes)["behaviours"]["items"]
     # All eight topics come in through one port in the middle, on a bus.
     assert length(ports) == 8
-    assert Enum.all?(ports, &match?(["in", _, _, 1], &1))
-    assert ports |> Enum.map(&Enum.at(&1, 2)) |> Enum.uniq() |> length() == 1
+    assert Enum.all?(ports, &match?([_, _, 1], &1))
+    assert ports |> Enum.map(&Enum.at(&1, 1)) |> Enum.uniq() |> length() == 1
+
+    # The two that it publishes to lie in one frame, with a line into it.
+    assert [_, _, _, _, "Uses & effects", [t1, t2], [frame]] = hd(boxes)["regions"]["right"]
+    assert Enum.map([t1, t2], &Enum.at(&1, 5)) == ["t1", "t2"]
+    assert [x, y, _w, h, "Uses & effects", [0], 2, [[lane, at], [x, at]]] = frame
+    assert lane < x and at > y and at < y + h
   end
 
   test "a link to a gRPC method in several namespaces goes to the one shown" do

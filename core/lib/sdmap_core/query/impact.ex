@@ -173,8 +173,9 @@ defmodule SdmapCore.Query.Impact do
     starts = Ways.numbered(starts, index)
     all = search(starts, access, true, nil)
     # The search without dispatch only tells which of these effects are
-    # sure; it ends once it has found them all.
-    sure = search(starts, access, false, map_size(all.effects) + map_size(all.made))
+    # sure, with as few contracts between; it ends once it has found them all.
+    depths = Map.new(all.effects, fn {key, e} -> {key, e.depth} end)
+    sure = search(starts, access, false, {depths, map_size(all.effects) + map_size(all.made)})
 
     effects =
       all.effects
@@ -187,7 +188,7 @@ defmodule SdmapCore.Query.Impact do
           element: element,
           via: via(e.via, index),
           through: element(e.through, index),
-          possible: not Map.has_key?(sure.effects, key),
+          possible: sure.effects[key][:depth] != e.depth,
           received: received?(type, element, access),
           later: e.later
         }
@@ -257,7 +258,8 @@ defmodule SdmapCore.Query.Impact do
 
   # A depth-first search from the starts; `possible`: whether to follow
   # calls by dispatch and receivers through `matches` links. It ends
-  # early once it has found `wanted` effects (nil: never). Each element
+  # early once it has found the effects that are `wanted` (nil: never), each
+  # as deep as it says there (`placed` counts them). Each element
   # is on the stack with what runs where it goes on to what it intercepts
   # (`inner`, a stack too) and its level: the contract it lies behind
   # (`through`), how many lie between the start and it (`depth`), `later`
@@ -272,15 +274,15 @@ defmodule SdmapCore.Query.Impact do
     home = fn _link, n -> %{level | home: access.home.(element(n, access.index))} end
     stack = stacked(starts, [], possible, nil, home)
     state = %{seen: %{}, effects: %{}, visits: 0, cut: false, wanted: wanted}
-    state = Map.merge(state, %{made: %{}, behind: %{}, extra: 0})
+    state = Map.merge(state, %{made: %{}, behind: %{}, extra: 0, placed: 0})
 
     walk(stack, access, possible, state)
   end
 
   defp walk([], _access, _possible, state), do: state
 
-  defp walk(_stack, _access, _possible, %{wanted: wanted, effects: effects, made: made} = state)
-       when map_size(effects) + map_size(made) == wanted,
+  defp walk(_stack, _access, _possible, %{wanted: {_, wanted}, placed: n, made: made} = state)
+       when n + map_size(made) == wanted,
        do: state
 
   defp walk(_stack, _access, _possible, %{visits: v} = state) when v >= @max_visits,
@@ -301,10 +303,15 @@ defmodule SdmapCore.Query.Impact do
     key = {type, contract}
     state = if level.through, do: made(state, use, contract, method, level), else: state
     beside = if open, do: "asynchronous"
-    e = Map.get(state.effects, key, %{link: link, element: contract, via: [], depth: nil})
-    e = placed(e, method, %{level | later: beside || level.later}, state)
+    known = Map.get(state.effects, key, %{link: link, element: contract, via: [], depth: nil})
+    e = placed(known, method, %{level | later: beside || level.later}, state)
     e = %{e | link: undeferred(type, e.link, link, access.index)}
     state = %{state | effects: Map.put(state.effects, key, e), visits: state.visits + 1}
+
+    state =
+      if e.depth != known.depth and as_deep?(state, key, e),
+        do: %{state | placed: state.placed + 1},
+        else: state
 
     behind = %{
       level
@@ -339,6 +346,9 @@ defmodule SdmapCore.Query.Impact do
         walk(steps ++ rest, access, possible, visit(state, n, level))
     end
   end
+
+  defp as_deep?(%{wanted: {depths, _}}, key, %{depth: depth}), do: depths[key] == depth
+  defp as_deep?(_state, _key, _effect), do: false
 
   # What is written at once at one place is not only written later.
   defp undeferred("writes", known, link, index) when known != link do

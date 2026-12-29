@@ -16,7 +16,10 @@ defmodule SdmapReach.Effects do
 
   A method has the effects of the methods it calls, directly or through
   others, also through dispatch, and of the code that runs with it without a
-  call of its own (`t:follow/0`).
+  call of its own (`t:follow/0`). It has an effect for sure where one way
+  there only leads through what surely runs: a call that `SdmapReach.runs/1`
+  and `SdmapReach.CallTargets.sure/3` say so of, and code that always runs
+  there. An effect without such a way is only possible.
 
   The calls form a graph that may have cycles: the effects are those of
   its strongly connected components, each computed once, after the
@@ -25,8 +28,9 @@ defmodule SdmapReach.Effects do
   members, however many there are in all.
   """
 
-  alias SdmapReach.{CalleesFirst, Dispatch, Entries, Origins}
+  alias SdmapReach.{CalleesFirst, CallTargets, Dispatch, Entries, Origins}
   alias SdmapSdk.{Aspect, Element, Link}
+  alias SdmapSdk.Aspect.Index
 
   # Realization links by which code leaves the application: it calls,
   # sends, writes, or reads a dataset.
@@ -38,11 +42,21 @@ defmodule SdmapReach.Effects do
   @typedoc """
   The key of the effects of a method, or of a part of what it runs:
 
-    * `{method, codes}`: a call of the method that `codes` intercept
+    * `{method, codes}`: a call of the method that `codes` intercept; they and
+      the method itself, each with whether it runs
     * `{:ahead, method}`, `{:behind, method}`: what a method does before and
       after it goes on to what it intercepts
   """
-  @type key :: String.t() | {String.t(), [String.t()]} | {:ahead | :behind, String.t()}
+  @type key :: String.t() | {String.t(), [code()]} | {:ahead | :behind, String.t()}
+
+  @typedoc "Code by its id, and whether it runs where it stands."
+  @type code :: {String.t(), Index.runs()}
+
+  @typedoc """
+  The effects of a method: its direct ones, all of them, and which of these are
+  only possible.
+  """
+  @type found :: {direct :: [term()], all :: [term(), ...], possible :: [term()]}
 
   @typedoc """
   What to follow besides the links, each part optional:
@@ -51,7 +65,9 @@ defmodule SdmapReach.Effects do
     * `reached`: the methods that the places of a call reach (see
       `SdmapReach.Dispatch.reached/2`); of a call that it does not have, all
       the `implementations` count
-    * `intercepted`: the ids of the code that intercepts a call, by those of
+    * `certain`: those that such a call reaches for sure (see
+      `SdmapReach.Dispatch.certain/2`)
+    * `intercepted`: the code that a call which something intercepts runs, by the ids of
       the calling and the called method. The effects of the call are then
       under a key of its own
     * `callbacks`: other code that runs with a method, whatever sets the method
@@ -67,9 +83,10 @@ defmodule SdmapReach.Effects do
   @type follow :: %{
           optional(:implementations) => %{String.t() => [Element.t()]},
           optional(:reached) => %{{String.t(), String.t()} => [String.t()]},
-          optional(:intercepted) => (String.t(), String.t() -> [String.t()] | nil),
-          optional(:callbacks) => [{String.t(), Link.t(), code :: String.t()}],
-          optional(:steps) => [{String.t(), Link.t(), code :: String.t()}],
+          optional(:certain) => %{{String.t(), String.t()} => [String.t()]},
+          optional(:intercepted) => (String.t(), String.t() -> [code()] | nil),
+          optional(:callbacks) => [{String.t(), Link.t(), code()}],
+          optional(:steps) => [{String.t(), Link.t(), code()}],
           optional(:sides) => %{String.t() => (Link.t() -> [:ahead | :behind])}
         }
 
@@ -80,18 +97,21 @@ defmodule SdmapReach.Effects do
 
   Code that accesses data for some entities alone (`entities`) does so for the
   methods it runs for there: `runs_for` has these for each such code, with
-  the entities of their access.
+  the entities of their access and whether it runs there; what it does where
+  that is only possible has a link that says so (`runs`).
   """
   @spec leaving([Link.t()], %{String.t() => Element.t()}, %{
-          String.t() => [{String.t(), [String.t()]}]
+          String.t() => [{String.t(), [String.t()], Index.runs()}]
         }) :: [{String.t(), Link.t()}]
   def leaving(links, by_id, runs_for \\ %{}) do
-    for l <- links, leaves?(l, by_id), from <- accessing(l, runs_for), do: {from, l}
+    for l <- links, leaves?(l, by_id), access <- accessing(l, runs_for), do: access
   end
 
-  defp leaves?(%{type: type}, _by_id) when type in @leaving, do: true
+  @doc "Whether code leaves the application by a link (see `leaving/3`)."
+  @spec leaves?(Link.t(), %{String.t() => Element.t()}) :: boolean()
+  def leaves?(%{type: type}, _by_id) when type in @leaving, do: true
 
-  defp leaves?(%{type: "reads", to: to}, by_id) do
+  def leaves?(%{type: "reads", to: to}, by_id) do
     case by_id[to] do
       %{type: "dataset"} -> true
       nil -> true
@@ -99,27 +119,29 @@ defmodule SdmapReach.Effects do
     end
   end
 
-  defp leaves?(_link, _by_id), do: false
+  def leaves?(_link, _by_id), do: false
 
-  defp accessing(%{from: from, attributes: %{"entities" => scoped}}, runs_for) do
-    for {method, entities} <- Map.get(runs_for, from, []),
+  defp accessing(%{from: from, attributes: %{"entities" => scoped} = a} = link, runs_for) do
+    may = %{link | attributes: Map.put(a, "runs", "possible")}
+
+    for {method, entities, runs} <- Map.get(runs_for, from, []),
         Enum.any?(scoped, &(&1 in entities)),
         uniq: true,
-        do: method
+        do: {method, if(runs == :always, do: link, else: may)}
   end
 
-  defp accessing(%{from: from}, _runs_for), do: [from]
+  defp accessing(%{from: from} = link, _runs_for), do: [{from, link}]
 
   @doc """
-  The effects of the methods, each sorted: `by_method` has the direct ones and
-  all of them, by the `t:key/0`; methods without any are left out. `entered`
+  The effects of the methods, each sorted: `by_method` has them by the
+  `t:key/0` (`t:found/0`); methods without any are left out. `entered`
   holds, for each method that runs for entries alone whose links name what they
   call (`SdmapReach.Entries.by_method/3`), what each method behind it
-  reaches for them.
+  reaches for them, and which of that is only possible.
   """
   @spec reached([own()], [Link.t()], %{String.t() => Element.t()}, follow()) :: %{
-          by_method: %{key() => {direct :: [term()], all :: [term(), ...]}},
-          entered: %{String.t() => %{key() => [term()]}}
+          by_method: %{key() => found()},
+          entered: %{String.t() => %{key() => {[term()], possible :: [term()]}}}
         }
   def reached(own, links, by_id, follow \\ %{})
 
@@ -127,14 +149,13 @@ defmodule SdmapReach.Effects do
 
   def reached(own, links, by_id, follow) do
     implementations = Map.get(follow, :implementations, %{})
-    goes_on = Map.get(follow, :sides, %{})
-    at = sides(links, goes_on)
+    at = sides(links, Map.get(follow, :sides, %{}))
     direct = direct(own, at)
     callbacks = run(Map.get(follow, :callbacks, []), at)
 
     edges =
       links
-      |> calls(by_id, implementations, Map.get(follow, :reached, %{}), at, goes_on)
+      |> calls(by_id, at, follow)
       |> through(Map.get(follow, :intercepted, fn _from, _to -> nil end))
       |> Enum.concat(callbacks)
       |> Enum.concat(run(Map.get(follow, :steps, []), at))
@@ -143,27 +164,79 @@ defmodule SdmapReach.Effects do
     # Only the methods that reach one with effects matter.
     callers = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
     relevant = Origins.leading(Map.keys(direct), callers)
+    edges = for {f, t, _} = e <- edges, is_map_key(relevant, f), is_map_key(relevant, t), do: e
 
-    next =
-      for({f, t} <- edges, is_map_key(relevant, f) and is_map_key(relevant, t), do: {f, t})
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-      |> Map.new(fn {f, ts} -> {f, ts |> Enum.uniq() |> Enum.sort()} end)
+    sure = %{
+      direct: direct(for({_, _, l} = o <- own, SdmapReach.runs(l) == :always, do: o), at),
+      next: next(for {_, _, true} = e <- edges, do: e)
+    }
 
+    all = %{direct: direct, next: next(edges)}
     always = Enum.group_by(callbacks, &elem(&1, 0), &elem(&1, 1))
-    serving = links |> Entries.by_method(by_id, implementations) |> by_way_of(edges)
+    serving = Entries.by_method(links, by_id, implementations)
+    one = one_named(serving, links, follow)
 
     entered =
-      for {method, graph} <- Entries.behind(serving, next, always), into: %{} do
+      for {method, graph} <- serving |> by_way_of(edges) |> Entries.behind(all.next, always),
+          into: %{} do
+        named = one[method]
+
+        surely = fn {id, to} ->
+          known = MapSet.new(Map.get(sure.next, id, []))
+          {id, Enum.filter(to, &(&1 in known or {id, called(&1)} in named))}
+        end
+
         found = closure(graph, Map.take(direct, Map.keys(graph)))
-        {method, Map.new(graph, fn {id, _to} -> {id, Map.get(found, id, [])} end)}
+        certain = closure(Map.new(graph, surely), Map.take(sure.direct, Map.keys(graph)))
+
+        {method,
+         Map.new(graph, fn {id, _to} ->
+           reached = Map.get(found, id, [])
+           {id, {reached, :ordsets.subtract(reached, Map.get(certain, id, []))}}
+         end)}
       end
 
+    certain = closure(sure.next, sure.direct)
+
     by_method =
-      Map.new(closure(next, direct), fn {id, all} ->
-        {id, {:ordsets.intersection(direct_of(direct, id), all), all}}
+      Map.new(closure(all.next, direct), fn {id, all} ->
+        possible = :ordsets.subtract(all, Map.get(certain, id, []))
+        {id, {:ordsets.intersection(direct_of(direct, id), all), all, possible}}
       end)
 
     %{by_method: by_method, entered: entered}
+  end
+
+  defp next(edges) do
+    edges
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Map.new(fn {f, ts} -> {f, ts |> Enum.uniq() |> Enum.sort()} end)
+  end
+
+  # For each method that runs for entries alone, the calls whose one target these
+  # name (`SdmapReach.CallTargets.sure/3`).
+  defp one_named(serving, _links, _follow) when serving == %{}, do: %{}
+
+  defp one_named(serving, links, follow) do
+    reached = Map.get(follow, :reached, %{})
+
+    calls =
+      for(
+        %{type: "calls", from: f, to: t} = l <- links,
+        SdmapReach.runs(l) == :always,
+        do: {f, reached[{f, t}]}
+      )
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+    Map.new(serving, fn {method, named} ->
+      one =
+        for {from, ids} <- named,
+            reached <- Map.get(calls, from, []),
+            to <- CallTargets.sure(reached, ids, nil),
+            do: {from, to}
+
+      {method, MapSet.new(one)}
+    end)
   end
 
   @doc """
@@ -210,7 +283,7 @@ defmodule SdmapReach.Effects do
 
   # What a call that something intercepts does directly is what the called
   # method does.
-  defp direct_of(direct, {id, running}) when is_list(running), do: Map.get(direct, id, [])
+  defp direct_of(direct, {id, codes}) when is_list(codes), do: Map.get(direct, id, [])
   defp direct_of(direct, id), do: Map.get(direct, id, [])
 
   # On which sides of the place where a method goes on to what it
@@ -243,12 +316,24 @@ defmodule SdmapReach.Effects do
     |> Map.new(fn {key, effects} -> {key, :ordsets.from_list(effects)} end)
   end
 
-  # The methods each call leads to, on each side it stands on.
-  defp calls(links, by_id, implementations, reached, at, goes_on) do
-    for %{type: "calls", from: f, to: t} = l <- links,
-        to <- Dispatch.followed_in(l, reached[{f, t}], implementations, by_id),
+  # The methods each call leads to, on each side it stands on, with whether it
+  # surely runs them, and the link.
+  defp calls(links, by_id, at, follow) do
+    goes_on = Map.get(follow, :sides, %{})
+
+    for %{type: "calls", from: f} = l <- links,
+        {to, sure?} <- followed(l, by_id, follow),
         key <- [f | at.(f, l)],
-        do: {key, going_on(key, to, goes_on)}
+        do: {key, going_on(key, to, goes_on), sure?, l}
+  end
+
+  defp followed(%{from: f, to: t} = link, by_id, follow) do
+    reached = Map.get(follow, :reached, %{})[{f, t}]
+    sure = CallTargets.sure(reached, nil, Map.get(follow, :certain, %{})[{f, t}])
+    runs? = SdmapReach.runs(link) == :always
+
+    for to <- Dispatch.followed_in(link, reached, Map.get(follow, :implementations, %{}), by_id),
+        do: {to, runs? and (to in sure or not Dispatch.one_of?(to, link, reached))}
   end
 
   # A method that goes on for the code that calls it has its own sides.
@@ -259,37 +344,78 @@ defmodule SdmapReach.Effects do
   # shared by the calls that pass the same.
   defp through(calls, intercepted) do
     passing =
-      for {from, to} <- calls,
-          do: {from, to, if(is_binary(to), do: intercepted.(caller(from), to))}
+      for {from, to, sure?, l} <- calls,
+          codes = (is_binary(to) && intercepted.(caller(from), to)) || [],
+          do: {from, to, sure?, l, codes}
 
-    running = for {_from, to, [_ | _] = ids} <- passing, uniq: true, do: {to, ids}
+    running = for {_from, to, _sure?, _l, [_ | _] = codes} <- passing, uniq: true, do: {to, codes}
 
-    for({from, to, ids} <- passing, do: {from, if(ids in [nil, []], do: to, else: {to, ids})}) ++
-      for({_to, ids} = call <- Enum.sort(running), id <- ids, do: {call, id})
+    for({from, to, sure?, _l, codes} <- passing, do: {from, node(to, codes), sure?}) ++
+      for(
+        {_to, codes} = call <- Enum.sort(running),
+        {id, runs} <- codes,
+        do: {call, id, runs == :always}
+      ) ++
+      whichever(passing)
   end
+
+  defp node(to, []), do: to
+  defp node(to, codes), do: {to, codes}
+
+  # What surely intercepts each of the methods that a call may run, runs whichever
+  # of them does.
+  defp whichever(passing) do
+    several = for {_, _, false, _, [_ | _]} = call <- passing, do: at_call(call)
+    several = MapSet.new(several)
+
+    for(call <- passing, at_call(call) in several, do: call)
+    |> Enum.group_by(&at_call/1)
+    |> Enum.filter(fn {{_from, link}, _targets} -> SdmapReach.runs(link) == :always end)
+    |> Enum.flat_map(fn {{from, _link}, targets} ->
+      each = targets |> Enum.map(&intercepting/1) |> :ordsets.intersection()
+      Enum.map(each, &{from, &1, true})
+    end)
+  end
+
+  defp at_call({from, _to, _sure?, link, _codes}), do: {from, link}
+
+  defp intercepting({_from, to, _sure?, _link, codes}),
+    do: :ordsets.from_list(for {id, :always} <- codes, id != to, do: id)
 
   defp caller({_side, id}), do: id
   defp caller(id), do: id
 
+  # The method that a call leads to, by way of what intercepts it or not.
+  defp called({id, codes}) when is_list(codes), do: id
+  defp called(id), do: id
+
   # A method runs the code at its links as if it called it.
   defp run(codes, at) do
-    for {from, link, code} <- codes, key <- [from | at.(from, link)], uniq: true, do: {key, code}
+    for {from, link, {code, runs}} <- codes,
+        key <- [from | at.(from, link)],
+        uniq: true,
+        do: {key, code, runs == :always}
   end
 
   # An interceptor of a framework runs what intercepts it, as if it called it.
   defp provided(by_id, links) do
-    for %{type: "intercepts", from: code, to: to} <- links,
-        Aspect.provided?(by_id[to]),
+    at =
+      for(%{type: "intercepts", to: to} = l <- links, Aspect.provided?(by_id[to]), do: l)
+      |> Enum.group_by(& &1.to)
+
+    for {to, links} <- Enum.sort(at),
+        {%{from: code}, runs} <- links |> Index.runs() |> elem(0),
         is_map_key(by_id, code),
-        uniq: true,
-        do: {to, code}
+        do: {to, code, runs == :always}
   end
 
   # The calls of the entries, also by way of the nodes that stand for calls
   # that something intercepts.
   defp by_way_of(serving, edges) do
     nodes =
-      for {_from, {id, running} = node} when is_list(running) <- edges, uniq: true, do: {id, node}
+      for {_from, {id, codes} = node, _sure?} when is_list(codes) <- edges,
+          uniq: true,
+          do: {id, node}
 
     nodes = Enum.group_by(nodes, &elem(&1, 0), &elem(&1, 1))
     with_nodes = fn ids -> ids ++ Enum.flat_map(ids, &Map.get(nodes, &1, [])) end

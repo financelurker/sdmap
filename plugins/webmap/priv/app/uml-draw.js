@@ -426,6 +426,7 @@
       ["m-region-data", 10, "userSpaceOnUse", "auto", "marker-region cat-data", "closed"],
       ["m-region-control", 10, "userSpaceOnUse", "auto", "marker-region cat-control", "closed"],
       ["m-region-configuration", 10, "userSpaceOnUse", "auto", "marker-region cat-configuration", "closed"],
+      ["m-region-mixed", 10, "userSpaceOnUse", "auto", "marker-region cat-mixed", "closed"],
       ["m-flow", 12, "userSpaceOnUse", "auto", "marker-flow", "closed"],
       ["m-data", 10, "userSpaceOnUse", "auto", "marker-data", "closed"],
       ["m-ext", 10, "userSpaceOnUse", "auto", "marker-ext", "closed"],

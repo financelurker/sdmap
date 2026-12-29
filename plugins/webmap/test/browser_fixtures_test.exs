@@ -2141,6 +2141,15 @@ defmodule SdmapWebmap.BrowserFixturesTest do
         layers: ["java"]
       )
 
+    # The filter notes each request in a topic, and some in a table.
+    [accesses] = many_contracts(artifact, "channel", {"message", "kafka"}, "accesses", 1)
+    [denials] = many_contracts(artifact, "dataset", {"data", "sql"}, "denials", 1)
+
+    noted = [
+      Link.new("publishes", do_filter.id, accesses.id),
+      Link.new("writes", do_filter.id, denials.id, %{"runs" => "possible"})
+    ]
+
     id = &SdmapSdk.Aspect.id(artifact, "spring", &1)
 
     intercepts = [
@@ -2227,8 +2236,8 @@ defmodule SdmapWebmap.BrowserFixturesTest do
 
     {elements ++
        framework ++
-       [filter_class, do_filter, channel, record, tracing_class, intercept_call | timing],
-     links ++ intercepts ++ client ++ timed}
+       [filter_class, do_filter, accesses, denials, channel, record, tracing_class] ++
+       [intercept_call | timing], links ++ intercepts ++ noted ++ client ++ timed}
   end
 
   # An aspect with advice round OwnerRepository.findAll and findById, which

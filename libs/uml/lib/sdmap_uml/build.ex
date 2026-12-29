@@ -115,8 +115,9 @@ defmodule SdmapUml.Build do
   """
 
   alias SdmapReach.CallTargets
+  alias SdmapReach.Effects, as: Reached
   alias SdmapSdk.ClassName
-  alias SdmapUml.{Edge, Member, Names, Node}
+  alias SdmapUml.{Aspects, Edge, Effects, Interceptors, Member, Names, Node, Sequence}
 
   @link_labels %{
     "calls" => "call",
@@ -179,7 +180,7 @@ defmodule SdmapUml.Build do
         ) ::
           [Node.t()]
   def build(elements, links, full \\ nil) do
-    links = to_types(links, SdmapUml.Aspects.at_types(elements))
+    links = to_types(links, Aspects.at_types(elements))
     by_id = Map.new(elements, &{&1.id, &1})
     children = Enum.group_by(elements, & &1.parent)
     full = full_context(full)
@@ -621,9 +622,6 @@ defmodule SdmapUml.Build do
       |> Map.new(fn {m, list} -> {m, list |> Enum.uniq() |> Enum.sort()} end)
 
     targets = targets || CallTargets.find(elements, links)
-    implementations = CallTargets.implementations(targets, by_id)
-    callees = callees(links, by_id, implementations, CallTargets.reached(targets))
-    serving = SdmapReach.Entries.by_method(links, by_id, implementations)
     pairs = fn type -> for l <- links, l.type == type, do: {l.from, l.to} end
 
     # Contracts realized by each method: operations it serves or requests,
@@ -657,9 +655,7 @@ defmodule SdmapUml.Build do
       # value keeps its place among the public operations.
       offered: realized_by.(@entry_links),
       uses: uses,
-      elsewhere: elsewhere(links, by_id),
-      callees: callees,
-      use_reach: callees |> use_reach(uses) |> Map.merge(entered(serving, callees, uses)),
+      effects: effects(elements, links, by_id, targets),
       carries: carried(links, by_id),
       same: same_channels(elements),
       same_operations: same_operations(elements),
@@ -668,27 +664,44 @@ defmodule SdmapUml.Build do
     }
   end
 
-  # Where code that several applications contain uses what each of them
-  # has for itself (rule 9 of following a chain in the specification):
-  # for a method and a contract it uses, the applications that have a
-  # contract of their own in its place (`SdmapReach.others/2`). Empty
-  # where no applications share code.
-  defp elsewhere(links, by_id) do
-    if SdmapReach.homes(links, &by_id[&1]) == [], do: %{}, else: others(links, by_id)
-  end
+  # What the methods reach of the contracts that they do not offer, as
+  # `SdmapReach.Effects` finds it: each effect is a number in `all`, which says
+  # the class of a method that uses a contract, the type of the link and the contract.
+  defp effects(elements, links, by_id, targets) do
+    interceptors = Interceptors.new(links, by_id, CallTargets.object(targets, by_id))
+    runs = Effects.runs(links, by_id, Sequence.proceeds(elements, links))
+    others = Map.keys(SdmapSpec.Contract.realization_links()) -- @entry_links
 
-  defp others(links, by_id) do
-    types = SdmapSpec.Contract.realization_links()
+    # A class that a method is in, and what it uses there.
+    own =
+      for {from, %{to: to} = l} <-
+            Reached.leaving(links, by_id, runs.runs_for) ++
+              for(l <- links, l.type in others, not Reached.leaves?(l, by_id), do: {l.from, l}),
+          is_map_key(by_id, from) and is_map_key(by_id, to) and not api?(by_id[to]),
+          do: {from, {by_id[from].parent, l.type, to}, l}
 
-    links
-    |> Enum.filter(&(is_map_key(types, &1.type) and is_map_key(by_id, &1.to)))
-    |> Enum.group_by(& &1.from, &{&1, by_id[&1.to]})
-    |> Enum.flat_map(fn {method, steps} ->
-      for {_link, contract} <- steps,
-          [_ | _] = others <- [SdmapReach.others(steps, contract)],
-          do: {{method, contract.id}, others}
-    end)
-    |> Map.new()
+    all = own |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort()
+    place = all |> Enum.with_index() |> Map.new()
+    own = for {from, use, l} <- own, do: {from, place[use], l}
+
+    follow = %{
+      callbacks: runs.callbacks,
+      steps: runs.steps,
+      sides: runs.sides,
+      implementations: CallTargets.implementations(targets, by_id),
+      reached: CallTargets.reached(targets),
+      certain: CallTargets.certain(targets),
+      intercepted:
+        &Interceptors.running(interceptors, &2, by_id[&2] && by_id[&2].parent, by_id[&1])
+    }
+
+    own
+    |> Reached.reached(links, by_id, follow)
+    |> Map.merge(%{
+      all: List.to_tuple(all),
+      elsewhere: Reached.elsewhere(own, links, by_id),
+      interceptors: interceptors
+    })
   end
 
   # The messages each operation carries, as `data_type` elements of the
@@ -842,66 +855,66 @@ defmodule SdmapUml.Build do
     end
   end
 
-  # The methods each method calls, with the methods a dispatched call
-  # reaches in its place (see `SdmapReach.Dispatch.reached/2`), sorted.
-  defp callees(links, by_id, implementations, reached) do
-    for(
-      %{type: "calls", from: f, to: t} = l <- links,
-      to <- SdmapReach.Dispatch.followed_in(l, reached[{f, t}], implementations, by_id),
-      f != to,
-      do: {f, to}
-    )
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Map.new(fn {f, ts} -> {f, ts |> Enum.uniq() |> Enum.sort()} end)
-  end
-
-  # The methods with uses that each method that runs for entries alone
-  # reaches for them, as `use_reach/2` has them for the other methods.
-  defp entered(serving, callees, uses) do
-    for {method, graph} <- SdmapReach.Entries.behind(serving, callees), into: %{} do
-      {method, for({id, _to} <- graph, is_map_key(uses, id), into: MapSet.new(), do: id)}
-    end
-  end
-
   # The contracts a behaviour uses (see `SdmapUml.Use`): those of its own
-  # realization links, then those of the methods it reaches by calls,
-  # directly or through others, except what starts those; a contract
-  # reached through a method of another class is `deep`, one reached
+  # realization links, then those that it reaches (`effects/4`), of what
+  # intercepts it too (`ahead`), except what starts the methods there; a contract
+  # reached only through methods of other classes is `deep`, one reached
   # through a method of the same class (such as a private helper) is the
   # bean's own use. Of what code that several applications contain uses of
-  # each of them, a behaviour of one application reaches its own (see
-  # `elsewhere/2`). Each contract once per side, the same channel or gRPC
+  # each of them, a behaviour of one application reaches its own. Each
+  # contract once per side, the same channel or gRPC
   # method in several namespaces as one (see `same_channels/1`,
   # `same_operations/1`), the bean's own use first; sorted by side, name
   # and id.
   defp uses(method, full) do
-    own = Map.get(full.uses, method, [])
-    reached = full.use_reach |> Map.get(method, MapSet.new()) |> MapSet.delete(method)
-
     class = parent_of(full, method)
-    home = full.by_id[method].source
+    {ahead, place} = full.effects.interceptors |> Interceptors.own(method) |> Aspects.codes()
+    offered = for {type, _} = use <- Map.get(full.uses, method, []), type in @entry_links, do: use
 
-    reached_uses =
-      for m <- Enum.sort(MapSet.to_list(reached)),
-          {type, contract} = use <- Map.get(full.uses, m, []),
-          type not in @entry_links,
-          home not in Map.get(full.elsewhere, {m, contract}, []),
-          do: {use, parent_of(full, m) != class}
+    reached =
+      for {code, runs} <- [{method, place} | ahead],
+          {use, possible?} <- reached(code, method, full),
+          do: {use, possible? or (runs != :always and code != method), code != method}
 
-    Enum.map(own, &{&1, false})
-    |> Enum.concat(Enum.sort_by(reached_uses, &elem(&1, 1)))
-    |> Enum.flat_map(fn {{type, contract}, deep?} ->
+    Enum.map(offered, &{&1, false, false, false})
+    |> Enum.concat(
+      for {{user, type, contract}, possible?, ahead?} <- reached,
+          do: {{type, contract}, user != class, possible?, ahead?}
+    )
+    |> Enum.flat_map(fn {{type, contract}, deep?, possible?, ahead?} ->
       contract = Map.get(full.same, contract, contract)
       contract = full.by_id[Map.get(full.same_operations, contract, contract)]
-      use = use_of(type, contract, deep?)
+      use = %{use_of(type, contract, deep?) | possible: possible?, ahead: ahead?}
 
       case type == "exposes" && Map.get(full.carries, contract.id, []) do
         [_ | _] = messages -> Enum.map(messages, &message_use(&1, use, full))
         _ -> [%{use | structure: event_class(contract, full)}]
       end
     end)
-    |> Enum.uniq_by(&{&1.side, &1.element, &1.back})
+    |> Enum.group_by(&{&1.side, &1.element, &1.back})
+    |> Enum.map(fn {_contract, uses} -> together(uses) end)
     |> Enum.sort_by(&{&1.side, &1.name, &1.element, &1.back})
+  end
+
+  # One contract that a behaviour uses in several ways: what intercepts the
+  # behaviour counts only where it alone uses the contract.
+  defp together(uses) do
+    first = Enum.min_by(uses, &{&1.ahead, &1.deep})
+    %{first | possible: Enum.all?(uses, & &1.possible)}
+  end
+
+  # What `code` reaches where `method` runs, each with whether it is only possible.
+  defp reached(code, method, full) do
+    {all, possible} =
+      case full.effects do
+        %{entered: %{^method => %{^code => found}}} -> found
+        %{by_method: %{^code => {_direct, all, possible}}} -> {all, possible}
+        _ -> {[], []}
+      end
+
+    elsewhere = Map.get(full.effects.elsewhere, full.by_id[method].source, [])
+    possible = MapSet.new(possible)
+    for i <- all, i not in elsewhere, do: {elem(full.effects.all, i), i in possible}
   end
 
   # The key of the class of an event (its data structure), if the map
@@ -937,85 +950,6 @@ defmodule SdmapUml.Build do
       %{parent: parent} -> parent
       _ -> nil
     end
-  end
-
-  # For each method, the methods with uses (in `uses`) that it reaches by
-  # one or more calls, as a set; computed once for all methods over the
-  # strongly connected components of the calls (Tarjan's algorithm), which
-  # come callees first, so each component unites those of its callees.
-  @doc false
-  # Public for its property test only.
-  @spec use_reach(%{String.t() => [String.t()]}, %{String.t() => term()}) ::
-          %{String.t() => MapSet.t(String.t())}
-  def use_reach(callees, uses) do
-    st = %{i: 0, index: %{}, low: %{}, stack: [], on: MapSet.new(), reach: %{}}
-
-    callees
-    |> Map.keys()
-    |> Enum.sort()
-    |> Enum.reduce(st, fn v, st ->
-      if Map.has_key?(st.index, v), do: st, else: connect(v, callees, uses, st)
-    end)
-    |> Map.fetch!(:reach)
-  end
-
-  defp connect(v, callees, uses, st) do
-    st = %{
-      st
-      | index: Map.put(st.index, v, st.i),
-        low: Map.put(st.low, v, st.i),
-        i: st.i + 1,
-        stack: [v | st.stack],
-        on: MapSet.put(st.on, v)
-    }
-
-    st =
-      Enum.reduce(Map.get(callees, v, []), st, fn w, st ->
-        cond do
-          not Map.has_key?(st.index, w) ->
-            st = connect(w, callees, uses, st)
-            %{st | low: Map.update!(st.low, v, &min(&1, st.low[w]))}
-
-          MapSet.member?(st.on, w) ->
-            %{st | low: Map.update!(st.low, v, &min(&1, st.index[w]))}
-
-          true ->
-            st
-        end
-      end)
-
-    if st.low[v] == st.index[v], do: component(v, callees, uses, st), else: st
-  end
-
-  # Pops the component of `v` and sets the reach of each of its methods:
-  # the methods with uses among its callees outside it and what they reach,
-  # and, if it is a cycle, its own methods with uses.
-  defp component(v, callees, uses, st) do
-    {members, [^v | stack]} = Enum.split_while(st.stack, &(&1 != v))
-    members = [v | members]
-    in_component = MapSet.new(members)
-
-    own =
-      if length(members) > 1,
-        do: for(m <- members, Map.has_key?(uses, m), into: MapSet.new(), do: m),
-        else: MapSet.new()
-
-    reach =
-      for m <- members,
-          w <- Map.get(callees, m, []),
-          not MapSet.member?(in_component, w),
-          reduce: own do
-        acc ->
-          acc = if Map.has_key?(uses, w), do: MapSet.put(acc, w), else: acc
-          MapSet.union(acc, Map.get(st.reach, w, MapSet.new()))
-      end
-
-    %{
-      st
-      | stack: stack,
-        on: MapSet.difference(st.on, in_component),
-        reach: Enum.reduce(members, st.reach, &Map.put(&2, &1, reach))
-    }
   end
 
   defp use_of(type, contract, deep?) do

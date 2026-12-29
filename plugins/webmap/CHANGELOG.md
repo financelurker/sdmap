@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A component diagram shows all effects of a behaviour that `sdmap query impact` names,
+  also those of filters, aspects and callbacks. What only code in front of the
+  behaviours causes stands in a frame of its own, "Effects of code in front".
+- Component, activity and sequence diagrams say "possible" of an effect that may not
+  happen, the same ones as `sdmap query impact`.
+- A table that joins others (`+2 joins`) in an activity diagram shows its data model.
 - Sequence and activity diagrams say `order not known among 2` of code that
   intercepts a call where nothing tells which runs first, and `one of 3` of the
   handlers of an error.
@@ -306,6 +312,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- What the behaviours of a bean use ("Uses & effects") lies in a frame for each set
+  of behaviours that use the same, named after them, with one line into it
+  instead of one to each contract. The frames start at the top and have up to three
+  contracts side by side. Before, one column began at half the height of the
+  behaviours and left the room above it empty.
 - Activities and sequences show what intercepts a method alike, instead of as
   dashed frames in frames: code whose flow the map knows as a step where it
   runs, code round a call as a bracket beside it, anything else as a text at
@@ -515,7 +526,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not the box around it.
 - What a click selects is always marked: a contract beside a bean (its
   shape and its lines to the behaviours that use it, which stay in full
-  while the others fade), the line from a part's port to a bean, and a
+  while the others fade), the line from a part's port to a bean, the ports
+  at the ends of a line between parts, and a
   lifeline of a sequence diagram (which selects its bean) are drawn
   highlighted like a selected box.
 - The frame of code that intercepts names what intercepts that code itself,

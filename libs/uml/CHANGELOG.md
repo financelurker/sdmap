@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapUml.Interceptors`: what intercepts the methods of a map, by method.
+- `SdmapUml.Use` says whether a behaviour only may use a contract (`possible`) and
+  whether only code in front of it does (`ahead`).
+- `SdmapUml.Layout.Groups` lays out what the behaviours of a bean use in a frame for
+  each set of behaviours that use the same, with one line into it (`groups` of the
+  right region). `ports` of a behaviour now lists only those on its left.
 - `SdmapUml.Effects.runs/3`: what runs with the methods of a map without a call
   of theirs (callbacks, and what intercepts their steps), for
   `SdmapReach.Effects`.

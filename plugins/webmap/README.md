@@ -76,15 +76,23 @@ its tables with their columns, types and primary keys.
   response, whose line runs back to it from the behaviour. Each contract
   is there once, drawn by its shape (a table as a cylinder, a channel as
   a pipe, a call as a box with a ball, …) and coloured by its category
-  (data, control, configuration), with its technology, the number of
-  behaviours that use it, and a line to a port of each: solid for what
-  starts a behaviour, dashed for data and effects, dotted for what lies
-  only deeper in its flow ("deeper"). A behaviour with more than six
-  contracts on one side, or more than its height holds ports for, takes
-  them in through one port: their lines meet on a bus beside it, which
-  leads into the port with their number. Behaviours that use the same
-  contracts lie next to each other, and each contract as near them as
-  room allows. Selecting a behaviour leaves its own contracts and lines
+  (data, control, configuration), with its technology. Lines are solid for
+  what starts a behaviour, dashed for data and effects, dotted for what
+  lies only deeper in its flow ("deeper"). One that a behaviour may not
+  reach says "possible" first. A trigger has the number of behaviours that
+  use it and a line to a port of each, and lies as near them as room
+  allows; a behaviour with more than six of them, or more than its height
+  holds ports for, takes them in through one port: their lines meet on a
+  bus beside it, which leads into the port with their number. What the
+  behaviours use, of whatever kind, lies in a frame for each set of
+  behaviours that use the same, named after them ("Used by create,
+  change"), with one line into it, grey where its contracts or those of a
+  behaviour differ in category. The frames start at the top, with up to
+  three contracts side by side so that they are no higher than the
+  behaviours where possible. What only code in front of the behaviours
+  causes, such as a filter or an aspect, has the first frame, "Effects of
+  code in front", without a line. Behaviours that use the same contracts
+  lie next to each other. Selecting a behaviour leaves its own contracts and lines
   strong and fades the others; a click on a contract selects it, a double
   click goes there. Zooming into a behaviour shows its activity (below) or
   its sequence diagram: the toolbar's "behaviours show" switches all boxes,
@@ -386,7 +394,8 @@ its tables with their columns, types and primary keys.
   its own: data petrol, messages amber, calls green, channels violet. A
   call's own effects are filled in that colour; the effects of what it
   calls further in, down to where the application leaves itself, are a
-  lighter tint, dashed, and say "deeper". At most four stand on each side,
+  lighter tint, dashed, and say "deeper". An effect that is only possible,
+  since the call may not run or may run other code, says "possible" first. At most four stand on each side,
   then "+ n more": a click on that or on the step lists all in the panel. A
   method's own
   code with effects that no call accounts for (such as a repository

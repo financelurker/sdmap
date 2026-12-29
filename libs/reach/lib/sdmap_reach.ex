@@ -121,6 +121,19 @@ defmodule SdmapReach do
 
   def unsure?(_link), do: false
 
+  @doc """
+  Whether what a link leads to runs where its code does: only possibly where
+  the link says so (`runs`), for a call of code of an object that a library
+  gets (`handed`), and for a listener that is not sure to receive anything
+  (`unsure?/1`). A step of a chain that code which intercepts it keeps from
+  running says so in the same attribute (`:never`).
+  """
+  @spec runs(Link.t()) :: SdmapSdk.Aspect.Index.runs()
+  def runs(%Link{attributes: %{"runs" => "never"}}), do: :never
+  def runs(%Link{attributes: %{"runs" => "possible"}}), do: :possible
+  def runs(%Link{type: "calls", attributes: %{"handed" => true}}), do: :possible
+  def runs(%Link{} = link), do: if(unsure?(link), do: :possible, else: :always)
+
   @doc "When a link's data is written, if not where the code asks for it (`deferred`), as outputs say it, or nil."
   @spec deferred(Link.t()) :: String.t() | nil
   def deferred(%Link{attributes: %{"deferred" => "transaction"}}),

@@ -496,7 +496,8 @@ defmodule SdmapWebmap.Uml do
         dispatch.implementations,
         CallTargets.reached(targets),
         &intercepted(&1, &2, code),
-        code.proceeds
+        code.proceeds,
+        CallTargets.certain(targets)
       )
 
     code |> Map.delete(:by_id) |> Map.put(:effects, effects)
@@ -572,18 +573,10 @@ defmodule SdmapWebmap.Uml do
   defp chunks(list),
     do: Enum.chunk_every(list, max(div(length(list), 64 * System.schedulers_online()), 1))
 
-  # The keys of the structures that effects in the activities name: the
-  # sixth field of an effect of shape `message`, `table` or `call`. And by
+  # The keys of the structures that effects in the activities name (see
+  # `SdmapWebmap.Activity.effect_json/3`). And by
   # `{:listed, key}` the lists of effects that go into a file of their own.
-  defp structure_keys_in([_name, _tech, shape, dir, deep, key], acc)
-       when shape in ["message", "table", "call"] and dir in ["in", "out"] and deep in [0, 1] and
-              is_binary(key),
-       do: Map.put(acc, key, nil)
-
-  defp structure_keys_in([_name, _tech, shape, dir, deep, key, n], acc)
-       when shape in ["message", "table", "call"] and dir in ["in", "out"] and deep in [0, 1] and
-              is_binary(key) and is_integer(n),
-       do: Map.put(acc, key, nil)
+  defp structure_keys_in({:structure, key}, acc), do: Map.put(acc, key, nil)
 
   defp structure_keys_in({:listed, key, numbers}, acc), do: Map.put(acc, {:listed, key}, numbers)
 
@@ -595,7 +588,8 @@ defmodule SdmapWebmap.Uml do
 
   defp structure_keys_in(_other, acc), do: acc
 
-  # An activity with the keys of its lists of effects in their places.
+  # An activity with the keys of its structures and lists of effects in their places.
+  defp keyed({:structure, key}), do: key
   defp keyed({:listed, key, _numbers}), do: key
   defp keyed(list) when is_list(list), do: Enum.map(list, &keyed/1)
   defp keyed(map) when is_map(map), do: Map.new(map, fn {k, v} -> {k, keyed(v)} end)
@@ -773,7 +767,7 @@ defmodule SdmapWebmap.Uml do
     {listed, named} =
       activity |> structure_keys_in(%{}) |> Enum.split_with(&match?({{:listed, _}, _}, &1))
 
-    activity = if listed == [], do: activity, else: keyed(activity)
+    activity = if listed == [] and named == [], do: activity, else: keyed(activity)
 
     {activity |> CanonicalJson.encode!() |> Activity.told_apart(), Enum.map(named, &elem(&1, 0)),
      listed}
@@ -1519,16 +1513,16 @@ defmodule SdmapWebmap.Uml do
     n = env.numbers[id]
     class = class_number(env.by_id[id], env.numbers) || n
     note = if label == entry.label, do: Activity.Aspects.note(entry)
-    effects = if key, do: row_effects(key, env), else: []
+    effects = if key, do: row_effects(key, SdmapUml.Aspects.reached(entry), env), else: []
     [n, class, beans[class], label, entry.kind, note, effects]
   end
 
   # The effects beside a row, with their structures by number.
-  defp row_effects(key, env) do
-    for effect <- Activity.row_effects(key, env) do
+  defp row_effects(key, runs, env) do
+    for effect <- Activity.row_effects(key, runs, env) do
       case effect do
-        [_, _, _, _, _, data | _] when data != nil ->
-          List.replace_at(effect, 5, env.structures[data])
+        [_, _, _, _, _, {:structure, key} | _] ->
+          List.replace_at(effect, 5, env.structures[key])
 
         effect ->
           effect
@@ -1655,7 +1649,7 @@ defmodule SdmapWebmap.Uml do
       true ->
         calls = visible_call(id, to, target, env, seen)
         called = %{"kind" => "call", "method" => target.key}
-        round = Activity.Aspects.round(env.aspects, id, to)
+        round = SdmapUml.Interceptors.round(env.aspects, id, to)
         {place.(target.key), starts?.(target), at_step({round, []}, called, calls)}
     end
   end
@@ -1840,7 +1834,7 @@ defmodule SdmapWebmap.Uml do
 
   # What a call runs, if something intercepts it (see `Activity.effects/6`).
   defp intercepted(from, to, ctx),
-    do: Activity.Aspects.running(ctx.aspects, to, parent(to, ctx), ctx.by_id[from])
+    do: SdmapUml.Interceptors.running(ctx.aspects, to, parent(to, ctx), ctx.by_id[from])
 
   # What its sequence diagram shows beside the calls of a method (see
   # `place_json/3`): `aspects` has `own`, what runs round the whole flow, and
@@ -1862,10 +1856,10 @@ defmodule SdmapWebmap.Uml do
 
     # Those called, and the called methods of alts without a target.
     effects =
-      for n <- called.(Activity.flat_calls(calls) ++ unreached(calls)) |> Enum.sort(),
-          effects = row_effects(ctx.ids[n], env),
-          effects != [],
-          do: [n, effects]
+      (Activity.flat_calls(calls) ++ unreached(calls))
+      |> called.()
+      |> Enum.sort()
+      |> called_effects(placed, env)
 
     own =
       case Activity.Aspects.own(env.aspects, e.id) do
@@ -1881,6 +1875,21 @@ defmodule SdmapWebmap.Uml do
   end
 
   defp with_aspects(json, _element, _calls, _ctx), do: json
+
+  # The effects of the methods called, by number, where they run at all.
+  defp called_effects(called, placed, env) do
+    never = SdmapUml.Aspects.mark(:never)
+
+    runs =
+      for [n, _items, _also, mark] <- placed,
+          into: %{},
+          do: {n, if(mark == never, do: :never, else: :possible)}
+
+    for n <- called,
+        effects = row_effects(env.ids[n], Map.get(runs, n, :always), env),
+        effects != [],
+        do: [n, effects]
+  end
 
   defp parent(id, ctx) do
     case ctx.by_id[id] do
@@ -2213,8 +2222,11 @@ defmodule SdmapWebmap.Uml do
 
   # The regions beside a bean (see `SdmapUml.Layout.Box`): "frame" is [x, w]
   # of the bean between them; "regions" has "left" and "right", each
-  # [x, y, w, h, title, contracts] or null, a contract as [x, y, w, h,
-  # element number, name, technology, shape, category, start, deep, the
+  # [x, y, w, h, title, contracts] or null, the right one with its frames,
+  # [x, y, w, h, title, users, number of contracts, points of the line into
+  # it] each (see `t:SdmapUml.Layout.Box.group/0`); a contract as [x, y, w, h,
+  # element number, name, technology, shape, category, start, deep (1, and 2
+  # more if it is only possible), the
   # indexes of the behaviours that use it, back (1 for a response that
   # goes back to the caller), the file of the structure it carries (see
   # structures) or null].
@@ -2244,12 +2256,13 @@ defmodule SdmapWebmap.Uml do
               c.shape,
               c.category,
               if(c.start, do: 1, else: 0),
-              if(c.deep, do: 1, else: 0),
+              if(c.deep, do: 1, else: 0) + if(c.possible, do: 2, else: 0),
               c.users,
               if(c.back, do: 1, else: 0),
               c.structure && ctx.structures[c.structure]
             ]
           end
+          | List.wrap(r[:groups] && [Enum.map(r.groups, &group_json/1)])
         ]
     end
 
@@ -2258,17 +2271,18 @@ defmodule SdmapWebmap.Uml do
     |> Map.put("regions", %{"left" => region.(regions.left), "right" => region.(regions.right)})
   end
 
-  # The ports of a behaviour: [side, index of the contract in its region,
-  # y] each, "in" on the left, "out" on the right, and a fourth field 1 if
-  # the contract's line runs over the bus of that side into one shared
-  # port.
+  defp group_json(g) do
+    points = g.line && Enum.map(g.line, &Tuple.to_list/1)
+    [g.x, g.y, g.w, g.h, g.title, g.users, g.items, points]
+  end
+
+  # The ports of a behaviour on its left side: [index of the contract in the
+  # left region, y] each, and a third field 1 if the contract's line runs
+  # over the bus of the behaviour into one shared port.
   defp ports_json(nil), do: []
 
-  defp ports_json(ports) do
-    for {side, list} <- [{"in", ports.in}, {"out", ports.out}],
-        p <- list,
-        do: if(p.bus, do: [side, p.index, p.y, 1], else: [side, p.index, p.y])
-  end
+  defp ports_json(ports),
+    do: for(p <- ports, do: if(p.bus, do: [p.index, p.y, 1], else: [p.index, p.y]))
 
   # Root components have ports, and their parts where delegations end
   # (`inner`, without a label); other boxes leave the key out.

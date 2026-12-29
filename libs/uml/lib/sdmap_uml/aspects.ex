@@ -125,9 +125,26 @@ defmodule SdmapUml.Aspects do
     for {link, runs} <- runs, runs != :never, do: behind(by_link[link], runs)
   end
 
-  @doc "The ids of the code of an entry and of what runs round it."
-  @spec ids(entry()) :: [String.t()]
-  def ids(%{link: %{from: id}, round: round}), do: [id | Enum.flat_map(round, &ids/1)]
+  @doc """
+  The ids of the code of the entries at one place, and of what runs round it, each
+  with whether it runs, without what never does; then whether the place itself
+  runs.
+  """
+  @spec codes([entry()], Index.runs()) :: {[{String.t(), Index.runs()}], Index.runs()}
+  def codes(entries, outer \\ :always) do
+    by_link = Map.new(entries, &{&1.link, &1})
+    {ran, place} = by_link |> Map.keys() |> Index.runs()
+
+    codes =
+      for {link, runs} <- ran, runs != :never do
+        runs = if outer == :always, do: runs, else: outer
+        {round, own} = codes(by_link[link].round, runs)
+        runs = if own == :always, do: runs, else: own
+        if runs == :never, do: round, else: [{link.from, runs} | round]
+      end
+
+    {Enum.concat(codes), place}
+  end
 
   @doc "What a diagram adds to the name of something that does not surely run."
   @spec mark(Index.runs()) :: String.t()
@@ -152,6 +169,13 @@ defmodule SdmapUml.Aspects do
   defp proceeds(%{"proceeds" => "never"}), do: "never proceeds"
   defp proceeds(%{"proceeds" => "possible"}), do: "may not proceed"
   defp proceeds(_attributes), do: nil
+
+  @doc "Whether the code of an entry runs where its place is reached: not always if only a failure runs it."
+  @spec reached(entry()) :: Index.runs()
+  def reached(%{link: %{attributes: a}, runs: :always}),
+    do: if(phase(a) == "after_throwing", do: :possible, else: :always)
+
+  def reached(%{runs: runs}), do: runs
 
   @doc "The entry as one that may run or not."
   @spec possible(entry()) :: entry()
@@ -365,8 +389,9 @@ defmodule SdmapUml.Aspects do
   @typedoc """
   The callbacks that run for an access through the life of entity objects: the
   class names of the entities that it names (sorted), the entries of those that
-  run before and after it, each in the order they run, and the steps of the
-  method that make the access (`nodes`), if the map has its code. Where several
+  run before and after it, each in the order they run, the steps of the
+  method that make the access (`nodes`), if the map has its code, and whether it
+  makes the access at all (`runs`). Where several
   steps make the access with several events, the map does not say which makes
   which, so at each the callbacks are only possible. A diagram has them at
   these steps, else at the calls of the method, such as that of a
@@ -376,7 +401,8 @@ defmodule SdmapUml.Aspects do
           entities: [String.t()],
           before: [entry()],
           after: [entry()],
-          nodes: [non_neg_integer()]
+          nodes: [non_neg_integer()],
+          runs: Index.runs()
         }
 
   @doc """
@@ -404,7 +430,9 @@ defmodule SdmapUml.Aspects do
 
       for(l <- accesses, c = called_back(access, l, by_id), do: {l.from, c})
       |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-      |> Map.new(fn {id, found} -> {id, found |> Enum.uniq() |> Enum.sort_by(&names/1)} end)
+      |> Map.new(fn {id, found} ->
+        {id, found |> Enum.sort_by(&{names(&1), &1.runs}) |> Enum.uniq_by(&Map.delete(&1, :runs))}
+      end)
     end
   end
 
@@ -453,7 +481,8 @@ defmodule SdmapUml.Aspects do
           entities: events |> Map.keys() |> Enum.sort(),
           before: Enum.map(before, &callback.(&1, first)),
           after: Enum.map(later, &callback.(&1, :after)),
-          nodes: nodes
+          nodes: nodes,
+          runs: SdmapReach.runs(link)
         }
     end
   end
@@ -467,7 +496,7 @@ defmodule SdmapUml.Aspects do
   # The map does not say which step of several makes which event.
   defp unsure(entry, [_, _ | _], events) do
     if events |> Map.values() |> Enum.concat() |> Enum.uniq() |> length() > 1,
-      do: possible(entry),
+      do: marked(entry, :possible),
       else: entry
   end
 

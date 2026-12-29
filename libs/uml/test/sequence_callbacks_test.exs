@@ -145,11 +145,12 @@ defmodule SdmapUml.SequenceCallbacksTest do
     runs = SdmapUml.Effects.runs(links, by_id, %{})
 
     assert [{from, %{type: "intercepts"}, "check()"}, {from, _, "created()"}, {from, _, "Envers"}] =
-             for({m, link, code} <- runs.callbacks, do: {m, link, by_id[code].name})
+             for({m, link, {code, _}} <- runs.callbacks, do: {m, link, by_id[code].name})
 
     assert from == save.id
-    ids = for {_method, _link, code} <- runs.callbacks, do: code
-    assert runs.runs_for == Map.new(ids, &{&1, [{save.id, ["p.Order"]}]})
+    codes = for {_method, _link, code} <- runs.callbacks, do: code
+    assert Enum.map(codes, &elem(&1, 1)) == [:always, :always, :always]
+    assert runs.runs_for == Map.new(codes, fn {id, r} -> {id, [{save.id, ["p.Order"], r}]} end)
     assert %{steps: [], sides: sides} = runs
     assert sides == %{}
   end

@@ -445,18 +445,9 @@ defmodule SdmapCore.Query.Aspects do
   defp marked(link, runs),
     do: put(link, "runs", Atom.to_string(runs))
 
-  @doc """
-  Whether a step along `link` runs, as `around/3` found it: `:never` or
-  `:possible` where code that intercepts it does not (always) go on to it,
-  or for code that itself may not run, as a listener that is not sure to
-  receive anything (`SdmapReach.unsure?/1`) or one of an object that a
-  library gets (`handed`), else `:always`.
-  """
+  @doc "Whether a step along `link` runs, as `around/3` found it (`SdmapReach.runs/1`)."
   @spec runs(Link.t()) :: Resolver.runs()
-  def runs(%Link{attributes: %{"runs" => "never"}}), do: :never
-  def runs(%Link{attributes: %{"runs" => "possible"}}), do: :possible
-  def runs(%Link{type: "calls", attributes: %{"handed" => true}}), do: :possible
-  def runs(%Link{} = link), do: if(SdmapReach.unsure?(link), do: :possible, else: :always)
+  defdelegate runs(link), to: SdmapReach
 
   @doc """
   The steps out of a method, as `woven/5` gives them, by place:
