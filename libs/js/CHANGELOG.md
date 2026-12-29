@@ -22,8 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   handlers, with byte offsets for every node and diagnostics with line
   and column. It parses and never runs code; what it does not read is
   `unsupported_syntax`.
-- `SdmapJs.Tree`: preorder walk, dotted names of chains, callees,
-  arguments and constant strings.
+- `SdmapJs.Tree`: dotted names of chains, callees, arguments and constant
+  strings.
 - Limits for input size, nesting depth and tokens.
 
 ### Changed

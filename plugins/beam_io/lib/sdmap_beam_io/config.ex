@@ -59,10 +59,6 @@ defmodule SdmapBeamIo.Config do
           diagnostics: [Diagnostic.t()]
         }
 
-  @doc "The keys of the functions that read the configuration."
-  @spec read_keys() :: [String.t()]
-  def read_keys, do: @reads
-
   @doc "Whether a function of the map reads a configuration key."
   @spec reads?(Element.t()) :: boolean()
   def reads?(element), do: reads(element) != []

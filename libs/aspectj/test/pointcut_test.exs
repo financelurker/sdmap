@@ -5,7 +5,7 @@ defmodule SdmapAspectJ.PointcutTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmapAspectJ.Pointcut
+  alias SdmapAspectJ.{Pointcut, TypePattern}
 
   doctest SdmapAspectJ.Pointcut
 
@@ -402,9 +402,65 @@ defmodule SdmapAspectJ.PointcutTest do
   defp depth({op, a, b}) when op in [:and, :or], do: 1 + max(depth(a), depth(b))
   defp depth(_), do: 0
 
-  property "print/1 writes what parse/1 reads back" do
+  # A pointcut as an expression that `parse/1` reads back.
+  defp print({:and, a, b}), do: "#{group(a, :and)} && #{right(b, :and)}"
+  defp print({:or, a, b}), do: "#{group(a, :or)} || #{right(b, :or)}"
+  defp print({:not, a}), do: "!" <> group(a, :not)
+
+  defp print({tag, s}) when tag in [:execution, :call, :withincode],
+    do: "#{tag}(#{print_signature(s, "(#{print_params(s.params)})")})"
+
+  defp print({tag, s}) when tag in [:get, :set], do: "#{tag}(#{print_signature(s, "")})"
+  defp print({:args, list}), do: "args(#{print_params(list)})"
+  defp print({:at_args, list}), do: "@args(#{print_params(list)})"
+  defp print({:ref, name, args}), do: "#{name}(#{Enum.join(args, ", ")})"
+  defp print({:unsupported, name}), do: "#{name}()"
+  defp print({:bean, name}), do: "bean(#{name})"
+
+  defp print({tag, type}),
+    do: "#{String.replace(Atom.to_string(tag), "at_", "@")}(#{TypePattern.print(type)})"
+
+  # Operators group from the left: a right operand of the same operator
+  # needs parentheses.
+  defp right({op, _, _} = p, op), do: "(" <> print(p) <> ")"
+  defp right(p, parent), do: group(p, parent)
+
+  defp group({op, _, _} = p, parent) when op in [:and, :or] and op != parent,
+    do: "(" <> print(p) <> ")"
+
+  defp group({op, _, _} = p, :not) when op in [:and, :or], do: "(" <> print(p) <> ")"
+  defp group(p, _parent), do: print(p)
+
+  defp print_signature(s, params) do
+    declaring = if s.declaring, do: TypePattern.operand(s.declaring) <> ".", else: ""
+
+    annotations =
+      if s.annotations == [], do: [], else: [TypePattern.print_annotations(s.annotations)]
+
+    modifiers = for {negated, m} <- s.modifiers, do: if(negated, do: "!" <> m, else: m)
+    throws = if s.throws == [], do: [], else: ["throws " <> print_params(s.throws)]
+
+    (annotations ++
+       modifiers ++
+       if(s.returns, do: [TypePattern.operand(s.returns)], else: []) ++
+       ["#{declaring}#{s.name}#{params}"] ++
+       throws)
+    |> Enum.join(" ")
+  end
+
+  defp print_params(list), do: Enum.map_join(list, ", ", &print_param/1)
+
+  defp print_param(:any), do: ".."
+  defp print_param({:annotated, _, _} = type), do: "(#{TypePattern.print(type)})"
+
+  defp print_param({:param, annotations, type}),
+    do: "#{TypePattern.print_annotations(annotations)} (#{TypePattern.print(type)})"
+
+  defp print_param(type), do: TypePattern.print(type)
+
+  property "parse/1 reads back what a pointcut is written as" do
     check all(p <- tree(), depth(p) < 16) do
-      assert Pointcut.parse(Pointcut.print(p)) == {:ok, p}
+      assert Pointcut.parse(print(p)) == {:ok, p}
     end
   end
 
@@ -516,7 +572,7 @@ defmodule SdmapAspectJ.PointcutTest do
           "set(* *) && !handler(java.lang.Exception+)"
         ] do
       assert {:ok, pointcut} = Pointcut.parse(text)
-      assert Pointcut.print(pointcut) == text
+      assert print(pointcut) == text
     end
 
     assert {:error, _} = Pointcut.parse("get(int total())")
@@ -541,7 +597,7 @@ defmodule SdmapAspectJ.PointcutTest do
   test "`new` without a return type is the execution of a constructor" do
     for text <- ["execution(new(..))", "execution(public com.shop.Order+.new(int, ..))"] do
       {:ok, pointcut} = Pointcut.parse(text)
-      assert Pointcut.print(pointcut) == text
+      assert print(pointcut) == text
       assert pointcut |> Pointcut.prepare() |> Pointcut.unsupported() == ["new"]
     end
 

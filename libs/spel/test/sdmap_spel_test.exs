@@ -339,7 +339,7 @@ defmodule SdmapSpelTest do
     end
   end
 
-  describe "references" do
+  describe "calls" do
     test "calls/1 finds the methods with the steps before them" do
       calls = fn text ->
         {:ok, node} = SdmapSpel.parse(text)
@@ -365,26 +365,6 @@ defmodule SdmapSpelTest do
              ]
 
       assert calls.("'@b.a()'") == []
-    end
-
-    test "roots, not steps or items" do
-      {:ok, node} = SdmapSpel.parse("owner.pets.?[age > minAge].![name] + #x + ${p}")
-
-      assert Tree.references(node) == [
-               {:placeholder, "p"},
-               {:property, "owner"},
-               {:variable, "x"}
-             ]
-    end
-
-    test "arguments are read from the root" do
-      {:ok, node} = SdmapSpel.parse("helper.format(owner.lastName, new java.util.Date())")
-
-      assert Tree.references(node) == [
-               {:property, "helper"},
-               {:property, "owner"},
-               {:type, "java.util.Date"}
-             ]
     end
   end
 end

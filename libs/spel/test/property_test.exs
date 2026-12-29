@@ -5,7 +5,7 @@ defmodule SdmapSpel.PropertyTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmapSpel.{Node, Tree}
+  alias SdmapSpel.Node
 
   @pieces [
     "a",
@@ -176,7 +176,6 @@ defmodule SdmapSpel.PropertyTest do
     check all(text <- expression(), max_runs: 300) do
       assert {:ok, node} = SdmapSpel.parse(text, max_depth: 10_000)
       check_node(node, byte_size(text))
-      assert is_list(Tree.references(node))
 
       assert {:ok, %{parts: [%{kind: :expression}], diagnostics: []}} =
                SdmapSpel.parse_template("\#{" <> text <> "}", max_depth: 10_000)

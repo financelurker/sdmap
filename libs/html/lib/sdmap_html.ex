@@ -69,9 +69,6 @@ defmodule SdmapHtml do
   @typedoc "A node of the tree."
   @type tree_node :: Element.t() | Text.t() | Comment.t() | Doctype.t()
 
-  @typedoc "A node reference: the node's `id`, its index in document order."
-  @type node_ref :: non_neg_integer()
-
   @typedoc """
   Options of `parse/2`:
 
@@ -114,10 +111,6 @@ defmodule SdmapHtml do
     max_diagnostics: 1_000,
     self_closing: :void
   ]
-
-  @doc "The default options of `parse/2`."
-  @spec defaults() :: [option()]
-  def defaults, do: @defaults
 
   @doc """
   Parses an HTML document.

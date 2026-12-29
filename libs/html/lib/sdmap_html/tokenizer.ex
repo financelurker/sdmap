@@ -113,10 +113,6 @@ defmodule SdmapHtml.Tokenizer do
   @spec foreign(t(), boolean()) :: t()
   def foreign(t, foreign?), do: %{t | foreign: foreign?}
 
-  @doc "The current position."
-  @spec position(t()) :: position()
-  def position(%{cursor: cursor}), do: pos(cursor)
-
   @doc """
   Adds a diagnostic. Past `:max_diagnostics`, one `:too_many_diagnostics`
   stands for the rest.

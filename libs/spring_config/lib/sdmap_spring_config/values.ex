@@ -218,12 +218,6 @@ defmodule SdmapSpringConfig.Values do
   end
 
   @doc """
-  Whether `key` has a value (not a secret key) in `profile` or `default`.
-  """
-  @spec value?(t(), String.t(), String.t()) :: boolean()
-  def value?(config, profile, key), do: lookup(config, profile, key) != :error
-
-  @doc """
   The value of `key` in `profile` or `default`, for the analysis only.
   Secret keys have none.
   """

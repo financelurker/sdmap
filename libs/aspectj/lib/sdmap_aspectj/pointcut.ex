@@ -5,7 +5,7 @@ defmodule SdmapAspectJ.Pointcut do
   @moduledoc """
   AspectJ pointcut expressions, as Spring AOP reads them: `parse/1` reads
   an expression into a tree, `match/2` checks it against the execution of
-  a method (a join point), `print/1` writes a tree back.
+  a method (a join point).
 
   Supported designators:
 
@@ -516,69 +516,6 @@ defmodule SdmapAspectJ.Pointcut do
   end
 
   defp throws(_), do: {:error, "throws"}
-
-  ## Printing
-
-  @doc """
-  Writes a pointcut as an expression that `parse/1` reads back.
-
-      iex> {:ok, p} = SdmapAspectJ.Pointcut.parse("within(a.b..*)&&(bean(x)||!this(a.B))")
-      iex> SdmapAspectJ.Pointcut.print(p)
-      "within(a.b..*) && (bean(x) || !this(a.B))"
-  """
-  @spec print(t()) :: String.t()
-  def print({:and, a, b}), do: "#{group(a, :and)} && #{right(b, :and)}"
-  def print({:or, a, b}), do: "#{group(a, :or)} || #{right(b, :or)}"
-  def print({:not, a}), do: "!" <> group(a, :not)
-
-  def print({tag, s}) when tag in [:execution, :call, :withincode],
-    do: "#{tag}(#{print_signature(s, "(#{print_params(s.params)})")})"
-
-  def print({tag, s}) when tag in [:get, :set], do: "#{tag}(#{print_signature(s, "")})"
-  def print({:args, list}), do: "args(#{print_params(list)})"
-  def print({:at_args, list}), do: "@args(#{print_params(list)})"
-  def print({:ref, name, args}), do: "#{name}(#{Enum.join(args, ", ")})"
-  def print({:unsupported, name}), do: "#{name}()"
-  def print({:bean, name}), do: "bean(#{name})"
-  def print({tag, type}), do: "#{tag_name(tag)}(#{TypePattern.print(type)})"
-
-  # Operators group from the left: a right operand of the same operator
-  # needs parentheses.
-  defp right({op, _, _} = p, op), do: "(" <> print(p) <> ")"
-  defp right(p, parent), do: group(p, parent)
-
-  defp group({op, _, _} = p, parent) when op in [:and, :or] and op != parent,
-    do: "(" <> print(p) <> ")"
-
-  defp group({op, _, _} = p, :not) when op in [:and, :or], do: "(" <> print(p) <> ")"
-  defp group(p, _parent), do: print(p)
-
-  defp print_signature(s, params) do
-    declaring = if s.declaring, do: TypePattern.operand(s.declaring) <> ".", else: ""
-
-    annotations =
-      if s.annotations == [], do: [], else: [TypePattern.print_annotations(s.annotations)]
-
-    modifiers = for {negated, m} <- s.modifiers, do: if(negated, do: "!" <> m, else: m)
-    throws = if s.throws == [], do: [], else: ["throws " <> print_params(s.throws)]
-
-    (annotations ++
-       modifiers ++
-       if(s.returns, do: [TypePattern.operand(s.returns)], else: []) ++
-       ["#{declaring}#{s.name}#{params}"] ++
-       throws)
-    |> Enum.join(" ")
-  end
-
-  defp print_params(list), do: Enum.map_join(list, ", ", &print_param/1)
-
-  defp print_param(:any), do: ".."
-  defp print_param({:annotated, _, _} = type), do: "(#{TypePattern.print(type)})"
-
-  defp print_param({:param, annotations, type}),
-    do: "#{TypePattern.print_annotations(annotations)} (#{TypePattern.print(type)})"
-
-  defp print_param(type), do: TypePattern.print(type)
 
   ## Preparing
 

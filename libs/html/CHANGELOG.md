@@ -33,8 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ISO-8859-15, UTF-16LE and UTF-16BE.
 - Limits for input size, depth, attributes, nodes, character references
   and diagnostics.
-- `SdmapHtml.Tree`: nodes in document order, a node by id, parents,
-  ancestors, elements by name, attributes and text.
+- `SdmapHtml.Tree`: nodes in document order, elements by name,
+  attributes and text.
 - The table of named character references, from the npm package
   `entities` 3.0.1 (BSD-2-Clause), in `vendor/entities/`.
 
