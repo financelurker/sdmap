@@ -212,14 +212,15 @@ defmodule SdmapCore.Query.Ways do
 
   @typedoc """
   What a chain knows of code by its number: that it went through it (`:seen`),
-  or that it leads to a contract (`:leads`).
+  that it leads to a contract by way of other code (`:leads`), only by way of code
+  that is `:seen` (`:past`), or to none (`:none`).
   """
-  @type marks :: %{non_neg_integer() => :seen | :leads}
+  @type marks :: %{non_neg_integer() => :seen | :leads | :past | :none}
 
   @doc """
   Whether code leads to a contract by way of code that the chain has not `:seen`,
-  and `marks` with what the search found. If it does not, all that it leads
-  to is `:seen`: going through it would find nothing either.
+  and `marks` with what the search found. If it does not, neither does what it
+  leads to: going through it would find nothing.
   """
   @spec leads?(Index.t(), non_neg_integer(), marks()) :: {boolean(), marks()}
   def leads?(index, n, marks) do
@@ -232,39 +233,45 @@ defmodule SdmapCore.Query.Ways do
   # first of these (Tarjan's algorithm): `at` has the code found by its place in
   # this order, and `open` the code that is not done, the last one first.
   defp search(n, ways, marks) do
-    {low, {marks, _at, _open}} = visit(n, ways, {Map.delete(marks, n), %{}, []})
-    {low == :leads, marks}
+    {found, {marks, _at, _open}} = visit(n, ways, {Map.delete(marks, n), %{}, []})
+    {found == :leads, marks}
   end
 
-  # How far up the code leads back, or `:leads`.
+  # How far up the code leads back, and whether to code that is `:seen`
+  # (`:past`) or to none; or `:leads`.
   defp visit(n, {steps, {_none, others}} = ways, {marks, at, open}) do
     place = map_size(at)
     to = if :binary.at(others, n) == 0, do: steps |> cut(n) |> decode([]) |> targets()
 
-    case below(to, place, ways, {marks, Map.put(at, n, place), [n | open]}) do
+    case below(to, {place, :none}, ways, {marks, Map.put(at, n, place), [n | open]}) do
       {:leads, {marks, at, open}} -> {:leads, {Map.put(marks, n, :leads), at, open}}
-      {^place, {marks, at, open}} -> {place, done(open, n, marks, at)}
+      {{^place, mark} = found, {marks, at, open}} -> {found, done(open, n, mark, marks, at)}
       found -> found
     end
   end
 
-  defp below(nil, _low, _ways, state), do: {:leads, state}
-  defp below([], low, _ways, state), do: {low, state}
+  defp below(nil, _found, _ways, state), do: {:leads, state}
+  defp below([], found, _ways, state), do: {found, state}
 
-  defp below([n | rest], low, ways, {marks, at, _open} = state) do
+  defp below([n | rest], {low, mark} = found, ways, {marks, at, _open} = state) do
     case {marks, at} do
-      {%{^n => :seen}, _} -> below(rest, low, ways, state)
+      {%{^n => :none}, _} -> below(rest, found, ways, state)
       {%{^n => :leads}, _} -> {:leads, state}
-      {_, %{^n => place}} -> below(rest, min(low, place), ways, state)
-      _ -> n |> visit(ways, state) |> beside(rest, low, ways)
+      {%{^n => _seen}, _} -> below(rest, {low, :past}, ways, state)
+      {_, %{^n => place}} -> below(rest, {min(low, place), mark}, ways, state)
+      _ -> n |> visit(ways, state) |> beside(rest, found, ways)
     end
   end
 
-  defp beside({:leads, state}, _rest, _low, _ways), do: {:leads, state}
-  defp beside({place, state}, rest, low, ways), do: below(rest, min(low, place), ways, state)
+  defp beside({:leads, state}, _rest, _found, _ways), do: {:leads, state}
 
-  defp done([n | open], n, marks, at), do: {Map.put(marks, n, :seen), at, open}
-  defp done([m | open], n, marks, at), do: done(open, n, Map.put(marks, m, :seen), at)
+  defp beside({{place, mark}, state}, rest, {low, before}, ways) do
+    mark = if :past in [mark, before], do: :past, else: :none
+    below(rest, {min(low, place), mark}, ways, state)
+  end
+
+  defp done([n | open], n, mark, marks, at), do: {Map.put(marks, n, mark), at, open}
+  defp done([m | open], n, mark, marks, at), do: done(open, n, mark, Map.put(marks, m, mark), at)
 
   # ---- Backwards ----
 

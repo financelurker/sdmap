@@ -10,8 +10,9 @@ defmodule SdmapCore.Query.Scan do
   checks it.
   """
 
-  alias SdmapCore.Query.{Abstract, Aspects, Chain, Dispatched}
+  alias SdmapCore.Query.{Abstract, Aspects, Chain, Dispatched, Steps}
   alias SdmapReach, as: Reach
+  alias SdmapReach.CallTargets
   alias SdmapSdk.{Element, Link}
 
   # Realization links lead from the code to the contract it realizes.
@@ -316,6 +317,10 @@ defmodule SdmapCore.Query.Scan do
               element: &graph.by_id[&1],
               owner: owner,
               label: Keyword.get(opts, :label, & &1.name),
+              sure: fn link, home ->
+                at = {link.from, link.to}
+                CallTargets.sure(graph.reaches[at], Steps.named(link, home), graph.certain[at])
+              end,
               ends?: &Reach.ends?(&1, reach(graph)),
               number: & &1,
               # Nothing here knows it without reading the code.
@@ -331,6 +336,7 @@ defmodule SdmapCore.Query.Scan do
 
   defp chain_graph(elements, links) do
     objects = Dispatched.objects(links)
+    certain = Dispatched.certain(links)
     {links, reaches} = Dispatched.split(links)
     by_id = Map.new(elements, &{&1.id, &1})
     present = Enum.filter(links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
@@ -374,6 +380,7 @@ defmodule SdmapCore.Query.Scan do
         |> Enum.filter(&(&1.type in ["overrides", "implements"]))
         |> Enum.group_by(& &1.to, & &1.from),
       reaches: reaches,
+      certain: certain,
       objects: objects,
       contracts: contracts,
       homes: Reach.homes(present, &by_id[&1]),
