@@ -77,7 +77,8 @@ defmodule SdmapCli.Across do
     with {:ok, targets} <- SdmapCli.Project.all() do
       {pairs, back} = both(plugins) || {%{}, %{}}
 
-      webmaps = for {name, config_path} <- targets, dir <- webmaps(config_path), do: {name, dir}
+      webmaps =
+        for {name, config_path} <- targets, dir <- outputs(config_path, "webmap"), do: {name, dir}
 
       contracts =
         for {name, dir} <- webmaps,
@@ -91,10 +92,121 @@ defmodule SdmapCli.Across do
 
       for {name, dir} <- webmaps,
           do: write_web(web_file(dir), web(name, {to, from}, contracts))
+
+      mermaids =
+        for {name, config_path} <- targets,
+            dir <- outputs(config_path, "mermaid"),
+            do: {name, dir}
+
+      diagrams =
+        for {name, dir} <- mermaids,
+            {:ok, json} <- [File.read(Path.join(dir, "across.json"))],
+            {:ok, diagrams} <- [JSON.decode(json)],
+            into: %{},
+            do: {name, {dir, diagrams}}
+
+      for {name, dir} <- mermaids,
+          do: write_web(mermaid_file(dir), mermaid(name, pairs, diagrams))
     end
 
     :ok
   end
+
+  @doc """
+  What links the Mermaid diagrams of map `name` to those of the user's
+  other maps, as Markdown, or `nil` if the map has no Mermaid diagrams:
+  for each sequence diagram whose flow leaves the map through a contract,
+  however deep, that contract (`(possible)` where the flow only may reach
+  it), with the diagrams of the other maps that it goes on in
+  (`→ one of:` where several maps offer a request, `→ each of:` where
+  several hear a message, `(possible)` where they only may meet), or `(no
+  provider among the maps)`. `pairs` are those of `pairs/1`, `diagrams`
+  the folder and the diagrams (`across.json`) of each map's Mermaid output
+  by its map. Written beside the folder, as `<folder>.across.md`, so that
+  each map's outputs stay its own.
+  """
+  @spec mermaid(String.t(), Across.pairs(), %{String.t() => {Path.t(), map()}}) ::
+          iodata() | nil
+  def mermaid(name, pairs, diagrams) do
+    with {dir, %{"sequences" => sequences}} <- diagrams[name] do
+      sections = sections(sequences, name, pairs, dir, diagrams)
+
+      [
+        "# ",
+        md(name),
+        ": flows into other maps\n\n",
+        "Where the flow of a sequence diagram leaves the map, the diagrams of the other\n",
+        "maps that it goes on in. `sdmap diagram sequence` draws a flow across maps whole.\n",
+        if(sections == [], do: "\nNo flow of the map goes on in another map.\n", else: sections)
+      ]
+    end
+  end
+
+  # A section for each sequence diagram whose flow goes on in other maps.
+  defp sections(sequences, name, pairs, dir, diagrams) do
+    for {file, %{"name" => entry, "leaves" => leaves}} <-
+          Enum.sort_by(sequences, fn {file, s} -> {s["name"], file} end),
+        lines = Enum.flat_map(leaves, &leaf(&1, name, pairs, dir, diagrams)),
+        lines != [] do
+      ["\n## [", md(entry), "](", Path.join(Path.basename(dir), file), ")\n\n", lines]
+    end
+  end
+
+  # A contract that a flow crosses: where it goes on, if it leaves the map.
+  defp leaf([id, technology, contract, concept, open, possible], name, pairs, dir, diagrams) do
+    label = [
+      "«",
+      md(technology || "?"),
+      "» ",
+      md(contract),
+      if(possible, do: " (possible)", else: [])
+    ]
+
+    case Map.get(pairs, {name, id}, []) do
+      [] when open ->
+        ["- ", label, " (no provider among the maps)\n"]
+
+      [] ->
+        []
+
+      [onward] ->
+        ["- ", label, " → ", onward_text(onward, dir, diagrams), "\n"]
+
+      onward ->
+        ways = if concept == "message", do: "each of:", else: "one of:"
+
+        [
+          ["- ", label, " → ", ways, "\n"]
+          | for(o <- onward, do: ["  - ", onward_text(o, dir, diagrams), "\n"])
+        ]
+    end
+  end
+
+  # The map a flow goes on in and its diagrams that start where it does.
+  defp onward_text(onward, dir, diagrams) do
+    possible = if onward.certain, do: [], else: [" (possible)"]
+    label = ["«", md(onward.technology), "» ", md(onward.name)]
+
+    files =
+      case diagrams[onward.map] do
+        {other, %{"entries" => entries}} ->
+          for file <- Map.get(entries, onward.id, []),
+              do: Path.relative_to(Path.join(other, file), Path.dirname(dir), force: true)
+
+        _ ->
+          []
+      end
+
+    links =
+      case files do
+        [] -> label
+        _ -> files |> Enum.map(&["[", label, "](", &1, ")"]) |> Enum.intersperse(", ")
+      end
+
+    ["map ", md(onward.map), ": ", links, possible]
+  end
+
+  defp md(text), do: SdmapMermaid.Markdown.escape(text)
 
   @doc """
   What links the web map of map `name` to those of the user's other maps,
@@ -141,33 +253,47 @@ defmodule SdmapCli.Across do
   end
 
   @doc """
-  Writes beside each built web map of the configuration at `config_path`
-  that has none the file that `web/3` describes, empty: the page of a map
-  that is not one of the user's maps by name links to no other.
+  Writes beside each built web map and Mermaid output of the
+  configuration at `config_path` that has none the file that `web/3` or
+  `mermaid/3` describes, empty: a map that is not one of the user's maps
+  by name links to no other.
   """
   @spec alone(Path.t()) :: :ok
   def alone(config_path) do
-    for dir <- webmaps(config_path),
+    for dir <- outputs(config_path, "webmap"),
         File.dir?(dir),
         not File.exists?(web_file(dir)),
         do: write_web(web_file(dir), across(%{}, %{}, %{}))
+
+    with {:ok, %{name: name}} <- Config.load(config_path) do
+      for dir <- outputs(config_path, "mermaid"),
+          File.dir?(dir),
+          not File.exists?(mermaid_file(dir)),
+          do:
+            write_web(
+              mermaid_file(dir),
+              mermaid(name, %{}, %{name => {dir, %{"sequences" => %{}}}})
+            )
+    end
 
     :ok
   end
 
   @doc """
-  Removes the files beside the web maps of the configuration at
-  `config_path`, before its outputs are cleaned.
+  Removes the files beside the web maps and Mermaid outputs of the
+  configuration at `config_path`, before its outputs are cleaned.
   """
   @spec forget(Path.t()) :: :ok
   def forget(config_path) do
-    for dir <- webmaps(config_path), do: File.rm(web_file(dir))
+    for dir <- outputs(config_path, "webmap"), do: File.rm(web_file(dir))
+    for dir <- outputs(config_path, "mermaid"), do: File.rm(mermaid_file(dir))
     :ok
   end
 
-  defp webmaps(config_path) do
+  # The folders of the outputs of a type.
+  defp outputs(config_path, type) do
     case Config.load(config_path) do
-      {:ok, config} -> for %{type: "webmap", dir: dir} <- config.outputs, do: dir
+      {:ok, config} -> for %{type: ^type, dir: dir} <- config.outputs, do: dir
       _ -> []
     end
   end
@@ -238,6 +364,9 @@ defmodule SdmapCli.Across do
 
   # Beside the web map's folder, as the page looks for it.
   defp web_file(dir), do: dir <> ".across.js"
+
+  # Beside the folder of the Mermaid output.
+  defp mermaid_file(dir), do: dir <> ".across.md"
 
   defp write_web(path, nil), do: File.rm(path)
 

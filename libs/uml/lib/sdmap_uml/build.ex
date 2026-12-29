@@ -117,7 +117,7 @@ defmodule SdmapUml.Build do
   alias SdmapReach.CallTargets
   alias SdmapReach.Effects, as: Reached
   alias SdmapSdk.ClassName
-  alias SdmapUml.{Aspects, Edge, Effects, Interceptors, Member, Names, Node, Sequence}
+  alias SdmapUml.{Aspects, Edge, Effects, Interceptors, Member, Names, Node}
 
   @link_labels %{
     "calls" => "call",
@@ -668,40 +668,18 @@ defmodule SdmapUml.Build do
   # `SdmapReach.Effects` finds it: each effect is a number in `all`, which says
   # the class of a method that uses a contract, the type of the link and the contract.
   defp effects(elements, links, by_id, targets) do
-    interceptors = Interceptors.new(links, by_id, CallTargets.object(targets, by_id))
-    runs = Effects.runs(links, by_id, Sequence.proceeds(elements, links))
+    Effects.reached(elements, links, by_id, targets, &own_uses(links, by_id, &1))
+  end
+
+  # A class that a method is in, and what it uses there.
+  defp own_uses(links, by_id, runs_for) do
     others = Map.keys(SdmapSpec.Contract.realization_links()) -- @entry_links
 
-    # A class that a method is in, and what it uses there.
-    own =
-      for {from, %{to: to} = l} <-
-            Reached.leaving(links, by_id, runs.runs_for) ++
-              for(l <- links, l.type in others, not Reached.leaves?(l, by_id), do: {l.from, l}),
-          is_map_key(by_id, from) and is_map_key(by_id, to) and not api?(by_id[to]),
-          do: {from, {by_id[from].parent, l.type, to}, l}
-
-    all = own |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort()
-    place = all |> Enum.with_index() |> Map.new()
-    own = for {from, use, l} <- own, do: {from, place[use], l}
-
-    follow = %{
-      callbacks: runs.callbacks,
-      steps: runs.steps,
-      sides: runs.sides,
-      implementations: CallTargets.implementations(targets, by_id),
-      reached: CallTargets.reached(targets),
-      certain: CallTargets.certain(targets),
-      intercepted:
-        &Interceptors.running(interceptors, &2, by_id[&2] && by_id[&2].parent, by_id[&1])
-    }
-
-    own
-    |> Reached.reached(links, by_id, follow)
-    |> Map.merge(%{
-      all: List.to_tuple(all),
-      elsewhere: Reached.elsewhere(own, links, by_id),
-      interceptors: interceptors
-    })
+    for {from, %{to: to} = l} <-
+          Reached.leaving(links, by_id, runs_for) ++
+            for(l <- links, l.type in others, not Reached.leaves?(l, by_id), do: {l.from, l}),
+        is_map_key(by_id, from) and is_map_key(by_id, to) and not api?(by_id[to]),
+        do: {from, {by_id[from].parent, l.type, to}, l}
   end
 
   # The messages each operation carries, as `data_type` elements of the

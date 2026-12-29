@@ -56,7 +56,9 @@ defmodule SdmapUml do
           node: String.t(),
           path: [String.t()],
           type: :sequence_diagram,
-          text: String.t()
+          text: String.t(),
+          entry: SdmapSdk.Element.t(),
+          leaves: [%{contract: SdmapSdk.Element.t(), open: boolean(), possible: boolean()}]
         }
 
   @doc """
@@ -66,7 +68,11 @@ defmodule SdmapUml do
 
   `node` identifies the diagram (the entry element and its method), `path`
   is `["Sequences", <entry element's name>]`. `targets` is what the calls of
-  the map run, if the caller has it.
+  the map run, if the caller has it. `entry` is the entry element, and
+  `leaves` the contracts that its flow requests or sends to, however deep,
+  also below what the diagram shows and through what code of the map
+  takes on of them (`leaves/4`), so that a reader can say where it goes
+  on in other maps.
   """
   @spec sequences(
           [SdmapSdk.Element.t()],
@@ -81,6 +87,7 @@ defmodule SdmapUml do
     dispatches = SdmapUml.Sequence.dispatches(elements, links, targets)
     builders = SdmapUml.Prepare.builders(elements)
     aspects = SdmapUml.Sequence.aspects(elements, links, targets)
+    reached = reached(elements, links, by_id, crossings, targets)
 
     for entry <- SdmapUml.Sequence.entry_points(elements, links) do
       %{
@@ -97,8 +104,59 @@ defmodule SdmapUml do
             dispatches,
             builders,
             aspects
-          )
+          ),
+        entry: entry.element,
+        leaves: leaves(reached, entry.method.id, by_id)
       }
     end
+  end
+
+  # What the methods request or send to, themselves and by all that they
+  # run, as `SdmapUml.Effects.reached/6` finds it: a request or message
+  # goes on in the methods of the map that take it on (`crossings`), the
+  # one of several that answers a request only possibly. With the
+  # contracts that code of the map takes on (`taken`).
+  defp reached(elements, links, by_id, crossings, targets) do
+    targets = targets || SdmapReach.CallTargets.find(elements, links)
+
+    own_of = fn runs_for ->
+      for {from, %{type: type, to: to} = l} <-
+            SdmapReach.Effects.leaving(links, by_id, runs_for),
+          type in ["requests", "publishes"] and is_map_key(by_id, to),
+          do: {from, to, l}
+    end
+
+    onward =
+      for {from, uses} <- crossings,
+          %{contract: c, handlers: handlers, possible: may} <- uses,
+          h <- handlers do
+        one_of? = c.type != "channel" and length(handlers) > 1
+        runs = if one_of? or MapSet.member?(may, h.id), do: %{"runs" => "possible"}, else: %{}
+        %SdmapSdk.Link{type: "calls", from: from, to: h.id, attributes: runs}
+      end
+
+    taken =
+      for {_from, uses} <- crossings,
+          u <- uses,
+          u.handlers != [],
+          into: MapSet.new(),
+          do: u.contract.id
+
+    elements
+    |> SdmapUml.Effects.reached(links, by_id, targets, own_of, onward)
+    |> Map.put(:taken, taken)
+  end
+
+  # The contracts that `reached` says a method requests or sends to: each
+  # with whether no code of the map takes it on (`open`), and whether the
+  # flow reaches it only possibly; sorted by name and id.
+  defp leaves(reached, method, by_id) do
+    {_direct, all, possible} = Map.get(reached.by_method, method, {[], [], []})
+    possible = MapSet.new(possible)
+
+    for i <- all, id = elem(reached.all, i), c = by_id[id] do
+      %{contract: c, open: id not in reached.taken, possible: MapSet.member?(possible, i)}
+    end
+    |> Enum.sort_by(&{&1.contract.name, &1.contract.id})
   end
 end

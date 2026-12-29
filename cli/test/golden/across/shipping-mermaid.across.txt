@@ -1,0 +1,12 @@
+# shipping: flows into other maps
+
+Where the flow of a sequence diagram leaves the map, the diagrams of the other
+maps that it goes on in. `sdmap diagram sequence` draws a flow across maps whole.
+
+## [GET /items/\{id\}](mermaid/diagrams/get-items-id-b4e6731912cf.mmd)
+
+- «http» GET /orders/\{id\}/state (no provider among the maps)
+
+## [orders.paid](mermaid/diagrams/orders-paid-faeb626a706e.mmd)
+
+- «http» GET /orders/\{id\}/state (no provider among the maps)

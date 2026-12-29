@@ -7,8 +7,59 @@ defmodule SdmapUml.Effects do
   diagrams show it, for `SdmapReach.Effects`.
   """
 
+  alias SdmapReach.CallTargets
+  alias SdmapReach.Effects, as: Reached
   alias SdmapSdk.Aspect.Index
-  alias SdmapUml.{Aspects, Sequence}
+  alias SdmapUml.{Aspects, Interceptors, Sequence}
+
+  @doc """
+  What the methods of a map reach outside the application, as
+  `SdmapReach.Effects.reached/4` finds it, with what runs with them
+  (`runs/3`), what intercepts their calls, and the methods that `targets`
+  says their calls run. `own_of` gives the effects of the methods
+  themselves (`t:SdmapReach.Effects.own/0`) from the `runs_for` of
+  `runs/3`; in the result, each effect is a number in `all` (sorted),
+  `elsewhere` is `SdmapReach.Effects.elsewhere/3` and `interceptors`
+  `SdmapUml.Interceptors.new/3`. `onward` are further `calls` links to
+  follow, such as those from a request to the methods of the map that
+  take it on.
+  """
+  @spec reached(
+          [SdmapSdk.Element.t()],
+          [SdmapSdk.Link.t()],
+          %{String.t() => SdmapSdk.Element.t()},
+          CallTargets.t(),
+          (map() -> [Reached.own()]),
+          [SdmapSdk.Link.t()]
+        ) :: map()
+  def reached(elements, links, by_id, targets, own_of, onward \\ []) do
+    interceptors = Interceptors.new(links, by_id, CallTargets.object(targets, by_id))
+    runs = runs(links, by_id, Sequence.proceeds(elements, links))
+    own = own_of.(runs.runs_for)
+
+    all = own |> Enum.map(&elem(&1, 1)) |> Enum.uniq() |> Enum.sort()
+    place = all |> Enum.with_index() |> Map.new()
+    own = for {from, use, l} <- own, do: {from, place[use], l}
+
+    follow = %{
+      callbacks: runs.callbacks,
+      steps: runs.steps,
+      sides: runs.sides,
+      implementations: CallTargets.implementations(targets, by_id),
+      reached: CallTargets.reached(targets),
+      certain: CallTargets.certain(targets),
+      intercepted:
+        &Interceptors.running(interceptors, &2, by_id[&2] && by_id[&2].parent, by_id[&1])
+    }
+
+    own
+    |> Reached.reached(onward ++ links, by_id, follow)
+    |> Map.merge(%{
+      all: List.to_tuple(all),
+      elsewhere: Reached.elsewhere(own, links, by_id),
+      interceptors: interceptors
+    })
+  end
 
   @doc """
   The code that runs with the methods: the `callbacks` of their accesses

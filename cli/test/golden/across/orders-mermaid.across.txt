@@ -1,0 +1,9 @@
+# orders: flows into other maps
+
+Where the flow of a sequence diagram leaves the map, the diagrams of the other
+maps that it goes on in. `sdmap diagram sequence` draws a flow across maps whole.
+
+## [POST /orders/\{id\}/pay](mermaid/diagrams/post-orders-id-pay-24a3275f9a02.mmd)
+
+- «http» POST /payments/\{id\} → map payments: [«http» POST /payments/\{id\}](../payments/mermaid/diagrams/post-payments-id-922f4efbeb89.mmd)
+- «kafka» orders.paid → map shipping: [«kafka» orders.paid](../shipping/mermaid/diagrams/orders-paid-faeb626a706e.mmd) (possible)
