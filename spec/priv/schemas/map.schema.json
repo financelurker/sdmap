@@ -300,7 +300,8 @@
               "uniqueItems": true,
               "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}
             },
-            "mechanism": {"enum": ["proxy", "weaving", "pipeline", "callback"]}
+            "mechanism": {"enum": ["proxy", "weaving", "pipeline", "callback"]},
+            "of": {"$ref": "#/$defs/text"}
           }
         },
         "inherited": {

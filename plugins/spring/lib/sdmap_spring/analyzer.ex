@@ -223,6 +223,7 @@ defmodule SdmapSpring.Analyzer do
     SecurityRules,
     Startup,
     Unsaved,
+    ValidatedObjects,
     Views,
     War,
     Web,
@@ -845,6 +846,13 @@ defmodule SdmapSpring.Analyzer do
         war_filters
       )
 
+    {validations, aspect_links} =
+      ValidatedObjects.complete(
+        java,
+        aspects.links ++ web_aspects.links,
+        Enum.uniq(aspects.objects ++ web_aspects.objects)
+      )
+
     archive.step.(24)
 
     {grpc_elements, grpc_links} = Parallel.await(grpc_task)
@@ -906,7 +914,8 @@ defmodule SdmapSpring.Analyzer do
           kafka_elements ++
           amqp_elements ++
           file_access.elements ++
-          file_triggers.elements ++ aspects.elements,
+          file_triggers.elements ++
+          Enum.uniq_by(aspects.elements ++ validations, & &1.id),
       links:
         Enum.flat_map(endpoints, &elem(&1, 1)) ++
           with_beans(job_links ++ startup.links ++ listens ++ file_triggers.links, java) ++
@@ -925,7 +934,7 @@ defmodule SdmapSpring.Analyzer do
           kafka_links ++
           amqp_links ++
           file_access.links ++
-          aspects.links ++ aop.links ++ web_aspects.links,
+          aop.links ++ aspect_links,
       enrichments:
         enrichments(java, classes, endpoints, requests, listens ++ event_links, archive) ++
           summary_enrichment(java, classes) ++

@@ -15,6 +15,8 @@ defmodule SdmapSdk.Aspect.Index do
   A link to a method or a contract stands for itself, and so does a link
   with `mechanism: callback` to a class: it stands for the objects of the
   class (an event in their life, such as `persist`), not for its methods.
+  A link to an interceptor that a framework provides
+  (`SdmapSdk.Aspect.provided?/1`) stands for that interceptor.
   A link to any other element stands for the methods within it (its descendants) and within
   what it `represents`, as `represents` does. For a component, such as a
   gRPC service, constructors do not count: they make the object that the
@@ -83,7 +85,7 @@ defmodule SdmapSdk.Aspect.Index do
         cond do
           not execution?(l) -> {methods, contracts, objects}
           contract?(by_id[l.to]) -> {methods, add(contracts, l.to, l), objects}
-          objects?(l, by_id[l.to]) -> {methods, contracts, add(objects, l.to, l)}
+          itself?(l, by_id[l.to]) -> {methods, contracts, add(objects, l.to, l)}
           true -> {Enum.reduce(places(index, l), methods, &add(&2, &1, l)), contracts, objects}
         end
       end)
@@ -98,12 +100,12 @@ defmodule SdmapSdk.Aspect.Index do
 
   @doc """
   The ids of the places that an `intercepts` link stands for: the
-  contract it leads to, the class whose objects a callback stands for, or
-  the methods, sorted.
+  contract it leads to, the class whose objects a callback stands for, the
+  interceptor of a framework, or the methods, sorted.
   """
   @spec places(t(), Link.t()) :: [String.t()]
   def places(%__MODULE__{} = index, %Link{to: to} = link) do
-    if contract?(index.by_id[to]) or objects?(link, index.by_id[to]) do
+    if contract?(index.by_id[to]) or itself?(link, index.by_id[to]) do
       [to]
     else
       index
@@ -117,8 +119,9 @@ defmodule SdmapSdk.Aspect.Index do
   end
 
   @doc """
-  The `intercepts` links that apply to a method, a contract or the objects
-  of a class (callbacks), from the outside in (`outside_in/1`).
+  The `intercepts` links that apply to a method, a contract, the objects
+  of a class (callbacks) or an interceptor of a framework, from the outside
+  in (`outside_in/1`).
   """
   @spec interceptors(t(), String.t()) :: [Link.t()]
   def interceptors(%__MODULE__{} = index, id),
@@ -161,7 +164,7 @@ defmodule SdmapSdk.Aspect.Index do
         id |> access.intercepts_to.() |> outside_in()
 
       %Element{type: "unit"} = class ->
-        id |> access.intercepts_to.() |> Enum.filter(&objects?(&1, class)) |> outside_in()
+        id |> access.intercepts_to.() |> Enum.filter(&itself?(&1, class)) |> outside_in()
 
       %Element{type: "function"} = method ->
         [id]
@@ -170,8 +173,8 @@ defmodule SdmapSdk.Aspect.Index do
         |> Enum.filter(&covers?(access, method, &1))
         |> outside_in()
 
-      _ ->
-        []
+      element ->
+        if Aspect.provided?(element), do: id |> access.intercepts_to.() |> outside_in(), else: []
     end
   end
 
@@ -544,10 +547,11 @@ defmodule SdmapSdk.Aspect.Index do
 
   defp matches?(_element, _wanted), do: false
 
-  defp objects?(%Link{attributes: %{"mechanism" => "callback"}}, %Element{type: "unit"}),
+  # Whether a link to an element that is no method stands for the element.
+  defp itself?(%Link{attributes: %{"mechanism" => "callback"}}, %Element{type: "unit"}),
     do: true
 
-  defp objects?(_link, _element), do: false
+  defp itself?(_link, element), do: Aspect.provided?(element)
 
   defp contract?(%Element{type: type}), do: type in @contracts
   defp contract?(_), do: false

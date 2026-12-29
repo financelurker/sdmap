@@ -64,6 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The data models of tables that are in many of them take about a third of the
   time: the box of a table is made once for all models.
+- An interceptor that a framework provides for one type, such as the validation of
+  a class, is a frame of its own in sequence diagrams (`Validation of Order`),
+  with frames for what intercepts it, at most five such interceptors deep; class
+  diagrams show what intercepts it at the type.
 - The layout of a wide diagram takes less time, with the same result: a line
   to a box no longer looks at every box of its row (`SdmapUml.Layout.Shelves`),
   and a packed box no longer at all of the free room (`SdmapUml.Layout.Skyline`).

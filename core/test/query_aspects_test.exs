@@ -1048,6 +1048,119 @@ defmodule SdmapCore.QueryAspectsTest do
     end
   end
 
+  describe "an interceptor that a framework provides" do
+    # GET /x → place(order), where the framework validates an Order: check()
+    # runs there, and where the Address in it is validated, street(); in turn
+    # that has the Order again. All write; place() writes orders.
+    defp validated(more \\ []) do
+      app = el("artifact", "app", name: "app")
+      [service, checks] = Enum.map(~w(Service Checks), &el("unit", "o." <> &1, name: &1))
+      place = method(service, "place")
+      [check, street] = for n <- ~w(check street), do: method(checks, n)
+      get = contract("operation", "http", nil, "GET /x")
+      tables = for t <- ~w(orders checked streets), do: sql(t)
+
+      [_ | provided] =
+        Aspect.framework_interceptors(
+          app,
+          for(
+            o <- ~w(Order Address),
+            do: %{
+              framework: "spring",
+              concern: "validation",
+              of: o,
+              name: "Validation of " <> o,
+              mechanism: nil
+            }
+          ),
+          %{}
+        )
+        |> Enum.sort_by(&(&1.key != "aspects"))
+
+      [address, order] = Enum.sort_by(provided, & &1.name)
+
+      links =
+        for(
+          {m, t} <- Enum.zip([place, check, street], tables),
+          do: Link.new("writes", m.id, t.id)
+        ) ++
+          [
+            Link.new("exposes", place.id, get.id),
+            Aspect.intercepts(
+              order.id,
+              place.id,
+              [phase: "before", mechanism: "pipeline"] ++ more
+            ),
+            Aspect.intercepts(check.id, order.id, phase: "before"),
+            Aspect.intercepts(address.id, order.id, phase: "before"),
+            Aspect.intercepts(street.id, address.id, phase: "before"),
+            Aspect.intercepts(order.id, address.id, phase: "before")
+          ]
+
+      elements = [app, service, checks, place, check, street, get, address, order | tables]
+      %{elements: elements, links: links}
+    end
+
+    test "brings the effects of what intercepts it, however deep" do
+      assert effects(validated(), "GET /x") ==
+               %{"checked" => false, "streets" => false, "orders" => false}
+
+      assert effects(validated(proceeds: "possible"), "GET /x") ==
+               %{"checked" => false, "streets" => false, "orders" => true}
+    end
+
+    test "is passed on the way from code in it to what sets that off" do
+      for name <- ~w(checked streets) do
+        {:ok, r} = both(validated(), &Query.impact(&1, &2, name, []))
+        assert "GET /x" in Enum.map(r.upstream.items, & &1.entry.name)
+        {:ok, r} = both(validated(), &Query.path(&1, &2, "GET /x", name, []))
+        assert [_] = r.paths
+      end
+    end
+
+    test "is one of what intercepts the method, followed by what intercepts it, each once" do
+      {:ok, r} = both(validated(), &Query.aspects(&1, &2, "place()", []))
+
+      assert for(i <- r.interceptors.items, do: {i.place.name, i.code.name}) |> Enum.sort() == [
+               {"Validation of Address", "Validation of Order"},
+               {"Validation of Address", "street()"},
+               {"Validation of Order", "Validation of Address"},
+               {"Validation of Order", "check()"},
+               {"place()", "Validation of Order"}
+             ]
+
+      {:ok, r} = both(validated(), &Query.aspects(&1, &2, "Validation of Order", []))
+      assert Enum.map(r.places.items, & &1.name) == ["Validation of Address", "place()"]
+    end
+
+    test "is in the chain with its code, also with abstractions" do
+      {:ok, _, page} = both(validated(), &Query.chain(&1, &2, "GET /x", []))
+
+      assert for(s <- page.items, do: {s.depth, s.element.name}) == [
+               {1, "Validation of Order"},
+               {2, "Validation of Address"},
+               {3, "Validation of Order"},
+               {3, "street()"},
+               {4, "streets"},
+               {2, "check()"},
+               {3, "checked"},
+               {1, "place()"},
+               {2, "orders"}
+             ]
+
+      {:ok, _, page} =
+        both(validated(), &Query.chain(&1, &2, "GET /x", abstract: fn _ -> nil end))
+
+      assert for(s <- page.items, do: {s.depth, s.element.name}) == [
+               {1, "Validation of Order"},
+               {2, "streets"},
+               {2, "checked"},
+               {1, "place()"},
+               {2, "orders"}
+             ]
+    end
+  end
+
   describe "code that intercepts and is intercepted itself" do
     # GET /x → place(), which writes orders. on() writes errors where place
     # runs (`phase`); before() and after() run round on(), and write.

@@ -91,6 +91,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   round the call or at the step.
 
 ### Changed
+- `query aspects` names the validation of an object behind `@Valid` as one
+  interceptor (`Validation of Order`), then its checks and those of the objects in
+  it. Triggers and effects of `impact`, `chain` and `path` stay as they were.
 - `sdmap diagram` reports an element that names several elements as
   `query` does, with a line for each and `[ambiguous_element]`.
 - With several maps, `query` and `diagram` say why each map fails, not

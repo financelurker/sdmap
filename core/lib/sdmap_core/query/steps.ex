@@ -242,7 +242,9 @@ defmodule SdmapCore.Query.Steps do
        [receiver]
        |> Aspects.nested(contract, aspects, fn _id -> [] end)
        |> Aspects.likely(fn l, code, _dispatch ->
-         if l.type != "intercepts" or code.type == "function", do: possible
+         if l.type != "intercepts" or code.type == "function" or
+              SdmapSdk.Aspect.provided?(code),
+            do: possible
        end)}
     end)
     |> Enum.reject(fn {_link, steps} -> steps == [] end)

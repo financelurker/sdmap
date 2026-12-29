@@ -31,8 +31,11 @@ defmodule SdmapJavaFlow.Constraints do
   `@SupportedValidationTarget`). Constraints also hold for the methods that
   override or implement the one they are on.
 
-  `index/1` reads each type once, and brings together what lies behind
-  `@Valid` for types that refer to each other in one step.
+  What lies behind `@Valid` is not written out for each method: a method gets
+  the object that it validates (`t:object/0`), and `objects/2` says once for
+  each object what its validation checks and which objects it goes on to. So
+  the result grows with the types and the places of `@Valid`, not with methods
+  times rules.
   """
 
   alias SdmapJavaFlow.{Classes, Types}
@@ -56,11 +59,30 @@ defmodule SdmapJavaFlow.Constraints do
             validators: %{String.t() => [[Element.t()]]},
             rejecting: MapSet.t(String.t()),
             own: %{String.t() => [rule()]},
-            behind: %{String.t() => [rule()]}
+            next: %{String.t() => [String.t()]},
+            before: %{String.t() => [String.t()]},
+            ruled: MapSet.t(String.t())
           }
 
-  @typedoc "An `isValid` method, and whether it surely checks the value."
-  @type check :: {Element.t(), boolean()}
+  @typedoc """
+  The validation of an object of a type, or of a class below it, in the
+  groups, sorted (`[]` for the default one).
+  """
+  @type object :: {:object, String.t(), [String.t()]}
+
+  @typedoc """
+  An `isValid` method, or an object with all that its validation checks, and
+  whether it surely runs.
+  """
+  @type check :: {Element.t() | object(), boolean()}
+
+  @typedoc """
+  What the validation of an object runs: its own checks, sorted by key, then
+  the objects that it goes on to, sorted. `rejects` says whether one of these
+  checks, or of those further on, never lets a value pass: `:never` if the
+  object surely does not pass, `:possible` if it may not, or nil.
+  """
+  @type validation :: %{checks: [check()], rejects: :never | :possible | nil}
 
   @doc "Reads the rules of all types."
   @spec index(Classes.t()) :: t()
@@ -75,7 +97,9 @@ defmodule SdmapJavaFlow.Constraints do
       validators: validators,
       rejecting: rejecting,
       own: %{},
-      behind: %{}
+      next: %{},
+      before: %{},
+      ruled: MapSet.new()
     }
 
     if index.validators == %{} do
@@ -89,14 +113,22 @@ defmodule SdmapJavaFlow.Constraints do
           {name, members |> Enum.flat_map(&constraints(index, &1)) |> Enum.uniq() |> Enum.sort()}
         end)
 
-      %{index | own: own, behind: behind(index, members, own)}
+      next = next(index, members, own)
+
+      before =
+        for({name, names} <- next, to <- names, do: {to, name})
+        |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+      ruled = for {name, [_ | _]} <- own, do: name
+      %{index | own: own, next: next, before: before, ruled: leading(ruled, before)}
     end
   end
 
   @doc """
   The checks around a call of a method in the validation `groups` (`[]` for
   the default one): those of its parameters before it and those of what it
-  returns after it, each sorted by the key of the check.
+  returns after it, each sorted by the key of the check, with the objects
+  behind `@Valid` last.
   """
   @spec of_method(t(), Element.t(), [String.t()]) :: %{before: [check()], after: [check()]}
   def of_method(%{validators: none}, _method, _groups) when none == %{},
@@ -133,19 +165,73 @@ defmodule SdmapJavaFlow.Constraints do
   end
 
   @doc """
-  The checks of an object of the declared `type` (`generic`: with its type
-  arguments, or nil) itself, as with `@Valid`. If it is not `present?`, it
-  may be null.
+  The objects of the declared `type` (`generic`: with its type arguments, or
+  nil) that are validated, as with `@Valid`, with those of the elements of a
+  collection. If an object is not `present?`, it may be null. A type without
+  a rule on it or behind it gives none.
   """
   @spec of_object(t(), String.t(), String.t() | nil, [String.t()], boolean()) :: [check()]
   def of_object(index, type, generic, groups, present? \\ true) do
-    for name <- named(index.java, type, generic), index.own != %{}, reduce: [] do
-      found ->
-        exact? = present? and name == type and below(index.types, name) == []
-        own = for {key, of, sure?} <- index.own[name] || [], do: {key, of, sure? and exact?}
-        rules = own ++ (index.behind[name] || [])
-        merged(found, checked(index, rules, groups))
+    for name <- named(index.java, type, generic),
+        name in index.ruled,
+        do: {{:object, name, selection(groups)}, present? and name == type}
+  end
+
+  # The default group is the same as none.
+  defp selection(groups) do
+    groups = groups |> Enum.uniq() |> Enum.sort()
+    if groups != [] and Enum.all?(groups, &(&1 in @default)), do: [], else: groups
+  end
+
+  @doc """
+  What the validation of each of the `objects` runs, and of those that it
+  goes on to. An object for which no rule counts in its groups is left out.
+  """
+  @spec objects(t(), [object()]) :: %{object() => validation()}
+  def objects(index, objects) do
+    objects
+    |> Enum.group_by(fn {:object, _, groups} -> groups end, fn {:object, name, _} -> name end)
+    |> Enum.flat_map(fn {groups, names} -> validations(index, groups, names) end)
+    |> Map.new()
+  end
+
+  defp validations(index, groups, names) do
+    counts? = counting(index, groups)
+    rules = for {name, rules} <- index.own, own = Enum.filter(rules, counts?), do: {name, own}
+    ruled = leading(for({name, [_ | _]} <- rules, do: name), index.before)
+    rules = Map.new(rules)
+
+    rejecting =
+      for({name, own} <- rules, Enum.any?(own, &(elem(&1, 0) in index.rejecting)), do: name)
+      |> leading(index.before)
+
+    for name <- names |> leading(index.next) |> Enum.sort(), name in ruled do
+      next = index.next |> Map.get(name, []) |> Enum.filter(&(&1 in ruled))
+      {checks, never?} = own_checks(index, name, rules[name])
+      checks = checks ++ Enum.map(next, &{{:object, &1, groups}, false})
+      {{:object, name, groups}, %{checks: checks, rejects: rejects(never?, name in rejecting)}}
     end
+  end
+
+  defp rejects(true, _behind?), do: :never
+  defp rejects(false, behind?), do: if(behind?, do: :possible)
+
+  # The checks of a class for its rules, and whether one of them never lets an
+  # object pass.
+  defp own_checks(index, name, rules) do
+    # An object of a class below may have another check for a rule on the class.
+    exact? = below(index.types, name) == []
+    checks = for {check, sure?} <- checked(index, rules), do: {check, sure? and exact?}
+    {checks, Enum.any?(checks, fn {check, sure?} -> sure? and rejects?(index, check) end)}
+  end
+
+  # The names, and all that lead to them along `edges`.
+  defp leading(names, edges), do: leading(names, edges, MapSet.new(names))
+  defp leading([], _edges, seen), do: seen
+
+  defp leading([name | names], edges, seen) do
+    new = edges |> Map.get(name, []) |> Enum.reject(&(&1 in seen)) |> Enum.uniq()
+    leading(new ++ names, edges, Enum.into(new, seen))
   end
 
   @doc "Whether a check never lets a value pass: each way through it ends with `false`."
@@ -164,8 +250,11 @@ defmodule SdmapJavaFlow.Constraints do
 
   defp checks(index, annotations, type, generic, groups) do
     object = if valid?(annotations), do: of_object(index, type, generic, groups, false), else: []
-    index |> checked(constraints(index, {annotations, type, generic}), groups) |> merged(object)
+    rules = Enum.filter(constraints(index, {annotations, type, generic}), counting(index, groups))
+    index |> checked(rules) |> merged(object)
   end
+
+  defp together?(_java, {:object, _, _}), do: false
 
   defp together?(java, check) do
     class = java.types[check.key |> String.split("#", parts: 2) |> hd()]
@@ -304,71 +393,59 @@ defmodule SdmapJavaFlow.Constraints do
 
   ## Behind `@Valid`
 
-  # For each type the rules of an object of it or a class below it, and of
-  # all that `@Valid` leads to from there, as possible ones. Types that
-  # lead to each other have the same rules, so they are brought together
-  # first and then taken from the inside out.
-  defp behind(index, members, own) do
-    graph = :digraph.new()
+  # For each type the others whose objects are validated with one of it, or
+  # instead of it: those that `@Valid` leads to, and the classes below it that
+  # add something of their own to its rules.
+  defp next(index, members, own) do
+    inside =
+      Map.new(members, fn {name, members} ->
+        names =
+          for {annotations, type, generic} <- members,
+              valid?(annotations),
+              to <- named(index.java, type, generic),
+              uniq: true,
+              do: to
 
-    for {name, _} <- members,
-        kind <- [:object, :below],
-        do: :digraph.add_vertex(graph, {kind, name})
+        {name, names}
+      end)
 
-    for {name, _} <- members,
-        type <- [name | below(index.types, name)],
-        do: :digraph.add_edge(graph, {:below, name}, {:object, type})
+    for {name, names} <- inside, into: %{} do
+      adding =
+        for class <- below(index.types, name),
+            is_map_key(own, class),
+            own[class] -- own[name] != [] or inside[class] -- names != [],
+            do: class
 
-    for {name, members} <- members,
-        {annotations, type, generic} <- members,
-        valid?(annotations),
-        to <- named(index.java, type, generic),
-        do: :digraph.add_edge(graph, {:object, name}, {:below, to})
-
-    groups = :digraph_utils.condensation(graph)
-
-    found =
-      for group <- :digraph_utils.postorder(groups), reduce: %{} do
-        found ->
-          rules = for {:object, name} <- group, {key, of, _} <- own[name], do: {key, of, false}
-
-          inner =
-            for next <- :digraph.out_neighbours(groups, group), next != group, do: found[next]
-
-          Map.put(found, group, Enum.reduce(inner, MapSet.new(rules), &MapSet.union/2))
-      end
-
-    :digraph.delete(graph)
-    :digraph.delete(groups)
-
-    for {group, rules} <- found,
-        MapSet.size(rules) > 0,
-        {:below, name} <- group,
-        into: %{},
-        do: {name, Enum.sort(rules)}
+      {name, (names ++ adding) |> Enum.uniq() |> List.delete(name) |> Enum.sort()}
+    end
   end
 
   ## Groups
 
-  # The rules that count in the groups of a validation, as checks.
-  defp checked(index, rules, groups) do
-    active = Enum.flat_map(groups, &[&1 | supertypes(index.types, &1)])
-    default? = groups == [] or Enum.any?(active, &(&1 in @default))
+  # Whether a rule counts in the groups of a validation.
+  defp counting(index, groups) do
+    active = MapSet.new(Enum.flat_map(groups, &[&1 | supertypes(index.types, &1)]))
+    default? = groups == [] or Enum.any?(@default, &(&1 in active))
 
-    for {key, of, sure?} <- rules,
-        if(of == [],
-          do: default?,
-          else: Enum.any?(of, &(&1 in active or (default? and &1 in @default)))
-        ),
-        m = Classes.method(index.java, key),
-        m != nil,
-        do: {m, sure?}
+    fn
+      {_key, [], _sure?} -> default?
+      {_key, of, _sure?} -> Enum.any?(of, &(&1 in active or (default? and &1 in @default)))
+    end
   end
 
-  # Each method once, sure if one of its checks is.
+  # Rules as checks, each method once.
+  defp checked(index, rules) do
+    for({key, _of, sure?} <- rules, m = Classes.method(index.java, key), m != nil, do: {m, sure?})
+    |> merged([])
+  end
+
+  # Each check once, sure if one of its rules is.
   defp merged(a, b) do
     (a ++ b)
-    |> Enum.sort_by(fn {m, sure?} -> {m.key, not sure?} end)
-    |> Enum.uniq_by(fn {m, _} -> m.key end)
+    |> Enum.sort_by(fn {check, sure?} -> {place(check), not sure?} end)
+    |> Enum.uniq_by(fn {check, _} -> place(check) end)
   end
+
+  defp place({:object, name, groups}), do: {1, name, groups}
+  defp place(method), do: {0, method.key}
 end

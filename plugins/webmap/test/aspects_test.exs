@@ -83,7 +83,8 @@ defmodule SdmapWebmap.Activity.AspectsTest do
              elements: %{},
              object: index.object,
              access: index.access,
-             possible: MapSet.new()
+             possible: MapSet.new(),
+             provided: %{}
            }
 
     assert Aspects.own(index, c.run.id) == []

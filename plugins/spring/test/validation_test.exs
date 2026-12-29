@@ -6,7 +6,7 @@ defmodule SdmapSpring.ValidationTest do
 
   alias SdmapJavaFlow.Constraints
   alias SdmapSdk.Element
-  alias SdmapSpring.{AnnotationCode, Aspects, Java, Proxied, WebAspects}
+  alias SdmapSpring.{AnnotationCode, Aspects, Java, Proxied, ValidatedObjects, WebAspects}
   alias SdmapSpringConfig.Values
 
   @string "java.lang.String"
@@ -103,8 +103,21 @@ defmodule SdmapSpring.ValidationTest do
     %{java | constraints: Constraints.index(java)}
   end
 
-  defp calls(links),
-    do: for(l <- links, l.from =~ "#", do: {l.from, l.attributes["phase"], how(l.attributes)})
+  # The code that checks, and the validation of objects by its name, with what
+  # they intercept if that is the validation of an object.
+  defp calls(java, %{links: links, objects: objects}) do
+    {elements, links} = ValidatedObjects.complete(java, links, objects)
+
+    names =
+      for %{attributes: %{"aspect" => %{"of" => _}}} = e <- elements,
+          into: %{},
+          do: {e.id, e.name}
+
+    for l <- links, from = names[l.from] || (l.from =~ "#" && l.from) do
+      call = {from, l.attributes["phase"], how(l.attributes)}
+      if names[l.to], do: {names[l.to], call}, else: call
+    end
+  end
 
   defp how(attributes) do
     case {attributes["heuristic"], attributes["proceeds"]} do
@@ -134,8 +147,10 @@ defmodule SdmapSpring.ValidationTest do
     classes = Java.classes(java)
     proxied = Proxied.find(java, classes)
     code = AnnotationCode.context(java, proxied, fn _ -> :error end)
-    calls(Aspects.analyze(java, classes, proxied, code, Values.read([])).links)
+    calls(java, Aspects.analyze(java, classes, proxied, code, Values.read([])))
   end
+
+  @sku {"Validation of Order", {"SkuCheck#isValid", "before", nil}}
 
   test "the checks of parameters run before a method, those of its result after it" do
     assert proxied([{@string, [annotation("Sku")]}], %{}) == [{"SkuCheck#isValid", "before", nil}]
@@ -150,13 +165,40 @@ defmodule SdmapSpring.ValidationTest do
              [{"NeverCheck#isValid", "around", nil}]
 
     assert proxied([{"Order", [annotation(@valid)]}], %{}) ==
-             [{"SkuCheck#isValid", "before", :possible}]
+             [{"Validation of Order", "before", :possible}, @sku]
   end
 
   test "groups choose the checks" do
     other = [{@string, [annotation("Other", %{"groups" => [%{"class" => "Create"}]})]}]
     assert proxied(other, %{}) == []
     assert proxied(other, %{}, ["Create"]) == [{"OtherCheck#isValid", "before", nil}]
+  end
+
+  test "the validation of an object is for its groups, and there only if a check counts" do
+    order = [{"Order", [annotation(@valid)]}]
+    assert proxied(order, %{}, ["Create"]) == []
+
+    java = java([constraint("Sku"), order(), class("Cart", cart())], [])
+    objects = [{:object, "Cart", ["Create"]}, {:object, "Order", ["Create"]}]
+    {elements, links} = ValidatedObjects.complete(java, [], objects)
+    keys = Map.new(elements, &{&1.id, &1.key})
+
+    assert for(%{attributes: %{"aspect" => %{"of" => of}}} = e <- elements, do: {e.name, of}) ==
+             [{"Validation of Cart (Create)", "Cart (Create)"}]
+
+    assert Enum.map(links, &{&1.from, keys[&1.to]}) ==
+             [{"SkuCheck#isValid", "aspect spring validation Cart (Create)"}]
+  end
+
+  defp cart do
+    create = annotation("Sku", %{"groups" => [%{"class" => "Create"}]})
+
+    %{
+      "fields" => [
+        %{"name" => "s", "type" => @string, "annotations" => [create]},
+        %{"name" => "order", "type" => "Order", "annotations" => [annotation(@valid)]}
+      ]
+    }
   end
 
   # The links to a handler method.
@@ -192,13 +234,14 @@ defmodule SdmapSpring.ValidationTest do
     for l <- found.links,
         do: assert(%{"mechanism" => "pipeline", "stage" => "handling"} = l.attributes)
 
-    calls(found.links) ++ for d <- found.diagnostics, do: {d.code, d.location["element"]}
+    calls(java, found) ++ for d <- found.diagnostics, do: {d.code, d.location["element"]}
   end
 
   test "an object that a handler method takes is checked before it" do
     for type <- [@valid, @validated, "com.shop.ValidOrder"] do
       assert handled([{"Order", [annotation(type)]}], %{}) == [
-               {"SkuCheck#isValid", "before", nil}
+               {"Validation of Order", "before", nil},
+               @sku
              ]
     end
 
@@ -209,8 +252,11 @@ defmodule SdmapSpring.ValidationTest do
     order = {"Order", [annotation(@valid)]}
     errors = {"org.springframework.validation.BindingResult", []}
 
-    assert handled([order], %{}, value: "0") == [{"SkuCheck#isValid", "before", "never"}]
-    assert handled([order, errors], %{}, value: "0") == [{"SkuCheck#isValid", "before", nil}]
+    assert handled([order], %{}, value: "0") ==
+             [{"Validation of Order", "before", "never"}, @sku]
+
+    assert handled([order, errors], %{}, value: "0") ==
+             [{"Validation of Order", "before", nil}, @sku]
   end
 
   test "a handler's own constraints count with the Spring version, not behind a proxy" do
@@ -232,7 +278,7 @@ defmodule SdmapSpring.ValidationTest do
   test "without a validator nothing is checked; where one may be, it is possible" do
     order = [{"Order", [annotation(@valid)]}]
     spring = [library("spring-core", "7.0")]
-    possible = [{"SkuCheck#isValid", "before", :possible}]
+    possible = [{"Validation of Order", "before", :possible}, @sku]
 
     assert handled(order, %{}, libraries: spring) == [{:aspect_not_enabled, "Web"}]
     assert handled([], %{}, libraries: spring) == []

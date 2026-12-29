@@ -362,7 +362,9 @@ factory registers; sequence diagrams and the web map's activities frame it with 
 `aspects ELEMENT` lists what intercepts a method,
 contract or class, with stage, phase and pattern (for an aspect at a step
 within the method, such as a call or a field, with its line), and, for an advice
-method or a framework interceptor, where it runs. For an entity class it
+method or a framework interceptor, where it runs. The validation of an object
+behind `@Valid` is one interceptor, such as `Validation of Order`; its checks and
+those of the objects in it follow. For an entity class it
 lists first its callbacks, such as JPA's `@PrePersist` methods and entity
 listeners (also the default listeners and callbacks of `orm.xml`), with
 the events they run at. Where code saves, removes or

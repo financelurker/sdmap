@@ -629,4 +629,116 @@ defmodule SdmapUml.SequenceAspectsTest do
 
     assert {_, _, ^text} = diagram(Enum.reverse(elements), Enum.reverse(links), 3)
   end
+
+  # GET /x reaches C.handle, which takes objects that a framework validates:
+  # what `inside` lists by object, checks (methods that write their name) and
+  # further objects, runs where that object is validated.
+  defp validated(inside) do
+    artifact = element("artifact", "app.jar", name: "app")
+    class = element("unit", "p.C", name: "C", parent: artifact.id)
+    checks = element("unit", "p.K", name: "K", parent: artifact.id)
+    m = &element("function", &1.key <> "#" <> &2, name: &2 <> "()", parent: &1.id)
+    handle = m.(class, "handle")
+    get = element("operation", "http - GET /x", name: "GET /x", parent: artifact.id)
+    objects = Map.keys(inside)
+
+    provided =
+      Aspect.framework_interceptors(
+        artifact,
+        for(
+          o <- objects,
+          do: %{
+            framework: "spring",
+            concern: "validation",
+            of: o,
+            name: "Validation of " <> o,
+            mechanism: nil
+          }
+        ),
+        %{}
+      )
+
+    by_name = Map.new(provided, &{&1.name, &1.id})
+    names = inside |> Map.values() |> Enum.concat() |> Enum.uniq()
+    code = for n <- names, n not in objects, into: %{}, do: {n, m.(checks, n)}
+    id = &if &1 in objects, do: by_name["Validation of " <> &1], else: code[&1].id
+
+    links =
+      [
+        Link.new("exposes", handle.id, get.id),
+        Aspect.intercepts(id.("Order"), handle.id, phase: "before", mechanism: "pipeline")
+      ] ++
+        for {object, what} <- inside,
+            w <- what,
+            do: Aspect.intercepts(id.(w), id.(object), phase: "before")
+
+    elements = [artifact, class, checks, handle, get | provided] ++ Map.values(code)
+    {_, _, text} = diagram(elements, links, 3)
+    assert {_, _, ^text} = diagram(Enum.reverse(elements), Enum.reverse(links), 3)
+    body(text)
+  end
+
+  test "what runs where a framework validates an object stands side by side in its frame" do
+    inside = %{"Order" => ~w(checkA checkB Address), "Address" => ~w(checkC Order)}
+    frame = "rect rgba(127, 127, 127, 0.12)"
+    order = "Validation of Order before #183; in no fixed order"
+
+    assert validated(inside) == [
+             frame,
+             "Note over p0,p1: #{order}",
+             frame,
+             "Note over p0: Validation of Address before #183; in no fixed order",
+             frame,
+             "Note over p0: #{order}",
+             frame,
+             "Note over p0: as above",
+             "end",
+             "end",
+             frame,
+             "Note over p0: K.checkC before",
+             "p0->>p2: checkC#40;#41;",
+             "end",
+             "end",
+             frame,
+             "Note over p0: K checkA before #183; checkB before",
+             "p0->>p2: checkA#40;#41;",
+             "p0->>p2: checkB#40;#41;",
+             "end",
+             "p0->>p1: handle#40;#41;",
+             "end"
+           ]
+  end
+
+  test "objects in objects are shown five deep, each once" do
+    lines = validated(for i <- 0..7, into: %{}, do: {n(i), [n(i + 1), "check#{i}"]})
+    assert for("Note over " <> _ = l <- lines, l =~ "Validation", do: l) |> length() == 6
+    assert Enum.count(lines, &(&1 == "Note over p0: #8230; and more, not shown")) == 1
+    for i <- 0..4, do: assert("p0->>p2: check#{i}#40;#41;" in lines)
+    refute "p0->>p2: check5#40;#41;" in lines
+  end
+
+  defp n(0), do: "Order"
+  defp n(i), do: "O#{i}"
+
+  test "types that a framework intercepts for are found in the map, without their groups" do
+    {elements, _} = shop()
+    artifact = hd(elements)
+
+    of = fn key ->
+      hd(
+        Aspect.framework_interceptors(
+          artifact,
+          [%{framework: "s", concern: "validation", name: key, mechanism: nil, of: key}],
+          %{"aspects" => artifact}
+        )
+        |> Enum.filter(&(&1.name == key))
+      )
+    end
+
+    [plain, grouped, away] = Enum.map(["p.Log", "p.Log (p.Create)", "q.Log"], of)
+    log = Enum.find(elements, &(&1.key == "p.Log"))
+
+    assert SdmapUml.Aspects.at_types(elements ++ [plain, grouped, away]) ==
+             %{plain.id => log.id, grouped.id => log.id}
+  end
 end

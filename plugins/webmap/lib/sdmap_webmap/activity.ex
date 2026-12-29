@@ -323,6 +323,38 @@ defmodule SdmapWebmap.Activity do
     {acc, outside |> Enum.uniq_by(& &1.id) |> Enum.sort_by(& &1.id)}
   end
 
+  @doc """
+  The activity of an interceptor that a framework provides: an action for
+  each code that intercepts it, which opens that code's activity.
+  """
+  @spec provided(String.t(), env()) :: map()
+  def provided(id, %{aspects: %{provided: provided}} = env) do
+    actions = for entry <- provided[id], do: provided_action(entry, env)
+    last = length(actions) + 1
+
+    %{
+      "nodes" =>
+        [["initial", nil, nil, nil, [], [], nil] | actions] ++
+          [["final", nil, nil, nil, [], [], nil]],
+      "edges" => for(i <- 1..last, do: [i - 1, i, nil]),
+      "regions" => [],
+      "params" => [],
+      "result" => nil,
+      "truncated" => false
+    }
+  end
+
+  defp provided_action(%{link: %{from: from}, json: [label | _]}, env) do
+    {n, file} = opened(from, env)
+    ["action", nil, label, n, [], [], [file, action_effects_json(found(from, env), env)]]
+  end
+
+  # The number of code and the file that holds its activity.
+  defp opened(id, env) do
+    n = env.numbers[id]
+    {n, n && (file(n, env) || (env.by_id[id] && class_file(env.by_id[id], env)))}
+  end
+
   @typedoc """
   Maps a function over a list, in order, calling it with each item and
   the `env` that `classes/3` got (or the same term, read from elsewhere).
@@ -487,9 +519,12 @@ defmodule SdmapWebmap.Activity do
 
   @doc """
   The file (`c-` and a digest) that holds the activities of the methods
-  of the class of `method`, if that class is no bean, otherwise `nil`.
+  of the class of `method`, if that class is no bean, or that of an interceptor
+  that a framework provides (`provided/2`), otherwise `nil`.
   """
   @spec class_file(SdmapSdk.Element.t(), env()) :: String.t() | nil
+  def class_file(%SdmapSdk.Element{type: "component", id: id}, env), do: env[:classes][id]
+
   def class_file(%SdmapSdk.Element{parent: parent}, env) when is_binary(parent),
     do: env |> Map.get(:classes, %{}) |> Map.get(parent)
 
@@ -606,7 +641,10 @@ defmodule SdmapWebmap.Activity do
               do: {at, going_on(at, to, proceeds)}
 
         callbacks = callback_edges(callbacks, sides)
-        edges = through(calls, intercepted) ++ callbacks ++ step_edges(by_id, links, sides)
+
+        edges =
+          through(calls, intercepted) ++
+            callbacks ++ step_edges(by_id, links, sides) ++ provided_edges(by_id, links)
 
         # Only the methods that reach one with effects matter.
         callers = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
@@ -829,6 +867,15 @@ defmodule SdmapWebmap.Activity do
         at <- [from | sides.(from, link)],
         uniq: true,
         do: {at, code}
+  end
+
+  # An interceptor of a framework runs what intercepts it, as if it called it.
+  defp provided_edges(by_id, links) do
+    for %{type: "intercepts", from: code, to: to} <- links,
+        SdmapSdk.Aspect.provided?(by_id[to]),
+        is_map_key(by_id, code),
+        uniq: true,
+        do: {to, code}
   end
 
   # For the code of each callback, the methods it runs for, each with the
@@ -1380,9 +1427,7 @@ defmodule SdmapWebmap.Activity do
 
     label = name <> label
     mark = if names, do: SdmapUml.Aspects.mark(entry.runs), else: ""
-    code = env.by_id[id]
-    n = env.numbers[id]
-    file = n && (file(n, env) || (code && class_file(code, env)))
+    {n, file} = opened(id, env)
     ["action", nil, label <> mark, n, [], [], [file, action_effects_json(effects, env)]]
   end
 

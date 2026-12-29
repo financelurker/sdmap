@@ -84,6 +84,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The validation of an object behind `@Valid` is an interceptor of its own, such as
+  `aspect spring validation com.shop.Order`, that intercepts each method that takes
+  the object. The `isValid` of a `ConstraintValidator` intercepts it once, instead
+  of each of these methods, and so does the validation of each object in it. The
+  number of links grows with the classes and methods, no longer with their product.
 - gRPC requests through an asynchronous or a future stub have
   `synchronous: false`.
 - The analyzer takes less time: it reads the code of a class for gRPC channel

@@ -5,7 +5,7 @@ defmodule SdmapWebmap.UmlTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias SdmapSdk.{Element, Link}
+  alias SdmapSdk.{Aspect, Element, Link}
 
   defp input do
     artifact = Element.new("artifact", "s", "artifact", name: "app 1.0")
@@ -72,6 +72,85 @@ defmodule SdmapWebmap.UmlTest do
   defp call(content) do
     [_, function, args] = Regex.run(~r/\ASDMAP_UML\.(\w+)\((.*)\);\n\z/s, content)
     {function, JSON.decode!("[" <> args <> "]")}
+  end
+
+  test "what a framework runs for a type is at that type and opens what runs there" do
+    base = input()
+    find = fn key -> Enum.find(base.elements, &(&1.key == key)) end
+    [artifact, run] = Enum.map(["artifact", "com.x.A#run()V"], find)
+
+    check =
+      Element.new("function", "s", "com.x.C#check()V",
+        name: "check()",
+        parent: find.("com.x.C").id
+      )
+
+    seen =
+      Element.new("dataset", "s", "sql s seen",
+        name: "seen",
+        parent: artifact.id,
+        attributes: %{"contract" => %{"technology" => "sql"}}
+      )
+
+    order = %{
+      framework: "spring",
+      concern: "validation",
+      of: "com.x.B",
+      name: "Validation of B",
+      mechanism: nil
+    }
+
+    provided = Aspect.framework_interceptors(artifact, [order], %{})
+    validation = Enum.find(provided, &Aspect.provided?/1)
+
+    links = [
+      Aspect.intercepts(validation.id, run.id, phase: "before", mechanism: "pipeline"),
+      Aspect.intercepts(check.id, validation.id, phase: "before"),
+      Aspect.intercepts(validation.id, validation.id, phase: "before"),
+      Link.new("reads", check.id, seen.id)
+    ]
+
+    files =
+      files(%{
+        base
+        | elements: [check, seen | provided] ++ base.elements,
+          links: links ++ base.links
+      })
+
+    # Its activity: an action for each code that runs there.
+    assert [{"uml/c/" <> _, content}] = Enum.filter(files, &(elem(&1, 0) =~ "uml/c/"))
+    assert {"flows", [file, %{"4" => activity}]} = call(content)
+
+    assert [
+             ["initial" | _],
+             ["action", nil, "C.check", 6, _, _, [nil, [["seen" | _]]]],
+             ["action", nil, "Validation of B", 4, _, _, [^file, [["seen" | _]]]],
+             ["final" | _]
+           ] = activity["nodes"]
+
+    # The search and the diagram have it at the class B.
+    {_, search} = List.keyfind(files, "uml/search.js", 0)
+    {"search", [%{"entries" => entries}]} = call(search)
+    at = for [name, _, _, path | _] <- entries, into: %{}, do: {name, path}
+    assert at["Validation of B"] == at["B"]
+
+    elements =
+      for {"uml/d/" <> _, content} <- files,
+          {"diagram", [_, %{"elements" => elements}]} = call(content),
+          reduce: %{},
+          do: (all -> Map.merge(all, elements))
+
+    frame = ["Validation of B", "framework", "before · in no fixed order", [[4, 4]], []]
+    assert elements["9"]["aspects"]["own"] == [frame]
+
+    assert elements["4"]["calls"] == [
+             ["step", [], "check()", [[6, 3, 3]], ""],
+             ["step", [frame], nil, [], ""]
+           ]
+
+    # The class diagram draws what runs there to B, not to A.
+    refute Enum.any?(files, fn {_, content} -> content =~ "n2 ..> n0 : intercept" end)
+    assert Enum.any?(files, fn {_, content} -> content =~ "n2 ..> n1 : intercept" end)
   end
 
   test "the file of a table says what the entries do to it, that of an entry what it runs after" do

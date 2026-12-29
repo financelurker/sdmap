@@ -116,6 +116,11 @@ defmodule SdmapUml.Sequence do
   events and the callbacks that a framework provides; the callback
   methods are messages in it like advice.
 
+  A frame of an interceptor that a framework provides holds a frame for each
+  code that intercepts it, such as the validation of a class for its checks and
+  those of the classes in it, at most #{5} such interceptors deep; a note says
+  where more are left out.
+
   **Branches.** Methods that serve several entries, each in a branch of
   their own (such as a function with a clause for each command of a
   command line), have the calls of the branch named on the link to the
@@ -136,6 +141,7 @@ defmodule SdmapUml.Sequence do
   alias SdmapUml.{Aspects, Choices, Frames, Mermaid, Names, Signature}
 
   @max_messages 500
+  @max_provided 5
   @max_text Mermaid.max_text()
   # Up to this many messages, a call is drawn whole at each of its places.
   @repeated 2
@@ -764,6 +770,8 @@ defmodule SdmapUml.Sequence do
 
   defp interceptors(%{interceptors: interceptors}), do: interceptors
   defp interceptors(interceptors) when is_function(interceptors, 1), do: interceptors
+
+  defp provided?(code), do: SdmapSdk.Aspect.provided?(code)
 
   # A link with what intercepts its code.
   defp nested(link, %{access: access}), do: Interceptions.nested(link, access)
@@ -1445,13 +1453,46 @@ defmodule SdmapUml.Sequence do
   defp advice(entries, depth, path, by_id, graph, count) do
     {acc, count} =
       Enum.reduce(entries, {[], count}, fn %{link: %{from: id}} = entry, state ->
-        case by_id[id] do
-          %Element{type: "function"} = m -> advise(m, entry, depth, path, by_id, graph, state)
-          _ -> state
+        code = by_id[id]
+
+        cond do
+          match?(%Element{type: "function"}, code) ->
+            advise(code, entry, depth, path, by_id, graph, state)
+
+          provided?(code) ->
+            within(id, depth, path, by_id, graph, state)
+
+          true ->
+            state
         end
       end)
 
     {Enum.reverse(acc), count}
+  end
+
+  # What an interceptor of a framework runs: a step for each frame of what
+  # intercepts it, beside each other, some levels of such interceptors deep.
+  defp within(id, depth, path, by_id, graph, {acc, count}) do
+    links = interceptors(elem(graph, 4)).(id)
+    said = &{[%{step: true, frames: [%{note: &1, before: [], after: []}]} | acc], count + 1}
+
+    cond do
+      links == [] ->
+        {acc, count}
+
+      count >= @max_messages ->
+        {acc, @max_messages + 1}
+
+      id in path ->
+        said.("as above")
+
+      Enum.count(path, &provided?(by_id[&1])) == @max_provided ->
+        said.("… and more, not shown")
+
+      true ->
+        {frames, count} = frames(links, depth, [id | path], by_id, graph, count + 1)
+        {Enum.reduce(frames, acc, &[%{step: true, frames: [&1]} | &2]), count}
+    end
   end
 
   defp advise(_method, _entry, _depth, _path, _by_id, _graph, {acc, count})
@@ -1865,23 +1906,29 @@ defmodule SdmapUml.Sequence do
     over =
       if from_id == ids[to], do: from_id, else: "#{from_id},#{ids[to]}"
 
-    List.foldr(frames, inner, fn frame, inner ->
-      ["  rect rgba(127, 127, 127, 0.12)", "  Note over #{over}: #{label(frame.note)}"] ++
-        around([frame], inner, &advice_messages(&1, from_id, ids, by_id)) ++ ["  end"]
-    end)
+    List.foldr(frames, inner, &one_frame(&1, over, &2, from_id, ids, by_id))
+  end
+
+  defp one_frame(frame, over, inner, from_id, ids, by_id) do
+    ["  rect rgba(127, 127, 127, 0.12)", "  Note over #{over}: #{label(frame.note)}"] ++
+      around([frame], inner, &advice_messages(&1, from_id, ids, by_id)) ++ ["  end"]
   end
 
   defp advice_messages(calls, from_id, ids, by_id) do
-    Enum.flat_map(calls, fn call ->
-      to = class_of(call.method, by_id)
-      line = "  #{from_id}->>#{ids[to]}: #{label(Signature.label(call.method))}"
+    Enum.flat_map(calls, fn
+      %{step: true, frames: frames} ->
+        List.foldr(frames, [], &one_frame(&1, from_id, &2, from_id, ids, by_id))
 
-      inner =
-        if call.recursion,
-          do: [line, "  Note right of #{ids[to]}: recursion"],
-          else: [line | messages(call.calls, to, ids, by_id)]
+      call ->
+        to = class_of(call.method, by_id)
+        line = "  #{from_id}->>#{ids[to]}: #{label(Signature.label(call.method))}"
 
-      frame_lines(Map.get(call, :frames, []), from_id, to, ids, by_id, inner)
+        inner =
+          if call.recursion,
+            do: [line, "  Note right of #{ids[to]}: recursion"],
+            else: [line | messages(call.calls, to, ids, by_id)]
+
+        frame_lines(Map.get(call, :frames, []), from_id, to, ids, by_id, inner)
     end)
   end
 

@@ -92,7 +92,17 @@ defmodule SdmapSpring.WebAspects do
   alias SdmapJavaFlow.Constraints
   alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpec.Contract
-  alias SdmapSpring.{Arguments, Aspects, Beans, Conditions, Java, PathPatterns, Web}
+
+  alias SdmapSpring.{
+    Arguments,
+    Aspects,
+    Beans,
+    Conditions,
+    Java,
+    PathPatterns,
+    ValidatedObjects,
+    Web
+  }
 
   @filters ["jakarta.servlet.Filter", "javax.servlet.Filter"]
   @spring_filters "org.springframework.web.filter."
@@ -144,7 +154,11 @@ defmodule SdmapSpring.WebAspects do
         }
 
   @typedoc "What the analysis adds to the map."
-  @type result :: %{links: [Link.t()], diagnostics: [Diagnostic.t()]}
+  @type result :: %{
+          links: [Link.t()],
+          diagnostics: [Diagnostic.t()],
+          objects: [Constraints.object()]
+        }
 
   @typedoc "A reader of a class's bytes."
   @type reader :: (Element.t() -> {:ok, binary()} | {:error, term()})
@@ -164,7 +178,7 @@ defmodule SdmapSpring.WebAspects do
       if reactive?(java), do: {[], []}, else: servlet_links(ctx, war_filters)
 
     {reactive, reactive_warnings} = web_filters(ctx)
-    {validation, validation_warnings} = validation_links(ctx)
+    {validation, validation_warnings, objects} = validation_links(ctx)
 
     links =
       (servlet ++ reactive ++ validation)
@@ -176,7 +190,7 @@ defmodule SdmapSpring.WebAspects do
       |> Enum.uniq()
       |> Enum.sort_by(&{&1.location["element"], &1.message})
 
-    %{links: links, diagnostics: diagnostics}
+    %{links: links, diagnostics: diagnostics, objects: objects}
   end
 
   defp servlet_links(ctx, war_filters) do
@@ -886,18 +900,21 @@ defmodule SdmapSpring.WebAspects do
          for {_check, handler, _how} <- found, class = Java.owner(java, handler), uniq: true do
            text = "its constraints have no effect: Hibernate Validator is not bundled"
            warning(:aspect_not_enabled, "#{class.key}: #{text}", java, class)
-         end}
+         end, []}
 
       known ->
         {for {check, handler, {phase, sure?, proceeds}} <- found do
-           link(check, handler, phase, "annotation",
+           link(checking(java, check), handler, phase, "annotation",
              stage: "handling",
              heuristic: known == :possible or not sure?,
              proceeds: proceeds
            )
-         end, []}
+         end, [], for({{:object, _, _} = o, _, _} <- found, uniq: true, do: o)}
     end
   end
+
+  defp checking(java, {:object, _, _} = o), do: ValidatedObjects.element(java.artifact, o)
+  defp checking(_java, check), do: check
 
   # Whether the application has a validator. A WAR may get it from its
   # server.
@@ -929,11 +946,11 @@ defmodule SdmapSpring.WebAspects do
       own = {"after_returning", sure? and known, nil}
       Map.update(found, check, own, fn {_, first?, _} -> {"around", first?, nil} end)
     end)
-    |> Enum.sort_by(fn {check, _} -> check.key end)
+    |> Enum.sort()
   end
 
   defp before(java, check, sure?),
-    do: {"before", sure?, if(Constraints.rejects?(java.constraints, check), do: "never")}
+    do: {"before", sure?, if(Aspects.rejects?(java, check), do: "never")}
 
   defp object_checks(java, handler) do
     for m <- Constraints.declarations(java, handler),

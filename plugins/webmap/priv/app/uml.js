@@ -1258,14 +1258,16 @@
           continue;
         }
         // A step that something intercepts (see SdmapWebmap.Uml): its calls
-        // in the frames, or what it does.
+        // in the frames, or what it does; without a text, the frames alone.
         if (c[0] === "step") {
+          var first = steps.length;
           frame(c[1], run.inside, function () {
             var at = steps.length, inner = Object.create(run);
             inner.step = { mark: c[4] };
             walk(c[3], method, inner);
-            if (steps.length === at) push({ kind: "note", to: own, text: c[2] || "…" });
+            if (steps.length === at && c[2] !== null) push({ kind: "note", to: own, text: c[2] || "…" });
           });
+          if (steps.length === first) push({ kind: "note", to: own, text: c[1][0][0] });
           continue;
         }
         // Code that runs in parallel, a part each with what it is.

@@ -300,6 +300,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The web map of a large application takes less time to build: what the methods
   call and do is found while the diagrams are made.
+- The validation of an object behind `@Valid` is one frame, `Validation of Order`,
+  that opens to its checks and to the objects in it, instead of a frame for each
+  check at each method.
 - Building the web map of a very large application takes less memory: the
   processes that make its files no longer get the diagrams inside a diagram.
 - The page finds the classes of a class diagram, and where a class is used,

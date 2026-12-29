@@ -496,4 +496,30 @@ defmodule SdmapSdk.Aspect.IndexTest do
                "scope" => %{"nodes" => [3]}
              }
   end
+
+  test "a link to an interceptor of a framework stands for that, both ways" do
+    f = fixture()
+    artifact = Enum.find(Map.values(f.by_id), &(&1.type == "artifact"))
+    provided = &%{framework: "s", concern: "validation", of: &1, name: &1, mechanism: nil}
+
+    order =
+      artifact
+      |> Aspect.framework_interceptors([provided.("Order")], %{})
+      |> Enum.find(&Aspect.provided?/1)
+
+    by_id = Map.put(f.by_id, order.id, order)
+    link = Aspect.intercepts(f.m.time.id, order.id, phase: "before")
+    index = Index.new(by_id, [link])
+
+    assert Index.places(index, link) == [order.id]
+    assert Index.interceptors(index, order.id) == [link]
+
+    access = %{
+      element: &by_id[&1],
+      intercepts_to: &if(&1 == order.id, do: [link], else: []),
+      represented_by: fn _id -> [] end
+    }
+
+    assert Index.resolve(access, order.id) == [link]
+  end
 end

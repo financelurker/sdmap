@@ -170,7 +170,9 @@ defmodule SdmapWebmap.Uml do
 
     boxes = Enum.flat_map(layout.boxes, &walk(&1, []))
     hashes = hashes(boxes)
-    locations = boxes |> locations(hashes) |> at_representers(others.shadows, by_id)
+
+    locations =
+      boxes |> locations(hashes) |> at_representers(others.shadows, by_id) |> at_types(by_id)
 
     numbers =
       by_id
@@ -258,6 +260,7 @@ defmodule SdmapWebmap.Uml do
       aspects: aspects,
       proceeds: proceeds,
       beans: beans,
+      provided: provided(aspects, locations),
       intercepting: intercepting(full_links, by_id, numbers, beans, calls),
       requests: requests,
       namesakes: env.namesakes
@@ -679,7 +682,7 @@ defmodule SdmapWebmap.Uml do
       links: ctx.links,
       builders: ctx.builders,
       files: activity_files(boxes, ctx, called),
-      classes: class_files(ctx.by_id, full_links),
+      classes: Map.merge(class_files(ctx.by_id, full_links), provided_files(ctx)),
       calling: calling(full_links, ctx.by_id),
       handed: handed(full_links),
       implementations: implementations,
@@ -723,7 +726,13 @@ defmodule SdmapWebmap.Uml do
       classes = Activity.classes(outside, env, class_mapper(map))
 
       found = Enum.map(found, fn {id, activities, _} -> {id, activities} end)
-      classes = Enum.sort(classes)
+
+      provided =
+        for {id, file} <- provided_files(ctx),
+            do:
+              {file, %{Integer.to_string(ctx.numbers[id]) => written(Activity.provided(id, env))}}
+
+      classes = Enum.sort(Enum.to_list(classes) ++ provided)
       effects = effects_file(found ++ classes, env)
       {without_lists(found), without_lists(classes), across(env), effects}
     end)
@@ -802,8 +811,24 @@ defmodule SdmapWebmap.Uml do
         match?(%{type: "unit"}, by_id[parent]),
         uniq: true,
         into: %{},
-        do: {parent, "c-" <> binary_part(SdmapSpec.Id.digest(parent), 0, 20)}
+        do: {parent, class_file(parent)}
   end
+
+  # The interceptors of a framework that something intercepts, by the box they
+  # are at (see `at_types/2`).
+  defp provided(aspects, locations) do
+    aspects.provided
+    |> Map.keys()
+    |> Enum.filter(&is_map_key(locations, &1))
+    |> Enum.sort()
+    |> Enum.group_by(fn id -> locations[id] |> elem(0) |> List.last() end)
+  end
+
+  # The file of the activity of each of them.
+  defp provided_files(ctx),
+    do: for({_box, ids} <- ctx.provided, id <- ids, into: %{}, do: {id, class_file(id)})
+
+  defp class_file(id), do: "c-" <> binary_part(SdmapSpec.Id.digest(id), 0, 20)
 
   defp behaviour_items(%Box{behaviours: %{items: items}}), do: items
   defp behaviour_items(%Box{}), do: []
@@ -953,6 +978,14 @@ defmodule SdmapWebmap.Uml do
     |> Map.new()
   end
 
+  # An interceptor that a framework provides for one type is at that type.
+  defp at_types(locations, by_id) do
+    for {id, type} <- SdmapUml.Aspects.at_types(Map.values(by_id)),
+        place = locations[type],
+        into: locations,
+        do: {id, place}
+  end
+
   # An element that a representer stands for and that no box shows lies
   # where its representer is: the class of a bean, and the methods its
   # class box would show (see `SdmapUml.Build`) that the bean does not show
@@ -1069,7 +1102,8 @@ defmodule SdmapWebmap.Uml do
   #
   # What intercepts a step of a method (`scope.nodes`) is ["step", its
   # frames, what the step does, the calls of the step if it is a call of the
-  # map, a mark if they do not always let it run].
+  # map, a mark if they do not always let it run]. An interceptor that a
+  # framework provides has such a step for all that intercepts it.
   #
   # What a method starts in parallel is ["par", [[what the part is, its
   # calls], …]], as `SdmapUml.Sequence` has it, and ["note", text] says
@@ -1119,6 +1153,12 @@ defmodule SdmapWebmap.Uml do
           into: %{},
           do: {from, calls_json(from, env, beans)}
 
+    provided =
+      for {id, entries} <- aspects.provided,
+          is_map_key(numbers, id),
+          into: %{},
+          do: {id, Enum.flat_map(entries, &provided_json(&1, by_id, numbers, beans))}
+
     on =
       for {from, classes} <- variants,
           list = plain[from],
@@ -1128,7 +1168,28 @@ defmodule SdmapWebmap.Uml do
           into: %{},
           do: {from, on}
 
-    {plain, on}
+    {Map.merge(plain, provided), on}
+  end
+
+  # What intercepts an interceptor of a framework, as a step of that: a call of
+  # the code, or the frame of another such interceptor.
+  defp provided_json(entry, by_id, numbers, beans) do
+    ctx = %{by_id: by_id, numbers: numbers, beans: beans}
+    mark = SdmapUml.Aspects.mark(entry.runs)
+    id = entry.link.from
+
+    case by_id[id] do
+      %{type: "function"} = m when is_map_key(numbers, id) ->
+        class = class_number(m, numbers) || numbers[id]
+        round = Enum.map(SdmapUml.Aspects.frames(entry.round), &frame_json(&1, ctx))
+        [["step", round, m.name, [with_bean([numbers[id], class], class, beans)], mark]]
+
+      %{type: "component"} ->
+        [["step", [frame_json(%{json: entry.json, entries: [entry]}, ctx)], nil, [], mark]]
+
+      _ ->
+        []
+    end
   end
 
   # A method that goes on, or with steps that something intercepts, may call
@@ -1793,7 +1854,8 @@ defmodule SdmapWebmap.Uml do
 
     calls = fn entries ->
       for %{link: %{from: id}, round: round} <- entries,
-          %{type: "function"} = m <- [ctx.by_id[id]],
+          m = ctx.by_id[id],
+          match?(%{type: "function"}, m) or provided?(m),
           n = ctx.numbers[id],
           n != nil,
           class = class_number(m, ctx.numbers) || n do
@@ -1807,6 +1869,12 @@ defmodule SdmapWebmap.Uml do
       {before, later} -> frame.json ++ [before, later]
     end
   end
+
+  # An interceptor with one thing it is for holds what it does there.
+  defp provided?(%{attributes: %{"aspect" => %{"of" => _}}} = e),
+    do: SdmapSdk.Aspect.provided?(e)
+
+  defp provided?(_element), do: false
 
   # Code that something intercepts, with the frames of that after its bean.
   defp framed(call, [], _ctx), do: call
@@ -1969,7 +2037,9 @@ defmodule SdmapWebmap.Uml do
     items = if b.behaviours, do: Enum.map(b.behaviours.items, & &1.element), else: []
     code = Map.get(ctx.intercepting, own, []) -- items
     first = items ++ code
-    code ++ helpers(first, own, MapSet.new(items), ctx, MapSet.new(first), [])
+
+    Map.get(ctx.provided, ctx.hashes[b.id], []) ++
+      code ++ helpers(first, own, MapSet.new(items), ctx, MapSet.new(first), [])
   end
 
   # The methods that intercept others and call any, by the number of the
