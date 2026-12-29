@@ -289,7 +289,7 @@
       // A state of the search is a node and the way a line comes to it:
       // state = node * 4 + way, so that comparing states compares x, then
       // y, then the way.
-      var stepX = null, stepY, restX, restY;
+      var stepX, stepY, restX, restY;
       function prepare() {
         var states = W * H * 4, i, j;
         if (touched.length < states) {
@@ -307,7 +307,7 @@
         if (!stepX) prepare();
         while (touchedCount) best[touched[--touchedCount]] = NONE;
         // Local names: the loop below runs many thousand times.
-        var costs = best, seen = touched, keys = heapKeys, states = heapStates, size = 0, i, j;
+        var costs = best, seen = touched, keys = heapKeys, states = heapStates, size, i, j;
         var goal = xAt.get(f[0]) * H + yAt.get(f[1]), arrive = BACK[f[2]];
         for (i = 0; i < W; i++) restX[i] = Math.abs(xs[i] - f[0]);
         for (j = 0; j < H; j++) restY[j] = Math.abs(ys[j] - f[1]);

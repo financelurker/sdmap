@@ -535,6 +535,10 @@ browsers to run in (default `chromium,firefox`), and `SDMAP_BROWSER_WORKERS`
 how many tests run side by side (default half the CPU cores; CI uses 4,
 one per core).
 
+`npm run lint` in `test/browser` finds dead code in the scripts of the web
+map (`priv/app`) with ESLint, such as variables that nothing reads. CI runs
+it too.
+
 ## License
 
 [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt).

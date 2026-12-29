@@ -11,7 +11,8 @@ defmodule SdmapTools.Licenses do
   writes when it fetches a package, so `mix deps.get` must have run in the
   project. Test tools written in JavaScript lock their packages in a
   `package-lock.json`, which records each package's license itself.
-  Allowed licenses are listed in `SdmapTools.Layout.allowed_licenses/0`.
+  Allowed licenses are listed in `SdmapTools.Layout.allowed_licenses/0`, and
+  those only for JavaScript test tools in `test_tool_licenses/0`.
   """
 
   alias SdmapTools.Layout
@@ -157,8 +158,9 @@ defmodule SdmapTools.Licenses do
 
   defp check_entry(%{project: p, dep: d, licenses: :not_fetched}), do: [{p, d, :not_fetched}]
 
-  defp check_entry(%{project: p, dep: d, licenses: licenses}) do
-    allowed = Layout.allowed_licenses()
+  defp check_entry(%{project: p, dep: d, scm: scm, licenses: licenses}) do
+    allowed =
+      Layout.allowed_licenses() ++ if(scm == :npm, do: Layout.test_tool_licenses(), else: [])
 
     if licenses != [] and Enum.all?(licenses, &(&1 in allowed)),
       do: [],
