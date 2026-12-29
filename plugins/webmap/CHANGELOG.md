@@ -330,6 +330,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- What runs at a call beside its flow, in an activity or a sequence, stands in lines
+  instead of one long text: the event once (`also possible on persist:`), and below it
+  a line for each. A sequence no longer cuts it.
 - The web map is written faster, and the files of the activities are much smaller:
   steps and effects that several calls lead to are in a file once, a data model no
   longer works out again what each of its tables adds, and links and data

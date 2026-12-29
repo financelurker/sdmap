@@ -385,4 +385,4 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .act-rake.aspect.callbacks, #uml-deep .act-rake.aspect.callbacks { stroke: #1f8a70; }
 #uml text.act-aspect-text.aspect.callbacks, #uml-deep text.act-aspect-text.aspect.callbacks { fill: #17684f; }
 #uml .act-bracket.aspect.callbacks, #uml-deep .act-bracket.aspect.callbacks { stroke: #1f8a70; }
-#uml text.act-also, #uml-deep text.act-also { fill: #6e7781; font-style: italic; font-size: 90%; }
+#uml text.act-also, #uml-deep text.act-also { white-space: pre; fill: #6e7781; font-style: italic; font-size: 90%; }

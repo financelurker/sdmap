@@ -1332,6 +1332,22 @@
 
   var WRAP_LINES = 12;
 
+  // The lines of a text that has some of its own, each broken into lines that
+  // fit; what goes on below stands under the text of its line.
+  function wrapLines(text, cols) {
+    var lines = [];
+    text.split("\n").forEach(function (l) {
+      var indent = l.slice(0, 2) === "\u00B7 " ? "  " : "";
+      wrap(l, cols - indent.length).forEach(function (part, i) { lines.push(i ? indent + part : part); });
+    });
+    return lines;
+  }
+
+  // The same text where there is room for one line only.
+  function oneLine(text) {
+    return text.replace(/:\n\u00B7 /g, ": ").replace(/\n\u00B7 /g, ", ").replace(/\n/g, " \u00B7 ");
+  }
+
   function breakAt(text, cols) {
     var strong = function (a, b) { return ".$#/, ".indexOf(a) >= 0 || b === "(" || b === " "; };
     var weak = function (a, b) { return a === "_" || a === "-" || (/[a-z0-9]/.test(a) && /[A-Z]/.test(b)); };
@@ -1677,7 +1693,7 @@
         effectW = Math.max(effectW, o[0]);
         return { text: t, y: at, w: o[0], h: o[1], input: q < ins.length };
       });
-      var lines = st.also ? wrap(st.also, st.kind === "ref" ? refCols(laneW, st.outer ? 0 : lw) : Math.max(FLOW_NAME_COLS, Math.floor((laneW - lw) / cw))) : [];
+      var lines = st.also ? wrapLines(st.also, st.kind === "ref" ? refCols(laneW, st.outer ? 0 : lw) : Math.max(FLOW_NAME_COLS, Math.floor((laneW - lw) / cw))) : [];
       return { also: lines, effects: list, high: high - p, h: row + lines.length * lh };
     });
     // The parts of fragments take room beside each section, and above and
@@ -2623,7 +2639,7 @@
     });
     // What intercepts a call without a step of its own, or what a step of
     // cross-cutting behaviour says of when it runs.
-    if (nd[7]) wrap(nd[7], ACTIVITY_COLS).forEach(function (text) { rows.push({ text: text, cls: " act-also" }); });
+    if (nd[7]) wrapLines(nd[7], ACTIVITY_COLS).forEach(function (text) { rows.push({ text: text, cls: " act-also", list: nd[7].indexOf("\n") >= 0 }); });
     return rows;
   }
 
@@ -3577,7 +3593,7 @@
   // its title.
   function alsoLines(a) {
     var text = a.aspects && (a.aspects.also || a.aspects.within);
-    return text ? wrap(text, 2 * ACTIVITY_COLS) : [];
+    return text ? wrapLines(text, 2 * ACTIVITY_COLS) : [];
   }
 
   // The layout of an activity, with each loop and each branch that only
@@ -3797,7 +3813,7 @@
   function widest(a, list) { return list.reduce(function (w, v) { return Math.max(w, nodeSize(a.nodes[v])[0]); }, 0); }
 
   // The text of code round steps, with what it says of when it runs.
-  function roundLabel(nd) { return nd[2] + (nd[7] ? " · " + nd[7] : ""); }
+  function roundLabel(nd) { return nd[2] + (nd[7] ? " · " + oneLine(nd[7]) : ""); }
 
   // A call with the steps of what intercepts it, as one node of the layout, with
   // its geometry as groupNode gives it.
@@ -4963,7 +4979,7 @@
     var rows = nodeRows(nd);
     if (showText) {
       rows.forEach(function (r, q) {
-        D.text({ x: x, y: y - (rows.length * lh) / 2 + lh * (q + 1) + f * 0.15 - lh / 2, "class": "line act-text" + (nd[8] && !r.cls ? " act-aspect-text" + aspectClass(nd[8]) : r.cls), "text-anchor": "middle" }, g, r.text, ACTIVITY_COLS).__pick = pick;
+        D.text({ x: r.list ? x - w / 2 + 2 * p : x, y: y - (rows.length * lh) / 2 + lh * (q + 1) + f * 0.15 - lh / 2, "class": "line act-text" + (nd[8] && !r.cls ? " act-aspect-text" + aspectClass(nd[8]) : r.cls), "text-anchor": r.list ? "start" : "middle" }, g, r.text, ACTIVITY_COLS).__pick = pick;
       });
     }
     // A call behaviour action has the rake.
@@ -5653,7 +5669,7 @@
     var p = metrics.padding, f = metrics.font_size, cw = metrics.char_width;
     var cols = Math.floor((nn.w - p) / (cw * TAG_SCALE));
     var tg = el("g", { transform: "translate(" + (nn.x - nn.w / 2 + p / 2) + "," + (nn.y - nn.h / 2) + ") scale(" + TAG_SCALE + ")" }, g);
-    return D.text({ x: 0, y: f, "class": "line act-text act-tag" }, tg, (nodeText(nd)[0] || "") + (nd[7] && nd[8] ? " · " + nd[7] : ""), cols);
+    return D.text({ x: 0, y: f, "class": "line act-text act-tag" }, tg, (nodeText(nd)[0] || "") + (nd[7] && nd[8] ? " · " + oneLine(nd[7]) : ""), cols);
   }
 
   // The calls of an internal step, top to bottom: each as wide as the

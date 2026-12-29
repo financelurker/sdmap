@@ -17,7 +17,8 @@ defmodule SdmapUml.Aspects do
     step before or after the place (`side/1`), or goes round it.
   - Anything else, such as the transactions of a framework, and code that never
     runs, is a text at the place: `also: Transactions (propagation
-    requires_new)`.
+    requires_new)`. Of several, those that run on an event stand below a line
+    with it, such as `also possible on persist:`, a line for each.
   - Where nothing tells the order of several
     (`SdmapSdk.Aspect.Index.among/2`), that text says so: `order not known
     among 2`. Of the handlers of an error each says that only one runs: `one of
@@ -52,7 +53,8 @@ defmodule SdmapUml.Aspects do
 
   @typedoc """
   One `intercepts` link: the class (id and name) of the code that runs, if it is
-  a method, where that code runs, and on which events if it is a callback,
+  a method, where that code runs, on which events if it is a callback, and what
+  else is known of when,
   whether the map knows its flow, whether it runs, and what intercepts it, from
   the outside in.
   """
@@ -62,7 +64,7 @@ defmodule SdmapUml.Aspects do
           kind: String.t(),
           class: {String.t(), String.t()} | nil,
           side: :before | :round | :after,
-          on: String.t() | nil,
+          on: [String.t(), ...] | nil,
           among: Index.among() | nil,
           flow: boolean(),
           runs: Index.runs(),
@@ -162,6 +164,8 @@ defmodule SdmapUml.Aspects do
   @doc "What a diagram says beside code that intercepts, or `nil`."
   @spec note(entry()) :: String.t() | nil
   def note(%{link: %{attributes: a} = link, on: on, among: among}) do
+    on = if on, do: Enum.join(on, ", ")
+
     case Enum.reject([on, failure(link), one_of(among), proceeds(a), objects(a)], &is_nil/1) do
       [] -> nil
       parts -> Enum.join(parts, " · ")
@@ -319,7 +323,7 @@ defmodule SdmapUml.Aspects do
     text =
       case also(texts) ++ Enum.map(Enum.sort(unordered), &Index.among_text/1) do
         [] -> nil
-        parts -> Enum.join(parts, " · ")
+        parts -> joined(parts)
       end
 
     {Enum.map_reduce(steps, MapSet.new(), &once/2) |> elem(0), text}
@@ -346,15 +350,47 @@ defmodule SdmapUml.Aspects do
   end
 
   defp also([]), do: []
+  defp also([only]), do: ["also: " <> named(only)]
 
-  defp also(texts),
-    do: ["also: " <> (texts |> Enum.map(&named/1) |> Enum.uniq() |> Enum.join(", "))]
+  # What has no event stands in one line. Below, each event has a line, which
+  # says once for all of it whether it only may run, and what runs on it a line
+  # each.
+  defp also(texts) do
+    {plain, on} = Enum.split_with(texts, &(&1.on == nil or &1.runs == :never))
+    plain = plain |> Enum.map(&named/1) |> Enum.uniq() |> Enum.join(", ")
+    groups = Enum.group_by(on, &event/1)
 
+    events =
+      for event <- on |> Enum.map(&event/1) |> Enum.uniq() do
+        names = groups[event] |> Enum.map(&on_event/1) |> Enum.uniq()
+        Enum.join([event <> ":" | names], "\n· ")
+      end
+
+    if plain == "", do: events, else: ["also: " <> plain | events]
+  end
+
+  defp event(%{on: [event | _], runs: runs} = entry),
+    do: if(said(entry) == mark(:always), do: "also #{event}", else: "also #{runs} #{event}")
+
+  defp on_event(%{on: [_event | more], label: label} = entry) do
+    label = String.replace_suffix(label, said(entry), "")
+    named(%{entry | label: label, on: if(more != [], do: more)})
+  end
+
+  # A break in a text of the analyzed code is none between lines.
   defp named(%{label: label, link: %{attributes: a}} = entry) do
     case settings(a) ++ List.wrap(note(entry)) do
       [] -> label
       more -> "#{label} (#{Enum.join(more, ", ")})"
     end
+    |> String.replace("\n", " ")
+  end
+
+  @doc "The texts at one place as one: below each other if one of them has lines."
+  @spec joined([String.t()]) :: String.t()
+  def joined(texts) do
+    lines? = Enum.any?(texts, &String.contains?(&1, "\n"))
+    Enum.join(texts, if(lines?, do: "\n", else: " · "))
   end
 
   defp in_order(entries) do
@@ -572,7 +608,6 @@ defmodule SdmapUml.Aspects do
 
     ["on " <> Enum.join(on, ", "), either, SdmapReach.deferred(access)]
     |> Enum.reject(&is_nil/1)
-    |> Enum.join(", ")
   end
 
   @doc "Whether a phase runs before the code it intercepts, or around it."

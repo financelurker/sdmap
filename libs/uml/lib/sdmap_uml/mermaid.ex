@@ -413,6 +413,15 @@ defmodule SdmapUml.Mermaid do
     end)
   end
 
+  @doc """
+  `escape/1` for a note, whose text may have lines.
+
+      iex> SdmapUml.Mermaid.escape_lines("one:\\n· two")
+      "one:<br/>#183; two"
+  """
+  @spec escape_lines(String.t()) :: String.t()
+  def escape_lines(text), do: text |> String.split("\n") |> Enum.map_join("<br/>", &escape/1)
+
   defp escape(<<>>, acc), do: Enum.reverse(acc)
 
   defp escape(<<c::utf8, rest::binary>>, acc) do

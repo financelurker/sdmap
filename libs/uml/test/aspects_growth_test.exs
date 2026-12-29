@@ -56,4 +56,19 @@ defmodule SdmapUml.AspectsGrowthTest do
     [once, twice] = for n <- [50, 100], do: count.(n)
     assert twice / once < 2.2
   end
+
+  test "the work grows with what runs on the events of an access" do
+    count = fn n ->
+      entries =
+        for i <- 1..n do
+          link = Link.new("intercepts", "c#{i}", "t", %{"phase" => "before", "order" => i})
+          %{Aspects.entry(link, %{}) | label: "C#{i}", on: ["on event #{div(i, 4)}"]}
+        end
+
+      SdmapTest.CallCount.total(Aspects, fn -> Aspects.placed(entries) end)
+    end
+
+    [once, twice] = for n <- [200, 400], do: count.(n)
+    assert twice / once < 2.2
+  end
 end

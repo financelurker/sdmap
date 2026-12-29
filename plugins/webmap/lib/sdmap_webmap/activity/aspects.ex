@@ -179,7 +179,7 @@ defmodule SdmapWebmap.Activity.Aspects do
   def also(nil, also), do: also
   def also(text, nil), do: text
   def also(text, same) when text == same, do: text
-  def also(text, also), do: text <> " · " <> also
+  def also(text, also), do: Aspects.joined([text, also])
 
   @doc "What stands at the step of an entry: its note and the text of what intercepts it."
   @spec note(entry()) :: String.t() | nil

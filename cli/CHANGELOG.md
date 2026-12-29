@@ -405,6 +405,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- In sequence diagrams, what runs at a call beside its flow stands in lines instead
+  of one long text: the event once (`also possible on persist:`), and below it a line
+  for each.
 - Every output shows as `possible` what was shown as sure without a reason: lambdas
   that a library may not run, such as in a reactive chain that the method only
   returns, tables that JPA writes or reads only for objects that exist, and what

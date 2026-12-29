@@ -1379,9 +1379,14 @@ defmodule SdmapWebmap.Activity do
     passed = for {name, id} <- left, do: {name, Aspects.leaving(index, method_id, id)}
 
     case passed |> Enum.map(&elem(&1, 1)) |> Enum.uniq() do
-      [] -> {[], nil}
-      [same] -> same
-      _ -> {[], passed |> Enum.flat_map(&passed_text/1) |> Enum.join(" · ")}
+      [] ->
+        {[], nil}
+
+      [same] ->
+        same
+
+      _ ->
+        {[], passed |> Enum.flat_map(&passed_text/1) |> SdmapUml.Aspects.joined()}
     end
   end
 
@@ -1405,7 +1410,8 @@ defmodule SdmapWebmap.Activity do
 
   defp passed_text({name, {entries, also}}) do
     labels = entries |> Enum.map(& &1.label) |> Enum.uniq() |> Enum.join(", ")
-    ["at #{name}: " <> Enum.join(Enum.reject([labels, also], &(&1 in ["", nil])), " · ")]
+    texts = Enum.reject([labels, also], &(&1 in ["", nil]))
+    ["at #{name}: " <> SdmapUml.Aspects.joined(texts)]
   end
 
   # What the method passes as it leaves code at no node of the activity.
@@ -1426,7 +1432,7 @@ defmodule SdmapWebmap.Activity do
           text <- passed_text({name, Aspects.leaving(index, method.id, id)}),
           do: text
 
-    if texts != [], do: Enum.join(texts, " · ")
+    if texts != [], do: SdmapUml.Aspects.joined(texts)
   end
 
   defp parent_of(id, env) do
