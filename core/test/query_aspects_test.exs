@@ -381,12 +381,18 @@ defmodule SdmapCore.QueryAspectsTest do
     flow = %{"nodes" => nodes, "edges" => edges, "regions" => [], "truncated" => false}
     place = put_in(m.place.attributes["control_flow"], flow).place
 
-    for {type, contract} <- [
-          {"writes", contract("dataset", "sql", "app", "orders")},
-          {"requests", contract("operation", "http", "pay", "POST /pay")},
-          {"publishes", contract("channel", "kafka", "app", "orders")}
+    run = "if intercepting or called code lets it run"
+    orders = contract("dataset", "sql", "app", "orders")
+
+    for {type, contract, attributes, said} <- [
+          {"writes", orders, %{}, run},
+          # The change runs, but the end of the transaction may not write it.
+          {"writes", orders, %{"deferred" => "transaction"}, "if it is stored"},
+          {"requests", contract("operation", "http", "pay", "POST /pay"), %{}, run},
+          {"publishes", contract("channel", "kafka", "app", "orders"), %{}, run}
         ] do
-      link = Link.new(type, place.id, contract.id, %{"runs" => "possible", "nodes" => [1]})
+      attributes = Map.merge(attributes, %{"runs" => "possible", "nodes" => [1]})
+      link = Link.new(type, place.id, contract.id, attributes)
       elements = [contract, place | List.delete(m.elements, m.place)]
       m = %{m | elements: elements, links: [link | m.links]}
 
@@ -395,7 +401,7 @@ defmodule SdmapCore.QueryAspectsTest do
       assert [%{condition: condition}] =
                Enum.filter(page.items, &(&1.link.type == type and &1.element.id == contract.id))
 
-      assert condition == ["if intercepting or called code lets it run"]
+      assert condition == [said]
     end
   end
 

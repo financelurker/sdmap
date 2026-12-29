@@ -11,8 +11,7 @@ defmodule SdmapSpring.UnsavedTest do
 
   # The writes at the end of a transaction in the callbacks app, by the
   # method of a class: {table, lifecycle events, runs, lines}.
-  defp deferred do
-    input = callbacks_app()
+  defp deferred(input \\ callbacks_app()) do
     {:ok, contribution} = Analyzer.analyze(input)
     elements = Map.new(input.elements ++ contribution.elements, &{&1.id, &1})
 
@@ -46,10 +45,33 @@ defmodule SdmapSpring.UnsavedTest do
              "ChangeService#sometimes" => order.(115, "possible"),
              "ChangeService#ownTransaction" => order.(160, "possible"),
              "ChangeService#failed" => order.(166, "possible"),
+             # Outside of a transaction, but one begins behind the change.
+             "DeskController#savedLater" => order.(26, "possible"),
+             "DeskController#savedDeeper" => order.(32, "possible"),
              # The annotation is at the class.
              "DeskService#close" => order.(20, nil),
              "DeskService#reopen" => order.(24, nil)
            }
+  end
+
+  test "a request keeps no changed entities where the configuration says so" do
+    in_requests = fn input ->
+      for {"DeskController#" <> method, _} <- deferred(input), do: method
+    end
+
+    input = callbacks_app()
+    assert in_requests.(input) == ["savedDeeper", "savedLater"]
+
+    configured = fn text ->
+      {:ok, jar} = input.read.("app", "artifact")
+      {:ok, files} = :zip.unzip(jar, [:memory])
+      file = {~c"BOOT-INF/classes/application.properties", "spring.jpa.open-in-view=#{text}"}
+      {:ok, {_, jar}} = :zip.create(~c"app.jar", [file | files], [:memory])
+      in_requests.(%{input | read: fn "app", "artifact" -> {:ok, jar} end})
+    end
+
+    assert configured.("false") == []
+    assert configured.("true") == ["savedDeeper", "savedLater"]
   end
 
   test "a change after `persist` joins its write, which is not only a deferred one" do

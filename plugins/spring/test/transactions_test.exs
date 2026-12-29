@@ -97,6 +97,30 @@ defmodule SdmapSpring.TransactionsTest do
     assert calls.(400) / calls.(200) < 2.5
   end
 
+  test "what leads to a transaction that writes is found once for all requests" do
+    # Each method calls the next one, and requests run all of them.
+    calls = fn n ->
+      artifact = element("artifact", "artifact", nil, %{})
+      class = element("unit", "C", "artifact", %{"kind" => "class", "access" => []})
+      key = &"C#m#{&1}()V"
+      methods = for i <- 0..n, do: element("function", key.(i), "C", %{})
+      java = Java.index(artifact, [artifact, class | methods])
+      links = for i <- 1..n, do: link("calls", key.(i - 1), key.(i))
+      requested = MapSet.new(1..n, &key.(&1 - 1))
+
+      aspects = [link("intercepts", Aspect.id(artifact, "spring", "transaction"), key.(n))]
+
+      SdmapTest.CallCount.total([Transactions, SdmapReach.CalleesFirst, Enum, Map, MapSet], fn ->
+        transactions = Transactions.new(java, links, aspects, requested)
+        assert Transactions.writing(transactions, hd(methods)) == [key.(1)]
+        assert Transactions.of(transactions, List.last(methods)) == [:writes]
+        assert Transactions.new(java, links, aspects).writing == MapSet.new()
+      end)
+    end
+
+    assert calls.(400) / calls.(200) < 2.5
+  end
+
   defp element(type, key, parent, attributes) do
     %Element{
       id: key,

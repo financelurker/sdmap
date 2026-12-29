@@ -30,6 +30,17 @@ defmodule SdmapSpring.Unsaved do
   method detaches entities (`detach`, `clear`, `evict`), or if it always ends
   with an exception (a rollback), the write has `runs: possible`.
 
+  In an HTTP request, Spring Boot keeps the loaded entities until its end
+  (`spring.jpa.open-in-view`, on by default). So the next transaction that
+  writes stores the change as well, whatever it was begun for:
+
+      Order order = orders.findById(id).orElseThrow();
+      order.setStatus(PAID);
+      tickets.save(new Ticket());
+
+  Where the method that changes the entity makes such a call behind it, the write
+  has `runs: possible`. One that only a caller makes later is not looked at.
+
   A change of an entity that is then given to `save`, `merge`, `remove`
   and the like on every way is part of the write of that call. Not looked at:
   whether the new value differs from the old one, and entities in fields of
@@ -73,9 +84,15 @@ defmodule SdmapSpring.Unsaved do
 
       changes = for c <- found, is_map_key(java.classes, owner(c.method.key)), do: c
 
+      later =
+        for {id, method} <- Map.new(changes, &{&1.method.id, &1.method}),
+            into: %{},
+            do: {id, before_writing(method, transactions, java)}
+
       writes =
         for change <- changes,
-            runs = runs(Transactions.of(transactions, change.method), change),
+            states = Transactions.of(transactions, change.method),
+            runs = runs(states, change, change.node in later[change.method.id]),
             runs != :never,
             table <- change.meaning.tables,
             do: {"writes", change.method, table, attributes(change, runs, lifecycles)}
@@ -256,9 +273,32 @@ defmodule SdmapSpring.Unsaved do
 
   ## Whether a change is stored
 
-  defp runs(states, change) do
+  # The nodes of a method from which a way leads to a call that begins a
+  # transaction that writes, in a request outside of one.
+  defp before_writing(method, transactions, java) do
+    keys = for id <- Transactions.writing(transactions, method), do: java.by_id[id].key
+    %{"nodes" => nodes, "edges" => edges} = flow = method.attributes["control_flow"]
+
+    case for {%{"method" => key}, i} <- Enum.with_index(nodes), key in keys, do: i do
+      [] ->
+        []
+
+      calls ->
+        caught =
+          for r <- flow["regions"], i <- r["nodes"], do: %{"from" => i, "to" => r["handler"]}
+
+        back =
+          for %{"from" => from, "to" => to} <- edges ++ caught, do: %{"from" => to, "to" => from}
+
+        edges = for(i <- calls, do: %{"from" => 0, "to" => i}) ++ back
+        others = ControlFlow.unreached(%{flow | "edges" => edges, "regions" => []})
+        for i <- 0..(length(nodes) - 1), i not in others, into: MapSet.new(), do: i
+    end
+  end
+
+  defp runs(states, change, later?) do
     cond do
-      :writes not in states -> :never
+      :writes not in states -> if later?, do: :possible, else: :never
       states == [:writes] and change.sure and stores?(change.method) -> :always
       true -> :possible
     end
