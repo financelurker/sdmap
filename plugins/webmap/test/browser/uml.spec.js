@@ -62,14 +62,15 @@ async function open(page, name) {
   return errors;
 }
 
-// Waits until the camera rests, no diagram is loading and no redraw is
-// due. It asks uml.js rather than sleeping for its redraw delay (IDLE_MS):
+// Waits until the camera rests, no diagram is loading, also of another map,
+// and no redraw is due. It asks uml.js rather than sleeping for its redraw
+// delay (IDLE_MS):
 // under load, Firefox fires that timer late, and a fixed sleep then read
 // the picture before the last redraw.
 async function settle(page) {
   await page.waitForFunction(() => {
     const s = SDMAP_UML.stats();
-    return !s.flying && s.loading === 0 && !s.activities && !s.redraw;
+    return !s.flying && s.loading === 0 && !s.activities && !s.foreign && !s.redraw;
   }, null, { timeout: 60000 });
 }
 
