@@ -36,7 +36,7 @@ defmodule SdmapCli.Query.Impact do
   """
 
   alias SdmapCli.Query
-  alias SdmapCore.Query.Flow
+  alias SdmapCore.Query.{Aspects, Flow}
   alias SdmapLifecycle.Report
   alias SdmapReach.Concurrent
   alias SdmapSdk.Element
@@ -466,17 +466,31 @@ defmodule SdmapCli.Query.Impact do
 
   ## Downstream
 
+  @flags %{
+    possible: false,
+    unknown: false,
+    around: false,
+    among: nil,
+    beside: nil,
+    callee: false
+  }
+
   # The items with calls replaced by what happens in them, each with the
   # notes of the calls it came through.
   defp flatten(items, flags) do
     Enum.flat_map(items, fn
       %{kind: :call} = c ->
         # What code intercepts runs as surely as the call that code is at.
-        around = if Map.get(c, :inside, false), do: flags.around, else: flags.possible
+        {around, beside} =
+          if Map.get(c, :inside, false),
+            do: {flags.around, flags.beside},
+            else: {flags.possible, flags.among}
 
         flatten(c.items, %{
           possible: around or c.possible,
           around: around,
+          among: Aspects.among(c.link) || beside,
+          beside: beside,
           unknown: flags.unknown or Map.get(c, :unknown, false),
           callee: true
         })
@@ -505,7 +519,7 @@ defmodule SdmapCli.Query.Impact do
   end
 
   defp item_lines(%{kind: :handler} = h, _flags, prefix, _more?, st) do
-    flat = flatten(h.items, %{possible: h.possible, unknown: false, around: false, callee: false})
+    flat = flatten(h.items, %{@flags | possible: h.possible})
     {inner, st} = tree(flat, prefix <> "   ", false, st)
     {["#{prefix}#{h.link.type} #{st.label.(h.element)}#{possible_note(h.possible)}" | inner], st}
   end
@@ -546,7 +560,7 @@ defmodule SdmapCli.Query.Impact do
       {head, below} = if i == last, do: {"└─ ", "   "}, else: {"├─ ", "│  "}
 
       flat =
-        flatten(h.items, %{possible: h.possible, unknown: false, around: false, callee: false})
+        flatten(h.items, %{@flags | possible: h.possible})
 
       {inner, st} = tree(flat, prefix <> below, false, st)
       line = "#{prefix}#{head}#{h.link.type} #{st.label.(h.element)}#{possible_note(h.possible)}"
@@ -591,13 +605,17 @@ defmodule SdmapCli.Query.Impact do
         "via #{st.label.(e.via)}",
         if(open?(e), do: "(asynchronous)"),
         if(flags.possible or e.possible, do: "(possible)"),
-        if(flags.unknown or Map.get(e, :unknown, false), do: "(condition unknown)")
+        if(flags.unknown or Map.get(e, :unknown, false), do: "(condition unknown)"),
+        among_note(flags.among || Map.get(e, :among))
       ]
       |> Enum.reject(&is_nil/1)
       |> Enum.map(&paint(st, :dim, &1))
 
     Enum.join([effect_text(e, st) | notes], "\t")
   end
+
+  defp among_note(nil), do: nil
+  defp among_note(among), do: "(#{Aspects.among_text(among)})"
 
   # A request that the method does not wait for: what follows may run before.
   defp open?(%{link: link, via: via}) do
@@ -622,13 +640,13 @@ defmodule SdmapCli.Query.Impact do
   end
 
   defp path_item(%{kind: :effect} = e, prefix, st),
-    do: {[prefix <> effect_line(e, %{possible: false, unknown: false}, st)], st}
+    do: {[prefix <> effect_line(e, @flags, st)], st}
 
   defp path_item(%{kind: :target, item: nil, element: e}, prefix, st),
     do: {["#{prefix}#{name(e, st)}\t#{target_mark(st)}"], st}
 
   defp path_item(%{kind: :target, item: %{kind: :effect} = e}, prefix, st) do
-    line = effect_line(e, %{possible: false, unknown: false}, st)
+    line = effect_line(e, @flags, st)
     {["#{prefix}#{line}\t#{target_mark(st)}"], st}
   end
 
@@ -636,7 +654,7 @@ defmodule SdmapCli.Query.Impact do
     do: {["#{prefix}#{name(e, st)}\t#{target_mark(st)}"], st}
 
   defp path_item(%{kind: :crossing} = c, prefix, st) do
-    line = prefix <> effect_line(c.effect, %{possible: false, unknown: false}, st)
+    line = prefix <> effect_line(c.effect, @flags, st)
 
     {rest, st} =
       Enum.flat_map_reduce(c.paths, st, fn p, st ->
@@ -691,7 +709,7 @@ defmodule SdmapCli.Query.Impact do
     do:
       item_lines(
         d,
-        %{possible: Map.get(d, :possible, false), unknown: false, around: false, callee: true},
+        %{@flags | possible: Map.get(d, :possible, false), callee: true},
         prefix,
         true,
         st
@@ -701,7 +719,7 @@ defmodule SdmapCli.Query.Impact do
     do:
       item_lines(
         item,
-        %{possible: false, unknown: false, around: false, callee: true},
+        %{@flags | callee: true},
         prefix,
         true,
         st
@@ -734,7 +752,7 @@ defmodule SdmapCli.Query.Impact do
   defp exit_summary(branch, st) do
     effects =
       branch.items
-      |> flatten(%{possible: false, unknown: false, around: false, callee: false})
+      |> flatten(@flags)
       |> Enum.flat_map(fn
         {%{kind: :effect} = e, _} -> [effect_text(e, st)]
         _ -> []
@@ -1008,6 +1026,9 @@ defmodule SdmapCli.Query.Impact do
 
   defp items_json(items, st), do: Enum.map_reduce(items, st, &item_json/2)
 
+  defp among_json(json, nil), do: json
+  defp among_json(json, among), do: Map.put(json, "among", among)
+
   defp item_json(%{kind: :effect} = e, st) do
     {receivers, st} = items_json(e.receivers, st)
 
@@ -1020,7 +1041,8 @@ defmodule SdmapCli.Query.Impact do
        "later" => if(open?(e), do: "asynchronous"),
        "receivers" => receivers,
        "unknown" => Map.get(e, :unknown, false)
-     }, st}
+     }
+     |> among_json(Map.get(e, :among)), st}
   end
 
   defp item_json(%{kind: kind} = c, st) when kind in [:call, :handler] do
@@ -1033,7 +1055,8 @@ defmodule SdmapCli.Query.Impact do
        "possible" => c.possible,
        "unknown" => Map.get(c, :unknown, false),
        "items" => items
-     }, st}
+     }
+     |> among_json(Aspects.among(c.link)), st}
   end
 
   defp item_json(%{kind: :start} = s, st) do

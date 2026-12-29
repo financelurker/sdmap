@@ -225,7 +225,8 @@ defmodule SdmapSpring.WebAspectsTest do
              (@w <> "api.OrderController") => %{
                "phase" => "after_returning",
                "binding" => "registration",
-               "heuristic" => true
+               "heuristic" => true,
+               "order" => -1
              }
            }
   end
@@ -324,6 +325,119 @@ defmodule SdmapSpring.WebAspectsTest do
 
       assert before(analyzed, "ArgumentController", "binder") ==
                Map.new(~w(user account tenant current zone), &{"##{&1}", true})
+    end
+  end
+
+  describe "the order of what runs next to a handler method" do
+    # The orders at a handler method and its controller, by class and method.
+    defp orders({c, n}, handler) do
+      for l <- c.links,
+          l.type == "intercepts" and l.attributes["stage"] == "handling",
+          n[l.to] == @controller or String.starts_with?(n[l.to], "#{@controller}##{handler}("),
+          l.attributes["phase"] != "after_throwing",
+          into: %{} do
+        [name | _] = n[l.from] |> String.split(".") |> List.last() |> String.split("(")
+        {name, l.attributes["order"]}
+      end
+    end
+
+    defp changed(key, attributes) do
+      for e <- web_aspects_app_elements() do
+        if String.starts_with?(e.key, "#{@controller}##{key}("),
+          do: %{e | attributes: Map.merge(e.attributes, attributes)},
+          else: e
+      end
+    end
+
+    # A controller advice with the order that runs before and after a body is
+    # read, and with what the handler method returned.
+    defp body_advice(name, order) do
+      annotated = &for {type, values} <- &1, do: %{"type" => type, "values" => values}
+      mvc = "org.springframework.web.servlet.mvc.method.annotation."
+      class = Enum.find(web_aspects_app_elements(), &(&1.key == @controller))
+
+      advice = %{
+        class
+        | id: name,
+          key: "x." <> name,
+          name: name,
+          attributes: %{
+            "kind" => "class",
+            "interfaces" => [mvc <> "RequestBodyAdvice", mvc <> "ResponseBodyAdvice"],
+            "annotations" =>
+              annotated.([
+                {"org.springframework.web.bind.annotation.ControllerAdvice", %{}}
+                | if(order,
+                    do: [{"org.springframework.core.annotation.Order", %{"value" => order}}],
+                    else: []
+                  )
+              ])
+          }
+      }
+
+      methods =
+        for {method, annotations} <- [
+              {"beforeBodyRead", []},
+              {"afterBodyRead", []},
+              {"beforeBodyWrite", []},
+              {"model", [{"org.springframework.web.bind.annotation.ModelAttribute", %{}}]},
+              {"binder", [{"org.springframework.web.bind.annotation.InitBinder", %{}}]}
+            ] do
+          %{
+            advice
+            | id: "#{name}##{method}",
+              type: "function",
+              key: "x.#{name}##{method}()V",
+              name: method <> "()",
+              parent: name,
+              attributes: %{"annotations" => annotated.(annotations)}
+          }
+        end
+
+      [advice | methods]
+    end
+
+    test "resolvers run in the order of the parameters" do
+      assert %{"AccountResolver#resolveArgument" => 1, "PageResolver#resolveArgument" => 3} =
+               orders(analyze(), "account")
+
+      swapped = changed("account", %{"parameters" => [@a <> "Page", @a <> "Account"]})
+
+      assert %{"AccountResolver#resolveArgument" => 3, "PageResolver#resolveArgument" => 1} =
+               orders(analyze(swapped), "account")
+    end
+
+    test "for one parameter, a binder runs before the converter" do
+      assert %{"ArgumentController#binder" => 1, "ZoneConverter#convert" => 2} =
+               orders(analyze(), "zone")
+    end
+
+    test "advice runs by its order, then the controller; what returns, the other way round" do
+      body = %{"type" => "org.springframework.web.bind.annotation.RequestBody", "values" => %{}}
+
+      analyzed =
+        "none"
+        |> changed(%{"parameters" => ["java.lang.String"], "parameter_annotations" => [[body]]})
+        |> Enum.concat(body_advice("Late", nil) ++ body_advice("Early", 5))
+        |> analyze()
+
+      assert orders(analyzed, "none") == %{
+               "Early#model" => -3,
+               "Late#model" => -2,
+               "ArgumentController#defaults" => -1,
+               "Early#beforeBodyRead" => 1,
+               "Late#beforeBodyRead" => 2,
+               "Early#afterBodyRead" => 3,
+               "Late#afterBodyRead" => 4,
+               "Early#binder" => 5,
+               "Late#binder" => 6,
+               "ArgumentController#binder" => 7,
+               "Early#beforeBodyWrite" => -1,
+               "Late#beforeBodyWrite" => -2
+             }
+
+      # Without a body, no advice for one runs.
+      refute is_map_key(orders(analyzed, "user"), "Early#beforeBodyRead")
     end
   end
 

@@ -29,6 +29,10 @@ defmodule SdmapSpring.Arguments do
   A resolver whose class is not known gives the warning
   `unresolved_interceptor`.
 
+  Spring gets one argument after the other, so what runs has a place: that
+  of the first parameter it runs for, and for one parameter first the
+  resolvers in the order of their configuration, then the converter.
+
   Resolvers and converters are looked up by the types and annotations of
   each parameter, so the work grows with the parameters. Only a resolver
   that asks for anything else is looked at for each of them, and gets up to
@@ -67,18 +71,45 @@ defmodule SdmapSpring.Arguments do
                   java.util.Iterable java.lang.Iterable java.util.ArrayList java.util.LinkedList
                   java.util.HashSet java.util.LinkedHashSet java.util.TreeSet)
 
+  @web "org.springframework.web.bind.annotation."
+  @body [@web <> "RequestBody", @web <> "RequestPart"]
+  @entities ~w(org.springframework.http.HttpEntity org.springframework.http.RequestEntity)
+
   @typedoc """
-  Code that runs before a handler method for one of its parameters:
-  the method that runs, the handler method, and whether it only may run.
+  When code runs while Spring gets the arguments of a handler method: the
+  parameter, from 0, what happens for it, in the order of `at/2`, and the
+  place among others there.
   """
-  @type run :: {Element.t(), Element.t(), boolean()}
+  @type place :: {non_neg_integer(), 0..5, non_neg_integer()}
+
+  @typedoc """
+  Code that runs before a handler method for one of its parameters: the
+  method that runs, the handler method, whether it only may run, and when.
+  """
+  @type run :: {Element.t(), Element.t(), boolean(), place()}
+
+  @typedoc """
+  The first parameters of a handler method that Spring reads from the body of
+  the request (`body`) and that it sets up a binder for (`bound`), or nil.
+  """
+  @type first :: %{body: non_neg_integer() | nil, bound: non_neg_integer() | nil}
+
+  @doc "The place of what happens for the parameter `i`; `n` counts within it."
+  @spec at(non_neg_integer(), :resolve | :read | :binder | :convert | :validate) :: place()
+  def at(i, what, n \\ 0)
+  def at(i, :resolve, n), do: {i, 0, n}
+  def at(i, :read, n), do: {i, 1, n}
+  def at(i, :binder, n), do: {i, 2, n}
+  def at(i, :convert, n), do: {i, 3, n}
+  def at(i, :validate, n), do: {i, 4, n}
 
   @doc """
-  What runs for the parameters of the `handlers`, sorted, and the warnings.
-  `read` gives the bytes of a class.
+  What runs for the parameters of the `handlers`, sorted, the first
+  parameters of each handler by its id, and the warnings. `read` gives the
+  bytes of a class.
   """
   @spec runs(Java.t(), [Element.t()], [Element.t()], WebAspects.reader()) ::
-          {[run()], [Diagnostic.t()]}
+          {[run()], %{String.t() => first()}, [Diagnostic.t()]}
   def runs(java, classes, handlers, read) do
     {resolvers, warnings} = resolvers(java, classes, read)
     converters = converters(java, classes)
@@ -88,19 +119,58 @@ defmodule SdmapSpring.Arguments do
         acc -> Map.update(acc, key, [r], &[r | &1])
       end
 
+    # What runs for a parameter, and what Spring does for it.
+    parameter = fn {{annotations, type, generic}, i} ->
+      converting = for m <- converters[item(type, generic)] || [], do: {m, true, at(i, :convert)}
+      resolving = resolving(java, index, annotations, type, i)
+      {resolving ++ converting, kinds(java, annotations, type, generic, resolving)}
+    end
+
+    found =
+      for h <- handlers,
+          do: {h, java |> parameters(h) |> Enum.with_index() |> Enum.map(parameter)}
+
     runs =
-      for handler <- handlers,
-          {annotations, type, generic} <- parameters(java, handler),
-          {method, heuristic} <-
-            resolving(java, index, annotations, type) ++
-              for(m <- converters[item(type, generic)] || [], do: {m, true}),
+      for {handler, parameters} <- found,
+          {runs, _kinds} <- parameters,
+          {method, heuristic, place} <- runs,
           reduce: %{} do
-        acc -> Map.update(acc, {method, handler}, heuristic, &(&1 and heuristic))
+        # The parameters come in their order, so the first place stays.
+        acc ->
+          Map.update(acc, {method, handler}, {heuristic, place}, fn {h, p} ->
+            {h and heuristic, p}
+          end)
       end
 
+    first =
+      Map.new(found, fn {handler, parameters} ->
+        {handler.id, %{body: first(parameters, :body), bound: first(parameters, :bound)}}
+      end)
+
     {runs
-     |> Enum.map(fn {{method, handler}, heuristic} -> {method, handler, heuristic} end)
-     |> Enum.sort_by(fn {method, handler, _} -> {method.key, handler.key} end), warnings}
+     |> Enum.map(fn {{method, handler}, {heuristic, place}} ->
+       {method, handler, heuristic, place}
+     end)
+     |> Enum.sort_by(fn {method, handler, _, _} -> {method.key, handler.key} end), first,
+     warnings}
+  end
+
+  defp first(parameters, kind),
+    do: Enum.find_index(parameters, fn {_runs, kinds} -> kind in kinds end)
+
+  # Whether Spring reads a parameter from the body and whether it sets up a
+  # binder for it. It does neither where a resolver of the application surely
+  # gives it.
+  defp kinds(java, annotations, type, generic, resolving) do
+    body? = Enum.any?(@body, &Java.has?(java, annotations, &1))
+
+    cond do
+      Enum.any?(resolving, &(not elem(&1, 1))) -> []
+      body? -> [:body, :bound]
+      type in @entities -> [:body]
+      bound?(java, annotations, []) or not resolved?(java, item(type, generic)) -> [:bound]
+      true -> []
+    end
   end
 
   # The parameters of a handler method, with the annotations that they have
@@ -121,9 +191,9 @@ defmodule SdmapSpring.Arguments do
   ## Argument resolvers
 
   # The resolvers that may resolve a parameter, up to the first that does.
-  defp resolving(_java, index, _annotations, _type) when index == %{}, do: []
+  defp resolving(_java, index, _annotations, _type, _i) when index == %{}, do: []
 
-  defp resolving(java, index, annotations, type) do
+  defp resolving(java, index, annotations, type, i) do
     case for key <- keys_of(java, annotations, type), r <- index[key] || [], do: {r, key} do
       [] ->
         []
@@ -138,7 +208,7 @@ defmodule SdmapSpring.Arguments do
         |> Enum.map(fn {r, key} -> {r, resolved? or r.conditional or not sure?(r, key)} end)
         |> Enum.sort_by(fn {r, heuristic} -> {r.place, heuristic} end)
         |> Enum.uniq_by(fn {r, _} -> r.place end)
-        |> up_to_first()
+        |> up_to_first(i)
     end
   end
 
@@ -179,18 +249,18 @@ defmodule SdmapSpring.Arguments do
 
   # Those of one configuration class are asked in their order. The order of
   # several classes is not known.
-  defp up_to_first([{%{place: {config, _}}, _} | _] = found) do
+  defp up_to_first([{%{place: {config, _}}, _} | _] = found, i) do
     if Enum.all?(found, fn {r, _} -> elem(r.place, 0) == config end) do
       {before, rest} = Enum.split_while(found, &elem(&1, 1))
 
       for {r, heuristic} <- before ++ Enum.take(rest, 1),
-          do: {r.method, heuristic or before != []}
+          do: {r.method, heuristic or before != [], at(i, :resolve, elem(r.place, 1))}
     else
-      for {r, _} <- found, do: {r.method, true}
+      for {r, _} <- found, do: {r.method, true, at(i, :resolve)}
     end
   end
 
-  defp up_to_first([]), do: []
+  defp up_to_first([], _i), do: []
 
   # The resolvers that a configuration adds, in their order, and the
   # warnings for those whose class is not known.

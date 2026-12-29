@@ -1989,8 +1989,8 @@ defmodule SdmapCli.Query do
     Enum.join([e.type, text(e.key), text(name), short(e.id)], "\t")
   end
 
-  # How an intercepts link runs: its stage and phase, and whether the
-  # analyzer could not tell for sure.
+  # How an intercepts link runs: its stage and phase, whether the analyzer
+  # could not tell for sure, and whether nothing tells its order.
   defp intercept_note(%Link{type: "intercepts", attributes: a} = link) do
     phase = a["phase"] || "around"
     only = if phase == "after_throwing", do: ", only on failure", else: ""
@@ -2003,7 +2003,9 @@ defmodule SdmapCli.Query do
         nil -> ""
       end
 
-    ["(#{SdmapSdk.Aspect.Index.stage(link)}, #{phase}#{only}#{sure}#{on})"]
+    among = if among = Aspects.among(link), do: ", " <> Aspects.among_text(among), else: ""
+
+    ["(#{SdmapSdk.Aspect.Index.stage(link)}, #{phase}#{only}#{sure}#{on}#{among})"]
   end
 
   defp intercept_note(_link), do: []

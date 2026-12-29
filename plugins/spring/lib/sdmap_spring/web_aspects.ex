@@ -179,9 +179,10 @@ defmodule SdmapSpring.WebAspects do
 
     {reactive, reactive_warnings} = web_filters(ctx)
     {validation, validation_warnings, objects} = validation_links(ctx)
+    {handling, links} = Enum.split_with(servlet ++ validation, &is_tuple/1)
 
     links =
-      (servlet ++ reactive ++ validation)
+      (links ++ reactive ++ ordered(handling))
       |> Enum.uniq_by(&Link.sort_key/1)
       |> Enum.sort_by(&Link.sort_key/1)
 
@@ -196,9 +197,9 @@ defmodule SdmapSpring.WebAspects do
   defp servlet_links(ctx, war_filters) do
     {filters, filter_warnings} = filter_links(ctx, war_filters)
     {interceptors, interceptor_warnings} = interceptor_links(ctx)
-    {arguments, argument_warnings} = argument_links(ctx)
+    {arguments, first, argument_warnings} = argument_links(ctx)
 
-    {filters ++ interceptors ++ advice_links(ctx) ++ arguments,
+    {filters ++ interceptors ++ advice_links(ctx, first) ++ arguments,
      filter_warnings ++ interceptor_warnings ++ argument_warnings}
   end
 
@@ -685,14 +686,64 @@ defmodule SdmapSpring.WebAspects do
     end
   end
 
+  ## The order of what runs next to a handler method
+
+  # The links whose place among others Spring fixes come as `{when, link}`,
+  # where `when` is one of:
+  #
+  #   * `{:model, place}`: for the model, before any argument,
+  #   * `{:argument, place}`: while it gets the arguments
+  #     (`SdmapSpring.Arguments`), or after all of them,
+  #   * `{:result, place}`: with what the handler method returned.
+  #
+  # `order` counts the different places of each target from the outside in:
+  # those of a controller below 0, those of a handler method from 1 on. Two
+  # with the same place have the same `order`: Spring does not fix which of
+  # them runs first. A place `{:from, place}` is that one or any after it, so
+  # all of these are one.
+  defp ordered(handling) do
+    for {{_to, kind}, same} <-
+          Enum.group_by(handling, fn {{kind, _}, link} -> {link.to, kind} end),
+        same = joined(for {{_, place}, link} <- same, do: {place, link}),
+        places = same |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.sort(),
+        order = places |> Enum.with_index() |> Map.new(),
+        {place, link} <- same do
+      order =
+        case kind do
+          :model -> order[place] - length(places)
+          :argument -> order[place] + 1
+          # The first one to run is the innermost.
+          :result -> -order[place] - 1
+        end
+
+      %{link | attributes: Map.put(link.attributes, "order", order)}
+    end
+  end
+
+  defp joined(same) do
+    case for {{:from, place}, _} <- same, do: place do
+      [] ->
+        same
+
+      open ->
+        from = Enum.min(open)
+
+        Enum.map(same, fn
+          {{:from, _}, link} -> {from, link}
+          {place, link} -> {min(place, from), link}
+        end)
+    end
+  end
+
   ## Arguments of handler methods
 
   defp argument_links(ctx) do
-    {runs, warnings} = Arguments.runs(ctx.java, ctx.classes, handlers(ctx), ctx.read)
+    {runs, first, warnings} = Arguments.runs(ctx.java, ctx.classes, handlers(ctx), ctx.read)
 
-    {for {method, handler, heuristic} <- runs do
-       link(method, handler, "before", "registration", stage: "handling", heuristic: heuristic)
-     end, warnings}
+    {for {method, handler, heuristic, place} <- runs do
+       {{:argument, place},
+        link(method, handler, "before", "registration", stage: "handling", heuristic: heuristic)}
+     end, first, warnings}
   end
 
   # The handler methods of Spring MVC. Those that Spring Data REST serves
@@ -706,7 +757,11 @@ defmodule SdmapSpring.WebAspects do
 
   ## Controller advice
 
-  defp advice_links(ctx) do
+  # Spring asks the advice in its `@Order`, those without one last, then the
+  # controller itself.
+  @last 2_147_483_647
+
+  defp advice_links(ctx, first) do
     java = ctx.java
     controllers = Enum.filter(ctx.classes, &Web.controller?(java, &1))
     bound = bound_handlers(ctx)
@@ -717,16 +772,18 @@ defmodule SdmapSpring.WebAspects do
           a != nil,
           {binding, pattern} = scope_binding(a),
           controller <- Enum.filter(controllers, &in_scope?(java, a, &1)),
-          {from, phase, settings, heuristic} <- advice_methods(java, class),
-          target <- advised(java, from, controller, bound),
-          do:
+          {from, runs, settings, heuristic} <- advice_methods(java, class),
+          order <- [class_order(java, class)],
+          {target, phase, place} <- places(java, runs, controller, {bound, first}, order || @last),
+          link =
             link(from, target, phase, binding,
               stage: "handling",
               pattern: pattern,
-              order: class_order(java, class),
+              order: order,
               heuristic: heuristic or class.key in java.conditional,
               settings: settings
-            )
+            ),
+          do: if(place, do: {place, link}, else: link)
 
     local =
       for controller <- controllers,
@@ -742,25 +799,43 @@ defmodule SdmapSpring.WebAspects do
     own =
       for controller <- controllers,
           class <- Java.super_classes(java, controller),
-          {m, phase, settings, heuristic} <- preparing(java, class),
-          target <- advised(java, m, controller, bound),
+          {m, runs, settings, heuristic} <- preparing(java, class),
+          {target, phase, place} <-
+            places(java, runs, controller, {bound, first}, @last + 1),
           do:
-            link(m, target, phase, "annotation",
-              stage: "handling",
-              heuristic: heuristic,
-              settings: settings
-            )
+            {place,
+             link(m, target, phase, "annotation",
+               stage: "handling",
+               heuristic: heuristic,
+               settings: settings
+             )}
 
     advised ++ local ++ own
   end
 
-  # What an advice runs round: the controller, or for `@InitBinder` its
-  # handler methods with something to bind.
-  defp advised(java, method, controller, bound) do
-    if Java.has?(java, Java.annotations(method), @init_binder),
-      do: java |> Java.super_classes(controller) |> Enum.flat_map(&(bound[&1.key] || [])),
-      else: [controller]
+  # What a method of an advice or a controller runs round, with its phase and
+  # its place there (`ordered/1`): the controller, or, for a binder or a
+  # body, its handler methods with something to bind or to read.
+  defp places(_java, :error, controller, _handlers, _order),
+    do: [{controller, "after_throwing", nil}]
+
+  defp places(_java, :result, controller, _handlers, order),
+    do: [{controller, "after_returning", {:result, order}}]
+
+  defp places(_java, :model, controller, _handlers, order),
+    do: [{controller, "before", {:model, order}}]
+
+  defp places(java, runs, controller, {bound, first}, order) do
+    for class <- Java.super_classes(java, controller),
+        handler <- bound[class.key] || [],
+        i = parameter(runs, first[handler.id]),
+        do: {handler, "before", {:argument, Arguments.at(i, runs, order)}}
   end
+
+  # Where Spring itself binds none, a resolver may still ask for a binder: from
+  # the first parameter on.
+  defp parameter(:binder, first), do: first.bound || 0
+  defp parameter(_reads, first), do: first.body
 
   # The handler methods with parameters, by the key of their class.
   defp bound_handlers(ctx) do
@@ -773,10 +848,13 @@ defmodule SdmapSpring.WebAspects do
   # give its model something, and those that set up a binder.
   defp preparing(java, class) do
     for m <- Java.methods(java, class),
-        {annotation, heuristic} <- [{@model_attribute, false}, {@init_binder, true}],
+        {annotation, runs, heuristic} <- [
+          {@model_attribute, :model, false},
+          {@init_binder, :binder, true}
+        ],
         Java.has?(java, Java.annotations(m), annotation),
         not Web.mapped?(java, m),
-        do: {m, "before", nil, heuristic}
+        do: {m, runs, nil, heuristic}
   end
 
   defp advice_methods(java, class) do
@@ -784,20 +862,21 @@ defmodule SdmapSpring.WebAspects do
       for m <- Java.methods(java, class),
           settings = exception_handler(java, m),
           settings != nil,
-          do: {m, "after_throwing", settings, false}
+          do: {m, :error, settings, false}
 
     types = supertypes(java, class)
 
     bodies =
-      for {interface, names, phase} <- [
-            {@response_body_advice, ["beforeBodyWrite"], "after_returning"},
-            {@request_body_advice, ["beforeBodyRead", "afterBodyRead"], "before"}
+      for {interface, name, runs} <- [
+            {@response_body_advice, "beforeBodyWrite", :result},
+            {@request_body_advice, "beforeBodyRead", :resolve},
+            {@request_body_advice, "afterBodyRead", :read}
           ],
           interface in types,
           m <- Java.methods(java, class),
-          Java.method_name(m) in names,
+          Java.method_name(m) == name,
           has_code?(m),
-          do: {m, phase, nil, true}
+          do: {m, runs, nil, true}
 
     handlers ++ bodies ++ preparing(java, class)
   end
@@ -892,24 +971,31 @@ defmodule SdmapSpring.WebAspects do
   defp validation_links(%{java: java} = ctx) do
     handlers = handlers(ctx)
     version = Aspects.spring_version(java)
-    found = for h <- handlers, {check, how} <- checks(java, h, version), do: {check, h, how}
+
+    found =
+      for h <- handlers,
+          {check, how, place} <- checks(java, h, version),
+          do: {check, h, how, place}
 
     case validator(java) do
       :none ->
         {[],
-         for {_check, handler, _how} <- found, class = Java.owner(java, handler), uniq: true do
+         for {_check, handler, _how, _place} <- found,
+             class = Java.owner(java, handler),
+             uniq: true do
            text = "its constraints have no effect: Hibernate Validator is not bundled"
            warning(:aspect_not_enabled, "#{class.key}: #{text}", java, class)
          end, []}
 
       known ->
-        {for {check, handler, {phase, sure?, proceeds}} <- found do
-           link(checking(java, check), handler, phase, "annotation",
-             stage: "handling",
-             heuristic: known == :possible or not sure?,
-             proceeds: proceeds
-           )
-         end, [], for({{:object, _, _} = o, _, _} <- found, uniq: true, do: o)}
+        {for {check, handler, {phase, sure?, proceeds}, place} <- found do
+           {{:argument, place},
+            link(checking(java, check), handler, phase, "annotation",
+              stage: "handling",
+              heuristic: known == :possible or not sure?,
+              proceeds: proceeds
+            )}
+         end, [], for({{:object, _, _} = o, _, _, _} <- found, uniq: true, do: o)}
     end
   end
 
@@ -933,13 +1019,16 @@ defmodule SdmapSpring.WebAspects do
   defp checks(java, handler, version) do
     %{before: before, after: returned} = method_checks(java, handler, version)
     known = is_integer(version) and version > 6
+    together = together(java, handler, version)
 
     before =
       for {check, sure?} <- before,
           into: %{},
           do: {check, before(java, check, sure? and known)}
 
-    before = Map.merge(before, object_checks(java, handler))
+    objects = object_checks(java, handler)
+    before = Map.merge(before, Map.new(objects, fn {check, {own, _i}} -> {check, own} end))
+    all = {length(handler.attributes["parameters"] || []), 0, 0}
 
     returned
     |> Enum.reduce(before, fn {check, sure?}, found ->
@@ -947,6 +1036,13 @@ defmodule SdmapSpring.WebAspects do
       Map.update(found, check, own, fn {_, first?, _} -> {"around", first?, nil} end)
     end)
     |> Enum.sort()
+    |> Enum.map(fn {check, how} ->
+      case objects[check] do
+        {_own, i} when together == :never -> {check, how, Arguments.at(i, :validate)}
+        {_own, i} when together == :possible -> {check, how, {:from, Arguments.at(i, :validate)}}
+        _ -> {check, how, all}
+      end
+    end)
   end
 
   defp before(java, check, sure?),
@@ -962,7 +1058,7 @@ defmodule SdmapSpring.WebAspects do
       found ->
         errors? = Enum.at(m.attributes["parameters"], i + 1) in @errors
         own = if errors?, do: {"before", sure?, nil}, else: before(java, check, sure?)
-        Map.update(found, check, own, &max(&1, own))
+        Map.update(found, check, {own, i}, fn {other, j} -> {max(other, own), min(i, j)} end)
     end
   end
 
@@ -980,16 +1076,38 @@ defmodule SdmapSpring.WebAspects do
   # Spring validates the values of a handler method itself from 6.1 on, if
   # one has a constraint and the controller no `@Validated`.
   defp method_checks(java, handler, version) do
-    on? =
-      (version == nil or version >= 6) and
-        java
-        |> Java.owner(handler)
-        |> Java.annotations()
-        |> then(&Java.find(java, &1, @validated)) == []
-
-    if on?,
+    if checks_methods?(java, handler, version),
       do: Constraints.of_method(java.constraints, handler, []),
       else: %{before: [], after: []}
+  end
+
+  defp checks_methods?(java, handler, version) do
+    (version == nil or version >= 6) and
+      java
+      |> Java.owner(handler)
+      |> Java.annotations()
+      |> then(&Java.find(java, &1, @validated)) == []
+  end
+
+  # Whether Spring checks the objects of a handler method together with its
+  # other values, after it got all arguments, instead of each with its
+  # argument: `:possible` where only the minor version tells.
+  defp together(java, handler, version) do
+    checked? =
+      checks_methods?(java, handler, version) and
+        Enum.any?(Constraints.declarations(java, handler), fn m ->
+          Enum.any?(Constraints.parameters(m), fn {annotations, type, _generic} ->
+            Enum.any?(annotations, &Constraints.constraint?(java, &1)) or
+              (Constraints.valid?(annotations) and
+                 (type in ["java.util.List", "java.util.Map"] or String.ends_with?(type, "[]")))
+          end)
+        end)
+
+    cond do
+      not checked? -> :never
+      version == nil or version == 6 -> :possible
+      true -> :surely
+    end
   end
 
   ## WebFlux

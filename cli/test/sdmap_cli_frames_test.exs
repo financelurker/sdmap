@@ -47,7 +47,8 @@ defmodule SdmapCliFramesTest.Analyzer do
   # Finder on the bean Pets, which runs the code of PetsCode, a bean too.
   # Shop.close() and Shop.check() call Vault.shut() and Vault.lock(), then
   # Vault.leave(). Audit.deny(), which always throws, intercepts shut(), and
-  # maybe lock().
+  # maybe lock(). Shop.open() calls Vault.turn(), before which Fixed.mark(),
+  # which writes pets, and Daily.note() run.
   @impl true
   def analyze(_input) do
     artifact = Element.new("artifact", "app", "shop", name: "shop")
@@ -84,6 +85,11 @@ defmodule SdmapCliFramesTest.Analyzer do
       for {n, m} <- [{"close", shut}, {"check", lock}],
           do: method(shop, n, flow([plain(m), plain(leave)]))
 
+    turn = method(vault, "turn", flow([]))
+    open = method(shop, "open", flow([plain(turn)]))
+    mark = method(fixed, "mark", flow([]))
+    note = method(daily, "note", flow([]))
+
     deny = method(audit, "deny", flow([%{"kind" => "throw"}], 0))
 
     table =
@@ -97,7 +103,8 @@ defmodule SdmapCliFramesTest.Analyzer do
     {:ok,
      %Contribution{
        elements:
-         [artifact, of, save, log, run, find, in_code, adopt, table, shut, lock, leave, deny] ++
+         [turn, open, mark, note] ++
+           [artifact, of, save, log, run, find, in_code, adopt, table, shut, lock, leave, deny] ++
            callers ++
            methods ++ classes ++ beans,
        links: [
@@ -106,6 +113,10 @@ defmodule SdmapCliFramesTest.Analyzer do
          Link.new("calls", check.id, lock.id, %{"order" => 0}),
          Link.new("calls", check.id, leave.id, %{"order" => 1}),
          Link.new("writes", leave.id, table.id),
+         Link.new("calls", open.id, turn.id, %{"order" => 0}),
+         Link.new("writes", mark.id, table.id),
+         Aspect.intercepts(mark.id, turn.id, phase: "before", mechanism: "weaving"),
+         Aspect.intercepts(note.id, turn.id, phase: "before", mechanism: "weaving"),
          Aspect.intercepts(deny.id, shut.id,
            phase: "before",
            mechanism: "weaving",
@@ -253,5 +264,26 @@ defmodule SdmapCliFramesTest do
 
     activities = Path.wildcard(Path.join(dir, "webmap/uml/c/*.js"))
     assert Enum.any?(activities, &(File.read!(&1) =~ "(possible)"))
+  end
+
+  @tag :tmp_dir
+  test "code whose order nothing tells says so in every output", %{path: path, tmp_dir: dir} do
+    unknown = "order not known among 2"
+
+    ask = fn arguments ->
+      {:ok, query} = SdmapCli.Query.check([config: path, view: "code"], arguments)
+      {0, answer, _} = SdmapCli.Query.execute(query, SdmapCli.Query.direct(@plugins))
+      IO.iodata_to_binary(answer)
+    end
+
+    count = fn text -> text |> String.split(unknown) |> length() |> Kernel.-(1) end
+
+    assert Enum.count(sequence(path, "p.Shop#open()"), &(&1 =~ unknown)) == 2
+    assert count.(ask.(["aspects", "p.Vault#turn()"])) == 2
+    assert count.(ask.(["chain", "p.Shop#open()"])) == 2
+    assert ask.(["path", "p.Shop#open()", "dataset:sql pets"]) =~ "(#{unknown})"
+
+    activities = Path.wildcard(Path.join(dir, "webmap/uml/c/*.js"))
+    assert Enum.any?(activities, &(File.read!(&1) =~ unknown))
   end
 end

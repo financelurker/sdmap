@@ -590,7 +590,9 @@ defmodule SdmapCore.Query do
   defp intercepting(places, index, access, seen) do
     found =
       for place <- places,
-          l <- SdmapSdk.Aspect.Index.resolve(access, place.id) ++ at_steps(access, place),
+          l <-
+            placed(SdmapSdk.Aspect.Index.resolve(access, place.id), access) ++
+              at_steps(access, place),
           do: %{place: place, link: l, code: Index.element(index, l.from)}
 
     seen = Enum.reduce(places, seen, &MapSet.put(&2, &1.id))
@@ -610,8 +612,14 @@ defmodule SdmapCore.Query do
     access
     |> SdmapSdk.Aspect.Index.at_steps(place.id)
     |> Enum.sort()
-    |> Enum.flat_map(&elem(&1, 1))
+    |> Enum.flat_map(fn {_node, links} -> placed(links, access) end)
     |> Enum.uniq()
+  end
+
+  # The links at one place, each with how it stands to the others there.
+  defp placed(links, access) do
+    known = Aspects.known(links, access)
+    Enum.map(links, &known[&1])
   end
 
   # For a class, the class itself comes first: callbacks stand for its

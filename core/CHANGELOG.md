@@ -48,6 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `query chain` and the diagrams no longer say that only intercepting code
   decides whether a call runs: a lambda may also not run because the called
   code has nothing to run it for (`if intercepting or called code lets it run`).
+- A chain, a path and `aspects` say of code that intercepts a place that its
+  order is not known, or that only one of several runs
+  (`SdmapCore.Query.Aspects.among/1`). Before, they showed it in the order of the
+  element ids, as if that were known.
 - Queries say of a possible `requests`, `publishes` or `reads_resource` that
   intercepting or called code lets it run, as they do of a read or write.
 - `impact` and `chain` say of what a call does with only one of its texts

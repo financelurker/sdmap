@@ -164,6 +164,15 @@ defmodule SdmapJavaFlow.Constraints do
     Enum.zip([a["parameter_annotations"] || [], types, a["generic_parameters"] || types])
   end
 
+  @doc "Whether an annotation is a constraint: one of the standard or one that says so itself."
+  @spec constraint?(Classes.t(), map()) :: boolean()
+  def constraint?(java, %{"type" => type}) do
+    own = java.types[type]
+
+    type =~ ~r/\A(jakarta|javax)\.validation\.constraints\./ or
+      (own != nil and Enum.any?(Classes.annotations(own), &(&1["type"] in @constraint)))
+  end
+
   @doc """
   The objects of the declared `type` (`generic`: with its type arguments, or
   nil) that are validated, as with `@Valid`, with those of the elements of a

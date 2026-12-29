@@ -95,6 +95,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   round the call or at the step.
 
 ### Changed
+- `query aspects`, `chain` and `path` say `order not known among 2` of code that
+  intercepts a place where nothing tells which runs first, and `one of 3` of the
+  handlers of an error. In JSON, such a link has `among`.
 - `query aspects` names the validation of an object behind `@Valid` as one
   interceptor (`Validation of Order`), then its checks and those of the objects in
   it. Triggers and effects of `impact`, `chain` and `path` stay as they were.
