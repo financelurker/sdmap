@@ -3,6 +3,9 @@
 
 package jakarta.persistence;
 
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaDelete;
+
 /** Placeholder with the real name and method names. */
 public interface EntityManager {
     void persist(Object entity);
@@ -12,4 +15,10 @@ public interface EntityManager {
     void detach(Object entity);
 
     Query createQuery(String qlString);
+
+    Query createQuery(CriteriaDelete<?> deleteQuery);
+
+    Query createNamedQuery(String name);
+
+    CriteriaBuilder getCriteriaBuilder();
 }

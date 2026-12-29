@@ -31,4 +31,8 @@ public class OrderRepositoryBase<T, ID> extends SimpleJpaRepository<T, ID>
     public T require(ID id) {
         return findById(id).orElseThrow();
     }
+
+    public void routine() {
+        em.createStoredProcedureQuery("shop.archive_orders").execute();
+    }
 }

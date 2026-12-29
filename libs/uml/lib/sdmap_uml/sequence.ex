@@ -206,7 +206,7 @@ defmodule SdmapUml.Sequence do
               of: SdmapSdk.Element.t()
             }
           | %{unknown: [call()]}
-          | %{choice: pos_integer() | :some, of: [[call()]]}
+          | %{choice: Choices.of() | :some, of: [[call()]]}
 
   @typedoc """
   Cross-cutting behaviour round a call: its note and whether it goes `round` the
@@ -996,9 +996,10 @@ defmodule SdmapUml.Sequence do
 
   # The calls at places of one method, in the blocks of its control flow.
   defp in_blocks(places, method) do
-    places = chosen(places)
-    nodes = for %{node: i} when is_integer(i) <- places, uniq: true, do: i
     flow = method && method.attributes["control_flow"]
+    links = for %{calls: calls} <- places, call <- calls, do: chooses(call)
+    places = chosen(places, method && Choices.made(method, links))
+    nodes = for %{node: i} when is_integer(i) <- places, uniq: true, do: i
 
     case nodes != [] && Blocks.read(flow, nodes) do
       blocks when is_list(blocks) -> in_blocks(places, blocks, method)
@@ -1009,24 +1010,23 @@ defmodule SdmapUml.Sequence do
 
   # What a call does with some of its texts only, as one step
   # (`SdmapUml.Choices`).
-  defp chosen(places) do
+  defp chosen(places, made) do
     places
     |> Enum.chunk_by(&{&1.node, Enum.any?(&1.calls, fn call -> is_map_key(call, :choices) end)})
     |> Enum.flat_map(fn [%{n: n, node: node} | _] = places ->
       calls = Enum.flat_map(places, & &1.calls)
 
       if Enum.any?(calls, &is_map_key(&1, :choices)) and is_integer(node),
-        do: [%{n: n, node: node, calls: Enum.flat_map(by_choice(calls, node), &choice/1)}],
+        do: [%{n: n, node: node, calls: by_choice(calls, node, made)}],
         else: places
     end)
   end
 
-  defp by_choice(calls, node) do
-    Choices.parts(calls, node, fn
-      %{choices: choices} -> %{"choices" => choices}
-      _call -> %{}
-    end)
-  end
+  defp by_choice(calls, node, made),
+    do: calls |> Choices.parts(node, &chooses/1, made) |> Enum.flat_map(&choice/1)
+
+  defp chooses(%{choices: choices}), do: %{"choices" => choices}
+  defp chooses(_call), do: %{}
 
   defp choice({:always, calls}), do: calls
   defp choice({:some, calls}), do: for(call <- calls, do: %{choice: :some, of: [[call]]})

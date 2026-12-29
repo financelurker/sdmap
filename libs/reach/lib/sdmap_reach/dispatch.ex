@@ -1223,6 +1223,7 @@ defmodule SdmapReach.Dispatch do
   # The lambdas among `lambdas` that the caller creates itself (a lambda
   # node in its flow), where the call is not made on a field or a known
   # receiver: the object is one of them.
+  defp local_lambdas([], _node, _caller), do: []
   defp local_lambdas(_lambdas, %{"receiver" => r}, _caller) when is_binary(r), do: []
   defp local_lambdas(_lambdas, _node, nil), do: []
 

@@ -31,6 +31,7 @@ defmodule SdmapCli.Growth.Apps do
       conditional: {50, 100},
       plain: {100, 200},
       jdbc: {100, 200},
+      queries: {100, 200},
       arguments: {50, 100},
       messaging: {50, 100},
       clients: {50, 100},
@@ -535,6 +536,66 @@ defmodule SdmapCli.Growth.Apps do
     ]
   end
 
+  # Queries of JPA: many in one method, also one of two, one with many parameters, and those that
+  # a helper that all use creates or executes, or that a field keeps, also one of an object that
+  # all create.
+  defp sources(:queries, n) do
+    many =
+      Enum.map_join(1..n, "\n", fn i ->
+        ~s|q = em.createNativeQuery("delete from t#{i}"); q.executeUpdate();|
+      end)
+
+    # Few enough that Mermaid draws the diagram in one go.
+    either =
+      Enum.map_join(1..div(n, 2), "\n", fn i ->
+        create = &~s|em.createNativeQuery("delete from #{&1} where a = #{i}")|
+        ~s|(on#{i} ? #{create.("t1")} : #{create.("t2")}).executeUpdate();|
+      end)
+
+    flags = Enum.map_join(1..div(n, 2), " ", &"boolean on#{&1};")
+    long = Enum.map_join(1..n, &~s|.setParameter("p#{&1}", #{&1})|)
+
+    all =
+      {"app.All",
+       ~s"""
+       import jakarta.persistence.*;
+       #{@service} public class All {
+         EntityManager em;
+         public Query make(String sql) { return em.createNativeQuery(sql); }
+         public int run(Query q) { return q.executeUpdate(); }
+         public void many() { Query q; #{many} }
+         #{flags} public void either() { #{either} }
+         public int one() { return em.createNativeQuery("delete from t1")#{long}.executeUpdate(); }
+       }
+       """}
+
+    held =
+      {"app.Held",
+       "public record Held(jakarta.persistence.Query q) { public void go() { q.executeUpdate(); } }"}
+
+    [
+      all,
+      held
+      | for i <- 1..n do
+          {"app.Dao#{i}",
+           ~s"""
+           import jakarta.persistence.*;
+           #{@service} public class Dao#{i} {
+             final All all; EntityManager em; Object kept;
+             public Dao#{i}(All a) { all = a; }
+             public void made() { all.make("update t#{i} set a = 1").executeUpdate(); }
+             public void given() { all.run(em.createNativeQuery("delete from t#{i}")); }
+             public void keep() { kept = em.createNativeQuery("delete from t#{other(i)}"); }
+             public void held() { new Held(em.createNativeQuery("delete from t#{i}")).go(); }
+             public void each() {
+               java.util.List.of(em.createNativeQuery("delete from t#{i}")).forEach(Query::executeUpdate);
+             }
+           }
+           """}
+        end
+    ]
+  end
+
   # Requests to other services by name, and messages to them: the
   # contracts that meet those of other maps.
   defp sources(:clients, n) do
@@ -719,6 +780,10 @@ defmodule SdmapCli.Growth.Apps do
         {"#{@spring}.web.servlet.config.annotation.WebMvcConfigurer",
          "public interface WebMvcConfigurer { void addArgumentResolvers(java.util.List<" <>
            "#{@spring}.web.method.support.HandlerMethodArgumentResolver> r); }"},
+        {"jakarta.persistence.EntityManager",
+         "public interface EntityManager { Query createNativeQuery(String sql); }"},
+        {"jakarta.persistence.Query",
+         "public interface Query { Query setParameter(String n, Object v); int executeUpdate(); }"},
         {"#{@spring}.jdbc.core.JdbcTemplate",
          "public class JdbcTemplate { public int update(String sql, Object... args) { return 0; } }"},
         {@simple,

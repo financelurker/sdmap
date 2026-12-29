@@ -179,12 +179,20 @@ defmodule SdmapSpring.RepositoryBase do
     do: for({:call, {^key, name, _}} <- m.sequence, name in names, uniq: true, do: name)
 
   defp use_type({:entity, type, _classes, _heuristic}), do: type
-  defp use_type({:query, text, _native?}), do: statement_type(text)
 
-  defp use_type({:assembled, value, _native?}),
-    do: value |> SdmapJavaArchive.Addresses.render(fn _ -> nil end) |> statement_type()
+  # A statement counts where it is created: here, only the names of methods are followed.
+  defp use_type({:statement, value}) do
+    case EntityManager.statement(value) do
+      {:query, text, _native?} ->
+        text |> SdmapJavaArchive.Addresses.render(fn _ -> nil end) |> statement_type()
 
-  defp use_type(_use), do: nil
+      {:entity, _class, _call} ->
+        "writes"
+
+      _ ->
+        nil
+    end
+  end
 
   defp statement_type(text) do
     case SdmapSql.tokens(text) do

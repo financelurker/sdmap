@@ -317,7 +317,8 @@ defmodule SdmapCli.Diagram.Abstract do
     context = %{
       from: from,
       method: method,
-      at: Enum.group_by(placed, & &1.node)
+      at: Enum.group_by(placed, & &1.node),
+      made: Choices.made(method, for(%{path: [_], use: use} <- places, do: use.link.attributes))
     }
 
     blocks = apart(first) ++ (blocks || []) ++ apart(last)
@@ -364,7 +365,7 @@ defmodule SdmapCli.Diagram.Abstract do
   # A call that takes one of several texts does what one of them says.
   defp called([%{path: [], node: node} | _] = places, context, state) do
     places
-    |> Choices.parts(node, & &1.use.link.attributes)
+    |> Choices.parts(node, & &1.use.link.attributes, context.made)
     |> Enum.flat_map_reduce(state, fn
       {:always, places}, state ->
         used(places, context, state)

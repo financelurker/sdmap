@@ -363,7 +363,7 @@ defmodule SdmapSpec.Rules do
          )}
       end
 
-    choices_errors(links_of) ++
+    choices_errors(links_of, calls) ++
       for {from, nodes, path} <- uses,
           error <- [
             nodes != Enum.sort(nodes) && "must be sorted",
@@ -375,11 +375,13 @@ defmodule SdmapSpec.Rules do
   end
 
   # The choices of a contract use: at its nodes, of texts that there are.
-  defp choices_errors(links_of) do
-    for {%{"attributes" => %{"choices" => choices} = attributes}, index} <-
+  defp choices_errors(links_of, calls) do
+    for {%{"from" => from, "attributes" => %{"choices" => choices} = attributes}, index} <-
           links_of(links_of, ~w(requests publishes reads writes reads_resource)),
         nodes = MapSet.new(attributes["nodes"] || []),
         error <- [
+          not Enum.all?(choices, &made_at?(&1, calls[from] || [])) &&
+            "must have a call or create node of the control_flow of the method for each text as made_at",
           choices != Enum.sort_by(choices, &{&1["node"], &1["choice"]}) && "must be sorted",
           not Enum.all?(choices, &(&1["node"] in nodes)) && "must name nodes of the link",
           not Enum.all?(choices, &texts?/1) && "must name some of the texts, sorted"
@@ -387,6 +389,11 @@ defmodule SdmapSpec.Rules do
         error,
         do: {"/links/#{index}/attributes/choices", error}
   end
+
+  defp made_at?(%{"made_at" => nodes, "texts" => texts}, calls),
+    do: length(nodes) == length(texts) and Enum.all?(nodes, &(&1 in calls))
+
+  defp made_at?(_choice, _calls), do: true
 
   defp texts?(%{"texts" => texts, "of" => of}),
     do: texts == Enum.sort(texts) and length(texts) < of and List.last(texts) < of

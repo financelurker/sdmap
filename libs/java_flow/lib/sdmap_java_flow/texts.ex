@@ -25,7 +25,9 @@ defmodule SdmapJavaFlow.Texts do
       code says what that is; else the field stays as it is. A text counts
       only for objects that can have it: `host.getName()` is not what
       `wrapper.setName("jsp")` sets, if no class is both a `Host` and a
-      `Wrapper`;
+      `Wrapper`. If several methods make the statements of a field
+      (`context/7`), it stays as it is, too: which object has which of them is
+      not known;
     * what is read of a constant of an enum (`Status.PAID.sql`) is what that
       constant is created with, where the code names it; else it is that of
       each constant;
@@ -61,6 +63,14 @@ defmodule SdmapJavaFlow.Texts do
           Link.place() | {pos_integer() | nil, non_neg_integer() | nil, :unsure}
 
   @typedoc """
+  What a call of a library gives: an object that stands for the first argument
+  (`:first`), such as a statement for its text, the object that it is called on
+  (`:same`), what the lambda gives that it is passed (`:called`), or `nil` if
+  that is not known.
+  """
+  @type gives :: (Addresses.member() -> :first | :same | :called | nil)
+
+  @typedoc """
   What `trace/3` reads: the classes and their methods, the elements by id,
   the ids of the methods that call each method, a reader of class files,
   whether the configuration says what a field holds, and what a framework puts
@@ -73,6 +83,7 @@ defmodule SdmapJavaFlow.Texts do
           read: (Element.t() -> {:ok, binary()} | term()),
           known?: (Addresses.member() -> boolean()),
           in_fields: Classes.in_fields(),
+          gives: gives(),
           cache: reference()
         }
 
@@ -86,7 +97,8 @@ defmodule SdmapJavaFlow.Texts do
           %{String.t() => [String.t()]},
           (Element.t() -> {:ok, binary()} | term()),
           (Addresses.member() -> boolean()),
-          Classes.in_fields()
+          Classes.in_fields(),
+          gives()
         ) :: context()
   def context(
         java,
@@ -94,7 +106,8 @@ defmodule SdmapJavaFlow.Texts do
         callers,
         read,
         known? \\ fn _ -> false end,
-        in_fields \\ %{}
+        in_fields \\ %{},
+        gives \\ fn _call -> nil end
       ) do
     %{
       java: java,
@@ -103,6 +116,7 @@ defmodule SdmapJavaFlow.Texts do
       read: read,
       known?: known?,
       in_fields: in_fields,
+      gives: gives,
       cache: make_ref()
     }
   end
@@ -116,6 +130,10 @@ defmodule SdmapJavaFlow.Texts do
   with each of them, with `lambda: true`:
 
       List.of("delete from a", "delete from b").forEach(jdbc::execute);
+
+  One of an object that `context/7` knows is a call on that object:
+
+      List.of(em.createQuery("delete from Order")).forEach(Query::executeUpdate);
   """
   @spec sites(context(), Element.t(), map()) :: [map()]
   def sites(ctx, method, %{addresses: sites} = m),
@@ -143,23 +161,21 @@ defmodule SdmapJavaFlow.Texts do
   end
 
   # A reference is in the flow where the code makes it, without the
-  # argument, and again, with it, where a call hands it out.
+  # argument, and again, with it, where a call hands it out. One without
+  # arguments counts for its object.
   defp referred(ctx, method, references) do
-    for {class, name, descriptor} = call <- references,
+    for {_, _, descriptor} = call <- references,
         %{lambdas: lambdas} <- [flow(ctx, method)],
         arity = length(Addresses.types(descriptor)),
-        made = Enum.filter(lambdas, &(&1.call == call)),
-        {%{arguments: arguments}, i} <- Enum.with_index(made),
-        length(arguments) == arity and arity > 0,
+        %{call: ^call, arguments: arguments, receiver: receiver} = made <- lambdas,
+        length(arguments) == arity and (arity > 0 or receiver != nil),
         nones = Enum.map(arguments, fn _ -> nil end) do
-      before = made |> Enum.take(i) |> Enum.count(&(length(&1.arguments) < arity))
-
       %{
-        call: {class, name, descriptor},
+        call: call,
         lambda: true,
-        occurrence: max(before - 1, 0),
+        occurrence: made.reference,
         arguments: arguments,
-        receiver: nil,
+        receiver: receiver,
         details: nones,
         elements: nones
       }
@@ -481,6 +497,7 @@ defmodule SdmapJavaFlow.Texts do
           found = %{
             place: at.place,
             own: own,
+            made_at: Map.new(own, &{&1, made_at(elem(at.place, 0), &1)}),
             above: Enum.map(above, &key/1),
             groups:
               above
@@ -572,8 +589,10 @@ defmodule SdmapJavaFlow.Texts do
 
   defp each(values, arguments), do: Enum.map(values, &substitute(&1, arguments))
 
-  # A collection or a lambda is no text, nor is a class but by itself.
+  # A collection or a lambda is no text, nor is a class but by itself, or where
+  # an object stands for it.
   defp plain([{:class, _}] = value), do: value
+  defp plain([{:text, "\0" <> _}, {:class, _}] = value), do: value
 
   defp plain(value) do
     value
@@ -779,8 +798,16 @@ defmodule SdmapJavaFlow.Texts do
           uniq: true,
           do: value
 
-    if length(values) > @max_texts, do: [], else: Enum.sort(values)
+    if length(values) > @max_texts or match?([_, _ | _], Enum.uniq(makers(values))),
+      do: [],
+      else: Enum.sort(values)
   end
+
+  # The methods that make the statements in these values (`mark/3`).
+  defp makers({:text, "\0" <> marked}), do: [marked |> String.split("\0") |> Enum.at(3)]
+  defp makers(part) when is_tuple(part), do: part |> Tuple.to_list() |> makers()
+  defp makers(parts) when is_list(parts), do: Enum.flat_map(parts, &makers/1)
+  defp makers(_other), do: []
 
   defp written(ctx, writes) do
     for {method, value} <- writes,
@@ -1121,11 +1148,48 @@ defmodule SdmapJavaFlow.Texts do
   defp class(ctx, method),
     do: ctx.by_id[method.parent] || ctx.java.types[hd(String.split(method.key, "#"))]
 
+  @doc "The text before the one that an object stands for, which tells its maker."
+  @spec mark(Addresses.member(), String.t(), non_neg_integer()) :: String.t()
+  def mark({class, name, descriptor}, method, n),
+    do: Enum.map_join([class, name, descriptor, method, n], &"\0#{&1}") <> "\0"
+
+  @doc """
+  The `call` that made the object that a value stands for, with its `occurrence`
+  in the `method` with a key, and its text; `nil` if it is no object.
+  """
+  @spec made(TextFlow.value()) :: {map(), TextFlow.value()} | nil
+  def made([{:text, "\0" <> marked} | rest]) do
+    with [class, name, descriptor, method, n, text] <- String.split(marked, "\0", parts: 6),
+         {n, ""} <- Integer.parse(n) do
+      text = if text == "", do: rest, else: [{:text, text} | rest]
+      {%{call: {class, name, descriptor}, occurrence: n, method: method}, text}
+    else
+      _ -> nil
+    end
+  end
+
+  def made(_value), do: nil
+
+  # The node of the call in a method that made what a text is of.
+  defp made_at(%Element{key: key} = method, text) do
+    case made(text) do
+      {%{method: ^key} = maker, _} ->
+        method |> CallPlaces.read() |> CallPlaces.place(maker) |> elem(1)
+
+      _ ->
+        nil
+    end
+  end
+
   defp flows(ctx, class), do: cached(ctx, {:flows, class.id}, fn -> read_flows(ctx, class) end)
 
   defp read_flows(ctx, class) do
+    gives = fn call, {method, n} ->
+      with :first <- ctx.gives.(call), do: {:first, mark(call, class.key <> "#" <> method, n)}
+    end
+
     with {:ok, bytes} <- ctx.read.(class),
-         {:ok, parsed} <- ClassFile.parse(bytes, text_flow: &enum?(ctx, &1)) do
+         {:ok, parsed} <- ClassFile.parse(bytes, text_flow: {&enum?(ctx, &1), gives}) do
       for m <- parsed.methods, m.text_flow, into: %{}, do: {m.name <> m.descriptor, m.text_flow}
     else
       _ -> %{}

@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   has them.
 
 ### Changed
+- `query chain` gives a link that happens with some of the texts of a call the
+  condition of the call that makes them (`made_at`), such as `if on`, instead of
+  `with some of its texts`.
 - A build writes only the files of an output that changed, several at a time, and
   deletes those that the output no longer has. The others keep their time stamp.
 - A build writes the outputs of a large application sooner: the query index,

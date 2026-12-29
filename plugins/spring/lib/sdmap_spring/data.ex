@@ -93,7 +93,7 @@ defmodule SdmapSpring.Data do
   """
 
   alias SdmapJavaArchive.{Addresses, ClassFile, Descriptor}
-  alias SdmapJavaFlow.{Classes, Texts}
+  alias SdmapJavaFlow.{Classes, Reaching, Texts}
   alias SdmapReach.EveryWay
   alias SdmapSdk.{Diagnostic, Element, Enrichment, Link}
   alias SdmapSpec.Contract
@@ -905,7 +905,9 @@ defmodule SdmapSpring.Data do
 
     case Enum.reduce(found, &merge_attrs(&2, &1)) do
       {type, method, table, attrs} when is_map(attrs) ->
-        {type, method, table, EveryWay.put_runs(attrs, Enum.map(found, &elem(&1, 3)), method)}
+        all = Enum.map(found, &elem(&1, 3))
+        attrs = attrs |> Map.delete("choices") |> Link.join_places(all)
+        {type, method, table, EveryWay.put_runs(attrs, all, method)}
 
       other ->
         other
@@ -947,7 +949,6 @@ defmodule SdmapSpring.Data do
     attrs = if b["deferred"], do: attrs, else: Map.delete(attrs, "deferred")
     attrs = if vias == [], do: attrs, else: Map.put(attrs, "via", vias)
     attrs = if named?, do: Map.put(attrs, "named", true), else: attrs
-    attrs = Link.join_places(attrs, [a, b])
     attrs = join_operations(attrs, type, a["operations"], b["operations"])
     {type, method, table, Lifecycle.merge(attrs, b["lifecycle"])}
   end
@@ -1238,25 +1239,80 @@ defmodule SdmapSpring.Data do
   # nothing. An assembled query is no source of projections: its selection may
   # be one of its unknown parts.
   defp assembled(ctx, queries) do
+    {created, queries} = Enum.split_with(queries, &match?({:query, {:created, _}, _}, &1))
     calls = for {:query, language, call} <- queries, do: {language, call}
-    read = &query_facts(&2, tables(ctx, &1))
+    traces = fn {method, _at, value} -> CodeValues.trace(ctx.values, method, value) end
 
-    for {_language, place, at, {type, table, attrs}} <- CodeValues.placed(ctx.values, calls, read),
-        do: at_place({type, place, table, attrs}, at)
+    # A statement of Criteria is in the one that `createQuery` makes of it.
+    inner =
+      for {:query, _, call} <- created,
+          {_, text} <- Enum.map(traces.(call), &Texts.made/1),
+          do: text
+
+    executed =
+      for {:statement, call} <- calls, text <- traces.(call), into: MapSet.new(inner), do: text
+
+    elsewhere =
+      for {:query, {:created, true}, call} <- created,
+          not Enum.any?(traces.(call), &(&1 in executed)),
+          do: {:statement, call}
+
+    read = &facts(ctx, &1, &2)
+
+    for({_, place, at, fact} <- CodeValues.placed(ctx.values, calls, read), do: {place, at, fact})
+    |> Enum.concat(
+      for {_, place, at, fact} <- CodeValues.placed(ctx.values, elsewhere, read),
+          do: {place, {elem(at, 0), elem(at, 1), :unsure}, fact}
+    )
+    |> Enum.map(fn {place, at, fact} -> fact |> put_elem(1, place) |> at_place(at) end)
   end
 
-  defp tables(ctx, :jdbc), do: &jdbc_tables(ctx, &1)
+  defp facts(ctx, :jdbc, text),
+    do: for(whole <- rendered(text), access <- jdbc_tables(ctx, whole), do: access)
 
-  defp tables(ctx, {:jpa, native?}) do
-    fn text ->
-      for {type, _, table, attrs} <- jpa_use(ctx, nil, {:query, text, native?}),
-          do: {type, table, attrs}
+  defp facts(ctx, :statement, value),
+    do: for(use <- statement(ctx, value), not match?({:projection, _}, use), do: use)
+
+  defp rendered(text),
+    do: if(Addresses.anchored?(text), do: [Addresses.render(text, fn _ -> nil end)], else: [])
+
+  # What a statement of JPA does. One that the code assembles is no source of
+  # projections: its selection may be one of its unknown parts.
+  defp statement(ctx, value) do
+    case EntityManager.statement(value) do
+      {:query, [{:text, text}], native?} ->
+        written(ctx, text, native?)
+
+      {:query, text, native?} ->
+        for whole <- rendered(text), access <- query(ctx, whole, native?), do: access
+
+      {:named, name} ->
+        named_query(ctx, ctx.named[name])
+
+      {:procedure, name} ->
+        procedure(name)
+
+      {:entity, class, call} when class != nil ->
+        entity_use(ctx, nil, {:entity, "writes", [class], false}, call)
+
+      _ ->
+        []
     end
   end
 
-  defp query_facts(text, read),
-    do:
-      if(Addresses.anchored?(text), do: read.(Addresses.render(text, fn _ -> nil end)), else: [])
+  defp named_query(_ctx, %{"procedure" => procedure}), do: procedure(procedure)
+
+  defp named_query(ctx, %{"query" => query} = named),
+    do: written(ctx, query, named["native"] == true)
+
+  defp named_query(_ctx, nil), do: []
+
+  defp written(ctx, text, native?) do
+    access = query(ctx, text, native?)
+    if native?, do: access, else: [{:projection, {:query, text}} | access]
+  end
+
+  defp procedure(name), do: [{:requests, nil, routine_address(name), "procedure", []}]
 
   # Calls of a repository's methods that it does not declare itself: by
   # what the method of a custom base class does (`SdmapSpring.RepositoryBase`,
@@ -1315,6 +1371,7 @@ defmodule SdmapSpring.Data do
 
   defp jdbc_queries(m, element) do
     targets = jdbc_targets()
+    first = EntityManager.first_arguments(m)
 
     references =
       for %{lambda: true, call: {c, n, _}} = site <- m.addresses,
@@ -1322,7 +1379,7 @@ defmodule SdmapSpring.Data do
           do: Map.put(site, :strings, [])
 
     for site <- ClassFile.call_sites(m, targets) ++ references,
-        value = jdbc_text(EntityManager.assembled(m, site), site.strings),
+        value = jdbc_text(first[EntityManager.site(site)], site.strings),
         do: {:query, :jdbc, {element, Java.call_place(element, site), value}}
   end
 
@@ -1338,7 +1395,7 @@ defmodule SdmapSpring.Data do
         path <- paths,
         table = Tables.named([ctx.datasets, ctx.elsewhere], path, uses),
         table != nil,
-        do: {type, table, %{"heuristic" => true}}
+        do: {type, nil, table, %{"heuristic" => true}}
   end
 
   # Access, access whose entity the class does not know, calls, and the
@@ -1430,24 +1487,56 @@ defmodule SdmapSpring.Data do
   defp jpa_access(false, _ctx, _m, _element), do: []
 
   defp jpa_access(true, ctx, m, element) do
-    m
-    |> EntityManager.uses()
-    |> Enum.flat_map(fn
-      {{:assembled, value, native?}, site} ->
-        [{:query, {:jpa, native?}, {element, Java.call_place(element, site), value}}]
+    {statements, used} =
+      m
+      |> EntityManager.uses(element.key)
+      |> Enum.map(&classless(ctx, element, &1))
+      |> Enum.split_with(&match?({{:statement, _}, _}, &1))
 
-      {{:entity, type, _, _}, %{type: _} = argument} ->
-        by_argument(ctx, element, type, argument)
+    leaving = if statements == [], do: [], else: Reaching.leaving(element, &EntityManager.on/1)
 
-      {{:entity, type, [], _}, site} ->
-        by_class(ctx, m, element, type, site)
+    executed =
+      for %{receiver: [_ | _] = statement} = site <- m.addresses,
+          EntityManager.executes?(site.call),
+          do: {:query, :statement, {element, Java.call_place(element, site), statement}}
 
-      {use, site} ->
-        ctx |> jpa_use(element, use, site.call) |> Enum.map(&at(&1, site))
-    end)
+    created =
+      for {{_, value}, site} <- statements,
+          at = Java.call_place(element, site),
+          kind =
+            (EntityManager.gives(site.call) && {:created, elem(at, 1) in leaving}) || :statement,
+          do: {:query, kind, {element, at, value}}
+
+    projections =
+      for {{_, value}, _site} <- statements, {:projection, _} = p <- statement(ctx, value), do: p
+
+    used
+    |> Enum.flat_map(fn {use, site} -> jpa_use(ctx, m, element, use, site) end)
     |> sure_or_possible(element)
+    |> Enum.concat(projections ++ created ++ executed)
     |> Enum.uniq()
   end
+
+  # A statement of Criteria whose class the code does not say, as in a generic DAO, counts
+  # where it is created, for the entity that the DAO is for.
+  defp classless(ctx, element, {{:statement, value}, site} = use) do
+    open? = &match?({:entity, nil, _}, EntityManager.statement(&1))
+
+    if open?.(value) and Enum.all?(CodeValues.trace(ctx.values, element, value), open?),
+      do: {{:entity, "writes", [], false}, site},
+      else: use
+  end
+
+  defp classless(_ctx, _element, use), do: use
+
+  defp jpa_use(ctx, _m, element, {:entity, type, _, _}, %{type: _} = argument),
+    do: by_argument(ctx, element, type, argument)
+
+  defp jpa_use(ctx, m, element, {:entity, type, [], _}, site),
+    do: by_class(ctx, m, element, type, site)
+
+  defp jpa_use(ctx, _m, element, use, site),
+    do: ctx |> entity_use(element, use, site.call) |> Enum.map(&at(&1, site))
 
   # The entity of the object that a call or a method reference is given, at
   # the method that decides it.
@@ -1456,7 +1545,7 @@ defmodule SdmapSpring.Data do
 
     for(
       o <- objects,
-      access <- jpa_use(ctx, o.method, {:entity, type, [o.class], not o.sure}, call),
+      access <- entity_use(ctx, o.method, {:entity, type, [o.class], not o.sure}, call),
       do: access |> at_place({o.line, o.node}) |> through(element, argument)
     ) ++ if all?, do: [], else: [at({:unresolved, element, type, nil, call}, argument)]
   end
@@ -1468,7 +1557,7 @@ defmodule SdmapSpring.Data do
           is_map_key(ctx.entities, class),
           # What `through/3` says of all calls counts, not of this one alone.
           at = with({line, node, :unsure} <- at, do: {line, node}),
-          access <- jpa_use(ctx, place, {:entity, type, [class], false}, site.call),
+          access <- entity_use(ctx, place, {:entity, type, [class], false}, site.call),
           do: access |> at_place(at) |> through(element, site)
 
     if found == [], do: [at({:unresolved, element, type, nil, site.call}, site)], else: found
@@ -1502,40 +1591,20 @@ defmodule SdmapSpring.Data do
 
   defp passes?(element, nodes), do: EveryWay.passes?(element.attributes["control_flow"], nodes)
 
-  defp jpa_use(ctx, element, {:query, text, native?}) do
+  defp query(ctx, text, native?) do
     uses = SdmapSql.uses(text)
     h = %{"heuristic" => true}
 
-    access =
-      for(
-        {table, vias} <- read_tables(ctx, uses, text, native?),
-        do: {"reads", element, table, via(h, vias)}
-      ) ++
-        for table <- resolve(ctx, uses.writes, uses, native?),
-            do: {"writes", element, table, h}
-
-    if native?, do: access, else: [{:projection, {:query, text}} | access]
+    for(
+      {table, vias} <- read_tables(ctx, uses, text, native?),
+      do: {"reads", nil, table, via(h, vias)}
+    ) ++
+      for table <- resolve(ctx, uses.writes, uses, native?), do: {"writes", nil, table, h}
   end
-
-  defp jpa_use(ctx, element, {:named, name}) do
-    case ctx.named[name] do
-      %{"procedure" => procedure} ->
-        [{:requests, element, routine_address(procedure), "procedure", []}]
-
-      %{"query" => query} = named ->
-        jpa_use(ctx, element, {:query, query, named["native"] == true})
-
-      nil ->
-        []
-    end
-  end
-
-  defp jpa_use(_ctx, element, {:procedure, name}),
-    do: [{:requests, element, routine_address(name), "procedure", []}]
 
   # An entity of a call goes through the life of its objects, as
   # `SdmapSpring.Lifecycle` says.
-  defp jpa_use(ctx, element, {:entity, type, classes, heuristic?}, {owner, name, _} = call) do
+  defp entity_use(ctx, element, {:entity, type, classes, heuristic?}, {owner, name, _} = call) do
     attrs = if heuristic?, do: %{"heuristic" => true}, else: %{}
 
     case Enum.find(classes, &ctx.entities[&1]) do
@@ -1548,8 +1617,6 @@ defmodule SdmapSpring.Data do
         for table <- ctx.entities[class], do: {type, element, table, attrs}
     end
   end
-
-  defp jpa_use(ctx, element, use, _call), do: jpa_use(ctx, element, use)
 
   # The artifact's code with the classes of the whole map as types, by
   # name (the artifact's own first, else the first by id): entities and

@@ -109,6 +109,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   round the call or at the step.
 
 ### Changed
+- `sdmap query` and the diagrams show what a query of JPA reads or writes where it
+  is executed. One of several queries, such as
+  `(all ? em.createQuery(a) : em.createQuery(b)).executeUpdate()`, has the
+  condition of the one that is created.
 - `query aspects`, `chain` and `path` say `order not known among 2` of code that
   intercepts a place where nothing tells which runs first, and `one of 3` of the
   handlers of an error. In JSON, such a link has `among`.

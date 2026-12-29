@@ -16,10 +16,15 @@ defmodule SdmapJavaFlow.ChoicesTest do
       place: {@method, {5, node}},
       own: texts,
       one?: match?([_, _ | _], texts),
-      groups: groups
+      groups: groups,
+      made_at: Map.new(texts, &{&1, made_at(&1)})
     }
 
   defp put(choices, fact, node \\ 1), do: Choices.put({5, node}, choices, @method, fact)
+
+  # Texts that a call of the method makes have its node.
+  defp made_at("made at " <> node), do: String.to_integer(node)
+  defp made_at(_text), do: nil
 
   test "the texts of a call that say different things are a choice" do
     facts = %{"a" => [:invoice, :log], "b" => [:reminder, :log], "c" => [:invoice, :log]}
@@ -28,6 +33,15 @@ defmodule SdmapJavaFlow.ChoicesTest do
     assert {5, 1, {name, [0, 2], 3}} = put(choices, :invoice)
     assert {5, 1, {^name, [1], 3}} = put(choices, :reminder)
     assert put(choices, :log) == {5, 1}
+  end
+
+  test "a choice has the calls that make its texts as far as they are known" do
+    texts = ["made at 2", "made at 3", "a", "made at 4"]
+    facts = Enum.zip(texts, [[:invoice], [:invoice], [:reminder], [:reminder]]) |> Map.new()
+    choices = Choices.read([[0]], %{0 => value(texts)}, facts)
+
+    assert {5, 1, {name, [{0, 2}, {1, 3}], 4}} = put(choices, :invoice)
+    assert {5, 1, {^name, [2, {3, 4}], 4}} = put(choices, :reminder)
   end
 
   test "texts that share a part of what they say are no choice between them" do
@@ -54,7 +68,9 @@ defmodule SdmapJavaFlow.ChoicesTest do
     assert put(Choices.read([[0]], sure, facts), :reminder, 7) == {5, 7}
 
     either = %{0 => value(["a"]), 1 => value([], [[2]]), 2 => up}
-    assert put(Choices.read([[0, 1]], either, facts), :reminder, 7) == {5, 7, :possible}
+
+    assert put(Choices.read([[0, 1]], either, facts), :reminder, 7) ==
+             {5, 7, :possible}
   end
 
   test "a call that is not told apart from others has no choice" do

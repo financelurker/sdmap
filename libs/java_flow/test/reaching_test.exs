@@ -231,4 +231,27 @@ defmodule SdmapJavaFlow.ReachingTest do
     refute Reaching.returns?(method("a.A#x()V", throws))
     assert Reaching.returns?(method("a.A#x()V", nil))
   end
+
+  test "the objects of a method that other code gets" do
+    from = &%{"node" => &1}
+    make = %{"kind" => "call", "method" => "lib.Rest#make()V"}
+    on = &%{"kind" => "call", "method" => "lib.Rest##{&1}()V", "on" => from.(&2)}
+
+    say = fn
+      "lib.Rest#same()V" -> :same
+      "lib.Rest#run()V" -> :done
+      _ -> nil
+    end
+
+    leaving = &(&1 |> line() |> then(fn f -> method("a.A#x()V", f) end) |> Reaching.leaving(say))
+    given = %{"kind" => "call", "method" => "a.H#m()V", "from" => [@p, from.(1)]}
+
+    # Node 1 makes the object.
+    assert leaving.([make]) == MapSet.new()
+    assert leaving.([make, on.("same", 1), on.("run", 2)]) == MapSet.new()
+    assert leaving.([make, given]) == MapSet.new([1])
+    assert leaving.([make, on.("other", 1)]) == MapSet.new([1])
+    assert leaving.([make, on.("same", 1), on.("other", 2)]) == MapSet.new([1, 2])
+    assert Reaching.leaving(method("a.A#x()V", nil), say) == MapSet.new()
+  end
 end

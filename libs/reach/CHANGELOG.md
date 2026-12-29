@@ -82,6 +82,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A call that may run no lambda is no longer compared with every step of its
+  method, which grew with the square of the length of a method. The results do
+  not change.
 - `SdmapReach.Entries.calls/3` also gives the entries that run too much code to
   follow it.
 - `SdmapReach.serving/3` is told which methods count.

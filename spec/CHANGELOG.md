@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   could not recognize there, or where a limit cut the analysis. An entry may have
   a `path` in the artifact; codes beyond those of a user interface are the
   analyzer's own. Maps written before stay valid.
+- An entry of `choices` has `made_at`, for each of its texts the call of the
+  method that makes an object of it, such as the two `createQuery` of
+  `(all ? em.createQuery(a) : em.createQuery(b)).executeUpdate()`. The attribute is
+  optional.
 - An interceptor that a framework provides may be for one type (`aspect.of`),
   such as the validation of the objects of a class, and code may intercept it: that
   runs where the interceptor does. The attribute is optional.

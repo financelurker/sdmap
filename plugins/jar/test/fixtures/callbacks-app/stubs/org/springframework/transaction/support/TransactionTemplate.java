@@ -8,4 +8,8 @@ import java.util.function.Consumer;
 /** Placeholder with the real name. */
 public class TransactionTemplate {
     public void executeWithoutResult(Consumer<Object> action) {}
+
+    public <T> T execute(TransactionCallback<T> action) {
+        return action.doInTransaction(null);
+    }
 }

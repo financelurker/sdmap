@@ -15,14 +15,16 @@ defmodule SdmapJavaFlow.Choices do
 
   @typedoc """
   A value at a place: its method and the place of the call there, the texts it
-  gives (`own`), whether it has one of them each time (`one?`), and the values
-  that each call further up passes for it (`groups`), by their keys.
+  gives (`own`), whether it has one of them each time (`one?`), the values that
+  each call further up passes for it (`groups`), by their keys, and the nodes of
+  the calls that make the texts there (`made_at`).
   """
   @type value :: %{
           required(:place) => {SdmapSdk.Element.t(), Link.place()},
           required(:own) => [text],
           required(:one?) => boolean(),
           required(:groups) => [[key]],
+          required(:made_at) => %{text => non_neg_integer() | nil},
           optional(atom()) => term()
         }
   @typep key :: term()
@@ -91,7 +93,11 @@ defmodule SdmapJavaFlow.Choices do
       said
       |> Enum.map(&MapSet.difference(&1, always))
       |> Enum.with_index()
-      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Enum.zip(Enum.flat_map(values, &makers/1))
+      |> Enum.group_by(fn {{way, _}, _} -> way end, fn
+        {{_, number}, [node]} when node != nil -> {number, node}
+        {{_, number}, _} -> number
+      end)
 
     some = for {way, numbers} <- ways, fact <- way, do: {fact, numbers}
     apart? = length(some) == some |> Enum.uniq_by(&elem(&1, 0)) |> length()
@@ -100,6 +106,10 @@ defmodule SdmapJavaFlow.Choices do
     for(fact <- always, do: {fact, :always}) ++
       for {fact, numbers} <- some, do: {fact, choice.(numbers)}
   end
+
+  # For each text that a value counts as, the calls that make it, `nil` for unknown ones.
+  defp makers(%{one?: true} = value), do: Enum.map(value.own, &[value.made_at[&1]])
+  defp makers(value), do: [value.made_at |> Map.values() |> Enum.uniq()]
 
   defp digest(texts) do
     :sha256

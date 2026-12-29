@@ -21,7 +21,7 @@ defmodule SdmapSpring.CodeValues do
 
   alias SdmapJavaArchive.{ClassFile, Descriptor}
   alias SdmapJavaFlow.{Classes, Texts}
-  alias SdmapSpring.{Beans, Java}
+  alias SdmapSpring.{Beans, EntityManager, Java}
 
   @value "org.springframework.beans.factory.annotation.Value"
 
@@ -57,7 +57,7 @@ defmodule SdmapSpring.CodeValues do
       java: java,
       read: read,
       callers: callers,
-      texts: Texts.context(java, java.by_id, callers, read, known?, beans)
+      texts: Texts.context(java, java.by_id, callers, read, known?, beans, &EntityManager.gives/1)
     }
   end
 
