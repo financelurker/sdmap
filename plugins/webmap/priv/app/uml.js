@@ -151,13 +151,17 @@
 
   // Loads the diagram file of map `m` that holds element `n`, once its
   // search index is there.
+  // The files of other maps in flight, for stats().
+  var foreignLoading = 0;
+
   function fetchForeign(m, n) {
     var o = foreignOf(m);
     if (!o.search) {
       if (o.searching) return;
       o.searching = true;
       var index = mapScript(m, "search");
-      index.onload = index.onerror = function () { index.remove(); };
+      index.onload = index.onerror = function () { index.remove(); foreignLoading--; };
+      foreignLoading++;
       document.head.appendChild(index);
       return;
     }
@@ -167,8 +171,9 @@
     if (o.files[h] || o.loading[h] || o.failed[h]) return;
     o.loading[h] = true;
     var script = mapScript(m, "d/" + h);
-    script.onload = function () { script.remove(); delete o.loading[h]; };
-    script.onerror = function () { script.remove(); delete o.loading[h]; o.failed[h] = true; };
+    script.onload = function () { script.remove(); delete o.loading[h]; foreignLoading--; };
+    script.onerror = function () { script.remove(); delete o.loading[h]; o.failed[h] = true; foreignLoading--; };
+    foreignLoading++;
     document.head.appendChild(script);
   }
 
@@ -242,8 +247,8 @@
     } else {
       script.src = "../" + location.pathname.split("/").slice(-2)[0] + ".across.js";
     }
-    script.onerror = function () { script.remove(); };
-    script.onload = function () { script.remove(); };
+    if (m) foreignLoading++;
+    script.onerror = script.onload = function () { script.remove(); if (m) foreignLoading--; };
     document.head.appendChild(script);
   }
 
@@ -452,7 +457,7 @@
     stats: function () {
       // redraw: a redraw is still due, after the last move (idleTimer)
       // or for what has arrived (pending).
-      return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length + Object.keys(structureLoading).length + Object.keys(flowLoading).length, queued: queue.length, flying: flying, redraw: idleTimer !== null || pending, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
+      return { diagrams: diagramCount, loading: loadingCount, activities: Object.keys(activityLoading).length + Object.keys(structureLoading).length + Object.keys(flowLoading).length, foreign: foreignLoading, queued: queue.length, flying: flying, redraw: idleTimer !== null || pending, boxes: drawnBoxes, edges: drawnEdges, frame: frame, camera: cam };
     },
     flyTo: function (path, member, done) { flyTo(path, member, done); },
     // The path of the room the camera is in (see enterRoom), or null.
