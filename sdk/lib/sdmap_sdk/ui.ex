@@ -68,10 +68,6 @@ defmodule SdmapSdk.Ui do
   """
   @type sibling :: {kind :: String.t(), name :: String.t() | nil}
 
-  @doc "The layer of user interfaces: `ui`."
-  @spec layer() :: String.t()
-  def layer, do: @layer
-
   ## Keys and names
 
   @doc """
@@ -181,25 +177,6 @@ defmodule SdmapSdk.Ui do
 
     script_address(function) <> " in " <> file
   end
-
-  @doc """
-  Whether `address` is the address of an interaction that a script
-  handles in the browser (`script_address/1`, `script_address/2`).
-
-      iex> SdmapSdk.Ui.script_address?("script confirmDelete")
-      true
-      iex> SdmapSdk.Ui.script_address?("script confirmDelete in templates/vets/vetList.html")
-      true
-      iex> SdmapSdk.Ui.script_address?("GET /owners")
-      false
-  """
-  @spec script_address?(String.t()) :: boolean()
-  def script_address?("script " <> rest) do
-    function = rest |> String.split(" in ", parts: 2) |> hd()
-    Regex.match?(@script_name, function)
-  end
-
-  def script_address?(_address), do: false
 
   ## Attributes
 

@@ -108,8 +108,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `progress`, so that an output can report how far its rendering has got.
 
 - `SdmapSdk.Ui.script_address/2`: the address `script <name> in <file>` of
-  an interaction whose function a script of the page itself declares;
-  `SdmapSdk.Ui.script_address?/1` accepts it.
+  an interaction whose function a script of the page itself declares.
 - Optional dialect callback `expand/2` and `SdmapSdk.Dialect.expand/3`: a
   dialect may rebuild a document's tree as its template engine does
   before the dialects analyze it, such as by putting a fragment in place
@@ -136,7 +135,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   An analyzer that marks code of another language leaves what that
   language's analyzer reports to it, such as `script_not_analyzed` to
   `js`.
-- `SdmapSdk.Ui.script_address/1` and `script_address?/1`: the address of a
+- `SdmapSdk.Ui.script_address/1`: the address of a
   `web` interaction that a script handles in the browser, such as
   `script confirmDelete`.
 - `SdmapSdk.Ui.offers/3` takes `:hints` (`event`, `target`, `swap`: how the
@@ -195,7 +194,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and diagnostics per node, enrichments of earlier elements, and
   warnings. It claims attribute prefixes such as `th:`; `order/1` puts
   dialects in a fixed order by type and reports overlapping prefixes,
-  `owner/2` names the dialect that owns an attribute, and `run/3` runs the
+  and `run/3` runs the
   dialects of a document's language and isolates failing ones.
   `SdmapSdk.Analyzer.Input` has `dialects` for analyzers that host them.
 - `SdmapSdk.Ui`: the elements `screen`, `area`, `ui_element` and

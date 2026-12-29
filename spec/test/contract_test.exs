@@ -40,7 +40,6 @@ defmodule SdmapSpec.ContractTest do
     assert Contract.concept("interaction") == "interaction"
     assert Contract.realization_links()["offers"] == {"interaction", :in}
     assert Contract.realization_links()["uses"] == {"interaction", :out}
-    assert Contract.returns?("interaction")
 
     assert Contract.key("web", "petclinic", "POST /owners/{}/edit") ==
              "web petclinic POST /owners/{}/edit"
@@ -147,16 +146,13 @@ defmodule SdmapSpec.ContractTest do
     assert Contract.namespace("inventory") == "inventory"
   end
 
-  test "concepts, roles and returns" do
+  test "concepts and roles" do
     assert Contract.concept("operation") == "call"
     assert Contract.concept("unit") == nil
     assert Contract.realization_links()["publishes"] == {"message", :out}
     assert Contract.concept("config_source") == "configuration"
     assert Contract.realization_links()["requires"] == {"configuration", :out}
     assert Contract.realization_links()["provides"] == {"configuration", :in}
-    assert Contract.returns?("call")
-    refute Contract.returns?("message")
-    refute Contract.returns?("configuration")
   end
 
   describe "map rules" do

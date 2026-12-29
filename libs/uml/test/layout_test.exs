@@ -18,7 +18,8 @@ defmodule SdmapUml.LayoutTest do
   @pad Layout.padding()
   @cw Layout.char_width()
   @lh Layout.line_height()
-  @margin Layout.margin()
+  # The empty space around each diagram, in its units.
+  @margin 120
   # Packed diagrams (see `SdmapUml.Node`) have a smaller margin: no edges.
   @min_margin 60
 

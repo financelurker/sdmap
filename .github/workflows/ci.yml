@@ -219,6 +219,10 @@ jobs:
       - name: Build the sdmap release
         working-directory: cli
         run: mix deps.get --check-locked && mix release
+      # Reads the modules that the step above compiled.
+      - name: Public functions that nothing uses
+        working-directory: tools
+        run: mix sdmap.check.unused
       - name: Check the license list of the release
         run: .github/scripts/release-licenses.sh cli/_build/prod/rel/sdmap
       - name: Build the map twice and compare

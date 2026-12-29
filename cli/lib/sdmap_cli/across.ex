@@ -17,21 +17,10 @@ defmodule SdmapCli.Across do
   alias SdmapSpec.CanonicalJson
 
   @doc """
-  The pairs of the user's maps: from the file if it is up to date, else
-  found again and written. `nil` if there are no maps or folders.
-  """
-  @spec pairs([module()]) :: Across.pairs() | nil
-  def pairs(plugins) do
-    case both(plugins) do
-      {pairs, _back} -> pairs
-      nil -> nil
-    end
-  end
-
-  @doc """
-  The pairs of the user's maps as `pairs/1` gives them, and with them
-  where each offered contract is met from (`SdmapCore.Across.back/1`),
-  kept in the same file.
+  The pairs of the user's maps (`SdmapCore.Across.pairs/1`) and where each
+  offered contract is met from (`SdmapCore.Across.back/1`): from the file
+  if it is up to date, else found again and written. `nil` if there are no
+  maps or folders.
   """
   @spec both([module()]) :: {Across.pairs(), Across.back()} | nil
   def both(plugins) do
@@ -120,7 +109,7 @@ defmodule SdmapCli.Across do
   it), with the diagrams of the other maps that it goes on in
   (`→ one of:` where several maps offer a request, `→ each of:` where
   several hear a message, `(possible)` where they only may meet), or `(no
-  provider among the maps)`. `pairs` are those of `pairs/1`, `diagrams`
+  provider among the maps)`. `pairs` are those of `both/1`, `diagrams`
   the folder and the diagrams (`across.json`) of each map's Mermaid output
   by its map. Written beside the folder, as `<folder>.across.md`, so that
   each map's outputs stay its own.

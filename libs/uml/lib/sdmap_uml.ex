@@ -43,10 +43,6 @@ defmodule SdmapUml do
           {[SdmapSdk.Element.t()], [SdmapSdk.Link.t()]}
   defdelegate view(elements, links, view), to: SdmapUml.View, as: :project
 
-  @doc "The nested layout of the diagrams. See `SdmapUml.Layout.layout/1`."
-  @spec layout([SdmapUml.Node.t()]) :: SdmapUml.Layout.t()
-  defdelegate layout(roots), to: SdmapUml.Layout
-
   @doc "The Mermaid text of every diagram. See `SdmapUml.Mermaid.diagrams/1`."
   @spec mermaid([SdmapUml.Node.t()]) :: [SdmapUml.Mermaid.diagram()]
   defdelegate mermaid(roots), to: SdmapUml.Mermaid, as: :diagrams

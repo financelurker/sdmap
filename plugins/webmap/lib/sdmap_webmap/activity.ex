@@ -109,7 +109,7 @@ defmodule SdmapWebmap.Activity do
   bean calls.
   `bean/3` adds the activities of the helpers that the behaviours reach,
   under their keys (see `key/2`), and names the methods of such classes
-  they reach; `classes/2` makes the files of those classes, with what they
+  they reach; `classes/3` makes the files of those classes, with what they
   reach in turn. So code of a class that is no bean opens, and its calls
   of beans are actions again, as in a bean's activity.
 
@@ -377,10 +377,6 @@ defmodule SdmapWebmap.Activity do
   as its text; `classes/3` returns that.
   """
   @type mapper :: ([SdmapSdk.Element.t()], (SdmapSdk.Element.t(), env() -> term()) -> [term()])
-
-  @doc "`classes/3`, building one method after another."
-  @spec classes([SdmapSdk.Element.t()], env()) :: %{String.t() => %{String.t() => map()}}
-  def classes(methods, env), do: classes(methods, env, in_turn(env))
 
   @doc """
   The activities of the methods `methods` of classes that are no beans

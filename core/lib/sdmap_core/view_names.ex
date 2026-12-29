@@ -16,10 +16,6 @@ defmodule SdmapCore.ViewNames do
 
   @file_name "views.txt"
 
-  @doc "The name of the file in the cache directory."
-  @spec file_name() :: String.t()
-  def file_name, do: @file_name
-
   @doc "Whether `name` is the file, or a temporary file of it, in the cache directory."
   @spec own_file?(String.t()) :: boolean()
   def own_file?(name), do: Regex.match?(~r/\Aviews\.txt(\.\d+\.tmp)?\z/, name)

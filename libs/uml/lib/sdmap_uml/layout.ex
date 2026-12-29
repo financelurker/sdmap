@@ -160,10 +160,6 @@ defmodule SdmapUml.Layout do
   @spec line_height() :: pos_integer()
   def line_height, do: @line_height
 
-  @doc "The empty space around each diagram, in the diagram's units."
-  @spec margin() :: pos_integer()
-  def margin, do: @margin
-
   @doc "The space between a box's border and its text or inner diagram, in units."
   @spec padding() :: pos_integer()
   def padding, do: @pad

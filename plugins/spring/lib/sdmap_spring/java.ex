@@ -19,7 +19,7 @@ defmodule SdmapSpring.Java do
 
   Spring itself is not analyzed, so the meta-annotations of Spring's own
   composed annotations that matter for Spring's view of a class come from a
-  fixed table (`spring_meta_annotations/0`): `@AutoConfiguration` and
+  fixed table: `@AutoConfiguration` and
   `@SpringBootConfiguration` are configurations; JSR-330 `@Named`,
   JSR-250 `@ManagedBean`, `@JsonComponent`, `@JacksonComponent` and
   `@TestComponent` are components; the `@GrpcService` annotations of Spring
@@ -175,13 +175,6 @@ defmodule SdmapSpring.Java do
   defp descendants(id, children, acc) do
     Enum.reduce(Map.get(children, id, []), acc, &descendants(&1.id, children, [&1 | &2]))
   end
-
-  @doc """
-  The table of Spring's own composed annotations and the annotations they
-  carry, by class name.
-  """
-  @spec spring_meta_annotations() :: %{String.t() => [map()]}
-  def spring_meta_annotations, do: @spring_meta
 
   @doc "The classes, sorted by name."
   @spec classes(t()) :: [Element.t()]

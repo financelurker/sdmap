@@ -27,7 +27,6 @@ defmodule SdmapCore.Query do
 
   # Contracts through which behaviour is reached or reaches out: operations,
   # channels and triggers. Datasets are state, not entries.
-  @entry_types ~w(operation channel trigger)
   @max_candidates 20
 
   @typedoc "The map to ask: an index, or its elements (and links)."
@@ -61,10 +60,6 @@ defmodule SdmapCore.Query do
           links_out: %{String.t() => pos_integer()},
           links_in: %{String.t() => pos_integer()}
         }
-
-  @doc "The element types that `entries/5` lists."
-  @spec entry_types() :: [String.t()]
-  def entry_types, do: @entry_types
 
   @doc """
   Elements whose key or name contains `term`, ignoring case. Exact matches

@@ -108,10 +108,6 @@ defmodule SdmapCli.Query do
   # The queries of estimates, which read the map cache.
   @estimates ["similar", "family"]
 
-  @doc "The subcommands of `sdmap query`, in the order of the usage text."
-  @spec commands() :: [String.t()]
-  def commands, do: @commands
-
   @doc "The options of `sdmap query`."
   @spec options() :: keyword()
   def options,

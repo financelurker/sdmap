@@ -1,0 +1,32 @@
+# Public functions that nothing in the product calls and that stay, as
+# Module.function/arity (see `SdmapTools.Unused`).
+
+# Tests need them to check code of the product.
+SdmapCli.Help.options/1
+SdmapCli.View.project/3
+SdmapJs.Parser.expression/2
+SdmapJs.parse_expression/2
+SdmapReach.Chains.of_calls/3
+SdmapReach.Dispatch.index/3
+SdmapSpec.ConfigValue.secret_words/0
+SdmapSpec.kinds/0
+SdmapUml.Layout.Diagram.grid_threshold/0
+SdmapUml.Sequence.tree/7
+SdmapUml.diagrams/2
+SdmapWebmap.Activity.build/3
+
+# Called while another module is compiled.
+SdmapBeamIo.Apis.env_keys/0
+SdmapBeamIo.Apis.file_keys/0
+SdmapJar.Unread.adders/0
+SdmapJavaArchive.Outside.quiet_packages/0
+SdmapNeo4j.Driver.targets/0
+SdmapUml.Mermaid.max_text/0
+
+# Called from cli/mix.exs.
+SdmapCli.Release.dependencies/1
+SdmapCli.Release.license_files/0
+
+# Called by a name that is only known when it runs.
+SdmapCli.Project.locations/1
+SdmapCli.Project.project_locations/2

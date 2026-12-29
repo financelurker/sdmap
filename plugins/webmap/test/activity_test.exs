@@ -12,6 +12,10 @@ defmodule SdmapWebmap.ActivityTest do
   alias SdmapWebmap.Activity
   alias SdmapWebmap.Activity.{Aspects, Parallel}
 
+  # `Activity.classes/3`, building one method after another.
+  defp classes(methods, env),
+    do: Activity.classes(methods, env, fn list, fun -> Enum.map(list, &fun.(&1, env)) end)
+
   # A bean Svc (number 10, class 1) with a helper (4) and a behaviour (5),
   # a bean Repo (11, class 2) with save() (3), a class Item (6) that is no
   # bean, and a table (7) that the helper reads.
@@ -1252,7 +1256,7 @@ defmodule SdmapWebmap.ActivityTest do
              Enum.at(a["nodes"], 1)
 
     assert %{"c-item" => %{"23" => _, "23@30" => _}} =
-             classes = Activity.classes([flowing], varied)
+             classes = classes([flowing], varied)
 
     # Built by tasks, each method with the same environment, they are the same.
     in_tasks = fn methods, fun ->
@@ -2853,7 +2857,7 @@ defmodule SdmapWebmap.ActivityTest do
     # Util's file holds norm() and deep(), which it reaches; deep() leaves
     # by Kafka itself, so norm() names that as deep() does: no activity to
     # open, but its own effect.
-    files = Activity.classes(outside, e)
+    files = classes(outside, e)
     assert Map.keys(files) == ["c-util"]
     assert Map.keys(files["c-util"]) |> Enum.sort() == Enum.sort([norm_key])
 
@@ -2872,7 +2876,7 @@ defmodule SdmapWebmap.ActivityTest do
     # Without its own effect, deep() opens, and its call of run() is an
     # action of bean Svc again.
     e = Map.put(e, :effects, Activity.effects([], e.by_id, %{}))
-    files = Activity.classes([norm], e)
+    files = classes([norm], e)
     deep_key = Activity.key(deep, e)
     assert Map.has_key?(files["c-util"], deep_key)
 

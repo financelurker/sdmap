@@ -229,8 +229,6 @@ defmodule SdmapSdk.UiTest do
       assert_raise ArgumentError, fn -> Ui.script_address("a b") end
       assert_raise ArgumentError, fn -> Ui.script_address("a.") end
       assert_raise ArgumentError, fn -> Ui.script_address("f()") end
-      refute Ui.script_address?("script a()")
-      refute Ui.script_address?("POST /a")
     end
 
     test "reject kinds, codes and outcome names that are not words" do

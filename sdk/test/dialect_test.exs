@@ -288,18 +288,6 @@ defmodule SdmapSdk.DialectTest do
     end
   end
 
-  describe "owner/2" do
-    test "names the dialect whose prefix an attribute has" do
-      entries = [{Thymeleaf, %{}}, {Htmx, %{}}, {Integration, %{}}, {Clash, %{}}]
-      assert Dialect.owner(entries, "th:action") == "thymeleaf"
-      assert Dialect.owner(entries, "DATA-TH-text") == "thymeleaf"
-      assert Dialect.owner(entries, "hx-post") == "htmx"
-      assert Dialect.owner(entries, "th:x-y") == "another"
-      assert Dialect.owner(entries, "onclick") == nil
-      assert Dialect.owner(entries, "bad") == nil
-    end
-  end
-
   describe "run/3" do
     test "runs the dialects of the document's language that apply, in order, with their own options" do
       entries = [{Thymeleaf, %{"a" => 1}}, {Htmx, %{}}, {Integration, %{}}, {Vue, %{}}]

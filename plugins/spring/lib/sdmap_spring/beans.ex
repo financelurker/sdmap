@@ -76,16 +76,6 @@ defmodule SdmapSpring.Beans do
       else: []
   end
 
-  @doc "Whether a class is a bean through a stereotype annotation."
-  @spec component?(Java.t(), SdmapSdk.Element.t()) :: boolean()
-  def component?(java, class) do
-    annotations = Java.annotations(class)
-
-    Enum.any?(@stereotypes, fn {type, name} ->
-      name != "configuration_properties" and Java.has?(java, annotations, type)
-    end)
-  end
-
   @doc """
   The bean name of a class with a stereotype: the stereotype's `value`,
   else the class name with a lower-case first letter, of a nested class

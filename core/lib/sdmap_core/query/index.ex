@@ -204,8 +204,7 @@ defmodule SdmapCore.Query.Index do
         do: {{:exposed, id}, n}
       ),
       place_rows(known, Map.drop(by_id, Map.keys(saving))),
-      aspect_rows(apart),
-      {:entry_links, Enum.filter(known, &(&1.type in ["exposes", "listens", "handles"]))}
+      aspect_rows(apart)
     ]
 
     rows = List.flatten(rows)
@@ -579,22 +578,9 @@ defmodule SdmapCore.Query.Index do
     for id <- ids, e = element(index, id), e != nil, do: e
   end
 
-  @doc "All elements, sorted by id."
-  @spec all(t()) :: [Element.t()]
-  def all(index), do: elements(index, themselves(index, all_ids(index)))
-
-  @doc "All links, sorted by `from`, `type` and `to`."
-  @spec all_links(t()) :: [Link.t()]
-  def all_links(index) do
-    for id <- all_ids(index), l <- links(index, :out, id), do: l
-  end
-
   defp themselves(index, ids) do
     if saving?(index), do: Enum.filter(ids, &(stands_for(index, &1) == &1)), else: ids
   end
-
-  defp all_ids(%__MODULE__{ids: %Files{} = files}), do: Files.ids(files)
-  defp all_ids(%__MODULE__{ids: ids}), do: Tuple.to_list(ids)
 
   @doc """
   The links of a kind of row (`:out`, `:in`, `:calls`, `:uses`,
@@ -729,16 +715,8 @@ defmodule SdmapCore.Query.Index do
     do: elements(index, lookup(index, {:contract, contract_id}, []))
 
   @doc """
-  The entries (see `SdmapCore.Query.entries/5`), sorted by type, key and id,
-  each with its methods.
-  """
-  @spec entries(t()) :: [%{element: Element.t(), methods: [Element.t()]}]
-  def entries(index) do
-    for head <- entry_heads(index), entry = entry(index, head), entry != nil, do: entry
-  end
-
-  @doc """
-  The entries without their elements, in the order of `entries/1`: id,
+  The entries (see `SdmapCore.Query.entries/5`) without their elements,
+  sorted by type, key and id: id,
   method ids, type, contract technology and whether the module exports
   the package (attribute `java.exported`). `entry/2` reads one.
   """
@@ -764,13 +742,6 @@ defmodule SdmapCore.Query.Index do
       e -> %{element: e, methods: elements(index, head.methods)}
     end
   end
-
-  @doc """
-  The `exposes`, `listens` and `handles` links, sorted by `from`, `type`
-  and `to`: what a sequence diagram starts from.
-  """
-  @spec entry_links(t()) :: [Link.t()]
-  def entry_links(index), do: lookup(index, :entry_links, [])
 
   defp lookup(%__MODULE__{table: %Files{} = files, cache: nil}, key, default),
     do: Files.lookup(files, key, default)
