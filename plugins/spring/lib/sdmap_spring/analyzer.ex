@@ -401,12 +401,13 @@ defmodule SdmapSpring.Analyzer do
       end)
 
     {elements, additions} = results |> Enum.flat_map(& &1.elements) |> elements(input.elements)
+    {stored_links, unsettled} = stored(results, input, elements, Map.take(artifacts, ids))
 
     {:ok,
      %Contribution{
        elements: elements,
        links:
-         (Enum.flat_map(results, & &1.links) ++ heard_across(results))
+         (Enum.flat_map(results, & &1.links) ++ stored_links ++ heard_across(results))
          |> Enum.uniq_by(&Link.sort_key/1),
        enrichments:
          one_per_known_table(Enum.flat_map(results, & &1.enrichments)) ++
@@ -414,9 +415,42 @@ defmodule SdmapSpring.Analyzer do
        diagnostics:
          Enum.uniq(
            Enum.flat_map(results, & &1.diagnostics) ++
+             unsettled ++
              Enum.flat_map(imported, &elem(&1, 1).diagnostics)
          )
      }}
+  end
+
+  # The accesses of all artifacts, with what depends on the transactions, which
+  # reach over the artifacts: so this is done once, not for each of them.
+  defp stored(results, input, elements, artifacts) do
+    # A JAR that cannot be read has none.
+    read = for %{stored: stored} <- results, do: stored
+    settings = for %{settings: s} <- read, one <- s, into: %{}, do: one
+    requested = for %{requested: ids} <- read, id <- ids, into: MapSet.new(), do: id
+    by_id = Map.new(input.elements, &{&1.id, &1})
+    links = Map.new(read, &{&1.source, &1.links})
+    own = artifacts |> Map.take(Map.keys(links)) |> Map.values()
+
+    found =
+      own
+      |> Java.together(input.elements)
+      |> Parallel.stream(fn group ->
+        java = Java.index(group, input.elements, Map.keys(artifacts))
+        java = %{java | by_id: by_id}
+        transactions = Transactions.new(java, input.links, settings, requested)
+
+        {unsaved, unsettled} =
+          Unsaved.writes(java, Java.classes(java), input.links, transactions, input.elements)
+
+        writes = Enum.flat_map(group, &links[&1.source])
+        all = elements ++ input.elements
+        {writes, unstored} = Transactions.unstored(transactions, writes, input.links, all)
+        {Data.join(writes, unsaved) ++ unstored, unsettled}
+      end)
+      |> Enum.to_list()
+
+    {Enum.flat_map(found, &elem(&1, 0)), Enum.flat_map(found, &elem(&1, 1))}
   end
 
   defp containers(elements) do
@@ -817,19 +851,7 @@ defmodule SdmapSpring.Analyzer do
     requested =
       if(open_in_view?(java, classes, values), do: requested(served), else: MapSet.new())
 
-    transactions = Transactions.new(java, archive.links, aspects.links, requested)
-
-    {unsaved, unsettled} =
-      Unsaved.writes(java, classes, archive.links, transactions, archive.elements)
-
-    elements = data.elements ++ archive.elements
-    {writes, unstored} = Transactions.unstored(transactions, data.links, archive.links, elements)
-
-    data = %{
-      data
-      | links: Data.join(writes, unsaved) ++ unstored,
-        diagnostics: data.diagnostics ++ unsettled
-    }
+    settings = Transactions.settings(java, aspects.links)
 
     archive.step.(23)
 
@@ -893,6 +915,12 @@ defmodule SdmapSpring.Analyzer do
 
     result = %{
       events: event_facts,
+      stored: %{
+        source: java.artifact.source,
+        settings: settings,
+        requested: requested,
+        links: data.links
+      },
       elements:
         templates ++
           tables ++
@@ -924,7 +952,6 @@ defmodule SdmapSpring.Analyzer do
           event_links ++
           requests ++
           source_links ++
-          data.links ++
           grpc_links ++
           http_links ++
           kafka_links ++

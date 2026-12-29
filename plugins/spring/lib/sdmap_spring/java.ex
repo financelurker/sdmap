@@ -120,18 +120,27 @@ defmodule SdmapSpring.Java do
   Indexes the elements below `artifact`, from the elements of the map: its
   own, those that the `sdmap` analyzer bundled below its libraries from
   the maps of its modules, and those of the other `jar` sources of the
-  map, given by the ids of `sources`.
+  map, given by the ids of `sources`. Several artifacts
+  (`together/2`) can be indexed as one.
   """
-  @spec index(Element.t(), [Element.t()], [String.t()]) :: t()
+  @spec index(Element.t() | [Element.t(), ...], [Element.t()], [String.t()]) :: t()
   def index(artifact, elements, sources \\ []) do
+    artifacts = List.wrap(artifact)
+    mine = Enum.map(artifacts, & &1.source)
     by_source = Enum.group_by(elements, & &1.source)
-    own = Map.get(by_source, artifact.source, [])
-    bundled = bundled(artifact, elements)
+    own = Enum.flat_map(mine, &Map.get(by_source, &1, []))
+    children = Enum.group_by(elements, & &1.parent)
+
+    bundled =
+      for one <- artifacts,
+          e <- descendants(one.id, children, []),
+          e.source not in mine and Map.has_key?(e.attributes, "origin"),
+          do: e
 
     # The elements of the other `jar` sources, first source by id first.
     others =
       for id <- Enum.sort(sources),
-          id != artifact.source,
+          id not in mine,
           e <- Map.get(by_source, id, []),
           do: e
 
@@ -150,7 +159,7 @@ defmodule SdmapSpring.Java do
       |> SdmapJavaFlow.Classes.index_methods()
 
     java = %__MODULE__{
-      artifact: artifact,
+      artifact: hd(artifacts),
       classes: classes,
       types: Map.merge(other_classes, known),
       others: other_classes |> Map.values() |> Enum.sort_by(& &1.key),
@@ -162,14 +171,39 @@ defmodule SdmapSpring.Java do
     %{java | recoveries: SdmapSpring.Recovery.index(java)}
   end
 
-  # Elements of other sources below the artifact that carry the attribute
-  # `origin`: what was bundled from referenced maps.
-  defp bundled(artifact, elements) do
+  @doc """
+  The artifacts in groups for `index/3`: one of all those whose classes, also the
+  bundled ones, any other artifact has with the same content if it has them, and
+  each other one alone, as of several classes with one name each artifact runs its
+  own.
+  """
+  @spec together([Element.t()], [Element.t()]) :: [[Element.t(), ...]]
+  def together(artifacts, elements) do
     children = Enum.group_by(elements, & &1.parent)
+    artifacts = Enum.sort_by(artifacts, & &1.source)
 
-    artifact.id
-    |> descendants(children, [])
-    |> Enum.filter(&(&1.source != artifact.source and Map.has_key?(&1.attributes, "origin")))
+    copies =
+      for(
+        a <- artifacts,
+        %{type: "unit"} = class <- descendants(a.id, children, []),
+        do: {class.key, a, class}
+      )
+      |> Enum.group_by(&elem(&1, 0))
+
+    alone =
+      for {_, [_, _ | _] = copies} <- copies,
+          [_, _ | _] <- [Enum.uniq_by(copies, &content(elem(&1, 2), children))],
+          {_, a, _} <- copies,
+          into: MapSet.new(),
+          do: a.id
+
+    {alone, apart} = Enum.split_with(artifacts, &(&1.id in alone))
+    if(apart == [], do: [], else: [apart]) ++ Enum.map(alone, &[&1])
+  end
+
+  defp content(class, children) do
+    members = for e <- Map.get(children, class.id, []), do: {e.type, e.key, e.attributes}
+    {class.attributes, Enum.sort(members)}
   end
 
   defp descendants(id, children, acc) do

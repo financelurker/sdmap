@@ -44,12 +44,13 @@ defmodule SdmapSpring.Transactions do
   the calls that, in a request outside of a transaction, lead to one that writes.
   """
   @type t :: %__MODULE__{
-          settings: %{String.t() => [map()]},
+          settings: settings(),
           calls: %{String.t() => %{String.t() => call()}},
           states: %{(String.t() | call()) => [state()]},
           writing: MapSet.t(String.t() | call())
         }
 
+  @type settings :: %{String.t() => [map()]}
   @type state :: :writes | :reads | :none | :request
 
   # The methods that a call may run, by the class of the object, and how. Many
@@ -62,15 +63,32 @@ defmodule SdmapSpring.Transactions do
   @typep how :: :proxy | :inside | {:template, [state()]} | :unknown
 
   @doc """
-  The transactions of the methods of the artifact. `links` are those of the
-  map so far, `aspects` those of `SdmapSpring.Aspects`, `requested` the ids of
-  the methods that requests run with `:request`. What the callers of a
+  The settings of the transactional methods of an artifact by their ids, from the
+  links of `SdmapSpring.Aspects`: one to a class stands for its methods.
+  """
+  @spec settings(Java.t(), [Link.t()]) :: settings()
+  def settings(java, aspects) do
+    from = Aspect.id(java.artifact, "spring", "transaction")
+    index = Index.new(java.by_id, [])
+
+    for %Link{type: "intercepts", from: ^from} = link <- aspects,
+        id <- Index.places(index, link),
+        reduce: %{} do
+      settings ->
+        one = link.attributes["transaction"] || %{}
+        Map.update(settings, id, [one], &Enum.uniq([one | &1]))
+    end
+  end
+
+  @doc """
+  The transactions of the methods. `links` are those of the map so far,
+  `settings` those of the transactional methods (`settings/2`), `requested` the
+  ids of the methods that requests run with `:request`. What the callers of a
   method, and theirs, hand down to it is passed on once for each of the four
   states, so this is linear in the calls and in what the called methods may run.
   """
-  @spec new(Java.t(), [Link.t()], [Link.t()], MapSet.t(String.t())) :: t()
-  def new(java, links, aspects, requested \\ MapSet.new()) do
-    settings = settings(java, aspects)
+  @spec new(Java.t(), [Link.t()], settings(), MapSet.t(String.t())) :: t()
+  def new(java, links, settings, requested \\ MapSet.new()) do
     methods = for {_, methods} <- java.methods_of, m <- methods, into: %{}, do: {m.id, m}
 
     calls =
@@ -175,21 +193,6 @@ defmodule SdmapSpring.Transactions do
 
   defp possible(link), do: %{link | attributes: Map.put(link.attributes, "persists", "possible")}
 
-  # The settings of the transactional methods by their ids: a link to a class
-  # stands for its methods.
-  defp settings(java, aspects) do
-    from = Aspect.id(java.artifact, "spring", "transaction")
-    index = Index.new(java.by_id, [])
-
-    for %Link{type: "intercepts", from: ^from} = link <- aspects,
-        id <- Index.places(index, link),
-        reduce: %{} do
-      settings ->
-        one = link.attributes["transaction"] || %{}
-        Map.update(settings, id, [one], &Enum.uniq([one | &1]))
-    end
-  end
-
   # The state of a method that something outside of the map calls. One that is
   # transactional may always be called from there.
   defp alone([_ | _] = settings, _called?, _method, outside),
@@ -264,7 +267,9 @@ defmodule SdmapSpring.Transactions do
 
     on = for {_, {called, _, _}} <- sites, {to, at} <- called, uniq: true, do: {to, receivers(at)}
     concrete = Classes.concrete(java, :all)
-    run = Map.new(on, fn {to, on} = key -> {key, run(java, concrete, methods[to], on)} end)
+    copies = methods |> Map.values() |> Enum.group_by(& &1.key)
+    found = &run(java, {concrete, copies}, methods[&1], &2)
+    run = Map.new(on, fn {to, on} = key -> {key, found.(to, on)} end)
 
     Map.new(sites, fn {from, {called, users, template}} ->
       {from,
@@ -295,16 +300,18 @@ defmodule SdmapSpring.Transactions do
     do: for({%{"dispatch" => true} = n, _} <- at, uniq: true, do: n["receiver"]) |> Enum.sort()
 
   # A method without code in the classes below, such as one of a repository, is
-  # the one that runs.
-  defp run(java, concrete, method, on) do
+  # the one that runs. Of a class that several JARs have, any copy may.
+  defp run(java, {concrete, copies}, method, on) do
     [owner, signature] = String.split(method.key, "#", parts: 2)
 
     found =
       for class <- on,
           below <- Map.get(concrete, class || owner, []),
           found = Classes.runs(java, below, signature, :all),
+          copy <- copies[found.key],
+          copy.attributes == found.attributes,
           uniq: true,
-          do: found.id
+          do: copy.id
 
     if found == [], do: [method.id], else: Enum.sort(found)
   end
