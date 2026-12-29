@@ -1170,6 +1170,20 @@ defmodule SdmapJavaFlow.Texts do
 
   def made(_value), do: nil
 
+  @doc """
+  Of the calls `created` that make an object (`made/1`), those whose object other
+  code gets (`SdmapJavaFlow.Reaching.leaving/2`) and none of the calls `executed`
+  takes. `trace` gives the values of a call, as `trace/3`. An object that another
+  one is made of, such as the `CriteriaUpdate` of a query, is taken by that one.
+  """
+  @spec unexecuted([{call, leaves? :: boolean()}], [call], (call -> [TextFlow.value()])) :: [call]
+        when call: term()
+  def unexecuted(created, executed, trace) do
+    inner = for {call, _} <- created, {_, text} <- Enum.map(trace.(call), &made/1), do: text
+    taken = for call <- executed, text <- trace.(call), into: MapSet.new(inner), do: text
+    for {call, true} <- created, not Enum.any?(trace.(call), &(&1 in taken)), do: call
+  end
+
   # The node of the call in a method that made what a text is of.
   defp made_at(%Element{key: key} = method, text) do
     case made(text) do

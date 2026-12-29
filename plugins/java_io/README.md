@@ -71,17 +71,18 @@ patterns: the build joins such contracts with `matches` links.
 ## JDBC
 
 The analyzer `java_jdbc` (`SdmapJavaIo.Jdbc`) applies to an artifact with a
-method that executes a `Statement` or `PreparedStatement` of `java.sql`.
+method that prepares or executes a `Statement` or `PreparedStatement` of
+`java.sql`.
 
 | Element or link | From |
 |---|---|
-| `reads`, `writes` | The method → each table that the SQL names, `heuristic: true`, with the `lines` and `nodes` of the call that executes it (`executeQuery`, `executeUpdate`, `execute`, `executeBatch`), not of the one that prepares it. SQL that a caller passes belongs to the caller, `runs: possible` where it hands it on to code that may not execute it, or through an interface. Where one of several statements is executed, each is `runs: possible` |
+| `reads`, `writes` | The method → each table that the SQL names, `heuristic: true`, with the `lines` and `nodes` of the call that executes it (`executeQuery`, `executeUpdate`, `execute`, `executeBatch`), not of the one that prepares it. SQL that a caller passes belongs to the caller, `runs: possible` where it hands it on to code that may not execute it, or through an interface. Where one of several statements is executed, each is `runs: possible`. A statement that another method prepares, a field keeps or a caller passes is followed to there. One that other code gets (`jdbcTemplate.update(c -> c.prepareStatement(…))`, a `Map`) and nothing in the map is seen to execute is `runs: possible` where it is prepared |
 | `dataset` (technology `sql`) | A table that nothing else in the map defines, with `known_from: "sql"` |
-| Warning `unresolved_sql` | The statement comes from a field, a parameter or another method; the SQL, or the table in it, is known only at run time; or a `CallableStatement` calls a routine |
+| Warning `unresolved_sql` | The code of the map does not say where the statement is prepared; the SQL, or the table in it, is known only at run time; or a `CallableStatement` calls a routine |
 | Warning `ambiguous_table` | Several schemas have a table of the name; the access is left out |
 
-A statement that is prepared but not executed, and SQL without a table, such as
-`SET SCHEMA`, give nothing.
+A statement that is prepared but neither executed nor given away, and SQL without
+a table, such as `SET SCHEMA`, give nothing.
 
 ## Command lines
 

@@ -512,6 +512,7 @@ defmodule SdmapCli.Growth.Apps do
          static int update(Connection c, String sql) throws SQLException {
            try (PreparedStatement p = c.prepareStatement(sql)) { return p.executeUpdate(); }
          }
+         static int run(PreparedStatement p) throws SQLException { return p.executeUpdate(); }
        }
        """}
 
@@ -529,6 +530,7 @@ defmodule SdmapCli.Growth.Apps do
              }
              void close(Connection c, boolean paid) throws SQLException {
                Db.update(c, paid ? "update t#{i} set a = 1" : "delete from t#{other(i)}");
+               Db.run(c.prepareStatement("update t#{i} set b = 1"));
              }
            }
            """}

@@ -50,7 +50,18 @@ defmodule SdmapJavaIo.JdbcTest do
 
     assert called(context, "add", node) == "java.sql.PreparedStatement#executeUpdate()I"
     refute Map.has_key?(attributes, "runs")
+
+    # `forgotten` prepares the statement that `forget` executes.
     assert tables(context, "forgotten") == []
+    assert tables(context, "forget") == [{"writes", "forgotten"}]
+    assert tables(context, "prepareOnly") == []
+  end
+
+  test "a statement that other code gets may be executed there", context do
+    assert [{"writes", "outbox", %{"runs" => "possible", "nodes" => [node]}}] =
+             uses(context, "handOver")
+
+    assert called(context, "handOver", node) =~ "java.sql.Connection#prepareStatement("
   end
 
   test "a statement uses the tables of the text that it executes", context do
@@ -73,7 +84,8 @@ defmodule SdmapJavaIo.JdbcTest do
   test "of two statements that may be executed, each is possible", context do
     assert tables(context, "close") == [{"writes", "ledger"}, {"writes", "reminder"}]
 
-    assert [%{"texts" => [0], "of" => 2}, %{"texts" => [1], "of" => 2}] =
+    # `made_at` names the call that prepares each.
+    assert [%{"texts" => [0], "made_at" => [_]}, %{"texts" => [1], "made_at" => [_]}] =
              for(
                {_, _, %{"runs" => "possible", "choices" => [c]}} <- uses(context, "close"),
                do: c
@@ -98,9 +110,10 @@ defmodule SdmapJavaIo.JdbcTest do
 
     assert warnings == [
              {"closeYear", "a CallableStatement calls a routine, whose tables are not followed"},
-             {"forget",
-              "the SQL of the statement is not known, because it is prepared elsewhere"},
-             {"move", "the SQL, or the table in it, is known only at run time"}
+             {"move", "the SQL, or the table in it, is known only at run time"},
+             # A method reference, `connection::prepareStatement`.
+             {"prepareLater", "the SQL, or the table in it, is known only at run time"},
+             {"run", "the SQL of the statement is not known, because it is prepared elsewhere"}
            ]
   end
 
@@ -126,7 +139,7 @@ defmodule SdmapJavaIo.JdbcTest do
     addresses = for e <- c.elements, do: e.attributes["contract"]["address"]
 
     assert addresses |> Enum.reject(&(&1 =~ "handed")) |> Enum.sort() ==
-             ["archive.ledger", "ledger_line", "reminder"]
+             ["archive.ledger", "forgotten", "ledger_line", "outbox", "reminder"]
 
     assert Enum.all?(c.elements, &(&1.attributes["known_from"] == "sql"))
     assert tables(%{input: input, c: c}, "add") == [{"writes", "shop.ledger"}]

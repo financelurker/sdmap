@@ -12,7 +12,10 @@ defmodule SdmapJavaIo.Jdbc do
 
   A method links with `reads` or `writes` to the tables of the SQL that a
   `Statement` or `PreparedStatement` executes, at the call that executes it
-  and with `heuristic: true`. A statement that is only prepared does nothing.
+  and with `heuristic: true`. A statement that is only prepared does nothing;
+  one that another method prepares, a field keeps or a caller passes is followed.
+  One that other code gets, and nothing in the map is seen to execute, is only
+  possible, where it is prepared.
   What `addBatch(String)` collects runs with `executeBatch`. Where one of
   several statements is executed, each is only possible.
 
@@ -24,7 +27,7 @@ defmodule SdmapJavaIo.Jdbc do
   added, with `known_from: "sql"`.
 
   The warning `unresolved_sql` names each call whose SQL or table is not
-  known: the statement comes from a field, a parameter or another method, a
+  known: the code of the map does not say where the statement is prepared, a
   part known only at run time stands for the table, or a `CallableStatement`
   calls a routine. A name of tables in several schemas gives the warning
   `ambiguous_table`. Nothing is executed.
@@ -33,7 +36,7 @@ defmodule SdmapJavaIo.Jdbc do
   @behaviour SdmapSdk.Analyzer
 
   alias SdmapJavaArchive.{Addresses, ClassFile, Zip}
-  alias SdmapJavaFlow.{CallPlaces, Texts}
+  alias SdmapJavaFlow.{CallPlaces, Reaching, Texts}
   alias SdmapJavaIo.Analyzer
   alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSql.Tables
@@ -42,14 +45,11 @@ defmodule SdmapJavaIo.Jdbc do
   @statements ~w(java.sql.Statement java.sql.PreparedStatement java.sql.CallableStatement)
   @executes ~w(execute executeQuery executeUpdate executeLargeUpdate)
   @batches ~w(executeBatch executeLargeBatch)
-  # The calls that take SQL.
-  @takes [
-    {@connection, "prepareStatement"}
-    | for(s <- @statements, name <- ["addBatch" | @executes], do: {s, name})
-  ]
-  @runs for s <- @statements, name <- @executes ++ @batches, do: "#{s}##{name}("
-  @prepares @connection <> "#prepareStatement("
-  @callable @connection <> "#prepareCall("
+  @prepares for name <- ~w(prepareStatement prepareCall), do: {@connection, name}
+  @runs for s <- @statements, name <- @executes ++ @batches, do: {s, name}
+  # The calls that take SQL, or that are made on a statement that has it.
+  @takes for(s <- @statements, do: {s, "addBatch"}) ++ @runs ++ @prepares
+  @keys for {class, name} <- @runs ++ @prepares, do: "#{class}##{name}("
 
   @impl true
   def type, do: "java_jdbc"
@@ -67,10 +67,10 @@ defmodule SdmapJavaIo.Jdbc do
   @impl true
   def reads, do: ["artifact", "calls", "dataset:sql", "function", "library", "maps:sql", "unit"]
 
-  @doc "Applies if a method executes a JDBC statement."
+  @doc "Applies if a method prepares or executes a JDBC statement."
   @impl true
   def applies?(input),
-    do: Enum.any?(input.elements, &(&1.type == "function" and executions(&1) != []))
+    do: Enum.any?(input.elements, &(&1.type == "function" and statements(&1) != []))
 
   @impl true
   def validate_options(options) do
@@ -96,7 +96,7 @@ defmodule SdmapJavaIo.Jdbc do
             |> Enum.filter(&(&1.type == "artifact" and &1.source in jars))
             |> Enum.sort_by(& &1.id),
           classes = Analyzer.own_classes(input.elements, artifact),
-          using = for({key, class} <- classes, executes?(class), do: {key, class}),
+          using = for({key, class} <- classes, uses?(class), do: {key, class}),
           using != [],
           found = found(artifact, Enum.sort(using), classes, input, by_id, callers),
           {home, ns} <- SdmapSql.homes(artifact, input.elements),
@@ -110,18 +110,18 @@ defmodule SdmapJavaIo.Jdbc do
      }}
   end
 
-  # The nodes of a method that execute a statement, each with its number.
-  defp executions(%{attributes: %{"control_flow" => %{"nodes" => nodes}}}) when is_list(nodes) do
+  # The nodes of a method that prepare or execute a statement, each with its number.
+  defp statements(%{attributes: %{"control_flow" => %{"nodes" => nodes}}}) when is_list(nodes) do
     for {%{"kind" => "call", "method" => "java.sql." <> _ = key} = node, i} <-
           Enum.with_index(nodes),
-        String.starts_with?(key, @runs),
+        String.starts_with?(key, @keys),
         do: {node, i}
   end
 
-  defp executions(_method), do: []
+  defp statements(_method), do: []
 
-  defp executes?(%{methods: methods}),
-    do: Enum.any?(methods, fn {_, method} -> executions(method) != [] end)
+  defp uses?(%{methods: methods}),
+    do: Enum.any?(methods, fn {_, method} -> statements(method) != [] end)
 
   # The tables that names stand for: those of the application, and those of
   # the entities of other artifacts that the code uses.
@@ -137,7 +137,7 @@ defmodule SdmapJavaIo.Jdbc do
 
   ## The statements
 
-  # What the executed statements say: `{method, place, fact}`.
+  # What the statements say: `{method, place, fact}`.
   defp found(artifact, using, classes, input, by_id, callers) do
     with prefix when is_binary(prefix) <- Analyzer.classpath_root(artifact),
          {:ok, bytes} <- input.read.(artifact.source, "artifact"),
@@ -150,27 +150,31 @@ defmodule SdmapJavaIo.Jdbc do
         classes: classes
       }
 
-      texts = Analyzer.texts(archive, callers, fn _ -> false end)
+      texts = Analyzer.texts(archive, callers, fn _ -> false end, &gives/1)
 
-      executed =
+      calls =
         for {key, %{methods: methods}} <- using,
             {:ok, bytes} <- [Analyzer.class_bytes(archive, key)],
             {:ok, parsed} <- [ClassFile.parse(bytes, addresses: @takes)],
             m <- parsed.methods,
             method = methods["#{key}##{m.name}#{m.descriptor}"],
             method != nil,
-            runs = executions(method),
-            runs != [],
+            nodes = statements(method),
+            nodes != [],
             given = given(texts, method, m),
-            {node, i} <- runs,
-            {at, value} <- executed(node, i, given),
-            do: {method, at, value}
+            leaving = Reaching.leaving(method, &on/1),
+            {node, i} <- nodes,
+            {at, value} <- taken(node, i, given),
+            do: {{method, at, value}, does(node["method"], i in leaving)}
 
-      facts(texts, executed)
+      facts(texts, calls)
     else
       _ -> []
     end
   end
+
+  defp does(@connection <> _, leaves?), do: {:leaves, leaves?}
+  defp does(_execution, _leaves?), do: :executes
 
   # What the calls of a method that take SQL are given, by their nodes.
   defp given(texts, method, m) do
@@ -178,10 +182,10 @@ defmodule SdmapJavaIo.Jdbc do
     nodes = List.to_tuple(method.attributes["control_flow"]["nodes"])
 
     values =
-      for %{arguments: [value | _]} = site <- Texts.sites(texts, method, m),
+      for site <- Texts.sites(texts, method, m),
           {_line, i} when i != nil <- [CallPlaces.place(places, site)],
           into: %{},
-          do: {i, value}
+          do: {i, given(method, site)}
 
     batches =
       for {i, value} <- values,
@@ -189,59 +193,65 @@ defmodule SdmapJavaIo.Jdbc do
           key =~ "#addBatch(",
           do: {on, {i, value}}
 
-    %{
-      nodes: nodes,
-      values: values,
-      batches: Enum.group_by(batches, &elem(&1, 0), &elem(&1, 1))
-    }
+    %{values: values, batches: Enum.group_by(batches, &elem(&1, 0), &elem(&1, 1))}
   end
 
-  # The place of an execution, once with each SQL that it surely runs, or
-  # with `nil` if the code does not tell which.
-  defp executed(%{"method" => key} = node, i, given) do
+  # The SQL of a call, or the statement that has it, `nil` if the code does not
+  # tell which.
+  defp given(method, %{call: {@connection, _, _} = call, arguments: [sql | _]} = site),
+    do: {:statement, [{:text, Texts.mark(call, method.key, site.occurrence)} | sql || [:unknown]]}
+
+  defp given(_method, %{arguments: [sql | _]}), do: {:sql, sql}
+  defp given(_method, %{receiver: statement}) when statement in [nil, [:unknown]], do: nil
+  defp given(_method, %{receiver: statement}), do: {:statement, statement}
+
+  # The place of a call, once with each SQL that it surely takes.
+  defp taken(%{"method" => key} = node, i, given) do
     at = {node["line"], i}
+    batch = if key =~ "Batch(", do: given.batches[node["on"]["node"]]
+    for {_, value} <- Enum.sort(batch || [{i, given.values[i]}]), do: {at, value}
+  end
 
-    cond do
-      not String.ends_with?(hd(String.split(key, ")")), "(") -> [{at, given.values[i]}]
-      batch = batch(node, given) -> for {_, value} <- Enum.sort(batch), do: {at, value}
-      true -> [{at, prepared(node["on"], given)}]
+  # A prepared statement stands for its SQL, for `SdmapJavaFlow.Texts`.
+  defp gives({class, name, _}), do: if({class, name} in @prepares, do: :first)
+
+  # The JDK keeps no statement that it is called on.
+  defp on(key), do: if(String.starts_with?(key, "java.sql."), do: :done)
+
+  # A statement that other code gets, and that no call here executes, may run there.
+  # Of a method reference (`connection::prepareStatement`) the SQL is not known.
+  defp facts(texts, calls) do
+    {open, calls} = Enum.split_with(calls, &match?({{_, _, nil}, _}, &1))
+    why = %{:executes => :statement, {:leaves, true} => :unknown}
+    prepared = for {call, {:leaves, leaves?}} <- calls, do: {call, leaves?}
+    executed = for {call, :executes} <- calls, do: call
+    trace = fn {method, _at, {_kind, value}} -> Texts.trace(texts, method, value) end
+    taken = for {_, _, {:statement, _}} = call <- executed, do: call
+    elsewhere = Texts.unexecuted(prepared, taken, trace)
+
+    placed(texts, executed) ++
+      for(
+        {{method, at, nil}, does} when is_map_key(why, does) <- open,
+        do: {method, at, why[does]}
+      ) ++
+      for {method, at, fact} <- placed(texts, elsewhere),
+          do: {method, {elem(at, 0), elem(at, 1), :unsure}, fact}
+  end
+
+  defp placed(texts, calls) do
+    calls = for {method, at, {kind, value}} <- calls, do: {kind, {method, at, value}}
+    for {_kind, method, at, fact} <- Texts.placed(texts, calls, &said/2), do: {method, at, fact}
+  end
+
+  defp said(kind, text) do
+    case Texts.made(text) do
+      {%{call: {_, "prepareCall", _}}, _call} -> [:routine]
+      {_statement, sql} -> accesses(sql)
+      nil -> if kind == :sql, do: accesses(text), else: [:statement]
     end
   end
 
-  defp batch(%{"on" => %{"node" => on}}, given), do: given.batches[on]
-  defp batch(_node, _given), do: nil
-
-  # The SQL that a statement is prepared with; of one of several, each.
-  defp prepared(%{"node" => i}, given) do
-    if i < tuple_size(given.nodes) do
-      key = elem(given.nodes, i)["method"] || ""
-
-      cond do
-        String.starts_with?(key, @prepares) -> given.values[i]
-        String.starts_with?(key, @callable) -> :routine
-        true -> nil
-      end
-    end
-  end
-
-  defp prepared(%{"one_of" => several}, given) do
-    values = for one <- several, one != %{"constant" => "null"}, do: prepared(one, given)
-
-    if Enum.any?(values, &is_list/1),
-      do: [{:one_of, Enum.map(values, &if(is_list(&1), do: &1, else: [:unknown]))}]
-  end
-
-  defp prepared(_from, _given), do: nil
-
-  defp facts(texts, executed) do
-    calls = for {_, _, value} = call when is_list(value) <- executed, do: {:sql, call}
-
-    for({_kind, method, at, fact} <- Texts.placed(texts, calls, &said/2), do: {method, at, fact}) ++
-      for {method, at, value} when not is_list(value) <- executed,
-          do: {method, at, value || :statement}
-  end
-
-  defp said(_kind, text) do
+  defp accesses(text) do
     sql = Addresses.render(text, fn _ -> nil end)
     uses = SdmapSql.uses(sql)
 

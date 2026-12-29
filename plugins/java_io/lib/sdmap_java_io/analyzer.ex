@@ -200,18 +200,23 @@ defmodule SdmapJavaIo.Analyzer do
   What follows the texts through the methods of an artifact: its own
   `classes`, the `entries` of its JAR (`bytes`) by name, with the `prefix` of
   its classes, and the elements of the map `by_id`. `known?` says whether the
-  configuration names what a field holds.
+  configuration names what a field holds, and `gives` what a call of a library
+  gives (`t:SdmapJavaFlow.Texts.gives/0`).
   """
-  @spec texts(map(), %{String.t() => [String.t()]}, (Addresses.member() -> boolean())) ::
-          Texts.context()
-  def texts(archive, callers, known?) do
+  @spec texts(
+          map(),
+          %{String.t() => [String.t()]},
+          (Addresses.member() -> boolean()),
+          Texts.gives()
+        ) :: Texts.context()
+  def texts(archive, callers, known?, gives \\ fn _call -> nil end) do
     classes = Map.values(archive.classes)
     methods = Enum.flat_map(classes, &Map.values(&1.methods))
 
     classes
     |> Enum.map(& &1.class)
     |> Classes.index(methods)
-    |> Texts.context(archive.by_id, callers, &class_bytes(archive, &1.key), known?)
+    |> Texts.context(archive.by_id, callers, &class_bytes(archive, &1.key), known?, %{}, gives)
   end
 
   defp empty, do: %{elements: [], links: [], diagnostics: []}
