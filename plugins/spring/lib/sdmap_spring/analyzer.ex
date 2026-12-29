@@ -967,7 +967,10 @@ defmodule SdmapSpring.Analyzer do
     }
 
     archive.step.(29)
-    result
+    by_id = Map.merge(java.by_id, Map.new(result.elements, &{&1.id, &1}))
+    flow = SdmapJavaFlow.context(java, callers)
+    carries = SdmapSpring.Carries.links(java, flow, result.links, by_id)
+    %{result | links: result.links ++ carries}
   end
 
   # A WAR's servlet prefix and XML beans, from web.xml and the Spring XML

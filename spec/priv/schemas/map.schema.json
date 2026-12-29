@@ -1257,7 +1257,8 @@
                   {
                     "required": ["role"],
                     "properties": {
-                      "role": {"enum": ["request", "response"]}
+                      "role": {"enum": ["both", "request", "response", "message"]},
+                      "many": {"enum": [true, "request", "response"]}
                     }
                   },
                   {

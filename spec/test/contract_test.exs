@@ -8,6 +8,7 @@ defmodule SdmapSpec.ContractTest do
   alias SdmapSpec.Contract
 
   doctest Contract
+  doctest SdmapSpec.Carries
 
   @examples Path.expand("../examples", __DIR__)
 
@@ -316,8 +317,44 @@ defmodule SdmapSpec.ContractTest do
       assert {:error, [_]} =
                SdmapSpec.validate(
                  :map,
-                 put_in(map, ["links", Access.at(j), "attributes", "role"], "both")
+                 put_in(map, ["links", Access.at(j), "attributes", "role"], "all")
                )
+    end
+
+    test "an operation carries a class, and a channel its messages, also many of them" do
+      map = with_grpc_parts(example())
+      j = Enum.find_index(map["links"], &(&1["type"] == "carries"))
+      many = put_in(map, ["links", Access.at(j), "attributes", "many"], true)
+      assert SdmapSpec.validate(:map, many) == :ok
+
+      message = put_in(map, ["links", Access.at(j), "attributes", "role"], "message")
+
+      assert SdmapSpec.validate(:map, message) ==
+               {:error,
+                [
+                  {"/links/#{j}/attributes",
+                   "must have a role (request or response or both) from an operation"}
+                ]}
+
+      once = put_in(map, ["links", Access.at(j), "attributes", "many"], false)
+      assert {:error, [_ | _]} = SdmapSpec.validate(:map, once)
+
+      both =
+        put_in(map, ["links", Access.at(j), "attributes"], %{
+          "role" => "both",
+          "many" => "response"
+        })
+
+      assert SdmapSpec.validate(:map, both) == :ok
+
+      side = put_in(map, ["links", Access.at(j), "attributes", "many"], "response")
+
+      assert SdmapSpec.validate(:map, side) ==
+               {:error,
+                [
+                  {"/links/#{j}/attributes",
+                   "may name the side that is many only with the role both"}
+                ]}
     end
 
     test "a dataset carries the data type of its schema, without attributes" do
@@ -373,7 +410,7 @@ defmodule SdmapSpec.ContractTest do
       assert {:error, errors} = SdmapSpec.validate(:map, carries)
 
       assert {"/links/#{j}",
-              "must lead from an operation or a dataset to a data_type, or from an interaction to a unit or a data_type"} in errors
+              "must lead from an operation, a channel or an interaction to a unit or a data_type, or from a dataset to a data_type"} in errors
 
       intercepts = put_in(map, ["links", Access.at(j), "type"], "intercepts")
       assert {:error, errors} = SdmapSpec.validate(:map, intercepts)

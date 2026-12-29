@@ -320,5 +320,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `SdmapSdk.Grpc.carries/4` gives one link with `role: both` for a message
+  that an operation takes and gives. Before, the core kept only the request.
 - `SdmapSdk.Aspect.Index`: a link to a component, such as from a gRPC
   interceptor to a service, no longer stands for the constructors of its class.

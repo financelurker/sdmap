@@ -290,7 +290,8 @@ defmodule SdmapSdk.Grpc do
   The `carries` links of a new gRPC `operation` to the messages it takes
   (`request`) and gives (`response`), given by full name (`nil` if not
   known), for those that `by_id` holds as `data_type` elements of the
-  operation's source.
+  operation's source; one with the role `both` if it takes and gives the
+  same message.
   """
   @spec carries(Element.t(), String.t() | nil, String.t() | nil, %{String.t() => Element.t()}) ::
           [Link.t()]
@@ -298,8 +299,14 @@ defmodule SdmapSdk.Grpc do
     for {role, name} <- [{"request", request}, {"response", response}],
         is_binary(name),
         id = SdmapSpec.Id.element_id("data_type", operation.source, data_type_key(name)),
-        match?(%{type: "data_type"}, by_id[id]),
-        do: Link.new("carries", operation.id, id, %{"role" => role})
+        match?(%{type: "data_type"}, by_id[id]) do
+      {id, {role, false}}
+    end
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.sort()
+    |> Enum.map(fn {id, roles} ->
+      Link.new("carries", operation.id, id, SdmapSpec.Carries.attributes(roles))
+    end)
   end
 
   @doc "The key of a channel's setup component, as `channel/5` makes it."

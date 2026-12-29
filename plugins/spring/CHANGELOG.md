@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `carries` links for HTTP and messaging: an operation that a controller
+  exposes or a declarative client (`@HttpExchange`, Feign) requests carries
+  the class of its request body and of its response, a Kafka, RabbitMQ or
+  JMS channel the class of its messages, from listeners and from sends of
+  `KafkaTemplate` and `RabbitTemplate`; lists with `many: true`, and a
+  class that an operation takes and returns with `role: both`.
 - A repository, the `EntityManager` and JPQL use the tables of an entity that
   another JAR of the map has, such as `shop-model.jar` beside `shop-core.jar`.
   Before, such an access had no table. If several other JARs have the entity,

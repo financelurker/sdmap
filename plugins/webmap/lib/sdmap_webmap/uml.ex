@@ -1353,10 +1353,10 @@ defmodule SdmapWebmap.Uml do
   defp messages(links, by_id) do
     for %{type: "carries", from: from, to: to, attributes: a} <- links,
         %{name: name} <- [by_id[to]],
+        response <- SdmapSpec.Carries.responses(a),
+        side = if(response, do: :out, else: :in),
         reduce: %{} do
       acc ->
-        side = if a["role"] == "response", do: :out, else: :in
-
         Map.update(
           acc,
           from,
