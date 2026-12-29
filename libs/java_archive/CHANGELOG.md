@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapJavaArchive.Callbacks` says which calls of libraries surely run a function
+  that they get, and `SdmapJavaArchive.Publishers` which functions of a `Mono` or
+  `Flux` do.
 - `SdmapJavaArchive.Outside` says whether nothing is known about what a call of a
   library does outside the program.
 - `SdmapJavaArchive.Zip.classpath_root/1`: where the classes and resources of an
@@ -23,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaArchive.Conditional.lambdas/2` and `methods/2` count a function that a
+  library gets as one that may not run, unless the library is known to run it. They
+  take a function that says which nodes call a method of the source.
 - `SdmapJavaArchive.TextFlow.scan/5` takes a function that says what a call of a
   library gives: an object that stands for the text it is created with, such as
   a statement, the object that the call is made on, or what the lambda gives that

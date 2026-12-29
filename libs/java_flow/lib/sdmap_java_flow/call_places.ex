@@ -41,11 +41,16 @@ defmodule SdmapJavaFlow.CallPlaces do
 
   @doc """
   The nodes of the lambdas of a method that may not run
-  (`SdmapJavaArchive.Conditional`), and of the calls that get one:
-  `orders.forEach(this::store)` hands `store` what it does.
+  (`SdmapJavaArchive.Conditional`), and of the calls of the JDK that get one:
+  `orders.forEach(this::store)` hands `store` what it does. A call of a library
+  has effects of its own: `jdbc.query(sql, mapper)` reads also without a row.
   """
   @spec conditional(Element.t()) :: MapSet.t(non_neg_integer())
   def conditional(method), do: method |> known() |> elem(1)
+
+  # Whether a node shows that it calls a method of the source: a dispatched
+  # one, or one of the method's own object. Others count as outside it.
+  defp inside?(node), do: node["dispatch"] == true or node["this"] == true
 
   # What is known of the method last asked for is kept in the process: who asks
   # for one call mostly asks for the others next.
@@ -56,7 +61,7 @@ defmodule SdmapJavaFlow.CallPlaces do
         known
 
       _ ->
-        known = {index(nodes), with_calls(Conditional.lambdas(nodes), nodes)}
+        known = {index(nodes), with_calls(Conditional.lambdas(nodes, &inside?/1), nodes)}
         Process.put(__MODULE__, {nodes, known})
         known
     end
@@ -68,7 +73,7 @@ defmodule SdmapJavaFlow.CallPlaces do
     if MapSet.size(lambdas) == 0 do
       lambdas
     else
-      for {%{"from" => from}, i} <- Enum.with_index(nodes),
+      for {%{"from" => from, "method" => "java." <> _}, i} <- Enum.with_index(nodes),
           %{"node" => n} <- List.wrap(from),
           n in lambdas,
           into: lambdas,

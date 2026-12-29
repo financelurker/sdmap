@@ -85,7 +85,11 @@ defmodule SdmapSpring.CascadesTest do
              {"line_notes", %{}}
            ] = accesses.(["remove"], %{})
 
-    assert {"order_tags", %{"heuristic" => true}} in accesses.(["persist"], %{"heuristic" => true})
+    possible = %{"heuristic" => true, "runs" => "possible"}
+    found = accesses.(["persist"], %{"heuristic" => true})
+    assert {"order_tags", possible} in found
+    # An order may have no lines and no tags.
+    assert Enum.all?(found, fn {_table, attrs} -> attrs["runs"] == "possible" end)
 
     assert accesses.(["load"], %{}) == []
 

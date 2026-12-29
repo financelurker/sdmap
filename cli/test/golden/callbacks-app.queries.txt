@@ -15,11 +15,11 @@ intercepts  unit  io.sdmap.cb.Customer  Customer  b926abaf5000
 intercepts  unit  io.sdmap.cb.Order  Order  9a5bee3d0e43
 
 $ sdmap query chain io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;
-writes  dataset  sql io.sdmap:callbacks-app order_lines  order_lines  7aafc0f01bd9  always               (ends the chain)
-writes  dataset  sql io.sdmap:callbacks-app orders       orders       d63b6e62ca4f  always               (ends the chain)
-writes  dataset  sql io.sdmap:callbacks-app order_log    order_log    5205ab814f63  (condition unknown)  (ends the chain)
-writes  dataset  sql io.sdmap:callbacks-app revinfo      REVINFO      78dbe1010829  (condition unknown)  (ends the chain)
-writes  dataset  sql io.sdmap:callbacks-app orders_aud   orders_AUD   301fc902a30c  always               (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app order_lines  order_lines  7aafc0f01bd9  if intercepting or called code lets it run  (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app orders       orders       d63b6e62ca4f  always                                      (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app order_log    order_log    5205ab814f63  (condition unknown)                         (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app revinfo      REVINFO      78dbe1010829  (condition unknown)                         (ends the chain)
+writes  dataset  sql io.sdmap:callbacks-app orders_aud   orders_AUD   301fc902a30c  always                                      (ends the chain)
 
 $ sdmap query chain io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order; --view code
 calls         function   io.sdmap.cb.Order#<init>()V                      Order()               53110349e89f
@@ -27,7 +27,7 @@ calls         function   io.sdmap.cb.Order#<init>()V                      Order(
 intercepts    component  aspect spring transaction                        Transactions          8bdfee477154  (invocation, around)
 calls         function   io.sdmap.cb.OrderRepository#save(Ljava/lang/Object;)Ljava/lang/Object;  save(Object)          eccbbaae40b3
   intercepts  function   io.sdmap.cb.OrderLine#priced()V                  priced()              94f7452bcca5  (invocation, before)  (possible)
-  writes      dataset    sql io.sdmap:callbacks-app order_lines           order_lines           7aafc0f01bd9  (ends the chain)
+  writes      dataset    sql io.sdmap:callbacks-app order_lines           order_lines           7aafc0f01bd9  (possible)            (ends the chain)
   intercepts  component  aspect spring_data audit                         Spring Data auditing  d8932c2eed8d  (invocation, before)
   intercepts  function   io.sdmap.cb.OrderListener#check(Lio/sdmap/cb/Order;)V  check(Order)          12c5c5d57286  (invocation, before)
   intercepts  function   io.sdmap.cb.OrderListener#mixed(Lio/sdmap/cb/Order;)V  mixed(Order)          b3f0ff619f45  (invocation, around)
@@ -52,7 +52,7 @@ $ sdmap query impact io.sdmap.cb.OrderService#place()Lio/sdmap/cb/Order;
 
 ## effects
 
-- write «sql» order_lines
+- write «sql» order_lines (possible)
 - write «sql» orders
 - write «sql» order_log
 - write «sql» REVINFO
@@ -66,7 +66,7 @@ $ sdmap query impact io.sdmap.cb.OrderService#cancel(J)V
 
 ## effects
 
-- write «sql» order_lines
+- write «sql» order_lines (possible)
 - write «sql» orders
 - write «sql» REVINFO
 - write «sql» orders_AUD
@@ -81,7 +81,9 @@ sequenceDiagram
   participant p5 as REVINFO #40;sql#41;
   participant p6 as orders_AUD #40;sql#41;
   p0->>p1: place#40;#41;: Order
-  p1->>p2: write
+  opt if intercepting or called code lets it run
+    p1->>p2: write
+  end
   p1->>p3: write
   opt condition unknown
     p1->>p4: write
@@ -256,7 +258,9 @@ sequenceDiagram
   participant p5 as REVINFO #40;sql#41;
   participant p6 as orders_AUD #40;sql#41;
   p0->>p1: persisted#40;#41;
-  p1->>p2: write
+  opt if intercepting or called code lets it run
+    p1->>p2: write
+  end
   p1->>p3: write
   p1->>p3: write
   opt condition unknown
@@ -326,7 +330,7 @@ $ sdmap query impact io.sdmap.cb.ReadingService#alone(Lio/sdmap/cb/Order;)V
 
 ## effects
 
-- write «sql» order_lines
+- write «sql» order_lines (possible)
 - write «sql» orders
 - write «sql» order_log (possible)
 - write «sql» REVINFO

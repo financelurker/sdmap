@@ -38,15 +38,16 @@ defmodule SdmapSpring.Cascades do
   the cascades of its `lifecycle` reach, a `writes` of each of its
   tables (`tables`, by class name) with the events cascaded to it, and,
   for it and the entities of `access`, a `writes` of the tables of their
-  to-many fields (`collections`, by class name); heuristic or
-  possible if the access is. None for an access without `lifecycle`.
+  to-many fields (`collections`, by class name); heuristic if the
+  access is, and always possible, since an object may have none of what the
+  association reaches. None for an access without `lifecycle`.
   """
   @spec accesses(access(), Java.t(), Lifecycle.entities(), tables, tables) :: [access()]
         when tables: %{String.t() => [String.t()]}
   def accesses({_type, method, _table, attrs}, java, lifecycles, tables, collections) do
     start = for %{"entity" => e, "events" => events} <- attrs["lifecycle"] || [], do: {e, events}
     reached = reach(start, java, lifecycles)
-    base = Map.take(attrs, ["heuristic", "lines", "nodes", "runs"])
+    base = attrs |> Map.take(["heuristic", "lines", "nodes"]) |> Map.put("runs", "possible")
 
     cascaded =
       for {entity, events} <- reached, table <- Map.get(tables, entity, []) do

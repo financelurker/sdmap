@@ -139,6 +139,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Writes that JPA cascades, writes of join and collection tables, reads of
+  associations that a query loads afterwards (`EAGER`), and the writes of
+  `deleteByName` have `runs: possible`: they happen only for objects that exist.
+  What `findById` loads stays sure, since it joins these tables.
 - The validation of an object behind `@Valid` is an interceptor of its own, such as
   `aspect spring validation com.shop.Order`, that intercepts each method that takes
   the object. The `isValid` of a `ConstraintValidator` intercepts it once, instead

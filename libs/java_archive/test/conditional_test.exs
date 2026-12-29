@@ -17,8 +17,10 @@ defmodule SdmapJavaArchive.ConditionalTest do
     Map.merge(%{"kind" => "call", "method" => method, "from" => from}, on)
   end
 
+  defp lambdas(nodes), do: Conditional.lambdas(nodes, &String.starts_with?(&1["method"], "shop."))
+
   # Whether the lambda, node 0, may not run in the method with the nodes.
-  defp conditional?(nodes), do: 0 in Conditional.lambdas([@lambda | nodes])
+  defp conditional?(nodes), do: 0 in lambdas([@lambda | nodes])
 
   test "a value that may be missing" do
     given = "java.util.Optional#"
@@ -113,7 +115,83 @@ defmodule SdmapJavaArchive.ConditionalTest do
     refute conditional?([each, %{"kind" => "return", "value" => %{"node" => 0}}])
     refute conditional?([call("shop.Code#each(L;)V", nil, [0])])
     refute conditional?([])
-    assert Conditional.lambdas([each]) == MapSet.new()
+    assert lambdas([each]) == MapSet.new()
+  end
+
+  describe "what a library gets" do
+    test "may not run, unless it is known to" do
+      assert conditional?([call("com.example.Retry#call(Ljava/lang/Runnable;)V", nil, [0])])
+
+      template = "org.springframework.transaction.support.TransactionTemplate#"
+      refute conditional?([call(template <> "execute(L;)L;", nil, [0])])
+
+      jdbc = "org.springframework.jdbc.core.JdbcTemplate#query(Ljava/lang/String;Lorg/spring"
+      sql = %{"constant" => "\"select 1\""}
+      read = &call(jdbc <> "framework/jdbc/core/#{&1};)Ljava/lang/Object;", nil, [sql, 0])
+      assert conditional?([read.("RowMapper")])
+      refute conditional?([read.("ResultSetExtractor")])
+    end
+
+    @mono "reactor.core.publisher.Mono#"
+
+    defp mono(name, on \\ nil, from \\ []),
+      do: call(@mono <> name <> "(L;)Lreactor/core/publisher/Mono;", on, from)
+
+    test "a publisher runs what it gets once the method starts it" do
+      made = mono("fromRunnable", nil, [0])
+      assert conditional?([made])
+      assert conditional?([made, %{"kind" => "return", "value" => %{"node" => 1}}])
+      refute conditional?([made, mono("block", 1)])
+      refute conditional?([made, mono("subscribe", 1)])
+      refute conditional?([made, mono("map", 1), mono("onErrorResume", 2), mono("block", 3)])
+      # It gets it, but nothing starts that either.
+      assert conditional?([made, mono("then", 2, [1])])
+    end
+
+    test "a publisher that another one gets starts when that comes to it" do
+      made = mono("fromRunnable", nil, [0])
+      after_it = &[mono(&1), made, mono(&2, 1, [2]), mono(&3, 3)]
+      refute conditional?(after_it.("just", "then", "block"))
+      # The first may fail, which a call of `subscribe()` does not say.
+      assert conditional?(after_it.("just", "then", "subscribe"))
+      assert conditional?(after_it.("just", "switchIfEmpty", "block"))
+      refute conditional?(after_it.("empty", "switchIfEmpty", "block"))
+      assert conditional?(after_it.("just", "then", "onErrorResume") ++ [mono("block", 4)])
+    end
+
+    test "an operator runs for an element that the method shows" do
+      each = &[&1, mono(&2, 1, [0]), mono("block", 2)]
+      just = mono("just", nil, [%{"parameter" => 0}])
+      refute conditional?(each.(just, "map"))
+      refute conditional?(each.(just, "doOnSuccess"))
+      assert conditional?(each.(mono("justOrEmpty", nil, [%{"parameter" => 0}]), "map"))
+      assert conditional?(each.(just, "onErrorResume"))
+      assert conditional?([just, mono("map", 1, [0]), mono("subscribe", 2)])
+
+      filter = mono("filter", 1, [%{"parameter" => 0}])
+      assert conditional?([just, filter, mono("map", 2, [0]), mono("block", 3)])
+
+      flux = "reactor.core.publisher.Flux#"
+      count = &call(flux <> "range(II)L;", nil, [%{"constant" => "0"}, %{"constant" => &1}])
+      refute conditional?(each.(count.("2"), "map"))
+      assert conditional?(each.(count.("0"), "map"))
+      several = &call(flux <> "just([L;)L;", nil, [&1])
+      refute conditional?(each.(several.(%{"computed" => [%{"constant" => "1"}]}), "map"))
+      assert conditional?(each.(several.(%{"parameter" => 0}), "map"))
+    end
+
+    test "the work grows with the length of a chain" do
+      count = fn n ->
+        operators = for i <- 1..n, do: mono("map", i, [0])
+        nodes = [@lambda, mono("just")] ++ operators ++ [mono("block", n + 1)]
+
+        SdmapTest.CallCount.total([Conditional, SdmapJavaArchive.Publishers], fn ->
+          lambdas(nodes)
+        end)
+      end
+
+      assert count.(400) <= 2.1 * count.(200)
+    end
   end
 
   test "the work grows with the size of the method" do
@@ -126,8 +204,8 @@ defmodule SdmapJavaArchive.ConditionalTest do
                 [call("java.util.stream.Stream#count()J", 4 * i + 2)],
             do: node
 
-      assert MapSet.size(Conditional.lambdas(nodes)) == n
-      SdmapTest.CallCount.total([Conditional], fn -> Conditional.lambdas(nodes) end)
+      assert MapSet.size(lambdas(nodes)) == n
+      SdmapTest.CallCount.total([Conditional], fn -> lambdas(nodes) end)
     end
 
     assert count.(400) <= 2.1 * count.(200)

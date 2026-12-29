@@ -74,6 +74,17 @@ defmodule SdmapJavaFlow.CallPlacesTest do
     assert count.(200) < 2.2 * count.(100)
   end
 
+  test "a call of a library happens although the function that it gets may not run" do
+    lambda = %{"kind" => "call", "method" => "p.A#lambda$0()V", "lambda" => true}
+    given = &%{"kind" => "call", "method" => &1, "from" => [%{"node" => 0}]}
+    conditional = &CallPlaces.conditional(method([lambda, given.(&1)]))
+
+    assert conditional.("java.util.List#forEach(Ljava/util/function/Consumer;)V") ==
+             MapSet.new([0, 1])
+
+    assert conditional.("db.Jdbc#query(Ldb/RowMapper;)V") == MapSet.new([0])
+  end
+
   test "what may not run is found once for a method, however many places ask" do
     count = fn n, lambda ->
       each = "java.util.List#forEach(Ljava/util/function/Consumer;)V"

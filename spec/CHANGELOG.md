@@ -137,6 +137,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `runs: possible` is also set for code that a library gets which is not known to
+  run it, and for the writes and reads that a persistence framework makes only for
+  objects that exist: cascades, join and collection tables, associations loaded
+  after a query, and what `deleteByName` finds. The schema does not change.
 - Rule 8 of "Following a chain" says that an access with the events `persist`
   and `update` does one of them for each object, so a callback at only one of
   them may not run. The format is the same.

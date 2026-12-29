@@ -1497,7 +1497,8 @@ defmodule SdmapSpring.AnalyzerTest do
       persisted = lifecycle(["io.sdmap.shop.catalog.Tag"], ["persist"])
       list = "(Ljava/util/List;)V"
       # Only for the elements of a list that may be empty.
-      each = Map.merge(persisted, %{"heuristic" => true, "runs" => "possible"})
+      possible = %{"heuristic" => true, "runs" => "possible"}
+      each = Map.merge(persisted, possible)
 
       assert for(
                {"TagImport#" <> method, table, attributes} <- writes,
@@ -1514,8 +1515,8 @@ defmodule SdmapSpring.AnalyzerTest do
                   true
                 )},
                # With the tables of the product's collections.
-               {"either(Z)V", "product_images", %{"heuristic" => true}},
-               {"either(Z)V", "product_tag", %{"heuristic" => true}},
+               {"either(Z)V", "product_images", possible},
+               {"either(Z)V", "product_tag", possible},
                {"either(Z)V", "tag", persisted},
                {"first()V", "tag", persisted},
                {"persistAll" <> list, "tag", each},
@@ -1881,19 +1882,39 @@ defmodule SdmapSpring.AnalyzerTest do
              )
     end
 
+    test "a derived delete may find nothing to delete" do
+      input = callbacks_app()
+      by_id = "OrderRepository#deleteById("
+      by_name = "OrderRepository#deleteByName("
+
+      renamed =
+        for e <- input.elements, do: %{e | key: String.replace(e.key, by_id, by_name)}
+
+      runs = fn elements ->
+        input = %{input | elements: elements}
+
+        for {"OrderRepository#deleteBy" <> _, "orders", a} <-
+              data_links(analyze(input), input, "writes"),
+            do: a["runs"]
+      end
+
+      assert runs.(input.elements) == [nil]
+      assert runs.(renamed) == ["possible"]
+    end
+
     test "accesses write the tables of the entities they cascade to" do
       input = callbacks_app()
       c = analyze(input)
-      lines = ["io.sdmap.cb.OrderLine"]
+      # An order may have no lines.
+      possible = &Map.put(lifecycle(["io.sdmap.cb.OrderLine"], &1), "runs", "possible")
       repo = "OrderRepository#"
       writes = data_links(c, input, "writes")
 
       # cascade = ALL and orphanRemoval: an update may remove orphans.
       assert {repo <> "save(Ljava/lang/Object;)Ljava/lang/Object;", "order_lines",
-              lifecycle(lines, ~w(persist remove update))} in writes
+              possible.(~w(persist remove update))} in writes
 
-      assert {repo <> "deleteById(Ljava/lang/Object;)V", "order_lines",
-              lifecycle(lines, ["remove"])} in writes
+      assert {repo <> "deleteById(Ljava/lang/Object;)V", "order_lines", possible.(["remove"])} in writes
 
       # Loading does not cascade, nor do a bulk update and a query.
       refute Enum.any?(data_links(c, input, "reads"), &match?({_, "order_lines", _}, &1))
