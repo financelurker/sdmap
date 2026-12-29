@@ -64,6 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   only possible (`runs: possible`). The same holds for a `CriteriaUpdate` and a
   `CriteriaDelete`. Before, `createQuery` or `createCriteriaUpdate` alone counted as
   a sure access.
+- A controller method without parameters that always throws the same exception names
+  the handler that Spring takes for it (`errors`): the most specific one, those of the
+  controller first.
 - What a method reference reads, writes or requests only for a value or an
   element, as in `tags.forEach(em::persist)`, has `runs: possible`.
 - What runs before a handler method of Spring MVC has the `order` in which Spring

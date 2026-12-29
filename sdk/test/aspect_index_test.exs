@@ -324,6 +324,65 @@ defmodule SdmapSdk.Aspect.IndexTest do
              {[], []}
 
     assert Index.lifecycle(access, Link.new("writes", f.m.place.id, table.id)) == {[], []}
+
+    # What may create or update runs a callback of only one of them possibly.
+    either = write.([%{"entity" => order, "events" => ["persist", "update"]}])
+    may = &%{&1 | attributes: Map.merge(&1.attributes, &2)}
+    assert Index.lifecycle(access, either) == {[stamp], [may.(created, %{"runs" => "possible"})]}
+
+    # Of several accesses, one may surely do one of the two.
+    for {surely, runs} <- [{["persist"], %{}}, {["update"], %{"runs" => "possible"}}] do
+      entry = %{"entity" => order, "events" => ["persist", "update"], "surely" => surely}
+      assert Index.lifecycle(access, write.([entry])) == {[stamp], [may.(created, runs)]}
+    end
+
+    operations =
+      for o <- ~w(create update), do: %{"operation" => o, "object" => %{"this" => true}}
+
+    one = %{either | attributes: Map.put(either.attributes, "operations", operations)}
+
+    assert Index.lifecycle(access, one) ==
+             {[stamp], [may.(created, %{"runs" => "possible", "either" => true})]}
+  end
+
+  test "a handler of an error stands for the methods that its error may come out of" do
+    f = fixture()
+
+    handler = fn code, errors ->
+      Aspect.intercepts(code.id, f.pkg.id,
+        phase: "after_throwing",
+        mechanism: "pipeline",
+        stage: "handling",
+        settings: %{"error_handling" => %{"exceptions" => errors}}
+      )
+    end
+
+    [gone, any] = [handler.(f.m.time, ["o.Gone"]), handler.(f.m.audit, ["o.Any", "o.Late"])]
+    links = [gone, any | f.represents]
+
+    given = fn errors ->
+      place = %{f.m.place | attributes: %{"errors" => errors}}
+      by_id = Map.put(f.by_id, place.id, place)
+      index = Index.new(by_id, links)
+      found = Index.interceptors(index, place.id)
+      assert Index.resolve(access(by_id, links), place.id) == found
+
+      for l <- [gone, any],
+          do: assert(place.id in Index.places(index, l) == l.from in Enum.map(found, & &1.from))
+
+      for {l, runs} <- found |> Index.runs() |> elem(0), into: %{}, do: {l.from, runs}
+    end
+
+    [time, audit] = [f.m.time.id, f.m.audit.id]
+
+    assert given.(%{"possible" => ["o.Gone", "o.Late"]}) == %{
+             time => :possible,
+             audit => :possible
+           }
+
+    assert given.(%{"possible" => ["o.Late"]}) == %{audit => :possible}
+    assert given.(%{"possible" => []}) == %{}
+    assert given.(%{"handled_by" => f.m.time.key}) == %{time => :always}
   end
 
   test "interceptors run from the outside in: by stage, then order, then code" do

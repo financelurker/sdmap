@@ -184,6 +184,12 @@ defmodule SdmapJavaArchive.EndingsTest do
     assert Exceptions.caught({:below, "java.lang.Exception"}, "x.Own", supers) == :maybe
     assert Exceptions.caught({:exactly, "x.Lib"}, "java.lang.RuntimeException", supers) == :maybe
     assert Exceptions.caught({:exactly, "x.Lib"}, "x.Own", supers) == :no
+    assert Exceptions.lineage("x.Lib", &supers[&1]) == ["x.Lib", "lib.Error"]
+
+    assert ["x.Own", "java.lang.IllegalStateException", "java.lang.RuntimeException" | above] =
+             Exceptions.lineage("x.Own", &supers[&1])
+
+    assert List.last(above) == "java.lang.Throwable"
     assert Exceptions.caught(:unknown, "any", supers) == :yes
     assert Exceptions.caught(:unknown, "x.Own", supers) == :maybe
   end

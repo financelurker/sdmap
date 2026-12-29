@@ -78,6 +78,37 @@ defmodule SdmapReach.Returns do
         do: {l.from, l.to}
   end
 
+  @doc """
+  Whether code that intercepts a method leaves it as it is how a call of that
+  ends, as far as the map tells: it catches nothing and always goes on.
+  """
+  @spec passes_on?(Element.t() | nil) :: boolean()
+  def passes_on?(nil), do: false
+  def passes_on?(element), do: code(element) == nil
+
+  @doc """
+  The class of the error that a method always ends with, if it does nothing
+  else in which another one may occur; else nil.
+  """
+  @spec only_throws(Element.t()) :: String.t() | nil
+  def only_throws(%{
+        attributes: %{"control_flow" => %{"truncated" => false, "regions" => []} = flow}
+      }) do
+    reached = reach([0], next(flow["edges"]))
+    nodes = for {node, i} <- Enum.with_index(flow["nodes"]), i in reached, do: node
+    made = for %{"kind" => "create", "class" => class} <- nodes, uniq: true, do: class
+
+    with true <- Enum.all?(nodes, &(&1["kind"] in ~w(initial decision merge create throw final))),
+         {:no, [class]} <- ending(flow, next(flow["edges"]), [0]),
+         [^class] <- made do
+      class
+    else
+      _ -> nil
+    end
+  end
+
+  def only_throws(_method), do: nil
+
   # ---- The code that intercepts ----
 
   # The interceptors of a framework that let an exception pass, whatever it

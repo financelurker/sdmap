@@ -500,8 +500,54 @@ defmodule SdmapLifecycleTest do
   test "a map without entries or stored data stays as it is" do
     {elements, links} = TestMap.map(%{main: @pay})
     others = Enum.reject(links, &(&1.type == "exposes"))
-    assert TestMap.evaluate({elements, others}) == {elements, others}
+    {^elements, evaluated} = TestMap.evaluate({elements, others})
+    assert Enum.map(evaluated, &%{&1 | attributes: Map.delete(&1.attributes, "saves")}) == others
     others = Enum.reject(links, &(&1.type in ["reads", "writes"]))
     assert TestMap.evaluate({elements, others}) == {elements, others}
+  end
+
+  describe "a call that creates or updates" do
+    # What each function saves by its calls of `save`, by the name of the function.
+    defp saves(program) do
+      {elements, links} = program |> TestMap.map() |> TestMap.evaluate()
+      by_id = Map.new(elements, &{&1.id, &1.name})
+
+      for %{type: "calls", attributes: %{"saves" => saves}} = link <- links,
+          do: {by_id[link.from], by_id[link.to], saves}
+    end
+
+    test "says which of the two if the object tells it" do
+      new = {:make, :a, "NEW", :no_id}
+      assert saves(%{main: [new, {:save, :a}]}) == [{"main", "save", "create"}]
+      assert saves(%{main: [{:find, :a}, {:save, :a}]}) == [{"main", "save", "update"}]
+    end
+
+    test "says it for each caller, also for one that no entry leads to" do
+      program = %{
+        main: [{:find, :a}, {:save, :a}],
+        other: [{:make, :a, "NEW", :no_id}, {:save, :a}]
+      }
+
+      assert Enum.sort(saves(program)) == [
+               {"main", "save", "update"},
+               {"other", "save", "create"}
+             ]
+    end
+
+    test "says nothing if both can be" do
+      new = {:make, :a, "NEW", :no_id}
+
+      for steps <- [
+            # The object has an id, and the record may exist.
+            [{:make, :a, "NEW"}, {:save, :a}],
+            [{:save, :given}],
+            # Two calls of one function that differ.
+            [new, {:save, :a}, {:find, :b}, {:save, :b}],
+            [new, {:merge, :a}],
+            # Steps that the evaluation does not follow.
+            [new, {:loop, [{:save, :a}]}]
+          ],
+          do: assert(saves(%{main: [], other: steps}) == [])
+    end
   end
 end

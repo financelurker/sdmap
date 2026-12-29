@@ -256,7 +256,13 @@ defmodule SdmapCore.Query.Impact do
 
   defp element(nil, _index), do: nil
   defp element(n, index), do: Index.element(index, Index.id(index, n))
-  defp via(numbers, index), do: numbers |> Enum.reverse() |> Enum.map(&element(&1, index))
+
+  defp via(numbers, index) do
+    numbers
+    |> Enum.reverse()
+    |> Enum.map(&element(&1, index))
+    |> Enum.uniq_by(&{&1.source, &1.type, &1.key})
+  end
 
   @doc """
   The entries from which any of `targets` (methods and contracts) can be
@@ -532,7 +538,11 @@ defmodule SdmapCore.Query.Impact do
       [%{handler: nil, items: [%{kind: :target, element: from, item: nil}]}]
     else
       away = distances(tos, index, depth)
-      ctx = %{targets: MapSet.new(tos, & &1.id), away: away, index: index}
+
+      targets =
+        for to <- tos, id <- [to.id | Index.saving(index, to.id)], into: MapSet.new(), do: id
+
+      ctx = %{targets: targets, away: away, index: index}
       ctx = Map.merge(ctx, %{memo: %{}, analyses: %{}, expansions: 0, size: 0, all: false})
       paths(from, access_once(index), depth, ctx)
     end

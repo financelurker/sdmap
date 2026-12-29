@@ -84,6 +84,34 @@ defmodule SdmapSpecTest do
   end
 
   describe "map rules" do
+    test "check which errors come out of a method" do
+      map = example(:map)
+      [element | rest] = map["elements"]
+
+      with_errors = fn errors ->
+        element = put_in(element, ["attributes", "errors"], errors)
+        SdmapSpec.validate(:map, %{map | "elements" => [element | rest]})
+      end
+
+      for errors <- [
+            %{"possible" => []},
+            %{"possible" => ["o.Missing"]},
+            %{"handled_by" => "o.Handlers#missing()V"}
+          ],
+          do: assert(with_errors.(errors) == :ok)
+
+      for errors <- [
+            %{},
+            %{"possible" => ["o.Missing", "o.Missing"]},
+            %{"possible" => [], "handled_by" => "o.Handlers#missing()V"},
+            %{"handled_by" => ""}
+          ],
+          do:
+            assert(
+              {:error, [{"/elements/0/attributes/errors" <> _, _} | _]} = with_errors.(errors)
+            )
+    end
+
     test "check the control flow of a method" do
       map = example(:map)
       [element | rest] = map["elements"]
@@ -475,6 +503,11 @@ defmodule SdmapSpecTest do
 
       assert {:error, [{"/links/0/attributes/handed", _}]} =
                SdmapSpec.validate(:map, with_attributes.(%{"handed" => false}))
+
+      assert SdmapSpec.validate(:map, with_attributes.(%{"saves" => "create"})) == :ok
+
+      assert {:error, [{"/links/0/attributes/saves", _}]} =
+               SdmapSpec.validate(:map, with_attributes.(%{"saves" => "delete"}))
     end
 
     test "check the lines of requests and publishes links" do
@@ -761,6 +794,8 @@ defmodule SdmapSpecTest do
                  errors.(type, %{"lifecycle" => [%{order | "events" => ~w(update persist)}]})
 
         assert [_ | _] = errors.(type, %{"lifecycle" => []})
+        assert errors.(type, %{"lifecycle" => [Map.put(order, "surely", ["persist"])]}) == []
+        assert [_ | _] = errors.(type, %{"lifecycle" => [Map.put(order, "surely", ["load"])]})
         assert [_ | _] = errors.(type, %{"lifecycle" => [%{order | "events" => ["save"]}]})
         assert [_ | _] = errors.(type, %{"lifecycle" => [%{order | "events" => []}]})
         assert [_ | _] = errors.(type, %{"lifecycle" => [%{"entity" => "x.Order"}]})

@@ -567,6 +567,7 @@ defmodule SdmapCore.Build do
       SdmapReach.CallTargets.settled(elements, links, by_id)
 
     {links, cut} = SdmapReach.Entries.calls(links, targets, index)
+    elements = SdmapReach.Errors.settle(elements, links, targets, index.by_id)
     {elements, links} = SdmapLifecycle.usage(elements, links, targets, index.by_id)
     cut = Enum.map(cut, &cut(&1, by_id))
     elements = Gaps.put(elements, Enum.map(cut, &{&1, "core"}) ++ state.gaps)

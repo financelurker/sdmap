@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapReach.Saves` gives a function that stores an object once for each way that
+  its calls save by it, with the operation and the events of that.
+- `SdmapReach.Effects` takes `{:own, method}` in codes: a method without its callbacks.
+- `SdmapReach.Errors.settle/4` finds which errors may come out of the methods that
+  handlers of errors intercept.
+- `SdmapReach.Returns.passes_on?/1` tells whether code that intercepts a call surely
+  lets its errors through.
 - `SdmapReach.runs/1`: whether what a link says surely happens where its code runs.
 - `SdmapReach.Effects.reached/4` says of the effects of each method which are only
   possible.

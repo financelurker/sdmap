@@ -795,10 +795,10 @@ defmodule SdmapUml.Sequence do
     do: links |> Enum.map(&elem(nested(&1, aspects), 0)) |> Index.runs() |> elem(1)
 
   # The callbacks at a call of a method whose code the map does not have.
-  defp callbacks_of(%{callbacks: callbacks}, id),
-    do: callbacks |> Map.get(id, []) |> Enum.filter(&(&1.nodes == []))
+  defp callbacks_of(%{callbacks: callbacks}, caller, id),
+    do: callbacks |> Aspects.at_call(caller, id) |> Enum.filter(&(&1.nodes == []))
 
-  defp callbacks_of(_interceptors, _id), do: []
+  defp callbacks_of(_interceptors, _caller, _id), do: []
 
   # What a call to a contract passes as it leaves code: what intercepts
   # its clients, then what intercepts the contract with `side: "out"`.
@@ -1340,7 +1340,7 @@ defmodule SdmapUml.Sequence do
 
     links = at_call(aspects, caller, node.method) ++ links
 
-    callbacks = callbacks_of(aspects, node.method.id)
+    callbacks = callbacks_of(aspects, caller, node.method.id)
 
     may? = possible?(aspects, caller, node.method)
 
@@ -1406,7 +1406,7 @@ defmodule SdmapUml.Sequence do
         else: alternatives
 
     # Such as of a repository method that a framework implements.
-    callbacks = if aspects, do: callbacks_of(aspects, called.id), else: []
+    callbacks = if aspects, do: callbacks_of(aspects, by_id[hd(path)], called.id), else: []
     {frames, count} = frames(links, callbacks, depth, path, by_id, graph, count)
     node = %{alternatives: alternatives, called: called}
 
@@ -1511,7 +1511,7 @@ defmodule SdmapUml.Sequence do
   defp text_of(method, entry) do
     kind = if entry.kind == "callbacks", do: "«callback» ", else: "«aspect» "
     note = if entry.side != :round, do: Aspects.note(entry)
-    said(kind <> Signature.label(method) <> Aspects.mark(entry.runs), note)
+    said(kind <> Signature.label(method) <> Aspects.said(entry), note)
   end
 
   # The id of the class a method belongs to, or nil.

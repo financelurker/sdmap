@@ -10,7 +10,7 @@ defmodule SdmapCore.Query.Scan do
   checks it.
   """
 
-  alias SdmapCore.Query.{Abstract, Aspects, Chain, Dispatched, Steps}
+  alias SdmapCore.Query.{Abstract, Aspects, Chain, Dispatched, Index, Steps}
   alias SdmapReach, as: Reach
   alias SdmapReach.CallTargets
   alias SdmapSdk.{Element, Link}
@@ -284,6 +284,7 @@ defmodule SdmapCore.Query.Scan do
           {:ok, Element.t(), page(step())} | {:error, ref_error()}
   def chain(elements, links, ref, opts) do
     with {:ok, start} <- resolve(elements, ref) do
+      {elements, links, of} = Dispatched.apart(elements, links)
       graph = chain_graph(elements, links)
       max = Keyword.get(opts, :depth, 8)
       home = Reach.home(start, graph.homes)
@@ -330,7 +331,8 @@ defmodule SdmapCore.Query.Scan do
             Abstract.chain(start, access, max)
         end
 
-      {:ok, start, page(steps, Keyword.get(opts, :limit, 50))}
+      {:ok, start,
+       page(steps, Keyword.get(opts, :limit, 50)) |> Index.plain(&Map.get(of, &1, &1))}
     end
   end
 

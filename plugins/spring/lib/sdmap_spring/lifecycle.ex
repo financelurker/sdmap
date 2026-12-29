@@ -38,6 +38,7 @@ defmodule SdmapSpring.Lifecycle do
   creates, `update` updates and `remove` deletes objects.
   """
 
+  alias SdmapReach.EveryWay
   alias SdmapSdk.Element
 
   @sessions ~w(jakarta.persistence.EntityManager javax.persistence.EntityManager
@@ -229,5 +230,43 @@ defmodule SdmapSpring.Lifecycle do
       end)
 
     Map.put(attrs, "lifecycle", joined)
+  end
+
+  @either ["persist", "update"]
+
+  @doc """
+  The attributes of a link that stands for the `found` ones of a `method`, which with
+  both of `persist` and `update` say which of the two happens on every way through the
+  method (`surely`): by calls that only create, such as `persist(order)`, or only update.
+  """
+  @spec put_surely(map(), [map()], Element.t()) :: map()
+  def put_surely(%{"lifecycle" => lifecycle} = attrs, found, method) do
+    lifecycle =
+      for %{"entity" => entity, "events" => events} = entry <- lifecycle do
+        surely = if @either -- events == [], do: surely(entity, found, method), else: []
+        if surely == [], do: entry, else: Map.put(entry, "surely", surely)
+      end
+
+    %{attrs | "lifecycle" => lifecycle}
+  end
+
+  def put_surely(attrs, _found, _method), do: attrs
+
+  defp surely(entity, found, method) do
+    # What each node does: of a call that may do several things, none is sure.
+    by_node =
+      for %{"nodes" => nodes, "lifecycle" => entries} = access <- found,
+          %{"entity" => ^entity, "events" => events} <- entries,
+          node <- nodes,
+          reduce: %{} do
+        by_node ->
+          does = if access["runs"] == "possible", do: :possible, else: events -- ["load"]
+          Map.update(by_node, node, [does], &[does | &1])
+      end
+
+    for event <- @either,
+        nodes = for({node, does} <- by_node, Enum.uniq(does) == [[event]], do: node),
+        EveryWay.passes?(method.attributes["control_flow"], nodes),
+        do: event
   end
 end

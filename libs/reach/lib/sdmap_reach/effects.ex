@@ -46,11 +46,12 @@ defmodule SdmapReach.Effects do
       the method itself, each with whether it runs
     * `{:ahead, method}`, `{:behind, method}`: what a method does before and
       after it goes on to what it intercepts
+    * `{:own, method}`: a method without its `callbacks`, which `codes` can name
   """
-  @type key :: String.t() | {String.t(), [code()]} | {:ahead | :behind, String.t()}
+  @type key :: String.t() | {String.t(), [code()]} | {:ahead | :behind | :own, String.t()}
 
   @typedoc "Code by its id, and whether it runs where it stands."
-  @type code :: {String.t(), Index.runs()}
+  @type code :: {String.t() | {:own, String.t()}, Index.runs()}
 
   @typedoc """
   The effects of a method: its direct ones, all of them, and which of these are
@@ -161,13 +162,19 @@ defmodule SdmapReach.Effects do
       |> Enum.concat(run(Map.get(follow, :steps, []), at))
       |> Enum.concat(provided(by_id, links))
 
+    # What a called method does itself, without what else runs with it.
+    itself = for {_, {:own, id} = to, _} <- edges, uniq: true, do: {to, id}
+    itself = fn direct -> for({to, id} <- itself, e = direct[id], into: direct, do: {to, e}) end
+    direct = itself.(direct)
+
     # Only the methods that reach one with effects matter.
     callers = Enum.group_by(edges, &elem(&1, 1), &elem(&1, 0))
     relevant = Origins.leading(Map.keys(direct), callers)
     edges = for {f, t, _} = e <- edges, is_map_key(relevant, f), is_map_key(relevant, t), do: e
 
     sure = %{
-      direct: direct(for({_, _, l} = o <- own, SdmapReach.runs(l) == :always, do: o), at),
+      direct:
+        itself.(direct(for({_, _, l} = o <- own, SdmapReach.runs(l) == :always, do: o), at)),
       next: next(for {_, _, true} = e <- edges, do: e)
     }
 
@@ -380,7 +387,7 @@ defmodule SdmapReach.Effects do
   defp at_call({from, _to, _sure?, link, _codes}), do: {from, link}
 
   defp intercepting({_from, to, _sure?, _link, codes}),
-    do: :ordsets.from_list(for {id, :always} <- codes, id != to, do: id)
+    do: :ordsets.from_list(for {id, :always} <- codes, id not in [to, {:own, to}], do: id)
 
   defp caller({_side, id}), do: id
   defp caller(id), do: id

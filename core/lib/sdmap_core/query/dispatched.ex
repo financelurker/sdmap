@@ -25,7 +25,7 @@ defmodule SdmapCore.Query.Dispatched do
   whether the call passes a proxy.
   """
 
-  alias SdmapReach.{CallTargets, Dispatch}
+  alias SdmapReach.{CallTargets, Dispatch, Saves}
   alias SdmapSdk.{Element, Link}
 
   @mark "sdmap.reaches"
@@ -93,6 +93,33 @@ defmodule SdmapCore.Query.Dispatched do
   end
 
   @doc """
+  The elements and marked links with what calls save apart (`SdmapReach.Saves.apart/2`),
+  also in the marks.
+  """
+  @spec apart([Element.t()], [Link.t()]) ::
+          {[Element.t()], [Link.t()], %{String.t() => String.t()}}
+  def apart(elements, links) do
+    {elements, links, of} = Saves.apart(elements, links)
+
+    links =
+      if of == %{},
+        do: links,
+        else:
+          Enum.map(links, &if(is_map_key(of, &1.to), do: marks_apart(&1, of[&1.to]), else: &1))
+
+    {elements, links, of}
+  end
+
+  defp marks_apart(%{to: to, attributes: a} = link, id) do
+    ids = fn ids -> Enum.map(ids, &if(&1 == id, do: to, else: &1)) end
+
+    marks =
+      for {mark, found} when mark in [@mark, @certain] <- a, into: %{}, do: {mark, ids.(found)}
+
+    %{link | attributes: Map.merge(a, marks)}
+  end
+
+  @doc """
   What the calls of the map with these `links` run, from the marks that
   `split/1`, `certain/1` and `objects/1` gave; `by_id` has its elements.
   """
@@ -123,18 +150,20 @@ defmodule SdmapCore.Query.Dispatched do
   mark if one of the dispatched calls has none, or if the link itself is
   not dispatched. Of what they reach for sure it keeps only that one of
   them reaches nothing for sure. The object is that of the calls if all have
-  the same.
+  the same, and so is what they save (`saves`).
   """
   @spec merged(map(), [Link.t()], String.t()) :: map()
   def merged(attributes, links, to) do
-    attributes = attributes |> Map.drop([@certain, @object]) |> reaching(links, to)
+    attributes = attributes |> Map.drop([@certain, @object, "saves"]) |> reaching(links, to)
     unsure? = is_map_key(attributes, @mark) and Enum.any?(links, &(&1.attributes[@certain] == []))
     attributes = if unsure?, do: Map.put(attributes, @certain, []), else: attributes
 
-    case links |> Enum.map(& &1.attributes[@object]) |> Enum.uniq() do
-      [object] -> marked(attributes, @object, object)
-      _several -> attributes
-    end
+    Enum.reduce([@object, "saves"], attributes, fn name, attributes ->
+      case links |> Enum.map(& &1.attributes[name]) |> Enum.uniq() do
+        [same] -> marked(attributes, name, same)
+        _several -> attributes
+      end
+    end)
   end
 
   defp reaching(%{"dispatch" => true} = attributes, links, to) do

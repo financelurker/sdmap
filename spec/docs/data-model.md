@@ -110,8 +110,8 @@ an element SHOULD show all of them, also those it does not know, so that a
 new analyzer needs no new viewer. A few are **internal**: they hold data
 for tools to work with, which a viewer draws in a way of its own or leaves
 out. These are `containers`, `control_flow`, `descriptor`, `diagnostics`,
-`embedded_code`, `fluent`, `parameter_annotations`, `property`, `steps`,
-`stores` and `usage` (`$defs/internal_attributes` in the schema).
+`embedded_code`, `errors`, `fluent`, `parameter_annotations`, `property`,
+`steps`, `stores` and `usage` (`$defs/internal_attributes` in the schema).
 
 #### Attributes for viewers
 
@@ -159,7 +159,7 @@ strings, as are integers beyond the range of attribute values.
 | `library` | its purl, or `path:` and its path in the artifact | `path`, `sha256`, `size`, `purl`, `group`, `artifact`, `version`; `bundled: false`, without `path`, `sha256` and `size`, if the artifact needs the library but does not contain it; `licenses`, as its POM names them, each with a `name`, a `url` or both; `map` if a map of it is referenced (see [References between maps](map-references.md)) |
 | `namespace` | the package name, or `(default package)` | `annotations` (from `package-info`) |
 | `unit` | the class name | `kind` (`class`, `interface`, `enum`, `record`, `annotation`), `access`, `super`, `interfaces`, `type_parameters`, `generic_super`, `generic_interfaces`, `annotations`, `source_file`, `major_version`, `fields` (each with `name`, `type`, `generic_type`, `access`, `annotations`, and `objects` where known, see below), `stored_as` |
-| `function` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `kind` (`method`, `constructor`, `static_initializer`), `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `steps`, `inherited` |
+| `function` | class name, `#`, method name and descriptor, such as `com.example.Owner#name()Ljava/lang/String;` | `kind` (`method`, `constructor`, `static_initializer`), `descriptor`, `parameters`, `returns`, `generic_parameters`, `generic_returns`, `parameter_names`, `access`, `annotations`, `parameter_annotations`, `property`, `control_flow`, `steps`, `errors`, `inherited` |
 | `resource_file` | the file's path below the classpath root (`BOOT-INF/classes/`, `WEB-INF/classes/` or the root of a plain JAR), such as `templates/owners/details.html`; for a file of a web application outside `WEB-INF/classes/`, `WEB-INF/lib/` and `META-INF/`, `/` and its path in the WAR, such as `/WEB-INF/views/owners.jsp`. Every file but class files, `META-INF/maven/` and the manifest; none in an EAR, whose files are in its modules | `path` (the full path in the JAR), `size`, `sha256`, `media_type`; layer `resources` |
 
 `access` lists the Java modifiers that apply, sorted, such as
@@ -167,6 +167,26 @@ strings, as are integers beyond the range of attribute values.
 name is the part of its key after the outer class's, such as `Entry` for
 `com.example.Outer$Entry`; for the class body of an enum constant (such
 as `com.example.Op$1`), it is the constant's name (`ADD`).
+
+`errors` says which errors that code handles elsewhere may come out of a
+method, where handlers of errors [intercept](#cross-cutting-behaviour) it
+(`stage: handling`, `phase: after_throwing`). It has one of two members:
+
+- `possible`: of the classes that these handlers name (`exceptions` of their
+  `error_handling`), sorted, those whose errors may come out of the method. A
+  class that the map has with a constructor is among them only if code that
+  the method leads to creates an error of it or of a class below it, hands on
+  one of these classes, or if a static initializer creates one. Any other
+  class always is, since a library may throw its errors at any time. For a
+  method that handles errors itself, it is empty: they get to no other handler.
+- `handled_by`: the key of the handler that surely gets the one error that the
+  method always ends with.
+
+A handler that names none of the `possible` classes, or that is not
+`handled_by`, does not run for the method: readers leave its link out there.
+The one in `handled_by` runs whenever the method does. Without `errors`,
+every handler may run. Not found is an error whose class the map has and
+that only a library without code in the map creates, by reflection.
 
 `inherited` marks a method that a class of the map inherits from a type
 outside the map, such as a library or the JDK, and that the map holds
@@ -1456,7 +1476,9 @@ access surely goes through the life of objects of an entity, so that the
 persistence framework runs their callbacks (see [Cross-cutting
 behaviour](#cross-cutting-behaviour)): each concrete entity (`entity`,
 its class name) with the `events` that the access sets off (`persist`,
-`update`, `remove`, `load`, sorted), sorted by `entity`, each once. For
+`update`, `remove`, `load`, sorted), sorted by `entity`, each once, and, for a
+link that stands for several accesses, `surely`: which of `persist` and `update`
+happens on every way through the function, by accesses that do only this. For
 JPA, saving an entity through a repository or `EntityManager.persist`
 has it, a bulk update, native SQL or JDBC does not. An access that JPA
 cascades to the entities its associations reach (`cascade`,
@@ -1731,6 +1753,14 @@ on a module known only at run time, see [Attributes of BEAM
 elements](#attributes-of-beam-elements)). Without the attribute, the call
 reaches exactly the linked method. Where a call is made several times in a
 method, `dispatch` is set if any of them is virtual.
+
+A `calls` link may carry the attribute `saves`, `create` or `update`: the
+called function stores an object that it gets, so its `writes` link has the
+`operations` `create` and `update` of one `object`, and at all calls of the
+link the code of the caller tells which of the two it is. Without the
+attribute it may be either. The core sets it, from what the code does to the
+object before the call: a new one without an id is created, one that was read
+is updated.
 
 #### Lambdas
 
@@ -2319,6 +2349,15 @@ A chain of interactions is followed like this:
    followed like any other, except that a `reads` or `writes` link of it
    with `entities` is followed only if they include an entity that the
    access names, and never where the code is reached otherwise.
+   Of `persist` and `update`, an access whose `events` have both does one
+   for each object: a callback at both of them runs, one at only one of
+   them possibly, unless `surely` of the entity names its event: the link
+   then stands for several accesses, and this happens on every way, as in
+   `persist(order); order.setStatus("paid");`, where both run. If the access stores a single object (its `operations`
+   have one `create` and `update` of the same `object`), the callbacks
+   at `persist` and those at `update` are alternatives. Behind a `calls`
+   link with `saves`, only the operation it names and the callbacks at the
+   event of that (`persist` for `create`) remain, and these run for sure.
 9. An artifact that several applications contain is in the map once,
    though its code runs in each of them. Where that code uses or offers
    what each application has for itself (an event inside its process, a

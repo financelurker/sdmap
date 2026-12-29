@@ -11,11 +11,11 @@ defmodule SdmapUml.SequenceCallbacksTest do
 
   # POST /orders reaches Controller.handle, which calls Repo.save and
   # Repo.closeAll. save writes the table orders, which the entity Order
-  # maps, through the life of an Order (persist, update); closeAll writes
+  # maps, through the life of an Order (`events`); closeAll writes
   # it in bulk. Listener.check runs before an Order is persisted,
   # Listener.created after it (and calls Log.write), Listener.removing
   # before one is removed, and Envers after it is persisted.
-  defp shop do
+  defp shop(events \\ ["persist"]) do
     artifact = element("artifact", "app.jar", name: "app")
     pkg = element("namespace", "p", parent: artifact.id)
     class = fn name -> element("unit", "p." <> name, name: name, parent: pkg.id) end
@@ -55,7 +55,7 @@ defmodule SdmapUml.SequenceCallbacksTest do
       )
     end
 
-    lifecycle = [%{"entity" => "p.Order", "events" => ["persist", "update"]}]
+    lifecycle = [%{"entity" => "p.Order", "events" => events}]
 
     links = [
       Link.new("exposes", handle.id, endpoint.id),
@@ -156,7 +156,7 @@ defmodule SdmapUml.SequenceCallbacksTest do
   end
 
   test "which of several steps of a method makes which event is not known" do
-    {elements, links, save} = shop()
+    {elements, links, save} = shop(["persist", "remove"])
     by_id = Map.new(elements, &{&1.id, &1})
 
     marked = fn nodes ->
@@ -171,8 +171,98 @@ defmodule SdmapUml.SequenceCallbacksTest do
       Enum.map(before, & &1.label)
     end
 
-    assert marked.([1]) == ["Listener.check"]
-    assert marked.([1, 2]) == ["Listener.check (possible)"]
+    assert marked.([1]) == ["Listener.removing", "Listener.check"]
+    assert marked.([1, 2]) == ["Listener.removing (possible)", "Listener.check (possible)"]
+  end
+
+  test "of two callbacks, one at a create and one at an update, one runs" do
+    {elements, links, save} = shop(["persist", "update"])
+    by_id = Map.new(elements, &{&1.id, &1})
+    either = %{"object" => %{"parameter" => 0}}
+    operations = for o <- ~w(create update), do: Map.put(either, "operation", o)
+    by_name = &Enum.find(elements, fn e -> e.name == &1 end).id
+
+    placed = fn operations, kept ->
+      links =
+        for l <- links, l.type != "intercepts" or l.from in Enum.map(kept, by_name) do
+          cond do
+            l.from == save.id and operations != nil ->
+              %{l | attributes: Map.put(l.attributes, "operations", operations)}
+
+            l.from == by_name.("removing()") ->
+              %{l | attributes: Map.put(l.attributes, "event", "update")}
+
+            true ->
+              l
+          end
+        end
+
+      {steps, _also} = Aspects.placed([], Aspects.callbacks(by_id, links)[save.id])
+      for s <- steps, do: {s.label, Aspects.note(s), Aspects.reached(s)}
+    end
+
+    assert placed.(operations, ["check()", "removing()"]) == [
+             {"Listener.removing", "on update · one of 2", :possible},
+             {"Listener.check", "on persist · one of 2", :possible}
+           ]
+
+    # Of several objects, some may be new and others not.
+    assert placed.(nil, ["check()", "removing()"]) == [
+             {"Listener.removing (possible)", "on update", :possible},
+             {"Listener.check (possible)", "on persist", :possible}
+           ]
+
+    # Two run at the create, or one at the update.
+    assert placed.(operations, ["check()", "created()", "removing()"]) == [
+             {"Listener.removing (possible)", "on update", :possible},
+             {"Listener.check (possible)", "on persist", :possible},
+             {"Listener.created (possible)", "on persist", :possible}
+           ]
+  end
+
+  test "a call that only creates has the callbacks of a create, for sure" do
+    {elements, links, save} = shop(["persist", "update"])
+    by_id = Map.new(elements, &{&1.id, &1})
+    by_name = &Enum.find(elements, fn e -> e.name == &1 end).id
+    handle = by_name.("handle()")
+
+    links = fn saves ->
+      for l <- links do
+        cond do
+          l.from == save.id ->
+            operations =
+              for o <- ~w(create update),
+                  do: %{"operation" => o, "object" => %{"parameter" => 0}}
+
+            %{l | attributes: Map.put(l.attributes, "operations", operations)}
+
+          l.from == by_name.("removing()") ->
+            %{l | attributes: Map.put(l.attributes, "event", "update")}
+
+          l.to == save.id and saves != nil ->
+            %{l | attributes: Map.put(l.attributes, "saves", saves)}
+
+          true ->
+            l
+        end
+      end
+    end
+
+    callbacks = &for "p1->>p2: «callback» " <> text <- body(elements, links.(&1), 1), do: text
+    on = fn name, event -> name <> "#40;#41; #183; on " <> event end
+
+    assert callbacks.("create") == [on.("check", "persist"), on.("created", "persist")]
+    assert callbacks.("update") == [on.("removing", "update")]
+    assert length(callbacks.(nil)) == 3
+
+    # What the method runs elsewhere stays open, and only the call tells.
+    of = Aspects.callbacks(by_id, links.("update"))
+    assert of[save.id] == Aspects.callbacks(by_id, links.(nil))[save.id]
+
+    assert [%{before: [%{label: "Listener.removing"}]}] =
+             Aspects.at_call(of, by_id[handle], save.id)
+
+    assert Aspects.at_call(of, nil, save.id) == of[save.id]
   end
 
   test "a dispatched call that nothing in the map implements has its callbacks too" do

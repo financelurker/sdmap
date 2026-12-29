@@ -90,11 +90,11 @@ defmodule SdmapJavaArchive.Exceptions do
   def caught(:unknown, _caught, _supers), do: :maybe
 
   def caught({how, class}, caught, supers) do
-    chain = chain(class, supers, 0)
+    chain = lineage(class, &supers[&1])
 
     cond do
       caught in chain -> :yes
-      how == :below and class in chain(caught, supers, 0) -> :maybe
+      how == :below and class in lineage(caught, &supers[&1]) -> :maybe
       # No library extends a class of the artifact.
       List.last(chain) == @throwable or is_map_key(supers, caught) -> :no
       true -> :maybe
@@ -105,13 +105,19 @@ defmodule SdmapJavaArchive.Exceptions do
   @spec super(String.t()) :: String.t() | nil
   def super(class), do: @supers[class]
 
-  # The class and its super classes as far as they are known.
-  defp chain(class, _supers, depth) when depth > 64, do: [class]
+  @doc """
+  The class and its super classes as far as they are known: `super_of` gives
+  that of a class of the artifact, or `nil`.
+  """
+  @spec lineage(String.t(), (String.t() -> String.t() | nil)) :: [String.t()]
+  def lineage(class, super_of), do: lineage(class, super_of, 0)
 
-  defp chain(class, supers, depth) do
-    case supers[class] || @supers[class] do
+  defp lineage(class, _super_of, depth) when depth > 64, do: [class]
+
+  defp lineage(class, super_of, depth) do
+    case super_of.(class) || @supers[class] do
       nil -> [class]
-      super -> [class | chain(super, supers, depth + 1)]
+      super -> [class | lineage(super, super_of, depth + 1)]
     end
   end
 end

@@ -2108,7 +2108,7 @@ defmodule SdmapCli.Query do
   # could not tell for sure, and whether nothing tells its order.
   defp intercept_note(%Link{type: "intercepts", attributes: a} = link) do
     phase = a["phase"] || "around"
-    only = if phase == "after_throwing", do: ", only on failure", else: ""
+    only = if SdmapSdk.Aspect.Index.on_failure?(link), do: ", only on failure", else: ""
     sure = if a["heuristic"], do: ", heuristic", else: ""
 
     on =
@@ -2128,8 +2128,7 @@ defmodule SdmapCli.Query do
   # Whether a step runs behind the code that intercepts it; `intercept_note/1`
   # says what only the link itself leaves open.
   defp runs_note(link) do
-    a = link.attributes
-    noted? = a["heuristic"] == true or a["phase"] == "after_throwing"
+    noted? = link.attributes["heuristic"] == true or SdmapSdk.Aspect.Index.on_failure?(link)
 
     case Aspects.runs(link) do
       :never -> ["(never runs)"]

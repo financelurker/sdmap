@@ -30,6 +30,11 @@ defmodule SdmapSdk.Aspect.Index do
   method, which `at_steps/2` gives; for the method as a whole, and so in
   `interceptors/2` and `resolve/2`, only with `execution`.
 
+  A handler of an error (`error_handler?/1`) stands only for the methods that
+  its error may come out of, as far as the map tells (`errors` of a function).
+  Where it surely gets the error that the method always ends with, its link
+  has `runs: always` in what `interceptors/2` and `resolve/2` give.
+
   `resolve/2` answers the backward question through an `t:access/0`, for
   readers that do not hold the whole map, the same as `interceptors/2`.
 
@@ -112,7 +117,8 @@ defmodule SdmapSdk.Aspect.Index do
       |> methods_in(to)
       |> Enum.filter(
         &(reaches?(index.by_id[to], index.by_id[&1]) and
-            in_scope?(index, &1, link.attributes["scope"]))
+            in_scope?(index, &1, link.attributes["scope"]) and
+            handles?(link, index.by_id[&1], fn id -> index.by_id[id] end))
       )
       |> Enum.sort()
     end
@@ -124,9 +130,10 @@ defmodule SdmapSdk.Aspect.Index do
   in (`outside_in/1`).
   """
   @spec interceptors(t(), String.t()) :: [Link.t()]
-  def interceptors(%__MODULE__{} = index, id),
-    do:
-      Map.get(index.methods, id) || Map.get(index.contracts, id) || Map.get(index.objects, id, [])
+  def interceptors(%__MODULE__{} = index, id) do
+    (Map.get(index.methods, id) || Map.get(index.contracts, id) || Map.get(index.objects, id, []))
+    |> surely_handled(index.by_id[id])
+  end
 
   @typedoc """
   How `resolve/2` reads a map, so that a reader that does not hold the
@@ -170,8 +177,9 @@ defmodule SdmapSdk.Aspect.Index do
         [id]
         |> above(access, %{})
         |> Enum.flat_map(access.intercepts_to)
-        |> Enum.filter(&covers?(access, method, &1))
+        |> Enum.filter(&(covers?(access, method, &1) and handles?(&1, method, access.element)))
         |> outside_in()
+        |> surely_handled(method)
 
       element ->
         if Aspect.provided?(element), do: id |> access.intercepts_to.() |> outside_in(), else: []
@@ -287,6 +295,42 @@ defmodule SdmapSdk.Aspect.Index do
       end
   end
 
+  # Whether an error that a handler handles may come out of the method, and no
+  # other handler surely gets it.
+  defp handles?(link, %Element{attributes: %{"errors" => errors}}, element) do
+    cond do
+      not error_handler?(link) ->
+        true
+
+      errors["handled_by"] != nil ->
+        match?(%Element{}, code = element.(link.from)) and code.key == errors["handled_by"]
+
+      true ->
+        handled(link) == [] or Enum.any?(handled(link), &(&1 in errors["possible"]))
+    end
+  end
+
+  defp handles?(_link, _method, _element), do: true
+
+  defp surely_handled(links, %Element{attributes: %{"errors" => %{"handled_by" => _}}}) do
+    Enum.map(links, fn link ->
+      if error_handler?(link),
+        do: %{link | attributes: Map.put(link.attributes, "runs", "always")},
+        else: link
+    end)
+  end
+
+  defp surely_handled(links, _place), do: links
+
+  @doc "The classes of the errors that the code of an `intercepts` link handles (`error_handling`)."
+  @spec handled(Link.t()) :: [String.t()]
+  def handled(%Link{attributes: a}) do
+    case a["error_handling"] do
+      %{"exceptions" => [_ | _] = errors} -> errors
+      _ -> []
+    end
+  end
+
   # What stands in front of a component does not when it is created.
   defp reaches?(%Element{type: "component"}, method), do: not initializer?(method)
   defp reaches?(_to, _method), do: true
@@ -311,6 +355,9 @@ defmodule SdmapSdk.Aspect.Index do
 
   @stages %{"transport" => 0, "dispatch" => 1, "invocation" => 2, "handling" => 3}
 
+  # The events of which an access makes one for each object.
+  @either ["persist", "update"]
+
   @doc """
   The callbacks that run where a `reads` or `writes` link with
   `lifecycle` accesses data (rule 8 of the specification's "Following a
@@ -318,18 +365,26 @@ defmodule SdmapSdk.Aspect.Index do
   those after it, each from the outside in: the callbacks of the classes
   that map the data (`mapped_by`) and that the `lifecycle` names, whose
   events meet the events it names. Any other link has none.
+
+  An access that may create an object or update it (events `persist` and
+  `update`) does one of them for it, so a callback at one of the two may run
+  or not: its link has `runs: possible`, unless the entry of the `lifecycle` names the
+  event in `surely`. Where the access is one of a single
+  object (`operations` of both on the same `object`), it also has `either:
+  true`, which `among/2` reads.
   """
   @spec lifecycle(access(), Link.t()) :: {[Link.t()], [Link.t()]}
-  def lifecycle(access, %Link{type: type, to: to, attributes: %{"lifecycle" => entries}})
+  def lifecycle(access, %Link{type: type, to: to, attributes: %{"lifecycle" => entries} = a})
       when type in ["reads", "writes"] and is_list(entries) do
-    events = Map.new(entries, &{&1["entity"], &1["events"] || []})
+    events = Map.new(entries, &{&1["entity"], {&1["events"] || [], &1["surely"] || []}})
+    single? = single?(a["operations"] || [])
     mapped_by = Map.get(access, :mapped_by, fn _ -> [] end)
 
     to
     |> mapped_by.()
     |> Enum.uniq()
     |> Enum.sort()
-    |> Enum.flat_map(&callbacks(access, &1, events))
+    |> Enum.flat_map(&callbacks(access, &1, events, single?))
     |> Enum.uniq_by(&Link.sort_key/1)
     |> outside_in()
     |> Enum.split_with(&((&1.attributes["phase"] || "around") in ["before", "around"]))
@@ -338,17 +393,34 @@ defmodule SdmapSdk.Aspect.Index do
   def lifecycle(_access, _link), do: {[], []}
 
   # The callbacks of a class that the lifecycle names, at its events.
-  defp callbacks(access, id, events) do
+  defp callbacks(access, id, events, single?) do
     case access.element.(id) do
       %Element{type: "unit", key: key} when is_map_key(events, key) ->
-        access |> resolve(id) |> Enum.filter(&at?(&1, events[key]))
+        {events, surely} = events[key]
+        may = if @either -- events == [], do: may(single?), else: %{}
+
+        for link <- resolve(access, id),
+            at = Enum.filter(Aspect.events(link), &(&1 in events)),
+            at != [],
+            do: %{link | attributes: Map.merge(link.attributes, at_one(at -- surely, at, may))}
 
       _ ->
         []
     end
   end
 
-  defp at?(link, events), do: Enum.any?(Aspect.events(link), &(&1 in events))
+  # A callback at only one of the two events may run or not.
+  defp at_one([event], [event], may) when event in @either, do: may
+  defp at_one(_unsure, _at, _may), do: %{}
+
+  defp may(true), do: %{"runs" => "possible", "either" => true}
+  defp may(false), do: %{"runs" => "possible"}
+
+  # Whether an access that may create and update does either for one object.
+  defp single?(operations) do
+    of = fn kind -> for %{"operation" => ^kind, "object" => object} <- operations, do: object end
+    match?([_], of.("create")) and of.("update") == of.("create")
+  end
 
   @doc """
   The stage of an `intercepts` link (see the specification): its `stage`,
@@ -387,11 +459,22 @@ defmodule SdmapSdk.Aspect.Index do
      if(is_integer(order), do: {0, order}, else: {1, 0})}
   end
 
-  # A handler of an error (`stage: handling`, `after_throwing`). It also
-  # handles the errors of what else runs at its stage, such as code that
-  # gets the arguments, so it is outside of that.
-  defp error_handler?(link),
+  @doc """
+  Whether the code of an `intercepts` link handles an error (`stage: handling`,
+  `after_throwing`). It also handles the errors of what else runs at its stage,
+  such as code that gets the arguments, so it is outside of that.
+  """
+  @spec error_handler?(Link.t()) :: boolean()
+  def error_handler?(link),
     do: stage(link) == "handling" and link.attributes["phase"] == "after_throwing"
+
+  @doc """
+  Whether the code of an `intercepts` link runs only if something fails, and
+  the map does not tell that it does.
+  """
+  @spec on_failure?(Link.t()) :: boolean()
+  def on_failure?(%Link{attributes: a}),
+    do: a["phase"] == "after_throwing" and a["runs"] != "always"
 
   @typedoc """
   How code stands to others that intercept the same place, and how many
@@ -413,7 +496,9 @@ defmodule SdmapSdk.Aspect.Index do
   their phases say.
 
   Callbacks (`mechanism: callback`) meet at each event that they share: those
-  of one class have their `order`, that of several classes is not known.
+  of one class have their `order`, that of several classes is not known. Of
+  two callbacks of one class where an object is created or updated (`either`,
+  see `lifecycle/2`), one at each event, one runs.
   """
   @spec among([Link.t()], (String.t() -> String.t() | nil)) :: %{Link.t() => among()}
   def among(links, class) do
@@ -425,13 +510,24 @@ defmodule SdmapSdk.Aspect.Index do
           not known?(links, class),
           do: {:unordered, links}
 
-    for {relation, links} <- [{:one_of, handlers} | unordered],
+    for {relation, links} <- [{:one_of, handlers} | either(others)] ++ unordered,
         n = links |> Enum.uniq_by(& &1.from) |> length(),
         n > 1,
         link <- links,
         reduce: %{} do
       among -> Map.update(among, link, {relation, n}, &max(&1, {relation, n}))
     end
+  end
+
+  # The callbacks of a class of which one runs. Where one event has several, all of
+  # them run at it.
+  defp either(links) do
+    of = for(%{attributes: %{"either" => true}} = l <- links, do: l) |> Enum.group_by(& &1.to)
+
+    for {_class, links} <- Enum.sort(of),
+        length(links) == 2,
+        links |> Enum.uniq_by(&Aspect.events/1) |> length() == 2,
+        do: {:one_of, links}
   end
 
   # Links that nothing sorts: those of one rank, and of callbacks those at
@@ -524,8 +620,12 @@ defmodule SdmapSdk.Aspect.Index do
     {runs, weakest([outer | goes_on])}
   end
 
-  defp certainty(%Link{attributes: a}),
-    do: if(a["heuristic"] || a["phase"] == "after_throwing", do: :possible, else: :always)
+  defp certainty(%Link{attributes: a} = link),
+    do:
+      if(a["heuristic"] || a["runs"] == "possible" || on_failure?(link),
+        do: :possible,
+        else: :always
+      )
 
   # Whether what is inside runs, as far as code that runs `runs` decides.
   defp goes_on(%Link{attributes: %{"proceeds" => "never"}}, :always), do: :never

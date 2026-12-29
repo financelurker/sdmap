@@ -11,8 +11,8 @@ defmodule SdmapLifecycle do
   `when`, `of`, `same_as` and `throws_if`), accesses (`operations`) and
   stored fields (`maps`), and knows no technology or language. The core runs
   it once for a map, when all links are known; every reader finds the
-  results in the map: `usage` of a dataset, and `runs_after` of the link of an
-  entry.
+  results in the map: `usage` of a dataset, `runs_after` of the link of an
+  entry, and `saves` of a call.
 
   Each function is evaluated once, after those that it calls
   (`SdmapReach.CalleesFirst`), so the work grows with the code and
@@ -38,22 +38,35 @@ defmodule SdmapLifecycle do
     entries =
       if Enum.any?(links, &(&1.type in ["reads", "writes"])), do: entries(links, by_id), else: []
 
-    if entries == [] do
+    from = entries |> Enum.map(& &1.from) |> Enum.concat(saving(links, by_id)) |> Enum.uniq()
+
+    if from == [] do
       {elements, links}
     else
       model = Model.new(elements, links, targets, by_id)
-      from = entries |> Enum.map(& &1.from) |> Enum.uniq()
-      base = evaluate(from, model.steps, model, {%{}, %{}})
+      base = evaluate(from, model.steps, model, {%{}, %{}, %{}})
       serving = serving(entries, base, model)
 
       done =
         Map.new(entries, fn %{from: from} = link ->
-          {results, loose} = Map.get(serving, called(link), base)
+          {results, loose, _saves} = Map.get(serving, called(link), base)
           {Link.sort_key(link), entry(link, results[from], loose[from], model)}
         end)
 
-      {with_usage(elements, done), with_needs(links, done)}
+      {with_usage(elements, done), links |> with_needs(done) |> with_saves(elem(base, 2))}
     end
+  end
+
+  # The code that calls functions without code that create or update a record.
+  defp saving(links, by_id) do
+    either =
+      for %{type: "writes", attributes: %{"operations" => operations}} = l <- links,
+          ["create", "update"] -- for(o <- operations, o["object"], do: o["operation"]) == [],
+          not Model.code?(by_id[l.from]),
+          into: MapSet.new(),
+          do: l.from
+
+    for %{type: "calls", from: from, to: to} <- links, to in either, uniq: true, do: from
   end
 
   # The links of the entries that the map shows (`SdmapSpec.Contract.exposed/2`).
@@ -99,7 +112,7 @@ defmodule SdmapLifecycle do
   # What each function does that the entries lead to along `ways`.
   defp evaluate(from, ways, model, known) do
     for {group, circle?} <- CalleesFirst.order(from, ways), reduce: known do
-      {results, loose} ->
+      {results, loose, saves} ->
         functions = for id <- group, is_binary(id), function = model.by_id[id], do: function
         plans = Map.new(functions, &{&1.id, Plan.new(&1, model)})
 
@@ -115,7 +128,8 @@ defmodule SdmapLifecycle do
         found =
           Map.new(plans, fn {id, plan} -> {id, run(plan, circle?, results, loose, model)} end)
 
-        {Map.merge(results, found), loose}
+        own = for {id, {_, %{} = own}} when own != %{} <- found, into: saves, do: {id, own}
+        {Map.merge(results, Map.new(found, fn {id, {result, _}} -> {id, result} end)), loose, own}
     end
   end
 
@@ -123,7 +137,7 @@ defmodule SdmapLifecycle do
   defp returned(_result), do: nil
 
   defp run(plan, true, _results, _loose, _model),
-    do: {:open, {"recursion", {plan.id, line(plan)}}}
+    do: {{:open, {"recursion", {plan.id, line(plan)}}}, %{}}
 
   defp run(plan, false, results, loose, model), do: Code.run(plan, results, loose, model)
 
@@ -307,6 +321,19 @@ defmodule SdmapLifecycle do
       case link.type in @entries && done[Link.sort_key(link)] do
         %{needs: [_ | _] = needs} ->
           %{link | attributes: Map.put(link.attributes, "runs_after", needs)}
+
+        _ ->
+          link
+      end
+    end)
+  end
+
+  # Whether each call of a function that creates or updates a record does the one or the other.
+  defp with_saves(links, saves) do
+    Enum.map(links, fn link ->
+      case link.type == "calls" && saves[link.from][link.to] do
+        kind when is_binary(kind) ->
+          %{link | attributes: Map.put(link.attributes, "saves", kind)}
 
         _ ->
           link

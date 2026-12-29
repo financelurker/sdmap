@@ -29,9 +29,15 @@ defmodule SdmapLifecycle.Code do
           kept: %{{String.t(), [String.t()]} => Loose.place()}
         }
 
+  @typedoc """
+  What a function saves by its calls, by the called one: whether that creates or
+  updates the record of the object that it gets, or `:either`.
+  """
+  @type saves :: %{String.t() => String.t() | :either}
+
   @doc """
-  What a function does, or why that is not known. `known` has the results of
-  the functions that it calls, `loose` what these do in any order.
+  What a function does, or why that is not known, and what it saves. `known` has the
+  results of the functions that it calls, `loose` what these do in any order.
   """
   @spec run(
           Plan.t(),
@@ -39,7 +45,7 @@ defmodule SdmapLifecycle.Code do
           %{term() => Loose.t()},
           Model.t()
         ) ::
-          result() | {:open, State.why()}
+          {result() | {:open, State.why()}, saves()}
   def run(%{hinders: {"no_code", _}} = plan, _known, loose, model) do
     accesses = Map.get(model.accesses, plan.id, [])
     value = &Value.read(&1, %{}, plan.class, model)
@@ -57,11 +63,11 @@ defmodule SdmapLifecycle.Code do
       end
 
     result = %{state: state, value: value, rejects?: false, kept: %{}}
-    beside(result, %{plan: plan, loose: loose, model: model})
+    {beside(result, %{plan: plan, loose: loose, model: model}), %{}}
   end
 
   def run(%{hinders: {reason, line}} = plan, _known, _loose, _model),
-    do: {:open, {reason, {plan.id, line}}}
+    do: {{:open, {reason, {plan.id, line}}}, %{}}
 
   def run(plan, known, loose, model) do
     nodes = Map.new(plan.nodes)
@@ -74,6 +80,7 @@ defmodule SdmapLifecycle.Code do
       returns: [],
       rejected: [],
       kept: %{},
+      saves: %{},
       wide: nil
     }
 
@@ -88,7 +95,7 @@ defmodule SdmapLifecycle.Code do
         end
       end)
 
-    done(walk, ctx)
+    {done(walk, ctx), if(walk.wide, do: %{}, else: walk.saves)}
   end
 
   defp at(accesses),
@@ -275,6 +282,7 @@ defmodule SdmapLifecycle.Code do
     on = if kind == "create", do: {:obj, {:new, i}}, else: read(node["on"], state, walk, ctx)
     given = &Value.arguments(node, walk.values, ctx.plan.class, ctx.model).(&1)
 
+    walk = saves(walk, ctx.plan.calls[i], i, state, given, node, ctx)
     {state, value, walk} = call(ctx.plan.calls[i], node, i, state, on, given, walk, ctx)
 
     cond do
@@ -437,6 +445,35 @@ defmodule SdmapLifecycle.Code do
     loose = ctx.loose |> Map.get(step, %Loose{}) |> Loose.forget(ctx.model)
     loosely(loose, {why, place(node, ctx)}, node, i, state, given, walk, ctx)
   end
+
+  # What a called function without code that creates or updates the record of an
+  # object does with the one that it gets here.
+  defp saves(walk, {:one, callee}, i, state, given, node, ctx) do
+    accesses =
+      if Model.code?(ctx.model.by_id[callee]),
+        do: [],
+        else: Map.get(ctx.model.accesses, callee, [])
+
+    value = &if(match?(%{"parameter" => _}, &1), do: given.(&1["parameter"]), else: :unknown)
+    either? = &(&1.object && ["create", "update"] -- &1.kinds == [])
+    state = %{state | accesses: %{}}
+    why = {"object", place(node, ctx)}
+
+    for access <- accesses,
+        does = Enum.filter(access.does, either?),
+        does != [],
+        access = %{access | does: does},
+        {%{accesses: made}, _} <- [Saving.access(state, access, value, i, why, ctx.model)],
+        {_dataset, kinds} <- Map.keys(made),
+        reduce: walk do
+      walk ->
+        kind = if match?([_], kinds), do: hd(kinds), else: :either
+        same = &if(&1 == kind, do: kind, else: :either)
+        %{walk | saves: Map.update(walk.saves, callee, kind, same)}
+    end
+  end
+
+  defp saves(walk, _call, _i, _state, _given, _node, _ctx), do: walk
 
   defp known(state, object, class),
     do: %{state | memory: Map.put(state.memory, {object, :known}, class)}

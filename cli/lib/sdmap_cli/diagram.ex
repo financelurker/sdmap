@@ -696,7 +696,7 @@ defmodule SdmapCli.Diagram do
     elements = Enum.uniq_by(elements ++ classes, & &1.id)
     links = Enum.sort_by(links, &{&1.from, &1.type, &1.to})
     by_id = Map.new(elements, &{&1.id, &1})
-    callbacks = SdmapUml.Aspects.callbacks(by_id, accesses, access)
+    callbacks = SdmapUml.Aspects.callbacks(by_id, accesses ++ links, access)
     implementations = SdmapReach.Dispatch.implementations(elements, links)
 
     reached =

@@ -150,6 +150,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Diagrams show a handler of an error only where the error may occur, and without
+  "if the call fails" where it always does.
+- Callbacks of an entity that run only when it is created, or only when it is
+  updated, read `one of 2` or `(possible)` where it is saved. Before, both
+  were shown as sure. Where the call only creates or only updates, only those of
+  that are shown.
 - The frames of code that intercepts a call say `order not known among 2` where
   nothing tells which runs first, and `one of 3` of the handlers of an error.
   Before, they stood inside each other as if the order were known.
