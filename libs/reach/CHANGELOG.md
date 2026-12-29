@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   each after all that it leads to.
 - `SdmapReach.EveryWay`: whether every way on which a method ends normally
   passes one of some nodes, exceptions that it catches included.
+- `SdmapReach.EveryWay.put_runs/3` tells whether a link that stands for several
+  places of a method is only possible. It was in `sdmap_spring`.
 - `SdmapReach.CallTargets.sure/3` tells which methods a dispatched call runs
   for sure, the same for queries and the data lifecycle.
 - `SdmapReach.Concurrent.goes_on?/1` and `open?/2`: whether a method goes on

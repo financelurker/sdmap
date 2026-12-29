@@ -9,6 +9,7 @@ defmodule SdmapReach.EveryWayTest do
   use ExUnitProperties
 
   alias SdmapReach.EveryWay
+  alias SdmapSdk.{Element, Link}
 
   # A flow of nodes of these kinds, each going on to the next but for a
   # throw and the ends, with more edges `{from, to}`.
@@ -38,6 +39,44 @@ defmodule SdmapReach.EveryWayTest do
     branches = Map.update!(branches, "edges", &List.delete(&1, %{"from" => 2, "to" => 3}))
     assert EveryWay.passes?(branches, [2, 3])
     refute EveryWay.passes?(branches, [2])
+  end
+
+  describe "put_runs/3" do
+    # if (a) { 2 } else { 3 } 5
+    defp runs(found) do
+      flow = flow(["decision", "call", "call", "merge", "call"], [{1, 3}, {2, 4}])
+      flow = Map.update!(flow, "edges", &List.delete(&1, %{"from" => 2, "to" => 3}))
+      method = Element.new("function", "app", "p.A#run()V", attributes: %{"control_flow" => flow})
+      EveryWay.put_runs(Link.join_places(%{}, found), found, method)["runs"]
+    end
+
+    defp at(node, attributes \\ %{}), do: Map.put(attributes, "nodes", [node])
+    defp possible(node), do: at(node, %{"runs" => "possible"})
+
+    test "a link is sure if one of its places surely has it on every way" do
+      assert runs([at(5), possible(2)]) == nil
+      assert runs([at(2), at(3), possible(5)]) == nil
+      assert runs([at(2), possible(2)]) == nil
+    end
+
+    test "it is possible where only some ways surely have it" do
+      assert runs([at(2), possible(3)]) == "possible"
+      assert runs([possible(2), possible(3)]) == "possible"
+    end
+
+    test "of places that tell the object, each says it for itself" do
+      operation = %{"operations" => [%{"operation" => "insert"}]}
+      assert runs([at(5, operation), possible(2)]) == "possible"
+    end
+
+    test "all texts of a choice together are sure, one of them is not" do
+      chosen = fn text ->
+        Link.put_places(%{}, [{7, 5, {"c0", [text], 2}}])
+      end
+
+      assert runs([chosen.(0), chosen.(1)]) == nil
+      assert runs([chosen.(0), possible(2)]) == "possible"
+    end
   end
 
   test "a way that ends with an exception does not count" do
