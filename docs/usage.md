@@ -233,6 +233,15 @@ sdmap diagram structure org.example.Customer --similar > customer.md
 with a matrix of their fields; `diagram structure --similar` puts a
 structure and its partners side by side as a Markdown table.
 
+Both also look into the user's other maps: a class that a call, an
+endpoint or a message carries holds the same data as the class that the
+contract it meets in another map carries in the same role, such as the
+body that a client sends and the body that the provider takes. These
+partners say their map and the contracts (`across … via «http» POST
+/payments/{id}`), and are `possible` where the contracts only may meet;
+their fields pair by name. Estimates and families compare the
+structures of one map. `--no-cross` stays in the map.
+
 `match` rates how likely two contracts whose address patterns overlap
 (a `matches` link, such as a folder that one system writes and another
 one watches) meet at run time, from 0 to 100 by fixed rules:

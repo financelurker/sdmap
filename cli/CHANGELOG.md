@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `query similar` and `diagram structure --similar` name the structures of
+  the user's other maps that hold the same data: a class that a call, an
+  endpoint or a message carries pairs with the class that the contract it
+  meets in another map carries in the same role, with the map, the
+  contracts and fields paired by name; `possible` where the contracts only
+  may meet. Estimates and families stay within one map and say so.
 - The CLI bundles the analyzer `java_jdbc`, which finds the tables that code
   reads and writes through plain JDBC, without Spring.
 - Sequence diagrams show a call that takes one of several texts, such as

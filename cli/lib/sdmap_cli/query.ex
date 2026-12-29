@@ -27,7 +27,11 @@ defmodule SdmapCli.Query do
   the estimates of the map's inferencers (`inferences` of kind `similar`,
   see the `similarity` inferencer), the highest value first, shown as
   `~ 0.83`. A value is how well the fields of the two structures match,
-  not a probability. It looks at the whole map, not a view.
+  not a probability. It looks at the whole map, not a view. Then come the
+  structures of other maps that a contract carrying ELEMENT meets, carried
+  there in the same role (`across`, see `SdmapCli.Similar.across/4`),
+  `possible` where the contracts only may meet; their fields pair by
+  name. Estimates and families compare the structures of one map.
 
   `family` lists the families of data structures that hold ELEMENT
   (`inferences` of kind `family`), the highest value first: each with its
@@ -623,16 +627,17 @@ defmodule SdmapCli.Query do
   end
 
   # The questions that follow a flow into other maps.
-  @crossing ["impact", "chain", "path", "show", "links"]
+  @crossing ["impact", "chain", "path", "show", "links", "similar", "family"]
 
   @doc """
   The query with what it needs to follow its flow into the other maps of
   the user (`across`): their pairs (`SdmapCli.Across`), their names by
   configuration, where each answers from (`source_of`, as for
   `answer_maps/4`) and how to open one. Unchanged for --config, with
-  `cross: false`, for other commands than `chain`, `impact`, `path`, and
-  `show` and `links`, which name where a contract meets others (`back`), or
-  where no map meets another. Maps opened stay open until `crossed/2`.
+  `cross: false`, for other commands than `chain`, `impact`, `path`,
+  `show` and `links`, which name where a contract meets others (`back`),
+  and `similar` and `family`, which name structures of other maps that
+  contracts prove the same data, or where no map meets another. Maps opened stay open until `crossed/2`.
   """
   @spec crossing(map(), [module()], (String.t(), Path.t() -> map_source())) :: map()
   def crossing(%{command: command, cross: true} = query, plugins, source_of)
@@ -1452,11 +1457,64 @@ defmodule SdmapCli.Query do
           by_id,
           found.whole.links,
           Map.get(found, :inferences, [])
-        )
+        ) ++ similar_across(q, element, found.whole.links)
 
-      {:ok, Enum.take(all, q.limit), length(all), no_inferencers_note(found)}
+      {:ok, Enum.take(all, q.limit), length(all),
+       [no_inferencers_note(found), per_map_note(q, found)]}
     end
   end
+
+  @doc """
+  The partners of `element` in the other maps of the user (see
+  `SdmapCli.Similar.across/4`), with `links` those of its map and
+  `across` as `crossing/3` gives it to a query of the map `config`; none
+  without other maps.
+  """
+  @spec similar_across(map(), SdmapSdk.Element.t(), [SdmapSdk.Link.t()]) ::
+          [SdmapCli.Similar.partner()]
+  def similar_across(%{across: %{} = across, config: config}, element, links) do
+    case across.names[Path.expand(config || "")] do
+      nil ->
+        []
+
+      name ->
+        meets = fn id ->
+          Map.get(across.pairs, {name, id}, []) ++ Map.get(across.back, {name, id}, [])
+        end
+
+        SdmapCli.Similar.across(element, links, meets, &opened_lookups(across, &1))
+    end
+  end
+
+  def similar_across(_query, _element, _links), do: []
+
+  defp opened_lookups(across, map) do
+    case across.open.(map, across.paths[map]) do
+      {:ok, found} -> lookups(found.whole.elements, found.whole.links)
+      _ -> :error
+    end
+  end
+
+  # An element by id and the `carries` links of an element, in a map kept
+  # as an index or as lists.
+  defp lookups(%Index{} = index, _links) do
+    carries = fn id -> for %{type: "carries"} = l <- Index.links(index, :out, id), do: l end
+    {:ok, &Index.element(index, &1), carries}
+  end
+
+  defp lookups(elements, links) do
+    by_id = Map.new(elements, &{&1.id, &1})
+    carries = links |> Enum.filter(&(&1.type == "carries")) |> Enum.group_by(& &1.from)
+    {:ok, &by_id[&1], &Map.get(carries, &1, [])}
+  end
+
+  # Estimates and families compare the structures of one map.
+  defp per_map_note(%{across: %{}}, %{inferencers: [_ | _]}),
+    do:
+      "note: estimates and families compare the structures of this map only; " <>
+        "structures of other maps are proven by contracts [estimates_per_map]\n"
+
+  defp per_map_note(_q, _found), do: []
 
   # The families that hold the element, each with its structures in the
   # order of its elements.
@@ -1466,7 +1524,8 @@ defmodule SdmapCli.Query do
         for i <- SdmapCli.Similar.families(element, Map.get(found, :inferences, [])),
             do: %{inference: i, elements: Enum.map(i.elements, &by_id[&1])}
 
-      {:ok, Enum.take(all, q.limit), length(all), no_inferencers_note(found)}
+      {:ok, Enum.take(all, q.limit), length(all),
+       [no_inferencers_note(found), per_map_note(q, found)]}
     end
   end
 
@@ -1700,6 +1759,17 @@ defmodule SdmapCli.Query do
       "methods" => Enum.map(entry.methods, &summary/1)
     }
 
+  defp result_json("similar", %{inference: nil, map: map, via: via} = s),
+    do: %{
+      "element" => Element.to_json(s.element),
+      "estimate" => false,
+      "proven" => s.proven,
+      "possible" => SdmapCli.Similar.across_kind(via) == "possible",
+      "other_map" => map,
+      "via" => for(v <- via, do: Map.new(v, fn {k, x} -> {Atom.to_string(k), x} end)),
+      "fields" => for({mine, theirs, _} <- s.pairs, do: [mine, theirs])
+    }
+
   defp result_json("similar", %{inference: nil} = s),
     do: %{"element" => Element.to_json(s.element), "estimate" => false, "proven" => s.proven}
 
@@ -1897,6 +1967,12 @@ defmodule SdmapCli.Query do
   defp result_text("entries", entry) do
     element_line(entry.element) <> "\t" <> Enum.map_join(entry.methods, ", ", &text(&1.key))
   end
+
+  defp result_text("similar", %{inference: nil, map: map, via: via} = s),
+    do:
+      "#{SdmapCli.Similar.across_kind(via)}\tacross\tmap #{text(map)}\t" <>
+        element_line(s.element) <>
+        "\tvia " <> SdmapCli.Similar.via_text(via, &text/1) <> field_pairs(s)
 
   defp result_text("similar", %{inference: nil} = s),
     do: "proven\t#{s.proven}\t" <> element_line(s.element) <> field_pairs(s)

@@ -266,18 +266,33 @@ defmodule SdmapCli.Diagram do
       {:ok, _config, built} ->
         diagnostics = Enum.map(built.diagnostics, &[SdmapCli.format(&1), "\n"])
         code = if Enum.any?(built.diagnostics, &(&1.severity == :error)), do: 1, else: 0
-        similar_table(built, entry, diagnostics, code)
+
+        query = %{
+          command: "similar",
+          cross: not Keyword.get(opts, :no_cross, false),
+          config: config_path,
+          across: nil
+        }
+
+        source_of = Keyword.get(opts, :maps_from, fn _name, _path -> {:disk, []} end)
+        query = SdmapCli.Query.crossing(query, plugins, source_of)
+
+        SdmapCli.Query.crossed(query, fn ->
+          similar_table(built, entry, diagnostics, code, query)
+        end)
 
       {:error, diagnostics} ->
         {2, [], Enum.map(diagnostics, &[SdmapCli.format(&1), "\n"])}
     end
   end
 
-  defp similar_table(built, entry, diagnostics, code) do
+  defp similar_table(built, entry, diagnostics, code, query) do
     case Query.resolve(built.elements, entry) do
       {:ok, element} ->
         if SdmapCli.Similar.structure?(element),
-          do: {code, similar_markdown(built, element), [diagnostics, no_estimates(built.map)]},
+          do:
+            {code, similar_markdown(built, element, query),
+             [diagnostics, no_estimates(built.map, query)]},
           else:
             {2, [],
              [diagnostics, "error: #{inspect(entry)} is no class, table or message of the map\n"]}
@@ -291,15 +306,24 @@ defmodule SdmapCli.Diagram do
     end
   end
 
-  defp similar_markdown(built, element) do
+  defp similar_markdown(built, element, query) do
     by_id = Map.new(built.elements, &{&1.id, &1})
-    partners = SdmapCli.Similar.partners(element, by_id, built.links, built.inferences)
+
+    partners =
+      SdmapCli.Similar.partners(element, by_id, built.links, built.inferences) ++
+        SdmapCli.Query.similar_across(query, element, built.links)
+
     SdmapCli.Similar.table(element, partners, &SdmapCli.Query.text/1)
   end
 
-  defp no_estimates(%{"inferencers" => [_ | _]}), do: []
+  defp no_estimates(%{"inferencers" => [_ | _]}, %{across: %{}}),
+    do:
+      "note: estimates compare the structures of this map only; structures of " <>
+        "other maps are proven by contracts [estimates_per_map]\n"
 
-  defp no_estimates(_map),
+  defp no_estimates(%{"inferencers" => [_ | _]}, _query), do: []
+
+  defp no_estimates(_map, _query),
     do:
       "note: the map has no estimates; list the similarity inferencer in the " <>
         "configuration to estimate similar structures [no_inferencers]\n"

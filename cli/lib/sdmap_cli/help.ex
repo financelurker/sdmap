@@ -211,8 +211,9 @@ defmodule SdmapCli.Help do
           "`--limit` holds for each; a question about an element is answered by the one map " <>
           "that has it, and fails if several have it; for `path`, `--from-map` and " <>
           "`--to-map` name the maps of its two elements. `chain`, `impact` and `path` follow " <>
-          "a flow into the other maps where a contract it leaves through is offered " <>
-          "(`--no-cross` stays in one map). Maps that are not built are skipped."
+          "a flow into the other maps where a contract it leaves through is offered, and " <>
+          "`similar` names the structures of other maps that the contracts carrying ELEMENT " <>
+          "meet (`--no-cross` stays in one map). Maps that are not built are skipped."
       ],
       table:
         {"Queries",
@@ -251,7 +252,9 @@ defmodule SdmapCli.Help do
            {"similar ELEMENT",
             "Classes, tables and messages that hold the same data as `ELEMENT`: proven by " <>
               "links first, then estimated (`~ 0.83`: how well the fields match, not a " <>
-              "probability), from the whole map"},
+              "probability), from the whole map; then those of other maps that a contract " <>
+              "carrying `ELEMENT` meets (`across`, `possible` if the contracts only may meet), " <>
+              "their fields paired by name"},
            {"family ELEMENT",
             "The families of structures that hold `ELEMENT`, estimated: their structures and " <>
               "a matrix of their meanings, the field of each structure in each meaning"},
@@ -279,9 +282,10 @@ defmodule SdmapCli.Help do
          "`impact`: also the methods each item comes through (`via`), its id and its key, " <>
            "in double quotes, to copy into other queries"},
         {"--no-cross",
-         "`chain`, `impact`, `path`: stay in the map of `ELEMENT`; without it, a flow goes " <>
-           "on in the other maps where a contract it leaves through is offered, under " <>
-           "`→ map NAME`, and `path` finds a way into another map, or out of its map and back"},
+         "`chain`, `impact`, `path`, `similar`: stay in the map of `ELEMENT`; without it, a " <>
+           "flow goes on in the other maps where a contract it leaves through is offered, " <>
+           "under `→ map NAME`, `path` finds a way into another map, or out of its map and " <>
+           "back, and `similar` names the same data in other maps"},
         {"--from-map NAME",
          "`path`: look for `FROM` in this map only, where several maps have it"},
         {"--to-map NAME", "`path`: look for `TO` in this map only, where several maps have it"},
@@ -340,7 +344,8 @@ defmodule SdmapCli.Help do
         "With `--similar`, `structure` prints Markdown instead: a table of a class, table or " <>
           "message and the structures that hold the same data, a column each, proven ones " <>
           "first, then estimated ones by value (`~ 0.83`: how well the fields match, not a " <>
-          "probability); a row per meaning. It reads the whole map, with its estimates."
+          "probability), then those of other maps that the contracts carrying it meet; a row " <>
+          "per meaning. It reads the whole map, with its estimates."
       ],
       options: [
         {"--depth N",
@@ -355,7 +360,8 @@ defmodule SdmapCli.Help do
         {"--no-cross",
          "Stay in the map of `ENTRY`; without it, in a view with abstractions, the diagram " <>
            "goes on in the other maps that offer what it requests or publishes, each in a box " <>
-           "named after its map (sequence only)"},
+           "named after its map (sequence), and `--similar` adds the structures of other maps " <>
+           "that the contracts carrying `ENTRY` meet (structure)"},
         @map_option,
         @one_config,
         @verbose,

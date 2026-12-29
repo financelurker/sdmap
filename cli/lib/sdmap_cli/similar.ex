@@ -9,7 +9,10 @@ defmodule SdmapCli.Similar do
 
   Partners are proven by facts (`maps`, `copies` and `represents` links
   between two structures) or estimated by an inferencer (inferences of
-  kind `similar`). Families are inferences of kind `family`.
+  kind `similar`). Families are inferences of kind `family`. A structure
+  that a contract carries holds the same data as the one that the contract
+  it meets in another map carries in the same role (`across/4`), such as
+  the body of a call and the body its provider takes.
 
   `table/3` draws a structure and its partners as one Markdown table,
   "compare all": a column per structure, the structure itself first, then
@@ -31,11 +34,20 @@ defmodule SdmapCli.Similar do
   field first, with the pair's value if estimated.
   """
   @type partner :: %{
-          element: Element.t(),
-          proven: String.t() | nil,
-          inference: Inference.t() | nil,
-          pairs: [{String.t(), String.t(), 0..100 | nil}]
+          required(:element) => Element.t(),
+          required(:proven) => String.t() | nil,
+          required(:inference) => Inference.t() | nil,
+          required(:pairs) => [{String.t(), String.t(), 0..100 | nil}],
+          optional(:map) => String.t(),
+          optional(:via) => [via()]
         }
+
+  @typedoc """
+  A contract through which a partner in another map is proven: the
+  contract there, its technology and name, and whether the two contracts
+  meet for certain.
+  """
+  @type via :: %{id: String.t(), technology: String.t(), name: String.t(), certain: boolean()}
 
   @doc "Whether an element is of a type that can hold data as a structure."
   @spec structure?(Element.t()) :: boolean()
@@ -85,6 +97,66 @@ defmodule SdmapCli.Similar do
       |> Enum.sort_by(&{-&1.inference.value, &1.inference.id})
 
     proven ++ estimated
+  end
+
+  @doc """
+  The partners of `element` in other maps, proven by contracts: for each
+  contract of its map that carries it (its `carries` `links`), the
+  contracts it meets in other maps (`meets`, by contract id, as
+  `SdmapCore.Across` pairs them in both directions), and there the
+  structures that those carry in one of the same roles. `open` gives,
+  for another map by name, its element by id and the `carries` links of
+  a contract by id, or `:error` if it is not built. Each partner names its map and the contracts (`via`); its fields
+  pair with the element's by name. Sorted by map, then by id.
+  """
+  @spec across(
+          Element.t(),
+          [Link.t()],
+          (String.t() -> [map()]),
+          (String.t() ->
+             {:ok, (String.t() -> Element.t() | nil), (String.t() -> [Link.t()])} | :error)
+        ) :: [partner()]
+  def across(element, links, meets, open) do
+    met =
+      for %Link{type: "carries", to: to, from: contract} = l <- links,
+          to == element.id,
+          roles = roles(l.attributes),
+          roles != [],
+          m <- meets.(contract),
+          do: {roles, m}
+
+    opened = met |> Enum.map(&elem(&1, 1).map) |> Enum.uniq() |> Map.new(&{&1, open.(&1)})
+
+    for {roles, m} <- met,
+        {:ok, element_of, carries_of} <- [opened[m.map]],
+        %Link{type: "carries", to: other, attributes: a} <- carries_of.(m.id),
+        Enum.any?(roles(a), &(&1 in roles)),
+        %Element{} = other_element <- [element_of.(other)],
+        structure?(other_element) do
+      via = %{id: m.id, technology: m.technology, name: m.name, certain: m.certain}
+      {{m.map, other}, other_element, via}
+    end
+    |> Enum.group_by(&elem(&1, 0))
+    |> Enum.sort_by(&elem(&1, 0))
+    |> Enum.map(fn {{map, _id}, [{_, other, _} | _] = all} ->
+      %{
+        element: other,
+        proven: "across",
+        inference: nil,
+        pairs: same_names(element, other),
+        map: map,
+        via: all |> Enum.map(&elem(&1, 2)) |> Enum.uniq() |> Enum.sort_by(&{&1.name, &1.id})
+      }
+    end)
+  end
+
+  defp roles(attributes), do: for({role, _many} <- SdmapSpec.Carries.roles(attributes), do: role)
+
+  # Fields of the same name, as data that a contract carries is written
+  # and read by its field names.
+  defp same_names(element, other) do
+    theirs = other |> fields() |> MapSet.new(&elem(&1, 0))
+    for {name, _type} <- fields(element), MapSet.member?(theirs, name), do: {name, name, nil}
   end
 
   defp partner(id, other, id), do: other
@@ -226,6 +298,16 @@ defmodule SdmapCli.Similar do
   defp header(element, nil, text),
     do: escape(text.(element.name || element.key) <> " (" <> element.type <> ")")
 
+  defp header(element, %{proven: "across", map: map, via: via}, text),
+    do:
+      escape(
+        text.(element.name || element.key) <>
+          " (" <>
+          element.type <>
+          ", " <>
+          across_kind(via) <> " in map " <> text.(map) <> " via " <> via_text(via, text) <> ")"
+      )
+
   defp header(element, %{proven: type}, text) when is_binary(type),
     do:
       escape(
@@ -237,6 +319,28 @@ defmodule SdmapCli.Similar do
       escape(
         text.(element.name || element.key) <> " (" <> element.type <> ") " <> approx(i.value)
       )
+
+  @doc """
+  Whether a partner in another map is `proven`, through a contract that
+  meets for certain, or only `possible`.
+  """
+  @spec across_kind([via()]) :: String.t()
+  def across_kind(via), do: if(Enum.any?(via, & &1.certain), do: "proven", else: "possible")
+
+  @doc """
+  The contracts of a partner in another map as they are shown: `«kafka»
+  orders.paid`; if any is met for certain, `(possible)` after those that
+  are not.
+  """
+  @spec via_text([via()], (String.t() -> String.t())) :: String.t()
+  def via_text(via, text) do
+    mark = across_kind(via) == "proven"
+
+    Enum.map_join(via, ", ", fn v ->
+      "«#{text.(v.technology)}» #{text.(v.name)}" <>
+        if(mark and not v.certain, do: " (possible)", else: "")
+    end)
+  end
 
   defp cell(element, name, value, text) do
     type = element |> fields() |> List.keyfind(name, 0, {name, nil}) |> elem(1)

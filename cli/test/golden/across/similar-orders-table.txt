@@ -1,0 +1,6 @@
+| Order (unit) | Payment (unit, proven in map payments via «http» POST /payments/{id}, «kafka» orders.paid (possible)) |
+| --- | --- |
+| id: Long | id: Long |
+| total: String | total: String |
+| note: String |  |
+|  | currency: String |
