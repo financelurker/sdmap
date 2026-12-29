@@ -61,6 +61,64 @@ defmodule SdmapCore.Query.FlowTest do
     assert Flow.text(:always) == "always"
   end
 
+  # if (q()) { w(); switch (k) { case 1: w(); break; default: if (a() || b()) w(); else w(); } }
+  # else o();
+  defp either do
+    decision = &%{"kind" => "decision", "condition" => &1, "line" => 1}
+    w = call("X#w()V", 2)
+
+    %{
+      "nodes" => [
+        %{"kind" => "initial"},
+        decision.("q()"),
+        call("X#p()V", 2),
+        decision.("k"),
+        w,
+        decision.("a()"),
+        decision.("b()"),
+        w,
+        w,
+        %{"kind" => "merge"},
+        call("X#o()V", 3),
+        %{"kind" => "final"}
+      ],
+      "edges" => [
+        edge(0, 1),
+        edge(1, 2, "true"),
+        edge(1, 10, "false"),
+        edge(2, 3),
+        edge(3, 4, "1"),
+        edge(3, 5, "default"),
+        edge(4, 9),
+        edge(5, 7, "true"),
+        edge(5, 6, "false"),
+        edge(6, 7, "true"),
+        edge(6, 8, "false"),
+        edge(7, 9),
+        edge(8, 9),
+        edge(9, 11),
+        edge(10, 11)
+      ],
+      "regions" => [],
+      "truncated" => false
+    }
+  end
+
+  test "calls on each way of a decision run whatever it asks" do
+    flow = Flow.read(either())
+    assert Flow.condition(flow, [4, 7, 8, 10]) == :always
+    assert Flow.condition(flow, [10, 8, 7, 4]) == :always
+    assert Flow.condition(flow, [4, 7, 8]) == ["if q()"]
+    assert Flow.condition(flow, [7, 8]) == ["if q()", "if k is none of the cases"]
+    # Not where `k` is 1 and where `a()` and `b()` do not hold.
+    assert Flow.condition(flow, [4, 7]) == ["if q()", "under a condition (line 1)"]
+    assert Flow.condition(flow, [7, 7, 99]) == Flow.condition(flow, [7])
+
+    whole = Flow.analyze(either())
+    assert Flow.dependence(whole, [4, 7, 8, 10]) == []
+    assert Flow.dependence(whole, [4, 7, 8]) == [{1, "true"}]
+  end
+
   test "calls are found by method, and those of a use by its nodes or lines" do
     flow = Flow.read(nested())
     assert Flow.calls_to(flow, "X#b()V") == [5]
@@ -457,6 +515,65 @@ defmodule SdmapCore.Query.FlowTest do
       for t <- 0..last do
         assert Flow.condition(read, [t]) == (slow_condition(slow, t) || nil), "node #{t}"
         for a <- 1..last, do: assert(Flow.before?(read, a, t) == slow_before?(slow, a, t))
+      end
+    end
+  end
+
+  # Code as it is written: calls, ifs, loops and throws within each other.
+  defp code do
+    tree(member_of([:call, :call, :throw]), fn inner ->
+      block = list_of(inner, max_length: 3)
+      one_of([{:if, block, block}, {:loop, block}])
+    end)
+    |> list_of(min_length: 1, max_length: 5)
+    |> map(fn code ->
+      {nodes, edges, open} =
+        Enum.reduce(code, {[%{"kind" => "initial"}], [], [{0, nil}]}, &step/2)
+
+      nodes = [%{"kind" => "final"} | nodes]
+      %{"nodes" => Enum.reverse(nodes), "edges" => into(open, length(nodes) - 1) ++ edges}
+    end)
+  end
+
+  # `open`: from where the next step is reached.
+  defp step(_code, {_nodes, _edges, []} = ended), do: ended
+
+  defp step(code, {nodes, edges, open}) do
+    at = length(nodes)
+    edges = into(open, at) ++ edges
+
+    case code do
+      {:if, yes, no} ->
+        so_far = {[%{"kind" => "decision"} | nodes], edges, [{at, "true"}]}
+        {nodes, edges, open} = Enum.reduce(yes, so_far, &step/2)
+        {nodes, edges, other} = Enum.reduce(no, {nodes, edges, [{at, "false"}]}, &step/2)
+        {nodes, edges, open ++ other}
+
+      {:loop, body} ->
+        so_far = {[%{"kind" => "decision"} | nodes], edges, [{at, "true"}]}
+        {nodes, edges, back} = Enum.reduce(body, so_far, &step/2)
+        {nodes, into(back, at) ++ edges, [{at, "false"}]}
+
+      kind ->
+        {[%{"kind" => "#{kind}"} | nodes], edges, if(kind == :call, do: [{at, nil}], else: [])}
+    end
+  end
+
+  defp into(open, to), do: for({from, guard} <- open, do: edge(from, to, guard))
+
+  property "of several nodes, one always runs if no way to the end goes past all of them" do
+    check all(
+            flow <- code(),
+            last = length(flow["nodes"]) - 1,
+            picked <- list_of(integer(0..last), min_length: 1, max_length: 6),
+            max_runs: 1000
+          ) do
+      next = next(slow(Map.put(flow, "regions", [])).edges)
+      # A flow that only throws has no such way.
+      if last in reach(next, 0) do
+        nodes = for i <- Enum.uniq(picked), last in reach(next, i), i in reach(next, 0), do: i
+        always? = last not in reach(Map.drop(next, nodes), 0) or last in nodes
+        assert Flow.condition(Flow.read(flow), nodes) == :always == always?
       end
     end
   end

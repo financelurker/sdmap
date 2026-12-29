@@ -157,6 +157,44 @@ defmodule SdmapCore.QueryLongMethodTest do
     end
   end
 
+  test "a method that calls the same in both ways of its decisions is read nearly with its steps" do
+    # Within one decision: if (a) { x1(); w1(); } else w1(); if (b) …
+    count = fn n ->
+      calls =
+        for i <- 1..n,
+            node <- [%{"kind" => "decision"}, {:plain, i}, {:write, i}, {:write, i}],
+            do: node
+
+      ways =
+        for i <- 0..(n - 1),
+            d = 4 * i + 2,
+            way <- [
+              {d, d + 1, "true"},
+              {d, d + 3, "false"},
+              {d + 1, d + 2},
+              {d + 2, d + 4},
+              {d + 3, d + 4}
+            ],
+            do: way
+
+      edges =
+        for way <- [{0, 1}, {1, 2, "true"}, {1, 4 * n + 2, "false"} | ways] do
+          case way do
+            {from, to, guard} -> Map.put(edge(from, to), "guard", guard)
+            {from, to} -> edge(from, to)
+          end
+        end
+
+      writes = shop([%{"kind" => "decision", "condition" => "open"} | calls], edges)
+
+      calls(fn ->
+        assert writes |> uses() |> Enum.map(& &1.condition) |> Enum.uniq() == [["if open"]]
+      end)
+    end
+
+    assert count.(200) / count.(100) < 2.5
+  end
+
   # n loops, each with a check that leaves it, a write behind a decision and
   # a check that throws.
   defp loops(n) do

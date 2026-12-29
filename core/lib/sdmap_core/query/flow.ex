@@ -86,14 +86,16 @@ defmodule SdmapCore.Query.Flow do
 
   @doc """
   When any of `nodes` runs: `:always` if one of them always runs, else the
-  conditions of the first one that has them; `nil` if unknown.
+  conditions of the first one that has them; `nil` if unknown. A decision of
+  which each way comes to one of them counts as one of them, as in
+  `if (paid) save(order); else save(draft);`.
   """
   @spec condition(t(), [non_neg_integer()]) :: condition()
   def condition(%{graph: nil}, _nodes), do: nil
   def condition(_read, []), do: nil
 
   def condition(%{graph: g}, nodes) do
-    conditions = Enum.map(nodes, &node_condition(g, &1))
+    conditions = g |> either_way(nodes) |> Enum.map(&node_condition(g, &1))
     if :always in conditions, do: :always, else: Enum.find(conditions, &is_list/1)
   end
 
@@ -190,14 +192,15 @@ defmodule SdmapCore.Query.Flow do
 
   @doc """
   What any of `nodes` depends on: `[]` if one of them always runs, else
-  the dependence of the first one that has one; `nil` if unknown.
+  the dependence of the first one that has one; `nil` if unknown. Decisions
+  count as in `condition/2`.
   """
   @spec dependence(t(), [non_neg_integer()]) :: dependence()
   def dependence(%{graph: nil}, _nodes), do: nil
   def dependence(_read, []), do: nil
 
   def dependence(%{graph: a}, nodes) do
-    deps = Enum.map(nodes, &node_dependence(a, &1))
+    deps = a |> either_way(nodes) |> Enum.map(&node_dependence(a, &1))
     if [] in deps, do: [], else: Enum.find(deps, &is_list/1)
   end
 
@@ -598,6 +601,55 @@ defmodule SdmapCore.Query.Flow do
         end
     end
   end
+
+  # With the decisions of which each way comes to one of `nodes`: no way leads
+  # from them to the end. Only the decisions round the nodes are asked, so a way goes
+  # on at the first of them or of the nodes that it surely comes to (`met/3`).
+  defp either_way(_g, [_] = nodes), do: nodes
+
+  defp either_way(g, nodes) do
+    decisions =
+      Enum.reduce(nodes, MapSet.new(), &around(g, &1, &2)) |> MapSet.reject(&(&1 in nodes))
+
+    ways = for d <- decisions, s <- g.succ[d], leaves?(g, s), do: {s, d}
+    past = g |> met(Enum.concat(decisions, nodes), ways) |> reach([:end])
+    decisions |> Enum.reject(&(&1 in past)) |> Enum.concat(nodes) |> Enum.sort()
+  end
+
+  defp around(g, node, seen) do
+    case g.control[node] do
+      {d, _guard} -> if d in seen, do: seen, else: around(g, d, MapSet.put(seen, d))
+      nil -> seen
+    end
+  end
+
+  # For the first of `marks` that each way `{node, from}` surely comes to, or
+  # else the `:end`, from where: the innermost span round that of the node.
+  defp met(g, marks, ways) do
+    marks =
+      for m <- marks,
+          {first, last} <- [Dominators.span(g.postdominators, m)],
+          do: {first, -last, 0, m}
+
+    ways =
+      for {s, d} <- ways,
+          {first, last} = Dominators.span(g.postdominators, s),
+          do: {first, -last, 1, d}
+
+    (marks ++ ways)
+    |> Enum.sort()
+    |> Enum.reduce({%{}, []}, fn {first, last, kind, node}, {met, round} ->
+      round = Enum.drop_while(round, fn {_mark, last} -> last < first end)
+
+      if kind == 0,
+        do: {met, [{node, -last} | round]},
+        else: {Map.update(met, mark(round), [node], &[node | &1]), round}
+    end)
+    |> elem(0)
+  end
+
+  defp mark([{mark, _last} | _]), do: mark
+  defp mark([]), do: :end
 
   # "…" stands for the outer conditions that are left out.
   defp innermost(list) when length(list) > @max_conditions,
