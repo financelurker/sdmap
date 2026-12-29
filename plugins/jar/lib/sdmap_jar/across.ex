@@ -19,24 +19,37 @@ defmodule SdmapJar.Across do
       with the class they called it on as `receiver`.
     * A method that overrides or implements a method of another source
       gets its `overrides` or `implements` link.
+    * A method that hands an object to a library, whose class or a super
+      class of it another source has, gets what `SdmapJar.Handed` finds with
+      the classes of all sources: `new Mail().start()` runs `Step.run()` of
+      another source if `Mail` extends `Step`, and `Step` is a `Thread`. The
+      code there runs beside the method where a thread or executor starts it
+      (see `SdmapJavaArchive.Concurrent`), also in a method of another source
+      that gets the object. Only the methods that use such an object are read
+      again.
 
   A class that several sources hold counts for the first source by id.
   The result does not depend on the order of the sources.
   """
 
-  alias SdmapJavaArchive.{Conditional, Hierarchy}
+  alias SdmapJar.{Handed, Kept}
+  alias SdmapJavaArchive.{Concurrent, Conditional, Hierarchy}
   alias SdmapSdk.{ControlFlow, Element, Link}
 
   @typedoc """
   What a source contributes: its id, its classes with what the hierarchy
   reads of them, and per method (by key) the calls it could not resolve:
   the reference, whether a call of it is virtual, and the number of calls
-  resolved before it.
+  resolved before it; what its code keeps, what it starts beside a method, and
+  what its methods use (`uses/1`).
   """
   @type source :: %{
           id: String.t(),
           classes: [map()],
-          open: %{String.t() => [{Hierarchy.ref(), boolean(), non_neg_integer()}]}
+          open: %{String.t() => [{Hierarchy.ref(), boolean(), non_neg_integer()}]},
+          kept: Kept.t(),
+          concurrent: Concurrent.t(),
+          uses: [{String.t() | {String.t(), String.t()}, String.t()}]
         }
 
   @doc "The elements and links of the sources, joined as the module says."
@@ -78,10 +91,189 @@ defmodule SdmapJar.Across do
     calls =
       Enum.reject(calls, &(&1.attributes["handed"] == true and {&1.from, &1.to} not in handed))
 
-    {elements,
-     Enum.uniq(others ++ across) ++
-       ranked(calls, Enum.group_by(gained, &elem(&1, 0), &elem(&1, 1)), possible)}
+    calls = ranked(calls, Enum.group_by(gained, &elem(&1, 0), &elem(&1, 1)), possible)
+    handed_over(elements, Enum.uniq(others ++ across) ++ calls, known)
   end
+
+  # The calls that methods gain by handing over objects whose class, or a super
+  # class of it, another source has.
+  defp handed_over(elements, links, known) do
+    kept = Kept.merge(Enum.map(known.sources, & &1.kept), MapSet.new(Map.keys(known.owner)))
+    far = far(kept, known)
+    {_calls, _given, passing} = kept.on_parameters
+
+    concurrent =
+      Concurrent.merge(Enum.map(known.sources, & &1.concurrent), known.hierarchy, passing)
+
+    more =
+      for %{id: id, concurrent: one} <- known.sources,
+          more = Concurrent.more(concurrent, one),
+          MapSet.size(more) > 0,
+          into: %{},
+          do: {id, more}
+
+    keys = Map.new(known.ids, fn {{_source, key}, id} -> {id, key} end)
+    given = Map.new(far, fn {source, far} -> {source, far.given} end)
+    sources = Map.new(known.ids, fn {{source, _key}, id} -> {id, source} end)
+
+    # The callers of a method that gives such an object.
+    getting =
+      for %Link{type: "calls", from: from, to: to} <- links,
+          keys[to] in given[sources[from]],
+          into: MapSet.new(),
+          do: from
+
+    users = &(&1.id in getting or &1.key in far[&1.source].users)
+
+    asked =
+      for %Element{type: "function"} = e <- elements, users.(e), into: MapSet.new(), do: e.id
+
+    {own, others} = Enum.split_with(links, &(&1.type == "calls" and &1.from in asked))
+    own = Enum.group_by(own, & &1.from)
+
+    {elements, calls} =
+      Enum.map_reduce(elements, own, fn e, calls ->
+        {e, calls} =
+          if e.id in asked,
+            do: handing(e, calls, far[e.source].classes, {known, kept, keys}),
+            else: {e, calls}
+
+        {if(is_map_key(more, e.source), do: beside(e, concurrent, more), else: e), calls}
+      end)
+
+    {elements, others ++ (calls |> Enum.sort() |> Enum.flat_map(&elem(&1, 1)))}
+  end
+
+  # What the source itself took a library to run of such an object goes: it did
+  # not know what the class inherits.
+  defp handing(
+         %{attributes: %{"control_flow" => %{"nodes" => nodes} = flow}} = e,
+         calls,
+         classes,
+         {known, kept, keys}
+       ) do
+    methods = for %{"method" => key} <- nodes, into: MapSet.new(), do: key
+    own = calls |> Map.get(e.id, []) |> Enum.sort_by(& &1.attributes["order"])
+    named = Enum.filter(own, &(keys[&1.to] in methods))
+    called = Enum.map(named, &keys[&1.to])
+
+    left = Enum.map(nodes, &without(&1, classes))
+
+    {%{"nodes" => new}, gained} =
+      Handed.flow(%{flow | "nodes" => left}, ref(e.key), called, known.hierarchy, kept)
+
+    new = Enum.zip_with(left, new, &both/2)
+    gone = keys(nodes) -- keys(new)
+    own = Enum.reject(own, &(&1.attributes["handed"] == true and keys[&1.to] in gone))
+    places = [-1 | Enum.map(named, & &1.attributes["order"])] |> List.to_tuple()
+    gained = for {to, how, before} <- gained, do: {to, how, elem(places, before)}
+
+    {put_in(e.attributes["control_flow"], %{flow | "nodes" => new}),
+     Map.put(calls, e.id, with_handed(own, gained, e, known))}
+  end
+
+  defp handing(e, calls, _classes, _known), do: {e, calls}
+
+  defp without(%{"handed" => keys} = node, classes),
+    do: with_keys(node, Enum.reject(keys, &(class(&1) in classes)))
+
+  defp without(node, _classes), do: node
+
+  # The node with what each reading found that it hands over.
+  defp both(%{"handed" => old}, %{"handed" => new} = node),
+    do: with_keys(node, Enum.uniq(old ++ new))
+
+  defp both(_old, new), do: new
+
+  defp with_keys(node, []), do: Map.delete(node, "handed")
+  defp with_keys(node, keys), do: Map.put(node, "handed", keys)
+
+  defp keys(nodes), do: for(%{"handed" => keys} <- nodes, key <- keys, do: key)
+
+  # What the method starts beside itself and waits for, where that depends on a
+  # class of another source.
+  defp beside(%Element{attributes: %{"control_flow" => %{"nodes" => _} = flow}} = e, all, more),
+    do: put_in(e.attributes["control_flow"], Concurrent.again(flow, all, more[e.source]))
+
+  defp beside(element, _all, _more), do: element
+
+  # The calls links of a caller with those it gains, each after the call that
+  # stands before it in the code.
+  defp with_handed(calls, gained, caller, known) do
+    gained =
+      for {{target, how, before}, i} <- Enum.with_index(gained),
+          key = key(target),
+          to = known.ids[{caller.source, key}] || id(known, target),
+          to not in [nil, caller.id] do
+        {{before, 2, i}, to,
+         %{
+           "handed" => how in [:handed, :dispatched],
+           "dispatch" => how in [:virtual, :dispatched]
+         }}
+      end
+
+    in_order(Enum.map(calls, &{{&1.attributes["order"], 1, 0}, &1.to, &1.attributes}) ++ gained)
+    |> Enum.map(fn {to, attributes} -> Link.new("calls", caller.id, to, attributes) end)
+  end
+
+  # By source, the methods that use an object of a class that another source, too,
+  # tells of, or a field with one, and the methods that give one.
+  defp far(kept, known) do
+    handed =
+      for %{uses: uses} <- known.sources,
+          {class, _method} when is_binary(class) <- uses,
+          uniq: true,
+          do: class
+
+    handed =
+      for class <- handed, Hierarchy.handed?(known.hierarchy, class) do
+        {class, [class | Hierarchy.super_classes(known.hierarchy, class)]}
+      end
+
+    for %{id: source, uses: uses} <- known.sources, into: %{} do
+      own = known.classes[source]
+
+      classes =
+        for {class, up} <- handed, Enum.any?(up, &(&1 not in own)), into: MapSet.new(), do: class
+
+      given = Kept.giving(kept, classes)
+      far = MapSet.union(classes, given)
+      users = for {used, method} <- uses, used in far, into: MapSet.new(), do: method
+      {source, %{classes: classes, users: users, given: given}}
+    end
+  end
+
+  @doc """
+  What each method of `classes` creates an object of, or gives one of as `this`,
+  and the fields that it reads or gives.
+  """
+  @spec uses([map()]) :: [{String.t() | {String.t(), String.t()}, String.t()}]
+  def uses(classes) do
+    for class <- classes,
+        %{control_flow: %{"nodes" => nodes}} = method <- class.methods,
+        own = key({class.name, method.name, method.descriptor}),
+        used <- nodes |> Enum.flat_map(&used(&1, class.name)) |> Enum.uniq(),
+        do: {used, own}
+  end
+
+  defp used(%{"kind" => "read", "class" => class, "field" => field}, _self), do: [{class, field}]
+
+  defp used(%{"kind" => kind} = node, self) when kind in ["call", "create"],
+    do: made(node) ++ Enum.flat_map([node["on"] | List.wrap(node["from"])], &value(&1, self))
+
+  defp used(_node, _self), do: []
+
+  defp made(%{"kind" => "create", "class" => class}), do: [class]
+  defp made(%{"constructor" => true, "method" => key}), do: [key |> ref() |> elem(0)]
+  defp made(_node), do: []
+
+  defp value(%{"this" => true}, self), do: [self]
+  defp value(%{"static" => at}, _self), do: [at |> String.split("#", parts: 2) |> List.to_tuple()]
+
+  defp value(%{"field" => field, "of" => %{"this" => true}} = value, self),
+    do: [{value["in"] || self, field}]
+
+  defp value(_value, _self), do: []
 
   # What the sources know together: the source that each class counts
   # for, the hierarchy of these classes with the inherited methods that
@@ -93,6 +285,11 @@ defmodule SdmapJar.Across do
           into: %{},
           do: {class.name, id}
 
+    names =
+      for %{id: id, classes: classes} <- sources,
+          into: %{},
+          do: {id, MapSet.new(classes, & &1.name)}
+
     classes = for %{id: id, classes: classes} <- sources, c <- classes, owner[c.name] == id, do: c
     methods = for %Element{type: "function"} = e <- elements, do: e
     inherited = for %Element{attributes: %{"inherited" => _}} = e <- methods, do: ref(e.key)
@@ -100,6 +297,7 @@ defmodule SdmapJar.Across do
     %{
       sources: sources,
       owner: owner,
+      classes: names,
       hierarchy: classes |> Hierarchy.new() |> Hierarchy.inherit(inherited),
       ids: Map.new(methods, &{{&1.source, &1.key}, &1.id})
     }
@@ -206,11 +404,17 @@ defmodule SdmapJar.Across do
             do:
               {at, to, %{"dispatch" => dispatch?, "runs" => old in possible[from] && "possible"}}
           ),
-        all = Enum.sort(Map.get(old, from, []) ++ new),
-        {{_at, to, _}, order} <- all |> Enum.uniq_by(&elem(&1, 1)) |> Enum.with_index() do
-      same = for {_, ^to, attributes} <- all, do: attributes
-      Link.new("calls", from, to, Map.put(flags(same), "order", order))
-    end
+        {to, attributes} <- in_order(Map.get(old, from, []) ++ new),
+        do: Link.new("calls", from, to, attributes)
+  end
+
+  # The methods called, `{place, id, attributes}`, each once with its `order`.
+  defp in_order(calls) do
+    calls = Enum.sort(calls)
+    same = Enum.group_by(calls, &elem(&1, 1), &elem(&1, 2))
+
+    for {{_at, to, _}, order} <- calls |> Enum.uniq_by(&elem(&1, 1)) |> Enum.with_index(),
+        do: {to, Map.put(flags(same[to]), "order", order)}
   end
 
   # What the links of several calls of a method say together.
@@ -260,6 +464,8 @@ defmodule SdmapJar.Across do
       {{named, _, _}, _} -> node |> Map.put("dispatch", true) |> Map.put_new("receiver", named)
     end
   end
+
+  defp class(key), do: key |> :binary.split("#") |> hd()
 
   defp key({class, name, descriptor}), do: "#{class}##{name}#{descriptor}"
 

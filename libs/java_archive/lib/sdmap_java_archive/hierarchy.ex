@@ -53,6 +53,9 @@ defmodule SdmapJavaArchive.Hierarchy do
     {"finalize", "()V"}
   ]
 
+  # Types above a class that declare no method, or none that counts here.
+  @empty [@object, "java.io.Serializable", "java.lang.Cloneable"]
+
   # What some types of the platform declare that code often implements.
   @declared %{
     "java.lang.CharSequence" => ~w(charAt chars codePoints isEmpty length subSequence),
@@ -403,6 +406,18 @@ defmodule SdmapJavaArchive.Hierarchy do
     with %{} = known <- hierarchy.classes[last], do: library_super(hierarchy, known)
   end
 
+  @doc """
+  Whether code outside the known classes may call a method of an object of
+  `class` that it gets (see `handed/3`): one that a library type above it may
+  declare, which `java.io.Serializable` and `java.lang.Cloneable` do not.
+  """
+  @spec handed?(t(), String.t()) :: boolean()
+  def handed?(hierarchy, class) do
+    is_map_key(hierarchy.classes, class) and
+      Enum.any?(above(hierarchy, [class], %{}), &(&1 not in @empty and library?(hierarchy, &1))) and
+      handed(hierarchy, class) != []
+  end
+
   # The methods that a common type of the platform declares. If the class
   # has none, it inherits them from a library, which may call the others.
   defp known_of(methods, as) do
@@ -713,8 +728,9 @@ defmodule SdmapJavaArchive.Hierarchy do
     end)
   end
 
-  # The known super classes of a class, nearest first.
-  defp super_classes(hierarchy, class), do: super_classes(hierarchy, class, [class])
+  @doc "The known super classes of a class, nearest first."
+  @spec super_classes(t(), String.t()) :: [String.t()]
+  def super_classes(hierarchy, class), do: super_classes(hierarchy, class, [class])
 
   defp super_classes(hierarchy, class, seen) do
     with %{super: super} when is_binary(super) <- hierarchy.classes[class],

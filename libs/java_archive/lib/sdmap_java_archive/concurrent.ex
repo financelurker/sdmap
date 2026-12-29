@@ -61,7 +61,7 @@ defmodule SdmapJavaArchive.Concurrent do
   What is known of the source: the library class that each class extends (or
   `nil`), the methods that run a task they get themselves, those that wait
   for a future they get, and those that start what they get, with the
-  numbers of these parameters; `starting` finds the calls that may start
+  numbers of these parameters; those `giving` a future; `starting` finds the calls that may start
   something.
   """
   @type t :: %{
@@ -69,22 +69,43 @@ defmodule SdmapJavaArchive.Concurrent do
           in_place: MapSet.t(String.t()),
           waiting: MapSet.t(String.t()),
           beside: %{String.t() => [non_neg_integer()]},
+          giving: [String.t()],
           starting: :binary.cp()
         }
 
-  @doc "What `mark/2` needs to know of `classes`."
-  @spec read([map()], Hierarchy.t()) :: t()
-  def read(classes, hierarchy) do
+  @doc """
+  What `mark/2` needs to know of `classes`, with the parameters that their
+  methods pass on (see `SdmapJavaArchive.Passed.passing/1`).
+  """
+  @spec read([map()], Hierarchy.t(), [{Passed.parameter(), Passed.parameter()}]) :: t()
+  def read(classes, hierarchy, passing) do
     known = %{
       bases: Map.new(classes, &{&1.name, Hierarchy.base(hierarchy, &1.name)}),
       in_place: MapSet.new(),
       waiting: MapSet.new(),
       beside: %{},
+      giving: giving(classes),
       starting: :binary.compile_pattern(@starting)
     }
 
     known = called(classes, known)
-    %{known | beside: beside(classes, known)}
+    %{known | beside: beside(classes, known, passing)}
+  end
+
+  defp giving(classes) do
+    for class <- classes,
+        method <- class.methods,
+        gives_future?(method.descriptor),
+        do: own(class, method)
+  end
+
+  defp gives_future?(descriptor) do
+    [_, returns] = String.split(descriptor, ")", parts: 2)
+
+    case Descriptor.method("()" <> returns) do
+      {:ok, {_, type}} -> future_type?(type)
+      :error -> false
+    end
   end
 
   defp called(classes, known) do
@@ -113,7 +134,7 @@ defmodule SdmapJavaArchive.Concurrent do
 
   # The parameters that a method starts, and those that it passes to a method
   # that does. What arrives as a plain object may be anything.
-  defp beside(classes, known) do
+  defp beside(classes, known, passing) do
     started =
       for class <- classes,
           %{control_flow: %{"nodes" => nodes}} = method <- class.methods,
@@ -123,8 +144,65 @@ defmodule SdmapJavaArchive.Concurrent do
           Enum.at(types, n) != "java.lang.Object",
           do: {own(class, method), n}
 
-    started |> Passed.on(classes) |> Enum.sort() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    started |> Passed.on(passing) |> by_method()
   end
+
+  defp by_method(parameters),
+    do: parameters |> Enum.sort() |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+
+  @doc """
+  What several sources know together, each read with its own classes only: over
+  the hierarchy of all classes and the parameters that their methods pass on.
+  """
+  @spec merge([t(), ...], Hierarchy.t(), [{Passed.parameter(), Passed.parameter()}]) :: t()
+  def merge([one | _] = all, hierarchy, passing) do
+    names = for known <- all, {class, _base} <- known.bases, uniq: true, do: class
+    started = for known <- all, {key, at} <- known.beside, n <- at, uniq: true, do: {key, n}
+
+    %{
+      one
+      | bases: Map.new(names, &{&1, Hierarchy.base(hierarchy, &1)}),
+        in_place: Enum.reduce(all, @none, &MapSet.union(&1.in_place, &2)),
+        waiting: Enum.reduce(all, @none, &MapSet.union(&1.waiting, &2)),
+        beside: by_method(Passed.on(started, passing)),
+        giving: Enum.flat_map(all, & &1.giving)
+    }
+  end
+
+  @doc """
+  The classes and methods of which `all` sources know that a method that uses them
+  may start something beside itself or get a future, and `one` of them does not.
+  """
+  @spec more(t(), t()) :: MapSet.t(String.t())
+  def more(all, one) do
+    classes =
+      for {class, base} <- all.bases,
+          is_binary(base) and one.bases[class] != base,
+          :binary.match(base <> "#", all.starting) != :nomatch,
+          do: class
+
+    runs = for key <- all.in_place, key not in one.in_place, do: class(key)
+    methods = for {key, at} <- all.beside, one.beside[key] != at, do: key
+    MapSet.new(classes ++ runs ++ methods ++ (all.giving -- one.giving))
+  end
+
+  @doc "Marks a control flow anew if it uses something of `more`."
+  @spec again(map(), t(), MapSet.t(String.t())) :: map()
+  def again(%{"nodes" => nodes} = flow, known, more) do
+    if Enum.any?(nodes, &uses?(&1, more)),
+      do: mark(%{flow | "nodes" => Enum.map(nodes, &unmarked/1)}, known),
+      else: flow
+  end
+
+  defp uses?(%{"method" => key}, more) when is_binary(key), do: key in more or class(key) in more
+  defp uses?(_node, _more), do: false
+
+  defp class(key), do: key |> :binary.split("#") |> hd()
+
+  defp unmarked(%{"runs" => at} = node) when is_integer(at),
+    do: node |> Map.delete("runs") |> unmarked()
+
+  defp unmarked(node), do: Map.drop(node, ["parallel", "waits_for"])
 
   @doc "The control flow of a method with both attributes on its nodes."
   @spec mark(map() | nil, t()) :: map() | nil
@@ -135,7 +213,7 @@ defmodule SdmapJavaArchive.Concurrent do
 
   defp may_start?(%{"method" => key}, known) when is_binary(key) do
     :binary.match(key, known.starting) != :nomatch or
-      known.bases[hd(:binary.split(key, "#"))] != nil or is_map_key(known.beside, key)
+      known.bases[class(key)] != nil or is_map_key(known.beside, key)
   end
 
   defp may_start?(_node, _known), do: false
@@ -409,14 +487,9 @@ defmodule SdmapJavaArchive.Concurrent do
 
   # Other code that gives a future may go on beside the method.
   defp other(%{"kind" => "call", "method" => key}, i, state) when is_binary(key) do
-    [class | _] = String.split(key, "#", parts: 2)
-    [_, returns] = String.split(key, ")", parts: 2)
-
-    with true <- is_map_key(state.known.bases, class),
-         {:ok, {_, type}} <- Descriptor.method("()" <> returns),
-         true <- future_type?(type),
-         do: put(state, i, one(i)),
-         else: (_ -> state)
+    if is_map_key(state.known.bases, class(key)) and gives_future?(key),
+      do: put(state, i, one(i)),
+      else: state
   end
 
   defp other(_node, _i, state), do: state

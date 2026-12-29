@@ -7,7 +7,8 @@ defmodule SdmapJar.AnalyzerTest do
 
   import SdmapJar.TestHelper
 
-  alias SdmapJar.Analyzer
+  alias SdmapJar.{Analyzer, Kept}
+  alias SdmapJavaArchive.{Concurrent, Hierarchy}
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.CanonicalJson
 
@@ -658,6 +659,17 @@ defmodule SdmapJar.AnalyzerTest do
     assert Enum.all?(c.links, &(Map.has_key?(by_id, &1.from) and Map.has_key?(by_id, &1.to)))
   end
 
+  # What a source without code of its own tells `SdmapJar.Across` of it.
+  defp with_nothing(source) do
+    none = Hierarchy.new([])
+
+    Map.merge(source, %{
+      kept: Kept.read([], none, []),
+      concurrent: Concurrent.read([], none, []),
+      uses: []
+    })
+  end
+
   @core {"core", File.read!(Path.expand("fixtures/modules/modules-core.jar", __DIR__))}
   @web {"web", File.read!(Path.expand("fixtures/modules/modules-web.jar", __DIR__))}
   @modules_golden Path.expand("golden/modules.jsonl", __DIR__)
@@ -741,7 +753,10 @@ defmodule SdmapJar.AnalyzerTest do
       ]
 
       links = [Link.new("calls", go.id, own.id, %{"order" => 0, "runs" => "possible"})]
-      {_elements, links} = SdmapJar.Across.join([go, own, far], links, sources)
+
+      {_elements, links} =
+        SdmapJar.Across.join([go, own, far], links, Enum.map(sources, &with_nothing/1))
+
       for id <- [own.id, far.id], do: Enum.find(links, &(&1.to == id)).attributes
     end
 
@@ -780,6 +795,68 @@ defmodule SdmapJar.AnalyzerTest do
           do: source
 
     assert sources == ["a"]
+  end
+
+  @mails "io.sdmap.modules.web.Mails#"
+  @run "io.sdmap.modules.core.Step#run()V"
+  @remember "io.sdmap.modules.core.Reminder#run()V"
+
+  # What the methods of `Mails` call, and what their nodes hand over, start
+  # beside the method and wait for.
+  defp mails(c) do
+    calls =
+      for {@mails <> from, to, attributes} <- calls_by_key(c), do: {from, to, attributes}
+
+    nodes =
+      for %{type: "function", key: @mails <> key} = e <- c.elements,
+          {node, i} <- Enum.with_index(e.attributes["control_flow"]["nodes"]),
+          marks = Map.take(node, ["handed", "parallel", "waits_for"]),
+          marks != %{},
+          do: {key, i, marks}
+
+    {Enum.sort(calls), Enum.sort(nodes)}
+  end
+
+  test "a task whose class another source has runs where a thread gets it" do
+    {:ok, c} = Analyzer.analyze(inputs([@core, @web]))
+    {calls, nodes} = mails(c)
+    pool = "io.sdmap.modules.core.Pool#"
+    mail = "io.sdmap.modules.web.Mails$Mail#"
+
+    runs =
+      for {from, to, a} <- Enum.sort_by(calls, fn {from, _to, a} -> {from, a["order"]} end),
+          not (to =~ "<init>"),
+          do: {from |> String.split("(") |> hd(), to, a["handed"] == true}
+
+    assert runs == [
+             {"kept", @remember, true},
+             {"made", pool <> "reminder()Ljava/lang/Runnable;", false},
+             {"made", @remember, true},
+             {"passed", @run, true},
+             {"passed",
+              pool <> "later(Ljava/util/concurrent/ExecutorService;Ljava/lang/Runnable;)V",
+              false},
+             {"started", @run, false},
+             {"started", mail <> "start()V", false},
+             {"started", mail <> "join()V", false}
+           ]
+
+    assert [%{"handed" => [@run], "parallel" => true}, %{"waits_for" => [_]}] =
+             for({"started()V", _i, marks} <- nodes, do: marks)
+  end
+
+  test "threads and tasks read the same in two sources as in one" do
+    files =
+      for {_id, jar} <- [@core, @web],
+          {:ok, all} = :zip.unzip(jar, [:memory]),
+          {name, content} <- all,
+          uniq: true,
+          do: {List.to_string(name), content}
+
+    one = files |> Enum.uniq_by(&elem(&1, 0)) |> zip()
+    {:ok, alone} = Analyzer.analyze(inputs([{"app", one}]))
+    {:ok, apart} = Analyzer.analyze(inputs([@core, @web]))
+    assert mails(apart) == mails(alone)
   end
 
   test "the result does not depend on the order of the sources" do
@@ -1854,6 +1931,7 @@ defmodule SdmapJar.AnalyzerTest do
         Link.new("calls", keep.id, run.id, %{"order" => 0, "handed" => true})
       ]
 
+      sources = Enum.map(sources, &with_nothing/1)
       {elements, links} = SdmapJar.Across.join([go, keep, run, take, rest], links, sources)
       calls = for l <- links, do: {l.from, l.to, l.attributes}
 

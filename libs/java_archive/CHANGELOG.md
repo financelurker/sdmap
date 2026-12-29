@@ -29,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `SdmapJavaArchive.Concurrent.read/3` and `SdmapJavaArchive.Passed.on/2` take the
+  parameters that methods pass on, as the new `Passed.passing/1` gives them, so
+  that several sources can be read together (`Concurrent.merge/3`, `more/2`,
+  `again/3`). `SdmapJavaArchive.Hierarchy.super_classes/2` is public, and
+  `handed?/2` says whether a library may call a method of an object at all.
+- `SdmapJavaArchive.Zip` no longer counts the entries read before for each entry of
+  an archive, so its time grows with the number of entries, not with its square.
 - `SdmapJavaArchive.Conditional.lambdas/2` and `methods/2` count a function that a
   library gets as one that may not run, unless the library is known to run it. They
   take a function that says which nodes call a method of the source.

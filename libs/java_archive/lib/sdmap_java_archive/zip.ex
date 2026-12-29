@@ -96,7 +96,7 @@ defmodule SdmapJavaArchive.Zip do
   def entries(archive, limits \\ @default_limits) when is_binary(archive) do
     with {:ok, count, cd, shift} <- central_directory(archive),
          :ok <- check(count <= limits.max_entries, :too_many_entries),
-         {:ok, raw} <- parse_entries(cd, count, shift, []) do
+         {:ok, raw} <- parse_entries(cd, count, shift, 0, []) do
       {entries, problems} = classify(raw, limits)
       total = entries |> Enum.map(& &1.size) |> Enum.sum()
 
@@ -263,7 +263,7 @@ defmodule SdmapJavaArchive.Zip do
     end)
   end
 
-  defp parse_entries(_cd, 0, _shift, acc), do: {:ok, Enum.reverse(acc)}
+  defp parse_entries(_cd, 0, _shift, _index, acc), do: {:ok, Enum.reverse(acc)}
 
   defp parse_entries(
          <<@cd_sig::32-little, _made::16, _need::16, flags::16-little, method::16-little,
@@ -273,12 +273,13 @@ defmodule SdmapJavaArchive.Zip do
            _comment::binary-size(clen), rest::binary>>,
          count,
          shift,
+         index,
          acc
        ) do
     {usize, csize, offset} = zip64_values(extra, usize, csize, offset)
 
     raw = %{
-      index: length(acc),
+      index: index,
       name: name,
       flags: flags,
       method: method,
@@ -288,10 +289,10 @@ defmodule SdmapJavaArchive.Zip do
       offset: offset + shift
     }
 
-    parse_entries(rest, count - 1, shift, [raw | acc])
+    parse_entries(rest, count - 1, shift, index + 1, [raw | acc])
   end
 
-  defp parse_entries(_cd, _count, _shift, _acc), do: {:error, :corrupt_central_directory}
+  defp parse_entries(_cd, _count, _shift, _index, _acc), do: {:error, :corrupt_central_directory}
 
   # The ZIP64 extra field holds, in this order, the uncompressed size, the
   # compressed size and the offset, each only if its 32-bit field is
@@ -337,7 +338,7 @@ defmodule SdmapJavaArchive.Zip do
 
   defp problem(r, seen, limits) do
     cond do
-      not String.valid?(r.name) -> {r.index, :invalid_name_encoding}
+      not String.valid?(r.name, :fast_ascii) -> {r.index, :invalid_name_encoding}
       unsafe_name?(r.name) -> {r.index, :unsafe_name}
       String.ends_with?(r.name, "/") -> :directory
       MapSet.member?(seen, r.name) -> {r.name, :duplicate_name}
