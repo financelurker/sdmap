@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   link of a type between two elements; `many` then names the side that is a
   sequence (`request` or `response`) if only one is. `SdmapSpec.Carries`
   reads and writes these roles. The attributes are optional for readers.
+- Every element may have `diagnostics`, not only screens and areas: what an analyzer
+  could not recognize there, or where a limit cut the analysis. An entry may have
+  a `path` in the artifact; codes beyond those of a user interface are the
+  analyzer's own. Maps written before stay valid.
 - An interceptor that a framework provides may be for one type (`aspect.of`),
   such as the validation of the objects of a class, and code may intercept it: that
   runs where the interceptor does. The attribute is optional.

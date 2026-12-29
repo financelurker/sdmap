@@ -38,7 +38,7 @@ defmodule SdmapSimilarity do
 
   @behaviour SdmapSdk.Inferencer
 
-  alias SdmapSdk.{Inference, Inferencer.Result}
+  alias SdmapSdk.{Diagnostic, Inference, Inferencer.Result}
   alias SdmapSimilarity.{Families, Matcher, Names, Structures}
 
   @threshold 50
@@ -75,8 +75,10 @@ defmodule SdmapSimilarity do
     by_id = Map.new(structures, &{&1.id, &1})
     known = known_pairs(input.links)
 
+    {candidates, cut} = candidates(structures)
+
     rated =
-      for {a, b} <- candidates(structures),
+      for {a, b} <- candidates,
           not MapSet.member?(known, {a, b}),
           rating = Matcher.rate(by_id[a], by_id[b], weights),
           rating.value >= @threshold,
@@ -90,7 +92,23 @@ defmodule SdmapSimilarity do
 
     families = for f <- Families.all(edges), do: family(f)
 
-    {:ok, %Result{inferences: Enum.sort_by(similar ++ families, & &1.id)}}
+    {:ok,
+     %Result{
+       inferences: Enum.sort_by(similar ++ families, & &1.id),
+       diagnostics: limited(structures, cut)
+     }}
+  end
+
+  # What the limits left out of the comparison.
+  defp limited(structures, cut) do
+    wide = Enum.count(structures, & &1.cut)
+
+    for {n, what} <- [
+          {wide, "structures have more than #{Structures.max_fields()} fields: only these count"},
+          {cut, "structures are compared with the #{@max_candidates} most alike in names only"}
+        ],
+        n > 0,
+        do: Diagnostic.warning(:limit_exceeded, "#{n} #{what}")
   end
 
   defp estimated_edge(a, b, rating),
@@ -155,7 +173,8 @@ defmodule SdmapSimilarity do
     for l <- links, l.type in @fact_links, into: MapSet.new(), do: Enum.min_max([l.from, l.to])
   end
 
-  # Pairs `{a, b}` with `a < b` worth comparing (see the module doc), sorted.
+  # Pairs `{a, b}` with `a < b` worth comparing (see the module doc), sorted,
+  # and how many structures have more candidates than are compared.
   defp candidates(structures) do
     n = length(structures)
     tokens = Map.new(structures, &{&1.id, structure_tokens(&1)})
@@ -173,19 +192,20 @@ defmodule SdmapSimilarity do
         acc -> Map.update(acc, token, [id], &[id | &1])
       end
 
-    structures
-    |> Enum.flat_map(fn s ->
-      shared =
-        for token <- tokens[s.id], other <- Map.get(index, token, []), other != s.id, do: other
+    found =
+      for s <- structures do
+        shared =
+          for token <- tokens[s.id], other <- Map.get(index, token, []), other != s.id, do: other
 
-      shared
-      |> Enum.frequencies()
-      |> Enum.sort_by(fn {other, count} -> {-count, other} end)
-      |> Enum.take(@max_candidates)
-      |> Enum.map(fn {other, _} -> Enum.min_max([s.id, other]) end)
-    end)
-    |> Enum.uniq()
-    |> Enum.sort()
+        shared
+        |> Enum.frequencies()
+        |> Enum.sort_by(fn {other, count} -> {-count, other} end)
+        |> Enum.map(fn {other, _} -> Enum.min_max([s.id, other]) end)
+        |> Enum.split(@max_candidates)
+      end
+
+    {found |> Enum.flat_map(&elem(&1, 0)) |> Enum.uniq() |> Enum.sort(),
+     Enum.count(found, &(elem(&1, 1) != []))}
   end
 
   defp structure_tokens(s),

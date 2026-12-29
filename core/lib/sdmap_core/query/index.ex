@@ -76,6 +76,8 @@ defmodule SdmapCore.Query.Index do
         entries can be chosen without reading their elements, and
         `{{:exposed, id}, n}` for each that it lists by default, with its
         number among them,
+      * `{:gaps, gaps}`, only in the index of the whole map: what
+        `gaps/1` gives,
       * the steps of all chains, only in the index of the whole map (see
         `SdmapCore.Query.Ways`): `{{:ways, kind}, {starts, data}}`,
         `{{:effect, n}, link}`, `{{:nodes, id}, nodes}` and
@@ -199,10 +201,30 @@ defmodule SdmapCore.Query.Index do
 
     ways =
       if whole?,
-        do: ways(rows, ids, known, Dispatched.targets(known, reaches, certain, objects, by_id)),
+        do: [
+          {:gaps, gap_rows(elements)}
+          | ways(rows, ids, known, Dispatched.targets(known, reaches, certain, objects, by_id))
+        ],
         else: []
 
     {ways ++ rows, ids, search(by_key)}
+  end
+
+  # What a run reports about a class concerns each of its methods.
+  defp gap_rows(elements) do
+    own =
+      for %{attributes: %{"diagnostics" => [_ | _]}} = e <- elements,
+          into: %{},
+          do: {e.id, e.parent}
+
+    if own == %{} do
+      []
+    else
+      for {e, n} <- Enum.with_index(elements),
+          id <- [e.id | if(e.type == "function", do: [e.parent], else: [])],
+          is_map_key(own, id),
+          do: {n, id, own[id]}
+    end
   end
 
   defp ways(rows, ids, links, targets) do
@@ -474,6 +496,14 @@ defmodule SdmapCore.Query.Index do
   @doc "The sources of the applications that share code (`SdmapReach.homes/2`)."
   @spec homes(t()) :: [String.t()]
   def homes(index), do: lookup(index, :homes, [])
+
+  @doc """
+  The elements that name a gap (attribute `diagnostics`) and concern code or
+  a contract, as `{number, id, parent}`: the number of that element (see `id/2`),
+  or of a method of the class with the id, and the parent of the element.
+  """
+  @spec gaps(t()) :: [{non_neg_integer(), String.t(), String.t() | nil}]
+  def gaps(index), do: lookup(index, :gaps, [])
 
   @doc """
   The index with elements whose control flow is empty (`%{}`, where they

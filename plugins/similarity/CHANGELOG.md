@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The warning `limit_exceeded` says how many structures have more fields or more
+  candidates than are compared.
 - Nodes and relationships of a graph database are structures, with their
   properties as fields.
 - Inferencer `match` (`SdmapSimilarity.Match`): rates each `matches` link

@@ -24,7 +24,7 @@ defmodule SdmapSpring.Jdbc do
 
   alias SdmapJavaArchive.ClassFile
   alias SdmapJavaFlow.Texts
-  alias SdmapSdk.{Element, Link}
+  alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpec.Contract
   alias SdmapSpring.{CodeValues, Data, Java, JdbcModel, Lifecycle}
   alias SdmapSql.Tables
@@ -91,8 +91,24 @@ defmodule SdmapSpring.Jdbc do
       elements: Enum.flat_map(results, &elem(&1, 0)),
       links: Enum.flat_map(results, &elem(&1, 1)),
       enrichments: [],
-      diagnostics: Enum.flat_map(results, &elem(&1, 2))
+      diagnostics: Enum.flat_map(results, &elem(&1, 2)) ++ deep(ctx, stored)
     }
+  end
+
+  # The classes with fields in more objects inside each other than followed.
+  defp deep(ctx, stored) do
+    for key <- stored,
+        class = ctx.java.classes[key],
+        class != nil,
+        fields = for(%{deep: true, field: f} <- JdbcModel.columns(ctx.model, key), do: f),
+        fields != [] do
+      Diagnostic.warning(
+        :limit_exceeded,
+        "the columns of #{Enum.join(Enum.sort(fields), ", ")} are not known: " <>
+          "too many embedded objects inside each other",
+        %{"element" => class.id}
+      )
+    end
   end
 
   defp by_address(tables), do: Map.new(tables, &{&1.attributes["contract"]["address"], &1.id})

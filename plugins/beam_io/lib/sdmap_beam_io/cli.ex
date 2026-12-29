@@ -31,7 +31,7 @@ defmodule SdmapBeamIo.Cli do
   """
 
   alias SdmapBeam.{Atoms, Chunks, Code, Words}
-  alias SdmapSdk.{Element, Link}
+  alias SdmapSdk.{Diagnostic, Element, Link}
   alias SdmapSpec.Contract
 
   @doc "Whether an element is a function that may start a program."
@@ -47,7 +47,7 @@ defmodule SdmapBeamIo.Cli do
   artifact's source.
   """
   @spec contribution(Element.t(), [Element.t()], map(), (String.t(), String.t() -> term())) ::
-          %{elements: [Element.t()], links: [Link.t()]}
+          %{elements: [Element.t()], links: [Link.t()], diagnostics: [Diagnostic.t()]}
   def contribution(artifact, elements, by_id, read) do
     program = artifact.attributes["release"]
 
@@ -58,10 +58,22 @@ defmodule SdmapBeamIo.Cli do
           library != nil and library.attributes["otp"] != true,
           program != nil do
         modules = modules(library, elements, by_id)
-        walk(entry, modules, read, artifact.source, by_id)
+        {entry, walk(entry, modules, read, artifact.source, by_id)}
       end
 
-    found(artifact, program, results, elements)
+    results = for {entry, walked} <- results, walked != nil, do: {entry, walked}
+    contribution = found(artifact, program, Enum.map(results, &elem(&1, 1)), elements)
+
+    diagnostics =
+      for {entry, %{truncated: true}} <- results do
+        Diagnostic.warning(
+          :limit_exceeded,
+          "the program has too many ways to follow them all, so commands may be missing",
+          %{"source" => artifact.source, "element" => entry.id}
+        )
+      end
+
+    Map.put(contribution, :diagnostics, diagnostics)
   end
 
   defp library(function, by_id) do
@@ -120,7 +132,6 @@ defmodule SdmapBeamIo.Cli do
     namespace = Contract.namespace(program)
     functions = for %Element{type: "function"} = f <- elements, into: %{}, do: {f.key, f.id}
     id = fn {module, {name, arity}} -> functions["#{module_name(module)}##{name}/#{arity}"] end
-    results = Enum.reject(results, &is_nil/1)
     commands = Enum.flat_map(results, & &1.commands)
     parsers = Enum.flat_map(results, & &1.parsers)
     runs = results |> Enum.flat_map(& &1.runs) |> Enum.group_by(& &1.words)

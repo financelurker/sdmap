@@ -38,7 +38,8 @@ defmodule SdmapCore.Build do
      (`c:SdmapSdk.Analyzer.provides/0`). A
      failing or crashing analyzer (`SdmapCore.Isolated`), or an invalid
      contribution, is reported and left out; the build goes on. Analyzers
-     that require it are skipped.
+     that require it are skipped. What an analyzer reports about the
+     application is entered at the element it is about (`SdmapCore.Gaps`).
 
      Steps 2 and 3 are skipped if the map cache (`SdmapCore.MapCache`) has
      their result for the same snapshot, configuration and code; otherwise
@@ -71,6 +72,7 @@ defmodule SdmapCore.Build do
     Config,
     DatasetNames,
     Found,
+    Gaps,
     Infer,
     Isolated,
     MapCache,
@@ -530,6 +532,7 @@ defmodule SdmapCore.Build do
       analyzers: Enum.map(candidates, & &1.type),
       found: %Found{},
       diagnostics: [],
+      gaps: [],
       done: MapSet.new(),
       status: Map.new(disabled, &{&1.type, :excluded}),
       progress: progress
@@ -565,7 +568,9 @@ defmodule SdmapCore.Build do
 
     {links, cut} = SdmapReach.Entries.calls(links, targets, index)
     {elements, links} = SdmapLifecycle.usage(elements, links, targets, index.by_id)
-    {elements, links, targets, analyzers, state.diagnostics ++ Enum.map(cut, &cut(&1, by_id))}
+    cut = Enum.map(cut, &cut(&1, by_id))
+    elements = Gaps.put(elements, Enum.map(cut, &{&1, "core"}) ++ state.gaps)
+    {elements, links, targets, analyzers, state.diagnostics ++ cut}
   end
 
   defp cut(%Link{from: from, to: to}, by_id) do
@@ -866,6 +871,7 @@ defmodule SdmapCore.Build do
         state
         | found: Found.add(state.found, contribution.elements, enriched, contribution.links),
           diagnostics: state.diagnostics ++ found,
+          gaps: for(d <- contribution.diagnostics, do: {d, type}) ++ state.gaps,
           done: MapSet.put(state.done, analyzer.type),
           status: Map.put(state.status, analyzer.type, :ran)
       }

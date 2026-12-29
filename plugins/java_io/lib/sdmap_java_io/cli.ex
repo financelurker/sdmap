@@ -51,7 +51,7 @@ defmodule SdmapJavaIo.Cli do
 
   alias SdmapJavaArchive.Zip
   alias SdmapJavaIo.Analyzer
-  alias SdmapSdk.{Analyzer.Contribution, Element, Link}
+  alias SdmapSdk.{Analyzer.Contribution, Diagnostic, Element, Link}
   alias SdmapSpec.Contract
   alias SdmapSpringConfig.Values
 
@@ -63,7 +63,7 @@ defmodule SdmapJavaIo.Cli do
   @shell_command "org.springframework.shell.command.annotation.Command"
   @shell_command_option "org.springframework.shell.command.annotation.Option"
 
-  # How many classes deep commands, superclasses and mixins are followed.
+  # How many levels of commands below a program are followed.
   @max_depth 16
 
   @impl true
@@ -117,7 +117,7 @@ defmodule SdmapJavaIo.Cli do
      %Contribution{
        elements: results |> Enum.flat_map(& &1.elements) |> Enum.uniq_by(& &1.id),
        links: results |> Enum.flat_map(& &1.links) |> Enum.uniq_by(&Link.sort_key/1),
-       diagnostics: []
+       diagnostics: Enum.flat_map(results, & &1.diagnostics)
      }}
   end
 
@@ -159,8 +159,10 @@ defmodule SdmapJavaIo.Cli do
     shell = application || artifact.attributes["artifact"] || file_name(artifact.name)
     context = %{classes: classes, callees: callees, by_id: by_id}
 
+    found = picocli(context) ++ spring_shell(classes, shell)
+
     commands =
-      (picocli(context) ++ spring_shell(classes, shell))
+      found
       |> Enum.group_by(&{&1.program, &1.words})
       |> Enum.sort()
 
@@ -192,7 +194,15 @@ defmodule SdmapJavaIo.Cli do
             option <- options,
             uniq: true,
             do: Link.new("requires", method, arguments[option].id, %{"heuristic" => true})
+          ),
+      diagnostics:
+        for %{cut: key} <- found, uniq: true do
+          Diagnostic.warning(
+            :limit_exceeded,
+            "commands more than #{@max_depth} levels below a program are not followed",
+            %{"element" => classes[key].class.id}
           )
+        end
     }
   end
 
@@ -218,8 +228,10 @@ defmodule SdmapJavaIo.Cli do
     for %{"class" => class} <- List.wrap(values["subcommands"]), is_binary(class), do: class
   end
 
-  # The commands below a class, each with the words after the program.
-  defp commands(_key, _words, _commands, _context, depth) when depth > @max_depth, do: []
+  # The commands below a class, each with the words after the program; `cut`
+  # is the class whose commands are not followed.
+  defp commands(key, words, _commands, _context, depth) when depth > @max_depth,
+    do: [%{words: words, options: [], exposes: [], cut: key}]
 
   defp commands(key, words, commands, context, depth) do
     below =
@@ -244,7 +256,7 @@ defmodule SdmapJavaIo.Cli do
         [
           %{
             words: words,
-            options: class_options(key, context.classes),
+            options: class_options([key], context.classes),
             exposes: runs(key, context)
           }
         ]
@@ -254,41 +266,48 @@ defmodule SdmapJavaIo.Cli do
     end
   end
 
-  # The options of a class: its own, its superclasses' and its mixins'.
-  defp class_options(key, classes, depth \\ 0)
-  defp class_options(_key, _classes, depth) when depth > @max_depth, do: []
+  # The options of the classes: their own, their superclasses' and their
+  # mixins', each class once.
+  defp class_options(keys, classes, seen \\ [])
+  defp class_options([], _classes, _seen), do: []
 
-  defp class_options(key, classes, depth) do
-    case classes[key] do
-      nil ->
-        []
+  defp class_options([key | rest], classes, seen) do
+    with false <- key in seen, %{class: class} <- classes[key] do
+      fields = List.wrap(class.attributes["fields"])
 
-      %{class: class} ->
-        fields =
-          for field <- List.wrap(class.attributes["fields"]),
-              a <- annotations(field),
-              option <- field_options(a, field["type"], classes, depth),
-              do: option
+      {options, mixins} =
+        options(for field <- fields, a <- annotations(field), do: {a, field["type"]})
 
-        fields ++ class_options(class.attributes["super"], classes, depth + 1)
+      above = [class.attributes["super"] | mixins]
+      options ++ class_options(above ++ rest, classes, [key | seen])
+    else
+      _ -> class_options(rest, classes, seen)
     end
   end
 
-  defp field_options(%{"type" => @option, "values" => values}, _type, _classes, _depth),
-    do: List.wrap(longest(values["names"]))
-
-  defp field_options(%{"type" => mixin}, type, classes, depth) when mixin in @mixins,
-    do: class_options(type, classes, depth + 1)
-
-  defp field_options(_annotation, _type, _classes, _depth), do: []
+  # What annotations name as options, and the types that they mix in, each
+  # given with the type that it stands on.
+  defp options(annotated) do
+    {for(
+       {%{"type" => @option, "values" => values}, _} <- annotated,
+       option <- List.wrap(longest(values["names"])),
+       do: option
+     ), for({%{"type" => mixin}, type} when mixin in @mixins <- annotated, do: type)}
+  end
 
   defp method_options(method, classes) do
     types = List.wrap(method.attributes["parameters"])
 
-    for {annotations, index} <- Enum.with_index(parameter_annotations(method)),
-        a <- annotations,
-        option <- field_options(a, Enum.at(types, index), classes, 0),
-        do: option
+    {options, mixins} =
+      method
+      |> parameter_annotations()
+      |> Enum.with_index()
+      |> Enum.flat_map(fn {annotations, i} ->
+        for a <- annotations, do: {a, Enum.at(types, i)}
+      end)
+      |> options()
+
+    options ++ class_options(mixins, classes)
   end
 
   # The methods that run a class's command: its own `call()` or `run()`,
@@ -296,9 +315,9 @@ defmodule SdmapJavaIo.Cli do
   defp runs(key, context) do
     case own_run(key, context.classes) do
       [] ->
-        case inherited_run(context.classes[key].class.attributes["super"], context.classes, 0) do
+        case inherited_run(key, context.classes) do
           nil -> []
-          {method, class} -> overriding(key, method, class, context, 0)
+          {method, class} -> overriding(key, method, class, context)
         end
 
       methods ->
@@ -313,28 +332,17 @@ defmodule SdmapJavaIo.Cli do
         do: method
   end
 
-  defp inherited_run(_key, _classes, depth) when depth > @max_depth, do: nil
-
-  defp inherited_run(key, classes, depth) do
-    case classes[key] do
-      nil ->
-        nil
-
-      %{class: class} ->
-        case own_run(key, classes) do
-          [method | _] -> {method, key}
-          [] -> inherited_run(class.attributes["super"], classes, depth + 1)
-        end
-    end
+  defp inherited_run(key, classes) do
+    Enum.find_value(tl(chain(key, nil, classes, [])), fn above ->
+      method = List.first(own_run(above, classes))
+      method && {method, above}
+    end)
   end
 
   # The methods below `class` in the chain of `key` that override a method
   # `method` calls: the class's own expose its command; through one of a
   # class in between, its calls are looked at in turn.
-  defp overriding(_key, method, _class, _context, depth) when depth > @max_depth,
-    do: [{method.id, %{"heuristic" => true}}]
-
-  defp overriding(key, method, class, context, depth) do
+  defp overriding(key, method, class, context) do
     chain = chain(key, class, context.classes, [])
 
     overrides =
@@ -348,7 +356,7 @@ defmodule SdmapJavaIo.Cli do
     case Enum.filter(overrides, &(elem(&1, 0) == key)) do
       [] ->
         case overrides do
-          [{owner, found} | _] -> overriding(key, found, owner, context, depth + 1)
+          [{owner, found} | _] -> overriding(key, found, owner, context)
           [] -> [{method.id, %{"heuristic" => true}}]
         end
 
@@ -357,10 +365,10 @@ defmodule SdmapJavaIo.Cli do
     end
   end
 
-  # The classes from `key` up to, not including, `top`.
+  # The classes from `key` up to, not including, `top`, each once.
   defp chain(key, top, classes, acc) do
     cond do
-      key == top or length(acc) > @max_depth -> Enum.reverse(acc)
+      key == top or key in acc -> Enum.reverse(acc)
       classes[key] == nil -> Enum.reverse(acc)
       true -> chain(classes[key].class.attributes["super"], top, classes, [key | acc])
     end

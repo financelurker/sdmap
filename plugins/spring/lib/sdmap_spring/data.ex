@@ -93,7 +93,7 @@ defmodule SdmapSpring.Data do
   """
 
   alias SdmapJavaArchive.{Addresses, ClassFile, Descriptor}
-  alias SdmapJavaFlow.Texts
+  alias SdmapJavaFlow.{Classes, Texts}
   alias SdmapReach.EveryWay
   alias SdmapSdk.{Diagnostic, Element, Enrichment, Link}
   alias SdmapSpec.Contract
@@ -129,7 +129,6 @@ defmodule SdmapSpring.Data do
   @writes ~w(delete remove save)
 
   @no_repository_bean "org.springframework.data.repository.NoRepositoryBean"
-  @max_base_depth 5
   # Spring Data's modules other than JPA, by their package below
   # `org.springframework.data`, and the annotations of their entities.
   @stores %{
@@ -637,47 +636,44 @@ defmodule SdmapSpring.Data do
   # knows; the entity is nil if it is a type variable left open.
   defp repository_entity(java, class) do
     open = Map.new(class.attributes["type_parameters"] || [], &{&1, nil})
-    data_entity(java, super_interfaces(class), open, 0)
+    java |> data_entity(super_interfaces(class), open, []) |> elem(0)
   end
 
-  defp data_entity(java, generics, bound, depth) do
-    Enum.find_value(generics, {nil, nil}, fn generic ->
+  # `seen` are the interfaces that led to none, so that each is looked at once.
+  defp data_entity(java, generics, bound, seen) do
+    Enum.reduce_while(generics, {{nil, nil}, seen}, fn generic, {none, seen} ->
       {raw, args} = Java.type_arguments(generic)
-      super_entity(java, raw, Enum.map(args, &Map.get(bound, &1, &1)), depth)
+      args = Enum.map(args, &Map.get(bound, &1, &1))
+
+      case super_entity(java, raw, args, seen) do
+        {^none, seen} -> {:cont, {none, seen}}
+        found -> {:halt, found}
+      end
     end)
-  end
-
-  defp super_entity(java, raw, args, depth) do
-    cond do
-      data_interface?(raw) and args != [] ->
-        {raw, hd(args)}
-
-      data_interface?(raw) ->
-        nil
-
-      depth < @max_base_depth and java.types[raw] != nil ->
-        base_entity(java, java.types[raw], args, depth)
-
-      true ->
-        nil
-    end
   end
 
   # A base interface's type parameters are bound to the arguments; those
   # it is not given stay open (nil).
-  defp base_entity(java, base, args, depth) do
-    params = base.attributes["type_parameters"] || []
-    bound = Map.new(params, &{&1, nil}) |> Map.merge(Map.new(Enum.zip(params, args)))
+  defp super_entity(java, raw, args, seen) do
+    base = java.types[raw]
 
-    case data_entity(java, super_interfaces(base), bound, depth + 1) do
-      {nil, nil} -> nil
-      found -> found
+    cond do
+      data_interface?(raw) ->
+        {if(args == [], do: {nil, nil}, else: {raw, hd(args)}), seen}
+
+      base == nil or raw in seen ->
+        {{nil, nil}, seen}
+
+      true ->
+        params = base.attributes["type_parameters"] || []
+        bound = Map.new(params, &{&1, nil}) |> Map.merge(Map.new(Enum.zip(params, args)))
+        data_entity(java, super_interfaces(base), bound, [raw | seen])
     end
   end
 
   # The type argument of a Spring Data interface, or of a base interface of
   # the application below one, that is its entity.
-  defp entity_argument(java, type), do: java |> data_entity([type], %{}, 0) |> elem(1)
+  defp entity_argument(java, type), do: java |> data_entity([type], %{}, []) |> elem(0) |> elem(1)
 
   defp super_interfaces(class),
     do: class.attributes["generic_interfaces"] || class.attributes["interfaces"] || []
@@ -1408,19 +1404,18 @@ defmodule SdmapSpring.Data do
   defp open_base?(java, owner, name) do
     with %{attributes: %{"kind" => "interface"}} = class <- java.classes[owner],
          {data, nil} when data != nil <- repository_entity(java, class),
-         do: not declares?(java, class, name, 0),
+         do: not declares?(java, class, name),
          else: (_ -> false)
   end
 
-  defp declares?(java, class, name, depth) do
-    own? = &(method_name(&1) == name and not is_map_key(&1.attributes, "inherited"))
-
-    Enum.any?(Java.methods(java, class), own?) or
-      (depth < @max_base_depth and
-         Enum.any?(class.attributes["interfaces"] || [], fn i ->
-           java.types[i] != nil and not data_interface?(i) and
-             declares?(java, java.types[i], name, depth + 1)
-         end))
+  defp declares?(java, class, name) do
+    Enum.any?(Classes.hierarchy(java, class), fn type ->
+      not data_interface?(type.key) and
+        Enum.any?(
+          Java.methods(java, type),
+          &(method_name(&1) == name and not is_map_key(&1.attributes, "inherited"))
+        )
+    end)
   end
 
   defp nodes(element, call) do

@@ -1044,13 +1044,18 @@ defmodule SdmapBeam.Words do
     command = words ++ [text]
     shared = acc.shared
 
-    if command?(command, text) and map_size(shared.commands) < @max_commands do
-      key = {command, acc.at}
-      commands = Map.update(shared.commands, key, options, &Enum.uniq(&1 ++ options))
-      state = %{state | said: Map.put(state.said, text, command)}
-      {state, %{acc | shared: %{shared | commands: commands}}}
-    else
-      {state, acc}
+    cond do
+      not command?(command, text) ->
+        {state, acc}
+
+      map_size(shared.commands) >= @max_commands ->
+        {state, %{acc | shared: %{shared | truncated: true}}}
+
+      true ->
+        key = {command, acc.at}
+        commands = Map.update(shared.commands, key, options, &Enum.uniq(&1 ++ options))
+        state = %{state | said: Map.put(state.said, text, command)}
+        {state, %{acc | shared: %{shared | commands: commands}}}
     end
   end
 

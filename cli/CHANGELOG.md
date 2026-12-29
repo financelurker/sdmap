@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   meets in another map carries in the same role, with the map, the
   contracts and fields paired by name; `possible` where the contracts only
   may meet. Estimates and families stay within one map and say so.
+- `query show`, `impact`, `path` and `chain` and the sequence diagrams name what the
+  analysis does not know at the elements that they show, as notes: `lines 195, 220:
+  the path of a file access has no constant part, so the file is not known`. The
+  JSON has them in `notes`.
 - The CLI bundles the analyzer `java_jdbc`, which finds the tables that code
   reads and writes through plain JDBC, without Spring.
 - Sequence diagrams show a call that takes one of several texts, such as

@@ -362,7 +362,9 @@ defmodule SdmapSpring.War do
         follow(rest, bytes, by_name, loc, seen, files, warnings, root)
 
       map_size(seen) >= @max_files ->
-        follow([], bytes, by_name, loc, seen, files, warnings, root)
+        message = "only the first #{@max_files} Spring context files are read"
+        d = warning(:limit_exceeded, message, loc, name)
+        follow([], bytes, by_name, loc, seen, files, [d | warnings], root)
 
       true ->
         seen = Map.put(seen, name, true)

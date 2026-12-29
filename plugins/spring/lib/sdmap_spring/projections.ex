@@ -26,7 +26,7 @@ defmodule SdmapSpring.Projections do
         `@PersistenceCreator`, else the only one with parameters); a
         getter that returns another projection interface for an
         association (`CustomerView getCustomer()`) makes that projection
-        derive from the association's entity, up to three levels;
+        derive from the association's entity;
       * with a JPQL constructor expression (`select new x.Dto(o.number,
         c.name) from Order o join o.customer c`), by position: each
         argument to the constructor parameter at its place, its paths
@@ -50,7 +50,7 @@ defmodule SdmapSpring.Projections do
 
   alias SdmapSdk.{Element, Link}
   alias SdmapSpel.{Node, Tree}
-  alias SdmapSpring.Java
+  alias SdmapSpring.{DerivedQueries, Java}
 
   @containers ~w(java.util.List java.util.Collection java.util.Set java.util.Optional
                  java.lang.Iterable java.util.stream.Stream org.springframework.data.domain.Page
@@ -60,8 +60,6 @@ defmodule SdmapSpring.Projections do
   @query "org.springframework.data.jpa.repository.Query"
   @value "org.springframework.beans.factory.annotation.Value"
   @persistence_creator "org.springframework.data.annotation.PersistenceCreator"
-  @max_nesting 3
-  @max_depth 3
 
   @typedoc """
   What a projection is found from: a method of a repository of the
@@ -349,33 +347,40 @@ defmodule SdmapSpring.Projections do
 
   ## By name
 
-  defp by_name(ctx, projection, entity, depth \\ 0) do
-    entries =
-      if interface?(projection),
-        do: getter_entries(ctx, projection, entity),
-        else: constructor_entries(ctx, projection, entity)
+  defp by_name(ctx, projection, entity), do: by_names(ctx, [{projection, entity}], [])
 
-    own = if entries == [], do: [], else: [{projection.key, entity.key, entries, true}]
-    own ++ nested(ctx, projection, entity, depth)
+  # Each projection of an entity once, then those that its getters lead to.
+  defp by_names(_ctx, [], _seen), do: []
+
+  defp by_names(ctx, [{projection, entity} | rest], seen) do
+    if {projection.key, entity.key} in seen do
+      by_names(ctx, rest, seen)
+    else
+      entries =
+        if interface?(projection),
+          do: getter_entries(ctx, projection, entity),
+          else: constructor_entries(ctx, projection, entity)
+
+      own = if entries == [], do: [], else: [{projection.key, entity.key, entries, true}]
+      seen = [{projection.key, entity.key} | seen]
+      own ++ by_names(ctx, nested(ctx, projection, entity) ++ rest, seen)
+    end
   end
 
-  # A getter of an interface projection that returns another projection
+  # The getters of an interface projection that return another projection
   # interface for an association (`CustomerView getCustomer()`): that
-  # projection derives from the association's entity, up to three levels.
-  defp nested(_ctx, _projection, _entity, depth) when depth >= @max_nesting, do: []
-
-  defp nested(ctx, projection, entity, depth) do
+  # projection derives from the association's entity.
+  defp nested(ctx, projection, entity) do
     if interface?(projection) do
       for m <- Java.methods(ctx.java, projection),
           prop = property(m),
           prop != nil and spel(m) == nil,
-          [_ | _] = path <- [path(ctx, entity, prop, 0)],
+          [_ | _] = path <- [path(ctx, entity, prop)],
           %Element{} = target <- [path_class(ctx, entity, path)],
           MapSet.member?(ctx.entity_keys, target.key),
           %Element{} = inner <- [projection(ctx, return_type(m), target)],
           interface?(inner),
-          found <- by_name(ctx, inner, target, depth + 1),
-          do: found
+          do: {inner, target}
     else
       []
     end
@@ -404,7 +409,7 @@ defmodule SdmapSpring.Projections do
   defp getter(ctx, method, prop, entity) do
     case spel(method) do
       nil ->
-        case path(ctx, entity, prop, 0) do
+        case path(ctx, entity, prop) do
           nil -> []
           path -> [%{"field" => prop, "path" => Enum.join(path, ".")}]
         end
@@ -421,7 +426,7 @@ defmodule SdmapSpring.Projections do
 
       names ->
         for name <- names,
-            path = path(ctx, entity, name, 0),
+            path = path(ctx, entity, name),
             path != nil,
             do: %{"field" => name, "path" => Enum.join(path, ".")}
     end
@@ -577,38 +582,10 @@ defmodule SdmapSpring.Projections do
 
   # The path of entity fields for a property: the field itself, else a
   # field whose name starts it, followed by the rest in that field's class.
-  defp path(_ctx, _class, _prop, depth) when depth >= @max_depth, do: nil
-
-  defp path(ctx, class, prop, depth) do
-    fields = fields(ctx, class)
-
-    case fields[prop] do
-      %{} ->
-        [prop]
-
-      nil ->
-        fields
-        |> Enum.filter(fn {name, _} -> starts_property?(prop, name) end)
-        |> Enum.sort_by(fn {name, _} -> {-byte_size(name), name} end)
-        |> Enum.find_value(&prefix_path(ctx, &1, prop, depth))
-    end
-  end
-
-  # Whether a field's name starts a property: `customer` in `customerName`.
-  defp starts_property?(prop, name),
-    do:
-      String.starts_with?(prop, name) and byte_size(prop) > byte_size(name) and
-        String.at(prop, byte_size(name)) =~ ~r/[A-Z]/
-
-  # The path through a field whose name starts the property, or nil.
-  defp prefix_path(ctx, {name, field}, prop, depth) do
-    rest = binary_part(prop, byte_size(name), byte_size(prop) - byte_size(name))
-
-    with %{} = target <- ctx.java.types[field["type"]],
-         tail when tail != nil <- path(ctx, target, decapitalize(rest), depth + 1) do
-      [name | tail]
-    else
-      _ -> nil
+  defp path(ctx, class, prop) do
+    case DerivedQueries.along(ctx.java, class.key, prop, & &1["type"]) do
+      {path, _field} -> path
+      nil -> nil
     end
   end
 

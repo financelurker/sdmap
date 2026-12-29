@@ -246,13 +246,14 @@ defmodule SdmapWebmap.Uml do
       ids: Map.new(numbers, fn {id, n} -> {n, id} end),
       calls: calls,
       calls_on: calls_on,
-      leading: leading(calls, calls_on, full_links, numbers),
+      leading: leading(calls, calls_on, full_links, numbers, by_id),
       dispatch: dispatch,
       effects: code.effects,
       variants: variants,
       entries: entries(full_elements, full_links, numbers, beans),
       similar: others.similar,
       joins: joins(full_elements, numbers),
+      gaps: SdmapUml.Gaps.at_elements(full_elements, full_links),
       flow_boxes: MapSet.new(),
       class_flows: %{},
       builders: builders,
@@ -1925,10 +1926,19 @@ defmodule SdmapWebmap.Uml do
 
   # The calls of a method for objects of classes below its own, by their
   # number, where they differ (see `calls/7`).
-  defp with_calls_on(json, nil, _ctx), do: json
+  defp with_calls_on(json, _element, nil, _ctx), do: json
 
-  defp with_calls_on(json, on, ctx),
-    do: Map.put(json, "calls_on", Map.new(on, fn {n, l} -> {n, leading_calls(l, ctx)} end))
+  defp with_calls_on(json, element, on, ctx),
+    do:
+      Map.put(
+        json,
+        "calls_on",
+        Map.new(on, fn {n, l} -> {n, sequence_calls(element, l, ctx)} end)
+      )
+
+  # The calls of a method after a note on each of its gaps.
+  defp sequence_calls(element, calls, ctx),
+    do: for(text <- SdmapUml.Gaps.texts(element), do: ["note", text]) ++ leading_calls(calls, ctx)
 
   # The calls as the page gets them: one of a class that no bean represents
   # has its class in the place of the bean if it leads on (see `leading/4`),
@@ -1951,8 +1961,9 @@ defmodule SdmapWebmap.Uml do
 
   # The methods, by number, from which a sequence goes on to something it
   # shows: a bean, a request or message, data that code reads or writes, or
-  # code that something intercepts, also by way of other methods.
-  defp leading(calls, calls_on, links, numbers) do
+  # code that something intercepts, also by way of other methods, or a note on
+  # a gap of a method.
+  defp leading(calls, calls_on, links, numbers, by_id) do
     ways =
       for {id, list} <- calls,
           list <- [list | calls_on |> Map.get(id, %{}) |> Map.values()],
@@ -1966,8 +1977,14 @@ defmodule SdmapWebmap.Uml do
           n != nil,
           do: n
 
+    gaps =
+      for {id, %{type: "function", attributes: %{"diagnostics" => [_ | _]}}} <- by_id,
+          n = numbers[id],
+          n != nil,
+          do: n
+
     callers = Enum.group_by(ways, &elem(&1, 0), &elem(&1, 1))
-    SdmapReach.Origins.leading(uses ++ Map.get(callers, :shown, []), callers)
+    SdmapReach.Origins.leading(gaps ++ uses ++ Map.get(callers, :shown, []), callers)
   end
 
   # What calls lead to: the methods of classes that no bean represents, by
@@ -2140,6 +2157,7 @@ defmodule SdmapWebmap.Uml do
     |> with_class_flows(b.element && ctx.class_flows[b.element])
     |> with_behaviours(b, ctx)
     |> with_model(b, ctx)
+    |> put_if("gaps", is_map_key(ctx.gaps, b.element), 1)
   end
 
   # A table names the number of its data model, shown when zooming into it.
@@ -2412,16 +2430,20 @@ defmodule SdmapWebmap.Uml do
       "name" => SdmapSpec.Contract.shown_name(e),
       "key" => e.key,
       "layers" => e.layers,
-      "attributes" => Map.drop(e.attributes, SdmapSpec.internal_attributes()),
+      "attributes" => Map.drop(e.attributes, ["diagnostics" | SdmapSpec.internal_attributes()]),
       "links" => Map.get(ctx.links, n, [])
     }
-    |> with_calls(leading_calls(Map.get(ctx.calls, id, []), ctx), class_number(e, ctx.numbers))
-    |> with_calls_on(ctx.calls_on[id], ctx)
+    |> with_calls(
+      sequence_calls(e, Map.get(ctx.calls, id, []), ctx),
+      class_number(e, ctx.numbers)
+    )
+    |> with_calls_on(e, ctx.calls_on[id], ctx)
     |> with_signature(e, ctx.structures)
     |> with_aspects(e, Map.get(ctx.calls, id, []), ctx)
     |> with_entries(Map.get(ctx.entries, id, []))
     |> with_similar(Map.get(ctx.similar, id, []), ctx.numbers)
     |> put_if("joins", ctx.joins[id], ctx.joins[id])
+    |> put_if("gaps", ctx.gaps[id], ctx.gaps[id])
   end
 
   # The numbers of the elements that have a file of their data flow

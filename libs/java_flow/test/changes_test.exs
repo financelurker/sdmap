@@ -63,7 +63,7 @@ defmodule SdmapJavaFlow.ChangesTest do
   defp changes(methods, more \\ %{}) do
     java = classes(methods, more)
 
-    for c <- Changes.find(java, Types.new(java), knowledge()) do
+    for c <- elem(Changes.find(java, Types.new(java), knowledge()), 0) do
       {c.method.key |> String.split("(") |> hd(), c.node, c.meaning, c.sure}
     end
   end
@@ -163,10 +163,59 @@ defmodule SdmapJavaFlow.ChangesTest do
       modules = [Changes, SdmapReach.CalleesFirst, SdmapReach.EveryWay]
 
       SdmapTest.CallCount.total(modules, fn ->
-        assert length(Changes.find(java, types, knowledge())) == n
+        assert length(elem(Changes.find(java, types, knowledge()), 0)) == n
       end)
     end
 
     assert count.(400) < 2.1 * count.(200)
+  end
+
+  test "an object of one of many classes stays a possible change" do
+    classes = for i <- 1..12, do: "p.E#{i}"
+
+    knowledge = %{
+      knowledge()
+      | source: fn
+          "p.Repo#" <> rest -> [{:result, "p." <> hd(String.split(rest, "(")), true}]
+          _ -> []
+        end
+    }
+
+    loads =
+      for class <- classes,
+          do:
+            method("#{class}Dao#load()LObject;", [
+              call("p.Repo#" <> String.replace_prefix(class, "p.", "") <> "()LObject;"),
+              %{"kind" => "return", "value" => at(0)}
+            ])
+
+    open = method("p.Dao#load()LObject;", [], %{"access" => ["abstract"]})
+    load = call("p.Dao#load()LObject;", %{"on" => %{"parameter" => 0}, "dispatch" => true})
+    run = method("p.A#run(Lp/Dao;)V", [load, set(at(0))])
+    more = Map.new(classes, &{&1 <> "Dao", %{"super" => "p.Dao"}})
+    java = classes([open, run | loads], Map.put(more, "p.Dao", %{"access" => ["abstract"]}))
+
+    assert {[%{node: 1, meaning: @status, sure: false} = change], []} =
+             Changes.find(java, Types.new(java), knowledge)
+
+    assert change.method.key == run.key
+  end
+
+  test "tells the methods calling each other that are not read to the end" do
+    java = classes(circle(3), %{})
+    assert {_, []} = Changes.find(java, Types.new(java), knowledge())
+
+    # Each hands its object to the next one, and only the last changes it.
+    chain = fn n ->
+      for i <- 1..n do
+        next = call("p.C#{rem(i, n) + 1}#step(Lp/Order;)V", %{"from" => [@p0]})
+        nodes = [%{"kind" => "decision"}, if(i == 1, do: set(@p0), else: call(@load)), next]
+        method("p.C#{i}#step(Lp/Order;)V", nodes, %{"parameters" => ["p.Order"]})
+      end
+    end
+
+    java = classes(chain.(12), %{})
+    {_, open} = Changes.find(java, Types.new(java), knowledge())
+    assert length(open) == 12
   end
 end

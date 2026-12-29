@@ -38,7 +38,7 @@ defmodule SdmapSpring.Unsaved do
 
   alias SdmapJavaFlow.{Changes, Classes, Types}
   alias SdmapReach.CalleesFirst
-  alias SdmapSdk.{Aspect, ControlFlow, Element, Link}
+  alias SdmapSdk.{Aspect, ControlFlow, Diagnostic, Element, Link}
   alias SdmapSdk.Aspect.Index
   alias SdmapSpring.{Data, Java, Lifecycle}
 
@@ -55,10 +55,11 @@ defmodule SdmapSpring.Unsaved do
   @doc """
   The writes, as accesses for `SdmapSpring.Data.join/2`. `links` are those of
   the map so far, `aspects` those of `SdmapSpring.Aspects`, `elements` the
-  elements of the map.
+  elements of the map. With them the warnings where methods that call each
+  other were not read to the end.
   """
   @spec writes(Java.t(), [Element.t()], [Link.t()], [Link.t()], [Element.t()]) ::
-          [{String.t(), Element.t(), String.t(), map()}]
+          {[{String.t(), Element.t(), String.t(), map()}], [Diagnostic.t()]}
   def writes(java, classes, links, aspects, elements) do
     class_by_id = for %{type: "unit"} = e <- elements, into: %{}, do: {e.id, e}
     stored = stored(java, links, class_by_id)
@@ -67,26 +68,37 @@ defmodule SdmapSpring.Unsaved do
       for r <- Data.jpa_repositories(java, classes), into: %{}, do: {r.class.key, r.entity}
 
     if stored.fields == %{} do
-      []
+      {[], []}
     else
       lifecycles = Lifecycle.entities(stored.entities, class_by_id)
       settings = settings(java, aspects)
 
-      changes =
-        for change <-
-              Changes.find(java, Types.new(java), knowledge(java, stored, repositories, settings)),
-            is_map_key(java.classes, owner(change.method.key)),
-            do: change
+      {found, unsettled} =
+        Changes.find(java, Types.new(java), knowledge(java, stored, repositories, settings))
+
+      changes = for c <- found, is_map_key(java.classes, owner(c.method.key)), do: c
 
       transactions = transactions(java, links, settings, Enum.map(changes, & &1.method.id))
 
-      for change <- changes,
-          runs = runs(transactions[change.method.id], change),
-          runs != :never,
-          table <- change.meaning.tables,
-          do: {"writes", change.method, table, attributes(change, runs, lifecycles)}
+      writes =
+        for change <- changes,
+            runs = runs(transactions[change.method.id], change),
+            runs != :never,
+            table <- change.meaning.tables,
+            do: {"writes", change.method, table, attributes(change, runs, lifecycles)}
+
+      {writes, for(m <- unsettled, is_map_key(java.classes, owner(m.key)), do: unsettled(m))}
     end
   end
+
+  defp unsettled(method),
+    do:
+      Diagnostic.warning(
+        :limit_exceeded,
+        "the methods that this one calls lead back to it in too many ways: " <>
+          "changes of stored objects that it makes may be missing",
+        %{"element" => method.id}
+      )
 
   defp attributes(change, runs, lifecycles) do
     %{meaning: %{entity: entity, event: event}, method: method, node: at} = change

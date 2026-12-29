@@ -833,8 +833,16 @@ defmodule SdmapSpring.Analyzer do
     archive.step.(22)
     extra = security.targets ++ aop.transactions
     aspects = Aspects.analyze(java, classes, proxied, called, values, extra)
-    unsaved = Unsaved.writes(java, classes, archive.links, aspects.links, archive.elements)
-    data = %{data | links: Data.join(data.links, unsaved)}
+
+    {unsaved, unsettled} =
+      Unsaved.writes(java, classes, archive.links, aspects.links, archive.elements)
+
+    data = %{
+      data
+      | links: Data.join(data.links, unsaved),
+        diagnostics: data.diagnostics ++ unsettled
+    }
+
     archive.step.(23)
 
     web_aspects =

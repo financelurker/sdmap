@@ -43,8 +43,13 @@ defmodule SdmapSimilarity.Structures do
           name: String.t(),
           technology: String.t(),
           tokens: [String.t()],
-          fields: [field()]
+          fields: [field()],
+          cut: boolean()
         }
+
+  @doc "How many fields of a structure count; `cut` tells that it has more."
+  @spec max_fields() :: pos_integer()
+  def max_fields, do: @max_fields
 
   @doc "The structures among `elements`, sorted by id."
   @spec all([Element.t()], [Link.t()]) :: [t()]
@@ -134,12 +139,22 @@ defmodule SdmapSimilarity.Structures do
       fields
       |> Enum.uniq_by(&elem(&1, 0))
       |> Enum.sort()
-      |> Enum.take(@max_fields)
-      |> Enum.map(fn {name, kind} ->
+
+    {fields, more} = Enum.split(fields, @max_fields)
+
+    fields =
+      Enum.map(fields, fn {name, kind} ->
         %{name: name, tokens: Names.field_tokens(name, tokens), kind: kind}
       end)
 
-    %{id: e.id, name: e.name || e.key, technology: technology, tokens: tokens, fields: fields}
+    %{
+      id: e.id,
+      name: e.name || e.key,
+      technology: technology,
+      tokens: tokens,
+      fields: fields,
+      cut: more != []
+    }
   end
 
   defp data_class?(e, ctx) do

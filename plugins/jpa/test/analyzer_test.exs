@@ -604,6 +604,37 @@ defmodule SdmapJpa.AnalyzerTest do
     refute Enum.any?(found, &(&1["field"] in ["lazy", "notes"]))
   end
 
+  test "an entity names the fields in embeddables that are nested too deeply" do
+    held = ["io.sdmap.shop.order.OrderAudit", "io.sdmap.shop.order.OrderHistory"]
+    [first, second] = held
+    embedded = fn type -> %{"name" => "h", "type" => type, "annotations" => [jpa("Embedded")]} end
+
+    elements =
+      Enum.map(shop_elements(), fn
+        %{key: @order, type: "unit"} = e ->
+          update_in(e.attributes["fields"], &[embedded.(first) | &1])
+
+        # Each holds the other one.
+        %{key: ^first, type: "unit"} = e ->
+          put_in(e.attributes["fields"], [embedded.(second)])
+
+        %{key: ^second, type: "unit"} = e ->
+          put_in(e.attributes["fields"], [embedded.(first)])
+
+        e ->
+          e
+      end)
+
+    c = analyze(input(shop(), elements))
+    order = Enum.find(elements, &(&1.key == @order and &1.type == "unit"))
+
+    # The order and the entity below it.
+    found = for %{code: :limit_exceeded} = d <- c.diagnostics, do: d
+    assert [d] = Enum.filter(found, &(&1.location["element"] == order.id))
+    assert length(found) == 2
+    assert d.message =~ "the columns of h.h.h.h.h are not known"
+  end
+
   test "classes are entities or embedded, as annotations, fields and XML files say" do
     embeddable = "io.sdmap.shop.order.OrderAudit"
     held = "io.sdmap.shop.order.OrderHistory"

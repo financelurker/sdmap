@@ -469,19 +469,12 @@ defmodule SdmapSpec.UiTest do
       assert errors(put_attribute(:find_owners, "outcomes", [])) |> length() == 1
     end
 
-    test "ui, embedded_code and diagnostics belong to the structure" do
+    test "ui belongs to the structure, diagnostics to any element" do
       assert errors(put_attribute(:controller, "ui", %{"kind" => "page"})) ==
                ["is only for screens, areas and UI elements"]
 
       assert errors(
                put_attribute(:save, "diagnostics", [
-                 %{"code" => "malformed_markup", "analyzer" => "html"}
-               ])
-             ) ==
-               ["is only for screens and areas"]
-
-      assert errors(
-               put_attribute(:form, "diagnostics", [
                  %{"code" => "malformed_markup", "analyzer" => "html"}
                ])
              ) == []

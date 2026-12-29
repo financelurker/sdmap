@@ -93,6 +93,7 @@ defmodule SdmapCli.Query do
   alias SdmapCore.Query.{Aspects, Dispatched, Flow, Index, Maps}
   alias SdmapSdk.{Element, Link}
   alias SdmapSpec.CanonicalJson
+  alias SdmapUml.Gaps
 
   @format "sdmap-query/2"
   @commands ~w(find show links entries chain impact path aspects views similar family complete)
@@ -779,6 +780,7 @@ defmodule SdmapCli.Query do
   # A step that leaves the map through a contract.
   defp leaves?(%{crossing: _}), do: false
   defp leaves?(%{one_of: _}), do: false
+  defp leaves?(%{gap: _}), do: false
   defp leaves?(step), do: step.link.type in ["requests", "publishes"]
 
   # Where a flow goes on in other maps, it does not end; where it does
@@ -1260,8 +1262,15 @@ defmodule SdmapCli.Query do
     whole = found.whole
     opts = [depth: q.depth, limit: q.limit, abstract: whole.owner]
 
-    with {:ok, _start, page} <- Query.chain(whole.elements, whole.links, q.arg, opts),
-         do: {:ok, page.items, page.total}
+    with {:ok, start, page} <- Query.chain(whole.elements, whole.links, q.arg, opts),
+         do: chained(start, page, found)
+  end
+
+  defp respond(%{command: "chain"} = q, found) do
+    opts = [depth: q.depth, limit: q.limit]
+
+    with {:ok, start, page} <- Query.chain(found.elements, found.links, q.arg, opts),
+         do: chained(start, page, found)
   end
 
   # Impact and path read the whole map, in any view: the methods that hold
@@ -1319,7 +1328,27 @@ defmodule SdmapCli.Query do
 
   defp respond(%{command: "similar"} = q, found), do: similar(q, found)
   defp respond(%{command: "family"} = q, found), do: family(q, found)
+
+  defp respond(%{command: "show"} = q, found) do
+    with {:ok, [detail], 1} <- answer(q, found.elements, found.links) do
+      notes = Query.gaps_around(found.whole.elements, found.whole.links, detail.element)
+      {:ok, [Map.merge(detail, %{notes: notes, label: labeler(found)})], 1}
+    end
+  end
+
   defp respond(q, found), do: answer(q, found.elements, found.links)
+
+  # What the analysis reports about the elements that a chain leads to follows
+  # its steps. The whole map says it, a view may leave such an element out.
+  defp chained(start, page, %{whole: whole} = found) do
+    label = labeler(found)
+
+    gaps =
+      for e <- Query.gaps(whole.elements, whole.links, start),
+          do: %{gap: e, depth: 1, label: label}
+
+    {:ok, page.items ++ gaps, page.total + length(gaps)}
+  end
 
   # The contracts that the effects of an impact leave the map through.
   defp impact_leaves(result),
@@ -1350,12 +1379,6 @@ defmodule SdmapCli.Query do
       )
 
     {:ok, page.items, page.total, fallback_note(page.fallback)}
-  end
-
-  defp answer(%{command: "chain"} = q, elements, links) do
-    with {:ok, _start, page} <-
-           Query.chain(elements, links, q.arg, depth: q.depth, limit: q.limit),
-         do: {:ok, page.items, page.total}
   end
 
   # `--color auto` is resolved by the client (`with_color/2`), so that a
@@ -1663,7 +1686,8 @@ defmodule SdmapCli.Query do
     %{
       "element" => Element.to_json(d.element),
       "ancestors" => Enum.map(d.ancestors, &summary/1),
-      "links" => %{"in" => d.links_in, "out" => d.links_out}
+      "links" => %{"in" => d.links_in, "out" => d.links_out},
+      "notes" => Enum.map(d.notes, &ImpactOutput.gap_json(&1)["notes"])
     }
     |> Map.merge(
       case d do
@@ -1715,6 +1739,9 @@ defmodule SdmapCli.Query do
       }
     }
   end
+
+  defp result_json("chain", %{gap: element, depth: depth}),
+    do: Map.put(ImpactOutput.gap_json(element), "depth", depth)
 
   defp result_json("chain", step) do
     %{
@@ -1858,7 +1885,12 @@ defmodule SdmapCli.Query do
     ] ++
       for(
         {k, v} <- Enum.sort(e.attributes),
+        k != "diagnostics",
         do: "attribute\t#{text(k)} = #{text(CanonicalJson.encode!(v))}"
+      ) ++
+      for(
+        gap <- Gaps.texts(e) ++ Enum.flat_map(d.notes, &ImpactOutput.gap_texts(&1, d.label)),
+        do: "note\t#{text(gap)}"
       ) ++
       ["links out\t" <> counts(d.links_out), "links in\t" <> counts(d.links_in)] ++
       across_lines(d)
@@ -1904,6 +1936,13 @@ defmodule SdmapCli.Query do
     String.duplicate("  ", depth - 1) <>
       "→ map #{text(step.map)}: «#{text(step.technology)}» #{text(step.name)}#{note}"
   end
+
+  defp result_text("chain", %{gap: element, depth: depth, label: label}),
+    do:
+      for(
+        line <- ImpactOutput.gap_texts(element, label),
+        do: String.duplicate("  ", depth - 1) <> "note: " <> line
+      )
 
   defp result_text("chain", %{shown: _} = step) do
     line = [String.duplicate("  ", step.depth - 1) <> step.link.type, element_line(step.shown)]

@@ -15,7 +15,7 @@ defmodule SdmapSpring.DerivedQueries do
   does: `_` separates segments explicitly (`items_Sku`); otherwise the
   whole name is a field, or else the longest field whose name starts it,
   followed by the rest in that field's type (`customerName` →
-  `customer.name`), up to five levels.
+  `customer.name`).
 
   It only reads names; a name that is no derived query has no properties.
   """
@@ -23,7 +23,6 @@ defmodule SdmapSpring.DerivedQueries do
   alias SdmapSpring.Java
 
   @prefix ~r/\A(?:find|read|get|query|search|stream|count|exists|delete|remove)(?:[A-Z0-9].*?)??By(?=[A-Z_]|\z)/
-  @max_depth 5
 
   # Spring Data's operators (Part.Type) with their alternative keywords,
   # longest first so that `IsNotNull` wins over `NotNull` and `Null`.
@@ -107,9 +106,9 @@ defmodule SdmapSpring.DerivedQueries do
     |> String.split("_", trim: true)
     |> Enum.map(&decapitalize/1)
     |> Enum.reduce_while({key, []}, fn segment, {type, acc} ->
-      case resolve(java, type, segment, 0) do
+      case along(java, type, segment, &Java.element_type/1) do
         nil -> {:halt, nil}
-        {fields, last_type} -> {:cont, {last_type, acc ++ fields}}
+        {fields, last} -> {:cont, {Java.element_type(last), acc ++ fields}}
       end
     end)
     |> case do
@@ -118,30 +117,45 @@ defmodule SdmapSpring.DerivedQueries do
     end
   end
 
-  defp resolve(_java, _key, _prop, depth) when depth >= @max_depth, do: nil
+  @doc """
+  The names of the fields that lead from the class `key` to a property, and
+  the last of them: the field itself, or else the longest field whose name
+  starts it, followed by the rest in the class that `next` gives for that
+  field; nil if none does.
+  """
+  @spec along(Java.t(), String.t(), String.t(), (map() -> String.t() | nil)) ::
+          {[String.t()], map()} | nil
+  def along(java, key, prop, next), do: java |> along(key, prop, next, []) |> elem(0)
 
-  defp resolve(java, key, prop, depth) do
+  # `seen` are the classes with the rest that led nowhere, so that each is
+  # looked at once.
+  defp along(java, key, prop, next, seen) do
     fields = fields(java, key)
 
-    case fields[prop] do
-      %{} = f ->
-        {[prop], Java.element_type(f)}
+    cond do
+      field = fields[prop] ->
+        {{[prop], field}, seen}
 
-      nil ->
+      {key, prop} in seen ->
+        {nil, seen}
+
+      true ->
         fields
         |> Enum.filter(fn {name, _} -> starts_property?(prop, name) end)
         |> Enum.sort_by(fn {name, _} -> {-byte_size(name), name} end)
-        |> Enum.find_value(&prefixed(java, &1, prop, depth))
+        |> through(java, prop, next, [{key, prop} | seen])
     end
   end
 
-  # The path through a field whose name starts the property, or nil.
-  defp prefixed(java, {name, field}, prop, depth) do
+  # The first of the fields that leads on to the rest of the property.
+  defp through([], _java, _prop, _next, seen), do: {nil, seen}
+
+  defp through([{name, field} | others], java, prop, next, seen) do
     rest = binary_part(prop, byte_size(name), byte_size(prop) - byte_size(name))
 
-    case resolve(java, Java.element_type(field), decapitalize(rest), depth + 1) do
-      nil -> nil
-      {tail, type} -> {[name | tail], type}
+    case along(java, next.(field), decapitalize(rest), next, seen) do
+      {nil, seen} -> through(others, java, prop, next, seen)
+      {{tail, last}, seen} -> {{[name | tail], last}, seen}
     end
   end
 

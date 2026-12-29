@@ -202,8 +202,20 @@ defmodule SdmapBeamAnalyzer.Analyzer do
           implements(units, code) ++
           references(units) ++ Enum.map(components, &elem(&1, 1)) ++ exposes ++ reads_resource,
       diagnostics:
-        release_diags ++ app_diags ++ module_diags ++ schema_diags ++ no_applications(apps, ctx)
+        release_diags ++
+          app_diags ++
+          module_diags ++ truncated(code) ++ schema_diags ++ no_applications(apps, ctx)
     }
+  end
+
+  defp truncated(code) do
+    for %{attributes: %{"control_flow" => %{"truncated" => true, "nodes" => nodes}}} = f <- code do
+      Diagnostic.warning(
+        :truncated_control_flow,
+        "#{f.key}: too many steps, its control flow has only the first #{length(nodes)}",
+        %{"source" => f.source, "element" => f.id}
+      )
+    end
   end
 
   defp release_name(%{"release" => name, "version" => version}), do: name <> " " <> version

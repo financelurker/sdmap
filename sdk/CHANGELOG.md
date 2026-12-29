@@ -216,6 +216,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- An enrichment may add `diagnostics` to an element of any type.
 - `SdmapSdk.ControlFlow.unreached/1` does not search a flow where each node
   has a way from an earlier one. The result stays the same.
 - `SdmapSdk.Grpc.representative/2` takes what `representatives/2` found in one

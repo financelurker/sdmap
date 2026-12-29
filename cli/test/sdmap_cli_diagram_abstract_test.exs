@@ -185,7 +185,7 @@ defmodule SdmapCli.Diagram.AbstractTest do
 
   defp diagram(elements, links, owner) do
     {:ok, start, page} = Query.chain(elements, links, "http shop POST /orders", abstract: owner)
-    Abstract.mermaid(start, owner.(start.id) || start, page.items, page.total)
+    Abstract.mermaid(start, owner.(start.id) || start, page.items, page.total, [])
   end
 
   test "draws the chain from contract to contract, with conditions and notes" do
@@ -265,7 +265,7 @@ defmodule SdmapCli.Diagram.AbstractTest do
 
     calls = Link.new("calls", run.id, port.id, %{"dispatch" => true, "order" => 0})
     {:ok, start, page} = Query.chain(elements, [calls | links], run.id, abstract: fn _ -> nil end)
-    text = Abstract.mermaid(start, start, page.items, page.total)
+    text = Abstract.mermaid(start, start, page.items, page.total, [])
 
     assert text =~ "opt if the call goes to CustomerPort\n"
     assert text =~ "opt if the call goes to OrderPort\n"

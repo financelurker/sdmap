@@ -64,10 +64,12 @@ defmodule SdmapCli.Diagram.Abstract do
   @doc """
   The diagram from `start` (a contract or a method, shown in the view as
   `shown`), for `steps`. `total` is the number of steps before the cut;
-  if some were cut, a note says so.
+  if some were cut, a note says so. `gaps` are more notes: what the map does not
+  know of the code that the diagram does not show.
   """
-  @spec mermaid(Element.t(), Element.t(), [step()], non_neg_integer()) :: String.t()
-  def mermaid(start, shown, steps, total) do
+  @spec mermaid(Element.t(), Element.t(), [step()], non_neg_integer(), [String.t()]) ::
+          String.t()
+  def mermaid(start, shown, steps, total, gaps) do
     tree = steps |> tree(1) |> attach()
     home = Enum.find_value(steps, &Map.get(&1, :map))
 
@@ -97,8 +99,10 @@ defmodule SdmapCli.Diagram.Abstract do
 
     more = if total > length(steps), do: ["  Note over #{caller}: more steps not shown"], else: []
 
+    gaps = for gap <- gaps, do: note(caller, gap)
+
     Enum.join(
-      ["sequenceDiagram" | participants(state)] ++ lines ++ more,
+      ["sequenceDiagram" | participants(state)] ++ lines ++ more ++ gaps,
       "\n"
     ) <> "\n"
   end

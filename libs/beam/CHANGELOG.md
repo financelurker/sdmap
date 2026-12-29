@@ -126,6 +126,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A walk that finds more than 200 commands says that it was cut.
 - `SdmapBeam.Compact.operand/1` reads an integer of two or more bytes as
   two's complement, so that negative integers and those of 32768 and
   more are right.

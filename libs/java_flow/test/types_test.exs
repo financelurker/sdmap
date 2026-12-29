@@ -70,6 +70,15 @@ defmodule SdmapJavaFlow.TypesTest do
     assert bound.("lib.Unknown") == []
   end
 
+  test "super classes as far as the index knows them, also in a circle" do
+    chain = for i <- 1..30, do: class("a.C#{i}", %{"super" => "a.C#{i + 1}"})
+    keys = fn java, key -> for {c, _} <- Classes.lineage(java, key), do: c.key end
+    assert keys.(Classes.index(chain, []), "a.C1") == for(i <- 2..30, do: "a.C#{i}")
+
+    circle = [class("a.X", %{"super" => "a.Y"}), class("a.Y", %{"super" => "a.X"})]
+    assert keys.(Classes.index(circle, []), "a.X") == ["a.Y"]
+  end
+
   test "annotations with the inherited ones, and methods" do
     inherited = %{"type" => "java.lang.annotation.Inherited", "values" => %{}}
     a = fn type -> %{"type" => type, "values" => %{}} end

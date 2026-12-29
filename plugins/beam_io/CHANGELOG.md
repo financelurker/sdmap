@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The warning `limit_exceeded` names a program whose commands may be missing, because
+  it has too many ways to follow.
 - Configuration keys of an OTP release, as `config_property` elements
   under the release, such as `my_app.MyApp.Repo.username`: those that
   `releases/<version>/sys.config` sets, those that `runtime.exs` sets in

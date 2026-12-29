@@ -296,4 +296,22 @@ defmodule SdmapSimilarityTest do
 
     assert SdmapSpec.validate(:map, map) == :ok
   end
+
+  test "says what its limits leave out" do
+    wide = class("a.Wide", for(i <- 1..101, do: {"field#{i}", "java.lang.String"}))
+    many = for i <- 1..30, e <- class("a.C#{i}", [{"alpha", "int"}, {"beta", "int"}]), do: e
+
+    limits = fn elements ->
+      {:ok, r} =
+        SdmapSimilarity.infer(%Inferencer.Input{elements: elements, links: [], options: %{}})
+
+      for %{code: :limit_exceeded, message: m} <- r.diagnostics, do: m
+    end
+
+    assert ["1 structures have more than 100 fields" <> _] = limits.(wide)
+    assert limits.(Enum.take(many, 30)) == []
+    # A word that most structures have says nothing, so there are others.
+    others = for i <- 1..35, e <- class("b.D#{i}", [{"x#{i}", "int"}, {"y#{i}", "int"}]), do: e
+    assert ["30 structures are compared" <> _] = limits.(many ++ others)
+  end
 end

@@ -40,6 +40,7 @@ defmodule SdmapCli.Query.Impact do
   alias SdmapLifecycle.Report
   alias SdmapReach.Concurrent
   alias SdmapSdk.Element
+  alias SdmapUml.Gaps
 
   @tree_condition 60
 
@@ -76,6 +77,7 @@ defmodule SdmapCli.Query.Impact do
       {"element", element_lines(result.element, st)},
       {"triggered by", trigger_lines(result, limit, st)},
       {"effects", effect_lines(result, limit, st)},
+      {"notes of the analysis", gap_lines(result, limit, st)},
       {"shown to users", shown_lines(result, limit, st)}
       | for(s <- Map.get(result, :lifecycle, []), do: {s.title, lifecycle_lines(s, limit, st)})
     ]
@@ -83,6 +85,35 @@ defmodule SdmapCli.Query.Impact do
     |> Enum.map(fn {heading, lines} -> [paint(st, :section, "## " <> heading), "" | lines] end)
     |> Enum.intersperse([""])
     |> List.flatten()
+  end
+
+  # What the analysis reports about the code and the contracts that the answer
+  # goes through: mostly what the map does not know, so it may miss something.
+  defp gap_lines(result, limit, st) do
+    gaps = Map.get(result, :gaps, [])
+    lines = for e <- Enum.take(gaps, limit), text <- gap_texts(e, st.label), do: "- " <> text
+    lines ++ more_line(length(gaps), limit, "- ")
+  end
+
+  @doc "What the analysis reports about an element, each with its name."
+  @spec gap_texts(Element.t(), label()) :: [String.t()]
+  def gap_texts(e, label) do
+    name = if e.type == "function", do: label.(e), else: "«#{stereotype(e)}» #{display(e)}"
+    for text <- Gaps.texts(e), do: "#{name}: #{Query.text(text)}"
+  end
+
+  @doc "An element with what the analysis reports about it, in JSON."
+  @spec gap_json(Element.t()) :: map()
+  def gap_json(e),
+    do: %{
+      "notes" => %{
+        "element" => Query.summary(e),
+        "diagnostics" => e.attributes["diagnostics"]
+      }
+    }
+
+  defp gaps_json(result, limit) do
+    for e <- result |> Map.get(:gaps, []) |> Enum.take(limit), do: gap_json(e)["notes"]
   end
 
   defp lifecycle_lines(section, limit, st) do
@@ -268,7 +299,8 @@ defmodule SdmapCli.Query.Impact do
             across: followed
           })
 
-        [line | for(l <- effect_lines(answer, st.limit, sub), do: indent <> "  " <> l)]
+        gaps = for "- " <> gap <- gap_lines(answer, st.limit, sub), do: "- note: " <> gap
+        [line | for(l <- effect_lines(answer, st.limit, sub) ++ gaps, do: indent <> "  " <> l)]
 
       _ ->
         [line]
@@ -423,10 +455,13 @@ defmodule SdmapCli.Query.Impact do
 
     more = more_line(length(result.paths), limit, "  ")
     exits = exit_lines(result.paths, st)
+    gaps = gap_lines(result, limit, st)
+    gaps = if gaps != [], do: ["", paint(st, :heading, "notes of the analysis") | gaps], else: []
 
     [header] ++
       lines ++
-      more ++ exits ++ conditions_lines(st) ++ [paint(st, :dim, "# " <> path_summary(result, st))]
+      more ++
+      exits ++ gaps ++ conditions_lines(st) ++ [paint(st, :dim, "# " <> path_summary(result, st))]
   end
 
   defp indent(lines), do: Enum.map(lines, &("  " <> &1))
@@ -953,11 +988,17 @@ defmodule SdmapCli.Query.Impact do
       "downstream" => down,
       "repeated" => repeated |> Enum.take(limit) |> Enum.map(effect),
       "cut" => Map.get(result, :cut, false),
+      "notes" => gaps_json(result, limit),
       "information" => information,
       "lifecycle" => Enum.map(lifecycle, &section_json(&1, limit)),
       "truncated" =>
         result.upstream.total > limit or
-          [result.downstream, entries, repeated | Enum.map(lifecycle, & &1.items)]
+          [
+            result.downstream,
+            entries,
+            repeated,
+            Map.get(result, :gaps, []) | Enum.map(lifecycle, & &1.items)
+          ]
           |> Enum.any?(&(length(&1) > limit))
     })
   end
@@ -1013,6 +1054,7 @@ defmodule SdmapCli.Query.Impact do
       "paths" => paths,
       "reverse" => result.reverse,
       "conditions" => conditions_json(st),
+      "notes" => gaps_json(result, limit),
       "truncated" => length(result.paths) > limit
     }
   end

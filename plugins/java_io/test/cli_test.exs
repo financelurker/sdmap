@@ -76,5 +76,30 @@ defmodule SdmapJavaIo.CliTest do
            ]
   end
 
+  test "commands far below a program are named as not followed", %{input: input} do
+    command = "picocli.CommandLine$Command"
+    root = Enum.find(input.elements, &(&1.type == "unit" and &1.key =~ ~r/\.Remote$/))
+
+    elements =
+      Enum.map(input.elements, fn
+        %{id: id} = e when id == root.id ->
+          # A command that contains itself.
+          values = %{"name" => "remote", "subcommands" => [%{"class" => root.key}]}
+
+          %{
+            e
+            | attributes:
+                Map.put(e.attributes, "annotations", [%{"type" => command, "values" => values}])
+          }
+
+        e ->
+          e
+      end)
+
+    {:ok, c} = Cli.analyze(%{input | elements: elements})
+    assert [%{code: :limit_exceeded, location: %{"element" => id}}] = c.diagnostics
+    assert id == root.id
+  end
+
   defp short(key), do: key |> String.split(".") |> List.last() |> String.split("(") |> hd()
 end
