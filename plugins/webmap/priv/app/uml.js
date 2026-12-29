@@ -128,6 +128,93 @@
   // A structure's key, apart from those of this map.
   function structureKey(m, k) { return m ? m + "|" + k : k; }
 
+  // What the sequence view reads of another map `m`: the elements of its
+  // diagram files (their calls, effects and names, as this map's diagrams
+  // hold them), at most MAX_DIAGRAMS files at a time, the beans of its
+  // classes as its calls name them, and its search index, which says the
+  // file of an element. While `inOther` names a map, elementOf, nameFor and
+  // callsFor look there (see crossFlow).
+  function foreignOf(m) {
+    var o = writtenOf(m);
+    if (!o.files) { o.files = {}; o.count = 0; o.loading = {}; o.failed = {}; o.names = {}; o.keys = {}; o.beans = {}; }
+    return o;
+  }
+
+  function foreignElement(m, n) {
+    var files = foreignOf(m).files;
+    for (var h in files) {
+      var e = files[h].elements[n];
+      if (e) { files[h].used = frame; return e; }
+    }
+    return null;
+  }
+
+  // Loads the diagram file of map `m` that holds element `n`, once its
+  // search index is there.
+  function fetchForeign(m, n) {
+    var o = foreignOf(m);
+    if (!o.search) {
+      if (o.searching) return;
+      o.searching = true;
+      var index = mapScript(m, "search");
+      index.onload = index.onerror = function () { index.remove(); };
+      document.head.appendChild(index);
+      return;
+    }
+    var e = o.search.entries[n], path = e && o.search.paths[e[3]];
+    if (!path || path.length < 2) return;
+    var h = path[path.length - 2];
+    if (o.files[h] || o.loading[h] || o.failed[h]) return;
+    o.loading[h] = true;
+    var script = mapScript(m, "d/" + h);
+    script.onload = function () { script.remove(); delete o.loading[h]; };
+    script.onerror = function () { script.remove(); delete o.loading[h]; o.failed[h] = true; };
+    document.head.appendChild(script);
+  }
+
+  // A diagram file of map `m` arrived: its elements, with that map's
+  // structure keys, and the beans its calls name.
+  function receivedForeign(m, h, d) {
+    var o = foreignOf(m);
+    if (!o.loading[h]) return;
+    if (!o.files[h]) o.count++;
+    o.files[h] = { elements: d.elements, used: frame };
+    if (d.names) for (var k in d.names) o.names[k] = d.names[k];
+    if (d.keys) for (var n in d.keys) o.keys[n] = d.keys[n];
+    Object.keys(d.elements).forEach(function (x) {
+      var e = d.elements[x];
+      (e.effects || []).forEach(function (t) {
+        t[1].forEach(function (f) { if (Array.isArray(f) && typeof f[5] === "string") f[5] = structureKey(m, f[5]); });
+      });
+      noteBeans(o.beans, e.calls);
+    });
+    while (o.count > MAX_DIAGRAMS) {
+      var old = Object.keys(o.files).sort(function (a, b) { return o.files[a].used - o.files[b].used || (a < b ? -1 : 1); })[0];
+      delete o.files[old];
+      o.count--;
+    }
+    crossChanged();
+  }
+
+  // The beans of classes as calls ([method, class, bean]) name them.
+  function noteBeans(beans, calls) {
+    (calls || []).forEach(function (c) { if (typeof c[0] === "number" && has(c[1]) && has(c[2])) beans[c[1]] = c[2]; });
+  }
+
+  // The bean of class `cls` of the map looked at, or the class.
+  function beanOfClass(cls) {
+    var b = (inOther ? foreignOf(inOther).beans : classBeans)[cls];
+    return has(b) ? b : cls;
+  }
+  var classBeans = {};
+
+  function crossChanged() {
+    flowVersion++;
+    flowCache = {};
+    dirty = true;
+    if (started) refresh();
+  }
+
   // A script of the folder of map `m` (null: this map).
   function mapScript(m, name) {
     if (m) loadAcross(m);
@@ -166,8 +253,25 @@
   // extra); a call that opens nothing, its own effects.
   function crossTargets(m, nd) {
     if (!across || nd[0] !== "action" || has(nd[3]) || has(nd[6] && nd[6][0])) return null;
-    var numbers = nd[6] && nd[6][3];
-    if (!numbers) numbers = ((nd[6] && nd[6][1]) || []).filter(function (e) { return Array.isArray(e) && !(e[4] & 1) && has(e[6]); }).map(function (e) { return e[6]; });
+    return crossOf(m, nd[6] && nd[6][3] || effectContracts(nd[6] && nd[6][1]));
+  }
+
+  // How a request names the contracts that a call's own effects name:
+  // technology and contract (see SdmapWebmap.Uml).
+  function contractText(effects) {
+    return effects.filter(function (e) { return Array.isArray(e) && !(e[4] & 1) && has(e[6]); })
+      .map(function (e) { return e[1] + " " + e[0]; }).join(" | ");
+  }
+
+  // The numbers of the contracts that a call's own effects (`effects`) name.
+  function effectContracts(effects) {
+    return (effects || []).filter(function (e) { return Array.isArray(e) && !(e[4] & 1) && has(e[6]); }).map(function (e) { return e[6]; });
+  }
+
+  // Where contracts of map `m` (by number) go on in other maps, as
+  // crossTargets has it, or null.
+  function crossOf(m, numbers) {
+    if (!across) return null;
     var found = [], seen = {};
     numbers.forEach(function (n) {
       (across.to[m + ":" + n] || []).forEach(function (t) {
@@ -300,15 +404,22 @@
     Object.keys(activities).forEach(function (h) { markCross(h, activities[h]); });
     activityLayouts = {};
     activityLayoutCount = 0;
-    dirty = true;
-    if (started) refresh();
+    crossChanged();
   };
 
   // Data scripts call these.
   window.SDMAP_UML = {
     map: function (d) { data = d; flowFiles = null; elementFlows = {}; if (!started) start(); },
-    diagram: function (h, d) { if (loading[h]) received(h, d); },
-    search: function (index) { searchIndex = index; groupByLabel(); searchLoaded(); },
+    diagram: function (h, d) {
+      var m = scriptMap();
+      if (m) receivedForeign(m, h, d);
+      else if (loading[h]) received(h, d);
+    },
+    search: function (index) {
+      var m = scriptMap();
+      if (m) { foreignOf(m).search = index; crossChanged(); return; }
+      searchIndex = index; groupByLabel(); searchLoaded();
+    },
     flows: function (h, d, t) {
       var m = scriptMap();
       h = inMap(m, h);
@@ -524,6 +635,7 @@
   // diagrams only, so dropping a diagram frees them. Lookups go through the
   // at most MAX_DIAGRAMS loaded diagrams.
   function elementOf(n) {
+    if (inOther) return foreignElement(inOther, n);
     if (data.elements[n]) return data.elements[n];
     for (var h in diagrams) if (diagrams[h].data.elements[n]) return diagrams[h].data.elements[n];
     return null;
@@ -1132,6 +1244,11 @@
   function nameFor(n) {
     var e = elementOf(n);
     if (e) return e.name;
+    if (inOther) {
+      var o = foreignOf(inOther);
+      if (has(o.names[n])) return o.names[n];
+      return o.search && o.search.entries[n] ? o.search.entries[n][0] : null;
+    }
     if (has(knownNames[n])) return knownNames[n];
     if (searchIndex && searchIndex.entries[n]) return searchIndex.entries[n][0];
     return null;
@@ -1141,7 +1258,9 @@
   // name are told apart.
   function laneNames(lanes) {
     var short = window.SDMAP_LIST.short, names = {}, called = window.SDMAP_LIST.naming(lanes, function (n) {
-      var e = elementOf(n), name = nameFor(n) || "…", key = e ? e.key : knownKeys[n];
+      // Where the flow goes on in another map (see crossFlow).
+      if (typeof n === "string") return ["map " + n.slice(4)];
+      var e = elementOf(n), name = nameFor(n) || "…", key = e ? e.key : (inOther ? foreignOf(inOther).keys : knownKeys)[n];
       return key ? [name].concat(short(key).endsWith(name) ? [short(key)] : [], key) : [name];
     });
     lanes.forEach(function (n) { names[n] = called(n); });
@@ -1150,6 +1269,13 @@
 
   // How a flow names a method: as the code reads it (with parameter
   // names and result, see SdmapUml.Signature), where its element is loaded.
+  // The name of element `n` of map `m`, as far as it is known.
+  function nameIn(m, n) {
+    var was = inOther;
+    inOther = m;
+    try { return nameFor(n); } finally { inOther = was; }
+  }
+
   function labelFor(n) {
     var e = elementOf(n);
     return e && e.label ? e.label : nameFor(n);
@@ -1160,6 +1286,7 @@
   function callsFor(n, cls) {
     var e = elementOf(n);
     if (e) return has(cls) && e.calls_on && e.calls_on[cls] ? e.calls_on[cls] : e.calls || [];
+    if (inOther) return null;
     if (callsOf.hasOwnProperty(n)) return callsOf[n];
     return null;
   }
@@ -1208,7 +1335,7 @@
   // part of a fragment (`name`: `par`, or `alt` with what intercepts its
   // methods), with how many parts it is in and has inside.
   function flowModel(starts, own, behaviours, bare) {
-    var lanes = [own], steps = [], more = false, complete = true, spans = [], left = 0;
+    var lanes = [own], steps = [], more = false, complete = true, spans = [], left = 0, here = inOther || data.name;
     // Each helper is followed into once, and the walk stops once the flow
     // is full: helpers that call each other must not make it exponential.
     var known = {};
@@ -1238,6 +1365,7 @@
         if (c[0] === "alt") {
           var alts = c[2], guards = c[3] || [];
           if (c[4]) { alternatives(c, method); continue; }
+          if (!alts.length && crossed(c[1], effectsAt(method, c[5]))) continue;
           push({ kind: "alt", to: own, alt: { text: c[1], head: true, none: !alts.length, last: !alts.length }, effects: effectsAt(method, c[5]) });
           for (var j = 0; j < alts.length && !more; j++) {
             var a = alts[j], alt = { guard: a ? a[1] : null, label: guards[j], first: j === 0, last: j === alts.length - 1 };
@@ -1290,7 +1418,12 @@
         // in the map, a note that says so.
         if (c[0] === "request") {
           var hs = c[3], may = function (k) { return c[4] && c[4][k] ? " (possible)" : ""; };
-          if (!hs.length) { push({ kind: "note", to: own, text: c[1] + " → no provider in the map" }); continue; }
+          if (!hs.length) {
+            var to = crossOf(here, c[5] || []);
+            if (to) crossSteps(c[1], c[2], to, c[6], null);
+            else push({ kind: "note", to: own, text: c[1] + " → no provider in the map" });
+            continue;
+          }
           if (hs.length > 1) {
             push({ kind: "alt", to: own, alt: { text: c[1], head: true, last: false } });
             for (var q = 0; q < hs.length && !more; q++) {
@@ -1315,7 +1448,10 @@
         var call = callAspects(method, c[0]);
         // A call of a class that is no bean and leads to nothing that a flow
         // shows is left out and counted (`left`).
-        if (!has(c[2]) && !((call || run.step) && has(c[1]))) { left++; continue; }
+        if (!has(c[2]) && !((call || run.step) && has(c[1]))) {
+          if (!crossed(labelFor(c[0]) || "…", effectsAt(method, c[0]))) left++;
+          continue;
+        }
         if (!call && !run.step && c[2] === run.own && !(run.own === own && behaviours[c[0]])) {
           if (!run.followed[c[0]]) { run.followed[c[0]] = true; follow(c[0], undefined, run); }
           continue;
@@ -1337,8 +1473,47 @@
           { kind: "note", to: own, text: (a === null ? "λ" : "no implementation in the map") + mark, effects: effectsAt(method, c[5]) };
         step.also = placed[1];
         var guard = a === undefined ? "" : "[" + ((c[3] || [])[j] || nameFor(a && a[1]) || "…") + "]";
-        return [guard, function () { around(placed[0], false, function () { lane(step.to); push(step); }); }];
+        return [guard, function () {
+          around(placed[0], false, function () {
+            if (a === undefined && crossed(c[1], step.effects)) return;
+            lane(step.to); push(step);
+          });
+        }];
       }));
+    }
+    // A call that leaves the map, by its own effects, where other maps
+    // offer what it requests or sends: the steps into them (see
+    // crossSteps), or false.
+    function crossed(text, effects) {
+      var to = crossOf(here, effectContracts(effects));
+      if (!to) return false;
+      var message = (effects || []).some(function (e) { return Array.isArray(e) && !(e[4] & 1) && e[2] === "channel"; });
+      crossSteps(text, "", to, message, effects);
+      return true;
+    }
+    // A request or message `text` that other maps (`to`, see crossOf)
+    // take, each a lane of its own: to one, a message to its lane and a
+    // ref with that map's flow inside, then the reply unless it sends a
+    // message; a request that one of several may answer, an alt with a
+    // ref for each; a message that each of several gets, a par with a part
+    // for each, whose order is not fixed.
+    function crossSteps(text, reply, to, message, effects) {
+      var at = function (c) { return lane("map:" + c.map); };
+      var ref = function (c, alt) { return { kind: "ref", to: at(c), cross: c, method: c.n, alt: alt }; };
+      if (to.length === 1) {
+        push({ kind: "msg", to: at(to[0]), text: text, effects: effects });
+        push(ref(to[0]));
+        if (!message) push({ kind: "reply", to: at(to[0]), text: reply || "" });
+        return;
+      }
+      if (message) {
+        fragment("par each of, order not fixed", to.map(function (c) {
+          return ["[" + branchGuard(c, to) + "]", function () { push({ kind: "msg", to: at(c), text: text }); push(ref(c)); }];
+        }));
+        return;
+      }
+      push({ kind: "alt", to: own, alt: { text: text + " → one of", head: true, last: false }, effects: effects });
+      to.forEach(function (c, q) { push(ref(c, { label: branchGuard(c, to), first: q === 0, last: q === to.length - 1 })); });
     }
     // A fragment `name` of parts ([text, function that adds its steps]),
     // each a span with its text (`part`); those without steps are left out.
@@ -1392,7 +1567,12 @@
       run.followed[st[0]] = true;
       around(placed[0], true, function () {
         push({ kind: "call", to: own, method: st[0], also: placed[1] });
+        var at = steps.length, known = calls(st[0], st[1]) !== null;
         follow(st[0], st[1], run);
+        // A method without calls of its own that requests or sends itself
+        // (by the effects of its call, st[3]) goes on where other maps
+        // take that.
+        if (known && steps.length === at && st[3]) crossed(contractText(st[3]), st[3]);
       });
     });
     // A full flow has no steps for what comes after it.
@@ -1529,7 +1709,7 @@
   // Draws a flow into the area [x, y, w, h] of `parent` (in its units),
   // whose units are `unit` world units, as large as fits but no larger than
   // its own units. `at` maps the parent's units to world units for culling.
-  function drawFlow(m, parent, area, unit, at, view, depth, key, owner) {
+  function drawFlow(m, parent, area, unit, at, view, key, owner) {
     var z = flowSize(m);
     var fs = Math.min(area[2] / z.w, area[3] / z.h, 1);
     if (!(fs > 0)) return false;
@@ -1557,7 +1737,7 @@
       names.forEach(function (l, i) {
         var c = cx(i, ox);
         // A head stands for its bean; the caller's for the flow's method.
-        var head = pickOf(key + "/h" + s + "." + i, has(l) ? l : owner, has(l) ? "jump" : null);
+        var head = typeof l === "string" ? null : pickOf(key + "/h" + s + "." + i, has(l) ? l : owner, has(l) ? "jump" : null);
         D.rect(g, c - z.lw / 2 + p, top, z.lw - 2 * p, z.head - p, { "class": "flow-head" + mark(head) }).__pick = head;
         D.poly("line", g, [c, top + z.head - p, c, z.h], { "class": "lifeline" + mark(head) }).__pick = head;
         if (showText) {
@@ -1621,7 +1801,7 @@
             (st.kind === "get" ? "◇ " : "◆ ") + st.text, cols);
         } else {
           if (st.alt) altRow(st, g, ox, band, z, showText, here);
-          if (st.kind === "ref") refFrame(st, marks, g, ox, z.ys[s][i], z, names, unit * fs, { x: wx, y: wy }, view, depth, showText, here);
+          if (st.kind === "ref") refFrame(st, marks, g, ox, z.ys[s][i], z, names, unit * fs, { x: wx, y: wy }, view, showText, here);
         }
       });
       if (m.more && s === z.sections - 1 && showText) {
@@ -1717,6 +1897,7 @@
   // intercepts something has its name already.
   function refLabel(st, own, names) {
     if (st.aspect) return st.label;
+    if (st.cross) return crossLabel(st.cross);
     return (st.to === own ? "" : names[st.to] + ".") + (labelFor(st.method) || "…") + (st.mark || "");
   }
 
@@ -1731,11 +1912,11 @@
   // from the bean to the right end, named "ref" and the method, with that
   // method's flow drawn small in it. What intercepts the whole flow starts at
   // the caller; what else runs at the call (`marks.also`) stands under the name.
-  function refFrame(st, marks, g, ox, y, z, names, unit, at, view, depth, showText, key) {
+  function refFrame(st, marks, g, ox, y, z, names, unit, at, view, showText, key) {
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var from = st.outer ? 0 : z.lw;
     var x = ox + from + p / 2, w = z.laneW - from - p, h = marks.h - p, top = y - h / 2;
-    var call = pickOf(key, st.method, "jump"), kind = st.aspect ? aspectClass(st.aspect) : "";
+    var call = st.cross ? crossPick(key, st.cross) : pickOf(key, st.method, "jump"), kind = st.aspect ? aspectClass(st.aspect) : "";
     D.rect(g, x, top, w, h, { "class": "flow-ref" + kind + mark(call) }).__pick = call;
     var tag = 4 * cw;
     D.curve(g, "M" + x + "," + top + "h" + tag + "v" + (lh * 0.6) + "l-" + (p / 2) + "," + (p / 2) + "h-" + (tag - p / 2) + "z", [x, top, tag, lh * 0.6 + p / 2], { "class": "flow-ref-tag" }).__pick = call;
@@ -1756,26 +1937,107 @@
     }
     // The data structure the method takes and gives, under its name.
     var below = top + (lines.length + marks.also.length) * lh + p / 2;
-    drawStructureFrame(st.method, [x + tag + p, below, cols * cw, top + h - p / 2 - below], { x: at.x, y: at.y, k: unit }, key + "/s");
+    if (!st.cross) drawStructureFrame(st.method, [x + tag + p, below, cols * cw, top + h - p / 2 - below], { x: at.x, y: at.y, k: unit }, key + "/s");
     // The nested flow, right of the name.
     var nx = x + tag + p + cols * cw + p, area = [nx, top + 2, x + w - p - nx, h - 4];
-    if (!has(st.method) || depth >= T.flow.refDepth || !LOD.area(area[2], unit * cam.k)) return;
-    var calls = callsFor(st.method, st.cls);
-    if (calls === null) { fetchFlowCalls(st.method); return; }
-    var key = "ref:" + st.to + ":" + st.method + ":" + st.cls, c = flowCache[key];
-    // What intercepts the method stands round the ref already (or not, for
-    // a call from its own class through a proxy), not in its flow inside.
-    var inner = c && c.version === flowVersion ? c.model : flowModel([[st.method, st.cls, st.to]], st.to, {}, true);
-    flowCache[key] = { version: flowVersion, model: inner };
+    if (!has(st.method)) return;
+    // Once the flow inside fills the screen, the camera enters it as a
+    // room (see enterRoom), as it enters a node of an activity: so on as
+    // deep as one zooms, with no zoom too deep for the precision of numbers.
+    var X = at.x + area[0] * unit, Y = at.y + area[1] * unit, W = area[2] * unit, H = area[3] * unit;
+    nodeRects[key] = [X, Y, W, H];
+    if (!LOD.area(area[2], unit * cam.k)) return;
+    var t = flowTarget(st);
+    if (t.type === "recursive") {
+      if (showText) D.text({ x: nx, y: top + f, "class": "line flow-more" }, g, "↻ already above", Math.floor(area[2] / cw)).__pick = call;
+      return;
+    }
+    var fills = !(room && room.path === key) && fillsScreen(X, Y, W, H);
+    if (fills) entering = { ox: X, oy: Y, unit: unit, w: area[2], h: area[3], path: key, target: t, via: filling.slice() };
+    var inner = targetModel(t);
+    if (!inner) return;
+    if (fills) filling.push(t);
+    inFlowOf(t, function () { innerFlow(inner, g, area, unit, at, view, key, t.method, showText, top, call); });
+    if (fills) filling.pop();
+  }
+
+  // The flow `inner` of a ref frame in `area`, or, while it is too small to
+  // draw, how many steps it holds.
+  function innerFlow(inner, g, area, unit, at, view, key, owner, showText, top, call) {
+    var cw = metrics.char_width, lh = metrics.line_height, f = metrics.font_size;
     if (!inner.steps.length) return;
-    if (drawFlow(inner, g, area, unit, at, view, depth + 1, key, st.method) || !showText) return;
+    if (drawFlow(inner, g, area, unit, at, view, key, owner) || !showText) return;
     // Too small to draw yet: the frame says that it holds a flow.
     var count = inner.steps.filter(function (t) { return t.kind !== "call"; }).length;
     if (!count) return;
-    var room = Math.floor(area[2] / cw);
-    wrap("… " + (inner.more ? "over " : "") + count + (count === 1 ? " step" : " steps"), room).forEach(function (l, q) {
-      D.text({ x: nx, y: top + f + q * lh, "class": "line flow-more" }, g, l, room).__pick = call;
+    var fit = Math.floor(area[2] / cw);
+    wrap("… " + (inner.more ? "over " : "") + count + (count === 1 ? " step" : " steps"), fit).forEach(function (l, q) {
+      D.text({ x: area[0], y: top + f + q * lh, "class": "line flow-more" }, g, l, fit).__pick = call;
     });
+  }
+
+  // The ref frames into other maps that a flow is drawn in, by
+  // "map:number", to say where a flow comes back to one it is in already.
+  var crossChain = [];
+
+  // What a ref frame (`st`) holds: the flow of its method in the map looked
+  // at, or of a method of another map (`st.cross`, see crossOf), made from
+  // that map's elements as its own web map makes it; or, where the frame
+  // is in that flow of another map already, "recursive".
+  function flowTarget(st) {
+    var c = st.cross;
+    if (!c) {
+      return { type: "flow", map: inOther, chain: crossChain, method: st.method, cls: st.cls, to: st.to, effects: st.effects,
+        title: labelFor(st.method) || "…", cache: (inOther ? "x:" + inOther + ":" : "") + "ref:" + st.to + ":" + st.method + ":" + st.cls };
+    }
+    var place = c.map + ":" + c.n;
+    if (crossChain.indexOf(place) >= 0) return { type: "recursive" };
+    return { type: "flow", map: c.map === data.name ? null : c.map, chain: crossChain.concat([place]), method: c.n, cross: c,
+      title: crossLabel(c), cache: "x:" + place };
+  }
+
+  // Runs `f` in the map of flow target `t`, inside its ref frames.
+  function inFlowOf(t, f) {
+    var was = inOther, wasChain = crossChain;
+    inOther = t.map;
+    crossChain = t.chain;
+    try { f(); } finally { inOther = was; crossChain = wasChain; }
+  }
+
+  // The flow of target `t` (see flowTarget), cached until more data
+  // arrives, or null while what it needs loads. What intercepts a method
+  // of this map stands round its ref already (or not, for a call from its
+  // own class through a proxy), not in its flow inside; a method of another
+  // map has it inside.
+  function targetModel(t) {
+    var c = flowCache[t.cache];
+    if (c && c.version === flowVersion) return c.model;
+    var model = null;
+    inFlowOf(t, function () {
+      if (t.cross) {
+        var e = elementOf(t.method);
+        if (!e) { fetchFlowCalls(t.method); return; }
+        var own = beanOfClass(e["class"]);
+        model = flowModel([[t.method, e["class"], own]], own, {}, false);
+      } else {
+        if (callsFor(t.method, t.cls) === null) { fetchFlowCalls(t.method); return; }
+        model = flowModel([[t.method, t.cls, t.to, t.effects]], t.to, {}, true);
+      }
+    });
+    if (model) flowCache[t.cache] = { version: flowVersion, model: model };
+    return model;
+  }
+
+  // What a ref frame into another map picks: the method there, named as
+  // the frame names it.
+  function crossPick(key, c) {
+    var was = inOther;
+    inOther = c.map === data.name ? null : c.map;
+    try {
+      var p = pickOf(key, c.n, "jump");
+      if (p && inOther) p.name = c.label;
+      return p;
+    } finally { inOther = was; }
   }
 
   // The world rect of a bean's behaviour box, and its scale, or null.
@@ -1793,6 +2055,7 @@
   // Loads the file that holds a method, for its calls, without moving or
   // switching anything: the search index says where it is.
   function fetchFlowCalls(n) {
+    if (inOther) { fetchForeign(inOther, n); return; }
     if (fetching[n] || callsFor(n) !== null) return;
     if (!searchIndex) { loadSearch(); return; }
     var path = place(n)[0];
@@ -2062,7 +2325,7 @@
       }
       var model = behaviourFlow(b, member);
       if (!model) return;
-      drawFlow(model, ng, area, is, at, view, 0, b.h + ":" + member + "/q", member);
+      drawFlow(model, ng, area, is, at, view, b.h + ":" + member + "/q", member);
     });
     if (outline.length) D.rects(ig, outline, { "class": "behaviour-frame" });
   }
@@ -5254,6 +5517,12 @@
       D.text({ x: area[2] / 2, y: Math.min(area[3], f) * 0.9, "class": "line act-recursive", "text-anchor": "middle" }, g, "↻", 2);
     } else if (t.type === "steps") {
       drawSteps(t.steps, g, [0, 0, area[2], area[3]], local);
+    } else if (t.type === "flow") {
+      // The flow of a ref frame of a sequence (see refFrame).
+      var model = targetModel(t);
+      if (fills) filling.push(t);
+      if (model) inFlowOf(t, function () { drawFlow(model, g, [0, 0, area[2], area[3]], inner.unit, local.at, inner.view, inner.path, t.method); });
+      if (fills) filling.pop();
     } else {
       var found = activityIn(t.h, t.m, t.bare);
       if (fills) filling.push(t);
@@ -5324,10 +5593,12 @@
     var step = function () {
       var here = room ? room.path : null;
       if (here === path || tries > 200 || performance.now() - start > DESCEND_MS) { if (done) done(); return; }
+      // The next room on the way that is drawn; a part of a path that is
+      // no room (such as "q", the sequence of a behaviour) is passed.
       var parts = path.split("/"), next = null;
       for (var i = 2; i <= parts.length; i++) {
         var p = parts.slice(0, i).join("/");
-        if (here === null || p.length > here.length) { next = p; break; }
+        if ((here === null || p.length > here.length) && (nodeRects[p] || i === parts.length)) { next = p; break; }
       }
       var r = next && nodeRects[next];
       if (r) {
@@ -5526,13 +5797,16 @@
   function mark(p) { return p && has(p.node) && p.node === picked ? " selected" : ""; }
 
   // What a click picks in a room where it hits nothing drawn: the method
-  // of the activity that fills the screen.
+  // of the activity or the flow of a ref frame that fills the screen.
   function roomPick() {
     var t = room && room.target;
     if (!t) return null;
     var was = inOther;
-    inOther = crossMap(t.h);
-    try { return pickOf(null, t.type === "activity" ? keyElement(t.m) : ownerOf(t.chain), null); } finally { inOther = was; }
+    inOther = t.type === "flow" ? t.map : crossMap(t.h);
+    try {
+      if (t.type === "flow") return pickOf(null, t.method, null);
+      return pickOf(null, t.type === "activity" ? keyElement(t.m) : ownerOf(t.chain), null);
+    } finally { inOther = was; }
   }
 
   // Why the map ends at the node last picked, if it does: { node, label,
@@ -5552,6 +5826,7 @@
     var names = p.names || [[], []];
     namesNote = (p.names || p.effects) && has(p.node) ? { node: p.node, calls: names[0], reaches: names[1], effects: p.effects, map: p.map } : null;
     paramNote = p.param && has(p.node) && !p.map ? { node: p.node, param: p.param } : null;
+    if (p.map && !has(p.name)) p.name = nameIn(p.map, p.element);
     if (p.map) select({ h: null, element: p.element, member: null, path: [], map: p.map, name: p.name }, p.node);
     else if (p.box) select({ h: p.box.h, element: p.element, member: p.element, path: p.path }, p.node);
     else selectElement(p.element, p.node);
@@ -6027,6 +6302,7 @@
     diagrams[h] = { data: d, used: frame };
     if (d.names) for (var k in d.names) knownNames[k] = d.names[k];
     if (d.keys) for (var n in d.keys) knownKeys[n] = d.keys[n];
+    Object.keys(d.elements).forEach(function (x) { noteBeans(classBeans, d.elements[x].calls); });
     flowVersion++; flowCache = {};
     evict();
     if (keep()) renderPanel();
@@ -6499,10 +6775,13 @@
     for (var r = room; r; r = r.parent) rooms.unshift(r);
     var targets = [];
     rooms.forEach(function (r) { if (r.target) (r.via || []).concat([r.target]).forEach(function (t) { targets.push(t); }); });
-    var crossed = targets.some(function (t) { return crossMap(t.h); });
+    // The map of a target: of an activity its file's, of the flow of a ref
+    // frame its own (see flowTarget).
+    var mapOf = function (t) { return (t.type === "flow" ? t.map : crossMap(t.h)) || data.name; };
+    var crossed = targets.some(function (t) { return mapOf(t) !== data.name; });
     if (crossed) targets.forEach(function (t) {
-      if (t.type !== "activity") return;
-      var m = crossMap(t.h) || data.name, title = t.title || "";
+      if (t.type !== "activity" && t.type !== "flow") return;
+      var m = mapOf(t), title = t.title || "";
       if (m !== map) { parts.push(m); map = m; title = title.indexOf(m + ": ") === 0 ? title.slice(m.length + 2) : title; }
       title = title.replace(/ \(possible\)$/, "");
       parts.push(title.length > 40 ? title.slice(0, 39) + "…" : title);
