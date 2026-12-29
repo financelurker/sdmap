@@ -116,4 +116,12 @@ defmodule SdmapTools.LicensesTest do
       assert Licenses.check_entries(shuffled) == Licenses.check_entries(entries)
     end
   end
+
+  test "BlueOak-1.0.0 is allowed only for JavaScript test tools" do
+    entry = %{project: "t", dep: "d", scm: :npm, licenses: ["BlueOak-1.0.0"]}
+    assert Licenses.check_entries([entry]) == []
+
+    assert Licenses.check_entries([%{entry | scm: :hex}]) ==
+             [{"t", "d", {:license, ["BlueOak-1.0.0"]}}]
+  end
 end

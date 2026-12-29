@@ -342,7 +342,7 @@
     var nd = a.nodes[i], merge = a.nodes.length + to.length;
     a.nodes[i] = ["decision", nd[1], text, null, nd[4], nd[5], false];
     a.edges = a.edges.map(function (e) { return e[0] === i ? [merge, e[1], e[2]] : e; });
-    to.forEach(function (c, j) {
+    to.forEach(function (c) {
       var call = ["action", nd[1], text + " → " + crossLabel(c), null, [], [], [null, nd[6][1]]];
       call.cross = c;
       a.nodes.push(call);
@@ -1023,7 +1023,7 @@
     // while both show; the label's background covers the header below it.
     if (detail.label) tinyLabel(b, g, sc, detail.text === "text");
     if (b.ports) drawPorts(b, g, here, detail);
-    if (opened && opened.h === b.h && b.cf) linePorts.push(function () { drawOpened(b, wx, wy, s, view, here); });
+    if (opened && opened.h === b.h && b.cf) linePorts.push(function () { drawOpened(b, wx, wy, s, view); });
 
     if (!inner) return;
     if (!id.load) {
@@ -1669,7 +1669,6 @@
     if (m.steps.some(function (st) { return st.aspect || st.also; })) cols = Math.max(cols, Math.ceil(FLOW_REF_COLS / m.lanes.length));
     var lw = cols * cw + 2 * p;
     var sections = Math.max(1, Math.ceil(m.steps.length / FLOW_SECTION));
-    var rows = Math.min(m.steps.length, FLOW_SECTION) + (m.more ? 1 : 0);
     var title = sections > 1 ? lh : 0;
     // Heads are as high as the longest name needs (see wrap).
     var headLines = 1;
@@ -2379,7 +2378,7 @@
   var openedRect = null;
   var openedFit = false;
 
-  function drawOpened(b, wx, wy, s, view, path) {
+  function drawOpened(b, wx, wy, s, view) {
     var found = activityIn(b.cf, String(opened.member));
     if (!found) return;
     var lay = found.layout;
@@ -3515,7 +3514,7 @@
   // one to the next, the brackets of its marks left of what they are round with
   // the text of `label(v)`, and its bounds.
   function stackGeometry(stack, label) {
-    var lh = metrics.line_height, cw = metrics.char_width, p = metrics.padding;
+    var lh = metrics.line_height, p = metrics.padding;
     var rows = stack.rows, y = 0, geo = { edges: [], brackets: [], left: 0, right: 0, top: 0, bottom: 0 };
     rows.forEach(function (b, i) {
       if (i) {
@@ -4528,7 +4527,7 @@
     };
     if (around) lay.around = around;
     for (i = 0; i < n; i++) {
-      var f = info[i], nd = nodes[i], X = cx0 + xs[i], Y = cy0 + ys[i];
+      var f = info[i], X = cx0 + xs[i], Y = cy0 + ys[i];
       lay.nodes.push({ x: X, y: Y, w: f.w, h: f.h });
       var side = function (list, left) {
         var hh = 0;
@@ -7150,7 +7149,7 @@
     area.style.opacity = "0";
     document.body.appendChild(area);
     area.select();
-    var ok = false;
+    var ok;
     try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
     area.remove();
     return ok;

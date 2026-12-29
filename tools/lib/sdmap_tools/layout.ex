@@ -65,6 +65,13 @@ defmodule SdmapTools.Layout do
   def allowed_licenses, do: @allowed_licenses
 
   @doc """
+  Licenses allowed besides for the JavaScript test tools, which are not
+  shipped: BlueOak-1.0.0 is permissive, ESLint depends on packages under it.
+  """
+  @spec test_tool_licenses() :: [String.t()]
+  def test_tool_licenses, do: ["BlueOak-1.0.0"]
+
+  @doc """
   The SPDX license identifier a file must declare, given its path relative to
   the repository root with `/` separators.
   """

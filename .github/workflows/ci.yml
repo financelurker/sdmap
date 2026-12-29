@@ -93,6 +93,9 @@ jobs:
       - name: Copied code
         working-directory: tools
         run: mix ex_dna ../{spec,sdk,core,cli,tools}/lib ../libs/*/lib ../plugins/*/lib --max-clones 19
+      - name: Dead code in the scripts of the web map
+        working-directory: plugins/webmap/test/browser
+        run: npm ci --ignore-scripts && npm run lint
       - name: Dependency licenses
         working-directory: tools
         run: mix sdmap.check.licenses
