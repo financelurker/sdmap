@@ -37,6 +37,9 @@ diagrams).
 | `SdmapReach.Order.calls_to/2` | The places in a method's code that call a method |
 | `SdmapReach.Order.last_calls/1` | The last call of each source line |
 | `SdmapReach.Order.calls/1` | These places for every method that a flow names |
+| `SdmapReach.Effects.leaving/3` | The links by which code leaves the application, each with the methods that do so |
+| `SdmapReach.Effects.reached/4` | What each method causes outside the application, itself and by all it runs, however far away |
+| `SdmapReach.Effects.elsewhere/3` | Which of these effects a chain in an application that shares code does not have |
 | `SdmapReach.CalleesFirst.order/2` | The nodes of a graph, each after all that it leads to, and those that lead to each other together |
 | `SdmapReach.Dominators.tree/2` | Which nodes of a graph lie on every way to a node |
 | `SdmapReach.Order.places/1` | The first place of each method that a flow names |
