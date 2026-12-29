@@ -5,7 +5,8 @@ defmodule SdmapSpring.Transactions do
   @moduledoc """
   In which transactions the methods run: in one that writes (`:writes`), in one
   that only reads (`:reads`, `@Transactional(readOnly = true)`), or outside of
-  one (`:none`).
+  one (`:none`), in an HTTP request for which JPA keeps the loaded objects until
+  its end (`:request`, Spring Boot's `spring.jpa.open-in-view`).
 
   A method runs in one if it is transactional and its proxy is passed, or if its
   callers run in one, so several of these may hold. A transaction round
@@ -25,6 +26,7 @@ defmodule SdmapSpring.Transactions do
   """
 
   alias SdmapJavaFlow.Classes
+  alias SdmapReach.CalleesFirst
   alias SdmapSdk.{Aspect, ControlFlow, Element, Link}
   alias SdmapSdk.Aspect.Index
   alias SdmapSpring.Java
@@ -33,20 +35,22 @@ defmodule SdmapSpring.Transactions do
   @templates ~r/^org\.springframework\.transaction\.support\.Transaction(Template|Operations)#/
   @read_only ~r/^org\.springframework\.transaction\.support\.\w+#setReadOnly\(/
 
-  @enforce_keys [:settings, :calls, :states]
+  @enforce_keys [:settings, :calls, :states, :writing]
   defstruct @enforce_keys
 
   @typedoc """
   By the ids of the methods: the `settings` of the transactional ones, what
-  they call, and the `states` that they run in.
+  they call, and the `states` that they run in. `writing` has the methods and
+  the calls that, in a request outside of a transaction, lead to one that writes.
   """
   @type t :: %__MODULE__{
           settings: %{String.t() => [map()]},
           calls: %{String.t() => %{String.t() => call()}},
-          states: %{(String.t() | call()) => [state()]}
+          states: %{(String.t() | call()) => [state()]},
+          writing: MapSet.t(String.t() | call())
         }
 
-  @type state :: :writes | :reads | :none
+  @type state :: :writes | :reads | :none | :request
 
   # The methods that a call may run, by the class of the object, and how. Many
   # calls share one, so that the work does not grow with calls times methods.
@@ -59,12 +63,13 @@ defmodule SdmapSpring.Transactions do
 
   @doc """
   The transactions of the methods of the artifact. `links` are those of the
-  map so far, `aspects` those of `SdmapSpring.Aspects`. What the callers of a
-  method, and theirs, hand down to it is passed on once for each of the three
+  map so far, `aspects` those of `SdmapSpring.Aspects`, `requested` the ids of
+  the methods that requests run with `:request`. What the callers of a
+  method, and theirs, hand down to it is passed on once for each of the four
   states, so this is linear in the calls and in what the called methods may run.
   """
-  @spec new(Java.t(), [Link.t()], [Link.t()]) :: t()
-  def new(java, links, aspects) do
+  @spec new(Java.t(), [Link.t()], [Link.t()], MapSet.t(String.t())) :: t()
+  def new(java, links, aspects, requested \\ MapSet.new()) do
     settings = settings(java, aspects)
     methods = for {_, methods} <- java.methods_of, m <- methods, into: %{}, do: {m.id, m}
 
@@ -79,11 +84,38 @@ defmodule SdmapSpring.Transactions do
 
     start =
       for {id, method} <- methods,
-          state <- alone(settings[id], id in called, method),
+          outside = if(id in requested, do: :request, else: :none),
+          state <- alone(settings[id], id in called, method, outside),
           do: {id, state}
 
     states = spread(Enum.sort(start), calls, settings, %{})
-    %__MODULE__{settings: settings, calls: calls, states: states}
+    writing = writing(states, calls, settings)
+    %__MODULE__{settings: settings, calls: calls, states: states, writing: writing}
+  end
+
+  defp writing(states, calls, settings) do
+    steps =
+      for {at, in_} <- states, :request in in_, do: {at, next(at, :request, calls, settings)}
+
+    callers =
+      for {at, next} <- steps,
+          {to, :request} <- next,
+          reduce: %{},
+          do: (callers -> Map.update(callers, to, [at], &[at | &1]))
+
+    begin = for {at, next} <- steps, List.keymember?(next, :writes, 1), do: at
+    for {group, _} <- CalleesFirst.order(begin, callers), at <- group, into: MapSet.new(), do: at
+  end
+
+  @doc """
+  The ids of the methods that a method calls so that, in a request outside of a
+  transaction, one that writes begins.
+  """
+  @spec writing(t(), Element.t()) :: [String.t()]
+  def writing(transactions, method) do
+    for {to, call} <- Map.get(transactions.calls, method.id, %{}),
+        call in transactions.writing,
+        do: to
   end
 
   @doc "The states that a method runs in; none if only methods that never run call it."
@@ -160,13 +192,14 @@ defmodule SdmapSpring.Transactions do
 
   # The state of a method that something outside of the map calls. One that is
   # transactional may always be called from there.
-  defp alone([_ | _] = settings, _called?, _method), do: handed(:proxy, settings, :none)
+  defp alone([_ | _] = settings, _called?, _method, outside),
+    do: handed(:proxy, settings, outside)
 
-  defp alone(nil, called?, method) do
+  defp alone(nil, called?, method, outside) do
     cond do
-      begins?(method) -> [:writes, :none]
-      called? -> []
-      true -> [:none]
+      begins?(method) -> [:writes, outside]
+      called? and outside == :none -> []
+      true -> [outside]
     end
   end
 
@@ -178,14 +211,16 @@ defmodule SdmapSpring.Transactions do
   end
 
   # What a call of a transactional method makes of the caller's state.
-  defp within(%{"propagation" => p}, _outer) when p in ~w(not_supported never), do: [:none]
+  defp within(%{"propagation" => p}, outer) when p in ~w(not_supported never),
+    do: [if(outer == :request, do: outer, else: :none)]
+
   defp within(%{"propagation" => "supports"}, outer), do: [outer]
 
   defp within(%{"propagation" => "requires_new"} = s, _outer),
     do: within(Map.delete(s, "propagation"), :none)
 
-  defp within(%{"read_only" => true}, :none), do: [:reads]
-  defp within(_settings, :none), do: [:writes]
+  defp within(%{"read_only" => true}, outer) when outer in [:none, :request], do: [:reads]
+  defp within(_settings, outer) when outer in [:none, :request], do: [:writes]
   defp within(_settings, outer), do: [outer]
 
   defp spread([], _calls, _settings, found), do: found
@@ -208,7 +243,7 @@ defmodule SdmapSpring.Transactions do
     do: for({_to, call} <- Map.get(calls, id, %{}), do: {call, state})
 
   defp handed({:template, states}, _settings, _state), do: states
-  defp handed(:unknown, _settings, :writes), do: [:writes, :none]
+  defp handed(:unknown, _settings, outer) when outer in [:writes, :request], do: [outer, :none]
   defp handed(:proxy, [_ | _] = settings, state), do: Enum.flat_map(settings, &within(&1, state))
   defp handed(_how, _settings, state), do: [state]
 

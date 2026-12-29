@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `writes` and `calls` links have `persists: possible` where a relational table is
   written in a transaction that only reads, such as `save` in a method with
   `@Transactional(readOnly = true)`.
+- A change of a stored object outside of a transaction is a possible write where the
+  method then calls what begins one that writes, such as `tickets.save(ticket)`:
+  Spring Boot keeps what an HTTP request loaded until its end, unless
+  `spring.jpa.open-in-view` is `false`, and that transaction stores it all.
 - `carries` links for HTTP and messaging: an operation that a controller
   exposes or a declarative client (`@HttpExchange`, Feign) requests carries
   the class of its request body and of its response, a Kafka, RabbitMQ or

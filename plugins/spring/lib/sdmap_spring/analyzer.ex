@@ -838,7 +838,10 @@ defmodule SdmapSpring.Analyzer do
     extra = security.targets ++ aop.transactions
     aspects = Aspects.analyze(java, classes, proxied, called, values, extra)
 
-    transactions = Transactions.new(java, archive.links, aspects.links)
+    requested =
+      if(open_in_view?(java, classes, values), do: requested(served), else: MapSet.new())
+
+    transactions = Transactions.new(java, archive.links, aspects.links, requested)
 
     {unsaved, unsettled} =
       Unsaved.writes(java, classes, archive.links, transactions, archive.elements)
@@ -1317,6 +1320,23 @@ defmodule SdmapSpring.Analyzer do
       Enrichment.new(table.id,
         attributes: %{"spring" => %{"schema_files" => table.attributes["sql"]["schema_files"]}}
       )
+
+  # Whether JPA keeps what it loaded until the end of an HTTP request, as Spring
+  # Boot sets it up for Spring MVC unless the configuration says no.
+  defp open_in_view?(java, classes, values) do
+    WebAspects.boot?(java, classes) and not WebAspects.reactive?(java) and
+      not match?(
+        [%{value: "false", profile: "default"}],
+        ConfigValues.value(values, "spring.jpa.open-in-view")
+      )
+  end
+
+  defp requested(served) do
+    for {_, _, %{mvc?: true, handlers: handlers}} <- served,
+        handler <- handlers,
+        into: MapSet.new(),
+        do: handler.id
+  end
 
   ## Endpoints
 
