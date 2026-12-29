@@ -147,9 +147,30 @@ defmodule SdmapCore.AcrossTest do
 
     assert key == Across.key([{"payments", "b", %{}}, {"orders", "a", %{}}])
     assert :ok = Across.write(path, key, pairs)
-    assert Across.read(path, key) == {:ok, pairs}
+    assert Across.read(path, key) == {:ok, pairs, Across.back(pairs)}
     assert Across.read(path, Across.key([{"orders", "c", %{}}])) == :miss
     assert onward(pairs, "orders", elem(request, 0).id) == [{"payments", true, "id"}]
+  end
+
+  test "back: where each offered contract is met from, with the name it leaves through" do
+    request = contract("orders", "operation", "http", "payments", "POST /pay", "requests")
+    offer = contract("payments", "operation", "http", "payments", "POST /pay", "exposes")
+    pairs = Across.pairs([map("orders", %{}, [request]), map("payments", %{}, [offer])])
+    {offered, _} = offer
+    {requesting, _} = request
+
+    assert Across.back(pairs) == %{
+             {"payments", offered.id} => [
+               %{
+                 map: "orders",
+                 id: requesting.id,
+                 name: requesting.name,
+                 technology: "http",
+                 certain: true,
+                 basis: "id"
+               }
+             ]
+           }
   end
 
   # n applications in a ring: each requests an operation of the next by
@@ -171,7 +192,7 @@ defmodule SdmapCore.AcrossTest do
     end
   end
 
-  test "pairs grow linearly with the contracts of all maps" do
+  test "pairs and back grow linearly with the contracts of all maps" do
     {_, _, contracts} = hd(ring(3))
     request = Enum.find(contracts, &(&1.side == :out and &1.namespace == "m2"))
     assert onward(Across.pairs(ring(3)), "m1", request.id) == [{"m2", true, "service"}]
@@ -180,7 +201,10 @@ defmodule SdmapCore.AcrossTest do
     [small, large] =
       for n <- [200, 400] do
         maps = ring(n)
-        SdmapTest.CallCount.total([Across, SdmapCore.Matches], fn -> Across.pairs(maps) end)
+
+        SdmapTest.CallCount.total([Across, SdmapCore.Matches], fn ->
+          maps |> Across.pairs() |> Across.back()
+        end)
       end
 
     assert large <= 2.5 * small

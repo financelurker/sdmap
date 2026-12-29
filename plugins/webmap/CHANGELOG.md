@@ -54,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Diagrams, lists and the panel mark a table that only SQL in the code names and nothing in the map defines:
   `invoice (known only from SQL)`.
+- The panel of a contract lists where it goes on in the user's other maps
+  and where it comes from there, with links that open those maps at it.
 - Flows go on into the web maps of the user's other maps: a call that leaves
   the map by a contract that another map offers opens that map's activity,
   and from there the next map's. A request that several maps offer is a

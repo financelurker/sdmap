@@ -30,7 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Contracts across maps: how a reader that has the maps of several
   applications continues a flow from the contracts that code of one map
   leaves through to the code of another map, for certain or possibly, and
-  names every map it may continue in. The links are not part of a map.
+  names every map it may continue in, and, read backwards, which
+  contracts of other maps come to a contract that a map offers. The links
+  are not part of a map.
 - `services` in the configuration and in the map: the names under which
   the application is reached, by technology, which stand for the serving
   namespace across maps. `SdmapSpec.Contract.service_technologies/0` names

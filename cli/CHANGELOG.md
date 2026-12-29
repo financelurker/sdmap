@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   have them. A `FROM` that is itself a request or message going to
   another map goes on where it is met. In a map the flow only passes, the
   path ends at `← leaves the map` instead of `← target`.
+- `sdmap query show` and `links` name where a contract meets contracts of
+  the user's other maps: `across out`/`across in` lines and `meets` links,
+  where it goes on and where it comes from. `webmap.across.js` holds the
+  contracts that come from other maps as well (`from`).
 - Queries and diagrams mark a table that only SQL in the code names and nothing in the map defines:
   `invoice (known only from SQL)`.
 - `sdmap query chain`, `impact` and `path` follow a flow into the other

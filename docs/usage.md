@@ -493,10 +493,23 @@ first map listens to. Where several maps have the start or the target,
 sdmap query path "POST /orders/{id}/pay" shipping.done --from-map orders --to-map orders
 ```
 
+`show` and `links` name, of a contract, where it meets contracts of the
+other maps: where a request or message goes on, and where an operation or
+channel is reached from.
+
+```text
+$ sdmap query show "POST /payments/{id}" --map payments
+...
+links in   exposes 1
+across in  ← map orders: «http» POST /payments/{id} 4635a19c1a1b
+```
+
 The web maps of your maps are linked the same way: zooming into a call
 that leaves a map opens the activity that serves it in the other map's
 web map, as deep as you zoom, and the page's title names the way, such as
-`orders › pay() › payments › Api.pay(…)`. Keep the web maps where `sdmap`
+`orders › pay() › payments › Api.pay(…)`. The panel of a contract lists
+where it goes on in other maps and where it comes from, each with a link
+into that map's web map. Keep the web maps where `sdmap`
 writes them, beside each other: each page loads the others from there.
 
 ## Clean up

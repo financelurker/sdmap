@@ -623,14 +623,15 @@ defmodule SdmapCli.Query do
   end
 
   # The questions that follow a flow into other maps.
-  @crossing ["impact", "chain", "path"]
+  @crossing ["impact", "chain", "path", "show", "links"]
 
   @doc """
   The query with what it needs to follow its flow into the other maps of
   the user (`across`): their pairs (`SdmapCli.Across`), their names by
   configuration, where each answers from (`source_of`, as for
   `answer_maps/4`) and how to open one. Unchanged for --config, with
-  `cross: false`, for other commands than `chain`, `impact` and `path`, or
+  `cross: false`, for other commands than `chain`, `impact`, `path`, and
+  `show` and `links`, which name where a contract meets others (`back`), or
   where no map meets another. Maps opened stay open until `crossed/2`.
   """
   @spec crossing(map(), [module()], (String.t(), Path.t() -> map_source())) :: map()
@@ -639,9 +640,10 @@ defmodule SdmapCli.Query do
     with {:ok, targets} <- SdmapCli.Project.all(),
          names = Map.new(targets, fn {name, path} -> {path, name} end),
          true <- Map.has_key?(names, Path.expand(query.config || "")) or query.config == nil,
-         pairs when map_size(pairs) > 0 <- SdmapCli.Across.pairs(plugins) do
+         {pairs, back} when map_size(pairs) > 0 <- SdmapCli.Across.both(plugins) do
       across = %{
         pairs: pairs,
+        back: back,
         names: names,
         paths: Map.new(targets),
         open: &open_map(&1, &2, plugins, source_of)
@@ -1218,6 +1220,24 @@ defmodule SdmapCli.Query do
         "the snapshot changed since, and the new map is not loaded yet (run sdmap build " <>
         "with the name of the map if it is not built) [stale_map]\n"
 
+  # A contract that meets contracts of other maps: `show` names them, and
+  # `links` lists them after its own links, as `meets`, out where the flow
+  # goes on and in where it comes from (`SdmapCore.Across.back/1`).
+  defp respond(%{command: command, across: %{} = across} = q, found)
+       when command in ["show", "links"] do
+    with {:ok, start} <- Query.resolve(found.whole.elements, q.arg),
+         name when name != nil <- across.names[Path.expand(q.config)] do
+      meets = %{
+        out: Map.get(across.pairs, {name, start.id}, []),
+        in: Map.get(across.back, {name, start.id}, [])
+      }
+
+      met(respond(%{q | across: nil}, found), q, meets)
+    else
+      _ -> respond(%{q | across: nil}, found)
+    end
+  end
+
   # A chain that ends at a contract goes on in the maps that meet it: the
   # steps there follow, one level deeper, under a line that names the map.
   defp respond(%{command: "chain", across: %{}} = q, found) do
@@ -1586,7 +1606,24 @@ defmodule SdmapCli.Query do
       "ancestors" => Enum.map(d.ancestors, &summary/1),
       "links" => %{"in" => d.links_in, "out" => d.links_out}
     }
+    |> Map.merge(
+      case d do
+        %{across: m} ->
+          %{
+            "across" => %{
+              "out" => Enum.map(m.out, &meets_json/1),
+              "in" => Enum.map(m.in, &meets_json/1)
+            }
+          }
+
+        _ ->
+          %{}
+      end
+    )
   end
+
+  defp result_json("links", %{meets: m, direction: direction}),
+    do: %{"depth" => 1, "direction" => Atom.to_string(direction), "across" => meets_json(m)}
 
   defp result_json("links", hop) do
     %{
@@ -1753,7 +1790,18 @@ defmodule SdmapCli.Query do
         {k, v} <- Enum.sort(e.attributes),
         do: "attribute\t#{text(k)} = #{text(CanonicalJson.encode!(v))}"
       ) ++
-      ["links out\t" <> counts(d.links_out), "links in\t" <> counts(d.links_in)]
+      ["links out\t" <> counts(d.links_out), "links in\t" <> counts(d.links_in)] ++
+      across_lines(d)
+  end
+
+  defp result_text("links", %{meets: m, direction: direction}) do
+    arrow = if direction == :out, do: "→", else: "←"
+    note = if m.certain, do: [], else: ["(possible)"]
+
+    Enum.join(
+      [1, direction, "meets", "#{arrow} map #{text(m.map)}", meets_name(m), short(m.id) | note],
+      "\t"
+    )
   end
 
   defp result_text("links", hop) do
@@ -2031,4 +2079,44 @@ defmodule SdmapCli.Query do
         else: <<c::utf8>>
     end
   end
+
+  defp met({:ok, [detail], 1}, %{command: "show"}, meets),
+    do: {:ok, [Map.put(detail, :across, meets)], 1}
+
+  defp met({:ok, items, total, note}, %{command: "links"} = q, meets) do
+    extra =
+      for direction <- [:out, :in],
+          q.direction in [direction, :both],
+          m <- meets[direction],
+          do: %{meets: m, direction: direction}
+
+    note = if extra == [], do: note, else: []
+    shown = Enum.take(extra, max(q.limit - length(items), 0))
+    {:ok, items ++ shown, total + length(extra), note}
+  end
+
+  defp met(other, _q, _meets), do: other
+
+  defp meets_json(m) do
+    %{
+      "map" => m.map,
+      "contract" => %{"id" => m.id, "name" => m.name, "technology" => m.technology},
+      "certain" => m.certain,
+      "basis" => m.basis
+    }
+  end
+
+  defp meets_name(m), do: "«#{text(m.technology)}» #{text(m.name)}"
+
+  defp meets_line(arrow, m),
+    do:
+      "#{arrow} map #{text(m.map)}: #{meets_name(m)} #{short(m.id)}" <>
+        if(m.certain, do: "", else: " (possible)")
+
+  defp across_lines(%{across: m}),
+    do:
+      for(o <- m.out, do: "across out\t" <> meets_line("→", o)) ++
+        for(i <- m.in, do: "across in\t" <> meets_line("←", i))
+
+  defp across_lines(_detail), do: []
 end

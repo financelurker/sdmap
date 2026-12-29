@@ -90,7 +90,9 @@ listens to. Their contracts join the maps without a reference: a reader
 that has several maps follows a chain from a contract that code of one map
 leaves through (a realization link with role `out`) to the code of another
 map that the same contract leads into (role `in`), by
-[Following a chain](data-model.md#following-a-chain).
+[Following a chain](data-model.md#following-a-chain). Read backwards, the
+same pairs say of a contract that a map offers which contracts of other
+maps come to it.
 
 ### Names of the application
 

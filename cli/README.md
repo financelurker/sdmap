@@ -263,8 +263,9 @@ maps it was found for.
 The web maps of the user's maps are linked the same way: `run`, `build`
 and `clean` write beside each web map's folder `<folder>.across.js`
 (such as `webmap.across.js` in the map's data folder), with the relative
-paths of the other maps' web maps and, for each contract that leaves a
-map, the code that offers it in the others. The page reads it and zooms
+paths of the other maps' web maps, for each contract that leaves a
+map the code that offers it in the others, and for each contract a map
+offers the contracts of other maps that come to it. The page reads it and zooms
 from a call into the activity of the other map. Where the flows of a map
 go on in no other, and for a map of `--config`, the file is empty; it
 lies beside the folder, not in it, so that each map's outputs stay its
@@ -273,11 +274,16 @@ own.
 - `find TERM`: elements whose key or name contains `TERM`, ignoring case;
   exact matches first, then those that start with it, then the rest.
 - `show ELEMENT`: one element with its attributes, its parents and the
-  number of its links by type.
+  number of its links by type. Of a contract that meets contracts of the
+  user's other maps, `across out` names where it goes on (`→ map
+  payments: «http» POST /payments/{id}`) and `across in` where it comes
+  from (`← map orders: …`), `(possible)` where they only may meet.
 - `links ELEMENT`: the elements reached over links, breadth first, up to
   `--depth` steps (1 to 5, default 1); `--direction out` (default) follows
   links from the element, `in` links to it, `both` either way. `(possible)`
-  marks a link that may run or not (`runs: possible`).
+  marks a link that may run or not (`runs: possible`). A contract that
+  meets contracts of other maps lists them at depth 1 as `meets`, out where
+  it goes on and in where it comes from; `chain` follows them further.
 - `entries`: the HTTP endpoints, scheduled jobs and message channels the
   system offers and the remote endpoints it requests, each with the methods
   that realize it. The public Java API (`java` contracts: public and

@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `SdmapCore.Across.back/1`: for each contract a map offers, the contracts
+  of other maps that meet it; `across.bin` keeps it beside the pairs
+  (format 2, so it is written again).
 - `SdmapCore.Query.Maps.pick/2` takes options `from` and `to`: the maps
   in which the two elements of `path` are looked for.
 - `SdmapCore.Across`: the contracts that meet across maps, from the
