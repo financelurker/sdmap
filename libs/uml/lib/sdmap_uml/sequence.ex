@@ -1447,7 +1447,7 @@ defmodule SdmapUml.Sequence do
   defp text(note), do: %{note: note, round: false, before: [], after: []}
 
   defp said(name, nil), do: name
-  defp said(name, note), do: name <> " · " <> note
+  defp said(name, note), do: Aspects.joined([name, note])
 
   # The calls of the code of an entry, each with what intercepts it.
   defp advice(%{link: %{from: id}} = entry, depth, path, by_id, graph, count) do
@@ -1932,7 +1932,9 @@ defmodule SdmapUml.Sequence do
   end
 
   defp one_frame(frame, over, inner, from_id, ids, by_id) do
-    note = if frame.note, do: ["  Note over #{over}: #{label(frame.note)}"], else: []
+    note =
+      if frame.note, do: ["  Note over #{over}: #{Mermaid.escape_lines(frame.note)}"], else: []
+
     lines = note ++ around([frame], inner, &advice_messages(&1, from_id, ids, by_id))
     if frame.round, do: ["  rect rgba(127, 127, 127, 0.12)" | lines] ++ ["  end"], else: lines
   end

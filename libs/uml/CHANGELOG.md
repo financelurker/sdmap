@@ -82,6 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- What runs at a call beside its flow stands in lines instead of one long text: the
+  event once (`also possible on persist:`), and below it a line for each.
 - `SdmapUml.DataModel.index/3` works out once what a table or class adds to every
   data model that it is in, and takes the resolver that classes are read through.
 - An edge of `SdmapUml.Structure` says which member of its box it starts at

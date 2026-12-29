@@ -1151,6 +1151,29 @@ test.describe("behaviours dispatch", () => {
     expect(errors).toEqual([]);
   });
 
+  test("a text with lines at a step stands in lines, one below the other", async ({ page }) => {
+    const errors = await open(page, "behaviours");
+    const lines = ["also: Transactions", "also possible on persist:", ...Array.from({ length: 14 }, (_, i) => "\u00B7 Listener" + i + ".created")];
+    await page.evaluate((text) => {
+      const flows = SDMAP_UML.flows;
+      SDMAP_UML.flows = function (...args) {
+        Object.values(args[1]).forEach((a) => a.nodes.forEach((n) => { if (n[0] === "action" && n.length === 7) n.push(text); }));
+        return flows.apply(this, args);
+      };
+    }, lines.join("\n"));
+    expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);
+    await zoomToNode(page, box);
+    await zoomToNode(page, box + " > g.activity > rect.act-frame");
+    const drawn = await page.locator(box + " > g.activity > text.act-also").evaluateAll((ts) =>
+      ts.map((t) => ({ text: t.textContent, x: t.getAttribute("x"), y: +t.getAttribute("y") })));
+    const first = drawn.slice(0, lines.length);
+    expect(first.map((l) => l.text)).toEqual(lines);
+    expect(new Set(first.map((l) => l.x)).size).toBe(1);
+    first.slice(1).forEach((l, i) => expect(l.y).toBeGreaterThan(first[i].y));
+    await expectClean(page, "activity with a text in lines");
+    expect(errors).toEqual([]);
+  });
+
   test("marks where the map ends in the activity and says why", async ({ page }) => {
     const errors = await open(page, "behaviours");
     expect(await flyTo(page, await numberOf(page, "ImportController", "component"))).toBe(true);

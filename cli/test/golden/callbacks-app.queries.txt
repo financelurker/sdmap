@@ -116,7 +116,7 @@ sequenceDiagram
   p1->>p3: «callback» mixed#40;order: Order#41; #183; on persist, before or after
   p1->>p2: «callback» number#40;#41; #183; on persist
   p1->>p4: «callback» priced#40;#41; #40;possible#41; #183; on persist
-  Note over p1,p5: also: Transactions #40;implicit#41;, Spring Data auditing #40;on persist#41;, Hibernate Envers #40;on persist#41;
+  Note over p1,p5: also: Transactions #40;implicit#41;<br/>also on persist:<br/>#183; Spring Data auditing<br/>#183; Hibernate Envers
   p1->>p5: save#40;Object#41;: Object
   p1->>p6: «callback» stamp#40;entity: Object#41; #183; on persist
   p1->>p3: «callback» created#40;order: Order#41; #183; on persist

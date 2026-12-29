@@ -328,7 +328,7 @@ defmodule SdmapWebmap.Activity.AspectsTest do
     index = Aspects.index(links, by_id)
     call = Aspects.call(index, c.run.id, c.class.id, c.filter)
     assert brief(call) == {{[:place, {"Service.helper", :after}], nil}, :always}
-    assert {{[:place, {:step, %{kind: "callbacks", on: "on persist"}}], nil}, :always} = call
+    assert {{[:place, {:step, %{kind: "callbacks", on: ["on persist"]}}], nil}, :always} = call
     assert Aspects.call(index, bulk.id, c.class.id, c.filter) == {@nothing, :always}
     assert Aspects.index(Enum.reverse(links), by_id) == index
 

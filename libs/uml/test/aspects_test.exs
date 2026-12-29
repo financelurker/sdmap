@@ -59,6 +59,45 @@ defmodule SdmapUml.AspectsTest do
     assert Aspects.placed([]) == {[], nil}
   end
 
+  # A framework that runs on an event of an access; the map knows no flow of it.
+  defp on(name, event, attributes \\ %{}) do
+    link = link(name, Map.merge(%{"phase" => "before", "framework" => name}, attributes))
+    %{Aspects.entry(link, %{}) | label: name, on: [event], kind: "callbacks"}
+  end
+
+  test "what runs on an event stands below it, a line each, and says once that it is possible" do
+    tx = %{entry("m", %{"phase" => "before"}) | label: "Transactions", flow: false}
+    possible = &Aspects.possible/1
+    late = %{on("Envers", "on persist") | on: ["on persist", "before or after"]}
+
+    {[], text} =
+      Aspects.placed([
+        tx,
+        possible.(on("Auditing", "on persist", %{"order" => 1})),
+        on("Search", "on remove", %{"order" => 2}),
+        possible.(%{late | link: %{late.link | attributes: %{"order" => 3}}})
+      ])
+
+    assert String.split(text, "\n") == [
+             "also: Transactions",
+             "also possible on persist:",
+             "· Auditing",
+             "· Envers (before or after)",
+             "also on remove:",
+             "· Search"
+           ]
+  end
+
+  test "one that runs on an event has one line, also with a break in its settings" do
+    entry = on("Envers", "on persist", %{"tx" => %{"name" => "a\nb"}})
+    assert Aspects.placed([entry]) == {[], "also: Envers (name a b, on persist)"}
+  end
+
+  test "texts are one line, or below each other if one has lines" do
+    assert Aspects.joined(["a", "b"]) == "a · b"
+    assert Aspects.joined(["a:\n· b", "c"]) == "a:\n· b\nc"
+  end
+
   test "what has no order at a place says so, but not one step before it and one after" do
     before = %{"phase" => "before"}
     elsewhere = Map.put(@by_id, "n", %{@by_id["n"] | parent: "d"})

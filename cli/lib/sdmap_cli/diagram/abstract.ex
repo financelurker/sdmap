@@ -246,7 +246,7 @@ defmodule SdmapCli.Diagram.Abstract do
     {if(fresh == [], do: [], else: [note(from, Enum.join(fresh, ", "))]), state}
   end
 
-  defp note(at, text), do: "  Note over #{at}: #{label(text)}"
+  defp note(at, text), do: "  Note over #{at}: #{Mermaid.escape_lines(text)}"
 
   # Each use at each place where its method goes on to it, in the order of
   # the code; one without a place stays behind the use before it.
