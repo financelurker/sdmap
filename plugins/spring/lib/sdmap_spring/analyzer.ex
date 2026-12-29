@@ -371,11 +371,7 @@ defmodule SdmapSpring.Analyzer do
 
   @impl true
   def analyze(input) do
-    limits =
-      Map.merge(
-        Zip.default_limits(),
-        Map.new(input.options, fn {k, v} -> {String.to_existing_atom(k), v} end)
-      )
+    limits = Zip.limits(input.options)
 
     artifacts =
       for e <- input.elements, e.type == "artifact", into: %{}, do: {e.source, e}
@@ -489,7 +485,7 @@ defmodule SdmapSpring.Analyzer do
     with [_ | _] <- locations,
          root when is_binary(root) <- Zip.classpath_root(java.artifact.attributes["layout"]),
          {:ok, bytes} <- read.(java.artifact.source, "artifact"),
-         {:ok, entries, _problems} <- zip_entries(bytes, limits, loc) do
+         {:ok, entries, _problems} <- Zip.open(bytes, limits, loc) do
       War.imported(bytes, entries, loc, locations, root)
     else
       _ -> nil
@@ -516,7 +512,7 @@ defmodule SdmapSpring.Analyzer do
     loc = %{"source" => java.artifact.source, "item" => "artifact"}
 
     with {:ok, bytes} <- read.(java.artifact.source, "artifact"),
-         {:ok, entries, _problems} <- zip_entries(bytes, limits, loc) do
+         {:ok, entries, _problems} <- Zip.open(bytes, limits, loc) do
       archive = %{
         bytes: bytes,
         entries: entries,
@@ -621,7 +617,7 @@ defmodule SdmapSpring.Analyzer do
     loc = %{"source" => source, "item" => "artifact"}
 
     with {:ok, bytes} <- read.(source, "artifact"),
-         {:ok, entries, _problems} <- zip_entries(bytes, limits, loc) do
+         {:ok, entries, _problems} <- Zip.open(bytes, limits, loc) do
       prefix = Zip.classpath_root(java.artifact.attributes["layout"])
 
       archive = %{
@@ -639,16 +635,6 @@ defmodule SdmapSpring.Analyzer do
       build(java, archive)
     else
       {:error, %Diagnostic{} = d} -> %{elements: [], links: [], enrichments: [], diagnostics: [d]}
-    end
-  end
-
-  defp zip_entries(bytes, limits, loc) do
-    case Zip.entries(bytes, limits) do
-      {:ok, entries, problems} ->
-        {:ok, entries, problems}
-
-      {:error, reason} ->
-        {:error, Diagnostic.error(:invalid_jar, "cannot read the JAR: #{reason}", loc)}
     end
   end
 
@@ -1127,27 +1113,8 @@ defmodule SdmapSpring.Analyzer do
   defp file_path(_name, nil), do: nil
 
   defp file_path(name, prefix) do
-    path = String.replace_prefix(name, prefix, "")
-
-    cond do
-      String.starts_with?(name, prefix) and own_file?(path, prefix) -> path
-      prefix == "WEB-INF/classes/" and web_file?(name) -> "/" <> name
-      # AspectJ finds it at the root of the archive too.
-      LoadTime.file?(name) -> name
-      true -> nil
-    end
-  end
-
-  defp web_file?(name) do
-    not String.starts_with?(name, ["WEB-INF/classes/", "WEB-INF/lib/", "META-INF/"]) and
-      not String.ends_with?(name, ".class")
-  end
-
-  defp own_file?(path, prefix) do
-    not String.ends_with?(path, ".class") and
-      not String.starts_with?(path, "META-INF/maven/") and
-      path != "META-INF/MANIFEST.MF" and
-      (prefix != "" or not String.starts_with?(path, ["BOOT-INF/", "WEB-INF/"]))
+    # AspectJ finds its file at the root of the archive too.
+    Zip.file_path(name, prefix) || if(LoadTime.file?(name), do: name)
   end
 
   defp warning(code, message, archive, entry),

@@ -983,7 +983,7 @@ defmodule SdmapSpring.Aspects do
   end
 
   defp tx_settings(@spring_tx, a) do
-    compact(%{
+    Java.settings(%{
       "propagation" => constant(a, "propagation"),
       "isolation" => constant(a, "isolation"),
       "read_only" => a |> Java.values("readOnly") |> List.first(),
@@ -995,7 +995,7 @@ defmodule SdmapSpring.Aspects do
   end
 
   defp tx_settings(_jakarta_or_javax, a) do
-    compact(%{
+    Java.settings(%{
       "propagation" => constant(a, "value"),
       "rollback_for" => classes(a, "rollbackOn"),
       "no_rollback_for" => classes(a, "dontRollbackOn")
@@ -1008,7 +1008,7 @@ defmodule SdmapSpring.Aspects do
         executor = Java.string(a, "value")
         # The task passes the executor before the method runs.
         run = call({:executor, executor}, "before", @last, -1)
-        compact(%{"executor" => executor, runs: [run]})
+        Java.settings(%{"executor" => executor, runs: [run]})
 
       [] ->
         nil
@@ -1075,7 +1075,7 @@ defmodule SdmapSpring.Aspects do
 
   defp cache_operations(java, annotation) do
     for {type, operation} <- @cache_operations, a <- Java.find(java, [annotation], type) do
-      compact(%{
+      Java.settings(%{
         "operation" => [operation],
         "cache" => strings(a, "value") ++ strings(a, "cacheNames") ++ strings(a, "cacheName"),
         "key" => Java.string(a, "key"),
@@ -1156,7 +1156,7 @@ defmodule SdmapSpring.Aspects do
     settings
     |> Map.put_new_lazy("cache", fn -> config.("cacheNames") end)
     |> Map.put(:runs, runs)
-    |> compact()
+    |> Java.settings()
   end
 
   defp cache_config(java, class, name) do
@@ -1181,7 +1181,7 @@ defmodule SdmapSpring.Aspects do
   end
 
   defp retrying(a) do
-    compact(%{
+    Java.settings(%{
       "max_attempts" => integer(a, "maxAttempts"),
       "retry_for" => classes(a, "retryFor") ++ classes(a, "value") ++ classes(a, "include"),
       "no_retry_for" => classes(a, "noRetryFor") ++ classes(a, "exclude"),
@@ -1247,14 +1247,14 @@ defmodule SdmapSpring.Aspects do
         %{"recover" => own}
         |> Map.merge(settings)
         |> Map.update(:runs, [run], &[run | &1])
-        |> compact()
+        |> Java.settings()
     end
   end
 
   defp core_retry(java, annotations) do
     case Java.find(java, annotations, @resilience <> "Retryable") do
       [a | _] ->
-        compact(%{
+        Java.settings(%{
           "max_retries" => integer(a, "maxRetries"),
           "retry_for" => classes(a, "includes") ++ classes(a, "value"),
           "no_retry_for" => classes(a, "excludes"),
@@ -1277,7 +1277,7 @@ defmodule SdmapSpring.Aspects do
 
   defp concurrency_limit(java, annotations) do
     case Java.find(java, annotations, @resilience <> "ConcurrencyLimit") do
-      [a | _] -> compact(%{"limit" => integer(a, "value") || integer(a, "limit")})
+      [a | _] -> Java.settings(%{"limit" => integer(a, "value") || integer(a, "limit")})
       [] -> nil
     end
   end
@@ -1291,8 +1291,11 @@ defmodule SdmapSpring.Aspects do
 
     fn java, annotations ->
       case Java.find(java, annotations, type) do
-        [a | _] -> compact(%{key => Java.string(a, "value") || "", runs: rule_calls(key, a)})
-        [] -> nil
+        [a | _] ->
+          Java.settings(%{key => Java.string(a, "value") || "", runs: rule_calls(key, a)})
+
+        [] ->
+          nil
       end
     end
   end
@@ -1387,7 +1390,7 @@ defmodule SdmapSpring.Aspects do
 
   defp validated(java, annotations) do
     case Java.find(java, annotations, @validated) do
-      [a | _] -> compact(%{"groups" => classes(a, "value")})
+      [a | _] -> Java.settings(%{"groups" => classes(a, "value")})
       [] -> nil
     end
   end
@@ -1400,7 +1403,7 @@ defmodule SdmapSpring.Aspects do
     if constraints != %{} do
       settings
       |> Map.merge(constraints)
-      |> Map.merge(compact(%{runs: checks(java, method, settings["groups"] || [])}))
+      |> Map.merge(Java.settings(%{runs: checks(java, method, settings["groups"] || [])}))
     end
   end
 
@@ -1417,7 +1420,7 @@ defmodule SdmapSpring.Aspects do
     return? =
       Enum.any?(methods, fn m -> Enum.any?(Java.annotations(m), &constraint?(java, &1)) end)
 
-    compact(%{"parameters" => parameters? || nil, "return_value" => return? || nil})
+    Java.settings(%{"parameters" => parameters? || nil, "return_value" => return? || nil})
   end
 
   defp checks(java, method, groups) do
@@ -1482,12 +1485,6 @@ defmodule SdmapSpring.Aspects do
     do: a |> Java.values(name) |> Enum.map(&class_name/1) |> Enum.filter(&is_binary/1)
 
   defp strings(a, name), do: a |> Java.values(name) |> Enum.filter(&is_binary/1)
-
-  defp compact(map) do
-    for {k, v} <- map, v != nil, v != [], into: %{} do
-      {k, if(is_list(v), do: v |> Enum.uniq() |> Enum.sort(), else: v)}
-    end
-  end
 
   ## Spring Data
 

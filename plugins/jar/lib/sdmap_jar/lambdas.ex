@@ -50,6 +50,7 @@ defmodule SdmapJar.Lambdas do
 
   alias SdmapJar.Unread
   alias SdmapJavaArchive.{Conditional, Descriptor, Hierarchy, Holders, Later}
+  alias SdmapJavaFlow.Reaching
 
   @typedoc "The methods of the source, the methods that stand in for each, and the fields."
   @type t :: %{
@@ -209,7 +210,7 @@ defmodule SdmapJar.Lambdas do
   defp within(ctx, nodes) do
     uses =
       for {node, i} <- nodes |> Enum.with_index() |> Enum.reverse(),
-          value <- node |> places() |> values() |> Enum.uniq(),
+          value <- node |> places() |> Reaching.values() |> Enum.uniq(),
           reduce: %{},
           do: (uses -> Map.update(uses, value, [{node, i}], &[{node, i} | &1]))
 
@@ -291,11 +292,6 @@ defmodule SdmapJar.Lambdas do
   defp used?(_node), do: true
 
   defp places(node), do: [node["on"], node["value"], node["from"]]
-
-  defp values(values) when is_list(values), do: Enum.flat_map(values, &values/1)
-  defp values(%{"one_of" => values}), do: values(values)
-  defp values(%{"computed" => values}), do: values(values)
-  defp values(value), do: [value]
 
   defp run?(%{"kind" => "return"}, _i, _value, _ctx, _depth), do: true
 
@@ -569,7 +565,7 @@ defmodule SdmapJar.Lambdas do
          %{control_flow: %{"nodes" => nodes, "truncated" => false}} <- ctx.methods[target],
          [%{"node" => i} = value] <- for(%{"kind" => "return"} = n <- nodes, do: n["value"]) do
       Later.open?(Enum.at(nodes, i)) and
-        Enum.all?(nodes, &(&1["kind"] == "return" or value not in values(places(&1))))
+        Enum.all?(nodes, &(&1["kind"] == "return" or value not in Reaching.values(places(&1))))
     else
       _ -> false
     end

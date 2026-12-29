@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Flux` do.
 - `SdmapJavaArchive.Outside` says whether nothing is known about what a call of a
   library does outside the program.
+- `SdmapJavaArchive.Zip.file_path/2` tells which entries are files of the application,
+  `limits/1` reads the limits from the options of an analyzer, and `open/3` lists the
+  entries or gives a diagnostic.
 - `SdmapJavaArchive.Zip.classpath_root/1`: where the classes and resources of an
   application start in an archive, by its layout. Eight plugins had a copy each.
 - `SdmapJavaArchive.Exceptions.lineage/2` gives a class and its super classes, also

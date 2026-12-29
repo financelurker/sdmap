@@ -393,4 +393,12 @@ defmodule SdmapSpring.Java do
         uniq: true,
         do: text
   end
+
+  @doc "The settings of an aspect that are given, with their lists sorted and without doubles."
+  @spec settings(map()) :: map()
+  def settings(map) do
+    for {k, v} <- map, v != nil, v != [], into: %{} do
+      {k, if(is_list(v), do: v |> Enum.uniq() |> Enum.sort(), else: v)}
+    end
+  end
 end

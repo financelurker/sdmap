@@ -53,7 +53,8 @@ CLI bundles plugins and libraries. Siblings are declared with
   language already has the same one (the same question and the same steps,
   not the same lines), move it to a library that both may depend on, in a
   pull request of its own with byte-identical output, and pass in what
-  differs. If the steps differ, keep them apart and say why.
+  differs. If the steps differ, keep them apart and say why. ExDNA fails the
+  build when a new copy appears (see `tools/README.md`).
 - Which of many patterns meet which of many addresses (paths, topics,
   routing keys) is asked of `SdmapSpec.PatternPairs`, not by comparing each
   with each. A new technology with patterns only says how its addresses are

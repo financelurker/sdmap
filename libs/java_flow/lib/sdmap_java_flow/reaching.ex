@@ -236,11 +236,12 @@ defmodule SdmapJavaFlow.Reaching do
   defp lambda?(graph, %{"node" => i}), do: match?(%{"lambda" => true}, graph.nodes[i])
   defp lambda?(_graph, _value), do: false
 
-  # A value with those that it may be or is made of.
-  defp values(values) when is_list(values), do: Enum.flat_map(values, &values/1)
-  defp values(%{"one_of" => values}), do: values(values)
-  defp values(%{"computed" => values}), do: values(values)
-  defp values(value), do: [value]
+  @doc "A value of a node, or several, as those that it may be or is made of."
+  @spec values(term()) :: [term()]
+  def values(values) when is_list(values), do: Enum.flat_map(values, &values/1)
+  def values(%{"one_of" => values}), do: values(values)
+  def values(%{"computed" => values}), do: values(values)
+  def values(value), do: [value]
 
   defp strongest({outcomes, known}),
     do: {Enum.find([:always, :possible], :never, &(&1 in outcomes)), known}

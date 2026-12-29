@@ -71,19 +71,9 @@ defmodule SdmapJar.Connector do
     loc = %{"item" => "artifact"}
 
     with {:ok, bytes} <- read_item.("artifact"),
-         {:ok, entries, _problems} <- entries(bytes, loc) do
+         {:ok, entries, _problems} <- Zip.open(bytes, Zip.default_limits(), loc) do
       by_name = Map.new(entries, &{&1.name, &1})
       {:ok, &read_entry(bytes, by_name, &1, loc)}
-    end
-  end
-
-  defp entries(bytes, loc) do
-    case Zip.entries(bytes) do
-      {:ok, entries, problems} ->
-        {:ok, entries, problems}
-
-      {:error, reason} ->
-        {:error, Diagnostic.error(:invalid_jar, "cannot read the JAR: #{reason}", loc)}
     end
   end
 

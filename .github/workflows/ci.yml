@@ -90,6 +90,9 @@ jobs:
       - name: Lists that grow at their end
         working-directory: tools
         run: mix sdmap.check.appends
+      - name: Copied code
+        working-directory: tools
+        run: mix ex_dna ../{spec,sdk,core,cli,tools}/lib ../libs/*/lib ../plugins/*/lib --max-clones 19
       - name: Dependency licenses
         working-directory: tools
         run: mix sdmap.check.licenses

@@ -43,6 +43,8 @@ defmodule SdmapJavaArchive.Zip do
   @local_sig 0x04034B50
   @one_mib 1_048_576
 
+  alias SdmapSdk.Diagnostic
+
   @default_limits %{
     max_entries: 100_000,
     max_entry_size: 64 * @one_mib,
@@ -76,6 +78,17 @@ defmodule SdmapJavaArchive.Zip do
   def default_limits, do: @default_limits
 
   @doc """
+  The limits that an analyzer's `options` set, by their names, and the
+  default ones for the others.
+
+      iex> SdmapJavaArchive.Zip.limits(%{"max_ratio" => 5, "locations" => []}).max_ratio
+      5
+  """
+  @spec limits(%{String.t() => term()}) :: limits()
+  def limits(options),
+    do: Map.new(@default_limits, fn {k, v} -> {k, Map.get(options, Atom.to_string(k), v)} end)
+
+  @doc """
   Lists the file entries of an archive, sorted by name, without directory
   entries, and the problems of skipped entries.
   """
@@ -91,6 +104,14 @@ defmodule SdmapJavaArchive.Zip do
         {:ok, entries, problems}
       end
     end
+  end
+
+  @doc "`entries/2` with a diagnostic at `location` if the archive cannot be read."
+  @spec open(binary(), limits(), map()) ::
+          {:ok, [entry()], [problem()]} | {:error, Diagnostic.t()}
+  def open(archive, limits, location) do
+    with {:error, reason} <- entries(archive, limits),
+         do: {:error, Diagnostic.error(:invalid_jar, "cannot read the JAR: #{reason}", location)}
   end
 
   @doc """
@@ -109,6 +130,47 @@ defmodule SdmapJavaArchive.Zip do
   def classpath_root("war"), do: "WEB-INF/classes/"
   def classpath_root("ear"), do: nil
   def classpath_root(_layout), do: ""
+
+  @doc """
+  The path of an entry `name` as a file of the application, given the
+  prefix of the classpath root (`classpath_root/1`), or `nil` if it is none
+  of the application's own files: below the prefix, without class files,
+  Maven metadata and the manifest; in a WAR also `/` and the path of what
+  lies outside `WEB-INF/classes/`, `WEB-INF/lib/` and `META-INF/`.
+
+      iex> SdmapJavaArchive.Zip.file_path("BOOT-INF/classes/templates/a.html", "BOOT-INF/classes/")
+      "templates/a.html"
+      iex> SdmapJavaArchive.Zip.file_path("BOOT-INF/classes/io/A.class", "BOOT-INF/classes/")
+      nil
+      iex> SdmapJavaArchive.Zip.file_path("static/index.html", "WEB-INF/classes/")
+      "/static/index.html"
+      iex> SdmapJavaArchive.Zip.file_path("WEB-INF/lib/a.jar", "WEB-INF/classes/")
+      nil
+      iex> SdmapJavaArchive.Zip.file_path("META-INF/MANIFEST.MF", "")
+      nil
+  """
+  @spec file_path(String.t(), String.t()) :: String.t() | nil
+  def file_path(name, prefix) do
+    path = String.replace_prefix(name, prefix, "")
+
+    cond do
+      String.starts_with?(name, prefix) and own_file?(path, prefix) -> path
+      prefix == "WEB-INF/classes/" and web_file?(name) -> "/" <> name
+      true -> nil
+    end
+  end
+
+  defp web_file?(name) do
+    not String.starts_with?(name, ["WEB-INF/classes/", "WEB-INF/lib/", "META-INF/"]) and
+      not String.ends_with?(name, ".class")
+  end
+
+  defp own_file?(path, prefix) do
+    not String.ends_with?(path, ".class") and
+      not String.starts_with?(path, "META-INF/maven/") and
+      path != "META-INF/MANIFEST.MF" and
+      (prefix != "" or not String.starts_with?(path, ["BOOT-INF/", "WEB-INF/"]))
+  end
 
   @doc "Reads the uncompressed content of an entry and checks its CRC-32."
   @spec read(binary(), entry()) :: {:ok, binary()} | {:error, atom()}

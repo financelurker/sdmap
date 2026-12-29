@@ -190,13 +190,7 @@ defmodule SdmapJar.Analyzer do
   """
   @spec analyze(SdmapSdk.Analyzer.Input.t(), keyword()) :: {:ok, Contribution.t()}
   def analyze(input, opts) do
-    limits =
-      Map.merge(
-        Zip.default_limits(),
-        Map.new(Map.take(input.options, @limit_keys), fn {k, v} ->
-          {String.to_existing_atom(k), v}
-        end)
-      )
+    limits = Zip.limits(input.options)
 
     sources = Enum.filter(input.sources, &(&1.type == "jar"))
 
@@ -316,7 +310,7 @@ defmodule SdmapJar.Analyzer do
 
     with {:ok, item} <- fetch_item(source),
          {:ok, bytes} <- read.(source.id, "artifact"),
-         {:ok, entries, problems} <- zip_entries(bytes, limits, loc) do
+         {:ok, entries, problems} <- Zip.open(bytes, limits, loc) do
       jar = %{
         source: source,
         item: item,
@@ -344,16 +338,6 @@ defmodule SdmapJar.Analyzer do
 
       item ->
         {:ok, item}
-    end
-  end
-
-  defp zip_entries(bytes, limits, loc) do
-    case Zip.entries(bytes, limits) do
-      {:ok, entries, problems} ->
-        {:ok, entries, problems}
-
-      {:error, reason} ->
-        {:error, Diagnostic.error(:invalid_jar, "cannot read the JAR: #{reason}", loc)}
     end
   end
 

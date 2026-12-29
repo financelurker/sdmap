@@ -850,7 +850,7 @@ defmodule SdmapSpring.SecurityRules do
       "method" => rule_method(rule.matcher, written),
       "chain" => chain.name
     })
-    |> compact()
+    |> Java.settings()
   end
 
   defp ignored_candidate(ignored, address, meeting) do
@@ -873,7 +873,7 @@ defmodule SdmapSpring.SecurityRules do
       rule.settings
       |> Map.merge(%{"method" => method, "chain" => chain.name})
       |> Map.put("default", chain.default? || nil)
-      |> compact()
+      |> Java.settings()
 
     # In Spring's order: not sorted.
     settings =
@@ -895,12 +895,6 @@ defmodule SdmapSpring.SecurityRules do
 
   defp rule_method({:patterns, _patterns, methods}, written), do: methods[written]
   defp rule_method(_matcher, _written), do: nil
-
-  defp compact(map) do
-    for {k, v} <- map, v != nil, v != [], into: %{} do
-      {k, if(is_list(v), do: v |> Enum.uniq() |> Enum.sort(), else: v)}
-    end
-  end
 
   defp warnings(class, method, state) do
     computed =

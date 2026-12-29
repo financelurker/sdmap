@@ -720,9 +720,13 @@ defmodule SdmapJavaArchive.Addresses do
     end
   end
 
-  # `makeConcatWithConstants`: \u0001 takes the next argument, \u0002 the
-  # next constant, other characters are text.
-  defp concat_recipe(recipe, constants, args) do
+  @doc """
+  The value that `makeConcatWithConstants` makes of the values `args`:
+  in its recipe, `\\u0001` takes the next argument, `\\u0002` the next
+  constant, other characters are text.
+  """
+  @spec concat_recipe(String.t(), [term()], [value()]) :: value()
+  def concat_recipe(recipe, constants, args) do
     {parts, _, _} =
       recipe
       |> String.codepoints()

@@ -16,10 +16,8 @@ sdk/lib/sdmap_sdk/ui.ex warnings 2
 cli/lib/sdmap_cli/diagram.ex queue 1
 cli/lib/sdmap_cli/help.ex current 1
 cli/lib/sdmap_cli/help.ex prev 1
-core/lib/sdmap_core/query.ex acc 1
 core/lib/sdmap_core/query/impact.ex inner 2
 core/lib/sdmap_core/query/information.ex acc 1
-core/lib/sdmap_core/query/scan.ex acc 1
 libs/beam/lib/sdmap_beam/term_text.ex chars 1
 libs/beam/lib/sdmap_beam/words.ex words 1
 libs/cypher/lib/sdmap_cypher/model.ex path 1
