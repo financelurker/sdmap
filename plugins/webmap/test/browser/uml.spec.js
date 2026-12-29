@@ -611,6 +611,24 @@ async function zoomToNode(page, selector) {
 
 const texts = (page, selector) => page.locator(selector).allTextContents();
 
+// What the ref frames of checkout() drew, the page's errors and the state of
+// the web map, as the message of a check of their names.
+async function refsDrawn(page, errors) {
+  const frames = await page.evaluate(() => {
+    const g = [...document.querySelectorAll("#uml g.behaviour")]
+      .find((b) => [...b.children].some((c) => c.matches("text.behaviour") && c.textContent === "checkout()"));
+    if (!g) return "no box";
+    return [...g.querySelectorAll("rect.flow-ref")].map((r) => {
+      const texts = [];
+      for (let e = r.nextElementSibling; e && !(e.tagName === "rect" && e.classList.contains("flow-ref")); e = e.nextElementSibling) {
+        if (e.tagName === "text") texts.push([e.getAttribute("class"), e.textContent, e.__text, e.__attrs && e.__attrs["class"], e.__gen]);
+      }
+      return texts;
+    });
+  });
+  return JSON.stringify({ frames, errors, stats: await page.evaluate(() => SDMAP_UML.stats()) });
+}
+
 // Zooms to the first node matching `node`, then further into the middle
 // of the screen until `selector` matches (at most `times` doublings).
 async function zoomUntil(page, node, selector, times) {
@@ -3195,7 +3213,11 @@ test.describe("across-shop", () => {
     expect(await said("text.flow-alt-text")).toContain("par each of, order not fixed [map across-ship]");
     expect(await said("text.flow-alt-guard")).toContain("[map across-stock-a] | [map across-stock-b]");
     const refs = await said("text.flow-ref-text");
-    for (const r of ["across-stock-a: StockApi.handle()", "across-stock-b: StoreApi.handle()", "across-ship: Dispatch.handle()"]) expect(refs).toContain(r);
+    // Firefox in CI twice showed "ref" as the name of a frame, which no run
+    // here repeats: should it fail, the message says what each frame drew.
+    const names = ["across-stock-a: StockApi.handle()", "across-stock-b: StoreApi.handle()", "across-ship: Dispatch.handle()"];
+    const drawn = names.every((r) => refs.includes(r)) ? "" : await refsDrawn(page, errors);
+    for (const r of names) expect(refs, drawn).toContain(r);
     expect(await said("text.flow-head-text")).toContain("map across-stock-a");
     await shot(page, "across-shop", "sequence");
     await expectClean(page, "sequence across maps");
