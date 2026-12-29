@@ -28,7 +28,7 @@ defmodule SdmapMapReferences.Connector do
 
   @behaviour SdmapSdk.Connector
 
-  alias SdmapSdk.{Diagnostic, Item}
+  alias SdmapSdk.{Connector, Diagnostic, Item}
 
   @includes ["reference", "bundle"]
 
@@ -143,16 +143,9 @@ defmodule SdmapMapReferences.Connector do
   end
 
   defp digest(file, loc) do
-    hash =
-      file
-      |> File.stream!(65_536)
-      |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
-      |> :crypto.hash_final()
-
-    {:ok, Base.encode16(hash, case: :lower)}
-  rescue
-    e in File.Error ->
+    with {:error, reason} <- Connector.digest(file) do
       {:error,
-       Diagnostic.error(:unreadable, "cannot read the map: #{:file.format_error(e.reason)}", loc)}
+       Diagnostic.error(:unreadable, "cannot read the map: #{:file.format_error(reason)}", loc)}
+    end
   end
 end

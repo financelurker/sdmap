@@ -42,6 +42,27 @@ defmodule SdmapHtml.Tree do
     end)
   end
 
+  @doc "The id of the parent of each node of the document by the node's id; `nil` at the top."
+  @spec parents(Document.t()) :: %{non_neg_integer() => non_neg_integer() | nil}
+  def parents(%Document{children: children}), do: parents(children, nil, %{})
+
+  defp parents(nodes, parent, acc) do
+    Enum.reduce(nodes, acc, fn
+      %Element{id: id, children: children}, acc -> parents(children, id, Map.put(acc, id, parent))
+      node, acc -> Map.put(acc, node.id, parent)
+    end)
+  end
+
+  @doc "The ids of the ancestors of the node `id` in what `parents/1` gives, nearest first."
+  @spec ancestors(non_neg_integer(), %{non_neg_integer() => non_neg_integer() | nil}) ::
+          [non_neg_integer()]
+  def ancestors(id, parents) do
+    case parents[id] do
+      nil -> []
+      parent -> [parent | ancestors(parent, parents)]
+    end
+  end
+
   @doc "The elements of the document named `name` (lower case), in document order."
   @spec elements(Document.t(), String.t()) :: [Element.t()]
   def elements(document, name),

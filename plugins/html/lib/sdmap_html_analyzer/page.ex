@@ -147,7 +147,7 @@ defmodule SdmapHtmlAnalyzer.Page do
   def build(%__MODULE__{} = page) do
     nodes = Tree.nodes(page.tree)
     index = Map.new(nodes, &{&1.id, &1})
-    parents = parents(page.tree.children, nil, %{})
+    parents = Tree.parents(page.tree)
     dialect = dialect_info(page.results)
     ctx = %{page: page, index: index, parents: parents, dialect: dialect}
     recognized = recognize(nodes, ctx)
@@ -212,25 +212,10 @@ defmodule SdmapHtmlAnalyzer.Page do
 
   ## Tree
 
-  defp parents(nodes, parent, acc) do
-    Enum.reduce(nodes, acc, fn
-      %Element{id: id, children: children}, acc -> parents(children, id, Map.put(acc, id, parent))
-      node, acc -> Map.put(acc, node.id, parent)
-    end)
-  end
-
-  # The ancestors of a node, nearest first.
-  defp ancestors(id, parents) do
-    case parents[id] do
-      nil -> []
-      parent -> [parent | ancestors(parent, parents)]
-    end
-  end
-
   # The nearest recognized element at or above `id` that passes `filter`,
   # or `:screen`.
   defp holder(id, ctx, filter) do
-    Enum.find([id | ancestors(id, ctx.parents)], :screen, fn i ->
+    Enum.find([id | Tree.ancestors(id, ctx.parents)], :screen, fn i ->
       case ctx.recognized[i] do
         nil -> false
         {type, _kind} -> filter.(type)
@@ -248,7 +233,7 @@ defmodule SdmapHtmlAnalyzer.Page do
 
   # The nearest area above (not at) a node.
   defp container(id, ctx) do
-    case ancestors(id, ctx.parents) do
+    case Tree.ancestors(id, ctx.parents) do
       [] -> :screen
       [parent | _] -> area_holder(parent, ctx)
     end
@@ -375,7 +360,11 @@ defmodule SdmapHtmlAnalyzer.Page do
 
   # Whether a node is outside every fragment of a fragment document.
   defp outside?(id, %{dialect: %{fragment_document: true}} = ctx),
-    do: not Enum.any?([id | ancestors(id, ctx.parents)], &is_map_key(ctx.dialect.fragments, &1))
+    do:
+      not Enum.any?(
+        [id | Tree.ancestors(id, ctx.parents)],
+        &is_map_key(ctx.dialect.fragments, &1)
+      )
 
   defp outside?(_id, _ctx), do: false
 
@@ -685,7 +674,7 @@ defmodule SdmapHtmlAnalyzer.Page do
         end)
 
     by_for ||
-      Enum.find_value(ancestors(el.id, ctx.parents), fn a ->
+      Enum.find_value(Tree.ancestors(el.id, ctx.parents), fn a ->
         case ctx.index[a] do
           %Element{name: "label"} = l -> normalize(text_without(l, el.id))
           _ -> nil
@@ -968,7 +957,7 @@ defmodule SdmapHtmlAnalyzer.Page do
   end
 
   defp form_of(el, ctx) do
-    Enum.find_value(ancestors(el.id, ctx.parents), fn a ->
+    Enum.find_value(Tree.ancestors(el.id, ctx.parents), fn a ->
       case ctx.index[a] do
         %Element{name: "form", namespace: :html} = f -> f
         _ -> nil

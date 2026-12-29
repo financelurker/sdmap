@@ -21,7 +21,7 @@ defmodule SdmapJar.Connector do
   @behaviour SdmapSdk.Connector
 
   alias SdmapJavaArchive.Zip
-  alias SdmapSdk.{Diagnostic, Item}
+  alias SdmapSdk.{Connector, Diagnostic, Item, Options}
 
   @impl true
   def type, do: "jar"
@@ -30,28 +30,7 @@ defmodule SdmapJar.Connector do
   def sdk_version, do: "0.1.0"
 
   @impl true
-  def validate_options(options) do
-    errors =
-      case Map.fetch(options, "path") do
-        {:ok, path} when is_binary(path) and path != "" ->
-          if Path.type(path) == :relative and ".." not in Path.split(path),
-            do: [],
-            else: [{"/path", "must be a relative path without .. segments"}]
-
-        {:ok, _} ->
-          [{"/path", "must be a non-empty string"}]
-
-        :error ->
-          [{"", "is missing the member path"}]
-      end
-
-    unknown =
-      for key <- Enum.sort(Map.keys(options)),
-          key != "path",
-          do: {"/" <> key, "is not an option of the jar connector"}
-
-    if errors ++ unknown == [], do: :ok, else: {:error, errors ++ unknown}
-  end
+  def validate_options(options), do: Options.check_path(options, "jar connector")
 
   @impl true
   def acquire(source) do
@@ -60,7 +39,7 @@ defmodule SdmapJar.Connector do
     loc = %{"source" => source.id, "path" => path}
 
     with {:ok, %File.Stat{type: :regular}} <- File.stat(file),
-         {:ok, digest} <- digest(file) do
+         {:ok, digest} <- Connector.digest(file) do
       revision = "sha256:" <> digest
 
       if source.mode == :pinned and source.revision != revision do
@@ -125,17 +104,5 @@ defmodule SdmapJar.Connector do
            Map.put(loc, "entry", name)
          )}
     end
-  end
-
-  defp digest(file) do
-    hash =
-      file
-      |> File.stream!(65_536)
-      |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
-      |> :crypto.hash_final()
-
-    {:ok, Base.encode16(hash, case: :lower)}
-  rescue
-    e in File.Error -> {:error, e.reason}
   end
 end

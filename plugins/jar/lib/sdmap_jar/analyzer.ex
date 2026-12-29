@@ -121,7 +121,7 @@ defmodule SdmapJar.Analyzer do
   alias SdmapJavaArchive.{Chains, ClassFile, Concurrent, Constants, Creation, Descriptor}
   alias SdmapJavaArchive.{Endings, Fields, Hierarchy, Implied, Objects, Properties}
   alias SdmapJavaArchive.{Reflection, Switches, Weaving, Zip}
-  alias SdmapSdk.{Analyzer.Contribution, ClassName, Diagnostic, Element, Link, Parallel}
+  alias SdmapSdk.{Analyzer.Contribution, ClassName, Diagnostic, Element, Link, Options, Parallel}
   alias SdmapSpec.Contract
 
   @limit_keys ~w(max_entries max_entry_size max_total_size max_ratio)
@@ -162,14 +162,7 @@ defmodule SdmapJar.Analyzer do
   def applies?(input), do: Enum.any?(input.sources, &(&1.type == "jar"))
 
   @impl true
-  def validate_options(options) do
-    errors =
-      for {key, value} <- Enum.sort(options),
-          error <- option_error(key, value),
-          do: error
-
-    if errors == [], do: :ok, else: {:error, errors}
-  end
+  def validate_options(options), do: Options.check(options, &option_error/2)
 
   defp option_error(key, value) when key in @limit_keys do
     if is_integer(value) and value > 0, do: [], else: [{"/" <> key, "must be a positive integer"}]

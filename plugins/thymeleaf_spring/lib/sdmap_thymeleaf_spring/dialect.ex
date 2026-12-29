@@ -108,7 +108,7 @@ defmodule SdmapThymeleafSpring.Dialect do
       model: Facts.model(facts, handlers),
       elements: elements,
       by_id: Map.new(elements, &{&1.id, &1}),
-      parents: parents(document.tree.children, nil, %{}),
+      parents: Tree.parents(document.tree),
       attributes: Map.new(elements, &{&1.id, own(&1)})
     }
 
@@ -127,20 +127,6 @@ defmodule SdmapThymeleafSpring.Dialect do
   end
 
   ## Tree
-
-  defp parents(nodes, parent, acc) do
-    Enum.reduce(nodes, acc, fn
-      %Element{id: id, children: children}, acc -> parents(children, id, Map.put(acc, id, parent))
-      node, acc -> Map.put(acc, node.id, parent)
-    end)
-  end
-
-  defp ancestors(id, parents) do
-    case parents[id] do
-      nil -> []
-      parent -> [parent | ancestors(parent, parents)]
-    end
-  end
 
   defp descendants(%Element{children: children}),
     do: Enum.flat_map(children, &[&1 | descendants(&1)])
@@ -337,7 +323,7 @@ defmodule SdmapThymeleafSpring.Dialect do
   # at node `id` names: `${a.b}` from a `th:each` variable `a` around the
   # node or the model attribute `a`; `*{b}` from the nearest `th:object`.
   defp base({:selection, parts}, id, ctx) do
-    case Enum.find_value([id | ancestors(id, ctx.parents)], &ctx.objects[&1]) do
+    case Enum.find_value([id | Tree.ancestors(id, ctx.parents)], &ctx.objects[&1]) do
       nil -> nil
       object -> %{class: object.class, prefix: object.prefix ++ parts}
     end
@@ -346,7 +332,7 @@ defmodule SdmapThymeleafSpring.Dialect do
   defp base({:variable, [root | rest]}, id, ctx) do
     # The variable of a `th:each` holds on its own node, too.
     variable =
-      Enum.find_value([id | ancestors(id, ctx.parents)], fn a ->
+      Enum.find_value([id | Tree.ancestors(id, ctx.parents)], fn a ->
         case ctx.variables[a] do
           {^root, base} -> {:variable, base}
           _ -> nil

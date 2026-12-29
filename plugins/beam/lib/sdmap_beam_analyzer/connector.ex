@@ -41,7 +41,7 @@ defmodule SdmapBeamAnalyzer.Connector do
   @behaviour SdmapSdk.Connector
 
   alias SdmapBeamAnalyzer.Otp
-  alias SdmapSdk.{Acquisition, Diagnostic, Item}
+  alias SdmapSdk.{Acquisition, Connector, Diagnostic, Item, Options}
 
   @max_files 10_000
   @max_file_size 64 * 1024 * 1024
@@ -54,28 +54,7 @@ defmodule SdmapBeamAnalyzer.Connector do
   def sdk_version, do: "0.1.0"
 
   @impl true
-  def validate_options(options) do
-    errors =
-      case Map.fetch(options, "path") do
-        {:ok, path} when is_binary(path) and path != "" ->
-          if Path.type(path) == :relative and ".." not in Path.split(path),
-            do: [],
-            else: [{"/path", "must be a relative path without .. segments"}]
-
-        {:ok, _} ->
-          [{"/path", "must be a non-empty string"}]
-
-        :error ->
-          [{"", "is missing the member path"}]
-      end
-
-    unknown =
-      for key <- Enum.sort(Map.keys(options)),
-          key != "path",
-          do: {"/" <> key, "is not an option of the otp_release connector"}
-
-    if errors ++ unknown == [], do: :ok, else: {:error, errors ++ unknown}
-  end
+  def validate_options(options), do: Options.check_path(options, "otp_release connector")
 
   @doc """
   A release that `mix release` or `rebar3 release` built in the folder,
@@ -337,7 +316,7 @@ defmodule SdmapBeamAnalyzer.Connector do
   end
 
   defp item(root, path, key) do
-    with {:ok, digest} <- digest(Path.join(root, key)) do
+    with {:ok, digest} <- Connector.digest(Path.join(root, key)) do
       {:ok,
        %Item{
          key: key,
@@ -375,17 +354,5 @@ defmodule SdmapBeamAnalyzer.Connector do
           do: [String.trim_leading(item.revision, "sha256:"), " ", item.key, "\n"]
 
     "sha256:" <> SdmapSpec.Id.digest(lines)
-  end
-
-  defp digest(file) do
-    hash =
-      file
-      |> File.stream!(65_536)
-      |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
-      |> :crypto.hash_final()
-
-    {:ok, Base.encode16(hash, case: :lower)}
-  rescue
-    e in File.Error -> {:error, e.reason}
   end
 end

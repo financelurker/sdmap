@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SdmapHtml.Tree.parents/1` and `ancestors/2` tell what a node is in.
 - `SdmapHtml.Element` has an `origin`: the path of the file an element was
   copied in from by a template engine's expansion, and
   `SdmapHtml.Tree.renumber/1` gives the node ids again in document order

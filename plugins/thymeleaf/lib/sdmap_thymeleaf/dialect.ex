@@ -54,6 +54,7 @@ defmodule SdmapThymeleaf.Dialect do
 
   alias SdmapHtml.{Element, Tree}
   alias SdmapSdk.Dialect.{Address, Binding, Fragment, Include, Mark, Result, UiDiagnostic}
+  alias SdmapSdk.Options
   alias SdmapSpec.Contract
   alias SdmapThymeleaf.{Expand, Expressions, Messages}
 
@@ -149,14 +150,7 @@ defmodule SdmapThymeleaf.Dialect do
       Expand.expand(document, %{context | options: Map.merge(@defaults, context.options || %{})})
 
   @impl true
-  def validate_options(options) do
-    errors =
-      for {key, value} <- Enum.sort(options),
-          error <- option_error(key, value),
-          do: error
-
-    if errors == [], do: :ok, else: {:error, errors}
-  end
+  def validate_options(options), do: Options.check(options, &option_error/2)
 
   defp option_error(key, value) when key in ["prefix", "suffix"] do
     if is_binary(value) and not String.contains?(value, ["..", "\\"]),
@@ -189,7 +183,7 @@ defmodule SdmapThymeleaf.Dialect do
       options: options,
       elements: elements,
       by_id: Map.new(elements, &{&1.id, &1}),
-      parents: parents(document.tree.children, nil, %{}),
+      parents: Tree.parents(document.tree),
       attributes: Map.new(elements, &{&1.id, own(&1)}),
       keys: template_keys(context, document.source)
     }
@@ -213,20 +207,6 @@ defmodule SdmapThymeleaf.Dialect do
   end
 
   ## Tree
-
-  defp parents(nodes, parent, acc) do
-    Enum.reduce(nodes, acc, fn
-      %Element{id: id, children: children}, acc -> parents(children, id, Map.put(acc, id, parent))
-      node, acc -> Map.put(acc, node.id, parent)
-    end)
-  end
-
-  defp ancestors(id, parents) do
-    case parents[id] do
-      nil -> []
-      parent -> [parent | ancestors(parent, parents)]
-    end
-  end
 
   # The Thymeleaf attributes of an element: `%{name => attribute}`, the
   # name without its prefix, in lower case; `th:x` wins over `data-th-x`.
@@ -265,7 +245,10 @@ defmodule SdmapThymeleaf.Dialect do
   # what a condition there applies to wherever the fragment is shown.
   defp scope(id, ctx) do
     {inside, rest} =
-      Enum.split_while([id | ancestors(id, ctx.parents)], &(not is_map_key(ctx.fragments, &1)))
+      Enum.split_while(
+        [id | Tree.ancestors(id, ctx.parents)],
+        &(not is_map_key(ctx.fragments, &1))
+      )
 
     inside ++ Enum.take(rest, 1)
   end
@@ -289,7 +272,7 @@ defmodule SdmapThymeleaf.Dialect do
     Map.new(ctx.elements, fn el ->
       {el.id,
        for(
-         i <- [el.id | ancestors(el.id, ctx.parents)],
+         i <- [el.id | Tree.ancestors(el.id, ctx.parents)],
          f = ctx.fragments[i],
          f != nil,
          p <- f.params,
@@ -304,7 +287,7 @@ defmodule SdmapThymeleaf.Dialect do
   defp fragment_document?(ctx) do
     holders =
       for id <- Map.keys(ctx.fragments),
-          a <- ancestors(id, ctx.parents),
+          a <- Tree.ancestors(id, ctx.parents),
           into: MapSet.new(),
           do: a
 
@@ -317,7 +300,10 @@ defmodule SdmapThymeleaf.Dialect do
         |> descendants()
         |> Enum.all?(fn el ->
           MapSet.member?(holders, el.id) or
-            Enum.any?([el.id | ancestors(el.id, ctx.parents)], &is_map_key(ctx.fragments, &1))
+            Enum.any?(
+              [el.id | Tree.ancestors(el.id, ctx.parents)],
+              &is_map_key(ctx.fragments, &1)
+            )
         end)
     end
   end
@@ -403,7 +389,7 @@ defmodule SdmapThymeleaf.Dialect do
 
   defp requests(%Element{name: name} = el, ctx) when name in ["button", "input"] do
     if has?(ctx, el.id, "formaction") do
-      form = Enum.find_value(ancestors(el.id, ctx.parents), &form(ctx.by_id[&1]))
+      form = Enum.find_value(Tree.ancestors(el.id, ctx.parents), &form(ctx.by_id[&1]))
       written = method_of(el, ctx, "formmethod")
 
       method =
@@ -585,7 +571,7 @@ defmodule SdmapThymeleaf.Dialect do
 
   # Inlining applies unless the nearest `th:inline` says `none`.
   defp inlining?(id, ctx) do
-    nearest = Enum.find([id | ancestors(id, ctx.parents)], &has?(ctx, &1, "inline"))
+    nearest = Enum.find([id | Tree.ancestors(id, ctx.parents)], &has?(ctx, &1, "inline"))
     nearest == nil or String.downcase(String.trim(value(ctx, nearest, "inline"))) != "none"
   end
 

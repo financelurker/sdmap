@@ -79,4 +79,18 @@ defmodule SdmapSdk.Connector do
   @callback detect(root :: Path.t()) :: {:ok, detection()} | :none
 
   @optional_callbacks file_reader: 1, detect: 1
+
+  @doc "The SHA-256 digest of a file's content in lower case hex, read in parts."
+  @spec digest(Path.t()) :: {:ok, String.t()} | {:error, File.posix()}
+  def digest(file) do
+    hash =
+      file
+      |> File.stream!(65_536)
+      |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
+      |> :crypto.hash_final()
+
+    {:ok, Base.encode16(hash, case: :lower)}
+  rescue
+    e in File.Error -> {:error, e.reason}
+  end
 end

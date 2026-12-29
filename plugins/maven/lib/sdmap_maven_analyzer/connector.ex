@@ -50,7 +50,7 @@ defmodule SdmapMavenAnalyzer.Connector do
 
   alias SdmapJavaArchive.{Properties, Zip}
   alias SdmapMaven.Project
-  alias SdmapSdk.{Acquisition, Diagnostic, Item}
+  alias SdmapSdk.{Acquisition, Connector, Diagnostic, Item}
   alias SdmapSpec.CanonicalJson
 
   @modules "modules.json"
@@ -244,7 +244,7 @@ defmodule SdmapMavenAnalyzer.Connector do
 
   defp items(files, root, path, loc) do
     Enum.reduce_while(files, {:ok, []}, fn {key, file}, {:ok, acc} ->
-      case digest(Path.join(root, file)) do
+      case Connector.digest(Path.join(root, file)) do
         {:ok, digest} ->
           item = %Item{
             key: key,
@@ -260,18 +260,6 @@ defmodule SdmapMavenAnalyzer.Connector do
           {:halt, {:error, Diagnostic.error(:unreadable, message, loc)}}
       end
     end)
-  end
-
-  defp digest(file) do
-    hash =
-      file
-      |> File.stream!(65_536)
-      |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
-      |> :crypto.hash_final()
-
-    {:ok, Base.encode16(hash, case: :lower)}
-  rescue
-    e in File.Error -> {:error, e.reason}
   end
 
   defp modules_item(asked, parts, path) do
