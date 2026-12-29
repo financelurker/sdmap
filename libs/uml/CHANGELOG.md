@@ -65,6 +65,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- What intercepts a call is no longer a frame in a frame. `SdmapUml.Aspects.placed/2`
+  says for every diagram what stands at a place: code whose flow the map knows is a
+  step before or after it or goes round it, anything else a text such as `also:
+  Transactions (propagation requires_new)`; `items/1` gives the steps in the order
+  they run and `note/1` the text at a step, such as `on persist`. `frames/1`,
+  `json/1` and `code/1` are gone. `SdmapUml.Sequence` draws steps as messages
+  (`«aspect» check()`, `«callback» stamp() · on persist`), a `rect` only for
+  code that goes round the call, and the rest as notes. Where nothing says in
+  which order interceptors run, a note says `order not known among 2`.
+- Of a method that accesses entity objects at several steps with different
+  events, the callbacks are `(possible)` at each: the map does not say which step
+  makes which event.
 - The data models of tables that are in many of them take about a third of the
   time: the box of a table is made once for all models.
 - An interceptor that a framework provides for one type, such as the validation of

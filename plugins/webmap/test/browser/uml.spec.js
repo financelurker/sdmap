@@ -572,6 +572,12 @@ test.describe("sample-app", () => {
 });
 
 // The element number of the first element with this name.
+// The texts of a selector, from the top down.
+function down(page, selector) {
+  return page.locator(selector).evaluateAll((ts) =>
+    ts.map((t) => [t.textContent, t.getBoundingClientRect().y]).sort((a, b) => a[1] - b[1]).map((t) => t[0]));
+}
+
 async function numberOf(page, name, type) {
   await loadSearch(page);
   return page.evaluate(([t, ty]) => SDMAP_UML.searchIndex().entries.findIndex((e) => e[0] === t && (!ty || e[1] === ty)), [name, type]);
@@ -1782,13 +1788,15 @@ test.describe("many classes", () => {
     const errors = await open(page, "many-classes");
     await page.selectOption("#uml-flow-mode", "sequence");
     expect(await flyTo(page, await numberOf(page, "open()"))).toBe(true);
-    const line = "g.struct-switch > text", classes = page.locator("g.struct-class");
+    // Beside it, the row shows the data model of a table that it reads.
+    const struct = 'g.struct:has(> g.struct-switch > text:text-matches("class"))';
+    const line = struct + " > g.struct-switch > text", classes = page.locator(struct + " > g.struct-class");
     for (let i = 0; i < 8 && (await page.locator(line).count()) === 0; i++) {
       await zoomToNode(page, (await page.locator("rect.struct-frame").count()) ? "rect.struct-frame" : "g.flow > rect.flow-ref");
     }
     // Playwright's own click does not see through to the layer of inner flows.
     const press = async () => {
-      const b = await page.locator("g.struct-switch").boundingBox();
+      const b = await page.locator(struct + " > g.struct-switch").boundingBox();
       await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
       await settle(page);
     };
@@ -2187,117 +2195,96 @@ test.describe("aspects", () => {
   test.skip(!maps.includes("aspects"), "no aspects map");
 
   const show = "#uml g.behaviour:has(> text.behaviour:text-is(\"show(long): String\"))";
-  const labels = async (page, selector) => (await texts(page, selector)).map((t) => t.split(" · ")[0]);
 
   // The sample app, where AuditFilter (code of the application, order 10)
   // and Spring Security run round GET /owners/{id}, a transaction round
   // every method of OwnerService and a cache round
-  // OwnerRepository.findById. Each is a dashed frame, outermost first,
-  // round the whole activity or sequence of a method it intercepts and
-  // round each call of it.
-  test("frames the activity of an endpoint and its call of a transactional service", async ({ page }) => {
+  // OwnerRepository.findById. The filter, whose flow the map knows, is a
+  // bracket round the activity; what a framework provides is a text.
+  test("shows what intercepts an endpoint and its call of a transactional service", async ({ page }) => {
     const errors = await open(page, "aspects");
     expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
     await zoomToNode(page, show);
     await zoomToNode(page, show + " > g.activity");
     await shot(page, "aspects", "activity");
-    await expectClean(page, "activity of GET /owners/{id} with its frames");
+    await expectClean(page, "activity of GET /owners/{id} with what intercepts it");
     const activity = show + " > g.activity";
-    expect(await labels(page, activity + " > text.act-aspect-label")).toEqual(["AuditFilter.doFilter", "«security»", "«transaction»", "TracingInterceptor.interceptCall"]);
-    expect(await page.locator(activity + " > rect.act-aspect").count()).toBe(4);
-    expect(await page.locator(activity + " > rect.act-aspect.framework").count()).toBe(2);
-    // Each with a border of single dashed lines (see "Drawing rules" in the README).
-    expect(await page.locator(activity + " > line.act-aspect-border").count()).toBe(16);
-    expect(await page.locator(activity + " > path.act-aspect-border").count()).toBe(16);
+    expect((await texts(page, activity + " text.act-aspect-text")).join(" ")).toContain("AuditFilter.doFilter");
+    expect(await page.locator(activity + " .act-bracket").count()).toBeGreaterThan(0);
+    const text = (await down(page, activity + " text")).join(" ");
+    expect(text).toMatch(/also:.*Security/);
+    expect(text).toMatch(/also: Transactions/);
+    expect(await page.locator(activity + " rect.act-aspect").count()).toBe(0);
     expect(errors).toEqual([]);
   });
 
   // show also calls audit.v1.Audit/Record over gRPC through a channel
-  // whose client interceptor runs round the call: a frame round the
-  // call's effect, beside the activity.
-  test("frames the effect of a call that leaves code with its client's interceptor", async ({ page }) => {
+  // whose client interceptor runs round the call. The map does not say at
+  // which step it does so: the call stands at the edge, and a text at the
+  // activity names what it passes.
+  test("names the client's interceptor of a call that leaves code at an unknown step", async ({ page }) => {
     const errors = await open(page, "aspects");
     expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
     await zoomToNode(page, show);
     await zoomToNode(page, show + " > g.activity");
     const activity = show + " > g.activity";
-    const record = activity + " > text.act-effect-text:text-is(\"audit.v1.Audit/Record\")";
-    await expect(page.locator(record)).toHaveCount(1);
-    await shot(page, "aspects", "effect-ring");
-    await expectClean(page, "effect of a gRPC call in its client's frame");
-    const ring = await page.locator(activity + " > rect.act-aspect").last().boundingBox();
-    const label = await page.locator(activity + " > text.act-aspect-label").last().boundingBox();
-    const name = await page.locator(record).boundingBox();
-    // The frame holds the effect's name, below its own label.
-    expect(name.x).toBeGreaterThan(ring.x);
-    expect(name.x + name.width).toBeLessThan(ring.x + ring.width);
-    expect(name.y).toBeGreaterThan(label.y + label.height - 1);
-    expect(name.y + name.height).toBeLessThan(ring.y + ring.height);
+    await expect(page.locator(activity + " > text.act-effect-text:text-is(\"audit.v1.Audit/Record\")")).toHaveCount(1);
+    expect((await down(page, activity + " text")).join(" ")).toContain("at audit.v1.Audit/Record: TracingInterceptor.interceptCall");
     expect(errors).toEqual([]);
   });
 
-  test("frames the sequence of an endpoint and its ref to a transactional service", async ({ page }) => {
+  test("shows the same in the sequence of the endpoint as in its activity", async ({ page }) => {
     const errors = await open(page, "aspects");
     await page.selectOption("#uml-flow-mode", "sequence");
     expect(await flyTo(page, await numberOf(page, "OwnerController", "component"))).toBe(true);
     await zoomToNode(page, show);
     await zoomToNode(page, show + " > g.flow");
     await shot(page, "aspects", "sequence");
-    await expectClean(page, "sequence of GET /owners/{id} with its frames");
+    await expectClean(page, "sequence of GET /owners/{id} with what intercepts it");
     const flow = show + " > g.flow";
-    // Round the whole flow, then round the ref to OwnerService.welcome.
-    expect(await labels(page, flow + " > text.act-aspect-label")).toEqual(["AuditFilter.doFilter", "«security»", "«transaction»"]);
-    expect(await page.locator(flow + " > rect.act-aspect.framework").count()).toBe(2);
-    // The frames start below the heads of the lifelines.
-    const outer = await page.locator(flow + " > rect.act-aspect").first().boundingBox();
+    expect((await texts(page, flow + " text.act-aspect-text")).join("").replace(/ /g, "")).toContain("AuditFilter.doFilter");
+    const text = (await down(page, flow + " text")).join(" ");
+    expect(text).toMatch(/also:.*Security/);
+    expect(text).toMatch(/also: Transactions/);
+    // The bracket round the flow starts below the heads of the lifelines (its line
+    // is 2 pixels wide), left of the ref to OwnerService.welcome.
+    const outer = await page.locator(flow + " .act-bracket").first().boundingBox();
     const head = await page.locator(flow + " > rect.flow-head").first().boundingBox();
-    expect(outer.y).toBeGreaterThan(head.y + head.height);
-    // The frame round the ref holds it.
-    const ring = await page.locator(flow + " > rect.act-aspect").nth(2).boundingBox();
     const ref = await page.locator(flow + " > rect.flow-ref").first().boundingBox();
-    expect(ref.x).toBeGreaterThan(ring.x);
-    expect(ref.y).toBeGreaterThan(ring.y);
-    expect(ref.x + ref.width).toBeLessThan(ring.x + ring.width);
-    expect(ref.y + ref.height).toBeLessThan(ring.y + ring.height);
+    expect(outer.y).toBeGreaterThan(head.y + head.height - 2);
+    expect(ref.x).toBeGreaterThan(outer.x);
     expect(errors).toEqual([]);
   });
 
   // Advice round OwnerRepository.findAll archives owners before and after
-  // it goes on; another one of the same class does so after it. Their
-  // frame holds a step for each of that, in the order they run.
-  test("shows what advice does before and after a call as steps in its frame", async ({ page }) => {
+  // it goes on; another one of the same class does so after it. The
+  // bracket of the first holds a step for each part, the other is a step
+  // behind the call.
+  test("shows what advice does before and after a call as steps", async ({ page }) => {
     const errors = await open(page, "aspects");
     const box = '#uml g.behaviour:has(> text.behaviour:text-is("all(): List<Owner>"))', activity = box + " > g.activity";
     expect(await flyTo(page, await numberOf(page, "OwnerService", "component"))).toBe(true);
     await zoomToNode(page, box);
     await zoomToNode(page, activity);
-    await expect.poll(() => labels(page, activity + " > text.act-aspect-label")).toEqual(["«transaction»", "TimingAspect"]);
+    await expect.poll(() => page.locator(activity + " .act-bracket").count()).toBe(1);
     await shot(page, "aspects", "steps-of-advice");
     await expectClean(page, "activity with the steps of advice");
-    const boxes = async (selector) => {
-      const found = await Promise.all((await page.locator(selector).all()).map((l) => l.boundingBox()));
-      return found.sort((a, b) => a.y - b.y);
-    };
-    const texted = await page.locator(activity + " > text.act-text").evaluateAll((ts) =>
-      ts.map((t) => [t.textContent, t.getBoundingClientRect().y]).sort((a, b) => a[1] - b[1]).map((t) => t[0]));
-    expect(texted).toEqual(["List", "time() before proceed()", "OwnerRepository.findAll()", "time() after proceed()", "done() after proceed()"]);
-
-    const frame = (await boxes(activity + " > rect.act-aspect"))[1];
-    const nodes = await boxes(activity + " > rect.act-node");
-    expect(nodes.map((n) => n.y > frame.y && n.y + n.height < frame.y + frame.height && n.x > frame.x && n.x + n.width < frame.x + frame.width)).toEqual([true, true, true, true]);
+    // Of two methods of one class, the one round the call is outside.
+    const steps = (await down(page, activity + " text.act-text")).filter((t) => /proceed|done|findAll/.test(t));
+    expect(steps).toEqual(["before proceed()", "OwnerRepository.findAll()", "TimingAspect.done", "after proceed()"]);
 
     // A step opens the activity of the advice.
-    const advice = '#uml-deep g.activity:has(> text.act-title:has-text("act time() before proceed()"))';
-    await zoomUntil(page, activity + " > rect.act-node >> nth=1", advice, 8);
-    expect(await texts(page, advice + " > text.act-text")).toContain("OwnerRepository.archiveInactive()");
+    const advice = '#uml-deep g.activity:has(> text.act-title:has-text("act TimingAspect.time before proceed()"))';
+    await zoomUntil(page, activity + " > rect.act-node.aspect >> nth=1", advice, 8);
     await shot(page, "aspects", "step-of-advice");
+    expect(await texts(page, advice + " > text.act-text")).toContain("OwnerRepository.archiveInactive()");
     expect(errors).toEqual([]);
   });
 
   // Advice round OwnerRepository.findAll archives owners before and after
-  // it goes on; another one does so after it. The frame of the
-  // aspect holds their calls round the one it intercepts.
-  test("shows the calls of advice round the call it intercepts, and where it goes on", async ({ page }) => {
+  // it goes on; another one does so after it. Each is a row of the sequence, and
+  // its own sequence has the methods that run where it goes on.
+  test("shows advice round the call it intercepts, and where it goes on", async ({ page }) => {
     const errors = await open(page, "aspects");
     await page.selectOption("#uml-flow-mode", "sequence");
     const refs = async (box) => (await texts(page, box + " > g.flow > text.flow-ref-text")).join("").replace(/ /g, "");
@@ -2307,11 +2294,13 @@ test.describe("aspects", () => {
     await zoomToNode(page, box("all(): List<Owner>"));
     await zoomToNode(page, box("all(): List<Owner>") + " > g.flow");
     const archive = "OwnerRepository.archiveInactive():int", all = "OwnerRepository.findAll():List<Owner>";
-    await expect.poll(() => refs(box("all(): List<Owner>"))).toBe(archive + all + archive + archive);
-    await expectClean(page, "sequence with the calls of advice");
+    await expect.poll(() => refs(box("all(): List<Owner>"))).toBe(all);
+    await expectClean(page, "sequence with advice");
     await shot(page, "aspects", "advice-round-call");
     const flow = box("all(): List<Owner>") + " > g.flow";
-    expect(await page.locator(flow + " > rect.act-aspect").count()).toBe(2);
+    expect(await page.locator(flow + " .act-bracket").count()).toBe(1);
+    const rows = (await down(page, flow + " > text")).filter((t) => /proceed|done|findAll\(\):$/.test(t));
+    expect(rows).toEqual(["before proceed()", "OwnerRepository.findAll():", "TimingAspect.done", "after proceed()"]);
 
     expect(await flyTo(page, await numberOf(page, "TimingAspect", "component"))).toBe(true);
     await zoomToNode(page, box("time()"));
@@ -2327,7 +2316,7 @@ test.describe("aspects", () => {
 test.describe("frames", () => {
   test.skip(!maps.includes("frames"), "no frames map");
 
-  test("frames every call that an aspect intercepts, in the sequence and the activity", async ({ page }) => {
+  test("shows every call that an aspect intercepts with it, in the sequence and the activity", async ({ page }) => {
     const errors = await open(page, "frames");
     await page.selectOption("#uml-flow-mode", "sequence");
     const box = '#uml g.behaviour:has(> text.behaviour:text-is("sell()"))';
@@ -2335,44 +2324,47 @@ test.describe("frames", () => {
     await zoomToNode(page, box);
     await zoomToNode(page, box + " > g.flow");
     const flow = box + " > g.flow";
-    // Before each call the aspect's own; Plain, which nothing intercepts,
-    // stays out.
+    // Plain, which nothing intercepts, stays out.
     await expect.poll(async () => (await texts(page, flow + " > text.flow-ref-text")).join(" ")).toBe(
-      "Clock.now() Daily.rate() Fixed.rate() Clock.now() Clock.now() Rounding.round() Clock.now()");
-    expect(await page.locator(flow + " > rect.act-aspect").count()).toBe(4);
+      "Daily.rate() Fixed.rate() Rounding.round()");
+    const rows = async () => (await down(page, flow + " > text")).filter((t) => /Audit|\(\)|SaleService\.total|map/.test(t));
+    expect(await rows()).toEqual(["sell()", "alt Rate.rate() [Daily]", "Audit.log", "Daily.rate()", "Fixed.rate()", "Audit.log",
+      "Audit.log", "Rounding.round()", "alt Sales.save()", "Audit.log", "no implementation in the map"]);
     expect(await texts(page, flow + " > text.flow-alt-text")).toEqual(["alt Rate.rate() [Daily]", "alt Sales.save()"]);
     expect(await texts(page, flow + " > text.flow-alt-guard")).toEqual(["[Fixed]", "[λ]"]);
     expect(await texts(page, flow + " > text.flow-note-text")).toEqual(["λ", "no implementation in the map"]);
-    await expectClean(page, "sequence with a frame round every intercepted call");
+    await expectClean(page, "sequence with what intercepts every call");
     await shot(page, "frames", "sequence");
 
     await page.selectOption("#uml-flow-mode", "activity");
     await zoomToNode(page, box);
-    await expect.poll(() => page.locator(box + " rect.act-aspect").count()).toBe(4);
-    await expectClean(page, "activity with a frame round every intercepted call");
+    await expect.poll(() => page.locator(box + " rect.act-node.aspect").count()).toBe(4);
+    await expectClean(page, "activity with what intercepts every call");
     await shot(page, "frames", "activity");
     expect(errors).toEqual([]);
   });
 
-  test("frames a step within a method, whether it calls something or not", async ({ page }) => {
+  test("shows what intercepts a step within a method, whether it calls something or not", async ({ page }) => {
     const errors = await open(page, "frames");
     await page.selectOption("#uml-flow-mode", "sequence");
     const box = '#uml g.behaviour:has(> text.behaviour:text-is("refund()"))', flow = box + " > g.flow";
     expect(await flyTo(page, await numberOf(page, "SaleService", "component"))).toBe(true);
     await zoomToNode(page, box);
     await zoomToNode(page, flow);
-    // Without the calls of the aspect round it, the step itself.
     await expect.poll(async () => (await texts(page, flow + " > text.flow-ref-text")).join(" ")).toBe(
-      "Clock.now() Clock.now() Plain.trim() (possible)");
+      "Plain.trim() (possible)");
     expect(await texts(page, flow + " > text.flow-note-text")).toEqual(["read SaleService.total"]);
-    expect(await page.locator(flow + " > rect.act-aspect").count()).toBe(2);
-    await expectClean(page, "sequence with frames at steps");
+    const rows = async () => (await down(page, flow + " > text")).filter((t) => /Audit|\(\)|SaleService\.total|map/.test(t));
+    expect(await rows()).toEqual(["refund()", "Audit.log", "read SaleService.total", "Plain.trim() (possible)"]);
+    // The other goes round the call, and may not go on to it.
+    expect((await texts(page, flow + " text.act-aspect-text")).join(" ")).toContain("may not proceed");
+    await expectClean(page, "sequence with aspects at steps");
     await shot(page, "frames", "steps-sequence");
 
     await page.selectOption("#uml-flow-mode", "activity");
     await zoomToNode(page, box);
-    await expect.poll(() => page.locator(box + " rect.act-aspect").count()).toBe(2);
-    await expectClean(page, "activity with frames at steps");
+    await expect.poll(() => page.locator(box + " rect.act-node.aspect").count()).toBe(2);
+    await expectClean(page, "activity with aspects at steps");
     await shot(page, "frames", "steps-activity");
     expect(errors).toEqual([]);
   });

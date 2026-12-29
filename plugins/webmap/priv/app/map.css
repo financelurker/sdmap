@@ -356,14 +356,22 @@ main { display: grid; grid-template-columns: 1fr; min-height: 0; }
 #uml .port.hairline .square { stroke-width: 0.5; }
 #uml .line-head.marker-open { vector-effect: non-scaling-stroke; stroke-width: 1.5; }
 
-/* Frames of cross-cutting behaviour round an activity or a call: code of
-   the application purple, what a framework provides orange. */
-#uml .act-aspect, #uml-deep .act-aspect { fill: #f3ecfb; fill-opacity: 0.55; }
-#uml .act-aspect-border, #uml-deep .act-aspect-border { fill: none; stroke: #8a5cc2; stroke-width: 1.2; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
-#uml .act-aspect.framework, #uml-deep .act-aspect.framework { fill: #fdf1e6; }
-#uml .act-aspect-border.framework, #uml-deep .act-aspect-border.framework { stroke: #c98a3c; }
-#uml .act-aspect-label, #uml-deep .act-aspect-label { fill: #6b3fa6; }
-#uml .act-aspect-label.framework, #uml-deep .act-aspect-label.framework { fill: #9a6420; }
-#uml .act-aspect.callbacks, #uml-deep .act-aspect.callbacks { fill: #e6f4f1; }
-#uml .act-aspect-border.callbacks, #uml-deep .act-aspect-border.callbacks { stroke: #1f8a70; }
-#uml .act-aspect-label.callbacks, #uml-deep .act-aspect-label.callbacks { fill: #17684f; }
+/* Steps of cross-cutting behaviour: code of the application purple, what a
+   framework provides orange, callbacks green. A bracket stands beside what code
+   goes round. */
+#uml .act-node.aspect, #uml-deep .act-node.aspect { fill: #f3ecfb; stroke: #8a5cc2; }
+#uml .flow-ref.aspect, #uml-deep .flow-ref.aspect { fill: #f3ecfb; stroke: #8a5cc2; }
+#uml .act-rake.aspect, #uml-deep .act-rake.aspect { stroke: #8a5cc2; }
+#uml text.act-aspect-text.aspect, #uml-deep text.act-aspect-text.aspect { fill: #6b3fa6; }
+#uml .act-bracket.aspect, #uml-deep .act-bracket.aspect { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke; stroke: #8a5cc2; }
+#uml .act-node.aspect.framework, #uml-deep .act-node.aspect.framework { fill: #fdf1e6; stroke: #c98a3c; }
+#uml .flow-ref.aspect.framework, #uml-deep .flow-ref.aspect.framework { fill: #fdf1e6; stroke: #c98a3c; }
+#uml .act-rake.aspect.framework, #uml-deep .act-rake.aspect.framework { stroke: #c98a3c; }
+#uml text.act-aspect-text.aspect.framework, #uml-deep text.act-aspect-text.aspect.framework { fill: #9a6420; }
+#uml .act-bracket.aspect.framework, #uml-deep .act-bracket.aspect.framework { stroke: #c98a3c; }
+#uml .act-node.aspect.callbacks, #uml-deep .act-node.aspect.callbacks { fill: #e6f4f1; stroke: #1f8a70; }
+#uml .flow-ref.aspect.callbacks, #uml-deep .flow-ref.aspect.callbacks { fill: #e6f4f1; stroke: #1f8a70; }
+#uml .act-rake.aspect.callbacks, #uml-deep .act-rake.aspect.callbacks { stroke: #1f8a70; }
+#uml text.act-aspect-text.aspect.callbacks, #uml-deep text.act-aspect-text.aspect.callbacks { fill: #17684f; }
+#uml .act-bracket.aspect.callbacks, #uml-deep .act-bracket.aspect.callbacks { stroke: #1f8a70; }
+#uml text.act-also, #uml-deep text.act-also { fill: #6e7781; font-style: italic; font-size: 90%; }

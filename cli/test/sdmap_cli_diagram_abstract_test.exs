@@ -270,7 +270,7 @@ defmodule SdmapCli.Diagram.AbstractTest do
     assert text =~ "opt if the call goes to OrderPort\n"
   end
 
-  test "the frame of code has the uses of what intercepts that code" do
+  test "what intercepts the code of a step stands before that code with its uses" do
     {elements, links, owner} = shop()
 
     [place] =
@@ -298,9 +298,11 @@ defmodule SdmapCli.Diagram.AbstractTest do
 
     owner = fn id -> if id in [on.id, guard.id], do: filters, else: owner.(id) end
     text = diagram([filters | code] ++ tables ++ elements, links, owner)
-    assert text =~ "Note over p0: Filters.on after #183; before Filters.guard\n"
+    [_, errors, seen] = Regex.run(~r/ (p\d+) as errors .* (p\d+) as seen /s, text)
 
-    assert [_, _] = String.split(text, ~r/p0->>p\d+: write\n  p0->>p\d+: write\n  end/)
+    assert text =~
+             "  Note over p0: Filters.guard\n  p0->>#{seen}: write\n" <>
+               "  Note over p0: Filters.on\n  p0->>#{errors}: write\n"
   end
 
   test "the message to a listener that may not receive it says so" do

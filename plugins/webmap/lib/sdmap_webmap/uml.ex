@@ -227,7 +227,7 @@ defmodule SdmapWebmap.Uml do
         {SdmapUml.Sequence.dispatches(full_elements, full_links, targets), dispatch, variants},
         builders,
         requests,
-        {aspects, proceeds}
+        {aspects, proceeds, code.effects, structure_numbers(structures)}
       )
 
     step.(4)
@@ -1074,8 +1074,8 @@ defmodule SdmapWebmap.Uml do
   # call on the lifeline of its class, nil for a lambda], [the label of
   # each target]]; also with none for an extension point (see
   # `SdmapUml.Sequence.dispatches/3`), since more may come at run time. If
-  # something intercepts a target, what `call_frames/4` gives for each
-  # follows, or for the called method if there is none.
+  # something intercepts a target, what `call_place/4` gives for each
+  # follows, or for the called method if there is none, and then its number.
   # With one target, it is a call of it, on the lifeline of the class
   # that inherits it, if it does; but an alt of that target for a call on
   # `this` in the calls of a method for a class below its own (see
@@ -1100,17 +1100,17 @@ defmodule SdmapWebmap.Uml do
   # call], how many there are]. What it calls before and behind that is
   # there twice.
   #
-  # What intercepts a step of a method (`scope.nodes`) is ["step", its
-  # frames, what the step does, the calls of the step if it is a call of the
-  # map, a mark if they do not always let it run]. An interceptor that a
-  # framework provides has such a step for all that intercepts it.
+  # What intercepts a step of a method (`scope.nodes`) is ["step", what runs
+  # there (see `place_json/3`), what the step does, the calls of the step if it is
+  # a call of the map, a mark if they do not always let it run]. An interceptor
+  # that a framework provides has one such step for all that intercepts it.
   #
   # What a method starts in parallel is ["par", [[what the part is, its
   # calls], …]], as `SdmapUml.Sequence` has it, and ["note", text] says
   # what the method waits for.
   defp calls(links, by_id, numbers, beans, dispatching, builders, requests, round) do
     {dispatches, dispatch, variants} = dispatching
-    {%{at_steps: at_steps} = aspects, proceeds} = round
+    {%{at_steps: at_steps} = aspects, proceeds, effects, structures} = round
 
     ordered =
       for {id, calls} <-
@@ -1136,7 +1136,9 @@ defmodule SdmapWebmap.Uml do
       caller: nil,
       builders: builders,
       requests: requests,
-      aspects: aspects,
+      aspects: Map.put(aspects, :effects, effects.by_method),
+      effects: effects,
+      structures: structures,
       proceeds: proceeds,
       messages: messages(links, by_id),
       roots: roots(by_id),
@@ -1154,10 +1156,11 @@ defmodule SdmapWebmap.Uml do
           do: {from, calls_json(from, env, beans)}
 
     provided =
-      for {id, entries} <- aspects.provided,
+      for {id, _entries} <- aspects.provided,
           is_map_key(numbers, id),
+          place = Activity.Aspects.provided(env.aspects, id),
           into: %{},
-          do: {id, Enum.flat_map(entries, &provided_json(&1, by_id, numbers, beans))}
+          do: {id, [["step", place_json(place, %{env | caller: by_id[id]}, beans), nil, [], ""]]}
 
     on =
       for {from, classes} <- variants,
@@ -1169,27 +1172,6 @@ defmodule SdmapWebmap.Uml do
           do: {from, on}
 
     {Map.merge(plain, provided), on}
-  end
-
-  # What intercepts an interceptor of a framework, as a step of that: a call of
-  # the code, or the frame of another such interceptor.
-  defp provided_json(entry, by_id, numbers, beans) do
-    ctx = %{by_id: by_id, numbers: numbers, beans: beans}
-    mark = SdmapUml.Aspects.mark(entry.runs)
-    id = entry.link.from
-
-    case by_id[id] do
-      %{type: "function"} = m when is_map_key(numbers, id) ->
-        class = class_number(m, numbers) || numbers[id]
-        round = Enum.map(SdmapUml.Aspects.frames(entry.round), &frame_json(&1, ctx))
-        [["step", round, m.name, [with_bean([numbers[id], class], class, beans)], mark]]
-
-      %{type: "component"} ->
-        [["step", [frame_json(%{json: entry.json, entries: [entry]}, ctx)], nil, [], mark]]
-
-      _ ->
-        []
-    end
   end
 
   # A method that goes on, or with steps that something intercepts, may call
@@ -1307,9 +1289,9 @@ defmodule SdmapWebmap.Uml do
   defp behind(nil), do: []
   defp behind(links), do: [{:request, links}]
 
-  # The calls of a step in the frames of what intercepts it.
-  defp at_step(links, _node, calls) when links in [nil, []], do: calls
-  defp at_step(links, node, calls), do: [{:at_step, links, node, calls}]
+  # The calls of a step with what intercepts it.
+  defp at_step(step, _node, calls) when step in [nil, {[], []}], do: calls
+  defp at_step(step, node, calls), do: [{:at_step, step, node, calls}]
 
   defp proceed(here?, id), do: if(here?, do: [{:proceed, id}], else: [])
 
@@ -1338,7 +1320,7 @@ defmodule SdmapWebmap.Uml do
         {kind, _} = c, {acc, seen} when kind in [:prepare, :request] ->
           {[c | acc], seen}
 
-        {:at_step, _links, _node, _calls} = c, {acc, seen} ->
+        {:at_step, _step, _node, _calls} = c, {acc, seen} ->
           {[c | acc], seen}
 
         {:note, _, _} = c, {acc, seen} ->
@@ -1389,7 +1371,7 @@ defmodule SdmapWebmap.Uml do
       for m <- methods,
           Map.has_key?(env.numbers, m.id),
           c <- call_json(m.id, env, beans),
-          do: {c, call_frames(m, nil, env, beans)}
+          do: {c, call_place(m, nil, env, beans)}
 
     alt_json(called, shown, [], env, beans)
   end
@@ -1399,7 +1381,7 @@ defmodule SdmapWebmap.Uml do
       for {class, m} <- targets,
           class == nil or Map.has_key?(env.numbers, m.id),
           do:
-            {{target_json(class, m, env, beans), call_frames(m, class && class.key, env, beans)},
+            {{target_json(class, m, env, beans), call_place(m, class && class.key, env, beans)},
              target_label(class, m, owner, env)}
 
     {rows, labels} = Enum.unzip(shown)
@@ -1430,12 +1412,12 @@ defmodule SdmapWebmap.Uml do
     [["proceed", shown, count]]
   end
 
-  defp call_json({:at_step, links, node, calls}, env, beans) do
-    write = &frame_json(&1, %{by_id: env.by_id, numbers: env.numbers, beans: beans})
-    {frames, runs} = Activity.Aspects.step(env.aspects, links, write)
+  defp call_json({:at_step, step, node, calls}, env, beans) do
+    {place, runs} = Activity.Aspects.step(env.aspects, step)
     mark = SdmapUml.Aspects.mark(runs)
-    text = (Activity.step_label(node, env) || "") <> mark
-    [["step", frames, String.trim(text), Enum.flat_map(calls, &call_json(&1, env, beans)), mark]]
+    text = node && String.trim((Activity.step_label(node, env) || "") <> mark)
+    calls = Enum.flat_map(calls, &call_json(&1, env, beans))
+    [["step", place_json(place, env, beans), text, calls, mark]]
   end
 
   defp call_json({:prepare, prepared}, _env, _beans),
@@ -1480,28 +1462,77 @@ defmodule SdmapWebmap.Uml do
     [with_bean([env.numbers[to], class], class, beans)]
   end
 
-  # An alt of `rows`, each a target with its frames; with none, the frames
-  # are those of the called method. `labels` holds the guards, if any.
-  defp alt_json(called, rows, labels, env, beans) do
-    {shown, frames} = Enum.unzip(rows)
-    frames = if rows == [], do: [call_frames(called, nil, env, beans)], else: frames
-    alt = ["alt", called_name(called, env.by_id), shown]
-
-    if Enum.all?(frames, &is_nil/1),
-      do: [alt ++ labels],
-      else: [alt ++ if(labels == [], do: [[]], else: labels) ++ [frames]]
+  # An alt of `rows`, each a target with what runs there; with none, that is
+  # what the called method has, with its number. `labels` holds the guards, if
+  # any.
+  defp alt_json(called, [], _labels, env, beans) do
+    place = call_place(called, nil, env, beans)
+    [["alt", called_name(called, env.by_id), [], [], place && [place], env.numbers[called.id]]]
   end
 
-  # The frames round a call of `method` (on an object of the class with the
-  # key `class`), as `[frames]`, or `[frames, mark]` if they do not always
-  # let it run; nil without any.
-  defp call_frames(method, class, env, beans) do
-    write = &frame_json(&1, %{by_id: env.by_id, numbers: env.numbers, beans: beans})
+  defp alt_json(called, rows, labels, env, _beans) do
+    {shown, places} = Enum.unzip(rows)
+    alt = ["alt", called_name(called, env.by_id), shown]
 
-    case Activity.Aspects.call(env.aspects, method.id, method.parent, env.caller, write, class) do
-      {[], :always} -> nil
-      {frames, :always} -> [frames]
-      {frames, runs} -> [frames, SdmapUml.Aspects.mark(runs)]
+    if Enum.all?(places, &is_nil/1),
+      do: [alt ++ labels],
+      else: [alt ++ if(labels == [], do: [[]], else: labels) ++ [places]]
+  end
+
+  # What runs at a call of `method` (on an object of the class with the
+  # key `class`), as `place_json/3` gives it, with a mark behind it if that does not
+  # always let it run; nil without any.
+  defp call_place(method, class, env, beans) do
+    case Activity.Aspects.call(env.aspects, method.id, method.parent, env.caller, class) do
+      {{[:place], nil}, :always} -> nil
+      {place, :always} -> place_json(place, env, beans)
+      {place, runs} -> place_json(place, env, beans) ++ [SdmapUml.Aspects.mark(runs)]
+    end
+  end
+
+  # What runs at a place (see `SdmapWebmap.Activity.Aspects`), as `[items, also]`:
+  # each item `null` for the place itself, a step `[method, class, bean, label, kind,
+  # note, effects]`, or `[step, items]` for code round the items.
+  defp place_json({items, also}, env, beans), do: [items_json(items, env, beans), also]
+
+  defp items_json(items, env, beans) do
+    Enum.flat_map(items, fn
+      :place ->
+        [nil]
+
+      {:step, entry} ->
+        [step_json(entry, entry.label, entry.link.from, env, beans)]
+
+      {:part, entry, side, key} ->
+        case step_json(entry, "#{side} proceed()", key, env, beans) do
+          [_, _, _, _, _, _, []] -> []
+          step -> [step]
+        end
+
+      {:round, entry, inner} ->
+        [[step_json(entry, entry.label, nil, env, beans), items_json(inner, env, beans)]]
+    end)
+  end
+
+  defp step_json(entry, label, key, env, beans) do
+    id = entry.link.from
+    n = env.numbers[id]
+    class = class_number(env.by_id[id], env.numbers) || n
+    note = if label == entry.label, do: Activity.Aspects.note(entry)
+    effects = if key, do: row_effects(key, env), else: []
+    [n, class, beans[class], label, entry.kind, note, effects]
+  end
+
+  # The effects beside a row, with their structures by number.
+  defp row_effects(key, env) do
+    for effect <- Activity.row_effects(key, env) do
+      case effect do
+        [_, _, _, _, _, data | _] when data != nil ->
+          List.replace_at(effect, 5, env.structures[data])
+
+        effect ->
+          effect
+      end
     end
   end
 
@@ -1512,7 +1543,7 @@ defmodule SdmapWebmap.Uml do
   defp names_of({:alt, called, _, _}, _env), do: [called.name]
   defp names_of({:request, links}, env), do: for(l <- links, c = env.by_id[l.to], do: c.name)
 
-  defp names_of({:at_step, _links, _node, calls}, env),
+  defp names_of({:at_step, _step, _node, calls}, env),
     do: Enum.flat_map(calls, &names_of(&1, env))
 
   defp names_of({:par, parts}, env),
@@ -1593,19 +1624,21 @@ defmodule SdmapWebmap.Uml do
     concurrent = Concurrent.read(flow)
     place = place(concurrent, flow)
     starts? = &(Concurrent.starts?(concurrent, &1.key) or async?(&1, method, env))
+    nodes = List.to_tuple(flow["nodes"] || [])
 
     for step <- Map.get(env.ordered, id, []) do
-      visible_step(step, id, env, seen, {place, starts?})
+      visible_step(step, id, env, seen, {place, starts?, nodes})
     end
     |> arranged(concurrent)
   end
 
-  defp visible_step({:at_step, i, links}, id, env, _seen, _parallel) do
-    node = Enum.at(env.by_id[id].attributes["control_flow"]["nodes"], i)
-    {nil, false, at_step(links, node, [])}
+  # Beside a call that the sequence shows itself, the step says no more.
+  defp visible_step({:at_step, i, step}, _id, env, _seen, {_place, _starts?, nodes}) do
+    node = elem(nodes, i)
+    {nil, false, at_step(step, if(!env.by_key[node["method"]], do: node), [])}
   end
 
-  defp visible_step(step, id, env, seen, {place, starts?}) do
+  defp visible_step(step, id, env, seen, {place, starts?, _nodes}) do
     to = if is_tuple(step), do: elem(step, 1), else: step
     target = env.by_id[to]
 
@@ -1623,7 +1656,7 @@ defmodule SdmapWebmap.Uml do
         calls = visible_call(id, to, target, env, seen)
         called = %{"kind" => "call", "method" => target.key}
         round = Activity.Aspects.round(env.aspects, id, to)
-        {place.(target.key), starts?.(target), at_step(round, called, calls)}
+        {place.(target.key), starts?.(target), at_step({round, []}, called, calls)}
     end
   end
 
@@ -1809,77 +1842,45 @@ defmodule SdmapWebmap.Uml do
   defp intercepted(from, to, ctx),
     do: Activity.Aspects.running(ctx.aspects, to, parent(to, ctx), ctx.by_id[from])
 
-  # A method that something intercepts, or that calls methods that
-  # something intercepts, holds the frames of its sequence diagram (see
-  # `SdmapWebmap.Activity.Aspects`): `own`, those round the whole flow, and
-  # `calls`, `[method, frames]` for each method it calls with any (those of
-  # an "alt" are in the call itself, see `calls/8`), by number, with a mark
-  # (`[method, frames, mark]`) if what intercepts the method does not always
-  # let it run. A frame of the application's code
-  # also has its methods, `[label, kind, detail, before, after]`: those that
-  # run before what it frames and those after it, each as a call, with its own
-  # frames last if something intercepts it (`[n, class, bean, frames]`). Left out
-  # where there are none, so maps without cross-cutting behaviour stay as
-  # they were.
+  # What its sequence diagram shows beside the calls of a method (see
+  # `place_json/3`): `aspects` has `own`, what runs round the whole flow, and
+  # `calls`, `[method, items, also, mark]` for each method it calls with any (those
+  # of an "alt" are in the call itself, see `calls/8`), by number, with a mark
+  # if what intercepts the method does not always let it run; `effects` has
+  # `[method, effects]` for each method it calls with any. Left out where there
+  # are none.
   defp with_aspects(json, %SdmapSdk.Element{type: "function"} = e, calls, ctx) do
-    index = ctx.aspects
-    write = &frame_json(&1, ctx)
-    own = Activity.Aspects.own(index, e.id, write)
+    env = %{ctx | aspects: Map.put(ctx.aspects, :effects, ctx.effects.by_method)}
+    env = Map.put(env, :caller, e)
+    called = fn calls -> calls |> Enum.map(&hd/1) |> Enum.filter(&is_integer/1) |> Enum.uniq() end
 
-    called =
-      for [n | _] <- plain_calls(calls),
-          is_integer(n),
-          callee = ctx.ids[n],
-          callee != nil,
-          uniq: true,
-          do: {n, callee}
+    placed =
+      for n <- calls |> plain_calls() |> called.() |> Enum.sort(),
+          m = ctx.by_id[ctx.ids[n]],
+          place = call_place(m, nil, env, ctx.beans),
+          do: [n | place]
 
-    framed =
-      for {n, callee} <- Enum.sort(called),
-          {frames, runs} <- [
-            Activity.Aspects.call(index, callee, parent(callee, ctx), e, write)
-          ],
-          frames != [] or runs != :always,
-          do: if(runs == :always, do: [n, frames], else: [n, frames, SdmapUml.Aspects.mark(runs)])
+    # Those called, and the called methods of alts without a target.
+    effects =
+      for n <- called.(Activity.flat_calls(calls) ++ unreached(calls)) |> Enum.sort(),
+          effects = row_effects(ctx.ids[n], env),
+          effects != [],
+          do: [n, effects]
 
-    if own == [] and framed == [],
+    own =
+      case Activity.Aspects.own(env.aspects, e.id) do
+        {[:place], nil} -> nil
+        place -> place_json(place, env, ctx.beans)
+      end
+
+    json = if effects == [], do: json, else: Map.put(json, "effects", effects)
+
+    if own == nil and placed == [],
       do: json,
-      else: Map.put(json, "aspects", %{"own" => own, "calls" => framed})
+      else: Map.put(json, "aspects", %{"own" => own, "calls" => placed})
   end
 
   defp with_aspects(json, _element, _calls, _ctx), do: json
-
-  defp frame_json(frame, ctx) do
-    {before, later} = SdmapUml.Aspects.code(frame)
-
-    calls = fn entries ->
-      for %{link: %{from: id}, round: round} <- entries,
-          m = ctx.by_id[id],
-          match?(%{type: "function"}, m) or provided?(m),
-          n = ctx.numbers[id],
-          n != nil,
-          class = class_number(m, ctx.numbers) || n do
-        call = with_bean([n, class], class, ctx.beans)
-        framed(call, SdmapUml.Aspects.frames(round), ctx)
-      end
-    end
-
-    case {calls.(before), calls.(later)} do
-      {[], []} -> frame.json
-      {before, later} -> frame.json ++ [before, later]
-    end
-  end
-
-  # An interceptor with one thing it is for holds what it does there.
-  defp provided?(%{attributes: %{"aspect" => %{"of" => _}}} = e),
-    do: SdmapSdk.Aspect.provided?(e)
-
-  defp provided?(_element), do: false
-
-  # Code that something intercepts, with the frames of that after its bean.
-  defp framed(call, [], _ctx), do: call
-  defp framed([n, class], frames, ctx), do: framed([n, class, nil], frames, ctx)
-  defp framed(call, frames, ctx), do: call ++ [Enum.map(frames, &frame_json(&1, ctx))]
 
   defp parent(id, ctx) do
     case ctx.by_id[id] do
@@ -1913,8 +1914,8 @@ defmodule SdmapWebmap.Uml do
       [n, class] when is_integer(n) ->
         if is_map_key(ctx.leading, n), do: [n, class, class], else: [n, class]
 
-      ["step", frames, text, calls, mark] ->
-        ["step", frames, text, leading_calls(calls, ctx), mark]
+      ["step", place, text, calls, mark] ->
+        ["step", place, text, leading_calls(calls, ctx), mark]
 
       ["par", parts] ->
         ["par", for([what, calls] <- parts, do: [what, leading_calls(calls, ctx)])]
@@ -2011,9 +2012,19 @@ defmodule SdmapWebmap.Uml do
     do: Activity.flat_calls(calls) ++ Enum.flat_map(calls, &proceeding/1)
 
   defp proceeding(["proceed", methods, _count]), do: methods
-  defp proceeding(["step", _frames, _text, calls, _mark]), do: Enum.flat_map(calls, &proceeding/1)
+  defp proceeding(["step", _place, _text, calls, _mark]), do: Enum.flat_map(calls, &proceeding/1)
   defp proceeding(["par", parts]), do: parts |> in_parts() |> Enum.flat_map(&proceeding/1)
   defp proceeding(_call), do: []
+
+  # The methods called by alts without a target, each as a call.
+  defp unreached(calls) do
+    Enum.flat_map(calls, fn
+      ["alt", _called, [], _labels, _places, n] -> [[n]]
+      ["par", parts] -> parts |> in_parts() |> unreached()
+      ["step", _place, _text, calls, _mark] -> unreached(calls)
+      _call -> []
+    end)
+  end
 
   # Calls without those that are alternatives of dispatched calls.
   defp plain_calls(calls),
@@ -2021,7 +2032,7 @@ defmodule SdmapWebmap.Uml do
       Enum.flat_map(calls, fn
         ["alt" | _] -> []
         ["par", parts] -> plain_calls(in_parts(parts))
-        ["step", _frames, _text, calls, _mark] -> plain_calls(calls)
+        ["step", _place, _text, calls, _mark] -> plain_calls(calls)
         call -> [call]
       end)
 
@@ -2031,7 +2042,7 @@ defmodule SdmapWebmap.Uml do
   # bean's own helpers (methods that are not behaviours) that its
   # behaviours call, however deep, as the page follows them.
   # Also its methods that intercept others and call any, behaviours or not:
-  # the frames of the flows show their calls.
+  # the flows open them.
   defp serving(%Box{} = b, ctx) do
     own = b.element && ctx.numbers[b.element]
     items = if b.behaviours, do: Enum.map(b.behaviours.items, & &1.element), else: []

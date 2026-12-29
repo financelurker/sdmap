@@ -529,8 +529,9 @@ that serve it or listen on it (asynchronous for messages), also in another
 source of the map. A call that takes one of several texts, such as
 `db.update(paid ? a : b)`, is an `alt one of 2 texts` with what each text
 does. Cross-cutting behaviour (filters, interceptors,
-transactions, aspects) is a frame round the calls it intercepts, from the
-outside in. An unknown entry lists the first ten entries of `query entries`. The
+transactions, aspects) stands at the calls it intercepts: code whose flow the
+map knows as a message before or after the call (`«aspect» check()`) or in a frame
+round it, anything else as a note (`also: Transactions`). An unknown entry lists the first ten entries of `query entries`. The
 same snapshot, configuration, entry and options give the same text. Like
 `query`, it looks for `ENTRY` in all maps, or those of `--map`; the one map
 that has it draws the diagram, and standard error names that map.

@@ -213,13 +213,13 @@ defmodule SdmapCliFramesTest do
   end
 
   @tag :tmp_dir
-  test "each method that a dispatched call may run has its frames, with and without the index",
+  test "each method that a dispatched call may run has what intercepts it, with and without the index",
        %{path: path} do
     lines = sequence(path, "p.Shop#run()")
     at = &Enum.find_index(lines, fn line -> line =~ &1 end)
-    assert Enum.count(lines, &(&1 =~ "Audit.log before")) == 2
+    assert Enum.count(lines, &(&1 =~ "«aspect» log")) == 2
     assert [_] = for(l <- lines, l =~ ~r/^(alt|else) .*Fixed$/, do: l)
-    assert at.("Audit.log before") > at.(~r/^(alt|else) .*Daily$/)
+    assert at.("«aspect» log") > at.(~r/^(alt|else) .*Daily$/)
     assert at.("no implementation in the map") > at.("alt Store.save()")
   end
 
@@ -228,7 +228,7 @@ defmodule SdmapCliFramesTest do
        %{path: path, tmp_dir: dir} do
     lines = sequence(path, "p.Shop#adopt()")
     assert Enum.any?(lines, &(&1 =~ "as PetsCode"))
-    assert Enum.count(lines, &(&1 =~ "Audit.log before")) == 1
+    assert Enum.count(lines, &(&1 =~ "«aspect» log")) == 1
 
     {:ok, query} =
       SdmapCli.Query.check([config: path, view: "code"], ["impact", "p.Shop#adopt()"])
@@ -278,7 +278,7 @@ defmodule SdmapCliFramesTest do
 
     count = fn text -> text |> String.split(unknown) |> length() |> Kernel.-(1) end
 
-    assert Enum.count(sequence(path, "p.Shop#open()"), &(&1 =~ unknown)) == 2
+    assert Enum.count(sequence(path, "p.Shop#open()"), &(&1 =~ unknown)) == 1
     assert count.(ask.(["aspects", "p.Vault#turn()"])) == 2
     assert count.(ask.(["chain", "p.Shop#open()"])) == 2
     assert ask.(["path", "p.Shop#open()", "dataset:sql pets"]) =~ "(#{unknown})"

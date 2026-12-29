@@ -102,7 +102,7 @@ defmodule SdmapUml.SequenceCallbacksTest do
     |> Enum.drop_while(&(not String.starts_with?(&1, "participant")))
   end
 
-  test "the callbacks of an access frame the call, with what they call" do
+  test "the callbacks of an access are steps round the call, with what they call" do
     {elements, links, _save} = shop()
 
     assert body(elements, links, 2) == [
@@ -112,33 +112,28 @@ defmodule SdmapUml.SequenceCallbacksTest do
              "participant p3 as Repo",
              "participant p4 as Log",
              "p0->>p1: handle#40;#41;",
-             "rect rgba(127, 127, 127, 0.12)",
-             "Note over p1,p3: Callbacks #183; Order #183; persist, update #183; " <>
-               "Envers after_returning #183; order not known among 2",
-             "p1->>p2: check#40;#41;",
+             "p1->>p2: «callback» check#40;#41; #183; on persist",
+             "Note over p1,p3: also: Envers #40;on persist#41; #183; order not known among 2",
              "p1->>p3: save#40;#41;",
-             "p1->>p2: created#40;#41;",
+             "p1->>p2: «callback» created#40;#41; #183; on persist",
              "p2->>p4: write#40;#41;",
-             "end",
              "p1->>p3: closeAll#40;#41;"
            ]
   end
 
-  test "callbacks give the frames by method, alike for any order of links" do
+  test "callbacks are given by method, alike for any order of links" do
     {elements, links, save} = shop()
     by_id = Map.new(elements, &{&1.id, &1})
     callbacks = Aspects.callbacks(by_id, links)
     assert callbacks == Aspects.callbacks(by_id, Enum.reverse(links))
     assert Map.keys(callbacks) == [save.id]
 
-    assert Enum.map(callbacks[save.id], &Aspects.json/1) == [
-             [
-               "Callbacks · Order",
-               "callbacks",
-               "persist, update",
-               "Listener.check",
-               "Listener.created, Envers (order not known among 2)"
-             ]
+    {steps, also} = Aspects.placed([], callbacks[save.id])
+    assert also == "also: Envers (on persist) · order not known among 2"
+
+    assert for(s <- steps, do: {s.label, s.kind, s.side, Aspects.note(s)}) == [
+             {"Listener.check", "callbacks", :before, "on persist"},
+             {"Listener.created", "callbacks", :after, "on persist"}
            ]
 
     assert Aspects.callbacks(by_id, Enum.reject(links, &(&1.type == "maps"))) == %{}
@@ -159,7 +154,27 @@ defmodule SdmapUml.SequenceCallbacksTest do
     assert sides == %{}
   end
 
-  test "a dispatched call that nothing in the map implements has the frame too" do
+  test "which of several steps of a method makes which event is not known" do
+    {elements, links, save} = shop()
+    by_id = Map.new(elements, &{&1.id, &1})
+
+    marked = fn nodes ->
+      links =
+        for l <- links do
+          if l.from == save.id and l.type == "writes",
+            do: %{l | attributes: Map.put(l.attributes, "nodes", nodes)},
+            else: l
+        end
+
+      [%{before: before}] = Aspects.callbacks(by_id, links)[save.id]
+      Enum.map(before, & &1.label)
+    end
+
+    assert marked.([1]) == ["Listener.check"]
+    assert marked.([1, 2]) == ["Listener.check (possible)"]
+  end
+
+  test "a dispatched call that nothing in the map implements has its callbacks too" do
     {elements, links, save} = shop()
     handle = Enum.find(elements, &(&1.name == "handle()"))
     by_id = Map.new(elements, &{&1.id, &1})
@@ -178,13 +193,11 @@ defmodule SdmapUml.SequenceCallbacksTest do
       )
 
     assert text =~
-             "  rect rgba(127, 127, 127, 0.12)\n" <>
-               "  Note over p1: Callbacks #183; Order #183; persist, update #183; " <>
-               "Envers after_returning #183; order not known among 2\n" <>
-               "  p1->>p2: check#40;#41;\n" <>
+             "  p1->>p2: «callback» check#40;#41; #183; on persist\n" <>
+               "  Note over p1: also: Envers #40;on persist#41; #183; order not known among 2\n" <>
                "  alt Repo.save()\n" <>
                "  Note over p1: no implementation in the map\n" <>
                "  end\n" <>
-               "  p1->>p2: created#40;#41;\n"
+               "  p1->>p2: «callback» created#40;#41; #183; on persist\n"
   end
 end

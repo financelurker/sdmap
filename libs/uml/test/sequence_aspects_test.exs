@@ -131,22 +131,22 @@ defmodule SdmapUml.SequenceAspectsTest do
     |> Enum.reject(&String.starts_with?(&1, "participant"))
   end
 
-  test "a frame stands round the code of another that it intercepts" do
+  test "what intercepts the code of another is a step before that code" do
     {elements, links} = shop()
     [audit, pre] = for n <- ["audit()", "preHandle()"], do: Enum.find(elements, &(&1.name == n))
     links = [Aspect.intercepts(pre.id, audit.id, phase: "before", mechanism: "proxy") | links]
     {_entry, _by_id, text} = diagram(elements, links, 3)
 
-    [_, after_place] = String.split(text, "Audit.audit after_returning")
-    assert after_place =~ "before Interceptor.preHandle"
+    lines = body(text)
+    at = Enum.find_index(lines, &(&1 =~ "audit"))
 
-    assert [_, frame] = String.split(after_place, "Interceptor.preHandle before\n")
-    assert [pre, audit | _] = String.split(frame, "\n")
-    assert pre =~ "preHandle"
-    assert audit =~ "audit"
+    assert Enum.slice(lines, at - 1, 2) == [
+             "p1->>p3: «aspect» preHandle#40;#41;",
+             "p1->>p6: «aspect» audit#40;#41;"
+           ]
   end
 
-  test "frames nest from the outside in, by stage, round calls and the whole diagram" do
+  test "what intercepts is a step before or after, a frame round, or a note at the call" do
     {elements, links} = shop()
     {_, _, text} = diagram(elements, links, 2)
 
@@ -156,34 +156,22 @@ defmodule SdmapUml.SequenceAspectsTest do
                "  participant p4 as Service\n  participant p5 as Mailer\n" <>
                "  participant p6 as Audit\n  participant p7 as Log\n"
 
-    # Transactions have no order, and the call of check within Service
-    # passes no proxy, so it has no frame. Transactions have no order, so
-    # they are inside the audit (order 2).
+    # The call of check within Service passes no proxy, so no transaction
+    # stands at it.
     assert body(text) == [
              "rect rgba(127, 127, 127, 0.12)",
-             "Note over p0,p1: Filter.doFilter around",
-             "p0->>p2: doFilter#40;#41;",
-             "rect rgba(127, 127, 127, 0.12)",
-             "Note over p0,p1: Interceptor preHandle before #183; afterCompletion after",
-             "p0->>p3: preHandle#40;#41;",
+             "Note over p0,p1: Filter.doFilter",
+             "p0->>p2: «aspect» doFilter#40;#41;",
+             "p0->>p3: «aspect» preHandle#40;#41;",
              "p0->>p1: handle#40;#41;",
-             "rect rgba(127, 127, 127, 0.12)",
-             "Note over p1,p4: Audit.audit after_returning #183; " <>
-               "execution#40;#42; p.Service.place#40;..#41;#41;",
-             "rect rgba(127, 127, 127, 0.12)",
-             "Note over p1,p4: «transaction» around",
+             "Note over p1,p4: also: Transactions",
              "p1->>p4: place#40;#41;",
              "p4->>p4: check#40;#41;",
-             "rect rgba(127, 127, 127, 0.12)",
-             "Note over p4,p5: «async» around",
+             "Note over p4,p5: also: Async",
              "p4-)p5: send#40;#41;",
-             "end",
-             "end",
-             "p1->>p6: audit#40;#41;",
+             "p1->>p6: «aspect» audit#40;#41;",
              "p6->>p7: write#40;#41;",
-             "end",
-             "p0->>p3: afterCompletion#40;#41;",
-             "end",
+             "p0->>p3: «aspect» afterCompletion#40;#41;",
              "end"
            ]
   end
@@ -210,14 +198,15 @@ defmodule SdmapUml.SequenceAspectsTest do
     assert marked.(["check()"]) == ["p4->>p4: check#40;#41; #40;possible#41;"]
   end
 
-  test "a cut keeps the frames, the order of links does not matter" do
+  test "a cut keeps what intercepts, the order of links does not matter" do
     {elements, links} = shop()
     {entry, by_id, text} = diagram(elements, links, 1)
     {_, _, again} = diagram(Enum.reverse(elements), Enum.reverse(links), 1)
     assert again == text
 
     lines = body(text)
-    assert Enum.count(lines, &(&1 == "end")) == 4
+    assert Enum.count(lines, &(&1 == "end")) == 1
+    assert Enum.count(lines, &(&1 =~ "«aspect»")) == 4
     assert "p1->>p4: place#40;#41;" in lines
     refute Enum.any?(lines, &(&1 =~ "check" or &1 =~ "write"))
 
@@ -293,7 +282,7 @@ defmodule SdmapUml.SequenceAspectsTest do
     {elements, links}
   end
 
-  test "a request that leaves code is framed by its client's interceptors, then the contract's" do
+  test "a request that leaves code has its client's interceptors, then those of the contract" do
     {elements, links} = client_call()
     by_id = Map.new(elements, &{&1.id, &1})
     [entry] = Sequence.entry_points(elements, links)
@@ -317,20 +306,17 @@ defmodule SdmapUml.SequenceAspectsTest do
     assert body(text) == [
              "p0->>p1: order#40;#41;",
              "rect rgba(127, 127, 127, 0.12)",
-             "Note over p1,p4: Tracing.interceptCall around",
-             "p1->>p2: interceptCall#40;#41;",
-             "rect rgba(127, 127, 127, 0.12)",
-             "Note over p1,p4: Metrics.count before",
-             "p1->>p3: count#40;#41;",
+             "Note over p1,p4: Tracing.interceptCall",
+             "p1->>p2: «aspect» interceptCall#40;#41;",
+             "p1->>p3: «aspect» count#40;#41;",
              "p1->>p4: Orders/Get",
-             "end",
              "end"
            ]
 
     plain = Enum.map(links, &%{&1 | attributes: Map.delete(&1.attributes, "clients")})
     lines = body(diagram.(elements, plain))
     refute Enum.any?(lines, &(&1 =~ "interceptCall"))
-    assert "Note over p1,p3: Metrics.count before" in lines
+    assert "p1->>p2: «aspect» count#40;#41;" in lines
   end
 
   test "a call that what intercepts it does not let run says so, and has no calls" do
@@ -389,7 +375,12 @@ defmodule SdmapUml.SequenceAspectsTest do
 
     names =
       for line <- body(text),
-          [_, name] <- [Regex.run(~r/: (doFilter|open|close|helper|handle|place)#40;#41;$/, line)],
+          [_, name] <- [
+            Regex.run(
+              ~r/: (?:«aspect» )?(doFilter|open|close|helper|handle|place)#40;#41;$/,
+              line
+            )
+          ],
           do: name
 
     assert names == ~w(doFilter open helper close handle place open close)
@@ -416,18 +407,18 @@ defmodule SdmapUml.SequenceAspectsTest do
       place = %{place | attributes: flow}
       elements = [place | List.delete(elements, named(elements, "place()"))]
       {_, _, text} = diagram(elements, [injects | links], 3)
-      for line <- body(text), line =~ "transaction", do: line =~ "possible"
+      for line <- body(text), line =~ "Transactions", do: line =~ "possible"
     end
 
     this = %{"this" => true}
     self = %{"field" => "self", "of" => this}
-    # The transaction round place, and the one round check.
+    # The transactions of place, and those of check.
     assert frames.([this]) == [false]
     assert frames.([self]) == [false, false]
     assert frames.([self, this]) == [false, true, true]
   end
 
-  test "a frame names the classes it holds for, and is possible for unknown objects" do
+  test "a step names the classes it holds for, and is possible for unknown objects" do
     {elements, links} = shop()
     [handle, audit] = for n <- ["handle()", "audit()"], do: named(elements, n)
     scope = %{"objects" => ~w(p.A p.B p.C p.D)}
@@ -444,11 +435,11 @@ defmodule SdmapUml.SequenceAspectsTest do
     end
 
     assert [frame] = frames.(["p.A"])
-    assert frame =~ "Audit.audit"
+    assert frame =~ "audit#40;#41;"
     assert frame =~ "on objects of A, B, C, 1 more"
     refute frame =~ "possible"
     assert [frame] = frames.(["p.A", "p.E"])
-    assert frame =~ "Audit.audit #40;possible#41;"
+    assert frame =~ "audit#40;#41; #40;possible#41;"
     assert frames.(["p.E"]) == []
   end
 
@@ -524,40 +515,29 @@ defmodule SdmapUml.SequenceAspectsTest do
     |> Enum.drop(1)
   end
 
-  @rect "rect rgba(127, 127, 127, 0.12)"
-
-  test "each alternative of a dispatched call has the frames of its method" do
+  test "each alternative of a dispatched call has what intercepts its method" do
     assert [
              "alt T.go(): A",
              "p1->>p2: go#40;#41;",
              "else B",
-             @rect,
-             "Note over p1,p4: Audit.log before",
-             "p1->>p3: log#40;#41;",
+             "p1->>p3: «aspect» log#40;#41;",
              "p1->>p4: go#40;#41;",
-             "end",
              "end"
            ] = dispatched([:a, :b], [:b])
   end
 
-  test "the body of a lambda and a method without code have frames, too" do
+  test "the body of a lambda and a method without code have what intercepts them, too" do
     assert [
              "alt T.go(): C λ",
-             @rect,
-             "Note over p1: Audit.log before",
-             "p1->>p2: log#40;#41;",
+             "p1->>p2: «aspect» log#40;#41;",
              "p1->>p2: help#40;#41;",
-             "end",
              "end"
            ] = dispatched([:lambda], [:lambda])
 
     assert [
-             @rect,
-             "Note over p1: Audit.log before",
-             "p1->>p2: log#40;#41;",
+             "p1->>p2: «aspect» log#40;#41;",
              "alt T.go()",
              "Note over p1: no implementation in the map",
-             "end",
              "end"
            ] = dispatched([], [:t])
 
@@ -577,7 +557,7 @@ defmodule SdmapUml.SequenceAspectsTest do
     assert Sequence.aspects(elements, Enum.reject(links, &(&1.type == "intercepts"))) == nil
   end
 
-  test "a step within a method has its frame round the call, or alone where nothing is called" do
+  test "a step within a method has what intercepts it, also where nothing is called" do
     {elements, links} = shop()
 
     [place, audit, check, send] =
@@ -608,22 +588,15 @@ defmodule SdmapUml.SequenceAspectsTest do
       Enum.reject(links, &(&1.type == "intercepts")) ++ [step.("before", 1), step.("after", 2)]
 
     {_, _, text} = diagram(elements, links, 3)
-    frame = "rect rgba(127, 127, 127, 0.12)"
 
     assert body(text) == [
              "p0->>p1: handle#40;#41;",
              "p1->>p2: place#40;#41;",
-             frame,
-             "Note over p2: Audit.audit before",
-             "p2->>p3: audit#40;#41;",
+             "p2->>p3: «aspect» audit#40;#41;",
              "p3->>p4: write#40;#41;",
-             "end",
-             frame,
-             "Note over p2: Audit.audit after",
              "p2->>p2: check#40;#41;",
-             "p2->>p3: audit#40;#41;",
+             "p2->>p3: «aspect» audit#40;#41;",
              "p3->>p4: write#40;#41;",
-             "end",
              "p2->>p5: send#40;#41;"
            ]
 
@@ -678,43 +651,29 @@ defmodule SdmapUml.SequenceAspectsTest do
     body(text)
   end
 
-  test "what runs where a framework validates an object stands side by side in its frame" do
+  test "what runs where a framework validates an object follows a note that names it" do
     inside = %{"Order" => ~w(checkA checkB Address), "Address" => ~w(checkC Order)}
-    frame = "rect rgba(127, 127, 127, 0.12)"
-    unknown = &"#183; order not known among #{&1}"
 
     assert validated(inside) == [
-             frame,
-             "Note over p0,p1: Validation of Order before",
-             frame,
-             "Note over p0: Validation of Address before #{unknown.(3)}",
-             frame,
-             "Note over p0: Validation of Order before #{unknown.(2)}",
-             frame,
-             "Note over p0: as above",
-             "end",
-             "end",
-             frame,
-             "Note over p0: K.checkC before #{unknown.(2)}",
-             "p0->>p2: checkC#40;#41;",
-             "end",
-             "end",
-             frame,
-             "Note over p0: K order not known among 3 #183; checkA before #183; checkB before",
-             "p0->>p2: checkA#40;#41;",
-             "p0->>p2: checkB#40;#41;",
-             "end",
-             "p0->>p1: handle#40;#41;",
-             "end"
+             "Note over p0: Validation of Order #183; order not known among 3",
+             "Note over p0: Validation of Address #183; order not known among 2",
+             "Note over p0: Validation of Order as above",
+             "p0->>p2: «aspect» checkC#40;#41;",
+             "p0->>p2: «aspect» checkA#40;#41;",
+             "p0->>p2: «aspect» checkB#40;#41;",
+             "p0->>p1: handle#40;#41;"
            ]
   end
 
   test "objects in objects are shown five deep, each once" do
     lines = validated(for i <- 0..7, into: %{}, do: {n(i), [n(i + 1), "check#{i}"]})
     assert for("Note over " <> _ = l <- lines, l =~ "Validation", do: l) |> length() == 6
-    assert Enum.count(lines, &(&1 == "Note over p0: #8230; and more, not shown")) == 1
-    for i <- 0..4, do: assert("p0->>p2: check#{i}#40;#41;" in lines)
-    refute "p0->>p2: check5#40;#41;" in lines
+
+    assert Enum.count(lines, &(&1 == "Note over p0: Validation of O5 #8230; and more, not shown")) ==
+             1
+
+    for i <- 0..4, do: assert("p0->>p2: «aspect» check#{i}#40;#41;" in lines)
+    refute "p0->>p2: «aspect» check5#40;#41;" in lines
   end
 
   defp n(0), do: "Order"

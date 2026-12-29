@@ -1091,14 +1091,17 @@
   // is a "ref" frame with that method's flow drawn small inside; calls of
   // the bean's other methods (its private helpers) are followed into, and
   // calls of classes that are not beans are not shown; a call of either
-  // that something intercepts is a "ref" frame with what does. A
+  // that something intercepts is a "ref" frame of its own. A
   // plain getter or setter is a mark of the state it reads (◇) or writes
   // (◆). A dispatched call of an extension point (an interface or
   // overridden method) is an alt fragment that names the called method,
   // with a row per method it may reach (a ref, guarded by its class),
   // also of only one; where something intercepts one of them, with a part
-  // for each. What the application's code round a call or round the whole
-  // flow does before and after it stands in that code's frame.
+  // for each. What intercepts a call or the whole flow and has steps of its
+  // own is a "ref" frame in its colour where it runs, code that goes round
+  // steps a bracket left of them, and the rest a text at the call. Right of
+  // the lifelines stand the effects of each call, as beside the steps of an
+  // activity.
   // A long flow goes on in sections side by side.
   //
   // A flow is drawn once its area is wide enough on screen and a step of
@@ -1114,6 +1117,9 @@
   // Columns of a lifeline's name at most, and of a lifeline at least.
   var FLOW_NAME_COLS = 24;
   var FLOW_MIN_COLS = 12;
+  // Columns at least of the lanes from the flow's own to the last, together,
+  // where something intercepts a call.
+  var FLOW_REF_COLS = 48;
   // Names of elements from the files loaded, for the flows (by number).
   var knownNames = {}, knownKeys = {};
   var flowCache = {};
@@ -1197,12 +1203,12 @@
   // `starts` ([method, class, bean]): its lanes (lifeline numbers, after
   // the caller) and steps. `behaviours` holds the bean's own behaviours;
   // `bare` leaves out what intercepts the methods in `starts`. `spans` are
-  // the frames round steps, each after those it is in: the first and the
-  // last step, how many frames it is in and has inside, and `ring`, or
-  // `part` for a part of a fragment (`name`: `par`, or `alt` with frames).
-  // `missing` are the methods of frames whose calls are not loaded.
+  // what stands round steps, each after those it is in: the first and the
+  // last step, and `round` for code that goes round them, or `part` for a
+  // part of a fragment (`name`: `par`, or `alt` with what intercepts its
+  // methods), with how many parts it is in and has inside.
   function flowModel(starts, own, behaviours, bare) {
-    var lanes = [own], steps = [], more = false, complete = true, spans = [], missing = [], left = 0;
+    var lanes = [own], steps = [], more = false, complete = true, spans = [], left = 0;
     // Each helper is followed into once, and the walk stops once the flow
     // is full: helpers that call each other must not make it exponential.
     var known = {};
@@ -1214,9 +1220,8 @@
       if (!known.hasOwnProperty(k)) known[k] = callsFor(n, cls);
       return known[k];
     };
-    // `run` holds whose method it is (`own`, a bean), the helpers followed
-    // into, the code that intercepts and is followed here (`inside`) and,
-    // for such code, what runs where it goes on (`proceed`).
+    // `run` holds whose method it is (`own`, a bean) and the helpers followed
+    // into.
     function follow(method, cls, run) {
       var list = calls(method, cls);
       if (list === null) complete = false;
@@ -1232,20 +1237,18 @@
         // named by its label (c[3], as the activity names the branch).
         if (c[0] === "alt") {
           var alts = c[2], guards = c[3] || [];
-          if (c[4]) { alternatives(c, run); continue; }
-          push({ kind: "alt", to: own, alt: { text: c[1], head: true, none: !alts.length, last: !alts.length } });
+          if (c[4]) { alternatives(c, method); continue; }
+          push({ kind: "alt", to: own, alt: { text: c[1], head: true, none: !alts.length, last: !alts.length }, effects: effectsAt(method, c[5]) });
           for (var j = 0; j < alts.length && !more; j++) {
             var a = alts[j], alt = { guard: a ? a[1] : null, label: guards[j], first: j === 0, last: j === alts.length - 1 };
             if (!a) push({ kind: "alt", to: own, alt: alt });
-            else push({ kind: "ref", to: lane(has(a[2]) ? a[2] : a[1]), method: a[0], cls: a[1], alt: alt });
+            else push({ kind: "ref", to: lane(has(a[2]) ? a[2] : a[1]), method: a[0], cls: a[1], alt: alt, effects: effectsAt(method, a[0]) });
           }
           continue;
         }
-        // Where code goes on to what it intercepts: that, in the frame of
-        // the code; in the code's own flow, a ref to the method that runs
-        // there, or an alt fragment with a ref for each of the first.
+        // Where code goes on to what it intercepts: a ref to the method that
+        // runs there, or an alt fragment with a ref for each of the first.
         if (c[0] === "proceed") {
-          if (run.proceed) { run.proceed(); continue; }
           if (run.gone) continue;
           run.gone = true;
           var ms = c[1], rest = c[2] - ms.length;
@@ -1258,17 +1261,18 @@
           if (ms.length && rest > 0) push({ kind: "note", to: own, text: "… " + rest + " more methods" });
           continue;
         }
-        // A step that something intercepts (see SdmapWebmap.Uml): its calls
-        // in the frames, or what it does; without a text, the frames alone.
+        // A step that something intercepts (see SdmapWebmap.Uml): what does,
+        // and in its place the step's calls, or what it does.
         if (c[0] === "step") {
-          var first = steps.length;
-          frame(c[1], run.inside, function () {
+          // An interceptor that a framework provides: at its call.
+          if (c[1][1] && !holdsPlace(c[1][0])) also(Math.max(0, steps.length - 1), c[1][1]);
+          around(c[1][0], false, function () {
             var at = steps.length, inner = Object.create(run);
             inner.step = { mark: c[4] };
             walk(c[3], method, inner);
             if (steps.length === at && c[2] !== null) push({ kind: "note", to: own, text: c[2] || "…" });
+            if (c[1][1]) also(at, c[1][1]);
           });
-          if (steps.length === first) push({ kind: "note", to: own, text: c[1][0][0] });
           continue;
         }
         // Code that runs in parallel, a part each with what it is.
@@ -1290,14 +1294,14 @@
           if (hs.length > 1) {
             push({ kind: "alt", to: own, alt: { text: c[1], head: true, last: false } });
             for (var q = 0; q < hs.length && !more; q++) {
-              push({ kind: "ref", to: lane(has(hs[q][2]) ? hs[q][2] : hs[q][1]), method: hs[q][0], mark: may(q),
+              push({ kind: "ref", to: lane(has(hs[q][2]) ? hs[q][2] : hs[q][1]), method: hs[q][0], mark: may(q), effects: effectsAt(method, hs[q][0]),
                 alt: { guard: hs[q][1], first: q === 0, last: q === hs.length - 1 } });
             }
             continue;
           }
           var h = hs[0], at = lane(has(h[2]) ? h[2] : h[1]);
           push({ kind: "msg", to: at, text: c[1], method: h[0] });
-          push({ kind: "ref", to: at, method: h[0], mark: may(0) });
+          push({ kind: "ref", to: at, method: h[0], mark: may(0), effects: effectsAt(method, h[0]) });
           push({ kind: "reply", to: at, text: c[2] });
           continue;
         }
@@ -1306,7 +1310,7 @@
           else push({ kind: c[0], to: own, text: (nameFor(c[2]) || "?") + "." + c[1] });
           continue;
         }
-        // A call that something intercepts is a ref with its frames, also
+        // A call that something intercepts is a ref between what does, also
         // one of a class that is no bean, or of the bean's own helper.
         var call = callAspects(method, c[0]);
         // A call of a class that is no bean and leads to nothing that a flow
@@ -1317,27 +1321,23 @@
           continue;
         }
         // The lanes stand in the order of the steps.
-        var ref = { kind: "ref", to: has(c[2]) ? c[2] : c[1], method: c[0], cls: c[1] };
-        var add = function (st) { lane(st.to); push(st); }.bind(null, ref);
-        ref.mark = call && call[2] || run.step && run.step.mark;
-        if (call && call[1].some(function (r) { return stepsOf(r, run.inside).length > 0; })) {
-          frame(call[1], run.inside, add);
-          continue;
-        }
-        if (call) ref.rings = call[1];
-        add();
+        var ref = { kind: "ref", to: has(c[2]) ? c[2] : c[1], method: c[0], cls: c[1], effects: effectsAt(method, c[0]) };
+        ref.mark = call && call[3] || run.step && run.step.mark;
+        ref.also = call && call[2];
+        around(call ? call[1] : [null], false, function (st) { lane(st.to); push(st); }.bind(null, ref));
       }
     }
-    // A dispatched call with frames round its alternatives (c[4], each
-    // [frames, mark], or null): a fragment with a part for each.
-    function alternatives(c, run) {
+    // A dispatched call with what intercepts its alternatives (c[4], each
+    // [items, text, mark], or null): a fragment with a part for each.
+    function alternatives(c, method) {
       var rows = c[2].length ? c[2] : [undefined];
       fragment("alt " + c[1], rows.map(function (a, j) {
-        var fr = c[4][j] || [[]], mark = fr[1] || "";
-        var step = a ? { kind: "ref", to: has(a[2]) ? a[2] : a[1], method: a[0], cls: a[1], mark: mark } :
-          { kind: "note", to: own, text: (a === null ? "λ" : "no implementation in the map") + mark };
+        var placed = c[4][j] || [[null]], mark = placed[2] || "";
+        var step = a ? { kind: "ref", to: has(a[2]) ? a[2] : a[1], method: a[0], cls: a[1], mark: mark, effects: effectsAt(method, a[0]) } :
+          { kind: "note", to: own, text: (a === null ? "λ" : "no implementation in the map") + mark, effects: effectsAt(method, c[5]) };
+        step.also = placed[1];
         var guard = a === undefined ? "" : "[" + ((c[3] || [])[j] || nameFor(a && a[1]) || "…") + "]";
-        return [guard, function () { frame(fr[0], run.inside, function () { lane(step.to); push(step); }); }];
+        return [guard, function () { around(placed[0], false, function () { lane(step.to); push(step); }); }];
       }));
     }
     // A fragment `name` of parts ([text, function that adds its steps]),
@@ -1360,75 +1360,64 @@
     function nest(span, from) {
       for (var i = from; i < spans.length; i++) { spans[i].level++; span.up = Math.max(span.up, spans[i].up + 1); }
     }
-    // The methods of a frame's code that have steps to show, those before
-    // what it frames or (`i` 4) after it. Code that is followed already is
-    // not followed again: it may intercept what it calls itself.
-    function stepsOf(ring, inside, i) {
-      if (callbacksRing(ring)) return [];
-      if (!i) return stepsOf(ring, inside, 3).concat(stepsOf(ring, inside, 4));
-      return (ring[i] || []).filter(function (m) {
-        var list = calls(m[0], m[1]);
-        if (list === null && missing.indexOf(m[0]) < 0) missing.push(m[0]);
-        if (inside.indexOf(m[0]) >= 0) return false;
-        return list && list.some(function (c) { return c[0] !== "proceed"; }) ||
-          (m[3] || []).some(function (r) { return stepsOf(r, inside.concat([m[0]])).length > 0; });
+    // What runs at a place (see `place_json/3` of SdmapWebmap.Uml), from
+    // `items`: `inner` for null, a step, or [step, items] for code round
+    // these. `outer`: the place is the whole flow, so the caller waits for it.
+    function around(items, outer, inner) {
+      items.forEach(function (it) {
+        if (it === null) { inner(); return; }
+        if (!Array.isArray(it[0])) { push(aspectStep(it, outer)); return; }
+        var span = { a: steps.length, round: aspectStep(it[0], outer), level: 0, up: 0 };
+        spans.push(span);
+        around(it[1], outer, inner);
+        span.b = steps.length - 1;
       });
     }
-    // The steps of `inner` in the frames `rings`, outermost first, each
-    // with those of its code: before `inner` (or, where the code goes on
-    // to it, round it), then after it.
-    function frame(rings, inside, inner) {
-      if (!rings.length) { inner(); return; }
-      var span = { a: steps.length, ring: rings[0], level: 0, up: 1 };
-      spans.push(span);
-      var last = spans.length;
-      wrap(stepsOf(rings[0], inside, 3), function () {
-        frame(rings.slice(1), inside, inner);
-        stepsOf(rings[0], inside, 4).forEach(function (m) { code(m, inside, function () {}); });
-      });
-      span.b = steps.length - 1;
-      nest(span, last);
-      function wrap(list, then) {
-        if (!list.length) then();
-        else code(list[0], inside, function () { wrap(list.slice(1), then); });
-      }
+    function holdsPlace(items) {
+      return items.some(function (it) { return it === null || Array.isArray(it[0]) && holdsPlace(it[1]); });
     }
-    // What intercepts the code itself (m[3]) has its frames round it.
-    function code(m, inside, then) {
-      if (m[3]) { frame(m[3], inside.concat([m[0]]), function () { code(m.slice(0, 3), inside, then); }); return; }
-      var gone = false, run = { own: has(m[2]) ? m[2] : m[1], followed: {}, inside: inside.concat([m[0]]) };
-      run.followed[m[0]] = true;
-      run.proceed = function () { if (!gone) { gone = true; then(); } };
-      follow(m[0], m[1], run);
-      run.proceed();
+    function aspectStep(it, outer) {
+      return { kind: "ref", aspect: it[4], outer: outer, to: [it[2], it[1], it[0]].find(has), method: it[0], cls: it[1],
+        label: it[3] + (it[5] ? " · " + it[5] : ""), effects: it[6] };
+    }
+    // The text of what else runs at a place, at its first step from `at` on,
+    // or alone if it has none.
+    function also(at, text) {
+      var st = steps.slice(at).find(function (t) { return !t.also && t.kind !== "alt"; });
+      if (st) st.also = text; else push({ kind: "note", to: own, text: "", also: text });
     }
     starts.forEach(function (st) {
       if (more) return;
-      var run = { own: own, followed: {}, inside: [st[0]] };
+      var run = { own: own, followed: {} }, placed = !bare && ownAspects(st[0]) || [[null]];
       run.followed[st[0]] = true;
-      frame(bare ? [] : ownRings(st[0]), run.inside, function () {
-        push({ kind: "call", to: own, method: st[0] });
+      around(placed[0], true, function () {
+        push({ kind: "call", to: own, method: st[0], also: placed[1] });
         follow(st[0], st[1], run);
       });
     });
-    // A full flow has no steps for the frames that come after it.
+    // A full flow has no steps for what comes after it.
     spans = spans.filter(function (sp) { return sp.b >= sp.a; });
-    return { lanes: lanes, names: laneNames(lanes), steps: steps, more: more, complete: complete, spans: spans, missing: missing, left: left };
+    return { lanes: lanes, names: laneNames(lanes), steps: steps, more: more, complete: complete, spans: spans, left: left };
   }
 
-  // The frames of cross-cutting behaviour (see SdmapWebmap.Activity.Aspects)
-  // round the whole flow of a method, and those round its call of `callee`
-  // with its mark ([callee, frames, mark]), outermost first, as far as the
-  // method's element is loaded.
-  function ownRings(n) {
+  // What runs round the whole flow of a method ([items, text]), and what at
+  // its call of `callee` ([callee, items, text, mark]; see `place_json/3` of
+  // SdmapWebmap.Uml), as far as the method's element is loaded.
+  function ownAspects(n) {
     var e = elementOf(n);
-    return e && e.aspects ? e.aspects.own : [];
+    return e && e.aspects ? e.aspects.own : null;
   }
 
   function callAspects(n, callee) {
     var e = elementOf(n), list = e && e.aspects ? e.aspects.calls : [];
     for (var i = 0; i < list.length; i++) if (list[i][0] === callee) return list[i];
     return null;
+  }
+
+  // The effects of the call of `callee` by the method `n` (see effectSides).
+  function effectsAt(n, callee) {
+    var e = elementOf(n), found = e && e.effects ? e.effects.find(function (t) { return t[0] === callee; }) : null;
+    return found ? found[1] : null;
   }
 
   // The flow of a behaviour box, cached until more data arrives.
@@ -1451,11 +1440,18 @@
   function headCols(lw) { return Math.floor((lw - 4 * metrics.padding) / metrics.char_width); }
 
   // Sizes of a flow, in units of the layout's text: lane width, rows,
-  // sections and the whole.
+  // sections and the whole. Made once for a flow.
   function flowSize(m) {
+    if (!m.size) m.size = measureFlow(m);
+    return m.size;
+  }
+
+  function measureFlow(m) {
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
     var cols = FLOW_MIN_COLS;
     m.lanes.forEach(function (l) { cols = Math.max(cols, Math.min(FLOW_NAME_COLS, m.names[l].length + 2)); });
+    // Room for the names of what intercepts the calls.
+    if (m.steps.some(function (st) { return st.aspect || st.also; })) cols = Math.max(cols, Math.ceil(FLOW_REF_COLS / m.lanes.length));
     var lw = cols * cw + 2 * p;
     var sections = Math.max(1, Math.ceil(m.steps.length / FLOW_SECTION));
     var rows = Math.min(m.steps.length, FLOW_SECTION) + (m.more ? 1 : 0);
@@ -1466,50 +1462,66 @@
     var head = headLines * lh + 2 * p;
     var laneW = (m.lanes.length + 1) * lw;
     var gap = lw / 2;
-    // Rows are as high as the longest name of a ref frame needs.
-    var refLines = 1;
+    // Rows are as high as the longest name of a ref frame needs, and those
+    // with a text or effects higher.
+    var refLines = 1, effectW = 0;
     m.steps.forEach(function (st) {
-      if (st.kind === "ref") refLines = Math.max(refLines, wrap(refLabel(st, m.lanes[0], m.names), refCols(laneW, lw)).length);
+      if (st.kind === "ref") refLines = Math.max(refLines, wrap(refLabel(st, m.lanes[0], m.names), refCols(laneW, st.outer ? 0 : lw)).length);
     });
     var row = (refLines + 1) * lh;
-    // The frames of cross-cutting behaviour (see SdmapWebmap.Activity.Aspects)
-    // take room: those round steps beside each section and above and below
-    // the steps they frame, those round a ref frame alone above and below
-    // its row (and, on its sides, from the ref frame itself).
-    // A frame keeps the room it takes above its first and below its last
-    // step, with the frames it has inside (`top`, `bottom`).
+    var marks = m.steps.map(function (st) {
+      var ins = [], outs = [], high = 0;
+      effectSides(st.effects, ins, outs);
+      var list = ins.concat(outs).map(function (t, q) {
+        var o = sideSize(t), at = high;
+        high += o[1] + p;
+        effectW = Math.max(effectW, o[0]);
+        return { text: t, y: at, w: o[0], h: o[1], input: q < ins.length };
+      });
+      var lines = st.also ? wrap(st.also, st.kind === "ref" ? refCols(laneW, st.outer ? 0 : lw) : Math.max(FLOW_NAME_COLS, Math.floor((laneW - lw) / cw))) : [];
+      return { also: lines, effects: list, high: high - p, h: row + lines.length * lh };
+    });
+    // The parts of fragments take room beside each section, and above and
+    // below the steps in them, with the parts they have inside (`top`,
+    // `bottom`).
     var pre = {}, post = {}, edge = 0;
     for (var q = m.spans.length - 1; q >= 0; q--) {
-      var sp = m.spans[q], room = spanRoom(sp);
-      edge = Math.max(edge, sp.up * room.side);
-      sp.top = pre[sp.a] = (pre[sp.a] || 0) + room.top;
-      sp.bottom = post[sp.b] = (post[sp.b] || 0) + room.bottom;
+      var sp = m.spans[q];
+      if (sp.round) continue;
+      edge = Math.max(edge, sp.up * p);
+      sp.top = pre[sp.a] = (pre[sp.a] || 0) + lh + p / 2;
+      sp.bottom = post[sp.b] = (post[sp.b] || 0) + p / 2;
     }
-    // The middle of each step's row, and the bounds of its band (with the
-    // frames round a ref), by section; the line after the last step.
-    var ys = [], bands = [], after = [], h = 0;
+    // The middle of each step's row and the bounds of its band, by section;
+    // the line after the last step; and the brackets of code round steps.
+    var ys = [], bands = [], after = [], brackets = [], h = 0, left = edge;
     for (var s = 0; s < sections; s++) {
       var cur = title + head + lh - row / 2, list = [], bl = [];
-      var last = Math.min(m.steps.length, (s + 1) * FLOW_SECTION);
-      // Frames that open at the first step start below the heads.
-      var s0 = s * FLOW_SECTION;
-      if (s0 < last && (pre[s0] || m.steps[s0].rings)) cur = Math.max(cur, title + head + p / 2);
-      for (var i = s * FLOW_SECTION; i < last; i++) {
-        var st = m.steps[i], rr = ringsRoom(st.rings);
-        cur += (pre[i] || 0) + rr.top;
-        list.push(cur + row / 2);
-        bl.push([cur - rr.top, cur + row + rr.bottom]);
-        cur += row + rr.bottom + (post[i] || 0);
+      var s0 = s * FLOW_SECTION, last = Math.min(m.steps.length, s0 + FLOW_SECTION);
+      // What stands above or beside the first step starts below the heads.
+      if (s0 < last && (pre[s0] || m.steps[s0].kind === "ref" || marks[s0].high > row)) cur = title + head + p / 2;
+      for (var i = s0; i < last; i++) {
+        var band = Math.max(marks[i].h, marks[i].high + p);
+        cur += pre[i] || 0;
+        list.push(cur + band / 2);
+        bl.push([cur, cur + band]);
+        cur += band + (post[i] || 0);
       }
-      ys.push(list); bands.push(bl); after.push(cur + row / 2);
-      h = Math.max(h, cur + row / 2 + (m.more && s === sections - 1 ? row : 0));
+      var rows = bl.map(function (t) { return { y: t[0] + p / 2, h: t[1] - t[0] - p, up: 0, down: 0, left: edge }; });
+      var rounds = m.spans.filter(function (sp) { return sp.round && sp.b >= s0 && sp.a < last; }).reverse().map(function (sp) {
+        return { v: sp, a: Math.max(sp.a, s0) - s0, b: Math.min(sp.b, last - 1) - s0 };
+      });
+      var br = bracketsBeside(rows, rounds, function (sp) { return sp.round.label; }, 0);
+      left = Math.max(left, br.left);
+      ys.push(list); bands.push(bl); after.push(cur + row / 2); brackets.push(br.brackets);
+      h = Math.max(h, br.bottom, cur + row / 2 + (m.more && s === sections - 1 ? row : 0));
     }
     if (!m.steps.length) h = title + head + lh + row;
-    var stride = laneW + 2 * edge + gap;
+    var away = 4 * cw, w = left + laneW + edge + (effectW ? away + effectW : 0);
     return {
-      names: m.names, lw: lw, title: title, head: head, row: row, sections: sections, laneW: laneW, gap: gap,
-      edge: edge, stride: stride, ys: ys, bands: bands, after: after,
-      w: sections * stride - gap,
+      names: m.names, lw: lw, title: title, head: head, row: row, sections: sections, laneW: laneW,
+      left: left, effectX: laneW + edge + away, stride: w + gap, ys: ys, bands: bands, after: after, marks: marks, brackets: brackets,
+      w: sections * (w + gap) - gap,
       h: h
     };
   }
@@ -1533,12 +1545,11 @@
     var visible = function (ux, uy, uw, uh) { return D.visible(wx + ux * k, wy + uy * k, uw * k, uh * k, view); };
     var names = [null].concat(m.lanes);
     var cx = function (i, ox) { return ox + (i + 0.5) * z.lw; };
-    m.missing.forEach(fetchFlowCalls);
     for (var s = 0; s < z.sections; s++) {
-      var ox = s * z.stride + z.edge;
-      if (!visible(ox - z.edge, 0, z.laneW + 2 * z.edge, z.h)) continue;
+      var ox = s * z.stride + z.left;
+      if (!visible(ox - z.left, 0, z.stride, z.h)) continue;
       var top = z.title;
-      flowRings(m, z, s, ox, g, showText);
+      flowSpans(m, z, s, ox, g, showText, key);
       if (z.sections > 1 && showText) {
         setText(D.label(g, { x: ox, y: f, "class": "line flow-section" }), "Section " + (s + 1) + "/" + z.sections);
       }
@@ -1559,13 +1570,19 @@
       });
       var part = m.steps.slice(s * FLOW_SECTION, (s + 1) * FLOW_SECTION);
       part.forEach(function (st, i) {
-        var y = z.ys[s][i];
-        if (!visible(ox, y - z.row / 2, z.laneW, z.row) || flowNodes >= FLOW_MAX_NODES) return;
-        flowNodes += 3;
+        var y = z.ys[s][i], band = z.bands[s][i], marks = z.marks[s * FLOW_SECTION + i];
+        if (!visible(ox, band[0], z.stride, band[1] - band[0]) || flowNodes >= FLOW_MAX_NODES) return;
+        flowNodes += 3 + 3 * marks.effects.length;
         var from = st.kind === "call" ? 0 : 1;
         var to = names.indexOf(st.to);
         var xa = cx(from, ox), xb = cx(to, ox);
         var here = key + "/" + (s * FLOW_SECTION + i);
+        rowEffects(st, marks, g, ox, y, z, showText, k, here);
+        // The step stands above the text of what else runs there.
+        y -= marks.also.length * lh / 2;
+        if (showText && st.kind !== "ref") marks.also.forEach(function (l, q) {
+          D.text({ x: (st.kind === "call" ? xa : xb - z.lw / 2) + 2 * p, y: y + f + p / 2 + (st.kind === "call" ? q : q + 0.5) * lh, "class": "line act-also" }, g, l, l.length);
+        });
         if (st.kind === "call") {
           var call = pickOf(here, st.method, "jump");
           // A wide transparent line under the message, so that it is easy
@@ -1575,7 +1592,7 @@
           if (showText) D.text({ x: (xa + xb) / 2, y: y - p / 2, "class": "line flow-text", "text-anchor": "middle" }, g,
             labelFor(st.method) || "…", Math.floor((xb - xa - 2 * p) / cw)).__pick = call;
           // The data structure the method takes and gives, under the arrow.
-          drawStructureFrame(st.method, [xa + p, y + p / 4, xb - xa - 2 * p, z.row / 2 - p / 2], { x: wx, y: wy, k: k }, here + "/s");
+          drawStructureFrame(st.method, [xa + p, y + p / 4 + marks.also.length * lh, xb - xa - 2 * p, z.row / 2 - p / 2], { x: wx, y: wy, k: k }, here + "/s");
         } else if (st.kind === "msg" || st.kind === "reply") {
           // A request goes to its handler's lane; its reply comes back dashed.
           var reply = st.kind === "reply", req = pickOf(here, st.method || owner, st.method ? "jump" : null);
@@ -1587,8 +1604,8 @@
         } else if (st.kind === "note") {
           var ncols = Math.min(st.text.length + 2, Math.floor((z.laneW - z.lw - 2 * p) / cw));
           var nw = ncols * cw + 2 * p;
-          D.rect(g, xb - z.lw / 2 + p, y - lh / 2, nw, lh, { rx: p, "class": "flow-note" });
-          if (showText) D.text({ x: xb - z.lw / 2 + 2 * p, y: y + f / 2 - 3, "class": "line flow-note-text" }, g, st.text, ncols);
+          if (st.text) D.rect(g, xb - z.lw / 2 + p, y - lh / 2, nw, lh, { rx: p, "class": "flow-note" });
+          if (showText && st.text) D.text({ x: xb - z.lw / 2 + 2 * p, y: y + f / 2 - 3, "class": "line flow-note-text" }, g, st.text, ncols);
         } else if (st.kind === "prepare") {
           var pcols = Math.min(st.text.length + 2, Math.floor((z.lw - 2 * p) / cw));
           var pw = pcols * cw + 2 * p;
@@ -1603,8 +1620,8 @@
           if (showText) D.text({ x: xb, y: y + f / 2 - 3, "class": "line flow-state-text", "text-anchor": "middle" }, g,
             (st.kind === "get" ? "◇ " : "◆ ") + st.text, cols);
         } else {
-          if (st.alt) altRow(st, g, ox, y, z, showText, here);
-          if (st.kind === "ref") refFrame(st, g, ox, y, z, names, unit * fs, { x: wx, y: wy }, view, depth, showText, here);
+          if (st.alt) altRow(st, g, ox, band, z, showText, here);
+          if (st.kind === "ref") refFrame(st, marks, g, ox, z.ys[s][i], z, names, unit * fs, { x: wx, y: wy }, view, depth, showText, here);
         }
       });
       if (m.more && s === z.sections - 1 && showText) {
@@ -1615,10 +1632,23 @@
     return true;
   }
 
-  // The room that a span takes beside, above and below its steps.
-  function spanRoom(sp) {
-    var p = metrics.padding;
-    return sp.ring ? ringRoom(sp.ring) : { side: p, top: metrics.line_height + p / 2, bottom: p / 2 };
+  // The effects of a step right of the lanes, with a line between them and the
+  // step: to it for what it takes in, else from it, as beside a step of an
+  // activity.
+  function rowEffects(st, marks, g, ox, y, z, showText, unit, key) {
+    var lh = metrics.line_height, f = metrics.font_size, p = metrics.padding;
+    var x = ox + z.effectX, edge = ox + z.laneW - p / 2, half = marks.h / 2 - p;
+    marks.effects.forEach(function (t) {
+      var o = { x: x, y: y - marks.high / 2 + t.y, w: t.w, h: t.h, text: t.text, input: false }, e = t.text.effect;
+      if (!e) {
+        if (showText) D.text({ x: x + t.w / 2, y: o.y + t.h / 2 + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g,
+          "+ " + t.text.more + " more", OBJECT_COLS).__pick = pickOf(key, st.method, "jump");
+        return;
+      }
+      var cy = o.y + 0.95 * lh, sy = Math.max(y - half, Math.min(y + half, cy));
+      D.poly("line", g, t.input ? [x, cy, edge, sy] : [edge, sy, x, cy], { "class": "act-ext" + (e[4] ? " deep" : ""), "marker-end": "url(#m-ext)" });
+      drawEffect(o, g, showText, unit * cam.k);
+    });
   }
 
   // A part of a `par` or `alt` fragment in `box`: the fragment's frame, open where
@@ -1636,21 +1666,23 @@
       [sp.first && sp.name, sp.part].filter(Boolean).join(" "), Math.floor((box[2] - p) / metrics.char_width));
   }
 
-  // The frames round steps (see flowModel), such as those round the whole
-  // flow of a method, in section `s`: beside the lanes, from above the
-  // first step they frame to below the last. A frame that goes on in
-  // another section is open there, without its label.
-  function flowRings(m, z, s, ox, g, showText) {
+  // What stands round steps (see flowModel) in section `s`: the parts of
+  // fragments beside the lanes, and left of them a bracket with its name for
+  // code that goes round steps. What goes on in another section is open there.
+  function flowSpans(m, z, s, ox, g, showText, key) {
     var p = metrics.padding;
     var s0 = s * FLOW_SECTION, s1 = Math.min(m.steps.length, s0 + FLOW_SECTION) - 1;
     m.spans.forEach(function (sp) {
-      if (sp.b < s0 || sp.a > s1) return;
-      var side = sp.up * spanRoom(sp).side;
+      if (sp.round || sp.b < s0 || sp.a > s1) return;
+      var side = sp.up * p;
       var top = sp.a >= s0 ? z.bands[s][sp.a - s0][0] - sp.top : z.title + z.head + (sp.level + 1) * p / 2;
       var bottom = sp.b <= s1 ? z.bands[s][sp.b - s0][1] + sp.bottom : z.h - sp.level * p / 2;
-      var box = [ox - side, top, z.laneW + 2 * side, bottom - top];
-      if (sp.ring) drawRings([{ a: sp.ring, box: box }], g, showText && sp.a >= s0, null);
-      else fragmentPart(sp, box, sp.a >= s0, sp.b <= s1, g, showText);
+      fragmentPart(sp, [ox - side, top, z.laneW + 2 * side, bottom - top], sp.a >= s0, sp.b <= s1, g, showText);
+    });
+    z.brackets[s].forEach(function (b, q) {
+      var r = b.v.round, nn = b.box;
+      drawBracket({ x: ox + b.x, y: b.y, h: b.h, open: b.v.a < s0, goes: b.v.b > s1 }, r.aspect, g);
+      drawUpright({ x: ox + nn.x, y: nn.y, w: nn.w, h: nn.h, upright: nn.upright }, r.aspect, g, showText, pickOf(key + "/r" + s + "." + q, r.method, "jump"));
     });
   }
 
@@ -1660,10 +1692,10 @@
   // whole width, or says that the map has no method it may reach; each
   // other row has its label (else the class of its method) as the guard,
   // in the caller's column.
-  function altRow(st, g, ox, y, z, showText, key) {
+  function altRow(st, g, ox, band, z, showText, key) {
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var a = st.alt;
-    var x = ox + p / 4, w = z.laneW - p / 2, top = y - z.row / 2, bottom = y + z.row / 2 - (a.last ? p / 4 : 0);
+    var x = ox + p / 4, w = z.laneW - p / 2, top = band[0], bottom = band[1] - (a.last ? p / 4 : 0);
     if (a.head) top += p / 4;
     var pick = st.kind === "ref" ? pickOf(key + "a", st.method, "jump") : null;
     var right = [x + w, bottom, x + w, top].concat(a.head ? [x, top] : []);
@@ -1676,71 +1708,73 @@
       if (a.none) D.text({ x: x + p / 2, y: top + f + lh, "class": "line flow-alt-guard" }, g, "no implementation in the map", Math.floor((w - p) / cw));
       return;
     }
-    D.text({ x: x + p / 2, y: y + f / 2 - 3, "class": "line flow-alt-guard" }, g,
+    D.text({ x: x + p / 2, y: (band[0] + band[1]) / 2 + f / 2 - 3, "class": "line flow-alt-guard" }, g,
       "[" + (a.label || nameFor(a.guard) || "…") + "]", Math.floor((z.lw - 2 * p) / cw)).__pick = pick;
   }
 
   // The name of a ref frame: the method, after its bean unless that is the
-  // flow's own (`own`); `names` are those of the lanes (see laneNames).
+  // flow's own (`own`); `names` are those of the lanes (see laneNames). What
+  // intercepts something has its name already.
   function refLabel(st, own, names) {
+    if (st.aspect) return st.label;
     return (st.to === own ? "" : names[st.to] + ".") + (labelFor(st.method) || "…") + (st.mark || "");
   }
 
-  // How many characters of its name fit in a line of a ref frame: two
-  // thirds of the frame beside its tag.
-  function refCols(laneW, lw) {
-    var cw = metrics.char_width, p = metrics.padding, w = laneW - lw - p;
+  // How many characters of its name fit in a line of a ref frame that starts
+  // `from` right of the caller's lane: two thirds of the frame beside its tag.
+  function refCols(laneW, from) {
+    var cw = metrics.char_width, p = metrics.padding, w = laneW - from - p;
     return Math.max(0, Math.floor((w - 4 * cw - 2 * p) * 2 / 3 / cw));
   }
 
   // A call of a method with a flow of its own: a frame across the lanes
   // from the bean to the right end, named "ref" and the method, with that
-  // method's flow drawn small in it.
-  function refFrame(st, g, ox, y, z, names, unit, at, view, depth, showText, key) {
+  // method's flow drawn small in it. What intercepts the whole flow starts at
+  // the caller; what else runs at the call (`marks.also`) stands under the name.
+  function refFrame(st, marks, g, ox, y, z, names, unit, at, view, depth, showText, key) {
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
-    var x = ox + z.lw + p / 2, w = z.laneW - z.lw - p, h = z.row - p, top = y - h / 2;
-    var call = pickOf(key, st.method, "jump");
-    // The frames of what intercepts the call, round the ref frame.
-    if (st.rings) {
-      var rr = ringsRoom(st.rings);
-      drawRings(ringBoxes(st.rings, [x, top - rr.top, w, h + rr.top + rr.bottom]), g, showText, call);
-      x += rr.side; w -= 2 * rr.side;
-    }
-    D.rect(g, x, top, w, h, { "class": "flow-ref" + mark(call) }).__pick = call;
+    var from = st.outer ? 0 : z.lw;
+    var x = ox + from + p / 2, w = z.laneW - from - p, h = marks.h - p, top = y - h / 2;
+    var call = pickOf(key, st.method, "jump"), kind = st.aspect ? aspectClass(st.aspect) : "";
+    D.rect(g, x, top, w, h, { "class": "flow-ref" + kind + mark(call) }).__pick = call;
     var tag = 4 * cw;
     D.curve(g, "M" + x + "," + top + "h" + tag + "v" + (lh * 0.6) + "l-" + (p / 2) + "," + (p / 2) + "h-" + (tag - p / 2) + "z", [x, top, tag, lh * 0.6 + p / 2], { "class": "flow-ref-tag" }).__pick = call;
     // The name takes up to two thirds of the frame, in as many lines as it
     // needs (see wrap and flowSize); the nested flow the rest.
-    var lines = wrap(refLabel(st, names[1], z.names), refCols(z.laneW, z.lw));
-    var cols = lines.reduce(function (n, l) { return Math.max(n, l.length); }, 0);
+    var lines = wrap(refLabel(st, names[1], z.names), refCols(z.laneW, from));
+    var cols = lines.concat(marks.also).reduce(function (n, l) { return Math.max(n, l.length); }, 0);
     if (showText) {
-      var rt = D.label(g, { x: x + p / 2, y: top + f * 0.8, "class": "line flow-ref-tag-text" });
+      var rt = D.label(g, { x: x + p / 2, y: top + f, "class": "line flow-ref-tag-text" });
       setText(rt, "ref");
       rt.__pick = call;
       lines.forEach(function (l, q) {
-        D.text({ x: x + tag + p, y: top + f * 0.8 + q * lh, "class": "line flow-ref-text" }, g, l, cols).__pick = call;
+        D.text({ x: x + tag + p, y: top + f + q * lh, "class": "line " + (kind ? "act-aspect-text" + kind : "flow-ref-text") }, g, l, cols).__pick = call;
+      });
+      marks.also.forEach(function (l, q) {
+        D.text({ x: x + tag + p, y: top + f + (lines.length + q) * lh, "class": "line act-also" }, g, l, cols).__pick = call;
       });
     }
     // The data structure the method takes and gives, under its name.
-    var below = top + lines.length * lh + p / 2;
+    var below = top + (lines.length + marks.also.length) * lh + p / 2;
     drawStructureFrame(st.method, [x + tag + p, below, cols * cw, top + h - p / 2 - below], { x: at.x, y: at.y, k: unit }, key + "/s");
     // The nested flow, right of the name.
     var nx = x + tag + p + cols * cw + p, area = [nx, top + 2, x + w - p - nx, h - 4];
-    if (depth >= T.flow.refDepth || !LOD.area(area[2], unit * cam.k)) return;
+    if (!has(st.method) || depth >= T.flow.refDepth || !LOD.area(area[2], unit * cam.k)) return;
     var calls = callsFor(st.method, st.cls);
     if (calls === null) { fetchFlowCalls(st.method); return; }
     var key = "ref:" + st.to + ":" + st.method + ":" + st.cls, c = flowCache[key];
-    // What intercepts the method frames the ref already (or not, for a
-    // call from its own class through a proxy), not its flow inside.
+    // What intercepts the method stands round the ref already (or not, for
+    // a call from its own class through a proxy), not in its flow inside.
     var inner = c && c.version === flowVersion ? c.model : flowModel([[st.method, st.cls, st.to]], st.to, {}, true);
     flowCache[key] = { version: flowVersion, model: inner };
     if (!inner.steps.length) return;
     if (drawFlow(inner, g, area, unit, at, view, depth + 1, key, st.method) || !showText) return;
     // Too small to draw yet: the frame says that it holds a flow.
     var count = inner.steps.filter(function (t) { return t.kind !== "call"; }).length;
+    if (!count) return;
     var room = Math.floor(area[2] / cw);
     wrap("… " + (inner.more ? "over " : "") + count + (count === 1 ? " step" : " steps"), room).forEach(function (l, q) {
-      D.text({ x: nx, y: top + f * 0.8 + q * lh, "class": "line flow-more" }, g, l, room).__pick = call;
+      D.text({ x: nx, y: top + f + q * lh, "class": "line flow-more" }, g, l, room).__pick = call;
     });
   }
 
@@ -2162,23 +2196,35 @@
   }
 
   // The activity with key `m` in file f/<h>.js and its layout, or null
-  // while the file loads (or if it has none).
-  function activityIn(h, m) {
+  // while the file loads (or if it has none); `bare` without what intercepts the
+  // whole method, which stands at the call that opens it.
+  function activityIn(h, m, bare) {
     var all = activities[h];
     if (!all) { loadActivities(h); return null; }
     activityUsed[h] = frame;
     var a = all[m];
     if (!a) return null;
-    var key = h + ":" + m;
-    if (!activityLayouts[key]) {
+    var key = h + ":" + m, place = key;
+    bare = bare && a.aspects && (a.aspects.also || itemNodes(a.aspects.own).length) ? true : undefined;
+    if (bare) place += "/bare";
+    if (!activityLayouts[place]) {
       if (activityLayoutCount >= ACTIVITY_LAYOUTS) { activityLayouts = {}; activityLayoutCount = 0; }
       var was = inOther;
       inOther = crossMap(h);
-      activityLayouts[key] = activityLayout(a);
+      activityLayouts[place] = activityLayout(bare ? withoutOwn(a) : a);
       inOther = was;
       activityLayoutCount++;
     }
-    return { activity: a, layout: activityLayouts[key], h: h, m: m, key: key };
+    return { activity: a, layout: activityLayouts[place], h: h, m: m, key: key, bare: bare };
+  }
+
+  // An activity without what intercepts the whole method: its steps have no
+  // place in the layout.
+  function withoutOwn(a) {
+    var b = {};
+    Object.keys(a).forEach(function (k) { b[k] = a[k]; });
+    b.aspects = { own: [null], nodes: a.aspects.nodes, left: itemNodes(a.aspects.own) };
+    return b;
   }
 
   // A text cut to `cols` columns, with an ellipsis.
@@ -2240,6 +2286,9 @@
       var cls = q ? (l.charAt(0) === "⊣" ? " act-ends" : l.charAt(0) === "→" ? " act-leaves" : " act-reaches") : "";
       wrap(l, ACTIVITY_COLS).forEach(function (text) { rows.push({ text: text, cls: cls }); });
     });
+    // What intercepts a call without a step of its own, or what a step of
+    // cross-cutting behaviour says of when it runs.
+    if (nd[7]) wrap(nd[7], ACTIVITY_COLS).forEach(function (text) { rows.push({ text: text, cls: " act-also" }); });
     return rows;
   }
 
@@ -2315,17 +2364,15 @@
   // Effects as JSON (each; or the first ones, the number of all and the key
   // of the list of all, see effectsIn) to their sides: what is taken in (ins)
   // and given out (outs), at most EFFECTS_PER_SIDE each, then "+ n more" on
-  // the right; the panel has all of them (see namesNote). `rings` holds,
-  // by an effect's place in the list, the frames of what its call passes
-  // as it leaves code.
-  function effectSides(list, ins, outs, rings) {
+  // the right; the panel has all of them (see namesNote).
+  function effectSides(list, ins, outs) {
     if (!list || !list.length) return;
     var nIn = 0, nOut = 0, total = 0, items = 0;
-    list.forEach(function (e, i) {
+    list.forEach(function (e) {
       if (typeof e === "number") { total = e; return; }
       if (typeof e === "string") return;
       items++;
-      var t = rings && rings[i] ? { effect: e, rings: rings[i] } : { effect: e };
+      var t = { effect: e };
       if (e[3] === "in") { if (nIn < EFFECTS_PER_SIDE) { ins.push(t); nIn++; } }
       else if (nOut < EFFECTS_PER_SIDE) { outs.push(t); nOut++; }
     });
@@ -2335,30 +2382,10 @@
 
   // What stands left (ins) and right (outs) of a node: its object nodes,
   // then its effects.
-  function sides(nd, rings) {
+  function sides(nd) {
     var ins = nd[4].slice(), outs = nd[5].slice();
-    effectSides(effectsOf(nd), ins, outs, rings);
+    effectSides(effectsOf(nd), ins, outs);
     return { ins: ins, outs: outs };
-  }
-
-  // The frames round the effects of the calls of an activity that leave
-  // code (see SdmapWebmap.Activity.Aspects), for its node `node` (-1 for
-  // those of the activity), by the effect's place.
-  function effectRings(a, node) {
-    var rings = {};
-    if (a.aspects && a.aspects.effects) a.aspects.effects.forEach(function (t) { if (t[0] === node) rings[t[1]] = t[2]; });
-    return rings;
-  }
-
-  // The box of an effect inside the frames round it.
-  function effectInner(o) {
-    if (!o.text.rings) return o;
-    var r = ringsRoom(o.text.rings);
-    return { x: o.x + r.side, y: o.y + r.top, w: o.w - 2 * r.side, h: o.h - r.top - r.bottom, text: o.text, node: o.node, input: o.input };
-  }
-
-  function drawEffectRings(o, g, showText) {
-    if (o.text.rings) drawRings(ringBoxes(o.text.rings, [o.x, o.y, o.w, o.h]), g, showText);
   }
 
   // The technology of an effect, then how many tables it joins and
@@ -2376,15 +2403,8 @@
     if (t.more) return objectSize("+ " + t.more + " more");
     var cw = metrics.char_width, lh = metrics.line_height;
     var cols = Math.max(Math.min(OBJECT_COLS, t.effect[0].length), Math.ceil(effectTech(t.effect).length * 0.8));
-    var w = (cols + 4) * cw, s = [w, 2.9 * lh + bodyHeight(structureOf(t.effect), w)];
-    if (!t.rings) return s;
-    // The frames round it are as wide as their labels need, up to twice
-    // an object's text.
-    var room = ringsRoom(t.rings), ring = aspectRing(), rw = s[0] + 2 * room.side;
-    t.rings.forEach(function (a, q) {
-      rw = Math.max(rw, Math.min(2 * OBJECT_COLS, ringCols(a)) * cw + 2 * metrics.padding + 2 * q * ring.side);
-    });
-    return [rw, s[1] + room.top + room.bottom];
+    var w = (cols + 4) * cw;
+    return [w, 2.9 * lh + effectBody(t.effect, w)];
   }
 
   // ---- Data structures ----
@@ -2595,7 +2615,15 @@
 
   // The structure an effect names, or null.
   function structureOf(e) {
-    return e && (e[2] === "message" || e[2] === "table" || e[2] === "call") && typeof e[5] === "string" && structures[e[5]] || null;
+    if (!e || !(e[2] === "message" || e[2] === "table" || e[2] === "call")) return null;
+    return (typeof e[5] === "number" ? methodStructures : structures)[e[5]] || null;
+  }
+
+  // The height of the body of an effect `w` units wide, for its structure. One
+  // beside a step of a flow has a number for it, loaded once it is drawn, and
+  // the same height before and after.
+  function effectBody(e, w) {
+    return typeof e[5] === "number" ? 2 * metrics.line_height + metrics.padding : bodyHeight(structureOf(e), w);
   }
 
   // The height of the body below the name of a shape `w` units wide that
@@ -3038,7 +3066,8 @@
     // With a structure, the shape has a body below its name (see
     // bodyHeight); its lid or flap and name stay where they are.
     var st = structureOf(e), top = h, p = metrics.padding;
-    h += bodyHeight(st, w);
+    if (typeof e[5] === "number" && showText) loadStructure(e[5]);
+    h += effectBody(e, w);
     var sh = D.shape(e[2], x, y, w, h, top), d = sh.d;
     // The element it stands for is picked as a whole (see "Data flow");
     // a class in its structure as itself.
@@ -3097,111 +3126,121 @@
     });
   }
 
-  // The room that one frame of cross-cutting behaviour takes round what it
-  // frames: on the sides, above (with its label) and below.
-  function aspectRing() {
-    var lh = metrics.line_height, p = metrics.padding;
-    return { side: 1.5 * p, top: lh + p, bottom: 1.5 * p };
+  // ---- Cross-cutting behaviour ----
+
+  // The kind of a step of cross-cutting behaviour (see
+  // SdmapWebmap.Activity) as classes: purple for code of the application, orange
+  // for what a framework provides, green for callbacks.
+  function aspectClass(kind) { return " aspect" + (kind === "framework" || kind === "callbacks" ? " " + kind : ""); }
+
+  // The label of code round steps stands beside its bracket, upright: lines at
+  // least this long, at most this many.
+  var ROUND_COLS = 14, ROUND_LINES = 3;
+
+  // What runs at a place, one below the other, from `items` (the number of a
+  // node, null for the place, [number, items] for code round these) and the
+  // block of the place: { rows, marks }, a mark for each code round rows `a`
+  // to `b`, those inside another before it. A block has a size, the room it needs
+  // above and below it (`up`, `down`), how far it reaches left and right of the
+  // middle with what stands beside it, and `put`, which puts it at a height.
+  function aspectStack(items, place, step) {
+    var rows = [], marks = [];
+    (function walk(list) {
+      list.forEach(function (it) {
+        if (it === null) { rows.push(place); return; }
+        if (!Array.isArray(it)) { rows.push(step(it)); return; }
+        var m = { v: it[0], a: rows.length };
+        walk(it[1]);
+        m.b = rows.length - 1;
+        if (m.b >= m.a) marks.push(m);
+      });
+    })(items);
+    return { rows: rows, marks: marks };
   }
 
-  // The node inside the frames of what intercepts its call.
-  function ringedInner(nn) {
-    var k = nn.rings ? nn.rings.length : 0;
-    if (!k) return nn;
-    var r = ringsRoom(nn.rings);
-    return { x: nn.x, y: nn.y - nn.h / 2 + r.top + nn.ih / 2, w: nn.iw, h: nn.ih };
-  }
-
-  // The frame of the callbacks round an access through the life of entity
-  // objects (["Callbacks · Order", "callbacks", events, before, after])
-  // has lines for the callbacks before the access under its label, and
-  // for those after it at its bottom, wrapped at CALLBACK_COLS.
-  var CALLBACK_COLS = 72, CALLBACK_LINES = 4;
-  function callbacksRing(t) { return t[1] === "callbacks"; }
-  function callbackLines(t, i, word) {
-    return callbacksRing(t) && t[i] ? wrap(word + t[i], CALLBACK_COLS, CALLBACK_LINES) : [];
-  }
-  function ringBefore(t) { return callbackLines(t, 3, "before: "); }
-  function ringAfter(t) { return callbackLines(t, 4, "after: "); }
-
-  // The room that one frame takes, with its lines of callbacks.
-  function ringRoom(t) {
-    var r = aspectRing(), lh = metrics.line_height;
-    return { side: r.side, top: r.top + ringBefore(t).length * lh, bottom: r.bottom + ringAfter(t).length * lh };
-  }
-
-  // The room that the frames of a list take together.
-  function ringsRoom(list) {
-    var r = { side: 0, top: 0, bottom: 0 };
-    (list || []).forEach(function (t) { var o = ringRoom(t); r.side += o.side; r.top += o.top; r.bottom += o.bottom; });
-    return r;
-  }
-
-  // The boxes of frames, outermost first, in the box [x, y, w, h] of the
-  // outermost.
-  function ringBoxes(list, box) {
-    var x = box[0], y = box[1], w = box[2], h = box[3];
-    return list.map(function (a) {
-      var o = ringRoom(a), r = { a: a, box: [x, y, w, h] };
-      x += o.side; y += o.top; w -= 2 * o.side; h -= o.top + o.bottom;
-      return r;
-    });
-  }
-
-  // The longest line of a frame, in characters.
-  function ringCols(t) {
-    return ringBefore(t).concat(ringAfter(t)).reduce(function (m, l) { return Math.max(m, l.length); }, ringText(t).length);
-  }
-
-  // The text of a frame: what runs, then its phase and settings.
-  function ringText(t) { return t[0] + (t[2] ? " · " + t[2] : ""); }
-
-  // So many fills of one colour over each other are the colour itself: a
-  // share of 0.45^10 of what is below still shows, less than one step of
-  // a screen's 256. A frame further inside needs no fill of its own.
-  var FILLS = 10;
-
-  // Draws the frames of cross-cutting behaviour (see
-  // SdmapWebmap.Activity.Aspects), outermost first, each with its label at
-  // its top left: dashed, purple for code of the application, orange for
-  // what a framework provides. The label shows where text does; the
-  // detail (phase and settings) follows it where there is room. All frames
-  // come before all labels: Firefox paints the shapes between two texts as
-  // one picture, and one for each frame made zooming stutter.
-  function drawRings(list, g, showText, pick) {
-    var p = metrics.padding, last = null, same = 0;
-    list.forEach(function (r) {
-      var b = r.box, kind = ringKind(r.a);
-      same = kind === last ? same + 1 : 0;
-      last = kind;
-      if (same < FILLS) {
-        var rect = D.rect(g, b[0], b[1], b[2], b[3], { rx: p, "class": "act-aspect" + kind });
-        if (pick) rect.__pick = pick;
+  // Places a stack from height 0 down: the heights of its rows, the edges from
+  // one to the next, the brackets of its marks left of what they are round with
+  // the text of `label(v)`, and its bounds.
+  function stackGeometry(stack, label) {
+    var lh = metrics.line_height, cw = metrics.char_width, p = metrics.padding;
+    var rows = stack.rows, y = 0, geo = { edges: [], brackets: [], left: 0, right: 0, top: 0, bottom: 0 };
+    rows.forEach(function (b, i) {
+      if (i) {
+        var gap = Math.max(1.6 * lh, rows[i - 1].down + p + b.up);
+        geo.edges.push({ pts: [[0, y], [0, y + gap]], guard: null, to: b.v });
+        y += gap;
       }
-      D.border(g, b[0], b[1], b[2], b[3], p, { "class": "act-aspect-border" + kind });
+      b.y = y;
+      y += b.h;
+      geo.left = Math.max(geo.left, b.left);
+      geo.right = Math.max(geo.right, b.right);
     });
-    if (showText) list.forEach(function (r) { ringLabels(r, g); });
+    geo.h = y;
+    geo.top = -rows[0].up;
+    geo.bottom = y + rows[rows.length - 1].down;
+    var beside = bracketsBeside(rows, stack.marks, label, -Infinity);
+    geo.brackets = beside.brackets;
+    geo.left = Math.max(geo.left, beside.left);
+    geo.top = Math.min(geo.top, beside.top);
+    geo.bottom = Math.max(geo.bottom, beside.bottom);
+    return geo;
   }
 
-  function ringKind(a) { return a[1] === "framework" ? " framework" : callbacksRing(a) ? " callbacks" : ""; }
-
-  function ringLabels(r, g) {
-    var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size, b = r.box, kind = ringKind(r.a);
-    var cols = Math.max(4, Math.floor((b[2] - 2 * p) / metrics.char_width));
-    var text = ringText(r.a), before = ringBefore(r.a), after = ringAfter(r.a);
-    var base = lh - (lh - f) / 2;
-    D.text({ x: b[0] + p, y: b[1] + base, "class": "line act-aspect-label" + kind }, g, text, cols);
-    before.forEach(function (l, i) {
-      D.text({ x: b[0] + p, y: b[1] + (i + 1) * lh + base, "class": "line act-aspect-label" + kind }, g, l, cols);
+  // The brackets of code round rows (`marks`, see aspectStack) with their
+  // upright labels, left of what stands there, and no label above `min`.
+  function bracketsBeside(rows, marks, label, min) {
+    var lh = metrics.line_height, cw = metrics.char_width, p = metrics.padding;
+    var geo = { brackets: [], left: 0, top: 0, bottom: 0 };
+    // What stands left of the middle: [from, to, how far].
+    var there = rows.map(function (b) { return [b.y - b.up, b.y + b.h + b.down, b.left]; });
+    marks.forEach(function (m) {
+      var from = rows[m.a].y, to = rows[m.b].y + rows[m.b].h;
+      var lines = wrap(label(m.v), Math.max(ROUND_COLS, Math.floor((to - from - 3 * lh) / cw)), ROUND_LINES);
+      var w = (lines.length + 0.6) * lh, h = lines.reduce(function (n, l) { return Math.max(n, l.length); }, 0) * cw + 3 * lh;
+      var mid = Math.max((from + to) / 2, min + h / 2), t = Math.min(from, mid - h / 2), b = Math.max(to, mid + h / 2);
+      var far = there.reduce(function (x, o) { return o[1] > t && o[0] < b ? Math.max(x, o[2]) : x; }, 0) + 2 * cw + p;
+      geo.brackets.push({ v: m.v, x: -far, y: from, h: to - from, box: { x: -far - p - w / 2, y: mid, w: w, h: h, upright: lines } });
+      there.push([t, b, far + p + w]);
+      geo.left = Math.max(geo.left, far + p + w);
+      geo.top = Math.min(geo.top, t);
+      geo.bottom = Math.max(geo.bottom, b);
     });
-    after.forEach(function (l, i) {
-      D.text({ x: b[0] + p, y: b[1] + b[3] - aspectRing().bottom - (after.length - i) * lh + base, "class": "line act-aspect-label" + kind }, g, l, cols);
-    });
+    return geo;
   }
 
-  // The frames round a node, outermost first.
-  function nodeRings(nn) {
-    return ringBoxes(nn.rings || [], [nn.x - nn.w / 2, nn.y - nn.h / 2, nn.w, nn.h]);
+  // The number of nodes in `items`, those round others included.
+  function itemNodes(items) {
+    var list = [];
+    (items || []).forEach(function (it) {
+      if (Array.isArray(it)) list = list.concat([it[0]], itemNodes(it[1]));
+      else if (it !== null) list.push(it);
+    });
+    return list;
+  }
+
+  // The bracket of code round steps: a line open to the right.
+  function drawBracket(b, kind, g) {
+    var arm = metrics.padding, end = b.y + b.h;
+    D.poly("path", g, [(b.open ? [] : [b.x + arm, b.y]).concat([b.x, b.y, b.x, end], b.goes ? [] : [b.x + arm, end])], { "class": "act-bracket" + aspectClass(kind) });
+  }
+
+  // The label of that code beside its bracket, with a rake: it opens like a step.
+  function drawUpright(nn, kind, g, showText, pick) {
+    var lh = metrics.line_height, f = metrics.font_size, p = metrics.padding, cls = aspectClass(kind);
+    D.rect(g, nn.x - nn.w / 2, nn.y - nn.h / 2, nn.w, nn.h, { rx: p, "class": "act-node" + cls + mark(pick) }).__pick = pick;
+    var t = el("g", { transform: "translate(" + nn.x + "," + nn.y + ") rotate(-90)" }, g);
+    if (showText) nn.upright.forEach(function (l, q) {
+      D.text({ x: -lh / 2, y: (q - (nn.upright.length - 1) / 2) * lh + f / 2 - 2, "class": "line act-text act-aspect-text" + cls, "text-anchor": "middle" }, t, l, ACTIVITY_COLS).__pick = pick;
+    });
+    var rx = nn.h / 2 - p, ry = nn.w / 2 - p / 2;
+    D.curve(t, "M" + (rx - 6) + "," + ry + "v-4h8v4M" + (rx - 2) + "," + (ry - 4) + "v-4", [rx - 6, ry - 8, 8, 8], { "class": "act-rake" + cls }).__pick = pick;
+  }
+
+  // The text of an activity's whole cross-cutting behaviour without steps, under
+  // its title.
+  function alsoLines(a) {
+    var text = a.aspects && (a.aspects.also || a.aspects.within);
+    return text ? wrap(text, 2 * ACTIVITY_COLS) : [];
   }
 
   // The layout of an activity, with each loop and each branch that only
@@ -3213,16 +3252,21 @@
   // past the body on its left, both joining below the body in the
   // middle. Groups inside a body are laid out with it. Any other loop
   // goes round the right of the whole (see activityLayoutCore). A call
-  // whose frames hold steps is drawn with them as a whole too (see
-  // framedCall).
+  // with steps of what intercepts it is drawn with them as a whole too (see
+  // placedCall), and the steps round the whole activity stand outside its
+  // frame.
   function activityLayout(a) {
     a = joinWays(a);
-    var groups = activityGroups(a).concat(framedCalls(a));
-    if (!groups.length) return activityLayoutCore(a);
+    var own = a.aspects ? a.aspects.own : null, around = itemNodes(own), left = a.aspects && a.aspects.left || [];
+    var groups = activityGroups(a).concat((a.aspects ? a.aspects.nodes : []).map(function (t) {
+      return { head: t[0], body: itemNodes(t[1]), items: t[1] };
+    }));
+    if (!groups.length && !around.length && !left.length) return activityLayoutCore(a);
     var n = a.nodes.length, owner = new Int32Array(n).fill(-1), reduced = [], index = [];
     groups.forEach(function (g, q) { owner[g.head] = q; g.body.concat(has(g.join) ? [g.join] : []).forEach(function (v) { owner[v] = q; }); });
+    around.concat(left).forEach(function (v) { owner[v] = -2; });
     for (var v = 0; v < n; v++) {
-      if (owner[v] >= 0 && groups[owner[v]].head !== v) continue;
+      if (owner[v] === -2 || owner[v] >= 0 && groups[owner[v]].head !== v) continue;
       index[v] = reduced.length;
       reduced.push(owner[v] >= 0 ? groupNode(a, groups[owner[v]]) : a.nodes[v]);
     }
@@ -3235,7 +3279,7 @@
     a.edges.forEach(function (e) {
       var o = owner[e[0]];
       if (o >= 0 && owner[e[1]] === o) return;
-      var t = [at(e[0]), at(e[1]), o >= 0 && !groups[o].frames ? null : e[2]], key = t.join(",");
+      var t = [at(e[0]), at(e[1]), o >= 0 && !groups[o].items ? null : e[2]], key = t.join(",");
       if (o >= 0 && seen[key]) return;
       seen[key] = true;
       edges.push(t);
@@ -3245,15 +3289,11 @@
       r[0].forEach(function (u) { var w = at(u); if (!seen[w]) { seen[w] = true; list.push(w); } });
       return [list, at(r[1])].concat(r.slice(2));
     });
-    var aspects = a.aspects ? {
-      own: a.aspects.own,
-      nodes: a.aspects.nodes.filter(function (t) { return owner[t[0]] < 0; }).map(function (t) { return [at(t[0])].concat(t.slice(1)); }),
-      effects: (a.aspects.effects || []).map(function (t) { return t[0] < 0 ? t : [at(t[0])].concat(t.slice(1)); })
-    } : a.aspects;
     var b = {};
     Object.keys(a).forEach(function (k) { b[k] = a[k]; });
-    b.nodes = reduced; b.edges = edges; b.regions = regions; b.aspects = aspects;
-    var lay = activityLayoutCore(b), nodes = [], more = [], objects = [], frames = [];
+    b.nodes = reduced; b.edges = edges; b.regions = regions;
+    if (around.length) b.around = { items: own, nodes: a.nodes };
+    var lay = activityLayoutCore(b), nodes = [], more = [], objects = [], brackets = [];
     lay.nodes.forEach(function (nn, r) {
       var nd = reduced[r];
       if (nd[0] !== "group") { nodes[orig[r]] = nn; return; }
@@ -3277,12 +3317,23 @@
         c.x = ox + o.x; c.y = oy + o.y;
         objects.push(c);
       });
-      (geo.frames || []).forEach(function (f) { frames.push({ a: f.a, box: move(f.box).concat(f.box.slice(2)) }); });
+      (geo.brackets || []).forEach(function (t) {
+        var c = {};
+        Object.keys(t).forEach(function (k) { c[k] = t[k]; });
+        c.x = ox + t.x; c.y = oy + t.y;
+        brackets.push(c);
+      });
     });
     lay.nodes = nodes;
-    if (frames.length) lay.frames = frames;
     lay.edges = lay.edges.map(function (e) { e.to = orig[e.to]; return e; }).concat(more);
     lay.objects = lay.objects.map(function (o) { o.node = orig[o.node]; return o; }).concat(objects);
+    if (lay.around) {
+      Object.keys(lay.around.nodes).forEach(function (v2) { nodes[v2] = lay.around.nodes[v2]; });
+      lay.edges = lay.edges.concat(lay.around.edges);
+      lay.objects = lay.objects.concat(lay.around.objects);
+      brackets = brackets.concat(lay.around.brackets);
+    }
+    if (brackets.length) lay.brackets = brackets;
     return lay;
   }
 
@@ -3307,16 +3358,13 @@
   // to its body and [done] alone (`exit`); a branch's decision leaves to
   // its body and straight on to where the body ends (`exit`). The body is
   // entered only from the head and leaves only to the end (the head of a
-  // loop, the end of a branch), and no region or frame cuts through
+  // loop, the end of a branch), and no region or step of what intercepts cuts through
   // either.
   function activityGroups(a) {
     var n = a.nodes.length, out = [], into = [], found = [], framed = {};
     for (var v = 0; v < n; v++) { out.push([]); into.push([]); }
     a.edges.forEach(function (e) { out[e[0]].push(e); into[e[1]].push(e); });
-    if (a.aspects) {
-      a.aspects.nodes.forEach(function (t) { framed[t[0]] = true; });
-      (a.aspects.effects || []).forEach(function (t) { framed[t[0]] = true; });
-    }
+    if (a.aspects) a.aspects.nodes.forEach(function (t) { framed[t[0]] = true; });
     var body = function (h, entry, end) {
       var set = {}, list = [entry[1]];
       set[entry[1]] = true;
@@ -3379,87 +3427,96 @@
     });
   }
 
-  // The steps of a frame before (3) or after (4) what it frames: numbers
-  // of nodes. The frame of callbacks has text there.
-  function ringSteps(t, i) { return !callbacksRing(t) && t[i] || []; }
-
-  // The calls whose frames hold steps, as groups: [{head, body, frames}].
-  function framedCalls(a) {
-    return (a.aspects ? a.aspects.nodes : []).map(function (t) {
-      var body = [];
-      t[1].forEach(function (f) { body = body.concat(ringSteps(f, 3), ringSteps(f, 4)); });
-      return { head: t[0], body: body, frames: t[1] };
-    }).filter(function (g) { return g.body.length; });
-  }
-
-  // Such a call as one node of the layout, with its geometry as groupNode
-  // gives it, and its frames: in each frame, from the top, its steps
-  // before the call, what it frames, and its steps after it. What stands
-  // beside a step or the call stands outside all frames, on its height.
-  function framedCall(a, g) {
-    var lh = metrics.line_height, cw = metrics.char_width, p = metrics.padding, away = 3 * cw;
-    var geo = { nodes: {}, edges: [], objects: [], frames: [] }, rows = [];
-    // A block has a size, the room it needs above and below it for what
-    // stands beside it, and what puts it at a height.
-    var node = function (v) {
-      var s = nodeSize(a.nodes[v]), sd = sides(a.nodes[v], effectRings(a, v)), tall = 0;
-      [sd.ins, sd.outs].forEach(function (list) {
-        list.high = list.reduce(function (h, t, q) { return h + sideSize(t)[1] + (q ? p : 0); }, 0);
-        tall = Math.max(tall, list.high);
+  // The block (see aspectStack) of node `v`, with what stands beside it, as wide
+  // as `wide` at least; `geo` takes the node and its objects.
+  function nodeBlock(a, v, geo, wide) {
+    var cw = metrics.char_width, p = metrics.padding, away = 3 * cw;
+    var s = nodeSize(a.nodes[v]), w = Math.max(s[0], wide || 0), sd = sides(a.nodes[v]), tall = 0, far = [w / 2, w / 2];
+    [sd.ins, sd.outs].forEach(function (list, right) {
+      list.high = 0;
+      list.forEach(function (t, q) {
+        var o = sideSize(t);
+        list.high += o[1] + (q ? p : 0);
+        far[right] = Math.max(far[right], w / 2 + away + o[0]);
       });
-      var over = Math.max(0, (tall - s[1]) / 2);
-      return { w: s[0], h: s[1], up: over, down: over, v: v, put: function (y) {
-        geo.nodes[v] = { x: 0, y: y + s[1] / 2, w: s[0], h: s[1] };
-        rows.push([v, y + s[1] / 2, sd]);
-      } };
-    };
-    var frame = function (t, list) {
-      var room = ringRoom(t), w = Math.min(2 * ACTIVITY_COLS, ringCols(t)) * cw + 2 * p, y = room.top;
-      var last = list[list.length - 1];
-      list.forEach(function (b, i) {
-        if (i) y += Math.max(2.5 * lh, list[i - 1].down + p + b.up);
-        b.y = y;
-        y += b.h;
-        w = Math.max(w, b.w + 2 * room.side);
-      });
-      var h = y + room.bottom;
-      return { w: w, h: h, up: Math.max(0, list[0].up - room.top), down: Math.max(0, last.down - room.bottom), v: g.head, put: function (y0) {
-        geo.frames.push({ a: t, box: [-w / 2, y0, w, h] });
-        list.forEach(function (b, i) {
-          if (i) geo.edges.push({ pts: [[0, y0 + list[i - 1].y + list[i - 1].h], [0, y0 + b.y]], guard: null, to: b.v });
-          b.put(y0 + b.y);
-        });
-      } };
-    };
-    var whole = g.frames.reduceRight(function (inner, t) {
-      return frame(t, ringSteps(t, 3).map(node).concat([inner], ringSteps(t, 4).map(node)));
-    }, node(g.head));
-    whole.put(0);
-    var half = whole.w / 2, wide = [0, 0];
-    rows.forEach(function (row) {
-      geo.nodes[row[0]].reach = half;
-      [row[2].ins, row[2].outs].forEach(function (list, right) {
-        var y = row[1] - list.high / 2;
+      tall = Math.max(tall, list.high);
+    });
+    var over = Math.max(0, (tall - s[1]) / 2);
+    return { v: v, h: s[1], up: over, down: over, left: far[0], right: far[1], put: function () {
+      var y = this.y + s[1] / 2;
+      geo.nodes[v] = { x: 0, y: y, w: w, h: s[1] };
+      [sd.ins, sd.outs].forEach(function (list, right) {
+        var oy = y - list.high / 2;
         list.forEach(function (t) {
           var o = sideSize(t);
-          geo.objects.push({ x: right ? half + away : -half - away - o[0], y: y, w: o[0], h: o[1], text: t, node: row[0], input: !right });
-          y += o[1] + p;
-          wide[right] = Math.max(wide[right], away + o[0]);
+          geo.objects.push({ x: right ? w / 2 + away : -w / 2 - away - o[0], y: oy, w: o[0], h: o[1], text: t, node: v, input: !right });
+          oy += o[1] + p;
         });
       });
-    });
+    } };
+  }
+
+  // The width of the widest of the nodes `list`.
+  function widest(a, list) { return list.reduce(function (w, v) { return Math.max(w, nodeSize(a.nodes[v])[0]); }, 0); }
+
+  // The text of code round steps, with what it says of when it runs.
+  function roundLabel(nd) { return nd[2] + (nd[7] ? " · " + nd[7] : ""); }
+
+  // A call with the steps of what intercepts it, as one node of the layout, with
+  // its geometry as groupNode gives it.
+  function placedCall(a, g) {
+    var geo = { nodes: {}, objects: [] };
+    var round = {};
+    (function find(items) { items.forEach(function (it) { if (Array.isArray(it)) { round[it[0]] = true; find(it[1]); } }); })(g.items);
+    var bare = ["initial", "final", "merge", "decision", "flow_final", "fork", "join", "loop"].indexOf(a.nodes[g.head][0]) >= 0;
+    var wide = widest(a, g.body.filter(function (v) { return !round[v]; }).concat(bare ? [] : [g.head]));
+    var stack = aspectStack(g.items, nodeBlock(a, g.head, geo, bare ? 0 : wide), function (v) { return nodeBlock(a, v, geo, wide); });
+    var sg = stackGeometry(stack, function (v) { return roundLabel(a.nodes[v]); });
+    stack.rows.forEach(function (b) { b.put(); });
+    sg.brackets.forEach(function (b) { geo.nodes[b.v] = b.box; delete b.box; });
+    geo.edges = sg.edges; geo.brackets = sg.brackets;
     var nd = ["group", a.nodes[g.head][1], null, null, [], [], null];
     nd.__group = geo;
-    nd.__size = [whole.w, whole.h];
-    nd.__room = { L: half + wide[0], R: half + wide[1], H: whole.h + 2 * Math.max(whole.up, whole.down) };
+    nd.__size = [wide, sg.h];
+    nd.__room = { L: sg.left, R: sg.right, H: sg.h + 2 * Math.max(-sg.top, sg.bottom - sg.h) };
     return nd;
+  }
+
+  // The steps round a whole activity, which is a block of the size [w, h] with
+  // its middle `axis` from its left: its place and the geometry of all, from the
+  // top left corner of the whole.
+  function aroundActivity(around, axis, w, h) {
+    var lh = metrics.line_height, a = { nodes: around.nodes }, geo = { nodes: {}, objects: [], ends: [] };
+    var place = { v: -1, h: h, up: 0, down: 0, left: axis, right: w - axis, put: function () { geo.place = this.y; } };
+    var end = function (kind) {
+      return { v: -1, h: lh, up: 0, down: 0, left: lh / 2, right: lh / 2, put: function () { geo.ends.push([kind, { x: 0, y: this.y + lh / 2, w: lh, h: lh }]); } };
+    };
+    var wide = 0;
+    (function find(items) { items.forEach(function (it) { if (Array.isArray(it)) find(it[1]); else if (it !== null) wide = Math.max(wide, widest(a, [it])); }); })(around.items);
+    var stack = aspectStack(around.items, place, function (v) { return nodeBlock(a, v, geo, wide); });
+    if (stack.rows.length > 1) {
+      stack.rows = [end("initial")].concat(stack.rows, [end("final")]);
+      stack.marks.forEach(function (m) { m.a++; m.b++; });
+    }
+    var sg = stackGeometry(stack, function (v) { return roundLabel(a.nodes[v]); });
+    stack.rows.forEach(function (b) { b.put(); });
+    var dx = sg.left, dy = -sg.top, at = function (b) { b.x += dx; b.y += dy; return b; };
+    sg.brackets.forEach(function (b) { geo.nodes[b.v] = b.box; delete b.box; at(b); });
+    Object.keys(geo.nodes).forEach(function (v) { at(geo.nodes[v]); });
+    geo.objects.forEach(at);
+    geo.ends.forEach(function (e) { at(e[1]); });
+    sg.edges.forEach(function (e) { e.pts = e.pts.map(function (q) { return [q[0] + dx, q[1] + dy]; }); });
+    geo.edges = sg.edges; geo.brackets = sg.brackets;
+    geo.x = dx - axis; geo.y = geo.place + dy;
+    geo.w = sg.left + sg.right; geo.h = sg.bottom - sg.top;
+    return geo;
   }
 
   // A group as one node of the layout ("group"), with the geometry of its
   // head and body: nodes, edges and objects relative to the middle of the
   // node's top, where the head is.
   function groupNode(a, g) {
-    if (g.frames) return framedCall(a, g);
+    if (g.items) return placedCall(a, g);
     var lh = metrics.line_height, cw = metrics.char_width, clear = 2 * lh;
     var hs = nodeSize(a.nodes[g.head]), hw = hs[0], hh = hs[1];
     var loop = g.kind === "loop", b = groupBody(a, g, loop ? hw / 4 : 0, hh + (loop ? 1.6 : 2.4) * lh, [-hw / 2, hw / 2 + (loop ? 0 : conditionWidth(a.nodes[g.head]))]), geo = b.geo;
@@ -3696,10 +3753,9 @@
     a.edges.forEach(function (e) {
       if (has(idx[e[0]])) edges.push([idx[e[0]], e[1] === end ? exit : idx[e[1]], e[2]]);
     });
-    var effects = a.aspects && a.aspects.effects ? a.aspects.effects.filter(function (t) { return has(idx[t[0]]); }).map(function (t) { return [idx[t[0]]].concat(t.slice(1)); }) : [];
     var all = [];
     for (var v = 0; v < exit; v++) all.push(v);
-    var sl = activityLayout({ nodes: sub, edges: edges, regions: [[all, exit]], params: [], result: null, aspects: { own: [], nodes: [], effects: effects } });
+    var sl = activityLayout({ nodes: sub, edges: edges, regions: [[all, exit]], params: [], result: null });
     var gap = (g.kind === "loop" ? 1.6 : 2.4) * metrics.line_height;
     var entry = sl.nodes[1], dx = bx - entry.x, dy = top - (entry.y - entry.h / 2), s0 = sl.nodes[0], first = top;
     // What stands beside the first step may be higher than it: below the
@@ -3757,7 +3813,7 @@
   // on the right (far.R), which grow by them.
   function groupSides(a, head, geo, hh, far) {
     var cw = metrics.char_width, p = metrics.padding;
-    var sd = sides(a.nodes[head], effectRings(a, head));
+    var sd = sides(a.nodes[head]);
     [[sd.ins, true], [sd.outs, false]].forEach(function (t) {
       var hh2 = 0, wide = 0;
       t[0].forEach(function (x, q) { hh2 += sideSize(x)[1] + (q ? p : 0); });
@@ -3782,24 +3838,14 @@
     var cw = metrics.char_width, lh = metrics.line_height, p = metrics.padding;
     var GAP_X = 5 * cw, GAP_Y = 2.5 * lh, OBJ_GAP = 3 * cw, M = 3 * cw, LANE = 2 * cw;
     var nodes = a.nodes, n = nodes.length, i, j, k;
-    var ring = aspectRing(), ringsOf = {};
-    if (a.aspects) a.aspects.nodes.forEach(function (t) { ringsOf[t[0]] = t[1]; });
-    var info = nodes.map(function (nd, ni) {
-      var s = nodeSize(nd), list = ringsOf[ni] || [], room = ringsRoom(list), inner = s;
-      // Each frame is as wide as its label needs, up to the width of an
-      // activity's text.
-      var rw = s[0] + 2 * room.side;
-      list.forEach(function (t, q) {
-        var cols = Math.min(2 * ACTIVITY_COLS, ringCols(t));
-        rw = Math.max(rw, cols * cw + 2 * p + 2 * q * ring.side);
-      });
-      s = [rw, s[1] + room.top + room.bottom];
+    var info = nodes.map(function (nd) {
+      var s = nodeSize(nd);
       var stack = function (list) {
         var w = 0, h = 0;
         list.forEach(function (t, q) { var o = sideSize(t); w = Math.max(w, o[0]); h += o[1] + (q ? p : 0); });
         return [w, h];
       };
-      var sd = sides(nd, effectRings(a, ni)), ins = stack(sd.ins), outs = stack(sd.outs);
+      var sd = sides(nd), ins = stack(sd.ins), outs = stack(sd.outs);
       var cond = nd[0] === "decision" ? conditionWidth(nd) : 0;
       var own = nd.__room;
       return {
@@ -3807,9 +3853,7 @@
         L: own ? own.L : s[0] / 2 + (sd.ins.length ? ins[0] + OBJ_GAP : 0),
         R: own ? own.R : s[0] / 2 + Math.max(cond, sd.outs.length ? outs[0] + OBJ_GAP : 0),
         H: own ? own.H : Math.max(s[1], ins[1], outs[1]),
-        sides: sd,
-        rings: ringsOf[ni] || [],
-        inner: inner
+        sides: sd
       };
     });
     var edges = a.edges;
@@ -4071,7 +4115,7 @@
     // it takes in (left), its result and those it gives out (right).
     var own = { ins: [], outs: [] };
     effectSides(a.messages, own.ins, own.outs);
-    effectSides(a.effects, own.ins, own.outs, effectRings(a, -1));
+    effectSides(a.effects, own.ins, own.outs);
     var params = a.params.map(function (t) { return { text: t, s: objectSize(t) }; })
       .concat(own.ins.map(function (t) { return { text: t, s: sideSize(t) }; }));
     var results = (a.result ? [{ text: a.result, s: objectSize(a.result) }] : [])
@@ -4080,9 +4124,8 @@
     params.forEach(function (q) { pw = Math.max(pw, q.s[0]); });
     results.forEach(function (q) { rw = Math.max(rw, q.s[0]); });
     var result = results.length ? { s: [rw, 0] } : null;
-    // The frames of what intercepts the whole method go round everything.
-    var own2 = a.aspects ? a.aspects.own : [], K = own2.length;
-    var fx = pw / 2 + K * ring.side, fy = K * ring.top;
+    // Under the title what intercepts the whole method without a step of its own.
+    var also = alsoLines(a), head2 = 2 * lh + also.length * lh, fx = pw / 2, fy = 0;
     // Back edges and the edges of exceptions to a handler above go round
     // the whole, each in a lane of its own: on the side of their source.
     // Edges from further out take the inner lanes, which turn nearer
@@ -4108,27 +4151,32 @@
     var backs = rightAsks.length + leftAsks.length;
     var lanes = rightAsks.length ? (rightAsks.length + 1) * LANE : 0;
     var leftLanes = leftAsks.length ? (leftAsks.length + 1) * LANE : 0;
-    var cx0 = fx + M + pw / 2 + leftLanes - minX, cy0 = fy + 2 * lh + M;
+    var cx0 = fx + M + pw / 2 + leftLanes - minX, cy0 = fy + head2 + M;
     var contentH = Math.max(0, y0 - GAP_Y);
     var stackH = function (list) { var t = 0; list.forEach(function (q, r) { t += q.s[1] + (r ? p : 0); }); return t; };
     contentH = Math.max(contentH, stackH(params), stackH(results));
     if (backs) contentH += GAP_Y;
     var fw = M + pw / 2 + leftLanes + (maxX - minX) + lanes + M + (result ? result.s[0] / 2 : 0);
-    var fh = 2 * lh + M + contentH + M;
-    var wNo = pw / 2 + fw + (result ? result.s[0] / 2 : 0);
+    also.forEach(function (l) { fw = Math.max(fw, l.length * cw + 2 * p); });
+    var fh = head2 + M + contentH + M;
+    var lw = pw / 2 + fw + (result ? result.s[0] / 2 : 0), lht = fh;
+    // The steps round the whole activity stand above and below its frame, in
+    // the middle of where it starts.
+    var around = null;
+    if (a.around) {
+      around = aroundActivity(a.around, cx0 + xs[Math.max(0, nodes.findIndex(function (nd) { return nd[0] === "initial"; }))], lw, fh);
+      fx += around.x; fy += around.y; cx0 += around.x; cy0 += around.y;
+      lw = around.w; lht = around.h;
+    }
     var lay = {
-      w: wNo + 2 * K * ring.side, h: fh + K * (ring.top + ring.bottom),
+      w: lw, h: lht,
       frame: [fx, fy, fw, fh],
       nodes: [], edges: [], objects: [], regions: [], borders: []
     };
-    // The frames round the whole activity, only where there are any, so
-    // that the layout of an activity without them stays as it was.
-    if (K) lay.rings = own2.map(function (t, q) {
-      return { a: t, box: [q * ring.side, q * ring.top, wNo + 2 * (K - q) * ring.side, fh + (K - q) * (ring.top + ring.bottom)] };
-    });
+    if (around) lay.around = around;
     for (i = 0; i < n; i++) {
       var f = info[i], nd = nodes[i], X = cx0 + xs[i], Y = cy0 + ys[i];
-      lay.nodes.push(f.rings.length ? { x: X, y: Y, w: f.w, h: f.h, rings: f.rings, iw: f.inner[0], ih: f.inner[1] } : { x: X, y: Y, w: f.w, h: f.h });
+      lay.nodes.push({ x: X, y: Y, w: f.w, h: f.h });
       var side = function (list, left) {
         var hh = 0;
         list.forEach(function (t, q) { hh += sideSize(t)[1] + (q ? p : 0); });
@@ -4422,10 +4470,12 @@
     // the browser seconds.
     var around = function (ux, uy, uw, uh) { return D.covers(wx + ux * k, wy + uy * k, uw * k, uh * k, view); };
     var fr = lay.frame;
-    if (lay.rings && lay.rings.length) drawRings(lay.rings.filter(function (r) { var b = r.box; return !around(b[0], b[1], b[2], b[3]); }), g, showText, g.__pick);
     if (!around(fr[0], fr[1], fr[2], fr[3])) D.rect(g, fr[0], fr[1], fr[2], fr[3], { rx: p, "class": "act-frame" });
     if (showText && visible(fr[0], fr[1], fr[2], 2 * lh)) {
       D.text({ x: fr[0] + p, y: fr[1] + lh, "class": "line act-title" }, g, "act " + title + (a.truncated ? " (incomplete)" : ""), Math.floor((fr[2] - 2 * p) / cw));
+      if (!found.bare) alsoLines(a).forEach(function (l, q) {
+        D.text({ x: fr[0] + p, y: fr[1] + (q + 2) * lh, "class": "line act-text act-also" }, g, l, Math.floor((fr[2] - 2 * p) / cw));
+      });
     }
     flowNodes += 2;
     lay.regions.forEach(function (r) {
@@ -4445,12 +4495,14 @@
       }
       flowNodes += 3 + r.boxes.length;
     });
-    // The frames that hold steps beside the call they are round.
-    (lay.frames || []).forEach(function (r) {
-      var b = r.box;
-      if (flowNodes >= FLOW_MAX_NODES || !visible(b[0], b[1], b[2], b[3]) || around(b[0], b[1], b[2], b[3])) return;
+    (lay.brackets || []).forEach(function (b) {
+      if (flowNodes >= FLOW_MAX_NODES || !visible(b.x, b.y, metrics.padding, b.h)) return;
       flowNodes++;
-      drawRings([r], g, showText, null);
+      drawBracket(b, a.nodes[b.v][8], g);
+    });
+    (lay.around ? lay.around.ends : []).forEach(function (e) {
+      flowNodes++;
+      drawActivityNode([e[0], null, null, null, [], [], null], e[1], g, showText, null);
     });
     lay.edges.forEach(function (e) {
       if (flowNodes >= FLOW_MAX_NODES) return;
@@ -4460,15 +4512,13 @@
       flowNodes += e.guard && showText ? 2 : 1;
       drawFlowEdge(e, a.nodes[e.to], g, showText, 0, 0);
     });
-    lay.nodes.forEach(function (outer, i) {
-      if (flowNodes >= FLOW_MAX_NODES || !visible(outer.x - outer.w / 2, outer.y - outer.h / 2, outer.w, outer.h)) return;
+    lay.nodes.forEach(function (nn, i) {
+      if (flowNodes >= FLOW_MAX_NODES || !visible(nn.x - nn.w / 2, nn.y - nn.h / 2, nn.w, nn.h)) return;
       flowNodes += 2;
-      var nn = ringedInner(outer);
-      if (nn !== outer) {
-        flowNodes += outer.rings.length;
-        drawRings(nodeRings(outer).filter(function (r) { var b = r.box; return !around(b[0], b[1], b[2], b[3]); }), g, showText, null);
-      }
       var inner = { h: found.h, chain: chain, path: path + "/" + i, unit: k, at: { x: wx, y: wy }, view: view };
+      // A call that makes a request leaves what intercepts its handler to the
+      // handler's activity; at any other call that stands beside it.
+      inner.offered = a.aspects && a.aspects.requests && a.aspects.requests.indexOf(i) >= 0;
       inner.pick = nodePick(a.nodes[i], inner.path, owner);
       var oa = openArea(nn);
       nodeRects[inner.path] = [wx + oa[0] * k, wy + oa[1] * k, oa[2] * k, oa[3] * k];
@@ -4484,14 +4534,15 @@
     lay.objects.forEach(function (o) {
       if (flowNodes >= FLOW_MAX_NODES || !visible(o.x, o.y, o.w, o.h)) return;
       flowNodes += 3;
-      var nn = lay.nodes[o.node], ef = o.text.effect, io = effectInner(o);
-      var cy = io.y + (ef ? 0.95 * metrics.line_height : o.h / 2);
-      var half = nn.reach || nn.w / 2;
-      var line = o.input ? [o.x + o.w, cy, nn.x - half, cy] : [nn.x + half, cy, o.x, cy];
+      var nn = lay.nodes[o.node], ef = o.text.effect;
+      var cy = o.y + (ef ? 0.95 * metrics.line_height : o.h / 2);
+      var half = nn.w / 2;
+      // Where more stands beside a node than it is high, the lines end at it.
+      var ny = Math.max(nn.y - nn.h / 2 + p / 2, Math.min(nn.y + nn.h / 2 - p / 2, cy));
+      var line = o.input ? [o.x + o.w, cy, nn.x - half, ny] : [nn.x + half, ny, o.x, cy];
       if (ef) {
         D.poly("line", g, [line[0], line[1], line[2], line[3]], { "class": "act-ext" + (ef[4] ? " deep" : ""), "marker-end": "url(#m-ext)" });
-        drawEffectRings(o, g, showText);
-        drawEffect(io, g, showText, px);
+        drawEffect(o, g, showText, px);
       } else if (o.text.more) {
         if (showText) D.text({ x: o.x + o.w / 2, y: cy + f / 2 - 2, "class": "line act-effect-tech", "text-anchor": "middle" }, g, "+ " + o.text.more + " more", OBJECT_COLS).__pick = nodePick(a.nodes[o.node], path + "/" + o.node, owner);
       } else {
@@ -4508,7 +4559,7 @@
       var index = isParam && o.x + o.w / 2 < fr[0] + fr[2] / 2 ? lefts++ : -1;
       if (!visible(o.x, o.y, o.w, o.h)) return;
       flowNodes += 2;
-      if (o.text.effect) { drawEffectRings(o, g, showText); drawEffect(effectInner(o), g, showText, px); return; }
+      if (o.text.effect) { drawEffect(o, g, showText, px); return; }
       if (o.text.more) {
         var all = pickOf(path + ":" + found.h + ":" + found.m + "/effects", owner, null);
         if (all) all.effects = o.text.effects;
@@ -4524,6 +4575,7 @@
   function drawActivityNode(nd, nn, g, showText, pick) {
     var lh = metrics.line_height, p = metrics.padding, f = metrics.font_size;
     var x = nn.x, y = nn.y, w = nn.w, h = nn.h, kind = nd[0];
+    if (nn.upright) { drawUpright(nn, nd[8], g, showText, pick); return; }
     if (kind === "pipeline") { drawPipeline(nd, nn, g, showText, pick); drawBlockPorts(nn, g, pick); return; }
     if (kind === "creation") { drawCreation(nd, nn, g, showText, pick); if (nd[3] !== "step") drawBlockPorts(nn, g, pick); return; }
     if (kind === "port") { if (nd[2] !== "inner") D.rect(g, x - w / 2, y - h / 2, w, h, { "class": "act-port" }).__pick = pick; return; }
@@ -4561,7 +4613,7 @@
       }
       return;
     }
-    var cls = kind === "object" ? "act-object" : "act-node kind-" + kind + (endsAll(nd) ? " ends" : "");
+    var cls = kind === "object" ? "act-object" : "act-node kind-" + kind + (nd[8] ? aspectClass(nd[8]) : endsAll(nd) ? " ends" : "");
     // UML's accept event action (a notch on the left) and send signal
     // action (a point on the right).
     if (kind === "receive" || kind === "send") {
@@ -4574,13 +4626,13 @@
     var rows = nodeRows(nd);
     if (showText) {
       rows.forEach(function (r, q) {
-        D.text({ x: x, y: y - (rows.length * lh) / 2 + lh * (q + 1) + f * 0.15 - lh / 2, "class": "line act-text" + r.cls, "text-anchor": "middle" }, g, r.text, ACTIVITY_COLS).__pick = pick;
+        D.text({ x: x, y: y - (rows.length * lh) / 2 + lh * (q + 1) + f * 0.15 - lh / 2, "class": "line act-text" + (nd[8] && !r.cls ? " act-aspect-text" + aspectClass(nd[8]) : r.cls), "text-anchor": "middle" }, g, r.text, ACTIVITY_COLS).__pick = pick;
       });
     }
     // A call behaviour action has the rake.
     if (kind === "action") {
       var rx = x + w / 2 - p, ry = y + h / 2 - p;
-      D.curve(g, "M" + (rx - 6) + "," + ry + "v-4h8v4M" + (rx - 2) + "," + (ry - 4) + "v-4", [rx - 6, ry - 8, 8, 8], { "class": "act-rake" }).__pick = pick;
+      D.curve(g, "M" + (rx - 6) + "," + ry + "v-4h8v4M" + (rx - 2) + "," + (ry - 4) + "v-4", [rx - 6, ry - 8, 8, 8], { "class": "act-rake" + (nd[8] ? aspectClass(nd[8]) : "") }).__pick = pick;
     }
   }
 
@@ -5109,10 +5161,10 @@
     // is there when the node is large enough to show it.
     if (nd.cross && nd.cross.h) activityIn(nd.cross.h, nd.cross.m);
     if (!bigEnough(area, inner.unit)) return null;
-    if (kind === "action" && nd.cross) return nd.cross.h ? activityOpening(nd.cross.h, nd.cross.m, crossLabel(nd.cross), area, inner) : null;
+    if (kind === "action" && nd.cross) return nd.cross.h ? activityOpening(nd.cross.h, nd.cross.m, crossLabel(nd.cross), area, inner, true) : null;
     // An action on an object of a class below the method's own opens the
     // method's activity for that class, if it has one (its key third).
-    if (kind === "action" && has(nd[6][0]) && has(nd[3])) return activityOpening(inMap(crossMap(inner.h), nd[6][0]), has(nd[6][2]) ? nd[6][2] : String(nd[3]), nd[2] || "", area, inner);
+    if (kind === "action" && has(nd[6][0]) && has(nd[3])) return activityOpening(inMap(crossMap(inner.h), nd[6][0]), has(nd[6][2]) ? nd[6][2] : String(nd[3]), (nd[9] ? nd[9] + " " : "") + (nd[2] || ""), area, inner, inner.offered);
     if (kind === "lambda" && has(nd[6][0])) return activityOpening(refFile(inner.h, nd[6][0]), refKey(nd[6][0]), "λ", area, inner);
     if ((kind === "internal" || kind === "prepare") && nd[6][2] && nd[6][2].length && !endsAll(nd)) {
       var steps = nd[6][2];
@@ -5129,17 +5181,18 @@
   function crossOpening(list, area, inner) {
     var gap = metrics.padding, w = (area[2] - gap * (list.length - 1)) / list.length;
     var opens = list.map(function (c, i) {
-      return c.h ? activityOpening(c.h, c.m, crossLabel(c), [area[0] + i * (w + gap), area[1], w, area[3]], inner) : null;
+      return c.h ? activityOpening(c.h, c.m, crossLabel(c), [area[0] + i * (w + gap), area[1], w, area[3]], inner, true) : null;
     }).filter(Boolean);
     return opens.length ? function () { opens.forEach(function (o) { o(); }); } : null;
   }
 
-  // The activity with key `m` in file `h`, drawn into `area`.
-  function activityOpening(h, m, title, area, inner) {
-    var t = { type: "activity", h: h, m: m, title: title, chain: inner.chain };
+  // The activity with key `m` in file `h`, drawn into `area`; `whole` with what
+  // intercepts the whole method, which else stands at the call.
+  function activityOpening(h, m, title, area, inner, whole) {
+    var t = { type: "activity", h: h, m: m, title: title, chain: inner.chain, bare: !whole };
     if (inner.chain.indexOf(h + ":" + m) >= 0) t.type = "recursive";
     else {
-      var found = activityIn(h, m);
+      var found = activityIn(h, m, t.bare);
       if (!found || !rowsShown([found.layout.w, found.layout.h], area, inner.unit)) return null;
     }
     return function () { drawTarget(t, area, inner); };
@@ -5161,7 +5214,7 @@
     } else if (t.type === "steps") {
       drawSteps(t.steps, g, [0, 0, area[2], area[3]], local);
     } else {
-      var found = activityIn(t.h, t.m);
+      var found = activityIn(t.h, t.m, t.bare);
       if (fills) filling.push(t);
       if (found) drawActivity(found, g, [0, 0, area[2], area[3]], inner.unit, local.at, inner.view, t.title, t.chain, inner.path);
       if (fills) filling.pop();
@@ -5255,7 +5308,7 @@
     var p = metrics.padding, f = metrics.font_size, cw = metrics.char_width;
     var cols = Math.floor((nn.w - p) / (cw * TAG_SCALE));
     var tg = el("g", { transform: "translate(" + (nn.x - nn.w / 2 + p / 2) + "," + (nn.y - nn.h / 2) + ") scale(" + TAG_SCALE + ")" }, g);
-    return D.text({ x: 0, y: f, "class": "line act-text act-tag" }, tg, nodeText(nd)[0] || "", cols);
+    return D.text({ x: 0, y: f, "class": "line act-text act-tag" }, tg, (nodeText(nd)[0] || "") + (nd[7] && nd[8] ? " · " + nd[7] : ""), cols);
   }
 
   // The calls of an internal step, top to bottom: each as wide as the

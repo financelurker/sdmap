@@ -110,23 +110,15 @@ sequenceDiagram
   participant p7 as AuditTrail
   p0->>p1: place#40;#41;: Order
   p1->>p2: Order#40;#41;
-  rect rgba(127, 127, 127, 0.12)
-  Note over p1,p6: «transaction» around #183; implicit
-  rect rgba(127, 127, 127, 0.12)
-  Note over p1,p6: Callbacks #183; Order #183; persist, update #183; Spring Data auditing before #183; Hibernate Envers after_returning
-  p1->>p3: check#40;order: Order#41;
-  p1->>p3: mixed#40;order: Order#41;
-  p1->>p4: touch#40;#41;
-  p1->>p2: number#40;#41;
-  rect rgba(127, 127, 127, 0.12)
-  Note over p1,p6: Callbacks #183; OrderLine #183; persist, remove, update
-  p1->>p5: priced#40;#41;
+  p1->>p3: «callback» check#40;order: Order#41; #183; on persist, update
+  p1->>p3: «callback» mixed#40;order: Order#41; #183; on persist, update, before or after
+  p1->>p4: «callback» touch#40;#41; #183; on update
+  p1->>p2: «callback» number#40;#41; #183; on persist
+  p1->>p5: «callback» priced#40;#41; #183; on persist
+  Note over p1,p6: also: Transactions #40;implicit#41;, Spring Data auditing #40;on persist, update#41;, Hibernate Envers #40;on persist, update#41;
   p1->>p6: save#40;Object#41;: Object
-  end
-  p1->>p7: stamp#40;entity: Object#41;
-  p1->>p3: created#40;order: Order#41;
-  end
-  end
+  p1->>p7: «callback» stamp#40;entity: Object#41; #183; on persist
+  p1->>p3: «callback» created#40;order: Order#41; #183; on persist
 
 $ sdmap diagram sequence io.sdmap.cb.OrderService#closeAll()I --view code
 sequenceDiagram
@@ -143,13 +135,10 @@ sequenceDiagram
   participant p1 as OrderService
   participant p2 as Order
   p0->>p1: late#40;#41;: List#60;Order#62;
-  rect rgba(127, 127, 127, 0.12)
-  Note over p1: Callbacks #183; Order #183; load
   alt OrderRepository.late()
   Note over p1: no implementation in the map
   end
-  p1->>p2: loaded#40;#41;
-  end
+  p1->>p2: «callback» loaded#40;#41; #183; on load
 
 $ sdmap diagram sequence io.sdmap.cb.OrderService#total()J --view code
 sequenceDiagram

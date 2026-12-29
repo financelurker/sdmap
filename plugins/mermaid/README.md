@@ -60,10 +60,14 @@ recursion. At most 500 calls and 50,000 characters (what Mermaid draws) per
 diagram; a note says when more were left out.
 
 Cross-cutting behaviour (`intercepts` links, such as servlet filters,
-handler interceptors, transactions and aspects) frames the calls it
-intercepts: a `rect` with a note that names it, nested from the outside in
-by stage, then order. Advice code is a message inside its frame, before the
-call or after it, depending on its phase; a call within one class passes no
+handler interceptors, transactions and aspects) stands at the calls it
+intercepts, as in the web map. Code whose flow the map knows is a message before
+the call or after it, from the outside in by stage, then order:
+`«aspect» check()`, or `«callback» stamp() · on persist` for a callback of an
+entity. Code that goes round the call has a `rect` with a note that names it.
+Anything else, such as the transactions of a framework, is a note:
+`also: Transactions (propagation requires_new)`. Where nothing says in which order
+they run, a note says `order not known among 2`. A call within one class passes no
 proxy, and a call that a framework runs asynchronously is an open arrow.
 
 What a method starts in parallel (see

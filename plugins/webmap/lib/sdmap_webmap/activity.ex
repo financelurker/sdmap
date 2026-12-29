@@ -97,11 +97,8 @@ defmodule SdmapWebmap.Activity do
     * Where advice goes on to what it intercepts (a step `proceed`), the
       call names the method that runs there, or how many may, with a step
       for each of the first that opens it.
-    * The effects of a call that something intercepts are those of the
-      method and of the code that intercepts it; where the call is an
-      action, that code has steps of its own in its frame for them (see
-      `aspects` below). Those of an activity include, as deeper ones,
-      those of the code round it.
+    * Code that intercepts a call, or the whole method, has a step of its own
+      with its effects (see `aspects` below); the call has those of the method.
 
   A call opens, down to the code, wherever the method it calls has a
   control flow and is no boundary: a helper (a method of the bean's class
@@ -184,14 +181,17 @@ defmodule SdmapWebmap.Activity do
     * `result`: the simple name of the return type, `nil` for `void`
     * `truncated`: whether the analysis cut the method's flow
     * `effects`: the effects of the method's own code (as above), if any
-    * `aspects`: the frames of cross-cutting behaviour, if any (see
-      `SdmapWebmap.Activity.Aspects`): `own` around the whole activity, and
-      `nodes` as `[node, frames]` around calls, each list outermost first.
-      A frame whose code has effects ends with two lists more: the numbers
-      of the nodes that stand in it before and after the call, "before
-      proceed()" and "after proceed()", each an `action` that opens the
-      code. No edge names them; the call has the effects of the method
-      alone
+    * `aspects`: the cross-cutting behaviour, if any (see
+      `SdmapWebmap.Activity.Aspects`): `own` round the whole activity, and
+      `nodes` as `[node, items]` for the nodes with any. The items stand in the
+      order they run: the number of a step, `nil` for the activity or node itself,
+      `[number, items]` for code round the items. Such a step is an `action` that
+      opens the code, with a note or `nil` and its kind (`code`, `framework` or
+      `callbacks`) as elements more; no edge names it. What code round a node does
+      has steps `before proceed()` and `after proceed()`, with its name last. `also` is the text at the
+      whole activity; a node has its text as the element after `extra`.
+      `requests` are the nodes whose code has what intercepts it in its own
+      activity, not at the node
     * `messages`: the messages that the contracts the method offers
       (`exposes` or `listens` on) carry, as effects (see `offered/2`), if
       any: the request coming in, the response going out
@@ -327,8 +327,10 @@ defmodule SdmapWebmap.Activity do
   each code that intercepts it, which opens that code's activity.
   """
   @spec provided(String.t(), env()) :: map()
-  def provided(id, %{aspects: %{provided: provided}} = env) do
-    actions = for entry <- provided[id], do: provided_action(entry, env)
+  def provided(id, %{aspects: index} = env) do
+    {items, also} = Aspects.provided(index, id)
+    {_numbers, {_next, actions}} = items_json(items, {1, []}, env)
+    actions = Enum.reverse(actions)
     last = length(actions) + 1
 
     %{
@@ -341,12 +343,14 @@ defmodule SdmapWebmap.Activity do
       "result" => nil,
       "truncated" => false
     }
+    |> with_text(also)
   end
 
-  defp provided_action(%{link: %{from: from}, json: [label | _]}, env) do
-    {n, file} = opened(from, env)
-    ["action", nil, label, n, [], [], [file, action_effects_json(found(from, env), env)]]
-  end
+  # What such an activity says of its own steps, wherever it is drawn.
+  defp with_text(activity, nil), do: activity
+
+  defp with_text(activity, text),
+    do: Map.put(activity, "aspects", %{"own" => [nil], "nodes" => [], "within" => text})
 
   # The number of code and the file that holds its activity.
   defp opened(id, env) do
@@ -864,26 +868,6 @@ defmodule SdmapWebmap.Activity do
 
   defp without(places, there), do: Enum.reject(places, &MapSet.member?(there, &1))
 
-  # The effects of a method's activity: its own, and further in those of
-  # the code that intercepts it.
-  defp own_effects(method, env) do
-    {direct, _all} = leaving(method, env)
-
-    round =
-      case env do
-        %{aspects: %{} = index, effects: %{by_method: by_method}} ->
-          for id <- Aspects.own_code(index, method.id),
-              {_direct, all} <- [by_method[id]],
-              reduce: [],
-              do: (set -> union(set, all))
-
-        _ ->
-          []
-      end
-
-    {direct, union(direct, round)}
-  end
-
   # The key of a method's effects where the method whose activity is built
   # calls it (see `effects/6`).
   defp called_id(%{id: id, parent: class}, %{aspects: %{} = index, caller: caller}) do
@@ -1043,9 +1027,9 @@ defmodule SdmapWebmap.Activity do
           activity(nodes, flow, attributes, Map.put(env, :caller, method), own, placement)
 
         activity =
-          case own_effects(method, env) do
-            {[], []} -> activity
-            effects -> Map.put(activity, "effects", effects_json(effects, env))
+          case leaving(method, env) do
+            {[], _all} -> activity
+            {direct, _all} -> Map.put(activity, "effects", effects_json({direct, direct}, env))
           end
 
         activity = with_aspects(activity, method, env, places)
@@ -1064,134 +1048,150 @@ defmodule SdmapWebmap.Activity do
     end
   end
 
-  # The frames of cross-cutting behaviour (see `SdmapWebmap.Activity.Aspects`):
-  # `aspects` holds `own`, those around the whole activity, and `nodes`,
-  # `[node, frames]` for each call with any, and, if any, `effects`,
-  # `[node, effect, frames]` for each direct effect of a call that leaves
-  # code with any, by its place in the node's effects (node -1 for those
-  # of the activity). Left out where there are none.
+  # The cross-cutting behaviour (see `SdmapWebmap.Activity.Aspects`) as `aspects`.
   defp with_aspects(activity, method, env, {requests, objects, at_steps}) do
     case Map.get(env, :aspects) do
       %{methods: m, contracts: c} = index
       when map_size(m) > 0 or map_size(c) > 0 or map_size(index.leaving) > 0 or
-             map_size(index.at_steps) > 0 ->
+             map_size(index.at_steps) > 0 or map_size(index.callbacks) > 0 ->
+        index = Map.put(index, :effects, Map.get(env, :effects, %{by_method: %{}}).by_method)
         calls = calls(activity, method, index, env, {requests, objects, at_steps})
-        {activity, nodes} = activity |> marked(calls) |> with_steps(calls, env)
+        {own, also} = Aspects.own(index, method.id)
+        also = Aspects.also(also, unplaced(activity, method, index, env, requests))
 
-        framed(
-          activity,
-          Aspects.own(index, method.id),
-          nodes,
-          leaving_frames(activity, method, index, env, requests)
-        )
+        activity
+        |> marked(calls)
+        |> with_steps(calls, requests, env)
+        |> with_place({own, also}, env)
 
       _ ->
         activity
     end
   end
 
-  defp framed(activity, [], [], []), do: activity
+  # What stands round the whole activity.
+  defp with_place(activity, {[:place], nil}, _env), do: activity
 
-  defp framed(activity, own, nodes, effects) do
-    aspects = %{"own" => own, "nodes" => nodes}
-    aspects = if effects == [], do: aspects, else: Map.put(aspects, "effects", effects)
-    Map.put(activity, "aspects", aspects)
+  defp with_place(activity, {items, also}, env) do
+    nodes = activity["nodes"]
+    {own, {_next, steps}} = items_json(items, {length(nodes), []}, env)
+    aspects = Map.get(activity, "aspects", %{"nodes" => []}) |> Map.put("own", own)
+    aspects = if also, do: Map.put(aspects, "also", also), else: aspects
+
+    %{activity | "nodes" => nodes ++ Enum.reverse(steps)}
+    |> Map.put("aspects", aspects)
   end
 
   # A call that what intercepts it does not (always) let run says so.
   defp marked(activity, calls) do
-    runs = for {i, _frames, {_callee, runs}} <- calls, runs != :always, into: %{}, do: {i, runs}
+    runs = for {i, _place, {_callee, runs}} <- calls, runs != :always, into: %{}, do: {i, runs}
 
     Map.update!(activity, "nodes", fn nodes ->
       nodes |> Enum.with_index() |> Enum.map(fn {node, i} -> mark(node, runs[i]) end)
     end)
   end
 
-  # The frames of the calls, and in the activity a step more for each side
-  # of a call on which the code of a frame leaves the application. The
-  # call then keeps what the method itself does.
-  defp with_steps(activity, calls, env) do
-    at = length(activity["nodes"])
+  # What runs at the calls: a step for each, behind the nodes of the activity.
+  # The call then keeps what the method itself does.
+  defp with_steps(activity, [], _requests, _env), do: activity
 
-    {framed, {_at, steps, alone}} =
-      for {i, frames, runs} <- calls, frames != [], reduce: {[], {at, [], %{}}} do
-        {framed, {at, steps, alone}} when frames == :none ->
-          {framed, {at, steps, Map.put(alone, i, runs)}}
+  defp with_steps(activity, calls, requests, env) do
+    nodes = activity["nodes"]
+    kinds = nodes |> Enum.map(&hd/1) |> List.to_tuple()
 
-        {framed, {at, steps, alone}} ->
-          {frames, {next, steps}} = Enum.map_reduce(frames, {at, steps}, &frame_json(&1, &2, env))
-          alone = if next == at, do: alone, else: Map.put(alone, i, runs)
-          {[[i, frames] | framed], {next, steps, alone}}
-      end
+    {placed, {{_next, steps}, texts}} =
+      Enum.flat_map_reduce(calls, {{length(nodes), []}, %{}}, fn
+        {i, {items, also}, runs}, {acc, texts} ->
+          {json, acc} = items_json(items, acc, env)
+          {json, acc, text} = text_at(elem(kinds, i), also, json, acc)
+          placed = if json == [nil], do: [], else: [[i, json]]
+          {placed, {acc, Map.put(texts, i, {text, runs})}}
+      end)
 
     nodes =
-      if alone == %{},
-        do: activity["nodes"],
-        else:
-          (activity["nodes"]
-           |> Enum.with_index()
-           |> Enum.map(fn {node, i} -> alone(node, alone[i], env) end)) ++ Enum.reverse(steps)
+      for {node, i} <- Enum.with_index(nodes) do
+        case texts[i] do
+          nil -> node
+          {nil, runs} -> alone(node, runs, env)
+          {text, runs} -> alone(node, runs, env) ++ [text]
+        end
+      end
 
-    {%{activity | "nodes" => nodes}, Enum.reverse(framed)}
+    requests = for i <- Enum.sort(requests), is_map_key(texts, i), do: i
+    aspects = %{"own" => [nil], "nodes" => placed}
+    aspects = if requests == [], do: aspects, else: Map.put(aspects, "requests", requests)
+
+    %{activity | "nodes" => nodes ++ Enum.reverse(steps)}
+    |> Map.put("aspects", aspects)
   end
 
-  defp alone(node, nil, _env), do: node
+  # The nodes that hold no text of their own.
+  @bare ~w(initial final return merge decision fork join flow_final loop pipeline creation)
+
+  # A text at such a node is a step before it.
+  defp text_at(kind, also, json, {next, steps}) when kind in @bare and also != nil do
+    step = ["action", nil, also, nil, [], [], [nil, []], nil, "framework"]
+    {[next | json], {next + 1, [step | steps]}, nil}
+  end
+
+  defp text_at(_kind, also, json, acc), do: {json, acc, also}
+
   defp alone(node, {nil, _runs}, _env), do: node
 
   defp alone(node, {callee, runs}, env) do
-    effects = if runs == :never, do: {[], []}, else: found(callee, env)
+    effects = if runs == :never, do: {[], []}, else: called_effects(callee, env)
     List.update_at(node, 6, &List.replace_at(&1, 1, action_effects_json(effects, env)))
   end
 
-  # A frame with the numbers of its steps before and after the call, if it
-  # has any. The frame of callbacks is JSON already.
-  defp frame_json(json, acc, _env) when is_list(json), do: {json, acc}
-
-  defp frame_json(%{json: json} = frame, {at, steps}, env) do
-    {before, later} = Aspects.sides(frame, Map.get(env, :effects, %{by_method: %{}}).by_method)
-
-    names =
-      cond do
-        Enum.any?(frame.entries, &(&1.round != [])) -> :class
-        length(frame.entries) > 1 -> :method
-        true -> nil
-      end
-
-    [before, later] =
-      for {side, entries} <- [{"before", before}, {"after", later}] do
-        for {entry, key} <- entries,
-            effects = found(key, env),
-            effects != {[], []},
-            do: step_json(side <> " proceed()", entry, effects, names, env)
-      end
-
-    if before == [] and later == [] do
-      {json, {at, steps}}
-    else
-      middle = at + length(before)
-      next = middle + length(later)
-      numbers = [Enum.to_list(at..(middle - 1)//1), Enum.to_list(middle..(next - 1)//1)]
-      {json ++ numbers, {next, Enum.reverse(before ++ later, steps)}}
-    end
+  # The effects of a method itself, without those of the callbacks at its calls.
+  defp called_effects(id, env) do
+    {direct, all} = found(id, env)
+    if Aspects.calls_back?(env.aspects, id), do: {direct, direct}, else: {direct, all}
   end
 
-  # What code does on one side of what it intercepts, as an action that
-  # opens the code's activity. In a frame of several methods it names its
-  # own, with its class where the methods are of several.
-  defp step_json(label, entry, effects, names, env) do
-    id = entry.link.from
+  @doc """
+  The effects of a method that the method `env.caller` calls, or of code that
+  intercepts (by its key, see `effects/6`), beside a row of a sequence: as those
+  of an action, without the list of all.
+  """
+  @spec row_effects(term(), map()) :: list()
+  def row_effects(key, env) do
+    effects = if is_binary(key), do: called_effects(key, env), else: found(key, env)
+    effects |> action_effects_json(env) |> Enum.reject(&is_tuple/1)
+  end
 
-    name =
-      case {names, entry} do
-        {:class, %{class: {_id, class}, method: method}} -> "#{class}.#{method}() "
-        {name, %{method: method}} when name != nil and method != nil -> method <> "() "
-        _ -> ""
-      end
+  # What runs at a place (`SdmapUml.Aspects.items/1`) as numbers of steps.
+  defp items_json(items, acc, env) do
+    Enum.flat_map_reduce(items, acc, fn
+      :place, acc ->
+        {[nil], acc}
 
-    label = name <> label
-    mark = if names, do: SdmapUml.Aspects.mark(entry.runs), else: ""
-    {n, file} = opened(id, env)
-    ["action", nil, label <> mark, n, [], [], [file, action_effects_json(effects, env)]]
+      {:step, entry}, acc ->
+        added(step_json(entry, entry.label, found(entry.link.from, env), env), acc)
+
+      {:part, entry, side, key}, acc ->
+        case found(key, env) do
+          {[], []} -> {[], acc}
+          effects -> added(step_json(%{entry | on: nil}, "#{side} proceed()", effects, env), acc)
+        end
+
+      {:round, entry, inner}, acc ->
+        {[at], acc} = added(step_json(entry, entry.label, {[], []}, env), acc)
+        {inner, acc} = items_json(inner, acc, env)
+        {[[at, inner]], acc}
+    end)
+  end
+
+  defp added(step, {next, steps}), do: {[next], {next + 1, [step | steps]}}
+
+  # Code that intercepts as an action that opens its activity.
+  defp step_json(entry, label, effects, env) do
+    {n, file} = opened(entry.link.from, env)
+    node = ["action", nil, label, n, [], [], [file, action_effects_json(effects, env)]]
+
+    if label == entry.label,
+      do: node ++ [Aspects.note(entry), entry.kind],
+      else: node ++ [nil, entry.kind, entry.label]
   end
 
   defp mark(node, nil), do: node
@@ -1200,29 +1200,34 @@ defmodule SdmapWebmap.Activity do
     List.update_at(node, 2, &String.trim_leading("#{&1}#{SdmapUml.Aspects.mark(runs)}"))
   end
 
-  # The calls that something may intercept, with their frames. A call that
+  # The nodes that something intercepts, with what runs there. A call that
   # makes a request (see `request/3`) is no call of its handler's method:
-  # its frames are those of what it leaves by. A call in the branch for a
-  # class of object (`objects`) has the frames for that class, and one for
-  # a lambda those of its body. What intercepts a step of the method
-  # (`at_steps`) has its frames there, whatever the step does.
+  # it has what it leaves by. A call in the branch for a
+  # class of object (`objects`) has what intercepts it for that class, and one
+  # for a lambda that of its body. What intercepts a step of the method
+  # (`at_steps`) is there, whatever the step does.
   defp calls(activity, method, index, env, {requests, objects, at_steps}) do
-    for {[kind, _line, _text, target | _], i} <- Enum.with_index(activity["nodes"]),
-        at_step = Map.get(at_steps, i, []),
+    for {[kind, _line, _text, target | _] = node, i} <- Enum.with_index(activity["nodes"]),
+        at_step = Map.get(at_steps, i, {[], []}),
+        request? <- [i in requests],
         {callee, class} <- [
-          if(i not in requests, do: callee(kind, target, objects[i], env)) || {nil, nil}
+          if(!request?, do: callee(kind, target, objects[i], env)) || {nil, nil}
         ],
-        callee != nil or at_step != [] do
-      {frames, runs} =
-        if callee,
-          do: Aspects.call(index, callee, parent_of(callee, env), method, & &1, class, at_step),
-          else: Aspects.step(index, at_step, & &1)
-
-      # The other branches may have frames: this one shows only its own.
-      free? = frames == [] and class != nil and is_map_key(index.methods, callee)
-      {i, if(free?, do: :none, else: frames), {callee, runs}}
-    end
+        out = outgoing(node, if(request?, do: method.id, else: callee), index, env),
+        callee != nil or at_step != {[], []} or out != {[], nil},
+        {place, runs} = at_node(index, callee, class, method, at_step, out, env),
+        {place, runs} != {{[:place], nil}, :always} or branch?(index, callee, class),
+        do: {i, place, {callee, runs}}
   end
+
+  # The other branches may have some: this one has only its own effects.
+  defp branch?(index, callee, class), do: class != nil and is_map_key(index.methods, callee)
+
+  defp at_node(index, nil, _class, _method, at_step, out, _env),
+    do: Aspects.step(index, at_step, out)
+
+  defp at_node(index, callee, class, method, at_step, out, env),
+    do: Aspects.call(index, callee, parent_of(callee, env), method, class, at_step, out)
 
   # The method that a node calls, with the class of the object if it is the
   # branch for one.
@@ -1230,31 +1235,62 @@ defmodule SdmapWebmap.Activity do
   defp callee("lambda", _n, {:body, id}, _env), do: {id, nil}
   defp callee(_kind, _n, _class, _env), do: nil
 
-  # The frames of the direct effects of the activity and of its calls
-  # that leave code (see `SdmapWebmap.Activity.Aspects.leaving/3`).
-  defp leaving_frames(activity, method, index, env, requests) do
-    own = effect_frames(-1, method.id, Map.get(activity, "effects", []), index, env)
+  # What a call that leaves code passes (see
+  # `SdmapWebmap.Activity.Aspects.leaving/3`), unless it opens: then it is there
+  # at the step that leaves.
+  defp outgoing(_node, _method_id, %{leaving: leaving}, _env) when leaving == %{}, do: {[], nil}
 
-    calls =
-      for {[kind, _line, _text, target, _ins, _outs, [_file, effects] | _], i} <-
-            Enum.with_index(activity["nodes"]),
-          kind in ["action", "lambda"],
-          callee = if(MapSet.member?(requests, i), do: method.id, else: env.ids[target]),
-          callee != nil,
-          frame <- effect_frames(i, callee, effects, index, env),
-          do: frame
+  defp outgoing([kind, _, _, _, _, _, [nil, effects] | _], method_id, index, env)
+       when kind in ["action", "lambda"] and method_id != nil do
+    left = contracts_left(effects, env)
+    passed = for {name, id} <- left, do: {name, Aspects.leaving(index, method_id, id)}
 
-    own ++ calls
+    case passed |> Enum.map(&elem(&1, 1)) |> Enum.uniq() do
+      [] -> {[], nil}
+      [same] -> same
+      _ -> {[], passed |> Enum.flat_map(&passed_text/1) |> Enum.join(" · ")}
+    end
   end
 
-  defp effect_frames(node, method_id, effects, index, env) do
-    for {[_name, _tech, _shape, _dir, 0, _data, n | _], e} <- Enum.with_index(effects),
+  defp outgoing(_node, _method_id, _index, _env), do: {[], nil}
+
+  # The contracts among the direct effects of a node, with their names.
+  defp contracts_left(effects, env) do
+    for [name, _tech, _shape, _dir, 0, _data, n | _] <- effects,
         is_integer(n),
-        contract = env.ids[n],
-        contract != nil,
-        frames = Aspects.leaving(index, method_id, contract),
-        frames != [],
-        do: [node, e, frames]
+        id = env.ids[n],
+        match?(%{type: type} when type in ["operation", "channel"], env.by_id[id]),
+        uniq: true,
+        do: {name, id}
+  end
+
+  # What only some of the contracts of a node have, as a text.
+  defp passed_text({_name, {[], nil}}), do: []
+
+  defp passed_text({name, {entries, also}}) do
+    labels = entries |> Enum.map(& &1.label) |> Enum.uniq() |> Enum.join(", ")
+    ["at #{name}: " <> Enum.join(Enum.reject([labels, also], &(&1 in ["", nil])), " · ")]
+  end
+
+  # What the method passes as it leaves code at no node of the activity.
+  defp unplaced(_activity, _method, %{leaving: leaving}, _env, _requests) when leaving == %{},
+    do: nil
+
+  defp unplaced(activity, method, index, env, requests) do
+    there =
+      for {[_, _, _, _, _, _, [_ref, effects] | _], i} <- Enum.with_index(activity["nodes"]),
+          i in requests,
+          left <- contracts_left(effects, env),
+          into: MapSet.new(),
+          do: left
+
+    texts =
+      for {name, id} = left <- contracts_left(Map.get(activity, "effects", []), env),
+          left not in there,
+          text <- passed_text({name, Aspects.leaving(index, method.id, id)}),
+          do: text
+
+    if texts != [], do: Enum.join(texts, " · ")
   end
 
   defp parent_of(id, env) do
@@ -1303,7 +1339,7 @@ defmodule SdmapWebmap.Activity do
     graph = %{nodes: nodes, edges: edges, ins: ins, outs: %{}, attached: %{}}
     original = graph
     graph = graph |> detach() |> Parallel.draw(flow, asynchronous(raw_nodes, placement, env))
-    graph = Enum.reduce(at_steps, graph, fn {i, _links}, graph -> apart(graph, i) end)
+    graph = Enum.reduce(at_steps, graph, fn {i, _step}, graph -> apart(graph, i) end)
     {graph, rep} = joined(graph, Map.get(flow, "regions", []))
     kept = graph.nodes |> Map.keys() |> Enum.sort()
     index = kept |> Enum.with_index() |> Map.new()
@@ -1331,8 +1367,11 @@ defmodule SdmapWebmap.Activity do
     objects = for {i, key} <- objects, is_map_key(index, i), into: %{}, do: {index[i], key}
 
     at_steps =
-      for {i, links} <- Enum.sort(at_steps), j = at.(i), j != nil, reduce: %{} do
-        acc -> Map.update(acc, j, links, &Enum.uniq(&1 ++ links))
+      for {i, {links, callbacks}} <- Enum.sort(at_steps), j = at.(i), j != nil, reduce: %{} do
+        acc ->
+          Map.update(acc, j, {links, callbacks}, fn {ls, cs} ->
+            {Enum.uniq(ls ++ links), Enum.uniq(cs ++ callbacks)}
+          end)
       end
 
     {activity, helpers(kept, graph), {requests, objects, at_steps}}
@@ -2140,7 +2179,7 @@ defmodule SdmapWebmap.Activity do
   defp intercepted?(_target, %{framed: true}), do: true
 
   defp intercepted?(target, %{aspects: %{} = index, caller: caller}),
-    do: Aspects.call(index, target.id, target.parent, caller) != {[], :always}
+    do: Aspects.call(index, target.id, target.parent, caller) != {{[:place], nil}, :always}
 
   defp intercepted?(_target, _env), do: false
 
@@ -2290,7 +2329,7 @@ defmodule SdmapWebmap.Activity do
         ["alt", _name, [_, _ | _] | _guards] when sure? -> []
         ["alt", _name, targets | _guards] -> Enum.reject(targets, &is_nil/1)
         ["par", parts] -> Enum.flat_map(parts, fn [_, calls] -> flat_calls(calls, sure?) end)
-        ["step", _frames, _text, calls, _mark] -> flat_calls(calls, sure?)
+        ["step", _place, _text, calls, _mark] -> flat_calls(calls, sure?)
         call -> [call]
       end)
 

@@ -386,6 +386,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The tree of `sdmap query path` shows up to 60 characters of a condition instead of
   40, so that conditions that differ at their end can be told apart there. The list
   below it has all of them whole.
+- `diagram sequence` shows an aspect, filter or callback as a message where it runs
+  (`«aspect» check()`), with a frame only for code round the call, and what
+  the map knows no flow of as a note (`also: Transactions`). Before, each
+  was a frame in a frame. In a view with abstractions, each of them has its own
+  note with its uses.
 - `sdmap query impact` names a component by its stereotypes from the map
   (`«service» OrderService`, `«gen_server» Cart`), no longer `«bean»`.
 - `sdmap map-server` keeps only one map in memory: when a build has a new

@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Sequence diagrams show an aspect, filter or callback as a message where it runs
+  (`«aspect» check()`), with a frame only for code round the call, and what
+  the map knows no flow of as a note (`also: Transactions`). Before, each
+  was a frame in a frame.
 - When only the snapshots of the sources are new, a build writes only
   `README.md` again, the file that names them.
 - Sequence diagrams show for a call through an interface only the methods
